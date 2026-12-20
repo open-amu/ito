@@ -77,6 +77,36 @@ fn failed_receipt_write_rolls_back_the_removal_and_supersession() {
 }
 
 #[test]
+fn exhausting_replans_preserves_the_stale_plan_error() {
+    let db = Database::temporary();
+    let host = db.create();
+    let client = host.client(1);
+    let accepted = host
+        .service
+        .submit(client.create(10, 20, 30))
+        .expect("accept");
+    let remove = client.remove(11, accepted.task, accepted.control_version);
+    inject(
+        &db,
+        "CREATE TRIGGER lose_update BEFORE UPDATE ON tasks
+                 BEGIN SELECT RAISE(IGNORE); END;",
+    );
+    assert_eq!(
+        host.service.submit(remove),
+        Err(Storage(StoreFailure::StalePlan))
+    );
+    assert_eq!(db.totals(), Totals::created(1));
+    assert_eq!(
+        host.service.receipt(client.scope, remove.command.id()),
+        Ok(None)
+    );
+    inject(&db, "DROP TRIGGER lose_update");
+    host.service
+        .submit(remove)
+        .expect("original version is still current");
+}
+
+#[test]
 fn lost_reply_is_recoverable_without_another_operation_after_restart() {
     let db = Database::temporary();
     let host = db.create();

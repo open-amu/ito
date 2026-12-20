@@ -59,7 +59,7 @@ impl<S: AcceptanceStore> EngineService for Service<S> {
                 result => return result.map_err(Into::into),
             }
         }
-        Err(StoreFailure::Busy.into())
+        Err(StoreFailure::StalePlan.into())
     }
 
     fn receipt(&self, scope: Scope, request: RequestId) -> Result<Option<Receipt>, ServiceError> {
