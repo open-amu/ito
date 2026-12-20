@@ -13,7 +13,7 @@ impl Host {
     where
         R: DriverResolver<Driver: CreateDriver> + ?Sized,
     {
-        Delivery::new(self.store.as_ref(), self.history, drivers)
+        Delivery::new(self.store.as_ref(), self.history, drivers, &self.scheduler)
     }
 
     /// Only binding control is needed for this worker.
@@ -21,11 +21,11 @@ impl Host {
     where
         R: DriverResolver<Driver: ControlDriver> + ?Sized,
     {
-        Controls::new(self.store.as_ref(), self.history, drivers)
+        Controls::new(self.store.as_ref(), self.history, drivers, &self.scheduler)
     }
 
     /// The supplied source determines whether this pass can survey or drive a page.
     pub fn recovery<'a, R: ?Sized>(&'a self, source: &'a R) -> Recovery<'a, SqliteStore, R> {
-        Recovery::new(self.store.as_ref(), self.history, source)
+        Recovery::new(self.store.as_ref(), self.history, source, &self.scheduler)
     }
 }

@@ -11,6 +11,7 @@ use ito_ports::{
     store::{History, StoreFailure},
 };
 
+use crate::scheduler::Scheduler;
 use crate::{WorkerError, routing::resolve};
 
 /// Worker bound to one profile history. Only the host can construct it.
@@ -21,6 +22,7 @@ pub struct Delivery<'a, S, R: ?Sized> {
     store: &'a S,
     history: History,
     drivers: &'a R,
+    scheduler: &'a Scheduler,
 }
 
 impl<'a, S, R> Delivery<'a, S, R>
@@ -29,11 +31,12 @@ where
     R: DriverResolver<Driver: CreateDriver> + ?Sized,
 {
     /// Bind delayed work to its original storage history and session registry.
-    pub fn new(store: &'a S, history: History, drivers: &'a R) -> Self {
+    pub fn new(store: &'a S, history: History, drivers: &'a R, scheduler: &'a Scheduler) -> Self {
         Self {
             store,
             history,
             drivers,
+            scheduler,
         }
     }
 
@@ -46,6 +49,7 @@ where
             return Err(WorkerError::RecoveryRequired);
         }
         let execution = facts.task.execution();
+        let _permit = self.scheduler.dispatch(execution.session.instance)?;
         let driver = resolve(self.drivers, execution.session)?;
         let attempt = CreateAttempt {
             execution,
@@ -59,15 +63,15 @@ where
             // Preserve the foreign reply even if scheduling the original
             // lookup fails. Attempt both writes if either store call fails.
             let isolated = self.store.isolate(self.history, evidence);
-            self.observe(CreateEvidence::OutcomeUnknown(attempt))?;
+            self.record(CreateEvidence::OutcomeUnknown(attempt), None)?;
             isolated?;
             return Err(WorkerError::UnmatchedEvidence);
         }
-        if let Err(error) = self.observe(evidence) {
+        if let Err(error) = self.record(evidence, None) {
             // A failed result commit may leave an authorized call in flight.
             // If the store is usable, schedule read-only investigation now.
             // A committed result is idempotent. Otherwise startup recovers it.
-            let _ = self.observe(CreateEvidence::OutcomeUnknown(attempt));
+            let _ = self.record(CreateEvidence::OutcomeUnknown(attempt), None);
             return Err(error);
         }
         Ok(attempt)
@@ -75,12 +79,16 @@ where
 
     /// Read-only work due now. A cooling or already claimed lookup is skipped.
     pub fn pending(&self, task: TaskId) -> Result<Vec<CreateAttempt>, WorkerError> {
-        Ok(self.store.pending(self.history, task)?)
+        let mut permit = self.scheduler.urgent(size_of::<TaskId>())?;
+        let keys = self.store.pending(self.history, task)?;
+        permit.include(&keys)?;
+        Ok(keys)
     }
 
     /// Recheck early after a reconnect or a signal that the call has settled.
     /// This does not grant permission to create a new writer.
     pub fn resume_inventory(&self, attempt: CreateAttempt) -> Result<(), WorkerError> {
+        let _permit = self.scheduler.urgent(size_of::<CreateAttempt>())?;
         Ok(self.store.resume(self.history, attempt)?)
     }
 }

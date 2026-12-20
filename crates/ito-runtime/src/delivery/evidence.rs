@@ -45,6 +45,7 @@ where
     /// Correlate a verified live or late notification. Negative inventory
     /// results must use a lease, never an unsolicited notification.
     pub fn observe(&self, evidence: CreateEvidence) -> Result<bool, WorkerError> {
+        let _permit = self.scheduler.urgent(size_of::<CreateEvidence>())?;
         if requires_lease(evidence) {
             return self.unmatched(evidence);
         }
@@ -56,6 +57,9 @@ where
     /// An overlapping command invalidates the lease, so stale absence cannot
     /// authorize another create.
     pub fn inventory(&self, attempt: CreateAttempt) -> Result<bool, WorkerError> {
+        let _permit = self
+            .scheduler
+            .inventory(attempt.execution.session.instance)?;
         let driver = resolve(self.drivers, attempt.execution.session)?;
         let Some(ticket) = self.store.lease(self.history, attempt)? else {
             return Ok(false);
@@ -77,7 +81,7 @@ where
             && let Ok(evidence) = answer
             && identifies_writer(evidence)
         {
-            return self.observe(evidence);
+            return self.record(evidence, None);
         }
         // A foreign answer is not a completed lookup of this delivery.
         // If deferral fails, still try to give back the original lease.
@@ -97,7 +101,7 @@ where
         }
     }
 
-    fn record(
+    pub(super) fn record(
         &self,
         evidence: CreateEvidence,
         ticket: Option<S::Ticket>,

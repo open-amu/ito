@@ -18,8 +18,10 @@ mod control;
 mod delivery;
 mod recovery;
 mod routing;
+pub mod scheduler;
 mod service;
 mod service_error;
+pub mod shutdown;
 pub mod watch;
 mod worker_error;
 

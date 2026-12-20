@@ -58,19 +58,52 @@ pub(super) fn run(path: &Path) {
     let first = host.service.submit(create).expect("recover by replay");
     let driver = BlockedCall(host.session);
     let store = host.store.clone();
+    let scheduler = host.scheduler.clone();
     thread::spawn(move || {
-        ito_runtime::Delivery::new(store.as_ref(), host.history, &driver)
+        ito_runtime::Delivery::new(store.as_ref(), host.history, &driver, &scheduler)
             .dispatch(first.task)
             .expect("dispatch");
         panic!("the writer response must stay in flight");
     });
 
     // The controller sends remove only after the writer has locked both files.
-    // EOF terminates this process if the controller itself disappears.
+    // EOF on the dedicated parent pipe follows the host shutdown path.
     for line in lines {
         assert_eq!(line.expect("remove command"), "remove");
         let remove = client.remove(11, first.task, first.control_version);
         let last = host.service.submit(remove).expect("remove during dispatch");
         send(&format!("removed {}", last.sequence));
     }
+    parent_exit(&host);
+}
+
+/// No local callback can close the sibling writer. A parked call must keep
+/// its permit until the process exits without certifying a clean shutdown.
+fn parent_exit(host: &Host) {
+    use ito_ports::{shutdown::ShutdownParticipant, store::StoreFailure};
+    use ito_runtime::shutdown::{Shutdown, ShutdownState};
+    use std::time::Duration;
+
+    struct Parked;
+    impl ShutdownParticipant for Parked {
+        fn stop_reads(&self) -> Result<(), StoreFailure> {
+            Ok(())
+        }
+
+        fn pause_drivers(&self) -> Result<(), StoreFailure> {
+            // The sibling does not acknowledge any call on this pipe.
+            Ok(())
+        }
+
+        fn finish(&self, _: Duration) -> Result<bool, StoreFailure> {
+            panic!("a parked driver cannot be drained")
+        }
+    }
+
+    let mut shutdown = Shutdown::new(host.store.as_ref(), host.history, &host.scheduler, &Parked);
+    let outcome = shutdown
+        .close(Duration::from_millis(20))
+        .expect("bounded shutdown");
+    assert_eq!(outcome, ShutdownState::TimedOut);
+    send("dirty");
 }

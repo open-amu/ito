@@ -17,7 +17,7 @@ use ito_ports::{
     clock::Clock,
     store::{History, ProfileId, StoreEpoch},
 };
-use ito_runtime::Service;
+use ito_runtime::{Service, scheduler::Scheduler};
 use ito_sqlite::{OpenMode, SqliteStore};
 use tempfile::TempDir;
 
@@ -126,6 +126,8 @@ pub struct Host {
     pub session: Session,
     /// Concrete adapter for provisioning and storing checked internal transitions.
     pub store: Arc<SqliteStore>,
+    /// One shared profile budget across every session.
+    pub scheduler: Scheduler,
     /// Public submission and query endpoint.
     pub service: Service<SqliteStore>,
 }
@@ -154,10 +156,12 @@ impl Host {
             instance: InstanceId::new(5).expect("instance"),
             epoch: InstanceEpoch::new(6).expect("session"),
         };
+        let scheduler = Scheduler::default();
         Host {
             history,
             session,
-            service: Service::new(Arc::clone(&store), session),
+            service: Service::new(Arc::clone(&store), session, &scheduler),
+            scheduler,
             store,
         }
     }

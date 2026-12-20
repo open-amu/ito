@@ -157,7 +157,8 @@ fn a_failed_snapshot_keeps_its_cursor_and_page_enumeration_errors_remain_visible
         Ok(RecoveryState::DriverNotBuilt(host.session))
     );
     let store = host.store.clone();
-    let recovery = ito_runtime::Recovery::new(store.as_ref(), host.history, &Offline);
+    let scheduler = host.scheduler.clone();
+    let recovery = ito_runtime::Recovery::new(store.as_ref(), host.history, &Offline, &scheduler);
     host.close();
     assert_eq!(
         recovery.recover_page(None, NonZeroU16::MIN),

@@ -39,11 +39,26 @@ impl Peer {
     }
 
     pub(super) fn request(&mut self, line: &str) -> String {
-        let input = self.process.stdin.as_mut().expect("command pipe");
-        writeln!(input, "{line}").expect("write command");
-        self.incoming
+        self.exchange(Some(line))
+    }
+
+    /// Send a command or close the parent pipe. EOF must produce a final
+    /// acknowledgement and relinquish process ownership before reopening.
+    pub(super) fn exchange(&mut self, line: Option<&str>) -> String {
+        if let Some(command) = line {
+            let input = self.process.stdin.as_mut().expect("command pipe");
+            writeln!(input, "{command}").expect("write command");
+        } else {
+            drop(self.process.stdin.take());
+        }
+        let answer = self
+            .incoming
             .recv_timeout(Duration::from_secs(15))
-            .unwrap_or_else(|error| panic!("no reply to {line:?}: {error}"))
+            .unwrap_or_else(|error| panic!("no reply to {line:?}: {error}"));
+        if line.is_none() {
+            assert!(self.process.wait().expect("parent EOF shutdown").success());
+        }
+        answer
     }
 
     pub(super) fn crash(mut self) {

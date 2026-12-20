@@ -115,7 +115,7 @@ fn a_reused_worker_checks_the_session_before_leasing_after_a_disconnect() {
 fn each_recovery_row_pins_one_session_through_inventory_and_control() {
     let (_db, host, client, first) = setup();
     let newer = replacement(host.session);
-    let second = Service::new(host.store.clone(), newer)
+    let second = Service::new(host.store.clone(), newer, &host.scheduler)
         .submit(client.create(2, 4, 5))
         .expect("second session")
         .task;

@@ -9,6 +9,7 @@ use ito_ports::{
     store::{History, StoreFailure},
 };
 
+use crate::scheduler::Scheduler;
 use crate::{WorkerError, routing::resolve};
 
 /// Host control of verified binding lifetimes in one profile history.
@@ -18,6 +19,7 @@ pub struct Controls<'a, S, R: ?Sized> {
     store: &'a S,
     history: History,
     drivers: &'a R,
+    scheduler: &'a Scheduler,
 }
 
 impl<'a, S, R> Controls<'a, S, R>
@@ -26,11 +28,12 @@ where
     R: DriverResolver<Driver: ControlDriver> + ?Sized,
 {
     /// Bind every control and its subsequent replies to the original history.
-    pub fn new(store: &'a S, history: History, drivers: &'a R) -> Self {
+    pub fn new(store: &'a S, history: History, drivers: &'a R, scheduler: &'a Scheduler) -> Self {
         Self {
             store,
             history,
             drivers,
+            scheduler,
         }
     }
 
@@ -38,36 +41,55 @@ where
     /// caller schedules another step after this outcome has been resolved.
     /// On [`WorkerError::RetryInspection`] retain the original action key.
     pub fn drive(&self, binding: Binding) -> Result<Progress, WorkerError> {
-        let driver = resolve(self.drivers, binding.attempt.execution.session)?;
+        let session = binding.attempt.execution.session;
         let facts = self.store.control_snapshot(self.history, binding)?;
-        let action = match plan_control(binding, facts)? {
+        let (action, _permit, driver) = match plan_control(binding, facts)? {
             Work::Idle => return Ok(Progress::Idle),
             Work::Inspect(action) => {
                 // An interrupted lookup is already eligible for another inspection.
+                let _permit = self.scheduler.inspection(session.instance)?;
+                let driver = resolve(self.drivers, session)?;
                 let reply = driver.inspect_control(action);
+                self.check_report(&reply)?;
                 return Ok(self.store.finish_control(self.history, action, reply)?);
             }
-            Work::Dispatch(proposal) => self.store.begin_control(self.history, proposal)?,
+            Work::Dispatch(proposal) => {
+                let permit = self.scheduler.control(session.instance, proposal.kind())?;
+                let driver = resolve(self.drivers, session)?;
+                (
+                    self.store.begin_control(self.history, proposal)?,
+                    permit,
+                    driver,
+                )
+            }
         };
+        let reply = driver.control(action);
         let result = self
-            .store
-            .finish_control(self.history, action, driver.control(action));
+            .check_report(&reply)
+            .and_then(|()| self.store.finish_control(self.history, action, reply));
         if let Err(error) = result
             && needs_inspection_retry(error)
         {
-            self.retry_inspection(action)?;
+            self.schedule_inspection(action)?;
         }
         Ok(result?)
     }
 
     /// Correlate a late control notification without granting a new delivery.
     pub fn observe(&self, report: Report) -> Result<Progress, WorkerError> {
+        let _permit = self.scheduler.notification()?;
+        self.check_report(&report)?;
         Ok(self.store.record_control(self.history, report)?)
     }
 
     /// Reschedule a failed result commit using its original key. This makes no
     /// driver call. A committed result takes precedence over the fallback.
     pub fn retry_inspection(&self, action: Action) -> Result<Progress, WorkerError> {
+        let _permit = self.scheduler.urgent(size_of::<Report>())?;
+        self.schedule_inspection(action)
+    }
+
+    fn schedule_inspection(&self, action: Action) -> Result<Progress, WorkerError> {
         if action.history != self.history {
             return Err(StoreFailure::WrongEpoch.into());
         }
@@ -84,6 +106,19 @@ where
                     cause.into()
                 }
             })
+    }
+
+    fn check_report(&self, report: &Report) -> Result<(), StoreFailure> {
+        match &report.outcome {
+            Outcome::Stopping(children)
+                if children.capacity() > self.scheduler.stop_child_limit() =>
+            {
+                Err(StoreFailure::Busy)
+            }
+            Outcome::Stopping(_) | Outcome::Applied | Outcome::NotApplied | Outcome::Unknown => {
+                Ok(())
+            }
+        }
     }
 }
 
