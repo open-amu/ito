@@ -1,16 +1,17 @@
 //! A driver receives the entire verified group or no writable file at all.
 //! Failed appends may already have written bytes and must not be replayed.
 
-use std::{fs::File, io::Write, path::Path, sync::Arc};
+use std::{path::Path, sync::Arc};
 
 use ito_ports::{
-    files::{Artifact, Manifest},
+    files::Manifest,
     store::{ProfileId, StoreFailure},
 };
 
 use crate::{
     Result,
     container::{Access, Container},
+    pin::Pin,
     root::Anchor,
 };
 
@@ -19,7 +20,7 @@ use crate::{
 /// explicit close on a normal stop.
 #[must_use]
 pub struct WriteHandle {
-    files: Vec<(Artifact, File)>,
+    files: Vec<Pin>,
     container: Container,
 }
 
@@ -35,10 +36,7 @@ impl WriteHandle {
         let container = Container::open(anchor, manifest, Access::Write)?;
         let mut files = Vec::with_capacity(manifest.artifacts.len());
         for (index, artifact) in manifest.artifacts.iter().enumerate() {
-            files.push((
-                artifact.clone(),
-                container.pin(index, artifact, Access::Write)?,
-            ));
+            files.push(Pin::open(&container, index, artifact, Access::Write)?);
         }
         container.check()?;
         Ok(Self { files, container })
@@ -47,16 +45,17 @@ impl WriteHandle {
     /// Append to a verified target in manifest order. On OutcomeUnknown
     /// reconcile against the file before deciding whether to append again.
     pub fn write_all(&mut self, index: usize, bytes: &[u8]) -> Result<()> {
-        let (artifact, file) = self.files.get_mut(index).ok_or(StoreFailure::OutOfRange)?;
-        self.container.verify(index, artifact, file)?;
-        file.write_all(bytes)
-            .map_err(|_| StoreFailure::OutcomeUnknown)
+        self.files
+            .get_mut(index)
+            .ok_or(StoreFailure::OutOfRange)?
+            .append(&self.container, bytes)
     }
 
-    /// Flush every member, report the first error and release the group.
+    /// Flush and audit every member, even after a failure. Report the first
+    /// error and release all handles. An uncertain flush requires inspection.
     pub fn close(self) -> Result<()> {
-        finish(&self.files, |(_, file)| {
-            file.sync_all().map_err(|_| StoreFailure::OutcomeUnknown)
+        finish(&self.files, |file| {
+            file.sync().and(file.verify(&self.container))
         })
     }
 }

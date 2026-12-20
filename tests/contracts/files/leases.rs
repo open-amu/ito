@@ -33,10 +33,10 @@ fn reader_close_is_required_after_stop_and_retained_files_cannot_be_overwritten(
     drained(&host, client, attempt);
     assert_eq!(host.recovery(&Offline).release(first.task), Ok(false));
     assert_eq!(files.release(first.task), Ok(false));
-    a.close();
+    a.close().expect("final audit");
     assert_eq!(files.release(first.task), Ok(false));
     assert_eq!(counts(&db), (1, 2, 2));
-    b.close();
+    b.close().expect("final audit");
     assert_eq!(files.release(first.task), Ok(true));
     assert_eq!(files.release(first.task), Ok(false));
     assert_eq!(counts(&db), (1, 2, 0));
@@ -44,7 +44,7 @@ fn reader_close_is_required_after_stop_and_retained_files_cannot_be_overwritten(
         .create(client.create(3, 4, 3), &targets())
         .expect("fresh owner");
     assert_eq!(
-        fs::read(dir.path().join(group.name).join("data/payload")).expect("retained"),
+        fs::read(dir.path().join(group.name()).join("data/payload")).expect("retained"),
         b"kept"
     );
 }
@@ -86,7 +86,7 @@ fn expiry_or_revocation_blocks_reads_but_cannot_substitute_for_close() {
             Err(ServiceError::Storage(StoreFailure::Unauthorized))
         );
         assert!(matches!(root.drain(&group), Err(StoreFailure::Busy)));
-        lease.close();
+        lease.close().expect("final audit");
         root.drain(&group).expect("drained").close();
         assert_eq!(host.scheduler.usage().expect("released").messages, 0);
     }
@@ -114,7 +114,7 @@ fn a_clock_correction_cannot_revive_an_expired_lease() {
     assert!(lease.read(&mut [0; 4]).is_err());
     clock.0.store(20, Ordering::SeqCst);
     assert!(lease.read(&mut [0; 4]).is_err(), "expired lease revived");
-    lease.close();
+    lease.close().expect("final audit");
     driver.stop();
 }
 
@@ -153,7 +153,7 @@ fn sealed_admission_blocks_further_reads_but_waits_for_actual_close() {
         Err(ServiceError::Storage(StoreFailure::Closed))
     );
     assert!(matches!(root.drain(&group), Err(StoreFailure::Busy)));
-    lease.close();
+    lease.close().expect("final audit");
     assert_eq!(
         shutdown.close(Duration::from_secs(5)),
         Ok(ShutdownState::Clean)

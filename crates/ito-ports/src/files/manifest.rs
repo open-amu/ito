@@ -3,6 +3,7 @@
 
 use alloc::{collections::BTreeSet, string::String, vec::Vec};
 
+use super::FileIdentity;
 use crate::store::StoreFailure;
 
 /// Maximum number of file handles a single writer can pin.
@@ -16,15 +17,6 @@ pub const MAX_COMPONENT_BYTES: usize = 255;
 
 /// Independent storage budget for Unicode decomposition and case mapping.
 pub const MAX_KEY_BYTES: usize = 4 * MAX_PATH_BYTES;
-
-/// Physical identity within the authorized volume. Neither component is a path.
-#[derive(Clone, Copy, Debug, Eq, PartialEq, Ord, PartialOrd)]
-pub struct FileIdentity {
-    /// Device or volume identifier, persisted without signed conversion.
-    pub device: u64,
-    /// File or directory object number.
-    pub inode: u64,
-}
 
 /// Every file a driver could modify must be included, even for a partial selection.
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
@@ -69,8 +61,6 @@ pub struct Manifest {
     pub root: FileIdentity,
     /// Fresh task-private child of the root.
     pub container: FileIdentity,
-    /// Lowercase hexadecimal encoding of the random container token.
-    pub name: String,
     /// All writable files in driver order.
     pub artifacts: Vec<Artifact>,
 }
@@ -126,31 +116,28 @@ fn device_name(component: &str) -> bool {
 }
 
 impl Manifest {
+    /// A single component derived from the container token, never user input.
+    pub fn name(&self) -> String {
+        alloc::format!("{:032x}", self.container.get())
+    }
+
     /// Validate both exact and comparison paths. An ancestor is a conflict
-    /// only at a component boundary. File identity also catches hard links.
+    /// only at a component boundary. Repeated tokens cannot be admitted.
     pub fn check(&self) -> Result<(), StoreFailure> {
         if self.artifacts.is_empty() || self.artifacts.len() > MAX_TARGETS {
             return Err(StoreFailure::OutOfRange);
         }
-        if self.name.len() != 32
-            || !self
-                .name
-                .bytes()
-                .all(|b| b.is_ascii_digit() || (b'a'..=b'f').contains(&b))
-            || self.root == self.container
-            || self.root.device != self.container.device
-        {
+        let mut objects = BTreeSet::from([self.root, self.container]);
+        if objects.len() != 2 {
             return Err(StoreFailure::InvalidPlan);
         }
-        let mut objects = BTreeSet::from([self.root, self.container]);
         for file in &self.artifacts {
             file.target.check()?;
         }
         check_keys_by(self.artifacts.iter().map(|a| a.target.path.as_str()))?;
         check_keys_by(self.artifacts.iter().map(|a| a.key.as_str()))?;
         for file in &self.artifacts {
-            if file.identity.device != self.root.device
-                || !objects.insert(file.identity)
+            if !objects.insert(file.identity)
                 || file.key.split('/').count() != file.target.path.split('/').count()
             {
                 return Err(StoreFailure::InvalidPlan);

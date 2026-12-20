@@ -7,7 +7,7 @@ use ito_domain::{Creation, Desired, TaskId};
 use ito_ports::{
     acceptance::Scope,
     clock::Clock,
-    files::{FileRoot, FileStore},
+    files::{FileRoot, FileStore, ReadHandle},
     store::{Claim, StoreFailure},
 };
 
@@ -118,7 +118,9 @@ impl<S: FileStore, H: Read> ReadLease<'_, S, H> {
     }
 }
 
-impl<S, H> ReadLease<'_, S, H> {
+impl<S, H: ReadHandle> ReadLease<'_, S, H> {
     /// End the lease and return the scheduler slot.
-    pub fn close(self) {}
+    pub fn close(self) -> Result<(), StoreFailure> {
+        self.reader.close()
+    }
 }

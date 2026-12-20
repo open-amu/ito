@@ -82,7 +82,7 @@ fn failure_to_append_the_dispatch_event_drops_all_pins_without_calling_the_drive
     assert_eq!(db.totals(), Totals::created(1));
     root.drain(&group).expect("no handle leaked").close();
     assert_eq!(
-        fs::metadata(dir.path().join(group.name).join("data/payload"))
+        fs::metadata(dir.path().join(group.name()).join("data/payload"))
             .expect("kept")
             .len(),
         0
@@ -97,10 +97,10 @@ fn failure_to_append_the_dispatch_event_drops_all_pins_without_calling_the_drive
 }
 
 #[test]
-fn replacing_one_control_file_blocks_the_whole_group_and_release() {
+fn replacing_one_control_file_blocks_dispatch_but_not_safe_release() {
     let (db, host, client, dir, root) = setup();
     let (first, group) = accepted(&host, client, &root);
-    let path = dir.path().join(group.name).join(".resume");
+    let path = dir.path().join(group.name()).join(".resume");
     fs::rename(&path, path.with_extension("kept")).expect("move");
     fs::write(&path, b"foreign").expect("replacement");
     let driver = Driver::new(&host);
@@ -111,9 +111,9 @@ fn replacing_one_control_file_blocks_the_whole_group_and_release() {
     );
     assert_eq!(db.totals(), Totals::created(1));
     remove(&host, client, first);
-    assert!(host.files(&root).release(first.task).is_err());
+    assert_eq!(host.files(&root).release(first.task), Ok(true));
     assert_eq!(fs::read(path).expect("retained"), b"foreign");
-    assert_eq!(counts(&db), (1, 2, 2));
+    assert_eq!(counts(&db), (1, 2, 0));
 }
 
 #[test]

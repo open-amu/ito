@@ -98,6 +98,11 @@ path = "faults/managed.rs"
 name = "roots"
 path = "platform/roots.rs"
 
+# Keep process creation out of tests that require immediate lock handoff.
+[[test]]
+name = "survivor"
+path = "platform/survivor.rs"
+
 [lints.rust]
 unsafe_code = "forbid"
 missing_docs = "deny"

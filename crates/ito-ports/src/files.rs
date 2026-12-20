@@ -1,18 +1,26 @@
 //! Managed output contracts carry object identities across the storage
 //! boundary. The driver receives a live write handle only after dispatch commits.
 
+mod identity;
 mod lease;
 mod manifest;
 mod store;
 
+pub use identity::FileIdentity;
 pub use lease::{DrainLease, WriteLease};
 pub use store::{FileStore, ManagedDriver};
 
 use crate::store::{ProfileId, StoreFailure};
 pub use manifest::{
-    Artifact, FileIdentity, FileKind, MAX_COMPONENT_BYTES, MAX_DEPTH, MAX_KEY_BYTES,
-    MAX_PATH_BYTES, MAX_TARGETS, Manifest, Target, check_keys,
+    Artifact, FileKind, MAX_COMPONENT_BYTES, MAX_DEPTH, MAX_KEY_BYTES, MAX_PATH_BYTES, MAX_TARGETS,
+    Manifest, Target, check_keys,
 };
+
+/// A verified payload descriptor. Drop cancels without a final audit.
+pub trait ReadHandle {
+    /// Revalidate the original object and release the handle even on failure.
+    fn close(self) -> Result<(), StoreFailure>;
+}
 
 /// A profile-bound, locked directory. The host keeps it open while admitting
 /// work. Every child lease must retain its physical locks across host shutdown.
@@ -20,7 +28,7 @@ pub trait FileRoot {
     /// Exclusive for all files of this execution until stopped and closed.
     type WriteHandle;
     /// One read-only handle. Closing it relinquishes its share of the drain lock.
-    type Reader;
+    type Reader: ReadHandle;
     /// Exclusive proof of zero open readers and writers through claim release.
     type Drain;
 

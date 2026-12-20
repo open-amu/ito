@@ -1,5 +1,6 @@
 //! T05. Kill a separately registered host while another process holds an
 //! authorized writer. Only killing the survivor can make the group drainable.
+#![cfg(any(target_os = "linux", target_os = "macos"))]
 
 use std::{
     env, fs,
@@ -13,15 +14,20 @@ use std::{
 
 use ito_fs::{Root, WriteHandle};
 use ito_ports::{
-    files::{Artifact, FileIdentity, FileRoot, Manifest},
-    store::StoreFailure,
+    files::{Artifact, FileIdentity, FileKind, FileRoot, Manifest, Target},
+    store::{ProfileId, StoreFailure},
 };
 use tempfile::tempdir;
 
-use super::{payload, profile};
+fn video() -> Target {
+    Target {
+        path: "video".into(),
+        kind: FileKind::Payload,
+    }
+}
 
 const ROLE: &str = "ITO_TEST_ROOT_ROLE";
-const TEST: &str = "survivor::a_surviving_driver_excludes_a_replacement_after_host_death";
+const TEST: &str = "a_surviving_driver_excludes_a_replacement_after_host_death";
 
 #[test]
 fn a_surviving_driver_excludes_a_replacement_after_host_death() {
@@ -32,26 +38,25 @@ fn a_surviving_driver_excludes_a_replacement_after_host_death() {
     let parent = tempdir().expect("workspace");
     let path = parent.path().join("managed");
     fs::create_dir(&path).expect("private directory");
-    let initial = Root::register(&path, profile(1)).expect("bootstrap");
-    let manifest = initial.prepare(&[payload("video")]).expect("prepare");
+    let owner = ProfileId::new(1).expect("owner");
+    let other = ProfileId::new(2).expect("other");
+    let initial = Root::register(&path, owner).expect("bootstrap");
+    let manifest = initial.prepare(&[video()]).expect("prepare");
     initial.close();
 
     let mut host = Process::start("host", &path, &manifest);
-    assert_eq!(
-        Root::register(&path, profile(1)).err(),
-        Some(StoreFailure::Busy)
-    );
+    assert_eq!(Root::register(&path, owner).err(), Some(StoreFailure::Busy));
     let mut driver = Process::start("driver", &path, &manifest);
     host.kill();
     assert_eq!(
-        Root::register(parent.path(), profile(2)).err(),
+        Root::register(parent.path(), other).err(),
         Some(StoreFailure::Busy)
     );
     assert_eq!(
-        Root::register(&path, profile(2)).err(),
+        Root::register(&path, other).err(),
         Some(StoreFailure::Unauthorized)
     );
-    let restarted = Root::register(&path, profile(1)).expect("replacement host");
+    let restarted = Root::register(&path, owner).expect("replacement host");
     assert_eq!(
         restarted.write_handle(&manifest).err(),
         Some(StoreFailure::Busy)
@@ -64,16 +69,21 @@ fn a_surviving_driver_excludes_a_replacement_after_host_death() {
         .read_to_end(&mut bytes)
         .expect("read");
     assert_eq!(bytes, b"survivor");
+    let original = path.join(manifest.name());
+    let moved = parent.path().join("detached");
+    fs::rename(&original, &moved).expect("move a running driver's group");
+    assert_eq!(restarted.drain(&manifest).err(), Some(StoreFailure::Busy));
     driver.kill();
     restarted
         .drain(&manifest)
         .expect("process locks released")
         .close();
+    fs::rename(moved, original).expect("return group");
     let mut next = restarted.write_handle(&manifest).expect("replacement");
     next.write_all(0, b"+next").expect("append");
     next.close().expect("sync");
     assert_eq!(
-        fs::read(path.join(&manifest.name).join("video")).expect("data"),
+        fs::read(path.join(manifest.name()).join("video")).expect("data"),
         b"survivor+next"
     );
 }
@@ -81,34 +91,30 @@ fn a_surviving_driver_excludes_a_replacement_after_host_death() {
 fn run_child(role: &str) {
     let path = env::var_os("ITO_TEST_ROOT_DIR").expect("path");
     let path = Path::new(&path);
+    let owner = ProfileId::new(1).expect("owner");
     match role {
         "host" => {
-            let _root = Root::register(path, profile(1)).expect("host");
+            let _root = Root::register(path, owner).expect("host");
             wait_for_kill();
         }
         "driver" => {
             let number = |name| {
                 env::var(name)
                     .expect("field")
-                    .parse::<u64>()
+                    .parse::<u128>()
                     .expect("number")
             };
-            let device = number("ITO_TEST_ROOT_VOLUME");
-            let object = |name| FileIdentity {
-                device,
-                inode: number(name),
-            };
+            let object = |name| FileIdentity::new(number(name)).expect("token");
             let manifest = Manifest {
                 root: object("ITO_TEST_ROOT_OBJECT"),
                 container: object("ITO_TEST_ROOT_CONTAINER"),
-                name: env::var("ITO_TEST_ROOT_NAME").expect("container"),
                 artifacts: vec![Artifact {
-                    target: payload("video"),
+                    target: video(),
                     key: "video".into(),
                     identity: object("ITO_TEST_ROOT_VIDEO"),
                 }],
             };
-            let mut writer = WriteHandle::attach(path, profile(1), &manifest).expect("driver");
+            let mut writer = WriteHandle::attach(path, owner, &manifest).expect("driver");
             writer.write_all(0, b"survivor").expect("before restart");
             wait_for_kill();
         }
@@ -131,16 +137,14 @@ impl Process {
                 .args(["--exact", TEST, "--nocapture"])
                 .env(ROLE, role)
                 .env("ITO_TEST_ROOT_DIR", path)
-                .env("ITO_TEST_ROOT_VOLUME", manifest.root.device.to_string())
-                .env("ITO_TEST_ROOT_OBJECT", manifest.root.inode.to_string())
+                .env("ITO_TEST_ROOT_OBJECT", manifest.root.get().to_string())
                 .env(
                     "ITO_TEST_ROOT_CONTAINER",
-                    manifest.container.inode.to_string(),
+                    manifest.container.get().to_string(),
                 )
-                .env("ITO_TEST_ROOT_NAME", &manifest.name)
                 .env(
                     "ITO_TEST_ROOT_VIDEO",
-                    manifest.artifacts[0].identity.inode.to_string(),
+                    manifest.artifacts[0].identity.get().to_string(),
                 )
                 .stdin(Stdio::piped())
                 .stdout(Stdio::piped())

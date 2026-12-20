@@ -210,7 +210,7 @@ fn remove_during_create_survives_restart() {
     assert_eq!(db.totals().claims, 0);
     for target in &targets {
         assert_eq!(
-            fs::read(path.join(&manifest.name).join(&target.path)).expect("kept"),
+            fs::read(path.join(manifest.name()).join(&target.path)).expect("kept"),
             b"first\nsurvived\n"
         );
     }

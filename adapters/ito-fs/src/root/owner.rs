@@ -6,12 +6,17 @@ use std::{
     io::{Read, Write},
 };
 
-use ito_ports::store::{ProfileId, StoreFailure};
+use ito_ports::{
+    files::FileIdentity,
+    store::{ProfileId, StoreFailure},
+};
+use ito_volume_sys::VolumeId;
 use rustix::fs::{Dir, OFlags};
 
 use crate::{
     Result,
     object::{check_identity, create_file, entry_exists, failure, identity, open_file, sync},
+    stamp,
 };
 
 pub(super) const MARKER: &str = ".ito-owner";
@@ -25,27 +30,48 @@ pub(super) fn register(root: &File, profile: ProfileId) -> Result<()> {
             return Err(StoreFailure::Unauthorized);
         }
     }
+    // A volume that cannot be identified must remain eligible for a later
+    // registration after the platform issue is resolved.
+    let volume = volume_id(root)?;
     let mut seal = create_file(root, MARKER)?;
-    let bytes = content(root, &seal, profile)?;
+    stamp::mark_root(root)?;
+    let bytes = content(root, &seal, profile, stamp::root_token(root)?, volume)?;
     seal.write_all(&bytes)
         .map_err(|_| StoreFailure::OutcomeUnknown)?;
     sync(&seal)?;
     sync(root)
 }
 
-fn content(root: &File, seal: &File, profile: ProfileId) -> Result<Vec<u8>> {
+fn volume_id(root: &File) -> Result<VolumeId> {
+    ito_volume_sys::volume_id(root).map_err(|_| StoreFailure::Unavailable)
+}
+
+fn content(
+    root: &File,
+    seal: &File,
+    profile: ProfileId,
+    token: FileIdentity,
+    volume: VolumeId,
+) -> Result<Vec<u8>> {
     let object = identity(root)?;
     let mut bytes = b"ito-root-v1".to_vec();
     bytes.extend(profile.get().to_be_bytes());
-    bytes.extend(object.device.to_be_bytes());
+    bytes.extend(volume.uuid());
+    if let Some(tree) = volume.subvolume() {
+        bytes.extend(tree.get().to_be_bytes());
+    }
+    bytes.extend(token.get().to_be_bytes());
     bytes.extend(object.inode.to_be_bytes());
     bytes.extend(identity(seal)?.inode.to_be_bytes());
     Ok(bytes)
 }
 
-pub(super) fn verify(root: &File, profile: ProfileId) -> Result<File> {
+pub(super) fn verify(root: &File, profile: ProfileId, token: FileIdentity) -> Result<File> {
     let mut seal = open_file(root, MARKER, OFlags::RDONLY)?;
-    let expected = content(root, &seal, profile)?;
+    if stamp::root_token(root)? != token {
+        return Err(StoreFailure::Unauthorized);
+    }
+    let expected = content(root, &seal, profile, token, volume_id(root)?)?;
     let mut actual = vec![0; expected.len()];
     seal.read_exact(&mut actual)
         .map_err(|_| StoreFailure::Unauthorized)?;
@@ -59,6 +85,11 @@ pub(super) fn verify(root: &File, profile: ProfileId) -> Result<File> {
     Ok(seal)
 }
 
-pub(super) fn recheck(root: &File, profile: ProfileId, pinned: &File) -> Result<()> {
-    check_identity(&verify(root, profile)?, identity(pinned)?)
+pub(super) fn recheck(
+    root: &File,
+    profile: ProfileId,
+    pinned: &File,
+    token: FileIdentity,
+) -> Result<()> {
+    check_identity(&verify(root, profile, token)?, identity(pinned)?)
 }

@@ -6,6 +6,10 @@
 mod admission;
 #[path = "files/dispatch.rs"]
 mod dispatch;
+#[path = "files/displaced.rs"]
+mod displaced;
+#[path = "files/identity.rs"]
+mod identity;
 #[path = "files/leases.rs"]
 mod leases;
 

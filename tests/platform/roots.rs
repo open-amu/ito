@@ -7,8 +7,6 @@ mod leases;
 mod paths;
 #[path = "roots/registration.rs"]
 mod registration;
-#[path = "roots/survivor.rs"]
-mod survivor;
 
 use ito_fs::Root;
 use ito_ports::{

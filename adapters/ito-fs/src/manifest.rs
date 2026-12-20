@@ -10,13 +10,13 @@ use ito_ports::{
 use unicode_normalization::UnicodeNormalization;
 
 use crate::{
-    Result,
+    Result, guard,
     object::{
         check_identity, check_private, create_directory, create_file, directory, entry_exists,
         identity, sync,
     },
     root::Anchor,
-    stamp::Stamp,
+    stamp::{self, Stamp},
 };
 
 fn key(path: &str) -> String {
@@ -51,36 +51,37 @@ pub(super) fn validate(manifest: &Manifest) -> Result<()> {
 pub(super) fn prepare(anchor: &Anchor, targets: &[Target]) -> Result<Manifest> {
     let keys = preflight(targets)?;
     let root = anchor.verified_root()?;
-    let mut bytes = [0; 16];
-    getrandom::fill(&mut bytes).map_err(|_| StoreFailure::Unavailable)?;
-    let name = format!("{:032x}", u128::from_be_bytes(bytes));
+    let token = stamp::issue()?;
+    let name = format!("{:032x}", token.get());
     create_directory(root, &name)?;
     let container = directory(root, name.as_ref())?;
-    let root_identity = identity(root)?;
-    check_private(&container, root_identity.device)?;
+    check_private(&container, identity(root)?.device)?;
+    Stamp::container(anchor.token(), &name).install(&container)?;
+    sync(&container)?;
     let mut artifacts = Vec::with_capacity(targets.len());
     for (index, (target, key)) in targets.iter().zip(keys).enumerate() {
         let (parent, leaf) = resolve(&container, target, Parents::Create)?;
         let file = create_file(&parent, leaf)?;
-        Stamp::new(&name, targets.len(), index, target).install(&file)?;
-        sync(&file)?;
-        sync(&parent)?;
-        artifacts.push(Artifact {
+        let artifact = Artifact {
             target: target.clone(),
             key,
-            identity: identity(&file)?,
-        });
+            identity: stamp::issue()?,
+        };
+        Stamp::artifact(&name, targets.len(), index, &artifact).install(&file)?;
+        sync(&file)?;
+        sync(&parent)?;
+        artifacts.push(artifact);
     }
     let manifest = Manifest {
-        root: root_identity,
-        container: identity(&container)?,
-        name,
+        root: anchor.token(),
+        container: token,
         artifacts,
     };
     validate(&manifest)?;
+    guard::create(root, &manifest)?;
     check_identity(
-        &directory(anchor.verified_root()?, manifest.name.as_ref())?,
-        manifest.container,
+        &directory(anchor.verified_root()?, name.as_ref())?,
+        identity(&container)?,
     )?;
     Ok(manifest)
 }

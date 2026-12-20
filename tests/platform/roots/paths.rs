@@ -65,16 +65,16 @@ fn distinct_prefixes_are_legal_and_retry_prepares_a_new_empty_group() {
     let first = root.prepare(&targets).expect("first group");
     let second = root.prepare(&targets).expect("independent group");
     assert_ne!(first.container, second.container);
-    assert_ne!(first.name, second.name);
+    assert_ne!(first.name(), second.name());
     assert_eq!(first.root, second.root);
-    assert_eq!(first.name.len(), 32);
+    assert_eq!(first.name().len(), 32);
     let mut writer = root.write_handle(&first).expect("first writer");
     writer.write_all(1, b"first").expect("write");
     writer.close().expect("close");
     for (file, other) in first.artifacts.iter().zip(&second.artifacts) {
         assert_ne!(file.identity, other.identity);
-        assert_eq!(file.identity.device, first.root.device);
-        let path = temp.path().join(&second.name).join(&other.target.path);
+        assert_ne!(file.identity, first.root);
+        let path = temp.path().join(second.name()).join(&other.target.path);
         assert_eq!(fs::read(path).expect("fresh"), b"");
     }
 }
@@ -88,7 +88,7 @@ fn symlink_swaps_at_every_depth_and_hard_links_invalidate_existing_leases() {
     let outside = tempdir().expect("unmanaged");
     let external = outside.path().join("data");
     fs::write(&external, b"private").expect("external file");
-    let container = temp.path().join(&manifest.name);
+    let container = temp.path().join(manifest.name());
     let directory = container.join("dir");
     let leaf = directory.join("data");
     for (victim, destination) in [
@@ -111,7 +111,9 @@ fn symlink_swaps_at_every_depth_and_hard_links_invalidate_existing_leases() {
     assert!(reader.read(&mut [0; 8]).is_err());
     drop((writer, reader));
     assert!(root.write_handle(&manifest).is_err());
-    assert!(root.drain(&manifest).is_err());
+    root.drain(&manifest)
+        .expect("exclusion does not require a trusted path")
+        .close();
     assert_eq!(fs::read(&alias).expect("untouched"), b"");
     assert_eq!(fs::read(&external).expect("external untouched"), b"private");
 }
@@ -122,13 +124,15 @@ fn replacing_one_file_rejects_the_entire_group_and_releases_earlier_locks() {
     let manifest = root
         .prepare(&[payload("a"), payload("b")])
         .expect("prepare");
-    let container = temp.path().join(&manifest.name);
+    let container = temp.path().join(manifest.name());
     let saved = container.join("saved");
     let last = container.join("b");
     fs::rename(&last, &saved).expect("detach second file");
     fs::write(&last, b"replacement").expect("new object");
     assert!(root.write_handle(&manifest).is_err());
-    assert!(root.drain(&manifest).is_err());
+    root.drain(&manifest)
+        .expect("exclusion does not require a trusted path")
+        .close();
     assert_eq!(fs::read(&last).expect("untouched"), b"replacement");
     fs::rename(&saved, &last).expect("restore second file");
     root.drain(&manifest)
@@ -144,14 +148,15 @@ fn replacing_one_file_rejects_the_entire_group_and_releases_earlier_locks() {
 fn forged_keys_paths_and_objects_never_grant_handles() {
     let (_temp, root) = registered();
     let manifest = root.prepare(&[payload("item")]).expect("prepare");
+    let other = root.prepare(&[payload("other")]).expect("different tokens");
     for mutate in 0..5 {
         let mut forged = manifest.clone();
         match mutate {
             0 => forged.artifacts[0].target.path = "../item".into(),
             1 => forged.artifacts[0].key = "different".into(),
-            2 => forged.artifacts[0].identity.inode ^= 1,
-            3 => forged.name = "../".into(),
-            _ => forged.container.device ^= 1,
+            2 => forged.artifacts[0].identity = other.artifacts[0].identity,
+            3 => forged.root = other.container,
+            _ => forged.container = other.container,
         }
         assert!(root.write_handle(&forged).is_err());
         assert!(root.reader(&forged, 0).is_err());
@@ -160,19 +165,16 @@ fn forged_keys_paths_and_objects_never_grant_handles() {
 }
 
 #[test]
-fn matching_device_and_inode_alone_do_not_prove_a_replacement_was_authorized() {
-    use std::os::unix::fs::MetadataExt;
-
+fn an_unmarked_replacement_never_inherits_the_original_token() {
     let (temp, root) = registered();
-    let mut manifest = root.prepare(&[payload("item")]).expect("prepare");
-    let path = temp.path().join(&manifest.name).join("item");
+    let manifest = root.prepare(&[payload("item")]).expect("prepare");
+    let path = temp.path().join(manifest.name()).join("item");
     fs::remove_file(&path).expect("unlink test target");
     fs::write(&path, b"unrelated").expect("unmarked file");
-    // Force the same comparison result as a filesystem reusing an inode.
-    let metadata = fs::metadata(&path).expect("object number");
-    manifest.artifacts[0].identity.inode = metadata.ino();
     assert!(root.reader(&manifest, 0).is_err());
     assert!(root.write_handle(&manifest).is_err());
-    assert!(root.drain(&manifest).is_err());
+    root.drain(&manifest)
+        .expect("exclusion does not require a trusted path")
+        .close();
     assert_eq!(fs::read(path).expect("untouched"), b"unrelated");
 }

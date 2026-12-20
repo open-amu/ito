@@ -39,37 +39,23 @@ pub fn targets() -> [Target; 2] {
 /// Transfer the pinned identities only after the attempt is durable.
 pub fn encode(manifest: &Manifest) -> String {
     format!(
-        "{} {} {} {} {} {}",
-        manifest.name,
-        manifest.root.device,
-        manifest.root.inode,
-        manifest.container.inode,
-        manifest.artifacts[0].identity.inode,
-        manifest.artifacts[1].identity.inode
+        "{} {} {} {}",
+        manifest.root.get(),
+        manifest.container.get(),
+        manifest.artifacts[0].identity.get(),
+        manifest.artifacts[1].identity.get()
     )
 }
 
 /// Reconstruct the trusted test protocol's exact object identities.
 pub fn decode(line: &str) -> Manifest {
     let mut parts = line.split_ascii_whitespace();
-    let name = parts.next().expect("container").to_owned();
-    let device = parts
-        .next()
-        .expect("volume")
-        .parse()
-        .expect("volume number");
-    let mut object = || FileIdentity {
-        device,
-        inode: parts
-            .next()
-            .expect("object")
-            .parse()
-            .expect("object number"),
+    let mut object = || {
+        FileIdentity::new(parts.next().expect("token").parse().expect("number")).expect("nonzero")
     };
     let manifest = Manifest {
         root: object(),
         container: object(),
-        name,
         artifacts: targets()
             .into_iter()
             .map(|target| Artifact {

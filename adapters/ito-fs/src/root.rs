@@ -29,7 +29,9 @@ pub struct Root {
 impl Root {
     /// Register an existing absolute directory. First registration requires an
     /// empty, locally owned directory without group or other write permissions.
-    /// Requires local advisory locks and extended attributes. Retry Busy
+    /// Requires local advisory locks, extended attributes and a stable
+    /// filesystem UUID. On Linux choose XFS, ext4 or Btrfs with the required
+    /// descriptor queries. Unsupported roots return Unavailable. Retry Busy
     /// after the other host closes. Leave unexpected or partial seals intact
     /// for inspection. Closing preserves the original profile's ownership.
     pub fn register(path: &Path, profile: ProfileId) -> Result<Self> {
@@ -54,6 +56,7 @@ pub(super) struct Anchor {
     lineage: Lineage,
     profile: ProfileId,
     seal: File,
+    token: FileIdentity,
 }
 
 impl Anchor {
@@ -64,18 +67,24 @@ impl Anchor {
     fn open(lineage: Lineage, profile: ProfileId) -> Result<Arc<Self>> {
         let root = lineage.verified_root()?;
         check_private(root, identity(root)?.device)?;
-        let seal = owner::verify(root, profile)?;
+        let token = stamp::root_token(root)?;
+        let seal = owner::verify(root, profile, token)?;
         Ok(Arc::new(Self {
             lineage,
             profile,
             seal,
+            token,
         }))
+    }
+
+    pub(super) fn token(&self) -> FileIdentity {
+        self.token
     }
 
     pub(super) fn verified_root(&self) -> Result<&File> {
         let root = self.lineage.verified_root()?;
         check_private(root, identity(root)?.device)?;
-        owner::recheck(root, self.profile, &self.seal)?;
+        owner::recheck(root, self.profile, &self.seal, self.token)?;
         Ok(root)
     }
 }
@@ -90,7 +99,8 @@ impl FileRoot for Root {
     }
 
     fn identity(&self) -> Result<FileIdentity> {
-        identity(self.anchor.verified_root()?)
+        self.anchor.verified_root()?;
+        Ok(self.anchor.token())
     }
 
     fn check_targets(&self, targets: &[Target]) -> Result<()> {

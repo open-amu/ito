@@ -3,7 +3,7 @@
 
 use std::{ffi::OsStr, fs::File, os::unix::fs::MetadataExt};
 
-use ito_ports::{files::FileIdentity, store::StoreFailure};
+use ito_ports::store::StoreFailure;
 use rustix::{
     fs::{AtFlags, FileType, Mode, OFlags, mkdirat, openat, statat},
     io::Errno,
@@ -33,9 +33,16 @@ pub(super) fn failure(error: Errno) -> StoreFailure {
     }
 }
 
-pub(super) fn identity(file: &File) -> Result<FileIdentity> {
+/// Valid only while pinned on this mount. Never serialize this pair.
+#[derive(Clone, Copy, Eq, PartialEq)]
+pub(super) struct Object {
+    pub(super) device: u64,
+    pub(super) inode: u64,
+}
+
+pub(super) fn identity(file: &File) -> Result<Object> {
     let metadata = file.metadata().map_err(|_| StoreFailure::Unavailable)?;
-    Ok(FileIdentity {
+    Ok(Object {
         device: metadata.dev(),
         inode: metadata.ino(),
     })
@@ -43,6 +50,10 @@ pub(super) fn identity(file: &File) -> Result<FileIdentity> {
 
 pub(super) fn check_private(file: &File, device: u64) -> Result<()> {
     let metadata = file.metadata().map_err(|_| StoreFailure::Unavailable)?;
+    validate(&metadata, device)
+}
+
+fn validate(metadata: &std::fs::Metadata, device: u64) -> Result<()> {
     if metadata.uid() != geteuid().as_raw()
         || metadata.mode() & 0o022 != 0
         || metadata.dev() != device
@@ -53,9 +64,10 @@ pub(super) fn check_private(file: &File, device: u64) -> Result<()> {
     Ok(())
 }
 
-pub(super) fn check_identity(file: &File, expected: FileIdentity) -> Result<()> {
-    check_private(file, expected.device)?;
-    if identity(file)? != expected {
+pub(super) fn check_identity(file: &File, expected: Object) -> Result<()> {
+    let metadata = file.metadata().map_err(|_| StoreFailure::Unavailable)?;
+    validate(&metadata, expected.device)?;
+    if metadata.ino() != expected.inode {
         return Err(StoreFailure::Unauthorized);
     }
     Ok(())

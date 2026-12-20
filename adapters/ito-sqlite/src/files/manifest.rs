@@ -31,14 +31,18 @@ fn decode(kind: &str) -> Result<FileKind> {
 pub(crate) fn insert(db: &Connection, execution: ExecutionId, manifest: &Manifest) -> Result<()> {
     manifest.check().map_err(|_| StoreError::InvalidPlan)?;
     db.execute(
-        "INSERT INTO file_manifests(execution_id,root_device,root_inode,container_inode,token,file_count)
-         VALUES(?1,?2,?3,?4,?5,?6)",
-        params![execution.get(),manifest.root.device.to_be_bytes(),manifest.root.inode.to_be_bytes(),
-        manifest.container.inode.to_be_bytes(),manifest.name,manifest.artifacts.len()]
+        "INSERT INTO file_manifests(execution_id,root_token,container_token,file_count)
+         VALUES(?1,?2,?3,?4)",
+        params![
+            execution.get(),
+            manifest.root.get().to_be_bytes(),
+            manifest.container.get().to_be_bytes(),
+            manifest.artifacts.len()
+        ],
     )?;
     let mut insert = db.prepare(
-        "INSERT INTO artifacts(execution_id,ordinal,path,comparison_key,kind,device,inode)
-                VALUES(?1,?2,?3,?4,?5,?6,?7)",
+        "INSERT INTO artifacts(execution_id,ordinal,path,comparison_key,kind,file_token)
+                VALUES(?1,?2,?3,?4,?5,?6)",
     )?;
     for (ordinal, file) in manifest.artifacts.iter().enumerate() {
         insert.execute(params![
@@ -47,43 +51,36 @@ pub(crate) fn insert(db: &Connection, execution: ExecutionId, manifest: &Manifes
             file.target.path,
             file.key,
             encode(file.target.kind),
-            file.identity.device.to_be_bytes(),
-            file.identity.inode.to_be_bytes()
+            file.identity.get().to_be_bytes()
         ])?;
     }
     db.execute(
-        "INSERT INTO file_claims(execution_id,ordinal,device,inode)
-         SELECT execution_id,ordinal,device,inode FROM artifacts WHERE execution_id=?1",
+        "INSERT INTO file_claims(execution_id,ordinal,file_token,container_token)
+         SELECT execution_id,ordinal,file_token,container_token
+         FROM artifacts JOIN file_manifests USING(execution_id) WHERE execution_id=?1",
         [execution.get()],
     )?;
     check_held(db, execution, manifest)
 }
 
+fn token(bytes: [u8; 16]) -> Result<FileIdentity> {
+    FileIdentity::new(u128::from_be_bytes(bytes)).ok_or(StoreError::Corrupt)
+}
+
 pub(super) fn load(db: &Connection, execution: ExecutionId) -> Result<Option<Manifest>> {
     let row = db
         .query_row(
-            "SELECT root_device,root_inode,container_inode,token,file_count FROM file_manifests
-         WHERE execution_id=?1",
+            "SELECT root_token,container_token,file_count FROM file_manifests
+             WHERE execution_id=?1",
             [execution.get()],
-            |r| {
-                let device = u64::from_be_bytes(r.get(0)?);
-                let root = FileIdentity {
-                    device,
-                    inode: u64::from_be_bytes(r.get(1)?),
-                };
-                let container = FileIdentity {
-                    device,
-                    inode: u64::from_be_bytes(r.get(2)?),
-                };
-                Ok((root, container, r.get(3)?, r.get::<_, usize>(4)?))
-            },
+            |r| Ok((r.get(0)?, r.get(1)?, r.get::<_, usize>(2)?)),
         )
         .optional()?;
-    let Some((root, container, name, count)) = row else {
+    let Some((root, container, count)) = row else {
         return Ok(None);
     };
     let mut query = db.prepare(
-        "SELECT ordinal,path,comparison_key,kind,device,inode
+        "SELECT ordinal,path,comparison_key,kind,file_token
         FROM artifacts WHERE execution_id=?1 ORDER BY ordinal",
     )?;
     let mut rows = query.query([execution.get()])?;
@@ -98,19 +95,15 @@ pub(super) fn load(db: &Connection, execution: ExecutionId) -> Result<Option<Man
                 kind: decode(&row.get::<_, String>(3)?)?,
             },
             key: row.get(2)?,
-            identity: FileIdentity {
-                device: u64::from_be_bytes(row.get(4)?),
-                inode: u64::from_be_bytes(row.get(5)?),
-            },
+            identity: token(row.get(4)?)?,
         });
     }
     if artifacts.len() != count {
         return Err(StoreError::Corrupt);
     }
     let manifest = Manifest {
-        root,
-        container,
-        name,
+        root: token(root)?,
+        container: token(container)?,
         artifacts,
     };
     manifest.check().map_err(|_| StoreError::Corrupt)?;
@@ -130,7 +123,8 @@ pub(crate) fn check_held(
 
 pub(super) fn check_count(db: &Connection, execution: ExecutionId, expected: usize) -> Result<()> {
     let count: usize = db.query_row(
-        "SELECT count(*) FROM file_claims JOIN artifacts USING(execution_id,ordinal,device,inode)
+        "SELECT count(*) FROM file_claims JOIN artifacts USING(execution_id,ordinal,file_token)
+         JOIN file_manifests USING(execution_id,container_token)
          WHERE execution_id=?1",
         [execution.get()],
         |r| r.get(0),

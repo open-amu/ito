@@ -27,7 +27,8 @@ fn replays_include_root_order_spelling_roles_and_managed_mode() {
     assert_eq!(host.files(&other).create(request, &targets()), conflict);
     assert_eq!(db.totals(), Totals::created(1));
     assert_eq!(counts(&db), (1, 2, 2));
-    assert_eq!(fs::read_dir(dir.path()).expect("root").count(), 2);
+    // Owner seal, a single group lock and a single container.
+    assert_eq!(fs::read_dir(dir.path()).expect("root").count(), 3);
     remove(&host, client, first);
     assert_eq!(host.recovery(&Offline).release(first.task), Ok(false));
     assert_eq!(files.release(first.task), Ok(true));
@@ -40,8 +41,8 @@ fn replays_include_root_order_spelling_roles_and_managed_mode() {
         .store
         .manifest(host.history, next.task)
         .expect("new directory");
-    assert_ne!(original.name, fresh.name);
-    assert!(dir.path().join(original.name).exists());
+    assert_ne!(original.name(), fresh.name());
+    assert!(dir.path().join(original.name()).exists());
     let plain = client.create(4, 5, 6);
     host.service.submit(plain).expect("plain task");
     assert_eq!(files.create(plain, &targets()), conflict);

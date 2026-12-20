@@ -4,7 +4,7 @@
 use std::fs::File;
 
 use ito_ports::{
-    files::{FileKind, Target},
+    files::{Artifact, FileIdentity, FileKind},
     store::StoreFailure,
 };
 use rustix::{
@@ -12,7 +12,10 @@ use rustix::{
     io::Errno,
 };
 
-use crate::{Result, object::failure};
+use crate::{
+    Result,
+    object::{failure, identity},
+};
 
 #[cfg(test)]
 mod tests;
@@ -38,10 +41,43 @@ fn check_probe(result: rustix::io::Result<usize>) -> Result<()> {
     }
 }
 
+pub(super) fn issue() -> Result<FileIdentity> {
+    let mut bytes = [0; 16];
+    getrandom::fill(&mut bytes).map_err(|_| StoreFailure::Unavailable)?;
+    FileIdentity::new(u128::from_be_bytes(bytes)).ok_or(StoreFailure::Unavailable)
+}
+
+const ROOT: &str = "user.ito.root.v1";
+
+pub(super) fn mark_root(root: &File) -> Result<()> {
+    fsetxattr(
+        root,
+        ROOT,
+        &issue()?.get().to_be_bytes(),
+        XattrFlags::CREATE,
+    )
+    .map_err(failure)
+}
+
+pub(super) fn root_token(root: &File) -> Result<FileIdentity> {
+    let mut bytes = [0; 16];
+    let length =
+        fgetxattr(root, ROOT, bytes.as_mut_slice()).map_err(|_| StoreFailure::Unauthorized)?;
+    if length != bytes.len() {
+        return Err(StoreFailure::Unauthorized);
+    }
+    FileIdentity::new(u128::from_be_bytes(bytes)).ok_or(StoreFailure::Unauthorized)
+}
+
 pub(super) struct Stamp(String);
 
 impl Stamp {
-    pub(super) fn new(token: &str, total: usize, index: usize, target: &Target) -> Self {
+    pub(super) fn container(root: FileIdentity, name: &str) -> Self {
+        Self(format!("container/{:032x}/{name}", root.get()))
+    }
+
+    pub(super) fn artifact(token: &str, total: usize, index: usize, artifact: &Artifact) -> Self {
+        let target = &artifact.target;
         let kind = match target.kind {
             FileKind::Payload => "payload",
             FileKind::Boundary => "boundary",
@@ -49,19 +85,36 @@ impl Stamp {
             FileKind::Control => "control",
             FileKind::Hidden => "hidden",
         };
-        Self(format!("{token}/{total}/{index}/{kind}/{}", target.path))
+        Self(format!(
+            "{token}/{total}/{index}/{kind}/{:032x}/{}",
+            artifact.identity.get(),
+            target.path
+        ))
+    }
+
+    pub(super) fn bytes(&self) -> &[u8] {
+        self.0.as_bytes()
+    }
+
+    // A copied stamp must also belong to this object. The inode is an
+    // additional rejection check, never a source of authority on its own.
+    fn bound(&self, file: &File) -> Result<Vec<u8>> {
+        let mut bytes = identity(file)?.inode.to_be_bytes().to_vec();
+        bytes.extend(self.bytes());
+        Ok(bytes)
     }
 
     pub(super) fn install(&self, file: &File) -> Result<()> {
-        fsetxattr(file, ATTRIBUTE, self.0.as_bytes(), XattrFlags::CREATE).map_err(failure)?;
+        fsetxattr(file, ATTRIBUTE, &self.bound(file)?, XattrFlags::CREATE).map_err(failure)?;
         self.verify(file)
     }
 
     pub(super) fn verify(&self, file: &File) -> Result<()> {
-        let mut bytes = vec![0; self.0.len()];
+        let expected = self.bound(file)?;
+        let mut bytes = vec![0; expected.len()];
         let length = fgetxattr(file, ATTRIBUTE, bytes.as_mut_slice())
             .map_err(|_| StoreFailure::Unauthorized)?;
-        if length != bytes.len() || bytes != self.0.as_bytes() {
+        if length != bytes.len() || bytes != expected {
             return Err(StoreFailure::Unauthorized);
         }
         Ok(())

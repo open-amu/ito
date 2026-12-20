@@ -2,28 +2,26 @@
 //! its shared drain lock for the entire lifetime of a read lease.
 
 use std::{
-    fs::File,
     io::{self, Read},
     sync::Arc,
 };
 
 use ito_ports::{
-    files::{Artifact, FileKind, Manifest},
+    files::{FileKind, Manifest, ReadHandle},
     store::StoreFailure,
 };
 
 use crate::{
     Result,
     container::{Access, Container},
+    pin::Pin,
     root::Anchor,
 };
 
 /// A non-clonable read-only payload handle. Drop ends the lease.
 #[must_use]
 pub struct Reader {
-    file: File,
-    artifact: Artifact,
-    index: usize,
+    file: Pin,
     container: Container,
 }
 
@@ -37,25 +35,25 @@ impl Reader {
             return Err(StoreFailure::Unauthorized);
         }
         let container = Container::open(anchor, manifest, Access::Read)?;
-        let file = container.pin(index, artifact, Access::Read)?;
+        let file = Pin::open(&container, index, artifact, Access::Read)?;
         container.check()?;
-        Ok(Self {
-            file,
-            artifact: artifact.clone(),
-            index,
-            container,
-        })
+        Ok(Self { file, container })
     }
 
-    /// Close the handle and release its shared lock.
-    pub fn close(self) {}
+    /// Audit this descriptor and its path before releasing the group lock.
+    pub fn close(self) -> Result<()> {
+        self.file.verify(&self.container)
+    }
+}
+
+impl ReadHandle for Reader {
+    fn close(self) -> Result<()> {
+        self.close()
+    }
 }
 
 impl Read for Reader {
     fn read(&mut self, buffer: &mut [u8]) -> io::Result<usize> {
-        self.container
-            .verify(self.index, &self.artifact, &self.file)
-            .map_err(|_| io::ErrorKind::PermissionDenied)?;
-        self.file.read(buffer)
+        self.file.read(&self.container, buffer)
     }
 }

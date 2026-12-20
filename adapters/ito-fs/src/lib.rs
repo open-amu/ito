@@ -20,8 +20,10 @@
 #![cfg(any(target_os = "linux", target_os = "macos"))]
 
 mod container;
+mod guard;
 mod manifest;
 mod object;
+mod pin;
 mod reader;
 mod root;
 mod stamp;
@@ -29,4 +31,4 @@ mod write_handle;
 
 type Result<T> = std::result::Result<T, ito_ports::store::StoreFailure>;
 
-pub use {container::Drain, reader::Reader, root::Root, write_handle::WriteHandle};
+pub use {guard::Drain, reader::Reader, root::Root, write_handle::WriteHandle};

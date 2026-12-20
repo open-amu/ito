@@ -26,7 +26,7 @@ pub(crate) fn group_bytes(count: usize) -> Result<usize, StoreFailure> {
     }
     count
         .checked_mul(size_of::<Artifact>() + MAX_KEY_BYTES + MAX_PATH_BYTES)
-        .and_then(|bytes| bytes.checked_add(size_of::<Manifest>() + 32))
+        .and_then(|bytes| bytes.checked_add(size_of::<Manifest>()))
         .ok_or(StoreFailure::OutOfRange)
 }
 
@@ -111,7 +111,7 @@ impl<'a, S: FileStore, F: FileRoot> Files<'a, S, F> {
     }
 
     /// Release one removed execution without deleting its files. One profile
-    /// owns one workspace for up to MAX_TARGETS pinned drain handles. A
+    /// owns one workspace for one exclusive group lock. A
     /// competing release gets Busy. The slot drops after commit. Retry after
     /// reader close or driver drain. A busy lock is never evidence of closure.
     pub fn release(&self, task: TaskId) -> Result<bool, WorkerError> {

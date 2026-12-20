@@ -113,8 +113,8 @@ fn moving_an_ancestor_or_replacing_the_owner_invalidates_live_handles() {
     fs::create_dir_all(&path).expect("replacement");
     assert!(root.identity().is_err());
     assert!(writer.write_all(0, b"never").is_err());
-    assert!(!path.join(&manifest.name).exists());
-    let original = moved.join("root").join(&manifest.name).join("item");
+    assert!(!path.join(manifest.name()).exists());
+    let original = moved.join("root").join(manifest.name()).join("item");
     assert_eq!(fs::read(original).expect("untouched"), b"");
 }
 

@@ -28,7 +28,7 @@ fn drain_requires_every_reader_and_writer_and_excludes_new_leases() {
     writer.close().expect("sync files");
 
     let restarted = Root::register(temp.path(), profile(1)).expect("new host");
-    first.close();
+    first.close().expect("final audit");
     assert_eq!(restarted.drain(&manifest).err(), Some(StoreFailure::Busy));
     let mut text = String::new();
     second
@@ -51,7 +51,11 @@ fn drain_requires_every_reader_and_writer_and_excludes_new_leases() {
         Some(StoreFailure::Busy)
     );
     drop(proof);
-    restarted.reader(&manifest, 1).expect("unlocked").close();
+    restarted
+        .reader(&manifest, 1)
+        .expect("unlocked")
+        .close()
+        .expect("audit");
 }
 
 #[test]
@@ -82,7 +86,10 @@ fn all_auxiliary_files_are_writable_but_only_payload_can_be_leased() {
         writer.write_all(index, b"valid").expect("write target");
     }
     writer.close().expect("close");
-    root.reader(&manifest, 0).expect("payload").close();
+    root.reader(&manifest, 0)
+        .expect("payload")
+        .close()
+        .expect("audit");
     for index in 1..targets.len() {
         assert_eq!(
             root.reader(&manifest, index).err(),

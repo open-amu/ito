@@ -125,6 +125,7 @@ version = "0.1.0"
 dependencies = [
  "getrandom",
  "ito-ports",
+ "ito-volume-sys",
  "rustix",
  "unicode-normalization",
 ]
@@ -153,6 +154,14 @@ dependencies = [
  "ito-ports",
  "rusqlite",
  "tempfile",
+]
+
+[[package]]
+name = "ito-volume-sys"
+version = "0.1.0"
+dependencies = [
+ "libc",
+ "rustix",
 ]
 
 [[package]]
