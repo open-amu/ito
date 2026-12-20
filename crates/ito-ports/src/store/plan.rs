@@ -1,7 +1,8 @@
 use super::{Claim, Write};
 use crate::service::{Assignment, Create, Remove};
 use ito_domain::{
-    Binding, CreateAttempt, CreateOutcome, CreateRejection, NonExecution, Task, TransitionError,
+    Binding, BindingId, CreateAttempt, CreateOutcome, CreateRejection, Creation, NonExecution,
+    Task, TransitionError,
 };
 
 /// A checked transition paired with the exact snapshot used to compute it.
@@ -106,6 +107,21 @@ impl CommitPlan {
             .map(|(next, action)| Self::update(current, next, Write::Quarantine(action))))
     }
 
+    /// Freeze an older writer without losing the latest attempt. The write
+    /// transaction must verify that this delivery had proof of non-execution.
+    pub fn historical_writer(
+        current: &Task,
+        binding: Binding,
+    ) -> Result<Option<Self>, TransitionError> {
+        Ok(current.historical_writer(binding)?.map(|next| {
+            Self::update(
+                current,
+                next,
+                Write::HistoricalWriter(binding, current.desired()),
+            )
+        }))
+    }
+
     fn update(current: &Task, next: Task, write: Write) -> Self {
         Self {
             expected: Some(current.clone()),
@@ -127,6 +143,41 @@ impl CommitPlan {
     /// Required atomic writes accompanying the projection.
     pub fn write(&self) -> Write {
         self.write.clone()
+    }
+
+    /// Ensure these binding lifetimes have a stop in the same transaction.
+    /// An existing or completed stop must not be queued again.
+    pub fn stop_targets(&self) -> impl Iterator<Item = BindingId> + '_ {
+        let older = match self.write {
+            Write::Remove(..) => self.next.historical_writers(),
+            _ => &[],
+        };
+        self.write
+            .stop_targets()
+            .iter()
+            .copied()
+            .chain(older.iter().map(|b| b.id))
+    }
+
+    /// Keep one lookup per delivery. A historical conflict also requires
+    /// inventory of any potential writer from the newer, still current delivery.
+    pub fn reconciliation_keys(&self) -> impl Iterator<Item = CreateAttempt> + '_ {
+        let latest = match (&self.write, self.next.creation()) {
+            (
+                Write::HistoricalWriter(..),
+                Creation::Dispatching(number)
+                | Creation::Uncertain(number)
+                | Creation::Bound(number, _)
+                | Creation::Quarantined {
+                    attempt: number, ..
+                },
+            ) => Some(CreateAttempt {
+                execution: self.next.execution(),
+                number,
+            }),
+            _ => None,
+        };
+        self.write.reconciliation_key().into_iter().chain(latest)
     }
 
     /// Required ownership of the output named by the proposed projection.

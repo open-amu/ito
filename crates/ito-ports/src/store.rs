@@ -1,12 +1,14 @@
 //! Atomic write proposals. No proposal is a receipt or permission to call a driver.
 
+mod acceptance;
 mod plan;
 
 use ito_domain::{
-    BindingAction, BindingId, CreateAttempt, CreateRejection, Execution, NonExecution, OutputId,
-    QuarantineAction, Removal, RequestId, Task,
+    Binding, BindingAction, BindingId, CreateAttempt, CreateRejection, Desired, Execution,
+    NonExecution, OutputId, QuarantineAction, Removal, RequestId, Task,
 };
 
+pub use acceptance::{AcceptanceStore, Admission, StoreFailure};
 pub use plan::CommitPlan;
 
 /// Output ownership read in the same snapshot as the task.
@@ -56,11 +58,14 @@ pub enum Write {
     /// Persist the conflict and all verified writers, retain the claim and
     /// commit the read-only inventory and any required stops together.
     Quarantine(QuarantineAction),
+    /// Corroborate an older delivery's absence proof against durable history
+    /// before recording the contradictory writer. Keep the newer action intact.
+    HistoricalWriter(Binding, Desired),
 }
 
 impl Write {
-    /// Ensure one stop per execution and binding lifetime in this transaction.
-    /// An existing or completed stop must not be queued again.
+    /// Stops specified by this individual write. Adapters must use
+    /// [`CommitPlan::stop_targets`] to also include earlier deliveries on removal.
     pub fn stop_targets(&self) -> &[BindingId] {
         match self {
             Self::Bind(BindingAction::Stop(id)) | Self::Remove(_, Removal::Stop(id)) => {
@@ -69,6 +74,8 @@ impl Write {
             Self::Quarantine(action) | Self::Remove(_, Removal::Quarantine(action)) => {
                 action.stop_targets()
             }
+            Self::HistoricalWriter(binding, Desired::Removed) => core::slice::from_ref(&binding.id),
+            Self::HistoricalWriter(_, Desired::Run) => &[],
             Self::Create(_)
             | Self::Remove(
                 _,
@@ -82,8 +89,8 @@ impl Write {
         }
     }
 
-    /// Keep one lookup per delivery, regardless of timeout and removal order.
-    /// Registering the same key alone must not reactivate a suspended inventory.
+    /// Lookup for this individual write. [`CommitPlan::reconciliation_keys`] also
+    /// includes the current delivery when an older writer appears.
     pub fn reconciliation_key(&self) -> Option<CreateAttempt> {
         match self {
             Self::Remove(_, Removal::Reconcile(attempt)) | Self::Reconcile(attempt) => {
@@ -92,6 +99,7 @@ impl Write {
             Self::Quarantine(action) | Self::Remove(_, Removal::Quarantine(action)) => {
                 Some(action.attempt)
             }
+            Self::HistoricalWriter(binding, _) => Some(binding.attempt),
             Self::Create(_)
             | Self::Remove(
                 _,

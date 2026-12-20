@@ -32,3 +32,26 @@ pub struct Remove {
     /// Control version observed by the caller.
     pub expected: ControlVersion,
 }
+
+mod request;
+
+pub use request::{
+    Authorization, Command, History, OperationId, PrincipalId, ProfileId, Receipt, Request, Scope,
+    StoreEpoch, WindowId,
+};
+
+/// Synchronous local service. A lost reply can be resolved by querying the
+/// receipt or repeating the identical request, including its original window.
+pub trait EngineService {
+    /// Planning, authorization or persistence failure.
+    type Error: core::error::Error;
+
+    /// Return the original receipt on replay, or accept atomically.
+    fn submit(&self, request: Request) -> Result<Receipt, Self::Error>;
+
+    /// Look up acceptance under current authorization, including after expiry.
+    fn receipt(&self, scope: Scope, request: RequestId) -> Result<Option<Receipt>, Self::Error>;
+
+    /// Read an owned projection visible to this caller.
+    fn task(&self, scope: Scope, task: TaskId) -> Result<Option<ito_domain::Task>, Self::Error>;
+}
