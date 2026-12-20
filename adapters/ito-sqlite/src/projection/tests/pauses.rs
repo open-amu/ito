@@ -23,7 +23,6 @@ fn pending_pause(db: &Connection) -> (Task, Binding) {
 }
 
 #[test]
-#[ignore = "Run explicitly against the original reader before enforcing observation counts"]
 fn a_forged_pause_cannot_silence_a_pending_control() {
     let db = fixture();
     let (pending, writer) = pending_pause(&db);
@@ -62,7 +61,6 @@ fn a_verified_survey_can_confirm_pause_without_a_local_control_reply() {
 }
 
 #[test]
-#[ignore = "Run explicitly before enforcing the pause observation baseline"]
 fn erasing_a_confirmed_pause_requires_an_observed_resume() {
     let db = fixture();
     let (pending, writer) = pending_pause(&db);

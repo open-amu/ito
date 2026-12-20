@@ -49,12 +49,33 @@ impl Writers {
         })
     }
 
-    // Reconstruction validates identities even if the snapshot is inherited
-    // and its observations cannot yet be trusted.
-    pub(in crate::task) fn replace_paused(
+    pub(in crate::task) fn rebuild_pauses(
         &mut self,
+        verified_cycles: u64,
+        pause_changes: u64,
         paused: &[Binding],
     ) -> Result<(), TransitionError> {
+        if pause_changes > 0 && self.is_empty() {
+            return Err(TransitionError::NotReady);
+        }
+        // Before the first complete survey every writer starts running.
+        // Each observation flips one bit. Each pause no longer present must
+        // therefore pair with a resume. A survey can replace the entire set.
+        if verified_cycles == 0 {
+            let count = u64::try_from(paused.len()).map_err(|_| TransitionError::NotReady)?;
+            let paired = pause_changes
+                .checked_sub(count)
+                .ok_or(TransitionError::NotReady)?;
+            if !paired.is_multiple_of(2) {
+                return Err(TransitionError::NotReady);
+            }
+        }
+        self.replace_paused(paused)
+    }
+
+    // Reconstruction validates identities even if the snapshot is inherited
+    // and its observations cannot yet be trusted.
+    pub(super) fn replace_paused(&mut self, paused: &[Binding]) -> Result<(), TransitionError> {
         let mut ids = Vec::with_capacity(paused.len());
         for &binding in paused {
             if !self.contains(binding) {

@@ -177,3 +177,47 @@ fn a_new_discovery_breaks_aggregate_pause_and_a_survey_replaces_hidden_observati
     assert_eq!(verified.binding_action(current), Some(ControlEffect::Pause));
     assert_eq!(verified.verify_restore(&[]), Err(NotReady));
 }
+
+#[test]
+fn rebuilding_pause_observations_counts_each_lifetime_until_a_survey_replaces_them() {
+    let (sent, previous, current) = successor();
+    let combined = sent
+        .bind(current)
+        .expect("bind")
+        .0
+        .historical_writer(previous)
+        .expect("historical")
+        .expect("writer");
+    let writers = [previous, current];
+    for (changes, paused) in [(0, &writers[..]), (1, &writers[..]), (2, &writers[..1])] {
+        assert_eq!(
+            combined.clone().rebuild_progress(0, changes, paused, false),
+            Err(NotReady)
+        );
+    }
+    let paused = combined
+        .observed_pause(current, true)
+        .expect("first")
+        .observed_pause(previous, true)
+        .expect("second");
+    assert_eq!(
+        combined.clone().rebuild_progress(0, 2, &writers, false),
+        Ok(paused.clone())
+    );
+    let resumed = paused.observed_pause(current, false).expect("one resume");
+    assert_eq!(
+        combined
+            .clone()
+            .rebuild_progress(0, 3, &writers[..1], false),
+        Ok(resumed)
+    );
+    let surveyed = combined
+        .freeze_after_restore()
+        .expect("hold")
+        .verify_restore(&writers)
+        .expect("survey");
+    assert_eq!(
+        combined.rebuild_progress(1, 0, &writers, false),
+        Ok(surveyed)
+    );
+}

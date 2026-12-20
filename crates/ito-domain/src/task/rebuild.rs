@@ -83,16 +83,14 @@ impl Task {
         paused: &[Binding],
         released: bool,
     ) -> Result<Self, TransitionError> {
-        if pause_changes > 0 && self.writers.is_empty() {
-            return Err(TransitionError::NotReady);
-        }
         self.revision = verified_cycles
             .checked_mul(2)
             .and_then(|offset| offset.checked_add(pause_changes))
             .and_then(|offset| offset.checked_add(self.revision.get()))
             .and_then(Revision::new)
             .ok_or(TransitionError::VersionExhausted)?;
-        self.writers.replace_paused(paused)?;
+        self.writers
+            .rebuild_pauses(verified_cycles, pause_changes, paused)?;
         if released {
             // A writer discovered later can contradict a previous release.
             // Retain the tombstone without taking a new owner's claim.

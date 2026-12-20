@@ -58,17 +58,29 @@ pub(super) fn record(db: &Connection, binding: Binding, sequence: i64) -> Result
 
 pub(super) fn rebuild(db: &Connection, mut task: Task, latest: CreateAttempt) -> Result<Task> {
     let mut query = db.prepare_cached(
-        "SELECT q.attempt, e.binding_id FROM quarantines q
-         JOIN evidence first ON first.evidence_id=q.recorded_id
-         JOIN evidence e ON e.execution_id=q.execution_id AND e.attempt=q.attempt
-         WHERE q.execution_id=?1 AND q.attempt < ?2 AND first.kind='not_applied'
-           AND e.kind='bound' AND e.source='projection' ORDER BY e.binding_id",
+        "SELECT q.attempt, e.binding_id,
+                a.was_uncertain=1 AND o.kind='create' AND o.last_attempt=?2
+                AND first.kind='not_applied' AND first.source='projection'
+         FROM quarantines q
+         LEFT JOIN attempts a USING (execution_id, attempt)
+         LEFT JOIN outbox o USING (execution_id, effect_id)
+         LEFT JOIN evidence first ON first.evidence_id=q.recorded_id
+             AND first.execution_id=q.execution_id AND first.attempt=q.attempt
+         LEFT JOIN evidence e ON e.execution_id=q.execution_id AND e.attempt=q.attempt
+             AND e.kind='bound' AND e.source='projection'
+         WHERE q.execution_id=?1 AND q.attempt < ?2 ORDER BY e.binding_id",
     )?;
     let mut rows = query.query([
         number(latest.execution.id.get())?,
         number(latest.number.get())?,
     ])?;
     while let Some(row) = rows.next()? {
+        // Filtering invalid proofs in SQL would silently drop the writer.
+        // Check the same retirement facts as record, including the original
+        // uncertainty, without one extra query per historical binding.
+        if row.get::<_, Option<bool>>(2)? != Some(true) {
+            return Err(StoreError::Corrupt);
+        }
         let binding = Binding {
             attempt: CreateAttempt {
                 number: decode(row.get(0)?, Attempt::new)?,

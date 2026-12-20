@@ -163,7 +163,6 @@ fn a_retired_writer_blocks_further_dispatch_even_after_the_latest_retry_is_retir
 }
 
 #[test]
-#[ignore = "Run explicitly before enforcing retirement proof checks during rebuild"]
 fn a_historical_conflict_cannot_outlive_its_verified_retirement_proof() {
     let db = fixture();
     let (first, original) = dispatch(&db, &initial(&db), 1);
