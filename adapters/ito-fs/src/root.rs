@@ -93,6 +93,10 @@ impl FileRoot for Root {
         identity(self.anchor.verified_root()?)
     }
 
+    fn check_targets(&self, targets: &[Target]) -> Result<()> {
+        manifest::preflight(targets).map(drop)
+    }
+
     fn prepare(&self, targets: &[Target]) -> Result<Manifest> {
         manifest::prepare(&self.anchor, targets)
     }

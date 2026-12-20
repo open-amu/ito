@@ -147,3 +147,47 @@ fn a_missing_member_of_a_live_group_is_corruption_on_read_and_reopen() {
     ));
     assert_eq!(counts(&db), (1, 2, 1));
 }
+
+#[test]
+fn name_limits_apply_to_spelling_not_to_expanded_comparison_keys() {
+    let (db, host, client, _dir, root) = setup();
+    let mut input = targets();
+    input[0].path = vec!["한".repeat(60); 3].join("/");
+    input[1].path = "é".repeat(127);
+    let request = client.create(1, 2, 3);
+    let receipt = host
+        .files(&root)
+        .create(request, &input)
+        .expect("valid raw spelling");
+    let manifest = host
+        .store
+        .manifest(host.history, receipt.task)
+        .expect("round trip");
+    assert!(manifest.artifacts[0].key.len() > 1024);
+    assert!(manifest.artifacts.iter().map(|a| &a.target).eq(&input));
+    assert_eq!(host.files(&root).create(request, &input), Ok(receipt));
+    root.write_handle(&manifest)
+        .expect("pin expanded names")
+        .close()
+        .expect("close");
+    assert_eq!(counts(&db), (1, 2, 2));
+}
+
+#[test]
+fn comparison_collisions_do_not_reserve_an_identity() {
+    let (db, host, client, _dir, root) = setup();
+    let mut input = targets();
+    input[1].path = "DATA/PAYLOAD".into();
+    assert!(
+        host.files(&root)
+            .create(client.create(1, 2, 3), &input)
+            .is_err()
+    );
+    let conn = Connection::open(db.path()).expect("inspect");
+    let reserved: usize = conn
+        .query_row("SELECT count(*) FROM identity_reservations", [], |r| {
+            r.get(0)
+        })
+        .expect("count");
+    assert_eq!(reserved, 0);
+}

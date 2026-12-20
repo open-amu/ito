@@ -23,7 +23,7 @@ fn key(path: &str) -> String {
     path.nfd().flat_map(char::to_lowercase).nfd().collect()
 }
 
-fn preflight(targets: &[Target]) -> Result<Vec<String>> {
+pub(super) fn preflight(targets: &[Target]) -> Result<Vec<String>> {
     if targets.len() > MAX_TARGETS {
         return Err(StoreFailure::OutOfRange);
     }

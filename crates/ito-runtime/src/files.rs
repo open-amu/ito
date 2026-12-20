@@ -9,7 +9,8 @@ use ito_ports::{
     acceptance::{Admission, Assignment, Command, Receipt, Request},
     clock::Clock,
     files::{
-        Artifact, DrainLease, FileRoot, FileStore, MAX_PATH_BYTES, MAX_TARGETS, Manifest, Target,
+        Artifact, DrainLease, FileRoot, FileStore, MAX_KEY_BYTES, MAX_PATH_BYTES, MAX_TARGETS,
+        Manifest, Target,
     },
     store::{CommitPlan, History, StoreFailure},
 };
@@ -24,7 +25,7 @@ pub(crate) fn group_bytes(count: usize) -> Result<usize, StoreFailure> {
         return Err(StoreFailure::OutOfRange);
     }
     count
-        .checked_mul(size_of::<Artifact>() + 2 * MAX_PATH_BYTES)
+        .checked_mul(size_of::<Artifact>() + MAX_KEY_BYTES + MAX_PATH_BYTES)
         .and_then(|bytes| bytes.checked_add(size_of::<Manifest>() + 32))
         .ok_or(StoreFailure::OutOfRange)
 }
@@ -79,6 +80,7 @@ impl<'a, S: FileStore, F: FileRoot> Files<'a, S, F> {
             &request,
             bytes.checked_mul(2).ok_or(StoreFailure::OutOfRange)?,
         )?;
+        self.root.check_targets(targets)?;
         let root = self.root.identity()?;
         let admission = self.store.prepare_files(request, root, targets.to_vec())?;
         let plan = match admission {

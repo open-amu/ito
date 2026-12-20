@@ -16,7 +16,7 @@ CREATE TABLE artifacts (
     execution_id INTEGER NOT NULL REFERENCES file_manifests,
     ordinal INTEGER NOT NULL CHECK(ordinal BETWEEN 0 AND 255),
     path TEXT NOT NULL CHECK(length(CAST(path AS BLOB)) BETWEEN 1 AND 1024),
-    comparison_key TEXT NOT NULL CHECK(length(CAST(comparison_key AS BLOB)) BETWEEN 1 AND 1024),
+    comparison_key TEXT NOT NULL CHECK(length(CAST(comparison_key AS BLOB)) BETWEEN 1 AND 4096),
     kind TEXT NOT NULL CHECK(kind IN ('payload','boundary','temporary','control','hidden')),
     device BLOB NOT NULL CHECK(length(device)=8),
     inode BLOB NOT NULL CHECK(length(inode)=8),

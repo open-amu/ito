@@ -14,7 +14,6 @@ fn invalid_names_and_collisions_fail_before_allocating_a_container() {
     let count = || fs::read_dir(temp.path()).expect("root contents").count();
     let initial = count();
     let long = "a".repeat(MAX_COMPONENT_BYTES + 1);
-    let expanded = "é".repeat(MAX_COMPONENT_BYTES / 2);
     for path in [
         "",
         ".",
@@ -37,7 +36,6 @@ fn invalid_names_and_collisions_fail_before_allocating_a_container() {
         "a\0b",
         "line\nfeed",
         &long,
-        &expanded,
     ] {
         assert!(
             root.prepare(&[payload("legitimate"), payload(path)])

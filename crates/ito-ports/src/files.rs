@@ -10,8 +10,8 @@ pub use store::{FileStore, ManagedDriver};
 
 use crate::store::{ProfileId, StoreFailure};
 pub use manifest::{
-    Artifact, FileIdentity, FileKind, MAX_COMPONENT_BYTES, MAX_DEPTH, MAX_PATH_BYTES, MAX_TARGETS,
-    Manifest, Target, check_keys,
+    Artifact, FileIdentity, FileKind, MAX_COMPONENT_BYTES, MAX_DEPTH, MAX_KEY_BYTES,
+    MAX_PATH_BYTES, MAX_TARGETS, Manifest, Target, check_keys,
 };
 
 /// A profile-bound, locked directory. The host keeps it open while admitting
@@ -28,6 +28,9 @@ pub trait FileRoot {
     fn profile(&self) -> ProfileId;
     /// Revalidate the registered object before accepting new work.
     fn identity(&self) -> Result<FileIdentity, StoreFailure>;
+    /// Validate the whole set, including platform comparison keys, without
+    /// allocating any object or reserving a task identity.
+    fn check_targets(&self, targets: &[Target]) -> Result<(), StoreFailure>;
     /// Prepare a fresh private container without overwriting existing files.
     /// A failed acceptance grants no write access. Never reuse a failed container.
     fn prepare(&self, targets: &[Target]) -> Result<Manifest, StoreFailure>;

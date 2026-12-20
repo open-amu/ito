@@ -9,10 +9,13 @@ use crate::store::StoreFailure;
 pub const MAX_TARGETS: usize = 256;
 /// Maximum directory traversal including the final file.
 pub const MAX_DEPTH: usize = 32;
-/// UTF-8 byte budget for a relative path or its comparison key.
+/// UTF-8 byte budget for an original relative path.
 pub const MAX_PATH_BYTES: usize = 1024;
 /// UTF-8 byte budget for one name.
 pub const MAX_COMPONENT_BYTES: usize = 255;
+
+/// Independent storage budget for Unicode decomposition and case mapping.
+pub const MAX_KEY_BYTES: usize = 4 * MAX_PATH_BYTES;
 
 /// Physical identity within the authorized volume. Neither component is a path.
 #[derive(Clone, Copy, Debug, Eq, PartialEq, Ord, PartialOrd)]
@@ -75,18 +78,20 @@ pub struct Manifest {
 impl Target {
     /// Reject non-portable and traversing names before any I/O.
     pub fn check(&self) -> Result<(), StoreFailure> {
+        if self.path.len() > MAX_PATH_BYTES
+            || self.path.split('/').any(|c| c.len() > MAX_COMPONENT_BYTES)
+        {
+            return Err(StoreFailure::OutOfRange);
+        }
         check_path(&self.path)
     }
 }
 
 fn check_path(path: &str) -> Result<(), StoreFailure> {
-    if path.len() > MAX_PATH_BYTES || path.split('/').count() > MAX_DEPTH {
+    if path.len() > MAX_KEY_BYTES || path.split('/').count() > MAX_DEPTH {
         return Err(StoreFailure::OutOfRange);
     }
     for component in path.split('/') {
-        if component.len() > MAX_COMPONENT_BYTES {
-            return Err(StoreFailure::OutOfRange);
-        }
         if component.is_empty()
             || component.ends_with(['.', ' '])
             || component.contains(['\\', ':', '<', '>', '"', '|', '?', '*'])
@@ -138,6 +143,9 @@ impl Manifest {
             return Err(StoreFailure::InvalidPlan);
         }
         let mut objects = BTreeSet::from([self.root, self.container]);
+        for file in &self.artifacts {
+            file.target.check()?;
+        }
         check_keys_by(self.artifacts.iter().map(|a| a.target.path.as_str()))?;
         check_keys_by(self.artifacts.iter().map(|a| a.key.as_str()))?;
         for file in &self.artifacts {
