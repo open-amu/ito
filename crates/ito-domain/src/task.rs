@@ -2,15 +2,17 @@
 
 mod create;
 mod error;
+mod outcome;
 mod remove;
 
 use crate::{
-    ControlVersion, Execution, ExecutionId, Generation, OutputId, Revision, Session, SourceId,
-    TaskId,
+    Attempt, ControlVersion, Execution, ExecutionId, Generation, OutputId, Revision, Session,
+    SourceId, TaskId,
 };
 
 pub use create::{BindingAction, Creation};
 pub use error::TransitionError;
+pub use outcome::{CreateRejection, NonExecution, NonExecutionProof};
 pub use remove::Removal;
 
 /// Immutable business inputs for a managed download.
@@ -57,6 +59,8 @@ pub struct Task {
     revision: Revision,
     desired: Desired,
     creation: Creation,
+    // A return to Ready must never erase the delivery number already used.
+    last_unapplied: Option<Attempt>,
 }
 
 impl Task {
@@ -74,6 +78,7 @@ impl Task {
             revision: Revision::INITIAL,
             desired: Desired::Run,
             creation: Creation::Ready,
+            last_unapplied: None,
         }
     }
 

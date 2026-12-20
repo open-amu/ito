@@ -31,8 +31,11 @@ mod version;
 
 pub use execution::{Binding, CreateAttempt, Execution, Session};
 pub use id::{
-    Attempt, BindingId, ExecutionId, Generation, InstanceEpoch, InstanceId, OutputId, RequestId,
-    SourceId, TaskId,
+    Attempt, BindingId, ExecutionId, Generation, InstanceEpoch, InstanceId, OutputId,
+    RejectionCode, RequestId, SourceId, TaskId,
 };
-pub use task::{BindingAction, Creation, Desired, Download, Removal, Task, TransitionError};
+pub use task::{
+    BindingAction, CreateRejection, Creation, Desired, Download, NonExecution, NonExecutionProof,
+    Removal, Task, TransitionError,
+};
 pub use version::{ControlVersion, Revision};

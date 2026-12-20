@@ -46,6 +46,8 @@ identifiers! {
     Attempt,
     /// Internal binding lifetime, distinct from a reusable native ID.
     BindingId,
+    /// Stable, sanitized driver reason for a definitive rejection.
+    RejectionCode,
 }
 
 impl Generation {

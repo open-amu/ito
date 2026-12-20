@@ -15,6 +15,8 @@ pub enum PlanError {
     OwnershipUnverified,
     /// Two different bindings were attributed to a single delivery.
     ConflictingBinding,
+    /// A definitive outcome contradicts an already recorded result.
+    ConflictingOutcome,
     /// The proposed change violates a domain rule.
     Transition(TransitionError),
 }
@@ -33,6 +35,7 @@ impl fmt::Display for PlanError {
             Self::OutputOccupied => f.write_str("output already reserved"),
             Self::OwnershipUnverified => f.write_str("required ownership could not be verified"),
             Self::ConflictingBinding => f.write_str("conflicting bindings for one delivery"),
+            Self::ConflictingOutcome => f.write_str("incompatible outcomes for one delivery"),
             Self::Transition(error) => write!(f, "invalid transition: {error}"),
         }
     }

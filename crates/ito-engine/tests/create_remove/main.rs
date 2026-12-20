@@ -1,6 +1,7 @@
 //! Public engine behavior for competing plans. A winning plan replaces the
 //! snapshot. Every loser must be discarded and recomputed against the winner.
 
+mod outcomes;
 mod scenario;
 
 use ito_domain::{BindingAction, Creation, Desired, Removal, TransitionError};

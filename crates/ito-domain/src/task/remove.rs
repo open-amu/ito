@@ -10,6 +10,8 @@ pub enum Removal {
     Reconcile(CreateAttempt),
     /// Enqueue a stop for the verified binding, retaining its claim.
     Stop(BindingId),
+    /// A confirmed rejection left no create to cancel. Check other owners separately.
+    NoPendingCreate,
 }
 
 impl Task {
@@ -49,6 +51,7 @@ impl Task {
                 })
             }
             Creation::Bound(_, id) => Removal::Stop(id),
+            Creation::Rejected(..) => Removal::NoPendingCreate,
             Creation::Superseded => return Err(TransitionError::AlreadyRemoved),
         };
         Ok((next, obligation))

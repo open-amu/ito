@@ -2,7 +2,10 @@
 
 mod plan;
 
-use ito_domain::{BindingAction, CreateAttempt, Execution, OutputId, Removal, RequestId, Task};
+use ito_domain::{
+    BindingAction, CreateAttempt, CreateRejection, Execution, NonExecution, OutputId, Removal,
+    RequestId, Task,
+};
 
 pub use plan::CommitPlan;
 
@@ -46,6 +49,10 @@ pub enum Write {
     Reconcile(CreateAttempt),
     /// Record the verified binding and event, queuing a stop when required.
     Bind(BindingAction),
+    /// Persist a confirmed rejection and close any lookup for this attempt.
+    Reject(CreateRejection),
+    /// Save proof and retire the lookup. The next snapshot determines eligibility.
+    NotApplied(NonExecution),
 }
 
 impl Write {
@@ -57,9 +64,14 @@ impl Write {
                 Some(attempt)
             }
             Self::Create(_)
-            | Self::Remove(_, Removal::SupersedeCreate | Removal::Stop(_))
+            | Self::Remove(
+                _,
+                Removal::SupersedeCreate | Removal::Stop(_) | Removal::NoPendingCreate,
+            )
             | Self::Dispatch(_)
-            | Self::Bind(_) => None,
+            | Self::Bind(_)
+            | Self::Reject(_)
+            | Self::NotApplied(_) => None,
         }
     }
 }

@@ -20,7 +20,7 @@ pub enum TransitionError {
     AlreadyRemoved,
     /// The create action is no longer eligible for delivery.
     NotReady,
-    /// The evidence does not identify the outstanding delivery.
+    /// A delivery number was reused or evidence names the wrong attempt.
     UnexpectedAttempt,
     /// A new revision or control version cannot be represented.
     VersionExhausted,
@@ -39,7 +39,7 @@ impl fmt::Display for TransitionError {
             Self::StaleExecution => f.write_str("execution or backend session does not match"),
             Self::AlreadyRemoved => f.write_str("task already removed"),
             Self::NotReady => f.write_str("create is ineligible for delivery"),
-            Self::UnexpectedAttempt => f.write_str("no matching delivery in flight"),
+            Self::UnexpectedAttempt => f.write_str("unexpected create attempt"),
             Self::VersionExhausted => f.write_str("task version exhausted"),
         }
     }

@@ -1,6 +1,6 @@
 use super::{Claim, Write};
 use crate::service::{Assignment, Create, Remove};
-use ito_domain::{Binding, CreateAttempt, Task, TransitionError};
+use ito_domain::{Binding, CreateAttempt, CreateRejection, NonExecution, Task, TransitionError};
 
 /// A checked transition paired with the exact snapshot used to compute it.
 ///
@@ -79,6 +79,18 @@ impl CommitPlan {
     pub fn bind(current: &Task, binding: Binding) -> Result<Self, TransitionError> {
         let (next, action) = current.bind(binding)?;
         Ok(Self::update(current, next, Write::Bind(action)))
+    }
+
+    /// Close a rejected action without scheduling another delivery.
+    pub fn reject(current: &Task, rejection: CreateRejection) -> Result<Self, TransitionError> {
+        let next = current.reject_create(rejection)?;
+        Ok(Self::update(current, next, Write::Reject(rejection)))
+    }
+
+    /// Persist proof of non-execution together with the new action state.
+    pub fn not_applied(current: &Task, evidence: NonExecution) -> Result<Self, TransitionError> {
+        let next = current.confirm_non_execution(evidence)?;
+        Ok(Self::update(current, next, Write::NotApplied(evidence)))
     }
 
     fn update(current: &Task, next: Task, write: Write) -> Self {

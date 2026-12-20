@@ -1,7 +1,8 @@
 use super::*;
 use crate::fixtures::{REMOVE, binding, dispatched, ready};
 use ito_domain::{
-    Attempt, BindingAction, BindingId, ExecutionId, Generation, InstanceEpoch, InstanceId, TaskId,
+    Attempt, Binding, BindingAction, BindingId, CreateRejection, ExecutionId, Generation,
+    InstanceEpoch, InstanceId, NonExecution, NonExecutionProof, RejectionCode, TaskId,
 };
 use ito_ports::store::Write;
 
@@ -46,6 +47,22 @@ fn a_timeout_can_neither_reopen_creation_nor_undo_a_confirmed_binding() {
     );
 }
 
+fn outcomes(binding: Binding) -> [CreateEvidence; 4] {
+    let attempt = binding.attempt;
+    [
+        CreateEvidence::Bound(binding),
+        CreateEvidence::OutcomeUnknown(attempt),
+        CreateEvidence::Rejected(CreateRejection {
+            attempt,
+            reason: RejectionCode::new(5).expect("reason"),
+        }),
+        CreateEvidence::NotApplied(NonExecution {
+            attempt,
+            proof: NonExecutionProof::IdempotencyRecord,
+        }),
+    ]
+}
+
 #[test]
 fn every_part_of_execution_identity_must_match() {
     let mut evidence = binding();
@@ -80,10 +97,7 @@ fn every_part_of_execution_identity_must_match() {
         },
     ] {
         evidence.attempt.execution = execution;
-        for event in [
-            CreateEvidence::Bound(evidence),
-            CreateEvidence::OutcomeUnknown(evidence.attempt),
-        ] {
+        for event in outcomes(evidence) {
             assert_eq!(
                 reconcile_create(&current, event),
                 Err(TransitionError::StaleExecution.into())
@@ -101,10 +115,7 @@ fn no_delivery_or_wrong_attempt_cannot_supply_evidence() {
         .expect("not sent");
     let (bound, _) = dispatched().bind(binding()).expect("bound");
     for current in [ready(), superseded, dispatched(), bound] {
-        for event in [
-            CreateEvidence::Bound(other),
-            CreateEvidence::OutcomeUnknown(other.attempt),
-        ] {
+        for event in outcomes(other) {
             assert_eq!(
                 reconcile_create(&current, event),
                 Err(TransitionError::UnexpectedAttempt.into())
