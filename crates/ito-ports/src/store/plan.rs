@@ -10,10 +10,18 @@ use ito_domain::{Binding, CreateAttempt, Task, TransitionError};
 ///
 /// The storage adapter cannot substitute a different action after validation.
 ///
+/// ```
+/// use ito_ports::store::{CommitPlan, Write};
+/// fn matches_write(plan: &mut CommitPlan, write: Write) -> bool {
+///     plan.write() == write
+/// }
+/// ```
+///
 /// ```compile_fail
 /// use ito_ports::store::{CommitPlan, Write};
-/// fn replace(plan: &mut CommitPlan, write: Write) {
+/// fn matches_write(plan: &mut CommitPlan, write: Write) -> bool {
 ///     plan.write = write;
+///     plan.write() == write
 /// }
 /// ```
 #[derive(Clone, Debug, Eq, PartialEq)]

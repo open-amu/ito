@@ -3,18 +3,23 @@
 //! A task owns its snapshots. Applying a change returns a new value and cannot
 //! mutate the snapshot that a concurrent planner may still be using.
 //!
-//! ```
-//! use ito_domain::{TaskId, RequestId};
-//! assert!(TaskId::new(0).is_none());
-//! assert_ne!(RequestId::new(7), RequestId::new(8));
-//! ```
-//!
 //! IDs with the same numeric value still identify different kinds of objects.
 //!
-//! ```compile_fail
-//! use ito_domain::{TaskId, RequestId};
+//! ```
+//! use ito_domain::{RequestId, TaskId};
+//! assert!(TaskId::new(0).is_none());
+//! let task = TaskId::new(7).expect("valid task");
 //! let request = RequestId::new(7).expect("valid request");
-//! let task: TaskId = request;
+//! assert_eq!(task.get(), request.get());
+//! ```
+//!
+//! ```compile_fail
+//! use ito_domain::{RequestId, TaskId};
+//! assert!(TaskId::new(0).is_none());
+//! let task = TaskId::new(7).expect("valid task");
+//! let request = RequestId::new(7).expect("valid request");
+//! assert_eq!(task.get(), request.get());
+//! let _: TaskId = request;
 //! ```
 #![no_std]
 #![forbid(unsafe_code)]

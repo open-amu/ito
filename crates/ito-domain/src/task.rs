@@ -35,9 +35,18 @@ pub enum Desired {
 ///
 /// The fields stay private so a caller cannot construct a removed, dispatchable task.
 ///
+/// ```
+/// use ito_domain::{Desired, Task};
+/// fn wants_run(task: &mut Task) -> bool {
+///     task.desired() == Desired::Run
+/// }
+/// ```
+///
 /// ```compile_fail
-/// fn revive(task: &mut ito_domain::Task) {
-///     task.desired = ito_domain::Desired::Run;
+/// use ito_domain::{Desired, Task};
+/// fn wants_run(task: &mut Task) -> bool {
+///     task.desired = Desired::Run;
+///     task.desired() == Desired::Run
 /// }
 /// ```
 #[derive(Clone, Debug, Eq, PartialEq)]
