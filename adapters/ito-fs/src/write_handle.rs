@@ -53,11 +53,21 @@ impl WriteHandle {
             .map_err(|_| StoreFailure::OutcomeUnknown)
     }
 
-    /// Sync the group and release it, including on a failed sync.
+    /// Flush every member, report the first error and release the group.
     pub fn close(self) -> Result<()> {
-        for (_, file) in &self.files {
-            file.sync_all().map_err(|_| StoreFailure::OutcomeUnknown)?;
-        }
-        Ok(())
+        finish(&self.files, |(_, file)| {
+            file.sync_all().map_err(|_| StoreFailure::OutcomeUnknown)
+        })
     }
 }
+
+fn finish<T>(files: &[T], mut flush: impl FnMut(&T) -> Result<()>) -> Result<()> {
+    let mut result = Ok(());
+    for file in files {
+        result = result.and(flush(file));
+    }
+    result
+}
+
+#[cfg(test)]
+mod tests;
