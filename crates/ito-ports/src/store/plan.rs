@@ -113,7 +113,7 @@ impl CommitPlan {
             return matches!(
                 self.write,
                 Write::Quarantine(_) | Write::HistoricalWriter(..)
-            ) && self.stop_targets().next().is_some()
+            ) && self.next.bindings().any(|writer| !task.has_binding(writer))
                 && claim.released_output(task);
         }
         self.expected_claim() == claim

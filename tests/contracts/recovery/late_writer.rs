@@ -113,3 +113,60 @@ fn a_real_writer_after_release_blocks_the_successor_and_retains_its_own_stop() {
         .commit_transition(host.history, ready)
         .expect("safe after stop and verification");
 }
+
+#[test]
+fn negative_evidence_about_a_drained_writer_cannot_close_the_profile_again() {
+    use ito_domain::{CreateOutcome, RejectionCode};
+    let db = Database::temporary();
+    let host = db.create();
+    let client = host.client(1);
+    let dispatcher = Dispatcher::new(host.store.clone(), host.history);
+    let first = host.service.submit(client.create(1, 2, 3)).expect("first");
+    let (sent, key) = host.dispatch(&host.snapshot(client.scope, first.task), 1);
+    let writer = live(key, 9, 3).binding;
+    host.observe(&sent, CreateEvidence::Bound(writer));
+    host.service
+        .submit(client.remove(2, first.task, first.control_version))
+        .expect("remove");
+    assert_eq!(
+        drive(host.store.as_ref(), host.history, writer, &Stop(writer)),
+        Ok(Progress::Drained)
+    );
+    assert!(dispatcher.release(first.task).expect("release"));
+    let drained = host.snapshot(client.scope, first.task);
+    let second = host
+        .service
+        .submit(client.create(3, 4, 3))
+        .expect("replacement");
+    let claim = Claim::held_by(&host.snapshot(client.scope, second.task));
+    let before = db.totals();
+    for evidence in [
+        CreateOutcome::Rejected(RejectionCode::new(7).expect("reason")),
+        CreateOutcome::NotApplied(NonExecutionProof::CompleteInventory),
+    ] {
+        let plan = CommitPlan::compare_create_outcome(&drained, key, evidence)
+            .expect("compare")
+            .expect("conflict");
+        assert_eq!(plan.stop_targets().collect::<Vec<_>>(), [writer.id]);
+        assert!(matches!(
+            host.store.commit_transition(host.history, plan.clone()),
+            Err(StoreError::StalePlan)
+        ));
+        assert!(!plan.matches(Some(&drained), claim));
+        assert!(!plan.matches(Some(&drained), Claim::Free(drained.download().output)));
+        assert_eq!(host.store.recovery_watermark(host.history), Ok(None));
+        assert_eq!(host.snapshot(client.scope, first.task), drained);
+        assert_eq!(db.totals(), before);
+    }
+    let other = live(key, 10, 3).binding;
+    assert!(
+        dispatcher
+            .observe(CreateEvidence::Bound(other))
+            .expect("additional writer")
+    );
+    assert_eq!(
+        host.store.recovery_watermark(host.history).expect("closed"),
+        Some(before.events + 1)
+    );
+    assert_eq!(db.stops(), [9, 10]);
+}
