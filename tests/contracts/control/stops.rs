@@ -50,7 +50,7 @@ fn a_missing_child_or_recycled_native_number_cannot_release_a_claim() {
         vec![Child { closed: false, ..a }, b],
         vec![a, b, complete(42, 12)],
     ] {
-        assert_eq!(record(wrong), Err(StoreFailure::UnmatchedEvidence));
+        assert_eq!(record(wrong), Err(StoreFailure::UnmatchedReply));
         assert!(!host.recovery.release(id).expect("not drained"));
     }
     for incomplete in [
@@ -119,7 +119,7 @@ fn stop_dispatch_survives_process_loss_without_automatic_resend() {
     assert_eq!(
         host.store
             .record_control(host.history, report(sent, proof.clone())),
-        Err(StoreFailure::UnmatchedEvidence)
+        Err(StoreFailure::UnmatchedReply)
     );
     assert_eq!(
         host.store

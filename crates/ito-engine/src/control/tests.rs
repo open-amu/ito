@@ -44,24 +44,27 @@ fn mismatched_facts_cannot_overtake_or_inspect_another_writers_action() {
         ..writer
     };
     assert_eq!(
-        plan(other, snapshot(bound())),
+        plan_control(other, snapshot(bound())),
         Err(PlanError::UnmatchedBinding)
     );
     let mut foreign = writer;
     foreign.attempt.execution.id = ExecutionId::new(11).expect("another execution");
     assert_eq!(
-        plan(foreign, snapshot(bound())),
+        plan_control(foreign, snapshot(bound())),
         Err(PlanError::Transition(TransitionError::StaleExecution))
     );
 
     let mut wrong_action = snapshot(bound());
     wrong_action.pending = Some(Pending::Inspect(inspect(other)));
-    assert_eq!(plan(writer, wrong_action), Err(PlanError::UnmatchedBinding));
+    assert_eq!(
+        plan_control(writer, wrong_action),
+        Err(PlanError::UnmatchedBinding)
+    );
     let mut missing_owner = snapshot(bound());
     missing_owner.claim = Claim::Unknown;
     missing_owner.pending = Some(Pending::Inspect(inspect(writer)));
     assert_eq!(
-        plan(writer, missing_owner),
+        plan_control(writer, missing_owner),
         Err(PlanError::OwnershipUnverified)
     );
 }
@@ -74,15 +77,15 @@ fn profile_barrier_blocks_resume_without_hiding_an_outstanding_inspection() {
         .expect("verified effect");
     let mut held = snapshot(paused.clone());
     held.recovery_required = true;
-    assert_eq!(plan(writer, held), Ok(Work::Idle));
+    assert_eq!(plan_control(writer, held), Ok(Work::Idle));
 
     let pending = inspect(writer);
     let mut held = snapshot(paused.clone());
     held.recovery_required = true;
     held.pending = Some(Pending::Inspect(pending));
-    assert_eq!(plan(writer, held), Ok(Work::Inspect(pending)));
+    assert_eq!(plan_control(writer, held), Ok(Work::Inspect(pending)));
 
-    let Work::Dispatch(action) = plan(writer, snapshot(paused)).expect("verified") else {
+    let Work::Dispatch(action) = plan_control(writer, snapshot(paused)).expect("verified") else {
         panic!("resume becomes eligible after verification")
     };
     assert_eq!(action.kind(), ActionKind::Resume);

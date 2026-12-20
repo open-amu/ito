@@ -10,7 +10,7 @@ use super::required;
 use crate::{Result, StoreError};
 
 /// Validate the entire report before writing any facts. A rejected manifest
-/// may be quarantined in the same transaction, with zero partial progress.
+/// may be recorded separately in the same transaction, with zero partial progress.
 pub(super) fn matches(
     db: &Connection,
     action: Action,

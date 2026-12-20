@@ -39,7 +39,7 @@ pub(super) fn apply(
     {
         delivery.uncertain(db, issued)?;
     }
-    quarantine(db, report)?;
+    record_unmatched_reply(db, report)?;
     Ok(None)
 }
 
@@ -135,7 +135,7 @@ fn resolve(db: &Connection, report: &Report, delivery: Delivery) -> Result<Optio
     Ok(Some(progress))
 }
 
-fn quarantine(db: &Connection, report: &Report) -> Result<()> {
+fn record_unmatched_reply(db: &Connection, report: &Report) -> Result<()> {
     let action = report.action;
     let binding = action.binding;
     let owner = binding.attempt.execution;

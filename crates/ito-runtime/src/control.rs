@@ -4,7 +4,7 @@
 use std::sync::Arc;
 
 use ito_domain::Binding;
-use ito_engine::control::{Work, plan};
+use ito_engine::control::{Work, plan_control};
 use ito_ports::{
     control::{Action, ControlDriver, ControlStore, Outcome, Progress, Report},
     session::DriverResolver,
@@ -35,7 +35,7 @@ impl<S: ControlStore> Controls<S> {
     ) -> Result<Progress, WorkerError> {
         let driver = resolve(drivers, binding.attempt.execution.session)?;
         let facts = self.store.control_snapshot(self.history, binding)?;
-        let action = match plan(binding, facts)? {
+        let action = match plan_control(binding, facts)? {
             Work::Idle => return Ok(Progress::Idle),
             Work::Inspect(action) => {
                 // An interrupted lookup is already eligible for another inspection.
@@ -47,10 +47,13 @@ impl<S: ControlStore> Controls<S> {
         let result = self
             .store
             .finish_control(self.history, action, driver.control(action));
-        // An unmatched reply has already been isolated and the actual action
-        // moved to inspection in the same transaction.
+        // The store already retained an unmatched reply for inspection.
+        // A missing target requires fresh facts before another control step.
         if let Err(error) = result
-            && error != StoreFailure::UnmatchedEvidence
+            && !matches!(
+                error,
+                StoreFailure::UnmatchedReply | StoreFailure::UnmatchedBinding
+            )
         {
             self.retry_inspection(action)?;
         }
@@ -75,7 +78,7 @@ impl<S: ControlStore> Controls<S> {
         self.store
             .finish_control(self.history, action, unknown)
             .map_err(|cause| match cause {
-                StoreFailure::UnmatchedEvidence => WorkerError::UnmatchedEvidence,
+                StoreFailure::UnmatchedReply | StoreFailure::UnmatchedBinding => cause.into(),
                 _ => WorkerError::RetryInspection { action, cause },
             })
     }

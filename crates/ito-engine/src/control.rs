@@ -17,7 +17,7 @@ pub enum Work {
 }
 
 /// Opposite commands cannot overtake a still-running control effect.
-pub fn plan(binding: Binding, facts: ControlSnapshot) -> Result<Work, PlanError> {
+pub fn plan_control(binding: Binding, facts: ControlSnapshot) -> Result<Work, PlanError> {
     facts.task.check_execution(binding.attempt.execution)?;
     if !facts.task.writers().contains(binding) {
         return Err(PlanError::UnmatchedBinding);

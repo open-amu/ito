@@ -12,7 +12,7 @@ use ito_runtime::WorkerError;
 use super::*;
 
 #[test]
-fn wrong_keys_are_quarantined_and_replayed_reports_are_idempotent() {
+fn wrong_keys_are_recorded_separately_and_replayed_reports_are_idempotent() {
     let (db, host, client, binding) = setup();
     remove(&host, client, binding);
     let action = start(&host, binding);
@@ -31,7 +31,7 @@ fn wrong_keys_are_quarantined_and_replayed_reports_are_idempotent() {
         let invalid = report(echoed, Outcome::Stopping(vec![complete(91, 10)]));
         assert_eq!(
             host.controls.observe(invalid),
-            Err(WorkerError::UnmatchedEvidence)
+            Err(WorkerError::UnmatchedReply)
         );
     }
     assert_eq!(host.snapshot(client.scope, id), snapshot);
@@ -74,7 +74,7 @@ fn a_misdirected_synchronous_answer_only_enables_lookup_for_the_sender() {
     };
     assert_eq!(
         host.controls.drive(binding, &driver),
-        Err(WorkerError::UnmatchedEvidence)
+        Err(WorkerError::UnmatchedReply)
     );
     assert!(matches!(
         host.store
@@ -108,7 +108,7 @@ fn restored_stop_rejects_old_pushes_and_uses_a_fresh_lookup() {
         restored
             .store
             .record_control(restored.history, reply.clone()),
-        Err(StoreFailure::UnmatchedEvidence)
+        Err(StoreFailure::UnmatchedReply)
     );
     let driver = Driver {
         session: restored.session,
@@ -157,4 +157,29 @@ fn missing_driver_preserves_pending_calls_and_the_claim() {
     assert_eq!(pending, Some(Pending::Inspect(action)));
     assert_eq!(db.totals().claims, 1);
     assert_eq!(count(&db, "SELECT count(*) FROM control_actions"), 1);
+}
+
+#[test]
+fn unregistered_control_targets_fail_before_a_driver_call_or_reply_record() {
+    let (db, host, client, binding) = setup();
+    let task_id = binding.attempt.execution.task;
+    let before = host.snapshot(client.scope, task_id);
+    let driver = Driver {
+        session: host.session,
+        answer: |_, _| panic!("unregistered target reached driver"),
+    };
+    let mut foreign = [binding; 3];
+    foreign[0].id = BindingId::new(11).expect("unknown writer");
+    foreign[1].attempt.execution.generation = Generation::new(2).expect("another execution");
+    foreign[2].attempt.execution.task = ito_domain::TaskId::new(12).expect("unknown task");
+    for target in foreign {
+        assert_eq!(
+            host.controls.drive(target, &driver),
+            Err(WorkerError::Storage(StoreFailure::UnmatchedBinding))
+        );
+    }
+    assert_eq!(host.snapshot(client.scope, task_id), before);
+    assert_eq!(count(&db, "SELECT count(*) FROM control_actions"), 0);
+    assert_eq!(count(&db, "SELECT count(*) FROM unmatched_controls"), 0);
+    assert_eq!(db.totals().claims, 1);
 }

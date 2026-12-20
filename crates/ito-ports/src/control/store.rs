@@ -78,7 +78,8 @@ pub enum Progress {
 
 /// Host-only port. No database transaction survives returning to the caller.
 pub trait ControlStore {
-    /// Read the registered writer and its outstanding work.
+    /// Read the registered writer and its outstanding work. A mismatched
+    /// lifetime returns [`StoreFailure::UnmatchedBinding`] before any driver call.
     fn control_snapshot(
         &self,
         history: History,
@@ -89,7 +90,8 @@ pub trait ControlStore {
     fn begin_control(&self, history: History, proposal: Proposal) -> Result<Action, StoreFailure>;
 
     /// Complete the call or lookup for exactly this delivery. A mismatched
-    /// report must leave the requested action available for a later lookup.
+    /// report must leave the requested action available for a later lookup
+    /// and commit separately before returning [`StoreFailure::UnmatchedReply`].
     fn finish_control(
         &self,
         history: History,

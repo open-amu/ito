@@ -13,8 +13,12 @@ pub enum WorkerError {
     DriverNotBuilt(Session),
     /// The storage history was restored and has not been independently surveyed.
     RecoveryRequired,
-    /// A notification could not be attributed to the indicated lifetime.
+    /// Create evidence could not be attributed to the indicated attempt.
+    /// Reconcile that attempt before considering another create.
     UnmatchedEvidence,
+    /// A control reply could not be attributed to the indicated action.
+    /// Inspect the original action if pending. Do not resend it.
+    UnmatchedReply,
     /// The task is not eligible for the requested transition.
     Planning(PlanError),
     /// The store did not confirm the requested operation.
@@ -32,6 +36,7 @@ impl From<StoreFailure> for WorkerError {
     fn from(value: StoreFailure) -> Self {
         match value {
             StoreFailure::UnmatchedEvidence => Self::UnmatchedEvidence,
+            StoreFailure::UnmatchedReply => Self::UnmatchedReply,
             StoreFailure::RecoveryRequired => Self::RecoveryRequired,
             other => Self::Storage(other),
         }
@@ -49,7 +54,8 @@ impl fmt::Display for WorkerError {
         match self {
             Self::DriverNotBuilt(_) => f.write_str("original driver session unavailable"),
             Self::RecoveryRequired => f.write_str("restored profile requires inventory"),
-            Self::UnmatchedEvidence => f.write_str("unmatched delivery evidence"),
+            Self::UnmatchedEvidence => f.write_str("unmatched create evidence"),
+            Self::UnmatchedReply => f.write_str("unmatched control reply"),
             Self::Planning(e) => e.fmt(f),
             Self::Storage(e) => e.fmt(f),
             Self::RetryInspection { cause, .. } => {
@@ -64,7 +70,10 @@ impl Error for WorkerError {
         match self {
             Self::Planning(error) => Some(error),
             Self::Storage(error) | Self::RetryInspection { cause: error, .. } => Some(error),
-            Self::DriverNotBuilt(_) | Self::RecoveryRequired | Self::UnmatchedEvidence => None,
+            Self::DriverNotBuilt(_)
+            | Self::RecoveryRequired
+            | Self::UnmatchedEvidence
+            | Self::UnmatchedReply => None,
         }
     }
 }

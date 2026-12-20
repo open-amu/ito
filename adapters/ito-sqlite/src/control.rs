@@ -26,9 +26,9 @@ fn required(changes: usize) -> Result<()> {
 
 fn target(db: &Connection, binding: Binding) -> Result<(Task, bool)> {
     let owner = binding.attempt.execution;
-    let task = projection::task(db, owner.task)?.ok_or(StoreError::UnmatchedEvidence)?;
+    let task = projection::task(db, owner.task)?.ok_or(StoreError::UnmatchedBinding)?;
     if owner != task.execution() {
-        return Err(StoreError::UnmatchedEvidence);
+        return Err(StoreError::UnmatchedBinding);
     }
     let retired = db
         .query_row(
@@ -44,7 +44,7 @@ fn target(db: &Connection, binding: Binding) -> Result<(Task, bool)> {
             |row| row.get(0),
         )
         .optional()?
-        .ok_or(StoreError::UnmatchedEvidence)?;
+        .ok_or(StoreError::UnmatchedBinding)?;
     Ok((task, retired))
 }
 
@@ -117,13 +117,13 @@ impl SqliteStore {
         expected: Option<Action>,
         report: Report,
     ) -> std::result::Result<Progress, StoreFailure> {
-        // Quarantine commits even though the caller receives an error.
+        // An unmatched reply must be retained even though the caller receives an error.
         self.writer
             .transact(move |db| {
                 authority::check_history(db, history)?;
                 reply::apply(db, history, expected, &report)
             })
             .map_err(StoreFailure::from)?
-            .ok_or(StoreFailure::UnmatchedEvidence)
+            .ok_or(StoreFailure::UnmatchedReply)
     }
 }

@@ -96,7 +96,7 @@ fn accepted_legacy_stop_requires_a_fresh_lookup_and_sealed_children() -> Result<
     );
     assert_eq!(
         store.record_control(history(), drained(action)),
-        Err(StoreFailure::UnmatchedEvidence)
+        Err(StoreFailure::UnmatchedReply)
     );
     for invalid in [None, Attempt::new(13)] {
         let wrong = Action {
@@ -105,7 +105,7 @@ fn accepted_legacy_stop_requires_a_fresh_lookup_and_sealed_children() -> Result<
         };
         assert_eq!(
             store.finish_control(history(), wrong, drained(wrong)),
-            Err(StoreFailure::UnmatchedEvidence)
+            Err(StoreFailure::UnmatchedReply)
         );
     }
     assert_eq!(inspect(&store, binding), action);

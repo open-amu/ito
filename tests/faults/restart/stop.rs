@@ -45,7 +45,7 @@ pub(super) fn drain(host: &Host, writer: &Writer, binding: Binding, root: &Path,
     }
     assert_eq!(
         host.store.record_control(host.history, wrong),
-        Err(StoreFailure::UnmatchedEvidence)
+        Err(StoreFailure::UnmatchedReply)
     );
 
     let key = fake::key(binding.attempt);

@@ -20,8 +20,15 @@ pub enum StoreFailure {
     StalePlan,
     /// A plan is incompatible with its commit entry point, command or proof.
     InvalidPlan,
-    /// The observation identifies no matching delivery or binding lifetime.
+    /// The evidence identifies no matching create attempt. Keep it separate
+    /// from the task and reconcile the original attempt.
     UnmatchedEvidence,
+    /// A control target does not match a registered binding. Reload the task
+    /// before selecting an action for a verified writer.
+    UnmatchedBinding,
+    /// The control reply was recorded separately. Inspect the original
+    /// action if still pending. Never repeat the call.
+    UnmatchedReply,
     /// A post-restore inventory is required before enabling new writers.
     RecoveryRequired,
     /// The durable format cannot represent an input.

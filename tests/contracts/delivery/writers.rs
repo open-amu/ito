@@ -66,7 +66,13 @@ fn inspection_and_stop_failures_leave_remaining_bindings_eligible_for_stop() {
         .recovery
         .recover_page(None, NonZeroU16::MIN, &driver)
         .expect("page");
-    assert_eq!(page[0].state, Err(vec![WorkerError::UnmatchedEvidence; 2]));
+    assert_eq!(
+        page[0].state,
+        Err(vec![
+            WorkerError::UnmatchedEvidence,
+            WorkerError::UnmatchedReply
+        ])
+    );
     let mut stopped = driver.stopped.into_inner();
     stopped.sort_unstable();
     assert_eq!(stopped, [9, 10]);
