@@ -8,6 +8,7 @@
 mod clock;
 mod dispatch;
 mod error;
+pub mod lifecycle;
 mod service;
 
 pub use clock::SystemClock;

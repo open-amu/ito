@@ -46,6 +46,10 @@ name = "history"
 path = "contracts/history.rs"
 
 [[test]]
+name = "lifecycle"
+path = "contracts/lifecycle.rs"
+
+[[test]]
 name = "projection"
 path = "contracts/projection.rs"
 
