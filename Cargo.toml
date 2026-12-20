@@ -1,6 +1,7 @@
 [workspace]
 members = [
     "crates/ito-domain",
+    "crates/ito-ports",
 ]
 exclude = ["tests"]
 resolver = "3"
@@ -12,6 +13,7 @@ publish = false
 
 [workspace.dependencies]
 ito-domain = { path = "crates/ito-domain" }
+ito-ports = { path = "crates/ito-ports" }
 
 [workspace.lints.rust]
 unsafe_code = "forbid"

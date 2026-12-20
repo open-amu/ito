@@ -1,0 +1,112 @@
+use super::{Claim, Write};
+use crate::service::{Assignment, Create, Remove};
+use ito_domain::{Binding, CreateAttempt, Task, TransitionError};
+
+/// A checked transition paired with the exact snapshot used to compute it.
+///
+/// Storage must recheck both the snapshot and the claim in the write transaction.
+/// Request uniqueness, scope and authorization also belong to that transaction.
+/// Discard a stale plan and load fresh facts. Never apply it unconditionally.
+///
+/// The storage adapter cannot substitute a different action after validation.
+///
+/// ```compile_fail
+/// use ito_ports::store::{CommitPlan, Write};
+/// fn replace(plan: &mut CommitPlan, write: Write) {
+///     plan.write = write;
+/// }
+/// ```
+#[derive(Clone, Debug, Eq, PartialEq)]
+#[must_use = "a proposed change has no effect until committed"]
+pub struct CommitPlan {
+    expected: Option<Task>,
+    next: Task,
+    write: Write,
+}
+
+impl CommitPlan {
+    /// Initial projection, conditional on an unused task ID and free output.
+    pub fn create(command: Create, assignment: Assignment) -> Self {
+        Self {
+            expected: None,
+            next: Task::new(
+                assignment.task,
+                assignment.execution,
+                assignment.session,
+                command.download,
+            ),
+            write: Write::Create(command.request),
+        }
+    }
+
+    /// Encode an authorized removal against the supplied snapshot.
+    pub fn remove(current: &Task, command: Remove) -> Result<Self, TransitionError> {
+        let (next, obligation) = current.remove(command.task, command.expected)?;
+        Ok(Self::update(
+            current,
+            next,
+            Write::Remove(command.request, obligation),
+        ))
+    }
+
+    /// Encode the only eligible transition out of the ready state.
+    pub fn dispatch(current: &Task, attempt: CreateAttempt) -> Result<Self, TransitionError> {
+        Ok(Self::update(
+            current,
+            current.dispatch(attempt)?,
+            Write::Dispatch(attempt),
+        ))
+    }
+
+    /// Keep the attempt identity for a later read-only lookup.
+    pub fn uncertain(current: &Task, attempt: CreateAttempt) -> Result<Self, TransitionError> {
+        Ok(Self::update(
+            current,
+            current.mark_uncertain(attempt)?,
+            Write::Reconcile(attempt),
+        ))
+    }
+
+    /// Encode newly correlated evidence. A removed intent always requires a stop.
+    pub fn bind(current: &Task, binding: Binding) -> Result<Self, TransitionError> {
+        let (next, action) = current.bind(binding)?;
+        Ok(Self::update(current, next, Write::Bind(action)))
+    }
+
+    fn update(current: &Task, next: Task, write: Write) -> Self {
+        Self {
+            expected: Some(current.clone()),
+            next,
+            write,
+        }
+    }
+
+    /// Required prior snapshot, or absence for an initial create.
+    pub fn expected(&self) -> Option<&Task> {
+        self.expected.as_ref()
+    }
+
+    /// Task and delivery facts to store if all preconditions still hold.
+    pub fn next(&self) -> &Task {
+        &self.next
+    }
+
+    /// Required atomic writes accompanying the projection.
+    pub fn write(&self) -> Write {
+        self.write
+    }
+
+    /// Required ownership of the output named by the proposed projection.
+    pub fn expected_claim(&self) -> Claim {
+        match &self.expected {
+            None => Claim::Free(self.next.download().output),
+            Some(task) => Claim::held_by(task),
+        }
+    }
+
+    /// Compare every control fact, including dispatch state and attempt number.
+    /// Dispatch alone does not advance the public revision.
+    pub fn matches(&self, current: Option<&Task>, claim: Claim) -> bool {
+        self.expected() == current && self.expected_claim() == claim
+    }
+}
