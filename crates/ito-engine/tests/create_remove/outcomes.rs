@@ -37,10 +37,10 @@ fn rejection_closes_the_action_even_if_the_intent_was_already_removed() {
             reconcile_create(rejected, OutcomeUnknown(attempt)),
             Ok(None)
         );
-        assert_eq!(
-            observe(rejected, Bound(case.binding)).write(),
-            Write::Quarantine(attempt)
-        );
+        let conflict = observe(rejected, Bound(case.binding));
+        assert!(matches!(conflict.write(), Write::Quarantine(_)));
+        assert_eq!(conflict.write().reconciliation_key(), Some(attempt));
+        assert!(conflict.write().stop_targets().is_empty());
 
         let retry = CreateAttempt {
             number: Attempt::new(2).expect("next"),
@@ -130,10 +130,10 @@ fn removal_and_proven_non_execution_supersede_the_create_in_either_order() {
     assert_eq!(late.next().revision().get(), 5);
     assert_eq!(late.write().reconciliation_key(), None);
     assert_eq!(reconcile_create(late.next(), evidence), Ok(None));
-    assert_eq!(
-        observe(late.next(), Bound(case.binding)).write(),
-        Write::Quarantine(attempt)
-    );
+    let conflict = observe(late.next(), Bound(case.binding));
+    assert!(matches!(conflict.write(), Write::Quarantine(_)));
+    assert_eq!(conflict.write().reconciliation_key(), Some(attempt));
+    assert_eq!(conflict.write().stop_targets(), &[case.binding.id]);
     assert_eq!(
         late.next().dispatch(attempt),
         Err(TransitionError::NotReady)

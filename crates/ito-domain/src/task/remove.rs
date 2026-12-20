@@ -1,13 +1,15 @@
-use super::{Creation, Desired, Task, TransitionError};
+use super::{Creation, Desired, QuarantineAction, Task, TransitionError};
 use crate::{BindingId, ControlVersion, CreateAttempt, TaskId};
 
 /// Obligation created by removing a task. None of these proves that files are idle.
-#[derive(Clone, Copy, Debug, Eq, PartialEq)]
+#[derive(Clone, Debug, Eq, PartialEq)]
 pub enum Removal {
     /// Revoke the pending create. Check remaining owners before releasing the claim.
     SupersedeCreate,
     /// Keep the claim and look up this delivery. Do not send another create.
     Reconcile(CreateAttempt),
+    /// Retain the inventory and arrange stops for all verified writers.
+    Quarantine(QuarantineAction),
     /// Enqueue a stop for the verified binding, retaining its claim.
     Stop(BindingId),
     /// A confirmed rejection left no create to cancel. Check other owners separately.
@@ -44,14 +46,15 @@ impl Task {
                 next.creation = Creation::Superseded;
                 Removal::SupersedeCreate
             }
-            Creation::Dispatching(number)
-            | Creation::Uncertain(number)
-            | Creation::Quarantined {
-                attempt: number, ..
-            } => Removal::Reconcile(CreateAttempt {
-                execution: self.execution,
-                number,
-            }),
+            Creation::Dispatching(number) | Creation::Uncertain(number) => {
+                Removal::Reconcile(CreateAttempt {
+                    execution: self.execution,
+                    number,
+                })
+            }
+            Creation::Quarantined { attempt, .. } => {
+                Removal::Quarantine(next.quarantine_action(attempt))
+            }
             Creation::Bound(_, id) => Removal::Stop(id),
             Creation::Rejected(..) => Removal::NoPendingCreate,
             Creation::Superseded => return Err(TransitionError::AlreadyRemoved),

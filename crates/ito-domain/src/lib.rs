@@ -24,6 +24,8 @@
 #![no_std]
 #![forbid(unsafe_code)]
 
+extern crate alloc;
+
 mod execution;
 mod id;
 mod task;
@@ -36,6 +38,6 @@ pub use id::{
 };
 pub use task::{
     BindingAction, CreateOutcome, CreateRejection, Creation, Desired, Download, NonExecution,
-    NonExecutionProof, Removal, Task, TransitionError,
+    NonExecutionProof, QuarantineAction, Removal, Task, TransitionError,
 };
 pub use version::{ControlVersion, Revision};

@@ -3,8 +3,8 @@
 mod plan;
 
 use ito_domain::{
-    BindingAction, CreateAttempt, CreateRejection, Execution, NonExecution, OutputId, Removal,
-    RequestId, Task,
+    BindingAction, BindingId, CreateAttempt, CreateRejection, Execution, NonExecution, OutputId,
+    QuarantineAction, Removal, RequestId, Task,
 };
 
 pub use plan::CommitPlan;
@@ -37,7 +37,7 @@ impl Claim {
 
 /// Writes required in the same transaction as the task projection and its
 /// revision event. No variant releases an output reservation.
-#[derive(Clone, Copy, Debug, Eq, PartialEq)]
+#[derive(Clone, Debug, Eq, PartialEq)]
 pub enum Write {
     /// Reserve the output and enqueue one pending create, saving receipt and event.
     Create(RequestId),
@@ -53,19 +53,45 @@ pub enum Write {
     Reject(CreateRejection),
     /// Save proof and retire the lookup. The next snapshot determines eligibility.
     NotApplied(NonExecution),
-    /// Persist both outcomes from the quarantined snapshot, block delivery,
-    /// retain the claim and upsert a read-only inventory for this attempt.
-    Quarantine(CreateAttempt),
+    /// Persist the conflict and all verified writers, retain the claim and
+    /// commit the read-only inventory and any required stops together.
+    Quarantine(QuarantineAction),
 }
 
 impl Write {
-    /// Upsert one lookup per delivery. Removal and timeout can arrive in either
-    /// order and must never enqueue two independent lookups for the same attempt.
-    pub fn reconciliation_key(self) -> Option<CreateAttempt> {
+    /// Ensure one stop per execution and binding lifetime in this transaction.
+    /// An existing or completed stop must not be queued again.
+    pub fn stop_targets(&self) -> &[BindingId] {
         match self {
-            Self::Remove(_, Removal::Reconcile(attempt))
-            | Self::Reconcile(attempt)
-            | Self::Quarantine(attempt) => Some(attempt),
+            Self::Bind(BindingAction::Stop(id)) | Self::Remove(_, Removal::Stop(id)) => {
+                core::slice::from_ref(id)
+            }
+            Self::Quarantine(action) | Self::Remove(_, Removal::Quarantine(action)) => {
+                action.stop_targets()
+            }
+            Self::Create(_)
+            | Self::Remove(
+                _,
+                Removal::SupersedeCreate | Removal::Reconcile(_) | Removal::NoPendingCreate,
+            )
+            | Self::Dispatch(_)
+            | Self::Reconcile(_)
+            | Self::Bind(BindingAction::Keep(_))
+            | Self::Reject(_)
+            | Self::NotApplied(_) => &[],
+        }
+    }
+
+    /// Keep one lookup per delivery, regardless of timeout and removal order.
+    /// Registering the same key alone must not reactivate a suspended inventory.
+    pub fn reconciliation_key(&self) -> Option<CreateAttempt> {
+        match self {
+            Self::Remove(_, Removal::Reconcile(attempt)) | Self::Reconcile(attempt) => {
+                Some(*attempt)
+            }
+            Self::Quarantine(action) | Self::Remove(_, Removal::Quarantine(action)) => {
+                Some(action.attempt)
+            }
             Self::Create(_)
             | Self::Remove(
                 _,

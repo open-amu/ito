@@ -7,7 +7,9 @@ use crate::PlanError;
 ///
 /// `Ok(None)` leaves an existing decision intact. Incompatible accounts of a
 /// writer produce a quarantine plan, with the same commit guards as any other
-/// transition. Evidence from a different execution or attempt cannot change it.
+/// transition. A new binding during quarantine extends the inventory and, if
+/// removed, the stop targets. It never clears quarantine. Evidence from a
+/// different execution or attempt cannot change this task.
 pub fn reconcile_create(
     current: &Task,
     evidence: CreateEvidence,

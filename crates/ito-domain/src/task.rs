@@ -14,7 +14,8 @@ use crate::{
 pub use create::{BindingAction, Creation};
 pub use error::TransitionError;
 pub use outcome::{CreateRejection, NonExecution, NonExecutionProof};
-pub use quarantine::CreateOutcome;
+use quarantine::QuarantinedWriters;
+pub use quarantine::{CreateOutcome, QuarantineAction};
 pub use remove::Removal;
 
 /// Immutable business inputs for a managed download.
@@ -63,6 +64,8 @@ pub struct Task {
     creation: Creation,
     // Returning to Ready must preserve the attempt and its proof in case a writer appears.
     last_unapplied: Option<(Attempt, NonExecutionProof)>,
+    // The first conflict is immutable. Inventory can still reveal more writers.
+    quarantined_writers: QuarantinedWriters,
 }
 
 impl Task {
@@ -81,6 +84,7 @@ impl Task {
             desired: Desired::Run,
             creation: Creation::Ready,
             last_unapplied: None,
+            quarantined_writers: QuarantinedWriters::default(),
         }
     }
 

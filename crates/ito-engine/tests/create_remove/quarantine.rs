@@ -71,7 +71,8 @@ fn a_late_writer_invalidates_retry_plans_and_blocks_fresh_dispatch() {
     let quarantine = observe(ready, Bound(case.binding));
     let blocked = quarantine.next();
 
-    assert_eq!(quarantine.write(), Write::Quarantine(attempt));
+    assert!(matches!(quarantine.write(), Write::Quarantine(_)));
+    assert!(quarantine.write().stop_targets().is_empty());
     assert_eq!(quarantine.write().reconciliation_key(), Some(attempt));
     assert_eq!(
         blocked.creation(),
@@ -116,6 +117,7 @@ fn a_negative_result_cannot_erase_a_binding_and_removal_preserves_quarantine() {
     let sent = case.dispatch();
     let bound = observe(sent.next(), Bound(case.binding));
     let removed = plan_remove(case.remove, Some(bound.next())).expect("remove bound task");
+    assert_eq!(removed.write().stop_targets(), &[case.binding.id]);
 
     for (event, observed) in [
         (
@@ -128,12 +130,13 @@ fn a_negative_result_cannot_erase_a_binding_and_removal_preserves_quarantine() {
         ),
     ] {
         let quarantine = observe(bound.next(), event);
+        assert!(quarantine.write().stop_targets().is_empty());
         let after =
             plan_remove(case.remove, Some(quarantine.next())).expect("remove quarantined task");
-        assert_eq!(
+        assert!(matches!(
             after.write(),
-            Write::Remove(case.remove.request, Removal::Reconcile(attempt))
-        );
+            Write::Remove(request, Removal::Quarantine(_)) if request == case.remove.request
+        ));
         assert_eq!(after.next().desired(), Desired::Removed);
         assert_eq!(
             after.next().creation(),
@@ -144,7 +147,11 @@ fn a_negative_result_cannot_erase_a_binding_and_removal_preserves_quarantine() {
             }
         );
         let late = observe(removed.next(), event);
-        assert_eq!(late.write(), Write::Quarantine(attempt));
+        assert!(matches!(late.write(), Write::Quarantine(_)));
+        for plan in [&late, &after] {
+            assert_eq!(plan.write().reconciliation_key(), Some(attempt));
+            assert_eq!(plan.write().stop_targets(), &[case.binding.id]);
+        }
         assert_eq!(late.next(), after.next());
     }
 }

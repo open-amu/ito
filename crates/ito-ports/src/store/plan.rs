@@ -95,7 +95,7 @@ impl CommitPlan {
         Ok(Self::update(current, next, Write::NotApplied(evidence)))
     }
 
-    /// Atomically quarantine conflicting results. Corroboration needs no write.
+    /// Persist the first conflict or any new writer discovered during quarantine.
     pub fn compare_create_outcome(
         current: &Task,
         attempt: CreateAttempt,
@@ -103,7 +103,7 @@ impl CommitPlan {
     ) -> Result<Option<Self>, TransitionError> {
         Ok(current
             .compare_create_outcome(attempt, observed)?
-            .map(|next| Self::update(current, next, Write::Quarantine(attempt))))
+            .map(|(next, action)| Self::update(current, next, Write::Quarantine(action))))
     }
 
     fn update(current: &Task, next: Task, write: Write) -> Self {
@@ -126,7 +126,7 @@ impl CommitPlan {
 
     /// Required atomic writes accompanying the projection.
     pub fn write(&self) -> Write {
-        self.write
+        self.write.clone()
     }
 
     /// Required ownership of the output named by the proposed projection.

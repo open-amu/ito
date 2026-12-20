@@ -16,7 +16,8 @@ pub enum Creation {
     Rejected(Attempt, RejectionCode),
     /// Removal invalidated a pending or provably unexecuted create.
     Superseded,
-    /// Incompatible evidence requires a read-only inventory before any new writer.
+    /// First conflicting results. [`Task::quarantined_writers`] also tracks
+    /// later bindings while new dispatch remains blocked.
     Quarantined {
         /// Delivery to which both results belong.
         attempt: Attempt,

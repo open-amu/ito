@@ -9,11 +9,10 @@ fn removal_depends_on_the_delivery_not_just_the_user_version() {
     let sent = dispatched();
     let uncertain = sent.mark_uncertain(binding.attempt).expect("lost reply");
     let (bound, _) = sent.bind(binding).expect("binding");
-    let reconcile = Removal::Reconcile(binding.attempt);
     for (current, obligation) in [
         (ready(), Removal::SupersedeCreate),
-        (sent, reconcile),
-        (uncertain, reconcile),
+        (sent, Removal::Reconcile(binding.attempt)),
+        (uncertain, Removal::Reconcile(binding.attempt)),
         (bound, Removal::Stop(binding.id)),
     ] {
         let plan = plan_remove(REMOVE, Some(&current)).expect("legal removal");

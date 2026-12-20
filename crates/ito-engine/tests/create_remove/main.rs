@@ -4,6 +4,7 @@
 mod outcomes;
 mod quarantine;
 mod scenario;
+mod stops;
 
 use ito_domain::{BindingAction, Creation, Desired, Removal, TransitionError};
 use ito_engine::{plan_dispatch, plan_remove, reconcile_create};
