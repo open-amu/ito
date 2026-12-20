@@ -56,7 +56,7 @@ impl ControlDriver for Stop {
 
     fn inspect_control(&self, action: Action) -> Report {
         assert_eq!(self.sent.get(), Some(action));
-        drained(action, 1, self.extra)
+        drained(action, self.count, self.extra)
     }
 }
 
@@ -121,7 +121,13 @@ fn the_last_slot_can_remove_then_stop_even_while_an_ordinary_response_is_held() 
 }
 
 #[test]
-fn too_many_children_preserve_the_claim_until_inspection_even_with_spare_capacity() {
+fn an_oversized_stop_is_not_queue_contention() {
+    for desktop in [false, true] {
+        check_oversized_reply(desktop);
+    }
+}
+
+fn check_oversized_reply(desktop: bool) {
     let db = Database::temporary();
     let host = db.create();
     let client = host.client(1);
@@ -131,56 +137,41 @@ fn too_many_children_preserve_the_claim_until_inspection_even_with_spare_capacit
     host.service
         .submit(client.remove(2, task, control_version))
         .expect("remove");
-    let scheduler = scheduler(2, 4096, 1);
+    let scheduler = if desktop {
+        host.scheduler.clone()
+    } else {
+        scheduler(2, 4096, 1)
+    };
+    let limit = scheduler.stop_child_limit();
     let backend = Stop {
         session: host.session,
-        count: scheduler.stop_child_limit() + 1,
+        count: limit + 1,
         extra: 1024,
         sent: Cell::new(None),
     };
     let worker = Controls::new(host.store.as_ref(), host.history, &backend, &scheduler);
-    assert_eq!(
-        worker.drive(binding),
-        Err(WorkerError::Storage(StoreFailure::Busy))
-    );
-    assert!(backend.sent.get().is_some());
+    let sent = worker.drive(binding);
+    let action = backend.sent.get().expect("sent once");
+    let too_large = Err(WorkerError::StopReportTooLarge {
+        action,
+        actual: backend.count,
+        limit,
+    });
+    assert_eq!(sent, too_large);
+    assert_eq!(worker.drive(binding), too_large);
+    assert_eq!(worker.observe(drained(action, backend.count, 0)), too_large);
     assert_eq!(scheduler.usage(), Ok(Capacity::default()));
     assert_eq!(host.recovery(&Offline).release(task), Ok(false));
     assert_eq!(db.totals().claims, 1);
-    assert_eq!(worker.drive(binding), Ok(Progress::Drained));
-    assert_eq!(host.recovery(&Offline).release(task), Ok(true));
-    assert_eq!(db.totals().claims, 0);
-}
 
-#[test]
-fn a_late_stop_uses_the_same_child_count_limit_as_dispatch_and_inspection() {
-    let db = Database::temporary();
-    let host = db.create();
-    let client = host.client(1);
-    let binding = active(&host, client);
-    let task = binding.attempt.execution.task;
-    let control_version = host.snapshot(client.scope, task).control_version();
-    host.service
-        .submit(client.remove(2, task, control_version))
-        .expect("remove");
-    let scheduler = scheduler(2, 4096, 1);
-    let count = scheduler.stop_child_limit() + 1;
-    let backend = Stop {
-        session: host.session,
-        count,
-        extra: 0,
-        sent: Cell::new(None),
-    };
-    let worker = Controls::new(host.store.as_ref(), host.history, &backend, &scheduler);
-    let busy = Err(WorkerError::Storage(StoreFailure::Busy));
-    assert_eq!(worker.drive(binding), busy);
-    let action = backend.sent.get().expect("sent once");
-    assert_eq!(worker.observe(drained(action, count, 0)), busy);
-    assert_eq!(host.recovery(&Offline).release(task), Ok(false));
-    assert_eq!(
-        worker.observe(drained(action, 1, 1024)),
-        Ok(Progress::Drained)
-    );
-    assert_eq!(host.recovery(&Offline).release(task), Ok(true));
-    assert_eq!(scheduler.usage(), Ok(Capacity::default()));
+    // No child disappears on a later inspection. Only the reservation changes.
+    let result = host.controls(&backend).drive(binding);
+    if desktop {
+        assert_eq!(result, too_large);
+        assert_eq!(host.recovery(&Offline).release(task), Ok(false));
+    } else {
+        assert_eq!(result, Ok(Progress::Drained));
+        assert_eq!(host.recovery(&Offline).release(task), Ok(true));
+    }
+    assert_eq!(host.scheduler.usage(), Ok(Capacity::default()));
 }

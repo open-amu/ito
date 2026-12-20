@@ -28,6 +28,21 @@ fn scheduler(messages: usize, ordinary_bytes: usize, per_instance: usize) -> Sch
 }
 
 #[test]
+fn the_smaller_lane_limits_the_stop_inventory_until_the_per_action_ceiling() {
+    let limit = |ordinary, reserve| {
+        let limits = Limits::new(capacity(2, ordinary + reserve), capacity(1, reserve), 1)
+            .expect("valid profile");
+        Scheduler::new(limits).stop_child_limit()
+    };
+    let ceiling = Scheduler::default().stop_child_limit();
+    assert_eq!(limit(8192, 8192), ceiling);
+    assert_eq!(limit(16384, 16384), ceiling);
+    assert!(limit(4096, 8192) < ceiling);
+    assert_eq!(limit(4096, 8192), limit(8192, 4096));
+    assert_eq!(limit(8192, 4096), limit(16384, 4096));
+}
+
+#[test]
 fn the_ordinary_ceiling_and_reserve_must_both_fit_an_emergency_command() {
     let total = capacity(2, 4096);
     let reserve = capacity(1, 2048);

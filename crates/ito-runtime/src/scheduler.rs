@@ -27,6 +27,13 @@ pub(crate) use permit::Permit;
 const REQUEST_BYTES: usize = size_of::<Request>() + size_of::<Result<Receipt, ServiceError>>();
 const CONTROL_HEADER: usize = size_of::<Action>() + size_of::<Report>();
 const CONTROL_BYTES: usize = CONTROL_HEADER + size_of::<Child>();
+const MAX_CONTROL_BYTES: usize = 8 * 1024;
+
+// Limits admit at least one child in both lanes. One complete
+// action and its reply share the same reservation.
+const fn child_capacity(bytes: usize) -> usize {
+    (bytes - CONTROL_HEADER) / size_of::<Child>()
+}
 
 /// Shared by every endpoint and worker for one open profile. Acquisition
 /// never waits for capacity. Dropping a queued request, finishing a response
@@ -114,11 +121,11 @@ impl Scheduler {
         self.acquire(lane, self.0.limits.control_bytes(), Some(instance))
     }
 
-    /// Maximum number of child lifetimes in one stop report. Excess spare
-    /// capacity is discarded before storage handoff. At desktop defaults
-    /// a full action and response use at most 8 KiB of the 512 KiB reserve.
+    /// Number of child lifetimes that fit in this profile's stop report.
+    /// Both lanes must fit the reply. A single action uses at most 8 KiB.
+    /// Spare vector capacity is discarded before handoff to storage.
     pub fn stop_child_limit(&self) -> usize {
-        (self.0.limits.control_bytes() - CONTROL_HEADER) / size_of::<Child>()
+        child_capacity(self.0.limits.control_bytes())
     }
 
     pub(crate) fn inspection(&self, instance: InstanceId) -> Result<Permit, StoreFailure> {

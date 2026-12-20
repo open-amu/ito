@@ -19,6 +19,18 @@ pub enum WorkerError {
     /// A control reply could not be attributed to the indicated action.
     /// Inspect the original action if pending. Do not resend it.
     UnmatchedReply,
+    /// One stop reply exceeds its byte reservation. Keep the claim and
+    /// request a bounded reply for the original action. Do not resend the
+    /// stop, drop children or assume that an idle queue will help.
+    StopReportTooLarge {
+        /// Original action for a call or lookup. For an unsolicited reply
+        /// this is the reported key, not proof of a matching delivery.
+        action: Action,
+        /// Child lifetimes supplied in this reply.
+        actual: usize,
+        /// Child lifetimes permitted in one reply for this profile.
+        limit: usize,
+    },
     /// The task is not eligible for the requested transition.
     Planning(PlanError),
     /// The store did not confirm the requested operation.
@@ -56,6 +68,9 @@ impl fmt::Display for WorkerError {
             Self::RecoveryRequired => f.write_str("restored profile requires inventory"),
             Self::UnmatchedEvidence => f.write_str("unmatched create evidence"),
             Self::UnmatchedReply => f.write_str("unmatched control reply"),
+            Self::StopReportTooLarge { actual, limit, .. } => {
+                write!(f, "stop report has {actual} children, limit is {limit}")
+            }
             Self::Planning(e) => e.fmt(f),
             Self::Storage(e) => e.fmt(f),
             Self::RetryInspection { cause, .. } => {
@@ -73,6 +88,7 @@ impl Error for WorkerError {
             Self::DriverNotBuilt(_)
             | Self::RecoveryRequired
             | Self::UnmatchedEvidence
+            | Self::StopReportTooLarge { .. }
             | Self::UnmatchedReply => None,
         }
     }

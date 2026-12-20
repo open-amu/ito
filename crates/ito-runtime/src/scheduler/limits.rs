@@ -2,7 +2,7 @@
 
 use ito_ports::store::StoreFailure;
 
-use super::{CONTROL_BYTES, REQUEST_BYTES};
+use super::{CONTROL_BYTES, MAX_CONTROL_BYTES, REQUEST_BYTES};
 
 /// Maximum number and total payload bytes of outstanding messages.
 /// The queue includes calls waiting for storage and replies awaiting handoff.
@@ -39,7 +39,7 @@ impl Limits {
     // Prepay for its worst case before authorizing a driver call.
     pub(super) fn control_bytes(self) -> usize {
         let reserve = self.total.bytes - self.ordinary.bytes;
-        reserve.min(self.ordinary.bytes).min(8 * 1024)
+        reserve.min(self.ordinary.bytes).min(MAX_CONTROL_BYTES)
     }
 
     /// Reserve a subset of the total for stops, evidence and recovery.

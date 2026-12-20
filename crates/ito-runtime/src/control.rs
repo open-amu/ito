@@ -43,6 +43,8 @@ where
     /// Perform at most one driver call. If intent changes meanwhile, the
     /// caller schedules another step after this outcome has been resolved.
     /// On [`WorkerError::RetryInspection`] retain the original action key.
+    /// On [`WorkerError::StopReportTooLarge`] only inspect the original
+    /// action once the driver can provide a reply within the budget.
     pub fn drive(&self, binding: Binding) -> Result<Progress, WorkerError> {
         let session = binding.attempt.execution.session;
         let facts = self.store.control_snapshot(self.history, binding)?;
@@ -52,7 +54,7 @@ where
                 // An interrupted lookup is already eligible for another inspection.
                 let _permit = self.scheduler.inspection(session.instance)?;
                 let driver = resolve(self.drivers, session)?;
-                let reply = self.bounded_report(driver.inspect_control(action))?;
+                let reply = self.bounded_report(action, driver.inspect_control(action))?;
                 return Ok(self.store.finish_control(self.history, action, reply)?);
             }
             Work::Dispatch(proposal) => {
@@ -65,9 +67,16 @@ where
                 )
             }
         };
-        let result = self
-            .bounded_report(driver.control(action))
-            .and_then(|reply| self.store.finish_control(self.history, action, reply));
+        let reply = match self.bounded_report(action, driver.control(action)) {
+            Ok(reply) => reply,
+            Err(error) => {
+                // The call escaped. A failed fallback must return the retry
+                // key even when the driver exceeded its reply budget.
+                self.schedule_inspection(action)?;
+                return Err(error);
+            }
+        };
+        let result = self.store.finish_control(self.history, action, reply);
         if let Err(error) = result
             && needs_inspection_retry(error)
         {
@@ -77,9 +86,10 @@ where
     }
 
     /// Correlate a late control notification without granting a new delivery.
+    /// Oversized notifications leave all pending work unchanged.
     pub fn observe(&self, report: Report) -> Result<Progress, WorkerError> {
         let _permit = self.scheduler.notification()?;
-        let report = self.bounded_report(report)?;
+        let report = self.bounded_report(report.action, report)?;
         Ok(self.store.record_control(self.history, report)?)
     }
 
@@ -109,10 +119,17 @@ where
             })
     }
 
-    fn bounded_report(&self, mut report: Report) -> Result<Report, StoreFailure> {
+    fn bounded_report(&self, action: Action, mut report: Report) -> Result<Report, WorkerError> {
         match &mut report.outcome {
             Outcome::Stopping(children) => {
-                fit_children(children, self.scheduler.stop_child_limit())?
+                let limit = self.scheduler.stop_child_limit();
+                if !fit_children(children, limit) {
+                    return Err(WorkerError::StopReportTooLarge {
+                        action,
+                        actual: children.len(),
+                        limit,
+                    });
+                }
             }
             Outcome::Applied | Outcome::NotApplied | Outcome::Unknown => {}
         }
@@ -122,14 +139,14 @@ where
 
 // A driver's allocation policy cannot change the inventory or carry more
 // bytes into the store than the permit covers.
-fn fit_children(children: &mut Vec<Child>, limit: usize) -> Result<(), StoreFailure> {
+fn fit_children(children: &mut Vec<Child>, limit: usize) -> bool {
     if children.len() > limit {
-        return Err(StoreFailure::Busy);
+        return false;
     }
     if children.capacity() > limit {
         *children = std::mem::take(children).into_boxed_slice().into_vec();
     }
-    Ok(())
+    true
 }
 
 // A mismatched reply already scheduled inspection. A mismatched binding
