@@ -52,7 +52,7 @@ pub enum OpenMode {
 pub(crate) fn writer(path: &Path, mode: OpenMode) -> Result<Connection> {
     file::check_build()?;
     let path = local_path(path)?;
-    let version = match mode {
+    let schema_version = match mode {
         OpenMode::Create { profile, epoch } => {
             // Reject unrepresentable IDs before reserving the file.
             i64::try_from(profile.get())?;
@@ -63,26 +63,26 @@ pub(crate) fn writer(path: &Path, mode: OpenMode) -> Result<Connection> {
         OpenMode::Existing { .. } | OpenMode::Restore { .. } => {
             // Changing journal mode writes to the database header, even before BEGIN.
             let source = file::read_only(&path)?;
-            let version = schema::inspect(&source, mode)?;
-            schema::check_objects(&source, version)?;
+            let schema_version = schema::preflight(&source, mode)?;
+            schema::check_objects(&source, schema_version)?;
             file::check_integrity(&source)?;
-            if version < schema::CURRENT {
-                backup::before_upgrade(&source, &path, version)?;
+            if schema_version < schema::CURRENT {
+                backup::before_upgrade(&source, &path, schema_version)?;
             }
-            version
+            schema_version
         }
     };
 
     let mut db = file::write_connection(&path)?;
     let tx = db.transaction_with_behavior(TransactionBehavior::Immediate)?;
-    schema::activate(&tx, mode, version)?;
+    schema::activate(&tx, mode, schema_version)?;
     tx.commit().map_err(StoreError::Commit)?;
     Ok(db)
 }
 
 pub(crate) fn reader(path: &Path) -> Result<Connection> {
     let db = file::read_only(&local_path(path)?)?;
-    if schema::version(&db, false)? != schema::CURRENT {
+    if schema::read_version(&db, false)? != schema::CURRENT {
         return Err(StoreError::UnsupportedFormat);
     }
     Ok(db)

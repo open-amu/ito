@@ -15,22 +15,22 @@ pub(super) use catalog::registered;
 const ACTIVE: i32 = i32::from_be_bytes(*b"ITO1");
 pub(super) const BACKUP: i32 = i32::from_be_bytes(*b"ITOB");
 
-pub(super) fn version(db: &Connection, restore: bool) -> Result<i32> {
-    let id: i32 = db.query_row("PRAGMA application_id", [], |r| r.get(0))?;
-    let version: i32 = db.query_row("PRAGMA user_version", [], |r| r.get(0))?;
-    if !matches!(id, ACTIVE | BACKUP) || !(1..=CURRENT).contains(&version) {
+pub(super) fn read_version(db: &Connection, restore: bool) -> Result<i32> {
+    let application_id: i32 = db.query_row("PRAGMA application_id", [], |r| r.get(0))?;
+    let schema_version: i32 = db.query_row("PRAGMA user_version", [], |r| r.get(0))?;
+    if !matches!(application_id, ACTIVE | BACKUP) || !(1..=CURRENT).contains(&schema_version) {
         return Err(StoreError::UnsupportedFormat);
     }
-    if (id == BACKUP) != restore {
+    if (application_id == BACKUP) != restore {
         return Err(StoreError::WrongEpoch);
     }
-    Ok(version)
+    Ok(schema_version)
 }
 
-pub(super) fn inspect(db: &Connection, mode: OpenMode) -> Result<i32> {
-    let (profile, expected) = match mode {
+pub(super) fn preflight(db: &Connection, mode: OpenMode) -> Result<i32> {
+    let (profile, expected, backup) = match mode {
         OpenMode::Create { .. } => return Err(StoreError::AlreadyExists),
-        OpenMode::Existing { profile, epoch } => (profile, epoch),
+        OpenMode::Existing { profile, epoch } => (profile, epoch, false),
         OpenMode::Restore {
             profile,
             previous,
@@ -40,10 +40,10 @@ pub(super) fn inspect(db: &Connection, mode: OpenMode) -> Result<i32> {
             if epoch.get() <= previous.get() {
                 return Err(StoreError::WrongEpoch);
             }
-            (profile, previous)
+            (profile, previous, true)
         }
     };
-    let version = version(db, matches!(mode, OpenMode::Restore { .. }))?;
+    let schema_version = read_version(db, backup)?;
     let identity = db.query_row(
         "SELECT profile_id, store_epoch FROM store_meta WHERE singleton = 1",
         [],
@@ -55,14 +55,14 @@ pub(super) fn inspect(db: &Connection, mode: OpenMode) -> Result<i32> {
     if identity.1 != i64::try_from(expected.get())? {
         return Err(StoreError::WrongEpoch);
     }
-    Ok(version)
+    Ok(schema_version)
 }
 
 // A version number alone cannot establish that a required index, CHECK or
 // trigger is still present. Compare the persisted objects to the frozen DDL,
 // ignoring additional objects and differences in checkout line endings.
-pub(super) fn check_objects(db: &Connection, version: i32) -> Result<()> {
-    let reference = catalog::reference(version)?;
+pub(super) fn check_objects(db: &Connection, schema_version: i32) -> Result<()> {
+    let reference = catalog::reference(schema_version)?;
     let mut expected = reference.prepare(
         "SELECT type, name, sql FROM sqlite_schema WHERE sql IS NOT NULL AND name NOT LIKE 'sqlite_%'",
     )?;
@@ -80,27 +80,28 @@ pub(super) fn check_objects(db: &Connection, version: i32) -> Result<()> {
             return Err(StoreError::UnsupportedFormat);
         }
     }
-    catalog::validate(db, version)
+    catalog::validate(db, schema_version)
 }
 
-pub(crate) fn activate(db: &Transaction<'_>, mode: OpenMode, version: i32) -> Result<()> {
+pub(crate) fn activate(db: &Transaction<'_>, mode: OpenMode, schema_version: i32) -> Result<()> {
     // A different opener may have upgraded the file since the read-only preflight.
     let actual = match mode {
         OpenMode::Create { .. } => 0,
-        _ => inspect(db, mode)?,
+        OpenMode::Existing { .. } | OpenMode::Restore { .. } => preflight(db, mode)?,
     };
-    if actual != version {
+    if actual != schema_version {
         return Err(StoreError::UnsupportedFormat);
     }
-    catalog::upgrade(db, mode, version)?;
-    if let OpenMode::Restore {
-        previous, epoch, ..
-    } = mode
-    {
-        activate_backup::begin_epoch(db, previous, epoch)?;
-    }
-    if !matches!(mode, OpenMode::Existing { .. }) {
-        db.pragma_update(None, "application_id", ACTIVE)?;
+    catalog::upgrade(db, mode, schema_version)?;
+    match mode {
+        OpenMode::Existing { .. } => {}
+        OpenMode::Create { .. } => db.pragma_update(None, "application_id", ACTIVE)?,
+        OpenMode::Restore {
+            previous, epoch, ..
+        } => {
+            activate_backup::begin_epoch(db, previous, epoch)?;
+            db.pragma_update(None, "application_id", ACTIVE)?;
+        }
     }
     record_build(db)
 }

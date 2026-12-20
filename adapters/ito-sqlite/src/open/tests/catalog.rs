@@ -12,9 +12,9 @@ fn versions_are_contiguous_and_execute_every_pinned_script_in_order() -> Result<
     let root = Path::new(env!("CARGO_MANIFEST_DIR"));
     let mut pinned = include_str!("../../../migrations.sha256").lines();
     let mut latest = 0;
-    for (version, scripts) in schema::registered() {
-        assert_eq!(version, latest + 1);
-        assert!(!scripts.is_empty(), "empty schema v{version}");
+    for (schema_version, scripts) in schema::registered() {
+        assert_eq!(schema_version, latest + 1);
+        assert!(!scripts.is_empty(), "empty schema v{schema_version}");
         for script in scripts {
             let (_, path) = pinned
                 .next()
@@ -22,9 +22,9 @@ fn versions_are_contiguous_and_execute_every_pinned_script_in_order() -> Result<
                 .split_once("  ")
                 .expect("checksum and file name");
             let sql = std::fs::read_to_string(root.join(path))?;
-            assert_eq!(*script, sql, "expected {path} in v{version}");
+            assert_eq!(*script, sql, "expected {path} in v{schema_version}");
         }
-        latest = version;
+        latest = schema_version;
     }
     assert_eq!(latest, schema::CURRENT);
     assert_eq!(pinned.next(), None, "migration missing from catalog");
@@ -53,15 +53,15 @@ fn historical_references_require_objects_from_their_own_version() -> Result<()> 
             "DROP INDEX reservation_output",
         ),
     ] {
-        let version = schema::version(&db, false)?;
-        schema::check_objects(&db, version)?;
+        let schema_version = schema::read_version(&db, false)?;
+        schema::check_objects(&db, schema_version)?;
         db.execute_batch(damage)?;
         assert!(
             matches!(
-                schema::check_objects(&db, version),
+                schema::check_objects(&db, schema_version),
                 Err(StoreError::UnsupportedFormat)
             ),
-            "v{version} accepted {damage}"
+            "v{schema_version} accepted {damage}"
         );
     }
     Ok(())
@@ -71,8 +71,8 @@ fn historical_references_require_objects_from_their_own_version() -> Result<()> 
 fn an_upgrade_rechecks_legacy_history_under_the_write_lock() -> Result<()> {
     let dir = tempfile::tempdir()?;
     let mut db = fixtures::v2_writer_history(&dir.path().join("v2"))?;
-    let version = schema::inspect(&db, existing_mode())?;
-    schema::check_objects(&db, version)?;
+    let schema_version = schema::preflight(&db, existing_mode())?;
+    schema::check_objects(&db, schema_version)?;
 
     // The identity and user_version still match the earlier preflight, but a
     // restored history with tasks can no longer prove unambiguous identifiers.
@@ -82,10 +82,10 @@ fn an_upgrade_rechecks_legacy_history_under_the_write_lock() -> Result<()> {
     )?;
     let tx = db.transaction()?;
     assert!(matches!(
-        schema::activate(&tx, existing_mode(), version),
+        schema::activate(&tx, existing_mode(), schema_version),
         Err(StoreError::AmbiguousHistory)
     ));
-    assert_eq!(schema::version(&tx, false)?, version);
+    assert_eq!(schema::read_version(&tx, false)?, schema_version);
     assert!(
         !tx.prepare("SELECT 1 FROM sqlite_schema WHERE name='identity_sequence'")?
             .exists([])?
@@ -104,14 +104,14 @@ fn allocator_validation_covers_every_format_that_uses_epoch_ranges() -> Result<(
         fixtures::v4_accepted_creation(&root.join("v4"))?,
         writer(&current, existing_mode())?,
     ] {
-        let version = schema::version(&db, false)?;
+        let schema_version = schema::read_version(&db, false)?;
         db.execute("UPDATE identity_sequence SET serial=0", [])?;
         assert!(
             matches!(
-                schema::check_objects(&db, version),
+                schema::check_objects(&db, schema_version),
                 Err(StoreError::Corrupt)
             ),
-            "v{version} accepted a sequence behind issued identities"
+            "v{schema_version} accepted a sequence behind issued identities"
         );
     }
     Ok(())

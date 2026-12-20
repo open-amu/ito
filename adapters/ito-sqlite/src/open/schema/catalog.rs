@@ -10,7 +10,7 @@ type Check = fn(&Connection) -> Result<()>;
 type Initialize = fn(&Transaction<'_>, OpenMode) -> Result<()>;
 
 struct Migration {
-    version: i32,
+    schema_version: i32,
     scripts: &'static [&'static str],
     /// A prerequisite on the immediately preceding format. Check it before
     /// taking a backup when possible and again under the write lock.
@@ -23,7 +23,7 @@ struct Migration {
 
 const SCHEMA: &[Migration] = &[
     Migration {
-        version: 1,
+        schema_version: 1,
         scripts: &[
             include_str!("../../../migrations/001_meta.sql"),
             include_str!("../../../migrations/002_projection.sql"),
@@ -34,14 +34,14 @@ const SCHEMA: &[Migration] = &[
         validate: None,
     },
     Migration {
-        version: 2,
+        schema_version: 2,
         scripts: &[include_str!("../../../migrations/004_store_history.sql")],
         before: None,
         after: Some(hooks::seed_history),
         validate: Some(hooks::verify_epoch),
     },
     Migration {
-        version: 3,
+        schema_version: 3,
         scripts: &[
             include_str!("../../../migrations/005_dispatch_revision.sql"),
             include_str!("../../../migrations/006_recovery.sql"),
@@ -54,7 +54,7 @@ const SCHEMA: &[Migration] = &[
         validate: Some(hooks::verify_allocator),
     },
     Migration {
-        version: 4,
+        schema_version: 4,
         scripts: &[include_str!(
             "../../../migrations/010_reservation_limits.sql"
         )],
@@ -63,7 +63,7 @@ const SCHEMA: &[Migration] = &[
         validate: None,
     },
     Migration {
-        version: 5,
+        schema_version: 5,
         scripts: &[
             include_str!("../../../migrations/011_controls.sql"),
             include_str!("../../../migrations/012_recovery.sql"),
@@ -75,10 +75,10 @@ const SCHEMA: &[Migration] = &[
     },
 ];
 
-pub(in crate::open) const CURRENT: i32 = SCHEMA[SCHEMA.len() - 1].version;
+pub(in crate::open) const CURRENT: i32 = SCHEMA[SCHEMA.len() - 1].schema_version;
 
-fn split(version: i32) -> (&'static [Migration], &'static [Migration]) {
-    SCHEMA.split_at(SCHEMA.partition_point(|step| step.version <= version))
+fn split(schema_version: i32) -> (&'static [Migration], &'static [Migration]) {
+    SCHEMA.split_at(SCHEMA.partition_point(|step| step.schema_version <= schema_version))
 }
 
 impl Migration {
@@ -90,8 +90,8 @@ impl Migration {
     }
 }
 
-pub(super) fn reference(version: i32) -> Result<Connection> {
-    let (installed, _) = split(version);
+pub(super) fn reference(schema_version: i32) -> Result<Connection> {
+    let (installed, _) = split(schema_version);
     let db = Connection::open_in_memory()?;
     for step in installed {
         step.apply_sql(&db)?;
@@ -99,8 +99,8 @@ pub(super) fn reference(version: i32) -> Result<Connection> {
     Ok(db)
 }
 
-pub(super) fn validate(db: &Connection, version: i32) -> Result<()> {
-    let (installed, pending) = split(version);
+pub(super) fn validate(db: &Connection, schema_version: i32) -> Result<()> {
+    let (installed, pending) = split(schema_version);
     for step in installed {
         if let Some(check) = step.validate {
             check(db)?;
@@ -112,8 +112,8 @@ pub(super) fn validate(db: &Connection, version: i32) -> Result<()> {
     Ok(())
 }
 
-pub(super) fn upgrade(db: &Transaction<'_>, mode: OpenMode, version: i32) -> Result<()> {
-    let (_, pending) = split(version);
+pub(super) fn upgrade(db: &Transaction<'_>, mode: OpenMode, schema_version: i32) -> Result<()> {
+    let (_, pending) = split(schema_version);
     for step in pending {
         if let Some(check) = step.before {
             check(db)?;
@@ -131,5 +131,7 @@ pub(super) fn upgrade(db: &Transaction<'_>, mode: OpenMode, version: i32) -> Res
 
 #[cfg(test)]
 pub(in crate::open) fn registered() -> impl Iterator<Item = (i32, &'static [&'static str])> {
-    SCHEMA.iter().map(|step| (step.version, step.scripts))
+    SCHEMA
+        .iter()
+        .map(|step| (step.schema_version, step.scripts))
 }
