@@ -7,6 +7,14 @@ name = "ito-domain"
 version = "0.1.0"
 
 [[package]]
+name = "ito-engine"
+version = "0.1.0"
+dependencies = [
+ "ito-domain",
+ "ito-ports",
+]
+
+[[package]]
 name = "ito-ports"
 version = "0.1.0"
 dependencies = [

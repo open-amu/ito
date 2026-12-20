@@ -2,6 +2,7 @@
 members = [
     "crates/ito-domain",
     "crates/ito-ports",
+    "crates/ito-engine",
 ]
 exclude = ["tests"]
 resolver = "3"

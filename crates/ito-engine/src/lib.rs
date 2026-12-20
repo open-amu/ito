@@ -1,0 +1,34 @@
+//! Plan commands from immutable facts. No function here calls storage or a driver.
+//!
+//! A caller must resolve request replay first, then recheck the returned plan
+//! atomically when committing. Planning alone grants no right to write files.
+//!
+//! ```
+//! use ito_domain::{ControlVersion, RequestId, Task};
+//! use ito_engine::{PlanError, plan_remove};
+//! use ito_ports::{service::Remove, store::CommitPlan};
+//!
+//! fn remove_initial_task(task: &Task, request: RequestId) -> Result<CommitPlan, PlanError> {
+//!     let command = Remove {
+//!         request,
+//!         task: task.execution().task,
+//!         expected: ControlVersion::INITIAL,
+//!     };
+//!     plan_remove(command, Some(task))
+//! }
+//! ```
+#![no_std]
+#![forbid(unsafe_code)]
+
+mod commands;
+mod dispatch;
+mod error;
+mod reconcile;
+
+pub use commands::{plan_create, plan_remove};
+pub use dispatch::plan_dispatch;
+pub use error::PlanError;
+pub use reconcile::reconcile_create;
+
+#[cfg(test)]
+mod fixtures;
