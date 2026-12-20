@@ -28,6 +28,13 @@ jobs:
         run: rustup toolchain install
       - name: Check architecture, build, tests and documentation
         run: ./tools/check.sh
+      - name: Verify file ownership after Linux loop device changes
+        if: runner.os == 'Linux'
+        run: |
+          sudo -n apt-get update -qq
+          sudo -n apt-get install -y --no-install-recommends xfsprogs e2fsprogs btrfs-progs util-linux
+          cargo build --locked --manifest-path tests/Cargo.toml --bin remount_probe
+          ./tools/ci/remount.sh tests/target/debug/remount_probe
       # Reproduction commits may ignore a failing test until the fix lands.
       - name: Reject ignored tests on the proposed merge or main
         run: python3 -B tools/style/check_ignored.py

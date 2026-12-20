@@ -14,6 +14,7 @@ ito-engine = { path = "../crates/ito-engine" }
 ito-ports = { path = "../crates/ito-ports" }
 ito-runtime = { path = "../crates/ito-runtime" }
 ito-fs = { path = "../adapters/ito-fs" }
+ito-volume-sys = { path = "../adapters/ito-volume-sys" }
 ito-sqlite = { path = "../adapters/ito-sqlite" }
 rusqlite = { version = "0.44", features = ["bundled", "backup", "fallible_uint"] }
 tempfile = "3"

@@ -1,0 +1,135 @@
+#!/bin/sh
+# Reopen one volume through a different loop device. The probe runs as
+# the caller and keeps its original manifest outside the mounted volume.
+set -eu
+
+if [ "$#" -ne 1 ] || [ ! -f "$1" ] || [ ! -x "$1" ]; then
+    echo "Usage: $0 /path/to/remount_probe" >&2
+    exit 2
+fi
+probe=$1
+owner=$(id -u)
+group=$(id -g)
+
+admin() {
+    if [ "$owner" -eq 0 ]; then
+        "$@"
+    else
+        sudo -n -- "$@"
+    fi
+}
+
+disconnect() {
+    # A signal can arrive after mount succeeds but before the flag is set.
+    if [ "$mounted" = yes ] || mountpoint -q -- "$volume"; then
+        admin umount -- "$volume" || return 1
+        mounted=no
+    fi
+    if [ -n "$device" ]; then
+        admin losetup --detach "$device" || return 1
+        device=
+    fi
+}
+
+cleanup() {
+    status=$?
+    trap - EXIT
+    trap '' HUP INT TERM
+    if ! disconnect; then
+        echo "Unable to detach test devices, preserving $work" >&2
+        exit 1
+    fi
+    # Never recurse into a mount, including after a failed probe.
+    rm -f -- "$work"/*.img "$work"/*.manifest
+    rmdir -- "$volume" "$work"
+    exit "$status"
+}
+
+attach() {
+    # Do not claim the slot for cleanup until losetup succeeds. A competing
+    # process may have taken it since --find, in which case the job fails.
+    admin losetup "$1" "$image"
+    device=$1
+    admin mount -t "$fs" -o nodev,nosuid,noexec "$device" "$volume"
+    mounted=yes
+    number=$(stat -c %d "$volume")
+    printf '%s UUID=%s loop=%s st_dev=%s\n' "$fs" "$uuid" "$device" "$number"
+}
+
+work=$(mktemp -d "${TMPDIR:-/tmp}/ito-remount.XXXXXXXX")
+volume=$work/volume
+root=$volume/downloads
+device=
+mounted=no
+trap cleanup EXIT
+trap 'exit 129' HUP
+trap 'exit 130' INT
+trap 'exit 143' TERM
+mkdir "$volume"
+for fs in xfs ext4 btrfs; do
+    image=$work/$fs.img
+    manifest=$work/$fs.manifest
+    truncate -s 512M "$image"
+    case "$fs" in
+        xfs) mkfs.xfs -q "$image" ;;
+        ext4) mkfs.ext4 -q -F "$image" ;;
+        btrfs) mkfs.btrfs -q "$image" ;;
+    esac
+    uuid=$(blkid -p -s UUID -o value "$image")
+    test -n "$uuid"
+    attach "$(admin losetup --find)"
+    if [ "$fs" = btrfs ]; then
+        admin btrfs subvolume create "$volume/source"
+        root=$volume/source/downloads
+    fi
+    first_device=$device
+    first_number=$number
+    admin install -d -m 0700 -o "$owner" -g "$group" "$root"
+    "$probe" first "$root" "$manifest" "$uuid"
+    # Find the next slot while the first is still taken. Lazy detach can
+    # otherwise free the original slot just in time for --find to reuse it.
+    second_device=$(admin losetup --find)
+    if [ "$second_device" = "$first_device" ]; then
+        echo "$fs found no independent loop device" >&2
+        exit 1
+    fi
+    disconnect
+    attach "$second_device"
+    # Btrfs assigns a synthetic st_dev per subvolume, independent of the loop.
+    if [ "$fs" != btrfs ] && [ "$number" = "$first_number" ]; then
+        echo "$fs retained st_dev $number across different loop devices" >&2
+        exit 1
+    fi
+    "$probe" again "$root" "$manifest" "$uuid"
+    if [ "$fs" = btrfs ]; then
+        # A snapshot copies tokens, object numbers and the filesystem UUID,
+        # but it must never inherit the registered subvolume's authority.
+        admin btrfs subvolume snapshot "$volume/source" "$volume/copy"
+        copy=$volume/copy/downloads
+        test "$(stat -c %i "$root")" = "$(stat -c %i "$copy")"
+        test "$(stat -c %i "$root/.ito-owner")" = "$(stat -c %i "$copy/.ito-owner")"
+        "$probe" changed "$copy" "$manifest" "$uuid"
+        root=$volume/downloads
+    fi
+    disconnect
+
+    if [ "$fs" = ext4 ]; then
+        # Change just the filesystem UUID while retaining the same directory,
+        # seal, object numbers and tokens. The old seal must remain intact.
+        tune2fs -U random "$image"
+        changed=$(blkid -p -s UUID -o value "$image")
+        test -n "$changed"
+        test "$changed" != "$uuid"
+        uuid=$changed
+        attach "$(admin losetup --find)"
+        "$probe" changed "$root" "$manifest" "$uuid"
+        disconnect
+    fi
+done
+
+# Unsupported volumes must be rejected before registration creates a seal.
+admin mount -t tmpfs -o nodev,nosuid,noexec,size=1M tmpfs "$volume"
+mounted=yes
+admin install -d -m 0700 -o "$owner" -g "$group" "$root"
+"$probe" unsupported "$root"
+disconnect

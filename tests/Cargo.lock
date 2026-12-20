@@ -103,6 +103,7 @@ dependencies = [
  "ito-ports",
  "ito-runtime",
  "ito-sqlite",
+ "ito-volume-sys",
  "rusqlite",
  "tempfile",
 ]
