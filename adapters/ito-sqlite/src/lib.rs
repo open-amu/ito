@@ -16,9 +16,10 @@ mod projection;
 mod quota;
 mod reader;
 mod recovery;
+mod shutdown;
 mod writer;
 
-use ito_ports::clock::Clock;
+use ito_ports::{clock::Clock, store::History};
 use rusqlite::Connection;
 use std::{path::Path, sync::Arc};
 
@@ -31,12 +32,15 @@ type Result<T> = std::result::Result<T, StoreError>;
 /// writer thread with 64 waiting jobs and one exclusive read-only connection
 /// shared by reads and backups. Admitted calls run synchronously to completion.
 /// Use [`Self::close`] to drain work and release the profile lock. Dropping
-/// the final handle is a synchronous fallback.
+/// the final handle is a synchronous fallback. A plain close or Drop
+/// leaves the profile dirty. Only [`ito_ports::shutdown::ShutdownStore`] can certify a clean exit.
 pub struct SqliteStore {
     // Field order drains the writer before Drop releases the profile lock.
     writer: writer::Writer,
     reader: reader::Reader,
     clock: Arc<dyn Clock + Send + Sync>,
+    previous_clean: bool,
+    history: History,
 }
 
 impl SqliteStore {
@@ -47,16 +51,44 @@ impl SqliteStore {
         mode: OpenMode,
         clock: impl Clock + Send + Sync + 'static,
     ) -> Result<Self> {
+        let history = match mode {
+            OpenMode::Create {
+                profile,
+                epoch: store_epoch,
+            }
+            | OpenMode::Existing {
+                profile,
+                epoch: store_epoch,
+            }
+            | OpenMode::Restore {
+                profile,
+                epoch: store_epoch,
+                ..
+            } => History {
+                profile,
+                epoch: store_epoch,
+            },
+        };
         let path = open::local_path(path)?;
         let owner = writer::lock(&path)?;
         let mut db = writer::WriteConnection::new(open::writer(&path, mode)?)?;
-        db.transaction(recovery::restart, rusqlite::Transaction::commit)?;
+        let clock: Arc<dyn Clock + Send + Sync> = Arc::new(clock);
+        let previous_clean = db.transaction(
+            |db| {
+                let clean = shutdown::begin(db)?;
+                recovery::restart(db)?;
+                Ok(clean)
+            },
+            rusqlite::Transaction::commit,
+        )?;
         let reader = reader::Reader::new(open::reader(&path)?, owner);
         let writer = writer::Writer::start(db)?;
         Ok(Self {
             reader,
             writer,
-            clock: Arc::new(clock),
+            clock,
+            previous_clean,
+            history,
         })
     }
 

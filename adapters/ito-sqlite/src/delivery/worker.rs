@@ -3,7 +3,7 @@
 use ito_domain::{Attempt, CreateAttempt, NonExecutionProof, Task, TaskId};
 use ito_ports::{
     delivery::{CreateEvidence, DeliverySnapshot, DeliveryStore},
-    store::{CommitPlan, History, StoreFailure},
+    store::{CommitPlan, History, StoreFailure, Write, WriteAuthority},
 };
 use rusqlite::params;
 
@@ -52,8 +52,10 @@ impl DeliveryStore for SqliteStore {
         plan: CommitPlan,
         ticket: Option<InventoryTicket>,
     ) -> Result<(), StoreFailure> {
+        let urgent = plan.write().authorized_by(WriteAuthority::Inventory)
+            || matches!(plan.write(), Write::Reconcile(_));
         self.writer
-            .transact(move |db| {
+            .submit(urgent, move |db| {
                 authority::check_history(db, history)?;
                 commit::transition(db, &plan, ticket)
             })
@@ -75,7 +77,7 @@ impl DeliveryStore for SqliteStore {
     fn defer(&self, ticket: InventoryTicket) -> Result<(), StoreFailure> {
         let clock = self.clock.clone();
         self.writer
-            .transact(move |db| ticket.defer(db, clock.now()))
+            .submit(true, move |db| ticket.defer(db, clock.now()))
             .map_err(Into::into)
     }
 
@@ -85,7 +87,7 @@ impl DeliveryStore for SqliteStore {
 
     fn relinquish(&self, ticket: InventoryTicket) -> Result<(), StoreFailure> {
         self.writer
-            .transact(move |db| ticket.relinquish(db))
+            .submit(true, move |db| ticket.relinquish(db))
             .map_err(Into::into)
     }
 
@@ -102,7 +104,7 @@ impl DeliveryStore for SqliteStore {
 
     fn isolate(&self, history: History, evidence: CreateEvidence) -> Result<(), StoreFailure> {
         self.writer
-            .transact(move |db| {
+            .submit(true, move |db| {
                 authority::check_history(db, history)?;
                 let attempt = evidence.attempt();
                 let owner = attempt.execution;

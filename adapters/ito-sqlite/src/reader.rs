@@ -5,6 +5,7 @@ use std::{
     fs::File,
     mem,
     sync::{Condvar, Mutex, PoisonError},
+    time::Instant,
 };
 
 use rusqlite::Connection;
@@ -21,6 +22,7 @@ pub(super) struct Reader {
 
 enum Slot {
     Ready(Box<Profile>),
+    Quiescent(Box<Profile>),
     Poisoned(Box<Profile>),
     InUse,
     Closing,
@@ -69,8 +71,38 @@ impl Reader {
                 reader: self,
                 profile: Some(profile),
             }),
-            blocked @ (Slot::Closing | Slot::Closed | Slot::Poisoned(_) | Slot::InUse) => {
+            blocked @ (Slot::Closing
+            | Slot::Closed
+            | Slot::Quiescent(_)
+            | Slot::Poisoned(_)
+            | Slot::InUse) => {
                 *slot = blocked;
+                Err(StoreError::Closed)
+            }
+        }
+    }
+
+    // Keep the profile lock until after the final writer commit. A waiter
+    // that passed the earlier writer check must not start a new checkout.
+    pub(super) fn quiesce(&self, deadline: Instant) -> Result<bool> {
+        let slot = self.slot.lock().map_err(|_| StoreError::Closed)?;
+        let remaining = deadline.saturating_duration_since(Instant::now());
+        let (mut slot, _) = self
+            .changed
+            .wait_timeout_while(slot, remaining, |current| matches!(current, Slot::InUse))
+            .map_err(|_| StoreError::Closed)?;
+        match mem::replace(&mut *slot, Slot::Closed) {
+            Slot::Ready(profile) | Slot::Quiescent(profile) => {
+                *slot = Slot::Quiescent(profile);
+                self.changed.notify_all();
+                Ok(true)
+            }
+            Slot::InUse => {
+                *slot = Slot::InUse;
+                Ok(false)
+            }
+            unavailable @ (Slot::Closing | Slot::Closed | Slot::Poisoned(_)) => {
+                *slot = unavailable;
                 Err(StoreError::Closed)
             }
         }
@@ -79,7 +111,7 @@ impl Reader {
     pub(super) fn close(&self) -> Result<()> {
         let mut slot = self.slot.lock().map_err(|_| StoreError::Closed)?;
         match mem::replace(&mut *slot, Slot::Closing) {
-            Slot::Ready(profile) => {
+            Slot::Ready(profile) | Slot::Quiescent(profile) => {
                 drop(slot);
                 self.retire(profile);
             }
@@ -126,7 +158,7 @@ impl Drop for Checkout<'_> {
             }
             Slot::InUse => {
                 *slot = Slot::Ready(profile);
-                self.reader.changed.notify_one();
+                self.reader.changed.notify_all();
             }
             Slot::Closing => {
                 drop(slot);
@@ -134,7 +166,7 @@ impl Drop for Checkout<'_> {
             }
             // Only an in-use or draining slot may receive a connection.
             // Never replace another owner's connection or reopen a closed slot.
-            Slot::Ready(_) | Slot::Poisoned(_) | Slot::Closed => {}
+            Slot::Ready(_) | Slot::Quiescent(_) | Slot::Poisoned(_) | Slot::Closed => {}
         }
     }
 }

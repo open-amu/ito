@@ -1,0 +1,90 @@
+//! Invalidate the previous clean marker before recovery. Only a drained
+//! profile with the original owner may seal a new final watermark.
+
+use ito_ports::{
+    shutdown::ShutdownStore,
+    store::{History, StoreFailure},
+};
+use rusqlite::{Connection, OptionalExtension};
+use std::time::{Duration, Instant};
+
+use crate::{Result, SqliteStore, StoreError, authority};
+
+pub(super) fn begin(db: &Connection) -> Result<bool> {
+    let (clean, last, current): (u64, u64, u64) = db
+        .query_row(
+            "SELECT s.clean, s.high_water, e.high_water FROM shutdown_marker s
+         JOIN event_cursor e USING(singleton) WHERE singleton=1",
+            [],
+            |row| Ok((row.get(0)?, row.get(1)?, row.get(2)?)),
+        )
+        .optional()?
+        .ok_or(StoreError::Corrupt)?;
+    if clean > 1 || last > current || (clean == 1 && last != current) {
+        return Err(StoreError::Corrupt);
+    }
+    db.execute("UPDATE shutdown_marker SET clean=0 WHERE singleton=1", [])?;
+    Ok(clean == 1)
+}
+
+impl SqliteStore {
+    // Validate the open history even if a backup is occupying the reader.
+    fn check_owner(&self, history: History) -> Result<()> {
+        if history.profile != self.history.profile {
+            return Err(StoreError::WrongProfile);
+        }
+        if history.epoch != self.history.epoch {
+            return Err(StoreError::WrongEpoch);
+        }
+        Ok(())
+    }
+
+    /// Whether the prior host certified shutdown at this profile's watermark.
+    /// New databases and older schemas have no proof. Always reconcile
+    /// outstanding work regardless of this diagnostic.
+    pub fn previously_clean(&self) -> bool {
+        self.previous_clean
+    }
+}
+
+impl ShutdownStore for SqliteStore {
+    fn check_history(&self, history: History) -> std::result::Result<(), StoreFailure> {
+        self.check_owner(history)?;
+        self.writer.check_open().map_err(Into::into)
+    }
+
+    fn finish_shutdown(
+        &self,
+        history: History,
+        remaining: Duration,
+    ) -> std::result::Result<bool, StoreFailure> {
+        self.check_owner(history)?;
+        let deadline = Instant::now()
+            .checked_add(remaining)
+            .ok_or(StoreFailure::OutOfRange)?;
+        let clean = self.writer.finish(
+            deadline,
+            || self.reader.quiesce(deadline),
+            move |db| {
+                authority::check_history(db, history)?;
+                let changed = db.execute(
+                    "UPDATE shutdown_marker SET clean=1,
+                     high_water=(SELECT high_water FROM event_cursor WHERE singleton=1)
+                     WHERE singleton=1 AND clean=0",
+                    [],
+                )?;
+                if changed != 1 {
+                    return Err(StoreError::Corrupt);
+                }
+                Ok(())
+            },
+        )?;
+        if clean {
+            self.reader.close()?;
+        }
+        Ok(clean)
+    }
+}
+
+#[cfg(test)]
+mod tests;

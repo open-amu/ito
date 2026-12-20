@@ -60,7 +60,7 @@ impl RecoveryStore for SqliteStore {
         plan: CommitPlan,
     ) -> std::result::Result<bool, StoreFailure> {
         self.writer
-            .transact(move |db| {
+            .submit(true, move |db| {
                 authority::check_history(db, history)?;
                 commit::release(db, &plan)
             })
@@ -112,7 +112,7 @@ impl RecoveryStore for SqliteStore {
         survey: ProfileInventory,
     ) -> std::result::Result<bool, StoreFailure> {
         self.writer
-            .transact(move |db| {
+            .submit(true, move |db| {
                 authority::check_history(db, history)?;
                 if survey.history != history {
                     return Err(StoreError::WrongEpoch);

@@ -26,4 +26,5 @@ pub mod delivery;
 pub mod files;
 pub mod recovery;
 pub mod session;
+pub mod shutdown;
 pub mod store;

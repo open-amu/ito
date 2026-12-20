@@ -73,8 +73,12 @@ impl ControlStore for SqliteStore {
         history: History,
         proposal: Proposal,
     ) -> std::result::Result<Action, StoreFailure> {
+        let urgent = match proposal.kind() {
+            ActionKind::Stop => true,
+            ActionKind::Pause | ActionKind::Resume => false,
+        };
         self.writer
-            .transact(move |db| {
+            .submit(urgent, move |db| {
                 authority::check_history(db, history)?;
                 let binding = proposal.binding();
                 let (task, retired) = target(db, binding)?;
@@ -119,7 +123,7 @@ impl SqliteStore {
     ) -> std::result::Result<Progress, StoreFailure> {
         // An unmatched reply must be retained even though the caller receives an error.
         self.writer
-            .transact(move |db| {
+            .submit(true, move |db| {
                 authority::check_history(db, history)?;
                 reply::apply(db, history, expected, &report)
             })

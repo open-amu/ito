@@ -26,7 +26,7 @@ impl SqliteStore {
         attempt: CreateAttempt,
     ) -> Result<Option<InventoryTicket>> {
         let clock = self.clock.clone();
-        self.writer.transact(move |db| {
+        self.writer.submit(true, move |db| {
             authority::check_history(db, history)?;
             projection::lease_inventory(db, attempt, clock.now())
         })
@@ -37,13 +37,14 @@ impl SqliteStore {
     /// A stale ticket cannot suppress a newer observation.
     pub fn suspend_inventory(&self, ticket: InventoryTicket) -> Result<()> {
         let clock = self.clock.clone();
-        self.writer
-            .transact(move |db| projection::suspend_inventory(db, ticket, clock.now()))
+        self.writer.submit(true, move |db| {
+            projection::suspend_inventory(db, ticket, clock.now())
+        })
     }
 
     /// Explicitly wake a suspended or temporarily deferred lookup.
     pub fn resume_inventory(&self, history: History, attempt: CreateAttempt) -> Result<()> {
-        self.writer.transact(move |db| {
+        self.writer.submit(true, move |db| {
             authority::check_history(db, history)?;
             projection::resume_inventory(db, attempt)
         })

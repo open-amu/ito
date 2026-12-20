@@ -46,8 +46,12 @@ impl AcceptanceStore for SqliteStore {
         plan: CommitPlan,
     ) -> std::result::Result<Receipt, StoreFailure> {
         let clock = Arc::clone(&self.clock);
+        let urgent = match request.command {
+            Command::Remove(_) => true,
+            Command::Create(_) | Command::Pause(_) | Command::Resume(_) => false,
+        };
         self.writer
-            .transact(move |db| accept(db, clock.as_ref(), request, &plan))
+            .submit(urgent, move |db| accept(db, clock.as_ref(), request, &plan))
             .map_err(Into::into)
     }
 
