@@ -14,7 +14,11 @@
 #![no_std]
 #![forbid(unsafe_code)]
 
+extern crate alloc;
+
 pub mod clock;
+pub mod delivery;
 pub mod driver;
+pub mod lifecycle;
 pub mod service;
 pub mod store;

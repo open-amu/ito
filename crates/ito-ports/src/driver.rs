@@ -1,6 +1,18 @@
-//! Normalized outcomes of a single create delivery.
+//! Trusted session identity, normalized creation evidence and inventory contracts.
 
-use ito_domain::{Binding, CreateAttempt, CreateRejection, NonExecution};
+use alloc::vec::Vec;
+
+use ito_domain::{
+    Binding, CreateAttempt, CreateRejection, Download, NonExecution, OutputId, Session,
+};
+
+use crate::service::History;
+
+/// A single source of identity for all capabilities of a driver.
+pub trait DriverSession {
+    /// The authenticated session this adapter serves.
+    fn session(&self) -> Session;
+}
 
 /// Evidence has already passed backend identity and provenance checks.
 /// The planner still has to correlate it with the current task.
@@ -26,4 +38,45 @@ impl CreateEvidence {
             Self::NotApplied(evidence) => evidence.attempt,
         }
     }
+}
+
+/// Trusted adapter for a single immutable session. Calls are made outside
+/// storage transactions. A driver must echo the original correlation key.
+pub trait CreateDriver: DriverSession {
+    /// Issue exactly one authorized create. Return OutcomeUnknown on lost
+    /// replies. A rejection guarantees that no writer was started.
+    fn create(&self, attempt: CreateAttempt, download: Download) -> CreateEvidence;
+
+    /// Read-only reconciliation. A single negative lookup, an unfinished
+    /// call or an unavailable backend must return OutcomeUnknown. NotApplied
+    /// requires termination and a complete inventory or strong dedup record.
+    fn inventory(&self, attempt: CreateAttempt) -> CreateEvidence;
+}
+
+/// A writer discovered independently of the restored database.
+#[derive(Clone, Copy, Debug, Eq, PartialEq)]
+pub struct LiveWriter {
+    /// Verified internal binding lifetime and original delivery.
+    pub binding: Binding,
+    /// Output the writer can still modify.
+    pub output: OutputId,
+}
+
+/// Complete, quiescent inventory including work started after the backup.
+#[derive(Clone, Debug, Eq, PartialEq)]
+pub struct ProfileInventory {
+    /// Storage history in which this survey was requested.
+    pub history: History,
+    /// Original sessions covered, including retired sessions with no writers.
+    pub sessions: Vec<Session>,
+    /// Every live writer in the managed profile, including unknown tasks.
+    pub writers: Vec<LiveWriter>,
+}
+
+/// Independent host authority covering all sessions and managed outputs.
+/// The old host must be fenced and previous calls settled before returning
+/// Some. A list derived solely from the restored database is insufficient.
+pub trait RecoverySurvey {
+    /// Return None whenever completeness or exclusive ownership is in doubt.
+    fn survey(&self, history: History) -> Option<ProfileInventory>;
 }

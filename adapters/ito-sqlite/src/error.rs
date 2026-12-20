@@ -45,6 +45,8 @@ pub enum StoreError {
     /// The host supplied evidence for an attempt with no matching create.
     /// Keep the observation separate from the current execution's projection.
     UnmatchedEvidence,
+    /// The profile is awaiting an independent post-restore inventory.
+    RecoveryRequired,
     /// Another owner or a full writer queue prevents admission.
     Busy,
     /// The writer has been closed.
@@ -129,6 +131,8 @@ impl From<StoreError> for StoreFailure {
             E::QuotaExceeded => Self::QuotaExceeded,
             E::WrongEpoch => Self::WrongEpoch,
             E::InvalidPlan => Self::InvalidPlan,
+            E::UnmatchedEvidence => Self::UnmatchedEvidence,
+            E::RecoveryRequired => Self::RecoveryRequired,
             E::OutOfRange => Self::OutOfRange,
             E::Closed => Self::Closed,
             E::Busy => Self::Busy,
@@ -138,7 +142,6 @@ impl From<StoreError> for StoreFailure {
             | E::Database(_)
             | E::AlreadyExists
             | E::Missing
-            | E::UnmatchedEvidence
             | E::AmbiguousHistory
             | E::UnsupportedFormat
             | E::UnsupportedBuild

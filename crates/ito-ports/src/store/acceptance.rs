@@ -60,6 +60,10 @@ pub enum StoreFailure {
     StalePlan,
     /// A plan did not represent the supplied command.
     InvalidPlan,
+    /// The observation identifies no matching delivery or binding lifetime.
+    UnmatchedEvidence,
+    /// A post-restore inventory is required before enabling new writers.
+    RecoveryRequired,
     /// The durable format cannot represent an input.
     OutOfRange,
     /// The bounded writer queue or storage is temporarily busy.
