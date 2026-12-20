@@ -6,7 +6,7 @@ use std::{sync::mpsc, thread, time::Duration};
 use ito_ports::{
     clock::Clock,
     shutdown::ShutdownStore,
-    store::{ProfileId, StoreEpoch},
+    store::{ProfileId, StoreEpoch, StoreFailure},
 };
 use rusqlite::Connection;
 
@@ -83,6 +83,64 @@ fn a_blocked_writer_leaves_the_marker_dirty_until_explicit_retry() -> Result<()>
 #[test]
 fn an_active_reader_keeps_the_profile_owned_until_explicit_retry() -> Result<()> {
     blocked(Owner::Reader)
+}
+
+#[test]
+fn a_lost_final_commit_reply_can_be_retried_at_the_same_watermark() -> Result<()> {
+    let directory = tempfile::tempdir()?;
+    let path = directory.path().join("profile.db");
+    let store = SqliteStore::open(&path, create(), FixedClock)?;
+    let history = store.history;
+    assert_eq!(store.finish_shutdown(history, Duration::ZERO), Ok(false));
+    let mut injector = writer::WriteConnection::new(Connection::open(&path)?)?;
+    let result = injector.transaction(
+        |db| super::certify(db, history),
+        |tx| {
+            tx.commit()?;
+            Err(rusqlite::Error::InvalidQuery)
+        },
+    );
+    assert_eq!(
+        result.map_err(StoreFailure::from),
+        Err(StoreFailure::OutcomeUnknown)
+    );
+    drop(injector);
+    assert!(matches!(writer::lock(&path), Err(StoreError::Busy)));
+    assert_eq!(
+        store.finish_shutdown(history, Duration::from_secs(5)),
+        Ok(true)
+    );
+    let mode = OpenMode::Existing {
+        profile: history.profile,
+        epoch: history.epoch,
+    };
+    let reopened = SqliteStore::open(&path, mode, FixedClock)?;
+    assert!(reopened.previously_clean());
+    reopened.close()
+}
+
+#[test]
+fn retry_cannot_certify_missing_or_inconsistent_watermarks() -> Result<()> {
+    for damage in [
+        "DELETE FROM shutdown_marker",
+        "UPDATE shutdown_marker SET clean=1, high_water=1",
+        "UPDATE shutdown_marker SET clean=1; UPDATE event_cursor SET high_water=1",
+        "UPDATE shutdown_marker SET high_water=1",
+        "CREATE TRIGGER ignore_marker BEFORE UPDATE ON shutdown_marker
+         BEGIN SELECT RAISE(IGNORE); END",
+    ] {
+        let directory = tempfile::tempdir()?;
+        let path = directory.path().join("profile.db");
+        let store = SqliteStore::open(&path, create(), FixedClock)?;
+        Connection::open(&path)?.execute_batch(damage)?;
+        assert_eq!(
+            store.finish_shutdown(store.history, Duration::from_secs(5)),
+            Err(StoreFailure::Corrupt),
+            "{damage}"
+        );
+        assert!(matches!(writer::lock(&path), Err(StoreError::Busy)));
+    }
+    Ok(())
 }
 
 #[test]
