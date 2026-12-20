@@ -36,7 +36,7 @@ impl CreateDriver for BlockedCall {
     }
 }
 
-pub(super) fn run(path: &Path) {
+pub(super) fn run(path: &Path, managed: bool) {
     let host = Host::attach(path);
     let mut lines = io::stdin().lines();
     let auth = lines.next().expect("command pipe").expect("dispatch");
@@ -55,14 +55,36 @@ pub(super) fn run(path: &Path) {
         },
     };
     let create = client.create(10, 20, 30);
-    let first = host.service.submit(create).expect("recover by replay");
+    #[cfg(any(target_os = "linux", target_os = "macos"))]
+    let root = managed.then(|| {
+        ito_fs::Root::register(&path.with_extension("files"), host.history.profile).expect("reopen")
+    });
+    let first = if managed {
+        #[cfg(any(target_os = "linux", target_os = "macos"))]
+        {
+            host.files(root.as_ref().expect("files"))
+                .create(create, &ito_contracts::managed::targets())
+                .expect("managed replay")
+        }
+        #[cfg(not(any(target_os = "linux", target_os = "macos")))]
+        panic!("unsupported")
+    } else {
+        host.service.submit(create).expect("recover by replay")
+    };
     let driver = BlockedCall(host.session);
     let store = host.store.clone();
     let scheduler = host.scheduler.clone();
     thread::spawn(move || {
-        ito_runtime::Delivery::new(store.as_ref(), host.history, &driver, &scheduler)
-            .dispatch(first.task)
-            .expect("dispatch");
+        let delivery =
+            ito_runtime::Delivery::new(store.as_ref(), host.history, &driver, &scheduler);
+        #[cfg(any(target_os = "linux", target_os = "macos"))]
+        if let Some(root) = root {
+            delivery
+                .dispatch_files(first.task, &root)
+                .expect("dispatch group");
+            panic!("expected parked call");
+        }
+        delivery.dispatch(first.task).expect("dispatch");
         panic!("the writer response must stay in flight");
     });
 
@@ -75,6 +97,29 @@ pub(super) fn run(path: &Path) {
         send(&format!("removed {}", last.sequence));
     }
     parent_exit(&host);
+}
+
+#[cfg(any(target_os = "linux", target_os = "macos"))]
+impl ito_ports::files::ManagedDriver<ito_fs::Writer> for BlockedCall {
+    fn create_files(
+        &self,
+        attempt: CreateAttempt,
+        download: Download,
+        manifest: &ito_ports::files::Manifest,
+        writer: ito_fs::Writer,
+    ) -> CreateEvidence {
+        // The sibling reopens the identical group before acknowledging its
+        // first write. A gap cannot grant another attempt in Dispatching.
+        writer.close().expect("handoff");
+        send(&format!(
+            "{} {}",
+            fake::create(attempt, download),
+            ito_contracts::managed::encode(manifest)
+        ));
+        loop {
+            thread::park();
+        }
+    }
 }
 
 /// No local callback can close the sibling writer. A parked call must keep

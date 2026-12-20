@@ -2,6 +2,9 @@
 
 #[path = "restart_fixture/engine.rs"]
 mod engine;
+#[cfg(any(target_os = "linux", target_os = "macos"))]
+#[path = "restart_fixture/managed.rs"]
+mod managed;
 #[path = "restart_fixture/output.rs"]
 mod output;
 #[path = "restart_fixture/writer.rs"]
@@ -17,8 +20,12 @@ fn main() {
     let mut args = env::args_os().skip(1);
     let role = args.next().expect("fixture role");
     let path = PathBuf::from(args.next().expect("isolated fixture path"));
-    if role == "engine" {
-        engine::run(&path);
+    #[cfg(any(target_os = "linux", target_os = "macos"))]
+    if role == "managed-writer" {
+        return managed::run(&path);
+    }
+    if role == "engine" || role == "managed-engine" {
+        engine::run(&path, role == "managed-engine");
     } else {
         assert_eq!(role, "writer");
         writer::run(&path);

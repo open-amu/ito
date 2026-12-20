@@ -91,6 +91,10 @@ name = "shutdown"
 path = "faults/shutdown.rs"
 
 [[test]]
+name = "managed"
+path = "faults/managed.rs"
+
+[[test]]
 name = "roots"
 path = "platform/roots.rs"
 
