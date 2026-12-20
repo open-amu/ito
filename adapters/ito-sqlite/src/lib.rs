@@ -51,12 +51,8 @@ impl SqliteStore {
     ) -> Result<Self> {
         let path = open::local_path(path)?;
         let owner = writer::lock(&path)?;
-        let mut db = open::writer(&path, mode)?;
-        writer::transaction(
-            &mut db,
-            projection::recover_inventory,
-            rusqlite::Transaction::commit,
-        )?;
+        let mut db = writer::WriteConnection::new(open::writer(&path, mode)?)?;
+        db.transaction(projection::recover_inventory, rusqlite::Transaction::commit)?;
         let reader = Mutex::new(Some(Reader {
             db: open::reader(&path)?,
             _owner: owner,

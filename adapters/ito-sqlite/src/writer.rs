@@ -4,7 +4,8 @@ use std::{
     fs::{File, OpenOptions, TryLockError},
     path::Path,
     sync::{
-        Mutex,
+        Arc, Mutex,
+        atomic::{AtomicBool, Ordering},
         mpsc::{self, SyncSender, TrySendError},
     },
     thread::{self, JoinHandle},
@@ -14,7 +15,13 @@ use rusqlite::{Connection, Transaction, TransactionBehavior};
 
 use crate::{Result, StoreError};
 
-type Job = Box<dyn FnOnce(&mut Connection) + Send>;
+type Job = Box<dyn FnOnce(&mut WriteConnection) + Send>;
+
+/// One rollback observer for the lifetime of the exclusive write connection.
+pub(crate) struct WriteConnection {
+    db: Connection,
+    rolled_back: Arc<AtomicBool>,
+}
 
 pub(crate) struct Writer {
     sender: Mutex<Option<SyncSender<Job>>>,
@@ -40,7 +47,7 @@ pub(crate) fn lock(path: &Path) -> Result<File> {
 }
 
 impl Writer {
-    pub(crate) fn start(mut db: Connection) -> Result<Self> {
+    pub(crate) fn start(mut db: WriteConnection) -> Result<Self> {
         // Every admitted job owns a fixed-size command or a checked plan.
         // Large immutable writer sets are shared with the original snapshot.
         let (sender, queue) = mpsc::sync_channel::<Job>(64);
@@ -76,8 +83,8 @@ impl Writer {
         F: FnOnce(&Connection) -> Result<T> + Send + 'static,
     {
         let (reply, wait) = mpsc::sync_channel(1);
-        let job = Box::new(move |db: &mut Connection| {
-            let result = transaction(db, operation, Transaction::commit);
+        let job = Box::new(move |db: &mut WriteConnection| {
+            let result = db.transaction(operation, Transaction::commit);
             // The caller may already have gone away. Receipt lookup resolves a lost response.
             let _ = reply.send(result);
         });
@@ -104,17 +111,32 @@ impl Writer {
     }
 }
 
-// Keep the completion boundary injectable in tests. Only a committed value
-// can reach a waiting caller. Dropping an unfinished transaction rolls it back.
-pub(crate) fn transaction<'db, T>(
-    db: &'db mut Connection,
-    operation: impl FnOnce(&Connection) -> Result<T>,
-    finish: impl FnOnce(Transaction<'db>) -> rusqlite::Result<()>,
-) -> Result<T> {
-    let tx = db.transaction_with_behavior(TransactionBehavior::Immediate)?;
-    let value = operation(&tx)?;
-    finish(tx).map_err(StoreError::Commit)?;
-    Ok(value)
+impl WriteConnection {
+    pub(crate) fn new(mut db: Connection) -> Result<Self> {
+        let rolled_back = Arc::new(AtomicBool::new(false));
+        let observer = Arc::clone(&rolled_back);
+        // SQLite invokes the hook synchronously on the connection's owner thread.
+        db.rollback_hook(Some(move || observer.store(true, Ordering::Relaxed)))?;
+        Ok(Self { db, rolled_back })
+    }
+
+    // Keep completion injectable for lost-result tests. Both COMMIT and ROLLBACK
+    // restore autocommit, so that flag alone cannot identify a failed write.
+    pub(crate) fn transaction<'db, T>(
+        &'db mut self,
+        operation: impl FnOnce(&Connection) -> Result<T>,
+        finish: impl FnOnce(Transaction<'db>) -> rusqlite::Result<()>,
+    ) -> Result<T> {
+        let tx = self
+            .db
+            .transaction_with_behavior(TransactionBehavior::Immediate)?;
+        self.rolled_back.store(false, Ordering::Relaxed);
+        let value = operation(&tx)?;
+        finish(tx).map_err(|error| {
+            StoreError::at_commit(error, self.rolled_back.load(Ordering::Relaxed))
+        })?;
+        Ok(value)
+    }
 }
 
 impl Drop for Writer {

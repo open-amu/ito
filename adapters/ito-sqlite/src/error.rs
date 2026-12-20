@@ -41,7 +41,7 @@ pub enum StoreError {
     Busy,
     /// The writer has been closed.
     Closed,
-    /// A native operation failed before commit.
+    /// A native operation failed before commit or the transaction rolled back.
     Database(rusqlite::Error),
     /// A local file or thread operation failed.
     Io(io::Error),
@@ -49,6 +49,28 @@ pub enum StoreError {
     Commit(rusqlite::Error),
     /// The writer terminated while a submitted job was in flight.
     OutcomeUnknown,
+}
+
+impl StoreError {
+    pub(crate) fn at_commit(error: rusqlite::Error, rolled_back: bool) -> Self {
+        // Even a familiar code can arrive after a successful COMMIT. Require
+        // a witnessed rollback, and leave ambiguous I/O failures unresolved.
+        if rolled_back
+            && matches!(
+                error.sqlite_error_code(),
+                Some(
+                    ErrorCode::DiskFull
+                        | ErrorCode::DatabaseBusy
+                        | ErrorCode::DatabaseLocked
+                        | ErrorCode::ConstraintViolation
+                )
+            )
+        {
+            Self::Database(error)
+        } else {
+            Self::Commit(error)
+        }
+    }
 }
 
 impl From<rusqlite::Error> for StoreError {
@@ -117,7 +139,7 @@ impl From<StoreError> for StoreFailure {
 impl fmt::Display for StoreError {
     fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
         match self {
-            Self::Database(_) => f.write_str("SQLite operation failed before commit"),
+            Self::Database(_) => f.write_str("SQLite operation failed without committing"),
             Self::Commit(_) => f.write_str("SQLite commit outcome unknown"),
             Self::Io(e) => write!(f, "local storage I/O failure ({:?})", e.kind()),
             other => write!(f, "SQLite store error ({other:?})"),
