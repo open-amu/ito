@@ -1,6 +1,14 @@
 //! A stop request, cessation of writes, close and detach are separate barriers.
 
-use std::{fs::File, io::Write, path::Path};
+use std::{
+    collections::HashMap,
+    fs::{self, File},
+    io::Write,
+    path::Path,
+};
+
+use ito_contracts::fake;
+use ito_domain::OutputId;
 
 enum Handle {
     Writing(File),
@@ -33,46 +41,81 @@ impl Handle {
 }
 
 pub(super) struct Group {
-    pub(super) output: String,
+    pub(super) binding: u64,
+    pub(super) output: OutputId,
+    pub(super) paused: bool,
     handles: [Handle; 2],
-    stop: Option<String>,
+    controls: HashMap<String, String>,
+    stopping: bool,
 }
 
 impl Group {
-    pub(super) fn start(root: &Path, output: &str) -> Self {
+    pub(super) fn start(root: &Path, output: OutputId, binding: u64) -> Self {
         let handles = std::array::from_fn(|index| {
-            let mut file = File::create_new(root.join(format!("child-{index}"))).expect("new file");
+            let path = fake::child_path(root, output, index);
+            fs::create_dir_all(path.parent().expect("output directory")).expect("create output");
+            // Reacquiring a released output must preserve the previous data.
+            let mut file = File::options()
+                .create(true)
+                .append(true)
+                .open(path)
+                .expect("open child");
             file.try_lock().expect("exclusive writer");
             writeln!(file, "started").expect("write first block");
             Handle::Writing(file)
         });
         Self {
-            output: output.to_owned(),
+            binding,
+            output,
+            paused: false,
             handles,
-            stop: None,
+            controls: HashMap::new(),
+            stopping: false,
         }
     }
 
-    pub(super) fn append(&mut self) {
+    pub(super) fn append(&mut self) -> &'static str {
+        if self.paused {
+            return "paused";
+        }
         for handle in &mut self.handles {
             let Handle::Writing(file) = handle else {
                 panic!("writer already stopped")
             };
             writeln!(file, "survived").expect("still writable");
         }
+        "ok"
     }
 
-    pub(super) fn stop(&mut self, id: &str) {
-        assert!(self.stop.replace(id.to_owned()).is_none(), "duplicate stop");
+    pub(super) fn control(&mut self, kind: &str, id: &str) {
+        assert!(self.active() && !self.stopping, "control after stop");
+        assert!(
+            self.controls
+                .insert(id.to_owned(), kind.to_owned())
+                .is_none(),
+            "duplicate control"
+        );
+        match kind {
+            "stop" => self.stopping = true,
+            "pause" => self.paused = true,
+            "resume" => self.paused = false,
+            _ => panic!("unrecognized control"),
+        }
     }
 
-    pub(super) fn inspect(&self, id: &str) -> String {
-        assert_eq!(self.stop.as_deref(), Some(id));
-        format!("{} {}", self.handles[0].state(), self.handles[1].state())
+    pub(super) fn inspect(&self, kind: &str, id: &str) -> String {
+        if self.controls.get(id).map(String::as_str) != Some(kind) {
+            return "unknown".into();
+        }
+        if kind == "stop" {
+            format!("{} {}", self.handles[0].state(), self.handles[1].state())
+        } else {
+            "applied".into()
+        }
     }
 
     pub(super) fn advance(&mut self, index: usize) {
-        assert!(self.stop.is_some());
+        assert!(self.stopping);
         self.handles[index].advance();
     }
 

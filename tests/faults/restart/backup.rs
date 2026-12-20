@@ -2,38 +2,10 @@
 //! using the backup as a list of possible attempts.
 
 use ito_contracts::{Database, fake};
-use ito_domain::{Binding, BindingId, OutputId};
-use ito_ports::{
-    driver::{DriverSession, LiveWriter, ProfileInventory, RecoverySurvey},
-    service::{EngineService, History},
-};
+use ito_ports::service::EngineService;
 use ito_runtime::{DeliveryError, Dispatcher};
 
 use super::{driver::Writer, stop};
-
-impl RecoverySurvey for Writer {
-    fn survey(&self, history: History) -> Option<ProfileInventory> {
-        let reply = self.request("survey");
-        let fields = reply.split_ascii_whitespace().collect::<Vec<_>>();
-        let writers = match fields.as_slice() {
-            ["empty"] => Vec::new(),
-            ["live", key, id, output] => vec![LiveWriter {
-                binding: Binding {
-                    attempt: fake::decode_attempt(key)?,
-                    id: BindingId::new(id.parse().ok()?)?,
-                },
-                output: OutputId::new(output.parse().ok()?)?,
-                paused: false,
-            }],
-            _ => return None,
-        };
-        Some(ProfileInventory {
-            history,
-            sessions: vec![self.session()],
-            writers,
-        })
-    }
-}
 
 #[test]
 fn a_writer_started_after_the_backup_blocks_redispatch_until_independently_retired() {
@@ -67,7 +39,11 @@ fn a_writer_started_after_the_backup_blocks_redispatch_until_independently_retir
     );
     assert_eq!(writer.calls(), 1);
     assert_eq!(backup.totals().claims, 1);
-    stop::assert_open(writer_root.path(), 0);
+    stop::assert_open(
+        writer_root.path(),
+        restored.snapshot(client.scope, task).download().output,
+        0,
+    );
 
     assert_eq!(writer.request(&format!("retire {}", fake::key(lost))), "ok");
     assert!(

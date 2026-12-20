@@ -5,6 +5,8 @@
 mod backup;
 #[path = "restart/driver.rs"]
 mod driver;
+#[path = "restart/groups.rs"]
+mod groups;
 #[path = "restart/outcomes.rs"]
 mod outcomes;
 #[path = "restart/page.rs"]
@@ -43,8 +45,8 @@ fn remove_during_create_survives_restart() {
 
     let (mut engine, attempt, request) = intercept_dispatch(&db, client, &initial);
     assert_eq!(writer.request(&request), "bound 90");
-    stop::assert_open(root.path(), 0);
-    stop::assert_open(root.path(), 1);
+    stop::assert_open(root.path(), initial.download().output, 0);
+    stop::assert_open(root.path(), initial.download().output, 1);
 
     // Never forward the create answer. A second command must nevertheless commit.
     assert_eq!(engine.request("remove"), "removed 3");
@@ -55,7 +57,7 @@ fn remove_during_create_survives_restart() {
         writer.request(&format!("append {}", fake::key(attempt))),
         "ok"
     );
-    stop::assert_open(root.path(), 0);
+    stop::assert_open(root.path(), initial.download().output, 0);
 
     let host = db.reopen();
     let dispatcher = Dispatcher::new(host.store.clone(), host.history);
@@ -94,7 +96,13 @@ fn remove_during_create_survives_restart() {
             .expect("duplicate")
     );
     assert_eq!(host.snapshot(client.scope, first.task), bound);
-    stop::drain(&host, &writer, binding, root.path());
+    stop::drain(
+        &host,
+        &writer,
+        binding,
+        root.path(),
+        initial.download().output,
+    );
     assert!(dispatcher.release(first.task).expect("drained"));
     host.close();
 

@@ -1,5 +1,8 @@
 //! Adapt the isolated writer to production ports. Never consult the engine DB.
 
+#[path = "driver/survey.rs"]
+mod survey;
+
 use std::{num::NonZeroU64, path::Path, sync::Mutex};
 
 use ito_contracts::fake;
@@ -35,35 +38,62 @@ impl Writer {
         self.request("count").parse().expect("create count")
     }
 
-    fn evidence(&self, message: &str, attempt: CreateAttempt) -> CreateEvidence {
-        match self.request(message).as_str() {
-            "bound 90" => CreateEvidence::Bound(Binding {
+    fn evidence(&self, reply: &str, attempt: CreateAttempt) -> CreateEvidence {
+        match reply
+            .split_ascii_whitespace()
+            .collect::<Vec<_>>()
+            .as_slice()
+        {
+            ["bound", id] => CreateEvidence::Bound(Binding {
                 attempt,
-                id: BindingId::new(90).expect("writer"),
+                id: BindingId::new(id.parse().expect("binding ID")).expect("writer"),
             }),
-            "rejected 7" => CreateEvidence::Rejected(CreateRejection {
+            ["rejected", "7"] => CreateEvidence::Rejected(CreateRejection {
                 attempt,
                 reason: RejectionCode::new(7).expect("reason"),
             }),
-            "not_applied" => CreateEvidence::NotApplied(NonExecution {
+            ["not_applied"] => CreateEvidence::NotApplied(NonExecution {
                 attempt,
                 proof: NonExecutionProof::IdempotencyRecord,
             }),
-            "unknown" => CreateEvidence::OutcomeUnknown(attempt),
-            result => panic!("unexpected create result: {result}"),
+            ["unknown"] => CreateEvidence::OutcomeUnknown(attempt),
+            _ => panic!("unexpected create result: {reply}"),
         }
     }
 
-    fn stop(&self, verb: &str, action: Action) -> Report {
-        assert_eq!(action.kind, ActionKind::Stop);
-        let states = self.request(&format!(
-            "{verb} {} {} {}:{}:{}",
+    fn report(&self, verb: &str, action: Action) -> Report {
+        let kind = match action.kind {
+            ActionKind::Pause => "pause",
+            ActionKind::Resume => "resume",
+            ActionKind::Stop => "stop",
+        };
+        let id = match action.legacy_stop_attempt {
+            Some(attempt) => {
+                assert_eq!(verb, "inspect");
+                format!("legacy:{}", attempt.get())
+            }
+            None => format!(
+                "{}:{}:{}",
+                action.history.profile.get(),
+                action.history.epoch.get(),
+                action.id
+            ),
+        };
+        let reply = self.request(&format!(
+            "{verb} {} {} {kind} {id}",
             fake::key(action.binding.attempt),
             action.binding.id.get(),
-            action.history.profile.get(),
-            action.history.epoch.get(),
-            action.id,
         ));
+        let outcome = match reply.as_str() {
+            "unknown" => Outcome::Unknown,
+            "applied" => Outcome::Applied,
+            states if action.kind == ActionKind::Stop => Self::children(action.binding.id, states),
+            _ => panic!("unexpected control result: {reply}"),
+        };
+        Report { action, outcome }
+    }
+
+    fn children(binding: BindingId, states: &str) -> Outcome {
         let children = states
             .split_ascii_whitespace()
             .enumerate()
@@ -72,9 +102,10 @@ impl Writer {
                     state,
                     "writing" | "stopped" | "closed" | "detached"
                 ));
+                let child = binding.get() + 1 + index as u64;
                 Child {
-                    lifetime: BindingId::new(91 + index as u64).expect("child lifetime"),
-                    native: NonZeroU64::new(1 + index as u64).expect("native handle"),
+                    lifetime: BindingId::new(child).expect("child lifetime"),
+                    native: NonZeroU64::new(child).expect("native handle"),
                     stopped: state != "writing",
                     closed: matches!(state, "closed" | "detached"),
                     detached: state == "detached",
@@ -82,10 +113,7 @@ impl Writer {
             })
             .collect::<Vec<_>>();
         assert_eq!(children.len(), 2);
-        Report {
-            action,
-            outcome: Outcome::Stopping(children),
-        }
+        Outcome::Stopping(children)
     }
 }
 
@@ -97,20 +125,24 @@ impl ito_ports::driver::DriverSession for Writer {
 
 impl CreateDriver for Writer {
     fn create(&self, attempt: CreateAttempt, download: Download) -> CreateEvidence {
-        self.evidence(&fake::create(attempt, download), attempt)
+        self.evidence(&self.request(&fake::create(attempt, download)), attempt)
     }
 
     fn inventory(&self, attempt: CreateAttempt) -> Result<CreateEvidence, InventoryRetry> {
-        Ok(self.evidence(&format!("inventory {}", fake::key(attempt)), attempt))
+        let reply = self.request(&format!("inventory {}", fake::key(attempt)));
+        if reply == "in_flight" {
+            return Err(InventoryRetry::InFlight);
+        }
+        Ok(self.evidence(&reply, attempt))
     }
 }
 
 impl LifecycleDriver for Writer {
     fn control(&self, action: Action) -> Report {
-        self.stop("stop", action)
+        self.report("control", action)
     }
 
     fn inspect_control(&self, action: Action) -> Report {
-        self.stop("inspect", action)
+        self.report("inspect", action)
     }
 }

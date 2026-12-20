@@ -7,18 +7,21 @@ use std::{
 };
 
 use ito_contracts::{Host, fake};
-use ito_domain::{Binding, BindingId};
-use ito_ports::lifecycle::{Failure, LifecycleDriver, LifecycleStore, Outcome, Pending, Progress};
+use ito_domain::{Binding, BindingId, OutputId};
+use ito_ports::{
+    driver::RecoverySurvey,
+    lifecycle::{Failure, LifecycleDriver, LifecycleStore, Outcome, Pending, Progress},
+};
 use ito_runtime::{Dispatcher, lifecycle::drive};
 
 use super::driver::Writer;
 
-pub(super) fn assert_open(root: &Path, index: usize) {
-    let file = File::open(root.join(format!("child-{index}"))).expect("managed output");
+pub(super) fn assert_open(root: &Path, output: OutputId, index: usize) {
+    let file = File::open(fake::child_path(root, output, index)).expect("managed output");
     assert!(matches!(file.try_lock(), Err(TryLockError::WouldBlock)));
 }
 
-pub(super) fn drain(host: &Host, writer: &Writer, binding: Binding, root: &Path) {
+pub(super) fn drain(host: &Host, writer: &Writer, binding: Binding, root: &Path, output: OutputId) {
     let dispatcher = Dispatcher::new(host.store.clone(), host.history);
     let task = binding.attempt.execution.task;
     let poll = || drive(host.store.as_ref(), host.history, binding, writer);
@@ -48,6 +51,14 @@ pub(super) fn drain(host: &Host, writer: &Writer, binding: Binding, root: &Path)
 
     let key = fake::key(binding.attempt);
     assert_eq!(writer.request(&format!("append {key}")), "ok");
+    let still_registered = || {
+        writer
+            .survey(host.history)
+            .expect("all groups settled")
+            .writers
+            .iter()
+            .any(|live| live.binding == binding && live.output == output)
+    };
     for index in 0..2 {
         let advance = || {
             assert!(!dispatcher.release(task).expect("stop incomplete"));
@@ -55,9 +66,9 @@ pub(super) fn drain(host: &Host, writer: &Writer, binding: Binding, root: &Path)
             poll()
         };
         assert_eq!(advance(), Ok(Progress::Stopping)); // Stopped, still open.
-        assert_open(root, index);
+        assert_open(root, output, index);
         assert_eq!(advance(), Ok(Progress::Stopping)); // Closed, still attached.
-        let path = root.join(format!("child-{index}"));
+        let path = fake::child_path(root, output, index);
         File::open(&path)
             .expect("file kept")
             .try_lock()
@@ -68,9 +79,12 @@ pub(super) fn drain(host: &Host, writer: &Writer, binding: Binding, root: &Path)
         );
         if index == 0 {
             assert_eq!(advance(), Ok(Progress::Stopping)); // Only one detached.
-            assert_open(root, 1);
+            assert!(still_registered());
+            assert_open(root, output, 1);
         } else {
+            assert!(still_registered()); // Last file closed, but still attached.
             assert_eq!(advance(), Ok(Progress::Drained));
+            assert!(!still_registered());
         }
     }
     assert_eq!(poll(), Ok(Progress::Idle));

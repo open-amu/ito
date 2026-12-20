@@ -1,7 +1,9 @@
-//! Independent driver with one managed output, two writers and a durable-in-process
-//! call ledger. A negative lookup cannot complete an interrupted call.
+//! The process owns an independent ledger of all calls, including unresolved
+//! attempts and writers absent from the engine's most recent backup.
 
-use std::{collections::HashMap, io, path::Path};
+use std::{collections::BTreeMap, io, path::Path};
+
+use ito_domain::OutputId;
 
 use super::{output::Group, send};
 
@@ -12,103 +14,120 @@ enum Call {
     Bound(Group),
 }
 
+#[derive(Default)]
+enum NextCall {
+    #[default]
+    Write,
+    Reject,
+    Interrupt,
+}
+
+type Ledger = BTreeMap<String, Call>;
+
 pub(super) fn run(root: &Path) {
-    let mut calls = HashMap::<String, Call>::new();
-    let mut mode = "write";
-    let mut count = 0;
+    let mut calls = Ledger::new();
+    let mut next = NextCall::default();
+    // Each binding and its two children have distinct lifetime IDs, even
+    // after a retired group's files are acquired again by another writer.
+    let mut next_binding = 90;
     for line in io::stdin().lines() {
         let request = line.expect("writer command");
         let parts = request.split_ascii_whitespace().collect::<Vec<_>>();
         let response = match parts.as_slice() {
             ["reject"] => {
-                mode = "reject";
-                "ok"
+                next = NextCall::Reject;
+                "ok".into()
             }
             ["interrupt"] => {
-                mode = "interrupt";
-                "ok"
+                next = NextCall::Interrupt;
+                "ok".into()
             }
-            ["count"] => {
-                send(&count.to_string());
-                continue;
-            }
+            ["count"] => calls.len().to_string(),
             ["create", key, _source, output] => {
-                count += 1;
-                let call = match std::mem::replace(&mut mode, "write") {
-                    "reject" => Call::Rejected,
-                    "interrupt" => Call::Pending,
-                    _ => Call::Bound(Group::start(root, output)),
+                assert!(!calls.contains_key(*key), "duplicate call");
+                let call = match std::mem::take(&mut next) {
+                    NextCall::Reject => Call::Rejected,
+                    NextCall::Interrupt => Call::Pending,
+                    NextCall::Write => {
+                        let output =
+                            OutputId::new(output.parse().expect("output")).expect("nonzero output");
+                        let group = Group::start(root, output, next_binding);
+                        next_binding += 3;
+                        Call::Bound(group)
+                    }
                 };
-                assert!(
-                    calls.insert(key.to_string(), call).is_none(),
-                    "duplicate call"
-                );
-                inventory(calls.get(*key))
+                calls.insert(key.to_string(), call);
+                evidence(calls.get(*key))
             }
-            ["inventory", key] => inventory(calls.get(*key)),
+            ["inventory", key] => match calls.get(*key) {
+                Some(Call::Pending) => "in_flight".into(),
+                call => evidence(call),
+            },
             ["terminate", key] => {
                 let pending = calls.get_mut(*key).expect("interrupted call");
                 assert!(matches!(pending, Call::Pending));
                 *pending = Call::NotApplied;
-                "ok"
+                "ok".into()
             }
-            ["survey"] => {
-                send(&survey(&calls));
-                continue;
-            }
-            [operation, key, "90", id] if matches!(*operation, "stop" | "inspect") => {
-                let group = group(&mut calls, key);
-                if *operation == "stop" {
-                    group.stop(id);
+            ["survey"] => survey(&calls),
+            [operation @ ("control" | "inspect"), key, binding, kind, id] => {
+                match calls.get_mut(*key) {
+                    Some(Call::Bound(group)) if binding.parse::<u64>() == Ok(group.binding) => {
+                        if *operation == "control" {
+                            group.control(kind, id);
+                        }
+                        group.inspect(kind, id)
+                    }
+                    _ => "unknown".into(),
                 }
-                send(&group.inspect(id));
-                continue;
             }
             ["advance", key, index] => {
                 group(&mut calls, key).advance(index.parse().expect("child index"));
-                "ok"
+                "ok".into()
             }
-            ["append", key] => {
-                group(&mut calls, key).append();
-                "ok"
-            }
+            ["append", key] => group(&mut calls, key).append().into(),
             ["retire", key] => {
                 // Independent intervention after restoring a backup with a missing call.
                 group(&mut calls, key).retire();
-                "ok"
+                "ok".into()
             }
             _ => panic!("unexpected command {request}"),
         };
-        send(response);
+        send(&response);
     }
 }
 
-fn inventory(call: Option<&Call>) -> &'static str {
+fn evidence(call: Option<&Call>) -> String {
     match call {
-        Some(Call::Bound(_)) => "bound 90",
-        Some(Call::Rejected) => "rejected 7",
-        Some(Call::NotApplied) => "not_applied",
-        Some(Call::Pending) | None => "unknown",
+        Some(Call::Bound(group)) => format!("bound {}", group.binding),
+        Some(Call::Rejected) => "rejected 7".into(),
+        Some(Call::NotApplied) => "not_applied".into(),
+        Some(Call::Pending) | None => "unknown".into(),
     }
 }
 
-fn group<'a>(calls: &'a mut HashMap<String, Call>, key: &str) -> &'a mut Group {
+fn group<'a>(calls: &'a mut Ledger, key: &str) -> &'a mut Group {
     let Some(Call::Bound(group)) = calls.get_mut(key) else {
         panic!("wrong binding lifetime");
     };
     group
 }
 
-fn survey(calls: &HashMap<String, Call>) -> String {
-    if calls.values().any(|call| matches!(call, Call::Pending)) {
-        return "pending".into();
-    }
+fn survey(calls: &Ledger) -> String {
+    let mut records = Vec::new();
     for (key, call) in calls {
-        if let Call::Bound(group) = call
-            && group.active()
-        {
-            return format!("live {key} 90 {}", group.output);
+        match call {
+            Call::Pending => return "pending".into(),
+            Call::Bound(group) if group.active() => {
+                records.push(format!(
+                    "{key} {} {} {}",
+                    group.binding,
+                    group.output.get(),
+                    group.paused
+                ));
+            }
+            _ => {}
         }
     }
-    "empty".into()
+    format!("live {} {}", records.len(), records.join(" "))
 }

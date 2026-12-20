@@ -3,8 +3,15 @@
 
 use ito_domain::{
     Attempt, CreateAttempt, Download, Execution, ExecutionId, Generation, InstanceEpoch,
-    InstanceId, Session, TaskId,
+    InstanceId, OutputId, Session, TaskId,
 };
+use std::path::{Path, PathBuf};
+
+/// Child files belong to an output. A replacement writer sees the same files.
+pub fn child_path(root: &Path, output: OutputId, index: usize) -> PathBuf {
+    root.join(format!("output-{}", output.get()))
+        .join(format!("child-{index}"))
+}
 
 /// Keep every scope component on the wire, including generation and session.
 pub fn key(attempt: CreateAttempt) -> String {
