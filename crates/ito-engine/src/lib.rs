@@ -25,6 +25,7 @@ mod dispatch;
 mod error;
 pub mod lifecycle;
 mod reconcile;
+pub mod recovery;
 
 pub use commands::{plan_create, plan_pause, plan_remove, plan_resume};
 pub use dispatch::plan_dispatch;

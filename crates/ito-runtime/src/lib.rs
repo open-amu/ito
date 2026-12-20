@@ -9,6 +9,7 @@ mod clock;
 mod dispatch;
 mod error;
 pub mod lifecycle;
+pub mod recovery;
 mod service;
 
 pub use clock::SystemClock;

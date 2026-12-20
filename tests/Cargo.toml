@@ -54,6 +54,10 @@ name = "projection"
 path = "contracts/projection.rs"
 
 [[test]]
+name = "recovery"
+path = "contracts/recovery.rs"
+
+[[test]]
 name = "restore"
 path = "contracts/restore.rs"
 
