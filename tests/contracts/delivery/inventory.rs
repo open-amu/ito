@@ -2,7 +2,7 @@
 
 use super::*;
 use ito_domain::{Desired, NonExecution, NonExecutionProof};
-use ito_ports::store::StoreFailure;
+use ito_ports::{delivery::DeliveryStore, store::StoreFailure};
 
 fn absent(attempt: CreateAttempt) -> CreateEvidence {
     CreateEvidence::NotApplied(NonExecution {
@@ -58,7 +58,7 @@ fn stale_absence_is_discarded_while_a_stale_writer_is_still_stopped() {
             assert!(
                 host.delivery(&verified)
                     .inventory(attempt)
-                    .expect("current lease")
+                    .expect("current ticket")
             );
             assert!(
                 host.recovery(&Offline)
@@ -71,7 +71,7 @@ fn stale_absence_is_discarded_while_a_stale_writer_is_still_stopped() {
 }
 
 #[test]
-fn an_unleased_negative_cannot_retire_an_outstanding_delivery() {
+fn absence_without_a_ticket_cannot_retire_an_outstanding_delivery() {
     let (db, host, client, id) = setup();
     let driver = Driver {
         session: host.session,
@@ -93,7 +93,7 @@ fn an_unleased_negative_cannot_retire_an_outstanding_delivery() {
     assert!(
         host.delivery(&driver)
             .inventory(attempt)
-            .expect("leased proof")
+            .expect("proof with a ticket")
     );
     assert!(
         host.delivery(&driver)
@@ -106,7 +106,7 @@ fn an_unleased_negative_cannot_retire_an_outstanding_delivery() {
 }
 
 #[test]
-fn an_abandoned_lease_is_reissued_but_a_real_no_progress_result_stays_suspended() {
+fn an_abandoned_ticket_is_reissued_but_a_real_no_progress_result_stays_suspended() {
     let (db, host, client, id) = setup();
     let driver = Driver {
         session: host.session,
@@ -116,8 +116,8 @@ fn an_abandoned_lease_is_reissued_but_a_real_no_progress_result_stays_suspended(
     let snapshot = host.snapshot(client.scope, id);
     let old = host
         .store
-        .lease_inventory(host.history, attempt)
-        .expect("lease")
+        .claim_inventory(host.history, attempt)
+        .expect("claim inventory")
         .expect("pending");
     assert!(
         host.delivery(&driver)

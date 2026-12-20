@@ -127,7 +127,7 @@ fn conflict(task: &Task, attempt: CreateAttempt, id: u64) -> CommitPlan {
 }
 
 fn take(db: &Connection, attempt: CreateAttempt) -> InventoryTicket {
-    lease_inventory(db, attempt, 1)
-        .expect("lease")
+    claim_inventory(db, attempt, 1)
+        .expect("claim inventory")
         .expect("pending")
 }

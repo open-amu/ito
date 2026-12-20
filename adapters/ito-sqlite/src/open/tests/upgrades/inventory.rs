@@ -53,16 +53,17 @@ fn a_legacy_suspension_can_resume_only_the_current_unresolved_create() -> Result
     assert_eq!(keys.len(), 1);
     assert_eq!(keys[0].number.get(), 1);
     let ticket = store
-        .lease_inventory(history(), keys[0])?
+        .claim_inventory(history(), keys[0])
+        .expect("claim inventory")
         .expect("reissued");
-    assert_eq!((ticket.revision(), ticket.lease()), (3, 2));
+    assert_eq!((ticket.revision(), ticket.serial()), (3, 2));
     store.suspend_inventory(ticket)?;
     store.close()?;
 
     // A new completed lookup has a durable cooldown, even across restart.
     let store = SqliteStore::open(&path, existing_mode(), Time)?;
     assert_eq!(store.pending(history(), unresolved), Ok(vec![]));
-    assert_eq!(store.lease_inventory(history(), keys[0])?, None);
+    assert_eq!(store.claim_inventory(history(), keys[0]), Ok(None));
     Ok(())
 }
 

@@ -1,5 +1,5 @@
-//! An inventory lease authorizes a single conditional disposition, never a
-//! driver call. Expired leases cannot suppress a fresh observation.
+//! A single-use inventory ticket authorizes one conditional write.
+//! Stale tickets cannot suppress a fresh observation.
 
 use ito_domain::CreateAttempt;
 use ito_ports::store::CommitPlan;
@@ -9,16 +9,17 @@ use super::eligibility::due_revision;
 use crate::projection::{one, required};
 use crate::{Result, StoreError};
 
-/// A worker holds the only lease for this attempt in this storage history.
+/// A worker holds the only valid ticket for this attempt in this storage history.
 /// Copies share one disposition. Persist the result, suspend or defer an
-/// inconclusive lookup, or relinquish the lease on cancellation. Dropping
+/// inconclusive lookup, or relinquish the ticket on cancellation. Dropping
 /// the value alone does not release it. A changed revision or writer restart
 /// invalidates any outstanding copy.
 #[derive(Debug, Clone, Copy, Eq, PartialEq)]
 pub struct InventoryTicket {
     attempt: CreateAttempt,
     revision: u64,
-    lease: u64,
+    // Stored as inventories.lease in the published schema.
+    serial: u64,
     profile: i64,
     epoch: i64,
 }
@@ -35,8 +36,8 @@ impl InventoryTicket {
     }
 
     /// Monotonic claim number within this delivery.
-    pub fn lease(self) -> u64 {
-        self.lease
+    pub fn serial(self) -> u64 {
+        self.serial
     }
 
     /// Failed persistence yields this claim without retiring the lookup.
@@ -44,7 +45,7 @@ impl InventoryTicket {
         self.unclaim(db, "pending", 0)
     }
 
-    /// Temporary unavailability yields the lease without fabricating evidence.
+    /// Temporary unavailability returns the ticket without fabricating evidence.
     pub(crate) fn defer(self, db: &Connection, now: u64) -> Result<()> {
         self.unclaim(db, "pending", now.max(1))
     }
@@ -64,7 +65,7 @@ impl InventoryTicket {
                 owner.id.get(),
                 self.attempt.number.get(),
                 self.revision,
-                self.lease,
+                self.serial,
                 self.profile,
                 self.epoch,
                 status,
@@ -94,7 +95,7 @@ impl InventoryTicket {
                     attempt.execution.id.get(),
                     attempt.number.get(),
                     self.revision,
-                    self.lease,
+                    self.serial,
                     self.profile,
                     self.epoch
                 ])?
@@ -105,13 +106,13 @@ impl InventoryTicket {
     }
 }
 
-pub(crate) fn lease_inventory(
+pub(crate) fn claim_inventory(
     db: &Connection,
     attempt: CreateAttempt,
     now: u64,
 ) -> Result<Option<InventoryTicket>> {
     // The same short write transaction owns both the cooldown check and
-    // the lease. A suspended lookup may predate a subsequent removal.
+    // ticket issuance. A suspended lookup may predate a subsequent removal.
     let Some(revision) = due_revision(db, attempt, now)? else {
         return Ok(None);
     };
@@ -128,7 +129,7 @@ pub(crate) fn lease_inventory(
                 Ok(InventoryTicket {
                     attempt,
                     revision: row.get(0)?,
-                    lease: row.get(1)?,
+                    serial: row.get(1)?,
                     profile: row.get(2)?,
                     epoch: row.get(3)?,
                 })
@@ -145,7 +146,7 @@ pub(crate) fn suspend_inventory(db: &Connection, ticket: InventoryTicket, now: u
         [
             ticket.attempt.execution.id.get(),
             ticket.attempt.number.get(),
-            ticket.lease,
+            ticket.serial,
         ],
     )?)
 }

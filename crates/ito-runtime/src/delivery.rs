@@ -100,7 +100,7 @@ where
         };
         let plan = plan_dispatch(&facts.task, attempt, facts.claim)?;
         let evidence = call(driver, attempt, facts.task.download(), plan, &mut permit)?;
-        if evidence.attempt() != attempt || evidence::requires_lease(evidence) {
+        if evidence.attempt() != attempt || evidence::requires_inventory_ticket(evidence) {
             // Preserve the foreign reply even if scheduling the original
             // lookup fails. Attempt both writes if either store call fails.
             let isolated = self.store.isolate(self.history, evidence);

@@ -8,7 +8,7 @@ use ito_domain::{Desired, TransitionError};
 use ito_engine::{PlanError, reconcile_create};
 use ito_ports::{
     acceptance::{EngineService, Request},
-    delivery::CreateEvidence::OutcomeUnknown,
+    delivery::{CreateEvidence::OutcomeUnknown, DeliveryStore},
     recovery::{ProfileInventory, RecoveryStore},
     store::StoreFailure::WrongEpoch,
 };
@@ -48,8 +48,8 @@ fn stale_history_cannot_change_a_matching_snapshot_or_acquire_its_inventory() {
         Err(StoreError::WrongEpoch)
     ));
     assert!(matches!(
-        restored.store.lease_inventory(history, attempt),
-        Err(StoreError::WrongEpoch)
+        restored.store.claim_inventory(history, attempt),
+        Err(WrongEpoch)
     ));
     assert!(matches!(
         restored.store.resume_inventory(history, attempt),
@@ -60,7 +60,7 @@ fn stale_history_cannot_change_a_matching_snapshot_or_acquire_its_inventory() {
     assert!(
         restored
             .store
-            .lease_inventory(current.scope.history(), attempt)
+            .claim_inventory(current.scope.history(), attempt)
             .expect("current epoch")
             .is_some()
     );

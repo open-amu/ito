@@ -29,7 +29,7 @@ impl<F: Fn(CreateAttempt) -> CreateEvidence> CreateDriver for Backend<F> {
     }
 
     fn inventory(&self, _: CreateAttempt) -> Result<CreateEvidence, InventoryRetry> {
-        panic!("a blocked instance must not acquire a lease")
+        panic!("a blocked instance must not claim inventory")
     }
 }
 

@@ -1,11 +1,11 @@
-//! Schedule investigations independently of each worker's one-use lease.
+//! Schedule investigations independently of each worker's one-use ticket.
 
 mod eligibility;
-mod lease;
+mod ticket;
 
 pub(crate) use eligibility::pending_inventory;
-pub use lease::InventoryTicket;
-pub(crate) use lease::{lease_inventory, suspend_inventory};
+pub use ticket::InventoryTicket;
+pub(crate) use ticket::{claim_inventory, suspend_inventory};
 
 use ito_domain::CreateAttempt;
 use ito_ports::store::CommitPlan;

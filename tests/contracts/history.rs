@@ -8,13 +8,16 @@ use ito_domain::{
 use ito_engine::reconcile_create;
 use ito_ports::{
     acceptance::EngineService,
-    delivery::CreateEvidence::{Bound, NotApplied, OutcomeUnknown},
+    delivery::{
+        CreateEvidence::{Bound, NotApplied, OutcomeUnknown},
+        DeliveryStore,
+    },
 };
 use ito_sqlite::{InventoryTicket, StoreError};
 
-fn lease(host: &Host, attempt: CreateAttempt) -> Option<InventoryTicket> {
+fn claim_inventory(host: &Host, attempt: CreateAttempt) -> Option<InventoryTicket> {
     host.store
-        .lease_inventory(host.history, attempt)
+        .claim_inventory(host.history, attempt)
         .expect("check inventory")
 }
 
@@ -64,8 +67,8 @@ fn a_historical_writer_does_not_discard_the_successor_or_either_stop() {
     assert_eq!(blocked.creation(), Creation::Uncertain(current.number));
     assert_eq!(blocked.writers().historical(), &[older]);
     assert_eq!(reconcile_create(&blocked, Bound(older)), Ok(None));
-    assert!(lease(&host, older.attempt).is_some());
-    assert!(lease(&host, current).is_some());
+    assert!(claim_inventory(&host, older.attempt).is_some());
+    assert!(claim_inventory(&host, current).is_some());
     let remove = client.remove(11, id, blocked.control_version());
     host.service
         .submit(remove)
@@ -76,7 +79,7 @@ fn a_historical_writer_does_not_discard_the_successor_or_either_stop() {
         reconcile_create(&removed, OutcomeUnknown(current)),
         Ok(None)
     );
-    assert!(lease(&host, current).is_some());
+    assert!(claim_inventory(&host, current).is_some());
     let final_task = host.observe(&removed, writer(current, 7));
     assert_eq!(final_task.desired(), Desired::Removed);
     assert!(final_task.is_frozen());
@@ -111,7 +114,7 @@ fn only_a_real_retired_delivery_can_freeze_a_later_ready_action() {
     ));
     assert_eq!(db.totals(), before);
     assert_eq!(host.snapshot(client.scope, current.execution.task), ready);
-    assert_eq!(lease(&host, current), None);
+    assert_eq!(claim_inventory(&host, current), None);
 
     let frozen = host.observe(&ready, Bound(older));
     host.close();
@@ -126,7 +129,7 @@ fn only_a_real_retired_delivery_can_freeze_a_later_ready_action() {
         ..current
     };
     assert_eq!(blocked.dispatch(fresh), Err(TransitionError::NotReady));
-    let check = lease(&host, current).expect("retired successor");
+    let check = claim_inventory(&host, current).expect("retired successor");
     let found = host.observe(&blocked, writer(check.attempt(), 7));
     assert!(matches!(found.creation(), Creation::Quarantined { .. }));
     assert_eq!(found.writers().historical(), &[older]);
@@ -147,7 +150,7 @@ fn historical_inventory_can_record_more_writers_and_recheck_a_superseded_success
     let removed = host.snapshot(client.scope, task);
     assert_eq!(removed.creation(), Creation::Superseded);
     let frozen = host.observe(&removed, Bound(older));
-    let lookup = lease(&host, older.attempt).expect("older delivery");
+    let lookup = claim_inventory(&host, older.attempt).expect("older delivery");
     let negative = NotApplied(NonExecution {
         attempt: lookup.attempt(),
         proof: NonExecutionProof::CompleteInventory,
@@ -155,7 +158,7 @@ fn historical_inventory_can_record_more_writers_and_recheck_a_superseded_success
     assert_eq!(reconcile_create(&frozen, negative), Ok(None));
     let extended = host.observe(&frozen, writer(lookup.attempt(), 8));
     assert_eq!(extended.writers().historical().len(), 2);
-    let latest = lease(&host, current).expect("superseded successor");
+    let latest = claim_inventory(&host, current).expect("superseded successor");
     let conflict = host.observe(&extended, writer(latest.attempt(), 7));
     assert_eq!(host.snapshot(client.scope, task), conflict);
     assert_eq!(db.stops(), vec![7, 8, 9]);

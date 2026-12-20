@@ -1,4 +1,4 @@
-//! Only the active inventory worker can retire an uncertain delivery or return its lease.
+//! Only the active inventory worker can retire an uncertain delivery or return its ticket.
 
 use ito_contracts::{Client, Host, Offline};
 use ito_domain::{CreateAttempt, Creation, NonExecution, NonExecutionProof, Task, TaskId};
@@ -19,10 +19,10 @@ fn uncertain(host: &Host, client: Client, id: TaskId) -> (Task, CreateAttempt) {
     )
 }
 
-fn lease(host: &Host, attempt: CreateAttempt) -> InventoryTicket {
+fn claim_inventory(host: &Host, attempt: CreateAttempt) -> InventoryTicket {
     host.store
-        .lease(host.history, attempt)
-        .expect("lease")
+        .claim_inventory(host.history, attempt)
+        .expect("claim inventory")
         .expect("pending")
 }
 
@@ -36,7 +36,7 @@ fn both_commit_entry_points_reject_absence_without_the_actual_inventory_ticket()
         let (lost, attempt) = uncertain(&host, client, id);
         let plan = CommitPlan::not_applied(&lost, NonExecution { attempt, proof }).expect("plan");
         let before = db.totals();
-        let ticket = lease(&host, attempt);
+        let ticket = claim_inventory(&host, attempt);
         assert!(matches!(
             host.store.commit_transition(host.history, plan.clone()),
             Err(StoreError::InvalidPlan)
@@ -55,7 +55,7 @@ fn both_commit_entry_points_reject_absence_without_the_actual_inventory_ticket()
         );
         host.store
             .persist(host.history, plan, Some(ticket))
-            .expect("leased proof");
+            .expect("proof with a ticket");
         assert_eq!(host.snapshot(client.scope, id).creation(), Creation::Ready);
         assert_eq!(host.store.relinquish(ticket), Err(StoreFailure::StalePlan));
         assert!(
@@ -68,17 +68,17 @@ fn both_commit_entry_points_reject_absence_without_the_actual_inventory_ticket()
 }
 
 #[test]
-fn relinquishing_work_neither_suspends_it_nor_disturbs_a_reissued_lease() {
+fn relinquishing_work_neither_suspends_it_nor_disturbs_a_reissued_ticket() {
     let (db, host, client, id) = setup();
     let (lost, attempt) = uncertain(&host, client, id);
-    let first = lease(&host, attempt);
+    let first = claim_inventory(&host, attempt);
     host.store.relinquish(first).expect("failed lookup");
     assert_eq!(
         host.delivery(&Offline).pending(id).expect("requeued"),
         vec![attempt]
     );
-    let next = lease(&host, attempt);
-    assert!(next.lease() > first.lease());
+    let next = claim_inventory(&host, attempt);
+    assert!(next.serial() > first.serial());
     assert_eq!(host.store.relinquish(first), Err(StoreFailure::StalePlan));
     let absence = NonExecution {
         attempt,
@@ -121,7 +121,7 @@ fn an_unrelated_ticket_or_a_replanned_stale_absence_cannot_retire_the_create() {
         .expect("other task")
         .task;
     let (_, other_attempt) = uncertain(&host, client, other);
-    let unrelated = lease(&host, other_attempt);
+    let unrelated = claim_inventory(&host, other_attempt);
     let fact = NonExecution {
         attempt,
         proof: NonExecutionProof::CompleteInventory,
@@ -133,9 +133,9 @@ fn an_unrelated_ticket_or_a_replanned_stale_absence_cannot_retire_the_create() {
     );
     host.store
         .relinquish(unrelated)
-        .expect("other lease intact");
+        .expect("other ticket intact");
 
-    let first = lease(&host, attempt);
+    let first = claim_inventory(&host, attempt);
     host.service
         .submit(client.remove(3, id, lost.control_version()))
         .expect("newer intent");
@@ -157,7 +157,7 @@ fn an_unrelated_ticket_or_a_replanned_stale_absence_cannot_retire_the_create() {
 }
 
 #[test]
-fn a_conflicting_absence_cannot_bypass_the_inventory_lease() {
+fn a_conflicting_absence_cannot_bypass_the_inventory_ticket() {
     use ito_domain::CreateOutcome;
 
     for proof in [
@@ -166,7 +166,7 @@ fn a_conflicting_absence_cannot_bypass_the_inventory_lease() {
     ] {
         let (db, host, client, id) = setup();
         let (lost, attempt) = uncertain(&host, client, id);
-        let stale = lease(&host, attempt);
+        let stale = claim_inventory(&host, attempt);
         let bound = host.observe(&lost, ito_contracts::writer(attempt, 9));
         let conflict =
             CommitPlan::compare_create_outcome(&bound, attempt, CreateOutcome::NotApplied(proof))

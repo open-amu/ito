@@ -32,8 +32,8 @@ impl Host {
         let ticket = match plan.write() {
             Write::NotApplied(proof) => Some(
                 self.store
-                    .lease(self.history, proof.attempt)
-                    .expect("lease")
+                    .claim_inventory(self.history, proof.attempt)
+                    .expect("claim inventory")
                     .expect("pending"),
             ),
             _ => None,

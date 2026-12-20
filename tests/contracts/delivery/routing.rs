@@ -147,7 +147,7 @@ fn each_recovery_row_pins_one_session_through_inventory_and_control() {
     assert_eq!(
         host.delivery(&registry)
             .pending(first)
-            .expect("not leased")
+            .expect("not claimed")
             .len(),
         1
     );

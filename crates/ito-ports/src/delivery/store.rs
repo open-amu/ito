@@ -1,4 +1,4 @@
-//! Conditional create delivery, observation and read-only inventory leases.
+//! Conditional create delivery, observation and read-only inventory tickets.
 
 use alloc::vec::Vec;
 
@@ -22,7 +22,7 @@ pub struct DeliverySnapshot {
 
 /// Storage responsibilities for transaction B, transaction C and read-only inventory.
 pub trait DeliveryStore {
-    /// Only one worker may hold the lease for a given attempt at a time.
+    /// Only one worker may hold a valid inventory ticket for an attempt.
     /// Copies grant no extra uses. Finish with [`Self::persist`], [`Self::suspend`]
     /// or [`Self::defer`]. On cancellation, call [`Self::relinquish`]. Dropping
     /// a ticket does not release it. A revision change or restart invalidates it.
@@ -45,25 +45,27 @@ pub trait DeliveryStore {
         ticket: Option<Self::Ticket>,
     ) -> Result<(), StoreFailure>;
 
-    /// Claim at most one due investigation, rechecking its cooldown and current revision.
-    fn lease(
+    /// Reserve a due lookup for this attempt at its current task revision.
+    /// Return no ticket for stale attempts, active cooldowns or a lookup
+    /// already claimed by a worker.
+    fn claim_inventory(
         &self,
         history: History,
         attempt: CreateAttempt,
     ) -> Result<Option<Self::Ticket>, StoreFailure>;
 
-    /// Archive an inconclusive observation and suspend its exact lease.
+    /// Archive an inconclusive observation and suspend the lookup.
     fn suspend(&self, ticket: Self::Ticket) -> Result<(), StoreFailure>;
 
     /// Return an incomplete lookup to pending with a cooldown and no evidence.
     fn defer(&self, ticket: Self::Ticket) -> Result<(), StoreFailure>;
 
     /// A trusted external signal can wake a suspended or deferred investigation
-    /// early. Do not revoke a concurrent lease or reopen cancelled work.
+    /// early. Do not revoke a concurrent ticket or reopen cancelled work.
     fn resume(&self, history: History, attempt: CreateAttempt) -> Result<(), StoreFailure>;
 
     /// Return a failed investigation to pending without recording evidence.
-    /// A consumed or reissued lease must fail with [`StoreFailure::StalePlan`].
+    /// A consumed or superseded ticket must fail with [`StoreFailure::StalePlan`].
     fn relinquish(&self, ticket: Self::Ticket) -> Result<(), StoreFailure>;
 
     /// List due lookup keys, including earlier attempts. A suspended check of

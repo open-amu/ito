@@ -130,7 +130,7 @@ pub(crate) fn accept_with_files(
     Ok(receipt)
 }
 
-/// A lease can corroborate evidence about an existing call. It never
+/// An inventory ticket can corroborate evidence about an existing call. It never
 /// authorizes a new delivery or a change to user intent.
 pub(super) fn transition(
     db: &Connection,

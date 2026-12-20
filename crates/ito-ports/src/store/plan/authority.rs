@@ -12,7 +12,7 @@ pub enum WriteAuthority {
     Acceptance,
     /// Dispatch, interrupted delivery, or a correlated driver notification.
     Delivery,
-    /// A read-only lookup with a valid lease for this exact attempt.
+    /// A read-only lookup with a valid ticket for this exact attempt.
     Inventory,
     /// A reply to a pending control for this binding lifetime.
     ControlReply,
@@ -44,7 +44,7 @@ impl Write {
             } => {
                 matches!(authority, A::Delivery | A::Inventory)
             }
-            // A negative proof still requires its lease when it conflicts
+            // A negative proof still requires its ticket when it conflicts
             // with a known writer instead of retiring an uncertain call.
             Self::NotApplied(_)
             | Self::Quarantine {
@@ -60,7 +60,7 @@ impl Write {
 }
 
 impl CommitPlan {
-    /// The lease key that could authorize this observation. A historical
+    /// The inventory key that could authorize this observation. A historical
     /// writer belongs to its original delivery even when this plan also
     /// schedules a new lookup for a more recent attempt.
     pub fn inventory_attempt(&self) -> Option<CreateAttempt> {

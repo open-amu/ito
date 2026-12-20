@@ -4,7 +4,7 @@ use ito_contracts::{Client, Database, Host, Totals};
 use ito_engine::plan_create;
 use ito_ports::{
     acceptance::{AcceptanceStore, Admission, Assignment, Command, EngineService, Request},
-    delivery::CreateEvidence::OutcomeUnknown,
+    delivery::{CreateEvidence::OutcomeUnknown, DeliveryStore},
     store::{CommitPlan, StoreFailure},
 };
 use ito_sqlite::StoreError;
@@ -110,7 +110,7 @@ fn removal_planned_before_dispatch_must_reload_the_pending_writer_obligation() {
         .expect("replan against dispatch");
     assert_eq!(
         host.store
-            .lease_inventory(host.history, attempt)
+            .claim_inventory(host.history, attempt)
             .expect("cannot prove absence while the call is in flight"),
         None
     );
@@ -118,7 +118,7 @@ fn removal_planned_before_dispatch_must_reload_the_pending_writer_obligation() {
     let lost = host.observe(&removed, OutcomeUnknown(attempt));
     let ticket = host
         .store
-        .lease_inventory(host.history, attempt)
+        .claim_inventory(host.history, attempt)
         .expect("read obligations")
         .expect("timeout enables inventory");
     assert_eq!(ticket.revision(), lost.revision().get());

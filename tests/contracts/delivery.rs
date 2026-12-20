@@ -3,8 +3,6 @@
 
 #[path = "delivery/inventory.rs"]
 mod inventory;
-#[path = "delivery/leases.rs"]
-mod leases;
 #[path = "delivery/notifications.rs"]
 mod notifications;
 #[path = "delivery/recovery.rs"]
@@ -13,6 +11,8 @@ mod recovery;
 mod retries;
 #[path = "delivery/routing.rs"]
 mod routing;
+#[path = "delivery/tickets.rs"]
+mod tickets;
 #[path = "delivery/writers.rs"]
 mod writers;
 
@@ -107,7 +107,7 @@ fn competing_workers_get_exactly_one_call_and_do_not_block_removal() {
 }
 
 #[test]
-fn an_unavailable_session_never_consumes_an_attempt_or_leases_an_inventory() {
+fn an_unavailable_session_never_consumes_an_attempt_or_claims_an_inventory() {
     let (db, host, client, id) = setup();
     let mut session = host.session;
     session.epoch = ito_domain::InstanceEpoch::new(77).expect("replacement");

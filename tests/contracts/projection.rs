@@ -5,7 +5,10 @@ use ito_domain::{Attempt, CreateAttempt, Creation, Desired, NonExecution, NonExe
 use ito_engine::plan_dispatch;
 use ito_ports::{
     acceptance::EngineService,
-    delivery::CreateEvidence::{NotApplied, OutcomeUnknown},
+    delivery::{
+        CreateEvidence::{NotApplied, OutcomeUnknown},
+        DeliveryStore,
+    },
     store::Claim,
 };
 use ito_sqlite::StoreError;
@@ -107,11 +110,11 @@ fn timeout_wakes_an_inventory_suspended_while_the_call_was_in_flight() {
     );
     let ticket = host
         .store
-        .lease_inventory(host.history, attempt)
-        .expect("lease")
+        .claim_inventory(host.history, attempt)
+        .expect("claim inventory")
         .expect("timeout wakes the suspended lookup");
     assert_eq!(ticket.revision(), lost.revision().get());
-    assert_eq!(ticket.lease(), 2);
+    assert_eq!(ticket.serial(), 2);
     let bound = host.observe(&lost, writer(ticket.attempt(), 9));
     assert_eq!(bound.desired(), Desired::Removed);
     assert_eq!(db.stops(), vec![9]);
@@ -122,7 +125,7 @@ fn timeout_wakes_an_inventory_suspended_while_the_call_was_in_flight() {
 }
 
 #[test]
-fn a_suspended_inventory_survives_restart_and_a_late_lease_cannot_pause_new_work() {
+fn a_suspended_inventory_survives_restart_and_a_late_ticket_cannot_pause_new_work() {
     let db = Database::temporary();
     let host = db.create();
     let client = host.client(1);
@@ -133,19 +136,19 @@ fn a_suspended_inventory_survives_restart_and_a_late_lease_cannot_pause_new_work
     let (sent, attempt) = host.dispatch(&host.snapshot(client.scope, first.task), 1);
     let bound = host.observe(&sent, writer(attempt, 9));
     let conflict = host.observe(&bound, writer(attempt, 7));
-    let lease = host
+    let ticket = host
         .store
-        .lease_inventory(host.history, attempt)
-        .expect("lease")
+        .claim_inventory(host.history, attempt)
+        .expect("claim inventory")
         .expect("pending");
-    host.store.suspend_inventory(lease).expect("no progress");
+    host.store.suspend_inventory(ticket).expect("no progress");
     host.close();
 
     let host = db.reopen();
     assert_eq!(host.snapshot(client.scope, first.task), conflict);
     assert!(
         host.store
-            .lease_inventory(host.history, attempt)
+            .claim_inventory(host.history, attempt)
             .expect("check suspension")
             .is_none()
     );
@@ -154,8 +157,8 @@ fn a_suspended_inventory_survives_restart_and_a_late_lease_cannot_pause_new_work
         .expect("explicit recheck");
     let stale = host
         .store
-        .lease_inventory(host.history, attempt)
-        .expect("lease")
+        .claim_inventory(host.history, attempt)
+        .expect("claim inventory")
         .expect("resumed");
     let extended = host.observe(&conflict, writer(attempt, 8));
     assert!(matches!(
@@ -164,8 +167,8 @@ fn a_suspended_inventory_survives_restart_and_a_late_lease_cannot_pause_new_work
     ));
     let renewed = host
         .store
-        .lease_inventory(host.history, attempt)
-        .expect("lease")
+        .claim_inventory(host.history, attempt)
+        .expect("claim inventory")
         .expect("new fact");
     host.store.suspend_inventory(renewed).expect("pause again");
     assert_eq!(host.snapshot(client.scope, first.task), extended);
@@ -176,7 +179,7 @@ fn a_suspended_inventory_survives_restart_and_a_late_lease_cannot_pause_new_work
         .expect("stop all verified writers");
     assert!(
         host.store
-            .lease_inventory(host.history, attempt)
+            .claim_inventory(host.history, attempt)
             .expect("still suspended")
             .is_none()
     );
@@ -195,7 +198,7 @@ fn a_suspended_inventory_survives_restart_and_a_late_lease_cannot_pause_new_work
     assert_eq!(db.stops(), vec![7, 8, 9, 10]);
     assert!(
         host.store
-            .lease_inventory(host.history, attempt)
+            .claim_inventory(host.history, attempt)
             .expect("new binding wakes inventory")
             .is_some()
     );

@@ -1,4 +1,4 @@
-//! A valid command, driver plan or inventory lease cannot substitute for
+//! A valid command, driver plan or inventory ticket cannot substitute for
 //! the distinct checks required by another transaction entry point.
 
 use ito_domain::{Attempt, Binding, BindingId, CreateAttempt, NonExecution, NonExecutionProof};
@@ -44,7 +44,7 @@ fn crossed_acceptance_delivery_and_release_leave_the_reservation_intact() {
 }
 
 #[test]
-fn a_live_lease_cannot_authorize_commands_backup_actions_or_a_control_reply() {
+fn a_live_inventory_ticket_cannot_authorize_commands_backup_actions_or_a_control_reply() {
     let (directory, mode, request, create) = example();
     let path = directory.path().join("profile.db");
     let store = SqliteStore::open(&path, mode, FixedClock).expect("writer");
@@ -62,7 +62,7 @@ fn a_live_lease_cannot_authorize_commands_backup_actions_or_a_control_reply() {
         .expect("dispatch");
     store.persist(history, lost.clone(), None).expect("unknown");
     let ticket = store
-        .lease(history, attempt)
+        .claim_inventory(history, attempt)
         .expect("lookup")
         .expect("ticket");
 
@@ -116,7 +116,7 @@ fn a_live_lease_cannot_authorize_commands_backup_actions_or_a_control_reply() {
     let absence = CommitPlan::not_applied(current, proof).expect("proof");
     store
         .persist(history, absence.clone(), Some(ticket))
-        .expect("lease retained");
+        .expect("ticket retained");
     assert_eq!(
         store.task(request.scope, receipt.task),
         Ok(Some(absence.next().clone()))

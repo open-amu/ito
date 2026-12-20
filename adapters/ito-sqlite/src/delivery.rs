@@ -18,20 +18,6 @@ impl SqliteStore {
         })
     }
 
-    /// Reserve a due inventory for this attempt. Skip stale identities,
-    /// cooling lookups and outstanding claims.
-    pub fn lease_inventory(
-        &self,
-        history: History,
-        attempt: CreateAttempt,
-    ) -> Result<Option<InventoryTicket>> {
-        let clock = self.clock.clone();
-        self.writer.submit(true, move |db| {
-            authority::check_history(db, history)?;
-            projection::lease_inventory(db, attempt, clock.now())
-        })
-    }
-
     /// Suspend after a completed lookup. Only the current uncertain creation
     /// can be checked again automatically when the cooldown expires.
     /// A stale ticket cannot suppress a newer observation.

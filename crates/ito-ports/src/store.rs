@@ -141,7 +141,7 @@ impl Write {
     }
 
     /// Lookup for this individual write. [`CommitPlan::reconciliation_keys`]
-    /// adds any successor requiring a recheck. Do not lease a lookup while
+    /// adds any successor requiring a recheck. Do not claim a lookup while
     /// the corresponding call is still dispatching.
     pub fn reconciliation_key(&self) -> Option<CreateAttempt> {
         match self {

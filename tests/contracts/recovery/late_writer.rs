@@ -188,7 +188,7 @@ fn negative_evidence_about_a_drained_writer_cannot_close_the_profile_again() {
             .expect("compare")
             .expect("conflict");
         assert_eq!(plan.stop_targets().collect::<Vec<_>>(), [writer.id]);
-        // An unleased absence fails at the entry point. An admissible
+        // Absence without a ticket fails at the entry point. An admissible
         // rejection still fails the tombstone's independent claim check.
         let result = host.store.commit_transition(host.history, plan.clone());
         assert!(matches!(

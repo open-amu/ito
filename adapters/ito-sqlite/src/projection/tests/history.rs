@@ -126,10 +126,10 @@ fn a_retired_writer_blocks_further_dispatch_even_after_the_latest_retry_is_retir
     let frozen = persist(&db, plan);
     assert_eq!(frozen.creation(), sent.creation());
     assert_eq!(frozen.writers().historical(), &[writer]);
-    let old_lease = take(&db, old);
+    let old_ticket = take(&db, old);
     let retired = retire(&db, &frozen, current);
     assert!(matches!(
-        suspend_inventory(&db, old_lease, 1),
+        suspend_inventory(&db, old_ticket, 1),
         Err(StoreError::StalePlan)
     ));
     assert_eq!(take(&db, old).revision(), retired.revision().get());

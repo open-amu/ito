@@ -86,7 +86,7 @@ pub(super) fn insert(
         }
     };
     // The durable event sequence identifies the projection fact. Read-only
-    // inventory results have a separate origin and are deduplicated by lease.
+    // inventory results have a separate origin and are deduplicated by ticket serial.
     db.query_row(
         "INSERT INTO evidence (execution_id, attempt, source, source_id, kind, binding_id, rejection_code, proof)
          VALUES (?1, ?2, 'projection', ?3, ?4, ?5, ?6, ?7) RETURNING evidence_id",

@@ -77,5 +77,5 @@ fn pausing_an_inventory_requires_recording_the_result() {
     tx.rollback().expect("rollback");
     db.execute_batch("DROP TRIGGER skipped_row")
         .expect("remove fault");
-    suspend_inventory(&db, ticket, 1).expect("same lease still valid");
+    suspend_inventory(&db, ticket, 1).expect("same ticket still valid");
 }

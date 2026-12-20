@@ -1,5 +1,5 @@
 //! Commit driver evidence against the latest intent. Only replanning is
-//! retryable. Never repeat the call or reuse a stale inventory lease.
+//! retryable. Never repeat the call or reuse a stale inventory ticket.
 
 use ito_domain::{CreateAttempt, TransitionError};
 use ito_engine::{PlanError, reconcile_create};
@@ -12,8 +12,8 @@ use ito_ports::{
 use super::{Delivery, WorkerError};
 use crate::routing::resolve;
 
-// A proof of absence is only meaningful for the exact leased lookup.
-pub(super) fn requires_lease(evidence: CreateEvidence) -> bool {
+// A proof of absence is only meaningful with the ticket for that lookup.
+pub(super) fn requires_inventory_ticket(evidence: CreateEvidence) -> bool {
     match evidence {
         CreateEvidence::NotApplied(_) => true,
         CreateEvidence::Bound(_)
@@ -22,7 +22,7 @@ pub(super) fn requires_lease(evidence: CreateEvidence) -> bool {
     }
 }
 
-// A verified writer still needs attention after a lease or claim is lost.
+// A verified writer still needs attention after a ticket or output claim is lost.
 fn identifies_writer(evidence: CreateEvidence) -> bool {
     match evidence {
         CreateEvidence::Bound(_) => true,
@@ -43,10 +43,10 @@ where
     }
 
     /// Correlate a verified live or late notification. Negative inventory
-    /// results must use a lease, never an unsolicited notification.
+    /// results require a ticket from the corresponding lookup.
     pub fn observe(&self, evidence: CreateEvidence) -> Result<bool, WorkerError> {
         let _permit = self.scheduler.urgent(size_of::<CreateEvidence>())?;
-        if requires_lease(evidence) {
+        if requires_inventory_ticket(evidence) {
             return self.unmatched(evidence);
         }
         self.record(evidence, None)
@@ -54,14 +54,14 @@ where
 
     /// Investigate one due delivery. An incomplete lookup remains pending
     /// after a short backoff. A completed but inconclusive lookup is suspended.
-    /// An overlapping command invalidates the lease, so stale absence cannot
+    /// An overlapping command invalidates the ticket, so stale absence cannot
     /// authorize another create.
     pub fn inventory(&self, attempt: CreateAttempt) -> Result<bool, WorkerError> {
         let _permit = self
             .scheduler
             .inventory(attempt.execution.session.instance)?;
         let driver = resolve(self.drivers, attempt.execution.session)?;
-        let Some(ticket) = self.store.lease(self.history, attempt)? else {
+        let Some(ticket) = self.store.claim_inventory(self.history, attempt)? else {
             return Ok(false);
         };
         let answer = driver.inventory(attempt);
@@ -75,7 +75,7 @@ where
         let Err(error) = result else {
             return result;
         };
-        // Loss of a lease invalidates negative proof, but a verified
+        // Loss of a ticket invalidates negative proof, but a verified
         // writer can still be correlated as a late binding.
         if error == WorkerError::Storage(StoreFailure::StalePlan)
             && let Ok(evidence) = answer
@@ -84,7 +84,7 @@ where
             return self.record(evidence, None);
         }
         // A foreign answer is not a completed lookup of this delivery.
-        // If deferral fails, still try to give back the original lease.
+        // If deferral fails, still try to give back the original ticket.
         let failure = if error == WorkerError::UnmatchedEvidence {
             match self.store.defer(ticket) {
                 Ok(()) | Err(StoreFailure::StalePlan) => return Err(error),
@@ -93,7 +93,7 @@ where
         } else {
             error
         };
-        // A conditional return cannot cancel a newer lease or reopen a
+        // A conditional return cannot cancel a newer ticket or reopen a
         // successful commit whose reply was lost.
         match self.store.relinquish(ticket) {
             Ok(()) | Err(StoreFailure::StalePlan) => Err(failure),

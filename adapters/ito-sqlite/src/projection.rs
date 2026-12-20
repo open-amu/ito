@@ -16,7 +16,7 @@ use crate::{Result, StoreError, commit::CheckedWrite};
 
 pub use inventory::InventoryTicket;
 pub(crate) use inventory::{
-    lease_inventory, pending_inventory, recover_inventory, resume_inventory, suspend_inventory,
+    claim_inventory, pending_inventory, recover_inventory, resume_inventory, suspend_inventory,
 };
 pub(crate) use read::{claim, task};
 pub(crate) use update::Change;

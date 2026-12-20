@@ -116,7 +116,7 @@ fn a_binding_lifetime_owned_by_another_execution_cannot_be_reassigned() {
     );
     host.store
         .resume_inventory(host.history, pending)
-        .expect("lease released");
+        .expect("ticket returned");
     let unique = Driver {
         session: host.session,
         answer: |a, _| writer(a, 112),

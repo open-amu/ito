@@ -62,12 +62,18 @@ impl DeliveryStore for SqliteStore {
             .map_err(Into::into)
     }
 
-    fn lease(
+    fn claim_inventory(
         &self,
         history: History,
         attempt: CreateAttempt,
     ) -> Result<Option<InventoryTicket>, StoreFailure> {
-        self.lease_inventory(history, attempt).map_err(Into::into)
+        let clock = self.clock.clone();
+        self.writer
+            .submit(true, move |db| {
+                authority::check_history(db, history)?;
+                projection::claim_inventory(db, attempt, clock.now())
+            })
+            .map_err(Into::into)
     }
 
     fn suspend(&self, ticket: InventoryTicket) -> Result<(), StoreFailure> {

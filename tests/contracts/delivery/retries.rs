@@ -98,7 +98,7 @@ fn transient_backend_failures_keep_the_original_attempt_pending_without_recordin
         !host
             .delivery(&backend)
             .inventory(key)
-            .expect("no early lease")
+            .expect("no early ticket")
     );
     assert_eq!(backend.lookups.get(), 1);
     db.advance(1);
@@ -131,14 +131,14 @@ fn transient_backend_failures_keep_the_original_attempt_pending_without_recordin
 }
 
 #[test]
-fn a_stale_deferral_or_explicit_wakeup_cannot_take_another_workers_lease() {
+fn a_stale_deferral_or_explicit_wakeup_cannot_take_another_workers_ticket() {
     let (db, host, _client, id) = setup();
     let driver = Backend::new(host.session);
     let key = host.delivery(&driver).dispatch(id).expect("lost reply");
     let take = || {
         host.store
-            .lease(host.history, key)
-            .expect("lease")
+            .claim_inventory(host.history, key)
+            .expect("claim inventory")
             .expect("pending")
     };
     let first = take();
@@ -157,7 +157,7 @@ fn a_stale_deferral_or_explicit_wakeup_cannot_take_another_workers_lease() {
         .resume_inventory(key)
         .expect("new signal");
     let third = take();
-    assert!(third.lease() > second.lease());
+    assert!(third.serial() > second.serial());
     host.store.relinquish(third).expect("returned");
     host.delivery(&driver)
         .observe(writer(key, 12))
@@ -222,8 +222,8 @@ fn a_completed_quarantine_investigation_does_not_spin_on_the_uncertain_retry_tim
         .expect("conflict");
     let ticket = host
         .store
-        .lease(host.history, key)
-        .expect("lease")
+        .claim_inventory(host.history, key)
+        .expect("claim inventory")
         .expect("investigate");
     host.store.suspend(ticket).expect("completed investigation");
     check_schedule(&db, "suspended", 1);
