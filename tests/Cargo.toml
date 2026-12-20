@@ -69,6 +69,10 @@ path = "faults/atomicity.rs"
 name = "lost_reply"
 path = "faults/lost_reply.rs"
 
+[[test]]
+name = "restart"
+path = "faults/restart.rs"
+
 [lints.rust]
 unsafe_code = "forbid"
 missing_docs = "deny"

@@ -3,6 +3,7 @@
 mod client;
 mod database;
 mod delivery;
+pub mod fake;
 mod observation;
 
 pub use client::Client;

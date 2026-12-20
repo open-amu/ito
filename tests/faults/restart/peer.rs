@@ -1,0 +1,64 @@
+//! Sibling process with synchronous pipe barriers. Deadlines only detect hangs.
+
+use std::{
+    io::{BufRead, BufReader, Write},
+    path::Path,
+    process::{Child, Command, Stdio},
+    sync::mpsc::{self, Receiver},
+    thread,
+    time::Duration,
+};
+
+pub(super) struct Peer {
+    process: Child,
+    incoming: Receiver<String>,
+}
+
+impl Peer {
+    pub(super) fn start(role: &str, path: &Path) -> Self {
+        let mut process = Command::new(env!("CARGO_BIN_EXE_restart_fixture"))
+            .arg(role)
+            .arg(path)
+            .stdin(Stdio::piped())
+            .stdout(Stdio::piped())
+            .spawn()
+            .expect("launch isolated process");
+        let output = process.stdout.take().expect("response pipe");
+        let (sender, incoming) = mpsc::channel();
+        thread::spawn(move || {
+            for line in BufReader::new(output).lines() {
+                if sender.send(line.expect("read response")).is_err() {
+                    break;
+                }
+            }
+        });
+        Self { process, incoming }
+    }
+
+    pub(super) fn request(&mut self, line: &str) -> String {
+        let input = self.process.stdin.as_mut().expect("command pipe");
+        writeln!(input, "{line}").expect("write command");
+        self.incoming
+            .recv_timeout(Duration::from_secs(15))
+            .unwrap_or_else(|error| panic!("no reply to {line:?}: {error}"))
+    }
+
+    pub(super) fn crash(mut self) {
+        assert!(self.process.try_wait().expect("running engine").is_none());
+        self.process.kill().expect("force process termination");
+        let status = self.process.wait().expect("reap killed process");
+        assert!(!status.success(), "engine shut down cleanly");
+        #[cfg(unix)]
+        {
+            use std::os::unix::process::ExitStatusExt;
+            assert_eq!(status.signal(), Some(9), "engine must be killed");
+        }
+    }
+}
+
+impl Drop for Peer {
+    fn drop(&mut self) {
+        let _ = self.process.kill();
+        let _ = self.process.wait();
+    }
+}
