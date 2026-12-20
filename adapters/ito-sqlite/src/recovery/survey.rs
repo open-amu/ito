@@ -1,104 +1,22 @@
 //! Verify the complete external inventory against the same history and
 //! watermark as the request. A single unaccounted writer keeps every hold.
 
-use std::collections::HashSet;
+use std::collections::{HashMap, HashSet};
 
-use ito_domain::{Session, TaskId};
+use ito_domain::{Binding, Session, TaskId};
 use ito_ports::{
-    delivery::RecoveryStore,
     driver::{LiveWriter, ProfileInventory},
-    service::History,
-    store::{CommitPlan, StoreFailure},
+    store::CommitPlan,
 };
 use rusqlite::{Connection, params};
 
-use super::can_dispatch;
-use crate::{Result, SqliteStore, StoreError, authority, commit, projection};
-
-impl RecoveryStore for SqliteStore {
-    fn recovery_page(
-        &self,
-        history: History,
-        after: Option<TaskId>,
-        limit: std::num::NonZeroU16,
-    ) -> std::result::Result<Vec<TaskId>, StoreFailure> {
-        self.read(|db| {
-            authority::check_history(db, history)?;
-            let mut query = db.prepare_cached(
-                "SELECT t.task_id FROM tasks t WHERE t.task_id>?1 AND (t.released=0 OR EXISTS (
-                    SELECT 1 FROM executions x JOIN bindings b USING(execution_id)
-                    WHERE x.task_id=t.task_id AND b.active=1))
-                 ORDER BY t.task_id LIMIT ?2",
-            )?;
-            let mut rows = query.query(params![after.map_or(0, TaskId::get), limit.get()])?;
-            let mut ids = Vec::new();
-            while let Some(row) = rows.next()? {
-                ids.push(TaskId::new(row.get(0)?).ok_or(StoreError::Corrupt)?);
-            }
-            Ok(ids)
-        })
-        .map_err(Into::into)
-    }
-
-    fn recovery_watermark(
-        &self,
-        history: History,
-    ) -> std::result::Result<Option<u64>, StoreFailure> {
-        self.read(|db| {
-            authority::check_history(db, history)?;
-            if can_dispatch(db)? {
-                return Ok(None);
-            }
-            Ok(Some(watermark(db)?))
-        })
-        .map_err(Into::into)
-    }
-
-    fn verify_inventory(
-        &self,
-        history: History,
-        expected: u64,
-        survey: ProfileInventory,
-    ) -> std::result::Result<bool, StoreFailure> {
-        self.writer
-            .transact(move |db| {
-                authority::check_history(db, history)?;
-                if survey.history != history {
-                    return Err(StoreError::WrongEpoch);
-                }
-                if can_dispatch(db)? || watermark(db)? != expected {
-                    return Err(StoreError::StalePlan);
-                }
-                if !complete(db, &survey)? {
-                    return Ok(false);
-                }
-                clear_holds(db)?;
-                if db.execute(
-                    "UPDATE recovery_barrier SET verified=1 WHERE store_epoch=?1 AND verified=0",
-                    [history.epoch.get()],
-                )? != 1
-                {
-                    return Err(StoreError::Corrupt);
-                }
-                Ok(true)
-            })
-            .map_err(Into::into)
-    }
-}
-
-fn watermark(db: &Connection) -> Result<u64> {
-    Ok(db.query_row(
-        "SELECT high_water FROM event_cursor WHERE singleton=1",
-        [],
-        |r| r.get(0),
-    )?)
-}
+use crate::{Result, StoreError, commit, projection};
 
 fn session_key(session: Session) -> (u64, u64) {
     (session.instance.get(), session.epoch.get())
 }
 
-fn complete(db: &Connection, survey: &ProfileInventory) -> Result<bool> {
+pub(super) fn complete(db: &Connection, survey: &ProfileInventory) -> Result<bool> {
     // A late writer after release has a durable stop. An empty survey
     // alone must not erase the obligation to prove all children drained.
     if db
@@ -131,6 +49,19 @@ fn complete(db: &Connection, survey: &ProfileInventory) -> Result<bool> {
             return Ok(false);
         }
     }
+    // Every active binding inherited from the snapshot needs a phase
+    // observation. Omission alone proves neither running nor drained.
+    let mut active = db.prepare_cached(
+        "SELECT b.binding_id FROM bindings b JOIN executions x USING(execution_id)
+         JOIN tasks t USING(task_id) WHERE b.active=1 AND t.frozen_after_restore=1",
+    )?;
+    let mut rows = active.query([])?;
+    while let Some(row) = rows.next()? {
+        let id = ito_domain::BindingId::new(row.get(0)?).ok_or(StoreError::Corrupt)?;
+        if !seen.contains(&id) {
+            return Ok(false);
+        }
+    }
     Ok(true)
 }
 
@@ -159,7 +90,40 @@ fn known_writer(db: &Connection, writer: LiveWriter) -> Result<bool> {
         ])?)
 }
 
-fn clear_holds(db: &Connection) -> Result<()> {
+fn supersede_controls(db: &Connection, survey: &ProfileInventory) -> Result<()> {
+    // The old host is fenced and the survey attests that earlier calls
+    // have settled. Old inspections cannot supersede this newer phase.
+    db.execute(
+        "UPDATE control_actions SET superseded_epoch=?1
+         WHERE issued_epoch<?1 AND superseded_epoch IS NULL AND kind IN ('pause','resume')
+           AND state='uncertain' AND execution_id IN (
+               SELECT execution_id FROM executions JOIN tasks USING(task_id)
+               WHERE frozen_after_restore=1)",
+        [survey.history.epoch.get()],
+    )?;
+    if db
+        .prepare_cached(
+            "SELECT 1 FROM control_actions a JOIN executions x USING(execution_id)
+         JOIN tasks t USING(task_id) WHERE t.frozen_after_restore=1
+           AND a.kind IN ('pause','resume') AND a.superseded_epoch IS NULL
+           AND a.state IN ('dispatching','uncertain')",
+        )?
+        .exists([])?
+    {
+        return Err(StoreError::Corrupt);
+    }
+    Ok(())
+}
+
+pub(super) fn clear_holds(db: &Connection, survey: &ProfileInventory) -> Result<()> {
+    supersede_controls(db, survey)?;
+    let mut paused = HashMap::<TaskId, Vec<Binding>>::new();
+    for writer in survey.writers.iter().filter(|writer| writer.paused) {
+        paused
+            .entry(writer.binding.attempt.execution.task)
+            .or_default()
+            .push(writer.binding);
+    }
     let mut held =
         db.prepare("SELECT task_id FROM tasks WHERE frozen_after_restore=1 ORDER BY task_id")?;
     // Do not mutate the result set while stepping the statement.
@@ -169,7 +133,11 @@ fn clear_holds(db: &Connection) -> Result<()> {
     for raw in ids {
         let id = TaskId::new(raw).ok_or(StoreError::Corrupt)?;
         let task = projection::task(db, id)?.ok_or(StoreError::Corrupt)?;
-        let plan = CommitPlan::restore_verified(&task).map_err(|_| StoreError::Corrupt)?;
+        let plan = CommitPlan::restore_verified(
+            &task,
+            paused.get(&id).map(Vec::as_slice).unwrap_or_default(),
+        )
+        .map_err(|_| StoreError::Corrupt)?;
         commit::observe(db, &plan)?;
     }
     Ok(())

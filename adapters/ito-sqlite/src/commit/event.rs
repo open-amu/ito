@@ -29,8 +29,8 @@ pub(super) fn append(db: &Connection, plan: &CommitPlan, seq: i64) -> Result<()>
         Write::HistoricalWriter(..) => "historical_writer",
         Write::RestoreHold => "restore_hold",
         Write::RestoreVerified => "restore_verified",
-        Write::ObservedPause(true) => "paused",
-        Write::ObservedPause(false) => "resumed",
+        Write::ObservedPause(_, true) => "paused",
+        Write::ObservedPause(_, false) => "resumed",
         Write::Release => "released",
     };
     let desired = match task.desired() {

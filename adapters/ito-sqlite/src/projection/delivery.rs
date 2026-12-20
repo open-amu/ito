@@ -15,7 +15,7 @@ pub(super) fn apply(
     let execution = number(next.execution().id.get())?;
     match write {
         Write::Create(_) => Err(StoreError::Corrupt),
-        Write::RestoreVerified | Write::Release | Write::ObservedPause(_) => Ok(()),
+        Write::RestoreVerified | Write::Release | Write::ObservedPause(..) => Ok(()),
         Write::Remove(_, Removal::SupersedeCreate) => required(db.execute(
             "UPDATE outbox SET state='superseded'
              WHERE execution_id=?1 AND kind='create' AND state='ready'",

@@ -23,6 +23,7 @@ impl RecoverySurvey for Writer {
                     id: BindingId::new(id.parse().ok()?)?,
                 },
                 output: OutputId::new(output.parse().ok()?)?,
+                paused: false,
             }],
             _ => return None,
         };

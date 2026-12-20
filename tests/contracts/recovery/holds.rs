@@ -124,3 +124,46 @@ fn a_failure_on_the_second_verification_rolls_back_the_barrier_and_every_revisio
     let (sent, _) = host.dispatch(&snapshot.task, fresh.get());
     assert_eq!(host.snapshot(renewed.scope, a), sent);
 }
+
+#[test]
+fn concurrent_verifiers_share_success_but_never_cross_storage_epochs() {
+    let original = Database::temporary();
+    let backup = Database::temporary();
+    let host = original.create();
+    host.service
+        .submit(host.client(1).create(1, 2, 3))
+        .expect("first");
+    host.store.backup(&backup.path()).expect("backup");
+    let previous = host.history;
+    host.close();
+    let host = backup.restore();
+    let watermark = host
+        .store
+        .recovery_watermark(host.history)
+        .expect("read")
+        .expect("closed");
+    let survey = inventory(&host);
+    assert_eq!(
+        host.store
+            .verify_inventory(host.history, watermark, survey.clone()),
+        Ok(true)
+    );
+    let after = backup.totals();
+    assert_eq!(
+        host.store
+            .verify_inventory(host.history, watermark, survey.clone()),
+        Ok(true)
+    );
+    assert_eq!(
+        host.store.verify_inventory(
+            host.history,
+            watermark,
+            ProfileInventory {
+                history: previous,
+                ..survey
+            }
+        ),
+        Err(StoreFailure::WrongEpoch)
+    );
+    assert_eq!(backup.totals(), after);
+}

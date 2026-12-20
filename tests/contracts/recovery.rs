@@ -5,6 +5,8 @@
 mod holds;
 #[path = "recovery/late_writer.rs"]
 mod late_writer;
+#[path = "recovery/phases.rs"]
+mod phases;
 #[path = "recovery/release.rs"]
 mod release;
 
@@ -52,6 +54,7 @@ fn live(attempt: CreateAttempt, id: u64, output: u64) -> LiveWriter {
             id: BindingId::new(id).expect("binding"),
         },
         output: OutputId::new(output).expect("output"),
+        paused: false,
     }
 }
 
@@ -133,7 +136,7 @@ fn a_concurrent_command_invalidates_the_survey_without_clearing_any_holds() {
     let host = backup.restore();
     let client = host.client(1);
     let task = host.snapshot(client.scope, id);
-    let plan = CommitPlan::restore_verified(&task).expect("held");
+    let plan = CommitPlan::restore_verified(&task, &[]).expect("held");
     assert!(matches!(
         host.store.commit_transition(host.history, plan),
         Err(StoreError::InvalidPlan)

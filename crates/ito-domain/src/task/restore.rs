@@ -1,6 +1,7 @@
 //! A backup cannot prove which external actions ran after its snapshot.
 
 use super::{Task, TransitionError};
+use crate::Binding;
 
 impl Task {
     /// Mark an execution inherited from a restored backup. The original facts
@@ -25,13 +26,13 @@ impl Task {
 
     /// Clear only the backup hold. Storage must verify the complete profile
     /// survey in the same transaction. Conflicting writers stay quarantined.
-    pub fn verify_restore(&self) -> Result<Self, TransitionError> {
+    pub fn verify_restore(&self, paused: &[Binding]) -> Result<Self, TransitionError> {
         if !self.frozen_after_restore {
             return Err(TransitionError::NotReady);
         }
-        Ok(Self {
-            frozen_after_restore: false,
-            ..self.next_revision()?
-        })
+        let mut verified = self.next_revision()?;
+        verified.load_paused(paused)?;
+        verified.frozen_after_restore = false;
+        Ok(verified)
     }
 }

@@ -94,8 +94,9 @@ fn resolve(db: &Connection, report: &Report, delivery: Delivery) -> Result<Optio
             Progress::NotApplied
         }
         Outcome::Applied if action.kind != ActionKind::Stop => {
-            let plan = CommitPlan::observed_pause(&task, action.kind == ActionKind::Pause)
-                .map_err(|_| StoreError::Corrupt)?;
+            let plan =
+                CommitPlan::observed_pause(&task, action.binding, action.kind == ActionKind::Pause)
+                    .map_err(|_| StoreError::Corrupt)?;
             delivery.set_state(db, action, "applied", None)?;
             commit::observe(db, &plan)?;
             Progress::Applied

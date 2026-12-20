@@ -122,7 +122,7 @@ pub(super) fn transition(
         Write::RestoreHold
         | Write::RestoreVerified
         | Write::Release
-        | Write::ObservedPause(_)
+        | Write::ObservedPause(..)
         | Write::Create(_)
         | Write::Pause(_)
         | Write::Resume(_)

@@ -59,22 +59,97 @@ fn restoring_controls_rejects_impossible_versions_and_cannot_wrap_revisions() {
     for (start, current, desired) in [
         (initial, initial, Desired::Removed),
         (initial, initial, Desired::Paused),
-        (initial, second, Desired::Run),
+        (initial, second, Desired::Paused),
         (second, second, Desired::Run),
     ] {
         assert_eq!(
-            task.clone().restore_control(start, current, desired),
+            task.clone().restore_control(start, current, desired, 0, 0),
             invalid
         );
     }
     let sent = Task::restore_dispatch(task.download(), binding(&task).attempt, Revision::MAX)
         .expect("last revision");
     assert_eq!(
-        sent.clone().restore_control(second, second, Desired::Run),
+        sent.clone()
+            .restore_control(second, second, Desired::Run, 1, 1),
         invalid,
     );
     assert_eq!(
-        sent.restore_control(initial, second, Desired::Paused),
+        sent.restore_control(initial, second, Desired::Paused, 1, 0),
         Err(TransitionError::VersionExhausted)
+    );
+}
+
+#[test]
+fn version_changes_unrelated_to_pause_do_not_invert_intent() {
+    let task = new_task();
+    let second = ControlVersion::new(2).expect("unrelated change");
+    let fourth = ControlVersion::new(4).expect("another change and pause");
+    let running = task
+        .clone()
+        .restore_control(ControlVersion::INITIAL, second, Desired::Run, 0, 0)
+        .expect("a control can leave run intent unchanged");
+    let sent = running
+        .dispatch(binding(&running).attempt)
+        .expect("dispatch");
+    let replay =
+        Task::restore_dispatch(task.download(), binding(&running).attempt, sent.revision())
+            .expect("replay");
+    assert_eq!(
+        replay
+            .clone()
+            .restore_control(second, second, Desired::Run, 0, 0),
+        Ok(sent)
+    );
+    let paused = replay
+        .clone()
+        .restore_control(second, fourth, Desired::Paused, 1, 0)
+        .expect("pause");
+    assert_eq!(paused.desired(), Desired::Paused);
+    assert_eq!(paused.control_version(), fourth);
+    assert_eq!(paused.revision().get(), 5);
+    for (pauses, resumes) in [(0, 1), (2, 0), (u64::MAX, 1), (2, 1)] {
+        assert_eq!(
+            replay
+                .clone()
+                .restore_control(second, fourth, Desired::Paused, pauses, resumes),
+            Err(TransitionError::InvalidControlHistory)
+        );
+    }
+}
+
+#[test]
+fn only_the_complete_binding_key_can_change_a_writer_observation() {
+    let task = new_task();
+    let writer = binding(&task);
+    let bound = task
+        .dispatch(writer.attempt)
+        .expect("sent")
+        .bind(writer)
+        .expect("bound")
+        .0;
+    let mut wrong = writer;
+    wrong.attempt.number = crate::Attempt::new(writer.attempt.number.get() + 1).expect("wrong");
+    assert_eq!(bound.binding_paused(wrong), None);
+    assert_eq!(
+        bound.observed_pause(wrong, true),
+        Err(TransitionError::NotReady)
+    );
+    let held = bound.freeze_after_restore().expect("hold");
+    assert_eq!(held.binding_paused(writer), None);
+    assert_eq!(
+        held.verify_restore(&[wrong]),
+        Err(TransitionError::UnexpectedAttempt)
+    );
+    assert_eq!(
+        held.verify_restore(&[writer, writer]),
+        Err(TransitionError::UnexpectedAttempt)
+    );
+    let verified = held.verify_restore(&[writer]).expect("independent pause");
+    assert!(verified.is_paused());
+    assert_eq!(verified.binding_paused(writer), Some(true));
+    assert_eq!(
+        verified.observed_pause(writer, true),
+        Err(TransitionError::NotReady)
     );
 }

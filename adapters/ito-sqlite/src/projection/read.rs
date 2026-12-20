@@ -89,10 +89,17 @@ pub(crate) fn task(db: &Connection, id: TaskId) -> Result<Option<Task>> {
         None => ControlVersion::INITIAL,
     };
     let control = decode(row.get("control_version")?, ControlVersion::new)?;
-    task = valid(task.restore_control(dispatched, control, desired))?;
+    task = valid(task.restore_control(
+        dispatched,
+        control,
+        desired,
+        row.get("pause_requests")?,
+        row.get("resume_requests")?,
+    ))?;
     task = valid(task.restore_progress(
         row.get("verified_cycles")?,
         row.get("pause_changes")?,
+        &super::pause::read(db, owner)?,
         row.get("released")?,
     ))?;
     if task.execution() != owner

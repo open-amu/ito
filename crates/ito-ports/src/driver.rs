@@ -70,6 +70,9 @@ pub struct LiveWriter {
     pub binding: Binding,
     /// Output the writer can still modify.
     pub output: OutputId,
+    /// Verified for this lifetime during this survey, including paused writers.
+    /// If the adapter cannot tell, the survey must be inconclusive.
+    pub paused: bool,
 }
 
 /// Complete, quiescent inventory including work started after the backup.

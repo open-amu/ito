@@ -96,7 +96,7 @@ pub enum Write {
     /// A complete profile survey accounted for inherited and lost writers.
     RestoreVerified,
     /// An authorized control was confirmed, possibly after intent changed.
-    ObservedPause(bool),
+    ObservedPause(Binding, bool),
     /// Retain a tombstone after independently verifying stop obligations.
     Release,
 }
@@ -116,7 +116,7 @@ impl Write {
             Self::HistoricalWriter(_, Desired::Run | Desired::Paused) => &[],
             Self::RestoreHold
             | Self::RestoreVerified
-            | Self::ObservedPause(_)
+            | Self::ObservedPause(..)
             | Self::Release
             | Self::Create(_)
             | Self::Pause(_)
@@ -147,7 +147,7 @@ impl Write {
             Self::HistoricalWriter(binding, _) => Some(binding.attempt),
             Self::RestoreHold
             | Self::RestoreVerified
-            | Self::ObservedPause(_)
+            | Self::ObservedPause(..)
             | Self::Release
             | Self::Create(_)
             | Self::Pause(_)

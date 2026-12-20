@@ -44,28 +44,35 @@ impl Task {
 
     /// Restore intent after reconstructing delivery facts. The last dispatch
     /// revision already includes all user commands through `at_dispatch`.
-    /// With no dispatch, pass the initial version. Event retention need not
-    /// preserve a potentially unbounded series of pause/resume commands.
+    /// Supply counts of accepted pauses and resumes since that dispatch.
+    /// With no dispatch, count from the initial version.
     pub fn restore_control(
         mut self,
         at_dispatch: ControlVersion,
         current: ControlVersion,
         desired: Desired,
+        pause_requests: u64,
+        resume_requests: u64,
     ) -> Result<Self, TransitionError> {
         let invalid = TransitionError::InvalidControlHistory;
-        // Every accepted pause is followed by a resume before the next
-        // create dispatch. A paused control version cannot be its baseline.
+        // Every dispatch requires Run. Other versioned commands may leave
+        // that intent unchanged, regardless of the parity of either version.
         if self.control_version != ControlVersion::INITIAL
-            || at_dispatch.get().is_multiple_of(2)
             || (self.last_attempt().is_none() && at_dispatch != ControlVersion::INITIAL)
             || at_dispatch.get() > self.revision.get()
         {
             return Err(invalid);
         }
-        // Only a running task can dispatch. Subsequent pause and resume
-        // commands alternate. Apply terminal removal via its normal rules.
         let live_version = current.get() - u64::from(desired == Desired::Removed);
         let changes = live_version.checked_sub(at_dispatch.get()).ok_or(invalid)?;
+        if pause_requests.checked_add(resume_requests).ok_or(invalid)? > changes {
+            return Err(invalid);
+        }
+        self.desired = match pause_requests.checked_sub(resume_requests) {
+            Some(0) => Desired::Run,
+            Some(1) => Desired::Paused,
+            _ => return Err(invalid),
+        };
         self.control_version = ControlVersion::new(live_version).ok_or(invalid)?;
         self.revision = self
             .revision
@@ -73,9 +80,6 @@ impl Task {
             .checked_add(changes)
             .and_then(Revision::new)
             .ok_or(TransitionError::VersionExhausted)?;
-        if !changes.is_multiple_of(2) {
-            self.desired = Desired::Paused;
-        }
         if desired == Desired::Removed {
             return Ok(self.remove(self.execution.task, self.control_version)?.0);
         }

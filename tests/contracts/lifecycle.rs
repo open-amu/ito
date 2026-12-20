@@ -9,6 +9,8 @@ mod conflicts;
 mod controls;
 #[path = "lifecycle/notifications.rs"]
 mod notifications;
+#[path = "lifecycle/pause.rs"]
+mod pause;
 #[path = "lifecycle/recovery.rs"]
 mod recovery;
 #[path = "lifecycle/stops.rs"]

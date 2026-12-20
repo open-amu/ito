@@ -4,10 +4,15 @@
 mod survey;
 
 use ito_domain::{CreateAttempt, Creation, TaskId};
-use ito_ports::store::CommitPlan;
-use rusqlite::{Connection, OptionalExtension};
+use ito_ports::{
+    delivery::RecoveryStore,
+    driver::ProfileInventory,
+    service::History,
+    store::{CommitPlan, StoreFailure},
+};
+use rusqlite::{Connection, OptionalExtension, params};
 
-use crate::{Result, StoreError, commit, lifecycle, projection};
+use crate::{Result, SqliteStore, StoreError, authority, commit, lifecycle, projection};
 
 pub(crate) fn can_dispatch(db: &Connection) -> Result<bool> {
     db.query_row(
@@ -48,4 +53,86 @@ pub(crate) fn restart(db: &Connection) -> Result<()> {
         cursor = effect;
     }
     Ok(())
+}
+
+impl RecoveryStore for SqliteStore {
+    fn recovery_page(
+        &self,
+        history: History,
+        after: Option<TaskId>,
+        limit: std::num::NonZeroU16,
+    ) -> std::result::Result<Vec<TaskId>, StoreFailure> {
+        self.read(|db| {
+            authority::check_history(db, history)?;
+            let mut query = db.prepare_cached(
+                "SELECT t.task_id FROM tasks t WHERE t.task_id>?1 AND (t.released=0 OR EXISTS (
+                    SELECT 1 FROM executions x JOIN bindings b USING(execution_id)
+                    WHERE x.task_id=t.task_id AND b.active=1))
+                 ORDER BY t.task_id LIMIT ?2",
+            )?;
+            let mut rows = query.query(params![after.map_or(0, TaskId::get), limit.get()])?;
+            let mut ids = Vec::new();
+            while let Some(row) = rows.next()? {
+                ids.push(TaskId::new(row.get(0)?).ok_or(StoreError::Corrupt)?);
+            }
+            Ok(ids)
+        })
+        .map_err(Into::into)
+    }
+
+    fn recovery_watermark(
+        &self,
+        history: History,
+    ) -> std::result::Result<Option<u64>, StoreFailure> {
+        self.read(|db| {
+            authority::check_history(db, history)?;
+            if can_dispatch(db)? {
+                return Ok(None);
+            }
+            Ok(Some(watermark(db)?))
+        })
+        .map_err(Into::into)
+    }
+
+    fn verify_inventory(
+        &self,
+        history: History,
+        expected: u64,
+        survey: ProfileInventory,
+    ) -> std::result::Result<bool, StoreFailure> {
+        self.writer
+            .transact(move |db| {
+                authority::check_history(db, history)?;
+                if survey.history != history {
+                    return Err(StoreError::WrongEpoch);
+                }
+                if can_dispatch(db)? {
+                    return Ok(true);
+                }
+                if watermark(db)? != expected {
+                    return Err(StoreError::StalePlan);
+                }
+                if !survey::complete(db, &survey)? {
+                    return Ok(false);
+                }
+                survey::clear_holds(db, &survey)?;
+                if db.execute(
+                    "UPDATE recovery_barrier SET verified=1 WHERE store_epoch=?1 AND verified=0",
+                    [history.epoch.get()],
+                )? != 1
+                {
+                    return Err(StoreError::Corrupt);
+                }
+                Ok(true)
+            })
+            .map_err(Into::into)
+    }
+}
+
+fn watermark(db: &Connection) -> Result<u64> {
+    Ok(db.query_row(
+        "SELECT high_water FROM event_cursor WHERE singleton=1",
+        [],
+        |r| r.get(0),
+    )?)
 }

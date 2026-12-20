@@ -4,6 +4,7 @@ mod delivery;
 mod evidence;
 mod history;
 mod inventory;
+mod pause;
 mod read;
 
 use ito_domain::{Desired, Task};
@@ -34,6 +35,7 @@ pub(crate) fn apply(db: &Connection, plan: &CommitPlan, sequence: i64) -> Result
     }
     update(db, previous, next, write, sequence)?;
     delivery::apply(db, previous, next, write, sequence)?;
+    pause::apply(db, write, next)?;
     inventory::register(db, plan)?;
     for target in plan.stop_targets() {
         // A previously dispatched or confirmed stop must retain its progress.
@@ -98,7 +100,9 @@ fn update(
     one(db.execute(
         "UPDATE tasks SET desired=?1, control_version=?2, revision=?3, updated_seq=?4, frozen_after_restore=?8,
              verified_cycles=CASE WHEN ?9 THEN 0 ELSE verified_cycles+?10 END,
-             pause_changes=pause_changes+?11, released=?12
+             pause_changes=pause_changes+?11, released=?12,
+             pause_requests=CASE WHEN ?9 THEN 0 ELSE pause_requests+?13 END,
+             resume_requests=CASE WHEN ?9 THEN 0 ELSE resume_requests+?14 END
          WHERE task_id=?5 AND control_version=?6 AND revision=?7",
         params![
             desired,
@@ -111,8 +115,10 @@ fn update(
             next.frozen_after_restore(),
             matches!(write, Write::Dispatch(_)),
             matches!(write, Write::RestoreVerified),
-            matches!(write, Write::ObservedPause(_)),
-            next.is_released()
+            matches!(write, Write::ObservedPause(..)),
+            next.is_released(),
+            matches!(write, Write::Pause(_)),
+            matches!(write, Write::Resume(_))
         ],
     )?)
 }

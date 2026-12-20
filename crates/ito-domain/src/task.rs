@@ -6,6 +6,7 @@ mod error;
 mod history;
 mod lifecycle;
 mod outcome;
+mod pause;
 mod progress;
 mod quarantine;
 mod remove;
@@ -81,7 +82,7 @@ pub struct Task {
     // A backup may predate dispatches that still have a live writer.
     frozen_after_restore: bool,
     // Actual pause state can lag behind the user's latest intent.
-    paused: bool,
+    paused_writers: pause::PausedWriters,
     released: bool,
 }
 
@@ -104,7 +105,7 @@ impl Task {
             quarantined_writers: QuarantinedWriters::default(),
             historical_writers: HistoricalWriters::default(),
             frozen_after_restore: false,
-            paused: false,
+            paused_writers: None,
             released: false,
         }
     }
