@@ -1,6 +1,9 @@
+//! Rebuild after each commit so a passing plan cannot hide missing projection facts.
+
 mod constraints;
 mod history;
 mod ignored;
+mod pauses;
 mod recovery;
 mod revision;
 

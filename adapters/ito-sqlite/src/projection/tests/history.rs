@@ -1,3 +1,5 @@
+//! A historical writer can freeze delivery only if the original create was dispatched and retired.
+
 use super::*;
 use ito_domain::TransitionError;
 
@@ -158,4 +160,41 @@ fn a_retired_writer_blocks_further_dispatch_even_after_the_latest_retry_is_retir
     assert_eq!(extra.stop_targets().collect::<Vec<_>>(), [other.id]);
     let final_task = persist(&db, extra);
     assert_eq!(final_task.writers().historical(), &[other, writer]);
+}
+
+#[test]
+#[ignore = "Run explicitly before enforcing retirement proof checks during rebuild"]
+fn a_historical_conflict_cannot_outlive_its_verified_retirement_proof() {
+    let db = fixture();
+    let (first, original) = dispatch(&db, &initial(&db), 1);
+    let ready = retire(&db, &first, original);
+    let (sent, current) = dispatch(&db, &ready, 4);
+    let writer = Binding {
+        attempt: original,
+        id: BindingId::new(11).expect("historical writer"),
+    };
+    let plan = CommitPlan::historical_writer(&sent, writer)
+        .expect("earlier delivery")
+        .expect("new writer");
+    assert_eq!(
+        plan.reconciliation_keys().collect::<Vec<_>>(),
+        [original, current]
+    );
+    let frozen = persist(&db, plan);
+    assert!(frozen.is_frozen());
+    assert_eq!(frozen.writers().historical(), &[writer]);
+    assert_eq!(
+        db.execute("UPDATE attempts SET was_uncertain=0 WHERE attempt=1", [])
+            .expect("damage retirement"),
+        1
+    );
+    let rebuilt = task(&db, original.execution.task);
+    assert!(
+        matches!(rebuilt, Err(StoreError::Corrupt)),
+        "unexpected retirement: {rebuilt:?}"
+    );
+    assert_eq!(
+        claim(&db, frozen.download().output).expect("ownership"),
+        Claim::held_by(&frozen)
+    );
 }
