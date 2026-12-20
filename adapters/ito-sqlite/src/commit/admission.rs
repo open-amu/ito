@@ -6,9 +6,9 @@ use ito_ports::{
     service::{Command, Receipt, Request, Scope},
     store::{Admission, CommitPlan, Write},
 };
-use rusqlite::{Connection, OptionalExtension, params};
+use rusqlite::Connection;
 
-use super::receipt;
+use super::{receipt, window};
 use crate::{Result, StoreError, authority, projection, quota};
 
 pub(super) enum Decision {
@@ -25,25 +25,7 @@ pub(super) fn check(db: &Connection, clock: &dyn Clock, request: Request) -> Res
     if let Some(receipt) = receipt::lookup(db, scope, request.command.id(), Some(request))? {
         return Ok(Decision::Replay(receipt));
     }
-    let now = clock.now();
-    if now == 0 {
-        return Err(StoreError::Configuration);
-    }
-    let expires = db
-        .query_row(
-            "SELECT expires_at FROM request_windows
-         WHERE window_id=?1 AND principal_id=?2 AND store_epoch=?3
-           AND issued_at <= ?4 AND ?4 < expires_at",
-            params![
-                request.window.serial,
-                scope.principal.get(),
-                scope.epoch.get(),
-                now
-            ],
-            |row| row.get(0),
-        )
-        .optional()?
-        .ok_or(StoreError::RequestExpired)?;
+    let expires = window::check(db, clock, request)?;
     if matches!(request.command, Command::Create(_)) {
         quota::check(db, scope.principal)?;
     }

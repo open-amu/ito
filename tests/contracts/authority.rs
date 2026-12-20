@@ -4,7 +4,7 @@ use ito_contracts::{Database, Totals};
 use ito_engine::PlanError;
 use ito_ports::{
     service::{EngineService, ProfileId, Request, Scope},
-    store::StoreFailure::{RequestConflict, RequestExpired, Unauthorized},
+    store::StoreFailure::{ClockRegression, RequestConflict, RequestExpired, Unauthorized},
 };
 use ito_runtime::ServiceError::{Planning, Storage};
 
@@ -69,6 +69,15 @@ fn a_new_grant_restores_access_but_cannot_rebind_the_request_window() {
     host.store
         .revoke(owner.scope.principal)
         .expect("revoke owner");
+    let revoked_version: u64 = db
+        .reader()
+        .query_row(
+            "SELECT authorization FROM principals WHERE principal_id=?1 AND active=0",
+            [owner.scope.principal.get()],
+            |row| row.get(0),
+        )
+        .expect("persisted revocation");
+    assert_eq!(revoked_version, owner.scope.authorization.get() + 1);
     assert_eq!(host.service.submit(request), Err(Storage(Unauthorized)));
     assert_eq!(
         host.service.receipt(owner.scope, accepted.request),
@@ -80,7 +89,7 @@ fn a_new_grant_restores_access_but_cannot_rebind_the_request_window() {
     );
 
     let renewed = host.client(1);
-    assert_ne!(renewed.scope.authorization, owner.scope.authorization);
+    assert_eq!(renewed.scope.authorization.get(), revoked_version + 1);
     assert_ne!(renewed.window, request.window);
     assert_eq!(host.service.submit(request), Err(Storage(Unauthorized)));
     let replay = Request {
@@ -120,4 +129,35 @@ fn an_expired_window_preserves_a_receipt_but_cannot_accept_new_intent() {
         Err(Storage(RequestExpired))
     );
     assert_eq!(db.totals(), Totals::created(1));
+}
+
+#[test]
+fn clock_regression_preserves_replay_and_the_original_deadline() {
+    let db = Database::temporary();
+    let host = db.create();
+    let client = host.client(1);
+    let original = client.create(10, 20, 30);
+    let accepted = host
+        .service
+        .submit(original)
+        .expect("accepted before rollback");
+    let next = client.create(11, 20, 31);
+    host.close();
+
+    db.rewind(1);
+    let host = db.reopen();
+    assert_eq!(host.service.submit(original), Ok(accepted));
+    assert_eq!(host.service.submit(next), Err(Storage(ClockRegression)));
+    assert_eq!(db.totals(), Totals::created(1));
+
+    db.advance(1);
+    host.service
+        .submit(next)
+        .expect("retry at original issue time");
+    db.advance(10);
+    assert_eq!(
+        host.service.submit(client.create(12, 20, 32)),
+        Err(Storage(RequestExpired))
+    );
+    assert_eq!(db.totals(), Totals::created(2));
 }

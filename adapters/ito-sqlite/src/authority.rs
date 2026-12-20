@@ -77,11 +77,13 @@ impl SqliteStore {
         })
     }
 
-    /// Revoke access to both new commands and historical receipts.
+    /// Advance the grant version and revoke access to both new commands and
+    /// historical receipts in the same transaction.
     pub fn revoke(&self, principal: PrincipalId) -> Result<()> {
         self.writer.transact(move |db| {
             let changed = db.execute(
-                "UPDATE principals SET active=0 WHERE principal_id=?1",
+                "UPDATE principals SET active=0, authorization=authorization+1
+                 WHERE principal_id=?1",
                 [principal.get()],
             )?;
             if changed != 1 {

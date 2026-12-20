@@ -46,6 +46,9 @@ pub enum StoreFailure {
     WrongEpoch,
     /// No receipt exists and the window is no longer valid.
     RequestExpired,
+    /// The host clock predates window issuance. Retry with the original
+    /// request after clock recovery, subject to the original deadline.
+    ClockRegression,
     /// The key was used with a different window or business command.
     RequestConflict,
     /// A fresh creation would exceed the principal's output reservation limit.

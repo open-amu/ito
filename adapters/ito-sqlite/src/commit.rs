@@ -3,6 +3,7 @@
 mod admission;
 mod event;
 mod receipt;
+mod window;
 
 use std::sync::Arc;
 

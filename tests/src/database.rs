@@ -68,6 +68,16 @@ impl Database {
         self.clock.0.fetch_add(seconds, Ordering::SeqCst);
     }
 
+    /// Simulate a backwards wall-clock correction without waiting in real time.
+    pub fn rewind(&self, seconds: u64) {
+        self.clock
+            .0
+            .try_update(Ordering::SeqCst, Ordering::SeqCst, |now| {
+                now.checked_sub(seconds)
+            })
+            .expect("test clock underflow");
+    }
+
     /// Initialize a profile in an empty directory.
     pub fn create(&self) -> Host {
         self.open(OpenMode::Create {

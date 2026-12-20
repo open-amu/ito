@@ -35,6 +35,8 @@ pub enum StoreError {
     QuotaExceeded,
     /// The request window is absent or outside its lifetime.
     RequestExpired,
+    /// The host clock predates issuance of an existing request window.
+    ClockRegression,
     /// A plan was paired with an unrelated command.
     InvalidPlan,
     /// Another owner or a full writer queue prevents admission.
@@ -116,6 +118,7 @@ impl From<StoreError> for StoreFailure {
             E::StalePlan => Self::StalePlan,
             E::Unauthorized | E::WrongProfile => Self::Unauthorized,
             E::RequestExpired => Self::RequestExpired,
+            E::ClockRegression => Self::ClockRegression,
             E::RequestConflict => Self::RequestConflict,
             E::QuotaExceeded => Self::QuotaExceeded,
             E::WrongEpoch => Self::WrongEpoch,
