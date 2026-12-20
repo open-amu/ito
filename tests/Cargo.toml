@@ -1,0 +1,64 @@
+[workspace]
+resolver = "3"
+
+[package]
+name = "ito-contracts"
+version = "0.1.0"
+edition = "2024"
+publish = false
+autotests = false
+
+[dependencies]
+ito-domain = { path = "../crates/ito-domain" }
+ito-engine = { path = "../crates/ito-engine" }
+ito-ports = { path = "../crates/ito-ports" }
+ito-runtime = { path = "../crates/ito-runtime" }
+ito-sqlite = { path = "../adapters/ito-sqlite" }
+rusqlite = { version = "0.44", features = ["bundled", "backup", "fallible_uint"] }
+tempfile = "3"
+
+[[test]]
+name = "acceptance"
+path = "contracts/acceptance.rs"
+
+[[test]]
+name = "authority"
+path = "contracts/authority.rs"
+
+[[test]]
+name = "commit"
+path = "contracts/commit.rs"
+
+[[test]]
+name = "history"
+path = "contracts/history.rs"
+
+[[test]]
+name = "projection"
+path = "contracts/projection.rs"
+
+[[test]]
+name = "restore"
+path = "contracts/restore.rs"
+
+[[test]]
+name = "atomicity"
+path = "faults/atomicity.rs"
+
+[[test]]
+name = "lost_reply"
+path = "faults/lost_reply.rs"
+
+[lints.rust]
+unsafe_code = "forbid"
+missing_docs = "deny"
+unreachable_pub = "deny"
+
+[lints.clippy]
+dbg_macro = "deny"
+todo = "deny"
+unimplemented = "deny"
+unwrap_used = "deny"
+
+[profile.release]
+overflow-checks = true

@@ -1,0 +1,171 @@
+use std::{
+    num::NonZeroU32,
+    path::{Path, PathBuf},
+    sync::{
+        Arc,
+        atomic::{AtomicU64, Ordering},
+    },
+};
+
+use ito_domain::{InstanceEpoch, InstanceId, Session, Task, TaskId};
+use ito_ports::{
+    clock::Clock,
+    service::{EngineService, History, PrincipalId, ProfileId, Scope, StoreEpoch},
+};
+use ito_runtime::Service;
+use ito_sqlite::{OpenMode, SqliteStore};
+use tempfile::TempDir;
+
+use crate::Client;
+
+/// Fixed profile shared by the original database and restored copies.
+fn profile() -> ProfileId {
+    ProfileId::new(41).expect("profile")
+}
+
+/// The first generation of each isolated database.
+fn epoch() -> StoreEpoch {
+    StoreEpoch::new(7).expect("initial store epoch")
+}
+
+#[derive(Clone)]
+struct TestClock(Arc<AtomicU64>);
+
+impl TestClock {
+    fn initial() -> Self {
+        Self(Arc::new(AtomicU64::new(1_800_000_000)))
+    }
+}
+
+impl Clock for TestClock {
+    fn now(&self) -> u64 {
+        self.0.load(Ordering::SeqCst)
+    }
+}
+
+/// An isolated file and clock that survive closing and recreating the host.
+pub struct Database {
+    directory: TempDir,
+    clock: TestClock,
+}
+
+impl Database {
+    /// Create an empty directory. Only the host initializes SQLite.
+    pub fn temporary() -> Self {
+        Self {
+            directory: tempfile::tempdir().expect("isolated directory"),
+            clock: TestClock::initial(),
+        }
+    }
+
+    /// File used by the host, independent readers and fault injection.
+    pub fn path(&self) -> PathBuf {
+        self.directory.path().join("ito.db")
+    }
+
+    /// Move time deterministically across window boundaries.
+    pub fn advance(&self, seconds: u64) {
+        self.clock.0.fetch_add(seconds, Ordering::SeqCst);
+    }
+
+    /// Initialize a profile in an empty directory.
+    pub fn create(&self) -> Host {
+        self.open(OpenMode::Create {
+            profile: profile(),
+            epoch: epoch(),
+        })
+    }
+
+    /// Restart without rotating the store epoch.
+    pub fn reopen(&self) -> Host {
+        self.open(OpenMode::Existing {
+            profile: profile(),
+            epoch: epoch(),
+        })
+    }
+
+    /// Activate a backup of this fixture, rotating its storage identity.
+    pub fn restore(&self) -> Host {
+        self.open(OpenMode::Restore {
+            profile: profile(),
+            previous: epoch(),
+            epoch: StoreEpoch::new(epoch().get() + 1).expect("replacement epoch"),
+        })
+    }
+
+    fn open(&self, mode: OpenMode) -> Host {
+        Host::open(&self.path(), mode, self.clock.clone())
+    }
+}
+
+/// Lifetime of the writer thread and service endpoints.
+pub struct Host {
+    /// Identity to attach to plans computed for this store.
+    pub history: History,
+    /// Backend identity supplied when preparing commands outside the service.
+    pub session: Session,
+    /// Concrete adapter for provisioning and storing checked internal transitions.
+    pub store: Arc<SqliteStore>,
+    /// Public submission and query endpoint.
+    pub service: Service<SqliteStore>,
+}
+
+impl Host {
+    /// Reopen a fixture owned by the parent process, at the initial test time.
+    pub fn attach(path: &Path) -> Self {
+        Self::open(
+            path,
+            OpenMode::Existing {
+                profile: profile(),
+                epoch: epoch(),
+            },
+            TestClock::initial(),
+        )
+    }
+
+    fn open(path: &Path, mode: OpenMode, clock: TestClock) -> Self {
+        let history = match mode {
+            OpenMode::Create { profile, epoch }
+            | OpenMode::Existing { profile, epoch }
+            | OpenMode::Restore { profile, epoch, .. } => History { profile, epoch },
+        };
+        let store = Arc::new(SqliteStore::open(path, mode, clock).expect("open database"));
+        let session = Session {
+            instance: InstanceId::new(5).expect("instance"),
+            epoch: InstanceEpoch::new(6).expect("session"),
+        };
+        Host {
+            history,
+            session,
+            service: Service::new(Arc::clone(&store), session),
+            store,
+        }
+    }
+
+    /// Authorize a principal and issue a window lasting ten clock seconds.
+    pub fn client(&self, principal: u64) -> Client {
+        let principal = PrincipalId::new(principal).expect("principal");
+        let scope = self
+            .store
+            .authorize(principal)
+            .expect("authorize principal");
+        let window = self
+            .store
+            .issue_window(scope, NonZeroU32::new(10).expect("duration"))
+            .expect("issue request window");
+        Client { scope, window }
+    }
+
+    /// Read an existing task through the service authorization boundary.
+    pub fn snapshot(&self, scope: Scope, id: TaskId) -> Task {
+        self.service
+            .task(scope, id)
+            .expect("authorized read")
+            .expect("task exists")
+    }
+
+    /// Drain the writer before the test reopens the same file.
+    pub fn close(self) {
+        self.store.close().expect("close writer");
+    }
+}

@@ -15,3 +15,8 @@ cargo fmt --all -- --check
 cargo clippy --workspace --locked --all-targets -- -D warnings
 cargo test --workspace --locked
 RUSTDOCFLAGS="-D warnings" cargo doc --workspace --locked --no-deps
+
+# The independent workspace may compose the runtime with real adapters.
+cargo fmt --manifest-path tests/Cargo.toml --all -- --check
+cargo clippy --manifest-path tests/Cargo.toml --workspace --locked --all-targets -- -D warnings
+cargo test --manifest-path tests/Cargo.toml --workspace --locked
