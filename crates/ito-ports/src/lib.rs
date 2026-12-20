@@ -28,3 +28,4 @@ pub mod recovery;
 pub mod session;
 pub mod shutdown;
 pub mod store;
+pub mod watch;

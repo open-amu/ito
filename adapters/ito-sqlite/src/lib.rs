@@ -17,6 +17,7 @@ mod quota;
 mod reader;
 mod recovery;
 mod shutdown;
+mod watch;
 mod writer;
 
 use ito_ports::{clock::Clock, store::History};
@@ -39,6 +40,7 @@ pub struct SqliteStore {
     writer: writer::Writer,
     reader: reader::Reader,
     clock: Arc<dyn Clock + Send + Sync>,
+    watch: watch::Signal,
     previous_clean: bool,
     history: History,
 }
@@ -77,16 +79,19 @@ impl SqliteStore {
             |db| {
                 let clean = shutdown::begin(db)?;
                 recovery::restart(db)?;
+                watch::stamp(db, clock.now())?;
                 Ok(clean)
             },
             rusqlite::Transaction::commit,
         )?;
+        let watch = watch::Signal::default();
         let reader = reader::Reader::new(open::reader(&path)?, owner);
-        let writer = writer::Writer::start(db)?;
+        let writer = writer::Writer::start(db, watch.clone(), Arc::clone(&clock))?;
         Ok(Self {
             reader,
             writer,
             clock,
+            watch,
             previous_clean,
             history,
         })

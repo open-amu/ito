@@ -9,12 +9,14 @@ pub enum StoreFailure {
     WrongEpoch,
     /// No receipt exists and the window is no longer valid.
     RequestExpired,
+    /// Discard the expired view and request a new authorized snapshot.
+    CursorExpired,
     /// The host clock predates window issuance. Retry with the original
     /// request after clock recovery, subject to the original deadline.
     ClockRegression,
     /// The key was used with a different window or business command.
     RequestConflict,
-    /// A new identity reservation or output claim would exceed the principal's limit.
+    /// A reservation, claim or view exceeds its limit. Release capacity or narrow the filter.
     QuotaExceeded,
     /// A write lost a race. Reload the facts before retrying.
     StalePlan,
@@ -52,6 +54,7 @@ impl core::fmt::Display for StoreFailure {
         f.write_str(match self {
             Self::Unauthorized => "authority missing or revoked",
             Self::WrongEpoch => "store epoch mismatch",
+            Self::CursorExpired => "subscription cursor expired",
             Self::RequestExpired => "request window expired",
             Self::ClockRegression => "clock predates request window",
             Self::RequestConflict => "request key conflict",

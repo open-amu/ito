@@ -86,6 +86,7 @@ pub(super) fn verify_allocator(db: &Connection) -> Result<()> {
 
 /// A partial group cannot safely be reconstructed or treated as synthetic.
 pub(super) fn verify_v6(db: &Connection) -> Result<()> {
+    crate::watch::validate_log(db)?;
     if db
         .prepare(
             "SELECT 1 FROM file_manifests m LEFT JOIN claims c USING(execution_id)

@@ -97,6 +97,7 @@ fn needs_inspection_retry(cause: StoreFailure) -> bool {
         F::UnmatchedReply | F::UnmatchedBinding => false,
         F::Unauthorized
         | F::WrongEpoch
+        | F::CursorExpired
         | F::RequestExpired
         | F::ClockRegression
         | F::RequestConflict

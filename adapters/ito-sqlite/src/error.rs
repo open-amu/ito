@@ -45,6 +45,8 @@ pub enum StoreError {
     QuotaExceeded,
     /// The request window is absent or outside its lifetime.
     RequestExpired,
+    /// Discard the expired view and request a new authorized snapshot.
+    CursorExpired,
     /// The host clock predates issuance of an existing request window.
     ClockRegression,
     /// A plan is incompatible with its commit entry point, command or proof.
@@ -135,6 +137,7 @@ impl From<StoreError> for StoreFailure {
             }
             E::StalePlan => Self::StalePlan,
             E::Unauthorized | E::WrongProfile => Self::Unauthorized,
+            E::CursorExpired => Self::CursorExpired,
             E::RequestExpired => Self::RequestExpired,
             E::ClockRegression => Self::ClockRegression,
             E::RequestConflict => Self::RequestConflict,

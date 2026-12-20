@@ -11,9 +11,10 @@ use std::{
     time::Instant,
 };
 
+use ito_ports::clock::Clock;
 use rusqlite::{Connection, Transaction};
 
-use crate::{Result, StoreError};
+use crate::{Result, StoreError, watch};
 use queue::{Consumer, Queue};
 
 type Job = Box<dyn FnOnce(&mut WriteConnection) + Send>;
@@ -27,6 +28,8 @@ pub(crate) use connection::WriteConnection;
 pub(crate) struct Writer {
     queue: Arc<Queue>,
     thread: Mutex<Option<JoinHandle<()>>>,
+    clock: Arc<dyn Clock + Send + Sync>,
+    watch: watch::Signal,
 }
 
 /// The sidecar must remain in place after unlock. Unlinking it would allow
@@ -48,7 +51,11 @@ pub(crate) fn lock(path: &Path) -> Result<File> {
 }
 
 impl Writer {
-    pub(crate) fn start(mut db: WriteConnection) -> Result<Self> {
+    pub(crate) fn start(
+        mut db: WriteConnection,
+        watch: watch::Signal,
+        clock: Arc<dyn Clock + Send + Sync>,
+    ) -> Result<Self> {
         let queue = Arc::new(Queue::default());
         let worker = Arc::clone(&queue);
         let thread = thread::Builder::new()
@@ -63,6 +70,8 @@ impl Writer {
         Ok(Self {
             queue,
             thread: Mutex::new(Some(thread)),
+            clock,
+            watch,
         })
     }
 
@@ -84,8 +93,20 @@ impl Writer {
         F: FnOnce(&Connection) -> Result<T> + Send + 'static,
     {
         let (reply, wait) = mpsc::sync_channel(1);
+        let clock = Arc::clone(&self.clock);
+        let signal = self.watch.clone();
         let job = Box::new(move |db: &mut WriteConnection| {
-            let result = db.transaction(operation, Transaction::commit);
+            let result = db.transaction(
+                |db| {
+                    let value = operation(db)?;
+                    watch::stamp(db, clock.now())?;
+                    Ok(value)
+                },
+                Transaction::commit,
+            );
+            if result.is_ok() {
+                signal.notify();
+            }
             let _ = reply.send(result);
         });
         self.queue.push(urgent, job)?;
@@ -101,6 +122,7 @@ impl Writer {
         finalize: impl FnOnce(&Connection) -> Result<()> + Send + 'static,
     ) -> Result<bool> {
         self.queue.seal()?;
+        self.watch.notify();
         if !self.queue.drained(deadline)? || !quiesce()? || Instant::now() >= deadline {
             return Ok(false);
         }
@@ -134,6 +156,7 @@ impl Writer {
     pub(crate) fn close(&self) -> Result<()> {
         let mut thread = self.thread.lock().map_err(|_| StoreError::Closed)?;
         self.queue.close();
+        self.watch.notify();
         if let Some(worker) = thread.take() {
             worker.join().map_err(|_| StoreError::OutcomeUnknown)?;
         }

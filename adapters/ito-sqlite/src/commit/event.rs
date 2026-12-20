@@ -1,7 +1,12 @@
 //! Reserve and append an ordered event in the same transaction as its projection.
 
-use ito_domain::{Creation, Desired};
-use ito_ports::store::{CommitPlan, Write};
+use std::num::NonZeroU64;
+
+use ito_domain::Desired;
+use ito_ports::{
+    store::{CommitPlan, Write},
+    watch::Projection,
+};
 use rusqlite::{Connection, params};
 
 use crate::{Result, StoreError};
@@ -16,7 +21,8 @@ pub(super) fn reserve(db: &Connection) -> Result<i64> {
 
 // Append last so event failure aborts even receipt, claim and outbox changes.
 pub(super) fn append(db: &Connection, plan: &CommitPlan, seq: i64) -> Result<()> {
-    let task = plan.next();
+    let sequence = NonZeroU64::new(u64::try_from(seq)?).ok_or(StoreError::Corrupt)?;
+    let projection = Projection::from_task(plan.next(), sequence);
     let kind = match plan.write() {
         Write::Create(_) => "create",
         Write::Pause(_) => "pause",
@@ -35,34 +41,26 @@ pub(super) fn append(db: &Connection, plan: &CommitPlan, seq: i64) -> Result<()>
         Write::ObservedPause(_, false) => "resumed",
         Write::Release => "released",
     };
-    let desired = match task.desired() {
+    let desired = match projection.desired {
         Desired::Run => "run",
         Desired::Paused => "paused",
         Desired::Removed => "removed",
     };
-    let creation = match task.creation() {
-        Creation::Ready => "ready",
-        Creation::Dispatching(_) => "dispatching",
-        Creation::Uncertain(_) => "uncertain",
-        Creation::Bound(..) => "bound",
-        Creation::Rejected(..) => "rejected",
-        Creation::Superseded => "superseded",
-        Creation::Quarantined { .. } => "quarantined",
-    };
+    let creation = crate::watch::encode_stage(projection.creation);
     let inserted = db.execute(
         "INSERT INTO events(seq,task_id,revision,control_version,kind,desired,creation,frozen,paused,released)
          VALUES (?1,?2,?3,?4,?5,?6,?7,?8,?9,?10)",
         params![
             seq,
-            task.execution().task.get(),
-            task.revision().get(),
-            task.control_version().get(),
+            projection.task.get(),
+            projection.revision.get(),
+            projection.control_version.get(),
             kind,
             desired,
             creation,
-            task.is_frozen(),
-            task.writers().all_paused(),
-            task.is_released()
+            projection.frozen,
+            projection.paused,
+            projection.released
         ],
     )?;
     if inserted != 1 {

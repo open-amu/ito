@@ -20,6 +20,7 @@ mod recovery;
 mod routing;
 mod service;
 mod service_error;
+pub mod watch;
 mod worker_error;
 
 pub use clock::SystemClock;
@@ -28,4 +29,5 @@ pub use delivery::Delivery;
 pub use recovery::{Recovered, Recovery, RecoveryState};
 pub use service::Service;
 pub use service_error::ServiceError;
+pub use watch::Watch;
 pub use worker_error::WorkerError;

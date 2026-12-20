@@ -75,6 +75,10 @@ name = "restart"
 path = "faults/restart.rs"
 
 [[test]]
+name = "watch"
+path = "contracts/watch.rs"
+
+[[test]]
 name = "roots"
 path = "platform/roots.rs"
 

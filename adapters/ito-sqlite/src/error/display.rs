@@ -20,6 +20,7 @@ impl fmt::Display for StoreError {
             Self::Io(_) => f.write_str("local storage operation failed"),
             Self::Unauthorized => StoreFailure::Unauthorized.fmt(f),
             Self::WrongEpoch => StoreFailure::WrongEpoch.fmt(f),
+            Self::CursorExpired => StoreFailure::CursorExpired.fmt(f),
             Self::RequestExpired => StoreFailure::RequestExpired.fmt(f),
             Self::ClockRegression => StoreFailure::ClockRegression.fmt(f),
             Self::RequestConflict => StoreFailure::RequestConflict.fmt(f),
