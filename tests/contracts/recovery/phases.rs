@@ -78,9 +78,9 @@ fn a_partial_or_failed_survey_preserves_pending_controls_and_all_writer_holds() 
     let result = host.snapshot(client.scope, id);
     assert!(!result.frozen_after_restore());
     assert!(result.is_frozen());
-    assert!(!result.is_paused());
-    assert_eq!(result.binding_paused(a.binding), Some(false));
-    assert_eq!(result.binding_paused(b.binding), Some(true));
+    assert!(!result.writers().all_paused());
+    assert_eq!(result.writers().binding_paused(a.binding), Some(false));
+    assert_eq!(result.writers().binding_paused(b.binding), Some(true));
     assert_eq!(result.binding_action(a.binding), Some(ControlEffect::Pause));
     assert_eq!(result.binding_action(b.binding), None);
     assert_eq!(result.revision().get(), before.revision().get() + 1);

@@ -123,7 +123,7 @@ fn a_retired_writer_blocks_further_dispatch_even_after_the_latest_retry_is_retir
     );
     let frozen = persist(&db, plan);
     assert_eq!(frozen.creation(), sent.creation());
-    assert_eq!(frozen.historical_writers(), &[writer]);
+    assert_eq!(frozen.writers().historical(), &[writer]);
     let old_lease = take(&db, old);
     let retired = retire(&db, &frozen, current);
     assert!(matches!(
@@ -157,5 +157,5 @@ fn a_retired_writer_blocks_further_dispatch_even_after_the_latest_retry_is_retir
         .expect("new");
     assert_eq!(extra.stop_targets().collect::<Vec<_>>(), [other.id]);
     let final_task = persist(&db, extra);
-    assert_eq!(final_task.historical_writers(), &[other, writer]);
+    assert_eq!(final_task.writers().historical(), &[other, writer]);
 }

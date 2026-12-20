@@ -1,3 +1,5 @@
+//! Removing the intent preserves obligations to verified and possible writers.
+
 use super::{Creation, Desired, QuarantineAction, Task, TransitionError};
 use crate::{BindingId, ControlVersion, CreateAttempt, TaskId};
 
@@ -23,15 +25,12 @@ impl Task {
         task: TaskId,
         expected: ControlVersion,
     ) -> Result<(Self, Removal), TransitionError> {
-        let mut next = self.change_intent(task, expected, Desired::Removed)?;
-        let obligation = match self.creation {
-            Creation::Ready => {
-                next.creation = Creation::Superseded;
-                Removal::SupersedeCreate
-            }
+        let next = self.change_intent(task, expected, Desired::Removed)?;
+        let obligation = match self.creation() {
+            Creation::Ready => Removal::SupersedeCreate,
             Creation::Dispatching(number) | Creation::Uncertain(number) => {
                 Removal::Reconcile(CreateAttempt {
-                    execution: self.execution,
+                    execution: self.execution(),
                     number,
                 })
             }

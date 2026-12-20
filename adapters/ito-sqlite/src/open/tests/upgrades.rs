@@ -74,8 +74,8 @@ fn v2_historical_freeze_survives_pruning_without_relabeling_current_conflicts() 
         let id = TaskId::new(1).expect("task");
         let task = crate::projection::task(&db, id)?.expect("migrated task");
         assert_eq!(task.revision().get(), 9);
-        assert_eq!(task.historical_writers().len(), 1);
-        assert_eq!(task.quarantined_writers().len(), 2);
+        assert_eq!(task.writers().historical().len(), 1);
+        assert_eq!(task.writers().quarantined().len(), 2);
         let versions: (u32, u32) = db.query_row(
             "SELECT count(*) FILTER (WHERE o.kind='create' AND a.dispatch_control_version=1),
                     count(*) FILTER (WHERE o.kind='stop' AND a.dispatch_control_version IS NULL)

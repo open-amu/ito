@@ -50,7 +50,7 @@ fn quarantine_requires_every_writer_to_confirm_pause_even_after_another_discover
     assert_eq!(before.binding_action(b), Some(ControlEffect::Pause));
     acknowledge(&host, b, ActionKind::Pause);
     let partial = host.snapshot(client.scope, id);
-    assert!(!partial.is_paused());
+    assert!(!partial.writers().all_paused());
     assert_eq!(partial.binding_action(a), Some(ControlEffect::Pause));
     assert_eq!(partial.binding_action(b), None);
     assert_eq!(partial.revision().get(), before.revision().get() + 1);
@@ -59,13 +59,13 @@ fn quarantine_requires_every_writer_to_confirm_pause_even_after_another_discover
     assert_eq!(host.snapshot(client.scope, id), partial);
     acknowledge(&host, a, ActionKind::Pause);
     let paused = host.snapshot(client.scope, id);
-    assert!(paused.is_paused());
+    assert!(paused.writers().all_paused());
     assert_eq!(paused.control_version(), before.control_version());
     let newest = host.observe(&paused, CreateEvidence::Bound(c));
-    assert!(!newest.is_paused());
+    assert!(!newest.writers().all_paused());
     assert_eq!(newest.binding_action(a), None);
     acknowledge(&host, c, ActionKind::Pause);
-    assert!(host.snapshot(client.scope, id).is_paused());
+    assert!(host.snapshot(client.scope, id).writers().all_paused());
     host.service
         .submit(client.resume(3, id, newest.control_version()))
         .expect("resume intent");
@@ -123,14 +123,14 @@ fn pausing_the_current_writer_cannot_hide_a_running_historical_writer() {
         .expect("pause");
     acknowledge(&host, b, ActionKind::Pause);
     let paused = host.snapshot(client.scope, id);
-    assert!(paused.is_paused());
+    assert!(paused.writers().all_paused());
     let conflict = host.observe(&paused, CreateEvidence::Bound(a));
     assert_eq!(conflict.binding_action(a), Some(ControlEffect::Pause));
-    assert!(!conflict.is_paused());
+    assert!(!conflict.writers().all_paused());
     assert_eq!(conflict.binding_action(b), None);
     acknowledge(&host, a, ActionKind::Pause);
     let paused = host.snapshot(client.scope, id);
-    assert!(paused.is_paused());
+    assert!(paused.writers().all_paused());
     host.close();
     let host = db.reopen();
     assert_eq!(host.snapshot(client.scope, id), paused);
@@ -165,13 +165,13 @@ fn a_backup_cannot_attest_to_current_pause_state_in_either_direction() {
         };
         host.service.submit(change).expect("change after backup");
         acknowledge(&host, binding, expected);
-        let actual = host.snapshot(client.scope, id).is_paused();
+        let actual = host.snapshot(client.scope, id).writers().all_paused();
         assert_ne!(actual, backup_paused);
         host.close();
         let restored = backup.restore();
         let renewed = restored.client(1);
         let held = restored.snapshot(renewed.scope, id);
-        assert!(!held.is_paused());
+        assert!(!held.writers().all_paused());
         let survey = ProfileInventory {
             history: restored.history,
             sessions: vec![restored.session],
@@ -193,7 +193,7 @@ fn a_backup_cannot_attest_to_current_pause_state_in_either_direction() {
             Ok(true)
         );
         let verified = restored.snapshot(renewed.scope, id);
-        assert_eq!(verified.is_paused(), actual);
+        assert_eq!(verified.writers().all_paused(), actual);
         assert_eq!(verified.desired(), before.desired());
         assert_eq!(
             verified.binding_action(binding),
@@ -213,6 +213,9 @@ fn a_backup_cannot_attest_to_current_pause_state_in_either_direction() {
                 .binding_action(binding)
                 .expect("corrective control"),
         );
-        assert_eq!(host.snapshot(renewed.scope, id).is_paused(), backup_paused);
+        assert_eq!(
+            host.snapshot(renewed.scope, id).writers().all_paused(),
+            backup_paused
+        );
     }
 }

@@ -51,7 +51,7 @@ fn resume_waits_for_pause_evidence_and_replay_keeps_the_latest_phase() {
     );
     let before = host.snapshot(client.scope, id);
     assert_eq!(before.desired(), Desired::Run);
-    assert!(!before.is_paused());
+    assert!(!before.writers().all_paused());
     let Some(Pending::Inspect(original)) = host
         .store
         .lifecycle(host.history, binding)
@@ -80,7 +80,7 @@ fn resume_waits_for_pause_evidence_and_replay_keeps_the_latest_phase() {
         Ok(Progress::Applied)
     );
     let paused = host.snapshot(client.scope, id);
-    assert!(paused.is_paused());
+    assert!(paused.writers().all_paused());
     assert_eq!(paused.desired(), Desired::Run);
     assert_eq!(paused.revision().get(), before.revision().get() + 1);
     assert_eq!(
@@ -88,7 +88,7 @@ fn resume_waits_for_pause_evidence_and_replay_keeps_the_latest_phase() {
         Ok(Progress::Applied)
     );
     let resumed = host.snapshot(client.scope, id);
-    assert!(!resumed.is_paused());
+    assert!(!resumed.writers().all_paused());
     assert_eq!(resumed.control_version(), before.control_version());
     assert_eq!(resumed.revision().get(), before.revision().get() + 2);
     assert_eq!(
@@ -137,7 +137,7 @@ fn two_schedulers_cannot_both_send_and_a_removed_writer_must_still_stop() {
     );
     let latest = host.snapshot(client.scope, id);
     assert_eq!(latest.desired(), Desired::Removed);
-    assert!(latest.is_paused());
+    assert!(latest.writers().all_paused());
     assert_eq!(host.store.begin_control(host.history, plan), stale);
     assert_eq!(start(&host, binding).kind, ActionKind::Stop);
 }
@@ -177,5 +177,5 @@ fn a_failed_observation_event_rolls_back_both_phase_and_action() {
         host.store.record(host.history, answer),
         Ok(Progress::Applied)
     );
-    assert!(host.snapshot(client.scope, id).is_paused());
+    assert!(host.snapshot(client.scope, id).writers().all_paused());
 }

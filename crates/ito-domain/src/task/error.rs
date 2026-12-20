@@ -1,3 +1,5 @@
+//! Rejected transitions leave the original task and its version tokens intact.
+
 use core::fmt;
 
 use crate::ControlVersion;

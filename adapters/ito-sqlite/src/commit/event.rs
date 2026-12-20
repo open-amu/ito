@@ -59,7 +59,7 @@ pub(super) fn append(db: &Connection, plan: &CommitPlan, seq: i64) -> Result<()>
             desired,
             creation,
             task.is_frozen(),
-            task.is_paused(),
+            task.writers().all_paused(),
             task.is_released()
         ],
     )?;

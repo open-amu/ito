@@ -1,5 +1,7 @@
-use super::{Creation, Desired, Task, TransitionError};
-use crate::{CreateAttempt, RejectionCode};
+//! A rejection ends the action. Non-execution can permit another attempt.
+
+use super::{Task, TransitionError};
+use crate::{BindingId, CreateAttempt, RejectionCode};
 
 /// The driver definitively rejected a delivery without starting a writer.
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
@@ -29,32 +31,45 @@ pub struct NonExecution {
     pub proof: NonExecutionProof,
 }
 
+/// Definitive evidence for one creation attempt, independent of user intent.
+#[derive(Clone, Copy, Debug, Eq, PartialEq)]
+pub enum CreateOutcome {
+    /// A writer exists for this binding lifetime.
+    Bound(BindingId),
+    /// The call was rejected without side effects.
+    Rejected(RejectionCode),
+    /// A completed investigation ruled out execution.
+    NotApplied(NonExecutionProof),
+}
+
+impl CreateOutcome {
+    // The first accepted result determines retry eligibility. Subsequent
+    // evidence agrees on writer identity or absence, not necessarily why.
+    pub(super) fn writer(self) -> Option<BindingId> {
+        match self {
+            Self::Bound(id) => Some(id),
+            Self::Rejected(_) | Self::NotApplied(_) => None,
+        }
+    }
+}
+
 impl Task {
     /// Close the action. A rejection never authorizes retry of the same action.
     pub fn reject_create(&self, rejection: CreateRejection) -> Result<Self, TransitionError> {
-        self.check_pending(rejection.attempt)?;
-        Ok(Self {
-            creation: Creation::Rejected(rejection.attempt.number, rejection.reason),
-            ..self.next_revision()?
-        })
+        self.check_execution(rejection.attempt.execution)?;
+        self.with_writers(
+            self.writers
+                .reject(rejection.attempt.number, rejection.reason)?,
+        )
     }
 
     /// Retire an uncertain delivery. Only a live intent can become ready again.
     /// Neither transition relinquishes ownership of the output.
     pub fn confirm_non_execution(&self, evidence: NonExecution) -> Result<Self, TransitionError> {
-        let attempt = evidence.attempt;
-        self.check_execution(attempt.execution)?;
-        if self.creation != Creation::Uncertain(attempt.number) {
-            return Err(TransitionError::UnexpectedAttempt);
-        }
-        let creation = match self.desired {
-            Desired::Run | Desired::Paused => Creation::Ready,
-            Desired::Removed => Creation::Superseded,
-        };
-        Ok(Self {
-            creation,
-            last_unapplied: Some((attempt.number, evidence.proof)),
-            ..self.next_revision()?
-        })
+        self.check_execution(evidence.attempt.execution)?;
+        self.with_writers(
+            self.writers
+                .not_applied(evidence.attempt.number, evidence.proof)?,
+        )
     }
 }

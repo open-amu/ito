@@ -56,7 +56,7 @@ pub(super) fn record(db: &Connection, binding: Binding, sequence: i64) -> Result
     Ok(())
 }
 
-pub(super) fn restore(db: &Connection, mut task: Task, latest: CreateAttempt) -> Result<Task> {
+pub(super) fn rebuild(db: &Connection, mut task: Task, latest: CreateAttempt) -> Result<Task> {
     let mut query = db.prepare_cached(
         "SELECT q.attempt, e.binding_id FROM quarantines q
          JOIN evidence first ON first.evidence_id=q.recorded_id

@@ -51,7 +51,7 @@ fn resume_cannot_lift_a_recovery_hold_or_authorize_redelivery() {
 }
 
 #[test]
-fn restoring_controls_rejects_impossible_versions_and_cannot_wrap_revisions() {
+fn rebuilding_controls_rejects_impossible_versions_and_cannot_wrap_revisions() {
     let initial = ControlVersion::INITIAL;
     let second = ControlVersion::new(2).expect("second");
     let task = new_task();
@@ -63,19 +63,19 @@ fn restoring_controls_rejects_impossible_versions_and_cannot_wrap_revisions() {
         (second, second, Desired::Run),
     ] {
         assert_eq!(
-            task.clone().restore_control(start, current, desired, 0, 0),
+            task.clone().rebuild_control(start, current, desired, 0, 0),
             invalid
         );
     }
-    let sent = Task::restore_dispatch(task.download(), binding(&task).attempt, Revision::MAX)
+    let sent = Task::rebuild_dispatch(task.download(), binding(&task).attempt, Revision::MAX)
         .expect("last revision");
     assert_eq!(
         sent.clone()
-            .restore_control(second, second, Desired::Run, 1, 1),
+            .rebuild_control(second, second, Desired::Run, 1, 1),
         invalid,
     );
     assert_eq!(
-        sent.restore_control(initial, second, Desired::Paused, 1, 0),
+        sent.rebuild_control(initial, second, Desired::Paused, 1, 0),
         Err(TransitionError::VersionExhausted)
     );
 }
@@ -87,23 +87,23 @@ fn version_changes_unrelated_to_pause_do_not_invert_intent() {
     let fourth = ControlVersion::new(4).expect("another change and pause");
     let running = task
         .clone()
-        .restore_control(ControlVersion::INITIAL, second, Desired::Run, 0, 0)
+        .rebuild_control(ControlVersion::INITIAL, second, Desired::Run, 0, 0)
         .expect("a control can leave run intent unchanged");
     let sent = running
         .dispatch(binding(&running).attempt)
         .expect("dispatch");
     let replay =
-        Task::restore_dispatch(task.download(), binding(&running).attempt, sent.revision())
+        Task::rebuild_dispatch(task.download(), binding(&running).attempt, sent.revision())
             .expect("replay");
     assert_eq!(
         replay
             .clone()
-            .restore_control(second, second, Desired::Run, 0, 0),
+            .rebuild_control(second, second, Desired::Run, 0, 0),
         Ok(sent)
     );
     let paused = replay
         .clone()
-        .restore_control(second, fourth, Desired::Paused, 1, 0)
+        .rebuild_control(second, fourth, Desired::Paused, 1, 0)
         .expect("pause");
     assert_eq!(paused.desired(), Desired::Paused);
     assert_eq!(paused.control_version(), fourth);
@@ -112,7 +112,7 @@ fn version_changes_unrelated_to_pause_do_not_invert_intent() {
         assert_eq!(
             replay
                 .clone()
-                .restore_control(second, fourth, Desired::Paused, pauses, resumes),
+                .rebuild_control(second, fourth, Desired::Paused, pauses, resumes),
             Err(TransitionError::InvalidControlHistory)
         );
     }
@@ -130,13 +130,13 @@ fn only_the_complete_binding_key_can_change_a_writer_observation() {
         .0;
     let mut wrong = writer;
     wrong.attempt.number = crate::Attempt::new(writer.attempt.number.get() + 1).expect("wrong");
-    assert_eq!(bound.binding_paused(wrong), None);
+    assert_eq!(bound.writers().binding_paused(wrong), None);
     assert_eq!(
         bound.observed_pause(wrong, true),
         Err(TransitionError::NotReady)
     );
     let held = bound.freeze_after_restore().expect("hold");
-    assert_eq!(held.binding_paused(writer), None);
+    assert_eq!(held.writers().binding_paused(writer), None);
     assert_eq!(
         held.verify_restore(&[wrong]),
         Err(TransitionError::UnexpectedAttempt)
@@ -146,8 +146,8 @@ fn only_the_complete_binding_key_can_change_a_writer_observation() {
         Err(TransitionError::UnexpectedAttempt)
     );
     let verified = held.verify_restore(&[writer]).expect("independent pause");
-    assert!(verified.is_paused());
-    assert_eq!(verified.binding_paused(writer), Some(true));
+    assert!(verified.writers().all_paused());
+    assert_eq!(verified.writers().binding_paused(writer), Some(true));
     assert_eq!(
         verified.observed_pause(writer, true),
         Err(TransitionError::NotReady)

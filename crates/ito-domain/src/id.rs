@@ -1,3 +1,5 @@
+//! Opaque nonzero identities keep unrelated namespaces distinct.
+
 use core::num::NonZeroU64;
 
 // These keys are local references. They never contain raw paths, URLs or

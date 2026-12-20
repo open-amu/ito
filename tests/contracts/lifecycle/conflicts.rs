@@ -42,8 +42,8 @@ fn historical_and_quarantined_writers_are_each_stopped_exactly_once() {
     let bound = host.observe(&frozen, CreateEvidence::Bound(a));
     let quarantine = host.observe(&bound, CreateEvidence::Bound(b));
     assert!(quarantine.is_frozen());
-    assert_eq!(quarantine.historical_writers(), &[old]);
-    assert_eq!(quarantine.quarantined_writers(), &[a.id, b.id]);
+    assert_eq!(quarantine.writers().historical(), &[old]);
+    assert_eq!(quarantine.writers().quarantined(), &[a.id, b.id]);
     assert!(db.stops().is_empty());
     remove(&host, client, old);
     assert_eq!(db.stops(), [9, 10, 11]);

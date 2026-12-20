@@ -1,4 +1,8 @@
+//! Task identity, command ordering and retry history survive every transition.
+
 mod control;
+mod phase;
+mod writers;
 
 use super::TransitionError::{
     AlreadyRemoved, NotReady, StaleExecution, UnexpectedAttempt, VersionExhausted,
@@ -129,7 +133,7 @@ fn delivery_changes_cannot_advance_an_exhausted_projection() {
 }
 
 #[test]
-fn restoring_a_retry_keeps_the_recorded_revision_across_unrelated_changes() {
+fn rebuilding_a_retry_keeps_the_recorded_revision_across_unrelated_changes() {
     use crate::{NonExecution, NonExecutionProof};
     let task = new_task();
     let first = binding(&task).attempt;
@@ -150,14 +154,14 @@ fn restoring_a_retry_keeps_the_recorded_revision_across_unrelated_changes() {
     let changed = ready.next_revision().expect("independent change");
     let live = changed.dispatch(retry).expect("new delivery");
     assert_eq!(
-        Task::restore_dispatch(task.download(), retry, live.revision()),
+        Task::rebuild_dispatch(task.download(), retry, live.revision()),
         Ok(live)
     );
     assert_eq!(
-        Task::restore_dispatch(task.download(), first, Revision::INITIAL),
+        Task::rebuild_dispatch(task.download(), first, Revision::INITIAL),
         Err(UnexpectedAttempt)
     );
-    let last = Task::restore_dispatch(task.download(), retry, Revision::MAX)
+    let last = Task::rebuild_dispatch(task.download(), retry, Revision::MAX)
         .expect("last representable revision");
     assert_eq!(last.mark_uncertain(retry), Err(VersionExhausted));
 }

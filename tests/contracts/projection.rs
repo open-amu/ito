@@ -187,8 +187,8 @@ fn a_suspended_inventory_survives_restart_and_a_late_lease_cannot_pause_new_work
     let removed = host.snapshot(client.scope, first.task);
     assert_eq!(removed.desired(), Desired::Removed);
     assert_eq!(
-        removed.quarantined_writers(),
-        extended.quarantined_writers()
+        removed.writers().quarantined(),
+        extended.writers().quarantined()
     );
     let final_task = host.observe(&removed, writer(attempt, 10));
     assert_eq!(host.snapshot(client.scope, first.task), final_task);

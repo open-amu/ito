@@ -54,7 +54,7 @@ fn recorded_dispatch_revision_survives_other_changes_and_detects_tampering() {
     for wrong in [None, Some(6), Some(8)] {
         assert!(db.execute(insert, [wrong]).is_err());
     }
-    let sent = Task::restore_dispatch(
+    let sent = Task::rebuild_dispatch(
         ready.download(),
         attempt,
         Revision::new(7).expect("revision"),

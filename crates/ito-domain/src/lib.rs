@@ -38,6 +38,6 @@ pub use id::{
 };
 pub use task::{
     BindingAction, ControlEffect, CreateOutcome, CreateRejection, Creation, Desired, Download,
-    NonExecution, NonExecutionProof, QuarantineAction, Removal, Task, TransitionError,
+    NonExecution, NonExecutionProof, QuarantineAction, Removal, Task, TransitionError, Writers,
 };
 pub use version::{ControlVersion, Revision};

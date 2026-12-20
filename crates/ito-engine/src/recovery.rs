@@ -40,5 +40,5 @@ pub fn classify(snapshot: &DeliverySnapshot) -> RecoveryState {
 /// Enumerate every verified lifetime, including both sides of a quarantine.
 /// The lifecycle planner checks retirement and the latest intent separately.
 pub fn bindings(task: &Task) -> impl Iterator<Item = Binding> + '_ {
-    task.bindings()
+    task.writers().bindings()
 }

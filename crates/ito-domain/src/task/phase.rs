@@ -1,0 +1,94 @@
+//! Output ownership and writer conflicts are independent. Discovery after
+//! release must preserve the tombstone while re-establishing the stop duty.
+
+use super::{Creation, Desired, Task, TransitionError};
+use crate::Binding;
+
+#[derive(Clone, Copy, Debug, Eq, PartialEq)]
+pub(super) enum Phase {
+    Claimed(Desired),
+    Released,
+}
+
+impl Phase {
+    pub(super) fn desired(self) -> Desired {
+        match self {
+            Self::Claimed(desired) => desired,
+            Self::Released => Desired::Removed,
+        }
+    }
+}
+
+impl Task {
+    /// The removed task is a tombstone and no longer owns its output.
+    pub fn is_released(&self) -> bool {
+        self.phase == Phase::Released
+    }
+
+    /// A frozen task cannot dispatch another create, open reads or transfer
+    /// its output. A clear result alone does not establish file safety.
+    pub fn is_frozen(&self) -> bool {
+        self.frozen_after_restore() || self.writers.has_conflict()
+    }
+
+    /// A candidate for release still requires a transactional check of the
+    /// claim, outstanding effects and all child handle lifetimes.
+    pub fn release(&self) -> Result<Self, TransitionError> {
+        if self.writers.has_conflict() {
+            return Err(TransitionError::NotReady);
+        }
+        self.release_projection()
+    }
+
+    // A new release also needs an unfrozen snapshot. A recorded release
+    // can predate a conflict, but cannot predate a still-pending delivery.
+    pub(super) fn release_projection(&self) -> Result<Self, TransitionError> {
+        if self.phase != Phase::Claimed(Desired::Removed)
+            || self.frozen_after_restore()
+            || !matches!(
+                self.creation(),
+                Creation::Superseded
+                    | Creation::Rejected(..)
+                    | Creation::Bound(..)
+                    | Creation::Quarantined { .. }
+            )
+        {
+            return Err(TransitionError::NotReady);
+        }
+        Ok(Self {
+            phase: Phase::Released,
+            ..self.next_revision()?
+        })
+    }
+
+    /// Mark an execution inherited from a restored backup. The original facts
+    /// remain available for inventory and removal. A new delivery is unsafe
+    /// until an independent investigation accounts for the lost history.
+    pub fn freeze_after_restore(&self) -> Result<Self, TransitionError> {
+        if self.is_released() {
+            return Err(TransitionError::NotReady);
+        }
+        if self.frozen_after_restore() {
+            return Ok(self.clone());
+        }
+        let mut next = self.next_revision()?;
+        next.writers.inherit();
+        Ok(next)
+    }
+
+    /// This execution was inherited from a backup with an unknown future.
+    pub fn frozen_after_restore(&self) -> bool {
+        self.writers.inherited()
+    }
+
+    /// Clear only the backup hold. Storage must verify the complete profile
+    /// survey in the same transaction. Conflicting writers stay quarantined.
+    pub fn verify_restore(&self, paused: &[Binding]) -> Result<Self, TransitionError> {
+        if !self.frozen_after_restore() {
+            return Err(TransitionError::NotReady);
+        }
+        let mut verified = self.next_revision()?;
+        verified.writers.verify(paused)?;
+        Ok(verified)
+    }
+}

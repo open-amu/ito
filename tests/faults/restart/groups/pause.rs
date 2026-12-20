@@ -32,7 +32,10 @@ fn change(
         drive(host.store.as_ref(), host.history, live.binding, writer),
         Ok(Progress::Applied)
     );
-    assert_eq!(host.snapshot(client.scope, task).is_paused(), paused);
+    assert_eq!(
+        host.snapshot(client.scope, task).writers().all_paused(),
+        paused
+    );
 }
 
 #[test]
@@ -65,7 +68,7 @@ fn restored_intent_is_reconciled_against_each_writers_actual_pause_state() {
     for live in current {
         let task = restored.snapshot(client.scope, live.binding.attempt.execution.task);
         assert!(task.frozen_after_restore());
-        assert_eq!(task.binding_paused(live.binding), None);
+        assert_eq!(task.writers().binding_paused(live.binding), None);
     }
     assert!(worker.verify_restore(&writer).expect("fresh driver facts"));
     // Reopening must preserve the independently observed facts before
@@ -77,8 +80,11 @@ fn restored_intent_is_reconciled_against_each_writers_actual_pause_state() {
         let id = live.binding.attempt.execution.task;
         let task = restored.snapshot(client.scope, id);
         assert_eq!(task.desired(), desired);
-        assert_eq!(task.binding_paused(live.binding), Some(live.paused));
-        assert_eq!(task.is_paused(), live.paused);
+        assert_eq!(
+            task.writers().binding_paused(live.binding),
+            Some(live.paused)
+        );
+        assert_eq!(task.writers().all_paused(), live.paused);
         let step = || {
             drive(
                 restored.store.as_ref(),
@@ -90,7 +96,7 @@ fn restored_intent_is_reconciled_against_each_writers_actual_pause_state() {
         assert_eq!(step(), Ok(Progress::Applied));
         assert_eq!(step(), Ok(Progress::Idle));
         assert_eq!(
-            restored.snapshot(client.scope, id).is_paused(),
+            restored.snapshot(client.scope, id).writers().all_paused(),
             desired == Desired::Paused
         );
         assert_eq!(
@@ -164,7 +170,7 @@ fn inspecting_an_inherited_pause_cannot_overwrite_a_later_survey() {
         assert!(worker.verify_restore(&writer).expect("survey"));
         assert_eq!(pending(), None);
         let verified = restored.snapshot(client.scope, id);
-        assert_eq!(verified.is_paused(), !later_resume);
+        assert_eq!(verified.writers().all_paused(), !later_resume);
         assert_eq!(
             restored
                 .store

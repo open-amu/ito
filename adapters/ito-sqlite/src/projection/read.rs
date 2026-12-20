@@ -1,4 +1,4 @@
-//! Restore through the same transitions as a live task. The stored projection
+//! Rebuild through the same transitions as a live task. The stored projection
 //! and first conflict are checked independently of the facts used to rebuild it.
 
 use ito_domain::{
@@ -68,11 +68,11 @@ pub(crate) fn task(db: &Connection, id: TaskId) -> Result<Option<Task>> {
                 number: decode(value, Attempt::new)?,
             };
             let revision = decode(row.get("dispatch_revision")?, Revision::new)?;
-            let mut task = valid(Task::restore_dispatch(download, attempt, revision))?;
+            let mut task = valid(Task::rebuild_dispatch(download, attempt, revision))?;
             if row.get::<_, bool>("was_uncertain")? {
                 task = valid(task.mark_uncertain(attempt))?;
             }
-            history::restore(db, replay_facts(db, row, task, attempt)?, attempt)?
+            history::rebuild(db, replay_facts(db, row, task, attempt)?, attempt)?
         }
     };
     if row.get::<_, bool>("frozen_after_restore")? {
@@ -89,14 +89,14 @@ pub(crate) fn task(db: &Connection, id: TaskId) -> Result<Option<Task>> {
         None => ControlVersion::INITIAL,
     };
     let control = decode(row.get("control_version")?, ControlVersion::new)?;
-    task = valid(task.restore_control(
+    task = valid(task.rebuild_control(
         dispatched,
         control,
         desired,
         row.get("pause_requests")?,
         row.get("resume_requests")?,
     ))?;
-    task = valid(task.restore_progress(
+    task = valid(task.rebuild_progress(
         row.get("verified_cycles")?,
         row.get("pause_changes")?,
         &super::pause::read(db, owner)?,

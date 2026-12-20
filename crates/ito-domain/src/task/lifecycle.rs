@@ -1,7 +1,7 @@
 //! A verified writer remains addressable even when new deliveries are frozen.
 
-use super::{Creation, Desired, Task};
-use crate::{Binding, CreateAttempt};
+use super::{Desired, Task, TransitionError};
+use crate::Binding;
 
 /// Desired effect on one verified binding lifetime.
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
@@ -15,66 +15,29 @@ pub enum ControlEffect {
 }
 
 impl Task {
-    /// All verified lifetimes, including retired writers retained for correlation.
-    pub fn bindings(&self) -> impl Iterator<Item = Binding> + '_ {
-        let current = self.last_attempt().map(|number| CreateAttempt {
-            execution: self.execution,
-            number,
-        });
-        let bound = match self.creation {
-            Creation::Bound(number, id) => Some(Binding {
-                attempt: CreateAttempt {
-                    execution: self.execution,
-                    number,
-                },
-                id,
-            }),
-            _ => None,
-        };
-        let conflicts = current.into_iter().flat_map(move |attempt| {
-            self.quarantined_writers()
-                .iter()
-                .map(move |&id| Binding { attempt, id })
-        });
-        bound
-            .into_iter()
-            .chain(conflicts)
-            .chain(self.historical_writers().iter().copied())
-    }
-
-    /// A binding ID alone cannot establish membership in an execution.
-    pub fn has_binding(&self, binding: Binding) -> bool {
-        if self.execution != binding.attempt.execution {
-            return false;
+    /// A previously authorized action may complete after a change in intent.
+    pub fn observed_pause(&self, binding: Binding, paused: bool) -> Result<Self, TransitionError> {
+        if self.is_released() {
+            return Err(TransitionError::NotReady);
         }
-        let id = binding.id.get();
-        if self.last_attempt() == Some(binding.attempt.number) {
-            self.creation == Creation::Bound(binding.attempt.number, binding.id)
-                || self
-                    .quarantined_writers()
-                    .binary_search_by_key(&id, |b| b.get())
-                    .is_ok()
-        } else {
-            let older = self.historical_writers();
-            older
-                .binary_search_by_key(&id, |b| b.id.get())
-                .is_ok_and(|i| older[i] == binding)
-        }
+        self.with_writers(self.writers.observe_pause(binding, paused)?)
     }
 
     /// Removal reaches every writer. Quarantine also permits pause, but
     /// only a verified, unfrozen current writer may resume. A backup needs
     /// a fresh phase observation before scheduling a new reversible control.
     pub fn binding_action(&self, binding: Binding) -> Option<ControlEffect> {
-        if !self.has_binding(binding) || (self.is_released() && !self.is_frozen()) {
+        if !self.writers.contains(binding) || (self.is_released() && !self.is_frozen()) {
             return None;
         }
-        match self.desired {
+        match self.desired() {
             Desired::Removed => Some(ControlEffect::Stop),
-            Desired::Paused if self.binding_paused(binding) == Some(false) => {
+            Desired::Paused if self.writers.binding_paused(binding) == Some(false) => {
                 Some(ControlEffect::Pause)
             }
-            Desired::Run if !self.is_frozen() && self.binding_paused(binding) == Some(true) => {
+            Desired::Run
+                if !self.is_frozen() && self.writers.binding_paused(binding) == Some(true) =>
+            {
                 Some(ControlEffect::Resume)
             }
             _ => None,

@@ -21,7 +21,7 @@ fn assert_quarantined_removal(plan: &CommitPlan, expected: &[BindingId]) {
     let task = plan.next();
     assert_eq!(task.desired(), Desired::Removed);
     assert!(matches!(task.creation(), Creation::Quarantined { .. }));
-    assert_eq!(task.quarantined_writers(), expected);
+    assert_eq!(task.writers().quarantined(), expected);
     assert_eq!(plan.write().stop_targets(), expected);
     assert_eq!(plan.expected_claim(), Claim::held_by(task));
 }
@@ -100,7 +100,7 @@ fn new_quarantined_writers_invalidate_stale_removals_and_replays_do_nothing() {
     let second = observe(conflict.next(), Bound(b));
     assert!(!early.matches(Some(second.next()), early.expected_claim()));
     assert!(second.write().stop_targets().is_empty());
-    assert_eq!(second.next().quarantined_writers(), &[a.id, b.id]);
+    assert_eq!(second.next().writers().quarantined(), &[a.id, b.id]);
     let after = plan_remove(case.remove, Some(second.next())).expect("recompute removal");
     let late = observe(early.next(), Bound(b));
     assert_eq!(late.next(), after.next());

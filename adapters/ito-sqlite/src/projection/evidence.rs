@@ -20,9 +20,10 @@ pub(super) fn quarantine(
     };
     if matches!(previous.creation(), Creation::Quarantined { .. }) {
         // Additional discoveries must never replace the first contradictory pair.
-        let known = previous.quarantined_writers();
+        let known = previous.writers().quarantined();
         let writer = next
-            .quarantined_writers()
+            .writers()
+            .quarantined()
             .iter()
             .find(|id| {
                 known

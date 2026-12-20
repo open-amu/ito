@@ -1,3 +1,5 @@
+//! Control versions order user intent. Revisions order all durable projection changes.
+
 use core::num::NonZeroU64;
 
 /// Optimistic concurrency token supplied with user commands.

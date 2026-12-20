@@ -1,7 +1,7 @@
 //! Preserve the original stop obligation across lost acknowledgements.
 //! Only complete child evidence can retire the verified parent lifetime.
 
-use ito_domain::{Binding, Creation, Task};
+use ito_domain::{Binding, Task};
 use rusqlite::{Connection, OptionalExtension, params};
 
 use super::required;
@@ -102,9 +102,7 @@ pub(crate) fn recover(db: &Connection) -> Result<()> {
 /// At release, recheck every lifetime and its sealed manifest under the
 /// same writer transaction that will remove the synthetic claim.
 pub(crate) fn drained(db: &Connection, task: &Task) -> Result<bool> {
-    let count = task.historical_writers().len()
-        + task.quarantined_writers().len()
-        + usize::from(matches!(task.creation(), Creation::Bound(..)));
+    let count = task.writers().len();
     let valid = db.query_row(
         "SELECT count(*)=?2 AND count(*)=count(a.control_id)
              AND NOT EXISTS (SELECT 1 FROM control_actions WHERE execution_id=?1 AND superseded_epoch IS NULL

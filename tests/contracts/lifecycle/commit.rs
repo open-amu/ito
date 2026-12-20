@@ -42,7 +42,7 @@ fn failed_control_persistence_immediately_recovers_as_an_inspection() {
         drive(host.store.as_ref(), host.history, binding, &driver),
         Err(Failure::Storage(_))
     ));
-    assert!(!host.snapshot(client.scope, id).is_paused());
+    assert!(!host.snapshot(client.scope, id).writers().all_paused());
     assert_eq!(
         host.store
             .lifecycle(host.history, binding)
@@ -57,7 +57,7 @@ fn failed_control_persistence_immediately_recovers_as_an_inspection() {
         drive(host.store.as_ref(), host.history, binding, &driver),
         Ok(Progress::Applied)
     );
-    assert!(host.snapshot(client.scope, id).is_paused());
+    assert!(host.snapshot(client.scope, id).writers().all_paused());
     assert_eq!(count(&db, "SELECT count(*) FROM control_actions"), 1);
 }
 

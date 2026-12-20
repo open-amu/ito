@@ -26,7 +26,8 @@ pub fn reconcile_create(
         // Rechecking a known historical conflict cannot clear it or settle
         // the successor. Only an additional writer brings new information.
         if current
-            .historical_writers()
+            .writers()
+            .historical()
             .iter()
             .any(|writer| writer.attempt == attempt)
         {

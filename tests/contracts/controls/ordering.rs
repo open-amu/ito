@@ -25,7 +25,7 @@ fn a_pause_revokes_ready_dispatch_and_resume_requires_a_fresh_plan() {
     host.service.submit(pause).expect("pause ready");
     let paused = host.snapshot(client.scope, first.task);
     assert_eq!(paused.desired(), Desired::Paused);
-    assert!(!paused.is_paused());
+    assert!(!paused.writers().all_paused());
     assert_eq!(paused.creation(), Creation::Ready);
     assert_eq!(
         plan_dispatch(&paused, attempt, claim),
@@ -114,7 +114,7 @@ fn late_success_obeys_pause_and_removal_after_pruning_control_events() {
     let paused = host.snapshot(client.scope, task);
     let bound = host.observe(&paused, writer(attempt, 9));
     assert_eq!(bound.desired(), Desired::Paused);
-    assert!(!bound.is_paused());
+    assert!(!bound.writers().all_paused());
     assert!(db.stops().is_empty());
     let removed = host
         .service

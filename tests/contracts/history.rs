@@ -62,7 +62,7 @@ fn a_historical_writer_does_not_discard_the_successor_or_either_stop() {
     assert_eq!(blocked, expected.mark_uncertain(current).expect("restart"));
     assert!(blocked.is_frozen());
     assert_eq!(blocked.creation(), Creation::Uncertain(current.number));
-    assert_eq!(blocked.historical_writers(), &[older]);
+    assert_eq!(blocked.writers().historical(), &[older]);
     assert_eq!(reconcile_create(&blocked, Bound(older)), Ok(None));
     assert!(lease(&host, older.attempt).is_some());
     assert!(lease(&host, current).is_some());
@@ -120,7 +120,7 @@ fn only_a_real_retired_delivery_can_freeze_a_later_ready_action() {
     assert_eq!(blocked, frozen);
     assert!(blocked.is_frozen());
     assert_eq!(blocked.creation(), Creation::Ready);
-    assert_eq!(blocked.historical_writers(), &[older]);
+    assert_eq!(blocked.writers().historical(), &[older]);
     let fresh = CreateAttempt {
         number: Attempt::new(4).expect("new attempt"),
         ..current
@@ -129,7 +129,7 @@ fn only_a_real_retired_delivery_can_freeze_a_later_ready_action() {
     let check = lease(&host, current).expect("retired successor");
     let found = host.observe(&blocked, writer(check.attempt(), 7));
     assert!(matches!(found.creation(), Creation::Quarantined { .. }));
-    assert_eq!(found.historical_writers(), &[older]);
+    assert_eq!(found.writers().historical(), &[older]);
     assert!(db.stops().is_empty());
 }
 
@@ -154,7 +154,7 @@ fn historical_inventory_can_record_more_writers_and_recheck_a_superseded_success
     });
     assert_eq!(reconcile_create(&frozen, negative), Ok(None));
     let extended = host.observe(&frozen, writer(lookup.attempt(), 8));
-    assert_eq!(extended.historical_writers().len(), 2);
+    assert_eq!(extended.writers().historical().len(), 2);
     let latest = lease(&host, current).expect("superseded successor");
     let conflict = host.observe(&extended, writer(latest.attempt(), 7));
     assert_eq!(host.snapshot(client.scope, task), conflict);

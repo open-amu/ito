@@ -45,7 +45,7 @@ fn writers(store: &SqliteStore) -> Result<(Binding, Binding)> {
         },
         id: BindingId::new(10).expect("second binding"),
     };
-    Ok((task.historical_writers()[0], current))
+    Ok((task.writers().historical()[0], current))
 }
 
 fn inspect(store: &SqliteStore, binding: Binding) -> Action {

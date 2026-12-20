@@ -30,11 +30,13 @@ pub(super) fn apply(db: &Connection, write: &Write, task: &Task) -> Result<()> {
     match write {
         Write::ObservedPause(binding, paused) => save(db, *binding, *paused),
         Write::RestoreVerified => {
-            for binding in task.bindings() {
+            for binding in task.writers().bindings() {
                 save(
                     db,
                     binding,
-                    task.binding_paused(binding).ok_or(StoreError::Corrupt)?,
+                    task.writers()
+                        .binding_paused(binding)
+                        .ok_or(StoreError::Corrupt)?,
                 )?;
             }
             Ok(())

@@ -58,8 +58,14 @@ fn neither_same_attempt_nor_historical_conflicts_are_thawed_by_a_restore_survey(
         assert!(!result.frozen_after_restore());
         assert!(result.is_frozen());
         assert_eq!(result.creation(), conflict.creation());
-        assert_eq!(result.historical_writers(), conflict.historical_writers());
-        assert_eq!(result.quarantined_writers(), conflict.quarantined_writers());
+        assert_eq!(
+            result.writers().historical(),
+            conflict.writers().historical()
+        );
+        assert_eq!(
+            result.writers().quarantined(),
+            conflict.writers().quarantined()
+        );
         assert_eq!(result.revision().get(), conflict.revision().get() + 2);
         host.close();
         let host = backup.reopen_at(renewed.scope.epoch);

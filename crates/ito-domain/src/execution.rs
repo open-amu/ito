@@ -1,3 +1,5 @@
+//! A binding stays correlated with its original attempt, execution and backend session.
+
 use crate::{Attempt, BindingId, ExecutionId, Generation, InstanceEpoch, InstanceId, TaskId};
 
 /// A backend instance and the particular session it currently owns.

@@ -3,14 +3,13 @@
 mod control;
 mod create;
 mod error;
-mod history;
 mod lifecycle;
 mod outcome;
-mod pause;
-mod progress;
+mod phase;
 mod quarantine;
+mod rebuild;
 mod remove;
-mod restore;
+mod writers;
 
 use crate::{
     Attempt, ControlVersion, Execution, ExecutionId, Generation, OutputId, Revision, Session,
@@ -19,12 +18,12 @@ use crate::{
 
 pub use create::{BindingAction, Creation};
 pub use error::TransitionError;
-use history::HistoricalWriters;
 pub use lifecycle::ControlEffect;
-pub use outcome::{CreateRejection, NonExecution, NonExecutionProof};
-use quarantine::QuarantinedWriters;
-pub use quarantine::{CreateOutcome, QuarantineAction};
+pub use outcome::{CreateOutcome, CreateRejection, NonExecution, NonExecutionProof};
+use phase::Phase;
+pub use quarantine::QuarantineAction;
 pub use remove::Removal;
+pub use writers::Writers;
 
 /// Immutable business inputs for a managed download.
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
@@ -49,70 +48,52 @@ pub enum Desired {
 
 /// Immutable snapshot. The only initial state is a new task with a pending create.
 ///
-/// The fields stay private so a caller cannot construct a removed, dispatchable task.
+/// A caller cannot replace the writer set on an existing snapshot.
 ///
 /// ```
-/// use ito_domain::{Desired, Task};
-/// fn wants_run(task: &mut Task) -> bool {
-///     task.desired() == Desired::Run
+/// use ito_domain::Task;
+/// fn same_writers(task: &mut Task, other: &Task) -> bool {
+///     task.writers() == other.writers()
 /// }
 /// ```
 ///
 /// ```compile_fail
-/// use ito_domain::{Desired, Task};
-/// fn wants_run(task: &mut Task) -> bool {
-///     task.desired = Desired::Run;
-///     task.desired() == Desired::Run
+/// use ito_domain::Task;
+/// fn same_writers(task: &mut Task, other: &Task) -> bool {
+///     task.writers = other.writers().clone();
+///     task.writers() == other.writers()
 /// }
 /// ```
 #[derive(Clone, Debug, Eq, PartialEq)]
 pub struct Task {
-    execution: Execution,
     download: Download,
     control_version: ControlVersion,
     revision: Revision,
-    desired: Desired,
-    creation: Creation,
-    // Returning to Ready must preserve the attempt and its proof in case a writer appears.
-    last_unapplied: Option<(Attempt, NonExecutionProof)>,
-    // The first conflict is immutable. Inventory can still reveal more writers.
-    quarantined_writers: QuarantinedWriters,
-    // A late discovery must not displace a newer delivery still in flight.
-    historical_writers: HistoricalWriters,
-    // A backup may predate dispatches that still have a live writer.
-    frozen_after_restore: bool,
-    // Actual pause state can lag behind the user's latest intent.
-    paused_writers: pause::PausedWriters,
-    released: bool,
+    phase: Phase,
+    writers: Writers,
 }
 
 impl Task {
     /// Begin a new ownership history. No I/O or identifier allocation occurs.
     pub fn new(task: TaskId, id: ExecutionId, session: Session, download: Download) -> Self {
+        let execution = Execution {
+            task,
+            id,
+            generation: Generation::FIRST,
+            session,
+        };
         Self {
-            execution: Execution {
-                task,
-                id,
-                generation: Generation::FIRST,
-                session,
-            },
             download,
             control_version: ControlVersion::INITIAL,
             revision: Revision::INITIAL,
-            desired: Desired::Run,
-            creation: Creation::Ready,
-            last_unapplied: None,
-            quarantined_writers: QuarantinedWriters::default(),
-            historical_writers: HistoricalWriters::default(),
-            frozen_after_restore: false,
-            paused_writers: None,
-            released: false,
+            phase: Phase::Claimed(Desired::Run),
+            writers: Writers::new(execution),
         }
     }
 
     /// Current execution, including its generation and backend epoch.
     pub fn execution(&self) -> Execution {
-        self.execution
+        self.writers.execution()
     }
 
     /// Source and managed container authorized for this execution.
@@ -132,31 +113,46 @@ impl Task {
 
     /// User intent, which a backend result can never override.
     pub fn desired(&self) -> Desired {
-        self.desired
+        self.phase.desired()
     }
 
     /// Latest delivery state. Check [`Self::is_frozen`] for conflicts and
     /// recovery holds that do not replace the current delivery.
     pub fn creation(&self) -> Creation {
-        self.creation
+        self.writers.creation(self.desired())
+    }
+
+    /// Highest delivery number used, retained even after proof of non-execution.
+    pub fn last_attempt(&self) -> Option<Attempt> {
+        self.writers.last_attempt()
+    }
+
+    /// Verified writer lifetimes and their latest pause observations.
+    pub fn writers(&self) -> &Writers {
+        &self.writers
     }
 
     /// Reject observations and deliveries from other ownership histories.
     pub fn check_execution(&self, execution: Execution) -> Result<(), TransitionError> {
-        if self.execution != execution {
+        if self.execution() != execution {
             return Err(TransitionError::StaleExecution);
         }
         Ok(())
     }
 
     fn next_revision(&self) -> Result<Self, TransitionError> {
+        self.with_writers(self.writers.clone())
+    }
+
+    fn with_writers(&self, writers: Writers) -> Result<Self, TransitionError> {
         let revision = self
             .revision
             .next()
             .ok_or(TransitionError::VersionExhausted)?;
         Ok(Self {
             revision,
-            ..self.clone()
+            writers,
+            ..*self
         })
     }
 }

@@ -66,7 +66,7 @@ impl CommitPlan {
     /// An existing or completed stop must not be queued again.
     pub fn stop_targets(&self) -> impl Iterator<Item = BindingId> + '_ {
         let older = match self.write {
-            Write::Remove(..) => self.next.historical_writers(),
+            Write::Remove(..) => self.next.writers().historical(),
             _ => &[],
         };
         self.write
@@ -113,7 +113,11 @@ impl CommitPlan {
             return matches!(
                 self.write,
                 Write::Quarantine(_) | Write::HistoricalWriter(..)
-            ) && self.next.bindings().any(|writer| !task.has_binding(writer))
+            ) && self
+                .next
+                .writers()
+                .bindings()
+                .any(|writer| !task.writers().contains(writer))
                 && claim.released_output(task);
         }
         self.expected_claim() == claim
