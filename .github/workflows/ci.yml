@@ -10,7 +10,10 @@ permissions:
 
 jobs:
   core:
-    runs-on: ubuntu-latest
+    strategy:
+      matrix:
+        os: [ubuntu-latest, macos-latest]
+    runs-on: ${{ matrix.os }}
     steps:
       - uses: actions/checkout@v4
       # Check the SQL itself even if a change also replaces its checksum.
@@ -25,3 +28,6 @@ jobs:
         run: rustup toolchain install
       - name: Check architecture, build, tests and documentation
         run: ./tools/check.sh
+      # Reproduction commits may ignore a failing test until the fix lands.
+      - name: Reject ignored tests on the proposed merge or main
+        run: python3 -B tools/style/check_ignored.py

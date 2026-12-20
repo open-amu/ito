@@ -5,6 +5,7 @@ import tempfile
 import unittest
 from pathlib import Path
 
+from check_ignored import ignored_tests
 from check_style import check_style
 
 
@@ -116,6 +117,18 @@ class StyleTests(unittest.TestCase):
 
     def test_an_empty_scan_cannot_pass(self):
         self.assertIn("no Rust sources", self.check(False))
+
+    def test_merge_guard_reports_ignored_cases_without_executing_them(self):
+        self.write("Cargo.toml", '[package]\nname="merge_guard"\nversion="0.1.0"\nedition="2024"\n')
+        self.write("Cargo.lock", 'version = 4\n[[package]]\nname="merge_guard"\nversion="0.1.0"\n')
+        self.write("src/lib.rs", """
+            //! The text #[ignore] here is not a test attribute.
+            #[test] fn active() { panic!() }
+            #[test] #[ignore = "repro"] fn reproducer() { panic!() }
+            #[cfg_attr(test, ignore)] #[test] fn conditional() { panic!() }
+        """)
+        self.assertEqual(ignored_tests(self.root / "Cargo.toml"),
+                         ["conditional: test", "reproducer: test"])
 
 
 if __name__ == "__main__":
