@@ -75,7 +75,12 @@ pub enum Progress {
     NotApplied,
     /// Observed pause or resume was persisted.
     Applied,
-    /// Stop accepted. At least one handle may still be live.
+    /// A new seal or observation revealed missing slots or moved the next
+    /// live slot beyond the reported page. Queue a read-only inspection
+    /// for this binding without delay. Never resend the stop.
+    Paging,
+    /// Stop accepted, but waiting for a seal, handle closure or a driver
+    /// that made no progress. Back off before inspecting again.
     Stopping,
     /// This binding's entire inventory is retired.
     Drained,

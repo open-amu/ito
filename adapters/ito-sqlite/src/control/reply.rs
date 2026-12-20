@@ -67,7 +67,7 @@ fn resolve(db: &Connection, report: &Report, delivery: Delivery) -> Result<Optio
             | (Outcome::Applied, Progress::Applied | Progress::Drained) => Ok(terminal),
             (Outcome::Stopping { .. }, Progress::Drained) => {
                 match Page::verify(db, report, &delivery)? {
-                    Some(page) if page.drained(db)? => Ok(terminal),
+                    Some(page) if page.progress(db)? == Progress::Drained => Ok(terminal),
                     Some(_) => Err(StoreError::Corrupt),
                     None => Ok(None),
                 }

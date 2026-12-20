@@ -60,6 +60,7 @@ impl<'a> Page<'a> {
         let mut handles = HashSet::new();
         let mut ordered = children.iter().collect::<Vec<_>>();
         ordered.sort_unstable_by_key(|child| child.lifetime.get());
+        let end = slots.end;
         let mut updates = Vec::new();
         for (slot, child) in slots.zip(ordered) {
             let lifetime = child.lifetime.get();
@@ -98,6 +99,7 @@ impl<'a> Page<'a> {
         Ok(Some(Self {
             action,
             total,
+            end,
             updates,
         }))
     }

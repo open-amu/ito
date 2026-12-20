@@ -81,7 +81,7 @@ fn a_failed_fallback_preserves_the_issued_key_until_bounded_pages_arrive() {
     };
     assert_eq!(
         observe(limit, members[limit..].to_vec()),
-        Ok(Progress::Stopping)
+        Ok(Progress::Paging)
     );
     assert_eq!(observe(0, members[..limit].to_vec()), Ok(Progress::Drained));
     assert_eq!(controls.drive(binding), Ok(Progress::Idle));

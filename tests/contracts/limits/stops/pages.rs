@@ -59,6 +59,55 @@ fn removed(host: &Host) -> Binding {
 }
 
 #[test]
+fn after_all_handles_close_each_drained_page_prompts_the_next_without_backoff() {
+    let db = Database::temporary();
+    let host = db.create();
+    let binding = removed(&host);
+    let task = binding.attempt.execution.task;
+    let limit = host.scheduler.stop_child_limit();
+    let total = 2 * limit + 1;
+    let driver = PagedStop {
+        session: host.session,
+        total,
+        action: Cell::new(None),
+        requests: RefCell::new(Vec::new()),
+    };
+    let controls = host.controls(&driver);
+    assert_eq!(controls.drive(binding), Ok(Progress::Paging));
+    let action = driver.action.get().expect("one stop");
+    for offset in (0..total).step_by(limit) {
+        let mut members = children(offset, limit.min(total - offset), 0);
+        for child in &mut members {
+            child.closed = false;
+            child.detached = false;
+        }
+        let outcome = Outcome::Stopping {
+            total,
+            offset,
+            children: members,
+        };
+        let hint = if total - offset <= limit {
+            Progress::Stopping
+        } else {
+            Progress::Paging
+        };
+        assert_eq!(controls.observe(Report { action, outcome }), Ok(hint));
+    }
+
+    // All three pages are now known. The next inspection sees closed handles.
+    for (index, hint) in [Progress::Paging, Progress::Paging, Progress::Drained]
+        .into_iter()
+        .enumerate()
+    {
+        assert_eq!(host.recovery(&Offline).release(task), Ok(false));
+        assert_eq!(controls.drive(binding), Ok(hint));
+        assert_eq!(driver.requests.borrow()[index].offset, index * limit);
+    }
+    assert_eq!(driver.requests.borrow().len(), 3);
+    assert_eq!(host.recovery(&Offline).release(task), Ok(true));
+}
+
+#[test]
 fn each_inspection_uses_one_budgeted_page_of_the_same_sealed_inventory() {
     for (total, desktop) in [(162, false), (333, true), (4097, false)] {
         let db = Database::temporary();
@@ -78,7 +127,7 @@ fn each_inspection_uses_one_budgeted_page_of_the_same_sealed_inventory() {
             requests: RefCell::new(Vec::new()),
         };
         let controls = Controls::new(host.store.as_ref(), host.history, &driver, &budget);
-        assert_eq!(controls.drive(binding), Ok(Progress::Stopping));
+        assert_eq!(controls.drive(binding), Ok(Progress::Paging));
         let action = driver.action.get().expect("one stop");
         for offset in (0..total).step_by(limit) {
             let facts = host
@@ -90,7 +139,7 @@ fn each_inspection_uses_one_budgeted_page_of_the_same_sealed_inventory() {
             let expected = if total - offset <= limit {
                 Progress::Drained
             } else {
-                Progress::Stopping
+                Progress::Paging
             };
             assert_eq!(controls.drive(binding), Ok(expected));
             assert_eq!(budget.usage(), Ok(Capacity::default()));
@@ -127,7 +176,7 @@ fn the_original_probe_boundaries_leave_exactly_one_child_outstanding() {
         let head = page(action, total, 0, first);
         assert_eq!(
             store.finish_control(host.history, action, head.clone()),
-            Ok(Progress::Stopping)
+            Ok(Progress::Paging)
         );
         assert_eq!(
             store.record_control(host.history, head),

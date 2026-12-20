@@ -44,6 +44,8 @@ where
 
     /// Perform at most one driver call. If intent changes meanwhile, the
     /// caller schedules another step after this outcome has been resolved.
+    /// Queue [`Progress::Paging`] immediately for the same binding. Back off
+    /// on [`Progress::Stopping`] until the next lookup or a notification.
     /// On [`WorkerError::RetryInspection`] retain the original action key.
     /// On [`WorkerError::StopReportTooLarge`] only inspect the original
     /// action once the driver can provide a reply within the budget.

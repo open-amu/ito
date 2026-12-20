@@ -9,6 +9,7 @@ use std::num::NonZeroU64;
 use ito_ports::control::{Action, Child, Outcome, Progress, Report};
 use rusqlite::{Connection, params};
 
+use self::progress::Outstanding;
 use super::{action::Delivery, required};
 use crate::{Result, StoreError};
 
@@ -22,12 +23,17 @@ pub(super) fn next_offset(
     let Some(total) = total else {
         return Ok(0);
     };
-    progress::outstanding(db, control_id, total)?.ok_or(StoreError::Corrupt)
+    match progress::outstanding(db, control_id, total)? {
+        Outstanding::Missing(offset) | Outstanding::Live(offset) => Ok(offset),
+        Outstanding::Drained => Err(StoreError::Corrupt),
+    }
 }
 
 pub(super) struct Page<'a> {
     action: Action,
     total: usize,
+    // This is the end of the reported slice, including unchanged members.
+    end: usize,
     updates: Vec<(usize, &'a Child)>,
 }
 
@@ -59,16 +65,27 @@ impl<'a> Page<'a> {
         Self::validate_members(db, report.action, total, offset..end, children)
     }
 
-    pub(super) fn drained(&self, db: &Connection) -> Result<bool> {
+    pub(super) fn progress(&self, db: &Connection) -> Result<Progress> {
         // The common case is an ordered stream. Until the last slot arrives,
         // a single index probe suffices to rule out completion.
         if !db
             .prepare_cached("SELECT 1 FROM control_children WHERE control_id=?1 AND slot=?2-1")?
             .exists(params![self.action.id, self.total])?
         {
-            return Ok(false);
+            return Ok(Progress::Paging);
         }
-        Ok(progress::outstanding(db, self.action.id, self.total)?.is_none())
+        Ok(
+            match progress::outstanding(db, self.action.id, self.total)? {
+                Outstanding::Missing(_) => Progress::Paging,
+                // A complete inventory can still contain stale observations.
+                // Continue only if this page moved the next live slot past it.
+                Outstanding::Live(next) if next >= self.end && !self.updates.is_empty() => {
+                    Progress::Paging
+                }
+                Outstanding::Live(_) => Progress::Stopping,
+                Outstanding::Drained => Progress::Drained,
+            },
+        )
     }
 
     /// The issuing delivery and the global drain check share a transaction.
@@ -101,8 +118,9 @@ impl<'a> Page<'a> {
                 child.detached
             ])?)?;
         }
-        if !self.drained(db)? {
-            return Ok(Progress::Stopping);
+        let progress = self.progress(db)?;
+        if progress != Progress::Drained {
+            return Ok(progress);
         }
         required(db.execute(
             "UPDATE control_actions SET state='drained'

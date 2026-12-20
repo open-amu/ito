@@ -63,10 +63,7 @@ pub(super) fn run(path: &Path) {
         session: host.session,
         sent: Cell::new(None),
     };
-    assert_eq!(
-        host.controls(&driver).drive(binding),
-        Ok(Progress::Stopping)
-    );
+    assert_eq!(host.controls(&driver).drive(binding), Ok(Progress::Paging));
     let action = driver.sent.get().expect("only stop");
     super::send(&action.id.to_string());
     // A live command pipe keeps the database owner parked until SIGKILL.

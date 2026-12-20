@@ -36,13 +36,13 @@ fn overlapping_pages_fill_gaps_before_revisiting_children_that_have_not_drained(
         ..c
     };
     for (offset, children, next, rows, hint) in [
-        (0, vec![], 0, 0, Progress::Stopping),
-        (3, vec![e, d], 0, 2, Progress::Stopping),
+        (0, vec![], 0, 0, Progress::Paging),
+        (3, vec![e, d], 0, 2, Progress::Paging),
         (3, vec![d, e], 0, 2, Progress::Stopping),
-        (0, vec![b, open], 2, 4, Progress::Stopping),
-        (2, vec![d, attached], 5, 5, Progress::Stopping),
+        (0, vec![b, open], 2, 4, Progress::Paging),
+        (2, vec![d, attached], 5, 5, Progress::Paging),
         (4, vec![e, f], 0, 6, Progress::Stopping),
-        (0, vec![a], 2, 6, Progress::Stopping),
+        (0, vec![a], 2, 6, Progress::Paging),
     ] {
         assert_eq!(record(offset, children), Ok(hint));
         assert_waiting(&host, action, next);
@@ -77,7 +77,7 @@ fn conflicting_pages_neither_insert_new_slots_nor_advance_matching_children() {
     };
     let [a, b, c, d] = [1, 2, 3, 4].map(|key| complete(key * 10, key));
     let open = Child { closed: false, ..b };
-    assert_eq!(record(page(4, 1, vec![open, c])), Ok(Progress::Stopping));
+    assert_eq!(record(page(4, 1, vec![open, c])), Ok(Progress::Paging));
     let crossed = Child {
         detached: false,
         ..b
@@ -111,7 +111,7 @@ fn conflicting_pages_neither_insert_new_slots_nor_advance_matching_children() {
         count(&db, "SELECT count(*) FROM unmatched_controls"),
         distinct
     );
-    assert_eq!(record(page(4, 0, vec![a, b])), Ok(Progress::Stopping));
+    assert_eq!(record(page(4, 0, vec![a, b])), Ok(Progress::Paging));
     assert_waiting(&host, action, 3);
     assert_eq!(record(page(4, 3, vec![d])), Ok(Progress::Drained));
     assert_eq!(
@@ -147,7 +147,7 @@ fn invalid_page_bounds_leave_the_original_action_unsealed_and_inspectable() {
         );
         assert_eq!(count(&db, "SELECT count(*) FROM control_children"), 0);
     }
-    assert_eq!(finish(page(2, 0, vec![a])), Ok(Progress::Stopping));
+    assert_eq!(finish(page(2, 0, vec![a])), Ok(Progress::Paging));
     assert_eq!(finish(Outcome::Unknown), Ok(Progress::Stopping));
     assert_eq!(finish(Outcome::Applied), Ok(Progress::Stopping));
     assert_waiting(&host, action, 1);
@@ -166,7 +166,7 @@ fn a_failed_final_page_rolls_back_its_updates_and_keeps_the_earlier_page() {
     let a = complete(10, 1);
     let b = complete(20, 2);
     let open = Child { closed: false, ..a };
-    assert_eq!(record(vec![open]), Ok(Progress::Stopping));
+    assert_eq!(record(vec![open]), Ok(Progress::Paging));
     let fault = rusqlite::Connection::open(db.path()).expect("injector");
     fault
         .execute_batch(
