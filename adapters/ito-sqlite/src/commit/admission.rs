@@ -83,14 +83,14 @@ pub(super) fn verify(db: &Connection, input: Request, plan: &CommitPlan) -> Resu
     let owner = next.execution();
     match (input.command, plan.write()) {
         (Command::Create(c), Write::Create(id))
-            if c.request == id && c.download == next.download() =>
+            if c.request == *id && c.download == next.download() =>
         {
             if candidates(db)? != (owner.task, owner.id) {
                 return Err(StoreError::StalePlan);
             }
         }
         (Command::Remove(c), Write::Remove(id, _))
-            if c.request == id
+            if c.request == *id
                 && c.task == owner.task
                 && plan
                     .expected()

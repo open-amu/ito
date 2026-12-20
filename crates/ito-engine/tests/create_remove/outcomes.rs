@@ -25,7 +25,7 @@ fn rejection_closes_the_action_even_if_the_intent_was_already_removed() {
     for current in [dispatch.next(), unknown.next()] {
         let result = observe(current, evidence);
         let rejected = result.next();
-        assert_eq!(result.write(), Write::Reject(rejection));
+        assert_eq!(result.write(), &Write::Reject(rejection));
         assert_eq!(
             rejected.creation(),
             Creation::Rejected(attempt.number, rejection.reason)
@@ -53,7 +53,7 @@ fn rejection_closes_the_action_even_if_the_intent_was_already_removed() {
         let after = plan_remove(case.remove, Some(rejected)).expect("remove rejected task");
         assert_eq!(
             after.write(),
-            Write::Remove(case.remove.request, Removal::NoPendingCreate)
+            &Write::Remove(case.remove.request, Removal::NoPendingCreate)
         );
         let before = plan_remove(case.remove, Some(current)).expect("remove in flight");
         assert_eq!(observe(before.next(), evidence).next(), after.next());
@@ -80,7 +80,7 @@ fn proven_non_execution_retires_the_old_attempt_before_another_dispatch() {
     let lost = observe(sent.next(), OutcomeUnknown(attempt));
     let retired = observe(lost.next(), NotApplied(evidence));
     let ready = retired.next();
-    assert_eq!(retired.write(), Write::NotApplied(evidence));
+    assert_eq!(retired.write(), &Write::NotApplied(evidence));
     assert_eq!(ready.creation(), Creation::Ready);
     assert_eq!(ready.control_version(), case.ready.control_version());
     assert_eq!(ready.revision().get(), 4);

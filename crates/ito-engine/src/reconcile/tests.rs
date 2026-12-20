@@ -16,7 +16,7 @@ fn a_timeout_can_neither_reopen_creation_nor_undo_a_confirmed_binding() {
     let unknown = reconcile_create(&sent, timeout)
         .expect("same attempt")
         .expect("first timeout");
-    assert_eq!(unknown.write(), Write::Reconcile(evidence.attempt));
+    assert_eq!(unknown.write(), &Write::Reconcile(evidence.attempt));
     assert_eq!(reconcile_create(unknown.next(), timeout), Ok(None));
 
     let recorded = reconcile_create(unknown.next(), confirmed)
@@ -24,7 +24,7 @@ fn a_timeout_can_neither_reopen_creation_nor_undo_a_confirmed_binding() {
         .expect("new evidence");
     assert_eq!(
         recorded.write(),
-        Write::Bind(BindingAction::Keep(evidence.id))
+        &Write::Bind(BindingAction::Keep(evidence.id))
     );
     assert_eq!(reconcile_create(recorded.next(), timeout), Ok(None));
     assert_eq!(reconcile_create(recorded.next(), confirmed), Ok(None));

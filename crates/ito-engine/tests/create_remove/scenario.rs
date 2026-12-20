@@ -35,7 +35,7 @@ impl Scenario {
         let free = Claim::Free(command.download.output);
         let create = plan_create(command, assignment, None, free).expect("unused slot");
         assert!(create.matches(None, free));
-        assert_eq!(create.write(), Write::Create(command.request));
+        assert_eq!(create.write(), &Write::Create(command.request));
 
         let ready = create.next();
         let remove = Remove {
@@ -61,7 +61,7 @@ impl Scenario {
         let claim = Claim::held_by(&self.ready);
         let plan = plan_dispatch(&self.ready, self.binding.attempt, claim).expect("ready");
         assert!(plan.matches(Some(&self.ready), claim));
-        assert_eq!(plan.write(), Write::Dispatch(self.binding.attempt));
+        assert_eq!(plan.write(), &Write::Dispatch(self.binding.attempt));
         plan
     }
 }

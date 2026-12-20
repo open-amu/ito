@@ -25,7 +25,7 @@ pub(crate) fn apply(db: &Connection, plan: &CommitPlan, sequence: i64) -> Result
     };
     let write = plan.write();
     update(db, previous, next, sequence)?;
-    delivery::apply(db, previous, next, &write, sequence)?;
+    delivery::apply(db, previous, next, write, sequence)?;
     inventory::register(db, plan)?;
     for target in plan.stop_targets() {
         // A previously dispatched or confirmed stop must retain its progress.

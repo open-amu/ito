@@ -25,7 +25,7 @@ fn only_a_fresh_task_and_verified_free_output_can_be_created() {
     }
 
     let plan = plan_create(CREATE, ASSIGNMENT, None, free).expect("fresh task");
-    assert_eq!(plan.write(), Write::Create(CREATE.request));
+    assert_eq!(plan.write(), &Write::Create(CREATE.request));
     assert_eq!(plan.next(), &task);
     assert!(plan.matches(None, free));
     assert!(!plan.matches(Some(&task), free));

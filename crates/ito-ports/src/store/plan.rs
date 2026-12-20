@@ -15,16 +15,16 @@ use ito_domain::{
 ///
 /// ```
 /// use ito_ports::store::{CommitPlan, Write};
-/// fn matches_write(plan: &mut CommitPlan, write: Write) -> bool {
-///     plan.write() == write
+/// fn check_write(plan: &mut CommitPlan, write: Write) {
+///     assert_eq!(plan.write(), &write);
 /// }
 /// ```
 ///
 /// ```compile_fail
 /// use ito_ports::store::{CommitPlan, Write};
-/// fn matches_write(plan: &mut CommitPlan, write: Write) -> bool {
+/// fn check_write(plan: &mut CommitPlan, write: Write) {
+///     assert_eq!(plan.write(), &write);
 ///     plan.write = write;
-///     plan.write() == write
 /// }
 /// ```
 #[derive(Clone, Debug, Eq, PartialEq)]
@@ -141,8 +141,8 @@ impl CommitPlan {
     }
 
     /// Required atomic writes accompanying the projection.
-    pub fn write(&self) -> Write {
-        self.write.clone()
+    pub fn write(&self) -> &Write {
+        &self.write
     }
 
     /// Ensure these binding lifetimes have a stop in the same transaction.

@@ -135,7 +135,7 @@ fn a_negative_result_cannot_erase_a_binding_and_removal_preserves_quarantine() {
             plan_remove(case.remove, Some(quarantine.next())).expect("remove quarantined task");
         assert!(matches!(
             after.write(),
-            Write::Remove(request, Removal::Quarantine(_)) if request == case.remove.request
+            &Write::Remove(request, Removal::Quarantine(_)) if request == case.remove.request
         ));
         assert_eq!(after.next().desired(), Desired::Removed);
         assert_eq!(

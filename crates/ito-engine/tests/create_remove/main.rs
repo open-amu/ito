@@ -23,7 +23,7 @@ fn removal_wins_and_invalidates_the_queued_create() {
     assert!(removal.matches(Some(&case.ready), claim));
     assert_eq!(
         removal.write(),
-        Write::Remove(case.remove.request, Removal::SupersedeCreate)
+        &Write::Remove(case.remove.request, Removal::SupersedeCreate)
     );
 
     let removed = removal.next();
@@ -56,7 +56,7 @@ fn dispatch_invalidates_a_pending_removal_without_changing_control_version() {
     assert!(!remove.matches(Some(sent), Claim::Unknown));
     assert_eq!(
         remove.write(),
-        Write::Remove(
+        &Write::Remove(
             case.remove.request,
             Removal::Reconcile(case.binding.attempt)
         )
@@ -66,7 +66,7 @@ fn dispatch_invalidates_a_pending_removal_without_changing_control_version() {
     let bind = observe(sent, evidence);
     assert_eq!(
         bind.write(),
-        Write::Bind(BindingAction::Keep(case.binding.id))
+        &Write::Bind(BindingAction::Keep(case.binding.id))
     );
     assert!(!remove.matches(Some(bind.next()), claim));
     assert!(!bind.matches(Some(remove.next()), claim));
@@ -74,7 +74,7 @@ fn dispatch_invalidates_a_pending_removal_without_changing_control_version() {
     let late = observe(remove.next(), evidence);
     assert_eq!(
         late.write(),
-        Write::Bind(BindingAction::Stop(case.binding.id))
+        &Write::Bind(BindingAction::Stop(case.binding.id))
     );
     let final_task = late.next();
     assert_eq!(final_task.desired(), Desired::Removed);
@@ -85,7 +85,7 @@ fn dispatch_invalidates_a_pending_removal_without_changing_control_version() {
     let after_bind = plan_remove(case.remove, Some(bind.next())).expect("remove known binding");
     assert_eq!(
         after_bind.write(),
-        Write::Remove(case.remove.request, Removal::Stop(case.binding.id))
+        &Write::Remove(case.remove.request, Removal::Stop(case.binding.id))
     );
     assert_eq!(after_bind.next(), final_task);
 }
@@ -112,7 +112,7 @@ fn timeout_and_removal_share_one_lookup_regardless_of_order() {
     let late = observe(lost_after.next(), CreateEvidence::Bound(case.binding));
     assert_eq!(
         late.write(),
-        Write::Bind(BindingAction::Stop(case.binding.id))
+        &Write::Bind(BindingAction::Stop(case.binding.id))
     );
     assert_eq!(late.write().reconciliation_key(), None);
 }

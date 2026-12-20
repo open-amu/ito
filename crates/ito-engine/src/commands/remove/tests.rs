@@ -18,7 +18,7 @@ fn removal_depends_on_the_delivery_not_just_the_user_version() {
         let plan = plan_remove(REMOVE, Some(&current)).expect("legal removal");
         assert_eq!(plan.expected(), Some(&current));
         assert_eq!(plan.expected_claim(), Claim::held_by(&current));
-        assert_eq!(plan.write(), Write::Remove(REMOVE.request, obligation));
+        assert_eq!(plan.write(), &Write::Remove(REMOVE.request, obligation));
         assert_eq!(plan.next().desired(), Desired::Removed);
         assert_eq!(plan.next().control_version().get(), 2);
         assert_eq!(plan.next().revision().get(), current.revision().get() + 1);
