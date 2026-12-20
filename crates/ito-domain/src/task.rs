@@ -1,9 +1,9 @@
-//! The user controls intent. Only evidence can advance a dispatched creation.
+//! Only user commands change intent. Only evidence can advance a dispatched creation.
 
 mod control;
 mod create;
 mod error;
-mod lifecycle;
+mod intent;
 mod outcome;
 mod phase;
 mod quarantine;
@@ -16,9 +16,9 @@ use crate::{
     SourceId, TaskId,
 };
 
+pub use control::ControlEffect;
 pub use create::{BindingAction, Creation};
 pub use error::TransitionError;
-pub use lifecycle::ControlEffect;
 pub use outcome::{CreateOutcome, CreateRejection, NonExecution, NonExecutionProof};
 use phase::Phase;
 pub use quarantine::QuarantineAction;

@@ -8,9 +8,9 @@
 
 mod authority;
 mod commit;
+mod control;
 mod delivery;
 mod error;
-mod lifecycle;
 mod open;
 mod projection;
 mod quota;

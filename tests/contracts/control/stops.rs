@@ -17,7 +17,7 @@ fn a_missing_child_or_recycled_native_number_cannot_release_a_claim() {
             .record_control(host.history, report(action, Outcome::Applied)),
         Ok(Progress::Stopping)
     );
-    assert!(!host.recovery.release(id).expect("no child evidence"));
+    assert!(!host.recovery.release(id).expect("no child inventory"));
     let a = complete(40, 10);
     let b = complete(41, 11);
     let opening = vec![

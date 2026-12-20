@@ -84,7 +84,7 @@ fn a_later_migration_failure_restores_both_rebuilt_tables() -> Result<()> {
 }
 
 #[test]
-fn v4_writer_history_starts_with_no_pause_confirmations_or_control_requests() -> Result<()> {
+fn v4_writer_history_has_no_pause_or_resume_requests_or_confirmed_pauses() -> Result<()> {
     let dir = tempfile::tempdir()?;
     let path = dir.path().join("state.db");
     fixtures::v4_writer_history(&path)?.execute_batch("DELETE FROM events;")?;

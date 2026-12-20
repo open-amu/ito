@@ -26,7 +26,7 @@ fn change(
     } else {
         client.resume(request, task, version)
     };
-    host.service.submit(command).expect("control intent");
+    host.service.submit(command).expect("accept intent");
     assert_eq!(
         host.controls.drive(live.binding, writer),
         Ok(Progress::Applied)

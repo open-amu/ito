@@ -29,7 +29,7 @@ impl Task {
     /// revision already includes all user commands through `at_dispatch`.
     /// Supply counts of accepted pauses and resumes since that dispatch.
     /// With no dispatch, count from the initial version.
-    pub fn rebuild_control(
+    pub fn rebuild_intent(
         mut self,
         at_dispatch: ControlVersion,
         current: ControlVersion,
@@ -37,7 +37,7 @@ impl Task {
         pause_requests: u64,
         resume_requests: u64,
     ) -> Result<Self, TransitionError> {
-        let invalid = TransitionError::InvalidControlHistory;
+        let invalid = TransitionError::InvalidIntentHistory;
         // Every dispatch requires Run. Other versioned commands may leave
         // that intent unchanged, regardless of the parity of either version.
         if self.control_version != ControlVersion::INITIAL

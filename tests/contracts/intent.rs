@@ -1,6 +1,6 @@
 //! Pause and resume are versioned intents with independent, replayable receipts.
 
-#[path = "controls/ordering.rs"]
+#[path = "intent/ordering.rs"]
 mod ordering;
 
 use std::{sync::Barrier, thread};
@@ -119,7 +119,7 @@ fn competing_changes_at_one_control_version_have_exactly_one_winner() {
 }
 
 #[test]
-fn control_plans_cannot_cross_principals_commands_or_the_acceptance_boundary() {
+fn intent_plans_cannot_cross_principals_commands_or_the_acceptance_boundary() {
     let (db, host, client, first) = accepted();
     let stranger = host.client(2);
     let pause = client.pause(2, first.task, first.control_version);
@@ -176,7 +176,7 @@ fn an_event_failure_rolls_back_the_intent_operation_and_receipt() {
     assert_eq!(db.totals(), Totals::created(1));
     fault
         .execute_batch("DROP TRIGGER skip_pause")
-        .expect("restore");
+        .expect("remove injected fault");
     let paused = host.service.submit(pause).expect("retry untouched version");
     assert_eq!(paused.sequence.get(), 2);
 }

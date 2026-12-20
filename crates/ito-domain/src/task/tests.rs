@@ -1,6 +1,7 @@
 //! Task identity, command ordering and retry history survive every transition.
 
 mod control;
+mod intent;
 mod phase;
 mod writers;
 

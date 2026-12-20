@@ -10,7 +10,7 @@ use ito_ports::{
 use super::*;
 
 #[test]
-fn resume_waits_for_pause_evidence_and_replay_keeps_the_latest_phase() {
+fn resume_waits_for_pause_reply_and_replay_keeps_the_latest_phase() {
     let (db, host, client, binding) = setup();
     let id = binding.attempt.execution.task;
     let current = host.snapshot(client.scope, id);

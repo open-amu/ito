@@ -1,6 +1,6 @@
 //! Upgrades must preserve existing data and leave a usable backup even on failure.
 
-mod controls;
+mod intent;
 mod inventory;
 mod legacy_stops;
 

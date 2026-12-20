@@ -3,7 +3,7 @@
 mod authority;
 mod commands;
 mod creation;
-mod lifecycle;
+mod host;
 
 use ito_domain::{BindingId, CreateAttempt, Creation, Task};
 
@@ -104,7 +104,7 @@ impl CommitPlan {
         }
     }
 
-    /// Compare every control fact, including dispatch state and attempt number.
+    /// Compare every task fact, including dispatch state and attempt number.
     /// Matching versions alone do not establish execution identity or ownership.
     pub fn matches(&self, current: Option<&Task>, claim: Claim) -> bool {
         if self.expected() != current {

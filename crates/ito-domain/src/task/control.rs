@@ -1,44 +1,46 @@
-//! A command changes intent exactly once. Only driver evidence can confirm its effect.
+//! A verified writer remains addressable even when new deliveries are frozen.
 
-use super::{Desired, Phase, Task, TransitionError};
-use crate::{ControlVersion, TaskId};
+use super::{Desired, Task, TransitionError};
+use crate::Binding;
+
+/// Desired effect on one verified binding lifetime.
+#[derive(Clone, Copy, Debug, Eq, PartialEq)]
+pub enum ControlEffect {
+    /// Pause an active writer.
+    Pause,
+    /// Resume a paused writer.
+    Resume,
+    /// Stop the writer and its children without deleting data.
+    Stop,
+}
 
 impl Task {
-    /// Revoke pending create eligibility while keeping the delivery history.
-    pub fn pause(&self, task: TaskId, expected: ControlVersion) -> Result<Self, TransitionError> {
-        self.change_intent(task, expected, Desired::Paused)
+    /// A previously authorized action may complete after a change in intent.
+    pub fn observed_pause(&self, binding: Binding, paused: bool) -> Result<Self, TransitionError> {
+        if self.is_released() {
+            return Err(TransitionError::NotReady);
+        }
+        self.with_writers(self.writers.observe_pause(binding, paused)?)
     }
 
-    /// Request progress. An outstanding delivery or recovery hold still blocks creation.
-    pub fn resume(&self, task: TaskId, expected: ControlVersion) -> Result<Self, TransitionError> {
-        self.change_intent(task, expected, Desired::Run)
-    }
-
-    pub(super) fn change_intent(
-        &self,
-        task: TaskId,
-        expected: ControlVersion,
-        desired: Desired,
-    ) -> Result<Self, TransitionError> {
-        if self.execution().task != task {
-            return Err(TransitionError::TaskMismatch);
+    /// Removal reaches every writer. Quarantine also permits pause, but
+    /// only a verified, unfrozen current writer may resume. A backup needs
+    /// a fresh phase observation before scheduling a new reversible control.
+    pub fn binding_action(&self, binding: Binding) -> Option<ControlEffect> {
+        if !self.writers.contains(binding) || (self.is_released() && !self.is_frozen()) {
+            return None;
         }
-        if self.control_version != expected {
-            return Err(TransitionError::VersionConflict {
-                expected,
-                actual: self.control_version,
-            });
+        match self.desired() {
+            Desired::Removed => Some(ControlEffect::Stop),
+            Desired::Paused if self.writers.binding_paused(binding) == Some(false) => {
+                Some(ControlEffect::Pause)
+            }
+            Desired::Run
+                if !self.is_frozen() && self.writers.binding_paused(binding) == Some(true) =>
+            {
+                Some(ControlEffect::Resume)
+            }
+            _ => None,
         }
-        if self.desired() == Desired::Removed {
-            return Err(TransitionError::AlreadyRemoved);
-        }
-        if self.desired() == desired {
-            return Err(TransitionError::UnchangedIntent);
-        }
-        Ok(Self {
-            phase: Phase::Claimed(desired),
-            control_version: expected.next().ok_or(TransitionError::VersionExhausted)?,
-            ..self.next_revision()?
-        })
     }
 }

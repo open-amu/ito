@@ -6,7 +6,7 @@ use ito_ports::store::{CommitPlan, WriteAuthority};
 use rusqlite::Connection;
 
 use super::CheckedWrite;
-use crate::{Result, StoreError, lifecycle, recovery};
+use crate::{Result, StoreError, control, recovery};
 
 /// Backup activation places a hold on each inherited execution.
 pub(crate) fn restore_hold(db: &Connection, task: &Task) -> Result<()> {
@@ -38,7 +38,7 @@ pub(crate) fn control_reply(
 pub(crate) fn release(db: &Connection, plan: &CommitPlan) -> Result<bool> {
     let write = CheckedWrite::new(plan, WriteAuthority::Release)?;
     let task = plan.expected().ok_or(StoreError::InvalidPlan)?;
-    if !recovery::can_dispatch(db)? || !lifecycle::drained(db, task)? {
+    if !recovery::can_dispatch(db)? || !control::drained(db, task)? {
         return Ok(false);
     }
     write.record(db)?;

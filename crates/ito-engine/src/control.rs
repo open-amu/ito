@@ -1,4 +1,4 @@
-//! An unresolved action always takes precedence over new control intent.
+//! An unresolved action always takes precedence over a new intent.
 
 use ito_domain::Binding;
 use ito_ports::control::{Action, ActionKind, ControlSnapshot, Pending, Proposal};

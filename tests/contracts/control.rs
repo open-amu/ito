@@ -1,19 +1,19 @@
 //! Binding controls must survive changes of intent, process loss and native
 //! ID reuse. All expectations use public ports or an independent reader.
 
-#[path = "lifecycle/commit.rs"]
+#[path = "control/commit.rs"]
 mod commit;
-#[path = "lifecycle/conflicts.rs"]
+#[path = "control/conflicts.rs"]
 mod conflicts;
-#[path = "lifecycle/controls.rs"]
-mod controls;
-#[path = "lifecycle/notifications.rs"]
+#[path = "control/notifications.rs"]
 mod notifications;
-#[path = "lifecycle/pause.rs"]
+#[path = "control/ordering.rs"]
+mod ordering;
+#[path = "control/pause.rs"]
 mod pause;
-#[path = "lifecycle/recovery.rs"]
+#[path = "control/recovery.rs"]
 mod recovery;
-#[path = "lifecycle/stops.rs"]
+#[path = "control/stops.rs"]
 mod stops;
 
 use std::num::NonZeroU64;

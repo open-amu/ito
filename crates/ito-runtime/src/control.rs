@@ -4,7 +4,7 @@
 use std::sync::Arc;
 
 use ito_domain::Binding;
-use ito_engine::lifecycle::{Work, plan};
+use ito_engine::control::{Work, plan};
 use ito_ports::{
     control::{Action, ControlDriver, ControlStore, Outcome, Progress, Report},
     session::DriverResolver,
@@ -20,7 +20,7 @@ pub struct Controls<S> {
 }
 
 impl<S: ControlStore> Controls<S> {
-    /// Bind every control and its subsequent evidence to the original history.
+    /// Bind every control and its subsequent replies to the original history.
     pub fn new(store: Arc<S>, history: History) -> Self {
         Self { store, history }
     }

@@ -60,8 +60,8 @@ pub(super) fn prepare(db: &Connection, clock: &dyn Clock, input: Request) -> Res
                 claim,
             })
         }
-        Command::Pause(c) => Ok(Admission::Control(visible(db, input.scope, c.task)?)),
-        Command::Resume(c) => Ok(Admission::Control(visible(db, input.scope, c.task)?)),
+        Command::Pause(c) => Ok(Admission::Intent(visible(db, input.scope, c.task)?)),
+        Command::Resume(c) => Ok(Admission::Intent(visible(db, input.scope, c.task)?)),
         Command::Remove(c) => Ok(Admission::Remove(visible(db, input.scope, c.task)?)),
     }
 }

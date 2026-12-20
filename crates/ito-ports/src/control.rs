@@ -55,7 +55,7 @@ impl Child {
     }
 }
 
-/// Driver observation about a specific delivery.
+/// Driver observation about a specific control action.
 #[derive(Clone, Debug, Eq, PartialEq)]
 pub enum Outcome {
     /// Call still pending or outcome unavailable. Poll without resending.
@@ -73,9 +73,9 @@ pub enum Outcome {
 /// An observation must carry its own verified correlation key.
 #[derive(Clone, Debug, Eq, PartialEq)]
 pub struct Report {
-    /// Delivery the backend actually identified.
+    /// Control action the backend actually identified.
     pub action: Action,
-    /// Evidence about that delivery.
+    /// The reported outcome for this action.
     pub outcome: Outcome,
 }
 

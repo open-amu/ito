@@ -22,7 +22,7 @@ pub enum Admission {
         claim: Claim,
     },
     /// Current visible target for pause or resume.
-    Control(Option<Task>),
+    Intent(Option<Task>),
     /// Current visible removal target, if any.
     Remove(Option<Task>),
 }

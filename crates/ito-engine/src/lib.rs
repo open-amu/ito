@@ -21,9 +21,9 @@
 #![forbid(unsafe_code)]
 
 mod commands;
+pub mod control;
 mod dispatch;
 mod error;
-pub mod lifecycle;
 mod reconcile;
 pub mod recovery;
 

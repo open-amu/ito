@@ -10,7 +10,7 @@ use ito_ports::{
 };
 use rusqlite::{Connection, OptionalExtension, params};
 
-use crate::{Result, SqliteStore, StoreError, authority, commit, lifecycle, projection};
+use crate::{Result, SqliteStore, StoreError, authority, commit, control, projection};
 
 pub(crate) fn can_dispatch(db: &Connection) -> Result<bool> {
     db.query_row(
@@ -26,7 +26,7 @@ pub(crate) fn can_dispatch(db: &Connection) -> Result<bool> {
 pub(crate) fn restart(db: &Connection) -> Result<()> {
     can_dispatch(db)?;
     projection::recover_inventory(db)?;
-    lifecycle::recover(db)?;
+    control::recover(db)?;
     let mut pending = db.prepare(
         "SELECT x.task_id, o.effect_id FROM outbox o JOIN executions x USING(execution_id)
          WHERE o.kind='create' AND o.state='dispatching' AND o.effect_id>?1

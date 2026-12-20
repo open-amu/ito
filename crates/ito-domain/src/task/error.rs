@@ -9,7 +9,7 @@ use crate::ControlVersion;
 pub enum TransitionError {
     /// The command targets a different task.
     TaskMismatch,
-    /// Another control command has changed the intent.
+    /// Another user command has advanced the control version.
     VersionConflict {
         /// Version supplied by the caller.
         expected: ControlVersion,
@@ -22,8 +22,8 @@ pub enum TransitionError {
     AlreadyRemoved,
     /// A different request already selected this intent.
     UnchangedIntent,
-    /// The persisted control history cannot lead to the recorded intent.
-    InvalidControlHistory,
+    /// The stored commands cannot lead to this intent. Reject the snapshot and investigate.
+    InvalidIntentHistory,
     /// The create action is no longer eligible for delivery.
     NotReady,
     /// A delivery number was reused or evidence names the wrong attempt.
@@ -45,7 +45,7 @@ impl fmt::Display for TransitionError {
             Self::StaleExecution => f.write_str("execution or backend session does not match"),
             Self::AlreadyRemoved => f.write_str("task already removed"),
             Self::UnchangedIntent => f.write_str("task already has the requested intent"),
-            Self::InvalidControlHistory => f.write_str("inconsistent control history"),
+            Self::InvalidIntentHistory => f.write_str("inconsistent intent history"),
             Self::NotReady => f.write_str("create is ineligible for delivery"),
             Self::UnexpectedAttempt => f.write_str("unexpected create attempt"),
             Self::VersionExhausted => f.write_str("task version exhausted"),

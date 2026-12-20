@@ -34,8 +34,8 @@ name = "commit"
 path = "contracts/commit.rs"
 
 [[test]]
-name = "controls"
-path = "contracts/controls.rs"
+name = "control"
+path = "contracts/control.rs"
 
 [[test]]
 name = "delivery"
@@ -46,8 +46,8 @@ name = "history"
 path = "contracts/history.rs"
 
 [[test]]
-name = "lifecycle"
-path = "contracts/lifecycle.rs"
+name = "intent"
+path = "contracts/intent.rs"
 
 [[test]]
 name = "projection"

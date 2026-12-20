@@ -58,10 +58,10 @@ impl<S: AcceptanceStore> EngineService for Service<S> {
                     };
                     plan_create(command, assignment, None, claim)?
                 }
-                (Command::Pause(command), Admission::Control(task)) => {
+                (Command::Pause(command), Admission::Intent(task)) => {
                     plan_pause(command, task.as_ref())?
                 }
-                (Command::Resume(command), Admission::Control(task)) => {
+                (Command::Resume(command), Admission::Intent(task)) => {
                     plan_resume(command, task.as_ref())?
                 }
                 (Command::Remove(command), Admission::Remove(task)) => {

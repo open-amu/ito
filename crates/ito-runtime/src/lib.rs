@@ -11,7 +11,7 @@
 #![forbid(unsafe_code)]
 
 mod clock;
-mod controls;
+mod control;
 mod delivery;
 mod recovery;
 mod routing;
@@ -20,7 +20,7 @@ mod service_error;
 mod worker_error;
 
 pub use clock::SystemClock;
-pub use controls::Controls;
+pub use control::Controls;
 pub use delivery::Delivery;
 pub use recovery::{Recovered, Recovery, RecoveryState};
 pub use service::Service;

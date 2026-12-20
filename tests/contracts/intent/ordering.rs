@@ -93,7 +93,7 @@ fn a_proven_absence_during_pause_preserves_the_attempt_until_a_new_authorization
 }
 
 #[test]
-fn late_success_obeys_pause_and_removal_after_pruning_control_events() {
+fn late_success_obeys_pause_and_removal_after_pruning_intent_events() {
     let (db, host, client, first) = accepted();
     let task = first.task;
     let mut current = host.snapshot(client.scope, task);

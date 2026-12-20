@@ -32,7 +32,7 @@ identity!(
 identity!(PrincipalId, "Authenticated caller within a profile.");
 identity!(
     StoreEpoch,
-    "A storage history. Restore requires a fresh epoch."
+    "A storage history. Restore requires a fresh store epoch."
 );
 identity!(
     Authorization,

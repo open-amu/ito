@@ -1,5 +1,5 @@
 //! Preserve the original stop obligation across lost acknowledgements.
-//! Only complete child evidence can retire the verified parent lifetime.
+//! Only a complete child inventory can retire the verified parent lifetime.
 
 use ito_domain::{Binding, Task};
 use rusqlite::{Connection, OptionalExtension, params};

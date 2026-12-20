@@ -88,10 +88,10 @@ pub(crate) fn task(db: &Connection, id: TaskId) -> Result<Option<Task>> {
         Some(_) => decode(row.get("dispatch_control_version")?, ControlVersion::new)?,
         None => ControlVersion::INITIAL,
     };
-    let control = decode(row.get("control_version")?, ControlVersion::new)?;
-    task = valid(task.rebuild_control(
+    let control_version = decode(row.get("control_version")?, ControlVersion::new)?;
+    task = valid(task.rebuild_intent(
         dispatched,
-        control,
+        control_version,
         desired,
         row.get("pause_requests")?,
         row.get("resume_requests")?,
