@@ -7,6 +7,8 @@ mod engine;
 mod managed;
 #[path = "restart_fixture/output.rs"]
 mod output;
+#[path = "restart_fixture/stop_pages.rs"]
+mod stop_pages;
 #[path = "restart_fixture/writer.rs"]
 mod writer;
 
@@ -23,6 +25,9 @@ fn main() {
     #[cfg(any(target_os = "linux", target_os = "macos"))]
     if role == "managed-writer" {
         return managed::run(&path);
+    }
+    if role == "stop-pages" {
+        return stop_pages::run(&path);
     }
     if role == "engine" || role == "managed-engine" {
         engine::run(&path, role == "managed-engine");

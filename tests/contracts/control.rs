@@ -9,6 +9,8 @@ mod conflicts;
 mod notifications;
 #[path = "control/ordering.rs"]
 mod ordering;
+#[path = "control/oversize.rs"]
+mod oversize;
 #[path = "control/pages.rs"]
 mod pages;
 #[path = "control/pause.rs"]

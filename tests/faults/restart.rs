@@ -15,6 +15,8 @@ mod page;
 mod peer;
 #[path = "restart/stop.rs"]
 mod stop;
+#[path = "restart/stop_pages.rs"]
+mod stop_pages;
 
 use ito_contracts::{Client, Database, Totals, fake};
 use ito_domain::{Attempt, Binding, BindingId, CreateAttempt, Creation, Desired, Generation, Task};
