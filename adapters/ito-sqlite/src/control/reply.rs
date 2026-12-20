@@ -1,15 +1,18 @@
 //! Correlate a reply with its durable delivery before changing any state.
 //! A delayed reply can resolve its original call, never another one.
 
+mod unmatched;
+
 use ito_ports::{
     control::{Action, ActionKind, Outcome, Progress, Report},
     store::History,
 };
-use rusqlite::{Connection, params};
+use rusqlite::Connection;
 
 use super::{
     action::{self, Delivery},
-    children, required, stop, target,
+    children::Page,
+    stop, target,
 };
 use crate::{Result, StoreError, commit, projection};
 
@@ -39,7 +42,7 @@ pub(super) fn apply(
     {
         delivery.uncertain(db, issued)?;
     }
-    record_unmatched_reply(db, report)?;
+    unmatched::record(db, report)?;
     Ok(None)
 }
 
@@ -63,7 +66,7 @@ fn resolve(db: &Connection, report: &Report, delivery: Delivery) -> Result<Optio
             | (Outcome::NotApplied, Progress::NotApplied)
             | (Outcome::Applied, Progress::Applied | Progress::Drained) => Ok(terminal),
             (Outcome::Stopping { .. }, Progress::Drained) => {
-                match children::Page::verify(db, report, &delivery)? {
+                match Page::verify(db, report, &delivery)? {
                     Some(page) if page.drained(db)? => Ok(terminal),
                     Some(_) => Err(StoreError::Corrupt),
                     None => Ok(None),
@@ -112,7 +115,7 @@ fn resolve(db: &Connection, report: &Report, delivery: Delivery) -> Result<Optio
             Progress::Stopping
         }
         Outcome::Stopping { .. } if action.kind == ActionKind::Stop => {
-            let Some(page) = children::Page::verify(db, report, &delivery)? else {
+            let Some(page) = Page::verify(db, report, &delivery)? else {
                 return Ok(None);
             };
             if awaiting {
@@ -128,69 +131,4 @@ fn resolve(db: &Connection, report: &Report, delivery: Delivery) -> Result<Optio
         _ => return Ok(None),
     };
     Ok(Some(progress))
-}
-
-fn record_unmatched_reply(db: &Connection, report: &Report) -> Result<()> {
-    let action = report.action;
-    let binding = action.binding;
-    let owner = binding.attempt.execution;
-    let key = format!(
-        "{}/{}/{}/{}/{}/{}/{}/{}/{}/{}/{}",
-        action.history.profile.get(),
-        action.history.epoch.get(),
-        owner.task.get(),
-        owner.id.get(),
-        owner.generation.get(),
-        owner.session.instance.get(),
-        owner.session.epoch.get(),
-        binding.attempt.number.get(),
-        binding.id.get(),
-        action::kind_name(action.kind),
-        action.id
-    );
-    let key = match action.legacy_stop_attempt {
-        Some(attempt) => format!("{key}/legacy/{}", attempt.get()),
-        None => key,
-    };
-    let observation = match &report.outcome {
-        Outcome::Unknown => "unknown".to_owned(),
-        Outcome::NotApplied => "not_applied".to_owned(),
-        Outcome::Applied => "applied".to_owned(),
-        Outcome::Stopping {
-            total,
-            offset,
-            children,
-        } => {
-            let mut identities = children
-                .iter()
-                .map(|c| {
-                    format!(
-                        "{}/{}/{}/{}/{}",
-                        c.lifetime.get(),
-                        c.native,
-                        c.stopped,
-                        c.closed,
-                        c.detached
-                    )
-                })
-                .collect::<Vec<_>>();
-            identities.sort_unstable();
-            format!("stopping:{total}/{offset}:{}", identities.join(","))
-        }
-    };
-    let key = params![key, observation];
-    let count = db.execute(
-        "INSERT INTO unmatched_controls VALUES (?1,?2) ON CONFLICT DO NOTHING",
-        key,
-    )?;
-    if count == 0
-        && db
-            .prepare_cached(
-                "SELECT 1 FROM unmatched_controls WHERE action_key=?1 AND observation=?2",
-            )?
-            .exists(key)?
-    {
-        return Ok(());
-    }
-    required(count)
 }

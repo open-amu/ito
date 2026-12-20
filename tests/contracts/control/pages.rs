@@ -7,14 +7,6 @@ use ito_ports::store::StoreFailure;
 
 use super::*;
 
-fn page(total: usize, offset: usize, children: Vec<Child>) -> Outcome {
-    Outcome::Stopping {
-        total,
-        offset,
-        children,
-    }
-}
-
 fn assert_waiting(host: &Host, action: Action, offset: usize) {
     let snapshot = host
         .store
@@ -43,16 +35,16 @@ fn overlapping_pages_fill_gaps_before_revisiting_children_that_have_not_drained(
         detached: false,
         ..c
     };
-    for (offset, children, next, rows) in [
-        (0, vec![], 0, 0),
-        (3, vec![e, d], 0, 2),
-        (3, vec![d, e], 0, 2),
-        (0, vec![b, open], 2, 4),
-        (2, vec![d, attached], 5, 5),
-        (4, vec![e, f], 0, 6),
-        (0, vec![a], 2, 6),
+    for (offset, children, next, rows, hint) in [
+        (0, vec![], 0, 0, Progress::Stopping),
+        (3, vec![e, d], 0, 2, Progress::Stopping),
+        (3, vec![d, e], 0, 2, Progress::Stopping),
+        (0, vec![b, open], 2, 4, Progress::Stopping),
+        (2, vec![d, attached], 5, 5, Progress::Stopping),
+        (4, vec![e, f], 0, 6, Progress::Stopping),
+        (0, vec![a], 2, 6, Progress::Stopping),
     ] {
-        assert_eq!(record(offset, children), Ok(Progress::Stopping));
+        assert_eq!(record(offset, children), Ok(hint));
         assert_waiting(&host, action, next);
         assert_eq!(count(&db, "SELECT count(*) FROM control_children"), rows);
         assert_eq!(count(&db, "SELECT child_count FROM control_actions"), 6);
@@ -63,7 +55,8 @@ fn overlapping_pages_fill_gaps_before_revisiting_children_that_have_not_drained(
     assert_eq!(host.recovery(&Offline).release(task), Ok(true));
     assert_eq!(record(2, vec![c]), Ok(Progress::Drained));
     assert_eq!(record(3, vec![e, d]), Ok(Progress::Drained));
-    assert_eq!(record(2, vec![attached]), Err(StoreFailure::UnmatchedReply));
+    assert_eq!(record(2, vec![attached]), Ok(Progress::Drained));
+    assert_eq!(count(&db, "SELECT count(*) FROM unmatched_controls"), 0);
     assert_eq!(
         record(2, vec![complete(31, 7)]),
         Err(StoreFailure::UnmatchedReply)
@@ -85,16 +78,16 @@ fn conflicting_pages_neither_insert_new_slots_nor_advance_matching_children() {
     let [a, b, c, d] = [1, 2, 3, 4].map(|key| complete(key * 10, key));
     let open = Child { closed: false, ..b };
     assert_eq!(record(page(4, 1, vec![open, c])), Ok(Progress::Stopping));
-    let regressed = Child {
-        stopped: false,
-        ..c
+    let crossed = Child {
+        detached: false,
+        ..b
     };
     let conflicts = [
         page(3, 0, vec![a]),
         page(5, 0, vec![a]),
         page(4, 0, vec![a, complete(21, 2)]),
         page(4, 1, vec![b, complete(30, 8)]),
-        page(4, 1, vec![b, regressed]),
+        page(4, 1, vec![crossed, c]),
         page(4, 0, vec![b]),
         page(4, 0, vec![complete(10, 3)]),
         page(4, 0, vec![complete(25, 1)]),

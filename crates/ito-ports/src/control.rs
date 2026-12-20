@@ -85,7 +85,9 @@ pub enum Outcome {
         /// Zero-based rank of the first child in lifetime order.
         offset: usize,
         /// One contiguous slice of that order. Within a slice, order on
-        /// the wire is immaterial. Closure facts may only advance.
+        /// the wire is immaterial. For each lifetime, ignore equal or older
+        /// observations. An advance and a regression within one child
+        /// conflict. Never merge flags from separate observations.
         children: Vec<Child>,
     },
 }

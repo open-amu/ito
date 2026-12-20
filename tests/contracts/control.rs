@@ -15,6 +15,8 @@ mod oversize;
 mod pages;
 #[path = "control/pause.rs"]
 mod pause;
+#[path = "control/races.rs"]
+mod races;
 #[path = "control/recovery.rs"]
 mod recovery;
 #[path = "control/stops.rs"]
@@ -73,6 +75,14 @@ fn complete(lifetime: u64, handle: u64) -> Child {
         stopped: true,
         closed: true,
         detached: true,
+    }
+}
+
+fn page(total: usize, offset: usize, children: Vec<Child>) -> Outcome {
+    Outcome::Stopping {
+        total,
+        offset,
+        children,
     }
 }
 

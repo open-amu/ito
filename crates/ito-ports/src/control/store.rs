@@ -104,6 +104,8 @@ pub trait ControlStore {
         report: Report,
     ) -> Result<Progress, StoreFailure>;
 
-    /// Correlate a late notification in the active history.
+    /// Correlate a late notification in the active history. As for
+    /// [`Self::finish_control`], compare observations per child. A conflict
+    /// within any lifetime invalidates the entire page.
     fn record_control(&self, history: History, report: Report) -> Result<Progress, StoreFailure>;
 }

@@ -4,7 +4,7 @@
 mod page;
 mod progress;
 
-use std::{num::NonZeroU64, ops::Range};
+use std::num::NonZeroU64;
 
 use ito_ports::control::{Action, Child, Outcome, Progress, Report};
 use rusqlite::{Connection, params};
@@ -28,8 +28,7 @@ pub(super) fn next_offset(
 pub(super) struct Page<'a> {
     action: Action,
     total: usize,
-    slots: Range<usize>,
-    children: Vec<&'a Child>,
+    updates: Vec<(usize, &'a Child)>,
 }
 
 impl<'a> Page<'a> {
@@ -57,19 +56,7 @@ impl<'a> Page<'a> {
         {
             return Ok(None);
         }
-        let mut children = children.iter().collect::<Vec<_>>();
-        children.sort_unstable_by_key(|child| child.lifetime.get());
-        let page = Self {
-            action: report.action,
-            total,
-            slots: offset..end,
-            children,
-        };
-        Ok(page.compatible(db)?.then_some(page))
-    }
-
-    fn members(&self) -> impl Iterator<Item = (usize, &Child)> {
-        self.slots.clone().zip(self.children.iter().copied())
+        Self::validate_members(db, report.action, total, offset..end, children)
     }
 
     pub(super) fn drained(&self, db: &Connection) -> Result<bool> {
@@ -87,6 +74,11 @@ impl<'a> Page<'a> {
     /// The issuing delivery and the global drain check share a transaction.
     /// A count-only seal is durable even if no child has been reported yet.
     pub(super) fn save(self, db: &Connection, delivery: &Delivery) -> Result<Progress> {
+        // A query can arrive after a newer notification. An unchanged
+        // response gives no reason to poll again immediately.
+        if self.updates.is_empty() && delivery.child_count.is_some() {
+            return Ok(Progress::Stopping);
+        }
         let action = self.action;
         if delivery.child_count.is_none() {
             delivery.set_state(db, action, "stopping", Some(self.total))?;
@@ -98,7 +90,7 @@ impl<'a> Page<'a> {
                  stopped=excluded.stopped,closed=excluded.closed,detached=excluded.detached
              WHERE slot=excluded.slot AND native_id=excluded.native_id",
         )?;
-        for (slot, child) in self.members() {
+        for &(slot, child) in &self.updates {
             required(write.execute(params![
                 action.id,
                 slot,

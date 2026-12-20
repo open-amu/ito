@@ -53,7 +53,6 @@ fn a_missing_child_or_recycled_native_number_cannot_release_a_claim() {
         vec![a, a],
         vec![a, complete(42, 11)],
         vec![a, complete(41, 12)],
-        vec![Child { closed: false, ..a }, b],
         vec![a, b, complete(42, 12)],
     ] {
         assert_eq!(record(wrong), Err(StoreFailure::UnmatchedReply));
@@ -73,7 +72,11 @@ fn a_missing_child_or_recycled_native_number_cannot_release_a_claim() {
         assert_eq!(record(vec![incomplete, a]), Ok(Progress::Stopping));
         assert!(!host.recovery(&Offline).release(id).expect("not detached"));
     }
-    assert_eq!(record(vec![b, a]), Ok(Progress::Drained));
+    // The older observation of A cannot cancel the final proof for B.
+    assert_eq!(
+        record(vec![Child { closed: false, ..a }, b]),
+        Ok(Progress::Drained)
+    );
     assert!(host.recovery(&Offline).release(id).expect("all drained"));
     assert_eq!(record(vec![a, b]), Ok(Progress::Drained));
     assert_eq!(db.totals().claims, 0);
