@@ -2,7 +2,7 @@
 //! driver call. Expired leases cannot suppress a fresh observation.
 
 use ito_domain::CreateAttempt;
-use ito_ports::store::{CommitPlan, Write};
+use ito_ports::store::CommitPlan;
 use rusqlite::{Connection, OptionalExtension, params};
 
 use super::eligibility::due_revision;
@@ -78,16 +78,7 @@ impl InventoryTicket {
     /// restart may have reissued this work while the lookup was running.
     pub(crate) fn validate(self, db: &Connection, plan: &CommitPlan) -> Result<()> {
         let task = plan.expected().ok_or(StoreError::InvalidPlan)?;
-        let attempt = match plan.write() {
-            Write::HistoricalWriter(binding, _) => binding.attempt,
-            Write::Bind(_) | Write::NotApplied(_) | Write::Reject(_) | Write::Quarantine(_) => {
-                CreateAttempt {
-                    execution: task.execution(),
-                    number: task.last_attempt().ok_or(StoreError::InvalidPlan)?,
-                }
-            }
-            _ => return Err(StoreError::InvalidPlan),
-        };
+        let attempt = plan.inventory_attempt().ok_or(StoreError::InvalidPlan)?;
         if attempt != self.attempt
             || task.revision().get() != self.revision
             || !db

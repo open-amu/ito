@@ -19,7 +19,7 @@ fn reject_history(db: &Connection, current: &Task, old: Binding) -> StoreError {
         .expect("verify history");
     let tx = db.unchecked_transaction().expect("write");
     let sequence = number(plan.next().revision().get()).expect("sequence");
-    let error = apply(&tx, &plan, sequence).expect_err("unverified history");
+    let error = apply_plan(&tx, &plan, sequence).expect_err("unverified history");
     tx.rollback().expect("reject");
     assert_eq!(
         task(db, current.execution().task).expect("read").as_ref(),

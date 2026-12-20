@@ -18,7 +18,10 @@ fn invalid_combinations_and_stale_versions_never_advance_a_projection() {
     ] {
         assert!(db.execute(sql, []).is_err(), "{sql}");
     }
-    assert!(matches!(apply(&db, &stale, 3), Err(StoreError::StalePlan)));
+    assert!(matches!(
+        apply_plan(&db, &stale, 3),
+        Err(StoreError::StalePlan)
+    ));
     assert_eq!(task(&db, sent.execution().task).expect("read"), Some(sent));
 }
 
@@ -92,7 +95,7 @@ fn a_failed_second_stop_leaves_no_partial_removal() {
          BEGIN SELECT RAISE(ABORT,'stop fault'); END"
     ).expect("inject fault");
     let tx = db.unchecked_transaction().expect("transaction");
-    assert!(apply(&tx, &removed(&isolated), 5).is_err());
+    assert!(apply_plan(&tx, &removed(&isolated), 5).is_err());
     tx.rollback().expect("rollback");
     assert_eq!(
         task(&db, isolated.execution().task).expect("read"),

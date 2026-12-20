@@ -1,0 +1,47 @@
+//! Only a plan checked against its entry point reaches the projection writer.
+//! Snapshot, claim and dispatch eligibility are rechecked under the writer lock.
+
+use ito_ports::store::{CommitPlan, Write, WriteAuthority};
+use rusqlite::Connection;
+
+use super::event;
+use crate::{Result, StoreError, projection, recovery};
+
+/// The projection layer can inspect the plan. Only commit entry points
+/// may construct this value after checking the required authority.
+pub(crate) struct CheckedWrite<'a>(&'a CommitPlan);
+
+impl<'a> CheckedWrite<'a> {
+    pub(super) fn new(plan: &'a CommitPlan, authority: WriteAuthority) -> Result<Self> {
+        if !plan.write().authorized_by(authority) {
+            return Err(StoreError::InvalidPlan);
+        }
+        Ok(Self(plan))
+    }
+
+    pub(crate) fn plan(&self) -> &CommitPlan {
+        self.0
+    }
+
+    /// Acceptance also saves a receipt at this sequence before appending the event.
+    pub(super) fn apply(&self, db: &Connection) -> Result<i64> {
+        let plan = self.0;
+        let task = plan.next();
+        let current = projection::task(db, task.execution().task)?;
+        let claim = projection::claim(db, task.download().output)?;
+        if !plan.matches(current.as_ref(), claim) {
+            return Err(StoreError::StalePlan);
+        }
+        if matches!(plan.write(), Write::Dispatch(_)) && !recovery::can_dispatch(db)? {
+            return Err(StoreError::RecoveryRequired);
+        }
+        let seq = event::reserve(db)?;
+        projection::apply(db, self, seq)?;
+        Ok(seq)
+    }
+
+    pub(super) fn record(self, db: &Connection) -> Result<()> {
+        let seq = self.apply(db)?;
+        event::append(db, self.0, seq)
+    }
+}

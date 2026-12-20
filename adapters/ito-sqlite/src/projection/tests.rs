@@ -58,7 +58,7 @@ fn persist(db: &Connection, plan: CommitPlan) -> Task {
         task(&tx, id).expect("load").as_ref(),
         claim(&tx, output).expect("owner")
     ));
-    apply(&tx, &plan, number(next.revision().get()).expect("sequence")).expect("apply");
+    apply_plan(&tx, &plan, number(next.revision().get()).expect("sequence")).expect("apply");
     tx.commit().expect("commit");
     assert_eq!(claim(db, output).expect("owner"), Claim::held_by(next));
     let rebuilt = task(db, id).expect("read").expect("stored");

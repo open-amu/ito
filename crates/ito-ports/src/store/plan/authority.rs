@@ -1,0 +1,67 @@
+//! Route each write through the transaction that can establish its prerequisites.
+
+use ito_domain::CreateAttempt;
+
+use super::{CommitPlan, Write};
+
+/// The entry point used by the adapter. The adapter selects this from
+/// the operation being performed, never from a caller-supplied plan.
+#[derive(Clone, Copy, Debug, Eq, PartialEq)]
+pub enum WriteAuthority {
+    /// A scoped user request, including its receipt and authorization checks.
+    Acceptance,
+    /// Dispatch, interrupted delivery, or a correlated driver notification.
+    Delivery,
+    /// A read-only lookup with a valid lease for this exact attempt.
+    Inventory,
+    /// A reply to a pending control for this binding lifetime.
+    ControlReply,
+    /// The transaction activating a backup under a fresh store epoch.
+    BackupActivation,
+    /// Independent verification of the entire restored profile.
+    RestoreSurvey,
+    /// Transactional proof that every stop obligation has drained.
+    Release,
+}
+
+impl Write {
+    /// Whether this entry point can commit the write. The transaction must
+    /// still verify its own evidence, the expected snapshot and the claim.
+    pub fn authorized_by(&self, authority: WriteAuthority) -> bool {
+        use WriteAuthority as A;
+
+        match self {
+            Self::Create(_) | Self::Pause(_) | Self::Resume(_) | Self::Remove(..) => {
+                authority == A::Acceptance
+            }
+            Self::Dispatch(_) | Self::Reconcile(_) => authority == A::Delivery,
+            Self::Bind(_) | Self::Reject(_) | Self::Quarantine(_) | Self::HistoricalWriter(..) => {
+                matches!(authority, A::Delivery | A::Inventory)
+            }
+            Self::NotApplied(_) => authority == A::Inventory,
+            Self::ObservedPause(..) => authority == A::ControlReply,
+            Self::RestoreHold => authority == A::BackupActivation,
+            Self::RestoreVerified => authority == A::RestoreSurvey,
+            Self::Release => authority == A::Release,
+        }
+    }
+}
+
+impl CommitPlan {
+    /// The lease key that could authorize this observation. A historical
+    /// writer belongs to its original delivery even when this plan also
+    /// schedules a new lookup for a more recent attempt.
+    pub fn inventory_attempt(&self) -> Option<CreateAttempt> {
+        if !self.write.authorized_by(WriteAuthority::Inventory) {
+            return None;
+        }
+        if let Write::HistoricalWriter(binding, _) = self.write {
+            return Some(binding.attempt);
+        }
+        let task = self.expected()?;
+        Some(CreateAttempt {
+            execution: task.execution(),
+            number: task.last_attempt()?,
+        })
+    }
+}

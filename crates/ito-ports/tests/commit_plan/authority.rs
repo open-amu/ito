@@ -1,0 +1,156 @@
+//! A valid proposal still requires one of the permitted transaction entry points.
+
+use ito_domain::{
+    Attempt, Binding, BindingId, CreateAttempt, CreateOutcome, CreateRejection, NonExecution,
+    NonExecutionProof, RejectionCode, RequestId, Task, TransitionError,
+};
+use ito_ports::{
+    acceptance::{Assignment, Create, Pause, Resume},
+    store::{CommitPlan, WriteAuthority, WriteAuthority::*},
+};
+
+use super::{remove, snapshot};
+
+fn check(plan: &CommitPlan, allowed: &[WriteAuthority], lookup: Option<CreateAttempt>) {
+    for entry in [
+        Acceptance,
+        Delivery,
+        Inventory,
+        ControlReply,
+        BackupActivation,
+        RestoreSurvey,
+        Release,
+    ] {
+        assert_eq!(
+            plan.write().authorized_by(entry),
+            allowed.contains(&entry),
+            "{entry:?} for {:?}",
+            plan.write()
+        );
+    }
+    assert_eq!(plan.inventory_attempt(), lookup);
+}
+
+fn writer(task: &Task) -> Binding {
+    Binding {
+        attempt: CreateAttempt {
+            execution: task.execution(),
+            number: Attempt::new(1).expect("first"),
+        },
+        id: BindingId::new(9).expect("binding"),
+    }
+}
+
+#[test]
+fn every_intent_change_requires_scoped_acceptance() -> Result<(), TransitionError> {
+    let task = snapshot(1);
+    let owner = task.execution();
+    let create = CommitPlan::create(
+        Create {
+            request: RequestId::new(1).expect("request"),
+            download: task.download(),
+        },
+        Assignment {
+            task: owner.task,
+            execution: owner.id,
+            session: owner.session,
+        },
+    );
+    let pause = CommitPlan::pause(
+        &task,
+        Pause {
+            request: RequestId::new(2).expect("request"),
+            task: owner.task,
+            expected: task.control_version(),
+        },
+    )?;
+    let resume = CommitPlan::resume(
+        pause.next(),
+        Resume {
+            request: RequestId::new(3).expect("request"),
+            task: owner.task,
+            expected: pause.next().control_version(),
+        },
+    )?;
+    let removal = CommitPlan::remove(&task, remove(&task))?;
+    for plan in [create, pause, resume, removal] {
+        check(&plan, &[Acceptance], None);
+    }
+    Ok(())
+}
+
+#[test]
+fn a_lookup_can_prove_absence_but_cannot_start_a_call() -> Result<(), TransitionError> {
+    let task = snapshot(1);
+    let binding = writer(&task);
+    let attempt = binding.attempt;
+    let sent = CommitPlan::dispatch(&task, attempt)?;
+    let lost = CommitPlan::uncertain(sent.next(), attempt)?;
+    check(&sent, &[Delivery], None);
+    check(&lost, &[Delivery], None);
+    let bound = CommitPlan::bind(lost.next(), binding)?;
+    let rejection = CreateRejection {
+        attempt,
+        reason: RejectionCode::new(7).expect("reason"),
+    };
+    let rejected = CommitPlan::reject(lost.next(), rejection)?;
+    let conflict = CommitPlan::compare_create_outcome(
+        rejected.next(),
+        attempt,
+        CreateOutcome::Bound(binding.id),
+    )?
+    .expect("conflicting writer");
+    for plan in [bound, rejected, conflict] {
+        check(&plan, &[Delivery, Inventory], Some(attempt));
+    }
+    for proof in [
+        NonExecutionProof::CompleteInventory,
+        NonExecutionProof::IdempotencyRecord,
+    ] {
+        let absence = CommitPlan::not_applied(lost.next(), NonExecution { attempt, proof })?;
+        check(&absence, &[Inventory], Some(attempt));
+    }
+    Ok(())
+}
+
+#[test]
+fn a_historical_lookup_uses_the_original_attempt() -> Result<(), TransitionError> {
+    let task = snapshot(1);
+    let binding = writer(&task);
+    let attempt = binding.attempt;
+    let next = CreateAttempt {
+        number: Attempt::new(2).expect("second"),
+        ..attempt
+    };
+    let ready = task
+        .dispatch(attempt)?
+        .mark_uncertain(attempt)?
+        .confirm_non_execution(NonExecution {
+            attempt,
+            proof: NonExecutionProof::CompleteInventory,
+        })?;
+    let historical =
+        CommitPlan::historical_writer(&ready.dispatch(next)?, binding)?.expect("older writer");
+    check(&historical, &[Delivery, Inventory], Some(attempt));
+    assert!(historical.reconciliation_keys().eq([attempt, next]));
+    Ok(())
+}
+
+#[test]
+fn privileged_operations_have_disjoint_entry_points() -> Result<(), TransitionError> {
+    let task = snapshot(1);
+    let hold = CommitPlan::restore_hold(&task)?.expect("first hold");
+    check(&hold, &[BackupActivation], None);
+    let verified = CommitPlan::restore_verified(hold.next(), &[])?;
+    check(&verified, &[RestoreSurvey], None);
+    let removed = CommitPlan::remove(&task, remove(&task))?;
+    check(&CommitPlan::release(removed.next())?, &[Release], None);
+
+    let binding = writer(&task);
+    let bound = CommitPlan::bind(&task.dispatch(binding.attempt)?, binding)?;
+    let paused = CommitPlan::observed_pause(bound.next(), binding, true)?;
+    check(&paused, &[ControlReply], None);
+    let resumed = CommitPlan::observed_pause(paused.next(), binding, false)?;
+    check(&resumed, &[ControlReply], None);
+    Ok(())
+}

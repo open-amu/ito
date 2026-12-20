@@ -12,7 +12,7 @@ fn ignore(db: &Connection, statement: &str) {
 fn rejects_missing_row(db: &Connection, plan: &CommitPlan) {
     let id = plan.next().execution().task;
     let tx = db.unchecked_transaction().expect("transaction");
-    let result = apply(
+    let result = apply_plan(
         &tx,
         plan,
         number(plan.next().revision().get()).expect("sequence"),

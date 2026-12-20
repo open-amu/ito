@@ -2,7 +2,9 @@
 
 mod admission;
 mod allocation;
+mod checked;
 mod event;
+mod host;
 mod receipt;
 mod window;
 
@@ -12,11 +14,14 @@ use ito_domain::{RequestId, Task, TaskId};
 use ito_ports::{
     acceptance::{AcceptanceStore, Admission, Command, Receipt, Request, Scope},
     clock::Clock,
-    store::{CommitPlan, StoreFailure},
+    store::{CommitPlan, StoreFailure, WriteAuthority},
 };
 use rusqlite::Connection;
 
-use crate::{Result, SqliteStore, StoreError, authority, projection};
+use crate::{Result, SqliteStore, authority};
+
+pub(crate) use checked::CheckedWrite;
+pub(crate) use host::{control_reply, release, restore_hold, restore_verified};
 
 impl AcceptanceStore for SqliteStore {
     fn prepare(&self, request: Request) -> std::result::Result<Admission, StoreFailure> {
@@ -77,78 +82,30 @@ fn accept(
         admission::Decision::Replay(receipt) => return Ok(receipt),
         admission::Decision::Fresh(window) => window.expires,
     };
+    let write = CheckedWrite::new(plan, WriteAuthority::Acceptance)?;
     admission::verify(db, request, plan)?;
-    let seq = apply(db, plan)?;
+    let seq = write.apply(db)?;
     let receipt = receipt::save(db, request, plan.next(), seq, expires)?;
     event::append(db, plan, seq)?;
     Ok(receipt)
 }
 
-fn apply(db: &Connection, plan: &CommitPlan) -> Result<i64> {
-    let task = plan.next();
-    let current = projection::task(db, task.execution().task)?;
-    let claim = projection::claim(db, task.download().output)?;
-    if !plan.matches(current.as_ref(), claim) {
-        return Err(StoreError::StalePlan);
-    }
-    if matches!(plan.write(), ito_ports::store::Write::Dispatch(_))
-        && !crate::recovery::can_dispatch(db)?
-    {
-        return Err(StoreError::RecoveryRequired);
-    }
-    let seq = event::reserve(db)?;
-    projection::apply(db, plan, seq)?;
-    Ok(seq)
-}
-
-/// Only backup activation can place a hold. Reuse the same claim check,
-/// revision guard, inventory invalidation and event path as a live transition.
-pub(crate) fn restore_hold(db: &Connection, task: &Task) -> Result<()> {
-    let Some(plan) = CommitPlan::restore_hold(task).map_err(|_| StoreError::OutOfRange)? else {
-        return Ok(());
-    };
-    let seq = apply(db, &plan)?;
-    event::append(db, &plan, seq)
-}
-
-/// Apply backend facts without permitting a caller to bypass command acceptance.
+/// A lease can corroborate evidence about an existing call. It never
+/// authorizes a new delivery or a change to user intent.
 pub(super) fn transition(
     db: &Connection,
     plan: &CommitPlan,
     ticket: Option<crate::InventoryTicket>,
 ) -> Result<()> {
-    use ito_ports::store::Write;
-    match plan.write() {
-        Write::RestoreHold
-        | Write::RestoreVerified
-        | Write::Release
-        | Write::ObservedPause(..)
-        | Write::Create(_)
-        | Write::Pause(_)
-        | Write::Resume(_)
-        | Write::Remove(..) => {
-            return Err(StoreError::InvalidPlan);
+    let write = match ticket {
+        Some(ticket) => {
+            let write = CheckedWrite::new(plan, WriteAuthority::Inventory)?;
+            ticket.validate(db, plan)?;
+            write
         }
-        Write::NotApplied(_) if ticket.is_none() => return Err(StoreError::InvalidPlan),
-        Write::Dispatch(_)
-        | Write::Reconcile(_)
-        | Write::Bind(_)
-        | Write::Reject(_)
-        | Write::NotApplied(_)
-        | Write::Quarantine(_)
-        | Write::HistoricalWriter(..) => {}
-    }
-    if let Some(ticket) = ticket {
-        ticket.validate(db, plan)?;
-    }
-    observe(db, plan)
-}
-
-/// Internal callers establish the separate authority for a lifecycle
-/// observation, release or completed restore survey before writing.
-pub(crate) fn observe(db: &Connection, plan: &CommitPlan) -> Result<()> {
-    let seq = apply(db, plan)?;
-    event::append(db, plan, seq)
+        None => CheckedWrite::new(plan, WriteAuthority::Delivery)?,
+    };
+    write.record(db)
 }
 
 #[cfg(test)]

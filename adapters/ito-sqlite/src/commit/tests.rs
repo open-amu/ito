@@ -1,5 +1,6 @@
 //! Real, isolated profiles with controllable admission and completion boundaries.
 
+mod authority;
 mod completion;
 
 use std::num::NonZeroU32;

@@ -1,5 +1,8 @@
 //! A storage adapter receives a validated proposal and rechecks it against live facts.
 
+#[path = "commit_plan/authority.rs"]
+mod authority;
+
 use ito_domain::{
     Attempt, ControlVersion, CreateAttempt, Download, ExecutionId, InstanceEpoch, InstanceId,
     OutputId, RequestId, Session, SourceId, Task, TaskId, TransitionError,

@@ -3,7 +3,7 @@
 
 use ito_ports::{
     control::{Action, ActionKind, Outcome, Progress, Report},
-    store::{CommitPlan, History},
+    store::History,
 };
 use rusqlite::{Connection, params};
 
@@ -93,11 +93,8 @@ fn resolve(db: &Connection, report: &Report, delivery: Delivery) -> Result<Optio
             Progress::NotApplied
         }
         Outcome::Applied if action.kind != ActionKind::Stop => {
-            let plan =
-                CommitPlan::observed_pause(&task, action.binding, action.kind == ActionKind::Pause)
-                    .map_err(|_| StoreError::Corrupt)?;
             delivery.set_state(db, action, "applied", None)?;
-            commit::observe(db, &plan)?;
+            commit::control_reply(db, &task, action.binding, action.kind == ActionKind::Pause)?;
             Progress::Applied
         }
         Outcome::Applied => {

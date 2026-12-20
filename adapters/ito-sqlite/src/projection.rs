@@ -11,7 +11,7 @@ use ito_domain::{Desired, Task};
 use ito_ports::store::{CommitPlan, Write};
 use rusqlite::{Connection, params};
 
-use crate::{Result, StoreError};
+use crate::{Result, StoreError, commit::CheckedWrite};
 
 pub use inventory::InventoryTicket;
 pub(crate) use inventory::{
@@ -19,7 +19,11 @@ pub(crate) use inventory::{
 };
 pub(crate) use read::{claim, task};
 
-pub(crate) fn apply(db: &Connection, plan: &CommitPlan, sequence: i64) -> Result<()> {
+pub(crate) fn apply(db: &Connection, write: &CheckedWrite<'_>, sequence: i64) -> Result<()> {
+    apply_plan(db, write.plan(), sequence)
+}
+
+fn apply_plan(db: &Connection, plan: &CommitPlan, sequence: i64) -> Result<()> {
     let next = plan.next();
     let Some(previous) = plan.expected() else {
         return create(db, next, sequence);

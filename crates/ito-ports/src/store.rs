@@ -10,7 +10,7 @@ use ito_domain::{
 
 pub use crate::identity::{History, ProfileId, StoreEpoch};
 pub use failure::StoreFailure;
-pub use plan::CommitPlan;
+pub use plan::{CommitPlan, WriteAuthority};
 
 /// Output ownership read in the same snapshot as the task.
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]

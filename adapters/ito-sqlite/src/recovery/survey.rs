@@ -4,10 +4,7 @@
 use std::collections::{HashMap, HashSet};
 
 use ito_domain::{Binding, Session, TaskId};
-use ito_ports::{
-    recovery::{LiveWriter, ProfileInventory},
-    store::CommitPlan,
-};
+use ito_ports::recovery::{LiveWriter, ProfileInventory};
 use rusqlite::{Connection, params};
 
 use crate::{Result, StoreError, commit, projection};
@@ -133,12 +130,8 @@ pub(super) fn clear_holds(db: &Connection, survey: &ProfileInventory) -> Result<
     for raw in ids {
         let id = TaskId::new(raw).ok_or(StoreError::Corrupt)?;
         let task = projection::task(db, id)?.ok_or(StoreError::Corrupt)?;
-        let plan = CommitPlan::restore_verified(
-            &task,
-            paused.get(&id).map(Vec::as_slice).unwrap_or_default(),
-        )
-        .map_err(|_| StoreError::Corrupt)?;
-        commit::observe(db, &plan)?;
+        let observed = paused.get(&id).map(Vec::as_slice).unwrap_or_default();
+        commit::restore_verified(db, &task, observed)?;
     }
     Ok(())
 }

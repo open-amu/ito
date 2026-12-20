@@ -1,5 +1,6 @@
 //! Immutable snapshot preconditions and atomic obligations shared by all plans.
 
+mod authority;
 mod commands;
 mod creation;
 mod lifecycle;
@@ -7,6 +8,8 @@ mod lifecycle;
 use ito_domain::{BindingId, CreateAttempt, Creation, Task};
 
 use super::{Claim, Write};
+
+pub use authority::WriteAuthority;
 
 /// A checked transition paired with the exact snapshot used to compute it.
 ///

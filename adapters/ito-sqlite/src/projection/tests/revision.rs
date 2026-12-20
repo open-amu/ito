@@ -6,7 +6,7 @@ use ito_ports::store::Write;
 fn upgrading_retired_attempts_recovers_dispatch_revisions_without_events() {
     let db = legacy_fixture();
     let create = create_plan();
-    apply(&db, &create, 1).expect("legacy task");
+    apply_plan(&db, &create, 1).expect("legacy task");
     db.execute_batch(
         "INSERT INTO attempts (execution_id, attempt, effect_id, generation, instance_id, instance_epoch, ordinal, was_uncertain)
          VALUES (5, 2, 1, 1, 6, 7, 1, 1);
