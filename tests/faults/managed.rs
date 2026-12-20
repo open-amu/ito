@@ -139,7 +139,10 @@ fn remove_during_create_survives_restart() {
     assert_eq!(uncertain.desired(), Desired::Removed);
     assert_eq!(uncertain.creation(), Creation::Uncertain(attempt.number));
     assert_eq!(uncertain.revision().get(), 4);
-    assert!(matches!(root.writer(&manifest), Err(StoreFailure::Busy)));
+    assert!(matches!(
+        root.write_handle(&manifest),
+        Err(StoreFailure::Busy)
+    ));
     assert_eq!(
         files.create(client.create(12, 21, 30), &targets),
         Err(ServiceError::Planning(PlanError::OutputOccupied))

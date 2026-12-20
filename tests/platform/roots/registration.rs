@@ -9,7 +9,7 @@ use std::{
     thread,
 };
 
-use ito_fs::{Root, Writer};
+use ito_fs::{Root, WriteHandle};
 use ito_ports::{files::FileRoot, store::StoreFailure};
 use tempfile::tempdir;
 
@@ -107,7 +107,7 @@ fn moving_an_ancestor_or_replacing_the_owner_invalidates_live_handles() {
     fs::create_dir_all(&path).expect("nested workspace");
     let root = Root::register(&path, profile(1)).expect("register");
     let manifest = root.prepare(&[payload("item")]).expect("prepare");
-    let mut writer = root.writer(&manifest).expect("writer");
+    let mut writer = root.write_handle(&manifest).expect("writer");
     let moved = parent.path().join("moved");
     fs::rename(&intermediate, &moved).expect("move ancestor");
     fs::create_dir_all(&path).expect("replacement");
@@ -123,17 +123,17 @@ fn a_copied_seal_cannot_authorize_a_different_root_or_an_external_writer() {
     let (temp, root) = registered();
     let other = tempdir().expect("unowned");
     let manifest = root.prepare(&[payload("item")]).expect("prepare");
-    assert!(Writer::attach(other.path(), profile(1), &manifest).is_err());
+    assert!(WriteHandle::attach(other.path(), profile(1), &manifest).is_err());
     assert_eq!(fs::read_dir(other.path()).expect("still empty").count(), 0);
     let seal = temp.path().join(".ito-owner");
     fs::copy(&seal, other.path().join(".ito-owner")).expect("copy");
     assert!(Root::register(other.path(), profile(1)).is_err());
-    assert!(Writer::attach(temp.path(), profile(2), &manifest).is_err());
+    assert!(WriteHandle::attach(temp.path(), profile(2), &manifest).is_err());
     let old = temp.path().join("old");
     fs::rename(&seal, &old).expect("detach");
     fs::copy(&old, &seal).expect("replacement");
     assert!(root.identity().is_err());
-    assert!(root.writer(&manifest).is_err());
+    assert!(root.write_handle(&manifest).is_err());
 }
 
 #[test]

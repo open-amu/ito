@@ -18,12 +18,12 @@ use crate::{
 /// handles. Drop cancels the lease without reporting flush errors. Prefer
 /// explicit close on a normal stop.
 #[must_use]
-pub struct Writer {
+pub struct WriteHandle {
     files: Vec<(Artifact, File)>,
     container: Container,
 }
 
-impl Writer {
+impl WriteHandle {
     /// Reopen a host-authorized manifest in an independent driver process.
     /// Requires an existing profile seal and custody of the exact objects.
     /// The caller must check durable dispatch authority before handing off.

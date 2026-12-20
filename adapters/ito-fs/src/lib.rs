@@ -1,19 +1,19 @@
 //! Managed files are reachable only through verified directory handles.
-//! Writer and reader handles retain their locks until the last user closes.
+//! Write and read handles retain their locks until the last user closes.
 //!
-//! A driver can consume an authorized writer, but cannot construct or
+//! A driver can consume an authorized write handle, but cannot construct or
 //! reassemble one from unverified components.
 //!
 //! ```
-//! use ito_fs::Writer;
-//! fn accept(writer: Writer) {
-//!     let _lease: Writer = writer;
+//! use ito_fs::WriteHandle;
+//! fn accept(handle: WriteHandle) {
+//!     let _lease: WriteHandle = handle;
 //! }
 //! ```
 //! ```compile_fail
-//! use ito_fs::Writer;
-//! fn accept(writer: Writer) {
-//!     let _lease: Writer = Writer { ..writer };
+//! use ito_fs::WriteHandle;
+//! fn accept(handle: WriteHandle) {
+//!     let _lease: WriteHandle = WriteHandle { ..handle };
 //! }
 //! ```
 #![forbid(unsafe_code)]
@@ -25,8 +25,8 @@ mod object;
 mod reader;
 mod root;
 mod stamp;
-mod writer;
+mod write_handle;
 
 type Result<T> = std::result::Result<T, ito_ports::store::StoreFailure>;
 
-pub use {container::Drain, reader::Reader, root::Root, writer::Writer};
+pub use {container::Drain, reader::Reader, root::Root, write_handle::WriteHandle};

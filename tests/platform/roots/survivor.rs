@@ -11,7 +11,7 @@ use std::{
     time::Duration,
 };
 
-use ito_fs::{Root, Writer};
+use ito_fs::{Root, WriteHandle};
 use ito_ports::{
     files::{Artifact, FileIdentity, FileRoot, Manifest},
     store::StoreFailure,
@@ -52,7 +52,10 @@ fn a_surviving_driver_excludes_a_replacement_after_host_death() {
         Some(StoreFailure::Unauthorized)
     );
     let restarted = Root::register(&path, profile(1)).expect("replacement host");
-    assert_eq!(restarted.writer(&manifest).err(), Some(StoreFailure::Busy));
+    assert_eq!(
+        restarted.write_handle(&manifest).err(),
+        Some(StoreFailure::Busy)
+    );
     assert_eq!(restarted.drain(&manifest).err(), Some(StoreFailure::Busy));
     let mut bytes = Vec::new();
     restarted
@@ -66,7 +69,7 @@ fn a_surviving_driver_excludes_a_replacement_after_host_death() {
         .drain(&manifest)
         .expect("process locks released")
         .close();
-    let mut next = restarted.writer(&manifest).expect("replacement");
+    let mut next = restarted.write_handle(&manifest).expect("replacement");
     next.write_all(0, b"+next").expect("append");
     next.close().expect("sync");
     assert_eq!(
@@ -105,7 +108,7 @@ fn run_child(role: &str) {
                     identity: object("ITO_TEST_ROOT_VIDEO"),
                 }],
             };
-            let mut writer = Writer::attach(path, profile(1), &manifest).expect("driver");
+            let mut writer = WriteHandle::attach(path, profile(1), &manifest).expect("driver");
             writer.write_all(0, b"survivor").expect("before restart");
             wait_for_kill();
         }

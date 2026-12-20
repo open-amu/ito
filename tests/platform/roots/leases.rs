@@ -3,7 +3,7 @@
 
 use std::io::Read;
 
-use ito_fs::{Root, Writer};
+use ito_fs::{Root, WriteHandle};
 use ito_ports::{
     files::{FileKind, FileRoot, Target},
     store::StoreFailure,
@@ -17,10 +17,10 @@ fn drain_requires_every_reader_and_writer_and_excludes_new_leases() {
     let manifest = root
         .prepare(&[payload("a"), payload("b")])
         .expect("prepare");
-    let mut writer = root.writer(&manifest).expect("writer");
+    let mut writer = root.write_handle(&manifest).expect("writer");
     let first = root.reader(&manifest, 0).expect("first reader");
     let mut second = root.reader(&manifest, 1).expect("second reader");
-    assert_eq!(root.writer(&manifest).err(), Some(StoreFailure::Busy));
+    assert_eq!(root.write_handle(&manifest).err(), Some(StoreFailure::Busy));
     assert_eq!(root.drain(&manifest).err(), Some(StoreFailure::Busy));
     assert_eq!(writer.write_all(2, b"bad"), Err(StoreFailure::OutOfRange));
     writer.write_all(1, b"written").expect("payload");
@@ -41,10 +41,13 @@ fn drain_requires_every_reader_and_writer_and_excludes_new_leases() {
         restarted.reader(&manifest, 0).err(),
         Some(StoreFailure::Busy)
     );
-    assert_eq!(restarted.writer(&manifest).err(), Some(StoreFailure::Busy));
+    assert_eq!(
+        restarted.write_handle(&manifest).err(),
+        Some(StoreFailure::Busy)
+    );
     assert_eq!(restarted.drain(&manifest).err(), Some(StoreFailure::Busy));
     assert_eq!(
-        Writer::attach(temp.path(), profile(1), &manifest).err(),
+        WriteHandle::attach(temp.path(), profile(1), &manifest).err(),
         Some(StoreFailure::Busy)
     );
     drop(proof);
@@ -74,7 +77,7 @@ fn all_auxiliary_files_are_writable_but_only_payload_can_be_leased() {
         },
     ];
     let manifest = root.prepare(&targets).expect("all outputs");
-    let mut writer = root.writer(&manifest).expect("exclusive group");
+    let mut writer = root.write_handle(&manifest).expect("exclusive group");
     for index in 0..targets.len() {
         writer.write_all(index, b"valid").expect("write target");
     }
@@ -96,12 +99,12 @@ fn all_auxiliary_files_are_writable_but_only_payload_can_be_leased() {
 fn a_surviving_writer_blocks_reopen_of_its_group_but_allows_independent_work() {
     let (temp, root) = registered();
     let original = root.prepare(&[payload("same")]).expect("first group");
-    let mut writer = root.writer(&original).expect("writer");
+    let mut writer = root.write_handle(&original).expect("writer");
     drop(root);
     let next = Root::register(temp.path(), profile(1)).expect("same profile");
     let unrelated = next.prepare(&[payload("same")]).expect("new group");
-    let mut other = next.writer(&unrelated).expect("different group");
-    assert_eq!(next.writer(&original).err(), Some(StoreFailure::Busy));
+    let mut other = next.write_handle(&unrelated).expect("different group");
+    assert_eq!(next.write_handle(&original).err(), Some(StoreFailure::Busy));
     assert_eq!(next.drain(&original).err(), Some(StoreFailure::Busy));
     writer.write_all(0, b"a").expect("original");
     other.write_all(0, b"b").expect("independent");
@@ -128,14 +131,14 @@ fn a_manifest_cannot_reorder_or_omit_files_or_relabel_them_as_payload() {
     let mut forged = manifest.clone();
     forged.artifacts[1].target.kind = FileKind::Payload;
     assert!(root.reader(&forged, 1).is_err());
-    assert!(root.writer(&forged).is_err());
+    assert!(root.write_handle(&forged).is_err());
     let mut reordered = manifest.clone();
     reordered.artifacts.swap(0, 1);
     assert!(root.reader(&reordered, 1).is_err());
-    assert!(root.writer(&reordered).is_err());
+    assert!(root.write_handle(&reordered).is_err());
     let mut partial = manifest.clone();
     partial.artifacts.pop();
-    assert!(root.writer(&partial).is_err());
+    assert!(root.write_handle(&partial).is_err());
     assert!(root.drain(&partial).is_err());
     root.drain(&manifest).expect("intact group").close();
 }

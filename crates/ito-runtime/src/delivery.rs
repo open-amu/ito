@@ -63,7 +63,7 @@ where
     ) -> Result<CreateAttempt, WorkerError>
     where
         S: FileStore,
-        R::Driver: ManagedDriver<F::Writer>,
+        R::Driver: ManagedDriver<F::WriteHandle>,
     {
         self.issue(task, |driver, attempt, download, plan, permit| {
             let bytes = group_bytes(self.store.target_count(self.history, task)?)?;
@@ -71,8 +71,8 @@ where
             let manifest = self.store.manifest(self.history, task)?;
             let lease = WriteLease::acquire(root, manifest)?;
             self.store.dispatch_files(self.history, plan, &lease)?;
-            let (manifest, writer) = lease.into_writer();
-            Ok(driver.create_files(attempt, download, &manifest, writer))
+            let (manifest, handle) = lease.into_handle();
+            Ok(driver.create_files(attempt, download, &manifest, handle))
         })
     }
 

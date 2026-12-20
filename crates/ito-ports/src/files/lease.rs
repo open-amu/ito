@@ -27,34 +27,34 @@ use alloc::sync::Arc;
 #[must_use]
 pub struct WriteLease<F: FileRoot> {
     manifest: Manifest,
-    writer: F::Writer,
+    handle: F::WriteHandle,
     profile: ProfileId,
 }
 
 impl<F: FileRoot> WriteLease<F> {
     /// Pin without writing. The store must still authorize the call.
     pub fn acquire(root: &F, manifest: Manifest) -> Result<Self, StoreFailure> {
-        let writer = root.writer(&manifest)?;
+        let handle = root.write_handle(&manifest)?;
         Ok(Self {
             manifest,
-            writer,
+            handle,
             profile: root.profile(),
         })
     }
 
-    /// The immutable inputs the writer verified under this grant.
+    /// The immutable inputs the adapter verified under this grant.
     pub fn verified(&self) -> (ProfileId, &Manifest) {
         (self.profile, &self.manifest)
     }
 
     /// Transfer the live group after commit.
-    pub fn into_writer(self) -> (Manifest, F::Writer) {
-        (self.manifest, self.writer)
+    pub fn into_handle(self) -> (Manifest, F::WriteHandle) {
+        (self.manifest, self.handle)
     }
 }
 
 /// Exclusive, non-cloneable proof. The caller keeps it through the release
-/// transaction. Dropping the proof unlocks the retained files.
+/// transaction. Dropping the proof unlocks the group.
 ///
 /// Once pinned the caller cannot replace the manifest under the guard.
 ///
@@ -80,7 +80,7 @@ pub struct DrainLease<F: FileRoot> {
 }
 
 impl<F: FileRoot> DrainLease<F> {
-    /// An open native writer or reader must cause this operation to fail.
+    /// An open write or read handle must cause this operation to fail.
     pub fn acquire(root: &F, manifest: Manifest) -> Result<Self, StoreFailure> {
         let drain = root.drain(&manifest)?;
         Ok(Self {

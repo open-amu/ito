@@ -100,13 +100,13 @@ pub(super) fn run(path: &Path, managed: bool) {
 }
 
 #[cfg(any(target_os = "linux", target_os = "macos"))]
-impl ito_ports::files::ManagedDriver<ito_fs::Writer> for BlockedCall {
+impl ito_ports::files::ManagedDriver<ito_fs::WriteHandle> for BlockedCall {
     fn create_files(
         &self,
         attempt: CreateAttempt,
         download: Download,
         manifest: &ito_ports::files::Manifest,
-        writer: ito_fs::Writer,
+        writer: ito_fs::WriteHandle,
     ) -> CreateEvidence {
         // The sibling reopens the identical group before acknowledging its
         // first write. A gap cannot grant another attempt in Dispatching.

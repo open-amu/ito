@@ -12,7 +12,7 @@ use ito_ports::{
 };
 
 use crate::{
-    Drain, Reader, Result, Writer, manifest,
+    Drain, Reader, Result, WriteHandle, manifest,
     object::{check_private, identity},
     stamp,
 };
@@ -81,7 +81,7 @@ impl Anchor {
 }
 
 impl FileRoot for Root {
-    type Writer = Writer;
+    type WriteHandle = WriteHandle;
     type Reader = Reader;
     type Drain = Drain;
 
@@ -97,8 +97,8 @@ impl FileRoot for Root {
         manifest::prepare(&self.anchor, targets)
     }
 
-    fn writer(&self, manifest: &Manifest) -> Result<Writer> {
-        Writer::open(Arc::clone(&self.anchor), manifest)
+    fn write_handle(&self, manifest: &Manifest) -> Result<WriteHandle> {
+        WriteHandle::open(Arc::clone(&self.anchor), manifest)
     }
 
     fn reader(&self, manifest: &Manifest, index: usize) -> Result<Reader> {

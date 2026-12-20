@@ -11,7 +11,7 @@ mod leases;
 
 use ito_contracts::{Client, Database, Host, Offline, Totals, managed::targets};
 use ito_domain::{Binding, BindingId, CreateAttempt, Download, Session};
-use ito_fs::{Root, Writer};
+use ito_fs::{Root, WriteHandle};
 use ito_ports::{
     acceptance::{EngineService, Receipt},
     control::{Child, ControlStore, Outcome, Progress, Proposal, Report},
@@ -59,7 +59,7 @@ fn counts(db: &Database) -> (usize, usize, usize) {
 
 struct Driver {
     session: Session,
-    held: Mutex<Option<Writer>>,
+    held: Mutex<Option<WriteHandle>>,
 }
 
 impl Driver {
@@ -92,13 +92,13 @@ impl CreateDriver for Driver {
         panic!("settled")
     }
 }
-impl ManagedDriver<Writer> for Driver {
+impl ManagedDriver<WriteHandle> for Driver {
     fn create_files(
         &self,
         attempt: CreateAttempt,
         _: Download,
         manifest: &Manifest,
-        mut writer: Writer,
+        mut writer: WriteHandle,
     ) -> CreateEvidence {
         assert!(
             manifest

@@ -2,7 +2,7 @@
 //! the writer's lifetime or supply a second authorization.
 
 use ito_contracts::managed;
-use ito_fs::Writer;
+use ito_fs::WriteHandle;
 use ito_ports::store::ProfileId;
 use std::{io, path::Path};
 
@@ -18,7 +18,7 @@ pub(super) fn run(path: &Path) {
     assert_eq!(parts.next(), Some("30"));
     let manifest = managed::decode(parts.next().expect("authorized group"));
     let profile = ProfileId::new(41).expect("fixture profile");
-    let mut writer = Writer::attach(path, profile, &manifest).expect("attach");
+    let mut writer = WriteHandle::attach(path, profile, &manifest).expect("attach");
     for index in 0..2 {
         writer.write_all(index, b"first\n").expect("started");
     }

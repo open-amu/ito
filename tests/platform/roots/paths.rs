@@ -70,7 +70,7 @@ fn distinct_prefixes_are_legal_and_retry_prepares_a_new_empty_group() {
     assert_ne!(first.name, second.name);
     assert_eq!(first.root, second.root);
     assert_eq!(first.name.len(), 32);
-    let mut writer = root.writer(&first).expect("first writer");
+    let mut writer = root.write_handle(&first).expect("first writer");
     writer.write_all(1, b"first").expect("write");
     writer.close().expect("close");
     for (file, other) in first.artifacts.iter().zip(&second.artifacts) {
@@ -85,7 +85,7 @@ fn distinct_prefixes_are_legal_and_retry_prepares_a_new_empty_group() {
 fn symlink_swaps_at_every_depth_and_hard_links_invalidate_existing_leases() {
     let (temp, root) = registered();
     let manifest = root.prepare(&[payload("dir/data")]).expect("prepare");
-    let mut writer = root.writer(&manifest).expect("writer");
+    let mut writer = root.write_handle(&manifest).expect("writer");
     let mut reader = root.reader(&manifest, 0).expect("reader");
     let outside = tempdir().expect("unmanaged");
     let external = outside.path().join("data");
@@ -112,7 +112,7 @@ fn symlink_swaps_at_every_depth_and_hard_links_invalidate_existing_leases() {
     assert!(writer.write_all(0, b"never").is_err());
     assert!(reader.read(&mut [0; 8]).is_err());
     drop((writer, reader));
-    assert!(root.writer(&manifest).is_err());
+    assert!(root.write_handle(&manifest).is_err());
     assert!(root.drain(&manifest).is_err());
     assert_eq!(fs::read(&alias).expect("untouched"), b"");
     assert_eq!(fs::read(&external).expect("external untouched"), b"private");
@@ -129,14 +129,14 @@ fn replacing_one_file_rejects_the_entire_group_and_releases_earlier_locks() {
     let last = container.join("b");
     fs::rename(&last, &saved).expect("detach second file");
     fs::write(&last, b"replacement").expect("new object");
-    assert!(root.writer(&manifest).is_err());
+    assert!(root.write_handle(&manifest).is_err());
     assert!(root.drain(&manifest).is_err());
     assert_eq!(fs::read(&last).expect("untouched"), b"replacement");
     fs::rename(&saved, &last).expect("restore second file");
     root.drain(&manifest)
         .expect("earlier locks released")
         .close();
-    root.writer(&manifest)
+    root.write_handle(&manifest)
         .expect("group restored")
         .close()
         .expect("sync");
@@ -155,7 +155,7 @@ fn forged_keys_paths_and_objects_never_grant_handles() {
             3 => forged.name = "../".into(),
             _ => forged.container.device ^= 1,
         }
-        assert!(root.writer(&forged).is_err());
+        assert!(root.write_handle(&forged).is_err());
         assert!(root.reader(&forged, 0).is_err());
         assert!(root.drain(&forged).is_err());
     }
@@ -174,7 +174,7 @@ fn matching_device_and_inode_alone_do_not_prove_a_replacement_was_authorized() {
     let metadata = fs::metadata(&path).expect("object number");
     manifest.artifacts[0].identity.inode = metadata.ino();
     assert!(root.reader(&manifest, 0).is_err());
-    assert!(root.writer(&manifest).is_err());
+    assert!(root.write_handle(&manifest).is_err());
     assert!(root.drain(&manifest).is_err());
     assert_eq!(fs::read(path).expect("untouched"), b"unrelated");
 }

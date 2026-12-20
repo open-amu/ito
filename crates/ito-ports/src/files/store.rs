@@ -11,7 +11,7 @@ use crate::{
     store::{CommitPlan, History, StoreFailure},
 };
 
-/// A trusted adapter must keep the entire writer alive until all children
+/// A trusted adapter must keep the write handle alive until all children
 /// stop, flush and detach. Never reopen a target using an unchecked path.
 pub trait ManagedDriver<W>: CreateDriver {
     /// Invoked once, only after the exact manifest and attempt commit.
@@ -20,7 +20,7 @@ pub trait ManagedDriver<W>: CreateDriver {
         attempt: CreateAttempt,
         download: Download,
         manifest: &Manifest,
-        writer: W,
+        handle: W,
     ) -> CreateEvidence;
 }
 
