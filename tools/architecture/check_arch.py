@@ -150,7 +150,10 @@ def check_metadata(policy, data):
                         f"{edge}: local dependency outside workspace")
                 continue
             require(target in policy, f"{edge}: unknown internal dependency")
-            require(target in policy[crate], f"{edge}: forbidden dependency")
+            # A dev dependency may enable features on the same local package.
+            # It adds no cross-crate edge, but must still match the member path.
+            self_dev = target == crate and dep.get("kind") == "dev"
+            require(self_dev or target in policy[crate], f"{edge}: forbidden dependency")
             require(target in members, f"{edge}: internal dependency outside workspace")
             require(dep.get("source") is None and dep.get("path"),
                     f"{edge}: internal dependency must use a workspace path")
@@ -192,6 +195,10 @@ def self_test():
         (policy, metadata([], [dict(e, rename="helper", optional=True, target="cfg(unix)")]), "forbidden"),
         (policy, metadata([], [dict(e, kind="dev")]), "forbidden"),
         (policy, metadata([], [dict(e, kind="build")]), "forbidden"),
+        (policy, metadata([e]), "forbidden"),
+        (policy, metadata([dict(e, kind="build")]), "forbidden"),
+        (policy, metadata([dict(e, kind="dev", path="/other/engine")]), "wrong package path"),
+        (policy, metadata([dict(e, kind="dev", rename="ito_domain")]), "shadows"),
         (policy, metadata([{"name": "ito-unknown"}]), "unknown internal"),
         (policy, metadata([dict(d, source="registry+example")]), "workspace path"),
         (policy, metadata([dict(d, path="/other/domain")]), "wrong package path"),

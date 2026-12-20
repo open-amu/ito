@@ -117,6 +117,24 @@ class CargoArchitectureTests(unittest.TestCase):
             self.assertEqual(result.returncode, 0, result.stderr)
             self.assertIn("workspace (2 members, 1 internal declarations)", result.stdout)
 
+    def test_dev_dependency_can_enable_features_on_the_same_package(self):
+        with workspace(domain=(
+            '[features]\ntest_support = []\n'
+            '[dev-dependencies]\nito-domain = { path = ".", features = ["test_support"] }'
+        )) as root:
+            (root / "ito-domain/src/lib.rs").write_text(
+                '#[cfg(feature = "test_support")] pub fn example() {}\n'
+                '#[test] fn self_dev() { ito_domain::example(); }', encoding="utf-8")
+            output = cargo(root, "test", "-p", "ito-domain", "--lib", "self_dev")
+            self.assertIn("1 passed", output)
+            result = check_workspace(root)
+            self.assertEqual(result.returncode, 0, result.stderr)
+
+    def test_dev_dependency_cannot_use_a_registry_copy_of_itself(self):
+        with workspace(domain='[dev-dependencies]\nito-domain = "0.1"') as root:
+            vendor_registry(root, {"ito-domain": ""})
+            self.assert_rejected(check_workspace(root), "internal dependency must use a workspace path")
+
     def test_reverse_dependencies(self):
         direct = 'ito-engine = { path = "../ito-engine" }'
         alias = 'planner = { package = "ito-engine", path = "../ito-engine" }'
