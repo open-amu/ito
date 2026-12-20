@@ -1,10 +1,13 @@
 //! Serialize one binding's controls. Only a new, durably authorized action
 //! may reach the driver. An unresolved delivery permits inspection alone.
 
+#[cfg(test)]
+mod tests;
+
 use ito_domain::Binding;
 use ito_engine::control::{Work, plan_control};
 use ito_ports::{
-    control::{Action, ControlDriver, ControlStore, Outcome, Progress, Report},
+    control::{Action, Child, ControlDriver, ControlStore, Outcome, Progress, Report},
     session::DriverResolver,
     store::{History, StoreFailure},
 };
@@ -49,8 +52,7 @@ where
                 // An interrupted lookup is already eligible for another inspection.
                 let _permit = self.scheduler.inspection(session.instance)?;
                 let driver = resolve(self.drivers, session)?;
-                let reply = driver.inspect_control(action);
-                self.check_report(&reply)?;
+                let reply = self.bounded_report(driver.inspect_control(action))?;
                 return Ok(self.store.finish_control(self.history, action, reply)?);
             }
             Work::Dispatch(proposal) => {
@@ -63,10 +65,9 @@ where
                 )
             }
         };
-        let reply = driver.control(action);
         let result = self
-            .check_report(&reply)
-            .and_then(|()| self.store.finish_control(self.history, action, reply));
+            .bounded_report(driver.control(action))
+            .and_then(|reply| self.store.finish_control(self.history, action, reply));
         if let Err(error) = result
             && needs_inspection_retry(error)
         {
@@ -78,7 +79,7 @@ where
     /// Correlate a late control notification without granting a new delivery.
     pub fn observe(&self, report: Report) -> Result<Progress, WorkerError> {
         let _permit = self.scheduler.notification()?;
-        self.check_report(&report)?;
+        let report = self.bounded_report(report)?;
         Ok(self.store.record_control(self.history, report)?)
     }
 
@@ -108,18 +109,27 @@ where
             })
     }
 
-    fn check_report(&self, report: &Report) -> Result<(), StoreFailure> {
-        match &report.outcome {
-            Outcome::Stopping(children)
-                if children.capacity() > self.scheduler.stop_child_limit() =>
-            {
-                Err(StoreFailure::Busy)
+    fn bounded_report(&self, mut report: Report) -> Result<Report, StoreFailure> {
+        match &mut report.outcome {
+            Outcome::Stopping(children) => {
+                fit_children(children, self.scheduler.stop_child_limit())?
             }
-            Outcome::Stopping(_) | Outcome::Applied | Outcome::NotApplied | Outcome::Unknown => {
-                Ok(())
-            }
+            Outcome::Applied | Outcome::NotApplied | Outcome::Unknown => {}
         }
+        Ok(report)
     }
+}
+
+// A driver's allocation policy cannot change the inventory or carry more
+// bytes into the store than the permit covers.
+fn fit_children(children: &mut Vec<Child>, limit: usize) -> Result<(), StoreFailure> {
+    if children.len() > limit {
+        return Err(StoreFailure::Busy);
+    }
+    if children.capacity() > limit {
+        *children = std::mem::take(children).into_boxed_slice().into_vec();
+    }
+    Ok(())
 }
 
 // A mismatched reply already scheduled inspection. A mismatched binding

@@ -18,6 +18,7 @@ use super::{Capacity, scheduler};
 
 struct Stop {
     session: Session,
+    count: usize,
     extra: usize,
     sent: Cell<Option<Action>>,
 }
@@ -28,15 +29,18 @@ impl DriverSession for Stop {
     }
 }
 
-fn drained(action: Action, extra: usize) -> Report {
-    let mut children = Vec::with_capacity(1 + extra);
-    children.push(Child {
-        lifetime: action.binding.id,
-        native: NonZeroU64::MIN,
-        stopped: true,
-        closed: true,
-        detached: true,
-    });
+fn drained(action: Action, count: usize, extra: usize) -> Report {
+    let mut children = Vec::with_capacity(count + extra);
+    for number in 1..=count {
+        let value = u64::try_from(number).expect("small inventory");
+        children.push(Child {
+            lifetime: BindingId::new(value).expect("lifetime"),
+            native: NonZeroU64::new(value).expect("native"),
+            stopped: true,
+            closed: true,
+            detached: true,
+        });
+    }
     Report {
         action,
         outcome: Outcome::Stopping(children),
@@ -47,12 +51,12 @@ impl ControlDriver for Stop {
     fn control(&self, action: Action) -> Report {
         assert_eq!(action.kind, ActionKind::Stop);
         assert_eq!(self.sent.replace(Some(action)), None);
-        drained(action, self.extra)
+        drained(action, self.count, self.extra)
     }
 
     fn inspect_control(&self, action: Action) -> Report {
         assert_eq!(self.sent.get(), Some(action));
-        drained(action, 0)
+        drained(action, 1, self.extra)
     }
 }
 
@@ -97,7 +101,8 @@ fn the_last_slot_can_remove_then_stop_even_while_an_ordinary_response_is_held() 
     assert_eq!(db.stops(), [9]);
     let backend = Stop {
         session: host.session,
-        extra: scheduler.stop_child_limit() - 1,
+        count: scheduler.stop_child_limit(),
+        extra: 1024,
         sent: Cell::new(None),
     };
     let worker = Controls::new(host.store.as_ref(), host.history, &backend, &scheduler);
@@ -116,7 +121,7 @@ fn the_last_slot_can_remove_then_stop_even_while_an_ordinary_response_is_held() 
 }
 
 #[test]
-fn an_oversized_stop_allocation_preserves_the_claim_until_bounded_inspection() {
+fn too_many_children_preserve_the_claim_until_inspection_even_with_spare_capacity() {
     let db = Database::temporary();
     let host = db.create();
     let client = host.client(1);
@@ -129,7 +134,8 @@ fn an_oversized_stop_allocation_preserves_the_claim_until_bounded_inspection() {
     let scheduler = scheduler(2, 4096, 1);
     let backend = Stop {
         session: host.session,
-        extra: scheduler.stop_child_limit(),
+        count: scheduler.stop_child_limit() + 1,
+        extra: 1024,
         sent: Cell::new(None),
     };
     let worker = Controls::new(host.store.as_ref(), host.history, &backend, &scheduler);
@@ -144,4 +150,37 @@ fn an_oversized_stop_allocation_preserves_the_claim_until_bounded_inspection() {
     assert_eq!(worker.drive(binding), Ok(Progress::Drained));
     assert_eq!(host.recovery(&Offline).release(task), Ok(true));
     assert_eq!(db.totals().claims, 0);
+}
+
+#[test]
+fn a_late_stop_uses_the_same_child_count_limit_as_dispatch_and_inspection() {
+    let db = Database::temporary();
+    let host = db.create();
+    let client = host.client(1);
+    let binding = active(&host, client);
+    let task = binding.attempt.execution.task;
+    let control_version = host.snapshot(client.scope, task).control_version();
+    host.service
+        .submit(client.remove(2, task, control_version))
+        .expect("remove");
+    let scheduler = scheduler(2, 4096, 1);
+    let count = scheduler.stop_child_limit() + 1;
+    let backend = Stop {
+        session: host.session,
+        count,
+        extra: 0,
+        sent: Cell::new(None),
+    };
+    let worker = Controls::new(host.store.as_ref(), host.history, &backend, &scheduler);
+    let busy = Err(WorkerError::Storage(StoreFailure::Busy));
+    assert_eq!(worker.drive(binding), busy);
+    let action = backend.sent.get().expect("sent once");
+    assert_eq!(worker.observe(drained(action, count, 0)), busy);
+    assert_eq!(host.recovery(&Offline).release(task), Ok(false));
+    assert_eq!(
+        worker.observe(drained(action, 1, 1024)),
+        Ok(Progress::Drained)
+    );
+    assert_eq!(host.recovery(&Offline).release(task), Ok(true));
+    assert_eq!(scheduler.usage(), Ok(Capacity::default()));
 }

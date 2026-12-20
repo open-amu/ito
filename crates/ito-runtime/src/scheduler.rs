@@ -114,8 +114,8 @@ impl Scheduler {
         self.acquire(lane, self.0.limits.control_bytes(), Some(instance))
     }
 
-    /// Maximum child vector capacity of one stop report, including spare
-    /// capacity. Configure drivers before starting work. At desktop defaults
+    /// Maximum number of child lifetimes in one stop report. Excess spare
+    /// capacity is discarded before storage handoff. At desktop defaults
     /// a full action and response use at most 8 KiB of the 512 KiB reserve.
     pub fn stop_child_limit(&self) -> usize {
         (self.0.limits.control_bytes() - CONTROL_HEADER) / size_of::<Child>()
