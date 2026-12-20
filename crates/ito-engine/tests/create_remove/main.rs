@@ -38,14 +38,14 @@ fn removal_wins_and_invalidates_the_queued_create() {
 }
 
 #[test]
-fn dispatch_wins_even_though_neither_version_changed() {
+fn dispatch_invalidates_a_pending_removal_without_changing_control_version() {
     let case = Scenario::create();
     let stale = plan_remove(case.remove, Some(&case.ready)).expect("not yet dispatched");
     let dispatch = case.dispatch();
     let sent = dispatch.next();
     let claim = Claim::held_by(sent);
     assert_eq!(sent.control_version(), case.ready.control_version());
-    assert_eq!(sent.revision(), case.ready.revision());
+    assert_eq!(sent.revision().get(), case.ready.revision().get() + 1);
     assert!(!stale.matches(Some(sent), claim));
 
     let remove = plan_remove(case.remove, Some(sent)).expect("remove in flight");
@@ -76,7 +76,7 @@ fn dispatch_wins_even_though_neither_version_changed() {
     let final_task = late.next();
     assert_eq!(final_task.desired(), Desired::Removed);
     assert_eq!(final_task.control_version().get(), 2);
-    assert_eq!(final_task.revision().get(), 3);
+    assert_eq!(final_task.revision().get(), 4);
     assert_eq!(reconcile_create(final_task, evidence), Ok(None));
 
     let after_bind = plan_remove(case.remove, Some(bind.next())).expect("remove known binding");
@@ -112,4 +112,23 @@ fn timeout_and_removal_share_one_lookup_regardless_of_order() {
         Write::Bind(BindingAction::Stop(case.binding.id))
     );
     assert_eq!(late.write().reconciliation_key(), None);
+}
+
+#[test]
+fn removal_compares_delivery_facts_even_when_both_versions_match() {
+    let case = Scenario::create();
+    let dispatch = case.dispatch();
+    let sent = dispatch.next();
+    let lost = observe(sent, CreateEvidence::OutcomeUnknown(case.binding.attempt));
+    let bound = observe(sent, CreateEvidence::Bound(case.binding));
+    let remove = plan_remove(case.remove, Some(lost.next())).expect("remove after loss");
+
+    assert_eq!(
+        lost.next().control_version(),
+        bound.next().control_version()
+    );
+    assert_eq!(lost.next().revision(), bound.next().revision());
+    let claim = Claim::held_by(sent);
+    assert!(remove.matches(Some(lost.next()), claim));
+    assert!(!remove.matches(Some(bound.next()), claim));
 }

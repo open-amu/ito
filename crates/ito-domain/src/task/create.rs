@@ -26,8 +26,7 @@ pub enum BindingAction {
 }
 
 impl Task {
-    /// Mark the create as dispatched. This is outbox bookkeeping only.
-    /// A stale snapshot must be rejected at commit even if both versions match.
+    /// Advance the projection for dispatch while preserving the control version.
     pub fn dispatch(&self, attempt: CreateAttempt) -> Result<Self, TransitionError> {
         self.check_execution(attempt.execution)?;
         if self.creation != Creation::Ready {
@@ -35,11 +34,11 @@ impl Task {
         }
         Ok(Self {
             creation: Creation::Dispatching(attempt.number),
-            ..self.clone()
+            ..self.next_revision()?
         })
     }
 
-    /// Record a lost response without granting a new delivery.
+    /// Record a lost response as a new revision without granting a new delivery.
     pub fn mark_uncertain(&self, attempt: CreateAttempt) -> Result<Self, TransitionError> {
         self.check_execution(attempt.execution)?;
         if self.creation != Creation::Dispatching(attempt.number) {
@@ -47,7 +46,7 @@ impl Task {
         }
         Ok(Self {
             creation: Creation::Uncertain(attempt.number),
-            ..self.clone()
+            ..self.next_revision()?
         })
     }
 

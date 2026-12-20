@@ -10,7 +10,9 @@ fn a_timeout_can_neither_reopen_creation_nor_undo_a_confirmed_binding() {
     let evidence = binding();
     let timeout = CreateEvidence::OutcomeUnknown(evidence.attempt);
     let confirmed = CreateEvidence::Bound(evidence);
-    let unknown = reconcile_create(&dispatched(), timeout)
+    let initial = ready();
+    let sent = initial.dispatch(evidence.attempt).expect("eligible");
+    let unknown = reconcile_create(&sent, timeout)
         .expect("same attempt")
         .expect("first timeout");
     assert_eq!(unknown.write(), Write::Reconcile(evidence.attempt));
@@ -25,6 +27,17 @@ fn a_timeout_can_neither_reopen_creation_nor_undo_a_confirmed_binding() {
     );
     assert_eq!(reconcile_create(recorded.next(), timeout), Ok(None));
     assert_eq!(reconcile_create(recorded.next(), confirmed), Ok(None));
+
+    for (task, revision) in [
+        (&initial, 1),
+        (&sent, 2),
+        (unknown.next(), 3),
+        (recorded.next(), 4),
+    ] {
+        assert_eq!(task.control_version(), initial.control_version());
+        assert_eq!(task.revision().get(), revision);
+    }
+
     let mut other = evidence;
     other.id = BindingId::new(77).expect("conflicting binding");
     assert_eq!(

@@ -113,7 +113,7 @@ impl CommitPlan {
     }
 
     /// Compare every control fact, including dispatch state and attempt number.
-    /// Dispatch alone does not advance the public revision.
+    /// Matching versions alone do not establish execution identity or ownership.
     pub fn matches(&self, current: Option<&Task>, claim: Claim) -> bool {
         self.expected() == current && self.expected_claim() == claim
     }

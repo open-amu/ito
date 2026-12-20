@@ -73,14 +73,17 @@ fn lost_reply_and_removal_commute_without_allowing_redelivery() {
     assert_eq!(action, BindingAction::Stop(evidence.id));
     assert_eq!(bound.desired(), Desired::Removed);
     assert_eq!(bound.control_version().get(), 2);
-    assert_eq!(bound.revision().get(), 3);
+    assert_eq!(bound.revision().get(), 5);
     assert_eq!(bound.bind(evidence), Err(UnexpectedAttempt));
 
     let (confirmed, action) = sent.bind(evidence).expect("reply before removal");
     assert_eq!(action, BindingAction::Keep(evidence.id));
-    let (same_task, stop) = remove(&confirmed).expect("remove bound task");
+    let (without_loss, stop) = remove(&confirmed).expect("remove bound task");
     assert_eq!(stop, Removal::Stop(evidence.id));
-    assert_eq!(same_task, bound);
+    assert_eq!(without_loss.revision().get(), 4);
+    assert_eq!(without_loss.desired(), bound.desired());
+    assert_eq!(without_loss.creation(), bound.creation());
+    assert_eq!(without_loss.control_version(), bound.control_version());
 }
 
 #[test]
@@ -103,4 +106,22 @@ fn exhausted_control_version_rejects_removal_without_partial_changes() {
     assert_eq!(task.revision(), Revision::INITIAL);
     assert_eq!(task.desired(), Desired::Run);
     assert_eq!(task.creation(), Creation::Ready);
+}
+
+#[test]
+fn delivery_changes_cannot_advance_an_exhausted_projection() {
+    let task = new_task();
+    let attempt = binding(&task).attempt;
+    let sent = task.dispatch(attempt).expect("eligible");
+    let ready = Task {
+        revision: Revision::MAX,
+        ..task
+    };
+    let dispatched = Task {
+        revision: Revision::MAX,
+        ..sent
+    };
+
+    assert_eq!(ready.dispatch(attempt), Err(VersionExhausted));
+    assert_eq!(dispatched.mark_uncertain(attempt), Err(VersionExhausted));
 }

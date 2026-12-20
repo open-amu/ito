@@ -32,16 +32,17 @@ impl Claim {
     }
 }
 
-/// Writes required in the same transaction as the task projection.
+/// Writes required in the same transaction as the task projection and its
+/// revision event. No variant releases an output reservation.
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
 pub enum Write {
     /// Reserve the output and enqueue one pending create, saving receipt and event.
     Create(RequestId),
     /// Save the remove receipt and event, fulfilling the specified obligation atomically.
     Remove(RequestId, Removal),
-    /// Persist dispatch eligibility. Wait for commit before invoking the driver.
+    /// Record dispatch and its revision event. Wait for commit before invoking the driver.
     Dispatch(CreateAttempt),
-    /// Mark the delivery uncertain and retain the reservation until reconciled.
+    /// Mark the delivery uncertain, append its event and retain the reservation.
     Reconcile(CreateAttempt),
     /// Record the verified binding and event, queuing a stop when required.
     Bind(BindingAction),

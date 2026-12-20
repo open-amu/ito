@@ -32,6 +32,8 @@ pub struct Revision(NonZeroU64);
 
 impl Revision {
     pub(crate) const INITIAL: Self = Self(NonZeroU64::MIN);
+    #[cfg(test)]
+    pub(crate) const MAX: Self = Self(NonZeroU64::MAX);
 
     /// Numeric revision for event ordering within this task.
     pub const fn get(self) -> u64 {
@@ -51,6 +53,6 @@ mod tests {
     fn counters_never_wrap_or_accept_zero() {
         assert_eq!(ControlVersion::new(0), None);
         assert_eq!(ControlVersion(NonZeroU64::MAX).next(), None);
-        assert_eq!(Revision(NonZeroU64::MAX).next(), None);
+        assert_eq!(Revision::MAX.next(), None);
     }
 }
