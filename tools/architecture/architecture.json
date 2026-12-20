@@ -1,0 +1,69 @@
+{
+  "ito-domain": [],
+  "ito-ports": [
+    "ito-domain"
+  ],
+  "ito-engine": [
+    "ito-domain",
+    "ito-ports"
+  ],
+  "ito-runtime": [
+    "ito-domain",
+    "ito-ports",
+    "ito-engine"
+  ],
+  "ito-sqlite": [
+    "ito-domain",
+    "ito-ports"
+  ],
+  "ito-fs": [
+    "ito-domain",
+    "ito-ports"
+  ],
+  "ito-lt-sys": [],
+  "ito-aria2-sys": [],
+  "ito-libtorrent": [
+    "ito-domain",
+    "ito-ports",
+    "ito-lt-sys"
+  ],
+  "ito-aria2": [
+    "ito-domain",
+    "ito-ports",
+    "ito-aria2-sys"
+  ],
+  "ito-gopeed": [
+    "ito-domain",
+    "ito-ports"
+  ],
+  "ito-ipc": [
+    "ito-domain",
+    "ito-ports"
+  ],
+  "ito-remote": [
+    "ito-domain",
+    "ito-ports"
+  ],
+  "itod": [
+    "ito-domain",
+    "ito-ports",
+    "ito-runtime",
+    "ito-sqlite",
+    "ito-fs",
+    "ito-libtorrent",
+    "ito-aria2",
+    "ito-gopeed",
+    "ito-ipc",
+    "ito-remote"
+  ],
+  "ito-ffi": [
+    "ito-domain",
+    "ito-ports",
+    "ito-runtime",
+    "ito-sqlite",
+    "ito-fs",
+    "ito-libtorrent",
+    "ito-aria2",
+    "ito-gopeed"
+  ]
+}
