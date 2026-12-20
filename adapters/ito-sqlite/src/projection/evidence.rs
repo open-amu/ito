@@ -71,6 +71,12 @@ pub(super) fn insert(
     let (kind, binding, rejection, proof) = match outcome {
         CreateOutcome::Bound(id) => {
             let binding = number(id.get())?;
+            if db
+                .prepare_cached("SELECT 1 FROM bindings WHERE binding_id=?1")?
+                .exists([binding])?
+            {
+                return Err(StoreError::UnmatchedEvidence);
+            }
             required(db.execute(
                 "INSERT INTO bindings (binding_id, execution_id, attempt, instance_id, instance_epoch)
                  VALUES (?1, ?2, ?3, ?4, ?5)",

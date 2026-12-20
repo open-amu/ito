@@ -17,7 +17,7 @@ use rusqlite::{Connection, OptionalExtension, params};
 
 use crate::{Result, SqliteStore, StoreError, authority, projection, recovery};
 
-pub(crate) use stop::recover;
+pub(crate) use stop::{drained, recover};
 
 fn failure(error: StoreError) -> Failure {
     if matches!(error, StoreError::UnmatchedEvidence) {

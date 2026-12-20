@@ -1,7 +1,11 @@
 //! Apply checked internal transitions without running a driver.
 use ito_domain::{Attempt, Binding, BindingId, CreateAttempt, Task};
 use ito_engine::{plan_dispatch, reconcile_create};
-use ito_ports::{driver::CreateEvidence, store::Claim};
+use ito_ports::{
+    delivery::DeliveryStore,
+    driver::CreateEvidence,
+    store::{Claim, Write},
+};
 
 use crate::Host;
 
@@ -26,8 +30,17 @@ impl Host {
             .expect("correlated")
             .expect("new evidence");
         let expected = plan.next().clone();
+        let ticket = match plan.write() {
+            Write::NotApplied(proof) => Some(
+                self.store
+                    .lease(self.history, proof.attempt)
+                    .expect("lease")
+                    .expect("pending"),
+            ),
+            _ => None,
+        };
         self.store
-            .commit_transition(self.history, plan)
+            .persist(self.history, plan, ticket)
             .expect("persist evidence");
         expected
     }

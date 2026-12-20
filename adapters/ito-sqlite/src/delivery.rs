@@ -1,5 +1,7 @@
 //! Host-only persistence for delivery facts. There is no driver invocation here.
 
+mod worker;
+
 use ito_domain::CreateAttempt;
 use ito_ports::{service::History, store::CommitPlan};
 
@@ -7,11 +9,12 @@ use crate::{InventoryTicket, Result, SqliteStore, authority, commit, projection}
 
 impl SqliteStore {
     /// Persist a dispatch or verified observation against its exact snapshot.
-    /// Command plans must use the scoped acceptance port instead.
+    /// Command plans require scoped acceptance. A non-execution proof
+    /// requires a ticket through [`ito_ports::delivery::DeliveryStore::persist`].
     pub fn commit_transition(&self, history: History, plan: CommitPlan) -> Result<()> {
         self.writer.transact(move |db| {
             authority::check_history(db, history)?;
-            commit::transition(db, &plan)
+            commit::transition(db, &plan, None)
         })
     }
 

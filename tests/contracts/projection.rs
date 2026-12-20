@@ -100,7 +100,11 @@ fn timeout_wakes_an_inventory_suspended_while_the_call_was_in_flight() {
     assert_eq!(changed, 1);
 
     let host = db.reopen();
-    let lost = host.observe(&removed, OutcomeUnknown(attempt));
+    let lost = host.snapshot(client.scope, accepted.task);
+    assert_eq!(
+        lost,
+        removed.mark_uncertain(attempt).expect("recovered on open")
+    );
     let ticket = host
         .store
         .lease_inventory(host.history, attempt)

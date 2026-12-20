@@ -38,6 +38,10 @@ name = "controls"
 path = "contracts/controls.rs"
 
 [[test]]
+name = "delivery"
+path = "contracts/delivery.rs"
+
+[[test]]
 name = "history"
 path = "contracts/history.rs"
 

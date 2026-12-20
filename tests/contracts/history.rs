@@ -59,22 +59,25 @@ fn a_historical_writer_does_not_discard_the_successor_or_either_stop() {
     let host = db.reopen();
     let id = current.execution.task;
     let blocked = host.snapshot(client.scope, id);
-    assert_eq!(blocked, expected);
+    assert_eq!(blocked, expected.mark_uncertain(current).expect("restart"));
     assert!(blocked.is_frozen());
-    assert_eq!(blocked.creation(), Creation::Dispatching(current.number));
+    assert_eq!(blocked.creation(), Creation::Uncertain(current.number));
     assert_eq!(blocked.historical_writers(), &[older]);
     assert_eq!(reconcile_create(&blocked, Bound(older)), Ok(None));
     assert!(lease(&host, older.attempt).is_some());
-    assert_eq!(lease(&host, current), None);
+    assert!(lease(&host, current).is_some());
     let remove = client.remove(11, id, blocked.control_version());
     host.service
         .submit(remove)
         .expect("remove while retry is outstanding");
     assert_eq!(db.stops(), vec![9]);
     let removed = host.snapshot(client.scope, id);
-    let lost = host.observe(&removed, OutcomeUnknown(current));
+    assert_eq!(
+        reconcile_create(&removed, OutcomeUnknown(current)),
+        Ok(None)
+    );
     assert!(lease(&host, current).is_some());
-    let final_task = host.observe(&lost, writer(current, 7));
+    let final_task = host.observe(&removed, writer(current, 7));
     assert_eq!(final_task.desired(), Desired::Removed);
     assert!(final_task.is_frozen());
     host.close();

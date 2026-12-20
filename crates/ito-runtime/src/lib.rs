@@ -6,9 +6,11 @@
 #![forbid(unsafe_code)]
 
 mod clock;
+mod dispatch;
 mod error;
 mod service;
 
 pub use clock::SystemClock;
+pub use dispatch::{DeliveryError, Dispatcher};
 pub use error::ServiceError;
 pub use service::Service;

@@ -1,7 +1,7 @@
 //! Preserve the original stop obligation across lost acknowledgements.
 //! Only complete child evidence can retire the verified parent lifetime.
 
-use ito_domain::Binding;
+use ito_domain::{Binding, Creation, Task};
 use rusqlite::{Connection, OptionalExtension, params};
 
 use super::required;
@@ -97,4 +97,29 @@ pub(crate) fn recover(db: &Connection) -> Result<()> {
         return Err(StoreError::Corrupt);
     }
     Ok(())
+}
+
+/// At release, recheck every lifetime and its sealed manifest under the
+/// same writer transaction that will remove the synthetic claim.
+pub(crate) fn drained(db: &Connection, task: &Task) -> Result<bool> {
+    let count = task.historical_writers().len()
+        + task.quarantined_writers().len()
+        + usize::from(matches!(task.creation(), Creation::Bound(..)));
+    let valid = db.query_row(
+        "SELECT count(*)=?2 AND count(*)=count(a.control_id)
+             AND NOT EXISTS (SELECT 1 FROM control_actions WHERE execution_id=?1
+                             AND state IN ('dispatching','uncertain','stopping'))
+         FROM bindings b LEFT JOIN outbox o ON b.execution_id=o.execution_id
+             AND b.binding_id=o.binding_id AND b.active=0 AND o.kind='stop'
+             AND o.state='confirmed' AND o.result='applied'
+         LEFT JOIN control_actions a ON o.execution_id=a.execution_id
+             AND o.binding_id=a.binding_id AND o.last_attempt=a.stop_attempt AND a.state='drained'
+             AND a.child_count=(SELECT count(*) FROM control_children WHERE control_id=a.control_id)
+             AND NOT EXISTS (SELECT 1 FROM control_children WHERE control_id=a.control_id
+                             AND (stopped=0 OR closed=0 OR detached=0))
+         WHERE b.execution_id=?1",
+        params![task.execution().id.get(), count],
+        |row| row.get(0),
+    )?;
+    Ok(valid)
 }

@@ -112,7 +112,11 @@ pub(crate) fn restore_hold(db: &Connection, task: &Task) -> Result<()> {
 }
 
 /// Apply backend facts without permitting a caller to bypass command acceptance.
-pub(super) fn transition(db: &Connection, plan: &CommitPlan) -> Result<()> {
+pub(super) fn transition(
+    db: &Connection,
+    plan: &CommitPlan,
+    ticket: Option<crate::InventoryTicket>,
+) -> Result<()> {
     use ito_ports::store::Write;
     match plan.write() {
         Write::RestoreHold
@@ -125,6 +129,7 @@ pub(super) fn transition(db: &Connection, plan: &CommitPlan) -> Result<()> {
         | Write::Remove(..) => {
             return Err(StoreError::InvalidPlan);
         }
+        Write::NotApplied(_) if ticket.is_none() => return Err(StoreError::InvalidPlan),
         Write::Dispatch(_)
         | Write::Reconcile(_)
         | Write::Bind(_)
@@ -132,6 +137,9 @@ pub(super) fn transition(db: &Connection, plan: &CommitPlan) -> Result<()> {
         | Write::NotApplied(_)
         | Write::Quarantine(_)
         | Write::HistoricalWriter(..) => {}
+    }
+    if let Some(ticket) = ticket {
+        ticket.validate(db, plan)?;
     }
     observe(db, plan)
 }
