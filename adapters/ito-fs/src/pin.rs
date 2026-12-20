@@ -1,9 +1,10 @@
-//! Keep descriptor identity separate from persistent artifact tokens.
-//! Check the pinned object and the resolved path before each transfer.
+//! A pinned descriptor is the only I/O destination. A path audit detects
+//! drift but cannot make a namespace lookup atomic with the next syscall.
 
 use std::{
     fs::File,
     io::{self, Read, Write},
+    time::{Duration, Instant},
 };
 
 use ito_ports::{files::Artifact, store::StoreFailure};
@@ -14,11 +15,15 @@ use crate::{
     object::{Object, check_identity, identity, lock_error},
 };
 
+const AUDIT_BYTES: usize = 4 * 1024 * 1024;
+const AUDIT_INTERVAL: Duration = Duration::from_millis(250);
+
 pub(super) struct Pin {
     file: File,
     object: Object,
     artifact: Artifact,
     index: usize,
+    audit: Option<(Instant, usize)>,
 }
 
 impl Pin {
@@ -35,6 +40,7 @@ impl Pin {
             file,
             artifact: artifact.clone(),
             index,
+            audit: None,
         })
     }
 
@@ -45,17 +51,37 @@ impl Pin {
         check_identity(&current, self.object)
     }
 
+    // Take the permit first. An error leaves the next operation due for a
+    // complete audit. A single oversized transfer always starts with one.
+    fn before(&mut self, container: &Container, bytes: usize) -> Result<()> {
+        let (start, remaining) = match self.audit.take() {
+            Some((start, remaining))
+                if remaining >= bytes && remaining > 0 && start.elapsed() < AUDIT_INTERVAL =>
+            {
+                check_identity(&self.file, self.object)?;
+                (start, remaining)
+            }
+            _ => {
+                self.verify(container)?;
+                (Instant::now(), AUDIT_BYTES)
+            }
+        };
+        self.audit = Some((start, remaining.saturating_sub(bytes)));
+        Ok(())
+    }
+
     pub(super) fn append(&mut self, container: &Container, bytes: &[u8]) -> Result<()> {
-        self.verify(container)?;
-        self.file
-            .write_all(bytes)
-            .map_err(|_| StoreFailure::OutcomeUnknown)
+        self.before(container, bytes.len())?;
+        self.file.write_all(bytes).map_err(|_| {
+            self.audit = None;
+            StoreFailure::OutcomeUnknown
+        })
     }
 
     pub(super) fn read(&mut self, container: &Container, bytes: &mut [u8]) -> io::Result<usize> {
-        self.verify(container)
+        self.before(container, bytes.len())
             .map_err(|_| io::ErrorKind::PermissionDenied)?;
-        self.file.read(bytes)
+        self.file.read(bytes).inspect_err(|_| self.audit = None)
     }
 
     pub(super) fn sync(&self) -> Result<()> {

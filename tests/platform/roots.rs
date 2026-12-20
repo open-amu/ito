@@ -1,6 +1,8 @@
 //! A concurrent owner must never obtain a writable handle through an alias or nested root.
 #![cfg(any(target_os = "linux", target_os = "macos"))]
 
+#[path = "roots/audit.rs"]
+mod audit;
 #[path = "roots/leases.rs"]
 mod leases;
 #[path = "roots/paths.rs"]
