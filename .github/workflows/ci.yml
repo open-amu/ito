@@ -1,6 +1,9 @@
 name: Engine checks
 
-on: [push, pull_request]
+on:
+  push:
+    branches: [main]
+  pull_request:
 
 permissions:
   contents: read
@@ -11,6 +14,6 @@ jobs:
     steps:
       - uses: actions/checkout@v4
       - name: Install the pinned Rust toolchain
-        run: rustup show active-toolchain
+        run: rustup toolchain install
       - name: Check architecture, build, tests and documentation
         run: ./tools/check.sh
