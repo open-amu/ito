@@ -1,6 +1,7 @@
 //! A notification must identify the exact action, not just a reusable
 //! native number, binding key or request from a prior storage history.
 
+use ito_contracts::Offline;
 use ito_domain::{Attempt, Generation, InstanceEpoch, InstanceId};
 use ito_ports::{
     control::{ActionKind, Pending, Progress},
@@ -30,7 +31,7 @@ fn wrong_keys_are_recorded_separately_and_replayed_reports_are_idempotent() {
     for echoed in wrong.into_iter().chain(wrong) {
         let invalid = report(echoed, Outcome::Stopping(vec![complete(91, 10)]));
         assert_eq!(
-            host.controls.observe(invalid),
+            host.controls(&Offline).observe(invalid),
             Err(WorkerError::UnmatchedReply)
         );
     }
@@ -43,7 +44,10 @@ fn wrong_keys_are_recorded_separately_and_replayed_reports_are_idempotent() {
     assert_eq!(count(&db, "SELECT count(*) FROM control_children"), 0);
     let valid = report(action, Outcome::Stopping(vec![complete(91, 10)]));
     for _ in 0..2 {
-        assert_eq!(host.controls.observe(valid.clone()), Ok(Progress::Drained));
+        assert_eq!(
+            host.controls(&Offline).observe(valid.clone()),
+            Ok(Progress::Drained)
+        );
     }
     assert_eq!(count(&db, "SELECT count(*) FROM control_children"), 1);
 }
@@ -59,7 +63,7 @@ fn a_misdirected_synchronous_answer_only_enables_lookup_for_the_sender() {
         answer: |_, _| panic!("wrong driver called"),
     };
     assert_eq!(
-        host.controls.drive(binding, &driver),
+        host.controls(&driver).drive(binding),
         Err(WorkerError::DriverNotBuilt(host.session))
     );
     assert_eq!(count(&db, "SELECT count(*) FROM control_actions"), 0);
@@ -73,7 +77,7 @@ fn a_misdirected_synchronous_answer_only_enables_lookup_for_the_sender() {
         },
     };
     assert_eq!(
-        host.controls.drive(binding, &driver),
+        host.controls(&driver).drive(binding),
         Err(WorkerError::UnmatchedReply)
     );
     assert!(matches!(
@@ -84,7 +88,7 @@ fn a_misdirected_synchronous_answer_only_enables_lookup_for_the_sender() {
         Some(Pending::Inspect(_))
     ));
     assert_eq!(count(&db, "SELECT count(*) FROM unmatched_controls"), 1);
-    assert_eq!(host.controls.drive(binding, &driver), Ok(Progress::Drained));
+    assert_eq!(host.controls(&driver).drive(binding), Ok(Progress::Drained));
     assert_eq!(
         count(
             &db,
@@ -119,7 +123,7 @@ fn restored_stop_rejects_old_pushes_and_uses_a_fresh_lookup() {
         },
     };
     assert_eq!(
-        restored.controls.drive(binding, &driver),
+        restored.controls(&driver).drive(binding),
         Ok(Progress::Drained)
     );
     assert_eq!(
@@ -137,18 +141,12 @@ fn missing_driver_preserves_pending_calls_and_the_claim() {
     let (db, host, client, binding) = setup();
     remove(&host, client, binding);
     let missing = Err(WorkerError::DriverNotBuilt(host.session));
-    assert_eq!(
-        host.controls.drive(binding, &ito_contracts::Offline),
-        missing
-    );
+    assert_eq!(host.controls(&Offline).drive(binding), missing);
     assert_eq!(count(&db, "SELECT count(*) FROM control_actions"), 0);
     let action = start(&host, binding);
     host.close();
     let host = db.reopen();
-    assert_eq!(
-        host.controls.drive(binding, &ito_contracts::Offline),
-        missing
-    );
+    assert_eq!(host.controls(&Offline).drive(binding), missing);
     let pending = host
         .store
         .control_snapshot(host.history, binding)
@@ -174,7 +172,7 @@ fn unregistered_control_targets_fail_before_a_driver_call_or_reply_record() {
     foreign[2].attempt.execution.task = ito_domain::TaskId::new(12).expect("unknown task");
     for target in foreign {
         assert_eq!(
-            host.controls.drive(target, &driver),
+            host.controls(&driver).drive(target),
             Err(WorkerError::Storage(StoreFailure::UnmatchedBinding))
         );
     }

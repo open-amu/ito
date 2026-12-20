@@ -37,12 +37,12 @@ fn resume_waits_for_pause_reply_and_replay_keeps_the_latest_phase() {
                 session: host.session,
                 answer: |_, _| panic!("overlapping control"),
             };
-            assert_eq!(host.controls.drive(binding, &idle), Ok(Progress::Idle));
+            assert_eq!(host.controls(&idle).drive(binding), Ok(Progress::Idle));
             report(action, Outcome::Unknown)
         },
     };
     assert_eq!(
-        host.controls.drive(binding, &delayed),
+        host.controls(&delayed).drive(binding),
         Ok(Progress::Uncertain)
     );
     let before = host.snapshot(client.scope, id);
@@ -71,12 +71,12 @@ fn resume_waits_for_pause_reply_and_replay_keeps_the_latest_phase() {
             report(action, Outcome::Applied)
         },
     };
-    assert_eq!(host.controls.drive(binding, &driver), Ok(Progress::Applied));
+    assert_eq!(host.controls(&driver).drive(binding), Ok(Progress::Applied));
     let paused = host.snapshot(client.scope, id);
     assert!(paused.writers().all_paused());
     assert_eq!(paused.desired(), Desired::Run);
     assert_eq!(paused.revision().get(), before.revision().get() + 1);
-    assert_eq!(host.controls.drive(binding, &driver), Ok(Progress::Applied));
+    assert_eq!(host.controls(&driver).drive(binding), Ok(Progress::Applied));
     let resumed = host.snapshot(client.scope, id);
     assert!(!resumed.writers().all_paused());
     assert_eq!(resumed.control_version(), before.control_version());
@@ -121,7 +121,7 @@ fn two_schedulers_cannot_both_send_and_a_removed_writer_must_still_stop() {
             report(seen, Outcome::Applied)
         },
     };
-    assert_eq!(host.controls.drive(binding, &lookup), Ok(Progress::Applied));
+    assert_eq!(host.controls(&lookup).drive(binding), Ok(Progress::Applied));
     let latest = host.snapshot(client.scope, id);
     assert_eq!(latest.desired(), Desired::Removed);
     assert!(latest.writers().all_paused());

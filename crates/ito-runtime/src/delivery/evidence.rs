@@ -4,7 +4,7 @@
 use ito_domain::{CreateAttempt, TransitionError};
 use ito_engine::{PlanError, reconcile_create};
 use ito_ports::{
-    delivery::{CreateDriver, CreateEvidence, DeliveryStore},
+    delivery::{CreateDriver, CreateEvidence, DeliveryStore, InventoryRetry},
     session::DriverResolver,
     store::StoreFailure,
 };
@@ -12,7 +12,31 @@ use ito_ports::{
 use super::{Delivery, WorkerError};
 use crate::routing::resolve;
 
-impl<S: DeliveryStore> Delivery<S> {
+// A proof of absence is only meaningful for the exact leased lookup.
+pub(super) fn requires_lease(evidence: CreateEvidence) -> bool {
+    match evidence {
+        CreateEvidence::NotApplied(_) => true,
+        CreateEvidence::Bound(_)
+        | CreateEvidence::Rejected(_)
+        | CreateEvidence::OutcomeUnknown(_) => false,
+    }
+}
+
+// A verified writer still needs attention after a lease or claim is lost.
+fn identifies_writer(evidence: CreateEvidence) -> bool {
+    match evidence {
+        CreateEvidence::Bound(_) => true,
+        CreateEvidence::NotApplied(_)
+        | CreateEvidence::Rejected(_)
+        | CreateEvidence::OutcomeUnknown(_) => false,
+    }
+}
+
+impl<S, R> Delivery<'_, S, R>
+where
+    S: DeliveryStore,
+    R: DriverResolver<Driver: CreateDriver> + ?Sized,
+{
     fn unmatched<T>(&self, evidence: CreateEvidence) -> Result<T, WorkerError> {
         self.store.isolate(self.history, evidence)?;
         Err(WorkerError::UnmatchedEvidence)
@@ -21,7 +45,7 @@ impl<S: DeliveryStore> Delivery<S> {
     /// Correlate a verified live or late notification. Negative inventory
     /// results must use a lease, never an unsolicited notification.
     pub fn observe(&self, evidence: CreateEvidence) -> Result<bool, WorkerError> {
-        if matches!(evidence, CreateEvidence::NotApplied(_)) {
+        if requires_lease(evidence) {
             return self.unmatched(evidence);
         }
         self.record(evidence, None)
@@ -31,12 +55,8 @@ impl<S: DeliveryStore> Delivery<S> {
     /// after a short backoff. A completed but inconclusive lookup is suspended.
     /// An overlapping command invalidates the lease, so stale absence cannot
     /// authorize another create.
-    pub fn inventory(
-        &self,
-        attempt: CreateAttempt,
-        drivers: &(impl DriverResolver<Driver: CreateDriver> + ?Sized),
-    ) -> Result<bool, WorkerError> {
-        let driver = resolve(drivers, attempt.execution.session)?;
+    pub fn inventory(&self, attempt: CreateAttempt) -> Result<bool, WorkerError> {
+        let driver = resolve(self.drivers, attempt.execution.session)?;
         let Some(ticket) = self.store.lease(self.history, attempt)? else {
             return Ok(false);
         };
@@ -44,7 +64,9 @@ impl<S: DeliveryStore> Delivery<S> {
         let result = match answer {
             Ok(evidence) if evidence.attempt() == attempt => self.record(evidence, Some(ticket)),
             Ok(evidence) => self.unmatched(evidence),
-            Err(_) => self.store.defer(ticket).map(|()| false).map_err(Into::into),
+            Err(InventoryRetry::InFlight | InventoryRetry::Unavailable) => {
+                self.store.defer(ticket).map(|()| false).map_err(Into::into)
+            }
         };
         let Err(error) = result else {
             return result;
@@ -52,7 +74,8 @@ impl<S: DeliveryStore> Delivery<S> {
         // Loss of a lease invalidates negative proof, but a verified
         // writer can still be correlated as a late binding.
         if error == WorkerError::Storage(StoreFailure::StalePlan)
-            && let Ok(evidence @ CreateEvidence::Bound(_)) = answer
+            && let Ok(evidence) = answer
+            && identifies_writer(evidence)
         {
             return self.observe(evidence);
         }
@@ -80,9 +103,9 @@ impl<S: DeliveryStore> Delivery<S> {
         ticket: Option<S::Ticket>,
     ) -> Result<bool, WorkerError> {
         const MAX_PLANS: usize = 8;
-        let id = evidence.attempt().execution.task;
+        let task = evidence.attempt().execution.task;
         for _ in 0..MAX_PLANS {
-            let Some(snapshot) = self.store.delivery_snapshot(self.history, id)? else {
+            let Some(snapshot) = self.store.delivery_snapshot(self.history, task)? else {
                 return self.unmatched(evidence);
             };
             let plan = match reconcile_create(&snapshot.task, evidence) {
@@ -92,10 +115,7 @@ impl<S: DeliveryStore> Delivery<S> {
                     }
                     return Ok(false);
                 }
-                Ok(Some(plan))
-                    if !snapshot.task.is_released()
-                        || matches!(evidence, CreateEvidence::Bound(_)) =>
-                {
+                Ok(Some(plan)) if !snapshot.task.is_released() || identifies_writer(evidence) => {
                     plan
                 }
                 Ok(Some(_))

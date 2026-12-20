@@ -11,6 +11,9 @@ use ito_ports::{
 
 use super::send;
 
+/// One fixture process owns one deliberately parked dispatch thread.
+/// The call cannot be cancelled. Killing the process or closing the parent
+/// pipe ends the fixture and releases the thread and its store reference.
 struct BlockedCall(Session);
 
 impl ito_ports::session::DriverSession for BlockedCall {
@@ -36,7 +39,7 @@ impl CreateDriver for BlockedCall {
 pub(super) fn run(path: &Path) {
     let host = Host::attach(path);
     let mut lines = io::stdin().lines();
-    let auth = lines.next().expect("control pipe").expect("dispatch");
+    let auth = lines.next().expect("command pipe").expect("dispatch");
     let (grant, serial) = auth.split_once(' ').expect("grant and window");
     let client = Client {
         scope: Scope {
@@ -54,9 +57,10 @@ pub(super) fn run(path: &Path) {
     let create = client.create(10, 20, 30);
     let first = host.service.submit(create).expect("recover by replay");
     let driver = BlockedCall(host.session);
+    let store = host.store.clone();
     thread::spawn(move || {
-        host.delivery
-            .dispatch(first.task, &driver)
+        ito_runtime::Delivery::new(store.as_ref(), host.history, &driver)
+            .dispatch(first.task)
             .expect("dispatch");
         panic!("the writer response must stay in flight");
     });
@@ -64,7 +68,7 @@ pub(super) fn run(path: &Path) {
     // The controller sends remove only after the writer has locked both files.
     // EOF terminates this process if the controller itself disappears.
     for line in lines {
-        assert_eq!(line.expect("control request"), "remove");
+        assert_eq!(line.expect("remove command"), "remove");
         let remove = client.remove(11, first.task, first.control_version);
         let last = host.service.submit(remove).expect("remove during dispatch");
         send(&format!("removed {}", last.sequence));

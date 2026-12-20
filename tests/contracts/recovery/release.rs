@@ -1,6 +1,7 @@
 //! Terminal release is conditional, atomic and leaves replayable tombstones.
 
 use super::*;
+use ito_contracts::Offline;
 
 #[test]
 fn a_failed_release_preserves_the_claim_and_success_allows_a_different_owner() {
@@ -24,7 +25,7 @@ fn a_failed_release_preserves_the_claim_and_success_allows_a_different_owner() {
         )
         .expect("install");
     assert_eq!(
-        host.recovery.release(first.task),
+        host.recovery(&Offline).release(first.task),
         Err(WorkerError::Storage(StoreFailure::Corrupt))
     );
     assert_eq!(db.totals().claims, 1);
@@ -33,8 +34,17 @@ fn a_failed_release_preserves_the_claim_and_success_allows_a_different_owner() {
     connection
         .execute_batch("DROP TRIGGER skip_release")
         .expect("remove fault");
-    assert!(host.recovery.release(first.task).expect("release"));
-    assert!(!host.recovery.release(first.task).expect("idempotent"));
+    assert!(
+        host.recovery(&Offline)
+            .release(first.task)
+            .expect("release")
+    );
+    assert!(
+        !host
+            .recovery(&Offline)
+            .release(first.task)
+            .expect("idempotent")
+    );
     assert_eq!(db.totals().claims, 0);
     let tombstone = host.snapshot(client.scope, first.task);
     assert!(tombstone.is_released());
@@ -48,7 +58,7 @@ fn a_failed_release_preserves_the_claim_and_success_allows_a_different_owner() {
     assert_eq!(host.service.submit(remove), Ok(receipt));
     assert!(
         !host
-            .recovery
+            .recovery(&Offline)
             .release(first.task)
             .expect("do not free another claim")
     );

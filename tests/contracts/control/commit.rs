@@ -1,6 +1,7 @@
 //! A driver call has escaped transaction B. Only a lookup may follow a
 //! failed transaction C, even if the host itself survives the failure.
 
+use ito_contracts::Offline;
 use std::cell::Cell;
 
 use super::*;
@@ -38,7 +39,7 @@ fn failed_control_persistence_immediately_recovers_as_an_inspection() {
         },
     };
     assert!(matches!(
-        host.controls.drive(binding, &driver),
+        host.controls(&driver).drive(binding),
         Err(WorkerError::Storage(_))
     ));
     assert!(!host.snapshot(client.scope, id).writers().all_paused());
@@ -52,7 +53,7 @@ fn failed_control_persistence_immediately_recovers_as_an_inspection() {
     injector
         .execute_batch("DROP TRIGGER abort_pause")
         .expect("restore writes");
-    assert_eq!(host.controls.drive(binding, &driver), Ok(Progress::Applied));
+    assert_eq!(host.controls(&driver).drive(binding), Ok(Progress::Applied));
     assert!(host.snapshot(client.scope, id).writers().all_paused());
     assert_eq!(count(&db, "SELECT count(*) FROM control_actions"), 1);
 }
@@ -89,14 +90,14 @@ fn a_double_write_failure_returns_the_key_to_recover_without_restarting_or_resen
             report(action, Outcome::Stopping(vec![complete(91, 3)]))
         },
     };
-    let failure = host.controls.drive(binding, &driver);
+    let failure = host.controls(&driver).drive(binding);
     let action = sent.get().expect("authorized call");
     let retry = Err(WorkerError::RetryInspection {
         action,
         cause: StoreFailure::Unavailable,
     });
     assert_eq!(failure, retry);
-    assert_eq!(host.controls.retry_inspection(action), retry);
+    assert_eq!(host.controls(&driver).retry_inspection(action), retry);
     assert_eq!(
         store
             .control_snapshot(history, binding)
@@ -117,12 +118,12 @@ fn a_double_write_failure_returns_the_key_to_recover_without_restarting_or_resen
     let mut foreign = action;
     foreign.history.epoch = StoreEpoch::new(history.epoch.get() + 1).expect("future");
     assert_eq!(
-        host.controls.retry_inspection(foreign),
+        host.controls(&driver).retry_inspection(foreign),
         Err(WorkerError::Storage(StoreFailure::WrongEpoch))
     );
     for _ in 0..2 {
         assert_eq!(
-            host.controls.retry_inspection(action),
+            host.controls(&driver).retry_inspection(action),
             Ok(Progress::Uncertain)
         );
     }
@@ -134,12 +135,12 @@ fn a_double_write_failure_returns_the_key_to_recover_without_restarting_or_resen
             .pending,
         Some(Pending::Inspect(action))
     );
-    assert_eq!(host.controls.drive(binding, &driver), Ok(Progress::Drained));
+    assert_eq!(host.controls(&driver).drive(binding), Ok(Progress::Drained));
     assert_eq!(
-        host.controls.retry_inspection(action),
+        host.controls(&driver).retry_inspection(action),
         Ok(Progress::Drained)
     );
-    assert_eq!(host.controls.drive(binding, &driver), Ok(Progress::Idle));
+    assert_eq!(host.controls(&driver).drive(binding), Ok(Progress::Idle));
     assert_eq!(polls.get(), 1);
     assert_eq!(count(&db, "SELECT count(*) FROM control_actions"), 1);
     assert_eq!(count(&db, "SELECT count(*) FROM control_children"), 1);
@@ -152,7 +153,9 @@ fn a_failed_inspection_remains_pollable_without_a_second_recovery_request() {
     let action = start(&host, binding);
     let store = host.store.as_ref();
     let history = host.history;
-    host.controls.retry_inspection(action).expect("lost answer");
+    host.controls(&Offline)
+        .retry_inspection(action)
+        .expect("lost answer");
     let driver = Driver {
         session: host.session,
         answer: |expected, poll: bool| {
@@ -163,7 +166,7 @@ fn a_failed_inspection_remains_pollable_without_a_second_recovery_request() {
     };
     let injector = abort_control_updates(&db);
     assert_eq!(
-        host.controls.drive(binding, &driver),
+        host.controls(&driver).drive(binding),
         Err(WorkerError::Storage(StoreFailure::Unavailable))
     );
     injector
@@ -176,5 +179,5 @@ fn a_failed_inspection_remains_pollable_without_a_second_recovery_request() {
             .pending,
         Some(Pending::Inspect(action))
     );
-    assert_eq!(host.controls.drive(binding, &driver), Ok(Progress::Drained));
+    assert_eq!(host.controls(&driver).drive(binding), Ok(Progress::Drained));
 }

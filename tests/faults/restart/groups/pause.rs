@@ -28,7 +28,7 @@ fn change(
     };
     host.service.submit(command).expect("accept intent");
     assert_eq!(
-        host.controls.drive(live.binding, writer),
+        host.controls(writer).drive(live.binding),
         Ok(Progress::Applied)
     );
     assert_eq!(
@@ -70,8 +70,8 @@ fn restored_intent_is_reconciled_against_each_writers_actual_pause_state() {
     }
     assert!(
         restored
-            .recovery
-            .verify_restore(&writer)
+            .recovery(&writer)
+            .verify_restore()
             .expect("fresh driver facts")
     );
     // Reopening must preserve the independently observed facts before
@@ -88,7 +88,7 @@ fn restored_intent_is_reconciled_against_each_writers_actual_pause_state() {
             Some(live.paused)
         );
         assert_eq!(task.writers().all_paused(), live.paused);
-        let step = || restored.controls.drive(live.binding, &writer);
+        let step = || restored.controls(&writer).drive(live.binding);
         assert_eq!(step(), Ok(Progress::Applied));
         assert_eq!(step(), Ok(Progress::Idle));
         assert_eq!(
@@ -162,7 +162,7 @@ fn inspecting_an_inherited_pause_cannot_overwrite_a_later_survey() {
         };
         assert_eq!(pending(), Some(Pending::Inspect(action)));
         let delayed = writer.inspect_control(action);
-        assert!(restored.recovery.verify_restore(&writer).expect("survey"));
+        assert!(restored.recovery(&writer).verify_restore().expect("survey"));
         assert_eq!(pending(), None);
         let verified = restored.snapshot(client.scope, id);
         assert_eq!(verified.writers().all_paused(), !later_resume);
@@ -173,7 +173,7 @@ fn inspecting_an_inherited_pause_cannot_overwrite_a_later_survey() {
             Ok(Progress::Idle)
         );
         assert_eq!(restored.snapshot(client.scope, id), verified);
-        let step = || restored.controls.drive(live.binding, &writer);
+        let step = || restored.controls(&writer).drive(live.binding);
         if later_resume {
             assert_eq!(step(), Ok(Progress::Applied));
         }

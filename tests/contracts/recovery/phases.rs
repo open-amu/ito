@@ -40,10 +40,11 @@ fn a_partial_or_failed_survey_preserves_pending_controls_and_all_writer_holds() 
     let client = host.client(1);
     let before = host.snapshot(client.scope, id);
     let verify = |writers| {
-        host.recovery.verify_restore(&Survey(Some(ProfileInventory {
+        host.recovery(&Survey(Some(ProfileInventory {
             writers,
             ..inventory(&host)
         })))
+        .verify_restore()
     };
     for partial in [vec![], vec![b], vec![b, b], vec![a, a, b]] {
         assert_eq!(verify(partial), Ok(false));

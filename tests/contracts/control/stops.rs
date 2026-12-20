@@ -1,6 +1,7 @@
 //! Delivery acknowledgement alone is insufficient. Every member of the
 //! sealed child inventory must be stopped, closed and detached.
 
+use ito_contracts::Offline;
 use ito_ports::control::Progress;
 use ito_ports::store::StoreFailure;
 
@@ -17,7 +18,12 @@ fn a_missing_child_or_recycled_native_number_cannot_release_a_claim() {
             .record_control(host.history, report(action, Outcome::Applied)),
         Ok(Progress::Stopping)
     );
-    assert!(!host.recovery.release(id).expect("no child inventory"));
+    assert!(
+        !host
+            .recovery(&Offline)
+            .release(id)
+            .expect("no child inventory")
+    );
     let a = complete(40, 10);
     let b = complete(41, 11);
     let opening = vec![
@@ -51,7 +57,7 @@ fn a_missing_child_or_recycled_native_number_cannot_release_a_claim() {
         vec![a, b, complete(42, 12)],
     ] {
         assert_eq!(record(wrong), Err(StoreFailure::UnmatchedReply));
-        assert!(!host.recovery.release(id).expect("not drained"));
+        assert!(!host.recovery(&Offline).release(id).expect("not drained"));
     }
     for incomplete in [
         Child {
@@ -65,10 +71,10 @@ fn a_missing_child_or_recycled_native_number_cannot_release_a_claim() {
         },
     ] {
         assert_eq!(record(vec![incomplete, a]), Ok(Progress::Stopping));
-        assert!(!host.recovery.release(id).expect("not detached"));
+        assert!(!host.recovery(&Offline).release(id).expect("not detached"));
     }
     assert_eq!(record(vec![b, a]), Ok(Progress::Drained));
-    assert!(host.recovery.release(id).expect("all drained"));
+    assert!(host.recovery(&Offline).release(id).expect("all drained"));
     assert_eq!(record(vec![a, b]), Ok(Progress::Drained));
     assert_eq!(db.totals().claims, 0);
     assert_eq!(count(&db, "SELECT count(*) FROM control_children"), 2);
@@ -98,7 +104,7 @@ fn stop_dispatch_survives_process_loss_without_automatic_resend() {
                 report(actual, outcome.clone())
             },
         };
-        host.controls.drive(binding, &driver)
+        host.controls(&driver).drive(binding)
     };
     assert_eq!(step(Outcome::Unknown), Ok(Progress::Uncertain));
     assert_eq!(step(Outcome::NotApplied), Ok(Progress::NotApplied));

@@ -32,18 +32,23 @@ fn stale_absence_is_discarded_while_a_stale_writer_is_still_stopped() {
                 }
             },
         };
-        let result = host.delivery.inventory(attempt, &driver);
+        let result = host.delivery(&driver).inventory(attempt);
         let removed = host.snapshot(client.scope, id);
         assert_eq!(removed.desired(), Desired::Removed);
         if positive {
             assert_eq!(result, Ok(true));
             assert_eq!(db.stops(), vec![8]);
-            assert!(host.delivery.pending(id).expect("cancelled").is_empty());
+            assert!(
+                host.delivery(&driver)
+                    .pending(id)
+                    .expect("cancelled")
+                    .is_empty()
+            );
         } else {
             assert_eq!(result, Err(WorkerError::Storage(StoreFailure::StalePlan)));
             assert_eq!(removed.creation(), Creation::Uncertain(attempt.number));
             assert_eq!(
-                host.delivery.pending(id).expect("fresh lookup"),
+                host.delivery(&driver).pending(id).expect("fresh lookup"),
                 vec![attempt]
             );
             let verified = Driver {
@@ -51,11 +56,15 @@ fn stale_absence_is_discarded_while_a_stale_writer_is_still_stopped() {
                 answer: |a, _| absent(a),
             };
             assert!(
-                host.delivery
-                    .inventory(attempt, &verified)
+                host.delivery(&verified)
+                    .inventory(attempt)
                     .expect("current lease")
             );
-            assert!(host.recovery.release(id).expect("verified no writer"));
+            assert!(
+                host.recovery(&Offline)
+                    .release(id)
+                    .expect("verified no writer")
+            );
             assert_eq!(db.totals().claims, 0);
         }
     }
@@ -69,12 +78,12 @@ fn an_unleased_negative_cannot_retire_an_outstanding_delivery() {
         answer: |key, _| absent(key),
     };
     assert_eq!(
-        host.delivery.dispatch(id, &driver),
+        host.delivery(&driver).dispatch(id),
         Err(WorkerError::UnmatchedEvidence)
     );
-    let attempt = host.delivery.pending(id).expect("pending")[0];
+    let attempt = host.delivery(&driver).pending(id).expect("pending")[0];
     assert_eq!(
-        host.delivery.observe(absent(attempt)),
+        host.delivery(&driver).observe(absent(attempt)),
         Err(WorkerError::UnmatchedEvidence)
     );
     assert_eq!(
@@ -82,13 +91,17 @@ fn an_unleased_negative_cannot_retire_an_outstanding_delivery() {
         Creation::Uncertain(attempt.number)
     );
     assert!(
-        host.delivery
-            .inventory(attempt, &driver)
+        host.delivery(&driver)
+            .inventory(attempt)
             .expect("leased proof")
     );
-    assert!(host.delivery.observe(writer(attempt, 9)).expect("conflict"));
+    assert!(
+        host.delivery(&driver)
+            .observe(writer(attempt, 9))
+            .expect("conflict")
+    );
     assert!(host.snapshot(client.scope, id).is_frozen());
-    assert!(host.delivery.dispatch(id, &driver).is_err());
+    assert!(host.delivery(&driver).dispatch(id).is_err());
     assert_eq!(db.totals().claims, 1);
 }
 
@@ -99,36 +112,49 @@ fn an_abandoned_lease_is_reissued_but_a_real_no_progress_result_stays_suspended(
         session: host.session,
         answer: |key, _| CreateEvidence::OutcomeUnknown(key),
     };
-    let attempt = host.delivery.dispatch(id, &driver).expect("lost reply");
+    let attempt = host.delivery(&driver).dispatch(id).expect("lost reply");
     let snapshot = host.snapshot(client.scope, id);
     let old = host
         .store
         .lease_inventory(host.history, attempt)
         .expect("lease")
         .expect("pending");
-    assert!(host.delivery.pending(id).expect("claimed").is_empty());
+    assert!(
+        host.delivery(&driver)
+            .pending(id)
+            .expect("claimed")
+            .is_empty()
+    );
     host.close();
     let host = db.reopen();
-    assert_eq!(host.delivery.pending(id).expect("recovered"), vec![attempt]);
+    assert_eq!(
+        host.delivery(&driver).pending(id).expect("recovered"),
+        vec![attempt]
+    );
     assert!(host.store.suspend_inventory(old).is_err());
     assert!(
         !host
-            .delivery
-            .inventory(attempt, &driver)
+            .delivery(&driver)
+            .inventory(attempt)
             .expect("no progress")
     );
     host.close();
     let host = db.reopen();
-    assert!(host.delivery.pending(id).expect("suspended").is_empty());
+    assert!(
+        host.delivery(&driver)
+            .pending(id)
+            .expect("suspended")
+            .is_empty()
+    );
     assert_eq!(host.snapshot(client.scope, id), snapshot);
     assert!(
-        host.delivery
+        host.delivery(&driver)
             .observe(writer(attempt, 7))
             .expect("live evidence")
     );
     assert!(
         !host
-            .delivery
+            .delivery(&driver)
             .observe(writer(attempt, 7))
             .expect("duplicate")
     );
@@ -147,7 +173,7 @@ fn an_inventory_commit_failure_does_not_strand_the_claimed_lookup() {
             }
         },
     };
-    let attempt = host.delivery.dispatch(id, &driver).expect("sent");
+    let attempt = host.delivery(&driver).dispatch(id).expect("sent");
     let before = host.snapshot(client.scope, id);
     let connection = rusqlite::Connection::open(db.path()).expect("inject");
     connection
@@ -157,17 +183,20 @@ fn an_inventory_commit_failure_does_not_strand_the_claimed_lookup() {
         )
         .expect("install");
     assert!(matches!(
-        host.delivery.inventory(attempt, &driver),
+        host.delivery(&driver).inventory(attempt),
         Err(WorkerError::Storage(_))
     ));
     assert_eq!(host.snapshot(client.scope, id), before);
-    assert_eq!(host.delivery.pending(id).expect("retry"), vec![attempt]);
+    assert_eq!(
+        host.delivery(&driver).pending(id).expect("retry"),
+        vec![attempt]
+    );
     connection
         .execute_batch("DROP TRIGGER fail_binding")
         .expect("remove trigger");
     assert!(
-        host.delivery
-            .inventory(attempt, &driver)
+        host.delivery(&driver)
+            .inventory(attempt)
             .expect("retry lookup")
     );
     assert!(matches!(

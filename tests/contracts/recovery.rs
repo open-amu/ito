@@ -10,7 +10,7 @@ mod phases;
 #[path = "recovery/release.rs"]
 mod release;
 
-use ito_contracts::{Database, Host, writer};
+use ito_contracts::{Database, Host, Offline, writer};
 use ito_domain::{
     Attempt, Binding, BindingId, CreateAttempt, Execution, ExecutionId, Generation, OutputId,
     Session, TaskId,
@@ -92,28 +92,28 @@ fn an_empty_backup_also_blocks_new_executions_until_a_complete_inventory() {
     ));
     assert!(
         !host
-            .recovery
-            .verify_restore(&Survey(None))
+            .recovery(&Survey(None))
+            .verify_restore()
             .expect("unavailable")
     );
     let mut unknown = inventory(&host);
     unknown.writers.push(foreign(host.session));
     assert!(
         !host
-            .recovery
-            .verify_restore(&Survey(Some(unknown)))
+            .recovery(&Survey(Some(unknown)))
+            .verify_restore()
             .expect("unknown writer")
     );
     assert_eq!(host.snapshot(client.scope, id), task);
     host.close();
     let host = backup.reopen_at(client.scope.epoch);
     assert_eq!(
-        host.delivery.dispatch(id, &ito_contracts::Offline),
+        host.delivery(&Offline).dispatch(id),
         Err(WorkerError::RecoveryRequired)
     );
     assert!(
-        host.recovery
-            .verify_restore(&Survey(Some(inventory(&host))))
+        host.recovery(&Survey(Some(inventory(&host))))
+            .verify_restore()
             .expect("verified")
     );
     host.store
@@ -159,13 +159,13 @@ fn a_concurrent_command_invalidates_the_survey_without_clearing_any_holds() {
     wrong.sessions.clear();
     assert!(
         !host
-            .recovery
-            .verify_restore(&Survey(Some(wrong)))
+            .recovery(&Survey(Some(wrong)))
+            .verify_restore()
             .expect("missing session")
     );
     assert!(
-        host.recovery
-            .verify_restore(&Survey(Some(inventory(&host))))
+        host.recovery(&Survey(Some(inventory(&host))))
+            .verify_restore()
             .expect("clean survey")
     );
     let current = host.snapshot(client.scope, id);
@@ -173,8 +173,8 @@ fn a_concurrent_command_invalidates_the_survey_without_clearing_any_holds() {
     assert!(!current.is_frozen());
     assert_eq!(current.revision().get(), 4);
     assert!(
-        host.recovery
-            .verify_restore(&Survey(None))
+        host.recovery(&Survey(None))
+            .verify_restore()
             .expect("already verified")
     );
     assert_eq!(host.snapshot(client.scope, id), current);

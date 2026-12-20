@@ -3,8 +3,6 @@
 
 mod evidence;
 
-use std::sync::Arc;
-
 use ito_domain::{CreateAttempt, TaskId};
 use ito_engine::{PlanError, plan_dispatch};
 use ito_ports::{
@@ -17,43 +15,38 @@ use crate::{WorkerError, routing::resolve};
 
 /// Worker bound to one profile history. Only the host can construct it.
 /// It has no client grants and cannot submit new user commands.
-pub struct Delivery<S> {
-    store: Arc<S>,
+/// The host owns the store and resolver. Dropping this borrowed worker
+/// neither cancels committed work nor closes either resource.
+pub struct Delivery<'a, S, R: ?Sized> {
+    store: &'a S,
     history: History,
+    drivers: &'a R,
 }
 
-impl<S: DeliveryStore> Delivery<S> {
-    /// Bind even delayed work to the epoch that scheduled it.
-    pub fn new(store: Arc<S>, history: History) -> Self {
-        Self { store, history }
+impl<'a, S, R> Delivery<'a, S, R>
+where
+    S: DeliveryStore,
+    R: DriverResolver<Driver: CreateDriver> + ?Sized,
+{
+    /// Bind delayed work to its original storage history and session registry.
+    pub fn new(store: &'a S, history: History, drivers: &'a R) -> Self {
+        Self {
+            store,
+            history,
+            drivers,
+        }
     }
-}
 
-pub(crate) fn snapshot(
-    store: &impl DeliveryStore,
-    history: History,
-    task: TaskId,
-) -> Result<DeliverySnapshot, WorkerError> {
-    store
-        .delivery_snapshot(history, task)?
-        .ok_or(PlanError::TaskNotFound.into())
-}
-
-impl<S: DeliveryStore> Delivery<S> {
     /// Commit permission before issuing exactly one create. Never retry a call.
     /// A missing original adapter blocks dispatch without replacing its
     /// session, consuming a delivery number or discarding the output claim.
-    pub fn dispatch(
-        &self,
-        task: TaskId,
-        drivers: &(impl DriverResolver<Driver: CreateDriver> + ?Sized),
-    ) -> Result<CreateAttempt, WorkerError> {
-        let facts = snapshot(self.store.as_ref(), self.history, task)?;
+    pub fn dispatch(&self, task: TaskId) -> Result<CreateAttempt, WorkerError> {
+        let facts = snapshot(self.store, self.history, task)?;
         if facts.recovery_required {
             return Err(WorkerError::RecoveryRequired);
         }
         let execution = facts.task.execution();
-        let driver = resolve(drivers, execution.session)?;
+        let driver = resolve(self.drivers, execution.session)?;
         let attempt = CreateAttempt {
             execution,
             number: facts.next.ok_or(StoreFailure::OutOfRange)?,
@@ -62,7 +55,7 @@ impl<S: DeliveryStore> Delivery<S> {
         self.store.persist(self.history, plan, None)?;
 
         let evidence = driver.create(attempt, facts.task.download());
-        if evidence.attempt() != attempt || matches!(evidence, CreateEvidence::NotApplied(_)) {
+        if evidence.attempt() != attempt || evidence::requires_lease(evidence) {
             // Preserve the foreign reply even if scheduling the original
             // lookup fails. Attempt both writes if either store call fails.
             let isolated = self.store.isolate(self.history, evidence);
@@ -90,4 +83,14 @@ impl<S: DeliveryStore> Delivery<S> {
     pub fn resume_inventory(&self, attempt: CreateAttempt) -> Result<(), WorkerError> {
         Ok(self.store.resume(self.history, attempt)?)
     }
+}
+
+pub(crate) fn snapshot(
+    store: &impl DeliveryStore,
+    history: History,
+    task: TaskId,
+) -> Result<DeliverySnapshot, WorkerError> {
+    store
+        .delivery_snapshot(history, task)?
+        .ok_or(PlanError::TaskNotFound.into())
 }

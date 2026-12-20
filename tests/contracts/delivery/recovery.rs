@@ -22,11 +22,11 @@ fn inconclusive_inventory_after_removal_becomes_eligible_on_a_later_recovery_pas
         session: host.session,
         answer: |key, _| CreateEvidence::OutcomeUnknown(key),
     };
-    let attempt = host.delivery.dispatch(id, &driver).expect("lost reply");
+    let attempt = host.delivery(&driver).dispatch(id).expect("lost reply");
     assert!(
         !host
-            .delivery
-            .inventory(attempt, &driver)
+            .delivery(&driver)
+            .inventory(attempt)
             .expect("no progress")
     );
     let task = host.snapshot(client.scope, id);
@@ -50,14 +50,14 @@ fn inconclusive_inventory_after_removal_becomes_eligible_on_a_later_recovery_pas
     db.advance(59);
     assert!(
         !host
-            .delivery
-            .inventory(attempt, &verified)
+            .delivery(&verified)
+            .inventory(attempt)
             .expect("cooldown")
     );
     db.advance(1);
     let page = host
-        .recovery
-        .recover_page(None, NonZeroU16::MIN, &verified)
+        .recovery(&verified)
+        .recover_page(None, NonZeroU16::MIN)
         .expect("wake");
     assert_eq!(page[0].state, Ok(RecoveryState::Released));
     assert_eq!(db.totals().claims, 0);
@@ -81,8 +81,8 @@ fn an_unmatched_result_cannot_discard_the_page_or_strand_the_next_task() {
         },
     };
     let page = host
-        .recovery
-        .recover_page(None, NonZeroU16::new(2).expect("two tasks"), &driver)
+        .recovery(&driver)
+        .recover_page(None, NonZeroU16::new(2).expect("two tasks"))
         .expect("page");
     assert_eq!(page.len(), 2);
     assert_eq!(page[0].state, Err(vec![WorkerError::UnmatchedEvidence]));
@@ -107,7 +107,7 @@ fn a_wrong_reply_survives_failure_to_mark_the_original_create_uncertain() {
         )
         .expect("install");
     assert!(matches!(
-        host.delivery.dispatch(id, &driver),
+        host.delivery(&driver).dispatch(id),
         Err(WorkerError::Storage(_))
     ));
     let records: u64 = db
@@ -139,8 +139,8 @@ fn a_failed_snapshot_keeps_its_cursor_and_page_enumeration_errors_remain_visible
         )
         .expect("inconsistent revision");
     let page = host
-        .recovery
-        .recover_page(None, NonZeroU16::MIN, &ito_contracts::Offline)
+        .recovery(&Offline)
+        .recover_page(None, NonZeroU16::MIN)
         .expect("bad first item");
     assert_eq!(page[0].task, id);
     assert_eq!(
@@ -148,18 +148,19 @@ fn a_failed_snapshot_keeps_its_cursor_and_page_enumeration_errors_remain_visible
         Err(vec![WorkerError::Storage(StoreFailure::Corrupt)])
     );
     let second = host
-        .recovery
-        .recover_page(Some(page[0].task), NonZeroU16::MIN, &ito_contracts::Offline)
+        .recovery(&Offline)
+        .recover_page(Some(page[0].task), NonZeroU16::MIN)
         .expect("continued");
     assert_eq!(second[0].task, next);
     assert_eq!(
         second[0].state,
         Ok(RecoveryState::DriverNotBuilt(host.session))
     );
-    let recovery = ito_runtime::Recovery::new(host.store.clone(), host.history);
+    let store = host.store.clone();
+    let recovery = ito_runtime::Recovery::new(store.as_ref(), host.history, &Offline);
     host.close();
     assert_eq!(
-        recovery.recover_page(None, NonZeroU16::MIN, &ito_contracts::Offline),
+        recovery.recover_page(None, NonZeroU16::MIN),
         Err(WorkerError::Storage(StoreFailure::Closed))
     );
 }
@@ -182,10 +183,10 @@ fn a_failed_archive_still_schedules_the_original_delivery_for_inspection() {
         )
         .expect("install");
     assert!(matches!(
-        host.delivery.dispatch(id, &driver),
+        host.delivery(&driver).dispatch(id),
         Err(WorkerError::Storage(_))
     ));
-    let work = host.delivery.pending(id).expect("pending");
+    let work = host.delivery(&driver).pending(id).expect("pending");
     assert_eq!(work.len(), 1);
     assert_eq!(
         host.snapshot(client.scope, id).creation(),

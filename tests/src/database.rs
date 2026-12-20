@@ -1,3 +1,7 @@
+//! The database and its clock must outlive each host so restarts preserve test conditions.
+
+mod workers;
+
 use std::{
     num::NonZeroU32,
     path::{Path, PathBuf},
@@ -13,7 +17,7 @@ use ito_ports::{
     clock::Clock,
     store::{History, ProfileId, StoreEpoch},
 };
-use ito_runtime::{Controls, Delivery, Recovery, Service};
+use ito_runtime::Service;
 use ito_sqlite::{OpenMode, SqliteStore};
 use tempfile::TempDir;
 
@@ -122,12 +126,6 @@ pub struct Host {
     pub session: Session,
     /// Concrete adapter for provisioning and storing checked internal transitions.
     pub store: Arc<SqliteStore>,
-    /// Host-only creation delivery and evidence.
-    pub delivery: Delivery<SqliteStore>,
-    /// Host-only binding controls.
-    pub controls: Controls<SqliteStore>,
-    /// Host-only profile survey, recovery and release.
-    pub recovery: Recovery<SqliteStore>,
     /// Public submission and query endpoint.
     pub service: Service<SqliteStore>,
 }
@@ -159,9 +157,6 @@ impl Host {
         Host {
             history,
             session,
-            delivery: Delivery::new(Arc::clone(&store), history),
-            controls: Controls::new(Arc::clone(&store), history),
-            recovery: Recovery::new(Arc::clone(&store), history),
             service: Service::new(Arc::clone(&store), session),
             store,
         }

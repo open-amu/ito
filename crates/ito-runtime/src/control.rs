@@ -1,8 +1,6 @@
 //! Serialize one binding's controls. Only a new, durably authorized action
 //! may reach the driver. An unresolved delivery permits inspection alone.
 
-use std::sync::Arc;
-
 use ito_domain::Binding;
 use ito_engine::control::{Work, plan_control};
 use ito_ports::{
@@ -14,26 +12,33 @@ use ito_ports::{
 use crate::{WorkerError, routing::resolve};
 
 /// Host control of verified binding lifetimes in one profile history.
-pub struct Controls<S> {
-    store: Arc<S>,
+/// The host owns the store and resolver. Dropping this borrowed worker
+/// neither cancels committed work nor closes either resource.
+pub struct Controls<'a, S, R: ?Sized> {
+    store: &'a S,
     history: History,
+    drivers: &'a R,
 }
 
-impl<S: ControlStore> Controls<S> {
+impl<'a, S, R> Controls<'a, S, R>
+where
+    S: ControlStore,
+    R: DriverResolver<Driver: ControlDriver> + ?Sized,
+{
     /// Bind every control and its subsequent replies to the original history.
-    pub fn new(store: Arc<S>, history: History) -> Self {
-        Self { store, history }
+    pub fn new(store: &'a S, history: History, drivers: &'a R) -> Self {
+        Self {
+            store,
+            history,
+            drivers,
+        }
     }
 
     /// Perform at most one driver call. If intent changes meanwhile, the
     /// caller schedules another step after this outcome has been resolved.
     /// On [`WorkerError::RetryInspection`] retain the original action key.
-    pub fn drive(
-        &self,
-        binding: Binding,
-        drivers: &(impl DriverResolver<Driver: ControlDriver> + ?Sized),
-    ) -> Result<Progress, WorkerError> {
-        let driver = resolve(drivers, binding.attempt.execution.session)?;
+    pub fn drive(&self, binding: Binding) -> Result<Progress, WorkerError> {
+        let driver = resolve(self.drivers, binding.attempt.execution.session)?;
         let facts = self.store.control_snapshot(self.history, binding)?;
         let action = match plan_control(binding, facts)? {
             Work::Idle => return Ok(Progress::Idle),
@@ -47,13 +52,8 @@ impl<S: ControlStore> Controls<S> {
         let result = self
             .store
             .finish_control(self.history, action, driver.control(action));
-        // The store already retained an unmatched reply for inspection.
-        // A missing target requires fresh facts before another control step.
         if let Err(error) = result
-            && !matches!(
-                error,
-                StoreFailure::UnmatchedReply | StoreFailure::UnmatchedBinding
-            )
+            && needs_inspection_retry(error)
         {
             self.retry_inspection(action)?;
         }
@@ -77,9 +77,40 @@ impl<S: ControlStore> Controls<S> {
         };
         self.store
             .finish_control(self.history, action, unknown)
-            .map_err(|cause| match cause {
-                StoreFailure::UnmatchedReply | StoreFailure::UnmatchedBinding => cause.into(),
-                _ => WorkerError::RetryInspection { action, cause },
+            .map_err(|cause| {
+                if needs_inspection_retry(cause) {
+                    WorkerError::RetryInspection { action, cause }
+                } else {
+                    cause.into()
+                }
             })
+    }
+}
+
+// A mismatched reply already scheduled inspection. A mismatched binding
+// requires fresh facts. Otherwise keep the action key until the store
+// confirms it can be inspected without sending another control.
+fn needs_inspection_retry(cause: StoreFailure) -> bool {
+    use StoreFailure as F;
+
+    match cause {
+        F::UnmatchedReply | F::UnmatchedBinding => false,
+        F::Unauthorized
+        | F::WrongEpoch
+        | F::RequestExpired
+        | F::ClockRegression
+        | F::RequestConflict
+        | F::QuotaExceeded
+        | F::StalePlan
+        | F::InvalidPlan
+        | F::UnmatchedEvidence
+        | F::RecoveryRequired
+        | F::OutOfRange
+        | F::Busy
+        | F::Closed
+        | F::Full
+        | F::Corrupt
+        | F::Unavailable
+        | F::OutcomeUnknown => true,
     }
 }

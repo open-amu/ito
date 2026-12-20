@@ -25,12 +25,12 @@ fn removal_before_dispatch_never_contacts_the_writer() {
     host.service
         .submit(client.remove(11, first.task, first.control_version))
         .expect("remove");
-    assert_eq!(host.delivery.dispatch(first.task, &writer), Err(NOT_READY));
+    assert_eq!(host.delivery(&writer).dispatch(first.task), Err(NOT_READY));
     assert_eq!(writer.calls(), 0);
     let state = host.snapshot(client.scope, first.task);
     assert_eq!(state.creation(), Creation::Superseded);
     assert!(
-        host.recovery
+        host.recovery(&writer)
             .release(first.task)
             .expect("no possible writers")
     );
@@ -52,8 +52,8 @@ fn a_definitive_refusal_closes_the_action_and_never_starts_a_writer() {
         .task;
     assert_eq!(writer.request("reject"), "ok");
     let rejected = host
-        .delivery
-        .dispatch(task, &writer)
+        .delivery(&writer)
+        .dispatch(task)
         .expect("refused by driver");
     assert_eq!(
         host.snapshot(client.scope, task).creation(),
@@ -62,7 +62,7 @@ fn a_definitive_refusal_closes_the_action_and_never_starts_a_writer() {
             RejectionCode::new(7).expect("stable reason")
         )
     );
-    assert_eq!(host.delivery.dispatch(task, &writer), Err(NOT_READY));
+    assert_eq!(host.delivery(&writer).dispatch(task), Err(NOT_READY));
     assert_eq!(writer.calls(), 1);
     assert_eq!(root.path().read_dir().expect("outputs").count(), 0);
 }
@@ -81,40 +81,42 @@ fn a_miss_cannot_retry_but_a_completed_negative_ledger_entry_can() {
         .task;
     assert_eq!(writer.request("interrupt"), "ok");
     let first = host
-        .delivery
-        .dispatch(task, &writer)
+        .delivery(&writer)
+        .dispatch(task)
         .expect("lost response");
     let before = host.snapshot(client.scope, task);
     assert_eq!(before.creation(), Creation::Uncertain(first.number));
     assert!(
         !host
-            .delivery
-            .inventory(first, &writer)
+            .delivery(&writer)
+            .inventory(first)
             .expect("no evidence")
     );
     assert_eq!(host.snapshot(client.scope, task), before);
-    assert_eq!(host.delivery.dispatch(task, &writer), Err(NOT_READY));
+    assert_eq!(host.delivery(&writer).dispatch(task), Err(NOT_READY));
     assert_eq!(writer.calls(), 1);
     host.close();
 
     let host = db.reopen();
     assert_eq!(host.snapshot(client.scope, task), before);
-    assert_eq!(host.delivery.pending(task), Ok(vec![]));
+    assert_eq!(host.delivery(&writer).pending(task), Ok(vec![]));
     assert_eq!(
         writer.request(&format!("terminate {}", fake::key(first))),
         "ok"
     );
-    host.delivery.resume_inventory(first).expect("new evidence");
+    host.delivery(&writer)
+        .resume_inventory(first)
+        .expect("new evidence");
     assert!(
-        host.delivery
-            .inventory(first, &writer)
+        host.delivery(&writer)
+            .inventory(first)
             .expect("authoritative record")
     );
     assert_eq!(
         host.snapshot(client.scope, task).creation(),
         Creation::Ready
     );
-    let second = host.delivery.dispatch(task, &writer).expect("new delivery");
+    let second = host.delivery(&writer).dispatch(task).expect("new delivery");
     assert!(second.number.get() > first.number.get());
     assert_eq!(writer.calls(), 2);
     assert!(
@@ -140,13 +142,13 @@ fn crash_before_delivery_still_requires_proof_that_the_call_never_ran() {
     let (engine, attempt, _undelivered) = intercept_dispatch(&db, client, &initial);
     engine.crash();
     let host = db.reopen();
-    assert_eq!(host.delivery.pending(task), Ok(vec![attempt]));
-    assert_eq!(host.delivery.inventory(attempt, &writer), Ok(false));
+    assert_eq!(host.delivery(&writer).pending(task), Ok(vec![attempt]));
+    assert_eq!(host.delivery(&writer).inventory(attempt), Ok(false));
     assert_eq!(
         host.snapshot(client.scope, task).creation(),
         Creation::Uncertain(attempt.number)
     );
-    assert_eq!(host.delivery.dispatch(task, &writer), Err(NOT_READY));
+    assert_eq!(host.delivery(&writer).dispatch(task), Err(NOT_READY));
     assert_eq!(writer.calls(), 0);
     assert_eq!(db.totals().claims, 1);
 }

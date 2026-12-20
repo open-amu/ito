@@ -23,7 +23,7 @@ pub(super) fn assert_open(root: &Path, output: OutputId, index: usize) {
 
 pub(super) fn drain(host: &Host, writer: &Writer, binding: Binding, root: &Path, output: OutputId) {
     let task = binding.attempt.execution.task;
-    let poll = || host.controls.drive(binding, writer);
+    let poll = || host.controls(writer).drive(binding);
     assert_eq!(poll(), Ok(Progress::Stopping));
     let snapshot = host
         .store
@@ -60,7 +60,12 @@ pub(super) fn drain(host: &Host, writer: &Writer, binding: Binding, root: &Path,
     };
     for index in 0..2 {
         let advance = || {
-            assert!(!host.recovery.release(task).expect("stop incomplete"));
+            assert!(
+                !host
+                    .recovery(writer)
+                    .release(task)
+                    .expect("stop incomplete")
+            );
             assert_eq!(writer.request(&format!("advance {key} {index}")), "ok");
             poll()
         };

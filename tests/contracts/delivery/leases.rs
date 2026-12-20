@@ -1,6 +1,6 @@
 //! Only the active inventory worker can retire an uncertain delivery or return its lease.
 
-use ito_contracts::{Client, Host};
+use ito_contracts::{Client, Host, Offline};
 use ito_domain::{CreateAttempt, Creation, NonExecution, NonExecutionProof, Task, TaskId};
 use ito_ports::{
     acceptance::EngineService,
@@ -47,13 +47,23 @@ fn both_commit_entry_points_reject_absence_without_the_actual_inventory_ticket()
         );
         assert_eq!(db.totals(), before);
         assert_eq!(host.snapshot(client.scope, id), lost);
-        assert!(host.delivery.pending(id).expect("claimed").is_empty());
+        assert!(
+            host.delivery(&Offline)
+                .pending(id)
+                .expect("claimed")
+                .is_empty()
+        );
         host.store
             .persist(host.history, plan, Some(ticket))
             .expect("leased proof");
         assert_eq!(host.snapshot(client.scope, id).creation(), Creation::Ready);
         assert_eq!(host.store.relinquish(ticket), Err(StoreFailure::StalePlan));
-        assert!(host.delivery.pending(id).expect("cancelled").is_empty());
+        assert!(
+            host.delivery(&Offline)
+                .pending(id)
+                .expect("cancelled")
+                .is_empty()
+        );
     }
 }
 
@@ -63,7 +73,10 @@ fn relinquishing_work_neither_suspends_it_nor_disturbs_a_reissued_lease() {
     let (lost, attempt) = uncertain(&host, client, id);
     let first = lease(&host, attempt);
     host.store.relinquish(first).expect("failed lookup");
-    assert_eq!(host.delivery.pending(id).expect("requeued"), vec![attempt]);
+    assert_eq!(
+        host.delivery(&Offline).pending(id).expect("requeued"),
+        vec![attempt]
+    );
     let next = lease(&host, attempt);
     assert!(next.lease() > first.lease());
     assert_eq!(host.store.relinquish(first), Err(StoreFailure::StalePlan));
@@ -77,7 +90,12 @@ fn relinquishing_work_neither_suspends_it_nor_disturbs_a_reissued_lease() {
         Err(StoreFailure::StalePlan)
     );
     assert_eq!(host.snapshot(client.scope, id), lost);
-    assert!(host.delivery.pending(id).expect("claimed").is_empty());
+    assert!(
+        host.delivery(&Offline)
+            .pending(id)
+            .expect("claimed")
+            .is_empty()
+    );
     let records: u32 = db
         .reader()
         .query_row("SELECT count(*) FROM evidence", [], |r| r.get(0))
@@ -85,7 +103,12 @@ fn relinquishing_work_neither_suspends_it_nor_disturbs_a_reissued_lease() {
     assert_eq!(records, 0);
     host.store.suspend(next).expect("real no progress");
     assert_eq!(host.store.relinquish(next), Err(StoreFailure::StalePlan));
-    assert!(host.delivery.pending(id).expect("suspended").is_empty());
+    assert!(
+        host.delivery(&Offline)
+            .pending(id)
+            .expect("suspended")
+            .is_empty()
+    );
 }
 
 #[test]
@@ -125,10 +148,12 @@ fn an_unrelated_ticket_or_a_replanned_stale_absence_cannot_retire_the_create() {
     assert_eq!(host.store.relinquish(first), Err(StoreFailure::StalePlan));
     assert_eq!(host.snapshot(client.scope, id), removed);
     assert_eq!(
-        host.delivery.pending(id).expect("fresh inventory"),
+        host.delivery(&Offline)
+            .pending(id)
+            .expect("fresh inventory"),
         vec![attempt]
     );
-    assert!(!host.recovery.release(id).expect("unverified"));
+    assert!(!host.recovery(&Offline).release(id).expect("unverified"));
 }
 
 #[test]
@@ -162,6 +187,11 @@ fn a_conflicting_absence_cannot_bypass_the_inventory_lease() {
         );
         assert_eq!(db.totals(), before);
         assert_eq!(host.snapshot(client.scope, id), bound);
-        assert!(host.delivery.pending(id).expect("resolved").is_empty());
+        assert!(
+            host.delivery(&Offline)
+                .pending(id)
+                .expect("resolved")
+                .is_empty()
+        );
     }
 }

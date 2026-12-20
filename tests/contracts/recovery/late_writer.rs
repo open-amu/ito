@@ -2,6 +2,7 @@
 //! the replacement owner's claim. Reopening cannot forget this obligation.
 
 use super::*;
+use ito_contracts::Offline;
 use ito_domain::{ControlEffect, Creation, Desired, NonExecution, NonExecutionProof};
 use ito_ports::{
     control::{Action, ActionKind, Child, ControlDriver, Outcome, Progress, Report},
@@ -72,7 +73,7 @@ fn check_late_first_writer(last_attempt: u64) {
     host.service
         .submit(client.remove(2, original, ready.control_version()))
         .expect("remove");
-    assert!(host.recovery.release(original).expect("release"));
+    assert!(host.recovery(&Offline).release(original).expect("release"));
     let new = host
         .service
         .submit(client.create(3, 4, 3))
@@ -83,7 +84,7 @@ fn check_late_first_writer(last_attempt: u64) {
         .expect("eligible before discovery");
     let writer = live(first, 99, 3).binding;
     assert!(
-        host.delivery
+        host.delivery(&Offline)
             .observe(CreateEvidence::Bound(writer))
             .expect("late writer")
     );
@@ -109,8 +110,8 @@ fn check_late_first_writer(last_attempt: u64) {
     ));
     assert!(
         !host
-            .recovery
-            .verify_restore(&Survey(Some(inventory(&host))))
+            .recovery(&Survey(Some(inventory(&host))))
+            .verify_restore()
             .expect("still open")
     );
     host.close();
@@ -118,13 +119,13 @@ fn check_late_first_writer(last_attempt: u64) {
     let host = db.reopen();
     assert_eq!(host.snapshot(client.scope, original), conflict);
     assert_eq!(host.snapshot(client.scope, new), successor);
-    assert_eq!(host.delivery.pending(original), Ok(recheck));
+    assert_eq!(host.delivery(&Offline).pending(original), Ok(recheck));
     assert_eq!(
-        host.controls.drive(writer, &Stop(writer)),
+        host.controls(&Stop(writer)).drive(writer),
         Ok(Progress::Drained)
     );
     assert_eq!(
-        host.controls.drive(writer, &Stop(writer)),
+        host.controls(&Stop(writer)).drive(writer),
         Ok(Progress::Idle)
     );
     assert_eq!(db.totals().claims, 1);
@@ -135,13 +136,13 @@ fn check_late_first_writer(last_attempt: u64) {
         .expect("tombstone");
     assert_eq!(released.claim, Claim::held_by(&successor));
     assert!(
-        host.recovery
-            .verify_restore(&Survey(Some(inventory(&host))))
+        host.recovery(&Survey(Some(inventory(&host))))
+            .verify_restore()
             .expect("independent survey")
     );
     assert!(
         !host
-            .delivery
+            .delivery(&Offline)
             .observe(CreateEvidence::Bound(writer))
             .expect("duplicate")
     );
@@ -164,10 +165,14 @@ fn negative_evidence_about_a_drained_writer_cannot_close_the_profile_again() {
         .submit(client.remove(2, first.task, first.control_version))
         .expect("remove");
     assert_eq!(
-        host.controls.drive(writer, &Stop(writer)),
+        host.controls(&Stop(writer)).drive(writer),
         Ok(Progress::Drained)
     );
-    assert!(host.recovery.release(first.task).expect("release"));
+    assert!(
+        host.recovery(&Offline)
+            .release(first.task)
+            .expect("release")
+    );
     let drained = host.snapshot(client.scope, first.task);
     let second = host
         .service
@@ -199,7 +204,7 @@ fn negative_evidence_about_a_drained_writer_cannot_close_the_profile_again() {
     }
     let other = live(key, 10, 3).binding;
     assert!(
-        host.delivery
+        host.delivery(&Offline)
             .observe(CreateEvidence::Bound(other))
             .expect("additional writer")
     );

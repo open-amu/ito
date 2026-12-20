@@ -2,6 +2,7 @@
 //! a writer that outlived a retired create attempt and both sides of a conflict.
 
 use super::*;
+use ito_contracts::Offline;
 use ito_domain::{NonExecution, NonExecutionProof};
 use ito_ports::control::{ActionKind, Progress};
 
@@ -59,8 +60,8 @@ fn historical_and_quarantined_writers_are_each_stopped_exactly_once() {
         },
     };
     for binding in [old, b, a] {
-        assert_eq!(host.controls.drive(binding, &driver), Ok(Progress::Drained));
-        assert_eq!(host.controls.drive(binding, &driver), Ok(Progress::Idle));
+        assert_eq!(host.controls(&driver).drive(binding), Ok(Progress::Drained));
+        assert_eq!(host.controls(&driver).drive(binding), Ok(Progress::Idle));
     }
     assert_eq!(
         count(
@@ -73,7 +74,12 @@ fn historical_and_quarantined_writers_are_each_stopped_exactly_once() {
         count(&db, "SELECT count(*) FROM bindings WHERE active=0"),
         3
     );
-    assert!(!host.recovery.release(id).expect("quarantine remains"));
+    assert!(
+        !host
+            .recovery(&Offline)
+            .release(id)
+            .expect("quarantine remains")
+    );
     assert!(host.snapshot(client.scope, id).is_frozen());
     assert_eq!(db.totals().claims, 1);
 }

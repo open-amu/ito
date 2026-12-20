@@ -68,14 +68,22 @@ fn remove_during_create_survives_restart() {
         host.service.submit(client.create(12, 21, 30)),
         Err(ServiceError::Planning(PlanError::OutputOccupied))
     );
-    assert!(!host.recovery.release(first.task).expect("retained claim"));
-    assert_eq!(host.delivery.pending(first.task), Ok(vec![attempt]));
     assert!(
-        host.delivery
-            .inventory(attempt, &writer)
+        !host
+            .recovery(&writer)
+            .release(first.task)
+            .expect("retained claim")
+    );
+    assert_eq!(
+        host.delivery(&writer).pending(first.task),
+        Ok(vec![attempt])
+    );
+    assert!(
+        host.delivery(&writer)
+            .inventory(attempt)
             .expect("reconcile")
     );
-    assert_eq!(host.delivery.pending(first.task), Ok(vec![]));
+    assert_eq!(host.delivery(&writer).pending(first.task), Ok(vec![]));
     let binding = Binding {
         attempt,
         id: BindingId::new(90).expect("writer lifetime"),
@@ -90,12 +98,13 @@ fn remove_during_create_survives_restart() {
     let mut foreign = binding;
     foreign.attempt.execution.generation = Generation::new(2).expect("another generation");
     assert_eq!(
-        host.delivery.observe(CreateEvidence::Bound(foreign)),
+        host.delivery(&writer)
+            .observe(CreateEvidence::Bound(foreign)),
         Err(WorkerError::UnmatchedEvidence)
     );
     assert!(
         !host
-            .delivery
+            .delivery(&writer)
             .observe(CreateEvidence::Bound(binding))
             .expect("duplicate")
     );
@@ -107,7 +116,7 @@ fn remove_during_create_survives_restart() {
         root.path(),
         initial.download().output,
     );
-    assert!(host.recovery.release(first.task).expect("drained"));
+    assert!(host.recovery(&writer).release(first.task).expect("drained"));
     host.close();
 
     let host = db.reopen();

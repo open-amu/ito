@@ -17,8 +17,8 @@ fn acknowledge(host: &Host, binding: Binding, kind: ActionKind) {
             report(action, Outcome::Applied)
         },
     };
-    assert_eq!(host.controls.drive(binding, &driver), Ok(Progress::Applied));
-    assert_eq!(host.controls.drive(binding, &driver), Ok(Progress::Idle));
+    assert_eq!(host.controls(&driver).drive(binding), Ok(Progress::Applied));
+    assert_eq!(host.controls(&driver).drive(binding), Ok(Progress::Idle));
 }
 
 #[test]

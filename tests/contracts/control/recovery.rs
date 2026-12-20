@@ -1,5 +1,6 @@
 //! A page must preserve every outstanding inspection key for one owner.
 
+use ito_contracts::Offline;
 use std::{cell::Cell, num::NonZeroU16};
 
 use super::{commit::abort_control_updates, *};
@@ -27,7 +28,7 @@ fn a_recovery_page_preserves_every_failed_stop_key_for_the_same_task() {
         id: BindingId::new(10).expect("other writer"),
         ..first
     };
-    host.delivery
+    host.delivery(&Offline)
         .observe(CreateEvidence::Bound(second))
         .expect("conflict");
     remove(&host, client, first);
@@ -47,8 +48,8 @@ fn a_recovery_page_preserves_every_failed_stop_key_for_the_same_task() {
         },
     };
     let recover = || {
-        host.recovery
-            .recover_page(None, NonZeroU16::MIN, &driver)
+        host.recovery(&driver)
+            .recover_page(None, NonZeroU16::MIN)
             .expect("page")
     };
     let page = recover();
@@ -67,7 +68,7 @@ fn a_recovery_page_preserves_every_failed_stop_key_for_the_same_task() {
             panic!("expected an actionable inspection failure");
         };
         assert_eq!(action.binding, binding);
-        host.controls
+        host.controls(&Offline)
             .retry_inspection(action)
             .expect("restore lookup");
     }

@@ -4,6 +4,9 @@
 //! Use [`Delivery`] for creates and their evidence, [`Controls`] for one
 //! binding, and [`Recovery`] for startup, surveys and release. All lookups
 //! use [`ito_ports::session::DriverResolver`] for the original session.
+//! Construct each worker with its store, history and borrowed resolver.
+//! A restore survey uses its own [`ito_ports::recovery::RecoverySurvey`]
+//! in place of a resolver and needs no access to driver calls.
 //!
 //! Construct a [`Service`] with a shared storage port and the active session.
 //! Submit a [`ito_ports::acceptance::Request`] using [`ito_ports::acceptance::EngineService`].

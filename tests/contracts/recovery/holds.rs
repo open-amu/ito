@@ -46,13 +46,13 @@ fn neither_same_attempt_nor_historical_conflicts_are_thawed_by_a_restore_survey(
         wrong.writers[1].output = OutputId::new(9).expect("wrong output");
         assert!(
             !host
-                .recovery
-                .verify_restore(&Survey(Some(wrong)))
+                .recovery(&Survey(Some(wrong)))
+                .verify_restore()
                 .expect("wrong output")
         );
         assert!(
-            host.recovery
-                .verify_restore(&Survey(Some(verified)))
+            host.recovery(&Survey(Some(verified)))
+                .verify_restore()
                 .expect("recognized writers")
         );
         let result = host.snapshot(renewed.scope, id);
@@ -96,8 +96,8 @@ fn a_failure_on_the_second_verification_rolls_back_the_barrier_and_every_revisio
         .expect("install");
     let before = backup.totals();
     assert_eq!(
-        host.recovery
-            .verify_restore(&Survey(Some(inventory(&host)))),
+        host.recovery(&Survey(Some(inventory(&host))))
+            .verify_restore(),
         Err(WorkerError::Storage(StoreFailure::Corrupt))
     );
     for id in [a, b] {
@@ -114,8 +114,8 @@ fn a_failure_on_the_second_verification_rolls_back_the_barrier_and_every_revisio
         .execute_batch("DROP TRIGGER skip_verification")
         .expect("remove injection");
     assert!(
-        host.recovery
-            .verify_restore(&Survey(Some(inventory(&host))))
+        host.recovery(&Survey(Some(inventory(&host))))
+            .verify_restore()
             .expect("retry")
     );
     let snapshot = host

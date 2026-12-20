@@ -20,8 +20,8 @@ fn a_writer_started_after_the_backup_blocks_redispatch_until_independently_retir
         .backup(&backup.path())
         .expect("back up ready task");
     let lost = host
-        .delivery
-        .dispatch(task, &writer)
+        .delivery(&writer)
+        .dispatch(task)
         .expect("writer in lost history");
     host.close();
 
@@ -29,13 +29,13 @@ fn a_writer_started_after_the_backup_blocks_redispatch_until_independently_retir
     let client = restored.client(1);
     assert!(
         !restored
-            .recovery
-            .verify_restore(&writer)
+            .recovery(&writer)
+            .verify_restore()
             .expect("survey finds live writer")
     );
     assert!(restored.snapshot(client.scope, task).frozen_after_restore());
     assert_eq!(
-        restored.delivery.dispatch(task, &writer),
+        restored.delivery(&writer).dispatch(task),
         Err(WorkerError::RecoveryRequired)
     );
     assert_eq!(writer.calls(), 1);
@@ -49,16 +49,16 @@ fn a_writer_started_after_the_backup_blocks_redispatch_until_independently_retir
     assert_eq!(writer.request(&format!("retire {}", fake::key(lost))), "ok");
     assert!(
         restored
-            .recovery
-            .verify_restore(&writer)
+            .recovery(&writer)
+            .verify_restore()
             .expect("complete empty survey")
     );
     assert!(!restored.snapshot(client.scope, task).is_frozen());
     // A refusal here keeps the original user's files intact.
     assert_eq!(writer.request("reject"), "ok");
     let fresh = restored
-        .delivery
-        .dispatch(task, &writer)
+        .delivery(&writer)
+        .dispatch(task)
         .expect("new attempt");
     assert_eq!(lost.execution, fresh.execution);
     assert!(fresh.number.get() > lost.number.get());

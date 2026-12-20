@@ -63,8 +63,8 @@ fn inspection_and_stop_failures_leave_remaining_bindings_eligible_for_stop() {
         stopped: RefCell::new(vec![]),
     };
     let page = host
-        .recovery
-        .recover_page(None, NonZeroU16::MIN, &driver)
+        .recovery(&driver)
+        .recover_page(None, NonZeroU16::MIN)
         .expect("page");
     assert_eq!(
         page[0].state,

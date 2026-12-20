@@ -2,7 +2,7 @@
 
 use std::num::NonZeroU16;
 
-use ito_contracts::{Database, fake};
+use ito_contracts::{Database, Offline, fake};
 use ito_ports::acceptance::EngineService;
 use ito_runtime::{Recovered, RecoveryState};
 
@@ -37,8 +37,8 @@ fn paged_recovery_discovers_work_without_reissuing_a_create_or_skipping_the_next
     let host = db.reopen();
     let budget = NonZeroU16::MIN;
     let blocked = host
-        .recovery
-        .recover_page(None, budget, &ito_contracts::Offline)
+        .recovery(&Offline)
+        .recover_page(None, budget)
         .expect("no driver");
     assert_eq!(
         blocked,
@@ -48,13 +48,15 @@ fn paged_recovery_discovers_work_without_reissuing_a_create_or_skipping_the_next
         }]
     );
     assert_eq!(
-        host.delivery.pending(first.task).expect("retained"),
+        host.delivery(&Offline)
+            .pending(first.task)
+            .expect("retained"),
         vec![key]
     );
 
     let page = host
-        .recovery
-        .recover_page(None, budget, &driver)
+        .recovery(&driver)
+        .recover_page(None, budget)
         .expect("bind and send stop");
     assert_eq!(
         page,
@@ -76,8 +78,8 @@ fn paged_recovery_discovers_work_without_reissuing_a_create_or_skipping_the_next
     host.close();
     let host = db.reopen();
     let page = host
-        .recovery
-        .recover_page(None, budget, &driver)
+        .recovery(&driver)
+        .recover_page(None, budget)
         .expect("inspect stop");
     assert_eq!(
         page,
@@ -87,8 +89,8 @@ fn paged_recovery_discovers_work_without_reissuing_a_create_or_skipping_the_next
         }]
     );
     let next = host
-        .recovery
-        .recover_page(Some(page[0].task), budget, &driver)
+        .recovery(&driver)
+        .recover_page(Some(page[0].task), budget)
         .expect("next owner");
     assert_eq!(
         next,
@@ -98,14 +100,14 @@ fn paged_recovery_discovers_work_without_reissuing_a_create_or_skipping_the_next
         }]
     );
     assert!(
-        host.recovery
-            .recover_page(Some(next[0].task), budget, &driver)
+        host.recovery(&driver)
+            .recover_page(Some(next[0].task), budget)
             .expect("end")
             .is_empty()
     );
     assert_eq!(
-        host.recovery
-            .recover_page(None, budget, &driver)
+        host.recovery(&driver)
+            .recover_page(None, budget)
             .expect("no tombstone"),
         next
     );

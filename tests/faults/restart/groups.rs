@@ -28,7 +28,7 @@ fn start(host: &Host, client: Client, writer: &Writer, request: u64, output: u64
         .submit(client.create(request, 20, output))
         .expect("accept")
         .task;
-    let attempt = host.delivery.dispatch(task, writer).expect("dispatch");
+    let attempt = host.delivery(writer).dispatch(task).expect("dispatch");
     let state = host.snapshot(client.scope, task);
     let Creation::Bound(number, id) = state.creation() else {
         panic!("expected a bound writer");
@@ -92,7 +92,7 @@ fn wrong_binding_does_not_stop_another_group_and_reuse_preserves_files() {
         .submit(client.remove(3, task, version))
         .expect("remove first");
     stop::drain(&host, &writer, first.binding, root.path(), first.output);
-    assert!(host.recovery.release(task).expect("drained"));
+    assert!(host.recovery(&writer).release(task).expect("drained"));
     check_writers(&writer, host.history, &[second]);
     assert_eq!(
         writer.request(&format!("append {}", fake::key(second.binding.attempt))),
@@ -125,13 +125,13 @@ fn unsettled_call_prevents_a_partial_survey_even_with_known_live_writers() {
         .expect("pending");
     assert_eq!(writer.request("interrupt"), "ok");
     let attempted = host
-        .delivery
-        .dispatch(second.task, &writer)
+        .delivery(&writer)
+        .dispatch(second.task)
         .expect("interrupted");
     assert!(
         !host
-            .delivery
-            .inventory(attempted, &writer)
+            .delivery(&writer)
+            .inventory(attempted)
             .expect("in flight")
     );
     assert!(writer.survey(host.history).is_none());
@@ -147,8 +147,8 @@ fn unsettled_call_prevents_a_partial_survey_even_with_known_live_writers() {
     check_writers(&writer, host.history, &[active]);
     db.advance(5);
     let page = host
-        .recovery
-        .recover_page(None, NonZeroU16::new(2).expect("two owners"), &writer)
+        .recovery(&writer)
+        .recover_page(None, NonZeroU16::new(2).expect("two owners"))
         .expect("retry in-flight attempt");
     assert_eq!(page.len(), 2);
     assert_eq!(page[0].state, Ok(RecoveryState::Retained));
@@ -176,8 +176,8 @@ fn every_writer_missing_from_the_backup_must_retire_before_verification() {
     check_writers(&writer, restored.history, &[known, lost, other]);
     assert!(
         !restored
-            .recovery
-            .verify_restore(&writer)
+            .recovery(&writer)
+            .verify_restore()
             .expect("missing writers")
     );
     assert_eq!(
@@ -187,8 +187,8 @@ fn every_writer_missing_from_the_backup_must_retire_before_verification() {
     check_writers(&writer, restored.history, &[known, other]);
     assert!(
         !restored
-            .recovery
-            .verify_restore(&writer)
+            .recovery(&writer)
+            .verify_restore()
             .expect("one silent writer")
     );
     assert_eq!(
@@ -198,8 +198,8 @@ fn every_writer_missing_from_the_backup_must_retire_before_verification() {
     check_writers(&writer, restored.history, &[known]);
     assert!(
         restored
-            .recovery
-            .verify_restore(&writer)
+            .recovery(&writer)
+            .verify_restore()
             .expect("known writer accounted for")
     );
     stop::assert_open(root.path(), known.output, 0);
