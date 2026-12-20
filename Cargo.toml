@@ -4,6 +4,7 @@ members = [
     "crates/ito-ports",
     "crates/ito-engine",
     "crates/ito-runtime",
+    "adapters/ito-sqlite",
 ]
 exclude = ["tests"]
 resolver = "3"
@@ -17,6 +18,8 @@ publish = false
 ito-domain = { path = "crates/ito-domain" }
 ito-ports = { path = "crates/ito-ports" }
 ito-engine = { path = "crates/ito-engine" }
+rusqlite = { version = "0.44", features = ["bundled", "backup", "fallible_uint"] }
+tempfile = "3"
 
 [workspace.lints.rust]
 unsafe_code = "forbid"

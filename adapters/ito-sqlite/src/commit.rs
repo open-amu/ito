@@ -1,0 +1,104 @@
+//! The acceptance transaction. Never plan work or contact a driver here.
+
+mod admission;
+mod event;
+mod receipt;
+
+use std::sync::Arc;
+
+use ito_domain::{RequestId, Task, TaskId};
+use ito_ports::{
+    clock::Clock,
+    service::{Receipt, Request, Scope},
+    store::{AcceptanceStore, Admission, CommitPlan, StoreFailure},
+};
+use rusqlite::Connection;
+
+use crate::{Result, SqliteStore, StoreError, authority, projection};
+
+impl AcceptanceStore for SqliteStore {
+    fn prepare(&self, request: Request) -> std::result::Result<Admission, StoreFailure> {
+        self.read(|db| admission::prepare(db, self.clock.as_ref(), request))
+            .map_err(Into::into)
+    }
+
+    fn commit(
+        &self,
+        request: Request,
+        plan: CommitPlan,
+    ) -> std::result::Result<Receipt, StoreFailure> {
+        let clock = Arc::clone(&self.clock);
+        self.writer
+            .transact(move |db| accept(db, clock.as_ref(), request, &plan))
+            .map_err(Into::into)
+    }
+
+    fn receipt(
+        &self,
+        scope: Scope,
+        request: RequestId,
+    ) -> std::result::Result<Option<Receipt>, StoreFailure> {
+        self.read(|db| {
+            authority::check(db, scope)?;
+            receipt::lookup(db, scope, request, None)
+        })
+        .map_err(Into::into)
+    }
+
+    fn task(&self, scope: Scope, task: TaskId) -> std::result::Result<Option<Task>, StoreFailure> {
+        self.read(|db| {
+            authority::check(db, scope)?;
+            admission::visible(db, scope, task)
+        })
+        .map_err(Into::into)
+    }
+}
+
+fn accept(
+    db: &Connection,
+    clock: &dyn Clock,
+    request: Request,
+    plan: &CommitPlan,
+) -> Result<Receipt> {
+    let expires = match admission::check(db, clock, request)? {
+        admission::Decision::Replay(receipt) => return Ok(receipt),
+        admission::Decision::Fresh { expires } => expires,
+    };
+    admission::verify(db, request, plan)?;
+    let seq = apply(db, plan)?;
+    let receipt = receipt::save(db, request, plan.next(), seq, expires)?;
+    event::append(db, plan, seq)?;
+    Ok(receipt)
+}
+
+fn apply(db: &Connection, plan: &CommitPlan) -> Result<i64> {
+    let task = plan.next();
+    let current = projection::task(db, task.execution().task)?;
+    let claim = projection::claim(db, task.download().output)?;
+    if !plan.matches(current.as_ref(), claim) {
+        return Err(StoreError::StalePlan);
+    }
+    let seq = event::reserve(db)?;
+    projection::apply(db, plan, seq)?;
+    Ok(seq)
+}
+
+/// Apply backend facts without permitting a caller to bypass command acceptance.
+pub(super) fn transition(db: &Connection, plan: &CommitPlan) -> Result<()> {
+    use ito_ports::store::Write;
+    match plan.write() {
+        Write::Create(_) | Write::Remove(..) => return Err(StoreError::InvalidPlan),
+        Write::Dispatch(_)
+        | Write::Reconcile(_)
+        | Write::Bind(_)
+        | Write::Reject(_)
+        | Write::NotApplied(_)
+        | Write::Quarantine(_)
+        | Write::HistoricalWriter(..) => {}
+    }
+    let seq = apply(db, plan)?;
+    event::append(db, plan, seq)
+}
+
+#[cfg(test)]
+mod tests;

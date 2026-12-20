@@ -1,0 +1,58 @@
+use ito_domain::{Creation, Desired};
+use ito_ports::store::{CommitPlan, Write};
+use rusqlite::{Connection, params};
+
+use crate::{Result, StoreError};
+
+pub(super) fn reserve(db: &Connection) -> Result<i64> {
+    Ok(db.query_row(
+        "UPDATE event_cursor SET high_water=high_water+1 WHERE singleton=1 RETURNING high_water",
+        [],
+        |row| row.get(0),
+    )?)
+}
+
+// Append last so event failure aborts even receipt, claim and outbox changes.
+pub(super) fn append(db: &Connection, plan: &CommitPlan, seq: i64) -> Result<()> {
+    let task = plan.next();
+    let kind = match plan.write() {
+        Write::Create(_) => "create",
+        Write::Remove(..) => "remove",
+        Write::Dispatch(_) => "dispatch",
+        Write::Reconcile(_) => "uncertain",
+        Write::Bind(_) => "bound",
+        Write::Reject(_) => "rejected",
+        Write::NotApplied(_) => "not_applied",
+        Write::Quarantine(_) | Write::HistoricalWriter(..) => "quarantine",
+    };
+    let desired = match task.desired() {
+        Desired::Run => "run",
+        Desired::Removed => "removed",
+    };
+    let creation = match task.creation() {
+        Creation::Ready => "ready",
+        Creation::Dispatching(_) => "dispatching",
+        Creation::Uncertain(_) => "uncertain",
+        Creation::Bound(..) => "bound",
+        Creation::Rejected(..) => "rejected",
+        Creation::Superseded => "superseded",
+        Creation::Quarantined { .. } => "quarantined",
+    };
+    let inserted = db.execute(
+        "INSERT INTO events(seq,task_id,revision,control_version,kind,desired,creation)
+         VALUES (?1,?2,?3,?4,?5,?6,?7)",
+        params![
+            seq,
+            task.execution().task.get(),
+            task.revision().get(),
+            task.control_version().get(),
+            kind,
+            desired,
+            creation
+        ],
+    )?;
+    if inserted != 1 {
+        return Err(StoreError::Corrupt);
+    }
+    Ok(())
+}

@@ -1,0 +1,87 @@
+//! Open an existing store, create one explicitly, or activate an isolated backup.
+
+mod backup;
+mod file;
+mod schema;
+
+use std::path::Path;
+
+use ito_ports::service::{ProfileId, StoreEpoch};
+use rusqlite::{Connection, TransactionBehavior};
+
+use crate::{Result, StoreError};
+
+pub(crate) use backup::backup;
+pub(crate) use file::local_path;
+
+/// How the host acquired the database. Normal startup must never recreate a missing file.
+#[derive(Clone, Copy, Debug, Eq, PartialEq)]
+pub enum OpenMode {
+    /// Reserve a new file exclusively. Fails even if an existing file is empty.
+    Create {
+        /// Owner of the new database.
+        profile: ProfileId,
+        /// Fresh epoch allocated by the host.
+        epoch: StoreEpoch,
+    },
+    /// Require an existing, active database with this exact identity.
+    Existing {
+        /// Expected owner.
+        profile: ProfileId,
+        /// Expected current epoch.
+        epoch: StoreEpoch,
+    },
+    /// Activate a separate backup in place. Preserve historical receipts and
+    /// windows, but require fresh host authorization for every principal.
+    /// The host must choose an epoch never used since the snapshot was taken.
+    Restore {
+        /// Expected owner of the backup.
+        profile: ProfileId,
+        /// Epoch in the backup.
+        previous: StoreEpoch,
+        /// Fresh epoch strictly newer than the backup.
+        epoch: StoreEpoch,
+    },
+}
+
+pub(crate) fn writer(path: &Path, mode: OpenMode) -> Result<Connection> {
+    file::check_build()?;
+    let path = local_path(path)?;
+    let version = match mode {
+        OpenMode::Create { profile, epoch } => {
+            // Reject unrepresentable IDs before reserving the file.
+            i64::try_from(profile.get())?;
+            i64::try_from(epoch.get())?;
+            file::reserve(&path)?;
+            0
+        }
+        OpenMode::Existing { .. } | OpenMode::Restore { .. } => {
+            // Changing journal mode writes to the database header, even before BEGIN.
+            let source = file::read_only(&path)?;
+            let version = schema::inspect(&source, mode)?;
+            schema::check_objects(&source, version)?;
+            file::check_integrity(&source)?;
+            if version < schema::CURRENT {
+                backup::before_upgrade(&source, &path, version)?;
+            }
+            version
+        }
+    };
+
+    let mut db = file::write_connection(&path)?;
+    let tx = db.transaction_with_behavior(TransactionBehavior::Immediate)?;
+    schema::activate(&tx, mode, version)?;
+    tx.commit().map_err(StoreError::Commit)?;
+    Ok(db)
+}
+
+pub(crate) fn reader(path: &Path) -> Result<Connection> {
+    let db = file::read_only(&local_path(path)?)?;
+    if schema::version(&db, false)? != schema::CURRENT {
+        return Err(StoreError::UnsupportedFormat);
+    }
+    Ok(db)
+}
+
+#[cfg(test)]
+mod tests;
