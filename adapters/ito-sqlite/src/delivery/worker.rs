@@ -76,6 +76,17 @@ impl DeliveryStore for SqliteStore {
         self.suspend_inventory(ticket).map_err(Into::into)
     }
 
+    fn defer(&self, ticket: InventoryTicket) -> Result<(), StoreFailure> {
+        let clock = self.clock.clone();
+        self.writer
+            .transact(move |db| ticket.defer(db, clock.now()))
+            .map_err(Into::into)
+    }
+
+    fn resume(&self, history: History, attempt: CreateAttempt) -> Result<(), StoreFailure> {
+        self.resume_inventory(history, attempt).map_err(Into::into)
+    }
+
     fn relinquish(&self, ticket: InventoryTicket) -> Result<(), StoreFailure> {
         self.writer
             .transact(move |db| ticket.relinquish(db))
@@ -88,20 +99,7 @@ impl DeliveryStore for SqliteStore {
             let Some(current) = projection::task(db, task)? else {
                 return Ok(Vec::new());
             };
-            let execution = current.execution();
-            let mut query = db.prepare_cached(
-                "SELECT i.attempt FROM inventories i JOIN outbox o USING(execution_id)
-                 WHERE i.execution_id=?1 AND i.status='pending' AND i.claimed=0
-                   AND o.kind='create' AND (o.state<>'dispatching' OR i.attempt<>o.last_attempt)
-                 ORDER BY i.attempt",
-            )?;
-            let mut rows = query.query([execution.id.get()])?;
-            let mut work = Vec::new();
-            while let Some(row) = rows.next()? {
-                let number = Attempt::new(row.get(0)?).ok_or(StoreError::Corrupt)?;
-                work.push(CreateAttempt { execution, number });
-            }
-            Ok(work)
+            projection::pending_inventory(db, current.execution(), self.clock.now())
         })
         .map_err(Into::into)
     }

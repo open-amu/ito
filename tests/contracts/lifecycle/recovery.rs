@@ -4,7 +4,10 @@ use std::{cell::Cell, num::NonZeroU16};
 
 use super::{commit::abort_control_updates, *};
 use ito_domain::{CreateAttempt, Download};
-use ito_ports::{driver::CreateDriver, store::StoreFailure};
+use ito_ports::{
+    driver::{CreateDriver, InventoryRetry},
+    store::StoreFailure,
+};
 use ito_runtime::{
     DeliveryError, Dispatcher, lifecycle::retry_inspection, recovery::RecoveryState,
 };
@@ -14,8 +17,8 @@ impl<F> CreateDriver for Driver<F> {
         panic!("recovery cannot create a writer")
     }
 
-    fn inventory(&self, attempt: CreateAttempt) -> CreateEvidence {
-        CreateEvidence::OutcomeUnknown(attempt)
+    fn inventory(&self, attempt: CreateAttempt) -> Result<CreateEvidence, InventoryRetry> {
+        Ok(CreateEvidence::OutcomeUnknown(attempt))
     }
 }
 

@@ -1,7 +1,9 @@
 //! Schedule investigations independently of each worker's one-use lease.
 
+mod eligibility;
 mod lease;
 
+pub(crate) use eligibility::pending_inventory;
 pub use lease::InventoryTicket;
 pub(crate) use lease::{lease_inventory, suspend_inventory};
 
@@ -36,6 +38,7 @@ pub(super) fn register(db: &Connection, plan: &CommitPlan) -> Result<()> {
          ON CONFLICT(execution_id, attempt) DO UPDATE SET
              status=CASE WHEN ?4 THEN 'pending' ELSE status END,
              revision=CASE WHEN ?4 OR status='pending' THEN excluded.revision ELSE revision END,
+             deferred_at=CASE WHEN ?4 THEN 0 ELSE deferred_at END,
              claimed=0",
             params![execution, number(key.number.get())?, revision, wake],
         )?)?;
@@ -65,9 +68,10 @@ pub(crate) fn recover_inventory(db: &Connection) -> Result<()> {
 pub(crate) fn resume_inventory(db: &Connection, attempt: CreateAttempt) -> Result<()> {
     let owner = attempt.execution;
     one(db.execute(
-        "UPDATE inventories SET status='pending', revision=t.revision
+        "UPDATE inventories SET status='pending', revision=t.revision, deferred_at=0
          FROM executions x JOIN tasks t USING(task_id)
-         WHERE inventories.execution_id=?1 AND attempt=?2 AND status='suspended'
+         WHERE inventories.execution_id=?1 AND attempt=?2 AND claimed=0
+           AND (status='suspended' OR (status='pending' AND deferred_at>0))
            AND x.execution_id=?1 AND x.active=1 AND x.task_id=?3
            AND x.generation=?4 AND x.instance_id=?5 AND x.instance_epoch=?6",
         params![

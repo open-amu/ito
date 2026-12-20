@@ -8,7 +8,7 @@ use ito_domain::{
     RejectionCode, Session,
 };
 use ito_ports::{
-    driver::{CreateDriver, CreateEvidence},
+    driver::{CreateDriver, CreateEvidence, InventoryRetry},
     lifecycle::{Action, ActionKind, Child, LifecycleDriver, Outcome, Report},
 };
 
@@ -100,8 +100,8 @@ impl CreateDriver for Writer {
         self.evidence(&fake::create(attempt, download), attempt)
     }
 
-    fn inventory(&self, attempt: CreateAttempt) -> CreateEvidence {
-        self.evidence(&format!("inventory {}", fake::key(attempt)), attempt)
+    fn inventory(&self, attempt: CreateAttempt) -> Result<CreateEvidence, InventoryRetry> {
+        Ok(self.evidence(&format!("inventory {}", fake::key(attempt)), attempt))
     }
 }
 

@@ -1,0 +1,193 @@
+//! A transport outage or in-flight call is not an observation. Use the original
+//! create identity throughout a durable, bounded sequence of lookup retries.
+
+use std::{cell::Cell, num::NonZeroU16};
+
+use ito_ports::{
+    delivery::DeliveryStore,
+    driver::DriverSession,
+    lifecycle::{Action, LifecycleDriver, Report},
+    store::StoreFailure,
+};
+use ito_runtime::recovery::RecoveryState;
+
+use super::*;
+
+struct Backend {
+    session: Session,
+    creates: Cell<usize>,
+    lookups: Cell<usize>,
+    failure: Cell<Option<InventoryRetry>>,
+}
+
+impl Backend {
+    fn new(session: Session) -> Self {
+        Self {
+            session,
+            creates: Cell::new(0),
+            lookups: Cell::new(0),
+            failure: Cell::new(Some(InventoryRetry::Unavailable)),
+        }
+    }
+}
+
+impl DriverSession for Backend {
+    fn session(&self) -> Session {
+        self.session
+    }
+}
+
+impl CreateDriver for Backend {
+    fn create(&self, key: CreateAttempt, _: Download) -> CreateEvidence {
+        assert_eq!(self.creates.replace(1), 0, "never redeliver the create");
+        CreateEvidence::OutcomeUnknown(key)
+    }
+
+    fn inventory(&self, key: CreateAttempt) -> Result<CreateEvidence, InventoryRetry> {
+        self.lookups.set(self.lookups.get() + 1);
+        if let Some(failure) = self.failure.get() {
+            return Err(failure);
+        }
+        Ok(writer(key, 9))
+    }
+}
+
+impl LifecycleDriver for Backend {
+    fn control(&self, _: Action) -> Report {
+        panic!("no control requested")
+    }
+    fn inspect_control(&self, _: Action) -> Report {
+        panic!("no outstanding effects")
+    }
+}
+
+fn check_schedule(db: &Database, status: &str, observations: u64) {
+    let actual: (String, bool, bool, u64) = db.reader().query_row(
+        "SELECT status,claimed,deferred_at>0,(SELECT count(*) FROM evidence WHERE source='inventory')
+         FROM inventories",
+        [],
+        |r| Ok((r.get(0)?,r.get(1)?,r.get(2)?,r.get(3)?)),
+    ).expect("inventory schedule");
+    assert_eq!(actual, (status.to_owned(), false, true, observations));
+}
+
+#[test]
+fn transient_backend_failures_keep_the_original_attempt_pending_without_recording_evidence() {
+    let (db, host, client, id, dispatcher) = setup();
+    let backend = Backend::new(host.session);
+    let key = dispatcher.dispatch(id, &backend).expect("lost reply");
+    let task = host.snapshot(client.scope, id);
+    let page = dispatcher
+        .recover_page(None, NonZeroU16::MIN, |_| Some(&backend))
+        .expect("temporarily offline");
+    assert_eq!(page[0].state, Ok(RecoveryState::Retained));
+    check_schedule(&db, "pending", 0);
+    assert_eq!(backend.lookups.get(), 1);
+    host.close();
+
+    let host = db.reopen();
+    let dispatcher = Dispatcher::new(host.store.clone(), host.history);
+    db.advance(4);
+    assert!(dispatcher.pending(id).expect("cooldown").is_empty());
+    assert!(!dispatcher.inventory(key, &backend).expect("no early lease"));
+    assert_eq!(backend.lookups.get(), 1);
+    db.advance(1);
+    assert_eq!(dispatcher.pending(id), Ok(vec![key]));
+    backend.failure.set(Some(InventoryRetry::InFlight));
+    assert!(!dispatcher.inventory(key, &backend).expect("still running"));
+    check_schedule(&db, "pending", 0);
+    assert_eq!(host.snapshot(client.scope, id), task);
+    backend.failure.set(None);
+    db.advance(5);
+    dispatcher
+        .recover_page(None, NonZeroU16::MIN, |_| Some(&backend))
+        .expect("available again");
+    assert_eq!(backend.lookups.get(), 3);
+    assert_eq!(backend.creates.get(), 1);
+    assert!(
+        matches!(host.snapshot(client.scope,id).creation(), Creation::Bound(n,_) if n==key.number)
+    );
+    assert!(dispatcher.pending(id).expect("complete").is_empty());
+}
+
+#[test]
+fn a_stale_deferral_or_explicit_wakeup_cannot_take_another_workers_lease() {
+    let (db, host, _client, id, dispatcher) = setup();
+    let driver = Backend::new(host.session);
+    let key = dispatcher.dispatch(id, &driver).expect("lost reply");
+    let take = || {
+        host.store
+            .lease(host.history, key)
+            .expect("lease")
+            .expect("pending")
+    };
+    let first = take();
+    host.store.defer(first).expect("temporary outage");
+    check_schedule(&db, "pending", 0);
+    dispatcher
+        .resume_inventory(key)
+        .expect("driver reconnected");
+    let second = take();
+    let stale = Err(StoreFailure::StalePlan);
+    assert_eq!(host.store.defer(first), stale);
+    assert_eq!(host.store.resume(host.history, key), stale);
+    host.store.suspend(second).expect("completed lookup");
+    check_schedule(&db, "suspended", 1);
+    dispatcher.resume_inventory(key).expect("new signal");
+    let third = take();
+    assert!(third.lease() > second.lease());
+    host.store.relinquish(third).expect("returned");
+    dispatcher
+        .observe(writer(key, 12))
+        .expect("confirmed writer");
+    assert_eq!(host.store.resume(host.history, key), stale);
+    assert!(dispatcher.pending(id).expect("cancelled").is_empty());
+}
+
+#[test]
+fn failed_deferral_releases_the_ticket_and_clock_rollback_does_not_strand_a_lookup() {
+    let (db, host, _client, id, dispatcher) = setup();
+    let driver = Backend::new(host.session);
+    let key = dispatcher.dispatch(id, &driver).expect("lost reply");
+    let injector = rusqlite::Connection::open(db.path()).expect("fault injection");
+    injector
+        .execute_batch(
+            "CREATE TRIGGER no_cooldown BEFORE UPDATE ON inventories WHEN NEW.deferred_at>0
+         BEGIN SELECT RAISE(ABORT, 'failed to defer'); END;",
+        )
+        .expect("inject");
+    assert!(matches!(
+        dispatcher.inventory(key, &driver),
+        Err(DeliveryError::Storage(_))
+    ));
+    assert_eq!(dispatcher.pending(id), Ok(vec![key]));
+    injector
+        .execute_batch("DROP TRIGGER no_cooldown")
+        .expect("repair");
+    assert!(!dispatcher.inventory(key, &driver).expect("backoff"));
+    db.rewind(600);
+    assert_eq!(dispatcher.pending(id), Ok(vec![key]));
+    assert!(!dispatcher.inventory(key, &driver).expect("fresh cooldown"));
+    assert!(dispatcher.pending(id).expect("cooldown").is_empty());
+    assert_eq!(driver.lookups.get(), 3);
+}
+
+#[test]
+fn a_completed_quarantine_investigation_does_not_spin_on_the_uncertain_retry_timer() {
+    let (db, host, _client, id, dispatcher) = setup();
+    let driver = Backend::new(host.session);
+    let key = dispatcher.dispatch(id, &driver).expect("lost reply");
+    dispatcher.observe(writer(key, 9)).expect("bound");
+    dispatcher.observe(writer(key, 10)).expect("conflict");
+    let ticket = host
+        .store
+        .lease(host.history, key)
+        .expect("lease")
+        .expect("investigate");
+    host.store.suspend(ticket).expect("completed investigation");
+    check_schedule(&db, "suspended", 1);
+    db.advance(3600);
+    assert!(dispatcher.pending(id).expect("still suspended").is_empty());
+    assert!(!dispatcher.inventory(key, &driver).expect("no lookup"));
+    assert_eq!(driver.lookups.get(), 0);
+}

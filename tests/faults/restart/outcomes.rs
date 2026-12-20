@@ -32,7 +32,7 @@ fn removal_before_dispatch_never_contacts_the_writer() {
     assert_eq!(state.creation(), Creation::Superseded);
     assert!(dispatcher.release(first.task).expect("no possible writers"));
     assert_eq!(db.totals().claims, 0);
-    assert!(!root.path().join("child-0").exists());
+    assert_eq!(root.path().read_dir().expect("outputs").count(), 0);
 }
 
 #[test]
@@ -61,7 +61,7 @@ fn a_definitive_refusal_closes_the_action_and_never_starts_a_writer() {
     );
     assert_eq!(dispatcher.dispatch(task, &writer), Err(NOT_READY));
     assert_eq!(writer.calls(), 1);
-    assert!(!root.path().join("child-0").exists());
+    assert_eq!(root.path().read_dir().expect("outputs").count(), 0);
 }
 
 #[test]
@@ -95,9 +95,7 @@ fn a_miss_cannot_retry_but_a_completed_negative_ledger_entry_can() {
         writer.request(&format!("terminate {}", fake::key(first))),
         "ok"
     );
-    host.store
-        .resume_inventory(host.history, first)
-        .expect("new evidence");
+    dispatcher.resume_inventory(first).expect("new evidence");
     assert!(
         dispatcher
             .inventory(first, &writer)

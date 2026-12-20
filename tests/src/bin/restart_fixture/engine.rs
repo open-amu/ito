@@ -5,7 +5,7 @@ use std::{io, path::Path, thread};
 use ito_contracts::{Client, Host, fake};
 use ito_domain::{CreateAttempt, Download, Session};
 use ito_ports::{
-    driver::{CreateDriver, CreateEvidence},
+    driver::{CreateDriver, CreateEvidence, InventoryRetry},
     service::{Authorization, EngineService, PrincipalId, Scope, WindowId},
 };
 use ito_runtime::Dispatcher;
@@ -29,7 +29,7 @@ impl CreateDriver for BlockedCall {
         }
     }
 
-    fn inventory(&self, _: CreateAttempt) -> CreateEvidence {
+    fn inventory(&self, _: CreateAttempt) -> Result<CreateEvidence, InventoryRetry> {
         panic!("inventory belongs to the next host");
     }
 }

@@ -99,7 +99,7 @@ fn a_binding_lifetime_owned_by_another_execution_cannot_be_reassigned() {
     assert!(
         dispatcher
             .pending(second)
-            .expect("suspended bad lookup")
+            .expect("deferred bad lookup")
             .is_empty()
     );
     host.store

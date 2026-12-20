@@ -127,7 +127,7 @@ fn a_retired_writer_blocks_further_dispatch_even_after_the_latest_retry_is_retir
     let old_lease = take(&db, old);
     let retired = retire(&db, &frozen, current);
     assert!(matches!(
-        suspend_inventory(&db, old_lease),
+        suspend_inventory(&db, old_lease, 1),
         Err(StoreError::StalePlan)
     ));
     assert_eq!(take(&db, old).revision(), retired.revision().get());

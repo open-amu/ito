@@ -7,6 +7,12 @@ mod inventory;
 mod leases;
 #[path = "delivery/notifications.rs"]
 mod notifications;
+#[path = "delivery/recovery.rs"]
+mod recovery;
+#[path = "delivery/retries.rs"]
+mod retries;
+#[path = "delivery/writers.rs"]
+mod writers;
 
 use std::sync::{
     Barrier,
@@ -16,7 +22,7 @@ use std::sync::{
 use ito_contracts::{Client, Database, Host, writer};
 use ito_domain::{CreateAttempt, Creation, Download, Session, TaskId};
 use ito_ports::{
-    driver::{CreateDriver, CreateEvidence},
+    driver::{CreateDriver, CreateEvidence, InventoryRetry},
     service::EngineService,
 };
 use ito_runtime::{DeliveryError, Dispatcher};
@@ -37,8 +43,8 @@ impl<F: Fn(CreateAttempt, bool) -> CreateEvidence> CreateDriver for Driver<F> {
     fn create(&self, attempt: CreateAttempt, _: Download) -> CreateEvidence {
         (self.answer)(attempt, false)
     }
-    fn inventory(&self, attempt: CreateAttempt) -> CreateEvidence {
-        (self.answer)(attempt, true)
+    fn inventory(&self, attempt: CreateAttempt) -> Result<CreateEvidence, InventoryRetry> {
+        Ok((self.answer)(attempt, true))
     }
 }
 

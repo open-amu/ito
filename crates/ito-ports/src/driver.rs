@@ -40,6 +40,16 @@ impl CreateEvidence {
     }
 }
 
+/// No inventory could be completed. Retain the same delivery for a later
+/// read-only lookup without registering negative or inconclusive evidence.
+#[derive(Clone, Copy, Debug, Eq, PartialEq)]
+pub enum InventoryRetry {
+    /// The backend or its authoritative ledger is temporarily unavailable.
+    Unavailable,
+    /// The original call has not settled yet.
+    InFlight,
+}
+
 /// Trusted adapter for a single immutable session. Calls are made outside
 /// storage transactions. A driver must echo the original correlation key.
 pub trait CreateDriver: DriverSession {
@@ -47,10 +57,10 @@ pub trait CreateDriver: DriverSession {
     /// replies. A rejection guarantees that no writer was started.
     fn create(&self, attempt: CreateAttempt, download: Download) -> CreateEvidence;
 
-    /// Read-only reconciliation. A single negative lookup, an unfinished
-    /// call or an unavailable backend must return OutcomeUnknown. NotApplied
-    /// requires termination and a complete inventory or strong dedup record.
-    fn inventory(&self, attempt: CreateAttempt) -> CreateEvidence;
+    /// Return an error if the lookup cannot run or the call is still in flight.
+    /// A completed lookup with no conclusive evidence returns OutcomeUnknown.
+    /// NotApplied requires termination and a complete inventory or strong dedup record.
+    fn inventory(&self, attempt: CreateAttempt) -> Result<CreateEvidence, InventoryRetry>;
 }
 
 /// A writer discovered independently of the restored database.

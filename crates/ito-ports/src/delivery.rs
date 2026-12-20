@@ -44,7 +44,7 @@ pub trait DeliveryStore {
         ticket: Option<Self::Ticket>,
     ) -> Result<(), StoreFailure>;
 
-    /// Claim at most one pending investigation.
+    /// Claim at most one due investigation, rechecking its cooldown and current revision.
     fn lease(
         &self,
         history: History,
@@ -54,11 +54,19 @@ pub trait DeliveryStore {
     /// Archive an inconclusive observation and suspend its exact lease.
     fn suspend(&self, ticket: Self::Ticket) -> Result<(), StoreFailure>;
 
+    /// Return an incomplete lookup to pending with a cooldown and no evidence.
+    fn defer(&self, ticket: Self::Ticket) -> Result<(), StoreFailure>;
+
+    /// A trusted external signal can wake a suspended or deferred investigation
+    /// early. Do not revoke a concurrent lease or reopen cancelled work.
+    fn resume(&self, history: History, attempt: CreateAttempt) -> Result<(), StoreFailure>;
+
     /// Return a failed investigation to pending without recording evidence.
     /// A consumed or reissued lease must fail with [`StoreFailure::StalePlan`].
     fn relinquish(&self, ticket: Self::Ticket) -> Result<(), StoreFailure>;
 
-    /// List eligible lookup keys after restart, including earlier attempts.
+    /// List due lookup keys, including earlier attempts. A suspended check of
+    /// the current uncertain call becomes eligible after a longer cooldown.
     fn pending(&self, history: History, task: TaskId) -> Result<Vec<CreateAttempt>, StoreFailure>;
 
     /// Retain an uncorrelated notification separately from projection evidence.

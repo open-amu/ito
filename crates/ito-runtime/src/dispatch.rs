@@ -71,10 +71,12 @@ impl<S: DeliveryStore> Dispatcher<S> {
 
         let evidence = driver.create(attempt, facts.task.download());
         if evidence.attempt() != attempt || matches!(evidence, CreateEvidence::NotApplied(_)) {
-            // An unrelated response or a negative lookup is not an answer
-            // to this delivery. Retain the original obligation first.
+            // Preserve the foreign reply even if scheduling the original
+            // lookup fails. Attempt both writes if either store call fails.
+            let isolated = self.store.isolate(self.history, evidence);
             self.observe(CreateEvidence::OutcomeUnknown(attempt))?;
-            return self.unmatched(evidence);
+            isolated?;
+            return Err(DeliveryError::UnmatchedEvidence);
         }
         if let Err(error) = self.observe(evidence) {
             // A failed result commit may leave an authorized call in flight.
@@ -86,9 +88,15 @@ impl<S: DeliveryStore> Dispatcher<S> {
         Ok(attempt)
     }
 
-    /// Read-only work available now. A suspended or claimed lookup is skipped.
+    /// Read-only work due now. A cooling or already claimed lookup is skipped.
     pub fn pending(&self, task: TaskId) -> Result<Vec<CreateAttempt>, DeliveryError> {
         Ok(self.store.pending(self.history, task)?)
+    }
+
+    /// Recheck early after a reconnect or a signal that the call has settled.
+    /// This does not grant permission to create a new writer.
+    pub fn resume_inventory(&self, attempt: CreateAttempt) -> Result<(), DeliveryError> {
+        Ok(self.store.resume(self.history, attempt)?)
     }
 
     /// Conditionally release the synthetic claim. Retain the tombstone,

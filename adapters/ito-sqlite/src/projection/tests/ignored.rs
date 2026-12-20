@@ -71,11 +71,11 @@ fn pausing_an_inventory_requires_recording_the_result() {
     ignore(&db, "INSERT ON evidence");
     let tx = db.unchecked_transaction().expect("transaction");
     assert!(matches!(
-        suspend_inventory(&tx, ticket),
+        suspend_inventory(&tx, ticket, 1),
         Err(StoreError::Corrupt)
     ));
     tx.rollback().expect("rollback");
     db.execute_batch("DROP TRIGGER skipped_row")
         .expect("remove fault");
-    suspend_inventory(&db, ticket).expect("same lease still valid");
+    suspend_inventory(&db, ticket, 1).expect("same lease still valid");
 }

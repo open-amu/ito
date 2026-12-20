@@ -14,7 +14,7 @@ use crate::{Result, StoreError};
 
 pub use inventory::InventoryTicket;
 pub(crate) use inventory::{
-    lease_inventory, recover_inventory, resume_inventory, suspend_inventory,
+    lease_inventory, pending_inventory, recover_inventory, resume_inventory, suspend_inventory,
 };
 pub(crate) use read::{claim, task};
 

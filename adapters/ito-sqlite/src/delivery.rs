@@ -18,27 +18,30 @@ impl SqliteStore {
         })
     }
 
-    /// Reserve a pending inventory for this attempt. No work is returned
-    /// for stale identities, a suspended lookup or an outstanding claim.
+    /// Reserve a due inventory for this attempt. Skip stale identities,
+    /// cooling lookups and outstanding claims.
     pub fn lease_inventory(
         &self,
         history: History,
         attempt: CreateAttempt,
     ) -> Result<Option<InventoryTicket>> {
+        let clock = self.clock.clone();
         self.writer.transact(move |db| {
             authority::check_history(db, history)?;
-            projection::lease_inventory(db, attempt)
+            projection::lease_inventory(db, attempt, clock.now())
         })
     }
 
-    /// Record a completed lookup with no progress and stop automatic retries.
+    /// Suspend after a completed lookup. Only the current uncertain creation
+    /// can be checked again automatically when the cooldown expires.
     /// A stale ticket cannot suppress a newer observation.
     pub fn suspend_inventory(&self, ticket: InventoryTicket) -> Result<()> {
+        let clock = self.clock.clone();
         self.writer
-            .transact(move |db| projection::suspend_inventory(db, ticket))
+            .transact(move |db| projection::suspend_inventory(db, ticket, clock.now()))
     }
 
-    /// Explicitly request another inventory of a suspended attempt.
+    /// Explicitly wake a suspended or temporarily deferred lookup.
     pub fn resume_inventory(&self, history: History, attempt: CreateAttempt) -> Result<()> {
         self.writer.transact(move |db| {
             authority::check_history(db, history)?;

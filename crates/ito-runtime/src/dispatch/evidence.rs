@@ -26,9 +26,10 @@ impl<S: DeliveryStore> Dispatcher<S> {
         self.record(evidence, None)
     }
 
-    /// Investigate one pending delivery. No progress suspends this exact
-    /// lookup. An overlapping command invalidates the lease and schedules
-    /// a fresh lookup, so stale absence cannot authorize a retry.
+    /// Investigate one due delivery. An incomplete lookup remains pending
+    /// after a short backoff. A completed but inconclusive lookup is suspended.
+    /// An overlapping command invalidates the lease, so stale absence cannot
+    /// authorize another create.
     pub fn inventory(
         &self,
         attempt: CreateAttempt,
@@ -40,36 +41,37 @@ impl<S: DeliveryStore> Dispatcher<S> {
         let Some(ticket) = self.store.lease(self.history, attempt)? else {
             return Ok(false);
         };
-        let evidence = driver.inventory(attempt);
-        let result = if evidence.attempt() == attempt {
-            self.record(evidence, Some(ticket))
-        } else {
-            self.unmatched(evidence)
+        let answer = driver.inventory(attempt);
+        let result = match answer {
+            Ok(evidence) if evidence.attempt() == attempt => self.record(evidence, Some(ticket)),
+            Ok(evidence) => self.unmatched(evidence),
+            Err(_) => self.store.defer(ticket).map(|()| false).map_err(Into::into),
         };
-        match result {
-            Err(DeliveryError::UnmatchedEvidence) => {
-                match self.store.suspend(ticket) {
-                    Ok(()) | Err(StoreFailure::StalePlan) => {}
-                    Err(error) => return Err(error.into()),
-                }
-                result
+        let Err(error) = result else {
+            return result;
+        };
+        // Loss of a lease invalidates negative proof, but a verified
+        // writer can still be correlated as a late binding.
+        if error == DeliveryError::Storage(StoreFailure::StalePlan)
+            && let Ok(evidence @ CreateEvidence::Bound(_)) = answer
+        {
+            return self.observe(evidence);
+        }
+        // A foreign answer is not a completed lookup of this delivery.
+        // If deferral fails, still try to give back the original lease.
+        let failure = if error == DeliveryError::UnmatchedEvidence {
+            match self.store.defer(ticket) {
+                Ok(()) | Err(StoreFailure::StalePlan) => return Err(error),
+                Err(other) => other.into(),
             }
-            // Loss of the lease invalidates negative proof. A verified
-            // writer is still real and can be correlated as a late binding.
-            Err(DeliveryError::Storage(StoreFailure::StalePlan))
-                if matches!(evidence, CreateEvidence::Bound(_)) =>
-            {
-                self.observe(evidence)
-            }
-            Err(_) => {
-                // Even if the commit reply was lost, a conditional return
-                // cannot cancel a newer lease or reopen completed work.
-                match self.store.relinquish(ticket) {
-                    Ok(()) | Err(StoreFailure::StalePlan) => result,
-                    Err(other) => Err(other.into()),
-                }
-            }
-            Ok(_) => result,
+        } else {
+            error
+        };
+        // A conditional return cannot cancel a newer lease or reopen a
+        // successful commit whose reply was lost.
+        match self.store.relinquish(ticket) {
+            Ok(()) | Err(StoreFailure::StalePlan) => Err(failure),
+            Err(other) => Err(other.into()),
         }
     }
 

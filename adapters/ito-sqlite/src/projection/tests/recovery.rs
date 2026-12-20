@@ -14,7 +14,7 @@ fn restoring_a_retired_attempt_preserves_the_proof_and_retry_number() {
             &db,
             CommitPlan::not_applied(&uncertain, NonExecution { attempt, proof }).expect("empty"),
         );
-        assert!(lease_inventory(&db, attempt).expect("retired").is_none());
+        assert!(lease_inventory(&db, attempt, 1).expect("retired").is_none());
     }
     let superseded = persist(&db, removed(&ready));
     let attempt = CreateAttempt {
@@ -42,22 +42,26 @@ fn a_quarantine_after_rejection_preserves_a_suspended_check_across_removal() {
     );
     let isolated = persist(&db, conflict(&rejected, attempt, 8));
     let ticket = take(&db, attempt);
-    suspend_inventory(&db, ticket).expect("archive");
+    suspend_inventory(&db, ticket, 1).expect("archive");
     let removed = persist(&db, removed(&isolated));
-    assert!(lease_inventory(&db, attempt).expect("suspended").is_none());
+    assert!(
+        lease_inventory(&db, attempt, 1)
+            .expect("suspended")
+            .is_none()
+    );
     resume_inventory(&db, attempt).expect("recheck");
     let fresh = take(&db, attempt);
     assert_eq!(fresh.revision(), removed.revision().get());
     assert!(matches!(
-        suspend_inventory(&db, ticket),
+        suspend_inventory(&db, ticket, 1),
         Err(StoreError::StalePlan)
     ));
     recover_inventory(&db).expect("reopen");
     let reclaimed = take(&db, attempt);
     assert_ne!(fresh.lease(), reclaimed.lease());
     assert!(matches!(
-        suspend_inventory(&db, fresh),
+        suspend_inventory(&db, fresh, 1),
         Err(StoreError::StalePlan)
     ));
-    suspend_inventory(&db, reclaimed).expect("archive again");
+    suspend_inventory(&db, reclaimed, 1).expect("archive again");
 }

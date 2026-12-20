@@ -5,7 +5,8 @@ use ito_domain::CreateAttempt;
 use ito_ports::store::{CommitPlan, Write};
 use rusqlite::{Connection, OptionalExtension, params};
 
-use crate::projection::{number, one, required};
+use super::eligibility::due_revision;
+use crate::projection::{one, required};
 use crate::{Result, StoreError};
 
 /// Claim on one read-only lookup in a particular profile and storage epoch.
@@ -37,13 +38,18 @@ impl InventoryTicket {
 
     /// Failed persistence yields this claim without retiring the lookup.
     pub(crate) fn relinquish(self, db: &Connection) -> Result<()> {
-        self.unclaim(db, "pending")
+        self.unclaim(db, "pending", 0)
     }
 
-    fn unclaim(self, db: &Connection, status: &str) -> Result<()> {
+    /// Temporary unavailability yields the lease without fabricating evidence.
+    pub(crate) fn defer(self, db: &Connection, now: u64) -> Result<()> {
+        self.unclaim(db, "pending", now.max(1))
+    }
+
+    fn unclaim(self, db: &Connection, status: &str, deferred_at: u64) -> Result<()> {
         let owner = self.attempt.execution;
         one(db.execute(
-            "UPDATE inventories SET status=?7, claimed=0
+            "UPDATE inventories SET status=?7, claimed=0, deferred_at=?12
              WHERE execution_id=?1 AND attempt=?2 AND revision=?3 AND lease=?4
                AND status='pending' AND claimed=1
                AND EXISTS (SELECT 1 FROM store_meta WHERE profile_id=?5 AND store_epoch=?6)
@@ -62,7 +68,8 @@ impl InventoryTicket {
                 owner.task.get(),
                 owner.generation.get(),
                 owner.session.instance.get(),
-                owner.session.epoch.get()
+                owner.session.epoch.get(),
+                deferred_at,
             ],
         )?)
     }
@@ -107,29 +114,22 @@ impl InventoryTicket {
 pub(crate) fn lease_inventory(
     db: &Connection,
     attempt: CreateAttempt,
+    now: u64,
 ) -> Result<Option<InventoryTicket>> {
-    let execution = attempt.execution;
-    // An absence observed during dispatch cannot rule out that call's writer.
-    // Other deliveries of the same execution may still be investigated.
+    // The same short write transaction owns both the cooldown check and
+    // the lease. A suspended lookup may predate a subsequent removal.
+    let Some(revision) = due_revision(db, attempt, now)? else {
+        return Ok(None);
+    };
     Ok(db
         .query_row(
-            "UPDATE inventories SET claimed=1, lease=lease+1
-         WHERE execution_id=?1 AND attempt=?2 AND status='pending' AND claimed=0
-           AND revision=(SELECT t.revision FROM executions x JOIN tasks t USING(task_id)
-             JOIN outbox o ON o.execution_id=x.execution_id AND o.kind='create'
-             WHERE x.execution_id=?1 AND x.active=1 AND x.task_id=?3
-               AND x.generation=?4 AND x.instance_id=?5 AND x.instance_epoch=?6
-               AND (o.state<>'dispatching' OR o.last_attempt<>?2))
-         RETURNING revision, lease, (SELECT profile_id FROM store_meta WHERE singleton=1),
-                   (SELECT store_epoch FROM store_meta WHERE singleton=1)",
-            params![
-                number(execution.id.get())?,
-                number(attempt.number.get())?,
-                number(execution.task.get())?,
-                number(execution.generation.get())?,
-                number(execution.session.instance.get())?,
-                number(execution.session.epoch.get())?
-            ],
+            "UPDATE inventories SET claimed=1, lease=lease+1, status='pending',
+                 revision=?3, deferred_at=0
+             WHERE execution_id=?1 AND attempt=?2 AND claimed=0
+               AND status IN ('pending','suspended')
+             RETURNING revision, lease, (SELECT profile_id FROM store_meta WHERE singleton=1),
+                       (SELECT store_epoch FROM store_meta WHERE singleton=1)",
+            params![attempt.execution.id.get(), attempt.number.get(), revision],
             |row| {
                 Ok(InventoryTicket {
                     attempt,
@@ -143,8 +143,8 @@ pub(crate) fn lease_inventory(
         .optional()?)
 }
 
-pub(crate) fn suspend_inventory(db: &Connection, ticket: InventoryTicket) -> Result<()> {
-    ticket.unclaim(db, "suspended")?;
+pub(crate) fn suspend_inventory(db: &Connection, ticket: InventoryTicket, now: u64) -> Result<()> {
+    ticket.unclaim(db, "suspended", now.max(1))?;
     required(db.execute(
         "INSERT INTO evidence (execution_id, attempt, source, source_id, kind)
          VALUES (?1, ?2, 'inventory', ?3, 'no_progress')",
