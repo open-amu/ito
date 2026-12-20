@@ -43,8 +43,7 @@ pub struct Proposal {
 }
 
 impl Proposal {
-    /// Only the current bound writer can be paused or resumed. Removal also
-    /// targets every verified quarantined and historical writer.
+    /// Select a control only for a verified writer under the latest intent.
     pub fn for_binding(task: &Task, binding: Binding) -> Option<Self> {
         let kind = task.binding_action(binding)?;
         Some(Self {
@@ -91,6 +90,15 @@ pub enum Failure {
     WrongSession,
     /// The delivery or child inventory could not be correlated.
     UnmatchedEvidence,
+    /// Neither the driver result nor the request to inspect it was confirmed.
+    /// Retain this key and retry scheduling inspection when storage recovers.
+    /// Never send the original control again.
+    RetryInspection {
+        /// The delivery that may still be marked as in flight.
+        action: Action,
+        /// Storage failure while recording the need for inspection.
+        cause: StoreFailure,
+    },
     /// Storage rejected a stale proposal or failed to persist a change.
     Storage(StoreFailure),
 }

@@ -4,7 +4,7 @@ use std::{error::Error, fmt};
 
 use ito_domain::Session;
 use ito_engine::PlanError;
-use ito_ports::store::StoreFailure;
+use ito_ports::{lifecycle::Action, store::StoreFailure};
 
 /// Stable outcomes for host scheduling and diagnostics.
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
@@ -19,6 +19,13 @@ pub enum DeliveryError {
     Planning(PlanError),
     /// The store did not confirm the requested operation.
     Storage(StoreFailure),
+    /// The issued control could not be returned to read-only inspection.
+    RetryInspection {
+        /// Supply this action to [`crate::lifecycle::retry_inspection`].
+        action: Action,
+        /// Last storage failure while retaining the inspection obligation.
+        cause: StoreFailure,
+    },
 }
 
 impl From<StoreFailure> for DeliveryError {
@@ -45,6 +52,9 @@ impl fmt::Display for DeliveryError {
             Self::UnmatchedEvidence => f.write_str("unmatched delivery evidence"),
             Self::Planning(e) => e.fmt(f),
             Self::Storage(e) => e.fmt(f),
+            Self::RetryInspection { cause, .. } => {
+                write!(f, "control inspection needs retry ({cause})")
+            }
         }
     }
 }

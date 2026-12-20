@@ -47,7 +47,7 @@ fn paged_recovery_discovers_work_without_reissuing_a_create_or_skipping_the_next
         blocked,
         [Recovered {
             task: first.task,
-            state: RecoveryState::DriverNotBuilt(host.session)
+            state: Ok(RecoveryState::DriverNotBuilt(host.session))
         }]
     );
     assert_eq!(worker.pending(first.task).expect("retained"), vec![key]);
@@ -59,7 +59,7 @@ fn paged_recovery_discovers_work_without_reissuing_a_create_or_skipping_the_next
         page,
         [Recovered {
             task: first.task,
-            state: RecoveryState::Retained
+            state: Ok(RecoveryState::Retained)
         }]
     );
     assert_eq!(db.stops(), vec![90]);
@@ -82,7 +82,7 @@ fn paged_recovery_discovers_work_without_reissuing_a_create_or_skipping_the_next
         page,
         [Recovered {
             task: first.task,
-            state: RecoveryState::Released
+            state: Ok(RecoveryState::Released)
         }]
     );
     let next = worker
@@ -92,7 +92,7 @@ fn paged_recovery_discovers_work_without_reissuing_a_create_or_skipping_the_next
         next,
         [Recovered {
             task: second.task,
-            state: RecoveryState::ReadyToCreate
+            state: Ok(RecoveryState::ReadyToCreate)
         }]
     );
     assert!(

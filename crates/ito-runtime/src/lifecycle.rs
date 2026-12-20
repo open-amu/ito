@@ -3,13 +3,15 @@
 use ito_domain::Binding;
 use ito_engine::lifecycle::{Work, plan};
 use ito_ports::{
-    lifecycle::{Failure, LifecycleDriver, LifecycleStore, Outcome, Progress, Report},
+    lifecycle::{Action, Failure, LifecycleDriver, LifecycleStore, Outcome, Progress, Report},
     service::History,
+    store::StoreFailure,
 };
 
 /// Reconcile a verified lifetime with the latest durable intent. After a
 /// lost answer a subsequent call polls the original operation. The host
 /// schedules another step if the intent changed during a driver call.
+/// On [`Failure::RetryInspection`] retain the action for [`retry_inspection`].
 pub fn drive(
     store: &impl LifecycleStore,
     history: History,
@@ -32,27 +34,44 @@ pub fn drive_available(
     if session != driver.session() {
         return Err(Failure::WrongSession);
     }
-    let (action, report) = match plan(binding, store.lifecycle(history, binding)?)? {
+    let action = match plan(binding, store.lifecycle(history, binding)?)? {
         Work::Idle => return Ok(Progress::Idle),
-        Work::Inspect(action) => (action, driver.inspect_control(action)),
-        Work::Dispatch(proposal) => {
-            let action = store.begin_control(history, proposal)?;
-            (action, driver.control(action))
+        Work::Inspect(action) => {
+            // An interrupted lookup is already eligible for another inspection.
+            return store.finish_control(history, action, driver.inspect_control(action));
         }
+        Work::Dispatch(proposal) => store.begin_control(history, proposal)?,
     };
-    let result = store.finish_control(history, action, report);
+    let result = store.finish_control(history, action, driver.control(action));
     if matches!(result, Err(Failure::Storage(_))) {
-        // The call may have run. Leave a read-only lookup rather than a
-        // permanently owned delivery if the store can still accept writes.
-        // A committed response is never overwritten by this observation.
-        let _ = store.finish_control(
+        retry_inspection(store, history, action)?;
+    }
+    result
+}
+
+/// Relinquish the failed caller's delivery using its original action key.
+/// Retry on [`Failure::RetryInspection`] after storage recovers. This does
+/// no driver I/O. A committed result takes precedence over the fallback.
+/// Once recorded, [`drive`] can inspect the action without restarting.
+pub fn retry_inspection(
+    store: &impl LifecycleStore,
+    history: History,
+    action: Action,
+) -> Result<Progress, Failure> {
+    if action.history != history {
+        return Err(Failure::Storage(StoreFailure::WrongEpoch));
+    }
+    store
+        .finish_control(
             history,
             action,
             Report {
                 action,
                 outcome: Outcome::Unknown,
             },
-        );
-    }
-    result
+        )
+        .map_err(|error| match error {
+            Failure::Storage(cause) => Failure::RetryInspection { action, cause },
+            other => other,
+        })
 }
