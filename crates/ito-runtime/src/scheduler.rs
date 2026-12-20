@@ -6,7 +6,7 @@ mod limits;
 mod permit;
 
 use std::{
-    sync::{Arc, Condvar, Mutex, MutexGuard},
+    sync::{Arc, Condvar, Mutex, MutexGuard, atomic::AtomicBool},
     time::Duration,
 };
 
@@ -39,6 +39,7 @@ struct Shared {
     limits: Limits,
     ledger: Mutex<Ledger>,
     drained: Condvar,
+    file_drain: AtomicBool,
 }
 
 impl Scheduler {

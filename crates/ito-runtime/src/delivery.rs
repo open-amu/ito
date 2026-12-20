@@ -3,16 +3,20 @@
 
 mod evidence;
 
-use ito_domain::{CreateAttempt, TaskId};
+use ito_domain::{CreateAttempt, Download, TaskId};
 use ito_engine::{PlanError, plan_dispatch};
 use ito_ports::{
     delivery::{CreateDriver, CreateEvidence, DeliverySnapshot, DeliveryStore},
+    files::{FileRoot, FileStore, ManagedDriver, WriteLease},
     session::DriverResolver,
-    store::{History, StoreFailure},
+    store::{CommitPlan, History, StoreFailure},
 };
 
-use crate::scheduler::Scheduler;
 use crate::{WorkerError, routing::resolve};
+use crate::{
+    files::group_bytes,
+    scheduler::{Permit, Scheduler},
+};
 
 /// Worker bound to one profile history. Only the host can construct it.
 /// It has no client grants and cannot submit new user commands.
@@ -44,21 +48,58 @@ where
     /// A missing original adapter blocks dispatch without replacing its
     /// session, consuming a delivery number or discarding the output claim.
     pub fn dispatch(&self, task: TaskId) -> Result<CreateAttempt, WorkerError> {
+        self.issue(task, |driver, attempt, download, plan, _| {
+            self.store.persist(self.history, plan, None)?;
+            Ok(driver.create(attempt, download))
+        })
+    }
+
+    /// Supply the registered root for this task. Pin every artifact before
+    /// committing permission, then transfer the live group to the driver.
+    pub fn dispatch_files<F: FileRoot>(
+        &self,
+        task: TaskId,
+        root: &F,
+    ) -> Result<CreateAttempt, WorkerError>
+    where
+        S: FileStore,
+        R::Driver: ManagedDriver<F::Writer>,
+    {
+        self.issue(task, |driver, attempt, download, plan, permit| {
+            let bytes = group_bytes(self.store.target_count(self.history, task)?)?;
+            permit.charge(bytes.checked_mul(2).ok_or(StoreFailure::OutOfRange)?)?;
+            let manifest = self.store.manifest(self.history, task)?;
+            let lease = WriteLease::acquire(root, manifest)?;
+            self.store.dispatch_files(self.history, plan, &lease)?;
+            let (manifest, writer) = lease.into_writer();
+            Ok(driver.create_files(attempt, download, &manifest, writer))
+        })
+    }
+
+    fn issue(
+        &self,
+        task: TaskId,
+        call: impl FnOnce(
+            &R::Driver,
+            CreateAttempt,
+            Download,
+            CommitPlan,
+            &mut Permit,
+        ) -> Result<CreateEvidence, WorkerError>,
+    ) -> Result<CreateAttempt, WorkerError> {
         let facts = snapshot(self.store, self.history, task)?;
         if facts.recovery_required {
             return Err(WorkerError::RecoveryRequired);
         }
         let execution = facts.task.execution();
-        let _permit = self.scheduler.dispatch(execution.session.instance)?;
+        let mut permit = self.scheduler.dispatch(execution.session.instance)?;
         let driver = resolve(self.drivers, execution.session)?;
         let attempt = CreateAttempt {
             execution,
             number: facts.next.ok_or(StoreFailure::OutOfRange)?,
         };
         let plan = plan_dispatch(&facts.task, attempt, facts.claim)?;
-        self.store.persist(self.history, plan, None)?;
-
-        let evidence = driver.create(attempt, facts.task.download());
+        let evidence = call(driver, attempt, facts.task.download(), plan, &mut permit)?;
         if evidence.attempt() != attempt || evidence::requires_lease(evidence) {
             // Preserve the foreign reply even if scheduling the original
             // lookup fails. Attempt both writes if either store call fails.

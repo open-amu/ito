@@ -75,6 +75,10 @@ name = "restart"
 path = "faults/restart.rs"
 
 [[test]]
+name = "files"
+path = "contracts/files.rs"
+
+[[test]]
 name = "limits"
 path = "contracts/limits.rs"
 

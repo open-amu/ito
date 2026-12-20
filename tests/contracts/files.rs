@@ -1,0 +1,152 @@
+//! Only a checked file group can cross from acceptance to delivery. Observe
+//! both the independent database and the real files after each boundary.
+#![cfg(any(target_os = "linux", target_os = "macos"))]
+
+#[path = "files/admission.rs"]
+mod admission;
+#[path = "files/dispatch.rs"]
+mod dispatch;
+#[path = "files/leases.rs"]
+mod leases;
+
+use ito_contracts::{Client, Database, Host, Offline, Totals, managed::targets};
+use ito_domain::{Binding, BindingId, CreateAttempt, Download, Session};
+use ito_fs::{Root, Writer};
+use ito_ports::{
+    acceptance::{EngineService, Receipt},
+    control::{Child, ControlStore, Outcome, Progress, Proposal, Report},
+    delivery::{CreateDriver, CreateEvidence, InventoryRetry},
+    files::{FileRoot, FileStore, ManagedDriver, Manifest},
+    session::DriverSession,
+    store::StoreFailure,
+};
+use ito_runtime::{ServiceError, WorkerError};
+use rusqlite::Connection;
+use std::{fs, num::NonZeroU64, sync::Mutex};
+use tempfile::TempDir;
+
+fn setup() -> (Database, Host, Client, TempDir, Root) {
+    let db = Database::temporary();
+    let host = db.create();
+    let client = host.client(1);
+    let dir = tempfile::tempdir().expect("private root");
+    let root = Root::register(dir.path(), host.history.profile).expect("register");
+    (db, host, client, dir, root)
+}
+
+fn accepted(host: &Host, client: Client, root: &Root) -> (Receipt, Manifest) {
+    let receipt = host
+        .files(root)
+        .create(client.create(1, 2, 3), &targets())
+        .expect("accept group");
+    let group = host
+        .store
+        .manifest(host.history, receipt.task)
+        .expect("complete group");
+    (receipt, group)
+}
+
+fn counts(db: &Database) -> (usize, usize, usize) {
+    db.reader()
+        .query_row(
+            "SELECT (SELECT count(*) FROM file_manifests),
+        (SELECT count(*) FROM artifacts),(SELECT count(*) FROM file_claims)",
+            [],
+            |row| Ok((row.get(0)?, row.get(1)?, row.get(2)?)),
+        )
+        .expect("independent read")
+}
+
+struct Driver {
+    session: Session,
+    held: Mutex<Option<Writer>>,
+}
+
+impl Driver {
+    fn new(host: &Host) -> Self {
+        Self {
+            session: host.session,
+            held: Mutex::default(),
+        }
+    }
+    fn stop(&self) {
+        self.held
+            .lock()
+            .expect("writer")
+            .take()
+            .expect("active")
+            .close()
+            .expect("flush");
+    }
+}
+impl DriverSession for Driver {
+    fn session(&self) -> Session {
+        self.session
+    }
+}
+impl CreateDriver for Driver {
+    fn create(&self, _: CreateAttempt, _: Download) -> CreateEvidence {
+        panic!("missing file authority")
+    }
+    fn inventory(&self, _: CreateAttempt) -> Result<CreateEvidence, InventoryRetry> {
+        panic!("settled")
+    }
+}
+impl ManagedDriver<Writer> for Driver {
+    fn create_files(
+        &self,
+        attempt: CreateAttempt,
+        _: Download,
+        manifest: &Manifest,
+        mut writer: Writer,
+    ) -> CreateEvidence {
+        assert!(
+            manifest
+                .artifacts
+                .iter()
+                .take(2)
+                .map(|file| &file.target)
+                .eq(&targets())
+        );
+        writer.write_all(0, b"kept").expect("authorized write");
+        let previous = self.held.lock().expect("writer").replace(writer);
+        assert!(previous.is_none());
+        ito_contracts::writer(attempt, 9)
+    }
+}
+
+fn remove(host: &Host, client: Client, receipt: Receipt) {
+    host.service
+        .submit(client.remove(2, receipt.task, receipt.control_version))
+        .expect("remove");
+}
+
+fn drained(host: &Host, client: Client, attempt: CreateAttempt) {
+    let binding = Binding {
+        attempt,
+        id: BindingId::new(9).expect("bound"),
+    };
+    let task = host.snapshot(client.scope, attempt.execution.task);
+    let proposal = Proposal::for_binding(&task, binding).expect("stop");
+    let action = host
+        .store
+        .begin_control(host.history, proposal)
+        .expect("stop committed");
+    let child = Child {
+        lifetime: binding.id,
+        native: NonZeroU64::MIN,
+        stopped: true,
+        closed: true,
+        detached: true,
+    };
+    assert_eq!(
+        host.store.record_control(
+            host.history,
+            Report {
+                action,
+                outcome: Outcome::Stopping(vec![child])
+            }
+        ),
+        Ok(Progress::Drained)
+    );
+}

@@ -2,11 +2,12 @@
 //! endpoint may accept arbitrary plans carrying these effects.
 
 use ito_domain::{Binding, Task};
+use ito_ports::files::Manifest;
 use ito_ports::store::{CommitPlan, WriteAuthority};
 use rusqlite::Connection;
 
 use super::CheckedWrite;
-use crate::{Result, StoreError, control, recovery};
+use crate::{Result, StoreError, control, files, recovery};
 
 /// Backup activation places a hold on each inherited execution.
 pub(crate) fn restore_hold(db: &Connection, task: &Task) -> Result<()> {
@@ -36,8 +37,22 @@ pub(crate) fn control_reply(
 
 /// Verify all stop obligations and delete only this execution's claim.
 pub(crate) fn release(db: &Connection, plan: &CommitPlan) -> Result<bool> {
+    release_with_files(db, plan, None)
+}
+
+pub(crate) fn release_with_files(
+    db: &Connection,
+    plan: &CommitPlan,
+    manifest: Option<&Manifest>,
+) -> Result<bool> {
     let write = CheckedWrite::new(plan, WriteAuthority::Release)?;
     let task = plan.expected().ok_or(StoreError::InvalidPlan)?;
+    let execution = task.execution().id;
+    match manifest {
+        Some(group) => files::check_held(db, execution, group)?,
+        None if files::managed(db, execution)? => return Ok(false),
+        None => {}
+    }
     if !recovery::can_dispatch(db)? || !control::drained(db, task)? {
         return Ok(false);
     }

@@ -1,9 +1,13 @@
 //! The last owner returns message, byte and instance reservations together.
+//! A borrowed drain slot cannot outlive the request holding it.
 
 use super::{Lane, Scheduler};
 use ito_domain::InstanceId;
 use ito_ports::store::StoreFailure;
-use std::sync::PoisonError;
+use std::sync::{
+    PoisonError,
+    atomic::{AtomicBool, Ordering},
+};
 
 /// The sole owner of these charges. A driver cannot release its own permit.
 pub(crate) struct Permit {
@@ -29,6 +33,24 @@ impl Permit {
             bytes,
             instance,
         })
+    }
+
+    // The urgent queue carries only a reference. One independent file
+    // workspace holds the pinned manifest until the release transaction
+    // finishes, even when ordinary requests occupy their full byte budget.
+    pub(crate) fn file_drain(&self) -> Result<DrainSlot<'_>, StoreFailure> {
+        let active = &self.scheduler.0.file_drain;
+        active
+            .compare_exchange(false, true, Ordering::Acquire, Ordering::Relaxed)
+            .map_err(|_| StoreFailure::Busy)?;
+        Ok(DrainSlot(active))
+    }
+
+    pub(crate) fn check_open(&self) -> Result<(), StoreFailure> {
+        if self.scheduler.ledger()?.sealed {
+            return Err(StoreFailure::Closed);
+        }
+        Ok(())
     }
 
     // Charge the allocation, including unused capacity. A response that
@@ -62,5 +84,13 @@ impl Drop for Permit {
         if ledger.sealed && ledger.used().messages == 0 {
             shared.drained.notify_all();
         }
+    }
+}
+
+pub(crate) struct DrainSlot<'a>(&'a AtomicBool);
+
+impl Drop for DrainSlot<'_> {
+    fn drop(&mut self) {
+        self.0.store(false, Ordering::Release);
     }
 }

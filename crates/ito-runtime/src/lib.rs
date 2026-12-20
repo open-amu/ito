@@ -16,6 +16,7 @@
 mod clock;
 mod control;
 mod delivery;
+mod files;
 mod recovery;
 mod routing;
 pub mod scheduler;
@@ -28,6 +29,7 @@ mod worker_error;
 pub use clock::SystemClock;
 pub use control::Controls;
 pub use delivery::Delivery;
+pub use files::{Files, ReadLease};
 pub use recovery::{Recovered, Recovery, RecoveryState};
 pub use service::Service;
 pub use service_error::ServiceError;

@@ -11,6 +11,7 @@ mod commit;
 mod control;
 mod delivery;
 mod error;
+mod files;
 mod open;
 mod projection;
 mod quota;
