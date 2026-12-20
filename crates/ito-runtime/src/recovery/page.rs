@@ -1,5 +1,8 @@
 //! Report failures per task so one blocked session cannot stall other owners.
 
+#[cfg(test)]
+mod tests;
+
 use std::num::NonZeroU16;
 
 use ito_domain::TaskId;
@@ -13,16 +16,19 @@ use ito_ports::{
 };
 
 use super::{Recovered, Recovery, RecoveryState};
-use crate::{Controls, Delivery, WorkerError, delivery::snapshot, routing::resolve};
+use crate::{
+    Controls, Delivery, WorkerError, delivery::snapshot, routing::resolve, scheduler::Permit,
+};
 
 impl<S, R> Recovery<'_, S, R>
 where
     S: RecoveryStore + DeliveryStore + ControlStore,
     R: DriverResolver<Driver: RecoveryDriver> + ?Sized,
 {
-    /// Start with None and stop at an empty page. A page-wide read or
-    /// budget failure returns an outer error. Retry a smaller page on Busy.
-    /// An individual owner's failure is returned alongside that owner's cursor.
+    /// Start with None and stop at an empty page. An outer error means no
+    /// owner was processed. Retry a smaller page on Busy. A full error
+    /// budget can end the page early. Retry failed owners separately and
+    /// resume the scan after the last returned task, even for a short page.
     pub fn recover_page(
         &self,
         after: Option<TaskId>,
@@ -30,15 +36,19 @@ where
     ) -> Result<Vec<Recovered>, WorkerError> {
         let bytes = usize::from(limit.get())
             .checked_mul(size_of::<TaskId>() + size_of::<Recovered>())
+            .and_then(|bytes| bytes.checked_add(size_of::<WorkerError>()))
             .ok_or(StoreFailure::OutOfRange)?;
         let mut permit = self.scheduler.urgent(bytes)?;
         let ids = self.store.recovery_page(self.history, after, limit)?;
         let mut page = Vec::with_capacity(ids.len());
+        // A successful owner leaves the prepaid first error slot unused.
+        let mut spare = true;
         for task in ids {
-            let outcome = self.recover_one(task);
-            if let Err(errors) = &outcome {
-                permit.include(errors)?;
+            if !spare && permit.charge(size_of::<WorkerError>()).is_err() {
+                break;
             }
+            let outcome = self.recover_one(task, &mut permit);
+            spare = outcome.is_ok();
             page.push(Recovered {
                 task,
                 state: outcome,
@@ -47,7 +57,11 @@ where
         Ok(page)
     }
 
-    fn recover_one(&self, task: TaskId) -> Result<RecoveryState, Vec<WorkerError>> {
+    fn recover_one(
+        &self,
+        task: TaskId,
+        permit: &mut Permit,
+    ) -> Result<RecoveryState, Vec<WorkerError>> {
         let current = || snapshot(self.store, self.history, task);
         let session = current().map_err(|e| vec![e])?.task.execution().session;
         let driver = match resolve(self.source, session) {
@@ -62,34 +76,57 @@ where
         // must not prevent stopping the other verified writers.
         let delivery = Delivery::new(self.store, self.history, driver, self.scheduler);
         let controls = Controls::new(self.store, self.history, driver, self.scheduler);
-        let mut errors = Vec::new();
-        match delivery.pending(task) {
-            Ok(keys) => {
-                for key in keys {
-                    if let Err(error) = delivery.inventory(key) {
-                        errors.push(error);
-                    }
-                }
+        let mut failures = Failures {
+            permit,
+            errors: Vec::new(),
+        };
+        if let Some(keys) = failures.run(|| delivery.pending(task))? {
+            for key in keys {
+                failures.run(|| delivery.inventory(key))?;
             }
-            Err(error) => errors.push(error),
         }
         // Inventory can establish new lifetimes. Never plan from the old set.
-        match current() {
-            Ok(facts) => {
-                for binding in facts.task.writers().bindings() {
-                    if let Err(error) = controls.drive(binding) {
-                        errors.push(error);
-                    }
-                }
+        if let Some(facts) = failures.run(current)? {
+            for binding in facts.task.writers().bindings() {
+                failures.run(|| controls.drive(binding))?;
             }
-            Err(error) => errors.push(error),
         }
-        if !errors.is_empty() {
-            return Err(errors);
+        if !failures.errors.is_empty() {
+            return Err(failures.errors);
         }
         if self.release(task).map_err(|e| vec![e])? {
             return Ok(RecoveryState::Released);
         }
         Ok(classify(&current().map_err(|e| vec![e])?))
+    }
+}
+
+// Never start a control whose RetryInspection key might have to be discarded.
+// A failed step consumes one slot. Further steps can reuse the next slot until
+// another failure occurs. Unstarted work stays with the durable owner.
+struct Failures<'a> {
+    permit: &'a mut Permit,
+    errors: Vec<WorkerError>,
+}
+
+impl Failures<'_> {
+    fn run<T>(
+        &mut self,
+        step: impl FnOnce() -> Result<T, WorkerError>,
+    ) -> Result<Option<T>, Vec<WorkerError>> {
+        if !self.errors.is_empty() && self.errors.len() == self.errors.capacity() {
+            if self.permit.charge(size_of::<WorkerError>()).is_err() {
+                return Err(std::mem::take(&mut self.errors));
+            }
+            self.errors.reserve_exact(1);
+        }
+        match step() {
+            Ok(value) => Ok(Some(value)),
+            Err(error) => {
+                self.errors.reserve_exact(1);
+                self.errors.push(error);
+                Ok(None)
+            }
+        }
     }
 }
