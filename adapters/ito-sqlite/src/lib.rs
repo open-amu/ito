@@ -10,6 +10,7 @@ mod authority;
 mod commit;
 mod delivery;
 mod error;
+mod lifecycle;
 mod open;
 mod projection;
 mod quota;
@@ -53,7 +54,7 @@ impl SqliteStore {
         let path = open::local_path(path)?;
         let owner = writer::lock(&path)?;
         let mut db = writer::WriteConnection::new(open::writer(&path, mode)?)?;
-        db.transaction(projection::recover_inventory, rusqlite::Transaction::commit)?;
+        db.transaction(recovery::restart, rusqlite::Transaction::commit)?;
         let reader = Mutex::new(Some(Reader {
             db: open::reader(&path)?,
             _owner: owner,
