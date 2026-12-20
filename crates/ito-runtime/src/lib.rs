@@ -1,0 +1,14 @@
+//! Local command orchestration. Planning runs outside the storage transaction.
+//!
+//! Construct a [`Service`] with a shared storage port and the active session.
+//! Submit a [`ito_ports::service::Request`] using [`ito_ports::service::EngineService`].
+//! An unknown commit outcome must be resolved with the original request ID.
+#![forbid(unsafe_code)]
+
+mod clock;
+mod error;
+mod service;
+
+pub use clock::SystemClock;
+pub use error::ServiceError;
+pub use service::Service;
