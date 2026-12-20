@@ -74,6 +74,9 @@ impl Task {
         if self.last_attempt() != Some(attempt.number) {
             return Err(TransitionError::UnexpectedAttempt);
         }
+        if let Some(id) = observed.writer() {
+            self.check_binding_lifetime(id)?;
+        }
         Ok(self.merge_outcome(attempt.number, observed)?.map(|task| {
             let action = task.quarantine_action(attempt.number);
             (task, action)

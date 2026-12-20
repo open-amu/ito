@@ -1,4 +1,4 @@
-use super::{CreateOutcome, Desired, Task, TransitionError};
+use super::{CreateOutcome, Desired, Download, Task, TransitionError};
 use crate::{Attempt, Binding, BindingId, CreateAttempt, RejectionCode};
 
 /// Known facts about the create action, independent of the desired state.
@@ -38,6 +38,28 @@ pub enum BindingAction {
 }
 
 impl Task {
+    /// Restore a persisted dispatch without replaying an unbounded retry history.
+    ///
+    /// Each earlier delivery in this first execution necessarily went through
+    /// dispatch, loss of response and proven non-execution. Delivery numbers may
+    /// have gaps. A restored dispatch never grants permission to call the driver.
+    pub fn restore_dispatch(
+        download: Download,
+        attempt: CreateAttempt,
+        retired: u64,
+    ) -> Result<Self, TransitionError> {
+        if retired >= attempt.number.get() {
+            return Err(TransitionError::UnexpectedAttempt);
+        }
+        let owner = attempt.execution;
+        let mut task = Self::new(owner.task, owner.id, owner.session, download);
+        task.revision = retired
+            .checked_mul(3)
+            .and_then(|changes| task.revision.advance_by(changes))
+            .ok_or(TransitionError::VersionExhausted)?;
+        task.dispatch(attempt)
+    }
+
     /// Highest delivery number used, retained even after proof of non-execution.
     pub fn last_attempt(&self) -> Option<Attempt> {
         match self.creation {
@@ -53,7 +75,7 @@ impl Task {
     /// Advance the projection for dispatch while preserving the control version.
     pub fn dispatch(&self, attempt: CreateAttempt) -> Result<Self, TransitionError> {
         self.check_execution(attempt.execution)?;
-        if self.creation != Creation::Ready {
+        if self.creation != Creation::Ready || !self.historical_writers().is_empty() {
             return Err(TransitionError::NotReady);
         }
         if self
@@ -84,6 +106,7 @@ impl Task {
     /// Accept evidence for an outstanding create, preserving the latest user intent.
     pub fn bind(&self, binding: Binding) -> Result<(Self, BindingAction), TransitionError> {
         self.check_pending(binding.attempt)?;
+        self.check_binding_lifetime(binding.id)?;
         let mut next = self.next_revision()?;
         next.creation = Creation::Bound(binding.attempt.number, binding.id);
         let action = match self.desired {

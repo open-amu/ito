@@ -125,3 +125,40 @@ fn delivery_changes_cannot_advance_an_exhausted_projection() {
     assert_eq!(ready.dispatch(attempt), Err(VersionExhausted));
     assert_eq!(dispatched.mark_uncertain(attempt), Err(VersionExhausted));
 }
+
+#[test]
+fn restoring_a_retry_counts_retired_deliveries_not_attempt_numbers() {
+    use crate::{NonExecution, NonExecutionProof};
+    let task = new_task();
+    let first = binding(&task).attempt;
+    let retry = CreateAttempt {
+        number: Attempt::new(8).expect("sparse delivery numbers"),
+        ..first
+    };
+    let ready = task
+        .dispatch(first)
+        .expect("first")
+        .mark_uncertain(first)
+        .expect("lost reply")
+        .confirm_non_execution(NonExecution {
+            attempt: first,
+            proof: NonExecutionProof::CompleteInventory,
+        })
+        .expect("no writer");
+    assert_eq!(
+        Task::restore_dispatch(task.download(), retry, 1),
+        ready.dispatch(retry)
+    );
+    assert_eq!(
+        Task::restore_dispatch(task.download(), first, 1),
+        Err(UnexpectedAttempt)
+    );
+    let exhausted = CreateAttempt {
+        number: Attempt::new(u64::MAX).expect("last attempt"),
+        ..first
+    };
+    assert_eq!(
+        Task::restore_dispatch(task.download(), exhausted, u64::MAX - 1),
+        Err(VersionExhausted)
+    );
+}

@@ -2,6 +2,7 @@
 
 mod create;
 mod error;
+mod history;
 mod outcome;
 mod quarantine;
 mod remove;
@@ -13,6 +14,7 @@ use crate::{
 
 pub use create::{BindingAction, Creation};
 pub use error::TransitionError;
+use history::HistoricalWriters;
 pub use outcome::{CreateRejection, NonExecution, NonExecutionProof};
 use quarantine::QuarantinedWriters;
 pub use quarantine::{CreateOutcome, QuarantineAction};
@@ -66,6 +68,8 @@ pub struct Task {
     last_unapplied: Option<(Attempt, NonExecutionProof)>,
     // The first conflict is immutable. Inventory can still reveal more writers.
     quarantined_writers: QuarantinedWriters,
+    // A late discovery must not displace a newer delivery still in flight.
+    historical_writers: HistoricalWriters,
 }
 
 impl Task {
@@ -85,6 +89,7 @@ impl Task {
             creation: Creation::Ready,
             last_unapplied: None,
             quarantined_writers: QuarantinedWriters::default(),
+            historical_writers: HistoricalWriters::default(),
         }
     }
 

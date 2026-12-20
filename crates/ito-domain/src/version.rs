@@ -35,13 +35,25 @@ impl Revision {
     #[cfg(test)]
     pub(crate) const MAX: Self = Self(NonZeroU64::MAX);
 
+    /// Decode a revision carried by a durable event or receipt.
+    pub const fn new(value: u64) -> Option<Self> {
+        match NonZeroU64::new(value) {
+            Some(value) => Some(Self(value)),
+            None => None,
+        }
+    }
+
     /// Numeric revision for event ordering within this task.
     pub const fn get(self) -> u64 {
         self.0.get()
     }
 
     pub(crate) fn next(self) -> Option<Self> {
-        self.0.checked_add(1).map(Self)
+        self.advance_by(1)
+    }
+
+    pub(crate) fn advance_by(self, changes: u64) -> Option<Self> {
+        self.0.checked_add(changes).map(Self)
     }
 }
 
@@ -52,6 +64,7 @@ mod tests {
     #[test]
     fn counters_never_wrap_or_accept_zero() {
         assert_eq!(ControlVersion::new(0), None);
+        assert_eq!(Revision::new(0), None);
         assert_eq!(ControlVersion(NonZeroU64::MAX).next(), None);
         assert_eq!(Revision::MAX.next(), None);
     }
