@@ -1,3 +1,5 @@
+mod identities;
+
 use super::{OpenMode, epoch, existing, profile, reader, writer};
 use crate::{Result, StoreError};
 use rusqlite::Connection;

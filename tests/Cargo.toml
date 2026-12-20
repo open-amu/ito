@@ -22,6 +22,10 @@ name = "acceptance"
 path = "contracts/acceptance.rs"
 
 [[test]]
+name = "allocation"
+path = "contracts/allocation.rs"
+
+[[test]]
 name = "authority"
 path = "contracts/authority.rs"
 
