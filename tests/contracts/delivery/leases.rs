@@ -130,3 +130,39 @@ fn an_unrelated_ticket_or_a_replanned_stale_absence_cannot_retire_the_create() {
     );
     assert!(!host.recovery.release(id).expect("unverified"));
 }
+
+#[ignore = "Run explicitly to reproduce the unleased transition before the fix"]
+#[test]
+fn a_conflicting_absence_cannot_bypass_the_inventory_lease() {
+    use ito_domain::CreateOutcome;
+
+    for proof in [
+        NonExecutionProof::CompleteInventory,
+        NonExecutionProof::IdempotencyRecord,
+    ] {
+        let (db, host, client, id) = setup();
+        let (lost, attempt) = uncertain(&host, client, id);
+        let stale = lease(&host, attempt);
+        let bound = host.observe(&lost, ito_contracts::writer(attempt, 9));
+        let conflict =
+            CommitPlan::compare_create_outcome(&bound, attempt, CreateOutcome::NotApplied(proof))
+                .expect("same attempt")
+                .expect("contradiction");
+        let before = db.totals();
+        assert_eq!(
+            host.store.persist(host.history, conflict.clone(), None),
+            Err(StoreFailure::InvalidPlan)
+        );
+        assert!(matches!(
+            host.store.commit_transition(host.history, conflict.clone()),
+            Err(StoreError::InvalidPlan)
+        ));
+        assert_eq!(
+            host.store.persist(host.history, conflict, Some(stale)),
+            Err(StoreFailure::StalePlan)
+        );
+        assert_eq!(db.totals(), before);
+        assert_eq!(host.snapshot(client.scope, id), bound);
+        assert!(host.delivery.pending(id).expect("resolved").is_empty());
+    }
+}
