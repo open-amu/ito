@@ -104,9 +104,11 @@ fn only_a_real_retired_delivery_can_freeze_a_later_ready_action() {
     let before = db.totals();
     assert!(matches!(
         host.store.commit_transition(host.history, unverified),
-        Err(StoreError::InvalidPlan)
+        Err(StoreError::UnmatchedEvidence)
     ));
     assert_eq!(db.totals(), before);
+    assert_eq!(host.snapshot(client.scope, current.execution.task), ready);
+    assert_eq!(lease(&host, current), None);
 
     let frozen = host.observe(&ready, Bound(older));
     host.close();

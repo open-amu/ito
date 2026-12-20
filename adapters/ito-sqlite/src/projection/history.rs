@@ -7,22 +7,32 @@ use rusqlite::{Connection, OptionalExtension};
 use super::{decode, evidence, number};
 use crate::{Result, StoreError};
 
+// A gap or a stop delivery leaves the observation uncorrelated. Once a
+// create is known to have a successor, its absence proof is mandatory.
+fn retirement_proof(db: &Connection, execution: i64, attempt: i64) -> Result<i64> {
+    let delivery = db
+        .query_row(
+            "SELECT o.kind='create',
+                    CASE WHEN a.was_uncertain=1 AND o.last_attempt>a.attempt THEN e.evidence_id END
+             FROM attempts a
+             LEFT JOIN outbox o USING (execution_id, effect_id)
+             LEFT JOIN evidence e ON e.execution_id=a.execution_id AND e.attempt=a.attempt
+                 AND e.kind='not_applied' AND e.source='projection'
+             WHERE a.execution_id=?1 AND a.attempt=?2",
+            [execution, attempt],
+            |row| Ok((row.get::<_, bool>(0)?, row.get::<_, Option<i64>>(1)?)),
+        )
+        .optional()?;
+    match delivery {
+        None | Some((false, _)) => Err(StoreError::UnmatchedEvidence),
+        Some((true, proof)) => proof.ok_or(StoreError::Corrupt),
+    }
+}
+
 pub(super) fn record(db: &Connection, binding: Binding, sequence: i64) -> Result<()> {
     let execution = number(binding.attempt.execution.id.get())?;
     let attempt = number(binding.attempt.number.get())?;
-    let proof: i64 = db
-        .query_row(
-            "SELECT e.evidence_id FROM attempts a
-         JOIN outbox o USING(execution_id, effect_id)
-         JOIN evidence e USING(execution_id, attempt)
-         WHERE a.execution_id=?1 AND a.attempt=?2 AND a.was_uncertain=1
-           AND o.kind='create' AND o.last_attempt > a.attempt
-           AND e.kind='not_applied' AND e.source='projection'",
-            [execution, attempt],
-            |row| row.get(0),
-        )
-        .optional()?
-        .ok_or(StoreError::InvalidPlan)?;
+    let proof = retirement_proof(db, execution, attempt)?;
     let observation = evidence::insert(
         db,
         binding.attempt,

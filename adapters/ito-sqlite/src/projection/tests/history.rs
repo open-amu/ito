@@ -13,6 +13,21 @@ fn retire(db: &Connection, sent: &Task, attempt: CreateAttempt) -> Task {
     )
 }
 
+fn reject_history(db: &Connection, current: &Task, old: Binding) -> StoreError {
+    let plan = CommitPlan::historical_writer(current, old)
+        .expect("older number")
+        .expect("verify history");
+    let tx = db.unchecked_transaction().expect("write");
+    let sequence = number(plan.next().revision().get()).expect("sequence");
+    let error = apply(&tx, &plan, sequence).expect_err("unverified history");
+    tx.rollback().expect("reject");
+    assert_eq!(
+        task(db, current.execution().task).expect("read").as_ref(),
+        Some(current)
+    );
+    error
+}
+
 #[test]
 fn only_an_actual_retired_delivery_can_freeze_a_newer_creation() {
     let db = fixture();
@@ -26,21 +41,67 @@ fn only_an_actual_retired_delivery_can_freeze_a_newer_creation() {
         Err(TransitionError::UnexpectedAttempt)
     );
     old.attempt.number = Attempt::new(1).expect("gap");
-    let plan = CommitPlan::historical_writer(&sent, old)
-        .expect("older number")
-        .expect("verify history");
-    let tx = db.unchecked_transaction().expect("write");
-    assert!(matches!(apply(&tx, &plan, 3), Err(StoreError::InvalidPlan)));
-    tx.rollback().expect("reject");
-    assert_eq!(
-        task(&db, sent.execution().task).expect("read"),
-        Some(sent.clone())
-    );
+    assert!(matches!(
+        reject_history(&db, &sent, old),
+        StoreError::UnmatchedEvidence
+    ));
     old.attempt.execution.session.epoch = InstanceEpoch::new(42).expect("stale");
     assert_eq!(
         CommitPlan::historical_writer(&sent, old),
         Err(TransitionError::StaleExecution)
     );
+}
+
+#[test]
+fn a_stop_attempt_cannot_corroborate_a_create_observation() {
+    let db = fixture();
+    let (sent, attempt) = dispatch(&db, &initial(&db), 3);
+    let writer = Binding {
+        attempt,
+        id: BindingId::new(9).expect("writer"),
+    };
+    let bound = persist(&db, CommitPlan::bind(&sent, writer).expect("bind"));
+    let gone = persist(&db, removed(&bound));
+    db.execute_batch(
+        "INSERT INTO attempts (execution_id, attempt, effect_id, generation, instance_id, instance_epoch, ordinal)
+         SELECT x.execution_id, 2, o.effect_id, x.generation, x.instance_id, x.instance_epoch, 1
+         FROM executions x JOIN outbox o USING (execution_id) WHERE o.kind='stop';
+         UPDATE outbox SET last_attempt=2, state='dispatching' WHERE kind='stop';",
+    )
+    .expect("stop delivery");
+    let old = Binding {
+        attempt: CreateAttempt {
+            number: Attempt::new(2).expect("stop"),
+            ..attempt
+        },
+        id: BindingId::new(10).expect("unmatched writer"),
+    };
+    assert!(matches!(
+        reject_history(&db, &gone, old),
+        StoreError::UnmatchedEvidence
+    ));
+}
+
+#[test]
+fn a_known_create_without_its_retirement_proof_is_corrupt() {
+    for damage in [
+        "DELETE FROM evidence WHERE kind='not_applied'",
+        "UPDATE attempts SET was_uncertain=0 WHERE attempt=1",
+    ] {
+        let db = fixture();
+        let (first, attempt) = dispatch(&db, &initial(&db), 1);
+        let ready = retire(&db, &first, attempt);
+        let (second, _) = dispatch(&db, &ready, 3);
+        let old = Binding {
+            attempt,
+            id: BindingId::new(9).expect("writer"),
+        };
+        assert_eq!(db.execute(damage, []).expect("damage history"), 1);
+        assert!(matches!(
+            reject_history(&db, &second, old),
+            StoreError::Corrupt
+        ));
+    }
 }
 
 #[test]

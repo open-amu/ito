@@ -42,6 +42,9 @@ pub enum StoreError {
     ClockRegression,
     /// A plan was paired with an unrelated command.
     InvalidPlan,
+    /// The host supplied evidence for an attempt with no matching create.
+    /// Keep the observation separate from the current execution's projection.
+    UnmatchedEvidence,
     /// Another owner or a full writer queue prevents admission.
     Busy,
     /// The writer has been closed.
@@ -135,6 +138,7 @@ impl From<StoreError> for StoreFailure {
             | E::Database(_)
             | E::AlreadyExists
             | E::Missing
+            | E::UnmatchedEvidence
             | E::AmbiguousHistory
             | E::UnsupportedFormat
             | E::UnsupportedBuild
