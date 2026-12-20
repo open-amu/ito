@@ -18,8 +18,10 @@
   ],
   "ito-fs": [
     "ito-domain",
-    "ito-ports"
+    "ito-ports",
+    "ito-volume-sys"
   ],
+  "ito-volume-sys": [],
   "ito-lt-sys": [],
   "ito-aria2-sys": [],
   "ito-libtorrent": [

@@ -1,0 +1,61 @@
+//! Identify the volume behind an open directory without resolving its path again.
+#![cfg(any(target_os = "linux", target_os = "macos"))]
+
+#[cfg(target_os = "macos")]
+mod darwin;
+#[cfg(target_os = "linux")]
+mod linux;
+#[cfg(test)]
+mod tests;
+
+use std::{fs::File, io, num::NonZeroU64};
+
+/// The on-disk filesystem UUID and, for Btrfs, the inode namespace.
+/// A copied volume can share a UUID. Check the root's ownership seal too.
+///
+/// ```
+/// use ito_volume_sys::VolumeId;
+/// fn inspect(volume: VolumeId) { let _ = volume.uuid(); }
+/// ```
+/// ```compile_fail
+/// use ito_volume_sys::VolumeId;
+/// fn inspect(volume: VolumeId) { let _ = volume.uuid(); }
+/// let _ = VolumeId { uuid: [0; 16], subvolume: None };
+/// ```
+#[derive(Clone, Copy, Debug, Eq, PartialEq)]
+pub struct VolumeId {
+    uuid: [u8; 16],
+    subvolume: Option<NonZeroU64>,
+}
+
+impl VolumeId {
+    fn new(uuid: [u8; 16], subvolume: Option<NonZeroU64>) -> io::Result<Self> {
+        if uuid == [0; 16] {
+            return Err(io::ErrorKind::Unsupported.into());
+        }
+        Ok(Self { uuid, subvolume })
+    }
+
+    /// Filesystem UUID in on-disk byte order.
+    pub fn uuid(self) -> [u8; 16] {
+        self.uuid
+    }
+
+    /// Btrfs subvolume whose inode numbers are local to this tree.
+    pub fn subvolume(self) -> Option<NonZeroU64> {
+        self.subvolume
+    }
+}
+
+/// Query a borrowed directory synchronously. Reject registration if the
+/// filesystem cannot report a persistent identity. Never substitute a
+/// mount number or a device-derived statfs identifier.
+pub fn volume_id(file: &File) -> io::Result<VolumeId> {
+    if !file.metadata()?.is_dir() {
+        return Err(io::ErrorKind::NotADirectory.into());
+    }
+    #[cfg(target_os = "macos")]
+    return VolumeId::new(darwin::uuid(file)?, None);
+    #[cfg(target_os = "linux")]
+    linux::identify(file)
+}

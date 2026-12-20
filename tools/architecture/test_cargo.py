@@ -117,6 +117,29 @@ class CargoArchitectureTests(unittest.TestCase):
             self.assertEqual(result.returncode, 0, result.stderr)
             self.assertIn("workspace (2 members, 1 internal declarations)", result.stdout)
 
+    def test_only_filesystem_adapter_may_use_the_volume_bridge(self):
+        # The native call has no engine responsibilities. Neither storage
+        # nor runtime may bypass root ownership checks through the bridge.
+        for source, target in [
+            ("ito-fs", "ito-volume-sys"),
+            ("ito-runtime", "ito-volume-sys"),
+            ("ito-sqlite", "ito-volume-sys"),
+            ("ito-volume-sys", "ito-fs"),
+            ("ito-volume-sys", "ito-domain"),
+        ]:
+            with self.subTest(source=source, target=target), tempfile.TemporaryDirectory() as tmp:
+                root = Path(tmp)
+                (root / "Cargo.toml").write_text(
+                    '[workspace]\nresolver = "3"\nmembers = ["ito-*"]\n', encoding="utf-8")
+                write_crate(root, target, "")
+                write_crate(root, source,
+                            f'[dependencies]\n{target} = {{ path = "../{target}" }}')
+                result = check_workspace(root)
+                if source == "ito-fs":
+                    self.assertEqual(result.returncode, 0, result.stderr)
+                else:
+                    self.assert_rejected(result, f"{source} -> {target}: forbidden dependency")
+
     def test_dev_dependency_can_enable_features_on_the_same_package(self):
         with workspace(domain=(
             '[features]\ntest_support = []\n'

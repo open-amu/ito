@@ -6,6 +6,7 @@ members = [
     "crates/ito-runtime",
     "adapters/ito-sqlite",
     "adapters/ito-fs",
+    "adapters/ito-volume-sys",
 ]
 exclude = ["tests"]
 resolver = "3"
@@ -19,6 +20,8 @@ publish = false
 ito-domain = { path = "crates/ito-domain" }
 ito-ports = { path = "crates/ito-ports" }
 ito-engine = { path = "crates/ito-engine" }
+ito-volume-sys = { path = "adapters/ito-volume-sys" }
+libc = "0.2"
 rusqlite = { version = "0.44", features = ["bundled", "backup", "fallible_uint", "hooks"] }
 tempfile = "3"
 getrandom = "0.4.4"
