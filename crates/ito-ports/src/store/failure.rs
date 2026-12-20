@@ -49,7 +49,27 @@ pub enum StoreFailure {
 
 impl core::fmt::Display for StoreFailure {
     fn fmt(&self, f: &mut core::fmt::Formatter<'_>) -> core::fmt::Result {
-        write!(f, "storage failure ({self:?})")
+        f.write_str(match self {
+            Self::Unauthorized => "authority missing or revoked",
+            Self::WrongEpoch => "store epoch mismatch",
+            Self::RequestExpired => "request window expired",
+            Self::ClockRegression => "clock predates request window",
+            Self::RequestConflict => "request key conflict",
+            Self::QuotaExceeded => "storage quota exceeded",
+            Self::StalePlan => "stale commit plan",
+            Self::InvalidPlan => "invalid commit plan",
+            Self::UnmatchedEvidence => "unmatched create evidence",
+            Self::UnmatchedBinding => "unmatched control binding",
+            Self::UnmatchedReply => "unmatched control reply",
+            Self::RecoveryRequired => "restored profile requires inventory",
+            Self::OutOfRange => "value outside storage range",
+            Self::Busy => "storage busy",
+            Self::Closed => "storage closed",
+            Self::Full => "storage full",
+            Self::Corrupt => "inconsistent stored facts",
+            Self::Unavailable => "storage unavailable",
+            Self::OutcomeUnknown => "commit outcome unknown",
+        })
     }
 }
 

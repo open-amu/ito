@@ -30,7 +30,7 @@ impl From<TransitionError> for PlanError {
 impl fmt::Display for PlanError {
     fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
         match self {
-            Self::TaskAlreadyExists => f.write_str("task ID already in use"),
+            Self::TaskAlreadyExists => f.write_str("task identifier already in use"),
             Self::TaskNotFound => f.write_str("task not found"),
             Self::OutputOccupied => f.write_str("output already reserved"),
             Self::OwnershipUnverified => f.write_str("required ownership could not be verified"),

@@ -1,6 +1,11 @@
 //! Keep SQLite and filesystem diagnostics local while preserving the commit outcome.
 
-use std::{error::Error, fmt, io, num::TryFromIntError};
+mod display;
+
+#[cfg(test)]
+mod tests;
+
+use std::{error::Error, io, num::TryFromIntError};
 
 use ito_ports::store::StoreFailure;
 use rusqlite::ErrorCode;
@@ -152,17 +157,6 @@ impl From<StoreError> for StoreFailure {
             | E::UnsupportedFormat
             | E::UnsupportedBuild
             | E::Configuration => Self::Unavailable,
-        }
-    }
-}
-
-impl fmt::Display for StoreError {
-    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
-        match self {
-            Self::Database(_) => f.write_str("SQLite operation failed without committing"),
-            Self::Commit(_) => f.write_str("SQLite commit outcome unknown"),
-            Self::Io(e) => write!(f, "local storage I/O failure ({:?})", e.kind()),
-            other => write!(f, "SQLite store error ({other:?})"),
         }
     }
 }
