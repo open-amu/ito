@@ -13,6 +13,14 @@ jobs:
     runs-on: ubuntu-latest
     steps:
       - uses: actions/checkout@v4
+      # Check the SQL itself even if a change also replaces its checksum.
+      - name: Reject changes to existing SQLite migrations
+        if: github.event_name == 'pull_request' || !github.event.created
+        env:
+          BASE_SHA: ${{ github.event.pull_request.base.sha || github.event.before }}
+        run: |
+          git fetch --no-tags --depth=1 origin "$BASE_SHA"
+          git diff --exit-code --no-renames --diff-filter=MDT "$BASE_SHA" HEAD -- adapters/ito-sqlite/migrations/
       - name: Install the pinned Rust toolchain
         run: rustup toolchain install
       - name: Check architecture, build, tests and documentation
