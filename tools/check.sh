@@ -1,7 +1,9 @@
 #!/bin/sh
 # One entry point for local development and CI. Run from any directory.
 set -eu
-cd "$(dirname "$0")/.."
+# Resolve symlink chains on both macOS and Linux without requiring readlink -f.
+script=$(python3 -I -c 'import os, sys; print(os.path.realpath(sys.argv[1]))' "$0")
+cd "$(dirname "$script")/.."
 
 mkdir -p target/ci
 cargo metadata --locked --format-version 1 --all-features > target/ci/metadata.json
