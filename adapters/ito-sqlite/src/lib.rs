@@ -14,33 +14,29 @@ mod error;
 mod open;
 mod projection;
 mod quota;
+mod reader;
 mod recovery;
 mod writer;
 
 use ito_ports::clock::Clock;
 use rusqlite::Connection;
-use std::{
-    path::Path,
-    sync::{Arc, Mutex},
-};
+use std::{path::Path, sync::Arc};
 
 pub use error::StoreError;
 pub use open::OpenMode;
 pub use projection::InventoryTicket;
 type Result<T> = std::result::Result<T, StoreError>;
 
-/// One bounded writer and one independent, read-only connection. Share the
-/// store with `Arc`. Only the trusted host should hold the administrative API.
+/// The host shares one store per profile through `Arc`. Each store owns one
+/// writer thread with 64 waiting jobs and one exclusive read-only connection
+/// shared by reads and backups. Admitted calls run synchronously to completion.
+/// Use [`Self::close`] to drain work and release the profile lock. Dropping
+/// the final handle is a synchronous fallback.
 pub struct SqliteStore {
     // Field order drains the writer before Drop releases the profile lock.
     writer: writer::Writer,
-    reader: Mutex<Option<Reader>>,
+    reader: reader::Reader,
     clock: Arc<dyn Clock + Send + Sync>,
-}
-
-struct Reader {
-    db: Connection,
-    _owner: std::fs::File,
 }
 
 impl SqliteStore {
@@ -55,10 +51,7 @@ impl SqliteStore {
         let owner = writer::lock(&path)?;
         let mut db = writer::WriteConnection::new(open::writer(&path, mode)?)?;
         db.transaction(recovery::restart, rusqlite::Transaction::commit)?;
-        let reader = Mutex::new(Some(Reader {
-            db: open::reader(&path)?,
-            _owner: owner,
-        }));
+        let reader = reader::Reader::new(open::reader(&path)?, owner);
         let writer = writer::Writer::start(db)?;
         Ok(Self {
             reader,
@@ -68,29 +61,29 @@ impl SqliteStore {
     }
 
     /// Publish a consistent, isolated backup. Only restore mode may activate it.
+    /// Wait for the shared reader. A started backup cannot be cancelled.
+    /// An ordinary error leaves the connection available for another backup.
     pub fn backup(&self, destination: &Path) -> Result<()> {
         self.writer.check_open()?;
-        let reader = self.reader.lock().map_err(|_| StoreError::Closed)?;
-        open::backup(&reader.as_ref().ok_or(StoreError::Closed)?.db, destination)
+        self.reader.with(|db| open::backup(db, destination))
     }
 
-    /// Drain admitted work and release both connections. Idempotent.
+    /// Stop admissions, drain admitted writes and wait for the current read
+    /// or backup. Repeated closes are safe. A reader interrupted by a panic
+    /// cannot be reused and reports [`StoreError::Closed`] during shutdown.
     pub fn close(&self) -> Result<()> {
         let result = self.writer.close();
-        self.reader.lock().map_err(|_| StoreError::Closed)?.take();
+        self.reader.close()?;
         result
     }
 
     fn read<T>(&self, query: impl FnOnce(&Connection) -> Result<T>) -> Result<T> {
         self.writer.check_open()?;
-        let mut reader = self.reader.lock().map_err(|_| StoreError::Closed)?;
-        let tx = reader
-            .as_mut()
-            .ok_or(StoreError::Closed)?
-            .db
-            .transaction()?;
-        let result = query(&tx)?;
-        tx.commit()?;
-        Ok(result)
+        self.reader.with(|db| {
+            let tx = db.transaction()?;
+            let result = query(&tx)?;
+            tx.commit()?;
+            Ok(result)
+        })
     }
 }

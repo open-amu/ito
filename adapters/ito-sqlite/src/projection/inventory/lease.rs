@@ -9,8 +9,11 @@ use super::eligibility::due_revision;
 use crate::projection::{one, required};
 use crate::{Result, StoreError};
 
-/// Claim on one read-only lookup in a particular profile and storage epoch.
-/// Discard it if the projection changes or the writer restarts.
+/// A worker holds the only lease for this attempt in this storage history.
+/// Copies share one disposition. Persist the result, suspend or defer an
+/// inconclusive lookup, or relinquish the lease on cancellation. Dropping
+/// the value alone does not release it. A changed revision or writer restart
+/// invalidates any outstanding copy.
 #[derive(Debug, Clone, Copy, Eq, PartialEq)]
 pub struct InventoryTicket {
     attempt: CreateAttempt,

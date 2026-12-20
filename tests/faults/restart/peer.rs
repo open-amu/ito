@@ -9,6 +9,9 @@ use std::{
     time::Duration,
 };
 
+/// Owns one child and its pipes. The single reader forwards complete lines
+/// to an unbounded channel, with one request outstanding at a time. Killing
+/// and reaping the child on crash or drop closes stdout and ends the reader.
 pub(super) struct Peer {
     process: Child,
     incoming: Receiver<String>,

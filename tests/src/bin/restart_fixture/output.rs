@@ -10,6 +10,8 @@ use std::{
 use ito_contracts::fake;
 use ito_domain::OutputId;
 
+/// Each child owns one file until close, even after writing has stopped.
+/// A process exit releases the same handle without confirming detachment.
 enum Handle {
     Writing(File),
     Stopped(File),
@@ -40,6 +42,8 @@ impl Handle {
     }
 }
 
+/// One writer group owns exactly two children. A stop request starts the
+/// drain, and only close or group teardown releases each remaining file.
 pub(super) struct Group {
     pub(super) binding: u64,
     pub(super) output: OutputId,

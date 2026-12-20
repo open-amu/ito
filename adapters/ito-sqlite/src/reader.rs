@@ -1,0 +1,143 @@
+//! Move the original read-only connection to one caller at a time.
+//! Never hold the handoff mutex during SQLite work, file publication or teardown.
+
+use std::{
+    fs::File,
+    mem,
+    sync::{Condvar, Mutex, PoisonError},
+};
+
+use rusqlite::Connection;
+
+use crate::{Result, StoreError};
+
+/// The store owns one reader for its entire lifetime. Reads and backups
+/// wait for exclusive use without queuing any work in the store. Closing
+/// cancels waiters and drains the active operation before releasing ownership.
+pub(super) struct Reader {
+    slot: Mutex<Slot>,
+    changed: Condvar,
+}
+
+enum Slot {
+    Ready(Box<Profile>),
+    Poisoned(Box<Profile>),
+    InUse,
+    Closing,
+    Closed,
+}
+
+/// The sole reader owns the profile lock until shutdown. Field order closes
+/// SQLite before unlocking the file, including during implicit shutdown.
+struct Profile {
+    db: Connection,
+    _owner: File,
+}
+
+/// One synchronous operation owns this connection until return or unwind.
+/// Dropping the checkout returns the reader or finishes an outstanding close.
+struct Checkout<'a> {
+    reader: &'a Reader,
+    profile: Option<Box<Profile>>,
+}
+
+impl Reader {
+    pub(super) fn new(db: Connection, owner: File) -> Self {
+        Self {
+            slot: Mutex::new(Slot::Ready(Box::new(Profile { db, _owner: owner }))),
+            changed: Condvar::new(),
+        }
+    }
+
+    pub(super) fn with<T>(
+        &self,
+        operation: impl FnOnce(&mut Connection) -> Result<T>,
+    ) -> Result<T> {
+        let mut checkout = self.checkout()?;
+        let profile = checkout.profile.as_mut().ok_or(StoreError::Closed)?;
+        operation(&mut profile.db)
+    }
+
+    fn checkout(&self) -> Result<Checkout<'_>> {
+        let slot = self.slot.lock().map_err(|_| StoreError::Closed)?;
+        let mut slot = self
+            .changed
+            .wait_while(slot, |s| matches!(s, Slot::InUse))
+            .map_err(|_| StoreError::Closed)?;
+        match mem::replace(&mut *slot, Slot::InUse) {
+            Slot::Ready(profile) => Ok(Checkout {
+                reader: self,
+                profile: Some(profile),
+            }),
+            blocked @ (Slot::Closing | Slot::Closed | Slot::Poisoned(_) | Slot::InUse) => {
+                *slot = blocked;
+                Err(StoreError::Closed)
+            }
+        }
+    }
+
+    pub(super) fn close(&self) -> Result<()> {
+        let mut slot = self.slot.lock().map_err(|_| StoreError::Closed)?;
+        match mem::replace(&mut *slot, Slot::Closing) {
+            Slot::Ready(profile) => {
+                drop(slot);
+                self.retire(profile);
+            }
+            Slot::Poisoned(profile) => {
+                drop(slot);
+                self.retire(profile);
+                return Err(StoreError::Closed);
+            }
+            Slot::InUse | Slot::Closing => {
+                self.changed.notify_all();
+                let _closed = self
+                    .changed
+                    .wait_while(slot, |s| matches!(s, Slot::Closing))
+                    .map_err(|_| StoreError::Closed)?;
+            }
+            Slot::Closed => *slot = Slot::Closed,
+        }
+        Ok(())
+    }
+
+    // Every concurrent close must wait until the profile lock is actually gone.
+    fn retire(&self, profile: Box<Profile>) {
+        drop(profile);
+        *self.slot.lock().unwrap_or_else(PoisonError::into_inner) = Slot::Closed;
+        self.changed.notify_all();
+    }
+}
+
+impl Drop for Checkout<'_> {
+    fn drop(&mut self) {
+        let Some(profile) = self.profile.take() else {
+            return;
+        };
+        let mut slot = self
+            .reader
+            .slot
+            .lock()
+            .unwrap_or_else(PoisonError::into_inner);
+        match &*slot {
+            Slot::InUse if std::thread::panicking() => {
+                // An interrupted operation may leave the connection unsafe to reuse.
+                *slot = Slot::Poisoned(profile);
+                self.reader.changed.notify_all();
+            }
+            Slot::InUse => {
+                *slot = Slot::Ready(profile);
+                self.reader.changed.notify_one();
+            }
+            Slot::Closing => {
+                drop(slot);
+                self.reader.retire(profile);
+            }
+            // Only an in-use or draining slot may receive a connection.
+            // Never replace another owner's connection or reopen a closed slot.
+            Slot::Ready(_) | Slot::Poisoned(_) | Slot::Closed => {}
+        }
+    }
+}
+
+#[cfg(test)]
+mod tests;

@@ -17,12 +17,17 @@ use crate::{Result, StoreError};
 
 type Job = Box<dyn FnOnce(&mut WriteConnection) + Send>;
 
-/// One rollback observer for the lifetime of the exclusive write connection.
+/// The writer thread owns the sole write connection and its rollback observer.
+/// Admitted writes run to completion before the worker drops both on shutdown.
 pub(crate) struct WriteConnection {
     db: Connection,
     rolled_back: Arc<AtomicBool>,
 }
 
+/// The store owns one worker, one write connection and at most 64 waiting
+/// jobs. A full queue returns [`StoreError::Busy`]. Accepted jobs cannot
+/// be cancelled. Closing drops the sender, drains the queue and joins the
+/// worker before the store releases its profile lock. Drop is a fallback.
 pub(crate) struct Writer {
     sender: Mutex<Option<SyncSender<Job>>>,
     thread: Mutex<Option<JoinHandle<()>>>,
@@ -82,6 +87,8 @@ impl Writer {
         T: Send + 'static,
         F: FnOnce(&Connection) -> Result<T> + Send + 'static,
     {
+        // One reply per job. The worker releases the sender on completion.
+        // Abandoning the wait cannot cancel an admitted transaction.
         let (reply, wait) = mpsc::sync_channel(1);
         let job = Box::new(move |db: &mut WriteConnection| {
             let result = db.transaction(operation, Transaction::commit);

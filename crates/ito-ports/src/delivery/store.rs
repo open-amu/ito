@@ -22,7 +22,10 @@ pub struct DeliverySnapshot {
 
 /// Storage responsibilities for transaction B, transaction C and read-only inventory.
 pub trait DeliveryStore {
-    /// One-use inventory lease tied to a revision and storage history.
+    /// Only one worker may hold the lease for a given attempt at a time.
+    /// Copies grant no extra uses. Finish with [`Self::persist`], [`Self::suspend`]
+    /// or [`Self::defer`]. On cancellation, call [`Self::relinquish`]. Dropping
+    /// a ticket does not release it. A revision change or restart invalidates it.
     type Ticket: Copy;
 
     /// Inspect a task even if the initiating client is no longer connected.
