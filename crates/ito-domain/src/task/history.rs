@@ -9,6 +9,14 @@ use crate::{Binding, BindingId};
 pub(super) type HistoricalWriters = Option<Arc<[Binding]>>;
 
 impl Task {
+    /// A frozen task cannot dispatch another create, open reads or transfer
+    /// its output. A clear result alone does not establish file safety.
+    pub fn is_frozen(&self) -> bool {
+        self.frozen_after_restore
+            || matches!(self.creation, Creation::Quarantined { .. })
+            || !self.historical_writers().is_empty()
+    }
+
     /// Verified writers from earlier attempts that had been ruled out.
     /// Their presence freezes new dispatch even if the latest action is ready.
     pub fn historical_writers(&self) -> &[Binding] {

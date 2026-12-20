@@ -6,6 +6,7 @@ mod history;
 mod outcome;
 mod quarantine;
 mod remove;
+mod restore;
 
 use crate::{
     Attempt, ControlVersion, Execution, ExecutionId, Generation, OutputId, Revision, Session,
@@ -70,6 +71,8 @@ pub struct Task {
     quarantined_writers: QuarantinedWriters,
     // A late discovery must not displace a newer delivery still in flight.
     historical_writers: HistoricalWriters,
+    // A backup may predate dispatches that still have a live writer.
+    frozen_after_restore: bool,
 }
 
 impl Task {
@@ -90,6 +93,7 @@ impl Task {
             last_unapplied: None,
             quarantined_writers: QuarantinedWriters::default(),
             historical_writers: HistoricalWriters::default(),
+            frozen_after_restore: false,
         }
     }
 
@@ -118,7 +122,8 @@ impl Task {
         self.desired
     }
 
-    /// Delivery state, which can change without a new control version.
+    /// Latest delivery state. Check [`Self::is_frozen`] for conflicts and
+    /// recovery holds that do not replace the current delivery.
     pub fn creation(&self) -> Creation {
         self.creation
     }

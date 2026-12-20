@@ -47,11 +47,11 @@ pub(super) fn register(db: &Connection, plan: &CommitPlan) -> Result<()> {
          WHERE execution_id=?1 AND status='pending' AND revision < ?2",
         [execution, revision],
     )?;
-    // A new conflict or binding merits a recheck. Removal alone never wakes
-    // a suspended lookup. Any outstanding lease is for an earlier revision.
-    let discovered = matches!(
+    // A timeout invalidates any lookup started while the call was in flight.
+    // Removal alone never wakes a suspended lookup.
+    let wake = matches!(
         plan.write(),
-        Write::Quarantine(_) | Write::HistoricalWriter(..)
+        Write::Reconcile(_) | Write::Quarantine(_) | Write::HistoricalWriter(..)
     );
     for key in plan.reconciliation_keys() {
         required(db.execute(
@@ -61,7 +61,7 @@ pub(super) fn register(db: &Connection, plan: &CommitPlan) -> Result<()> {
              status=CASE WHEN ?4 THEN 'pending' ELSE status END,
              revision=CASE WHEN ?4 OR status='pending' THEN excluded.revision ELSE revision END,
              claimed=0",
-            params![execution, number(key.number.get())?, revision, discovered],
+            params![execution, number(key.number.get())?, revision, wake],
         )?)?;
     }
     if db
@@ -91,13 +91,17 @@ pub(crate) fn lease_inventory(
     attempt: CreateAttempt,
 ) -> Result<Option<InventoryTicket>> {
     let execution = attempt.execution;
+    // An absence observed during dispatch cannot rule out that call's writer.
+    // Other deliveries of the same execution may still be investigated.
     Ok(db
         .query_row(
             "UPDATE inventories SET claimed=1, lease=lease+1
          WHERE execution_id=?1 AND attempt=?2 AND status='pending' AND claimed=0
            AND revision=(SELECT t.revision FROM executions x JOIN tasks t USING(task_id)
+             JOIN outbox o ON o.execution_id=x.execution_id AND o.kind='create'
              WHERE x.execution_id=?1 AND x.active=1 AND x.task_id=?3
-               AND x.generation=?4 AND x.instance_id=?5 AND x.instance_epoch=?6)
+               AND x.generation=?4 AND x.instance_id=?5 AND x.instance_epoch=?6
+               AND (o.state<>'dispatching' OR o.last_attempt<>?2))
          RETURNING revision, lease, (SELECT profile_id FROM store_meta WHERE singleton=1),
                    (SELECT store_epoch FROM store_meta WHERE singleton=1)",
             params![

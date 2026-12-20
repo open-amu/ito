@@ -159,23 +159,19 @@ impl CommitPlan {
             .chain(older.iter().map(|b| b.id))
     }
 
-    /// Keep one lookup per delivery. A historical conflict also requires
-    /// inventory of any potential writer from the newer, still current delivery.
+    /// A disproven absence also calls the latest delivery into question,
+    /// including one returned to ready or superseded on similar evidence.
+    /// An explicit driver rejection does not rely on an absence proof.
     pub fn reconciliation_keys(&self) -> impl Iterator<Item = CreateAttempt> + '_ {
-        let latest = match (&self.write, self.next.creation()) {
-            (
-                Write::HistoricalWriter(..),
-                Creation::Dispatching(number)
-                | Creation::Uncertain(number)
-                | Creation::Bound(number, _)
-                | Creation::Quarantined {
-                    attempt: number, ..
-                },
-            ) => Some(CreateAttempt {
+        let latest = if matches!(self.write, Write::HistoricalWriter(..))
+            && !matches!(self.next.creation(), Creation::Rejected(..))
+        {
+            self.next.last_attempt().map(|number| CreateAttempt {
                 execution: self.next.execution(),
                 number,
-            }),
-            _ => None,
+            })
+        } else {
+            None
         };
         self.write.reconciliation_key().into_iter().chain(latest)
     }

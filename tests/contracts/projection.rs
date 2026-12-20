@@ -29,6 +29,7 @@ fn contradictory_evidence_prevents_an_already_planned_retry_after_reopening() {
             proof: NonExecutionProof::CompleteInventory,
         }),
     );
+    assert!(!retired.is_frozen());
     host.close();
 
     let host = db.reopen();
@@ -41,6 +42,7 @@ fn contradictory_evidence_prevents_an_already_planned_retry_after_reopening() {
     let stale = plan_dispatch(&retired, next, Claim::held_by(&retired)).expect("eligible retry");
     let blocked = host.observe(&retired, writer(attempt, 9));
     assert!(matches!(blocked.creation(), Creation::Quarantined { .. }));
+    assert!(blocked.is_frozen());
     assert!(db.stops().is_empty());
     host.close();
 
@@ -67,6 +69,52 @@ fn contradictory_evidence_prevents_an_already_planned_retry_after_reopening() {
             ..Totals::created(1)
         }
     );
+}
+
+#[test]
+fn timeout_wakes_an_inventory_suspended_while_the_call_was_in_flight() {
+    let db = Database::temporary();
+    let host = db.create();
+    let client = host.client(1);
+    let accepted = host
+        .service
+        .submit(client.create(10, 20, 30))
+        .expect("accept");
+    let ready = host.snapshot(client.scope, accepted.task);
+    let (_, attempt) = host.dispatch(&ready, 1);
+    host.service
+        .submit(client.remove(11, accepted.task, accepted.control_version))
+        .expect("remove");
+    let removed = host.snapshot(client.scope, accepted.task);
+    host.close();
+
+    // Older stores allowed an early lookup to report no progress.
+    let changed = rusqlite::Connection::open(db.path())
+        .expect("open previous store")
+        .execute(
+            "UPDATE inventories SET status='suspended', lease=1
+             WHERE execution_id=?1 AND attempt=?2 AND status='pending'",
+            [attempt.execution.id.get(), attempt.number.get()],
+        )
+        .expect("suspend early lookup");
+    assert_eq!(changed, 1);
+
+    let host = db.reopen();
+    let lost = host.observe(&removed, OutcomeUnknown(attempt));
+    let ticket = host
+        .store
+        .lease_inventory(host.history, attempt)
+        .expect("lease")
+        .expect("timeout wakes the suspended lookup");
+    assert_eq!(ticket.revision(), lost.revision().get());
+    assert_eq!(ticket.lease(), 2);
+    let bound = host.observe(&lost, writer(ticket.attempt(), 9));
+    assert_eq!(bound.desired(), Desired::Removed);
+    assert_eq!(db.stops(), vec![9]);
+    assert!(matches!(
+        host.store.suspend_inventory(ticket),
+        Err(StoreError::StalePlan)
+    ));
 }
 
 #[test]

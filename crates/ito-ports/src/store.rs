@@ -47,7 +47,8 @@ pub enum Write {
     Remove(RequestId, Removal),
     /// Record dispatch and its revision event. Wait for commit before invoking the driver.
     Dispatch(CreateAttempt),
-    /// Mark the delivery uncertain, append its event and retain the reservation.
+    /// Mark the delivery uncertain, retain the reservation and renew its
+    /// inventory. A lookup started before this revision cannot prove absence.
     Reconcile(CreateAttempt),
     /// Record the verified binding and event, queuing a stop when required.
     Bind(BindingAction),
@@ -89,8 +90,9 @@ impl Write {
         }
     }
 
-    /// Lookup for this individual write. [`CommitPlan::reconciliation_keys`] also
-    /// includes the current delivery when an older writer appears.
+    /// Lookup for this individual write. [`CommitPlan::reconciliation_keys`]
+    /// adds any successor requiring a recheck. Do not lease a lookup while
+    /// the corresponding call is still dispatching.
     pub fn reconciliation_key(&self) -> Option<CreateAttempt> {
         match self {
             Self::Remove(_, Removal::Reconcile(attempt)) | Self::Reconcile(attempt) => {

@@ -4,7 +4,7 @@ use crate::{Attempt, Binding, BindingId, CreateAttempt, RejectionCode};
 /// Known facts about the create action, independent of the desired state.
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
 pub enum Creation {
-    /// Eligible for a fresh delivery number.
+    /// Pending delivery. Dispatch additionally requires an unfrozen task.
     Ready,
     /// Dispatch was authorized. Side effects may have started.
     Dispatching(Attempt),
@@ -31,7 +31,7 @@ pub enum Creation {
 /// What must happen to a newly verified binding under the current intent.
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
 pub enum BindingAction {
-    /// Register this binding as the current writer.
+    /// Register this binding without stopping it. This does not clear a freeze.
     Keep(BindingId),
     /// Register this late binding and arrange to stop it in the same commit.
     Stop(BindingId),
@@ -75,7 +75,7 @@ impl Task {
     /// Advance the projection for dispatch while preserving the control version.
     pub fn dispatch(&self, attempt: CreateAttempt) -> Result<Self, TransitionError> {
         self.check_execution(attempt.execution)?;
-        if self.creation != Creation::Ready || !self.historical_writers().is_empty() {
+        if self.creation != Creation::Ready || self.is_frozen() {
             return Err(TransitionError::NotReady);
         }
         if self
