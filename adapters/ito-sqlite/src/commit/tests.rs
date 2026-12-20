@@ -125,3 +125,34 @@ fn unsigned_identifiers_outside_sqlites_range_are_rejected_without_writes() {
     );
     assert_acceptance(&open::reader(&path).expect("independent reader"), 0);
 }
+
+#[test]
+fn retrying_a_v3_reservation_binds_its_output_without_charging_a_second_slot() {
+    let (directory, mode, request, plan) = example();
+    let path = directory.path().join("profile.db");
+    let db = Connection::open(&path).expect("fixture");
+    db.execute("UPDATE identity_reservations SET output_id=NULL", [])
+        .expect("original v3 reservation");
+    let store = SqliteStore::open(&path, mode, FixedClock).expect("restart");
+    store
+        .set_reservation_limit(request.scope.principal, Some(0))
+        .expect("no new reservations");
+    let Admission::Create { task, .. } = store.prepare(request).expect("original preparation")
+    else {
+        unreachable!("pending create")
+    };
+    assert_eq!(task, plan.next().execution().task);
+    let Command::Create(mut create) = request.command else {
+        unreachable!("create request")
+    };
+    create.download.output = OutputId::new(8).expect("different output");
+    let changed = Request {
+        command: Command::Create(create),
+        ..request
+    };
+    assert_eq!(store.prepare(changed), Err(StoreFailure::RequestConflict));
+    assert_eq!(
+        store.commit(request, plan).expect("commit original").task,
+        task
+    );
+}

@@ -7,7 +7,7 @@ use crate::{Result, StoreError};
 
 const ACTIVE: i32 = i32::from_be_bytes(*b"ITO1");
 pub(super) const BACKUP: i32 = i32::from_be_bytes(*b"ITOB");
-pub(super) const CURRENT: i32 = 3;
+pub(super) const CURRENT: i32 = 4;
 
 const INITIAL: [&str; 3] = [
     include_str!("../../migrations/001_meta.sql"),
@@ -23,6 +23,7 @@ const RECOVERY: [&str; 5] = [
     include_str!("../../migrations/008_event_freeze.sql"),
     include_str!("../../migrations/009_inventory.sql"),
 ];
+const RESERVATION_LIMITS: &str = include_str!("../../migrations/010_reservation_limits.sql");
 
 pub(super) fn version(db: &Connection, restore: bool) -> Result<i32> {
     let id: i32 = db.query_row("PRAGMA application_id", [], |r| r.get(0))?;
@@ -82,6 +83,9 @@ pub(super) fn check_objects(db: &Connection, version: i32) -> Result<()> {
         for sql in RECOVERY {
             reference.execute_batch(sql)?;
         }
+    }
+    if version >= 4 {
+        reference.execute_batch(RESERVATION_LIMITS)?;
     }
     let mut expected = reference.prepare(
         "SELECT type, name, sql FROM sqlite_schema WHERE sql IS NOT NULL AND name NOT LIKE 'sqlite_%'",
@@ -145,6 +149,11 @@ pub(super) fn activate(db: &Transaction<'_>, mode: OpenMode, version: i32) -> Re
         for sql in RECOVERY {
             db.execute_batch(sql)?;
         }
+    }
+    if version < 4 {
+        db.execute_batch(RESERVATION_LIMITS)?;
+    }
+    if version < CURRENT {
         db.pragma_update(None, "user_version", CURRENT)?;
     }
     if let OpenMode::Restore {

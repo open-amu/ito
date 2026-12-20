@@ -1,6 +1,6 @@
 use super::{Claim, CommitPlan};
 use crate::service::{Receipt, Request, Scope};
-use ito_domain::{ExecutionId, RequestId, Task, TaskId};
+use ito_domain::{ExecutionId, OutputId, RequestId, Task, TaskId};
 
 /// One admission snapshot. A create may reserve identities durably. This
 /// grants no claim, dispatch permission, or receipt before acceptance.
@@ -8,6 +8,8 @@ use ito_domain::{ExecutionId, RequestId, Task, TaskId};
 pub enum Admission {
     /// Already accepted with the same immutable parameters.
     Replay(Receipt),
+    /// The output was already claimed. No new identities were reserved.
+    Occupied(OutputId),
     /// Reserved identities and current ownership of the requested output.
     Create {
         /// Unused task identity to recheck at commit.
@@ -52,7 +54,7 @@ pub enum StoreFailure {
     ClockRegression,
     /// The key was used with a different window or business command.
     RequestConflict,
-    /// A fresh creation would exceed the principal's output reservation limit.
+    /// A new identity reservation or output claim would exceed the principal's limit.
     QuotaExceeded,
     /// A write lost a race. Reload the facts before retrying.
     StalePlan,

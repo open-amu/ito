@@ -1,7 +1,7 @@
 use std::sync::Arc;
 
 use ito_domain::{RequestId, Session, Task, TaskId};
-use ito_engine::{plan_create, plan_remove};
+use ito_engine::{PlanError, plan_create, plan_remove};
 use ito_ports::{
     service::{Assignment, Command, EngineService, Receipt, Request, Scope},
     store::{AcceptanceStore, Admission, StoreFailure},
@@ -34,6 +34,11 @@ impl<S: AcceptanceStore> EngineService for Service<S> {
             let facts = self.store.prepare(request)?;
             let plan = match (request.command, facts) {
                 (_, Admission::Replay(receipt)) => return Ok(receipt),
+                (Command::Create(command), Admission::Occupied(output))
+                    if output == command.download.output =>
+                {
+                    return Err(PlanError::OutputOccupied.into());
+                }
                 (
                     Command::Create(command),
                     Admission::Create {

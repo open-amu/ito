@@ -1,16 +1,17 @@
 //! The first execution and task use the same serial in separate typed
 //! namespaces. Allocation is serialized independently of command acceptance.
 
-use ito_domain::{ExecutionId, TaskId};
+use ito_domain::{ExecutionId, OutputId, Task, TaskId};
 use ito_ports::service::Request;
 use rusqlite::{Connection, OptionalExtension, params};
 
 use super::window;
-use crate::{Result, StoreError};
+use crate::{Result, StoreError, quota};
 
 pub(super) fn reserve(
     db: &Connection,
     request: Request,
+    output: OutputId,
     window: window::Valid,
 ) -> Result<(TaskId, ExecutionId)> {
     // Bound cleanup per write. An abandoned or rejected plan must not keep
@@ -21,38 +22,11 @@ pub(super) fn reserve(
          )",
         [window.now],
     )?;
-    let principal = request.scope.principal.get();
-    let key = request.command.id().get();
-    let pending: Option<u64> = db
-        .query_row(
-            "SELECT identity FROM identity_reservations
-             WHERE principal_id=?1 AND request_id=?2 AND window_id=?3",
-            params![principal, key, request.window.serial],
-            |row| row.get(0),
-        )
-        .optional()?;
-    let identity = match pending {
+    let identity = match existing(db, request, output)? {
         Some(id) => id,
         None => {
-            let id: u64 = db
-                .query_row(
-                    "UPDATE identity_sequence SET serial=serial+1
-                     WHERE singleton=1 AND store_epoch=?1 AND serial<4294967295
-                     RETURNING (store_epoch << 32) | serial",
-                    [request.scope.epoch.get()],
-                    |r| r.get(0),
-                )
-                .optional()?
-                .ok_or(StoreError::OutOfRange)?;
-            let inserted = db.execute(
-                "INSERT INTO identity_reservations(principal_id,request_id,identity,expires_at,window_id)
-                 VALUES (?1,?2,?3,?4,?5)",
-                params![principal, key, id, window.expires, request.window.serial],
-            )?;
-            if inserted != 1 {
-                return Err(StoreError::Corrupt);
-            }
-            id
+            quota::check_reservation(db, request.scope.principal, window.now)?;
+            allocate(db, request, output, window.expires)?
         }
     };
     Ok((
@@ -61,29 +35,110 @@ pub(super) fn reserve(
     ))
 }
 
-// Consume only this principal's exact reservation. Transaction rollback restores
-// it, so a lost plan can be recomputed without ever issuing the ID twice.
-pub(super) fn consume(
-    db: &Connection,
-    request: Request,
-    task: TaskId,
-    execution: ExecutionId,
-) -> Result<()> {
-    if task.get() != execution.get() || task.get() >> 32 != request.scope.epoch.get() {
-        return Err(StoreError::InvalidPlan);
+fn existing(db: &Connection, request: Request, output: OutputId) -> Result<Option<u64>> {
+    let row: Option<(u64, Option<u64>)> = db
+        .query_row(
+            "SELECT identity, output_id FROM identity_reservations
+             WHERE principal_id=?1 AND request_id=?2 AND window_id=?3",
+            params![
+                request.scope.principal.get(),
+                request.command.id().get(),
+                request.window.serial
+            ],
+            |row| Ok((row.get(0)?, row.get(1)?)),
+        )
+        .optional()?;
+    let Some((id, original)) = row else {
+        return Ok(None);
+    };
+    match original {
+        Some(key) if key != output.get() => return Err(StoreError::RequestConflict),
+        Some(_) => {}
+        None => {
+            // An inherited v3 reservation did not record its intended output.
+            let changed = db.execute(
+                "UPDATE identity_reservations SET output_id=?1 WHERE identity=?2 AND output_id IS NULL",
+                [output.get(), id],
+            )?;
+            if changed != 1 {
+                return Err(StoreError::Corrupt);
+            }
+        }
     }
-    let changed = db.execute(
-        "DELETE FROM identity_reservations
-         WHERE principal_id=?1 AND request_id=?2 AND identity=?3 AND window_id=?4",
+    Ok(Some(id))
+}
+
+fn allocate(db: &Connection, request: Request, output: OutputId, expires: i64) -> Result<u64> {
+    let id: u64 = db
+        .query_row(
+            "UPDATE identity_sequence SET serial=serial+1
+             WHERE singleton=1 AND store_epoch=?1 AND serial<4294967295
+             RETURNING (store_epoch << 32) | serial",
+            [request.scope.epoch.get()],
+            |r| r.get(0),
+        )
+        .optional()?
+        .ok_or(StoreError::OutOfRange)?;
+    let inserted = db.execute(
+        "INSERT INTO identity_reservations(principal_id,request_id,identity,expires_at,window_id,output_id)
+         VALUES (?1,?2,?3,?4,?5,?6)",
         params![
             request.scope.principal.get(),
             request.command.id().get(),
-            task.get(),
-            request.window.serial
+            id,
+            expires,
+            request.window.serial,
+            output.get()
+        ],
+    )?;
+    if inserted != 1 {
+        return Err(StoreError::Corrupt);
+    }
+    Ok(id)
+}
+
+// A winning create consumes its own reservation and retires every losing
+// plan for the same output. A rollback restores all of them together.
+pub(super) fn consume(db: &Connection, request: Request, next: &Task) -> Result<()> {
+    let owner = next.execution();
+    let id = owner.task.get();
+    if id != owner.id.get() || id >> 32 != request.scope.epoch.get() {
+        return Err(StoreError::InvalidPlan);
+    }
+    let output = next.download().output.get();
+    let changed = db.execute(
+        "DELETE FROM identity_reservations
+         WHERE principal_id=?1 AND request_id=?2 AND identity=?3 AND window_id=?4
+           AND (output_id=?5 OR output_id IS NULL)",
+        params![
+            request.scope.principal.get(),
+            request.command.id().get(),
+            id,
+            request.window.serial,
+            output
         ],
     )?;
     if changed != 1 {
+        // A competing claim invalidates this snapshot even if its
+        // reservation was already retired by the winning transaction.
+        if db
+            .prepare_cached("SELECT 1 FROM claims WHERE output_id=?1")?
+            .exists([output])?
+        {
+            return Err(StoreError::StalePlan);
+        }
         return Err(StoreError::InvalidPlan);
+    }
+    db.execute(
+        "DELETE FROM identity_reservations WHERE output_id=?1",
+        [output],
+    )?;
+    // As with the winning row, a silently skipped delete is not success.
+    if db
+        .prepare_cached("SELECT 1 FROM identity_reservations WHERE output_id=?1")?
+        .exists([output])?
+    {
+        return Err(StoreError::Corrupt);
     }
     Ok(())
 }

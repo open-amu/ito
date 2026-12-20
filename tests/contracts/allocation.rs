@@ -1,5 +1,8 @@
 //! Identity reservations belong to one principal and request until acceptance.
 
+#[path = "allocation/limits.rs"]
+mod limits;
+
 use std::{collections::HashSet, sync::Barrier, thread};
 
 use ito_contracts::{Database, Host, Totals};

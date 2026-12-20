@@ -4,7 +4,7 @@ use ito_domain::{Task, TaskId};
 use ito_ports::{
     clock::Clock,
     service::{Command, Receipt, Request, Scope},
-    store::{Admission, CommitPlan, Write},
+    store::{Admission, Claim, CommitPlan, Write},
 };
 use rusqlite::Connection;
 
@@ -27,7 +27,7 @@ pub(super) fn check(db: &Connection, clock: &dyn Clock, request: Request) -> Res
     }
     let window = window::check(db, clock, request)?;
     if matches!(request.command, Command::Create(_)) {
-        quota::check(db, scope.principal)?;
+        quota::check_claim(db, scope.principal)?;
     }
     Ok(Decision::Fresh(window))
 }
@@ -46,8 +46,14 @@ pub(super) fn prepare(db: &Connection, clock: &dyn Clock, input: Request) -> Res
     };
     match input.command {
         Command::Create(command) => {
-            let (task, execution) = allocation::reserve(db, input, window)?;
-            let claim = projection::claim(db, command.download.output)?;
+            let output = command.download.output;
+            let claim = projection::claim(db, output)?;
+            // Return only the occupied output, never another principal's
+            // execution or a speculative identity for a rejected create.
+            if let Claim::Held { .. } = claim {
+                return Ok(Admission::Occupied(output));
+            }
+            let (task, execution) = allocation::reserve(db, input, output, window)?;
             Ok(Admission::Create {
                 task,
                 execution,
@@ -65,7 +71,7 @@ pub(super) fn verify(db: &Connection, input: Request, plan: &CommitPlan) -> Resu
         (Command::Create(c), Write::Create(id))
             if c.request == *id && c.download == next.download() =>
         {
-            allocation::consume(db, input, owner.task, owner.id)?;
+            allocation::consume(db, input, next)?;
         }
         (Command::Remove(c), Write::Remove(id, _))
             if c.request == *id

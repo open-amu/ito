@@ -34,7 +34,7 @@ pub enum StoreError {
     Unauthorized,
     /// An accepted key was used with different arguments.
     RequestConflict,
-    /// The configured limit for held outputs was reached.
+    /// The principal has reached its limit for pending identities or held outputs.
     QuotaExceeded,
     /// The request window is absent or outside its lifetime.
     RequestExpired,
