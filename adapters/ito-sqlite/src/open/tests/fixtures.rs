@@ -74,3 +74,18 @@ pub(super) fn v4_writer_history(path: &Path) -> Result<Connection> {
     tx.commit()?;
     Ok(db)
 }
+
+pub(super) fn v5_accepted_creation(path: &Path) -> Result<Connection> {
+    let db = v4_accepted_creation(path)?;
+    let tx = db.unchecked_transaction()?;
+    for sql in [
+        include_str!("../../../migrations/011_controls.sql"),
+        include_str!("../../../migrations/012_recovery.sql"),
+        include_str!("../../../migrations/013_lifecycle.sql"),
+    ] {
+        tx.execute_batch(sql)?;
+    }
+    tx.pragma_update(None, "user_version", 5)?;
+    tx.commit()?;
+    Ok(db)
+}

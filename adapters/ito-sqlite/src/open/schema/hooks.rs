@@ -83,3 +83,19 @@ pub(super) fn verify_allocator(db: &Connection) -> Result<()> {
     }
     Ok(())
 }
+
+/// A partial group cannot safely be reconstructed or treated as synthetic.
+pub(super) fn verify_v6(db: &Connection) -> Result<()> {
+    if db
+        .prepare(
+            "SELECT 1 FROM file_manifests m LEFT JOIN claims c USING(execution_id)
+         WHERE m.file_count!=(SELECT count(*) FROM artifacts a WHERE a.execution_id=m.execution_id)
+            OR (CASE WHEN c.execution_id IS NULL THEN 0 ELSE m.file_count END)
+                !=(SELECT count(*) FROM file_claims f WHERE f.execution_id=m.execution_id)",
+        )?
+        .exists([])?
+    {
+        return Err(StoreError::Corrupt);
+    }
+    Ok(())
+}

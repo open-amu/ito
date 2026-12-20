@@ -3,6 +3,7 @@
 mod intent;
 mod inventory;
 mod legacy_stops;
+mod ownership;
 
 use rusqlite::Connection;
 

@@ -90,8 +90,8 @@ fn v4_writer_history_has_no_pause_or_resume_requests_or_confirmed_pauses() -> Re
     fixtures::v4_writer_history(&path)?.execute_batch("DELETE FROM events;")?;
     let db = writer(&path, existing_mode())?;
     assert_eq!(
-        db.query_row("PRAGMA user_version", [], |r| r.get::<_, u32>(0))?,
-        5
+        db.query_row("PRAGMA user_version", [], |r| r.get::<_, i32>(0))?,
+        crate::open::schema::CURRENT
     );
     assert!(!db.prepare("PRAGMA foreign_key_check")?.exists([])?);
     let counts: (u32, u32, u32) = db.query_row(
