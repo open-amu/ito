@@ -1,3 +1,5 @@
+//! Reserve and append an ordered event in the same transaction as its projection.
+
 use ito_domain::{Creation, Desired};
 use ito_ports::store::{CommitPlan, Write};
 use rusqlite::{Connection, params};

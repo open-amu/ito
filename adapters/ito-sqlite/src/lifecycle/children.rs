@@ -3,7 +3,7 @@
 
 use std::collections::{HashMap, HashSet};
 
-use ito_ports::lifecycle::{Action, Child};
+use ito_ports::control::{Action, Child};
 use rusqlite::{Connection, params};
 
 use super::required;

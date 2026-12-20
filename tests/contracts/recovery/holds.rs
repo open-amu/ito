@@ -2,7 +2,8 @@
 
 use super::*;
 use ito_domain::{NonExecution, NonExecutionProof};
-use ito_ports::driver::CreateEvidence;
+use ito_ports::delivery::CreateEvidence;
+use ito_ports::store::StoreFailure;
 
 #[test]
 fn neither_same_attempt_nor_historical_conflicts_are_thawed_by_a_restore_survey() {
@@ -37,7 +38,6 @@ fn neither_same_attempt_nor_historical_conflicts_are_thawed_by_a_restore_survey(
         host.close();
         let host = backup.restore();
         let renewed = host.client(1);
-        let dispatcher = Dispatcher::new(host.store.clone(), host.history);
         let mut verified = inventory(&host);
         verified
             .writers
@@ -45,12 +45,13 @@ fn neither_same_attempt_nor_historical_conflicts_are_thawed_by_a_restore_survey(
         let mut wrong = verified.clone();
         wrong.writers[1].output = OutputId::new(9).expect("wrong output");
         assert!(
-            !dispatcher
+            !host
+                .recovery
                 .verify_restore(&Survey(Some(wrong)))
                 .expect("wrong output")
         );
         assert!(
-            dispatcher
+            host.recovery
                 .verify_restore(&Survey(Some(verified)))
                 .expect("recognized writers")
         );
@@ -85,7 +86,6 @@ fn a_failure_on_the_second_verification_rolls_back_the_barrier_and_every_revisio
     host.close();
     let host = backup.restore();
     let renewed = host.client(1);
-    let dispatcher = Dispatcher::new(host.store.clone(), host.history);
     let connection = rusqlite::Connection::open(backup.path()).expect("fault injection");
     connection
         .execute_batch(&format!(
@@ -96,8 +96,9 @@ fn a_failure_on_the_second_verification_rolls_back_the_barrier_and_every_revisio
         .expect("install");
     let before = backup.totals();
     assert_eq!(
-        dispatcher.verify_restore(&Survey(Some(inventory(&host)))),
-        Err(DeliveryError::Storage(StoreFailure::Corrupt))
+        host.recovery
+            .verify_restore(&Survey(Some(inventory(&host)))),
+        Err(WorkerError::Storage(StoreFailure::Corrupt))
     );
     for id in [a, b] {
         assert!(host.snapshot(renewed.scope, id).is_frozen());
@@ -113,13 +114,13 @@ fn a_failure_on_the_second_verification_rolls_back_the_barrier_and_every_revisio
         .execute_batch("DROP TRIGGER skip_verification")
         .expect("remove injection");
     assert!(
-        dispatcher
+        host.recovery
             .verify_restore(&Survey(Some(inventory(&host))))
             .expect("retry")
     );
     let snapshot = host
         .store
-        .delivery(host.history, a)
+        .delivery_snapshot(host.history, a)
         .expect("ready")
         .expect("visible");
     let fresh = snapshot.next.expect("safe attempt");

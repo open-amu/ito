@@ -6,15 +6,14 @@ use ito_contracts::{Client, Host, fake};
 use ito_domain::{CreateAttempt, Download, Session};
 use ito_ports::{
     acceptance::{Authorization, EngineService, PrincipalId, Scope, WindowId},
-    driver::{CreateDriver, CreateEvidence, InventoryRetry},
+    delivery::{CreateDriver, CreateEvidence, InventoryRetry},
 };
-use ito_runtime::Dispatcher;
 
 use super::send;
 
 struct BlockedCall(Session);
 
-impl ito_ports::driver::DriverSession for BlockedCall {
+impl ito_ports::session::DriverSession for BlockedCall {
     fn session(&self) -> Session {
         self.0
     }
@@ -54,10 +53,11 @@ pub(super) fn run(path: &Path) {
     };
     let create = client.create(10, 20, 30);
     let first = host.service.submit(create).expect("recover by replay");
-    let dispatcher = Dispatcher::new(host.store.clone(), host.history);
     let driver = BlockedCall(host.session);
     thread::spawn(move || {
-        dispatcher.dispatch(first.task, &driver).expect("dispatch");
+        host.delivery
+            .dispatch(first.task, &driver)
+            .expect("dispatch");
         panic!("the writer response must stay in flight");
     });
 

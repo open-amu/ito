@@ -4,8 +4,8 @@
 use ito_domain::{Attempt, CreateAttempt, TaskId};
 use ito_ports::{
     clock::Clock,
-    delivery::{DeliveryStore, RecoveryStore},
-    driver::ProfileInventory,
+    delivery::DeliveryStore,
+    recovery::{ProfileInventory, RecoveryStore},
     store::{CommitPlan, History},
 };
 
@@ -95,7 +95,7 @@ fn prior_restore_requires_one_complete_survey_even_for_an_empty_v3_profile() -> 
             if nonempty {
                 let id = TaskId::new((11 << 32) | 42).expect("accepted in v4");
                 let snapshot = store
-                    .delivery(history(), id)
+                    .delivery_snapshot(history(), id)
                     .expect("read")
                     .expect("exists");
                 let task = snapshot.task;

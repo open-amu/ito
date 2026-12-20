@@ -1,3 +1,5 @@
+//! Plan changes to user intent from admission facts without executing side effects.
+
 mod control;
 mod create;
 mod remove;

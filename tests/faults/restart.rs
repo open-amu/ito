@@ -19,8 +19,8 @@ mod stop;
 use ito_contracts::{Client, Database, Totals, fake};
 use ito_domain::{Attempt, Binding, BindingId, CreateAttempt, Creation, Desired, Generation, Task};
 use ito_engine::PlanError;
-use ito_ports::{acceptance::EngineService, driver::CreateEvidence, store::StoreFailure};
-use ito_runtime::{DeliveryError, Dispatcher, ServiceError};
+use ito_ports::{acceptance::EngineService, delivery::CreateEvidence, store::StoreFailure};
+use ito_runtime::{ServiceError, WorkerError};
 
 use driver::Writer;
 use peer::Peer;
@@ -60,7 +60,6 @@ fn remove_during_create_survives_restart() {
     stop::assert_open(root.path(), initial.download().output, 0);
 
     let host = db.reopen();
-    let dispatcher = Dispatcher::new(host.store.clone(), host.history);
     let uncertain = host.snapshot(client.scope, first.task);
     assert_eq!(uncertain.desired(), Desired::Removed);
     assert_eq!(uncertain.creation(), Creation::Uncertain(attempt.number));
@@ -69,10 +68,14 @@ fn remove_during_create_survives_restart() {
         host.service.submit(client.create(12, 21, 30)),
         Err(ServiceError::Planning(PlanError::OutputOccupied))
     );
-    assert!(!dispatcher.release(first.task).expect("retained claim"));
-    assert_eq!(dispatcher.pending(first.task), Ok(vec![attempt]));
-    assert!(dispatcher.inventory(attempt, &writer).expect("reconcile"));
-    assert_eq!(dispatcher.pending(first.task), Ok(vec![]));
+    assert!(!host.recovery.release(first.task).expect("retained claim"));
+    assert_eq!(host.delivery.pending(first.task), Ok(vec![attempt]));
+    assert!(
+        host.delivery
+            .inventory(attempt, &writer)
+            .expect("reconcile")
+    );
+    assert_eq!(host.delivery.pending(first.task), Ok(vec![]));
     let binding = Binding {
         attempt,
         id: BindingId::new(90).expect("writer lifetime"),
@@ -87,11 +90,12 @@ fn remove_during_create_survives_restart() {
     let mut foreign = binding;
     foreign.attempt.execution.generation = Generation::new(2).expect("another generation");
     assert_eq!(
-        dispatcher.observe(CreateEvidence::Bound(foreign)),
-        Err(DeliveryError::UnmatchedEvidence)
+        host.delivery.observe(CreateEvidence::Bound(foreign)),
+        Err(WorkerError::UnmatchedEvidence)
     );
     assert!(
-        !dispatcher
+        !host
+            .delivery
             .observe(CreateEvidence::Bound(binding))
             .expect("duplicate")
     );
@@ -103,7 +107,7 @@ fn remove_during_create_survives_restart() {
         root.path(),
         initial.download().output,
     );
-    assert!(dispatcher.release(first.task).expect("drained"));
+    assert!(host.recovery.release(first.task).expect("drained"));
     host.close();
 
     let host = db.reopen();

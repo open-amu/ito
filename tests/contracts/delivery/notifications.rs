@@ -13,7 +13,7 @@ fn quarantined(db: &Database) -> u64 {
 
 #[test]
 fn old_sessions_wrong_generations_and_gaps_are_isolated_without_modifying_the_projection() {
-    let (db, host, client, id, dispatcher) = setup();
+    let (db, host, client, id) = setup();
     let (sent, attempt) = host.dispatch(&host.snapshot(client.scope, id), 3);
     let mut keys = [attempt; 6];
     keys[0].execution.id = ExecutionId::new(100).expect("other execution");
@@ -25,22 +25,24 @@ fn old_sessions_wrong_generations_and_gaps_are_isolated_without_modifying_the_pr
     for key in keys {
         for _ in 0..2 {
             assert_eq!(
-                dispatcher.observe(writer(key, 9)),
-                Err(DeliveryError::UnmatchedEvidence)
+                host.delivery.observe(writer(key, 9)),
+                Err(WorkerError::UnmatchedEvidence)
             );
         }
         assert_eq!(host.snapshot(client.scope, id), sent);
     }
     assert_eq!(quarantined(&db), keys.len() as u64);
     assert_eq!(db.totals().events, 2);
-    assert!(dispatcher.observe(writer(attempt, 9)).expect("real key"));
+    assert!(host.delivery.observe(writer(attempt, 9)).expect("real key"));
     assert!(
-        !dispatcher
+        !host
+            .delivery
             .observe(CreateEvidence::OutcomeUnknown(attempt))
             .expect("late timeout")
     );
     assert!(
-        !dispatcher
+        !host
+            .delivery
             .observe(writer(attempt, 9))
             .expect("duplicate binding")
     );
@@ -51,7 +53,7 @@ fn old_sessions_wrong_generations_and_gaps_are_isolated_without_modifying_the_pr
 
 #[test]
 fn a_foreign_answer_does_not_bind_either_task_or_leave_dispatch_in_flight() {
-    let (db, host, client, first, dispatcher) = setup();
+    let (db, host, client, first) = setup();
     let second = host
         .service
         .submit(client.create(2, 3, 4))
@@ -63,11 +65,11 @@ fn a_foreign_answer_does_not_bind_either_task_or_leave_dispatch_in_flight() {
         answer: |_, _| writer(attempt, 11),
     };
     assert_eq!(
-        dispatcher.dispatch(second, &wrong),
-        Err(DeliveryError::UnmatchedEvidence)
+        host.delivery.dispatch(second, &wrong),
+        Err(WorkerError::UnmatchedEvidence)
     );
     assert_eq!(host.snapshot(client.scope, first), sent);
-    let pending = dispatcher.pending(second).expect("second unresolved");
+    let pending = host.delivery.pending(second).expect("second unresolved");
     assert_eq!(pending.len(), 1);
     assert_eq!(pending[0].execution.task, second);
     assert_eq!(quarantined(&db), 1);
@@ -75,12 +77,12 @@ fn a_foreign_answer_does_not_bind_either_task_or_leave_dispatch_in_flight() {
 
 #[test]
 fn a_binding_lifetime_owned_by_another_execution_cannot_be_reassigned() {
-    let (db, host, client, first, dispatcher) = setup();
+    let (db, host, client, first) = setup();
     let driver = Driver {
         session: host.session,
         answer: |a, _| writer(a, 111),
     };
-    dispatcher.dispatch(first, &driver).expect("first owner");
+    host.delivery.dispatch(first, &driver).expect("first owner");
     let task = host.snapshot(client.scope, first);
     let second = host
         .service
@@ -88,16 +90,16 @@ fn a_binding_lifetime_owned_by_another_execution_cannot_be_reassigned() {
         .expect("second")
         .task;
     assert_eq!(
-        dispatcher.dispatch(second, &driver),
-        Err(DeliveryError::UnmatchedEvidence)
+        host.delivery.dispatch(second, &driver),
+        Err(WorkerError::UnmatchedEvidence)
     );
-    let pending = dispatcher.pending(second).expect("second unresolved")[0];
+    let pending = host.delivery.pending(second).expect("second unresolved")[0];
     assert_eq!(
-        dispatcher.inventory(pending, &driver),
-        Err(DeliveryError::UnmatchedEvidence)
+        host.delivery.inventory(pending, &driver),
+        Err(WorkerError::UnmatchedEvidence)
     );
     assert!(
-        dispatcher
+        host.delivery
             .pending(second)
             .expect("deferred bad lookup")
             .is_empty()
@@ -110,7 +112,7 @@ fn a_binding_lifetime_owned_by_another_execution_cannot_be_reassigned() {
         answer: |a, _| writer(a, 112),
     };
     assert!(
-        dispatcher
+        host.delivery
             .inventory(pending, &unique)
             .expect("corrected identity")
     );

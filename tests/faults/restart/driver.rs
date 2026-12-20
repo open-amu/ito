@@ -11,8 +11,8 @@ use ito_domain::{
     RejectionCode, Session,
 };
 use ito_ports::{
-    driver::{CreateDriver, CreateEvidence, InventoryRetry},
-    lifecycle::{Action, ActionKind, Child, LifecycleDriver, Outcome, Report},
+    control::{Action, ActionKind, Child, ControlDriver, Outcome, Report},
+    delivery::{CreateDriver, CreateEvidence, InventoryRetry},
 };
 
 use super::peer::Peer;
@@ -117,7 +117,7 @@ impl Writer {
     }
 }
 
-impl ito_ports::driver::DriverSession for Writer {
+impl ito_ports::session::DriverSession for Writer {
     fn session(&self) -> Session {
         self.session
     }
@@ -137,7 +137,7 @@ impl CreateDriver for Writer {
     }
 }
 
-impl LifecycleDriver for Writer {
+impl ControlDriver for Writer {
     fn control(&self, action: Action) -> Report {
         self.report("control", action)
     }

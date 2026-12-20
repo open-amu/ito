@@ -5,7 +5,7 @@ use std::collections::{HashMap, HashSet};
 
 use ito_domain::{Binding, Session, TaskId};
 use ito_ports::{
-    driver::{LiveWriter, ProfileInventory},
+    recovery::{LiveWriter, ProfileInventory},
     store::CommitPlan,
 };
 use rusqlite::{Connection, params};

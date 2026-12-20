@@ -2,7 +2,7 @@
 
 use ito_domain::{Attempt, Binding};
 use ito_ports::{
-    lifecycle::{Action, ActionKind, Pending, Proposal},
+    control::{Action, ActionKind, Pending, Proposal},
     store::{History, StoreEpoch},
 };
 use rusqlite::{Connection, OptionalExtension, params};

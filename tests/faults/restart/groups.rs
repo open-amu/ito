@@ -13,11 +13,12 @@ use ito_contracts::{Client, Database, Host, fake};
 use ito_domain::{Binding, Creation};
 use ito_ports::{
     acceptance::EngineService,
-    driver::{CreateDriver, CreateEvidence, LiveWriter, RecoverySurvey},
-    lifecycle::{Action, ActionKind, LifecycleDriver, Outcome},
+    control::{Action, ActionKind, ControlDriver, Outcome},
+    delivery::{CreateDriver, CreateEvidence},
+    recovery::{LiveWriter, RecoverySurvey},
     store::History,
 };
-use ito_runtime::{Dispatcher, recovery::RecoveryState};
+use ito_runtime::RecoveryState;
 
 use super::{driver::Writer, stop};
 
@@ -27,9 +28,7 @@ fn start(host: &Host, client: Client, writer: &Writer, request: u64, output: u64
         .submit(client.create(request, 20, output))
         .expect("accept")
         .task;
-    let attempt = Dispatcher::new(host.store.clone(), host.history)
-        .dispatch(task, writer)
-        .expect("dispatch");
+    let attempt = host.delivery.dispatch(task, writer).expect("dispatch");
     let state = host.snapshot(client.scope, task);
     let Creation::Bound(number, id) = state.creation() else {
         panic!("expected a bound writer");
@@ -93,11 +92,7 @@ fn wrong_binding_does_not_stop_another_group_and_reuse_preserves_files() {
         .submit(client.remove(3, task, version))
         .expect("remove first");
     stop::drain(&host, &writer, first.binding, root.path(), first.output);
-    assert!(
-        Dispatcher::new(host.store.clone(), host.history)
-            .release(task)
-            .expect("drained")
-    );
+    assert!(host.recovery.release(task).expect("drained"));
     check_writers(&writer, host.history, &[second]);
     assert_eq!(
         writer.request(&format!("append {}", fake::key(second.binding.attempt))),
@@ -129,9 +124,16 @@ fn unsettled_call_prevents_a_partial_survey_even_with_known_live_writers() {
         .submit(client.create(2, 21, 31))
         .expect("pending");
     assert_eq!(writer.request("interrupt"), "ok");
-    let worker = Dispatcher::new(host.store.clone(), host.history);
-    let attempted = worker.dispatch(second.task, &writer).expect("interrupted");
-    assert!(!worker.inventory(attempted, &writer).expect("in flight"));
+    let attempted = host
+        .delivery
+        .dispatch(second.task, &writer)
+        .expect("interrupted");
+    assert!(
+        !host
+            .delivery
+            .inventory(attempted, &writer)
+            .expect("in flight")
+    );
     assert!(writer.survey(host.history).is_none());
     host.service
         .submit(client.remove(3, second.task, second.control_version))
@@ -143,12 +145,10 @@ fn unsettled_call_prevents_a_partial_survey_even_with_known_live_writers() {
     );
     let host = db.reopen();
     check_writers(&writer, host.history, &[active]);
-    let worker = Dispatcher::new(host.store.clone(), host.history);
     db.advance(5);
-    let page = worker
-        .recover_page(None, NonZeroU16::new(2).expect("two owners"), |_| {
-            Some(&writer)
-        })
+    let page = host
+        .recovery
+        .recover_page(None, NonZeroU16::new(2).expect("two owners"), &writer)
         .expect("retry in-flight attempt");
     assert_eq!(page.len(), 2);
     assert_eq!(page[0].state, Ok(RecoveryState::Retained));
@@ -173,22 +173,32 @@ fn every_writer_missing_from_the_backup_must_retire_before_verification() {
     host.close();
 
     let restored = backup.restore();
-    let worker = Dispatcher::new(restored.store.clone(), restored.history);
     check_writers(&writer, restored.history, &[known, lost, other]);
-    assert!(!worker.verify_restore(&writer).expect("missing writers"));
+    assert!(
+        !restored
+            .recovery
+            .verify_restore(&writer)
+            .expect("missing writers")
+    );
     assert_eq!(
         writer.request(&format!("retire {}", fake::key(lost.binding.attempt))),
         "ok"
     );
     check_writers(&writer, restored.history, &[known, other]);
-    assert!(!worker.verify_restore(&writer).expect("one silent writer"));
+    assert!(
+        !restored
+            .recovery
+            .verify_restore(&writer)
+            .expect("one silent writer")
+    );
     assert_eq!(
         writer.request(&format!("retire {}", fake::key(other.binding.attempt))),
         "ok"
     );
     check_writers(&writer, restored.history, &[known]);
     assert!(
-        worker
+        restored
+            .recovery
             .verify_restore(&writer)
             .expect("known writer accounted for")
     );

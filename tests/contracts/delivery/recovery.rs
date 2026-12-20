@@ -2,11 +2,11 @@
 
 use super::*;
 use ito_domain::{NonExecution, NonExecutionProof};
-use ito_ports::lifecycle::{Action, LifecycleDriver, Report};
-use ito_runtime::recovery::RecoveryState;
+use ito_ports::control::{Action, ControlDriver, Report};
+use ito_runtime::RecoveryState;
 use std::num::NonZeroU16;
 
-impl<F> LifecycleDriver for Driver<F> {
+impl<F> ControlDriver for Driver<F> {
     fn control(&self, _: Action) -> Report {
         panic!("no writers to stop")
     }
@@ -17,13 +17,18 @@ impl<F> LifecycleDriver for Driver<F> {
 
 #[test]
 fn inconclusive_inventory_after_removal_becomes_eligible_on_a_later_recovery_pass() {
-    let (db, host, client, id, dispatcher) = setup();
+    let (db, host, client, id) = setup();
     let driver = Driver {
         session: host.session,
         answer: |key, _| CreateEvidence::OutcomeUnknown(key),
     };
-    let attempt = dispatcher.dispatch(id, &driver).expect("lost reply");
-    assert!(!dispatcher.inventory(attempt, &driver).expect("no progress"));
+    let attempt = host.delivery.dispatch(id, &driver).expect("lost reply");
+    assert!(
+        !host
+            .delivery
+            .inventory(attempt, &driver)
+            .expect("no progress")
+    );
     let task = host.snapshot(client.scope, id);
     host.service
         .submit(client.remove(2, id, task.control_version()))
@@ -31,7 +36,6 @@ fn inconclusive_inventory_after_removal_becomes_eligible_on_a_later_recovery_pas
     host.close();
 
     let host = db.reopen();
-    let dispatcher = Dispatcher::new(host.store.clone(), host.history);
     let verified = Driver {
         session: host.session,
         answer: |key, lookup: bool| {
@@ -44,10 +48,16 @@ fn inconclusive_inventory_after_removal_becomes_eligible_on_a_later_recovery_pas
         },
     };
     db.advance(59);
-    assert!(!dispatcher.inventory(attempt, &verified).expect("cooldown"));
+    assert!(
+        !host
+            .delivery
+            .inventory(attempt, &verified)
+            .expect("cooldown")
+    );
     db.advance(1);
-    let page = dispatcher
-        .recover_page(None, NonZeroU16::MIN, |_| Some(&verified))
+    let page = host
+        .recovery
+        .recover_page(None, NonZeroU16::MIN, &verified)
         .expect("wake");
     assert_eq!(page[0].state, Ok(RecoveryState::Released));
     assert_eq!(db.totals().claims, 0);
@@ -55,7 +65,7 @@ fn inconclusive_inventory_after_removal_becomes_eligible_on_a_later_recovery_pas
 
 #[test]
 fn an_unmatched_result_cannot_discard_the_page_or_strand_the_next_task() {
-    let (_db, host, client, id, dispatcher) = setup();
+    let (_db, host, client, id) = setup();
     let next = host
         .service
         .submit(client.create(2, 4, 5))
@@ -70,19 +80,18 @@ fn an_unmatched_result_cannot_discard_the_page_or_strand_the_next_task() {
             writer(key, 9)
         },
     };
-    let page = dispatcher
-        .recover_page(None, NonZeroU16::new(2).expect("two tasks"), |_| {
-            Some(&driver)
-        })
+    let page = host
+        .recovery
+        .recover_page(None, NonZeroU16::new(2).expect("two tasks"), &driver)
         .expect("page");
     assert_eq!(page.len(), 2);
-    assert_eq!(page[0].state, Err(vec![DeliveryError::UnmatchedEvidence]));
+    assert_eq!(page[0].state, Err(vec![WorkerError::UnmatchedEvidence]));
     assert_eq!(page[1].state, Ok(RecoveryState::ReadyToCreate));
 }
 
 #[test]
 fn a_wrong_reply_survives_failure_to_mark_the_original_create_uncertain() {
-    let (db, host, _client, id, dispatcher) = setup();
+    let (db, host, _client, id) = setup();
     let driver = Driver {
         session: host.session,
         answer: |mut key: CreateAttempt, _| {
@@ -98,8 +107,8 @@ fn a_wrong_reply_survives_failure_to_mark_the_original_create_uncertain() {
         )
         .expect("install");
     assert!(matches!(
-        dispatcher.dispatch(id, &driver),
-        Err(DeliveryError::Storage(_))
+        host.delivery.dispatch(id, &driver),
+        Err(WorkerError::Storage(_))
     ));
     let records: u64 = db
         .reader()
@@ -116,7 +125,7 @@ fn a_wrong_reply_survives_failure_to_mark_the_original_create_uncertain() {
 fn a_failed_snapshot_keeps_its_cursor_and_page_enumeration_errors_remain_visible() {
     use ito_ports::store::StoreFailure;
 
-    let (db, host, client, id, dispatcher) = setup();
+    let (db, host, client, id) = setup();
     let next = host
         .service
         .submit(client.create(2, 4, 5))
@@ -129,32 +138,35 @@ fn a_failed_snapshot_keeps_its_cursor_and_page_enumeration_errors_remain_visible
             [id.get()],
         )
         .expect("inconsistent revision");
-    let page = dispatcher
-        .recover_page(None, NonZeroU16::MIN, |_| None)
+    let page = host
+        .recovery
+        .recover_page(None, NonZeroU16::MIN, &ito_contracts::Offline)
         .expect("bad first item");
     assert_eq!(page[0].task, id);
     assert_eq!(
         page[0].state,
-        Err(vec![DeliveryError::Storage(StoreFailure::Corrupt)])
+        Err(vec![WorkerError::Storage(StoreFailure::Corrupt)])
     );
-    let second = dispatcher
-        .recover_page(Some(page[0].task), NonZeroU16::MIN, |_| None)
+    let second = host
+        .recovery
+        .recover_page(Some(page[0].task), NonZeroU16::MIN, &ito_contracts::Offline)
         .expect("continued");
     assert_eq!(second[0].task, next);
     assert_eq!(
         second[0].state,
         Ok(RecoveryState::DriverNotBuilt(host.session))
     );
+    let recovery = ito_runtime::Recovery::new(host.store.clone(), host.history);
     host.close();
     assert_eq!(
-        dispatcher.recover_page(None, NonZeroU16::MIN, |_| None),
-        Err(DeliveryError::Storage(StoreFailure::Closed))
+        recovery.recover_page(None, NonZeroU16::MIN, &ito_contracts::Offline),
+        Err(WorkerError::Storage(StoreFailure::Closed))
     );
 }
 
 #[test]
 fn a_failed_archive_still_schedules_the_original_delivery_for_inspection() {
-    let (db, host, client, id, dispatcher) = setup();
+    let (db, host, client, id) = setup();
     let driver = Driver {
         session: host.session,
         answer: |mut key: CreateAttempt, _| {
@@ -170,10 +182,10 @@ fn a_failed_archive_still_schedules_the_original_delivery_for_inspection() {
         )
         .expect("install");
     assert!(matches!(
-        dispatcher.dispatch(id, &driver),
-        Err(DeliveryError::Storage(_))
+        host.delivery.dispatch(id, &driver),
+        Err(WorkerError::Storage(_))
     ));
-    let work = dispatcher.pending(id).expect("pending");
+    let work = host.delivery.pending(id).expect("pending");
     assert_eq!(work.len(), 1);
     assert_eq!(
         host.snapshot(client.scope, id).creation(),

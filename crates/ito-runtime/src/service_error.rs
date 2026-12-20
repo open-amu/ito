@@ -1,3 +1,5 @@
+//! Only planning and storage failures cross the client boundary.
+
 use std::{error::Error, fmt};
 
 use ito_engine::PlanError;

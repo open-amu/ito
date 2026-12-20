@@ -1,102 +1,59 @@
-//! Trusted host operations for delivery workers, separate from command authority.
+//! Create evidence, including the distinction between an inconclusive
+//! observation and an incomplete backend lookup.
 
-use alloc::vec::Vec;
-use ito_domain::{Attempt, CreateAttempt, Task, TaskId};
+mod store;
 
-use crate::{
-    driver::{CreateEvidence, ProfileInventory},
-    store::History,
-    store::{Claim, CommitPlan, StoreFailure},
-};
+pub use store::{DeliverySnapshot, DeliveryStore};
 
-/// Facts from a single short read. Permission follows a successful commit only.
-#[derive(Clone, Debug, Eq, PartialEq)]
-pub struct DeliverySnapshot {
-    /// Latest control and delivery observations.
-    pub task: Task,
-    /// Actual owner of the managed output.
-    pub claim: Claim,
-    /// First safe number in this storage history, absent on exhaustion.
-    pub next: Option<Attempt>,
-    /// An independent survey must account for the lost history first.
-    pub recovery_required: bool,
+use ito_domain::{Binding, CreateAttempt, CreateRejection, Download, NonExecution};
+
+use crate::session::DriverSession;
+
+/// Evidence has already passed backend identity and provenance checks.
+/// The planner still has to correlate it with the current task.
+#[derive(Clone, Copy, Debug, Eq, PartialEq)]
+pub enum CreateEvidence {
+    /// A timeout or interrupted call. Absence of a reply is not proof of absence.
+    OutcomeUnknown(CreateAttempt),
+    /// A unique matching binding, observed directly or during reconciliation.
+    Bound(Binding),
+    /// A definitive, side-effect-free rejection, including its cause.
+    Rejected(CreateRejection),
+    /// The old call terminated and authoritative evidence rules out execution.
+    NotApplied(NonExecution),
 }
 
-/// Storage responsibilities for transaction B, transaction C and read-only inventory.
-pub trait DeliveryStore {
-    /// One-use inventory lease tied to a revision and storage history.
-    type Ticket: Copy;
-
-    /// Inspect a task even if the initiating client is no longer connected.
-    fn delivery(
-        &self,
-        history: History,
-        task: TaskId,
-    ) -> Result<Option<DeliverySnapshot>, StoreFailure>;
-
-    /// Compare the plan and ownership under the writer lock. A non-execution
-    /// proof always requires a live ticket. Validate any supplied ticket
-    /// against the exact history, attempt and revision before applying it.
-    fn persist(
-        &self,
-        history: History,
-        plan: CommitPlan,
-        ticket: Option<Self::Ticket>,
-    ) -> Result<(), StoreFailure>;
-
-    /// Claim at most one due investigation, rechecking its cooldown and current revision.
-    fn lease(
-        &self,
-        history: History,
-        attempt: CreateAttempt,
-    ) -> Result<Option<Self::Ticket>, StoreFailure>;
-
-    /// Archive an inconclusive observation and suspend its exact lease.
-    fn suspend(&self, ticket: Self::Ticket) -> Result<(), StoreFailure>;
-
-    /// Return an incomplete lookup to pending with a cooldown and no evidence.
-    fn defer(&self, ticket: Self::Ticket) -> Result<(), StoreFailure>;
-
-    /// A trusted external signal can wake a suspended or deferred investigation
-    /// early. Do not revoke a concurrent lease or reopen cancelled work.
-    fn resume(&self, history: History, attempt: CreateAttempt) -> Result<(), StoreFailure>;
-
-    /// Return a failed investigation to pending without recording evidence.
-    /// A consumed or reissued lease must fail with [`StoreFailure::StalePlan`].
-    fn relinquish(&self, ticket: Self::Ticket) -> Result<(), StoreFailure>;
-
-    /// List due lookup keys, including earlier attempts. A suspended check of
-    /// the current uncertain call becomes eligible after a longer cooldown.
-    fn pending(&self, history: History, task: TaskId) -> Result<Vec<CreateAttempt>, StoreFailure>;
-
-    /// Retain an uncorrelated notification separately from projection evidence.
-    fn isolate(&self, history: History, evidence: CreateEvidence) -> Result<(), StoreFailure>;
-
-    /// Verify every remaining stop obligation and delete only this execution's
-    /// claim. False means evidence is still missing.
-    fn release_claim(&self, history: History, plan: CommitPlan) -> Result<bool, StoreFailure>;
+impl CreateEvidence {
+    /// Identity to correlate before interpreting the outcome, including replays.
+    pub fn attempt(self) -> CreateAttempt {
+        match self {
+            Self::OutcomeUnknown(attempt) => attempt,
+            Self::Bound(binding) => binding.attempt,
+            Self::Rejected(rejection) => rejection.attempt,
+            Self::NotApplied(evidence) => evidence.attempt,
+        }
+    }
 }
 
-/// A restore can lose entire tasks. The barrier is profile-wide even when
-/// the backup is empty. The watermark invalidates a concurrent stale survey.
-pub trait RecoveryStore {
-    /// A keyset page of owners and unresolved late writers. No transaction
-    /// survives this call. Scheduling must recheck every task before acting.
-    fn recovery_page(
-        &self,
-        history: History,
-        after: Option<TaskId>,
-        limit: core::num::NonZeroU16,
-    ) -> Result<Vec<TaskId>, StoreFailure>;
+/// No inventory could be completed. Retain the same delivery for a later
+/// read-only lookup without registering negative or inconclusive evidence.
+#[derive(Clone, Copy, Debug, Eq, PartialEq)]
+pub enum InventoryRetry {
+    /// The backend or its authoritative ledger is temporarily unavailable.
+    Unavailable,
+    /// The original call has not settled yet.
+    InFlight,
+}
 
-    /// Capture a durable event watermark while dispatch is blocked.
-    fn recovery_watermark(&self, history: History) -> Result<Option<u64>, StoreFailure>;
+/// Trusted adapter for a single immutable session. Calls are made outside
+/// storage transactions. A driver must echo the original correlation key.
+pub trait CreateDriver: DriverSession {
+    /// Issue exactly one authorized create. Return OutcomeUnknown on lost
+    /// replies. A rejection guarantees that no writer was started.
+    fn create(&self, attempt: CreateAttempt, download: Download) -> CreateEvidence;
 
-    /// Check the survey and commit all hold transitions or none.
-    fn verify_inventory(
-        &self,
-        history: History,
-        watermark: u64,
-        survey: ProfileInventory,
-    ) -> Result<bool, StoreFailure>;
+    /// Return an error if the lookup cannot run or the call is still in flight.
+    /// A completed lookup with no conclusive evidence returns OutcomeUnknown.
+    /// NotApplied requires termination and a complete inventory or strong dedup record.
+    fn inventory(&self, attempt: CreateAttempt) -> Result<CreateEvidence, InventoryRetry>;
 }

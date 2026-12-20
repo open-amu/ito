@@ -5,10 +5,10 @@ use std::cell::Cell;
 
 use super::*;
 use ito_ports::{
-    lifecycle::{Failure, Pending, Progress},
+    control::{Pending, Progress},
     store::{StoreEpoch, StoreFailure},
 };
-use ito_runtime::lifecycle::{drive, retry_inspection};
+use ito_runtime::WorkerError;
 
 #[test]
 fn failed_control_persistence_immediately_recovers_as_an_inspection() {
@@ -38,13 +38,13 @@ fn failed_control_persistence_immediately_recovers_as_an_inspection() {
         },
     };
     assert!(matches!(
-        drive(host.store.as_ref(), host.history, binding, &driver),
-        Err(Failure::Storage(_))
+        host.controls.drive(binding, &driver),
+        Err(WorkerError::Storage(_))
     ));
     assert!(!host.snapshot(client.scope, id).writers().all_paused());
     assert_eq!(
         host.store
-            .lifecycle(host.history, binding)
+            .control_snapshot(host.history, binding)
             .expect("read")
             .pending,
         Some(Pending::Inspect(sent.get().expect("original call")))
@@ -52,10 +52,7 @@ fn failed_control_persistence_immediately_recovers_as_an_inspection() {
     injector
         .execute_batch("DROP TRIGGER abort_pause")
         .expect("restore writes");
-    assert_eq!(
-        drive(host.store.as_ref(), host.history, binding, &driver),
-        Ok(Progress::Applied)
-    );
+    assert_eq!(host.controls.drive(binding, &driver), Ok(Progress::Applied));
     assert!(host.snapshot(client.scope, id).writers().all_paused());
     assert_eq!(count(&db, "SELECT count(*) FROM control_actions"), 1);
 }
@@ -92,17 +89,17 @@ fn a_double_write_failure_returns_the_key_to_recover_without_restarting_or_resen
             report(action, Outcome::Stopping(vec![complete(91, 3)]))
         },
     };
-    let failure = drive(store, history, binding, &driver);
+    let failure = host.controls.drive(binding, &driver);
     let action = sent.get().expect("authorized call");
-    let retry = Err(Failure::RetryInspection {
+    let retry = Err(WorkerError::RetryInspection {
         action,
         cause: StoreFailure::Unavailable,
     });
     assert_eq!(failure, retry);
-    assert_eq!(retry_inspection(store, history, action), retry);
+    assert_eq!(host.controls.retry_inspection(action), retry);
     assert_eq!(
         store
-            .lifecycle(history, binding)
+            .control_snapshot(history, binding)
             .expect("in flight")
             .pending,
         Some(Pending::Dispatching)
@@ -120,32 +117,29 @@ fn a_double_write_failure_returns_the_key_to_recover_without_restarting_or_resen
     let mut foreign = action;
     foreign.history.epoch = StoreEpoch::new(history.epoch.get() + 1).expect("future");
     assert_eq!(
-        retry_inspection(store, history, foreign),
-        Err(Failure::Storage(StoreFailure::WrongEpoch))
+        host.controls.retry_inspection(foreign),
+        Err(WorkerError::Storage(StoreFailure::WrongEpoch))
     );
     for _ in 0..2 {
         assert_eq!(
-            retry_inspection(store, history, action),
+            host.controls.retry_inspection(action),
             Ok(Progress::Uncertain)
         );
     }
     assert_eq!(polls.get(), 0);
     assert_eq!(
         store
-            .lifecycle(history, binding)
+            .control_snapshot(history, binding)
             .expect("recovered")
             .pending,
         Some(Pending::Inspect(action))
     );
+    assert_eq!(host.controls.drive(binding, &driver), Ok(Progress::Drained));
     assert_eq!(
-        drive(store, history, binding, &driver),
+        host.controls.retry_inspection(action),
         Ok(Progress::Drained)
     );
-    assert_eq!(
-        retry_inspection(store, history, action),
-        Ok(Progress::Drained)
-    );
-    assert_eq!(drive(store, history, binding, &driver), Ok(Progress::Idle));
+    assert_eq!(host.controls.drive(binding, &driver), Ok(Progress::Idle));
     assert_eq!(polls.get(), 1);
     assert_eq!(count(&db, "SELECT count(*) FROM control_actions"), 1);
     assert_eq!(count(&db, "SELECT count(*) FROM control_children"), 1);
@@ -158,7 +152,7 @@ fn a_failed_inspection_remains_pollable_without_a_second_recovery_request() {
     let action = start(&host, binding);
     let store = host.store.as_ref();
     let history = host.history;
-    retry_inspection(store, history, action).expect("lost answer");
+    host.controls.retry_inspection(action).expect("lost answer");
     let driver = Driver {
         session: host.session,
         answer: |expected, poll: bool| {
@@ -169,18 +163,18 @@ fn a_failed_inspection_remains_pollable_without_a_second_recovery_request() {
     };
     let injector = abort_control_updates(&db);
     assert_eq!(
-        drive(store, history, binding, &driver),
-        Err(Failure::Storage(StoreFailure::Unavailable))
+        host.controls.drive(binding, &driver),
+        Err(WorkerError::Storage(StoreFailure::Unavailable))
     );
     injector
         .execute_batch("DROP TRIGGER abort_control")
         .expect("repair");
     assert_eq!(
-        store.lifecycle(history, binding).expect("pollable").pending,
+        store
+            .control_snapshot(history, binding)
+            .expect("pollable")
+            .pending,
         Some(Pending::Inspect(action))
     );
-    assert_eq!(
-        drive(store, history, binding, &driver),
-        Ok(Progress::Drained)
-    );
+    assert_eq!(host.controls.drive(binding, &driver), Ok(Progress::Drained));
 }

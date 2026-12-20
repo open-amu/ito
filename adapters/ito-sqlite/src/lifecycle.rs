@@ -3,29 +3,19 @@
 
 mod action;
 mod children;
-mod evidence;
+mod reply;
 mod stop;
 
 use ito_domain::{Binding, Task};
 use ito_ports::{
-    lifecycle::{
-        Action, ActionKind, Failure, LifecycleStore, Progress, Proposal, Report, Snapshot,
-    },
-    store::History,
+    control::{Action, ActionKind, ControlSnapshot, ControlStore, Progress, Proposal, Report},
+    store::{History, StoreFailure},
 };
 use rusqlite::{Connection, OptionalExtension, params};
 
 use crate::{Result, SqliteStore, StoreError, authority, projection, recovery};
 
 pub(crate) use stop::{drained, recover};
-
-fn failure(error: StoreError) -> Failure {
-    if matches!(error, StoreError::UnmatchedEvidence) {
-        Failure::UnmatchedEvidence
-    } else {
-        Failure::Storage(error.into())
-    }
-}
 
 fn required(changes: usize) -> Result<()> {
     if changes != 1 {
@@ -58,16 +48,16 @@ fn target(db: &Connection, binding: Binding) -> Result<(Task, bool)> {
     Ok((task, retired))
 }
 
-impl LifecycleStore for SqliteStore {
-    fn lifecycle(
+impl ControlStore for SqliteStore {
+    fn control_snapshot(
         &self,
         history: History,
         binding: Binding,
-    ) -> std::result::Result<Snapshot, Failure> {
+    ) -> std::result::Result<ControlSnapshot, StoreFailure> {
         self.read(|db| {
             authority::check_history(db, history)?;
             let (task, retired) = target(db, binding)?;
-            Ok(Snapshot {
+            Ok(ControlSnapshot {
                 claim: projection::claim(db, task.download().output)?,
                 pending: action::pending(db, history, binding)?,
                 recovery_required: !recovery::can_dispatch(db)?,
@@ -75,14 +65,14 @@ impl LifecycleStore for SqliteStore {
                 retired,
             })
         })
-        .map_err(failure)
+        .map_err(Into::into)
     }
 
     fn begin_control(
         &self,
         history: History,
         proposal: Proposal,
-    ) -> std::result::Result<Action, Failure> {
+    ) -> std::result::Result<Action, StoreFailure> {
         self.writer
             .transact(move |db| {
                 authority::check_history(db, history)?;
@@ -99,7 +89,7 @@ impl LifecycleStore for SqliteStore {
                 }
                 action::reserve(db, history, proposal)
             })
-            .map_err(failure)
+            .map_err(Into::into)
     }
 
     fn finish_control(
@@ -107,11 +97,15 @@ impl LifecycleStore for SqliteStore {
         history: History,
         expected: Action,
         report: Report,
-    ) -> std::result::Result<Progress, Failure> {
+    ) -> std::result::Result<Progress, StoreFailure> {
         self.save_control(history, Some(expected), report)
     }
 
-    fn record(&self, history: History, report: Report) -> std::result::Result<Progress, Failure> {
+    fn record_control(
+        &self,
+        history: History,
+        report: Report,
+    ) -> std::result::Result<Progress, StoreFailure> {
         self.save_control(history, None, report)
     }
 }
@@ -122,14 +116,14 @@ impl SqliteStore {
         history: History,
         expected: Option<Action>,
         report: Report,
-    ) -> std::result::Result<Progress, Failure> {
+    ) -> std::result::Result<Progress, StoreFailure> {
         // Quarantine commits even though the caller receives an error.
         self.writer
             .transact(move |db| {
                 authority::check_history(db, history)?;
-                evidence::apply(db, history, expected, &report)
+                reply::apply(db, history, expected, &report)
             })
-            .map_err(failure)?
-            .ok_or(Failure::UnmatchedEvidence)
+            .map_err(StoreFailure::from)?
+            .ok_or(StoreFailure::UnmatchedEvidence)
     }
 }

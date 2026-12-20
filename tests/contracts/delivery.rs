@@ -11,6 +11,8 @@ mod notifications;
 mod recovery;
 #[path = "delivery/retries.rs"]
 mod retries;
+#[path = "delivery/routing.rs"]
+mod routing;
 #[path = "delivery/writers.rs"]
 mod writers;
 
@@ -23,17 +25,16 @@ use ito_contracts::{Client, Database, Host, writer};
 use ito_domain::{CreateAttempt, Creation, Download, Session, TaskId};
 use ito_ports::{
     acceptance::EngineService,
-    driver::{CreateDriver, CreateEvidence, InventoryRetry},
+    delivery::{CreateDriver, CreateEvidence, InventoryRetry},
 };
-use ito_runtime::{DeliveryError, Dispatcher};
-use ito_sqlite::SqliteStore;
+use ito_runtime::WorkerError;
 
 struct Driver<F> {
     session: Session,
     answer: F,
 }
 
-impl<F> ito_ports::driver::DriverSession for Driver<F> {
+impl<F> ito_ports::session::DriverSession for Driver<F> {
     fn session(&self) -> Session {
         self.session
     }
@@ -48,7 +49,7 @@ impl<F: Fn(CreateAttempt, bool) -> CreateEvidence> CreateDriver for Driver<F> {
     }
 }
 
-fn setup() -> (Database, Host, Client, TaskId, Dispatcher<SqliteStore>) {
+fn setup() -> (Database, Host, Client, TaskId) {
     let db = Database::temporary();
     let host = db.create();
     let client = host.client(1);
@@ -57,13 +58,12 @@ fn setup() -> (Database, Host, Client, TaskId, Dispatcher<SqliteStore>) {
         .submit(client.create(1, 2, 3))
         .expect("accepted")
         .task;
-    let dispatcher = Dispatcher::new(host.store.clone(), host.history);
-    (db, host, client, id, dispatcher)
+    (db, host, client, id)
 }
 
 #[test]
 fn competing_workers_get_exactly_one_call_and_do_not_block_removal() {
-    let (db, host, client, id, dispatcher) = setup();
+    let (db, host, client, id) = setup();
     let ready = host.snapshot(client.scope, id);
     let calls = AtomicUsize::new(0);
     let gate = Barrier::new(12);
@@ -85,7 +85,7 @@ fn competing_workers_get_exactly_one_call_and_do_not_block_removal() {
             .map(|_| {
                 s.spawn(|| {
                     gate.wait();
-                    dispatcher.dispatch(id, &driver)
+                    host.delivery.dispatch(id, &driver)
                 })
             })
             .collect();
@@ -98,12 +98,12 @@ fn competing_workers_get_exactly_one_call_and_do_not_block_removal() {
     assert_eq!(calls.load(Ordering::SeqCst), 1);
     assert_eq!(db.stops(), vec![9]);
     assert_eq!(db.totals().events, 4);
-    assert!(!dispatcher.release(id).expect("stop still pending"));
+    assert!(!host.recovery.release(id).expect("stop still pending"));
 }
 
 #[test]
 fn an_unavailable_session_never_consumes_an_attempt_or_leases_an_inventory() {
-    let (db, host, client, id, dispatcher) = setup();
+    let (db, host, client, id) = setup();
     let mut session = host.session;
     session.epoch = ito_domain::InstanceEpoch::new(77).expect("replacement");
     let replacement = Driver {
@@ -111,17 +111,19 @@ fn an_unavailable_session_never_consumes_an_attempt_or_leases_an_inventory() {
         answer: |_, _| panic!("wrong driver"),
     };
     let before = host.snapshot(client.scope, id);
-    let blocked = DeliveryError::DriverNotBuilt(host.session);
-    assert_eq!(dispatcher.dispatch_available(id, None), Err(blocked));
-    assert_eq!(dispatcher.dispatch(id, &replacement), Err(blocked));
+    let blocked = WorkerError::DriverNotBuilt(host.session);
+    assert_eq!(
+        host.delivery.dispatch(id, &ito_contracts::Offline),
+        Err(blocked)
+    );
+    assert_eq!(host.delivery.dispatch(id, &replacement), Err(blocked));
     assert_eq!(host.snapshot(client.scope, id), before);
     let (_, attempt) = host.dispatch(&before, 1);
     host.close();
     let host = db.reopen();
-    let dispatcher = Dispatcher::new(host.store.clone(), host.history);
-    assert_eq!(dispatcher.inventory(attempt, &replacement), Err(blocked));
+    assert_eq!(host.delivery.inventory(attempt, &replacement), Err(blocked));
     assert_eq!(
-        dispatcher.pending(id).expect("retained work"),
+        host.delivery.pending(id).expect("retained work"),
         vec![attempt]
     );
     assert_eq!(db.totals().claims, 1);
@@ -129,7 +131,7 @@ fn an_unavailable_session_never_consumes_an_attempt_or_leases_an_inventory() {
 
 #[test]
 fn failure_to_commit_dispatch_never_reaches_the_driver() {
-    let (db, host, client, id, dispatcher) = setup();
+    let (db, host, client, id) = setup();
     let prior = host.snapshot(client.scope, id);
     rusqlite::Connection::open(db.path())
         .expect("inject")
@@ -143,8 +145,8 @@ fn failure_to_commit_dispatch_never_reaches_the_driver() {
         answer: |_, _| panic!("no permission"),
     };
     assert!(matches!(
-        dispatcher.dispatch(id, &driver),
-        Err(DeliveryError::Storage(_))
+        host.delivery.dispatch(id, &driver),
+        Err(WorkerError::Storage(_))
     ));
     assert_eq!(host.snapshot(client.scope, id), prior);
     assert_eq!(db.totals().events, 1);
@@ -157,7 +159,7 @@ fn failure_to_commit_dispatch_never_reaches_the_driver() {
 
 #[test]
 fn a_failed_result_commit_schedules_inventory_without_sending_a_second_create() {
-    let (db, host, client, id, dispatcher) = setup();
+    let (db, host, client, id) = setup();
     let connection = rusqlite::Connection::open(db.path()).expect("inject");
     connection
         .execute_batch(
@@ -176,10 +178,10 @@ fn a_failed_result_commit_schedules_inventory_without_sending_a_second_create() 
         },
     };
     assert!(matches!(
-        dispatcher.dispatch(id, &driver),
-        Err(DeliveryError::Storage(_))
+        host.delivery.dispatch(id, &driver),
+        Err(WorkerError::Storage(_))
     ));
-    let work = dispatcher.pending(id).expect("inventory");
+    let work = host.delivery.pending(id).expect("inventory");
     assert_eq!(work.len(), 1);
     assert_eq!(
         host.snapshot(client.scope, id).creation(),
@@ -188,8 +190,8 @@ fn a_failed_result_commit_schedules_inventory_without_sending_a_second_create() 
     connection
         .execute_batch("DROP TRIGGER abort_binding")
         .expect("clear fault");
-    assert!(dispatcher.dispatch(id, &driver).is_err());
-    assert!(dispatcher.inventory(work[0], &driver).expect("bind"));
+    assert!(host.delivery.dispatch(id, &driver).is_err());
+    assert!(host.delivery.inventory(work[0], &driver).expect("bind"));
     assert_eq!(calls.load(Ordering::SeqCst), 1);
     assert!(matches!(
         host.snapshot(client.scope, id).creation(),

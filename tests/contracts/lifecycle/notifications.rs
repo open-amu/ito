@@ -3,10 +3,11 @@
 
 use ito_domain::{Attempt, Generation, InstanceEpoch, InstanceId};
 use ito_ports::{
-    lifecycle::{ActionKind, Failure, Pending, Progress},
-    store::StoreEpoch,
+    control::{ActionKind, Pending, Progress},
+    store::{StoreEpoch, StoreFailure},
 };
-use ito_runtime::lifecycle::drive;
+
+use ito_runtime::WorkerError;
 
 use super::*;
 
@@ -29,8 +30,8 @@ fn wrong_keys_are_quarantined_and_replayed_reports_are_idempotent() {
     for echoed in wrong.into_iter().chain(wrong) {
         let invalid = report(echoed, Outcome::Stopping(vec![complete(91, 10)]));
         assert_eq!(
-            host.store.record(host.history, invalid),
-            Err(Failure::UnmatchedEvidence)
+            host.controls.observe(invalid),
+            Err(WorkerError::UnmatchedEvidence)
         );
     }
     assert_eq!(host.snapshot(client.scope, id), snapshot);
@@ -42,10 +43,7 @@ fn wrong_keys_are_quarantined_and_replayed_reports_are_idempotent() {
     assert_eq!(count(&db, "SELECT count(*) FROM control_children"), 0);
     let valid = report(action, Outcome::Stopping(vec![complete(91, 10)]));
     for _ in 0..2 {
-        assert_eq!(
-            host.store.record(host.history, valid.clone()),
-            Ok(Progress::Drained)
-        );
+        assert_eq!(host.controls.observe(valid.clone()), Ok(Progress::Drained));
     }
     assert_eq!(count(&db, "SELECT count(*) FROM control_children"), 1);
 }
@@ -61,8 +59,8 @@ fn a_misdirected_synchronous_answer_only_enables_lookup_for_the_sender() {
         answer: |_, _| panic!("wrong driver called"),
     };
     assert_eq!(
-        drive(host.store.as_ref(), host.history, binding, &driver),
-        Err(Failure::WrongSession)
+        host.controls.drive(binding, &driver),
+        Err(WorkerError::DriverNotBuilt(host.session))
     );
     assert_eq!(count(&db, "SELECT count(*) FROM control_actions"), 0);
     let driver = Driver {
@@ -75,21 +73,18 @@ fn a_misdirected_synchronous_answer_only_enables_lookup_for_the_sender() {
         },
     };
     assert_eq!(
-        drive(host.store.as_ref(), host.history, binding, &driver),
-        Err(Failure::UnmatchedEvidence)
+        host.controls.drive(binding, &driver),
+        Err(WorkerError::UnmatchedEvidence)
     );
     assert!(matches!(
         host.store
-            .lifecycle(host.history, binding)
+            .control_snapshot(host.history, binding)
             .expect("pending")
             .pending,
         Some(Pending::Inspect(_))
     ));
     assert_eq!(count(&db, "SELECT count(*) FROM unmatched_controls"), 1);
-    assert_eq!(
-        drive(host.store.as_ref(), host.history, binding, &driver),
-        Ok(Progress::Drained)
-    );
+    assert_eq!(host.controls.drive(binding, &driver), Ok(Progress::Drained));
     assert_eq!(
         count(
             &db,
@@ -110,8 +105,10 @@ fn restored_stop_rejects_old_pushes_and_uses_a_fresh_lookup() {
     let restored = copy.restore();
     let reply = report(action, Outcome::Stopping(vec![complete(1, 4)]));
     assert_eq!(
-        restored.store.record(restored.history, reply.clone()),
-        Err(Failure::UnmatchedEvidence)
+        restored
+            .store
+            .record_control(restored.history, reply.clone()),
+        Err(StoreFailure::UnmatchedEvidence)
     );
     let driver = Driver {
         session: restored.session,
@@ -122,7 +119,7 @@ fn restored_stop_rejects_old_pushes_and_uses_a_fresh_lookup() {
         },
     };
     assert_eq!(
-        drive(restored.store.as_ref(), restored.history, binding, &driver),
+        restored.controls.drive(binding, &driver),
         Ok(Progress::Drained)
     );
     assert_eq!(
@@ -137,13 +134,11 @@ fn restored_stop_rejects_old_pushes_and_uses_a_fresh_lookup() {
 
 #[test]
 fn missing_driver_preserves_pending_calls_and_the_claim() {
-    use ito_runtime::lifecycle::drive_available;
-
     let (db, host, client, binding) = setup();
     remove(&host, client, binding);
-    let missing = Err(Failure::DriverNotBuilt(host.session));
+    let missing = Err(WorkerError::DriverNotBuilt(host.session));
     assert_eq!(
-        drive_available(host.store.as_ref(), host.history, binding, None),
+        host.controls.drive(binding, &ito_contracts::Offline),
         missing
     );
     assert_eq!(count(&db, "SELECT count(*) FROM control_actions"), 0);
@@ -151,12 +146,12 @@ fn missing_driver_preserves_pending_calls_and_the_claim() {
     host.close();
     let host = db.reopen();
     assert_eq!(
-        drive_available(host.store.as_ref(), host.history, binding, None),
+        host.controls.drive(binding, &ito_contracts::Offline),
         missing
     );
     let pending = host
         .store
-        .lifecycle(host.history, binding)
+        .control_snapshot(host.history, binding)
         .expect("pending")
         .pending;
     assert_eq!(pending, Some(Pending::Inspect(action)));

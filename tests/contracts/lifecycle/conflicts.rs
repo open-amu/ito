@@ -3,8 +3,7 @@
 
 use super::*;
 use ito_domain::{NonExecution, NonExecutionProof};
-use ito_ports::lifecycle::{ActionKind, Progress};
-use ito_runtime::{Dispatcher, lifecycle::drive};
+use ito_ports::control::{ActionKind, Progress};
 
 #[test]
 fn historical_and_quarantined_writers_are_each_stopped_exactly_once() {
@@ -60,14 +59,8 @@ fn historical_and_quarantined_writers_are_each_stopped_exactly_once() {
         },
     };
     for binding in [old, b, a] {
-        assert_eq!(
-            drive(host.store.as_ref(), host.history, binding, &driver),
-            Ok(Progress::Drained)
-        );
-        assert_eq!(
-            drive(host.store.as_ref(), host.history, binding, &driver),
-            Ok(Progress::Idle)
-        );
+        assert_eq!(host.controls.drive(binding, &driver), Ok(Progress::Drained));
+        assert_eq!(host.controls.drive(binding, &driver), Ok(Progress::Idle));
     }
     assert_eq!(
         count(
@@ -80,8 +73,7 @@ fn historical_and_quarantined_writers_are_each_stopped_exactly_once() {
         count(&db, "SELECT count(*) FROM bindings WHERE active=0"),
         3
     );
-    let dispatcher = Dispatcher::new(host.store.clone(), host.history);
-    assert!(!dispatcher.release(id).expect("quarantine remains"));
+    assert!(!host.recovery.release(id).expect("quarantine remains"));
     assert!(host.snapshot(client.scope, id).is_frozen());
     assert_eq!(db.totals().claims, 1);
 }

@@ -1,4 +1,5 @@
-//! Values crossing the engine boundary. These contracts perform no I/O.
+//! Contracts grouped by use case. Each use case owns its values and storage
+//! port. Shared plans, session identity and clocks stay independent of adapters.
 //!
 //! ```
 //! use ito_domain::{ControlVersion, RequestId, TaskId};
@@ -16,10 +17,12 @@
 
 extern crate alloc;
 
+mod identity;
+
 pub mod acceptance;
 pub mod clock;
+pub mod control;
 pub mod delivery;
-pub mod driver;
-mod identity;
-pub mod lifecycle;
+pub mod recovery;
+pub mod session;
 pub mod store;

@@ -8,8 +8,8 @@ use ito_domain::{Desired, TransitionError};
 use ito_engine::{PlanError, reconcile_create};
 use ito_ports::{
     acceptance::{EngineService, Request},
-    delivery::RecoveryStore,
-    driver::{CreateEvidence::OutcomeUnknown, ProfileInventory},
+    delivery::CreateEvidence::OutcomeUnknown,
+    recovery::{ProfileInventory, RecoveryStore},
     store::StoreFailure::WrongEpoch,
 };
 use ito_runtime::ServiceError::{Planning, Storage};

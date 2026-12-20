@@ -4,22 +4,23 @@
 use ito_domain::{CreateAttempt, TransitionError};
 use ito_engine::{PlanError, reconcile_create};
 use ito_ports::{
-    delivery::DeliveryStore,
-    driver::{CreateDriver, CreateEvidence},
+    delivery::{CreateDriver, CreateEvidence, DeliveryStore},
+    session::DriverResolver,
     store::StoreFailure,
 };
 
-use super::{DeliveryError, Dispatcher};
+use super::{Delivery, WorkerError};
+use crate::routing::resolve;
 
-impl<S: DeliveryStore> Dispatcher<S> {
-    pub(super) fn unmatched<T>(&self, evidence: CreateEvidence) -> Result<T, DeliveryError> {
+impl<S: DeliveryStore> Delivery<S> {
+    fn unmatched<T>(&self, evidence: CreateEvidence) -> Result<T, WorkerError> {
         self.store.isolate(self.history, evidence)?;
-        Err(DeliveryError::UnmatchedEvidence)
+        Err(WorkerError::UnmatchedEvidence)
     }
 
     /// Correlate a verified live or late notification. Negative inventory
     /// results must use a lease, never an unsolicited notification.
-    pub fn observe(&self, evidence: CreateEvidence) -> Result<bool, DeliveryError> {
+    pub fn observe(&self, evidence: CreateEvidence) -> Result<bool, WorkerError> {
         if matches!(evidence, CreateEvidence::NotApplied(_)) {
             return self.unmatched(evidence);
         }
@@ -33,11 +34,9 @@ impl<S: DeliveryStore> Dispatcher<S> {
     pub fn inventory(
         &self,
         attempt: CreateAttempt,
-        driver: &dyn CreateDriver,
-    ) -> Result<bool, DeliveryError> {
-        if driver.session() != attempt.execution.session {
-            return Err(DeliveryError::DriverNotBuilt(attempt.execution.session));
-        }
+        drivers: &(impl DriverResolver<Driver: CreateDriver> + ?Sized),
+    ) -> Result<bool, WorkerError> {
+        let driver = resolve(drivers, attempt.execution.session)?;
         let Some(ticket) = self.store.lease(self.history, attempt)? else {
             return Ok(false);
         };
@@ -52,14 +51,14 @@ impl<S: DeliveryStore> Dispatcher<S> {
         };
         // Loss of a lease invalidates negative proof, but a verified
         // writer can still be correlated as a late binding.
-        if error == DeliveryError::Storage(StoreFailure::StalePlan)
+        if error == WorkerError::Storage(StoreFailure::StalePlan)
             && let Ok(evidence @ CreateEvidence::Bound(_)) = answer
         {
             return self.observe(evidence);
         }
         // A foreign answer is not a completed lookup of this delivery.
         // If deferral fails, still try to give back the original lease.
-        let failure = if error == DeliveryError::UnmatchedEvidence {
+        let failure = if error == WorkerError::UnmatchedEvidence {
             match self.store.defer(ticket) {
                 Ok(()) | Err(StoreFailure::StalePlan) => return Err(error),
                 Err(other) => other.into(),
@@ -79,11 +78,11 @@ impl<S: DeliveryStore> Dispatcher<S> {
         &self,
         evidence: CreateEvidence,
         ticket: Option<S::Ticket>,
-    ) -> Result<bool, DeliveryError> {
+    ) -> Result<bool, WorkerError> {
         const MAX_PLANS: usize = 8;
         let id = evidence.attempt().execution.task;
         for _ in 0..MAX_PLANS {
-            let Some(snapshot) = self.store.delivery(self.history, id)? else {
+            let Some(snapshot) = self.store.delivery_snapshot(self.history, id)? else {
                 return self.unmatched(evidence);
             };
             let plan = match reconcile_create(&snapshot.task, evidence) {

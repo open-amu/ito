@@ -1,5 +1,7 @@
+//! Correlate creation evidence without discarding a newer attempt or a late writer.
+
 use ito_domain::{CreateOutcome, Creation, Task, TransitionError};
-use ito_ports::{driver::CreateEvidence, store::CommitPlan};
+use ito_ports::{delivery::CreateEvidence, store::CommitPlan};
 
 use crate::PlanError;
 

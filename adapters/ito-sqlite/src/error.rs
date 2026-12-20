@@ -1,3 +1,5 @@
+//! Keep SQLite and filesystem diagnostics local while preserving the commit outcome.
+
 use std::{error::Error, fmt, io, num::TryFromIntError};
 
 use ito_ports::store::StoreFailure;
@@ -40,7 +42,7 @@ pub enum StoreError {
     RequestExpired,
     /// The host clock predates issuance of an existing request window.
     ClockRegression,
-    /// A plan was paired with an unrelated command.
+    /// A plan is incompatible with its commit entry point, command or proof.
     InvalidPlan,
     /// The host supplied evidence for an attempt with no matching create.
     /// Keep the observation separate from the current execution's projection.

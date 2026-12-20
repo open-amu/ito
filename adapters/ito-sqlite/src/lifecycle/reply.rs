@@ -2,7 +2,7 @@
 //! A delayed reply can resolve its original call, never another one.
 
 use ito_ports::{
-    lifecycle::{Action, ActionKind, Outcome, Progress, Report},
+    control::{Action, ActionKind, Outcome, Progress, Report},
     store::{CommitPlan, History},
 };
 use rusqlite::{Connection, params};

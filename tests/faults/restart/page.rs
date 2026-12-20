@@ -4,10 +4,7 @@ use std::num::NonZeroU16;
 
 use ito_contracts::{Database, fake};
 use ito_ports::acceptance::EngineService;
-use ito_runtime::{
-    Dispatcher,
-    recovery::{Recovered, RecoveryState},
-};
+use ito_runtime::{Recovered, RecoveryState};
 
 use super::driver::Writer;
 
@@ -38,10 +35,10 @@ fn paged_recovery_discovers_work_without_reissuing_a_create_or_skipping_the_next
     host.close();
 
     let host = db.reopen();
-    let worker = Dispatcher::new(host.store.clone(), host.history);
     let budget = NonZeroU16::MIN;
-    let blocked = worker
-        .recover_page(None, budget, |_| None)
+    let blocked = host
+        .recovery
+        .recover_page(None, budget, &ito_contracts::Offline)
         .expect("no driver");
     assert_eq!(
         blocked,
@@ -50,10 +47,14 @@ fn paged_recovery_discovers_work_without_reissuing_a_create_or_skipping_the_next
             state: Ok(RecoveryState::DriverNotBuilt(host.session))
         }]
     );
-    assert_eq!(worker.pending(first.task).expect("retained"), vec![key]);
+    assert_eq!(
+        host.delivery.pending(first.task).expect("retained"),
+        vec![key]
+    );
 
-    let page = worker
-        .recover_page(None, budget, |_| Some(&driver))
+    let page = host
+        .recovery
+        .recover_page(None, budget, &driver)
         .expect("bind and send stop");
     assert_eq!(
         page,
@@ -74,9 +75,9 @@ fn paged_recovery_discovers_work_without_reissuing_a_create_or_skipping_the_next
     }
     host.close();
     let host = db.reopen();
-    let worker = Dispatcher::new(host.store.clone(), host.history);
-    let page = worker
-        .recover_page(None, budget, |_| Some(&driver))
+    let page = host
+        .recovery
+        .recover_page(None, budget, &driver)
         .expect("inspect stop");
     assert_eq!(
         page,
@@ -85,8 +86,9 @@ fn paged_recovery_discovers_work_without_reissuing_a_create_or_skipping_the_next
             state: Ok(RecoveryState::Released)
         }]
     );
-    let next = worker
-        .recover_page(Some(page[0].task), budget, |_| Some(&driver))
+    let next = host
+        .recovery
+        .recover_page(Some(page[0].task), budget, &driver)
         .expect("next owner");
     assert_eq!(
         next,
@@ -96,14 +98,14 @@ fn paged_recovery_discovers_work_without_reissuing_a_create_or_skipping_the_next
         }]
     );
     assert!(
-        worker
-            .recover_page(Some(next[0].task), budget, |_| Some(&driver))
+        host.recovery
+            .recover_page(Some(next[0].task), budget, &driver)
             .expect("end")
             .is_empty()
     );
     assert_eq!(
-        worker
-            .recover_page(None, budget, |_| Some(&driver))
+        host.recovery
+            .recover_page(None, budget, &driver)
             .expect("no tombstone"),
         next
     );

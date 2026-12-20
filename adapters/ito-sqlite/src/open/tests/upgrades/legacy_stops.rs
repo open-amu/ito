@@ -6,9 +6,8 @@ use std::num::NonZeroU64;
 use ito_domain::{Attempt, Binding, BindingId, CreateAttempt, TaskId};
 use ito_ports::{
     clock::Clock,
-    lifecycle::{
-        Action, ActionKind, Child, Failure, LifecycleStore, Outcome, Pending, Progress, Proposal,
-        Report,
+    control::{
+        Action, ActionKind, Child, ControlStore, Outcome, Pending, Progress, Proposal, Report,
     },
     store::{History, StoreFailure},
 };
@@ -48,14 +47,16 @@ fn writers(store: &SqliteStore) -> Result<(Binding, Binding)> {
 }
 
 fn inspect(store: &SqliteStore, binding: Binding) -> Action {
-    let facts = store.lifecycle(history(), binding).expect("active binding");
+    let facts = store
+        .control_snapshot(history(), binding)
+        .expect("active binding");
     let Some(Pending::Inspect(action)) = facts.pending else {
         panic!("legacy stop must be inspected");
     };
     let proposal = Proposal::for_binding(&facts.task, binding).expect("removed");
     assert_eq!(
         store.begin_control(history(), proposal),
-        Err(Failure::Storage(StoreFailure::StalePlan))
+        Err(StoreFailure::StalePlan)
     );
     assert_eq!(action.kind, ActionKind::Stop);
     assert_eq!(action.binding, binding);
@@ -94,8 +95,8 @@ fn accepted_legacy_stop_requires_a_fresh_lookup_and_sealed_children() -> Result<
         Ok(Progress::Stopping)
     );
     assert_eq!(
-        store.record(history(), drained(action)),
-        Err(Failure::UnmatchedEvidence)
+        store.record_control(history(), drained(action)),
+        Err(StoreFailure::UnmatchedEvidence)
     );
     for invalid in [None, Attempt::new(13)] {
         let wrong = Action {
@@ -104,7 +105,7 @@ fn accepted_legacy_stop_requires_a_fresh_lookup_and_sealed_children() -> Result<
         };
         assert_eq!(
             store.finish_control(history(), wrong, drained(wrong)),
-            Err(Failure::UnmatchedEvidence)
+            Err(StoreFailure::UnmatchedEvidence)
         );
     }
     assert_eq!(inspect(&store, binding), action);
@@ -118,7 +119,7 @@ fn accepted_legacy_stop_requires_a_fresh_lookup_and_sealed_children() -> Result<
             Ok(Progress::Drained)
         );
     }
-    let facts = store.lifecycle(history(), binding).expect("retired");
+    let facts = store.control_snapshot(history(), binding).expect("retired");
     assert!(facts.retired);
     assert_eq!(facts.pending, None);
     let counts: (u64, u64, u64) = store.read(|db| {
@@ -156,7 +157,7 @@ fn interrupted_legacy_stops_retain_their_attempt_until_non_execution_is_proven()
             Ok(Progress::NotApplied)
         );
         let facts = store
-            .lifecycle(history(), binding)
+            .control_snapshot(history(), binding)
             .expect("verified absence");
         let proposal = Proposal::for_binding(&facts.task, binding).expect("stop due");
         let fresh = store.begin_control(history(), proposal).expect("retry");
@@ -181,7 +182,9 @@ fn legacy_refusals_keep_their_reason_and_unsent_stops_can_be_replanned() -> Resu
     let store = SqliteStore::open(&path, existing_mode(), Time)?;
     let (old, current) = writers(&store)?;
     for binding in [old, current] {
-        let facts = store.lifecycle(history(), binding).expect("retryable");
+        let facts = store
+            .control_snapshot(history(), binding)
+            .expect("retryable");
         assert_eq!(facts.pending, None);
         let proposal = Proposal::for_binding(&facts.task, binding).expect("stop due");
         let action = store
@@ -214,7 +217,7 @@ fn v4_stops_for_different_writers_keep_their_own_attempts_and_progress() -> Resu
     let (old, current) = writers(&store)?;
     let accepted = inspect(&store, old);
     let Some(Pending::Inspect(interrupted)) = store
-        .lifecycle(history(), current)
+        .control_snapshot(history(), current)
         .expect("current")
         .pending
     else {
@@ -237,10 +240,10 @@ fn v4_stops_for_different_writers_keep_their_own_attempts_and_progress() -> Resu
     store.close()?;
 
     let store = SqliteStore::open(&path, existing_mode(), Time)?;
-    assert!(store.lifecycle(history(), old).expect("old").retired);
+    assert!(store.control_snapshot(history(), old).expect("old").retired);
     assert_eq!(
         store
-            .lifecycle(history(), current)
+            .control_snapshot(history(), current)
             .expect("current")
             .pending,
         Some(Pending::Inspect(interrupted))

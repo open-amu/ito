@@ -3,7 +3,7 @@
 
 use ito_contracts::{Database, fake};
 use ito_ports::acceptance::EngineService;
-use ito_runtime::{DeliveryError, Dispatcher};
+use ito_runtime::WorkerError;
 
 use super::{driver::Writer, stop};
 
@@ -19,23 +19,24 @@ fn a_writer_started_after_the_backup_blocks_redispatch_until_independently_retir
     host.store
         .backup(&backup.path())
         .expect("back up ready task");
-    let lost = Dispatcher::new(host.store.clone(), host.history)
+    let lost = host
+        .delivery
         .dispatch(task, &writer)
         .expect("writer in lost history");
     host.close();
 
     let restored = backup.restore();
     let client = restored.client(1);
-    let dispatcher = Dispatcher::new(restored.store.clone(), restored.history);
     assert!(
-        !dispatcher
+        !restored
+            .recovery
             .verify_restore(&writer)
             .expect("survey finds live writer")
     );
     assert!(restored.snapshot(client.scope, task).frozen_after_restore());
     assert_eq!(
-        dispatcher.dispatch(task, &writer),
-        Err(DeliveryError::RecoveryRequired)
+        restored.delivery.dispatch(task, &writer),
+        Err(WorkerError::RecoveryRequired)
     );
     assert_eq!(writer.calls(), 1);
     assert_eq!(backup.totals().claims, 1);
@@ -47,14 +48,18 @@ fn a_writer_started_after_the_backup_blocks_redispatch_until_independently_retir
 
     assert_eq!(writer.request(&format!("retire {}", fake::key(lost))), "ok");
     assert!(
-        dispatcher
+        restored
+            .recovery
             .verify_restore(&writer)
             .expect("complete empty survey")
     );
     assert!(!restored.snapshot(client.scope, task).is_frozen());
     // A refusal here keeps the original user's files intact.
     assert_eq!(writer.request("reject"), "ok");
-    let fresh = dispatcher.dispatch(task, &writer).expect("new attempt");
+    let fresh = restored
+        .delivery
+        .dispatch(task, &writer)
+        .expect("new attempt");
     assert_eq!(lost.execution, fresh.execution);
     assert!(fresh.number.get() > lost.number.get());
     assert_eq!(writer.calls(), 2);

@@ -4,8 +4,8 @@ use std::{cell::RefCell, num::NonZeroU16};
 
 use ito_domain::{Attempt, BindingId};
 use ito_ports::{
-    driver::DriverSession,
-    lifecycle::{Action, ActionKind, LifecycleDriver, Outcome, Report},
+    control::{Action, ActionKind, ControlDriver, Outcome, Report},
+    session::DriverSession,
 };
 
 use super::*;
@@ -31,7 +31,7 @@ impl CreateDriver for Conflicting {
     }
 }
 
-impl LifecycleDriver for Conflicting {
+impl ControlDriver for Conflicting {
     fn control(&self, mut action: Action) -> Report {
         assert_eq!(action.kind, ActionKind::Stop);
         self.stopped.borrow_mut().push(action.binding.id.get());
@@ -51,7 +51,7 @@ impl LifecycleDriver for Conflicting {
 
 #[test]
 fn inspection_and_stop_failures_leave_remaining_bindings_eligible_for_stop() {
-    let (db, host, client, id, dispatcher) = setup();
+    let (db, host, client, id) = setup();
     let (sent, attempt) = host.dispatch(&host.snapshot(client.scope, id), 1);
     let bound = host.observe(&sent, writer(attempt, 9));
     let isolated = host.observe(&bound, writer(attempt, 10));
@@ -62,13 +62,11 @@ fn inspection_and_stop_failures_leave_remaining_bindings_eligible_for_stop() {
         session: host.session,
         stopped: RefCell::new(vec![]),
     };
-    let page = dispatcher
-        .recover_page(None, NonZeroU16::MIN, |_| Some(&driver))
+    let page = host
+        .recovery
+        .recover_page(None, NonZeroU16::MIN, &driver)
         .expect("page");
-    assert_eq!(
-        page[0].state,
-        Err(vec![DeliveryError::UnmatchedEvidence; 2])
-    );
+    assert_eq!(page[0].state, Err(vec![WorkerError::UnmatchedEvidence; 2]));
     let mut stopped = driver.stopped.into_inner();
     stopped.sort_unstable();
     assert_eq!(stopped, [9, 10]);

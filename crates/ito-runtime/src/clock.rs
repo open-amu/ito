@@ -1,3 +1,5 @@
+//! Supply wall time at the host boundary, keeping domain decisions deterministic.
+
 use std::time::{SystemTime, UNIX_EPOCH};
 
 use ito_ports::clock::Clock;

@@ -1,3 +1,5 @@
+//! Persist a checked creation or removal in outbox and attempt history.
+
 use ito_domain::{CreateAttempt, CreateOutcome, Creation, Removal, Revision, Task};
 use ito_ports::store::Write;
 use rusqlite::{Connection, params};
@@ -5,7 +7,7 @@ use rusqlite::{Connection, params};
 use super::{evidence, history, number, required};
 use crate::{Result, StoreError};
 
-pub(super) fn apply(
+pub(super) fn outbox(
     db: &Connection,
     previous: &Task,
     next: &Task,

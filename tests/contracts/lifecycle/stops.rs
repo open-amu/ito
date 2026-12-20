@@ -1,8 +1,8 @@
 //! Delivery acknowledgement alone is insufficient. Every member of the
 //! sealed child inventory must be stopped, closed and detached.
 
-use ito_ports::lifecycle::{Failure, Progress};
-use ito_runtime::{Dispatcher, lifecycle::drive};
+use ito_ports::control::Progress;
+use ito_ports::store::StoreFailure;
 
 use super::*;
 
@@ -12,13 +12,12 @@ fn a_missing_child_or_recycled_native_number_cannot_release_a_claim() {
     remove(&host, client, binding);
     let action = start(&host, binding);
     let id = binding.attempt.execution.task;
-    let dispatcher = Dispatcher::new(host.store.clone(), host.history);
     assert_eq!(
         host.store
-            .record(host.history, report(action, Outcome::Applied)),
+            .record_control(host.history, report(action, Outcome::Applied)),
         Ok(Progress::Stopping)
     );
-    assert!(!dispatcher.release(id).expect("no child evidence"));
+    assert!(!host.recovery.release(id).expect("no child evidence"));
     let a = complete(40, 10);
     let b = complete(41, 11);
     let opening = vec![
@@ -32,16 +31,15 @@ fn a_missing_child_or_recycled_native_number_cannot_release_a_claim() {
     ];
     assert_eq!(
         host.store
-            .record(host.history, report(action, Outcome::Stopping(opening))),
+            .record_control(host.history, report(action, Outcome::Stopping(opening))),
         Ok(Progress::Stopping)
     );
     host.close();
 
     let host = db.reopen();
-    let dispatcher = Dispatcher::new(host.store.clone(), host.history);
     let record = |list| {
         host.store
-            .record(host.history, report(action, Outcome::Stopping(list)))
+            .record_control(host.history, report(action, Outcome::Stopping(list)))
     };
     for wrong in [
         vec![],
@@ -52,8 +50,8 @@ fn a_missing_child_or_recycled_native_number_cannot_release_a_claim() {
         vec![Child { closed: false, ..a }, b],
         vec![a, b, complete(42, 12)],
     ] {
-        assert_eq!(record(wrong), Err(Failure::UnmatchedEvidence));
-        assert!(!dispatcher.release(id).expect("not drained"));
+        assert_eq!(record(wrong), Err(StoreFailure::UnmatchedEvidence));
+        assert!(!host.recovery.release(id).expect("not drained"));
     }
     for incomplete in [
         Child {
@@ -67,10 +65,10 @@ fn a_missing_child_or_recycled_native_number_cannot_release_a_claim() {
         },
     ] {
         assert_eq!(record(vec![incomplete, a]), Ok(Progress::Stopping));
-        assert!(!dispatcher.release(id).expect("not detached"));
+        assert!(!host.recovery.release(id).expect("not detached"));
     }
     assert_eq!(record(vec![b, a]), Ok(Progress::Drained));
-    assert!(dispatcher.release(id).expect("all drained"));
+    assert!(host.recovery.release(id).expect("all drained"));
     assert_eq!(record(vec![a, b]), Ok(Progress::Drained));
     assert_eq!(db.totals().claims, 0);
     assert_eq!(count(&db, "SELECT count(*) FROM control_children"), 2);
@@ -100,7 +98,7 @@ fn stop_dispatch_survives_process_loss_without_automatic_resend() {
                 report(actual, outcome.clone())
             },
         };
-        drive(host.store.as_ref(), host.history, binding, &driver)
+        host.controls.drive(binding, &driver)
     };
     assert_eq!(step(Outcome::Unknown), Ok(Progress::Uncertain));
     assert_eq!(step(Outcome::NotApplied), Ok(Progress::NotApplied));
@@ -119,11 +117,13 @@ fn stop_dispatch_survives_process_loss_without_automatic_resend() {
     );
     let proof = Outcome::Stopping(vec![complete(222, 10)]);
     assert_eq!(
-        host.store.record(host.history, report(sent, proof.clone())),
-        Err(Failure::UnmatchedEvidence)
+        host.store
+            .record_control(host.history, report(sent, proof.clone())),
+        Err(StoreFailure::UnmatchedEvidence)
     );
     assert_eq!(
-        host.store.record(host.history, report(retry, proof)),
+        host.store
+            .record_control(host.history, report(retry, proof)),
         Ok(Progress::Drained)
     );
 }
@@ -144,7 +144,11 @@ fn an_ignored_second_child_write_rolls_back_the_entire_inventory() {
         action,
         Outcome::Stopping(vec![complete(91, 1), complete(92, 2)]),
     );
-    assert!(host.store.record(host.history, reply.clone()).is_err());
+    assert!(
+        host.store
+            .record_control(host.history, reply.clone())
+            .is_err()
+    );
     assert_eq!(count(&db, "SELECT count(*) FROM control_children"), 0);
     assert_eq!(
         count(&db, "SELECT count(*) FROM bindings WHERE active=1"),
@@ -159,7 +163,7 @@ fn an_ignored_second_child_write_rolls_back_the_entire_inventory() {
     );
     fault.execute_batch("DROP TRIGGER miss").expect("repair");
     assert_eq!(
-        host.store.record(host.history, reply),
+        host.store.record_control(host.history, reply),
         Ok(Progress::Drained)
     );
 }

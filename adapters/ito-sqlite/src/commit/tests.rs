@@ -12,7 +12,7 @@ use ito_ports::{
 use rusqlite::{ErrorCode, Transaction};
 
 use super::*;
-use crate::{OpenMode, open, writer};
+use crate::{OpenMode, StoreError, open, writer};
 
 struct FixedClock;
 

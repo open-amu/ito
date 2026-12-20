@@ -3,11 +3,9 @@
 use super::*;
 use ito_domain::{ControlEffect, NonExecution, NonExecutionProof};
 use ito_ports::{
-    delivery::RecoveryStore,
-    driver::{LiveWriter, ProfileInventory},
-    lifecycle::{ActionKind, Progress},
+    control::{ActionKind, Progress},
+    recovery::{LiveWriter, ProfileInventory, RecoveryStore},
 };
-use ito_runtime::lifecycle::drive;
 
 fn acknowledge(host: &Host, binding: Binding, kind: ActionKind) {
     let driver = Driver {
@@ -19,14 +17,8 @@ fn acknowledge(host: &Host, binding: Binding, kind: ActionKind) {
             report(action, Outcome::Applied)
         },
     };
-    assert_eq!(
-        drive(host.store.as_ref(), host.history, binding, &driver),
-        Ok(Progress::Applied)
-    );
-    assert_eq!(
-        drive(host.store.as_ref(), host.history, binding, &driver),
-        Ok(Progress::Idle)
-    );
+    assert_eq!(host.controls.drive(binding, &driver), Ok(Progress::Applied));
+    assert_eq!(host.controls.drive(binding, &driver), Ok(Progress::Idle));
 }
 
 #[test]

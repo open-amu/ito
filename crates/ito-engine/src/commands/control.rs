@@ -1,4 +1,4 @@
-//! Revoke or restore run intent without resetting the current create action.
+//! Pause or resume a task without resetting the current create action.
 
 use ito_domain::Task;
 use ito_ports::{

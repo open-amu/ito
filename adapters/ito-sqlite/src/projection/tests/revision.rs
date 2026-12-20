@@ -30,11 +30,11 @@ fn upgrading_retired_attempts_recovers_dispatch_revisions_without_events() {
         )
         .expect("dispatch history");
     assert_eq!(revisions, (2, 5));
-    let restored = task(&db, create.next().execution().task)
+    let rebuilt = task(&db, create.next().execution().task)
         .expect("read")
         .expect("stored");
-    assert_eq!(restored.revision().get(), 5);
-    assert_eq!(restored.last_attempt(), Attempt::new(8));
+    assert_eq!(rebuilt.revision().get(), 5);
+    assert_eq!(rebuilt.last_attempt(), Attempt::new(8));
 }
 
 #[test]
@@ -60,7 +60,7 @@ fn recorded_dispatch_revision_survives_other_changes_and_detects_tampering() {
         Revision::new(7).expect("revision"),
     )
     .expect("dispatch");
-    delivery::apply(&db, &ready, &sent, &Write::Dispatch(attempt), 7).expect("record");
+    apply::outbox(&db, &ready, &sent, &Write::Dispatch(attempt), 7).expect("record");
     let uncertain = persist(&db, CommitPlan::uncertain(&sent, attempt).expect("unknown"));
     assert_eq!(uncertain.revision().get(), 8);
     assert!(

@@ -10,3 +10,14 @@ pub use client::Client;
 pub use database::{Database, Host};
 pub use delivery::writer;
 pub use observation::Totals;
+
+/// An empty registry leaves all original sessions offline.
+pub struct Offline;
+
+impl ito_ports::session::DriverResolver for Offline {
+    type Driver = dyn ito_ports::recovery::RecoveryDriver;
+
+    fn resolve(&self, _: ito_domain::Session) -> Option<&Self::Driver> {
+        None
+    }
+}

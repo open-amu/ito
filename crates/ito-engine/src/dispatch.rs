@@ -1,3 +1,5 @@
+//! Only the verified owner may propose delivery of an eligible create.
+
 use ito_domain::{CreateAttempt, Task};
 use ito_ports::store::{Claim, CommitPlan};
 

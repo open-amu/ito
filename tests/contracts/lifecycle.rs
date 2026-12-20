@@ -22,8 +22,8 @@ use ito_contracts::{Client, Database, Host};
 use ito_domain::{Binding, BindingId, Session};
 use ito_ports::{
     acceptance::EngineService,
-    driver::CreateEvidence,
-    lifecycle::{Action, Child, LifecycleDriver, LifecycleStore, Outcome, Proposal, Report},
+    control::{Action, Child, ControlDriver, ControlStore, Outcome, Proposal, Report},
+    delivery::CreateEvidence,
 };
 
 fn setup() -> (Database, Host, Client, Binding) {
@@ -52,7 +52,10 @@ fn remove(host: &Host, client: Client, binding: Binding) {
 }
 
 fn start(host: &Host, binding: Binding) -> Action {
-    let facts = host.store.lifecycle(host.history, binding).expect("read");
+    let facts = host
+        .store
+        .control_snapshot(host.history, binding)
+        .expect("read");
     let proposal = Proposal::for_binding(&facts.task, binding).expect("proposal");
     host.store
         .begin_control(host.history, proposal)
@@ -78,13 +81,13 @@ struct Driver<F> {
     answer: F,
 }
 
-impl<F> ito_ports::driver::DriverSession for Driver<F> {
+impl<F> ito_ports::session::DriverSession for Driver<F> {
     fn session(&self) -> Session {
         self.session
     }
 }
 
-impl<F: Fn(Action, bool) -> Report> LifecycleDriver for Driver<F> {
+impl<F: Fn(Action, bool) -> Report> ControlDriver for Driver<F> {
     fn control(&self, action: Action) -> Report {
         (self.answer)(action, false)
     }

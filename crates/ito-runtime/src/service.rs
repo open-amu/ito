@@ -1,3 +1,5 @@
+//! Command acceptance retries only confirmed snapshot races.
+
 use std::sync::Arc;
 
 use ito_domain::{RequestId, Session, Task, TaskId};

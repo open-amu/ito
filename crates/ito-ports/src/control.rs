@@ -10,7 +10,7 @@ use ito_domain::{Attempt, Binding, BindingId};
 
 use crate::store::History;
 
-pub use store::{Failure, LifecycleStore, Pending, Progress, Proposal, Snapshot};
+pub use store::{ControlSnapshot, ControlStore, Pending, Progress, Proposal};
 
 pub use ito_domain::ControlEffect as ActionKind;
 
@@ -81,7 +81,7 @@ pub struct Report {
 
 /// Calls operate on the exact session and binding in the supplied action.
 /// Adapters must reject ambiguous native IDs and preserve existing files.
-pub trait LifecycleDriver: crate::driver::DriverSession {
+pub trait ControlDriver: crate::session::DriverSession {
     /// Send a newly committed action once. Lost answers return unknown.
     fn control(&self, action: Action) -> Report;
     /// Read-only lookup, including after an engine restart.

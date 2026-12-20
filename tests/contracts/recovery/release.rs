@@ -11,7 +11,6 @@ fn a_failed_release_preserves_the_claim_and_success_allows_a_different_owner() {
     let first = host.service.submit(client.create(1, 2, 3)).expect("create");
     let remove = client.remove(2, first.task, first.control_version);
     let receipt = host.service.submit(remove).expect("remove");
-    let dispatcher = Dispatcher::new(host.store.clone(), host.history);
     let before = host.snapshot(client.scope, first.task);
     let proposed = CommitPlan::release(&before).expect("no dispatch");
     assert!(matches!(
@@ -25,8 +24,8 @@ fn a_failed_release_preserves_the_claim_and_success_allows_a_different_owner() {
         )
         .expect("install");
     assert_eq!(
-        dispatcher.release(first.task),
-        Err(DeliveryError::Storage(StoreFailure::Corrupt))
+        host.recovery.release(first.task),
+        Err(WorkerError::Storage(StoreFailure::Corrupt))
     );
     assert_eq!(db.totals().claims, 1);
     assert_eq!(db.totals().events, 2);
@@ -34,8 +33,8 @@ fn a_failed_release_preserves_the_claim_and_success_allows_a_different_owner() {
     connection
         .execute_batch("DROP TRIGGER skip_release")
         .expect("remove fault");
-    assert!(dispatcher.release(first.task).expect("release"));
-    assert!(!dispatcher.release(first.task).expect("idempotent"));
+    assert!(host.recovery.release(first.task).expect("release"));
+    assert!(!host.recovery.release(first.task).expect("idempotent"));
     assert_eq!(db.totals().claims, 0);
     let tombstone = host.snapshot(client.scope, first.task);
     assert!(tombstone.is_released());
@@ -48,13 +47,14 @@ fn a_failed_release_preserves_the_claim_and_success_allows_a_different_owner() {
     let owner = host.snapshot(client.scope, second.task);
     assert_eq!(host.service.submit(remove), Ok(receipt));
     assert!(
-        !dispatcher
+        !host
+            .recovery
             .release(first.task)
             .expect("do not free another claim")
     );
     assert_eq!(
         host.store
-            .delivery(host.history, first.task)
+            .delivery_snapshot(host.history, first.task)
             .expect("read")
             .expect("tombstone")
             .claim,

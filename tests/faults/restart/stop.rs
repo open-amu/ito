@@ -8,11 +8,11 @@ use std::{
 
 use ito_contracts::{Host, fake};
 use ito_domain::{Binding, BindingId, OutputId};
+use ito_ports::store::StoreFailure;
 use ito_ports::{
-    driver::RecoverySurvey,
-    lifecycle::{Failure, LifecycleDriver, LifecycleStore, Outcome, Pending, Progress},
+    control::{ControlDriver, ControlStore, Outcome, Pending, Progress},
+    recovery::RecoverySurvey,
 };
-use ito_runtime::{Dispatcher, lifecycle::drive};
 
 use super::driver::Writer;
 
@@ -22,13 +22,12 @@ pub(super) fn assert_open(root: &Path, output: OutputId, index: usize) {
 }
 
 pub(super) fn drain(host: &Host, writer: &Writer, binding: Binding, root: &Path, output: OutputId) {
-    let dispatcher = Dispatcher::new(host.store.clone(), host.history);
     let task = binding.attempt.execution.task;
-    let poll = || drive(host.store.as_ref(), host.history, binding, writer);
+    let poll = || host.controls.drive(binding, writer);
     assert_eq!(poll(), Ok(Progress::Stopping));
     let snapshot = host
         .store
-        .lifecycle(host.history, binding)
+        .control_snapshot(host.history, binding)
         .expect("stop issued");
     let Some(Pending::Inspect(action)) = snapshot.pending else {
         panic!("stop must wait for proof");
@@ -45,8 +44,8 @@ pub(super) fn drain(host: &Host, writer: &Writer, binding: Binding, root: &Path,
         child.detached = true;
     }
     assert_eq!(
-        host.store.record(host.history, wrong),
-        Err(Failure::UnmatchedEvidence)
+        host.store.record_control(host.history, wrong),
+        Err(StoreFailure::UnmatchedEvidence)
     );
 
     let key = fake::key(binding.attempt);
@@ -61,7 +60,7 @@ pub(super) fn drain(host: &Host, writer: &Writer, binding: Binding, root: &Path,
     };
     for index in 0..2 {
         let advance = || {
-            assert!(!dispatcher.release(task).expect("stop incomplete"));
+            assert!(!host.recovery.release(task).expect("stop incomplete"));
             assert_eq!(writer.request(&format!("advance {key} {index}")), "ok");
             poll()
         };

@@ -17,11 +17,11 @@ use ito_domain::{
 };
 use ito_ports::{
     acceptance::EngineService,
-    delivery::{DeliveryStore, RecoveryStore},
-    driver::{LiveWriter, ProfileInventory, RecoverySurvey},
+    delivery::DeliveryStore,
+    recovery::{LiveWriter, ProfileInventory, RecoveryStore, RecoverySurvey},
     store::{Claim, CommitPlan, History, StoreFailure},
 };
-use ito_runtime::{DeliveryError, Dispatcher};
+use ito_runtime::WorkerError;
 use ito_sqlite::StoreError;
 
 struct Survey(Option<ProfileInventory>);
@@ -90,29 +90,29 @@ fn an_empty_backup_also_blocks_new_executions_until_a_complete_inventory() {
         host.store.commit_transition(host.history, plan.clone()),
         Err(StoreError::RecoveryRequired)
     ));
-    let dispatcher = Dispatcher::new(host.store.clone(), host.history);
     assert!(
-        !dispatcher
+        !host
+            .recovery
             .verify_restore(&Survey(None))
             .expect("unavailable")
     );
     let mut unknown = inventory(&host);
     unknown.writers.push(foreign(host.session));
     assert!(
-        !dispatcher
+        !host
+            .recovery
             .verify_restore(&Survey(Some(unknown)))
             .expect("unknown writer")
     );
     assert_eq!(host.snapshot(client.scope, id), task);
     host.close();
     let host = backup.reopen_at(client.scope.epoch);
-    let dispatcher = Dispatcher::new(host.store.clone(), host.history);
     assert_eq!(
-        dispatcher.dispatch_available(id, None),
-        Err(DeliveryError::RecoveryRequired)
+        host.delivery.dispatch(id, &ito_contracts::Offline),
+        Err(WorkerError::RecoveryRequired)
     );
     assert!(
-        dispatcher
+        host.recovery
             .verify_restore(&Survey(Some(inventory(&host))))
             .expect("verified")
     );
@@ -155,16 +155,16 @@ fn a_concurrent_command_invalidates_the_survey_without_clearing_any_holds() {
         Err(StoreFailure::StalePlan)
     );
     assert!(host.snapshot(client.scope, id).is_frozen());
-    let dispatcher = Dispatcher::new(host.store.clone(), host.history);
     let mut wrong = inventory(&host);
     wrong.sessions.clear();
     assert!(
-        !dispatcher
+        !host
+            .recovery
             .verify_restore(&Survey(Some(wrong)))
             .expect("missing session")
     );
     assert!(
-        dispatcher
+        host.recovery
             .verify_restore(&Survey(Some(inventory(&host))))
             .expect("clean survey")
     );
@@ -173,7 +173,7 @@ fn a_concurrent_command_invalidates_the_survey_without_clearing_any_holds() {
     assert!(!current.is_frozen());
     assert_eq!(current.revision().get(), 4);
     assert!(
-        dispatcher
+        host.recovery
             .verify_restore(&Survey(None))
             .expect("already verified")
     );

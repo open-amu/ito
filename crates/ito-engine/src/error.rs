@@ -1,3 +1,5 @@
+//! Planning failures cannot grant permission to change the store or call a driver.
+
 use core::fmt;
 use ito_domain::TransitionError;
 
@@ -13,6 +15,8 @@ pub enum PlanError {
     OutputOccupied,
     /// No evidence of the required ownership was available.
     OwnershipUnverified,
+    /// Control facts do not identify the requested writer lifetime.
+    UnmatchedBinding,
     /// The proposed change violates a domain rule.
     Transition(TransitionError),
 }
@@ -30,6 +34,7 @@ impl fmt::Display for PlanError {
             Self::TaskNotFound => f.write_str("task not found"),
             Self::OutputOccupied => f.write_str("output already reserved"),
             Self::OwnershipUnverified => f.write_str("required ownership could not be verified"),
+            Self::UnmatchedBinding => f.write_str("control facts identify a different binding"),
             Self::Transition(error) => write!(f, "invalid transition: {error}"),
         }
     }

@@ -1,3 +1,5 @@
+//! Removal terminates intent while preserving in-flight and verified writer obligations.
+
 use ito_domain::Task;
 use ito_ports::{acceptance::Remove, store::CommitPlan};
 

@@ -1,0 +1,90 @@
+//! A control step must establish both writer identity and output ownership.
+//! Neither a valid claim nor a matching task ID can stand in for the other.
+
+use core::num::NonZeroU64;
+
+use ito_domain::{BindingId, ExecutionId, Task, TransitionError};
+use ito_ports::store::{Claim, History, ProfileId, StoreEpoch};
+
+use super::*;
+use crate::fixtures::{binding, dispatched};
+
+fn bound() -> Task {
+    dispatched().bind(binding()).expect("correlated").0
+}
+
+fn snapshot(task: Task) -> ControlSnapshot {
+    ControlSnapshot {
+        claim: Claim::held_by(&task),
+        pending: None,
+        retired: false,
+        recovery_required: false,
+        task,
+    }
+}
+
+fn inspect(binding: Binding) -> Action {
+    Action {
+        history: History {
+            profile: ProfileId::new(1).expect("profile"),
+            epoch: StoreEpoch::new(2).expect("history"),
+        },
+        binding,
+        id: NonZeroU64::MIN,
+        kind: ActionKind::Pause,
+        legacy_stop_attempt: None,
+    }
+}
+
+#[test]
+fn mismatched_facts_cannot_overtake_or_inspect_another_writers_action() {
+    let writer = binding();
+    let other = Binding {
+        id: BindingId::new(7).expect("another writer"),
+        ..writer
+    };
+    assert_eq!(
+        plan(other, snapshot(bound())),
+        Err(PlanError::UnmatchedBinding)
+    );
+    let mut foreign = writer;
+    foreign.attempt.execution.id = ExecutionId::new(11).expect("another execution");
+    assert_eq!(
+        plan(foreign, snapshot(bound())),
+        Err(PlanError::Transition(TransitionError::StaleExecution))
+    );
+
+    let mut wrong_action = snapshot(bound());
+    wrong_action.pending = Some(Pending::Inspect(inspect(other)));
+    assert_eq!(plan(writer, wrong_action), Err(PlanError::UnmatchedBinding));
+    let mut missing_owner = snapshot(bound());
+    missing_owner.claim = Claim::Unknown;
+    missing_owner.pending = Some(Pending::Inspect(inspect(writer)));
+    assert_eq!(
+        plan(writer, missing_owner),
+        Err(PlanError::OwnershipUnverified)
+    );
+}
+
+#[test]
+fn profile_barrier_blocks_resume_without_hiding_an_outstanding_inspection() {
+    let writer = binding();
+    let paused = bound()
+        .observed_pause(writer, true)
+        .expect("verified effect");
+    let mut held = snapshot(paused.clone());
+    held.recovery_required = true;
+    assert_eq!(plan(writer, held), Ok(Work::Idle));
+
+    let pending = inspect(writer);
+    let mut held = snapshot(paused.clone());
+    held.recovery_required = true;
+    held.pending = Some(Pending::Inspect(pending));
+    assert_eq!(plan(writer, held), Ok(Work::Inspect(pending)));
+
+    let Work::Dispatch(action) = plan(writer, snapshot(paused)).expect("verified") else {
+        panic!("resume becomes eligible after verification")
+    };
+    assert_eq!(action.kind(), ActionKind::Resume);
+    assert_eq!(action.binding(), writer);
+}

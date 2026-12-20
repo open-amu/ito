@@ -2,9 +2,10 @@
 
 use super::*;
 use ito_domain::ControlEffect;
+use ito_ports::store::StoreFailure;
 use ito_ports::{
-    driver::CreateEvidence,
-    lifecycle::{LifecycleStore, Pending, Proposal},
+    control::{ControlStore, Pending, Proposal},
+    delivery::CreateEvidence,
 };
 
 #[test]
@@ -37,10 +38,9 @@ fn a_partial_or_failed_survey_preserves_pending_controls_and_all_writer_holds() 
 
     let host = backup.restore();
     let client = host.client(1);
-    let dispatcher = Dispatcher::new(host.store.clone(), host.history);
     let before = host.snapshot(client.scope, id);
     let verify = |writers| {
-        dispatcher.verify_restore(&Survey(Some(ProfileInventory {
+        host.recovery.verify_restore(&Survey(Some(ProfileInventory {
             writers,
             ..inventory(&host)
         })))
@@ -59,13 +59,13 @@ fn a_partial_or_failed_survey_preserves_pending_controls_and_all_writer_holds() 
     let totals = backup.totals();
     assert_eq!(
         verify(vec![b, a]),
-        Err(DeliveryError::Storage(StoreFailure::Corrupt))
+        Err(WorkerError::Storage(StoreFailure::Corrupt))
     );
     assert_eq!(host.snapshot(client.scope, id), before);
     assert_eq!(backup.totals(), totals);
     let pending = || {
         host.store
-            .lifecycle(host.history, b.binding)
+            .control_snapshot(host.history, b.binding)
             .expect("read")
             .pending
     };

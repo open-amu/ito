@@ -1,3 +1,5 @@
+//! Bind a new request to an unused identity and the exact output being reserved.
+
 use ito_domain::Task;
 use ito_ports::{
     acceptance::{Assignment, Create},

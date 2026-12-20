@@ -9,7 +9,7 @@ mod stops;
 use ito_domain::{BindingAction, Creation, Desired, Removal, TransitionError};
 use ito_engine::{plan_dispatch, plan_remove, reconcile_create};
 use ito_ports::{
-    driver::CreateEvidence,
+    delivery::CreateEvidence,
     store::{Claim, Write},
 };
 use scenario::{Scenario, observe};

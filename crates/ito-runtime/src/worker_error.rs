@@ -4,11 +4,11 @@ use std::{error::Error, fmt};
 
 use ito_domain::Session;
 use ito_engine::PlanError;
-use ito_ports::{lifecycle::Action, store::StoreFailure};
+use ito_ports::{control::Action, store::StoreFailure};
 
 /// Stable outcomes for host scheduling and diagnostics.
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
-pub enum DeliveryError {
+pub enum WorkerError {
     /// The original backend session is unavailable. Never reroute automatically.
     DriverNotBuilt(Session),
     /// The storage history was restored and has not been independently surveyed.
@@ -21,14 +21,14 @@ pub enum DeliveryError {
     Storage(StoreFailure),
     /// The issued control could not be returned to read-only inspection.
     RetryInspection {
-        /// Supply this action to [`crate::lifecycle::retry_inspection`].
+        /// Supply this action to [`crate::Controls::retry_inspection`].
         action: Action,
         /// Last storage failure while retaining the inspection obligation.
         cause: StoreFailure,
     },
 }
 
-impl From<StoreFailure> for DeliveryError {
+impl From<StoreFailure> for WorkerError {
     fn from(value: StoreFailure) -> Self {
         match value {
             StoreFailure::UnmatchedEvidence => Self::UnmatchedEvidence,
@@ -38,13 +38,13 @@ impl From<StoreFailure> for DeliveryError {
     }
 }
 
-impl From<PlanError> for DeliveryError {
+impl From<PlanError> for WorkerError {
     fn from(value: PlanError) -> Self {
         Self::Planning(value)
     }
 }
 
-impl fmt::Display for DeliveryError {
+impl fmt::Display for WorkerError {
     fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
         match self {
             Self::DriverNotBuilt(_) => f.write_str("original driver session unavailable"),
@@ -59,4 +59,12 @@ impl fmt::Display for DeliveryError {
     }
 }
 
-impl Error for DeliveryError {}
+impl Error for WorkerError {
+    fn source(&self) -> Option<&(dyn Error + 'static)> {
+        match self {
+            Self::Planning(error) => Some(error),
+            Self::Storage(error) | Self::RetryInspection { cause: error, .. } => Some(error),
+            Self::DriverNotBuilt(_) | Self::RecoveryRequired | Self::UnmatchedEvidence => None,
+        }
+    }
+}

@@ -5,9 +5,8 @@ mod survey;
 
 use ito_domain::{CreateAttempt, Creation, TaskId};
 use ito_ports::{
-    delivery::RecoveryStore,
-    driver::ProfileInventory,
-    store::{CommitPlan, History, StoreFailure},
+    recovery::{ProfileInventory, RecoveryStore},
+    store::{CommitPlan, History, StoreFailure, Write},
 };
 use rusqlite::{Connection, OptionalExtension, params};
 
@@ -55,6 +54,39 @@ pub(crate) fn restart(db: &Connection) -> Result<()> {
 }
 
 impl RecoveryStore for SqliteStore {
+    fn release_claim(
+        &self,
+        history: History,
+        plan: CommitPlan,
+    ) -> std::result::Result<bool, StoreFailure> {
+        self.writer
+            .transact(move |db| {
+                authority::check_history(db, history)?;
+                if plan.write() != &Write::Release {
+                    return Err(StoreError::InvalidPlan);
+                }
+                let task = plan.expected().ok_or(StoreError::InvalidPlan)?;
+                if !can_dispatch(db)? || !lifecycle::drained(db, task)? {
+                    return Ok(false);
+                }
+                commit::observe(db, &plan)?;
+                let owner = task.execution();
+                if db.execute(
+                    "DELETE FROM claims WHERE execution_id=?1 AND task_id=?2 AND output_id=?3",
+                    [
+                        owner.id.get(),
+                        owner.task.get(),
+                        task.download().output.get(),
+                    ],
+                )? != 1
+                {
+                    return Err(StoreError::Corrupt);
+                }
+                Ok(true)
+            })
+            .map_err(Into::into)
+    }
+
     fn recovery_page(
         &self,
         history: History,

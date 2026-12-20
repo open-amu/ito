@@ -3,7 +3,8 @@
 use ito_contracts::fake;
 use ito_domain::{Binding, BindingId, OutputId};
 use ito_ports::{
-    driver::{DriverSession, LiveWriter, ProfileInventory, RecoverySurvey},
+    recovery::{LiveWriter, ProfileInventory, RecoverySurvey},
+    session::DriverSession,
     store::History,
 };
 

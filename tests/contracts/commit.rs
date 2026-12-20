@@ -4,7 +4,7 @@ use ito_contracts::{Client, Database, Host, Totals};
 use ito_engine::plan_create;
 use ito_ports::{
     acceptance::{AcceptanceStore, Admission, Assignment, Command, EngineService, Request},
-    driver::CreateEvidence::OutcomeUnknown,
+    delivery::CreateEvidence::OutcomeUnknown,
     store::{CommitPlan, StoreFailure},
 };
 use ito_sqlite::StoreError;

@@ -1,6 +1,6 @@
 //! Map an already checked plan to durable facts in the caller's write transaction.
 
-mod delivery;
+mod apply;
 mod evidence;
 mod history;
 mod inventory;
@@ -34,7 +34,7 @@ pub(crate) fn apply(db: &Connection, plan: &CommitPlan, sequence: i64) -> Result
         )?)?;
     }
     update(db, previous, next, write, sequence)?;
-    delivery::apply(db, previous, next, write, sequence)?;
+    apply::outbox(db, previous, next, write, sequence)?;
     pause::apply(db, write, next)?;
     inventory::register(db, plan)?;
     for target in plan.stop_targets() {

@@ -5,10 +5,9 @@ use ito_contracts::{Client, Database, Host, fake};
 use ito_domain::Desired;
 use ito_ports::{
     acceptance::EngineService,
-    driver::LiveWriter,
-    lifecycle::{LifecycleDriver, LifecycleStore, Pending, Progress, Proposal},
+    control::{ControlDriver, ControlStore, Pending, Progress, Proposal},
+    recovery::LiveWriter,
 };
-use ito_runtime::{Dispatcher, lifecycle::drive};
 
 use super::{Writer, check_writers, start};
 
@@ -29,7 +28,7 @@ fn change(
     };
     host.service.submit(command).expect("control intent");
     assert_eq!(
-        drive(host.store.as_ref(), host.history, live.binding, writer),
+        host.controls.drive(live.binding, writer),
         Ok(Progress::Applied)
     );
     assert_eq!(
@@ -56,7 +55,6 @@ fn restored_intent_is_reconciled_against_each_writers_actual_pause_state() {
 
     let restored = backup.restore();
     let client = restored.client(1);
-    let worker = Dispatcher::new(restored.store.clone(), restored.history);
     let current = [
         first,
         LiveWriter {
@@ -70,7 +68,12 @@ fn restored_intent_is_reconciled_against_each_writers_actual_pause_state() {
         assert!(task.frozen_after_restore());
         assert_eq!(task.writers().binding_paused(live.binding), None);
     }
-    assert!(worker.verify_restore(&writer).expect("fresh driver facts"));
+    assert!(
+        restored
+            .recovery
+            .verify_restore(&writer)
+            .expect("fresh driver facts")
+    );
     // Reopening must preserve the independently observed facts before
     // any control has had an opportunity to make the intent true again.
     let epoch = restored.history.epoch;
@@ -85,14 +88,7 @@ fn restored_intent_is_reconciled_against_each_writers_actual_pause_state() {
             Some(live.paused)
         );
         assert_eq!(task.writers().all_paused(), live.paused);
-        let step = || {
-            drive(
-                restored.store.as_ref(),
-                restored.history,
-                live.binding,
-                &writer,
-            )
-        };
+        let step = || restored.controls.drive(live.binding, &writer);
         assert_eq!(step(), Ok(Progress::Applied));
         assert_eq!(step(), Ok(Progress::Idle));
         assert_eq!(
@@ -157,17 +153,16 @@ fn inspecting_an_inherited_pause_cannot_overwrite_a_later_survey() {
 
         let restored = backup.restore();
         let client = restored.client(1);
-        let worker = Dispatcher::new(restored.store.clone(), restored.history);
         let pending = || {
             restored
                 .store
-                .lifecycle(restored.history, live.binding)
+                .control_snapshot(restored.history, live.binding)
                 .expect("control")
                 .pending
         };
         assert_eq!(pending(), Some(Pending::Inspect(action)));
         let delayed = writer.inspect_control(action);
-        assert!(worker.verify_restore(&writer).expect("survey"));
+        assert!(restored.recovery.verify_restore(&writer).expect("survey"));
         assert_eq!(pending(), None);
         let verified = restored.snapshot(client.scope, id);
         assert_eq!(verified.writers().all_paused(), !later_resume);
@@ -178,14 +173,7 @@ fn inspecting_an_inherited_pause_cannot_overwrite_a_later_survey() {
             Ok(Progress::Idle)
         );
         assert_eq!(restored.snapshot(client.scope, id), verified);
-        let step = || {
-            drive(
-                restored.store.as_ref(),
-                restored.history,
-                live.binding,
-                &writer,
-            )
-        };
+        let step = || restored.controls.drive(live.binding, &writer);
         if later_resume {
             assert_eq!(step(), Ok(Progress::Applied));
         }

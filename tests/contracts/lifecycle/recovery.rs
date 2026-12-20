@@ -5,12 +5,10 @@ use std::{cell::Cell, num::NonZeroU16};
 use super::{commit::abort_control_updates, *};
 use ito_domain::{CreateAttempt, Download};
 use ito_ports::{
-    driver::{CreateDriver, InventoryRetry},
+    delivery::{CreateDriver, InventoryRetry},
     store::StoreFailure,
 };
-use ito_runtime::{
-    DeliveryError, Dispatcher, lifecycle::retry_inspection, recovery::RecoveryState,
-};
+use ito_runtime::{RecoveryState, WorkerError};
 
 impl<F> CreateDriver for Driver<F> {
     fn create(&self, _: CreateAttempt, _: Download) -> CreateEvidence {
@@ -29,8 +27,7 @@ fn a_recovery_page_preserves_every_failed_stop_key_for_the_same_task() {
         id: BindingId::new(10).expect("other writer"),
         ..first
     };
-    let dispatcher = Dispatcher::new(host.store.clone(), host.history);
-    dispatcher
+    host.delivery
         .observe(CreateEvidence::Bound(second))
         .expect("conflict");
     remove(&host, client, first);
@@ -50,8 +47,8 @@ fn a_recovery_page_preserves_every_failed_stop_key_for_the_same_task() {
         },
     };
     let recover = || {
-        dispatcher
-            .recover_page(None, NonZeroU16::MIN, |_| Some(&driver))
+        host.recovery
+            .recover_page(None, NonZeroU16::MIN, &driver)
             .expect("page")
     };
     let page = recover();
@@ -62,7 +59,7 @@ fn a_recovery_page_preserves_every_failed_stop_key_for_the_same_task() {
         .execute_batch("DROP TRIGGER abort_control")
         .expect("repair");
     for (error, binding) in errors.iter().zip([first, second]) {
-        let DeliveryError::RetryInspection {
+        let WorkerError::RetryInspection {
             action,
             cause: StoreFailure::Unavailable,
         } = *error
@@ -70,7 +67,9 @@ fn a_recovery_page_preserves_every_failed_stop_key_for_the_same_task() {
             panic!("expected an actionable inspection failure");
         };
         assert_eq!(action.binding, binding);
-        retry_inspection(host.store.as_ref(), host.history, action).expect("restore lookup");
+        host.controls
+            .retry_inspection(action)
+            .expect("restore lookup");
     }
     assert_eq!(recover()[0].state, Ok(RecoveryState::Frozen));
     assert_eq!((sent.get(), polls.get()), (2, 2));

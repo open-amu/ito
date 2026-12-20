@@ -2,15 +2,12 @@
 
 use ito_domain::{Attempt, CreateAttempt, NonExecutionProof, Task, TaskId};
 use ito_ports::{
-    delivery::{DeliverySnapshot, DeliveryStore},
-    driver::CreateEvidence,
-    store::{CommitPlan, History, StoreFailure, Write},
+    delivery::{CreateEvidence, DeliverySnapshot, DeliveryStore},
+    store::{CommitPlan, History, StoreFailure},
 };
 use rusqlite::params;
 
-use crate::{
-    InventoryTicket, SqliteStore, StoreError, authority, commit, lifecycle, projection, recovery,
-};
+use crate::{InventoryTicket, SqliteStore, authority, commit, projection, recovery};
 
 // A restored Ready snapshot may have dispatched again in a lost history.
 // Never allocate from a previous epoch's range for an inherited execution.
@@ -29,7 +26,7 @@ fn next_attempt(task: &Task, history: History) -> Option<Attempt> {
 impl DeliveryStore for SqliteStore {
     type Ticket = InventoryTicket;
 
-    fn delivery(
+    fn delivery_snapshot(
         &self,
         history: History,
         task: TaskId,
@@ -138,35 +135,6 @@ impl DeliveryStore for SqliteStore {
                     ],
                 )?;
                 Ok(())
-            })
-            .map_err(Into::into)
-    }
-
-    fn release_claim(&self, history: History, plan: CommitPlan) -> Result<bool, StoreFailure> {
-        self.writer
-            .transact(move |db| {
-                authority::check_history(db, history)?;
-                if plan.write() != &Write::Release {
-                    return Err(StoreError::InvalidPlan);
-                }
-                let task = plan.expected().ok_or(StoreError::InvalidPlan)?;
-                if !recovery::can_dispatch(db)? || !lifecycle::drained(db, task)? {
-                    return Ok(false);
-                }
-                commit::observe(db, &plan)?;
-                let owner = task.execution();
-                if db.execute(
-                    "DELETE FROM claims WHERE execution_id=?1 AND task_id=?2 AND output_id=?3",
-                    [
-                        owner.id.get(),
-                        owner.task.get(),
-                        task.download().output.get(),
-                    ],
-                )? != 1
-                {
-                    return Err(StoreError::Corrupt);
-                }
-                Ok(true)
             })
             .map_err(Into::into)
     }
