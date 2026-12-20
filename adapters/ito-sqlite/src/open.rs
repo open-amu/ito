@@ -1,8 +1,8 @@
 //! Open an existing store, create one explicitly, or activate an isolated backup.
 
+mod activate_backup;
 mod backup;
 mod file;
-mod recovery;
 mod schema;
 
 use std::path::Path;

@@ -1,5 +1,6 @@
 //! Opening a store, validating its format, upgrading it and activating backups.
 
+mod catalog;
 mod files;
 mod fixtures;
 mod restore;

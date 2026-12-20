@@ -1,3 +1,5 @@
+//! Validate the database file and its sidecars before opening or initializing SQLite.
+
 use std::{
     fs::OpenOptions,
     io::ErrorKind,

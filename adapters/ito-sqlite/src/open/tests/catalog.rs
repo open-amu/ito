@@ -1,0 +1,137 @@
+//! Keep published formats independent of the production catalog. A new
+//! migration must be registered exactly once and retain earlier safeguards.
+
+use std::path::Path;
+
+use super::{create_mode, existing_mode, fixtures};
+use crate::open::{schema, writer};
+use crate::{Result, StoreError};
+
+#[test]
+fn versions_are_contiguous_and_execute_every_pinned_script_in_order() -> Result<()> {
+    let root = Path::new(env!("CARGO_MANIFEST_DIR"));
+    let mut pinned = include_str!("../../../migrations.sha256").lines();
+    let mut latest = 0;
+    for (version, scripts) in schema::registered() {
+        assert_eq!(version, latest + 1);
+        assert!(!scripts.is_empty(), "empty schema v{version}");
+        for script in scripts {
+            let (_, path) = pinned
+                .next()
+                .expect("unexpected extra script")
+                .split_once("  ")
+                .expect("checksum and file name");
+            let sql = std::fs::read_to_string(root.join(path))?;
+            assert_eq!(*script, sql, "expected {path} in v{version}");
+        }
+        latest = version;
+    }
+    assert_eq!(latest, schema::CURRENT);
+    assert_eq!(pinned.next(), None, "migration missing from catalog");
+    Ok(())
+}
+
+#[test]
+fn historical_references_require_objects_from_their_own_version() -> Result<()> {
+    let dir = tempfile::tempdir()?;
+    let root = dir.path();
+    for (db, damage) in [
+        (
+            fixtures::v1_request_window(&root.join("v1"))?,
+            "DROP INDEX one_create",
+        ),
+        (
+            fixtures::v2_writer_history(&root.join("v2"))?,
+            "DROP TABLE writer_build",
+        ),
+        (
+            fixtures::v3_pending_reservation(&root.join("v3"))?,
+            "DROP TRIGGER guard_dispatch_revision",
+        ),
+        (
+            fixtures::v4_accepted_creation(&root.join("v4"))?,
+            "DROP INDEX reservation_output",
+        ),
+    ] {
+        let version = schema::version(&db, false)?;
+        schema::check_objects(&db, version)?;
+        db.execute_batch(damage)?;
+        assert!(
+            matches!(
+                schema::check_objects(&db, version),
+                Err(StoreError::UnsupportedFormat)
+            ),
+            "v{version} accepted {damage}"
+        );
+    }
+    Ok(())
+}
+
+#[test]
+fn an_upgrade_rechecks_legacy_history_under_the_write_lock() -> Result<()> {
+    let dir = tempfile::tempdir()?;
+    let mut db = fixtures::v2_writer_history(&dir.path().join("v2"))?;
+    let version = schema::inspect(&db, existing_mode())?;
+    schema::check_objects(&db, version)?;
+
+    // The identity and user_version still match the earlier preflight, but a
+    // restored history with tasks can no longer prove unambiguous identifiers.
+    db.execute_batch(
+        "INSERT INTO store_epochs VALUES (8,NULL,'created');
+         UPDATE store_epochs SET previous_epoch=8,reason='restored' WHERE store_epoch=11;",
+    )?;
+    let tx = db.transaction()?;
+    assert!(matches!(
+        schema::activate(&tx, existing_mode(), version),
+        Err(StoreError::AmbiguousHistory)
+    ));
+    assert_eq!(schema::version(&tx, false)?, version);
+    assert!(
+        !tx.prepare("SELECT 1 FROM sqlite_schema WHERE name='identity_sequence'")?
+            .exists([])?
+    );
+    Ok(())
+}
+
+#[test]
+fn allocator_validation_covers_every_format_that_uses_epoch_ranges() -> Result<()> {
+    let dir = tempfile::tempdir()?;
+    let root = dir.path();
+    let current = root.join("current");
+    fixtures::v4_accepted_creation(&current)?;
+    for db in [
+        fixtures::v3_pending_reservation(&root.join("v3"))?,
+        fixtures::v4_accepted_creation(&root.join("v4"))?,
+        writer(&current, existing_mode())?,
+    ] {
+        let version = schema::version(&db, false)?;
+        db.execute("UPDATE identity_sequence SET serial=0", [])?;
+        assert!(
+            matches!(
+                schema::check_objects(&db, version),
+                Err(StoreError::Corrupt)
+            ),
+            "v{version} accepted a sequence behind issued identities"
+        );
+    }
+    Ok(())
+}
+
+#[test]
+fn epoch_history_is_seeded_once_for_creation_and_upgrade() -> Result<()> {
+    let dir = tempfile::tempdir()?;
+    for (mode, reason) in [(create_mode(), "created"), (existing_mode(), "upgraded")] {
+        let path = dir.path().join(reason);
+        if mode == existing_mode() {
+            fixtures::v1_request_window(&path)?;
+        }
+        drop(writer(&path, mode)?);
+        let reopened = writer(&path, existing_mode())?;
+        let epochs: Vec<String> = reopened
+            .prepare("SELECT reason FROM store_epochs")?
+            .query_map([], |row| row.get(0))?
+            .collect::<rusqlite::Result<_>>()?;
+        assert_eq!(epochs, [reason]);
+    }
+    Ok(())
+}
