@@ -51,3 +51,37 @@ pub(crate) fn binding() -> Binding {
 pub(crate) fn dispatched() -> Task {
     ready().dispatch(binding().attempt).expect("ready")
 }
+
+// Exercise both intent commands against the same live delivery histories.
+pub(crate) fn live_tasks() -> [Task; 7] {
+    use ito_domain::{CreateOutcome, CreateRejection, RejectionCode};
+
+    let writer = binding();
+    let sent = dispatched();
+    let uncertain = sent.mark_uncertain(writer.attempt).expect("lost reply");
+    let bound = sent.bind(writer).expect("binding").0;
+    let rejected = sent
+        .reject_create(CreateRejection {
+            attempt: writer.attempt,
+            reason: RejectionCode::new(5).expect("reason"),
+        })
+        .expect("rejected");
+    let conflict = bound
+        .compare_create_outcome(
+            writer.attempt,
+            CreateOutcome::Bound(BindingId::new(43).expect("another writer")),
+        )
+        .expect("same attempt")
+        .expect("conflicting writers")
+        .0;
+    let inherited = ready().freeze_after_restore().expect("backup hold");
+    [
+        ready(),
+        sent,
+        uncertain,
+        bound,
+        rejected,
+        conflict,
+        inherited,
+    ]
+}
