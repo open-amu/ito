@@ -2,6 +2,7 @@
 //! snapshot. Every loser must be discarded and recomputed against the winner.
 
 mod outcomes;
+mod quarantine;
 mod scenario;
 
 use ito_domain::{BindingAction, Creation, Desired, Removal, TransitionError};

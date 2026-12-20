@@ -53,7 +53,7 @@ impl Task {
         };
         Ok(Self {
             creation,
-            last_unapplied: Some(attempt.number),
+            last_unapplied: Some((attempt.number, evidence.proof)),
             ..self.next_revision()?
         })
     }

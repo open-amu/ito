@@ -3,6 +3,7 @@
 mod create;
 mod error;
 mod outcome;
+mod quarantine;
 mod remove;
 
 use crate::{
@@ -13,6 +14,7 @@ use crate::{
 pub use create::{BindingAction, Creation};
 pub use error::TransitionError;
 pub use outcome::{CreateRejection, NonExecution, NonExecutionProof};
+pub use quarantine::CreateOutcome;
 pub use remove::Removal;
 
 /// Immutable business inputs for a managed download.
@@ -59,8 +61,8 @@ pub struct Task {
     revision: Revision,
     desired: Desired,
     creation: Creation,
-    // A return to Ready must never erase the delivery number already used.
-    last_unapplied: Option<Attempt>,
+    // Returning to Ready must preserve the attempt and its proof in case a writer appears.
+    last_unapplied: Option<(Attempt, NonExecutionProof)>,
 }
 
 impl Task {

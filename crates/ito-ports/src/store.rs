@@ -53,6 +53,9 @@ pub enum Write {
     Reject(CreateRejection),
     /// Save proof and retire the lookup. The next snapshot determines eligibility.
     NotApplied(NonExecution),
+    /// Persist both outcomes from the quarantined snapshot, block delivery,
+    /// retain the claim and upsert a read-only inventory for this attempt.
+    Quarantine(CreateAttempt),
 }
 
 impl Write {
@@ -60,9 +63,9 @@ impl Write {
     /// order and must never enqueue two independent lookups for the same attempt.
     pub fn reconciliation_key(self) -> Option<CreateAttempt> {
         match self {
-            Self::Remove(_, Removal::Reconcile(attempt)) | Self::Reconcile(attempt) => {
-                Some(attempt)
-            }
+            Self::Remove(_, Removal::Reconcile(attempt))
+            | Self::Reconcile(attempt)
+            | Self::Quarantine(attempt) => Some(attempt),
             Self::Create(_)
             | Self::Remove(
                 _,

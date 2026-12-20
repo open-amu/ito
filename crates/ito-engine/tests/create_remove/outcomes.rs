@@ -5,7 +5,7 @@ use ito_domain::{
     Attempt, CreateAttempt, CreateRejection, Creation, Desired, NonExecution, NonExecutionProof,
     RejectionCode, Removal, TransitionError,
 };
-use ito_engine::{PlanError, plan_dispatch, plan_remove, reconcile_create};
+use ito_engine::{plan_dispatch, plan_remove, reconcile_create};
 use ito_ports::{
     driver::CreateEvidence::{Bound, NotApplied, OutcomeUnknown, Rejected},
     store::{Claim, Write},
@@ -38,8 +38,8 @@ fn rejection_closes_the_action_even_if_the_intent_was_already_removed() {
             Ok(None)
         );
         assert_eq!(
-            reconcile_create(rejected, Bound(case.binding)),
-            Err(PlanError::ConflictingOutcome)
+            observe(rejected, Bound(case.binding)).write(),
+            Write::Quarantine(attempt)
         );
 
         let retry = CreateAttempt {
@@ -131,8 +131,8 @@ fn removal_and_proven_non_execution_supersede_the_create_in_either_order() {
     assert_eq!(late.write().reconciliation_key(), None);
     assert_eq!(reconcile_create(late.next(), evidence), Ok(None));
     assert_eq!(
-        reconcile_create(late.next(), Bound(case.binding)),
-        Err(PlanError::ConflictingOutcome)
+        observe(late.next(), Bound(case.binding)).write(),
+        Write::Quarantine(attempt)
     );
     assert_eq!(
         late.next().dispatch(attempt),

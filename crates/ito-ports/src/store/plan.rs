@@ -1,6 +1,8 @@
 use super::{Claim, Write};
 use crate::service::{Assignment, Create, Remove};
-use ito_domain::{Binding, CreateAttempt, CreateRejection, NonExecution, Task, TransitionError};
+use ito_domain::{
+    Binding, CreateAttempt, CreateOutcome, CreateRejection, NonExecution, Task, TransitionError,
+};
 
 /// A checked transition paired with the exact snapshot used to compute it.
 ///
@@ -91,6 +93,17 @@ impl CommitPlan {
     pub fn not_applied(current: &Task, evidence: NonExecution) -> Result<Self, TransitionError> {
         let next = current.confirm_non_execution(evidence)?;
         Ok(Self::update(current, next, Write::NotApplied(evidence)))
+    }
+
+    /// Atomically quarantine conflicting results. Corroboration needs no write.
+    pub fn compare_create_outcome(
+        current: &Task,
+        attempt: CreateAttempt,
+        observed: CreateOutcome,
+    ) -> Result<Option<Self>, TransitionError> {
+        Ok(current
+            .compare_create_outcome(attempt, observed)?
+            .map(|next| Self::update(current, next, Write::Quarantine(attempt))))
     }
 
     fn update(current: &Task, next: Task, write: Write) -> Self {

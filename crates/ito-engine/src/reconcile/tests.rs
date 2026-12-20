@@ -1,8 +1,8 @@
 use super::*;
 use crate::fixtures::{REMOVE, binding, dispatched, ready};
 use ito_domain::{
-    Attempt, Binding, BindingAction, BindingId, CreateRejection, ExecutionId, Generation,
-    InstanceEpoch, InstanceId, NonExecution, NonExecutionProof, RejectionCode, TaskId,
+    Attempt, Binding, BindingAction, BindingId, CreateOutcome, CreateRejection, ExecutionId,
+    Generation, InstanceEpoch, InstanceId, NonExecution, NonExecutionProof, RejectionCode, TaskId,
 };
 use ito_ports::store::Write;
 
@@ -41,9 +41,17 @@ fn a_timeout_can_neither_reopen_creation_nor_undo_a_confirmed_binding() {
 
     let mut other = evidence;
     other.id = BindingId::new(77).expect("conflicting binding");
+    let quarantine = reconcile_create(recorded.next(), CreateEvidence::Bound(other))
+        .expect("same attempt")
+        .expect("binding conflict");
+    assert_eq!(quarantine.write(), Write::Quarantine(other.attempt));
     assert_eq!(
-        reconcile_create(recorded.next(), CreateEvidence::Bound(other)),
-        Err(PlanError::ConflictingBinding)
+        quarantine.next().creation(),
+        Creation::Quarantined {
+            attempt: other.attempt.number,
+            recorded: CreateOutcome::Bound(evidence.id),
+            observed: CreateOutcome::Bound(other.id),
+        }
     );
 }
 

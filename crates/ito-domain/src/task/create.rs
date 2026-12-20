@@ -1,4 +1,4 @@
-use super::{Desired, Task, TransitionError};
+use super::{CreateOutcome, Desired, Task, TransitionError};
 use crate::{Attempt, Binding, BindingId, CreateAttempt, RejectionCode};
 
 /// Known facts about the create action, independent of the desired state.
@@ -16,6 +16,15 @@ pub enum Creation {
     Rejected(Attempt, RejectionCode),
     /// Removal invalidated a pending or provably unexecuted create.
     Superseded,
+    /// Incompatible evidence requires a read-only inventory before any new writer.
+    Quarantined {
+        /// Delivery to which both results belong.
+        attempt: Attempt,
+        /// The result accepted before the inconsistency was detected.
+        recorded: CreateOutcome,
+        /// The contradictory result. Neither result is safe to discard.
+        observed: CreateOutcome,
+    },
 }
 
 /// What must happen to a newly verified binding under the current intent.
@@ -31,7 +40,8 @@ impl Task {
     /// Highest delivery number used, retained even after proof of non-execution.
     pub fn last_attempt(&self) -> Option<Attempt> {
         match self.creation {
-            Creation::Ready | Creation::Superseded => self.last_unapplied,
+            Creation::Ready | Creation::Superseded => self.last_unapplied.map(|(n, _)| n),
+            Creation::Quarantined { attempt, .. } => Some(attempt),
             Creation::Dispatching(n)
             | Creation::Uncertain(n)
             | Creation::Bound(n, _)

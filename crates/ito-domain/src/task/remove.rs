@@ -44,12 +44,14 @@ impl Task {
                 next.creation = Creation::Superseded;
                 Removal::SupersedeCreate
             }
-            Creation::Dispatching(number) | Creation::Uncertain(number) => {
-                Removal::Reconcile(CreateAttempt {
-                    execution: self.execution,
-                    number,
-                })
-            }
+            Creation::Dispatching(number)
+            | Creation::Uncertain(number)
+            | Creation::Quarantined {
+                attempt: number, ..
+            } => Removal::Reconcile(CreateAttempt {
+                execution: self.execution,
+                number,
+            }),
             Creation::Bound(_, id) => Removal::Stop(id),
             Creation::Rejected(..) => Removal::NoPendingCreate,
             Creation::Superseded => return Err(TransitionError::AlreadyRemoved),

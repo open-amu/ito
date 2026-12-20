@@ -1,14 +1,13 @@
-use ito_domain::{Creation, Task, TransitionError};
+use ito_domain::{CreateOutcome, Creation, Task, TransitionError};
 use ito_ports::{driver::CreateEvidence, store::CommitPlan};
 
 use crate::PlanError;
 
 /// Reconcile a live response or an inventory result against the latest intent.
 ///
-/// `Ok(None)` means no new fact (duplicate, or timeout after confirmation).
-/// Mismatches must be retained separately for investigation. Quarantine
-/// conflicting outcomes before allowing another dispatch, even for a ready
-/// task. An error cannot advance the projection or release the reservation.
+/// `Ok(None)` leaves an existing decision intact. Incompatible accounts of a
+/// writer produce a quarantine plan, with the same commit guards as any other
+/// transition. Evidence from a different execution or attempt cannot change it.
 pub fn reconcile_create(
     current: &Task,
     evidence: CreateEvidence,
@@ -21,29 +20,27 @@ pub fn reconcile_create(
         return Err(TransitionError::UnexpectedAttempt.into());
     }
 
-    let plan = match (current.creation(), evidence) {
-        (Creation::Dispatching(_), OutcomeUnknown(_)) => CommitPlan::uncertain(current, attempt)?,
+    let observed = match (current.creation(), evidence) {
+        (Creation::Dispatching(_), OutcomeUnknown(_)) => {
+            return Ok(Some(CommitPlan::uncertain(current, attempt)?));
+        }
         (_, OutcomeUnknown(_)) => return Ok(None),
-
         (Creation::Dispatching(_) | Creation::Uncertain(_), Bound(binding)) => {
-            CommitPlan::bind(current, binding)?
+            return Ok(Some(CommitPlan::bind(current, binding)?));
         }
         (Creation::Dispatching(_) | Creation::Uncertain(_), Rejected(rejection)) => {
-            CommitPlan::reject(current, rejection)?
+            return Ok(Some(CommitPlan::reject(current, rejection)?));
         }
-        (Creation::Uncertain(_), NotApplied(proof)) => CommitPlan::not_applied(current, proof)?,
-        (Creation::Dispatching(_), NotApplied(_)) => {
-            return Err(TransitionError::UnexpectedAttempt.into());
+        (Creation::Dispatching(_) | Creation::Uncertain(_), NotApplied(proof)) => {
+            return Ok(Some(CommitPlan::not_applied(current, proof)?));
         }
-
-        (Creation::Bound(_, id), Bound(binding)) if binding.id == id => return Ok(None),
-        (Creation::Bound(..), Bound(_)) => return Err(PlanError::ConflictingBinding),
-        (Creation::Rejected(_, code), Rejected(r)) if code == r.reason => return Ok(None),
-        // A ready or superseded task with a matching attempt already retired it.
-        (Creation::Ready | Creation::Superseded, NotApplied(_)) => return Ok(None),
-        _ => return Err(PlanError::ConflictingOutcome),
+        (_, Bound(binding)) => CreateOutcome::Bound(binding.id),
+        (_, Rejected(rejection)) => CreateOutcome::Rejected(rejection.reason),
+        (_, NotApplied(evidence)) => CreateOutcome::NotApplied(evidence.proof),
     };
-    Ok(Some(plan))
+    Ok(CommitPlan::compare_create_outcome(
+        current, attempt, observed,
+    )?)
 }
 
 #[cfg(test)]
