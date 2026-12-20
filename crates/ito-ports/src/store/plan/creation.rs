@@ -50,7 +50,9 @@ impl CommitPlan {
     ) -> Result<Option<Self>, TransitionError> {
         Ok(current
             .compare_create_outcome(attempt, observed)?
-            .map(|(next, action)| Self::update(current, next, Write::Quarantine(action))))
+            .map(|(next, action)| {
+                Self::update(current, next, Write::Quarantine { action, observed })
+            }))
     }
 
     /// Freeze an older writer without losing the latest attempt. The write

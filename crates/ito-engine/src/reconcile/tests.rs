@@ -44,7 +44,7 @@ fn a_timeout_can_neither_reopen_creation_nor_undo_a_confirmed_binding() {
     let quarantine = reconcile_create(recorded.next(), CreateEvidence::Bound(other))
         .expect("same attempt")
         .expect("binding conflict");
-    assert!(matches!(quarantine.write(), Write::Quarantine(_)));
+    assert!(matches!(quarantine.write(), Write::Quarantine { .. }));
     assert_eq!(quarantine.write().reconciliation_key(), Some(other.attempt));
     assert!(quarantine.write().stop_targets().is_empty());
     assert_eq!(

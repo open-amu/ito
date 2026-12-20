@@ -115,7 +115,7 @@ impl CommitPlan {
         {
             return matches!(
                 self.write,
-                Write::Quarantine(_) | Write::HistoricalWriter(..)
+                Write::Quarantine { .. } | Write::HistoricalWriter(..)
             ) && self
                 .next
                 .writers()

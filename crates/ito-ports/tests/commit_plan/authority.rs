@@ -154,3 +154,27 @@ fn privileged_operations_have_disjoint_entry_points() -> Result<(), TransitionEr
     check(&resumed, &[ControlReply], None);
     Ok(())
 }
+
+#[test]
+fn the_incoming_observation_determines_authority_even_after_a_conflict()
+-> Result<(), TransitionError> {
+    let task = snapshot(1);
+    let first = writer(&task);
+    let key = first.attempt;
+    let bound = task.dispatch(key)?.bind(first)?.0;
+    let absent = CreateOutcome::NotApplied(NonExecutionProof::CompleteInventory);
+    let conflict = CommitPlan::compare_create_outcome(&bound, key, absent)?.expect("conflict");
+    check(&conflict, &[Inventory], Some(key));
+
+    // The first pair remains bound vs absent. A newly discovered writer
+    // can still arrive directly and must retain its own stop obligation.
+    let second = BindingId::new(11).expect("additional lifetime");
+    let removed = CommitPlan::remove(conflict.next(), remove(conflict.next()))?;
+    let additional =
+        CommitPlan::compare_create_outcome(removed.next(), key, CreateOutcome::Bound(second))?
+            .expect("additional writer");
+    check(&additional, &[Delivery, Inventory], Some(key));
+    assert_eq!(additional.next().creation(), conflict.next().creation());
+    assert!(additional.stop_targets().eq([first.id, second]));
+    Ok(())
+}

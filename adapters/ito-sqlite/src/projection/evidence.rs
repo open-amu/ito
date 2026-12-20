@@ -1,3 +1,5 @@
+//! Persist normalized create outcomes without losing the first conflict or subsequent writers.
+
 use ito_domain::{
     BindingId, CreateAttempt, CreateOutcome, Creation, NonExecutionProof, RejectionCode, Task,
 };
@@ -10,31 +12,17 @@ pub(super) fn quarantine(
     db: &Connection,
     previous: &Task,
     next: &Task,
+    observed: CreateOutcome,
     sequence: i64,
 ) -> Result<()> {
-    let Creation::Quarantined {
-        attempt, observed, ..
-    } = next.creation()
-    else {
+    let Creation::Quarantined { attempt, .. } = next.creation() else {
         return Err(StoreError::Corrupt);
     };
+    let observation = record(db, next, observed, sequence)?;
+    // Extensions persist their own binding without replacing the first pair.
     if matches!(previous.creation(), Creation::Quarantined { .. }) {
-        // Additional discoveries must never replace the first contradictory pair.
-        let known = previous.writers().quarantined();
-        let writer = next
-            .writers()
-            .quarantined()
-            .iter()
-            .find(|id| {
-                known
-                    .binary_search_by_key(&id.get(), |known| known.get())
-                    .is_err()
-            })
-            .ok_or(StoreError::Corrupt)?;
-        record(db, next, CreateOutcome::Bound(*writer), sequence)?;
         return Ok(());
     }
-    let observation = record(db, next, observed, sequence)?;
     required(db.execute(
         "INSERT INTO quarantines (execution_id, attempt, recorded_id, observed_id)
          SELECT execution_id, attempt, evidence_id, ?3 FROM evidence

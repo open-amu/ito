@@ -38,7 +38,7 @@ fn rejection_closes_the_action_even_if_the_intent_was_already_removed() {
             Ok(None)
         );
         let conflict = observe(rejected, Bound(case.binding));
-        assert!(matches!(conflict.write(), Write::Quarantine(_)));
+        assert!(matches!(conflict.write(), Write::Quarantine { .. }));
         assert_eq!(conflict.write().reconciliation_key(), Some(attempt));
         assert!(conflict.write().stop_targets().is_empty());
 
@@ -131,7 +131,7 @@ fn removal_and_proven_non_execution_supersede_the_create_in_either_order() {
     assert_eq!(late.write().reconciliation_key(), None);
     assert_eq!(reconcile_create(late.next(), evidence), Ok(None));
     let conflict = observe(late.next(), Bound(case.binding));
-    assert!(matches!(conflict.write(), Write::Quarantine(_)));
+    assert!(matches!(conflict.write(), Write::Quarantine { .. }));
     assert_eq!(conflict.write().reconciliation_key(), Some(attempt));
     assert_eq!(conflict.write().stop_targets(), &[case.binding.id]);
     assert_eq!(

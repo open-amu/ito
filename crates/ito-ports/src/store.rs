@@ -4,8 +4,8 @@ mod failure;
 mod plan;
 
 use ito_domain::{
-    Binding, BindingAction, BindingId, CreateAttempt, CreateRejection, Desired, Execution,
-    NonExecution, OutputId, QuarantineAction, Removal, RequestId, Task,
+    Binding, BindingAction, BindingId, CreateAttempt, CreateOutcome, CreateRejection, Desired,
+    Execution, NonExecution, OutputId, QuarantineAction, Removal, RequestId, Task,
 };
 
 pub use crate::identity::{History, ProfileId, StoreEpoch};
@@ -88,7 +88,13 @@ pub enum Write {
     NotApplied(NonExecution),
     /// Persist the conflict and all verified writers, retain the claim and
     /// commit the read-only inventory and any required stops together.
-    Quarantine(QuarantineAction),
+    Quarantine {
+        /// Inventory and stop obligations for this attempt.
+        action: QuarantineAction,
+        /// This observation can differ from the first conflict kept in the
+        /// snapshot. Its provenance determines which entry may commit it.
+        observed: CreateOutcome,
+    },
     /// Corroborate an older delivery's absence proof against durable history
     /// before recording the contradictory writer. Keep the newer action intact.
     HistoricalWriter(Binding, Desired),
@@ -110,7 +116,7 @@ impl Write {
             Self::Bind(BindingAction::Stop(id)) | Self::Remove(_, Removal::Stop(id)) => {
                 core::slice::from_ref(id)
             }
-            Self::Quarantine(action) | Self::Remove(_, Removal::Quarantine(action)) => {
+            Self::Quarantine { action, .. } | Self::Remove(_, Removal::Quarantine(action)) => {
                 action.stop_targets()
             }
             Self::HistoricalWriter(binding, Desired::Removed) => core::slice::from_ref(&binding.id),
@@ -142,7 +148,7 @@ impl Write {
             Self::Remove(_, Removal::Reconcile(attempt)) | Self::Reconcile(attempt) => {
                 Some(*attempt)
             }
-            Self::Quarantine(action) | Self::Remove(_, Removal::Quarantine(action)) => {
+            Self::Quarantine { action, .. } | Self::Remove(_, Removal::Quarantine(action)) => {
                 Some(action.attempt)
             }
             Self::HistoricalWriter(binding, _) => Some(binding.attempt),

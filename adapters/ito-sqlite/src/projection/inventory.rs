@@ -29,7 +29,7 @@ pub(super) fn register(db: &Connection, plan: &CommitPlan) -> Result<()> {
     // Removal alone never wakes a suspended lookup.
     let wake = matches!(
         plan.write(),
-        Write::Reconcile(_) | Write::Quarantine(_) | Write::HistoricalWriter(..)
+        Write::Reconcile(_) | Write::Quarantine { .. } | Write::HistoricalWriter(..)
     );
     for key in plan.reconciliation_keys() {
         required(db.execute(

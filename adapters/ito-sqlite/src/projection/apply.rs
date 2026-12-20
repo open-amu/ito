@@ -48,7 +48,9 @@ pub(super) fn outbox(
             evidence::record(db, next, outcome, sequence)?;
             finish(db, next)
         }
-        Write::Quarantine(_) => evidence::quarantine(db, previous, next, sequence),
+        Write::Quarantine { observed, .. } => {
+            evidence::quarantine(db, previous, next, *observed, sequence)
+        }
         Write::HistoricalWriter(binding, _) => history::record(db, *binding, sequence),
     }
 }

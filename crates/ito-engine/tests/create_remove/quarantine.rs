@@ -71,7 +71,7 @@ fn a_late_writer_invalidates_retry_plans_and_blocks_fresh_dispatch() {
     let quarantine = observe(ready, Bound(case.binding));
     let blocked = quarantine.next();
 
-    assert!(matches!(quarantine.write(), Write::Quarantine(_)));
+    assert!(matches!(quarantine.write(), Write::Quarantine { .. }));
     assert!(quarantine.write().stop_targets().is_empty());
     assert_eq!(quarantine.write().reconciliation_key(), Some(attempt));
     assert_eq!(
@@ -147,7 +147,7 @@ fn a_negative_result_cannot_erase_a_binding_and_removal_preserves_quarantine() {
             }
         );
         let late = observe(removed.next(), event);
-        assert!(matches!(late.write(), Write::Quarantine(_)));
+        assert!(matches!(late.write(), Write::Quarantine { .. }));
         for plan in [&late, &after] {
             assert_eq!(plan.write().reconciliation_key(), Some(attempt));
             assert_eq!(plan.write().stop_targets(), &[case.binding.id]);

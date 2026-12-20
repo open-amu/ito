@@ -131,7 +131,6 @@ fn an_unrelated_ticket_or_a_replanned_stale_absence_cannot_retire_the_create() {
     assert!(!host.recovery.release(id).expect("unverified"));
 }
 
-#[ignore = "Run explicitly to reproduce the unleased transition before the fix"]
 #[test]
 fn a_conflicting_absence_cannot_bypass_the_inventory_lease() {
     use ito_domain::CreateOutcome;

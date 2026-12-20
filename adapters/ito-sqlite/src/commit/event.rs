@@ -27,7 +27,7 @@ pub(super) fn append(db: &Connection, plan: &CommitPlan, seq: i64) -> Result<()>
         Write::Bind(_) => "bound",
         Write::Reject(_) => "rejected",
         Write::NotApplied(_) => "not_applied",
-        Write::Quarantine(_) => "quarantine",
+        Write::Quarantine { .. } => "quarantine",
         Write::HistoricalWriter(..) => "historical_writer",
         Write::RestoreHold => "restore_hold",
         Write::RestoreVerified => "restore_verified",

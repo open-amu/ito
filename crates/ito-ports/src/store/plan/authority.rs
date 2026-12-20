@@ -1,6 +1,6 @@
 //! Route each write through the transaction that can establish its prerequisites.
 
-use ito_domain::CreateAttempt;
+use ito_domain::{CreateAttempt, CreateOutcome};
 
 use super::{CommitPlan, Write};
 
@@ -35,10 +35,22 @@ impl Write {
                 authority == A::Acceptance
             }
             Self::Dispatch(_) | Self::Reconcile(_) => authority == A::Delivery,
-            Self::Bind(_) | Self::Reject(_) | Self::Quarantine(_) | Self::HistoricalWriter(..) => {
+            Self::Bind(_)
+            | Self::Reject(_)
+            | Self::HistoricalWriter(..)
+            | Self::Quarantine {
+                observed: CreateOutcome::Bound(_) | CreateOutcome::Rejected(_),
+                ..
+            } => {
                 matches!(authority, A::Delivery | A::Inventory)
             }
-            Self::NotApplied(_) => authority == A::Inventory,
+            // A negative proof still requires its lease when it conflicts
+            // with a known writer instead of retiring an uncertain call.
+            Self::NotApplied(_)
+            | Self::Quarantine {
+                observed: CreateOutcome::NotApplied(_),
+                ..
+            } => authority == A::Inventory,
             Self::ObservedPause(..) => authority == A::ControlReply,
             Self::RestoreHold => authority == A::BackupActivation,
             Self::RestoreVerified => authority == A::RestoreSurvey,
