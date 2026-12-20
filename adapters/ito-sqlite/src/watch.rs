@@ -11,7 +11,10 @@ use ito_domain::TaskId;
 use ito_ports::{
     acceptance::Scope,
     store::{History, StoreFailure},
-    watch::{Capacity, Filter, Pruned, Retention, Scan, SnapshotRows, WatchStore},
+    watch::{
+        Capacity, Filter, PAGE_ROWS, Pruned, Retention, SNAPSHOT_ROWS, Scan, SnapshotRows,
+        TaskRange, WatchStore,
+    },
 };
 use rusqlite::Connection;
 
@@ -52,7 +55,25 @@ impl WatchStore for SqliteStore {
     fn snapshot(&self, scope: Scope, filter: Filter) -> Result<SnapshotRows, StoreFailure> {
         self.read(|db| {
             authority::check(db, scope)?;
-            read::snapshot(db, scope, filter, time(self.clock.now())?)
+            let (rows, excluded) =
+                read::snapshot(db, scope, filter, time(self.clock.now())?, SNAPSHOT_ROWS)?;
+            if excluded.is_some() {
+                return Err(StoreError::QuotaExceeded);
+            }
+            Ok(rows)
+        })
+        .map_err(Into::into)
+    }
+
+    fn partition(
+        &self,
+        scope: Scope,
+        start: Option<TaskId>,
+    ) -> Result<(SnapshotRows, Option<TaskId>), StoreFailure> {
+        self.read(|db| {
+            authority::check(db, scope)?;
+            let filter = Filter::Range(TaskRange::new(start, None).ok_or(StoreError::OutOfRange)?);
+            read::snapshot(db, scope, filter, time(self.clock.now())?, PAGE_ROWS)
         })
         .map_err(Into::into)
     }

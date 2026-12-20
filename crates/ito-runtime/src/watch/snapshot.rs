@@ -5,7 +5,7 @@ use std::num::NonZeroU16;
 use ito_ports::{
     acceptance::Scope,
     store::StoreFailure,
-    watch::{Filter, Projection, SNAPSHOT_ROWS, Slot, SnapshotRows, WatchStore},
+    watch::{Filter, PAGE_ROWS, Projection, SNAPSHOT_ROWS, Slot, SnapshotRows, WatchStore},
 };
 
 use super::{Cursor, View, closed};
@@ -66,7 +66,7 @@ impl<'a, S: WatchStore> Snapshot<'a, S> {
         Ok(())
     }
 
-    /// Return the next immutable slice, or an empty slice when complete.
+    /// Return up to [`PAGE_ROWS`] immutable rows, or an empty slice when complete.
     /// Copy or apply the page before requesting another. Discard partial
     /// results on error and acquire a fresh authorized snapshot.
     pub fn next_page(
@@ -81,7 +81,7 @@ impl<'a, S: WatchStore> Snapshot<'a, S> {
         let open = self.open.as_mut().ok_or_else(closed)?;
         let start = open.offset;
         let end = start
-            .checked_add(usize::from(limit.get()))
+            .checked_add(usize::from(limit.get().min(PAGE_ROWS)))
             .ok_or(StoreFailure::OutOfRange)?;
         open.offset = end.min(open.rows.len());
         Ok(&open.rows[start..open.offset])

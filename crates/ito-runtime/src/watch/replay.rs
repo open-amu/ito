@@ -58,7 +58,9 @@ impl Cursor {
         Ok(())
     }
 
-    pub(super) fn filter(self) -> Filter {
+    /// Exact selection bound to this position. An independently replayed
+    /// range retains its original boundaries even as new tasks arrive.
+    pub fn filter(self) -> Filter {
         self.filter
     }
 }

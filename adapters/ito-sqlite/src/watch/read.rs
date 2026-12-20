@@ -1,11 +1,11 @@
-//! Bound work by examined rows before filtering. Every page is a short read transaction.
+//! A snapshot captures its rows, optional range boundary and high water in one transaction.
 
 use std::num::{NonZeroU16, NonZeroU64};
 
 use ito_domain::TaskId;
 use ito_ports::{
     acceptance::Scope,
-    watch::{Filter, Projection, SCAN_ROWS, SNAPSHOT_ROWS, Scan, SnapshotRows},
+    watch::{Filter, Projection, SCAN_ROWS, Scan, SnapshotRows},
 };
 use rusqlite::{Connection, params};
 
@@ -33,11 +33,22 @@ pub(super) fn snapshot(
     scope: Scope,
     filter: Filter,
     issued_at: u64,
-) -> Result<SnapshotRows> {
+    limit: u16,
+) -> Result<(SnapshotRows, Option<TaskId>)> {
     let (retained_after, high_water) = bounds(db)?;
     let (first, last) = match filter {
         Filter::All => (1, i64::MAX),
         Filter::Task(task) => (i64::try_from(task.get())?, i64::try_from(task.get())?),
+        Filter::Range(range) => {
+            let first = i64::try_from(range.start().get())?;
+            let last = match range.end() {
+                Some(next) => i64::try_from(next.get())?
+                    .checked_sub(1)
+                    .ok_or(StoreError::OutOfRange)?,
+                None => i64::MAX,
+            };
+            (first, last)
+        }
     };
     let mut query = db.prepare_cached(
         "SELECT t.task_id AS owner,t.updated_seq,e.* FROM operations o JOIN tasks t USING(task_id)
@@ -46,13 +57,17 @@ pub(super) fn snapshot(
          WHERE o.principal_id=?1 AND o.kind='create' AND o.task_id BETWEEN ?2 AND ?3
          ORDER BY o.task_id LIMIT ?4 + 1",
     )?;
-    let mut results = query.query(params![scope.principal.get(), first, last, SNAPSHOT_ROWS])?;
+    let mut results = query.query(params![scope.principal.get(), first, last, limit])?;
     let mut rows = Vec::new();
+    let mut excluded = None;
     while let Some(row) = results.next()? {
-        if rows.len() == usize::from(SNAPSHOT_ROWS) {
-            return Err(StoreError::QuotaExceeded);
-        }
         let task_id = TaskId::new(row.get(0)?).ok_or(StoreError::Corrupt)?;
+        // Split at a visible ID, never at a guessed successor. Allocations
+        // can commit out of order and restored histories have large gaps.
+        if rows.len() == usize::from(limit) {
+            excluded = Some(task_id);
+            break;
+        }
         let sequence = NonZeroU64::new(row.get(1)?).ok_or(StoreError::Corrupt)?;
         if sequence.get() > high_water {
             return Err(StoreError::Corrupt);
@@ -67,11 +82,12 @@ pub(super) fn snapshot(
         };
         rows.push(head);
     }
-    Ok(SnapshotRows {
+    let snapshot = SnapshotRows {
         rows,
         high_water,
         issued_at,
-    })
+    };
+    Ok((snapshot, excluded))
 }
 
 pub(super) fn scan(

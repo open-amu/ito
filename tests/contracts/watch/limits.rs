@@ -104,20 +104,45 @@ fn closing_cancelling_and_dropping_handles_returns_their_reservations() {
 }
 
 #[test]
-fn oversized_snapshots_require_a_narrower_filter_and_capped_scans_resume_after_each_prune_pass() {
-    use ito_ports::watch::{Retention, SCAN_ROWS, SNAPSHOT_ROWS};
+fn a_multi_page_snapshot_retains_one_watermark_as_writes_continue_and_the_log_is_pruned() {
+    use ito_ports::watch::{Retention, SCAN_ROWS};
     let (db, host, client) = setup();
     let scope = client.scope;
     let watch = Watch::new(host.store.as_ref());
     let cursor = view(&watch, client).cursor();
     let first = create(&host, client, 1);
-    for request in 2..=u64::from(SNAPSHOT_ROWS) + 1 {
+    for request in 2..=4096 {
         create(&host, client, request);
     }
-    assert_eq!(
-        watch.snapshot(scope, Filter::All).err(),
-        Some(Storage(StoreFailure::QuotaExceeded))
-    );
+    let last = create(&host, client, 4097);
+    let mut snapshot = watch.snapshot(scope, Filter::All).expect("all 4097 rows");
+    let mut local = view(&watch, client);
+    let head = snapshot.next_page(scope, ALL).expect("first page");
+    assert_eq!(head.len(), 4096);
+    assert_eq!(head[0].task, first.task);
+    let removed = host
+        .service
+        .submit(client.remove(4098, last.task, last.control_version))
+        .expect("remove between pages");
+    let tail = snapshot.next_page(scope, ALL).expect("second page");
+    assert_eq!(tail.len(), 1);
+    assert_eq!(tail[0].task, last.task);
+    assert_eq!(tail[0].desired, Desired::Run);
+    assert_eq!(tail[0].revision, last.revision);
+    let position = snapshot.finish(scope).expect("all pages consumed");
+    assert_eq!(position.scanned(), last.sequence.get());
+    assert_eq!(position, local.cursor());
+    let mut changes = watch.subscribe(scope, position, ONE).expect("resume");
+    let batch = changes
+        .next_batch(scope, NOW)
+        .expect("scan")
+        .expect("suffix");
+    assert_eq!(batch.changes().len(), 1);
+    assert_eq!(batch.changes()[0].sequence, removed.sequence);
+    local.apply(batch).expect("apply removal");
+    assert_eq!(local.rows().len(), 4097);
+    assert_eq!(local.rows()[4096].desired, Desired::Removed);
+    assert_eq!(local, view(&watch, client));
     let small = watch
         .snapshot(scope, Filter::Task(first.task))
         .expect("narrow")
@@ -145,5 +170,6 @@ fn oversized_snapshots_require_a_narrower_filter_and_capped_scans_resume_after_e
         previous = pass.retained_after;
     }
     assert_eq!(db.totals().events, 0);
-    assert_eq!(db.totals().receipts, u64::from(SNAPSHOT_ROWS) + 1);
+    assert_eq!(db.totals().receipts, 4098);
+    assert_eq!(local, view(&watch, client));
 }

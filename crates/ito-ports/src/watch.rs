@@ -2,6 +2,7 @@
 //! Samples carry no cursor and cannot change the durable projection.
 
 mod capacity;
+mod filter;
 mod projection;
 
 use alloc::vec::Vec;
@@ -15,10 +16,17 @@ use crate::{
 };
 
 pub use capacity::{Capacity, Slot};
+pub use filter::{Filter, TaskRange};
 pub use projection::{CreationStage, Projection};
 
-/// Upper bound on one materialization. Narrow the filter to fit.
-pub const SNAPSHOT_ROWS: u16 = 4096;
+/// Maximum rows returned at once, also the target size of an independent
+/// task ID partition. Partitions leave room for new tasks during replay.
+pub const PAGE_ROWS: u16 = 4096;
+
+/// One immutable materialization or client replica. A complete view can
+/// span several pages but never more than 1 MiB of public row data.
+pub const SNAPSHOT_ROWS: u16 = 16_384;
+const _: () = assert!(SNAPSHOT_ROWS as usize * size_of::<Projection>() <= 1024 * 1024);
 
 /// One scan bounds rows examined, including invisible events.
 pub const SCAN_ROWS: u16 = 1024;
@@ -26,25 +34,6 @@ pub const SCAN_ROWS: u16 = 1024;
 /// Fixed retention charge per event, including the task revision index.
 /// This bounds logical log size independently of SQLite page fragmentation.
 pub const EVENT_BYTES: u64 = 128;
-
-/// A filter may only narrow the authenticated principal's own tasks.
-#[derive(Clone, Copy, Debug, Eq, PartialEq)]
-pub enum Filter {
-    /// Every visible task, including removal tombstones.
-    All,
-    /// A single task, if visible.
-    Task(TaskId),
-}
-
-impl Filter {
-    /// Check filter membership after verifying ownership.
-    pub fn includes(self, task: TaskId) -> bool {
-        match self {
-            Self::All => true,
-            Self::Task(selected) => selected == task,
-        }
-    }
-}
 
 /// The caller owns these rows after a single short read transaction.
 pub struct SnapshotRows {
@@ -92,6 +81,15 @@ pub trait WatchStore {
     /// Read authorized rows and their high water atomically. Reject the
     /// entire snapshot if its size would exceed [`SNAPSHOT_ROWS`].
     fn snapshot(&self, scope: Scope, filter: Filter) -> Result<SnapshotRows, StoreFailure>;
+
+    /// Read at most [`PAGE_ROWS`] visible tasks starting at the inclusive
+    /// lower bound. Return the first excluded visible ID, if any, from
+    /// the same transaction. The unbounded tail also covers future IDs.
+    fn partition(
+        &self,
+        scope: Scope,
+        start: Option<TaskId>,
+    ) -> Result<(SnapshotRows, Option<TaskId>), StoreFailure>;
 
     /// Recheck permission and the retained suffix before returning any
     /// previously materialized data. Return current positive UTC seconds.

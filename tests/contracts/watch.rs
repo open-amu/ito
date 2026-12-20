@@ -4,6 +4,8 @@
 mod access;
 #[path = "watch/limits.rs"]
 mod limits;
+#[path = "watch/partitions.rs"]
+mod partitions;
 #[path = "watch/retention.rs"]
 mod retention;
 #[path = "watch/sample.rs"]

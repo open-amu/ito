@@ -8,10 +8,11 @@ mod subscription;
 
 use std::num::NonZeroU16;
 
+use ito_domain::TaskId;
 use ito_ports::{
     acceptance::Scope,
     store::{History, StoreFailure},
-    watch::{Filter, Pruned, Retention, WatchStore},
+    watch::{Filter, PAGE_ROWS, Pruned, Retention, TaskRange, WatchStore},
 };
 
 use crate::ServiceError;
@@ -37,12 +38,33 @@ impl<'a, S: WatchStore> Watch<'a, S> {
     }
 
     /// Materialize a complete authorized view in a short read transaction.
-    /// Narrow the filter on quota exhaustion. Busy callers should wait for
+    /// Use [`Self::partition`] on quota exhaustion. Busy callers should wait for
     /// another snapshot to finish before retrying.
     pub fn snapshot(&self, scope: Scope, filter: Filter) -> Result<Snapshot<'_, S>, ServiceError> {
         let slot = self.store.watch_capacity().snapshot()?;
         let rows = self.store.snapshot(scope, filter)?;
         Snapshot::new(self.store, slot, scope, filter, rows)
+    }
+
+    /// Start at `None` to discover bounded views without guessing task IDs.
+    /// After finishing each snapshot, pass the [`Filter::Range`] end from
+    /// [`Cursor::filter`] as the next start. Stop at an unbounded end.
+    ///
+    /// Save and replay each range with its own cursor. Separate ranges can
+    /// have different watermarks and cannot form a single atomic snapshot.
+    /// On expiration rebuild the exact range via [`Self::snapshot`].
+    pub fn partition(
+        &self,
+        scope: Scope,
+        start: Option<TaskId>,
+    ) -> Result<Snapshot<'_, S>, ServiceError> {
+        let slot = self.store.watch_capacity().snapshot()?;
+        let (rows, end) = self.store.partition(scope, start)?;
+        let range = TaskRange::new(start, end).ok_or(StoreFailure::Corrupt)?;
+        if rows.rows.len() > usize::from(PAGE_ROWS) {
+            return Err(StoreFailure::QuotaExceeded.into());
+        }
+        Snapshot::new(self.store, slot, scope, Filter::Range(range), rows)
     }
 
     /// Resume only from a cursor saved together with its projection. A stale

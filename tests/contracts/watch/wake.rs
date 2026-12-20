@@ -57,6 +57,14 @@ impl WatchStore for WaitProbe<'_> {
         self.host.store.snapshot(scope, filter)
     }
 
+    fn partition(
+        &self,
+        scope: Scope,
+        start: Option<TaskId>,
+    ) -> Result<(SnapshotRows, Option<TaskId>), StoreFailure> {
+        self.host.store.partition(scope, start)
+    }
+
     fn validate_cursor(&self, scope: Scope, scanned: u64) -> Result<u64, StoreFailure> {
         self.host.store.validate_cursor(scope, scanned)
     }
