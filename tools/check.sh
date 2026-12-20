@@ -5,6 +5,9 @@ set -eu
 script=$(python3 -I -c 'import os, sys; print(os.path.realpath(sys.argv[1]))' "$0")
 cd "$(dirname "$script")/.."
 
+python3 -B tools/migrations/check_migrations.py
+python3 -B tools/migrations/test_migrations.py
+
 mkdir -p target/ci
 cargo metadata --locked --format-version 1 --all-features > target/ci/metadata.json
 python3 -B tools/architecture/check_arch.py --metadata target/ci/metadata.json
