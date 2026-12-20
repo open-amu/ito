@@ -10,8 +10,8 @@ use ito_domain::{
     RejectionCode, RequestId, Session, SourceId, TaskId,
 };
 use ito_ports::{
-    service::{Assignment, Create, ProfileId, Remove, StoreEpoch},
-    store::Claim,
+    acceptance::{Assignment, Create, Remove},
+    store::{Claim, ProfileId, StoreEpoch},
 };
 
 use super::*;

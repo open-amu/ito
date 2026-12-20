@@ -12,9 +12,10 @@ use std::{
 use ito_contracts::{Client, Database, Host, fake};
 use ito_domain::{Binding, Creation};
 use ito_ports::{
+    acceptance::EngineService,
     driver::{CreateDriver, CreateEvidence, LiveWriter, RecoverySurvey},
     lifecycle::{Action, ActionKind, LifecycleDriver, Outcome},
-    service::{EngineService, History},
+    store::History,
 };
 use ito_runtime::{Dispatcher, recovery::RecoveryState};
 

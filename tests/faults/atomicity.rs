@@ -1,7 +1,7 @@
 //! T02. Failure inside a short transaction must be distinguishable from a lost reply.
 
 use ito_contracts::{Database, Totals, writer};
-use ito_ports::{service::EngineService, store::StoreFailure};
+use ito_ports::{acceptance::EngineService, store::StoreFailure};
 use ito_runtime::ServiceError::Storage;
 use rusqlite::{Connection, OpenFlags};
 

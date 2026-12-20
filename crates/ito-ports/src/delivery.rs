@@ -5,7 +5,7 @@ use ito_domain::{Attempt, CreateAttempt, Task, TaskId};
 
 use crate::{
     driver::{CreateEvidence, ProfileInventory},
-    service::History,
+    store::History,
     store::{Claim, CommitPlan, StoreFailure},
 };
 

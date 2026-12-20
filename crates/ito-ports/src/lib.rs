@@ -2,7 +2,7 @@
 //!
 //! ```
 //! use ito_domain::{ControlVersion, RequestId, TaskId};
-//! use ito_ports::service::Remove;
+//! use ito_ports::acceptance::Remove;
 //!
 //! let command = Remove {
 //!     request: RequestId::new(10).expect("valid request"),
@@ -16,9 +16,10 @@
 
 extern crate alloc;
 
+pub mod acceptance;
 pub mod clock;
 pub mod delivery;
 pub mod driver;
+mod identity;
 pub mod lifecycle;
-pub mod service;
 pub mod store;

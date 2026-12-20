@@ -9,8 +9,8 @@ use ito_contracts::{Client, Database, Host, Totals};
 use ito_domain::{Desired, TransitionError};
 use ito_engine::{PlanError, plan_pause};
 use ito_ports::{
-    service::{Command, EngineService, Receipt},
-    store::{AcceptanceStore, StoreFailure},
+    acceptance::{AcceptanceStore, Command, EngineService, Receipt},
+    store::StoreFailure,
 };
 use ito_runtime::ServiceError::{Planning, Storage};
 use ito_sqlite::StoreError;

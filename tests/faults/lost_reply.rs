@@ -3,7 +3,7 @@
 use std::{env, path::Path, process};
 
 use ito_contracts::{Client, Database, Host, Totals};
-use ito_ports::service::{Authorization, EngineService, PrincipalId, Scope, WindowId};
+use ito_ports::acceptance::{Authorization, EngineService, PrincipalId, Scope, WindowId};
 
 const FILE: &str = "ITO_TEST_LOST_REPLY_DB";
 const GRANT: &str = "ITO_TEST_LOST_REPLY_GRANT";

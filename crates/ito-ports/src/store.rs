@@ -1,6 +1,6 @@
 //! Atomic write proposals. No proposal is a receipt or permission to call a driver.
 
-mod acceptance;
+mod failure;
 mod plan;
 
 use ito_domain::{
@@ -8,7 +8,8 @@ use ito_domain::{
     NonExecution, OutputId, QuarantineAction, Removal, RequestId, Task,
 };
 
-pub use acceptance::{AcceptanceStore, Admission, StoreFailure};
+pub use crate::identity::{History, ProfileId, StoreEpoch};
+pub use failure::StoreFailure;
 pub use plan::CommitPlan;
 
 /// Output ownership read in the same snapshot as the task.

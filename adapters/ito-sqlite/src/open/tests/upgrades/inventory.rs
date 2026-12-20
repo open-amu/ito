@@ -6,8 +6,7 @@ use ito_ports::{
     clock::Clock,
     delivery::{DeliveryStore, RecoveryStore},
     driver::ProfileInventory,
-    service::History,
-    store::CommitPlan,
+    store::{CommitPlan, History},
 };
 
 use super::super::{epoch, profile};

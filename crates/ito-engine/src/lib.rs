@@ -6,7 +6,7 @@
 //! ```
 //! use ito_domain::{ControlVersion, RequestId, Task};
 //! use ito_engine::{PlanError, plan_remove};
-//! use ito_ports::{service::Remove, store::CommitPlan};
+//! use ito_ports::{acceptance::Remove, store::CommitPlan};
 //!
 //! fn remove_initial_task(task: &Task, request: RequestId) -> Result<CommitPlan, PlanError> {
 //!     let command = Remove {

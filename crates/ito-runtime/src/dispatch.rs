@@ -11,8 +11,7 @@ use ito_engine::{PlanError, plan_dispatch};
 use ito_ports::{
     delivery::{DeliverySnapshot, DeliveryStore},
     driver::{CreateDriver, CreateEvidence},
-    service::History,
-    store::{CommitPlan, StoreFailure},
+    store::{CommitPlan, History, StoreFailure},
 };
 
 pub use error::DeliveryError;

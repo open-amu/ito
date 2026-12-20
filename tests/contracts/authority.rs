@@ -3,8 +3,11 @@
 use ito_contracts::{Database, Totals};
 use ito_engine::PlanError;
 use ito_ports::{
-    service::{EngineService, ProfileId, Request, Scope},
-    store::StoreFailure::{ClockRegression, RequestConflict, RequestExpired, Unauthorized},
+    acceptance::{EngineService, Request, Scope},
+    store::{
+        ProfileId,
+        StoreFailure::{ClockRegression, RequestConflict, RequestExpired, Unauthorized},
+    },
 };
 use ito_runtime::ServiceError::{Planning, Storage};
 

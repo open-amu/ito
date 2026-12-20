@@ -5,7 +5,10 @@ mod completion;
 use std::num::NonZeroU32;
 
 use ito_domain::{Download, InstanceEpoch, InstanceId, OutputId, Session, SourceId};
-use ito_ports::service::{Assignment, Command, Create, PrincipalId, ProfileId, StoreEpoch};
+use ito_ports::{
+    acceptance::{Assignment, Command, Create, PrincipalId},
+    store::{ProfileId, StoreEpoch},
+};
 use rusqlite::{ErrorCode, Transaction};
 
 use super::*;

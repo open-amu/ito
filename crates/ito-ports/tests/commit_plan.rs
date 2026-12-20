@@ -5,7 +5,7 @@ use ito_domain::{
     OutputId, RequestId, Session, SourceId, Task, TaskId, TransitionError,
 };
 use ito_ports::{
-    service::Remove,
+    acceptance::Remove,
     store::{Claim, CommitPlan},
 };
 

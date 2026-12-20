@@ -3,7 +3,7 @@
 use std::num::NonZeroU64;
 
 use ito_domain::{ControlVersion, RequestId, Revision, Task, TaskId};
-use ito_ports::service::{Command, OperationId, Receipt, Request, Scope, WindowId};
+use ito_ports::acceptance::{Command, OperationId, Receipt, Request, Scope, WindowId};
 use rusqlite::{Connection, params};
 
 use crate::{Result, StoreError};

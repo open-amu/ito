@@ -1,6 +1,6 @@
 use ito_domain::Task;
 use ito_ports::{
-    service::{Assignment, Create},
+    acceptance::{Assignment, Create},
     store::{Claim, CommitPlan},
 };
 

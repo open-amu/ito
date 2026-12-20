@@ -16,10 +16,10 @@ use ito_domain::{
     Session, TaskId,
 };
 use ito_ports::{
+    acceptance::EngineService,
     delivery::{DeliveryStore, RecoveryStore},
     driver::{LiveWriter, ProfileInventory, RecoverySurvey},
-    service::{EngineService, History},
-    store::{Claim, CommitPlan, StoreFailure},
+    store::{Claim, CommitPlan, History, StoreFailure},
 };
 use ito_runtime::{DeliveryError, Dispatcher};
 use ito_sqlite::StoreError;

@@ -3,8 +3,7 @@
 
 use ito_ports::{
     lifecycle::{Action, ActionKind, Outcome, Progress, Report},
-    service::History,
-    store::CommitPlan,
+    store::{CommitPlan, History},
 };
 use rusqlite::{Connection, params};
 

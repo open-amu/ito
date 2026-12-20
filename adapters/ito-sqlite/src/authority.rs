@@ -3,8 +3,9 @@
 use std::{num::NonZeroU32, sync::Arc};
 
 use ito_domain::TaskId;
-use ito_ports::service::{
-    Authorization, History, PrincipalId, ProfileId, Scope, StoreEpoch, WindowId,
+use ito_ports::{
+    acceptance::{Authorization, PrincipalId, Scope, WindowId},
+    store::{History, ProfileId, StoreEpoch},
 };
 use rusqlite::{Connection, params};
 

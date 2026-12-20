@@ -1,6 +1,6 @@
 //! Output claims and pending identities have different lifetimes and budgets.
 
-use ito_ports::service::PrincipalId;
+use ito_ports::acceptance::PrincipalId;
 use rusqlite::{Connection, params};
 
 use crate::{Result, SqliteStore, StoreError};

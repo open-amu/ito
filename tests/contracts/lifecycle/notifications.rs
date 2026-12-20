@@ -4,7 +4,7 @@
 use ito_domain::{Attempt, Generation, InstanceEpoch, InstanceId};
 use ito_ports::{
     lifecycle::{ActionKind, Failure, Pending, Progress},
-    service::StoreEpoch,
+    store::StoreEpoch,
 };
 use ito_runtime::lifecycle::drive;
 

@@ -7,7 +7,7 @@ mod restore;
 mod upgrades;
 mod validation;
 
-use ito_ports::service::{ProfileId, StoreEpoch};
+use ito_ports::store::{ProfileId, StoreEpoch};
 
 use super::OpenMode;
 

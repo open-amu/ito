@@ -3,7 +3,7 @@
 use std::num::NonZeroU16;
 
 use ito_contracts::{Database, fake};
-use ito_ports::service::EngineService;
+use ito_ports::acceptance::EngineService;
 use ito_runtime::{
     Dispatcher,
     recovery::{Recovered, RecoveryState},

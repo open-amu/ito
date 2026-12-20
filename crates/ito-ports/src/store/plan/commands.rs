@@ -3,7 +3,7 @@
 use ito_domain::{Task, TransitionError};
 
 use super::{CommitPlan, Write};
-use crate::service::{Assignment, Create, Pause, Remove, Resume};
+use crate::acceptance::{Assignment, Create, Pause, Remove, Resume};
 
 impl CommitPlan {
     /// Initial projection, conditional on an unused task ID and free output.

@@ -3,8 +3,10 @@ use std::sync::Arc;
 use ito_domain::{RequestId, Session, Task, TaskId};
 use ito_engine::{PlanError, plan_create, plan_pause, plan_remove, plan_resume};
 use ito_ports::{
-    service::{Assignment, Command, EngineService, Receipt, Request, Scope},
-    store::{AcceptanceStore, Admission, StoreFailure},
+    acceptance::{
+        AcceptanceStore, Admission, Assignment, Command, EngineService, Receipt, Request, Scope,
+    },
+    store::StoreFailure,
 };
 
 use crate::ServiceError;

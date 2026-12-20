@@ -4,11 +4,8 @@ use std::{num::NonZeroU32, sync::Barrier, thread};
 
 use ito_contracts::{Client, Database, Totals};
 use ito_engine::PlanError;
+use ito_ports::acceptance::{AcceptanceStore, Admission, EngineService};
 use ito_ports::store::StoreFailure::{QuotaExceeded, StalePlan, Unavailable};
-use ito_ports::{
-    service::EngineService,
-    store::{AcceptanceStore, Admission},
-};
 use ito_runtime::ServiceError::{Planning, Storage};
 
 use super::{proposal, reserve};

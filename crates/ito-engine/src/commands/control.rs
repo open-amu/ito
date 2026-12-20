@@ -2,7 +2,7 @@
 
 use ito_domain::Task;
 use ito_ports::{
-    service::{Pause, Resume},
+    acceptance::{Pause, Resume},
     store::CommitPlan,
 };
 

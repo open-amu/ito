@@ -2,9 +2,9 @@
 
 use ito_domain::{Task, TaskId};
 use ito_ports::{
+    acceptance::{Admission, Command, Receipt, Request, Scope},
     clock::Clock,
-    service::{Command, Receipt, Request, Scope},
-    store::{Admission, Claim, CommitPlan, Write},
+    store::{Claim, CommitPlan, Write},
 };
 use rusqlite::Connection;
 

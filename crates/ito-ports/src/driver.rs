@@ -6,7 +6,7 @@ use ito_domain::{
     Binding, CreateAttempt, CreateRejection, Download, NonExecution, OutputId, Session,
 };
 
-use crate::service::History;
+use crate::store::History;
 
 /// A single source of identity for all capabilities of a driver.
 pub trait DriverSession {

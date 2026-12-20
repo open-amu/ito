@@ -1,5 +1,5 @@
 use ito_domain::{ControlVersion, Download, OutputId, RequestId, SourceId, TaskId};
-use ito_ports::service::{Command, Create, Pause, Remove, Request, Resume, Scope, WindowId};
+use ito_ports::acceptance::{Command, Create, Pause, Remove, Request, Resume, Scope, WindowId};
 
 /// A caller holding an issued authorization and a single immutable request window.
 #[derive(Clone, Copy)]

@@ -6,8 +6,7 @@ use std::cell::Cell;
 use super::*;
 use ito_ports::{
     lifecycle::{Failure, Pending, Progress},
-    service::StoreEpoch,
-    store::StoreFailure,
+    store::{StoreEpoch, StoreFailure},
 };
 use ito_runtime::lifecycle::{drive, retry_inspection};
 

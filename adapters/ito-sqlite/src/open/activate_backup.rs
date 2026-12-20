@@ -1,7 +1,7 @@
 //! Restore establishes an independent identity range before activating the backup.
 
 use ito_domain::TaskId;
-use ito_ports::service::StoreEpoch;
+use ito_ports::store::StoreEpoch;
 use rusqlite::{OptionalExtension, Transaction};
 
 use crate::{Result, StoreError, commit, projection};

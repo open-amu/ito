@@ -3,7 +3,7 @@
 mod worker;
 
 use ito_domain::CreateAttempt;
-use ito_ports::{service::History, store::CommitPlan};
+use ito_ports::store::{CommitPlan, History};
 
 use crate::{InventoryTicket, Result, SqliteStore, authority, commit, projection};
 

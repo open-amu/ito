@@ -7,7 +7,7 @@ mod schema;
 
 use std::path::Path;
 
-use ito_ports::service::{ProfileId, StoreEpoch};
+use ito_ports::store::{ProfileId, StoreEpoch};
 use rusqlite::{Connection, TransactionBehavior};
 
 use crate::{Result, StoreError};

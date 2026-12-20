@@ -4,8 +4,7 @@ use ito_domain::{Attempt, CreateAttempt, NonExecutionProof, Task, TaskId};
 use ito_ports::{
     delivery::{DeliverySnapshot, DeliveryStore},
     driver::CreateEvidence,
-    service::History,
-    store::{CommitPlan, StoreFailure, Write},
+    store::{CommitPlan, History, StoreFailure, Write},
 };
 use rusqlite::params;
 

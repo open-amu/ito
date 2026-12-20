@@ -116,7 +116,7 @@ fn retiring_a_dispatch_after_restore_does_not_authorize_a_retry() {
 
 #[test]
 fn a_paused_task_cannot_dispatch_or_rewrite_its_pre_dispatch_control_version() {
-    use ito_ports::service::{Pause, Resume};
+    use ito_ports::acceptance::{Pause, Resume};
 
     let db = fixture();
     let ready = initial(&db);

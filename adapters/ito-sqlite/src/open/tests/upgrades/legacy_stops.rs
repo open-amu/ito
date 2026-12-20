@@ -10,8 +10,7 @@ use ito_ports::{
         Action, ActionKind, Child, Failure, LifecycleStore, Outcome, Pending, Progress, Proposal,
         Report,
     },
-    service::History,
-    store::StoreFailure,
+    store::{History, StoreFailure},
 };
 
 use super::super::{epoch, profile};

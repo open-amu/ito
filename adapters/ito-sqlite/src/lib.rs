@@ -2,7 +2,7 @@
 //!
 //! Open a [`SqliteStore`] in the intended [`OpenMode`]. The host issues grants
 //! and request windows. Inject the shared store through
-//! [`ito_ports::store::AcceptanceStore`]. Call [`SqliteStore::close`] to drain
+//! [`ito_ports::acceptance::AcceptanceStore`]. Call [`SqliteStore::close`] to drain
 //! the writer before replacing the file. No method invokes a download driver.
 #![forbid(unsafe_code)]
 

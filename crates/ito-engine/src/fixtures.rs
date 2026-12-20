@@ -4,7 +4,7 @@ use ito_domain::{
     Attempt, Binding, BindingId, ControlVersion, CreateAttempt, Download, ExecutionId,
     InstanceEpoch, InstanceId, OutputId, RequestId, Session, SourceId, Task, TaskId,
 };
-use ito_ports::service::{Assignment, Create, Remove};
+use ito_ports::acceptance::{Assignment, Create, Remove};
 
 pub(crate) const CREATE: Create = Create {
     request: RequestId::new(1).expect("create request"),

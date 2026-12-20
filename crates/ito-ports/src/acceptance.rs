@@ -1,5 +1,12 @@
 //! Business commands, independent of transport, storage and ID allocation.
 
+mod request;
+mod store;
+
+pub use crate::identity::{Authorization, OperationId, PrincipalId};
+pub use request::{Command, Receipt, Request, Scope, WindowId};
+pub use store::{AcceptanceStore, Admission};
+
 use ito_domain::{ControlVersion, Download, ExecutionId, RequestId, Session, TaskId};
 
 /// Create a managed download. The request identifies the same intent on retry.
@@ -54,13 +61,6 @@ pub struct Resume {
     /// Control version observed by the caller.
     pub expected: ControlVersion,
 }
-
-mod request;
-
-pub use request::{
-    Authorization, Command, History, OperationId, PrincipalId, ProfileId, Receipt, Request, Scope,
-    StoreEpoch, WindowId,
-};
 
 /// Synchronous local service. A lost reply can be resolved by querying the
 /// receipt or repeating the identical request, including its original window.

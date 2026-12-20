@@ -5,7 +5,7 @@ use std::{sync::Barrier, thread};
 use ito_contracts::{Database, Totals};
 use ito_domain::{Creation, Desired, TransitionError};
 use ito_engine::PlanError;
-use ito_ports::{service::EngineService, store::StoreFailure};
+use ito_ports::{acceptance::EngineService, store::StoreFailure};
 use ito_runtime::ServiceError::{Planning, Storage};
 
 #[test]

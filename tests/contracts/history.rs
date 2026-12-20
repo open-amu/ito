@@ -7,8 +7,8 @@ use ito_domain::{
 };
 use ito_engine::reconcile_create;
 use ito_ports::{
+    acceptance::EngineService,
     driver::CreateEvidence::{Bound, NotApplied, OutcomeUnknown},
-    service::EngineService,
 };
 use ito_sqlite::{InventoryTicket, StoreError};
 

@@ -5,8 +5,8 @@ use std::{io, path::Path, thread};
 use ito_contracts::{Client, Host, fake};
 use ito_domain::{CreateAttempt, Download, Session};
 use ito_ports::{
+    acceptance::{Authorization, EngineService, PrincipalId, Scope, WindowId},
     driver::{CreateDriver, CreateEvidence, InventoryRetry},
-    service::{Authorization, EngineService, PrincipalId, Scope, WindowId},
 };
 use ito_runtime::Dispatcher;
 

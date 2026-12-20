@@ -9,8 +9,9 @@ use std::{
 
 use ito_domain::{InstanceEpoch, InstanceId, Session, Task, TaskId};
 use ito_ports::{
+    acceptance::{EngineService, PrincipalId, Scope},
     clock::Clock,
-    service::{EngineService, History, PrincipalId, ProfileId, Scope, StoreEpoch},
+    store::{History, ProfileId, StoreEpoch},
 };
 use ito_runtime::Service;
 use ito_sqlite::{OpenMode, SqliteStore};

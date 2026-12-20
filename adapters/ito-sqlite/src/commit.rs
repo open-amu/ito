@@ -10,9 +10,9 @@ use std::sync::Arc;
 
 use ito_domain::{RequestId, Task, TaskId};
 use ito_ports::{
+    acceptance::{AcceptanceStore, Admission, Command, Receipt, Request, Scope},
     clock::Clock,
-    service::{Command, Receipt, Request, Scope},
-    store::{AcceptanceStore, Admission, CommitPlan, StoreFailure},
+    store::{CommitPlan, StoreFailure},
 };
 use rusqlite::Connection;
 

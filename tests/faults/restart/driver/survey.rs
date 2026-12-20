@@ -4,7 +4,7 @@ use ito_contracts::fake;
 use ito_domain::{Binding, BindingId, OutputId};
 use ito_ports::{
     driver::{DriverSession, LiveWriter, ProfileInventory, RecoverySurvey},
-    service::History,
+    store::History,
 };
 
 use super::Writer;

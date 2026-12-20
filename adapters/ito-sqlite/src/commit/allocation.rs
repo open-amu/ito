@@ -2,7 +2,7 @@
 //! namespaces. Allocation is serialized independently of command acceptance.
 
 use ito_domain::{ExecutionId, OutputId, Task, TaskId};
-use ito_ports::service::Request;
+use ito_ports::acceptance::Request;
 use rusqlite::{Connection, OptionalExtension, params};
 
 use super::window;

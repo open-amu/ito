@@ -7,8 +7,7 @@ use ito_domain::{CreateAttempt, Creation, TaskId};
 use ito_ports::{
     delivery::RecoveryStore,
     driver::ProfileInventory,
-    service::History,
-    store::{CommitPlan, StoreFailure},
+    store::{CommitPlan, History, StoreFailure},
 };
 use rusqlite::{Connection, OptionalExtension, params};
 

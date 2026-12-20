@@ -1,6 +1,6 @@
 //! Check the persisted window only after the receipt lookup missed.
 
-use ito_ports::{clock::Clock, service::Request};
+use ito_ports::{acceptance::Request, clock::Clock};
 use rusqlite::{Connection, OptionalExtension, params};
 
 use crate::{Result, StoreError};

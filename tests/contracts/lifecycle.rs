@@ -21,9 +21,9 @@ use std::num::NonZeroU64;
 use ito_contracts::{Client, Database, Host};
 use ito_domain::{Binding, BindingId, Session};
 use ito_ports::{
+    acceptance::EngineService,
     driver::CreateEvidence,
     lifecycle::{Action, Child, LifecycleDriver, LifecycleStore, Outcome, Proposal, Report},
-    service::EngineService,
 };
 
 fn setup() -> (Database, Host, Client, Binding) {

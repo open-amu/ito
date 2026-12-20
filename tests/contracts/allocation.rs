@@ -7,8 +7,8 @@ use std::{collections::HashSet, sync::Barrier, thread};
 
 use ito_contracts::{Database, Host, Totals};
 use ito_ports::{
-    service::{Assignment, Command, EngineService, Request},
-    store::{AcceptanceStore, Admission, CommitPlan, StoreFailure},
+    acceptance::{AcceptanceStore, Admission, Assignment, Command, EngineService, Request},
+    store::{CommitPlan, StoreFailure},
 };
 
 fn reserve(host: &Host, request: Request) -> Assignment {

@@ -4,8 +4,7 @@ use ito_domain::Binding;
 use ito_engine::lifecycle::{Work, plan};
 use ito_ports::{
     lifecycle::{Action, Failure, LifecycleDriver, LifecycleStore, Outcome, Progress, Report},
-    service::History,
-    store::StoreFailure,
+    store::{History, StoreFailure},
 };
 
 /// Reconcile a verified lifetime with the latest durable intent. After a

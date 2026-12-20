@@ -6,7 +6,7 @@ use ito_domain::{Binding, Revision, Session, Task};
 
 use super::{Action, ActionKind, Report};
 use crate::{
-    service::History,
+    store::History,
     store::{Claim, StoreFailure},
 };
 

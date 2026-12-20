@@ -11,7 +11,7 @@ use ito_ports::{
     lifecycle::{
         Action, ActionKind, Failure, LifecycleStore, Progress, Proposal, Report, Snapshot,
     },
-    service::History,
+    store::History,
 };
 use rusqlite::{Connection, OptionalExtension, params};
 

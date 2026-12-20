@@ -1,45 +1,11 @@
+//! Immutable inputs to admission, replay and receipt lookup.
+
 use core::num::NonZeroU64;
 
-use super::{Create, Pause, Remove, Resume};
 use ito_domain::{ControlVersion, RequestId, Revision, TaskId};
 
-macro_rules! identity {
-    ($name:ident, $description:literal) => {
-        #[doc = $description]
-        #[derive(Clone, Copy, Debug, Eq, Hash, PartialEq)]
-        pub struct $name(NonZeroU64);
-
-        impl $name {
-            /// Decode a positive, typed identity.
-            pub const fn new(raw: u64) -> Option<Self> {
-                match NonZeroU64::new(raw) {
-                    Some(value) => Some(Self(value)),
-                    None => None,
-                }
-            }
-
-            /// Stable numeric representation.
-            pub const fn get(self) -> u64 {
-                self.0.get()
-            }
-        }
-    };
-}
-
-identity!(
-    ProfileId,
-    "An isolated local configuration and task namespace."
-);
-identity!(PrincipalId, "Authenticated caller within a profile.");
-identity!(
-    StoreEpoch,
-    "A storage history. Restore requires a fresh epoch."
-);
-identity!(
-    Authorization,
-    "Version of the host's authorization decision."
-);
-identity!(OperationId, "Durable identity of an accepted operation.");
+use super::{Authorization, Create, OperationId, Pause, PrincipalId, Remove, Resume};
+use crate::store::{History, ProfileId, StoreEpoch};
 
 /// Trusted context attached by the authenticated host, never decoded from a command.
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
@@ -52,15 +18,6 @@ pub struct Scope {
     pub epoch: StoreEpoch,
     /// Grant to recheck inside the transaction.
     pub authorization: Authorization,
-}
-
-/// Profile and database history from which a host obtained its planning facts.
-#[derive(Clone, Copy, Debug, Eq, PartialEq)]
-pub struct History {
-    /// Profile that owns the task.
-    pub profile: ProfileId,
-    /// History in which the plan originated.
-    pub epoch: StoreEpoch,
 }
 
 /// A local serial alone can be reused after restoring an older backup.

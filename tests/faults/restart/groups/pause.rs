@@ -4,9 +4,9 @@
 use ito_contracts::{Client, Database, Host, fake};
 use ito_domain::Desired;
 use ito_ports::{
+    acceptance::EngineService,
     driver::LiveWriter,
     lifecycle::{LifecycleDriver, LifecycleStore, Pending, Progress, Proposal},
-    service::EngineService,
 };
 use ito_runtime::{Dispatcher, lifecycle::drive};
 

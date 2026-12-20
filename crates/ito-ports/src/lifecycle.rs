@@ -8,7 +8,7 @@ use core::num::NonZeroU64;
 
 use ito_domain::{Attempt, Binding, BindingId};
 
-use crate::service::History;
+use crate::store::History;
 
 pub use store::{Failure, LifecycleStore, Pending, Progress, Proposal, Snapshot};
 
