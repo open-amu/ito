@@ -149,3 +149,48 @@ fn a_recovery_page_preserves_every_failed_stop_key_for_the_same_task() {
     );
     assert_eq!(db.totals().claims, 1);
 }
+
+#[test]
+fn recovery_reports_the_next_step_per_binding_without_polling_in_a_loop() {
+    use ito_ports::control::Progress;
+
+    let (_db, host, client, first) = setup();
+    let second = Binding {
+        id: BindingId::new(10).expect("other writer"),
+        ..first
+    };
+    host.delivery(&Offline)
+        .observe(CreateEvidence::Bound(second))
+        .expect("conflict");
+    remove(&host, client, first);
+    let calls = Cell::new(0);
+    let driver = Driver {
+        session: host.session,
+        answer: |action: Action, poll: bool| {
+            assert!(!poll, "one step per binding");
+            calls.set(calls.get() + 1);
+            let open = Child {
+                closed: false,
+                ..complete(1, 1)
+            };
+            if action.binding == first {
+                report(action, page(2, 0, vec![open]))
+            } else {
+                report(action, Outcome::stopping(vec![open]))
+            }
+        },
+    };
+    let mut hints = Vec::new();
+    let recovered = host
+        .recovery(&driver)
+        .recover_page_with_progress(None, NonZeroU16::MIN, |binding, hint| {
+            hints.push((binding, hint))
+        })
+        .expect("one task");
+    assert_eq!(recovered[0].state, Ok(RecoveryState::Frozen));
+    assert_eq!(calls.get(), 2);
+    assert_eq!(
+        hints,
+        [(first, Progress::Paging), (second, Progress::Stopping)]
+    );
+}

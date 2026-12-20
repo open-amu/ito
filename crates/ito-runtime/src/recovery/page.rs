@@ -5,10 +5,10 @@ mod tests;
 
 use std::num::NonZeroU16;
 
-use ito_domain::TaskId;
+use ito_domain::{Binding, TaskId};
 use ito_engine::recovery::classify;
 use ito_ports::{
-    control::ControlStore,
+    control::{ControlStore, Progress},
     delivery::DeliveryStore,
     recovery::{RecoveryDriver, RecoveryStore},
     session::DriverResolver,
@@ -29,10 +29,25 @@ where
     /// owner was processed. Retry a smaller page on Busy. A full error
     /// budget can end the page early. Retry failed owners separately and
     /// resume the scan after the last returned task, even for a short page.
+    /// Use [`Self::recover_page_with_progress`] for per-binding scheduling.
     pub fn recover_page(
         &self,
         after: Option<TaskId>,
         limit: NonZeroU16,
+    ) -> Result<Vec<Recovered>, WorkerError> {
+        self.recover_page_with_progress(after, limit, |_, _| {})
+    }
+
+    /// Scan one page under the same budget as [`Self::recover_page`].
+    /// Observe each successful control step after its permit is released,
+    /// even if another binding fails. Enqueue [`Progress::Paging`] promptly
+    /// and back off on [`Progress::Stopping`]. Do not poll inside the callback.
+    /// These hints convey no dispatch authority. The store owns pending work.
+    pub fn recover_page_with_progress(
+        &self,
+        after: Option<TaskId>,
+        limit: NonZeroU16,
+        mut observe: impl FnMut(Binding, Progress),
     ) -> Result<Vec<Recovered>, WorkerError> {
         let bytes = usize::from(limit.get())
             .checked_mul(size_of::<TaskId>() + size_of::<Recovered>())
@@ -47,7 +62,7 @@ where
             if !spare && permit.charge(size_of::<WorkerError>()).is_err() {
                 break;
             }
-            let outcome = self.recover_one(task, &mut permit);
+            let outcome = self.recover_one(task, &mut permit, &mut observe);
             spare = outcome.is_ok();
             page.push(Recovered {
                 task,
@@ -61,6 +76,7 @@ where
         &self,
         task: TaskId,
         permit: &mut Permit,
+        observe: &mut impl FnMut(Binding, Progress),
     ) -> Result<RecoveryState, Vec<WorkerError>> {
         let current = || snapshot(self.store, self.history, task);
         let session = current().map_err(|e| vec![e])?.task.execution().session;
@@ -88,7 +104,9 @@ where
         // Inventory can establish new lifetimes. Never plan from the old set.
         if let Some(facts) = failures.run(current)? {
             for binding in facts.task.writers().bindings() {
-                failures.run(|| controls.drive(binding))?;
+                if let Some(progress) = failures.run(|| controls.drive(binding))? {
+                    observe(binding, progress);
+                }
             }
         }
         if !failures.errors.is_empty() {
