@@ -19,7 +19,9 @@ pub enum Admission {
         /// Output ownership observed alongside the reserved identities.
         claim: Claim,
     },
-    /// Current visible target, if any.
+    /// Current visible target for pause or resume.
+    Control(Option<Task>),
+    /// Current visible removal target, if any.
     Remove(Option<Task>),
 }
 

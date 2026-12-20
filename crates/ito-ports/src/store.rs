@@ -63,11 +63,15 @@ impl Claim {
 }
 
 /// Writes required in the same transaction as the task projection and its
-/// revision event. No variant releases an output reservation.
+/// revision event. Only a verified terminal release can drop a claim.
 #[derive(Clone, Debug, Eq, PartialEq)]
 pub enum Write {
     /// Reserve the output and enqueue one pending create, saving receipt and event.
     Create(RequestId),
+    /// Revoke create eligibility and persist the pause request.
+    Pause(RequestId),
+    /// Advance run intent without resetting the current delivery.
+    Resume(RequestId),
     /// Save the remove receipt and event, fulfilling the specified obligation atomically.
     Remove(RequestId, Removal),
     /// Record dispatch and its revision event. Wait for commit before invoking the driver.
@@ -89,6 +93,12 @@ pub enum Write {
     HistoricalWriter(Binding, Desired),
     /// Freeze an inherited execution during backup activation only.
     RestoreHold,
+    /// A complete profile survey accounted for inherited and lost writers.
+    RestoreVerified,
+    /// An authorized control was confirmed, possibly after intent changed.
+    ObservedPause(bool),
+    /// Retain a tombstone after independently verifying stop obligations.
+    Release,
 }
 
 impl Write {
@@ -105,7 +115,12 @@ impl Write {
             Self::HistoricalWriter(binding, Desired::Removed) => core::slice::from_ref(&binding.id),
             Self::HistoricalWriter(_, Desired::Run | Desired::Paused) => &[],
             Self::RestoreHold
+            | Self::RestoreVerified
+            | Self::ObservedPause(_)
+            | Self::Release
             | Self::Create(_)
+            | Self::Pause(_)
+            | Self::Resume(_)
             | Self::Remove(
                 _,
                 Removal::SupersedeCreate | Removal::Reconcile(_) | Removal::NoPendingCreate,
@@ -131,7 +146,12 @@ impl Write {
             }
             Self::HistoricalWriter(binding, _) => Some(binding.attempt),
             Self::RestoreHold
+            | Self::RestoreVerified
+            | Self::ObservedPause(_)
+            | Self::Release
             | Self::Create(_)
+            | Self::Pause(_)
+            | Self::Resume(_)
             | Self::Remove(
                 _,
                 Removal::SupersedeCreate | Removal::Stop(_) | Removal::NoPendingCreate,

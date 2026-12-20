@@ -1,5 +1,5 @@
 //! Reproduce each historical format using a fixed set of migrations.
-//! Both later samples reuse the v1 window. Only the v2 sample adds writers.
+//! Later samples reuse the v1 window. Only the v2 sample adds writers.
 
 use std::path::Path;
 
@@ -45,5 +45,14 @@ pub(super) fn v3_pending_reservation(path: &Path) -> Result<Connection> {
     ] {
         db.execute_batch(sql)?;
     }
+    Ok(db)
+}
+
+pub(super) fn v4_accepted_creation(path: &Path) -> Result<Connection> {
+    let db = v3_pending_reservation(path)?;
+    db.execute_batch(include_str!(
+        "../../../migrations/010_reservation_limits.sql"
+    ))?;
+    db.execute_batch(include_str!("fixtures/v4_accepted_creation.sql"))?;
     Ok(db)
 }

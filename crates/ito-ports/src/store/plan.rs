@@ -1,9 +1,12 @@
+//! Immutable snapshot preconditions and atomic obligations shared by all plans.
+
+mod commands;
+mod creation;
+mod lifecycle;
+
+use ito_domain::{BindingId, CreateAttempt, Creation, Task};
+
 use super::{Claim, Write};
-use crate::service::{Assignment, Create, Remove};
-use ito_domain::{
-    Binding, BindingId, CreateAttempt, CreateOutcome, CreateRejection, Creation, NonExecution,
-    Task, TransitionError,
-};
 
 /// A checked transition paired with the exact snapshot used to compute it.
 ///
@@ -36,105 +39,6 @@ pub struct CommitPlan {
 }
 
 impl CommitPlan {
-    /// Initial projection, conditional on an unused task ID and free output.
-    pub fn create(command: Create, assignment: Assignment) -> Self {
-        Self {
-            expected: None,
-            next: Task::new(
-                assignment.task,
-                assignment.execution,
-                assignment.session,
-                command.download,
-            ),
-            write: Write::Create(command.request),
-        }
-    }
-
-    /// Encode an authorized removal against the supplied snapshot.
-    pub fn remove(current: &Task, command: Remove) -> Result<Self, TransitionError> {
-        let (next, obligation) = current.remove(command.task, command.expected)?;
-        Ok(Self::update(
-            current,
-            next,
-            Write::Remove(command.request, obligation),
-        ))
-    }
-
-    /// Encode the only eligible transition out of the ready state.
-    pub fn dispatch(current: &Task, attempt: CreateAttempt) -> Result<Self, TransitionError> {
-        Ok(Self::update(
-            current,
-            current.dispatch(attempt)?,
-            Write::Dispatch(attempt),
-        ))
-    }
-
-    /// Keep the attempt identity for a later read-only lookup.
-    pub fn uncertain(current: &Task, attempt: CreateAttempt) -> Result<Self, TransitionError> {
-        Ok(Self::update(
-            current,
-            current.mark_uncertain(attempt)?,
-            Write::Reconcile(attempt),
-        ))
-    }
-
-    /// Encode newly correlated evidence. A removed intent always requires a stop.
-    pub fn bind(current: &Task, binding: Binding) -> Result<Self, TransitionError> {
-        let (next, action) = current.bind(binding)?;
-        Ok(Self::update(current, next, Write::Bind(action)))
-    }
-
-    /// Close a rejected action without scheduling another delivery.
-    pub fn reject(current: &Task, rejection: CreateRejection) -> Result<Self, TransitionError> {
-        let next = current.reject_create(rejection)?;
-        Ok(Self::update(current, next, Write::Reject(rejection)))
-    }
-
-    /// Persist proof of non-execution together with the new action state.
-    pub fn not_applied(current: &Task, evidence: NonExecution) -> Result<Self, TransitionError> {
-        let next = current.confirm_non_execution(evidence)?;
-        Ok(Self::update(current, next, Write::NotApplied(evidence)))
-    }
-
-    /// Persist the first conflict or any new writer discovered during quarantine.
-    pub fn compare_create_outcome(
-        current: &Task,
-        attempt: CreateAttempt,
-        observed: CreateOutcome,
-    ) -> Result<Option<Self>, TransitionError> {
-        Ok(current
-            .compare_create_outcome(attempt, observed)?
-            .map(|(next, action)| Self::update(current, next, Write::Quarantine(action))))
-    }
-
-    /// Freeze an older writer without losing the latest attempt. The write
-    /// transaction must verify that this delivery had proof of non-execution.
-    pub fn historical_writer(
-        current: &Task,
-        binding: Binding,
-    ) -> Result<Option<Self>, TransitionError> {
-        Ok(current.historical_writer(binding)?.map(|next| {
-            Self::update(
-                current,
-                next,
-                Write::HistoricalWriter(binding, current.desired()),
-            )
-        }))
-    }
-
-    /// Freeze this execution exactly once, as part of activating a backup.
-    /// The adapter must reject this write outside that transaction.
-    pub fn restore_hold(current: &Task) -> Result<Option<Self>, TransitionError> {
-        if current.frozen_after_restore() {
-            return Ok(None);
-        }
-        Ok(Some(Self::update(
-            current,
-            current.freeze_after_restore()?,
-            Write::RestoreHold,
-        )))
-    }
-
     fn update(current: &Task, next: Task, write: Write) -> Self {
         Self {
             expected: Some(current.clone()),
@@ -200,6 +104,18 @@ impl CommitPlan {
     /// Compare every control fact, including dispatch state and attempt number.
     /// Matching versions alone do not establish execution identity or ownership.
     pub fn matches(&self, current: Option<&Task>, claim: Claim) -> bool {
-        self.expected() == current && self.expected_claim() == claim
+        if self.expected() != current {
+            return false;
+        }
+        if let Some(task) = current
+            && task.is_released()
+        {
+            return matches!(
+                self.write,
+                Write::Quarantine(_) | Write::HistoricalWriter(..)
+            ) && self.stop_targets().next().is_some()
+                && claim.released_output(task);
+        }
+        self.expected_claim() == claim
     }
 }

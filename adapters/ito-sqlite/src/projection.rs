@@ -7,7 +7,7 @@ mod inventory;
 mod read;
 
 use ito_domain::{Desired, Task};
-use ito_ports::store::CommitPlan;
+use ito_ports::store::{CommitPlan, Write};
 use rusqlite::{Connection, params};
 
 use crate::{Result, StoreError};
@@ -24,7 +24,15 @@ pub(crate) fn apply(db: &Connection, plan: &CommitPlan, sequence: i64) -> Result
         return create(db, next, sequence);
     };
     let write = plan.write();
-    update(db, previous, next, sequence)?;
+    if previous.is_released() {
+        // A verified writer contradicted a release. Close dispatch before
+        // exposing the conflict, without touching any replacement claim.
+        required(db.execute(
+            "UPDATE recovery_barrier SET verified=0 WHERE singleton=1",
+            [],
+        )?)?;
+    }
+    update(db, previous, next, write, sequence)?;
     delivery::apply(db, previous, next, write, sequence)?;
     inventory::register(db, plan)?;
     for target in plan.stop_targets() {
@@ -75,14 +83,22 @@ fn create(db: &Connection, task: &Task, sequence: i64) -> Result<()> {
     )?)
 }
 
-fn update(db: &Connection, previous: &Task, next: &Task, sequence: i64) -> Result<()> {
+fn update(
+    db: &Connection,
+    previous: &Task,
+    next: &Task,
+    write: &Write,
+    sequence: i64,
+) -> Result<()> {
     let desired = match next.desired() {
         Desired::Run => "run",
         Desired::Paused => "paused",
         Desired::Removed => "removed",
     };
     one(db.execute(
-        "UPDATE tasks SET desired=?1, control_version=?2, revision=?3, updated_seq=?4, frozen_after_restore=?8
+        "UPDATE tasks SET desired=?1, control_version=?2, revision=?3, updated_seq=?4, frozen_after_restore=?8,
+             verified_cycles=CASE WHEN ?9 THEN 0 ELSE verified_cycles+?10 END,
+             pause_changes=pause_changes+?11, released=?12
          WHERE task_id=?5 AND control_version=?6 AND revision=?7",
         params![
             desired,
@@ -92,7 +108,11 @@ fn update(db: &Connection, previous: &Task, next: &Task, sequence: i64) -> Resul
             number(next.execution().task.get())?,
             number(previous.control_version().get())?,
             number(previous.revision().get())?,
-            next.frozen_after_restore()
+            next.frozen_after_restore(),
+            matches!(write, Write::Dispatch(_)),
+            matches!(write, Write::RestoreVerified),
+            matches!(write, Write::ObservedPause(_)),
+            next.is_released()
         ],
     )?)
 }

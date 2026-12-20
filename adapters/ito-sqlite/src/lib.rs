@@ -13,6 +13,7 @@ mod error;
 mod open;
 mod projection;
 mod quota;
+mod recovery;
 mod writer;
 
 use ito_ports::clock::Clock;

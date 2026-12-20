@@ -1,8 +1,11 @@
 //! Upgrades must preserve existing data and leave a usable backup even on failure.
 
+mod controls;
+
 use rusqlite::Connection;
 
 use super::{existing_mode, fixtures};
+use crate::open::schema::CURRENT;
 use crate::open::writer;
 use crate::{Result, StoreError};
 
@@ -13,7 +16,7 @@ fn upgrade_preserves_v1_data_and_takes_a_consistent_backup_first() -> Result<()>
     fixtures::v1_request_window(&path)?;
     let db = writer(&path, existing_mode())?;
     let copy = Connection::open(dir.path().join("state.db.before-v1.bak"))?;
-    for (conn, expected) in [(&copy, 1), (&db, 4)] {
+    for (conn, expected) in [(&copy, 1), (&db, CURRENT)] {
         let version: i32 = conn.query_row("PRAGMA user_version", [], |r| r.get(0))?;
         assert_eq!(version, expected);
         let window: i64 = conn.query_row(
@@ -71,6 +74,14 @@ fn v2_historical_freeze_survives_pruning_without_relabeling_current_conflicts() 
         assert_eq!(task.revision().get(), 9);
         assert_eq!(task.historical_writers().len(), 1);
         assert_eq!(task.quarantined_writers().len(), 2);
+        let versions: (u32, u32) = db.query_row(
+            "SELECT count(*) FILTER (WHERE o.kind='create' AND a.dispatch_control_version=1),
+                    count(*) FILTER (WHERE o.kind='stop' AND a.dispatch_control_version IS NULL)
+             FROM attempts a JOIN outbox o USING(effect_id)",
+            [],
+            |row| Ok((row.get(0)?, row.get(1)?)),
+        )?;
+        assert_eq!(versions, (3, 1));
         let mut events = db.prepare("SELECT seq, kind, frozen FROM events ORDER BY seq")?;
         let mut rows = events.query([])?;
         for (seq, kind, frozen) in [
@@ -147,7 +158,7 @@ fn upgrading_v3_preserves_pending_identities_and_the_high_water_mark() -> Result
     fixtures::v3_pending_reservation(&path)?;
     let db = writer(&path, existing_mode())?;
     let copy = Connection::open(dir.path().join("state.db.before-v3.bak"))?;
-    for (conn, version) in [(&copy, 3), (&db, 4)] {
+    for (conn, version) in [(&copy, 3), (&db, CURRENT)] {
         let actual: i32 = conn.query_row("PRAGMA user_version", [], |r| r.get(0))?;
         assert_eq!(actual, version);
         let values: (u64, u64, u64) = conn.query_row(
@@ -164,7 +175,7 @@ fn upgrading_v3_preserves_pending_identities_and_the_high_water_mark() -> Result
             [],
             |r| r.get(0),
         )?;
-        assert_eq!(added, if version == 4 { 3 } else { 0 });
+        assert_eq!(added, if version >= 4 { 3 } else { 0 });
     }
     Ok(())
 }

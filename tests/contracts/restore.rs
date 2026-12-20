@@ -7,7 +7,8 @@ use ito_contracts::{Database, Totals, writer};
 use ito_domain::{Desired, TransitionError};
 use ito_engine::{PlanError, reconcile_create};
 use ito_ports::{
-    driver::CreateEvidence::OutcomeUnknown,
+    delivery::RecoveryStore,
+    driver::{CreateEvidence::OutcomeUnknown, ProfileInventory},
     service::{EngineService, Request},
     store::StoreFailure::WrongEpoch,
 };
@@ -136,6 +137,27 @@ fn restored_history_does_not_accept_or_replay_old_keys() {
     );
     assert_eq!(ready.desired(), Desired::Run);
     assert_eq!(restored.snapshot(renewed.scope, fresh.task), ready);
+    // This test has no live driver. The earlier simulated delivery was
+    // independently ruled out before enabling the restored profile.
+    let watermark = restored
+        .store
+        .recovery_watermark(restored.history)
+        .expect("watermark")
+        .expect("profile-wide recovery barrier");
+    assert!(
+        restored
+            .store
+            .verify_inventory(
+                restored.history,
+                watermark,
+                ProfileInventory {
+                    history: restored.history,
+                    sessions: vec![restored.session],
+                    writers: vec![],
+                }
+            )
+            .expect("verify all original sessions")
+    );
     let (sent, _) = restored.dispatch(&ready, 1);
     assert_eq!(
         reconcile_create(&sent, writer(attempt, 9)),

@@ -1,6 +1,6 @@
 use core::num::NonZeroU64;
 
-use super::{Create, Remove};
+use super::{Create, Pause, Remove, Resume};
 use ito_domain::{ControlVersion, RequestId, Revision, TaskId};
 
 macro_rules! identity {
@@ -89,6 +89,10 @@ impl Scope {
 pub enum Command {
     /// Create a task.
     Create(Create),
+    /// Request a pause.
+    Pause(Pause),
+    /// Request resumption of progress.
+    Resume(Resume),
     /// Remove a task.
     Remove(Remove),
 }
@@ -98,6 +102,8 @@ impl Command {
     pub fn id(self) -> RequestId {
         match self {
             Self::Create(create) => create.request,
+            Self::Pause(pause) => pause.request,
+            Self::Resume(resume) => resume.request,
             Self::Remove(remove) => remove.request,
         }
     }

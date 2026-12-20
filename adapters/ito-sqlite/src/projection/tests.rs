@@ -10,7 +10,7 @@ use ito_domain::{
     RejectionCode, RequestId, Session, SourceId, TaskId,
 };
 use ito_ports::{
-    service::{Assignment, Create, Remove},
+    service::{Assignment, Create, ProfileId, Remove, StoreEpoch},
     store::Claim,
 };
 
@@ -26,14 +26,21 @@ fn legacy_fixture() -> Connection {
         .expect("profile");
     db.execute_batch(include_str!("../../migrations/002_projection.sql"))
         .expect("projection");
+    db.execute_batch(include_str!("../../migrations/003_acceptance.sql"))
+        .expect("acceptance");
+    db.execute_batch("PRAGMA application_id=1230262065; PRAGMA user_version=1;")
+        .expect("legacy format");
     db
 }
 
 fn upgrade(db: &Connection) {
-    db.execute_batch(include_str!("../../migrations/005_dispatch_revision.sql"))
-        .expect("dispatch revisions");
-    db.execute_batch(include_str!("../../migrations/006_recovery.sql"))
-        .expect("restore protection");
+    let tx = db.unchecked_transaction().expect("upgrade transaction");
+    let mode = crate::OpenMode::Existing {
+        profile: ProfileId::new(1).expect("profile"),
+        epoch: StoreEpoch::new(1).expect("epoch"),
+    };
+    crate::open::activate(&tx, mode, 1).expect("upgrade projection");
+    tx.commit().expect("commit upgrade");
 }
 
 fn fixture() -> Connection {

@@ -94,6 +94,12 @@ pub(super) fn activate(
     {
         return Err(StoreError::Corrupt);
     }
+    if db.execute(
+        "UPDATE recovery_barrier SET store_epoch=?1, verified=0 WHERE singleton=1 AND store_epoch=?2",
+        [new_epoch, old_epoch],
+    )? != 1 {
+        return Err(StoreError::Corrupt);
+    }
     freeze_inherited(db)
 }
 
@@ -102,7 +108,7 @@ pub(super) fn activate(
 // this path. A second restore never counts the same hold twice.
 fn freeze_inherited(db: &Transaction<'_>) -> Result<()> {
     let mut next = db.prepare(
-        "SELECT task_id FROM tasks WHERE task_id>?1 AND frozen_after_restore=0 ORDER BY task_id LIMIT 1"
+        "SELECT task_id FROM tasks WHERE task_id>?1 AND frozen_after_restore=0 AND released=0 ORDER BY task_id LIMIT 1"
     )?;
     let mut after = 0_u64;
     while let Some(raw) = next.query_row([after], |r| r.get::<_, u64>(0)).optional()? {

@@ -74,7 +74,7 @@ fn a_header_identity_must_agree_with_the_durable_epoch_history() -> Result<()> {
 }
 
 #[test]
-fn a_v4_store_requires_reservation_limits_and_both_lookup_indexes() -> Result<()> {
+fn the_current_store_requires_reservation_limits_and_both_lookup_indexes() -> Result<()> {
     for fault in [
         "DROP TABLE reservation_limits",
         "DROP INDEX reservation_principal_expiry",

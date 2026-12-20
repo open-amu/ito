@@ -33,6 +33,28 @@ pub struct Remove {
     pub expected: ControlVersion,
 }
 
+/// Pause progress without abandoning the output or execution.
+#[derive(Clone, Copy, Debug, Eq, PartialEq)]
+pub struct Pause {
+    /// Stable identity retained across retries.
+    pub request: RequestId,
+    /// Task whose intent must change.
+    pub task: TaskId,
+    /// Control version observed by the caller.
+    pub expected: ControlVersion,
+}
+
+/// Resume progress without authorizing a second writer.
+#[derive(Clone, Copy, Debug, Eq, PartialEq)]
+pub struct Resume {
+    /// Stable identity retained across retries.
+    pub request: RequestId,
+    /// Task whose intent must change.
+    pub task: TaskId,
+    /// Control version observed by the caller.
+    pub expected: ControlVersion,
+}
+
 mod request;
 
 pub use request::{

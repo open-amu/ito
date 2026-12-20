@@ -141,8 +141,9 @@ fn a_retired_writer_blocks_further_dispatch_even_after_the_latest_retry_is_retir
         Err(TransitionError::NotReady)
     );
     assert!(db.execute(
-        "INSERT INTO attempts (execution_id, attempt, effect_id, generation, instance_id, instance_epoch, ordinal, dispatch_revision)
-         VALUES (5, 5, 1, 1, 6, 7, 3, ?1)", [retired.revision().get()],
+        "INSERT INTO attempts (execution_id, attempt, effect_id, generation, instance_id, instance_epoch,
+         ordinal, dispatch_revision, dispatch_control_version)
+         VALUES (5, 5, 1, 1, 6, 7, 3, ?1, 1)", [retired.revision().get()],
     ).is_err());
     let remove = removed(&retired);
     assert_eq!(remove.stop_targets().collect::<Vec<_>>(), [writer.id]);

@@ -48,8 +48,9 @@ fn recorded_dispatch_revision_survives_other_changes_and_detects_tampering() {
     // Model intervening changes before dispatch, independent of retry count.
     db.execute("UPDATE tasks SET revision=7, updated_seq=7", [])
         .expect("revision at dispatch");
-    let insert = "INSERT INTO attempts (execution_id, attempt, effect_id, generation, instance_id, instance_epoch, ordinal, dispatch_revision)
-                  VALUES (5, 17, 1, 1, 6, 7, 1, ?1)";
+    let insert = "INSERT INTO attempts (execution_id, attempt, effect_id, generation, instance_id, instance_epoch,
+                  ordinal, dispatch_revision, dispatch_control_version)
+                  VALUES (5, 17, 1, 1, 6, 7, 1, ?1, 1)";
     for wrong in [None, Some(6), Some(8)] {
         assert!(db.execute(insert, [wrong]).is_err());
     }
@@ -105,9 +106,51 @@ fn retiring_a_dispatch_after_restore_does_not_authorize_a_retry() {
         Err(TransitionError::NotReady)
     );
     let error = db.execute(
-        "INSERT INTO attempts (execution_id, attempt, effect_id, generation, instance_id, instance_epoch, ordinal, dispatch_revision)
-         VALUES (5, 4, 1, 1, 6, 7, 2, ?1)", [ready.revision().get()],
+        "INSERT INTO attempts (execution_id, attempt, effect_id, generation, instance_id, instance_epoch,
+         ordinal, dispatch_revision, dispatch_control_version)
+         VALUES (5, 4, 1, 1, 6, 7, 2, ?1, 1)", [ready.revision().get()],
     ).expect_err("cannot bypass the freeze");
     assert!(error.to_string().contains("restored execution"));
     assert!(persist(&db, removed(&ready)).frozen_after_restore());
+}
+
+#[test]
+fn a_paused_task_cannot_dispatch_or_rewrite_its_pre_dispatch_control_version() {
+    use ito_ports::service::{Pause, Resume};
+
+    let db = fixture();
+    let ready = initial(&db);
+    let id = ready.execution().task;
+    let pause = Pause {
+        request: RequestId::new(2).expect("pause"),
+        task: id,
+        expected: ready.control_version(),
+    };
+    let paused = persist(&db, CommitPlan::pause(&ready, pause).expect("pause"));
+    let insert = "INSERT INTO attempts (execution_id,attempt,effect_id,generation,instance_id,instance_epoch,
+                  ordinal,dispatch_revision,dispatch_control_version)
+                  VALUES (5,1,1,1,6,7,1,?1,?2)";
+    // Simulate a pending revision while the latest intent still forbids delivery.
+    db.execute_batch("SAVEPOINT paused; UPDATE tasks SET revision=3;")
+        .expect("candidate");
+    assert!(db.execute(insert, [3, 2]).is_err());
+    db.execute_batch("ROLLBACK TO paused; RELEASE paused;")
+        .expect("discard");
+    let resume = Resume {
+        request: RequestId::new(3).expect("resume"),
+        task: id,
+        expected: paused.control_version(),
+    };
+    let running = persist(&db, CommitPlan::resume(&paused, resume).expect("resume"));
+    db.execute_batch("SAVEPOINT running; UPDATE tasks SET revision=4;")
+        .expect("candidate");
+    assert!(db.execute(insert, [4, 1]).is_err());
+    db.execute_batch("ROLLBACK TO running; RELEASE running;")
+        .expect("discard");
+    let (sent, _) = dispatch(&db, &running, 1);
+    assert!(
+        db.execute("UPDATE attempts SET dispatch_control_version=1", [])
+            .is_err()
+    );
+    assert_eq!(task(&db, id).expect("read"), Some(sent));
 }

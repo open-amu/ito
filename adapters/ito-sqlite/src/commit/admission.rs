@@ -60,31 +60,35 @@ pub(super) fn prepare(db: &Connection, clock: &dyn Clock, input: Request) -> Res
                 claim,
             })
         }
-        Command::Remove(command) => Ok(Admission::Remove(visible(db, input.scope, command.task)?)),
+        Command::Pause(c) => Ok(Admission::Control(visible(db, input.scope, c.task)?)),
+        Command::Resume(c) => Ok(Admission::Control(visible(db, input.scope, c.task)?)),
+        Command::Remove(c) => Ok(Admission::Remove(visible(db, input.scope, c.task)?)),
     }
 }
 
 pub(super) fn verify(db: &Connection, input: Request, plan: &CommitPlan) -> Result<()> {
     let next = plan.next();
-    let owner = next.execution();
-    match (input.command, plan.write()) {
+    let (target, version, request) = match (input.command, plan.write()) {
         (Command::Create(c), Write::Create(id))
             if c.request == *id && c.download == next.download() =>
         {
-            allocation::consume(db, input, next)?;
+            return allocation::consume(db, input, next);
         }
-        (Command::Remove(c), Write::Remove(id, _))
-            if c.request == *id
-                && c.task == owner.task
-                && plan
-                    .expected()
-                    .is_some_and(|prior| prior.control_version() == c.expected) =>
-        {
-            if !authority::owns(db, input.scope, c.task)? {
-                return Err(StoreError::Unauthorized);
-            }
-        }
+        (Command::Pause(c), Write::Pause(id)) => (c.task, c.expected, *id),
+        (Command::Resume(c), Write::Resume(id)) => (c.task, c.expected, *id),
+        (Command::Remove(c), Write::Remove(id, _)) => (c.task, c.expected, *id),
         _ => return Err(StoreError::InvalidPlan),
+    };
+    if request != input.command.id()
+        || target != next.execution().task
+        || plan
+            .expected()
+            .is_none_or(|prior| prior.control_version() != version)
+    {
+        return Err(StoreError::InvalidPlan);
+    }
+    if !authority::owns(db, input.scope, target)? {
+        return Err(StoreError::Unauthorized);
     }
     Ok(())
 }

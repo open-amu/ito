@@ -34,6 +34,10 @@ name = "commit"
 path = "contracts/commit.rs"
 
 [[test]]
+name = "controls"
+path = "contracts/controls.rs"
+
+[[test]]
 name = "history"
 path = "contracts/history.rs"
 

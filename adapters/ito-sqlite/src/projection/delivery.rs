@@ -15,12 +15,13 @@ pub(super) fn apply(
     let execution = number(next.execution().id.get())?;
     match write {
         Write::Create(_) => Err(StoreError::Corrupt),
+        Write::RestoreVerified | Write::Release | Write::ObservedPause(_) => Ok(()),
         Write::Remove(_, Removal::SupersedeCreate) => required(db.execute(
             "UPDATE outbox SET state='superseded'
              WHERE execution_id=?1 AND kind='create' AND state='ready'",
             [execution],
         )?),
-        Write::RestoreHold | Write::Remove(_, _) => Ok(()),
+        Write::RestoreHold | Write::Pause(_) | Write::Resume(_) | Write::Remove(_, _) => Ok(()),
         Write::Dispatch(attempt) => dispatch(db, *attempt, next.revision()),
         Write::Reconcile(attempt) => {
             let key = [execution, number(attempt.number.get())?];
@@ -54,10 +55,11 @@ fn dispatch(db: &Connection, attempt: CreateAttempt, revision: Revision) -> Resu
     let execution = number(attempt.execution.id.get())?;
     let delivery = number(attempt.number.get())?;
     required(db.execute(
-        "INSERT INTO attempts (execution_id, attempt, effect_id, generation, instance_id, instance_epoch, ordinal, dispatch_revision)
+        "INSERT INTO attempts (execution_id, attempt, effect_id, generation, instance_id, instance_epoch,
+                               ordinal, dispatch_revision, dispatch_control_version)
          SELECT x.execution_id, ?2, o.effect_id, x.generation, x.instance_id, x.instance_epoch,
-                COALESCE(a.ordinal, 0) + 1, ?3
-         FROM executions x JOIN outbox o USING (execution_id)
+                COALESCE(a.ordinal, 0) + 1, ?3, t.control_version
+         FROM executions x JOIN tasks t USING (task_id) JOIN outbox o USING (execution_id)
          LEFT JOIN attempts a ON a.execution_id=x.execution_id AND a.attempt=o.last_attempt
          WHERE x.execution_id=?1 AND o.kind='create' AND o.state='ready'",
         [execution, delivery, number(revision.get())?],

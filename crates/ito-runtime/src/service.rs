@@ -1,7 +1,7 @@
 use std::sync::Arc;
 
 use ito_domain::{RequestId, Session, Task, TaskId};
-use ito_engine::{PlanError, plan_create, plan_remove};
+use ito_engine::{PlanError, plan_create, plan_pause, plan_remove, plan_resume};
 use ito_ports::{
     service::{Assignment, Command, EngineService, Receipt, Request, Scope},
     store::{AcceptanceStore, Admission, StoreFailure},
@@ -53,6 +53,12 @@ impl<S: AcceptanceStore> EngineService for Service<S> {
                         session: self.session,
                     };
                     plan_create(command, assignment, None, claim)?
+                }
+                (Command::Pause(command), Admission::Control(task)) => {
+                    plan_pause(command, task.as_ref())?
+                }
+                (Command::Resume(command), Admission::Control(task)) => {
+                    plan_resume(command, task.as_ref())?
                 }
                 (Command::Remove(command), Admission::Remove(task)) => {
                     plan_remove(command, task.as_ref())?

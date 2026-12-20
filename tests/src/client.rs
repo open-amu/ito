@@ -1,5 +1,5 @@
 use ito_domain::{ControlVersion, Download, OutputId, RequestId, SourceId, TaskId};
-use ito_ports::service::{Command, Create, Remove, Request, Scope, WindowId};
+use ito_ports::service::{Command, Create, Pause, Remove, Request, Resume, Scope, WindowId};
 
 /// A caller holding an issued authorization and a single immutable request window.
 #[derive(Clone, Copy)]
@@ -22,6 +22,32 @@ impl Client {
                     source: SourceId::new(source).expect("nonzero source"),
                     output: OutputId::new(output).expect("nonzero output"),
                 },
+            }),
+        }
+    }
+
+    /// A pause changes intent without abandoning the current execution.
+    pub fn pause(self, request: u64, task: TaskId, expected: ControlVersion) -> Request {
+        Request {
+            scope: self.scope,
+            window: self.window,
+            command: Command::Pause(Pause {
+                request: RequestId::new(request).expect("nonzero pause request"),
+                task,
+                expected,
+            }),
+        }
+    }
+
+    /// A resume supersedes the previous pause intent.
+    pub fn resume(self, request: u64, task: TaskId, expected: ControlVersion) -> Request {
+        Request {
+            scope: self.scope,
+            window: self.window,
+            command: Command::Resume(Resume {
+                request: RequestId::new(request).expect("nonzero resume request"),
+                task,
+                expected,
             }),
         }
     }

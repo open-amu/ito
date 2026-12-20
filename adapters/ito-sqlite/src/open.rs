@@ -14,6 +14,8 @@ use crate::{Result, StoreError};
 
 pub(crate) use backup::backup;
 pub(crate) use file::local_path;
+#[cfg(test)]
+pub(crate) use schema::activate;
 
 /// How the host acquired the database. Normal startup must never recreate a missing file.
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]

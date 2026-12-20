@@ -28,7 +28,7 @@ impl AcceptanceStore for SqliteStore {
                 self.writer
                     .transact(move |db| admission::prepare(db, clock.as_ref(), request))
             }
-            Command::Remove(_) => {
+            Command::Pause(_) | Command::Resume(_) | Command::Remove(_) => {
                 self.read(|db| admission::prepare(db, self.clock.as_ref(), request))
             }
         }
@@ -91,6 +91,11 @@ fn apply(db: &Connection, plan: &CommitPlan) -> Result<i64> {
     if !plan.matches(current.as_ref(), claim) {
         return Err(StoreError::StalePlan);
     }
+    if matches!(plan.write(), ito_ports::store::Write::Dispatch(_))
+        && !crate::recovery::can_dispatch(db)?
+    {
+        return Err(StoreError::RecoveryRequired);
+    }
     let seq = event::reserve(db)?;
     projection::apply(db, plan, seq)?;
     Ok(seq)
@@ -110,7 +115,14 @@ pub(crate) fn restore_hold(db: &Connection, task: &Task) -> Result<()> {
 pub(super) fn transition(db: &Connection, plan: &CommitPlan) -> Result<()> {
     use ito_ports::store::Write;
     match plan.write() {
-        Write::RestoreHold | Write::Create(_) | Write::Remove(..) => {
+        Write::RestoreHold
+        | Write::RestoreVerified
+        | Write::Release
+        | Write::ObservedPause(_)
+        | Write::Create(_)
+        | Write::Pause(_)
+        | Write::Resume(_)
+        | Write::Remove(..) => {
             return Err(StoreError::InvalidPlan);
         }
         Write::Dispatch(_)
@@ -121,6 +133,12 @@ pub(super) fn transition(db: &Connection, plan: &CommitPlan) -> Result<()> {
         | Write::Quarantine(_)
         | Write::HistoricalWriter(..) => {}
     }
+    observe(db, plan)
+}
+
+/// Internal callers establish the separate authority for a lifecycle
+/// observation, release or completed restore survey before writing.
+pub(crate) fn observe(db: &Connection, plan: &CommitPlan) -> Result<()> {
     let seq = apply(db, plan)?;
     event::append(db, plan, seq)
 }

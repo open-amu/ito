@@ -2,9 +2,9 @@
 //! and first conflict are checked independently of the facts used to rebuild it.
 
 use ito_domain::{
-    Attempt, Binding, CreateAttempt, CreateOutcome, CreateRejection, Creation, Desired, Download,
-    Execution, ExecutionId, Generation, InstanceEpoch, InstanceId, NonExecution, OutputId,
-    Revision, Session, SourceId, Task, TaskId, TransitionError,
+    Attempt, Binding, ControlVersion, CreateAttempt, CreateOutcome, CreateRejection, Creation,
+    Desired, Download, Execution, ExecutionId, Generation, InstanceEpoch, InstanceId, NonExecution,
+    OutputId, Revision, Session, SourceId, Task, TaskId, TransitionError,
 };
 use ito_ports::store::Claim;
 use rusqlite::{Connection, Row};
@@ -43,7 +43,7 @@ pub(crate) fn task(db: &Connection, id: TaskId) -> Result<Option<Task>> {
     let mut query = db.prepare_cached(
         "SELECT t.*, x.execution_id, x.generation, x.instance_id, x.instance_epoch,
                 o.state, o.binding_id, o.rejection_code, o.last_attempt, a.dispatch_revision,
-                a.was_uncertain, q.recorded_id, q.observed_id
+                a.dispatch_control_version, a.was_uncertain, q.recorded_id, q.observed_id
          FROM tasks t
          LEFT JOIN executions x ON x.task_id=t.task_id AND x.active=1
          LEFT JOIN outbox o ON o.execution_id=x.execution_id AND o.kind='create'
@@ -78,9 +78,23 @@ pub(crate) fn task(db: &Connection, id: TaskId) -> Result<Option<Task>> {
     if row.get::<_, bool>("frozen_after_restore")? {
         task = valid(task.freeze_after_restore())?;
     }
-    if row.get::<_, String>("desired")? == "removed" {
-        task = valid(task.remove(id, task.control_version()))?.0;
-    }
+    let desired = match row.get::<_, String>("desired")?.as_str() {
+        "run" => Desired::Run,
+        "paused" => Desired::Paused,
+        "removed" => Desired::Removed,
+        _ => return Err(StoreError::Corrupt),
+    };
+    let dispatched = match task.last_attempt() {
+        Some(_) => decode(row.get("dispatch_control_version")?, ControlVersion::new)?,
+        None => ControlVersion::INITIAL,
+    };
+    let control = decode(row.get("control_version")?, ControlVersion::new)?;
+    task = valid(task.restore_control(dispatched, control, desired))?;
+    task = valid(task.restore_progress(
+        row.get("verified_cycles")?,
+        row.get("pause_changes")?,
+        row.get("released")?,
+    ))?;
     if task.execution() != owner
         || task.revision().get() != row.get::<_, u64>("revision")?
         || task.control_version().get() != row.get::<_, u64>("control_version")?
