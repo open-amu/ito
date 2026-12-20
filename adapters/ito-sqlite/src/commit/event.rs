@@ -29,6 +29,7 @@ pub(super) fn append(db: &Connection, plan: &CommitPlan, seq: i64) -> Result<()>
     };
     let desired = match task.desired() {
         Desired::Run => "run",
+        Desired::Paused => "paused",
         Desired::Removed => "removed",
     };
     let creation = match task.creation() {

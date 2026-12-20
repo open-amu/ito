@@ -78,6 +78,7 @@ fn create(db: &Connection, task: &Task, sequence: i64) -> Result<()> {
 fn update(db: &Connection, previous: &Task, next: &Task, sequence: i64) -> Result<()> {
     let desired = match next.desired() {
         Desired::Run => "run",
+        Desired::Paused => "paused",
         Desired::Removed => "removed",
     };
     one(db.execute(

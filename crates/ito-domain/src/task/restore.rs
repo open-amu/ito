@@ -7,6 +7,9 @@ impl Task {
     /// remain available for inventory and removal. A new delivery is unsafe
     /// until an independent investigation accounts for the lost history.
     pub fn freeze_after_restore(&self) -> Result<Self, TransitionError> {
+        if self.released {
+            return Err(TransitionError::NotReady);
+        }
         if self.frozen_after_restore {
             return Ok(self.clone());
         }
@@ -18,5 +21,17 @@ impl Task {
     /// This execution was inherited from a backup with an unknown future.
     pub fn frozen_after_restore(&self) -> bool {
         self.frozen_after_restore
+    }
+
+    /// Clear only the backup hold. Storage must verify the complete profile
+    /// survey in the same transaction. Conflicting writers stay quarantined.
+    pub fn verify_restore(&self) -> Result<Self, TransitionError> {
+        if !self.frozen_after_restore {
+            return Err(TransitionError::NotReady);
+        }
+        Ok(Self {
+            frozen_after_restore: false,
+            ..self.next_revision()?
+        })
     }
 }

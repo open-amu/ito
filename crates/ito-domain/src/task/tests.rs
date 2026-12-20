@@ -1,3 +1,5 @@
+mod control;
+
 use super::TransitionError::{
     AlreadyRemoved, NotReady, StaleExecution, UnexpectedAttempt, VersionExhausted,
 };

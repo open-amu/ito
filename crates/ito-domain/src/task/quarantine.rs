@@ -57,7 +57,7 @@ impl Task {
                 number,
             },
             stops: match self.desired {
-                Desired::Run => None,
+                Desired::Run | Desired::Paused => None,
                 Desired::Removed => self.quarantined_writers.clone(),
             },
         }

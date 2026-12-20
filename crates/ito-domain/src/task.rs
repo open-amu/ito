@@ -1,9 +1,12 @@
 //! The user controls intent. Only evidence can advance a dispatched creation.
 
+mod control;
 mod create;
 mod error;
 mod history;
+mod lifecycle;
 mod outcome;
+mod progress;
 mod quarantine;
 mod remove;
 mod restore;
@@ -16,6 +19,7 @@ use crate::{
 pub use create::{BindingAction, Creation};
 pub use error::TransitionError;
 use history::HistoricalWriters;
+pub use lifecycle::ControlEffect;
 pub use outcome::{CreateRejection, NonExecution, NonExecutionProof};
 use quarantine::QuarantinedWriters;
 pub use quarantine::{CreateOutcome, QuarantineAction};
@@ -35,6 +39,9 @@ pub struct Download {
 pub enum Desired {
     /// The user wants the download to run.
     Run,
+    /// Suspend progress while retaining the execution and its output claim.
+    /// The backend may still be running until a separate observation arrives.
+    Paused,
     /// No new writer may be started. An existing writer may still need to stop.
     Removed,
 }
@@ -73,6 +80,9 @@ pub struct Task {
     historical_writers: HistoricalWriters,
     // A backup may predate dispatches that still have a live writer.
     frozen_after_restore: bool,
+    // Actual pause state can lag behind the user's latest intent.
+    paused: bool,
+    released: bool,
 }
 
 impl Task {
@@ -94,6 +104,8 @@ impl Task {
             quarantined_writers: QuarantinedWriters::default(),
             historical_writers: HistoricalWriters::default(),
             frozen_after_restore: false,
+            paused: false,
+            released: false,
         }
     }
 

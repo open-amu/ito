@@ -78,7 +78,7 @@ impl Write {
                 action.stop_targets()
             }
             Self::HistoricalWriter(binding, Desired::Removed) => core::slice::from_ref(&binding.id),
-            Self::HistoricalWriter(_, Desired::Run) => &[],
+            Self::HistoricalWriter(_, Desired::Run | Desired::Paused) => &[],
             Self::RestoreHold
             | Self::Create(_)
             | Self::Remove(

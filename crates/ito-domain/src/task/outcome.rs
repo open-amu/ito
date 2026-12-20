@@ -48,7 +48,7 @@ impl Task {
             return Err(TransitionError::UnexpectedAttempt);
         }
         let creation = match self.desired {
-            Desired::Run => Creation::Ready,
+            Desired::Run | Desired::Paused => Creation::Ready,
             Desired::Removed => Creation::Superseded,
         };
         Ok(Self {

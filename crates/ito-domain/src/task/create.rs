@@ -73,7 +73,7 @@ impl Task {
     /// Advance the projection for dispatch while preserving the control version.
     pub fn dispatch(&self, attempt: CreateAttempt) -> Result<Self, TransitionError> {
         self.check_execution(attempt.execution)?;
-        if self.creation != Creation::Ready || self.is_frozen() {
+        if self.desired != Desired::Run || self.creation != Creation::Ready || self.is_frozen() {
             return Err(TransitionError::NotReady);
         }
         if self
@@ -108,7 +108,7 @@ impl Task {
         let mut next = self.next_revision()?;
         next.creation = Creation::Bound(binding.attempt.number, binding.id);
         let action = match self.desired {
-            Desired::Run => BindingAction::Keep(binding.id),
+            Desired::Run | Desired::Paused => BindingAction::Keep(binding.id),
             Desired::Removed => BindingAction::Stop(binding.id),
         };
         Ok((next, action))

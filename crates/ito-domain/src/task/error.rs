@@ -18,6 +18,10 @@ pub enum TransitionError {
     StaleExecution,
     /// This intent was already terminated.
     AlreadyRemoved,
+    /// A different request already selected this intent.
+    UnchangedIntent,
+    /// The persisted control history cannot lead to the recorded intent.
+    InvalidControlHistory,
     /// The create action is no longer eligible for delivery.
     NotReady,
     /// A delivery number was reused or evidence names the wrong attempt.
@@ -38,6 +42,8 @@ impl fmt::Display for TransitionError {
             ),
             Self::StaleExecution => f.write_str("execution or backend session does not match"),
             Self::AlreadyRemoved => f.write_str("task already removed"),
+            Self::UnchangedIntent => f.write_str("task already has the requested intent"),
+            Self::InvalidControlHistory => f.write_str("inconsistent control history"),
             Self::NotReady => f.write_str("create is ineligible for delivery"),
             Self::UnexpectedAttempt => f.write_str("unexpected create attempt"),
             Self::VersionExhausted => f.write_str("task version exhausted"),

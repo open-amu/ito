@@ -37,7 +37,7 @@ pub use id::{
     RejectionCode, RequestId, SourceId, TaskId,
 };
 pub use task::{
-    BindingAction, CreateOutcome, CreateRejection, Creation, Desired, Download, NonExecution,
-    NonExecutionProof, QuarantineAction, Removal, Task, TransitionError,
+    BindingAction, ControlEffect, CreateOutcome, CreateRejection, Creation, Desired, Download,
+    NonExecution, NonExecutionProof, QuarantineAction, Removal, Task, TransitionError,
 };
 pub use version::{ControlVersion, Revision};
