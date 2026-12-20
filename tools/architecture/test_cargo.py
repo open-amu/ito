@@ -25,12 +25,13 @@ def write_crate(root, name, declarations, source=""):
     )
 
 
-def vendor_registry_helper(root, dependencies=""):
+def vendor_registry(root, packages):
     # A directory source preserves the registry package's identity offline.
     vendor = root / "vendor"
-    write_crate(vendor, "helper", dependencies)
-    (vendor / "helper/.cargo-checksum.json").write_text(
-        '{"files":{},"package":null}', encoding="utf-8")
+    for name, dependencies in packages.items():
+        write_crate(vendor, name, dependencies)
+        (vendor / name / ".cargo-checksum.json").write_text(
+            '{"files":{},"package":null}', encoding="utf-8")
     home = root / "cargo-home"
     home.mkdir()
     (home / "config.toml").write_text(
@@ -57,15 +58,39 @@ def workspace(*, domain="", engine="", patch=""):
         yield root
 
 
-def cargo(root, *args):
+def cargo(root, *args, offline=True):
     return subprocess.run(
-        ["cargo", *args, "--offline", "--quiet", "--manifest-path", root / "Cargo.toml"],
+        ["cargo", *args, "--quiet", "--manifest-path", root / "Cargo.toml"],
         env=dict(os.environ, CARGO_HOME=str(root / "cargo-home"),
+                 CARGO_NET_OFFLINE=str(offline).lower(),
                  CARGO_TARGET_DIR=str(root / "target")),
         check=True,
         stdout=subprocess.PIPE,
         encoding="utf-8",
     ).stdout
+
+
+def git_helper(root, package):
+    repo = root / "upstream"
+    write_crate(repo, package, "", "pub fn example() -> u8 { 42 }")
+    write_crate(repo, "helper",
+                f'[dependencies]\nbackend = {{ package = "{package}", path = "../{package}" }}',
+                "pub use backend::example;")
+    # Ignore hooks, signing and index settings inherited from a developer's checkout.
+    env = {k: v for k, v in os.environ.items() if not k.startswith("GIT_")}
+    env.update(GIT_CONFIG_GLOBAL=os.devnull, GIT_CONFIG_NOSYSTEM="1")
+    for args in [
+        ["init", "-q"],
+        ["add", "--", "helper", package],
+        ["-c", "user.name=Fixture", "-c", "user.email=test@example.invalid",
+         "commit", "-qm", "Add fixture packages"],
+    ]:
+        subprocess.run(["git", *args], cwd=repo, env=env, check=True)
+    with (root / "ito-domain/Cargo.toml").open("a", encoding="utf-8") as manifest:
+        manifest.write(f'[dev-dependencies]\nhelper = {{ git = "{repo.as_uri()}" }}\n')
+    # Cargo refuses even file:// for an uncached Git checkout in offline mode.
+    # This fixture only has the local repository and path dependencies.
+    cargo(root, "fetch", offline=False)
 
 
 def check_workspace(root, mode="--all-features"):
@@ -87,7 +112,7 @@ class CargoArchitectureTests(unittest.TestCase):
 
     def test_allowed_subset_with_inherited_alias(self):
         with workspace(engine='[dependencies]\nmodel.workspace = true\nhelper = "0.1"') as root:
-            vendor_registry_helper(root)
+            vendor_registry(root, {"helper": ""})
             result = check_workspace(root)
             self.assertEqual(result.returncode, 0, result.stderr)
             self.assertIn("workspace (2 members, 1 internal declarations)", result.stdout)
@@ -142,9 +167,34 @@ class CargoArchitectureTests(unittest.TestCase):
             engine="[dependencies]\nmodel.workspace = true",
             patch='[patch.crates-io]\nito-engine = { path = "ito-engine" }',
         ) as root:
-            vendor_registry_helper(root, '[dependencies]\nito-engine = "0.1"')
+            vendor_registry(root, {"helper": '[dependencies]\nito-engine = "0.1"'})
             cargo(root, "check", "--tests")
             self.assert_rejected(check_workspace(root), "helper -> ito-engine: external package")
+
+    def test_git_helper_cannot_hide_a_second_engine(self):
+        for package in ["ordinary-backend", "ito-engine"]:
+            with self.subTest(package=package), workspace(
+                engine="[dependencies]\nmodel.workspace = true"
+            ) as root:
+                git_helper(root, package)
+                (root / "ito-domain/src/lib.rs").write_text(
+                    "#[test] fn reverse_edge() { assert_eq!(helper::example(), 42); }",
+                    encoding="utf-8")
+                output = cargo(root, "test", "-p", "ito-domain", "--lib", "reverse_edge")
+                self.assertIn("1 passed", output)
+                result = check_workspace(root)
+                if package == "ito-engine":
+                    self.assert_rejected(result, "ito-engine: reserved package name")
+                else:
+                    self.assertEqual(result.returncode, 0, result.stderr)
+
+    def test_registry_helper_cannot_hide_a_reserved_name(self):
+        for package in ["ito-engine", "ItO_other", "itod"]:
+            with self.subTest(package=package), workspace(
+                domain='[dev-dependencies]\nhelper = "0.1"'
+            ) as root:
+                vendor_registry(root, {"helper": f'[dependencies]\n{package} = "0.1"', package: ""})
+                self.assert_rejected(check_workspace(root), f"{package}: reserved package name")
 
     def test_no_deps_omits_patch_resolution(self):
         with workspace() as root:

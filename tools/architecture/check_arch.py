@@ -2,7 +2,7 @@
 
 Use the original package name even when Cargo exposes a dependency under an alias.
 All declarations count, including inactive targets, optional, build and dev edges.
-Resolved packages catch registry dependencies redirected by local Cargo patches.
+Check resolved package identities as well, including transitive Git and registry copies.
 """
 
 import argparse
@@ -62,14 +62,22 @@ def local_path(path, manifest=False):
     return fs.normpath(path)
 
 
-def check_resolution(resolve, packages, members):
-    """A local package must be a member, and only members may depend on one."""
+def reserved(policy, crate):
+    """Only workspace members can use a policy name or the Ito namespace."""
+    normalized = crate.lower().replace("_", "-")
+    return crate in policy or normalized in policy or normalized.startswith("ito-")
+
+
+def check_resolution(policy, resolve, packages, members):
+    """Check external package identities and edges back into the workspace."""
     require(isinstance(resolve, dict) and isinstance(resolve.get("nodes"), list),
             "expected cargo metadata --all-features (omit --no-deps)")
     for key, pkg in packages.items():
         if key not in members:
             require(pkg.get("source") is not None,
                     f"{pkg['name']}: local dependency outside workspace (possibly via [patch])")
+            require(not reserved(policy, pkg["name"]),
+                    f"{pkg['name']}: reserved package name outside workspace")
 
     seen = set()
     for node in resolve["nodes"]:
@@ -124,9 +132,6 @@ def check_metadata(policy, data):
         require(pkg.get("source") is None, f"nonlocal member: {crate}")
         members[crate] = local_path(pkg.get("manifest_path"), manifest=True)
 
-    def reserved(crate):
-        return crate in policy or crate.lower().replace("_", "-").startswith("ito-")
-
     edges = 0
     for key in ids:
         pkg = by_id[key]
@@ -136,10 +141,10 @@ def check_metadata(policy, data):
             require(isinstance(dep, dict), f"{crate}: invalid dependency")
             target, alias = name(dep.get("name")), dep.get("rename")
             edge = f"{crate} -> {target}"
-            if alias is not None and reserved(name(alias)):
+            if alias is not None and reserved(policy, name(alias)):
                 require(alias.replace("_", "-") == target.replace("_", "-"),
                         f"{edge}: shadows reserved alias {alias}")
-            if not reserved(target):
+            if not reserved(policy, target):
                 # Optional path declarations may be absent from the resolved graph.
                 require(dep.get("source") is not None and not dep.get("path"),
                         f"{edge}: local dependency outside workspace")
@@ -151,7 +156,7 @@ def check_metadata(policy, data):
                     f"{edge}: internal dependency must use a workspace path")
             require(local_path(dep["path"]) == members[target], f"{edge}: wrong package path")
             edges += 1
-    check_resolution(data.get("resolve"), by_id, set(ids))
+    check_resolution(policy, data.get("resolve"), by_id, set(ids))
     return len(members), edges
 
 
