@@ -1,3 +1,5 @@
+//! Safe retries must distinguish a rollback from a lost commit notification.
+
 use super::*;
 
 #[test]

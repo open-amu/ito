@@ -1,3 +1,5 @@
+//! Only correlated evidence can resolve a create, and a timeout cannot erase a binding.
+
 use super::*;
 use crate::fixtures::{REMOVE, binding, dispatched, ready};
 use ito_domain::{

@@ -1,3 +1,5 @@
+//! Keep authorization and the request window fixed so retries exercise the original scope.
+
 use ito_domain::{ControlVersion, Download, OutputId, RequestId, SourceId, TaskId};
 use ito_ports::acceptance::{Command, Create, Pause, Remove, Request, Resume, Scope, WindowId};
 

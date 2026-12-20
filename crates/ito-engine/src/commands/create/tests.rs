@@ -1,3 +1,5 @@
+//! Creation must prove both a fresh task identity and a free claim on the requested output.
+
 use super::*;
 use crate::fixtures::{ASSIGNMENT, CREATE, REMOVE, ready};
 use ito_domain::OutputId;

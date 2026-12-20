@@ -1,3 +1,5 @@
+//! Projection writes must preserve binding identity and commit all stop obligations together.
+
 use super::*;
 
 #[test]

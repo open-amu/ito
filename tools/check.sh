@@ -5,6 +5,9 @@ set -eu
 script=$(python3 -I -c 'import os, sys; print(os.path.realpath(sys.argv[1]))' "$0")
 cd "$(dirname "$script")/.."
 
+python3 -B tools/style/check_style.py
+python3 -B tools/style/test_style.py
+
 python3 -B tools/migrations/check_migrations.py
 python3 -B tools/migrations/test_migrations.py
 

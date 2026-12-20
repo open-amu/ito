@@ -1,3 +1,5 @@
+//! A queued create cannot authorize dispatch after its execution or output owner changes.
+
 use super::*;
 use crate::fixtures::{binding, ready};
 use ito_domain::{ExecutionId, OutputId, TransitionError};

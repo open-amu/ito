@@ -1,3 +1,5 @@
+//! Use independent readers so assertions cannot see uncommitted writes.
+
 use rusqlite::{Connection, OpenFlags};
 
 use crate::Database;

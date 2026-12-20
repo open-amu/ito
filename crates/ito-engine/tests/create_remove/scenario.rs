@@ -1,3 +1,5 @@
+//! Keep the execution and claim fixed so only the order of removal and delivery varies.
+
 use ito_domain::{
     Attempt, Binding, BindingId, CreateAttempt, Download, ExecutionId, InstanceEpoch, InstanceId,
     OutputId, RequestId, Session, SourceId, Task, TaskId,

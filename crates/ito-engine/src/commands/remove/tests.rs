@@ -1,3 +1,5 @@
+//! Removal must honor delivery obligations even when the control version has not changed.
+
 use super::*;
 use crate::fixtures::{REMOVE, binding, dispatched, ready};
 use ito_domain::{ControlVersion, Desired, Removal, TaskId, TransitionError};
