@@ -1,6 +1,6 @@
-//! One execution owns the latest delivery and every verified writer lifetime.
-//! Only the latest delivery can add a current writer. Older discoveries remain
-//! visible without displacing an in-flight successor or aliasing another lifetime.
+//! Each execution keeps its latest delivery, current and historical writers,
+//! pause observations and post-restore verification together. A pending call
+//! or an unverified backup may hide a writer even when no binding is known.
 
 mod conflict;
 mod delivery;
@@ -11,6 +11,7 @@ use alloc::sync::Arc;
 use super::TransitionError;
 use crate::{Binding, BindingId, CreateAttempt, Execution};
 use delivery::Delivery;
+
 // Verification is independent of the output claim. Even a snapshot with
 // no known writers can be missing a delivery made after the backup.
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
@@ -19,8 +20,9 @@ enum Verification {
     AwaitingSurvey,
 }
 
-/// The verified writer lifetimes of one execution, including retired bindings
-/// retained for correlation. Access through [`Task::writers`](super::Task::writers).
+/// Writer ownership for one execution, including the latest delivery,
+/// retired bindings, pause observations and the backup verification barrier.
+/// Access through [`Task::writers`](super::Task::writers).
 /// An empty set alone cannot prove that an outstanding delivery has no writer.
 #[derive(Clone, Debug, Eq, PartialEq)]
 pub struct Writers {
@@ -61,7 +63,14 @@ impl Writers {
     }
 
     pub(super) fn has_conflict(&self) -> bool {
-        matches!(self.latest, Delivery::Quarantined { .. }) || self.historical.is_some()
+        match self.latest {
+            Delivery::Quarantined { .. } => true,
+            Delivery::Pending(_)
+            | Delivery::Dispatching(_)
+            | Delivery::Uncertain(_)
+            | Delivery::Bound(..)
+            | Delivery::Rejected(..) => self.historical.is_some(),
+        }
     }
 
     /// Verified writers from earlier attempts that had been ruled out.
@@ -73,7 +82,11 @@ impl Writers {
     pub fn quarantined(&self) -> &[BindingId] {
         match &self.latest {
             Delivery::Quarantined { conflict, .. } => conflict.ids(),
-            _ => &[],
+            Delivery::Pending(_)
+            | Delivery::Dispatching(_)
+            | Delivery::Uncertain(_)
+            | Delivery::Bound(..)
+            | Delivery::Rejected(..) => &[],
         }
     }
 

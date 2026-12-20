@@ -8,13 +8,13 @@ pub use lease::InventoryTicket;
 pub(crate) use lease::{lease_inventory, suspend_inventory};
 
 use ito_domain::CreateAttempt;
-use ito_ports::store::{CommitPlan, Write};
+use ito_ports::store::CommitPlan;
 use rusqlite::{Connection, params};
 
 use super::{number, one, required};
 use crate::{Result, StoreError};
 
-pub(super) fn register(db: &Connection, plan: &CommitPlan) -> Result<()> {
+pub(super) fn register(db: &Connection, plan: &CommitPlan, wake: bool) -> Result<()> {
     let next = plan.next();
     let execution = number(next.execution().id.get())?;
     let revision = number(next.revision().get())?;
@@ -25,12 +25,6 @@ pub(super) fn register(db: &Connection, plan: &CommitPlan) -> Result<()> {
          WHERE execution_id=?1 AND status='pending' AND revision < ?2",
         [execution, revision],
     )?;
-    // A timeout invalidates any lookup started while the call was in flight.
-    // Removal alone never wakes a suspended lookup.
-    let wake = matches!(
-        plan.write(),
-        Write::Reconcile(_) | Write::Quarantine { .. } | Write::HistoricalWriter(..)
-    );
     for key in plan.reconciliation_keys() {
         required(db.execute(
             "INSERT INTO inventories (execution_id, attempt, status, revision)

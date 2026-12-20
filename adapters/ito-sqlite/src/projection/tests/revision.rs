@@ -1,3 +1,5 @@
+//! Later intent changes must not rewrite the revision that authorized dispatch.
+
 use super::*;
 use ito_domain::{Creation, Revision, TransitionError};
 use ito_ports::store::Write;
@@ -60,7 +62,7 @@ fn recorded_dispatch_revision_survives_other_changes_and_detects_tampering() {
         Revision::new(7).expect("revision"),
     )
     .expect("dispatch");
-    apply::outbox(&db, &ready, &sent, &Write::Dispatch(attempt), 7).expect("record");
+    apply::effects(&db, &ready, &sent, &Write::Dispatch(attempt), 7).expect("record");
     let uncertain = persist(&db, CommitPlan::uncertain(&sent, attempt).expect("unknown"));
     assert_eq!(uncertain.revision().get(), 8);
     assert!(

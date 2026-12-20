@@ -20,8 +20,10 @@ pub(super) fn quarantine(
     };
     let observation = record(db, next, observed, sequence)?;
     // Extensions persist their own binding without replacing the first pair.
-    if matches!(previous.creation(), Creation::Quarantined { .. }) {
-        return Ok(());
+    match previous.creation() {
+        Creation::Quarantined { .. } => return Ok(()),
+        Creation::Ready | Creation::Superseded | Creation::Rejected(..) | Creation::Bound(..) => {}
+        Creation::Dispatching(_) | Creation::Uncertain(_) => return Err(StoreError::Corrupt),
     }
     required(db.execute(
         "INSERT INTO quarantines (execution_id, attempt, recorded_id, observed_id)

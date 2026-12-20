@@ -26,8 +26,9 @@ pub(super) fn check(db: &Connection, clock: &dyn Clock, request: Request) -> Res
         return Ok(Decision::Replay(receipt));
     }
     let window = window::check(db, clock, request)?;
-    if matches!(request.command, Command::Create(_)) {
-        quota::check_claim(db, scope.principal)?;
+    match request.command {
+        Command::Create(_) => quota::check_claim(db, scope.principal)?,
+        Command::Pause(_) | Command::Resume(_) | Command::Remove(_) => {}
     }
     Ok(Decision::Fresh(window))
 }

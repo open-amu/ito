@@ -1,7 +1,9 @@
+//! Rebuilding a task must preserve retirement proofs and the status of outstanding inventory.
+
 use super::*;
 
 #[test]
-fn restoring_a_retired_attempt_preserves_the_proof_and_retry_number() {
+fn rebuilding_a_retired_attempt_preserves_the_proof_and_retry_number() {
     let db = fixture();
     let mut ready = initial(&db);
     for (number, proof) in [

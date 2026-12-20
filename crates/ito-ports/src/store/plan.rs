@@ -70,7 +70,20 @@ impl CommitPlan {
     pub fn stop_targets(&self) -> impl Iterator<Item = BindingId> + '_ {
         let older = match self.write {
             Write::Remove(..) => self.next.writers().historical(),
-            _ => &[],
+            Write::Create(_)
+            | Write::Pause(_)
+            | Write::Resume(_)
+            | Write::Dispatch(_)
+            | Write::Reconcile(_)
+            | Write::Bind(_)
+            | Write::Reject(_)
+            | Write::NotApplied(_)
+            | Write::Quarantine { .. }
+            | Write::HistoricalWriter(..)
+            | Write::RestoreHold
+            | Write::RestoreVerified
+            | Write::ObservedPause(..)
+            | Write::Release => &[],
         };
         self.write
             .stop_targets()
@@ -83,15 +96,35 @@ impl CommitPlan {
     /// including one returned to ready or superseded on similar evidence.
     /// An explicit driver rejection does not rely on an absence proof.
     pub fn reconciliation_keys(&self) -> impl Iterator<Item = CreateAttempt> + '_ {
-        let latest = if matches!(self.write, Write::HistoricalWriter(..))
-            && !matches!(self.next.creation(), Creation::Rejected(..))
-        {
-            self.next.last_attempt().map(|number| CreateAttempt {
-                execution: self.next.execution(),
-                number,
-            })
-        } else {
-            None
+        let latest = match self.write {
+            Write::HistoricalWriter(..) => match self.next.creation() {
+                Creation::Rejected(..) => None,
+                Creation::Ready
+                | Creation::Dispatching(_)
+                | Creation::Uncertain(_)
+                | Creation::Bound(..)
+                | Creation::Superseded
+                | Creation::Quarantined { .. } => {
+                    self.next.last_attempt().map(|number| CreateAttempt {
+                        execution: self.next.execution(),
+                        number,
+                    })
+                }
+            },
+            Write::Create(_)
+            | Write::Pause(_)
+            | Write::Resume(_)
+            | Write::Remove(..)
+            | Write::Dispatch(_)
+            | Write::Reconcile(_)
+            | Write::Bind(_)
+            | Write::Reject(_)
+            | Write::NotApplied(_)
+            | Write::Quarantine { .. }
+            | Write::RestoreHold
+            | Write::RestoreVerified
+            | Write::ObservedPause(..)
+            | Write::Release => None,
         };
         self.write.reconciliation_key().into_iter().chain(latest)
     }

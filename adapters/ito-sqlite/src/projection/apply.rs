@@ -1,13 +1,13 @@
-//! Persist a checked creation or removal in outbox and attempt history.
+//! Apply the changes to delivery history and writer observations for one checked write.
 
 use ito_domain::{CreateAttempt, CreateOutcome, Creation, Removal, Revision, Task};
 use ito_ports::store::Write;
 use rusqlite::{Connection, params};
 
-use super::{evidence, history, number, required};
+use super::{evidence, history, number, pause, required};
 use crate::{Result, StoreError};
 
-pub(super) fn outbox(
+pub(super) fn effects(
     db: &Connection,
     previous: &Task,
     next: &Task,
@@ -17,13 +17,24 @@ pub(super) fn outbox(
     let execution = number(next.execution().id.get())?;
     match write {
         Write::Create(_) => Err(StoreError::Corrupt),
-        Write::RestoreVerified | Write::Release | Write::ObservedPause(..) => Ok(()),
+        Write::RestoreVerified => pause::replace(db, next),
+        Write::ObservedPause(binding, paused) => pause::save(db, *binding, *paused),
         Write::Remove(_, Removal::SupersedeCreate) => required(db.execute(
             "UPDATE outbox SET state='superseded'
              WHERE execution_id=?1 AND kind='create' AND state='ready'",
             [execution],
         )?),
-        Write::RestoreHold | Write::Pause(_) | Write::Resume(_) | Write::Remove(_, _) => Ok(()),
+        Write::RestoreHold
+        | Write::Release
+        | Write::Pause(_)
+        | Write::Resume(_)
+        | Write::Remove(
+            _,
+            Removal::NoPendingCreate
+            | Removal::Stop(_)
+            | Removal::Quarantine(_)
+            | Removal::Reconcile(_),
+        ) => Ok(()),
         Write::Dispatch(attempt) => dispatch(db, *attempt, next.revision()),
         Write::Reconcile(attempt) => {
             let key = [execution, number(attempt.number.get())?];
@@ -40,9 +51,11 @@ pub(super) fn outbox(
         }
         Write::Bind(_) | Write::Reject(_) | Write::NotApplied(_) => {
             let outcome = match (next.creation(), write) {
-                (Creation::Bound(_, id), _) => CreateOutcome::Bound(id),
-                (Creation::Rejected(_, code), _) => CreateOutcome::Rejected(code),
-                (_, Write::NotApplied(fact)) => CreateOutcome::NotApplied(fact.proof),
+                (Creation::Bound(_, id), Write::Bind(_)) => CreateOutcome::Bound(id),
+                (Creation::Rejected(_, code), Write::Reject(_)) => CreateOutcome::Rejected(code),
+                (Creation::Ready | Creation::Superseded, Write::NotApplied(fact)) => {
+                    CreateOutcome::NotApplied(fact.proof)
+                }
                 _ => return Err(StoreError::Corrupt),
             };
             evidence::record(db, next, outcome, sequence)?;

@@ -22,8 +22,9 @@ pub fn reconcile_create(
     let attempt = evidence.attempt();
     current.check_execution(attempt.execution)?;
     if current.last_attempt() != Some(attempt.number) {
-        if let Bound(binding) = evidence {
-            return Ok(CommitPlan::historical_writer(current, binding)?);
+        match evidence {
+            Bound(binding) => return Ok(CommitPlan::historical_writer(current, binding)?),
+            OutcomeUnknown(_) | NotApplied(_) | Rejected(_) => {}
         }
         // Rechecking a known historical conflict cannot clear it or settle
         // the successor. Only an additional writer brings new information.
@@ -38,23 +39,30 @@ pub fn reconcile_create(
         return Err(TransitionError::UnexpectedAttempt.into());
     }
 
-    let observed = match (current.creation(), evidence) {
-        (Creation::Dispatching(_), OutcomeUnknown(_)) => {
-            return Ok(Some(CommitPlan::uncertain(current, attempt)?));
+    let creation = current.creation();
+    let observed = match creation {
+        Creation::Dispatching(_) | Creation::Uncertain(_) => {
+            let plan = match evidence {
+                OutcomeUnknown(_) if creation == Creation::Uncertain(attempt.number) => {
+                    return Ok(None);
+                }
+                OutcomeUnknown(_) => CommitPlan::uncertain(current, attempt)?,
+                Bound(binding) => CommitPlan::bind(current, binding)?,
+                Rejected(rejection) => CommitPlan::reject(current, rejection)?,
+                NotApplied(proof) => CommitPlan::not_applied(current, proof)?,
+            };
+            return Ok(Some(plan));
         }
-        (_, OutcomeUnknown(_)) => return Ok(None),
-        (Creation::Dispatching(_) | Creation::Uncertain(_), Bound(binding)) => {
-            return Ok(Some(CommitPlan::bind(current, binding)?));
-        }
-        (Creation::Dispatching(_) | Creation::Uncertain(_), Rejected(rejection)) => {
-            return Ok(Some(CommitPlan::reject(current, rejection)?));
-        }
-        (Creation::Dispatching(_) | Creation::Uncertain(_), NotApplied(proof)) => {
-            return Ok(Some(CommitPlan::not_applied(current, proof)?));
-        }
-        (_, Bound(binding)) => CreateOutcome::Bound(binding.id),
-        (_, Rejected(rejection)) => CreateOutcome::Rejected(rejection.reason),
-        (_, NotApplied(evidence)) => CreateOutcome::NotApplied(evidence.proof),
+        Creation::Ready
+        | Creation::Superseded
+        | Creation::Bound(..)
+        | Creation::Rejected(..)
+        | Creation::Quarantined { .. } => match evidence {
+            OutcomeUnknown(_) => return Ok(None),
+            Bound(binding) => CreateOutcome::Bound(binding.id),
+            Rejected(rejection) => CreateOutcome::Rejected(rejection.reason),
+            NotApplied(fact) => CreateOutcome::NotApplied(fact.proof),
+        },
     };
     Ok(CommitPlan::compare_create_outcome(
         current, attempt, observed,

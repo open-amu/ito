@@ -1,7 +1,7 @@
 //! Only a plan checked against its entry point reaches the projection writer.
 //! Snapshot, claim and dispatch eligibility are rechecked under the writer lock.
 
-use ito_ports::store::{CommitPlan, Write, WriteAuthority};
+use ito_ports::store::{CommitPlan, WriteAuthority};
 use rusqlite::Connection;
 
 use super::event;
@@ -32,7 +32,9 @@ impl<'a> CheckedWrite<'a> {
         if !plan.matches(current.as_ref(), claim) {
             return Err(StoreError::StalePlan);
         }
-        if matches!(plan.write(), Write::Dispatch(_)) && !recovery::can_dispatch(db)? {
+        if projection::Change::for_write(plan.write()) == projection::Change::Dispatch
+            && !recovery::can_dispatch(db)?
+        {
             return Err(StoreError::RecoveryRequired);
         }
         let seq = event::reserve(db)?;

@@ -6,9 +6,10 @@ mod history;
 mod inventory;
 mod pause;
 mod read;
+mod update;
 
-use ito_domain::{Desired, Task};
-use ito_ports::store::{CommitPlan, Write};
+use ito_domain::Task;
+use ito_ports::store::CommitPlan;
 use rusqlite::{Connection, params};
 
 use crate::{Result, StoreError, commit::CheckedWrite};
@@ -18,6 +19,7 @@ pub(crate) use inventory::{
     lease_inventory, pending_inventory, recover_inventory, resume_inventory, suspend_inventory,
 };
 pub(crate) use read::{claim, task};
+pub(crate) use update::Change;
 
 pub(crate) fn apply(db: &Connection, write: &CheckedWrite<'_>, sequence: i64) -> Result<()> {
     apply_plan(db, write.plan(), sequence)
@@ -37,10 +39,10 @@ fn apply_plan(db: &Connection, plan: &CommitPlan, sequence: i64) -> Result<()> {
             [],
         )?)?;
     }
-    update(db, previous, next, write, sequence)?;
-    apply::outbox(db, previous, next, write, sequence)?;
-    pause::apply(db, write, next)?;
-    inventory::register(db, plan)?;
+    let change = Change::for_write(write);
+    change.persist(db, previous, next, sequence)?;
+    apply::effects(db, previous, next, write, sequence)?;
+    inventory::register(db, plan, change == Change::RenewInventory)?;
     for target in plan.stop_targets() {
         // A previously dispatched or confirmed stop must retain its progress.
         let key = [number(next.execution().id.get())?, number(target.get())?];
@@ -86,44 +88,6 @@ fn create(db: &Connection, task: &Task, sequence: i64) -> Result<()> {
     required(db.execute(
         "INSERT INTO outbox (execution_id, kind, state) VALUES (?1, 'create', 'ready')",
         [execution],
-    )?)
-}
-
-fn update(
-    db: &Connection,
-    previous: &Task,
-    next: &Task,
-    write: &Write,
-    sequence: i64,
-) -> Result<()> {
-    let desired = match next.desired() {
-        Desired::Run => "run",
-        Desired::Paused => "paused",
-        Desired::Removed => "removed",
-    };
-    one(db.execute(
-        "UPDATE tasks SET desired=?1, control_version=?2, revision=?3, updated_seq=?4, frozen_after_restore=?8,
-             verified_cycles=CASE WHEN ?9 THEN 0 ELSE verified_cycles+?10 END,
-             pause_changes=pause_changes+?11, released=?12,
-             pause_requests=CASE WHEN ?9 THEN 0 ELSE pause_requests+?13 END,
-             resume_requests=CASE WHEN ?9 THEN 0 ELSE resume_requests+?14 END
-         WHERE task_id=?5 AND control_version=?6 AND revision=?7",
-        params![
-            desired,
-            number(next.control_version().get())?,
-            number(next.revision().get())?,
-            sequence,
-            number(next.execution().task.get())?,
-            number(previous.control_version().get())?,
-            number(previous.revision().get())?,
-            next.frozen_after_restore(),
-            matches!(write, Write::Dispatch(_)),
-            matches!(write, Write::RestoreVerified),
-            matches!(write, Write::ObservedPause(..)),
-            next.is_released(),
-            matches!(write, Write::Pause(_)),
-            matches!(write, Write::Resume(_))
-        ],
     )?)
 }
 
