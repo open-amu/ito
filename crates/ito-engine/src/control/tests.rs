@@ -55,14 +55,20 @@ fn mismatched_facts_cannot_overtake_or_inspect_another_writers_action() {
     );
 
     let mut wrong_action = snapshot(bound());
-    wrong_action.pending = Some(Pending::Inspect(inspect(other)));
+    wrong_action.pending = Some(Pending::Inspect {
+        action: inspect(other),
+        offset: 0,
+    });
     assert_eq!(
         plan_control(writer, wrong_action),
         Err(PlanError::UnmatchedBinding)
     );
     let mut missing_owner = snapshot(bound());
     missing_owner.claim = Claim::Unknown;
-    missing_owner.pending = Some(Pending::Inspect(inspect(writer)));
+    missing_owner.pending = Some(Pending::Inspect {
+        action: inspect(writer),
+        offset: 0,
+    });
     assert_eq!(
         plan_control(writer, missing_owner),
         Err(PlanError::OwnershipUnverified)
@@ -82,8 +88,17 @@ fn profile_barrier_blocks_resume_without_hiding_an_outstanding_inspection() {
     let pending = inspect(writer);
     let mut held = snapshot(paused.clone());
     held.recovery_required = true;
-    held.pending = Some(Pending::Inspect(pending));
-    assert_eq!(plan_control(writer, held), Ok(Work::Inspect(pending)));
+    held.pending = Some(Pending::Inspect {
+        action: pending,
+        offset: 0,
+    });
+    assert_eq!(
+        plan_control(writer, held),
+        Ok(Work::Inspect {
+            action: pending,
+            offset: 0
+        })
+    );
 
     let Work::Dispatch(action) = plan_control(writer, snapshot(paused)).expect("verified") else {
         panic!("resume becomes eligible after verification")

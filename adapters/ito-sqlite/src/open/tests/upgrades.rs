@@ -4,6 +4,7 @@ mod intent;
 mod inventory;
 mod legacy_stops;
 mod ownership;
+mod stop_pages;
 
 use rusqlite::Connection;
 

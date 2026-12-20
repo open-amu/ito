@@ -32,7 +32,7 @@ impl CreateDriver for Conflicting {
 }
 
 impl ControlDriver for Conflicting {
-    fn control(&self, mut action: Action) -> Report {
+    fn control(&self, mut action: Action, _: ito_ports::control::StopPageRequest) -> Report {
         assert_eq!(action.kind, ActionKind::Stop);
         self.stopped.borrow_mut().push(action.binding.id.get());
         if self.stopped.borrow().len() == 1 {
@@ -44,7 +44,7 @@ impl ControlDriver for Conflicting {
         }
     }
 
-    fn inspect_control(&self, _: Action) -> Report {
+    fn inspect_control(&self, _: Action, _: ito_ports::control::StopPageRequest) -> Report {
         panic!("one step per binding")
     }
 }

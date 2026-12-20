@@ -29,7 +29,7 @@ fn wrong_keys_are_recorded_separately_and_replayed_reports_are_idempotent() {
     wrong[6].kind = ActionKind::Pause;
     wrong[7].history.epoch = StoreEpoch::new(22).expect("wrong store");
     for echoed in wrong.into_iter().chain(wrong) {
-        let invalid = report(echoed, Outcome::Stopping(vec![complete(91, 10)]));
+        let invalid = report(echoed, Outcome::stopping(vec![complete(91, 10)]));
         assert_eq!(
             host.controls(&Offline).observe(invalid),
             Err(WorkerError::UnmatchedReply)
@@ -42,7 +42,7 @@ fn wrong_keys_are_recorded_separately_and_replayed_reports_are_idempotent() {
         1
     );
     assert_eq!(count(&db, "SELECT count(*) FROM control_children"), 0);
-    let valid = report(action, Outcome::Stopping(vec![complete(91, 10)]));
+    let valid = report(action, Outcome::stopping(vec![complete(91, 10)]));
     for _ in 0..2 {
         assert_eq!(
             host.controls(&Offline).observe(valid.clone()),
@@ -73,7 +73,7 @@ fn a_misdirected_synchronous_answer_only_enables_lookup_for_the_sender() {
             if !poll {
                 action.binding.id = BindingId::new(88).expect("other writer");
             }
-            report(action, Outcome::Stopping(vec![complete(91, 10)]))
+            report(action, Outcome::stopping(vec![complete(91, 10)]))
         },
     };
     assert_eq!(
@@ -85,7 +85,7 @@ fn a_misdirected_synchronous_answer_only_enables_lookup_for_the_sender() {
             .control_snapshot(host.history, binding)
             .expect("pending")
             .pending,
-        Some(Pending::Inspect(_))
+        Some(Pending::Inspect { .. })
     ));
     assert_eq!(count(&db, "SELECT count(*) FROM unmatched_controls"), 1);
     assert_eq!(host.controls(&driver).drive(binding), Ok(Progress::Drained));
@@ -107,7 +107,7 @@ fn restored_stop_rejects_old_pushes_and_uses_a_fresh_lookup() {
     host.store.backup(&copy.path()).expect("backup");
     host.close();
     let restored = copy.restore();
-    let reply = report(action, Outcome::Stopping(vec![complete(1, 4)]));
+    let reply = report(action, Outcome::stopping(vec![complete(1, 4)]));
     assert_eq!(
         restored
             .store
@@ -152,7 +152,7 @@ fn missing_driver_preserves_pending_calls_and_the_claim() {
         .control_snapshot(host.history, binding)
         .expect("pending")
         .pending;
-    assert_eq!(pending, Some(Pending::Inspect(action)));
+    assert_eq!(pending, Some(Pending::Inspect { action, offset: 0 }));
     assert_eq!(db.totals().claims, 1);
     assert_eq!(count(&db, "SELECT count(*) FROM control_actions"), 1);
 }

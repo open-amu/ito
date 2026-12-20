@@ -55,6 +55,17 @@ impl Child {
     }
 }
 
+/// One stop lookup in a sealed inventory sorted by increasing child lifetime.
+/// The store derives the next offset from durable facts. The driver need not
+/// maintain a cursor, even when a lookup races a delayed notification.
+#[derive(Clone, Copy, Debug, Eq, PartialEq)]
+pub struct StopPageRequest {
+    /// First missing slot, then the first unfinished one. Zero on dispatch.
+    pub offset: usize,
+    /// Maximum children in this reply. The sealed total may be much larger.
+    pub limit: usize,
+}
+
 /// Driver observation about a specific control action.
 #[derive(Clone, Debug, Eq, PartialEq)]
 pub enum Outcome {
@@ -64,10 +75,31 @@ pub enum Outcome {
     NotApplied,
     /// Pause or resume observed, or stop request accepted without drain proof.
     Applied,
-    /// Complete nonempty set of child lifetimes sealed against new writers.
-    /// A single writer is represented by a singleton set. Partial inventories
-    /// and ambiguous notifications must instead be reported as unknown.
-    Stopping(Vec<Child>),
+    /// Seal a nonempty inventory against new writers. The first reply can
+    /// announce only the total at offset zero. Later replies can overlap,
+    /// but membership, native handles and ranks must never change. Return
+    /// [`Self::Unknown`] if the complete membership cannot yet be sealed.
+    Stopping {
+        /// Immutable number of distinct lifetimes, including drained ones.
+        total: usize,
+        /// Zero-based rank of the first child in lifetime order.
+        offset: usize,
+        /// One contiguous slice of that order. Within a slice, order on
+        /// the wire is immaterial. Closure facts may only advance.
+        children: Vec<Child>,
+    },
+}
+
+impl Outcome {
+    /// Report a complete sealed inventory that fits in one reply. Never
+    /// use this for a prefix or for a list of only the remaining children.
+    pub fn stopping(children: Vec<Child>) -> Self {
+        Self::Stopping {
+            total: children.len(),
+            offset: 0,
+            children,
+        }
+    }
 }
 
 /// An observation must carry its own verified correlation key.
@@ -83,7 +115,11 @@ pub struct Report {
 /// Adapters must reject ambiguous native IDs and preserve existing files.
 pub trait ControlDriver: crate::session::DriverSession {
     /// Send a newly committed action once. Lost answers return unknown.
-    fn control(&self, action: Action) -> Report;
-    /// Read-only lookup, including after an engine restart.
-    fn inspect_control(&self, action: Action) -> Report;
+    /// For stops, return at most the requested first page. Ignore the
+    /// page for pause and resume.
+    fn control(&self, action: Action, page: StopPageRequest) -> Report;
+    /// Read-only lookup, including after an engine restart. For a sealed
+    /// stop supply the requested slice without reopening or resending the
+    /// action. Repeated lookups must use the same sealed inventory.
+    fn inspect_control(&self, action: Action, page: StopPageRequest) -> Report;
 }

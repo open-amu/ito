@@ -114,7 +114,7 @@ pub(crate) fn drained(db: &Connection, task: &Task) -> Result<bool> {
              AND o.binding_id=a.binding_id AND o.last_attempt=a.stop_attempt AND a.state='drained'
              AND a.child_count=(SELECT count(*) FROM control_children WHERE control_id=a.control_id)
              AND NOT EXISTS (SELECT 1 FROM control_children WHERE control_id=a.control_id
-                             AND (stopped=0 OR closed=0 OR detached=0))
+                             AND (slot>=a.child_count OR stopped=0 OR closed=0 OR detached=0))
          WHERE b.execution_id=?1",
         params![task.execution().id.get(), count],
         |row| row.get(0),

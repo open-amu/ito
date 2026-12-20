@@ -29,12 +29,16 @@ pub(super) fn drain(host: &Host, writer: &Writer, binding: Binding, root: &Path,
         .store
         .control_snapshot(host.history, binding)
         .expect("stop issued");
-    let Some(Pending::Inspect(action)) = snapshot.pending else {
+    let Some(Pending::Inspect { action, offset: 0 }) = snapshot.pending else {
         panic!("stop must wait for proof");
     };
-    let mut wrong = writer.inspect_control(action);
+    let page = ito_ports::control::StopPageRequest {
+        offset: 0,
+        limit: 2,
+    };
+    let mut wrong = writer.inspect_control(action, page);
     wrong.action.binding.id = BindingId::new(999).expect("wrong lifetime");
-    let Outcome::Stopping(children) = &mut wrong.outcome else {
+    let Outcome::Stopping { children, .. } = &mut wrong.outcome else {
         panic!("sealed stop inventory");
     };
     for child in children {

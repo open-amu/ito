@@ -7,7 +7,7 @@ use ito_ports::{
 };
 use rusqlite::{Connection, OptionalExtension, params};
 
-use super::{required, stop};
+use super::{children, required, stop};
 use crate::{Result, StoreError};
 
 pub(super) fn kind_name(kind: ActionKind) -> &'static str {
@@ -48,7 +48,7 @@ pub(super) fn pending(
     binding: Binding,
 ) -> Result<Option<Pending>> {
     let mut query = db.prepare_cached(
-        "SELECT control_id, issued_epoch, kind, state, legacy_stop_attempt FROM control_actions
+        "SELECT control_id, issued_epoch, kind, state, legacy_stop_attempt, child_count FROM control_actions
          WHERE binding_id=?1 AND superseded_epoch IS NULL AND state IN ('dispatching','uncertain','stopping')",
     )?;
     let mut rows = query.query([binding.id.get()])?;
@@ -69,13 +69,15 @@ pub(super) fn pending(
         .get::<_, Option<u64>>("legacy_stop_attempt")?
         .map(|number| Attempt::new(number).ok_or(StoreError::Corrupt))
         .transpose()?;
-    Ok(Some(Pending::Inspect(Action {
+    let action = Action {
         history: History { epoch, ..history },
         binding,
         id: row.get("control_id")?,
         kind,
         legacy_stop_attempt,
-    })))
+    };
+    let offset = children::next_offset(db, action.id, row.get("child_count")?)?;
+    Ok(Some(Pending::Inspect { action, offset }))
 }
 
 /// Loaded by the verified action key, never by native ID.

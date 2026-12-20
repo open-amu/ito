@@ -62,10 +62,12 @@ fn resolve(db: &Connection, report: &Report, delivery: Delivery) -> Result<Optio
             (Outcome::Unknown, _)
             | (Outcome::NotApplied, Progress::NotApplied)
             | (Outcome::Applied, Progress::Applied | Progress::Drained) => Ok(terminal),
-            (Outcome::Stopping(list), Progress::Drained)
-                if children::matches(db, action, delivery.child_count, list)? =>
-            {
-                Ok(terminal)
+            (Outcome::Stopping { .. }, Progress::Drained) => {
+                match children::Page::verify(db, report, &delivery)? {
+                    Some(page) if page.drained(db)? => Ok(terminal),
+                    Some(_) => Err(StoreError::Corrupt),
+                    None => Ok(None),
+                }
             }
             _ => Ok(None),
         };
@@ -109,10 +111,10 @@ fn resolve(db: &Connection, report: &Report, delivery: Delivery) -> Result<Optio
             }
             Progress::Stopping
         }
-        Outcome::Stopping(list) if action.kind == ActionKind::Stop => {
-            if !children::matches(db, action, delivery.child_count, list)? {
+        Outcome::Stopping { .. } if action.kind == ActionKind::Stop => {
+            let Some(page) = children::Page::verify(db, report, &delivery)? else {
                 return Ok(None);
-            }
+            };
             if awaiting {
                 stop::resolve(
                     db,
@@ -121,14 +123,7 @@ fn resolve(db: &Connection, report: &Report, delivery: Delivery) -> Result<Optio
                     true,
                 )?;
             }
-            let drained = children::save(db, action, list)?;
-            let state = if drained { "drained" } else { "stopping" };
-            delivery.set_state(db, action, state, Some(list.len()))?;
-            if drained {
-                Progress::Drained
-            } else {
-                Progress::Stopping
-            }
+            page.save(db, &delivery)?
         }
         _ => return Ok(None),
     };
@@ -161,8 +156,12 @@ fn record_unmatched_reply(db: &Connection, report: &Report) -> Result<()> {
         Outcome::Unknown => "unknown".to_owned(),
         Outcome::NotApplied => "not_applied".to_owned(),
         Outcome::Applied => "applied".to_owned(),
-        Outcome::Stopping(list) => {
-            let mut identities = list
+        Outcome::Stopping {
+            total,
+            offset,
+            children,
+        } => {
+            let mut identities = children
                 .iter()
                 .map(|c| {
                     format!(
@@ -176,7 +175,7 @@ fn record_unmatched_reply(db: &Connection, report: &Report) -> Result<()> {
                 })
                 .collect::<Vec<_>>();
             identities.sort_unstable();
-            format!("stopping:{}", identities.join(","))
+            format!("stopping:{total}/{offset}:{}", identities.join(","))
         }
     };
     let key = params![key, observation];

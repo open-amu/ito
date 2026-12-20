@@ -56,7 +56,7 @@ fn historical_and_quarantined_writers_are_each_stopped_exactly_once() {
             assert!(!poll);
             assert_eq!(action.kind, ActionKind::Stop);
             let key = action.binding.id.get();
-            report(action, Outcome::Stopping(vec![complete(100 + key, key)]))
+            report(action, Outcome::stopping(vec![complete(100 + key, key)]))
         },
     };
     for binding in [old, b, a] {

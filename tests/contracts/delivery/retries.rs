@@ -53,10 +53,10 @@ impl CreateDriver for Backend {
 }
 
 impl ControlDriver for Backend {
-    fn control(&self, _: Action) -> Report {
+    fn control(&self, _: Action, _: ito_ports::control::StopPageRequest) -> Report {
         panic!("no control requested")
     }
-    fn inspect_control(&self, _: Action) -> Report {
+    fn inspect_control(&self, _: Action, _: ito_ports::control::StopPageRequest) -> Report {
         panic!("no outstanding effects")
     }
 }

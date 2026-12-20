@@ -11,7 +11,12 @@ pub enum Pending {
     /// The call is owned by another worker. Do not overtake it.
     Dispatching,
     /// Query the original action, including any stop awaiting handle closure.
-    Inspect(Action),
+    Inspect {
+        /// Issued action, including its original storage history.
+        action: Action,
+        /// Next stop slot to query. Zero for other controls.
+        offset: usize,
+    },
 }
 
 /// A coherent view of a binding and its control effects.

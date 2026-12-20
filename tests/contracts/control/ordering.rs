@@ -48,7 +48,10 @@ fn resume_waits_for_pause_reply_and_replay_keeps_the_latest_phase() {
     let before = host.snapshot(client.scope, id);
     assert_eq!(before.desired(), Desired::Run);
     assert!(!before.writers().all_paused());
-    let Some(Pending::Inspect(original)) = host
+    let Some(Pending::Inspect {
+        action: original,
+        offset: 0,
+    }) = host
         .store
         .control_snapshot(host.history, binding)
         .expect("pending")

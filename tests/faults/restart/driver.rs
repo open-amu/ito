@@ -11,7 +11,7 @@ use ito_domain::{
     RejectionCode, Session,
 };
 use ito_ports::{
-    control::{Action, ActionKind, Child, ControlDriver, Outcome, Report},
+    control::{Action, ActionKind, Child, ControlDriver, Outcome, Report, StopPageRequest},
     delivery::{CreateDriver, CreateEvidence, InventoryRetry},
 };
 
@@ -61,7 +61,7 @@ impl Writer {
         }
     }
 
-    fn report(&self, verb: &str, action: Action) -> Report {
+    fn report(&self, verb: &str, action: Action, page: StopPageRequest) -> Report {
         let kind = match action.kind {
             ActionKind::Pause => "pause",
             ActionKind::Resume => "resume",
@@ -87,13 +87,15 @@ impl Writer {
         let outcome = match reply.as_str() {
             "unknown" => Outcome::Unknown,
             "applied" => Outcome::Applied,
-            states if action.kind == ActionKind::Stop => Self::children(action.binding.id, states),
+            states if action.kind == ActionKind::Stop => {
+                Self::children(action.binding.id, states, page)
+            }
             _ => panic!("unexpected control result: {reply}"),
         };
         Report { action, outcome }
     }
 
-    fn children(binding: BindingId, states: &str) -> Outcome {
+    fn children(binding: BindingId, states: &str, page: StopPageRequest) -> Outcome {
         let children = states
             .split_ascii_whitespace()
             .enumerate()
@@ -113,7 +115,15 @@ impl Writer {
             })
             .collect::<Vec<_>>();
         assert_eq!(children.len(), 2);
-        Outcome::Stopping(children)
+        Outcome::Stopping {
+            total: children.len(),
+            offset: page.offset,
+            children: children
+                .into_iter()
+                .skip(page.offset)
+                .take(page.limit)
+                .collect(),
+        }
     }
 }
 
@@ -138,11 +148,11 @@ impl CreateDriver for Writer {
 }
 
 impl ControlDriver for Writer {
-    fn control(&self, action: Action) -> Report {
-        self.report("control", action)
+    fn control(&self, action: Action, page: StopPageRequest) -> Report {
+        self.report("control", action, page)
     }
 
-    fn inspect_control(&self, action: Action) -> Report {
-        self.report("inspect", action)
+    fn inspect_control(&self, action: Action, page: StopPageRequest) -> Report {
+        self.report("inspect", action, page)
     }
 }

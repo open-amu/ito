@@ -7,10 +7,10 @@ use ito_runtime::RecoveryState;
 use std::num::NonZeroU16;
 
 impl<F> ControlDriver for Driver<F> {
-    fn control(&self, _: Action) -> Report {
+    fn control(&self, _: Action, _: ito_ports::control::StopPageRequest) -> Report {
         panic!("no writers to stop")
     }
-    fn inspect_control(&self, _: Action) -> Report {
+    fn inspect_control(&self, _: Action, _: ito_ports::control::StopPageRequest) -> Report {
         panic!("no outstanding effects")
     }
 }

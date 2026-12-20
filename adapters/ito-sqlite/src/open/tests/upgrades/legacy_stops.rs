@@ -50,7 +50,7 @@ fn inspect(store: &SqliteStore, binding: Binding) -> Action {
     let facts = store
         .control_snapshot(history(), binding)
         .expect("active binding");
-    let Some(Pending::Inspect(action)) = facts.pending else {
+    let Some(Pending::Inspect { action, offset: 0 }) = facts.pending else {
         panic!("legacy stop must be inspected");
     };
     let proposal = Proposal::for_binding(&facts.task, binding).expect("removed");
@@ -72,7 +72,7 @@ fn report(action: Action, outcome: Outcome) -> Report {
 fn drained(action: Action) -> Report {
     report(
         action,
-        Outcome::Stopping(vec![Child {
+        Outcome::stopping(vec![Child {
             lifetime: BindingId::new(91).expect("child"),
             native: NonZeroU64::MIN,
             stopped: true,
@@ -132,6 +132,44 @@ fn accepted_legacy_stop_requires_a_fresh_lookup_and_sealed_children() -> Result<
         )?)
     })?;
     assert_eq!(counts, (1, 1, 1));
+    Ok(())
+}
+
+#[test]
+fn a_v5_legacy_stop_resumes_at_the_first_child_still_holding_a_handle() -> Result<()> {
+    let dir = tempfile::tempdir()?;
+    let path = dir.path().join("state.db");
+    fixtures::v5_stop_children(&path)?;
+    let store = SqliteStore::open(&path, existing_mode(), Time)?;
+    let (binding, _) = writers(&store)?;
+    let facts = store
+        .control_snapshot(history(), binding)
+        .expect("preserved stop");
+    let Some(Pending::Inspect { action, offset: 1 }) = facts.pending else {
+        panic!("only the second child still needs inspection");
+    };
+    assert_eq!(action.legacy_stop_attempt, Attempt::new(12));
+    let remaining = Outcome::Stopping {
+        total: 2,
+        offset: 1,
+        children: vec![Child {
+            lifetime: BindingId::new(82).expect("child"),
+            native: NonZeroU64::new(4).expect("handle"),
+            stopped: true,
+            closed: true,
+            detached: true,
+        }],
+    };
+    assert_eq!(
+        store.finish_control(history(), action, report(action, remaining)),
+        Ok(Progress::Drained)
+    );
+    store.close()?;
+
+    let store = SqliteStore::open(&path, existing_mode(), Time)?;
+    let facts = store.control_snapshot(history(), binding).expect("retired");
+    assert!(facts.retired);
+    assert_eq!(facts.pending, None);
     Ok(())
 }
 
@@ -216,7 +254,10 @@ fn v4_stops_for_different_writers_keep_their_own_attempts_and_progress() -> Resu
     let store = SqliteStore::open(&path, existing_mode(), Time)?;
     let (old, current) = writers(&store)?;
     let accepted = inspect(&store, old);
-    let Some(Pending::Inspect(interrupted)) = store
+    let Some(Pending::Inspect {
+        action: interrupted,
+        offset: 0,
+    }) = store
         .control_snapshot(history(), current)
         .expect("current")
         .pending
@@ -246,7 +287,10 @@ fn v4_stops_for_different_writers_keep_their_own_attempts_and_progress() -> Resu
             .control_snapshot(history(), current)
             .expect("current")
             .pending,
-        Some(Pending::Inspect(interrupted))
+        Some(Pending::Inspect {
+            action: interrupted,
+            offset: 0
+        })
     );
     assert_eq!(
         store.finish_control(history(), interrupted, drained(interrupted)),

@@ -37,7 +37,7 @@ impl CreateDriver for Backend {
 }
 
 impl ControlDriver for Backend {
-    fn control(&self, action: Action) -> Report {
+    fn control(&self, action: Action, _: ito_ports::control::StopPageRequest) -> Report {
         assert_eq!(self.0, action.binding.attempt.execution.session);
         assert_eq!(action.kind, ActionKind::Pause);
         Report {
@@ -46,7 +46,7 @@ impl ControlDriver for Backend {
         }
     }
 
-    fn inspect_control(&self, _: Action) -> Report {
+    fn inspect_control(&self, _: Action, _: ito_ports::control::StopPageRequest) -> Report {
         panic!("all pauses acknowledged")
     }
 }

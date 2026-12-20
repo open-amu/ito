@@ -185,7 +185,7 @@ fn remove_during_create_survives_restart() {
     });
     let report = Report {
         action,
-        outcome: Outcome::Stopping(children.to_vec()),
+        outcome: Outcome::stopping(children.to_vec()),
     };
     let mut wrong = report.clone();
     wrong.action.binding.id = BindingId::new(99).expect("unrelated");

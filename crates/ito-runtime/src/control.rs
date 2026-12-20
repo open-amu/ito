@@ -7,7 +7,9 @@ mod tests;
 use ito_domain::Binding;
 use ito_engine::control::{Work, plan_control};
 use ito_ports::{
-    control::{Action, Child, ControlDriver, ControlStore, Outcome, Progress, Report},
+    control::{
+        Action, Child, ControlDriver, ControlStore, Outcome, Progress, Report, StopPageRequest,
+    },
     session::DriverResolver,
     store::{History, StoreFailure},
 };
@@ -50,11 +52,12 @@ where
         let facts = self.store.control_snapshot(self.history, binding)?;
         let (action, _permit, driver) = match plan_control(binding, facts)? {
             Work::Idle => return Ok(Progress::Idle),
-            Work::Inspect(action) => {
+            Work::Inspect { action, offset } => {
                 // An interrupted lookup is already eligible for another inspection.
                 let _permit = self.scheduler.inspection(session.instance)?;
                 let driver = resolve(self.drivers, session)?;
-                let reply = self.bounded_report(action, driver.inspect_control(action))?;
+                let report = driver.inspect_control(action, self.page(offset));
+                let reply = self.bounded_report(action, report)?;
                 return Ok(self.store.finish_control(self.history, action, reply)?);
             }
             Work::Dispatch(proposal) => {
@@ -67,7 +70,7 @@ where
                 )
             }
         };
-        let reply = match self.bounded_report(action, driver.control(action)) {
+        let reply = match self.bounded_report(action, driver.control(action, self.page(0))) {
             Ok(reply) => reply,
             Err(error) => {
                 // The call escaped. A failed fallback must return the retry
@@ -119,9 +122,16 @@ where
             })
     }
 
+    fn page(&self, offset: usize) -> StopPageRequest {
+        StopPageRequest {
+            offset,
+            limit: self.scheduler.stop_child_limit(),
+        }
+    }
+
     fn bounded_report(&self, action: Action, mut report: Report) -> Result<Report, WorkerError> {
         match &mut report.outcome {
-            Outcome::Stopping(children) => {
+            Outcome::Stopping { children, .. } => {
                 let limit = self.scheduler.stop_child_limit();
                 if !fit_children(children, limit) {
                     return Err(WorkerError::StopReportTooLarge {

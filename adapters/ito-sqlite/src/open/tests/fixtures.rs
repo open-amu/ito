@@ -75,8 +75,7 @@ pub(super) fn v4_writer_history(path: &Path) -> Result<Connection> {
     Ok(db)
 }
 
-pub(super) fn v5_accepted_creation(path: &Path) -> Result<Connection> {
-    let db = v4_accepted_creation(path)?;
+fn apply_v5_schema(db: &Connection) -> Result<()> {
     let tx = db.unchecked_transaction()?;
     for sql in [
         include_str!("../../../migrations/011_controls.sql"),
@@ -87,5 +86,18 @@ pub(super) fn v5_accepted_creation(path: &Path) -> Result<Connection> {
     }
     tx.pragma_update(None, "user_version", 5)?;
     tx.commit()?;
+    Ok(())
+}
+
+pub(super) fn v5_accepted_creation(path: &Path) -> Result<Connection> {
+    let db = v4_accepted_creation(path)?;
+    apply_v5_schema(&db)?;
+    Ok(db)
+}
+
+pub(super) fn v5_stop_children(path: &Path) -> Result<Connection> {
+    let db = v4_writer_history(path)?;
+    apply_v5_schema(&db)?;
+    db.execute_batch(include_str!("fixtures/v5_stop_children.sql"))?;
     Ok(db)
 }

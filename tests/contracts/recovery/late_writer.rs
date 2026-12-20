@@ -19,12 +19,12 @@ impl ito_ports::session::DriverSession for Stop {
 }
 
 impl ControlDriver for Stop {
-    fn control(&self, action: Action) -> Report {
+    fn control(&self, action: Action, _: ito_ports::control::StopPageRequest) -> Report {
         assert_eq!(action.kind, ActionKind::Stop);
         assert_eq!(action.binding, self.0);
         Report {
             action,
-            outcome: Outcome::Stopping(vec![Child {
+            outcome: Outcome::stopping(vec![Child {
                 lifetime: self.0.id,
                 native: NonZeroU64::MIN,
                 stopped: true,
@@ -33,7 +33,7 @@ impl ControlDriver for Stop {
             }]),
         }
     }
-    fn inspect_control(&self, _: Action) -> Report {
+    fn inspect_control(&self, _: Action, _: ito_ports::control::StopPageRequest) -> Report {
         panic!("no outstanding stop")
     }
 }

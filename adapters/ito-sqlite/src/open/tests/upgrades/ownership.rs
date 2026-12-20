@@ -1,5 +1,5 @@
-//! Old output keys stay synthetic. Upgrade all E3 tables in one transaction
-//! even when the last step fails after event and ownership schema changes.
+//! Old output keys stay synthetic. Later failures cannot expose a partially
+//! installed event or ownership schema.
 
 use super::{CURRENT, existing_mode, fixtures, writer};
 use crate::{Result, StoreError};
@@ -50,7 +50,7 @@ fn only_the_contiguous_event_suffix_is_replayable_after_an_upgrade() -> Result<(
 }
 
 #[test]
-fn failure_in_the_last_v6_script_preserves_a_reopenable_v5_backup() -> Result<()> {
+fn failure_in_the_shutdown_script_preserves_a_reopenable_v5_backup() -> Result<()> {
     let dir = tempfile::tempdir()?;
     let path = dir.path().join("state.db");
     fixtures::v5_accepted_creation(&path)?

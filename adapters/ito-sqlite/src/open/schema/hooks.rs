@@ -84,8 +84,61 @@ pub(super) fn verify_allocator(db: &Connection) -> Result<()> {
     Ok(())
 }
 
-/// A partial group cannot safely be reconstructed or treated as synthetic.
+/// A missing v5 child is corruption. Only v6 can have gaps between pages.
+pub(super) fn verify_v5_stops(db: &Connection) -> Result<()> {
+    if db
+        .prepare(
+            "SELECT 1 FROM control_actions a WHERE coalesce(a.child_count,0)!=(
+                SELECT count(*) FROM control_children c WHERE c.control_id=a.control_id)",
+        )?
+        .exists([])?
+    {
+        return Err(StoreError::Corrupt);
+    }
+    verify_drain_proofs(db)
+}
+
+/// A sealed list with all members drained must have retired its binding in
+/// the same transaction. An empty or partial list cannot prove retirement.
+fn verify_drain_proofs(db: &Connection) -> Result<()> {
+    if db
+        .prepare(
+            "SELECT 1 FROM control_actions a JOIN bindings b USING(execution_id,binding_id)
+             WHERE a.child_count IS NOT NULL AND (
+                (a.state='drained')!= (b.active=0)
+                OR (a.state='drained')!= (a.child_count=(
+                    SELECT count(*) FROM control_children c
+                    WHERE c.control_id=a.control_id AND stopped=1 AND closed=1 AND detached=1)))",
+        )?
+        .exists([])?
+    {
+        return Err(StoreError::Corrupt);
+    }
+    Ok(())
+}
+
+/// Subtracting the slot reserves one distinct lifetime for each gap.
+/// The resulting sequence must stay nondecreasing and leave room for the tail.
+fn verify_stop_pages(db: &Connection) -> Result<()> {
+    if db
+        .prepare(
+            "SELECT 1 FROM (
+                SELECT slot, child_count, lifetime-slot AS available,
+                    lag(lifetime-slot) OVER (PARTITION BY control_id ORDER BY slot) AS previous
+                FROM control_children JOIN control_actions USING(control_id)
+             ) WHERE child_count IS NULL OR slot>=child_count OR available<previous
+                  OR available>9223372036854775807-(child_count-1)",
+        )?
+        .exists([])?
+    {
+        return Err(StoreError::Corrupt);
+    }
+    verify_drain_proofs(db)
+}
+
+/// A partial file group cannot safely be reconstructed or treated as synthetic.
 pub(super) fn verify_v6(db: &Connection) -> Result<()> {
+    verify_stop_pages(db)?;
     crate::watch::validate_log(db)?;
     if db
         .prepare(

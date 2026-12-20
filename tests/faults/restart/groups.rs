@@ -76,8 +76,15 @@ fn wrong_binding_does_not_stop_another_group_and_reuse_preserves_files() {
         id: NonZeroU64::MIN,
         legacy_stop_attempt: None,
     };
-    assert_eq!(writer.control(wrong).outcome, Outcome::Unknown);
-    assert_eq!(writer.inspect_control(wrong).outcome, Outcome::Unknown);
+    let page = ito_ports::control::StopPageRequest {
+        offset: 0,
+        limit: 2,
+    };
+    assert_eq!(writer.control(wrong, page).outcome, Outcome::Unknown);
+    assert_eq!(
+        writer.inspect_control(wrong, page).outcome,
+        Outcome::Unknown
+    );
     for live in [first, second] {
         assert_eq!(
             writer.request(&format!("append {}", fake::key(live.binding.attempt))),

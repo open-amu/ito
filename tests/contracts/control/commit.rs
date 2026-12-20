@@ -48,7 +48,10 @@ fn failed_control_persistence_immediately_recovers_as_an_inspection() {
             .control_snapshot(host.history, binding)
             .expect("read")
             .pending,
-        Some(Pending::Inspect(sent.get().expect("original call")))
+        Some(Pending::Inspect {
+            action: sent.get().expect("original call"),
+            offset: 0
+        })
     );
     injector
         .execute_batch("DROP TRIGGER abort_pause")
@@ -87,7 +90,7 @@ fn a_double_write_failure_returns_the_key_to_recover_without_restarting_or_resen
             } else {
                 assert_eq!(sent.replace(Some(action)), None);
             }
-            report(action, Outcome::Stopping(vec![complete(91, 3)]))
+            report(action, Outcome::stopping(vec![complete(91, 3)]))
         },
     };
     let failure = host.controls(&driver).drive(binding);
@@ -133,7 +136,7 @@ fn a_double_write_failure_returns_the_key_to_recover_without_restarting_or_resen
             .control_snapshot(history, binding)
             .expect("recovered")
             .pending,
-        Some(Pending::Inspect(action))
+        Some(Pending::Inspect { action, offset: 0 })
     );
     assert_eq!(host.controls(&driver).drive(binding), Ok(Progress::Drained));
     assert_eq!(
@@ -161,7 +164,7 @@ fn a_failed_inspection_remains_pollable_without_a_second_recovery_request() {
         answer: |expected, poll: bool| {
             assert!(poll);
             assert_eq!(expected, action);
-            report(action, Outcome::Stopping(vec![complete(92, 1)]))
+            report(action, Outcome::stopping(vec![complete(92, 1)]))
         },
     };
     let injector = abort_control_updates(&db);
@@ -177,7 +180,7 @@ fn a_failed_inspection_remains_pollable_without_a_second_recovery_request() {
             .control_snapshot(history, binding)
             .expect("pollable")
             .pending,
-        Some(Pending::Inspect(action))
+        Some(Pending::Inspect { action, offset: 0 })
     );
     assert_eq!(host.controls(&driver).drive(binding), Ok(Progress::Drained));
 }

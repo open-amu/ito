@@ -1,6 +1,9 @@
 //! A removal and its stop stay deliverable under ordinary saturation.
 //! Oversized stop evidence must fall back to inspection, never a resend.
 
+#[path = "stops/pages.rs"]
+mod pages;
+
 use std::{cell::Cell, num::NonZeroU64};
 
 use ito_contracts::{Client, Database, Host, Offline};
@@ -16,6 +19,8 @@ use ito_runtime::{Controls, Service, ServiceError, WorkerError};
 
 use super::{Capacity, scheduler};
 
+// Deliberately return the entire sealed set, even when the caller asks
+// for less. A noncompliant driver must never cause partial persistence.
 struct Stop {
     session: Session,
     count: usize,
@@ -30,8 +35,15 @@ impl DriverSession for Stop {
 }
 
 fn drained(action: Action, count: usize, extra: usize) -> Report {
+    Report {
+        action,
+        outcome: Outcome::stopping(children(0, count, extra)),
+    }
+}
+
+fn children(offset: usize, count: usize, extra: usize) -> Vec<Child> {
     let mut children = Vec::with_capacity(count + extra);
-    for number in 1..=count {
+    for number in offset + 1..=offset + count {
         let value = u64::try_from(number).expect("small inventory");
         children.push(Child {
             lifetime: BindingId::new(value).expect("lifetime"),
@@ -41,20 +53,17 @@ fn drained(action: Action, count: usize, extra: usize) -> Report {
             detached: true,
         });
     }
-    Report {
-        action,
-        outcome: Outcome::Stopping(children),
-    }
+    children
 }
 
 impl ControlDriver for Stop {
-    fn control(&self, action: Action) -> Report {
+    fn control(&self, action: Action, _: ito_ports::control::StopPageRequest) -> Report {
         assert_eq!(action.kind, ActionKind::Stop);
         assert_eq!(self.sent.replace(Some(action)), None);
         drained(action, self.count, self.extra)
     }
 
-    fn inspect_control(&self, action: Action) -> Report {
+    fn inspect_control(&self, action: Action, _: ito_ports::control::StopPageRequest) -> Report {
         assert_eq!(self.sent.get(), Some(action));
         drained(action, self.count, self.extra)
     }

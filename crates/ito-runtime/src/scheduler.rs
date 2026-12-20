@@ -13,7 +13,7 @@ use std::{
 use ito_domain::{CreateAttempt, Download, InstanceId};
 use ito_ports::{
     acceptance::{Command, Receipt, Request},
-    control::{Action, ActionKind, Child, Report},
+    control::{Action, ActionKind, Child, Report, StopPageRequest},
     delivery::CreateEvidence,
     store::StoreFailure,
 };
@@ -25,7 +25,8 @@ pub use limits::{Capacity, Limits};
 pub(crate) use permit::Permit;
 
 const REQUEST_BYTES: usize = size_of::<Request>() + size_of::<Result<Receipt, ServiceError>>();
-const CONTROL_HEADER: usize = size_of::<Action>() + size_of::<Report>();
+const CONTROL_HEADER: usize =
+    size_of::<Action>() + size_of::<StopPageRequest>() + size_of::<Report>();
 const CONTROL_BYTES: usize = CONTROL_HEADER + size_of::<Child>();
 const MAX_CONTROL_BYTES: usize = 8 * 1024;
 
@@ -121,7 +122,8 @@ impl Scheduler {
         self.acquire(lane, self.0.limits.control_bytes(), Some(instance))
     }
 
-    /// Number of child lifetimes that fit in this profile's stop report.
+    /// Number of child lifetimes that fit in one page, regardless of the
+    /// total membership sealed by the stop.
     /// Both lanes must fit the reply. A single action uses at most 8 KiB.
     /// Spare vector capacity is discarded before handoff to storage.
     pub fn stop_child_limit(&self) -> usize {

@@ -37,7 +37,7 @@ fn a_missing_child_or_recycled_native_number_cannot_release_a_claim() {
     ];
     assert_eq!(
         host.store
-            .record_control(host.history, report(action, Outcome::Stopping(opening))),
+            .record_control(host.history, report(action, Outcome::stopping(opening))),
         Ok(Progress::Stopping)
     );
     host.close();
@@ -45,7 +45,7 @@ fn a_missing_child_or_recycled_native_number_cannot_release_a_claim() {
     let host = db.reopen();
     let record = |list| {
         host.store
-            .record_control(host.history, report(action, Outcome::Stopping(list)))
+            .record_control(host.history, report(action, Outcome::stopping(list)))
     };
     for wrong in [
         vec![],
@@ -121,7 +121,7 @@ fn stop_dispatch_survives_process_loss_without_automatic_resend() {
         count(&db, "SELECT count(*) FROM attempts WHERE was_uncertain=1"),
         1
     );
-    let proof = Outcome::Stopping(vec![complete(222, 10)]);
+    let proof = Outcome::stopping(vec![complete(222, 10)]);
     assert_eq!(
         host.store
             .record_control(host.history, report(sent, proof.clone())),
@@ -148,7 +148,7 @@ fn an_ignored_second_child_write_rolls_back_the_entire_inventory() {
         .expect("fault");
     let reply = report(
         action,
-        Outcome::Stopping(vec![complete(91, 1), complete(92, 2)]),
+        Outcome::stopping(vec![complete(91, 1), complete(92, 2)]),
     );
     assert!(
         host.store

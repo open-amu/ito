@@ -70,7 +70,7 @@ fn a_partial_or_failed_survey_preserves_pending_controls_and_all_writer_holds() 
             .expect("read")
             .pending
     };
-    assert_eq!(pending(), Some(Pending::Inspect(action)));
+    assert_eq!(pending(), Some(Pending::Inspect { action, offset: 0 }));
     injector
         .execute_batch("DROP TRIGGER ignore_phase")
         .expect("repair");

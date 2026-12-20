@@ -9,6 +9,8 @@ mod conflicts;
 mod notifications;
 #[path = "control/ordering.rs"]
 mod ordering;
+#[path = "control/pages.rs"]
+mod pages;
 #[path = "control/pause.rs"]
 mod pause;
 #[path = "control/recovery.rs"]
@@ -88,10 +90,10 @@ impl<F> ito_ports::session::DriverSession for Driver<F> {
 }
 
 impl<F: Fn(Action, bool) -> Report> ControlDriver for Driver<F> {
-    fn control(&self, action: Action) -> Report {
+    fn control(&self, action: Action, _: ito_ports::control::StopPageRequest) -> Report {
         (self.answer)(action, false)
     }
-    fn inspect_control(&self, action: Action) -> Report {
+    fn inspect_control(&self, action: Action, _: ito_ports::control::StopPageRequest) -> Report {
         (self.answer)(action, true)
     }
 }

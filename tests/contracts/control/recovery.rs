@@ -109,7 +109,7 @@ fn a_recovery_page_preserves_every_failed_stop_key_for_the_same_task() {
             let lifetime = action.binding.id.get();
             report(
                 action,
-                Outcome::Stopping(vec![complete(lifetime + 100, lifetime)]),
+                Outcome::stopping(vec![complete(lifetime + 100, lifetime)]),
             )
         },
     };

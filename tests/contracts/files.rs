@@ -148,7 +148,7 @@ fn drained(host: &Host, client: Client, attempt: CreateAttempt) {
             host.history,
             Report {
                 action,
-                outcome: Outcome::Stopping(vec![child])
+                outcome: Outcome::stopping(vec![child])
             }
         ),
         Ok(Progress::Drained)

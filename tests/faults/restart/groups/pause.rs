@@ -141,7 +141,11 @@ fn inspecting_an_inherited_pause_cannot_overwrite_a_later_survey() {
             .expect("reserve");
         // The backup contains the right to send, but not the driver's reply.
         host.store.backup(&backup.path()).expect("backup");
-        let reply = writer.control(action);
+        let page = ito_ports::control::StopPageRequest {
+            offset: 0,
+            limit: 2,
+        };
+        let reply = writer.control(action, page);
         assert_eq!(
             host.store.finish_control(host.history, action, reply),
             Ok(Progress::Applied)
@@ -160,8 +164,8 @@ fn inspecting_an_inherited_pause_cannot_overwrite_a_later_survey() {
                 .expect("control")
                 .pending
         };
-        assert_eq!(pending(), Some(Pending::Inspect(action)));
-        let delayed = writer.inspect_control(action);
+        assert_eq!(pending(), Some(Pending::Inspect { action, offset: 0 }));
+        let delayed = writer.inspect_control(action, page);
         assert!(restored.recovery(&writer).verify_restore().expect("survey"));
         assert_eq!(pending(), None);
         let verified = restored.snapshot(client.scope, id);
