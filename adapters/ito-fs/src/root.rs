@@ -1,0 +1,111 @@
+//! Host registration is exclusive. Child leases keep the root and its
+//! ancestors pinned without delaying a same-profile host restart.
+
+mod lineage;
+mod owner;
+
+use std::{fs::File, path::Path, sync::Arc};
+
+use ito_ports::{
+    files::{FileIdentity, FileRoot, Manifest, Target},
+    store::ProfileId,
+};
+
+use crate::{
+    Drain, Reader, Result, Writer, manifest,
+    object::{check_private, identity},
+    stamp,
+};
+use lineage::Lineage;
+
+/// The host owns one private directory and at most 128 ancestors. Close
+/// or drop releases the host lock. Child leases keep their own pins.
+#[must_use]
+pub struct Root {
+    anchor: Arc<Anchor>,
+    _registration: File,
+}
+
+impl Root {
+    /// Register an existing absolute directory. First registration requires an
+    /// empty, locally owned directory without group or other write permissions.
+    /// Requires local advisory locks and extended attributes. Retry Busy
+    /// after the other host closes. Leave unexpected or partial seals intact
+    /// for inspection. Closing preserves the original profile's ownership.
+    pub fn register(path: &Path, profile: ProfileId) -> Result<Self> {
+        let lineage = Lineage::open(path)?;
+        let registration = lineage.registration()?;
+        let root = lineage.verified_root()?;
+        check_private(root, identity(root)?.device)?;
+        stamp::check_support(root)?;
+        owner::register(root, profile)?;
+        let anchor = Anchor::open(lineage, profile)?;
+        Ok(Self {
+            anchor,
+            _registration: registration,
+        })
+    }
+
+    /// Release registration. Outstanding child leases retain their own locks.
+    pub fn close(self) {}
+}
+
+pub(super) struct Anchor {
+    lineage: Lineage,
+    profile: ProfileId,
+    seal: File,
+}
+
+impl Anchor {
+    pub(super) fn attach(path: &Path, profile: ProfileId) -> Result<Arc<Self>> {
+        Self::open(Lineage::open(path)?, profile)
+    }
+
+    fn open(lineage: Lineage, profile: ProfileId) -> Result<Arc<Self>> {
+        let root = lineage.verified_root()?;
+        check_private(root, identity(root)?.device)?;
+        let seal = owner::verify(root, profile)?;
+        Ok(Arc::new(Self {
+            lineage,
+            profile,
+            seal,
+        }))
+    }
+
+    pub(super) fn verified_root(&self) -> Result<&File> {
+        let root = self.lineage.verified_root()?;
+        check_private(root, identity(root)?.device)?;
+        owner::recheck(root, self.profile, &self.seal)?;
+        Ok(root)
+    }
+}
+
+impl FileRoot for Root {
+    type Writer = Writer;
+    type Reader = Reader;
+    type Drain = Drain;
+
+    fn profile(&self) -> ProfileId {
+        self.anchor.profile
+    }
+
+    fn identity(&self) -> Result<FileIdentity> {
+        identity(self.anchor.verified_root()?)
+    }
+
+    fn prepare(&self, targets: &[Target]) -> Result<Manifest> {
+        manifest::prepare(&self.anchor, targets)
+    }
+
+    fn writer(&self, manifest: &Manifest) -> Result<Writer> {
+        Writer::open(Arc::clone(&self.anchor), manifest)
+    }
+
+    fn reader(&self, manifest: &Manifest, index: usize) -> Result<Reader> {
+        Reader::open(Arc::clone(&self.anchor), manifest, index)
+    }
+
+    fn drain(&self, manifest: &Manifest) -> Result<Drain> {
+        Drain::open(Arc::clone(&self.anchor), manifest)
+    }
+}

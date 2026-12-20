@@ -1,0 +1,161 @@
+//! Registration checks containment in both directions, including while
+//! another process is starting and after all its locks have been released.
+
+use std::{
+    fs,
+    os::unix::fs::{PermissionsExt, symlink},
+    path::Path,
+    sync::Barrier,
+    thread,
+};
+
+use ito_fs::{Root, Writer};
+use ito_ports::{files::FileRoot, store::StoreFailure};
+use tempfile::tempdir;
+
+use super::{payload, profile, registered};
+
+#[test]
+fn competing_hosts_have_one_winner_and_ownership_persists_after_close() {
+    let temp = tempdir().expect("temporary root");
+    let gate = Barrier::new(8);
+    let winners = thread::scope(|threads| {
+        let workers = (1..=8)
+            .map(|number| {
+                let path = temp.path();
+                let start = &gate;
+                threads.spawn(move || {
+                    start.wait();
+                    Root::register(path, profile(number))
+                })
+            })
+            .collect::<Vec<_>>();
+        workers
+            .into_iter()
+            .filter_map(|worker| worker.join().expect("register").ok())
+            .collect::<Vec<_>>()
+    });
+    assert_eq!(winners.len(), 1);
+    let owner = winners[0].profile();
+    let original = winners[0].identity().expect("winner");
+    assert_eq!(
+        Root::register(temp.path(), owner).err(),
+        Some(StoreFailure::Busy)
+    );
+    drop(winners);
+    assert_eq!(
+        Root::register(temp.path(), profile(9)).err(),
+        Some(StoreFailure::Unauthorized)
+    );
+    let reopened = Root::register(temp.path(), owner).expect("original host");
+    assert_eq!(reopened.identity(), Ok(original));
+}
+
+#[test]
+fn a_child_blocks_its_ancestors_but_allows_siblings_and_rejects_descendants() {
+    let parent = tempdir().expect("parent");
+    let path = parent.path().join("one");
+    let sibling = parent.path().join("two");
+    fs::create_dir(&path).expect("first directory");
+    fs::create_dir(&sibling).expect("sibling directory");
+    let child = Root::register(&path, profile(1)).expect("child root");
+    assert_eq!(
+        Root::register(parent.path(), profile(2)).err(),
+        Some(StoreFailure::Busy)
+    );
+    let other = Root::register(&sibling, profile(2)).expect("sibling root");
+    let nested = path.join("nested");
+    fs::create_dir(&nested).expect("descendant");
+    assert!(Root::register(&nested, profile(3)).is_err());
+    child.close();
+    other.close();
+    assert_eq!(
+        Root::register(&nested, profile(3)).err(),
+        Some(StoreFailure::Unauthorized)
+    );
+    assert_eq!(
+        Root::register(parent.path(), profile(3)).err(),
+        Some(StoreFailure::Unauthorized)
+    );
+}
+
+#[test]
+fn symlinks_and_untrusted_roots_cannot_be_adopted() {
+    let parent = tempdir().expect("parent");
+    let path = parent.path().join("real");
+    let link = parent.path().join("alias");
+    fs::create_dir(&path).expect("real directory");
+    symlink(&path, &link).expect("directory link");
+    for candidate in [Path::new("/"), Path::new("."), &link, &path.join("../real")] {
+        assert!(Root::register(candidate, profile(1)).is_err());
+    }
+    fs::create_dir(path.join("child")).expect("child");
+    assert!(Root::register(&link.join("child"), profile(1)).is_err());
+    let permissions = fs::Permissions::from_mode(0o777);
+    fs::set_permissions(path.join("child"), permissions).expect("untrusted child permissions");
+    assert!(Root::register(&path.join("child"), profile(1)).is_err());
+    fs::write(path.join("keep"), b"existing").expect("user file");
+    assert!(Root::register(&path, profile(1)).is_err());
+    assert_eq!(fs::read(path.join("keep")).expect("untouched"), b"existing");
+}
+
+#[test]
+fn moving_an_ancestor_or_replacing_the_owner_invalidates_live_handles() {
+    let parent = tempdir().expect("parent");
+    let intermediate = parent.path().join("intermediate");
+    let path = intermediate.join("root");
+    fs::create_dir_all(&path).expect("nested workspace");
+    let root = Root::register(&path, profile(1)).expect("register");
+    let manifest = root.prepare(&[payload("item")]).expect("prepare");
+    let mut writer = root.writer(&manifest).expect("writer");
+    let moved = parent.path().join("moved");
+    fs::rename(&intermediate, &moved).expect("move ancestor");
+    fs::create_dir_all(&path).expect("replacement");
+    assert!(root.identity().is_err());
+    assert!(writer.write_all(0, b"never").is_err());
+    assert!(!path.join(&manifest.name).exists());
+    let original = moved.join("root").join(&manifest.name).join("item");
+    assert_eq!(fs::read(original).expect("untouched"), b"");
+}
+
+#[test]
+fn a_copied_seal_cannot_authorize_a_different_root_or_an_external_writer() {
+    let (temp, root) = registered();
+    let other = tempdir().expect("unowned");
+    let manifest = root.prepare(&[payload("item")]).expect("prepare");
+    assert!(Writer::attach(other.path(), profile(1), &manifest).is_err());
+    assert_eq!(fs::read_dir(other.path()).expect("still empty").count(), 0);
+    let seal = temp.path().join(".ito-owner");
+    fs::copy(&seal, other.path().join(".ito-owner")).expect("copy");
+    assert!(Root::register(other.path(), profile(1)).is_err());
+    assert!(Writer::attach(temp.path(), profile(2), &manifest).is_err());
+    let old = temp.path().join("old");
+    fs::rename(&seal, &old).expect("detach");
+    fs::copy(&old, &seal).expect("replacement");
+    assert!(root.identity().is_err());
+    assert!(root.writer(&manifest).is_err());
+}
+
+#[test]
+fn the_volume_decides_whether_alternate_root_spellings_share_one_lock() {
+    let parent = tempdir().expect("workspace");
+    let name = parent.path().join("Résumé");
+    let alternate = parent.path().join("RE\u{301}SUME\u{301}");
+    fs::create_dir(&name).expect("directory");
+    let original = Root::register(&name, profile(1)).expect("original");
+    if alternate.exists() {
+        assert_eq!(
+            Root::register(&alternate, profile(2)).err(),
+            Some(StoreFailure::Busy)
+        );
+        original.close();
+        assert_eq!(
+            Root::register(&alternate, profile(2)).err(),
+            Some(StoreFailure::Unauthorized)
+        );
+    } else {
+        fs::create_dir(&alternate).expect("independent directory");
+        let second = Root::register(&alternate, profile(2)).expect("separate roots");
+        assert_ne!(original.identity(), second.identity());
+    }
+}

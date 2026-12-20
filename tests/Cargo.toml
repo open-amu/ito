@@ -13,6 +13,7 @@ ito-domain = { path = "../crates/ito-domain" }
 ito-engine = { path = "../crates/ito-engine" }
 ito-ports = { path = "../crates/ito-ports" }
 ito-runtime = { path = "../crates/ito-runtime" }
+ito-fs = { path = "../adapters/ito-fs" }
 ito-sqlite = { path = "../adapters/ito-sqlite" }
 rusqlite = { version = "0.44", features = ["bundled", "backup", "fallible_uint"] }
 tempfile = "3"
@@ -72,6 +73,10 @@ path = "faults/lost_reply.rs"
 [[test]]
 name = "restart"
 path = "faults/restart.rs"
+
+[[test]]
+name = "roots"
+path = "platform/roots.rs"
 
 [lints.rust]
 unsafe_code = "forbid"

@@ -1,0 +1,41 @@
+//! Managed output contracts carry object identities across the storage
+//! boundary. The driver receives a live writer only after dispatch commits.
+
+mod lease;
+mod manifest;
+mod store;
+
+pub use lease::{DrainLease, WriteLease};
+pub use store::{FileStore, ManagedDriver};
+
+use crate::store::{ProfileId, StoreFailure};
+pub use manifest::{
+    Artifact, FileIdentity, FileKind, MAX_COMPONENT_BYTES, MAX_DEPTH, MAX_PATH_BYTES, MAX_TARGETS,
+    Manifest, Target, check_keys,
+};
+
+/// A profile-bound, locked directory. The host keeps it open while admitting
+/// work. Every child lease must retain its physical locks across host shutdown.
+pub trait FileRoot {
+    /// Exclusive for all files of this execution until stopped and closed.
+    type Writer;
+    /// One read-only handle. Closing it relinquishes its share of the drain lock.
+    type Reader;
+    /// Exclusive proof of zero open readers and writers through claim release.
+    type Drain;
+
+    /// The profile that registered this root.
+    fn profile(&self) -> ProfileId;
+    /// Revalidate the registered object before accepting new work.
+    fn identity(&self) -> Result<FileIdentity, StoreFailure>;
+    /// Prepare a fresh private container without overwriting existing files.
+    /// A failed acceptance grants no write access. Never reuse a failed container.
+    fn prepare(&self, targets: &[Target]) -> Result<Manifest, StoreFailure>;
+    /// Pin every verified target without changing its bytes. A busy or
+    /// unverifiable group must block the entire dispatch.
+    fn writer(&self, manifest: &Manifest) -> Result<Self::Writer, StoreFailure>;
+    /// Pin one verified payload. The host must recheck permission after opening.
+    fn reader(&self, manifest: &Manifest, index: usize) -> Result<Self::Reader, StoreFailure>;
+    /// Refuse release while any reader or writer remains, even after restart.
+    fn drain(&self, manifest: &Manifest) -> Result<Self::Drain, StoreFailure>;
+}

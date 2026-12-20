@@ -1,0 +1,114 @@
+//! Validate the whole tree before allocating. Failed preparations never
+//! authorize an existing path or remove a partially created container.
+
+use std::{ffi::OsStr, fs::File};
+
+use ito_ports::{
+    files::{Artifact, MAX_TARGETS, Manifest, Target, check_keys},
+    store::StoreFailure,
+};
+use unicode_normalization::UnicodeNormalization;
+
+use crate::{
+    Result,
+    object::{
+        check_identity, check_private, create_directory, create_file, directory, entry_exists,
+        identity, sync,
+    },
+    root::Anchor,
+    stamp::Stamp,
+};
+
+fn key(path: &str) -> String {
+    path.nfd().flat_map(char::to_lowercase).nfd().collect()
+}
+
+fn preflight(targets: &[Target]) -> Result<Vec<String>> {
+    if targets.len() > MAX_TARGETS {
+        return Err(StoreFailure::OutOfRange);
+    }
+    let mut keys = Vec::with_capacity(targets.len());
+    for target in targets {
+        target.check()?;
+        keys.push(key(&target.path));
+    }
+    check_keys(&keys)?;
+    Ok(keys)
+}
+
+pub(super) fn validate(manifest: &Manifest) -> Result<()> {
+    manifest.check()?;
+    if manifest
+        .artifacts
+        .iter()
+        .any(|file| file.key != key(&file.target.path))
+    {
+        return Err(StoreFailure::InvalidPlan);
+    }
+    Ok(())
+}
+
+pub(super) fn prepare(anchor: &Anchor, targets: &[Target]) -> Result<Manifest> {
+    let keys = preflight(targets)?;
+    let root = anchor.verified_root()?;
+    let mut bytes = [0; 16];
+    getrandom::fill(&mut bytes).map_err(|_| StoreFailure::Unavailable)?;
+    let name = format!("{:032x}", u128::from_be_bytes(bytes));
+    create_directory(root, &name)?;
+    let container = directory(root, name.as_ref())?;
+    let root_identity = identity(root)?;
+    check_private(&container, root_identity.device)?;
+    let mut artifacts = Vec::with_capacity(targets.len());
+    for (index, (target, key)) in targets.iter().zip(keys).enumerate() {
+        let (parent, leaf) = resolve(&container, target, Parents::Create)?;
+        let file = create_file(&parent, leaf)?;
+        Stamp::new(&name, targets.len(), index, target).install(&file)?;
+        sync(&file)?;
+        sync(&parent)?;
+        artifacts.push(Artifact {
+            target: target.clone(),
+            key,
+            identity: identity(&file)?,
+        });
+    }
+    let manifest = Manifest {
+        root: root_identity,
+        container: identity(&container)?,
+        name,
+        artifacts,
+    };
+    validate(&manifest)?;
+    check_identity(
+        &directory(anchor.verified_root()?, manifest.name.as_ref())?,
+        manifest.container,
+    )?;
+    Ok(manifest)
+}
+
+pub(super) enum Parents {
+    Create,
+    Existing,
+}
+
+pub(super) fn resolve<'a>(
+    container: &File,
+    target: &'a Target,
+    parents: Parents,
+) -> Result<(File, &'a str)> {
+    // Both preflight and validate reject dot components and embedded separators.
+    let device = identity(container)?.device;
+    let mut parent = directory(container, OsStr::new("."))?;
+    let mut names = target.path.split('/').peekable();
+    while let Some(name) = names.next() {
+        if names.peek().is_none() {
+            return Ok((parent, name));
+        }
+        match parents {
+            Parents::Create if !entry_exists(&parent, name)? => create_directory(&parent, name)?,
+            Parents::Create | Parents::Existing => {}
+        }
+        parent = directory(&parent, name.as_ref())?;
+        check_private(&parent, device)?;
+    }
+    Err(StoreFailure::InvalidPlan)
+}

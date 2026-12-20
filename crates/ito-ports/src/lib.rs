@@ -23,6 +23,7 @@ pub mod acceptance;
 pub mod clock;
 pub mod control;
 pub mod delivery;
+pub mod files;
 pub mod recovery;
 pub mod session;
 pub mod store;
