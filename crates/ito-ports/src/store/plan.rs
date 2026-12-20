@@ -122,6 +122,19 @@ impl CommitPlan {
         }))
     }
 
+    /// Freeze this execution exactly once, as part of activating a backup.
+    /// The adapter must reject this write outside that transaction.
+    pub fn restore_hold(current: &Task) -> Result<Option<Self>, TransitionError> {
+        if current.frozen_after_restore() {
+            return Ok(None);
+        }
+        Ok(Some(Self::update(
+            current,
+            current.freeze_after_restore()?,
+            Write::RestoreHold,
+        )))
+    }
+
     fn update(current: &Task, next: Task, write: Write) -> Self {
         Self {
             expected: Some(current.clone()),

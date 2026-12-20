@@ -2,6 +2,7 @@ mod constraints;
 mod history;
 mod ignored;
 mod recovery;
+mod revision;
 
 use ito_domain::{
     Attempt, Binding, BindingId, CreateAttempt, CreateOutcome, CreateRejection, Download,
@@ -15,7 +16,7 @@ use ito_ports::{
 
 use super::*;
 
-fn fixture() -> Connection {
+fn legacy_fixture() -> Connection {
     let db = Connection::open_in_memory().expect("memory database");
     db.execute_batch("PRAGMA foreign_keys=ON")
         .expect("constraints");
@@ -25,6 +26,19 @@ fn fixture() -> Connection {
         .expect("profile");
     db.execute_batch(include_str!("../../migrations/002_projection.sql"))
         .expect("projection");
+    db
+}
+
+fn upgrade(db: &Connection) {
+    db.execute_batch(include_str!("../../migrations/005_dispatch_revision.sql"))
+        .expect("dispatch revisions");
+    db.execute_batch(include_str!("../../migrations/006_recovery.sql"))
+        .expect("restore protection");
+}
+
+fn fixture() -> Connection {
+    let db = legacy_fixture();
+    upgrade(&db);
     db
 }
 

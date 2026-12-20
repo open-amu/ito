@@ -127,7 +127,7 @@ fn delivery_changes_cannot_advance_an_exhausted_projection() {
 }
 
 #[test]
-fn restoring_a_retry_counts_retired_deliveries_not_attempt_numbers() {
+fn restoring_a_retry_keeps_the_recorded_revision_across_unrelated_changes() {
     use crate::{NonExecution, NonExecutionProof};
     let task = new_task();
     let first = binding(&task).attempt;
@@ -145,20 +145,17 @@ fn restoring_a_retry_counts_retired_deliveries_not_attempt_numbers() {
             proof: NonExecutionProof::CompleteInventory,
         })
         .expect("no writer");
+    let changed = ready.next_revision().expect("independent change");
+    let live = changed.dispatch(retry).expect("new delivery");
     assert_eq!(
-        Task::restore_dispatch(task.download(), retry, 1),
-        ready.dispatch(retry)
+        Task::restore_dispatch(task.download(), retry, live.revision()),
+        Ok(live)
     );
     assert_eq!(
-        Task::restore_dispatch(task.download(), first, 1),
+        Task::restore_dispatch(task.download(), first, Revision::INITIAL),
         Err(UnexpectedAttempt)
     );
-    let exhausted = CreateAttempt {
-        number: Attempt::new(u64::MAX).expect("last attempt"),
-        ..first
-    };
-    assert_eq!(
-        Task::restore_dispatch(task.download(), exhausted, u64::MAX - 1),
-        Err(VersionExhausted)
-    );
+    let last = Task::restore_dispatch(task.download(), retry, Revision::MAX)
+        .expect("last representable revision");
+    assert_eq!(last.mark_uncertain(retry), Err(VersionExhausted));
 }

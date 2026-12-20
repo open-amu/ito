@@ -2,6 +2,7 @@
 
 mod backup;
 mod file;
+mod recovery;
 mod schema;
 
 use std::path::Path;
@@ -21,7 +22,7 @@ pub enum OpenMode {
     Create {
         /// Owner of the new database.
         profile: ProfileId,
-        /// Fresh epoch allocated by the host.
+        /// Fresh host-allocated epoch in 1..=i32::MAX.
         epoch: StoreEpoch,
     },
     /// Require an existing, active database with this exact identity.
@@ -33,13 +34,15 @@ pub enum OpenMode {
     },
     /// Activate a separate backup in place. Preserve historical receipts and
     /// windows, but require fresh host authorization for every principal.
-    /// The host must choose an epoch never used since the snapshot was taken.
+    /// The host must track epochs outside the backup. Pick a value greater
+    /// than every epoch ever issued for this profile, including lost histories.
+    /// Inherited tasks retain all facts but cannot dispatch another create.
     Restore {
         /// Expected owner of the backup.
         profile: ProfileId,
         /// Epoch in the backup.
         previous: StoreEpoch,
-        /// Fresh epoch strictly newer than the backup.
+        /// Fresh host-allocated epoch in 1..=i32::MAX.
         epoch: StoreEpoch,
     },
 }
@@ -51,7 +54,7 @@ pub(crate) fn writer(path: &Path, mode: OpenMode) -> Result<Connection> {
         OpenMode::Create { profile, epoch } => {
             // Reject unrepresentable IDs before reserving the file.
             i64::try_from(profile.get())?;
-            i64::try_from(epoch.get())?;
+            i32::try_from(epoch.get())?;
             file::reserve(&path)?;
             0
         }

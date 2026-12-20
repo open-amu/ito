@@ -11,6 +11,9 @@ pub enum StoreError {
     Corrupt,
     /// This schema is outside the supported migration range.
     UnsupportedFormat,
+    /// A pre-partitioned store has restored history with potentially reused
+    /// task and delivery identities. Automatic migration cannot disambiguate it.
+    AmbiguousHistory,
     /// SQLite does not meet the required runtime baseline.
     UnsupportedBuild,
     /// The selected history is not the expected one.
@@ -132,6 +135,7 @@ impl From<StoreError> for StoreFailure {
             | E::Database(_)
             | E::AlreadyExists
             | E::Missing
+            | E::AmbiguousHistory
             | E::UnsupportedFormat
             | E::UnsupportedBuild
             | E::Configuration => Self::Unavailable,

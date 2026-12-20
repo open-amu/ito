@@ -171,4 +171,18 @@ fn binding_the_successor_does_not_thaw_the_output_or_stop_running_writers() {
     host.close();
     let host = db.reopen();
     assert_eq!(host.snapshot(client.scope, current.execution.task), bound);
+    for (task, kind, creation) in [
+        (&frozen, "historical_writer", "dispatching"),
+        (&bound, "bound", "bound"),
+    ] {
+        let event: (String, String, bool) = db
+            .reader()
+            .query_row(
+                "SELECT kind, creation, frozen FROM events WHERE task_id=?1 AND revision=?2",
+                [current.execution.task.get(), task.revision().get()],
+                |row| Ok((row.get(0)?, row.get(1)?, row.get(2)?)),
+            )
+            .expect("read committed event");
+        assert_eq!(event, (kind.into(), creation.into(), true));
+    }
 }

@@ -88,9 +88,14 @@ impl Database {
 
     /// Restart without rotating the store epoch.
     pub fn reopen(&self) -> Host {
+        self.reopen_at(epoch())
+    }
+
+    /// Restart an activated backup using its current storage epoch.
+    pub fn reopen_at(&self, epoch: StoreEpoch) -> Host {
         self.open(OpenMode::Existing {
             profile: profile(),
-            epoch: epoch(),
+            epoch,
         })
     }
 

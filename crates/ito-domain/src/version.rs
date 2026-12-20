@@ -49,11 +49,7 @@ impl Revision {
     }
 
     pub(crate) fn next(self) -> Option<Self> {
-        self.advance_by(1)
-    }
-
-    pub(crate) fn advance_by(self, changes: u64) -> Option<Self> {
-        self.0.checked_add(changes).map(Self)
+        self.0.checked_add(1).map(Self)
     }
 }
 

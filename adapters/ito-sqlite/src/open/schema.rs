@@ -1,14 +1,13 @@
 //! Migration inputs are append-only. The v1 fixture uses the same frozen DDL.
 
-use ito_ports::service::StoreEpoch;
 use rusqlite::{Connection, OptionalExtension, Transaction};
 
-use super::OpenMode;
+use super::{OpenMode, recovery};
 use crate::{Result, StoreError};
 
 const ACTIVE: i32 = i32::from_be_bytes(*b"ITO1");
 pub(super) const BACKUP: i32 = i32::from_be_bytes(*b"ITOB");
-pub(super) const CURRENT: i32 = 2;
+pub(super) const CURRENT: i32 = 3;
 
 const INITIAL: [&str; 3] = [
     include_str!("../../migrations/001_meta.sql"),
@@ -16,6 +15,14 @@ const INITIAL: [&str; 3] = [
     include_str!("../../migrations/003_acceptance.sql"),
 ];
 const HISTORY: &str = include_str!("../../migrations/004_store_history.sql");
+
+const RECOVERY: [&str; 5] = [
+    include_str!("../../migrations/005_dispatch_revision.sql"),
+    include_str!("../../migrations/006_recovery.sql"),
+    include_str!("../../migrations/007_identities.sql"),
+    include_str!("../../migrations/008_event_freeze.sql"),
+    include_str!("../../migrations/009_inventory.sql"),
+];
 
 pub(super) fn version(db: &Connection, restore: bool) -> Result<i32> {
     let id: i32 = db.query_row("PRAGMA application_id", [], |r| r.get(0))?;
@@ -38,7 +45,7 @@ pub(super) fn inspect(db: &Connection, mode: OpenMode) -> Result<i32> {
             previous,
             epoch,
         } => {
-            i64::try_from(epoch.get())?;
+            i32::try_from(epoch.get())?;
             if epoch.get() <= previous.get() {
                 return Err(StoreError::WrongEpoch);
             }
@@ -71,6 +78,11 @@ pub(super) fn check_objects(db: &Connection, version: i32) -> Result<()> {
     if version >= 2 {
         reference.execute_batch(HISTORY)?;
     }
+    if version >= 3 {
+        for sql in RECOVERY {
+            reference.execute_batch(sql)?;
+        }
+    }
     let mut expected = reference.prepare(
         "SELECT type, name, sql FROM sqlite_schema WHERE sql IS NOT NULL AND name NOT LIKE 'sqlite_%'",
     )?;
@@ -99,6 +111,11 @@ pub(super) fn check_objects(db: &Connection, version: i32) -> Result<()> {
             return Err(StoreError::Corrupt);
         }
     }
+    if version >= 3 {
+        recovery::verify_allocator(db)?;
+    } else if version == 2 {
+        recovery::verify_legacy(db)?;
+    }
     Ok(())
 }
 
@@ -122,48 +139,24 @@ pub(super) fn activate(db: &Transaction<'_>, mode: OpenMode, version: i32) -> Re
             "INSERT INTO store_epochs(store_epoch, reason) SELECT store_epoch, ?1 FROM store_meta",
             [if version == 0 { "created" } else { "upgraded" }],
         )?;
+    }
+    if version < 3 {
+        recovery::verify_legacy(db)?;
+        for sql in RECOVERY {
+            db.execute_batch(sql)?;
+        }
         db.pragma_update(None, "user_version", CURRENT)?;
     }
     if let OpenMode::Restore {
         previous, epoch, ..
     } = mode
     {
-        rotate_epoch(db, previous, epoch)?;
+        recovery::activate(db, previous, epoch)?;
     }
     if !matches!(mode, OpenMode::Existing { .. }) {
         db.pragma_update(None, "application_id", ACTIVE)?;
     }
     record_build(db)
-}
-
-fn rotate_epoch(db: &Transaction<'_>, previous: StoreEpoch, epoch: StoreEpoch) -> Result<()> {
-    let new_epoch = i64::try_from(epoch.get())?;
-    let old_epoch = i64::try_from(previous.get())?;
-    let inserted = db.execute(
-        "INSERT INTO store_epochs(store_epoch, previous_epoch, reason)
-         VALUES (?1, ?2, 'restored')",
-        [new_epoch, old_epoch],
-    )?;
-    if inserted != 1 {
-        return Err(StoreError::Corrupt);
-    }
-    if db.execute(
-        "UPDATE store_meta SET store_epoch = ?1 WHERE singleton = 1 AND store_epoch = ?2",
-        [new_epoch, old_epoch],
-    )? != 1
-    {
-        return Err(StoreError::WrongEpoch);
-    }
-    // Authorization may have been revoked since the backup. The host must
-    // revalidate each principal before any request or receipt is visible.
-    db.execute("UPDATE principals SET active = 0 WHERE active = 1", [])?;
-    if db
-        .prepare("SELECT 1 FROM principals WHERE active = 1")?
-        .exists([])?
-    {
-        return Err(StoreError::Corrupt);
-    }
-    Ok(())
 }
 
 fn record_build(db: &Transaction<'_>) -> Result<()> {

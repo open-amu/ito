@@ -5,7 +5,13 @@ use rusqlite::{Connection, OptionalExtension, params};
 
 use crate::{Result, StoreError};
 
-pub(super) fn check(db: &Connection, clock: &dyn Clock, request: Request) -> Result<i64> {
+/// Single clock sample shared by admission and reservation expiry.
+pub(super) struct Valid {
+    pub(super) now: i64,
+    pub(super) expires: i64,
+}
+
+pub(super) fn check(db: &Connection, clock: &dyn Clock, request: Request) -> Result<Valid> {
     let (issued, expires): (i64, i64) = db
         .query_row(
             "SELECT issued_at, expires_at FROM request_windows
@@ -32,5 +38,5 @@ pub(super) fn check(db: &Connection, clock: &dyn Clock, request: Request) -> Res
     if now >= expires {
         return Err(StoreError::RequestExpired);
     }
-    Ok(expires)
+    Ok(Valid { now, expires })
 }

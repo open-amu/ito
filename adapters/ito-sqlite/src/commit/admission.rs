@@ -1,6 +1,6 @@
-//! These checks run on the read snapshot and again under BEGIN IMMEDIATE.
+//! Check one admission snapshot and then recheck under BEGIN IMMEDIATE.
 
-use ito_domain::{ExecutionId, Task, TaskId};
+use ito_domain::{Task, TaskId};
 use ito_ports::{
     clock::Clock,
     service::{Command, Receipt, Request, Scope},
@@ -8,12 +8,12 @@ use ito_ports::{
 };
 use rusqlite::Connection;
 
-use super::{receipt, window};
+use super::{allocation, receipt, window};
 use crate::{Result, StoreError, authority, projection, quota};
 
 pub(super) enum Decision {
     Replay(Receipt),
-    Fresh { expires: i64 },
+    Fresh(window::Valid),
 }
 
 pub(super) fn check(db: &Connection, clock: &dyn Clock, request: Request) -> Result<Decision> {
@@ -25,11 +25,11 @@ pub(super) fn check(db: &Connection, clock: &dyn Clock, request: Request) -> Res
     if let Some(receipt) = receipt::lookup(db, scope, request.command.id(), Some(request))? {
         return Ok(Decision::Replay(receipt));
     }
-    let expires = window::check(db, clock, request)?;
+    let window = window::check(db, clock, request)?;
     if matches!(request.command, Command::Create(_)) {
         quota::check(db, scope.principal)?;
     }
-    Ok(Decision::Fresh { expires })
+    Ok(Decision::Fresh(window))
 }
 
 pub(super) fn visible(db: &Connection, scope: Scope, task: TaskId) -> Result<Option<Task>> {
@@ -40,12 +40,13 @@ pub(super) fn visible(db: &Connection, scope: Scope, task: TaskId) -> Result<Opt
 }
 
 pub(super) fn prepare(db: &Connection, clock: &dyn Clock, input: Request) -> Result<Admission> {
-    if let Decision::Replay(receipt) = check(db, clock, input)? {
-        return Ok(Admission::Replay(receipt));
-    }
+    let window = match check(db, clock, input)? {
+        Decision::Replay(receipt) => return Ok(Admission::Replay(receipt)),
+        Decision::Fresh(window) => window,
+    };
     match input.command {
         Command::Create(command) => {
-            let (task, execution) = candidates(db)?;
+            let (task, execution) = allocation::reserve(db, input, window)?;
             let claim = projection::claim(db, command.download.output)?;
             Ok(Admission::Create {
                 task,
@@ -57,27 +58,6 @@ pub(super) fn prepare(db: &Connection, clock: &dyn Clock, input: Request) -> Res
     }
 }
 
-// Tasks and execution histories are never deleted in this format. Concurrent
-// readers may propose identical candidates. The commit guard picks one winner.
-fn candidates(db: &Connection) -> Result<(TaskId, ExecutionId)> {
-    let (task, execution): (i64, i64) = db.query_row(
-        "SELECT (SELECT coalesce(max(task_id),0) FROM tasks),
-                (SELECT coalesce(max(execution_id),0) FROM executions)",
-        [],
-        |row| Ok((row.get(0)?, row.get(1)?)),
-    )?;
-    let next = |value: i64| -> Result<u64> {
-        Ok(value
-            .checked_add(1)
-            .ok_or(StoreError::OutOfRange)?
-            .try_into()?)
-    };
-    Ok((
-        TaskId::new(next(task)?).ok_or(StoreError::Corrupt)?,
-        ExecutionId::new(next(execution)?).ok_or(StoreError::Corrupt)?,
-    ))
-}
-
 pub(super) fn verify(db: &Connection, input: Request, plan: &CommitPlan) -> Result<()> {
     let next = plan.next();
     let owner = next.execution();
@@ -85,9 +65,7 @@ pub(super) fn verify(db: &Connection, input: Request, plan: &CommitPlan) -> Resu
         (Command::Create(c), Write::Create(id))
             if c.request == *id && c.download == next.download() =>
         {
-            if candidates(db)? != (owner.task, owner.id) {
-                return Err(StoreError::StalePlan);
-            }
+            allocation::consume(db, input, owner.task, owner.id)?;
         }
         (Command::Remove(c), Write::Remove(id, _))
             if c.request == *id

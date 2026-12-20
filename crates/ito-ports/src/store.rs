@@ -62,6 +62,8 @@ pub enum Write {
     /// Corroborate an older delivery's absence proof against durable history
     /// before recording the contradictory writer. Keep the newer action intact.
     HistoricalWriter(Binding, Desired),
+    /// Freeze an inherited execution during backup activation only.
+    RestoreHold,
 }
 
 impl Write {
@@ -77,7 +79,8 @@ impl Write {
             }
             Self::HistoricalWriter(binding, Desired::Removed) => core::slice::from_ref(&binding.id),
             Self::HistoricalWriter(_, Desired::Run) => &[],
-            Self::Create(_)
+            Self::RestoreHold
+            | Self::Create(_)
             | Self::Remove(
                 _,
                 Removal::SupersedeCreate | Removal::Reconcile(_) | Removal::NoPendingCreate,
@@ -102,7 +105,8 @@ impl Write {
                 Some(action.attempt)
             }
             Self::HistoricalWriter(binding, _) => Some(binding.attempt),
-            Self::Create(_)
+            Self::RestoreHold
+            | Self::Create(_)
             | Self::Remove(
                 _,
                 Removal::SupersedeCreate | Removal::Stop(_) | Removal::NoPendingCreate,

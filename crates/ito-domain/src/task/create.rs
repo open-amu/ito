@@ -1,5 +1,5 @@
 use super::{CreateOutcome, Desired, Download, Task, TransitionError};
-use crate::{Attempt, Binding, BindingId, CreateAttempt, RejectionCode};
+use crate::{Attempt, Binding, BindingId, CreateAttempt, RejectionCode, Revision};
 
 /// Known facts about the create action, independent of the desired state.
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
@@ -40,24 +40,22 @@ pub enum BindingAction {
 impl Task {
     /// Restore a persisted dispatch without replaying an unbounded retry history.
     ///
-    /// Each earlier delivery in this first execution necessarily went through
-    /// dispatch, loss of response and proven non-execution. Delivery numbers may
-    /// have gaps. A restored dispatch never grants permission to call the driver.
+    /// The revision is the one recorded when this delivery was authorized.
+    /// Earlier commands may have advanced it independently of attempts. A
+    /// restored dispatch never grants permission to call the driver.
     pub fn restore_dispatch(
         download: Download,
         attempt: CreateAttempt,
-        retired: u64,
+        revision: Revision,
     ) -> Result<Self, TransitionError> {
-        if retired >= attempt.number.get() {
+        let owner = attempt.execution;
+        let mut sent =
+            Self::new(owner.task, owner.id, owner.session, download).dispatch(attempt)?;
+        if revision.get() < sent.revision.get() {
             return Err(TransitionError::UnexpectedAttempt);
         }
-        let owner = attempt.execution;
-        let mut task = Self::new(owner.task, owner.id, owner.session, download);
-        task.revision = retired
-            .checked_mul(3)
-            .and_then(|changes| task.revision.advance_by(changes))
-            .ok_or(TransitionError::VersionExhausted)?;
-        task.dispatch(attempt)
+        sent.revision = revision;
+        Ok(sent)
     }
 
     /// Highest delivery number used, retained even after proof of non-execution.

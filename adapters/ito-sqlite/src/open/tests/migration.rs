@@ -59,7 +59,7 @@ fn upgrade_preserves_v1_data_and_takes_a_consistent_backup_first() -> Result<()>
     legacy(&path)?;
     let db = writer(&path, existing())?;
     let copy = Connection::open(dir.path().join("state.db.before-v1.bak"))?;
-    for (conn, expected) in [(&copy, 1), (&db, 2)] {
+    for (conn, expected) in [(&copy, 1), (&db, 3)] {
         let version: i32 = conn.query_row("PRAGMA user_version", [], |r| r.get(0))?;
         assert_eq!(version, expected);
         let window: i64 = conn.query_row(

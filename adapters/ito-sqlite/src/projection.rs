@@ -81,7 +81,7 @@ fn update(db: &Connection, previous: &Task, next: &Task, sequence: i64) -> Resul
         Desired::Removed => "removed",
     };
     one(db.execute(
-        "UPDATE tasks SET desired=?1, control_version=?2, revision=?3, updated_seq=?4
+        "UPDATE tasks SET desired=?1, control_version=?2, revision=?3, updated_seq=?4, frozen_after_restore=?8
          WHERE task_id=?5 AND control_version=?6 AND revision=?7",
         params![
             desired,
@@ -90,7 +90,8 @@ fn update(db: &Connection, previous: &Task, next: &Task, sequence: i64) -> Resul
             sequence,
             number(next.execution().task.get())?,
             number(previous.control_version().get())?,
-            number(previous.revision().get())?
+            number(previous.revision().get())?,
+            next.frozen_after_restore()
         ],
     )?)
 }

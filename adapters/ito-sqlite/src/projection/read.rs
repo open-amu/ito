@@ -3,8 +3,8 @@
 
 use ito_domain::{
     Attempt, Binding, CreateAttempt, CreateOutcome, CreateRejection, Creation, Desired, Download,
-    Execution, ExecutionId, Generation, InstanceEpoch, InstanceId, NonExecution, OutputId, Session,
-    SourceId, Task, TaskId, TransitionError,
+    Execution, ExecutionId, Generation, InstanceEpoch, InstanceId, NonExecution, OutputId,
+    Revision, Session, SourceId, Task, TaskId, TransitionError,
 };
 use ito_ports::store::Claim;
 use rusqlite::{Connection, Row};
@@ -42,7 +42,7 @@ pub(crate) fn claim(db: &Connection, output: OutputId) -> Result<Claim> {
 pub(crate) fn task(db: &Connection, id: TaskId) -> Result<Option<Task>> {
     let mut query = db.prepare_cached(
         "SELECT t.*, x.execution_id, x.generation, x.instance_id, x.instance_epoch,
-                o.state, o.binding_id, o.rejection_code, o.last_attempt, a.ordinal,
+                o.state, o.binding_id, o.rejection_code, o.last_attempt, a.dispatch_revision,
                 a.was_uncertain, q.recorded_id, q.observed_id
          FROM tasks t
          LEFT JOIN executions x ON x.task_id=t.task_id AND x.active=1
@@ -67,17 +67,17 @@ pub(crate) fn task(db: &Connection, id: TaskId) -> Result<Option<Task>> {
                 execution: owner,
                 number: decode(value, Attempt::new)?,
             };
-            let retired = row
-                .get::<_, u64>("ordinal")?
-                .checked_sub(1)
-                .ok_or(StoreError::Corrupt)?;
-            let mut task = valid(Task::restore_dispatch(download, attempt, retired))?;
+            let revision = decode(row.get("dispatch_revision")?, Revision::new)?;
+            let mut task = valid(Task::restore_dispatch(download, attempt, revision))?;
             if row.get::<_, bool>("was_uncertain")? {
                 task = valid(task.mark_uncertain(attempt))?;
             }
             history::restore(db, replay_facts(db, row, task, attempt)?, attempt)?
         }
     };
+    if row.get::<_, bool>("frozen_after_restore")? {
+        task = valid(task.freeze_after_restore())?;
+    }
     if row.get::<_, String>("desired")? == "removed" {
         task = valid(task.remove(id, task.control_version()))?.0;
     }

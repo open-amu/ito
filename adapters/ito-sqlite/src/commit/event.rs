@@ -23,7 +23,9 @@ pub(super) fn append(db: &Connection, plan: &CommitPlan, seq: i64) -> Result<()>
         Write::Bind(_) => "bound",
         Write::Reject(_) => "rejected",
         Write::NotApplied(_) => "not_applied",
-        Write::Quarantine(_) | Write::HistoricalWriter(..) => "quarantine",
+        Write::Quarantine(_) => "quarantine",
+        Write::HistoricalWriter(..) => "historical_writer",
+        Write::RestoreHold => "restore_hold",
     };
     let desired = match task.desired() {
         Desired::Run => "run",
@@ -39,8 +41,8 @@ pub(super) fn append(db: &Connection, plan: &CommitPlan, seq: i64) -> Result<()>
         Creation::Quarantined { .. } => "quarantined",
     };
     let inserted = db.execute(
-        "INSERT INTO events(seq,task_id,revision,control_version,kind,desired,creation)
-         VALUES (?1,?2,?3,?4,?5,?6,?7)",
+        "INSERT INTO events(seq,task_id,revision,control_version,kind,desired,creation,frozen)
+         VALUES (?1,?2,?3,?4,?5,?6,?7,?8)",
         params![
             seq,
             task.execution().task.get(),
@@ -48,7 +50,8 @@ pub(super) fn append(db: &Connection, plan: &CommitPlan, seq: i64) -> Result<()>
             task.control_version().get(),
             kind,
             desired,
-            creation
+            creation,
+            task.is_frozen()
         ],
     )?;
     if inserted != 1 {

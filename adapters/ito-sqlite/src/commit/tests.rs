@@ -4,7 +4,7 @@ mod completion;
 
 use std::num::NonZeroU32;
 
-use ito_domain::{Download, ExecutionId, InstanceEpoch, InstanceId, OutputId, Session, SourceId};
+use ito_domain::{Download, InstanceEpoch, InstanceId, OutputId, Session, SourceId};
 use ito_ports::service::{Assignment, Command, Create, PrincipalId, ProfileId, StoreEpoch};
 use rusqlite::{ErrorCode, Transaction};
 
@@ -44,9 +44,15 @@ fn example() -> (tempfile::TempDir, OpenMode, Request, CommitPlan) {
         window,
         command: Command::Create(command),
     };
+    let Admission::Create {
+        task, execution, ..
+    } = store.prepare(request).expect("reserve")
+    else {
+        unreachable!("first request");
+    };
     let assignment = Assignment {
-        task: TaskId::new(1).expect("first task"),
-        execution: ExecutionId::new(1).expect("first execution"),
+        task,
+        execution,
         session: Session {
             instance: InstanceId::new(7).expect("instance"),
             epoch: InstanceEpoch::new(8).expect("session"),

@@ -1,13 +1,17 @@
 //! An isolated backup retains evidence but never inherits delivery permission.
 
+#[path = "restore/inherited.rs"]
+mod inherited;
+
 use ito_contracts::{Database, Totals, writer};
-use ito_engine::reconcile_create;
+use ito_domain::{Desired, TransitionError};
+use ito_engine::{PlanError, reconcile_create};
 use ito_ports::{
     driver::CreateEvidence::OutcomeUnknown,
     service::{EngineService, Request},
     store::StoreFailure::WrongEpoch,
 };
-use ito_runtime::ServiceError::Storage;
+use ito_runtime::ServiceError::{Planning, Storage};
 use ito_sqlite::StoreError;
 
 #[test]
@@ -32,7 +36,11 @@ fn stale_history_cannot_change_a_matching_snapshot_or_acquire_its_inventory() {
 
     let restored = backup.restore();
     let current = restored.client(1);
-    assert_eq!(restored.snapshot(current.scope, accepted.task), lost);
+    let frozen = lost.freeze_after_restore().expect("inherited execution");
+    assert!(frozen.is_frozen());
+    assert_eq!(frozen.control_version(), lost.control_version());
+    assert_eq!(frozen.revision().get(), lost.revision().get() + 1);
+    assert_eq!(restored.snapshot(current.scope, accepted.task), frozen);
     let before = backup.totals();
     assert!(matches!(
         restored.store.commit_transition(history, late),
@@ -46,7 +54,7 @@ fn stale_history_cannot_change_a_matching_snapshot_or_acquire_its_inventory() {
         restored.store.resume_inventory(history, attempt),
         Err(StoreError::WrongEpoch)
     ));
-    assert_eq!(restored.snapshot(current.scope, accepted.task), lost);
+    assert_eq!(restored.snapshot(current.scope, accepted.task), frozen);
     assert_eq!(backup.totals(), before);
     assert!(
         restored
@@ -69,7 +77,9 @@ fn restored_history_does_not_accept_or_replay_old_keys() {
         .backup(&backup.path())
         .expect("consistent live backup");
     let missing = owner.create(11, 20, 31);
-    host.service.submit(missing).expect("after backup");
+    let absent = host.service.submit(missing).expect("after backup");
+    let lost = host.snapshot(owner.scope, absent.task);
+    let (_, attempt) = host.dispatch(&lost, 1);
     host.close();
 
     let restored = backup.restore();
@@ -95,13 +105,42 @@ fn restored_history_does_not_accept_or_replay_old_keys() {
         restored.service.submit(old_window),
         Err(Storage(WrongEpoch))
     );
-    assert_eq!(backup.totals(), Totals::created(1));
+    assert_eq!(
+        backup.totals(),
+        Totals {
+            events: 2,
+            ..Totals::created(1)
+        }
+    );
     let fresh = restored
         .service
-        .submit(renewed.create(12, 20, 31))
+        .submit(renewed.create(12, 21, 32))
         .expect("new epoch and key");
     assert_eq!(fresh.epoch, new_epoch);
-    assert_eq!(backup.totals(), Totals::created(2));
+    assert_eq!(
+        backup.totals(),
+        Totals {
+            events: 3,
+            ..Totals::created(2)
+        }
+    );
+    let ready = restored.snapshot(renewed.scope, fresh.task);
+    assert_ne!(fresh.task, absent.task);
+    assert_ne!(ready.execution().id, lost.execution().id);
+    assert_eq!(ready.execution().session, lost.execution().session);
+    assert_eq!(
+        restored
+            .service
+            .submit(renewed.remove(13, absent.task, absent.control_version)),
+        Err(Planning(PlanError::TaskNotFound))
+    );
+    assert_eq!(ready.desired(), Desired::Run);
+    assert_eq!(restored.snapshot(renewed.scope, fresh.task), ready);
+    let (sent, _) = restored.dispatch(&ready, 1);
+    assert_eq!(
+        reconcile_create(&sent, writer(attempt, 9)),
+        Err(TransitionError::StaleExecution.into())
+    );
 }
 
 #[test]

@@ -1,4 +1,4 @@
-use ito_domain::{CreateAttempt, CreateOutcome, Creation, Removal, Task};
+use ito_domain::{CreateAttempt, CreateOutcome, Creation, Removal, Revision, Task};
 use ito_ports::store::Write;
 use rusqlite::{Connection, params};
 
@@ -20,8 +20,8 @@ pub(super) fn apply(
              WHERE execution_id=?1 AND kind='create' AND state='ready'",
             [execution],
         )?),
-        Write::Remove(_, _) => Ok(()),
-        Write::Dispatch(attempt) => dispatch(db, *attempt),
+        Write::RestoreHold | Write::Remove(_, _) => Ok(()),
+        Write::Dispatch(attempt) => dispatch(db, *attempt, next.revision()),
         Write::Reconcile(attempt) => {
             let key = [execution, number(attempt.number.get())?];
             required(db.execute(
@@ -50,17 +50,17 @@ pub(super) fn apply(
     }
 }
 
-fn dispatch(db: &Connection, attempt: CreateAttempt) -> Result<()> {
+fn dispatch(db: &Connection, attempt: CreateAttempt, revision: Revision) -> Result<()> {
     let execution = number(attempt.execution.id.get())?;
     let delivery = number(attempt.number.get())?;
     required(db.execute(
-        "INSERT INTO attempts (execution_id, attempt, effect_id, generation, instance_id, instance_epoch, ordinal)
+        "INSERT INTO attempts (execution_id, attempt, effect_id, generation, instance_id, instance_epoch, ordinal, dispatch_revision)
          SELECT x.execution_id, ?2, o.effect_id, x.generation, x.instance_id, x.instance_epoch,
-                COALESCE(a.ordinal, 0) + 1
+                COALESCE(a.ordinal, 0) + 1, ?3
          FROM executions x JOIN outbox o USING (execution_id)
          LEFT JOIN attempts a ON a.execution_id=x.execution_id AND a.attempt=o.last_attempt
          WHERE x.execution_id=?1 AND o.kind='create' AND o.state='ready'",
-        [execution, delivery],
+        [execution, delivery, number(revision.get())?],
     )?)?;
     required(db.execute(
         "UPDATE outbox SET state='dispatching', last_attempt=?2

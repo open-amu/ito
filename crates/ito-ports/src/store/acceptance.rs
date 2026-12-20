@@ -2,18 +2,19 @@ use super::{Claim, CommitPlan};
 use crate::service::{Receipt, Request, Scope};
 use ito_domain::{ExecutionId, RequestId, Task, TaskId};
 
-/// One read snapshot. Receipt and planning facts must never be read separately.
+/// One admission snapshot. A create may reserve identities durably. This
+/// grants no claim, dispatch permission, or receipt before acceptance.
 #[derive(Clone, Debug, Eq, PartialEq)]
 pub enum Admission {
     /// Already accepted with the same immutable parameters.
     Replay(Receipt),
-    /// Candidate identities and current ownership of the requested output.
+    /// Reserved identities and current ownership of the requested output.
     Create {
         /// Unused task identity to recheck at commit.
         task: TaskId,
         /// Unused execution identity.
         execution: ExecutionId,
-        /// Reservation observed with the identity candidates.
+        /// Output ownership observed alongside the reserved identities.
         claim: Claim,
     },
     /// Current visible target, if any.
