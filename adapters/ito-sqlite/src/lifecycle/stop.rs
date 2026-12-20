@@ -107,7 +107,7 @@ pub(crate) fn drained(db: &Connection, task: &Task) -> Result<bool> {
         + usize::from(matches!(task.creation(), Creation::Bound(..)));
     let valid = db.query_row(
         "SELECT count(*)=?2 AND count(*)=count(a.control_id)
-             AND NOT EXISTS (SELECT 1 FROM control_actions WHERE execution_id=?1
+             AND NOT EXISTS (SELECT 1 FROM control_actions WHERE execution_id=?1 AND superseded_epoch IS NULL
                              AND state IN ('dispatching','uncertain','stopping'))
          FROM bindings b LEFT JOIN outbox o ON b.execution_id=o.execution_id
              AND b.binding_id=o.binding_id AND b.active=0 AND o.kind='stop'

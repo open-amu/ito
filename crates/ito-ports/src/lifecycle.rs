@@ -6,7 +6,7 @@ mod store;
 use alloc::vec::Vec;
 use core::num::NonZeroU64;
 
-use ito_domain::{Binding, BindingId};
+use ito_domain::{Attempt, Binding, BindingId};
 
 use crate::service::History;
 
@@ -26,6 +26,10 @@ pub struct Action {
     pub id: NonZeroU64,
     /// Exact change authorized by the host.
     pub kind: ActionKind,
+    /// An older store authorized this stop before control IDs existed.
+    /// Inspect by the original binding and stop attempt. The assigned
+    /// action ID is local to the upgraded store and must never be sent.
+    pub legacy_stop_attempt: Option<Attempt>,
 }
 
 /// One verified member of a sealed stop inventory. All three terminal facts

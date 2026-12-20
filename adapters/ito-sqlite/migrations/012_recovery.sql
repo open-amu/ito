@@ -5,6 +5,8 @@ CREATE TABLE recovery_barrier (
     store_epoch INTEGER NOT NULL REFERENCES store_epochs,
     verified INTEGER NOT NULL CHECK (verified IN (0,1))
 ) STRICT;
+-- No previous format recorded a complete profile survey. Any restore in
+-- the old history needs one independent verification upon upgrade.
 INSERT INTO recovery_barrier
 SELECT 1, store_epoch, NOT EXISTS (SELECT 1 FROM store_epochs WHERE reason='restored')
 FROM store_meta;
@@ -12,15 +14,10 @@ FROM store_meta;
 CREATE INDEX interrupted_creates ON outbox(effect_id)
     WHERE kind='create' AND state='dispatching';
 
--- A task's last dispatch revision already includes earlier recovery cycles.
--- Counters survive event pruning. Pause and resume confirmations alternate.
-ALTER TABLE tasks ADD COLUMN verified_cycles INTEGER NOT NULL DEFAULT 0 CHECK (verified_cycles>=0);
-ALTER TABLE tasks ADD COLUMN pause_changes INTEGER NOT NULL DEFAULT 0 CHECK (pause_changes>=0);
-ALTER TABLE tasks ADD COLUMN released INTEGER NOT NULL DEFAULT 0
-    CHECK (released IN (0,1) AND (released=0 OR (desired='removed' AND frozen_after_restore=0)));
-ALTER TABLE events ADD COLUMN paused INTEGER NOT NULL DEFAULT 0 CHECK (paused IN (0,1));
-ALTER TABLE events ADD COLUMN released INTEGER NOT NULL DEFAULT 0
-    CHECK (released IN (0,1) AND (released=0 OR desired='removed'));
+-- A pending retry must survive host replacement without masquerading as an
+-- inconclusive observation. Older rows have no cooldown to preserve.
+ALTER TABLE inventories ADD COLUMN deferred_at INTEGER NOT NULL DEFAULT 0
+    CHECK (deferred_at >= 0 AND (claimed = 0 OR deferred_at = 0));
 
 -- Older histories may have used attempt numbers the backup never saw.
 -- Partition new deliveries of inherited executions by the active store epoch.

@@ -13,9 +13,19 @@ CREATE TABLE tasks (
     revision INTEGER NOT NULL CHECK (revision >= control_version),
     updated_seq INTEGER NOT NULL UNIQUE CHECK (updated_seq > 0),
     frozen_after_restore INTEGER NOT NULL DEFAULT 0 CHECK (frozen_after_restore IN (0,1)),
+    -- Older tasks have never accepted pause or resume. Count requests
+    -- since dispatch separately from observations and recovery cycles.
+    pause_requests INTEGER NOT NULL DEFAULT 0 CHECK (pause_requests>=0),
+    resume_requests INTEGER NOT NULL DEFAULT 0 CHECK (resume_requests>=0),
+    pause_changes INTEGER NOT NULL DEFAULT 0 CHECK (pause_changes>=0),
+    verified_cycles INTEGER NOT NULL DEFAULT 0 CHECK (verified_cycles>=0),
+    released INTEGER NOT NULL DEFAULT 0
+        CHECK (released IN (0,1) AND (released=0 OR (desired='removed' AND frozen_after_restore=0))),
     UNIQUE (task_id, output_id)
 ) STRICT;
-INSERT INTO tasks SELECT * FROM v4_tasks;
+INSERT INTO tasks (task_id,source_id,output_id,desired,control_version,revision,updated_seq,frozen_after_restore)
+SELECT task_id,source_id,output_id,desired,control_version,revision,updated_seq,frozen_after_restore
+FROM v4_tasks;
 DROP TABLE temp.v4_tasks;
 
 -- A task may have many pause/resume operations. Preserve the AUTOINCREMENT
@@ -51,13 +61,16 @@ CREATE TABLE events (
     creation TEXT NOT NULL CHECK (creation IN ('ready','dispatching','uncertain','bound',
                                                 'rejected','superseded','quarantined')),
     frozen INTEGER NOT NULL CHECK (frozen IN (0,1)),
+    paused INTEGER NOT NULL DEFAULT 0 CHECK (paused IN (0,1)),
+    released INTEGER NOT NULL DEFAULT 0 CHECK (released IN (0,1) AND (released=0 OR desired='removed')),
     CHECK (creation != 'quarantined' OR frozen = 1),
     CHECK (kind NOT IN ('historical_writer','restore_hold','quarantine') OR frozen = 1),
     CHECK (kind != 'pause' OR desired = 'paused'),
     CHECK (kind != 'resume' OR desired = 'run'),
     UNIQUE (task_id, revision)
 ) STRICT;
-INSERT INTO events SELECT * FROM v4_events;
+INSERT INTO events (seq,task_id,revision,control_version,kind,desired,creation,frozen)
+SELECT seq,task_id,revision,control_version,kind,desired,creation,frozen FROM v4_events;
 DROP TABLE v4_events;
 
 -- A create can dispatch only while running. Its recorded revision already

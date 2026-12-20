@@ -24,7 +24,7 @@ pub(super) fn apply(
     let action = report.action;
     let correlated = match expected {
         Some(issued) => issued == action && issued.history.profile == history.profile,
-        None => action.history == history,
+        None => action.history == history && action.legacy_stop_attempt.is_none(),
     };
     if correlated
         && let Some(delivery) = action::lookup(db, action)?
@@ -46,6 +46,10 @@ pub(super) fn apply(
 
 fn resolve(db: &Connection, report: &Report, delivery: Delivery) -> Result<Option<Progress>> {
     let action = report.action;
+    // An inspection may have started before a newer complete survey.
+    if delivery.superseded {
+        return Ok(Some(Progress::Idle));
+    }
     let (awaiting, terminal) = match delivery.state.as_str() {
         "dispatching" | "uncertain" => (true, None),
         "stopping" => (false, None),
@@ -152,6 +156,10 @@ fn quarantine(db: &Connection, report: &Report) -> Result<()> {
         action::kind_name(action.kind),
         action.id
     );
+    let key = match action.legacy_stop_attempt {
+        Some(attempt) => format!("{key}/legacy/{}", attempt.get()),
+        None => key,
+    };
     let observation = match &report.outcome {
         Outcome::Unknown => "unknown".to_owned(),
         Outcome::NotApplied => "not_applied".to_owned(),

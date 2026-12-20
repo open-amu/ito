@@ -1,6 +1,6 @@
 //! Durable delivery identity, including the epoch in which it was issued.
 
-use ito_domain::Binding;
+use ito_domain::{Attempt, Binding};
 use ito_ports::{
     lifecycle::{Action, ActionKind, Pending, Proposal},
     service::{History, StoreEpoch},
@@ -38,6 +38,7 @@ pub(super) fn reserve(db: &Connection, history: History, proposal: Proposal) -> 
         binding,
         id,
         kind,
+        legacy_stop_attempt: None,
     })
 }
 
@@ -47,8 +48,8 @@ pub(super) fn pending(
     binding: Binding,
 ) -> Result<Option<Pending>> {
     let mut query = db.prepare_cached(
-        "SELECT control_id, issued_epoch, kind, state FROM control_actions
-         WHERE binding_id=?1 AND state IN ('dispatching','uncertain','stopping')",
+        "SELECT control_id, issued_epoch, kind, state, legacy_stop_attempt FROM control_actions
+         WHERE binding_id=?1 AND superseded_epoch IS NULL AND state IN ('dispatching','uncertain','stopping')",
     )?;
     let mut rows = query.query([binding.id.get()])?;
     let Some(row) = rows.next()? else {
@@ -64,11 +65,16 @@ pub(super) fn pending(
         _ => return Err(StoreError::Corrupt),
     };
     let epoch = StoreEpoch::new(row.get("issued_epoch")?).ok_or(StoreError::Corrupt)?;
+    let legacy_stop_attempt = row
+        .get::<_, Option<u64>>("legacy_stop_attempt")?
+        .map(|number| Attempt::new(number).ok_or(StoreError::Corrupt))
+        .transpose()?;
     Ok(Some(Pending::Inspect(Action {
         history: History { epoch, ..history },
         binding,
         id: row.get("control_id")?,
         kind,
+        legacy_stop_attempt,
     })))
 }
 
@@ -77,6 +83,7 @@ pub(super) struct Delivery {
     pub state: String,
     pub stop_attempt: Option<i64>,
     pub child_count: Option<usize>,
+    pub superseded: bool,
 }
 
 pub(super) fn lookup(db: &Connection, action: Action) -> Result<Option<Delivery>> {
@@ -93,6 +100,7 @@ pub(super) fn lookup(db: &Connection, action: Action) -> Result<Option<Delivery>
         owner.generation.get(),
         binding.id.get(),
         binding.attempt.number.get(),
+        action.legacy_stop_attempt.map_or(0, Attempt::get),
     ]
     .iter()
     .any(|&v| i64::try_from(v).is_err())
@@ -101,12 +109,13 @@ pub(super) fn lookup(db: &Connection, action: Action) -> Result<Option<Delivery>
     }
     Ok(db
         .query_row(
-            "SELECT a.state,a.stop_attempt,a.child_count
+            "SELECT a.state,a.stop_attempt,a.child_count,a.superseded_epoch IS NOT NULL
          FROM control_actions a JOIN bindings b USING(execution_id,binding_id)
          JOIN executions x USING(execution_id,instance_id,instance_epoch)
          WHERE a.control_id=?1 AND a.issued_epoch=?2 AND a.kind=?3
            AND a.binding_id=?4 AND a.execution_id=?5 AND b.attempt=?6
-           AND x.task_id=?7 AND x.generation=?8 AND x.instance_id=?9 AND x.instance_epoch=?10",
+           AND x.task_id=?7 AND x.generation=?8 AND x.instance_id=?9 AND x.instance_epoch=?10
+           AND a.legacy_stop_attempt IS ?11",
             params![
                 action.id.get(),
                 action.history.epoch.get(),
@@ -117,13 +126,15 @@ pub(super) fn lookup(db: &Connection, action: Action) -> Result<Option<Delivery>
                 owner.task.get(),
                 owner.generation.get(),
                 owner.session.instance.get(),
-                owner.session.epoch.get()
+                owner.session.epoch.get(),
+                action.legacy_stop_attempt.map(Attempt::get)
             ],
             |row| {
                 Ok(Delivery {
                     state: row.get(0)?,
                     stop_attempt: row.get(1)?,
                     child_count: row.get(2)?,
+                    superseded: row.get(3)?,
                 })
             },
         )

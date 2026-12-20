@@ -1,5 +1,5 @@
 //! Reproduce each historical format using a fixed set of migrations.
-//! Later samples reuse the v1 window. Only the v2 sample adds writers.
+//! Later samples reuse the v1 window. Writer histories originate in v2.
 
 use std::path::Path;
 
@@ -33,18 +33,23 @@ pub(super) fn v2_writer_history(path: &Path) -> Result<Connection> {
     Ok(db)
 }
 
-pub(super) fn v3_pending_reservation(path: &Path) -> Result<Connection> {
-    let db = with_history_schema(path)?;
+fn apply_v3_schema(db: &Connection) -> Result<()> {
     for sql in [
         include_str!("../../../migrations/005_dispatch_revision.sql"),
         include_str!("../../../migrations/006_recovery.sql"),
         include_str!("../../../migrations/007_identities.sql"),
         include_str!("../../../migrations/008_event_freeze.sql"),
         include_str!("../../../migrations/009_inventory.sql"),
-        include_str!("fixtures/v3_pending_reservation.sql"),
     ] {
         db.execute_batch(sql)?;
     }
+    Ok(())
+}
+
+pub(super) fn v3_pending_reservation(path: &Path) -> Result<Connection> {
+    let db = with_history_schema(path)?;
+    apply_v3_schema(&db)?;
+    db.execute_batch(include_str!("fixtures/v3_pending_reservation.sql"))?;
     Ok(db)
 }
 
@@ -54,5 +59,18 @@ pub(super) fn v4_accepted_creation(path: &Path) -> Result<Connection> {
         "../../../migrations/010_reservation_limits.sql"
     ))?;
     db.execute_batch(include_str!("fixtures/v4_accepted_creation.sql"))?;
+    Ok(db)
+}
+
+/// Writer and inventory history immediately before control actions existed.
+pub(super) fn v4_writer_history(path: &Path) -> Result<Connection> {
+    let db = v2_writer_history(path)?;
+    let tx = db.unchecked_transaction()?;
+    apply_v3_schema(&tx)?;
+    tx.execute_batch(include_str!(
+        "../../../migrations/010_reservation_limits.sql"
+    ))?;
+    tx.pragma_update(None, "user_version", 4)?;
+    tx.commit()?;
     Ok(db)
 }
