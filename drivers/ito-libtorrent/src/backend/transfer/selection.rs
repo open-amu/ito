@@ -82,10 +82,13 @@ impl<P: ManagedPayload> Change<P> {
                     return Err(DriverError::Native);
                 }
                 if let Some(index) = live.disk.next_candidate(*from) {
-                    if live.native.have(index)? {
+                    if live.native.have(index)?
+                        && live.disk.stage_verified(index, &self.selection).is_err()
+                    {
                         live.disk
-                            .stage_verified(index, &self.selection)
+                            .cancel_reselection(&self.selection)
                             .map_err(DriverError::Storage)?;
+                        return Ok(Step::Refused);
                     }
                     *from = index.checked_add(1).ok_or(DriverError::Invalid)?;
                 } else {

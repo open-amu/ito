@@ -105,6 +105,22 @@ impl<W: ManagedWrite> ManagedDisk<W> {
         staged.save(piece, &self.coverage, &mut self.writer, self.boundary_index)
     }
 
+    /// Only before requesting a picker reset. Even a torn copy touches
+    /// boundary slots that the still-installed group reads from payloads.
+    /// Discarding all candidates leaves that group's coverage intact.
+    pub(crate) fn cancel_reselection(&mut self, selection: &Selection) -> Result<()> {
+        match std::mem::replace(&mut self.mapping, Mapping::Detached) {
+            Mapping::Staging { staged, .. } if staged.matches(selection) => {
+                self.mapping = Mapping::Installed(staged.into_previous());
+                Ok(())
+            }
+            prior => {
+                self.mapping = prior;
+                Err(StoreFailure::Unauthorized)
+            }
+        }
+    }
+
     /// The old picker must already have relinquished all its pieces. An
     /// installation error retires both groups and keeps transfers fenced.
     pub(crate) fn reinstall(&mut self, selection: &Selection, payloads: W::Payload) -> Result<()> {

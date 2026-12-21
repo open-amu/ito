@@ -36,6 +36,10 @@ impl Staged {
         self.selection == *selection
     }
 
+    pub(super) fn into_previous(self) -> Routes {
+        self.previous
+    }
+
     pub(super) fn next(&self) -> Option<u32> {
         let (slot, word) = self
             .pieces

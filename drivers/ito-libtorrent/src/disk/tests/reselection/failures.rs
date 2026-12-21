@@ -18,6 +18,10 @@ fn only_the_exact_fenced_choice_accepts_staging_or_replacement() {
     let pins = Pins::for_selection(&next);
     let closed = pins.closed.clone();
     assert_eq!(
+        disk.cancel_reselection(&next),
+        Err(StoreFailure::Unauthorized)
+    );
+    assert_eq!(
         disk.stage_verified(0, &next),
         Err(StoreFailure::Unauthorized)
     );
@@ -37,6 +41,10 @@ fn only_the_exact_fenced_choice_accepts_staging_or_replacement() {
     );
     assert_eq!(disk.stage_verified(1, &next), Err(StoreFailure::OutOfRange));
     for wrong in [changed, other] {
+        assert_eq!(
+            disk.cancel_reselection(&wrong),
+            Err(StoreFailure::Unauthorized)
+        );
         assert_eq!(
             disk.stage_verified(0, &wrong),
             Err(StoreFailure::Unauthorized)
@@ -63,6 +71,11 @@ fn only_the_exact_fenced_choice_accepts_staging_or_replacement() {
     disk.reinstall(&next, Pins::for_selection(&next))
         .expect("swap");
     assert_eq!(
+        disk.cancel_reselection(&next),
+        Err(StoreFailure::Unauthorized)
+    );
+    assert_eq!(disk.next_staged(), Some(0));
+    assert_eq!(
         disk.begin_reselection(&next),
         Err(StoreFailure::Unauthorized)
     );
@@ -71,6 +84,10 @@ fn only_the_exact_fenced_choice_accepts_staging_or_replacement() {
         Err(StoreFailure::Unauthorized)
     );
     disk.detach().expect("revoke");
+    assert_eq!(
+        disk.cancel_reselection(&next),
+        Err(StoreFailure::Unauthorized)
+    );
     assert_eq!(disk.next_staged(), None);
     assert_eq!(disk.read_staged(0), Err(StoreFailure::Unauthorized));
     assert_eq!(
@@ -78,6 +95,61 @@ fn only_the_exact_fenced_choice_accepts_staging_or_replacement() {
         Err(StoreFailure::Unauthorized)
     );
     disk.close().expect("close");
+}
+
+#[test]
+fn cancelling_after_a_partial_copy_keeps_the_old_routes_and_discards_every_candidate() {
+    for error in [StoreFailure::Unavailable, StoreFailure::OutcomeUnknown] {
+        let mut disk = installed(
+            BLOCK,
+            &[payload(1, 2), payload(2, BLOCK), payload(3, 4)],
+            &[2],
+        );
+        let old = disk.writer.installed.as_ref().expect("pins").closed.clone();
+        let mut first = [b'a'; SIZE];
+        first[..2].copy_from_slice(b"XY");
+        disk.write(0, &first).expect("first");
+        disk.write(BLOCK, b"bbtail").expect("last");
+        let next = choice(&disk.manifest, &[1, 3]);
+        disk.begin_reselection(&next).expect("fenced");
+        assert!(disk.stage_verified(0, &next).expect("saved before fault"));
+        if error == StoreFailure::Unavailable {
+            disk.writer.fail_read = Some(File::Payload(2));
+        } else {
+            disk.writer.fail_write = Some(File::Boundary);
+        }
+        assert_eq!(disk.stage_verified(1, &next), Err(error));
+        disk.cancel_reselection(&next).expect("picker still intact");
+        assert!(!old.load(Ordering::SeqCst));
+        disk.writer.fail_read = None;
+        disk.writer.fail_write = None;
+        let mut block = [0; SIZE];
+        disk.read(0, &mut block).expect("old first piece");
+        assert_eq!(block, first);
+        let mut tail = [0; 6];
+        disk.read(BLOCK, &mut tail).expect("old last piece");
+        assert_eq!(&tail, b"bbtail");
+        assert_eq!(
+            &disk.writer.reads[disk.writer.reads.len() - 4..],
+            [
+                (File::Boundary, 0, 2),
+                (File::Payload(2), 0, SIZE - 2),
+                (File::Payload(2), BLOCK - 2, 2),
+                (File::Boundary, BLOCK + 2, 4),
+            ]
+        );
+
+        // A later switch may have a different set of native hash proofs.
+        disk.begin_reselection(&next).expect("retry");
+        assert!(disk.stage_verified(1, &next).expect("only the last piece"));
+        disk.reinstall(&next, Pins::for_selection(&next))
+            .expect("swap");
+        assert!(old.load(Ordering::SeqCst));
+        assert_eq!(disk.next_staged(), Some(1));
+        assert_eq!(disk.read_staged(0), Err(StoreFailure::Unauthorized));
+        assert_eq!(disk.read_staged(1).expect("fresh candidate"), b"bbtail");
+        disk.close().expect("close");
+    }
 }
 
 #[test]

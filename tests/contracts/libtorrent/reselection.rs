@@ -19,10 +19,7 @@ fn pause(t: &Trial, request: u64) {
     assert!(t.settle().paused);
 }
 
-fn replace(t: &Trial, request: u64, previous: &Selection, files: &[FileId]) -> Selection {
-    let choice = previous
-        .replace(previous.manifest_id(), previous.selection_version(), files)
-        .expect("change");
+fn propose(t: &Trial, request: u64, choice: &Selection) {
     let next = SelectionInput::new(t.binding, choice.clone()).expect("group");
     t.host
         .files(&t.root)
@@ -45,6 +42,13 @@ fn replace(t: &Trial, request: u64, previous: &Selection, files: &[FileId]) -> S
         controls.drive_selection(t.binding, &t.root),
         Ok(Progress::Uncertain)
     );
+}
+
+fn replace(t: &Trial, request: u64, previous: &Selection, files: &[FileId]) -> Selection {
+    let choice = previous
+        .replace(previous.manifest_id(), previous.selection_version(), files)
+        .expect("change");
+    propose(t, request, &choice);
     assert_eq!(t.drive(), Progress::Applied);
     let selected = t.snapshot();
     assert_eq!(
@@ -134,19 +138,15 @@ fn a_tampered_retained_piece_loses_possession_and_can_be_downloaded_again() {
     t.driver.close().expect("stop");
 }
 
-#[test]
-fn unreadable_staged_bytes_surface_a_diagnostic_without_claiming_the_change_was_rejected() {
-    use ito_ports::store::StoreFailure;
-
-    let t = Trial::new(pieces::metadata(), 64);
+fn truncate_middle(t: &Trial) -> (Selection, Task, PathBuf) {
     let middle = t.choose(&[file(2)]);
     let original = t.accept(2, middle.clone());
     t.driver
         .submit_piece(&original, 0, pieces::first())
         .expect("initial piece");
     assert_eq!(t.settle().piece, PieceState::Idle);
-    pause(&t, 3);
-    let retained = fs::read_dir(directory(&t))
+    pause(t, 3);
+    let retained = fs::read_dir(directory(t))
         .expect("group")
         .map(|entry| entry.expect("payload").path())
         .find(|path| {
@@ -156,7 +156,65 @@ fn unreadable_staged_bytes_surface_a_diagnostic_without_claiming_the_change_was_
                 .starts_with("payload-")
         })
         .expect("middle file");
-    fs::write(retained, []).expect("truncate an occupied payload");
+    fs::write(&retained, []).expect("truncate an occupied payload");
+    (middle, original, retained)
+}
+
+#[test]
+fn a_failed_copy_before_reset_preserves_the_old_pins_picker_and_retry_path() {
+    let t = Trial::new(pieces::metadata(), 64);
+    let (middle, _, path) = truncate_middle(&t);
+    let ends = [file(1), file(3)];
+    let choice = middle
+        .replace(middle.manifest_id(), middle.selection_version(), &ends)
+        .expect("retire the unreadable middle file");
+    propose(&t, 4, &choice);
+    let pending = t.snapshot();
+    assert!(t.settle().paused);
+    assert_eq!(t.drive(), Progress::NotApplied);
+    let rejected = t.snapshot();
+    assert_eq!(rejected.revision().get(), pending.revision().get() + 1);
+    assert_eq!(rejected.latest_selection(), Some(choice.key()));
+    assert_eq!(
+        rejected.selection(),
+        Some(SelectionStatus::Confirmed(middle.key()))
+    );
+    assert_eq!(rejected.writers().binding_paused(t.binding), Some(true));
+    assert_eq!(t.driver.have(t.binding, 0), Ok(true));
+    assert_eq!(
+        fs::read(directory(&t).join("edge")).expect("old edge"),
+        b"XYZ"
+    );
+
+    fs::write(&path, &pieces::first()[3..]).expect("repair bytes in place");
+    assert_eq!(t.drive(), Progress::Applied);
+    assert!(!t.settle().paused);
+    t.driver
+        .submit_piece(&t.snapshot(), 1, b"aaatail".to_vec())
+        .expect("old group can still write");
+    assert_eq!(t.settle().piece, PieceState::Idle);
+    assert_eq!(fs::read(&path).expect("middle file"), vec![b'a'; 16384]);
+    pause(&t, 6);
+    let retry = Selection::after_rejection(&t.manifest, choice.key(), &ends)
+        .expect("fresh selection version");
+    propose(&t, 7, &retry);
+    assert_eq!(t.drive(), Progress::Applied);
+    assert_eq!(
+        t.snapshot().selection(),
+        Some(SelectionStatus::Confirmed(retry.key()))
+    );
+    for index in 0..2 {
+        assert_eq!(t.driver.have(t.binding, index), Ok(true));
+    }
+    t.driver.close().expect("stop");
+}
+
+#[test]
+fn unreadable_staged_bytes_surface_a_diagnostic_without_claiming_the_change_was_rejected() {
+    use ito_ports::store::StoreFailure;
+
+    let t = Trial::new(pieces::metadata(), 64);
+    let (middle, original, _) = truncate_middle(&t);
     let choice = middle
         .replace(
             middle.manifest_id(),
@@ -164,25 +222,9 @@ fn unreadable_staged_bytes_surface_a_diagnostic_without_claiming_the_change_was_
             &[file(1), file(2)],
         )
         .expect("change");
-    let input = SelectionInput::new(t.binding, choice).expect("choice");
-    t.host
-        .files(&t.root)
-        .select(t.request(4), input)
-        .expect("reserve");
-    let task = t.snapshot();
-    t.host
-        .service
-        .submit(
-            t.client
-                .resume(5, task.execution().task, task.control_version()),
-        )
-        .expect("run");
+    propose(&t, 4, &choice);
     let pending = t.snapshot();
     let worker = t.host.controls(&t.driver);
-    assert_eq!(
-        worker.drive_selection(t.binding, &t.root),
-        Ok(Progress::Uncertain)
-    );
     let failure = DriverError::Storage(StoreFailure::Unavailable);
     wait(|| match t.driver.pump(t.binding) {
         Ok(state) => {
