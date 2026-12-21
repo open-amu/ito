@@ -12,7 +12,8 @@ use ito_domain::FileId;
 use ito_fs::{Root, WriteHandle};
 use ito_ports::{
     files::{
-        FileKind, FileRoot, MAX_TARGETS, Manifest, Payload, PayloadLease, PayloadRoot, Target,
+        FileKind, FileRoot, MAX_TARGETS, ManagedPayload, ManagedWrite, Manifest, Payload,
+        PayloadLease, PayloadRoot, Target,
     },
     store::StoreFailure::{Busy, InvalidPlan, OutOfRange, Unauthorized},
 };
@@ -42,6 +43,56 @@ fn path(temp: &TempDir, group: &Manifest, file: &Payload) -> PathBuf {
     temp.path()
         .join(group.name())
         .join(&file.artifact.target.path)
+}
+
+#[test]
+fn the_managed_writer_audits_both_groups_without_releasing_any_pin_during_flush() {
+    let (temp, root) = registered();
+    let group = base(&root);
+    let selected = [file_id(2), file_id(7)];
+    let files = root.prepare_payloads(&group, &selected).expect("payloads");
+    let mut writer = root.write_handle(&group).expect("exclusive writer");
+    assert_eq!(writer.base_count(), group.artifacts.len());
+    assert!(writer.has_boundary(0));
+    assert!(!writer.has_boundary(1));
+    assert!(!writer.has_boundary(usize::MAX));
+    assert!(!ManagedWrite::has_payloads(&writer));
+    let pins = root.pin_payloads(&group, &files).expect("pins");
+    assert!(pins.matches(&selected));
+    assert!(!pins.matches(&selected[..1]));
+    assert!(!pins.matches(&[selected[1], selected[0]]));
+    assert!(!pins.matches(&[selected[0], file_id(9)]));
+    ManagedWrite::install_payloads(&mut writer, pins).expect("install");
+    ManagedWrite::write_payload_at(&mut writer, selected[0], 0, b"ab").expect("payload");
+    ManagedWrite::write_boundary_at(&mut writer, 0, 0, b"cd").expect("boundary");
+    ManagedWrite::flush(&mut writer).expect("flush both");
+    let mut bytes = [0; 2];
+    ManagedWrite::read_payload_at(&mut writer, selected[0], 0, &mut bytes).expect("payload");
+    assert_eq!(&bytes, b"ab");
+    ManagedWrite::read_boundary_at(&mut writer, 0, 0, &mut bytes).expect("boundary");
+    assert_eq!(&bytes, b"cd");
+
+    for original in [
+        path(&temp, &group, &files[1]),
+        temp.path().join(group.name()).join("boundary"),
+    ] {
+        let moved = temp.path().join("saved");
+        fs::rename(&original, &moved).expect("move");
+        assert!(ManagedWrite::flush(&mut writer).is_err());
+        assert!(ManagedWrite::has_payloads(&writer));
+        assert_eq!(root.write_handle(&group).err(), Some(Busy));
+        assert_eq!(root.drain(&group).err(), Some(Busy));
+        fs::rename(moved, original).expect("return");
+        ManagedWrite::flush(&mut writer).expect("same pins verified");
+    }
+    ManagedWrite::detach_payloads(&mut writer).expect("detach");
+    assert!(!ManagedWrite::has_payloads(&writer));
+    assert_eq!(root.drain(&group).err(), Some(Busy));
+    ManagedWrite::close(writer).expect("close base");
+    let pending = root.pin_payloads(&group, &files).expect("pending");
+    assert_eq!(root.drain(&group).err(), Some(Busy));
+    ManagedPayload::close(pending).expect("cancel transfer");
+    root.drain(&group).expect("all released").close();
 }
 
 #[test]

@@ -4,7 +4,7 @@
 use std::sync::Arc;
 
 use ito_ports::{
-    files::{FileId, Manifest, Payload},
+    files::{FileId, ManagedPayload, Manifest, Payload},
     store::StoreFailure,
 };
 
@@ -74,11 +74,26 @@ impl PayloadHandle {
         Ok((&mut self.files[slot], &self.container))
     }
 
+    pub(super) fn flush(&mut self) -> Result<()> {
+        finish(&mut self.files, |file| file.flush(&self.container))
+    }
+
     /// Audit and flush every file and return the first failure before
     /// relinquishing the group lock. Inspect uncertain writes before retrying.
-    pub fn close(self) -> Result<()> {
-        finish(&self.files, |file| {
-            file.sync().and(file.verify(&self.container))
-        })
+    pub fn close(mut self) -> Result<()> {
+        self.flush()
+    }
+}
+
+impl ManagedPayload for PayloadHandle {
+    fn matches(&self, selected: &[FileId]) -> bool {
+        self.files
+            .iter()
+            .map(Pin::member)
+            .eq(selected.iter().copied())
+    }
+
+    fn close(self) -> Result<()> {
+        self.close()
     }
 }

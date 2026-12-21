@@ -91,7 +91,7 @@ impl<K: Copy + Into<Member>> Pin<K> {
         Ok(length)
     }
 
-    fn supports_offsets(&self) -> bool {
+    pub(super) fn supports_offsets(&self) -> bool {
         self.member
             .into()
             .supports_offsets(self.artifact.target.kind)
@@ -156,10 +156,12 @@ impl<K: Copy + Into<Member>> Pin<K> {
         self.file.read(bytes).inspect_err(|_| self.audit = None)
     }
 
-    pub(super) fn sync(&self) -> Result<()> {
+    pub(super) fn flush(&mut self, container: &Container) -> Result<()> {
+        self.audit = None;
         self.file
             .sync_all()
             .map_err(|_| StoreFailure::OutcomeUnknown)
+            .and(self.verify(container))
     }
 }
 

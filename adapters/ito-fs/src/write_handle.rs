@@ -1,6 +1,7 @@
 //! A driver receives the entire verified group or no writable file at all.
 //! A failed write may already have changed bytes and must be reconciled.
 
+mod managed;
 mod payload;
 
 pub use payload::PayloadHandle;
@@ -147,17 +148,24 @@ impl WriteHandle {
         file.write_at(container, offset, bytes)
     }
 
+    /// Flush and audit every member, even after a failure. Keep the pins
+    /// alive and withhold checkpoints until a successful flush.
+    pub fn flush(&mut self) -> Result<()> {
+        let payloads = self.payloads.as_mut().map_or(Ok(()), PayloadHandle::flush);
+        payloads.and(finish(&mut self.files, |file| file.flush(&self.container)))
+    }
+
     /// Flush and audit every member, even after a failure. Report the first
     /// error and release all handles. An uncertain flush requires inspection.
     pub fn close(mut self) -> Result<()> {
-        let payloads = self.detach_payloads();
-        payloads.and(finish(&self.files, |file| {
-            file.sync().and(file.verify(&self.container))
-        }))
+        self.flush()
     }
 }
 
-fn finish<T>(files: &[T], mut flush: impl FnMut(&T) -> Result<()>) -> Result<()> {
+fn finish<T>(
+    files: impl IntoIterator<Item = T>,
+    mut flush: impl FnMut(T) -> Result<()>,
+) -> Result<()> {
     let mut result = Ok(());
     for file in files {
         result = result.and(flush(file));

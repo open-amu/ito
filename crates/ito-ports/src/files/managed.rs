@@ -1,0 +1,88 @@
+//! A disk worker owns verified descriptors. It can transfer pins between
+//! threads, but cannot manufacture a path or obtain a second write lease.
+
+use super::FileId;
+use crate::store::StoreFailure;
+
+/// A pending group of up to [super::MAX_TARGETS] payload pins. The driver
+/// either transfers the entire group once or closes it. Drop abandons the
+/// group without a final audit. The pins alone cannot authorize I/O.
+pub trait ManagedPayload: Send + 'static {
+    /// Require exactly these identities in canonical selection order.
+    fn matches(&self, selected: &[FileId]) -> bool;
+
+    /// Audit and release every pin, including on failure. Investigate audit
+    /// failures before retrying with a newly authorized group.
+    fn close(self) -> Result<(), StoreFailure>;
+}
+
+/// A single writer owns up to [super::MAX_TARGETS] base descriptors and one
+/// selected group until explicit close. Drop abandons both without reporting
+/// flush errors. Operations are synchronous and use only the original pins.
+///
+/// Transfers must be nonempty with an exclusive end representable by i64.
+/// A failed read clears the entire destination. An uncertain write requires
+/// invalidating coverage and inspecting the file before retry. The caller
+/// owns logical bounds, coverage, hash verification and client read access.
+pub trait ManagedWrite: Send + 'static {
+    /// The only group transferable to this kind of writer.
+    type Payload: ManagedPayload;
+
+    /// Number of actual base pins, excluding the separate payload group.
+    fn base_count(&self) -> usize;
+
+    /// Whether this zero-based base ordinal is pinned for boundary bytes.
+    fn has_boundary(&self, index: usize) -> bool;
+
+    /// Local descriptor custody only. Also fence pending transfers and
+    /// outstanding jobs before reporting a restored writer clean.
+    fn has_payloads(&self) -> bool;
+
+    /// Replace the entire selection under the same exclusive writer lock.
+    /// Stop transfers first. A failure must leave no selection installed.
+    fn install_payloads(&mut self, payloads: Self::Payload) -> Result<(), StoreFailure>;
+
+    /// Revoke all payload access and retain the base. Inspect uncertain
+    /// flushes before claiming the previous selection is safely retired.
+    fn detach_payloads(&mut self) -> Result<(), StoreFailure>;
+
+    /// Read exactly from an installed file at a file-relative offset.
+    fn read_payload_at(
+        &mut self,
+        file_id: FileId,
+        offset: u64,
+        bytes: &mut [u8],
+    ) -> Result<(), StoreFailure>;
+
+    /// Write exactly to an installed file at a file-relative offset.
+    fn write_payload_at(
+        &mut self,
+        file_id: FileId,
+        offset: u64,
+        bytes: &[u8],
+    ) -> Result<(), StoreFailure>;
+
+    /// Read exactly from a verified boundary file at its physical offset.
+    fn read_boundary_at(
+        &mut self,
+        index: usize,
+        offset: u64,
+        bytes: &mut [u8],
+    ) -> Result<(), StoreFailure>;
+
+    /// Write exactly to a verified boundary file at its physical offset.
+    fn write_boundary_at(
+        &mut self,
+        index: usize,
+        offset: u64,
+        bytes: &[u8],
+    ) -> Result<(), StoreFailure>;
+
+    /// Flush and audit all pins without releasing them. A failed flush
+    /// cannot establish durable coverage for a checkpoint.
+    fn flush(&mut self) -> Result<(), StoreFailure>;
+
+    /// Flush and release both groups even on failure. Inspect errors before
+    /// reporting a clean stop.
+    fn close(self) -> Result<(), StoreFailure>;
+}
