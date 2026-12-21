@@ -4,6 +4,7 @@
 mod baseline;
 mod handoff;
 mod interrupted;
+mod motion;
 mod retention;
 
 use super::{record, scope};
@@ -124,7 +125,7 @@ impl Fixture {
         Ok(snapshot)
     }
 
-    fn grant(&self, previous: &Checkpoint) -> Result<Binding> {
+    fn plan(&self, previous: &Checkpoint) -> Result<(Binding, CommitPlan)> {
         let mut attempt = previous.binding().attempt;
         attempt.execution = self.task()?.execution();
         attempt.execution.id = restart::next_execution(&self.db, self.history)?;
@@ -132,11 +133,17 @@ impl Fixture {
         attempt.execution.generation = Generation::new(generation).expect("next generation");
         attempt.execution.session.epoch = InstanceEpoch::new(generation + 5).expect("new epoch");
         let plan = CommitPlan::restart(&self.task()?, previous, attempt).expect("restart");
-        commit::restart(&self.db, &plan)?;
-        Ok(Binding {
+        let binding = Binding {
             id: BindingId::new(attempt.execution.id.get()).expect("replacement"),
             attempt,
-        })
+        };
+        Ok((binding, plan))
+    }
+
+    fn grant(&self, previous: &Checkpoint) -> Result<Binding> {
+        let (binding, plan) = self.plan(previous)?;
+        commit::restart(&self.db, &plan)?;
+        Ok(binding)
     }
 
     fn handoff(&self, previous: &Checkpoint) -> Result<Binding> {

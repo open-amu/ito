@@ -41,7 +41,7 @@ impl<S: CheckpointStore, R: DriverResolver<Driver: CheckpointDriver> + ?Sized>
             base,
             payloads,
             ..
-        } = self.workspace(&task)?;
+        } = self.workspace(&task, super::budget::GroupRead::Restart)?;
         let _admission = self.scheduler.begin_admission()?;
         let _turn = permit.driver_turn(session.instance)?;
         let driver = resolve(self.drivers, session)?;
@@ -50,7 +50,7 @@ impl<S: CheckpointStore, R: DriverResolver<Driver: CheckpointDriver> + ?Sized>
             self.store.candidates(self.history, &task)?
         } else {
             self.store
-                .checkpoint(self.history, &task)?
+                .restart_checkpoint(self.history, &task)?
                 .ok_or(WorkerError::CheckpointMissing(task_id))?
         };
         let plan = if task.creation() == Creation::Ready && task.execution().session == session {

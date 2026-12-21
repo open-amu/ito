@@ -245,3 +245,35 @@ fn interrupted_inheritance_needs_a_new_session_but_no_fabricated_pause_or_select
         assert!(settle(&fresh).rechecking());
     }
 }
+
+#[test]
+fn only_a_sealed_sample_can_outlive_an_unacknowledged_user_pause() {
+    let live = running();
+    let key = choice().key();
+    let writer = binding(&live);
+    let pause = |task: &Task| {
+        task.pause(task.execution().task, task.control_version())
+            .expect("pause")
+    };
+    let pending = pause(&live);
+    assert!(pending.restart(writer, key, replacement(&pending)).is_err());
+    let saved = live
+        .checkpoint(writer, key, serial(1))
+        .expect("running sample");
+    let pending = pause(&saved);
+    assert_eq!(
+        pending.checkpoint(writer, key, serial(2)),
+        Err(DomainError::NotReady)
+    );
+    let grant = pending
+        .restart(writer, key, replacement(&pending))
+        .expect("retire prior session");
+    assert_eq!(grant.desired(), Desired::Paused);
+    assert_eq!(grant.control_version(), pending.control_version());
+    assert!(grant.rechecking());
+    let removed = pending
+        .remove(pending.execution().task, pending.control_version())
+        .expect("remove")
+        .0;
+    assert!(removed.restart(writer, key, replacement(&pending)).is_err());
+}

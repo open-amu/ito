@@ -47,6 +47,12 @@ fn verify(db: &Connection, history: History, task: &Task) -> Result<()> {
     Ok(())
 }
 
+// Pending without this exact inherited barrier is an ordinary unconfirmed
+// user selection. It never qualifies for a checkpoint or another create.
+pub(super) fn awaiting_inheritance(task: &Task) -> bool {
+    task.rechecking() && matches!(task.selection(), Some(SelectionStatus::Pending(_)))
+}
+
 /// A replacement can exit before selection readback. Only its original
 /// checkpoint and pinned files can authorize another execution. This lookup
 /// cannot confirm the pending priorities or publish a new sample.
@@ -75,7 +81,7 @@ pub(super) fn waiting_group(
     let (source, serial) = origin::read(db, task, key.manifest_id)?;
     task.check_restart_source(source.binding, source.choice.key())
         .map_err(|_| StoreError::StalePlan)?;
-    if let Creation::Bound(number, id) = task.creation() {
+    if let Creation::Bound(number, binding_id) = task.creation() {
         // A pending pause or select belongs solely to the old lifetime.
         // A stop obligation or an outstanding sender cannot be discarded.
         let binding = Binding {
@@ -83,7 +89,7 @@ pub(super) fn waiting_group(
                 execution: task.execution(),
                 number,
             },
-            id,
+            id: binding_id,
         };
         active(db, binding)?;
         match control::pending(db, history, binding)? {
@@ -113,9 +119,25 @@ pub(super) fn waiting_group(
 }
 
 pub(super) fn current(db: &Connection, history: History, task: &Task) -> Result<Group> {
+    confirmed(db, history, task, Purpose::Live)
+}
+
+/// Only restart may retire a sealed picker while its motion is unresolved.
+/// The grant rechecks the same snapshot under a new exclusive file lease.
+pub(super) fn for_restart(db: &Connection, history: History, task: &Task) -> Result<Group> {
+    confirmed(db, history, task, Purpose::Restart)
+}
+
+#[derive(PartialEq, Eq)]
+enum Purpose {
+    Live,
+    Restart,
+}
+
+fn confirmed(db: &Connection, history: History, task: &Task, purpose: Purpose) -> Result<Group> {
     verify(db, history, task)?;
     let owner = task.execution();
-    let (Creation::Bound(number, id), Some(SelectionStatus::Confirmed(key))) =
+    let (Creation::Bound(number, binding_id), Some(SelectionStatus::Confirmed(key))) =
         (task.creation(), task.selection())
     else {
         return Err(StoreError::StalePlan);
@@ -125,14 +147,22 @@ pub(super) fn current(db: &Connection, history: History, task: &Task) -> Result<
             execution: owner,
             number,
         },
-        id,
+        id: binding_id,
     };
-    if task.check_capture(binding, key, false).is_err()
-        || control::pending(db, history, binding)?.is_some()
-    {
-        return Err(StoreError::StalePlan);
-    }
+    task.check_capture(binding, key, false)
+        .map_err(|_| StoreError::StalePlan)?;
     active(db, binding)?;
+    match control::pending(db, history, binding)? {
+        None => {}
+        Some(Pending::Inspect { action, offset: 0 })
+            if purpose == Purpose::Restart
+                && task.checkpoint_serial().is_some()
+                && action.history == history
+                && action.binding == binding
+                && action.legacy_stop_attempt.is_none()
+                && matches!(action.kind, ActionKind::Pause | ActionKind::Resume) => {}
+        Some(Pending::Dispatching | Pending::Inspect { .. }) => return Err(StoreError::StalePlan),
+    }
     read(db, binding, key)
 }
 

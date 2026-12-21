@@ -40,6 +40,27 @@ pub trait CheckpointStore: FileStore + SelectionControlStore {
     /// A corrupt latest copy can fall back only to a compatible older one.
     fn checkpoint(&self, history: History, task: &Task)
     -> Result<Option<Checkpoint>, StoreFailure>;
+    /// Resolve files for an exclusive replacement after the original session
+    /// has exited. An adapter may allow inspection of a retired writer's
+    /// pause or resume if a sealed checkpoint exists. This grants no file
+    /// access, capture, publication or control rights.
+    fn restart_group(
+        &self,
+        history: History,
+        task: &Task,
+    ) -> Result<(Selection, Manifest, Vec<Payload>), StoreFailure> {
+        self.group(history, task)
+    }
+    /// Load only an existing restart candidate. A prior pause or resume may
+    /// still await its reply. The restart transaction must recheck its exact
+    /// scope and serial under fresh exclusive pins before granting a writer.
+    fn restart_checkpoint(
+        &self,
+        history: History,
+        task: &Task,
+    ) -> Result<Option<Checkpoint>, StoreFailure> {
+        self.checkpoint(history, task)
+    }
     /// Recover only the counter baseline across selection changes. A new
     /// execution without a sample inherits the original binding's totals.
     /// Apply [SharingStats::restart_with_gap] before crediting new deltas.

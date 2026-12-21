@@ -1,5 +1,8 @@
 //! Only live claims move. Historical receipts and mappings stay in place.
 
+mod grant;
+pub(super) use grant::grant;
+
 use crate::{Result, StoreError, files, selection};
 use ito_domain::{BindingId, CheckpointSerial, Creation, ExecutionId, Task};
 use ito_ports::store::History;
@@ -34,7 +37,7 @@ pub(crate) fn handoff(
     let old = previous.execution().id;
     let owner = next.execution();
     let fresh = owner.id.get();
-    let (source, manifest, version) = if previous.rechecking() {
+    let (source, manifest, selection_version) = if previous.rechecking() {
         db.query_row(
             "SELECT checkpoint_execution, manifest_id, selection_version
                FROM restarts WHERE execution_id=?1 AND serial=?2",
@@ -91,7 +94,7 @@ pub(crate) fn handoff(
     one(db.execute(
         "INSERT INTO restarts(execution_id,origin,serial,manifest_id,selection_version,checkpoint_execution)
          VALUES (?1,?2,?3,?4,?5,?6)",
-        [fresh, old.get(), serial.get(), manifest, version, source],
+        [fresh, old.get(), serial.get(), manifest, selection_version, source],
     )?)?;
     // ON DELETE retires exactly the old auxiliary and payload claim rows.
     one(db.execute("DELETE FROM claims WHERE execution_id=?1", [old.get()])?)?;

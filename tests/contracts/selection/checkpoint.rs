@@ -8,6 +8,8 @@ mod blocked;
 mod budget;
 #[path = "checkpoint/format.rs"]
 mod format;
+#[path = "checkpoint/motion.rs"]
+mod motion;
 #[path = "checkpoint/observer.rs"]
 mod observer;
 #[path = "checkpoint/periodic.rs"]

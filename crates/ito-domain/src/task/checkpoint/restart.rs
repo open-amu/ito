@@ -57,7 +57,10 @@ impl Task {
         if self.rechecking() {
             self.check_restart_source(binding, key)?;
         } else {
-            self.check_checkpoint(binding, key)?;
+            // The new grant reuses a prior seal, never a fresh observation.
+            // A user pause may have reached the dead session without a reply.
+            // Storage must still prove exclusive custody before any call.
+            self.check_capture(binding, key, false)?;
             if self.checkpoint_serial().is_none() {
                 return Err(DomainError::StaleExecution);
             }

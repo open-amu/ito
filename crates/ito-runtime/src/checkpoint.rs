@@ -92,7 +92,7 @@ impl<'a, S: CheckpointStore, R: DriverResolver<Driver: CheckpointDriver> + ?Size
         let key = task.confirmed_selection().ok_or(StoreFailure::StalePlan)?;
         task.check_capture(binding, key, flush)
             .map_err(PlanError::from)?;
-        let Workspace { permit, choice, .. } = self.workspace(task)?;
+        let Workspace { permit, choice, .. } = self.workspace(task, budget::GroupRead::Current)?;
         if choice.key() != key {
             return Err(StoreFailure::StalePlan.into());
         }
