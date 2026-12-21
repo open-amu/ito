@@ -39,7 +39,28 @@ jobs:
       - name: Reject ignored tests on the proposed merge or main
         run: python3 -B tools/style/check_ignored.py
 
+  native_changes:
+    runs-on: ubuntu-latest
+    outputs:
+      required: ${{ steps.changes.outputs.required }}
+    steps:
+      - uses: actions/checkout@v4
+      - name: Compare the proposed tree with the base including submodule pins
+        id: changes
+        env:
+          BASE_SHA: ${{ github.event.pull_request.base.sha || github.event.before }}
+        run: |
+          required=true
+          if [ -n "$BASE_SHA" ] && [ "$BASE_SHA" != "0000000000000000000000000000000000000000" ]; then
+            if git fetch --no-tags --depth=1 origin "$BASE_SHA"; then
+              required=$(python3 -B tools/native/changes.py "$BASE_SHA")
+            fi
+          fi
+          echo "required=$required" >> "$GITHUB_OUTPUT"
+
   native:
+    needs: native_changes
+    if: needs.native_changes.outputs.required == 'true'
     name: Native ABI (${{ matrix.os }}, ${{ matrix.mode }})
     runs-on: ${{ matrix.os }}
     timeout-minutes: 60
@@ -75,4 +96,22 @@ jobs:
             release) ./tools/check.sh native --release ;;
             address|undefined) ./tools/check.sh native --sanitizer "$MODE" ;;
             *) exit 2 ;;
+          esac
+
+  # One stable check for branch protection, even when the matrix is omitted.
+  native_result:
+    name: Native checks
+    needs: [native_changes, native]
+    if: always()
+    runs-on: ubuntu-latest
+    steps:
+      - name: Require the matrix exactly when native inputs changed
+        env:
+          DETECTION: ${{ needs.native_changes.result }}
+          REQUIRED: ${{ needs.native_changes.outputs.required }}
+          MATRIX: ${{ needs.native.result }}
+        run: |
+          case "$DETECTION/$REQUIRED/$MATRIX" in
+            success/true/success|success/false/skipped) exit 0 ;;
+            *) exit 1 ;;
           esac
