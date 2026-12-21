@@ -1,6 +1,8 @@
 //! Every real peer operation uses the durable host path. Only the native
 //! observation pump runs outside the control and selection protocols.
 
+#[path = "../faults/checkpoint.rs"]
+mod checkpoint;
 #[path = "libtorrent_peer/layout.rs"]
 mod layout;
 #[path = "libtorrent_peer/seed.rs"]
@@ -35,15 +37,34 @@ fn poll<T>(label: &str, mut step: impl FnMut() -> Option<T>) -> T {
     }
 }
 
-struct Trial {
+// A single-process trial owns the profile. During a kill test the
+// supervisor owns it so a child cannot delete the database or its files.
+struct Profile {
+    database: Database,
+    _workspace: TempDir,
+}
+
+struct Trial<D = Profile> {
     driver: Libtorrent<WriteHandle>,
     binding: Binding,
     client: Client,
     host: Host,
-    database: Database,
     root: Root,
     directory: PathBuf,
-    _workspace: TempDir,
+    storage: D,
+}
+
+fn targets() -> [Target; 2] {
+    [
+        Target {
+            path: "edge".into(),
+            kind: FileKind::Boundary,
+        },
+        Target {
+            path: "checkpoint".into(),
+            kind: FileKind::Control,
+        },
+    ]
 }
 
 impl Trial {
@@ -53,19 +74,9 @@ impl Trial {
         let client = host.client(1);
         let workspace = tempfile::tempdir().expect("private root");
         let root = Root::register(workspace.path(), host.history.profile).expect("register");
-        let targets = [
-            Target {
-                path: "edge".into(),
-                kind: FileKind::Boundary,
-            },
-            Target {
-                path: "checkpoint".into(),
-                kind: FileKind::Control,
-            },
-        ];
         let receipt = host
             .files(&root)
-            .create(client.create(1, 2, 3), &targets)
+            .create(client.create(1, 2, 3), &targets())
             .expect("base claims");
         let group = host
             .store
@@ -101,13 +112,17 @@ impl Trial {
             binding,
             client,
             host,
-            database,
             root,
             directory,
-            _workspace: workspace,
+            storage: Profile {
+                database,
+                _workspace: workspace,
+            },
         }
     }
+}
 
+impl<D> Trial<D> {
     fn task(&self) -> Task {
         self.host
             .snapshot(self.client.scope, self.binding.attempt.execution.task)
@@ -170,14 +185,16 @@ impl Trial {
         assert_eq!(observed.revision().get(), receipt.revision.get() + 1);
         observed
     }
+}
 
+impl Trial {
     fn drain(&self) {
         let task = self.task();
         let task_id = task.execution().task;
         let request = self.client.remove(99, task_id, task.control_version());
         self.host.service.submit(request).expect("remove");
         assert_eq!(self.task().desired(), Desired::Removed);
-        assert_eq!(self.database.stops(), [self.binding.id.get()]);
+        assert_eq!(self.storage.database.stops(), [self.binding.id.get()]);
         let files = self.host.files(&self.root);
         assert_eq!(files.release(task_id), Ok(false));
         assert_eq!(self.drive(), Progress::Drained);
@@ -189,7 +206,7 @@ impl Trial {
         let files = self.host.files(&self.root);
         assert_eq!(files.release(task_id), Ok(true));
         assert!(self.task().is_released());
-        assert_eq!(self.database.totals().claims, 0);
+        assert_eq!(self.storage.database.totals().claims, 0);
         self.driver.close().expect("join session");
         self.host.close();
     }

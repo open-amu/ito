@@ -2,7 +2,6 @@
 //! a loopback port and exact topics, never paths or metainfo to the client.
 
 use super::{layout::Format, poll};
-use ito_libtorrent::LoopbackPeer;
 use std::{
     io::{BufRead, BufReader, Write},
     process::{Child, Command, Stdio},
@@ -29,10 +28,7 @@ pub(super) struct Seed {
 }
 
 impl Seed {
-    pub(super) fn launch(
-        format: Format,
-        availability: Availability,
-    ) -> (Self, LoopbackPeer, String) {
+    pub(super) fn launch(format: Format, availability: Availability) -> (Self, u16, String) {
         let path = std::env::var_os("ITO_LT_SEED").expect("run via tools/check.sh native");
         let data = tempfile::tempdir().expect("seed directory");
         let mut child = Command::new(path)
@@ -64,10 +60,9 @@ impl Seed {
             _data: data,
         };
         let port = seed.reply().parse().expect("TCP port");
-        let peer = LoopbackPeer::new(port).expect("loopback");
         let magnet = seed.reply();
         format.check_topics(&magnet);
-        (seed, peer, magnet)
+        (seed, port, magnet)
     }
 
     fn reply(&self) -> String {

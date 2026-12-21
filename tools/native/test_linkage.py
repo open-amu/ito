@@ -58,7 +58,8 @@ class LinkageTests(unittest.TestCase):
             with self.assertRaises(ValueError):
                 check_linkage(platform, libraries, image, managed_peer=True)
             ingress = [f"0000000001234567 T {prefix}ito_lt_torrent_{name}\n" for name in
-                       ("open_loopback", "load_magnet", "start")]
+                       ("open_loopback", "load_magnet", "start",
+                        "capture", "restart_piece", "restart_ready")]
             peer = image + "".join(ingress)
             check_linkage(platform, libraries, peer, managed_peer=True)
             for export in ingress:

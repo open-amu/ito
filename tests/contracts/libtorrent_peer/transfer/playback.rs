@@ -6,7 +6,7 @@ use ito_domain::{ByteRange, FileManifest, SelectionKey, Session};
 use ito_fs::Root;
 use ito_ports::{
     playback::{PieceRequest, PlaybackDriver},
-    session::DriverSession,
+    session::{DriverResolver, DriverSession},
     store::StoreFailure,
 };
 use ito_runtime::{
@@ -74,8 +74,8 @@ impl PlaybackDriver for Reads<'_> {
     }
 }
 
-fn verify(
-    playback: &mut Playback<'_, SqliteStore, Root, Reads<'_>>,
+pub(crate) fn verify<R: DriverResolver<Driver: PlaybackDriver>>(
+    playback: &mut Playback<'_, SqliteStore, Root, R>,
     ticket: ReadTicket,
     expected: &[u8],
 ) {
@@ -99,7 +99,7 @@ fn verify(
 pub(super) fn partial(trial: &Trial, task: &Task, manifest: &FileManifest, format: Format) {
     let file = format.check_manifest(manifest);
     let offset = manifest.file(file).expect("selected file").offset() as usize;
-    let before = trial.database.totals();
+    let before = trial.storage.database.totals();
     let reads = Reads::new(trial, task.confirmed_selection().expect("effective choice"));
     let mut playback = reads.playback();
     let a = playback.open(file).expect("first reader");
@@ -130,12 +130,12 @@ pub(super) fn partial(trial: &Trial, task: &Task, manifest: &FileManifest, forma
     assert_eq!(reads.requests.borrow().len(), 2);
     playback.close().expect("withdraw the missing piece");
     assert_eq!(trial.host.scheduler.playback_bytes(), Ok(0));
-    assert_eq!(trial.database.totals(), before);
+    assert_eq!(trial.storage.database.totals(), before);
 }
 
 pub(super) fn read_and_drain(trial: &Trial, choice: &Selection, format: Format) {
     let reads = Reads::new(trial, choice.key());
-    let before = trial.database.totals();
+    let before = trial.storage.database.totals();
     let expected = layout::middle_bytes();
     let file = choice.files()[0];
     let mut playback = reads.playback();
@@ -159,7 +159,7 @@ pub(super) fn read_and_drain(trial: &Trial, choice: &Selection, format: Format) 
             .copied()
             .eq(format.selected_pieces())
     );
-    assert_eq!(trial.database.totals(), before);
+    assert_eq!(trial.storage.database.totals(), before);
 
     let task = trial.binding.attempt.execution.task;
     let files = trial.host.files(&trial.root);

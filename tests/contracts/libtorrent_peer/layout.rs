@@ -151,7 +151,7 @@ fn check_bytes(path: &Path, expected: &[u8]) {
     );
 }
 
-fn payloads(directory: &Path, count: usize) -> Vec<PathBuf> {
+pub(super) fn payloads(directory: &Path, count: usize) -> Vec<PathBuf> {
     let mut entries: Vec<_> = fs::read_dir(directory)
         .expect("private directory")
         .map(|entry| entry.expect("managed member").path())
