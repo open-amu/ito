@@ -1,12 +1,11 @@
 //! Exactly one connection mutates a profile. A job never escapes this module.
 
 mod connection;
+mod profile;
 mod queue;
 
 use std::sync::atomic::{AtomicBool, Ordering};
 use std::{
-    fs::{File, OpenOptions, TryLockError},
-    path::Path,
     sync::{Arc, Mutex, mpsc},
     thread::{self, JoinHandle},
     time::Instant,
@@ -21,6 +20,7 @@ use queue::{Consumer, Queue};
 type Job = Box<dyn FnOnce(&mut WriteConnection) + Send>;
 
 pub(crate) use connection::{CommitCheck, WriteConnection};
+pub(crate) use profile::{ProfileLock, lock};
 
 /// The store owns one worker, one write connection and at most 64 waiting
 /// jobs. A full queue returns [`StoreError::Busy`]. Accepted jobs cannot
@@ -32,24 +32,6 @@ pub(crate) struct Writer {
     clock: Arc<dyn Clock + Send + Sync>,
     watch: watch::Signal,
     needs_cleanup: Arc<AtomicBool>,
-}
-
-/// The sidecar must remain in place after unlock. Unlinking it would allow
-/// another process to take a lock on a different inode during handoff.
-pub(crate) fn lock(path: &Path) -> Result<File> {
-    let mut name = path.as_os_str().to_owned();
-    name.push(".ito-lock");
-    let file = OpenOptions::new()
-        .read(true)
-        .write(true)
-        .create(true)
-        .truncate(false)
-        .open(name)?;
-    file.try_lock().map_err(|error| match error {
-        TryLockError::WouldBlock => StoreError::Busy,
-        TryLockError::Error(error) => StoreError::Io(error),
-    })?;
-    Ok(file)
 }
 
 impl Writer {

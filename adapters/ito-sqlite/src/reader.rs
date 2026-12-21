@@ -2,7 +2,6 @@
 //! Never hold the handoff mutex during SQLite work, file publication or teardown.
 
 use std::{
-    fs::File,
     mem,
     sync::{Condvar, Mutex, PoisonError},
     time::Instant,
@@ -10,7 +9,7 @@ use std::{
 
 use rusqlite::Connection;
 
-use crate::{Result, StoreError};
+use crate::{Result, StoreError, writer::ProfileLock};
 
 /// The store owns one reader for its entire lifetime. Reads and backups
 /// wait for exclusive use without queuing any work in the store. Closing
@@ -33,7 +32,7 @@ enum Slot {
 /// SQLite before unlocking the file, including during implicit shutdown.
 struct Profile {
     db: Connection,
-    _owner: File,
+    _owner: ProfileLock,
 }
 
 /// One synchronous operation owns this connection until return or unwind.
@@ -44,7 +43,7 @@ struct Checkout<'a> {
 }
 
 impl Reader {
-    pub(super) fn new(db: Connection, owner: File) -> Self {
+    pub(super) fn new(db: Connection, owner: ProfileLock) -> Self {
         Self {
             slot: Mutex::new(Slot::Ready(Box::new(Profile { db, _owner: owner }))),
             changed: Condvar::new(),
