@@ -42,6 +42,14 @@ pub enum TransitionError {
     InvalidRange,
     /// Reduce the requested range or reject the unrepresentable layout.
     RangeOverflow,
+    /// Correct the thresholds before retrying.
+    InvalidSharingGoal,
+    /// Discard conflicting readings and obtain a fresh sample.
+    StaleSample,
+    /// Stop accounting and report exhausted capacity. Never wrap a total.
+    CounterOverflow,
+    /// Reject inconsistent continuity evidence and inspect the binding.
+    InvalidSharingHistory,
     /// A new revision, control or selection version cannot be represented.
     VersionExhausted,
 }
@@ -69,6 +77,10 @@ impl fmt::Display for TransitionError {
             Self::UnconfirmedSelection => f.write_str("selection not confirmed"),
             Self::InvalidRange => f.write_str("invalid byte range"),
             Self::RangeOverflow => f.write_str("range overflow"),
+            Self::InvalidSharingGoal => f.write_str("invalid sharing goal"),
+            Self::StaleSample => f.write_str("stale sharing sample"),
+            Self::CounterOverflow => f.write_str("sharing counter overflow"),
+            Self::InvalidSharingHistory => f.write_str("invalid sharing history"),
             Self::VersionExhausted => f.write_str("version exhausted"),
         }
     }
