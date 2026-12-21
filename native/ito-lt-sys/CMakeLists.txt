@@ -15,18 +15,18 @@ string(JSON ITO_BOOST_DIRECTORY GET "${sources}" boost directory)
 string(JSON tag GET "${sources}" libtorrent tag)
 set(ITO_BOOST_ROOT "${CMAKE_CURRENT_SOURCE_DIR}/../../target/native-src/${ITO_BOOST_DIRECTORY}")
 
-# Upstream probes crypto packages even with peer encryption disabled.
+# Use only the upstream built-in peer protocol. Tracker TLS is outside this build.
 foreach(package IN ITEMS OpenSSL GnuTLS LibGcrypt)
     set(CMAKE_DISABLE_FIND_PACKAGE_${package} ON)
 endforeach()
 foreach(feature IN ITEMS BUILD_SHARED_LIBS static_runtime deprecated-functions dht i2p
-        encryption gnutls mutable-torrents python-bindings
+        gnutls mutable-torrents python-bindings
         python-egg-info python-install-system-dir build_tests build_examples build_tools)
     set(${feature} OFF CACHE BOOL "Ito native configuration" FORCE)
 endforeach()
 # Logging affects the C++ interface. Sessions choose diagnostic categories via
 # alert_mask, so collecting extra evidence never requires a different binary.
-foreach(feature IN ITEMS exceptions extensions streaming logging)
+foreach(feature IN ITEMS exceptions extensions streaming logging encryption)
     set(${feature} ON CACHE BOOL "Ito native configuration" FORCE)
 endforeach()
 
@@ -46,12 +46,15 @@ set(asserts ${checks} CACHE STRING "Keep upstream assertions in sanitized builds
 set(invariant-checks ${checks} CACHE STRING "Check invariants in sanitized builds" FORCE)
 
 add_subdirectory(vendor/libtorrent EXCLUDE_FROM_ALL)
+include(cmake/PeerRead.cmake)
 get_target_property(upstream_version torrent-rasterbar VERSION)
 if(NOT "v${upstream_version}" STREQUAL tag)
     message(FATAL_ERROR "libtorrent headers do not match sources.lock")
 endif()
 add_library(ito_lt STATIC cpp/abi.cpp cpp/session.cpp cpp/torrent/api.cpp cpp/torrent/readback.cpp
-    cpp/disk/disk.cpp cpp/disk/interface.cpp cpp/disk/jobs.cpp cpp/disk/transfer.cpp)
+    cpp/torrent/swarm.cpp
+    cpp/disk/disk.cpp cpp/disk/interface.cpp cpp/disk/jobs.cpp cpp/disk/transfer.cpp
+    cpp/disk/upload.cpp)
 target_compile_options(ito_lt PRIVATE -Wall -Wextra -Wpedantic -Werror)
 target_include_directories(ito_lt PUBLIC include)
 target_link_libraries(ito_lt PRIVATE torrent-rasterbar)

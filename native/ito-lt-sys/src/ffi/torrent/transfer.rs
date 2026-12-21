@@ -1,4 +1,4 @@
-//! The only network capability is one explicit loopback port. Reset and
+//! A single explicit loopback port never permits uploading. Reset and
 //! recheck cannot admit new peer bytes while a selection is being replaced.
 
 use super::{

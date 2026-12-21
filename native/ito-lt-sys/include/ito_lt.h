@@ -82,7 +82,8 @@ enum {
     ITO_LT_MAX_READ_BYTES = 8388608
 };
 
-enum { ITO_LT_READ = 1, ITO_LT_WRITE = 2, ITO_LT_CLEAR = 3, ITO_LT_FLUSH = 4 };
+enum { ITO_LT_READ = 1, ITO_LT_WRITE = 2, ITO_LT_CLEAR = 3, ITO_LT_FLUSH = 4,
+       ITO_LT_UPLOAD_READ = 5 };
 typedef struct ito_lt_request {
     uint64_t ticket;
     uint64_t offset;
@@ -123,6 +124,27 @@ uint32_t ito_lt_torrent_load(uint64_t session, uint8_t const* meta, uint32_t len
  * this grant. A reset revokes it. Local piece injection is offline only. */
 uint32_t ito_lt_torrent_open_loopback(uint32_t queue_limit, uint32_t port,
                                       uint64_t* session) ITO_LT_NOEXCEPT;
+/* A controlled swarm is exclusively IPv4 loopback. Grant 1..8 distinct
+ * seed ports and nonzero per-torrent limits in bytes per second. Neither
+ * tracker URLs nor incoming connections confer upload authorization. */
+enum { ITO_LT_MAX_SEEDS = 8, ITO_LT_UPLOAD_JOBS = 32 };
+typedef struct ito_lt_swarm {
+    uint64_t uploaded_bytes;
+    uint64_t upload_rejected;
+    uint32_t listen_port;
+    uint32_t encrypted_peers;
+    uint32_t incoming_peers;
+    uint32_t upload_enabled;
+    uint32_t eligible;
+    uint32_t upload_pending;
+    uint32_t upload_fault;
+    uint32_t download_limit;
+    uint32_t upload_limit;
+} ito_lt_swarm;
+uint32_t ito_lt_torrent_open_swarm(uint32_t queue_limit, uint16_t const* ports, uint32_t count,
+    uint32_t download_limit, uint32_t upload_limit, uint64_t* session) ITO_LT_NOEXCEPT;
+uint32_t ito_lt_torrent_swarm(uint64_t session, ito_lt_swarm* observation) ITO_LT_NOEXCEPT;
+uint32_t ito_lt_torrent_set_upload(uint64_t session, uint32_t enabled) ITO_LT_NOEXCEPT;
 uint32_t ito_lt_torrent_load_magnet(uint64_t session, uint8_t const* magnet,
                                     uint32_t length) ITO_LT_NOEXCEPT;
 uint32_t ito_lt_torrent_start(uint64_t session) ITO_LT_NOEXCEPT;

@@ -100,9 +100,9 @@ struct Fixture {
         return request.ticket;
     }
 
-    void supply(uint64_t offset, std::string const& bytes)
+    void supply(uint64_t offset, std::string const& bytes, uint32_t kind = ITO_LT_READ)
     {
-        auto const ticket = take(ITO_LT_READ, offset, bytes.size());
+        auto const ticket = take(kind, offset, bytes.size());
         verify(host.complete(ticket, 1, reinterpret_cast<uint8_t const*>(bytes.data()),
                              bytes.size()) == ITO_LT_OK, "valid read rejected");
     }

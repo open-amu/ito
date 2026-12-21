@@ -63,6 +63,7 @@ impl Trial {
                         assert!(bytes.iter().all(|b| *b == b'x'));
                         self.written += bytes.len();
                     }
+                    DiskRequest::UploadRead { .. } => panic!("offline picker attempted to upload"),
                     DiskRequest::Read { offset, bytes } => {
                         assert!(offset as usize + bytes.len() <= self.written);
                         bytes.fill(if self.tamper { b'y' } else { b'x' });

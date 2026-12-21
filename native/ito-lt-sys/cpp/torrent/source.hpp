@@ -18,6 +18,7 @@ public:
     bool loaded() const { return handle_.is_valid(); }
     bool known() const { return bool(metadata_); }
     lt::torrent_info const& metadata() const { return *metadata_; }
+    std::shared_ptr<lt::torrent_info const> share_metadata() const { return metadata_; }
     bool contains(uint32_t index) const
     {
         return known() && index < static_cast<uint32_t>(metadata_->num_pieces());
@@ -37,6 +38,7 @@ public:
             metadata_ = local;
         }
         auto params = admission(std::move(local));
+        network.configure(params);
         if (magnet) {
             params.info_hashes = requested_;
             params.extensions.push_back(lt::create_ut_metadata_plugin);

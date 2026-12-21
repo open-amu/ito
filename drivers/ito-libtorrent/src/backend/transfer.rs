@@ -111,7 +111,12 @@ impl<W: ManagedWrite> Live<W> {
         let total = self.layout.total_bytes();
         let disk = &mut self.disk;
         for _ in 0..64 {
+            let mut peer_read = false;
             let operation = self.native.service(|request| match request {
+                DiskRequest::UploadRead { offset, bytes } => {
+                    peer_read = true;
+                    disk.read(offset, bytes)
+                }
                 DiskRequest::Read { offset, bytes } => disk.read(offset, bytes),
                 DiskRequest::Write { offset, bytes } => disk.write(offset, bytes),
                 DiskRequest::Clear { offset, length } => {
@@ -125,7 +130,12 @@ impl<W: ManagedWrite> Live<W> {
                 DiskRequest::Flush => disk.flush(),
             })?;
             let Some(result) = operation else { break };
-            result.map_err(DriverError::Storage)?;
+            // Native completion has already rejected this block. Its own
+            // worker revokes the grant and flags the piece for recheck.
+            // A failed upload cannot turn a racing pause into an unknown.
+            if !peer_read {
+                result.map_err(DriverError::Storage)?;
+            }
             progress = true;
         }
         Ok((self.observe()?, progress))

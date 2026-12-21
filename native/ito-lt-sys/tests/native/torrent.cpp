@@ -6,6 +6,7 @@
 #include "torrent/read_health.hpp"
 #include "torrent/loopback.hpp"
 #include "torrent/upload.hpp"
+#include "torrent/swarm.hpp"
 #include <array>
 #include <chrono>
 #include <cstddef>
@@ -194,8 +195,11 @@ int main()
 try {
     using namespace contract::torrent;
     using contract::verify;
-    verify(ito_lt_abi_version() == 8 && ito_lt_library_version() == 20016, "native handshake");
+    verify(ito_lt_abi_version() == 9 && ito_lt_library_version() == 20016, "native handshake");
     validate_inputs();
+    controlled_peers_cannot_expand_the_network();
+    peer_admission_and_observations_are_bounded();
+    only_complete_selected_pieces_can_be_shared();
     capture_requires_exact_disjoint_outputs_and_a_live_generation();
     restart_rehashes_each_candidate_once_and_never_reuses_old_ingress();
     resuming_reselecting_or_submitting_forecloses_restart_even_after_a_pause();

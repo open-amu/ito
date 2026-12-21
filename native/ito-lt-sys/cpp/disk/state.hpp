@@ -5,6 +5,7 @@
 #include "exchange.hpp"
 #include "layout.hpp"
 #include "read_proof.hpp"
+#include "upload.hpp"
 #include <atomic>
 #include <memory>
 
@@ -19,6 +20,7 @@ class State {
     std::atomic<uint64_t> cleared_{0};
     Exchange exchange_;
     ReadProof proof_;
+    Upload upload_;
 public:
     bool claim()
     {
@@ -56,6 +58,7 @@ public:
         if (cancelled_ || failed_ || !idle()
             || !phase_.compare_exchange_strong(expected, Phase::resetting)) return false;
         proof_.reset();
+        upload_.reset();
         return true;
     }
 
@@ -70,6 +73,7 @@ public:
 
     void cancel() noexcept
     {
+        upload_.revoke();
         cancelled_ = true;
         exchange_.cancel();
     }
@@ -96,10 +100,12 @@ public:
     // on the network thread while a different job was in progress.
     void fail() noexcept
     {
+        upload_.revoke();
         failed_ = true;
         exchange_.cancel();
     }
-    bool idle() const { return pending_ == 0; }
+    Upload& upload() { return upload_; }
+    bool idle() const { return pending_ == 0 && !upload_.status().pending; }
     bool failed() const { return failed_; }
     bool cancelled() const { return cancelled_; }
     bool checked() const { return phase_ == Phase::checked && !cancelled_; }

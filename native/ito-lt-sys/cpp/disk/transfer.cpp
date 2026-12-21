@@ -30,8 +30,9 @@ bool valid(Layout const& layout, lt::peer_request const& request)
 }
 
 void Interface::async_read(lt::storage_index_t storage, lt::peer_request const& request,
-                           Read handler, lt::disk_job_flags_t)
+                           Read handler, lt::disk_job_flags_t flags)
 {
+    if (flags & force_copy) return upload(storage, request, std::move(handler));
     auto result = std::make_shared<std::unique_ptr<Buffer>>();
     jobs_.submit(storage, {Work::read,
         [result, request](Exchange& host, auto const& layout) {

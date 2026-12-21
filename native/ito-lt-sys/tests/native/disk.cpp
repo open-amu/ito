@@ -5,6 +5,7 @@
 #include "disk/admission.hpp"
 #include "disk/backpressure.hpp"
 #include "disk/layout.hpp"
+#include "disk/upload.hpp"
 #include <cstddef>
 #include <iostream>
 #include <limits>
@@ -87,6 +88,8 @@ void denied_host_reads_never_return_a_buffer()
 int main() try
 {
     using namespace contract::disk;
+    upload_buffers_count_until_the_peer_releases_them();
+    no_stale_or_suspect_bytes_can_reach_a_peer();
     the_final_byte_of_the_maximum_layout_keeps_its_full_offset();
     the_layout_limit_counts_padding_and_empty_files();
     malformed_replies_preserve_the_original_ticket_and_owned_bytes();

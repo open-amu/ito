@@ -4,14 +4,16 @@ import json
 import shlex
 from pathlib import Path
 
+import peer_source
 from sources import BRIDGE, CACHE, ROOT, load, require
 
 REQUIRED = {
-    "-DTORRENT_NO_DEPRECATE", "-DTORRENT_DISABLE_DHT", "-DTORRENT_DISABLE_ENCRYPTION",
+    "-DTORRENT_NO_DEPRECATE", "-DTORRENT_DISABLE_DHT",
     "-DTORRENT_DISABLE_MUTABLE_TORRENTS",
     "-DTORRENT_USE_I2P=0", "-fexceptions",
 }
 FORBIDDEN = {
+    "-DTORRENT_DISABLE_ENCRYPTION",
     "-DTORRENT_USE_OPENSSL", "-DTORRENT_USE_LIBCRYPTO", "-DTORRENT_USE_GNUTLS",
     "-DTORRENT_USE_LIBGCRYPT", "-DTORRENT_DISABLE_EXTENSIONS",
     "-DTORRENT_DISABLE_STREAMING", "-DTORRENT_BUILDING_SHARED", "-DTORRENT_LINKING_SHARED",
@@ -48,8 +50,11 @@ def audit(build: Path, sanitizer: str) -> None:
     commands = json.loads((build / "compile_commands.json").read_text(encoding="utf-8"))
     expected = {
         "cpp/abi.cpp", "cpp/session.cpp", "cpp/torrent/api.cpp", "cpp/torrent/readback.cpp",
+        "cpp/torrent/swarm.cpp",
         "cpp/disk/disk.cpp", "cpp/disk/interface.cpp", "cpp/disk/jobs.cpp", "cpp/disk/transfer.cpp",
+        "cpp/disk/upload.cpp",
         "tests/native/disk.cpp", "tests/native/torrent.cpp", "vendor/libtorrent/src/version.cpp",
+        "vendor/libtorrent/src/pe_crypto.cpp", peer_source.GENERATED,
         "vendor/libtorrent/deps/try_signal/try_signal.cpp",
         "probe/fixture/seed.cpp", "probe/client/main.cpp", "probe/disk/interface.cpp",
         "probe/disk/recovery.cpp", "probe/disk/recheck.cpp",
@@ -58,7 +63,13 @@ def audit(build: Path, sanitizer: str) -> None:
     }
     boost = (CACHE / load()["boost"]["directory"]).resolve()
     for entry in commands:
-        source = Path(entry["file"]).resolve().relative_to(ROOT / BRIDGE)
+        path = Path(entry["file"]).resolve()
+        require(path != peer_source.ORIGINAL, "unmarked peer disk reads")
+        if path == build / peer_source.GENERATED:
+            peer_source.verify_copy(path, peer_source.ORIGINAL.read_bytes())
+            source = Path(peer_source.GENERATED)
+        else:
+            source = path.relative_to(ROOT / BRIDGE)
         expected.discard(source.as_posix())
         check_flags(entry["command"], boost, sanitizer, cpp=source.suffix == ".cpp",
                     owned=source.parts[0] in {"cpp", "probe", "tests"})

@@ -3,7 +3,7 @@
 // and pause. Only the fenced reset withdraws the old picker.
 #pragma once
 
-#include "../disk/read_proof.hpp"
+#include "../disk/verification.hpp"
 #include <libtorrent/alert_types.hpp>
 #include <libtorrent/bitfield.hpp>
 #include <libtorrent/torrent_info.hpp>
@@ -20,16 +20,7 @@ class ReadHealth {
         if (reply.error || !reply.buffer || reply.size <= 0
             || reply.size != metadata.piece_size_for_req(reply.piece)
             || static_cast<uint32_t>(reply.size) > capacity) return false;
-        auto const hashes = metadata.info_hashes();
-        auto const* data = reply.buffer.get();
-        if (hashes.has_v1() && lt::hasher(data, reply.size).final()
-            != metadata.hash_for_piece(reply.piece)) return false;
-        if (hashes.has_v2()) {
-            auto const length = metadata.files().piece_size2(reply.piece);
-            if (length <= 0 || length > reply.size || !proof.matches(reply.piece, data, length))
-                return false;
-        }
-        return true;
+        return disk::verified(metadata, proof, reply.piece, reply.buffer.get(), reply.size);
     }
 
 public:
@@ -58,9 +49,14 @@ public:
                 lt::torrent_info const& metadata, disk::ReadProof const& proof)
     {
         if (matches(reply, capacity, metadata, proof)) return true;
-        if (suspect_.empty()) suspect_.resize(metadata.num_pieces());
-        suspect_.at(static_cast<unsigned>(static_cast<int>(reply.piece))) = true;
+        invalidate(reply.piece, metadata.num_pieces());
         return false;
+    }
+
+    void invalidate(lt::piece_index_t piece, int pieces)
+    {
+        if (suspect_.empty()) suspect_.resize(pieces);
+        suspect_.at(static_cast<unsigned>(static_cast<int>(piece))) = true;
     }
 };
 }

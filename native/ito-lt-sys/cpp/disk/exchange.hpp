@@ -19,9 +19,9 @@ class Exchange {
     bool submit(uint32_t kind, uint64_t offset, uint32_t length,
                 char const* source = nullptr, char* target = nullptr);
 public:
-    bool read(uint64_t offset, uint32_t length, char* target)
+    bool read(uint64_t offset, uint32_t length, char* target, bool upload = false)
     {
-        return submit(ITO_LT_READ, offset, length, nullptr, target);
+        return submit(upload ? ITO_LT_UPLOAD_READ : ITO_LT_READ, offset, length, nullptr, target);
     }
 
     bool write(uint64_t offset, uint32_t length, char const* source)
@@ -33,6 +33,6 @@ public:
     bool flush() { return submit(ITO_LT_FLUSH, 0, 0); }
     void cancel() noexcept;
     uint32_t poll(ito_lt_request&, uint8_t* data);
-    uint32_t complete(uint64_t ticket, uint32_t success, uint8_t const* data, uint32_t length);
+    uint32_t complete(uint64_t ticket, uint32_t success, uint8_t const* data, uint32_t length, bool& upload);
 };
 }

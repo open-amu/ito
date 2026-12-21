@@ -7,6 +7,10 @@ bool Owner::readback(Priorities& actual)
 {
     Notices seen;
     if (!observations_.capture(backend_, source_.handle(), disk_, seen)) return false;
+    auto const fault = disk_.upload().status().suspect;
+    if (fault >= 0 && source_.known())
+        observations_.reads().invalidate(lt::piece_index_t{fault}, source_.metadata().num_pieces());
+    if (seen.loss || observations_.health().needs_recheck()) revoke(true);
     if (seen.loss) {
         selection_.invalidate();
         network_.interrupt(source_.handle());
@@ -43,6 +47,19 @@ bool Owner::readback(Priorities& actual)
         network_.verified(source_.handle(), motion_.running());
     }
     return true;
+}
+
+uint32_t Owner::reset()
+{
+    if (!source_.known() || !selection_.confirmed()) return ITO_LT_INVALID;
+    if (!motion_.paused() || !idle()) return ITO_LT_BUSY;
+    auto const result = recheck_.reset(source_.handle(), disk_, network_, selection_, ingest_,
+                                       source_.metadata().num_pieces(), observations_.health());
+    if (result == ITO_LT_OK) {
+        restart_.finish();
+        checked_ = false;
+    }
+    return result;
 }
 
 uint32_t Owner::capture(uint8_t* candidates, uint32_t capacity, uint32_t& count)

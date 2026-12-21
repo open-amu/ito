@@ -28,7 +28,8 @@ Jobs::~Jobs() { abort(true); }
 
 bool Jobs::submit(lt::storage_index_t storage, Job job)
 {
-    bool const data = job.kind == Work::read || job.kind == Work::write;
+    bool const upload = job.kind == Work::upload;
+    bool const data = job.kind == Work::read || job.kind == Work::write || upload;
     bool throttle = false;
     int reason = 0;
     auto observer = std::move(job.observer);
@@ -37,14 +38,14 @@ bool Jobs::submit(lt::storage_index_t storage, Job job)
         if (aborting_ || state_->cancelled()) reason = ECANCELED;
         else if (state_->failed()) reason = EIO;
         else if (!state_->attached(storage) || (data && !state_->checked())) reason = EACCES;
-        else if (!state_->begin(data_jobs + (data ? 0 : fence_jobs))) reason = ENOBUFS;
+        else if (!upload && !state_->begin(data_jobs + (data ? 0 : fence_jobs))) reason = ENOBUFS;
         else {
             throttle = observer && queue_.size() >= 8;
             if (throttle) job.observer = std::move(observer);
             try {
                 queue_.push_back(std::move(job));
             } catch (...) {
-                state_->finish(false);
+                if (!upload) state_->finish(false);
                 throw;
             }
         }
@@ -52,7 +53,7 @@ bool Jobs::submit(lt::storage_index_t storage, Job job)
     if (reason) {
         // Flush and clear have no error channel. A rejected fence poisons
         // this session before the callback can be mistaken for success.
-        if (reason != ECANCELED) state_->fail();
+        if (!upload && reason != ECANCELED) state_->fail();
         lt::post(context_, [done = std::move(job.complete), error = failure(reason, job.kind)] {
             done(error);
         });
@@ -97,12 +98,12 @@ void Jobs::perform(Job job)
     } catch (...) {
         error = failure(EIO, job.kind);
     }
-    if (error && error.ec.value() != ECANCELED) state_->fail();
+    if (job.kind != Work::upload && error && error.ec.value() != ECANCELED) state_->fail();
     lt::post(context_, [state = state_, error, kind = job.kind,
                         done = std::move(job.complete), observer = std::move(job.observer)] {
         done(error);
         if (observer) observer->on_disk();
-        state->finish(!error && kind == Work::clear);
+        if (kind != Work::upload) state->finish(!error && kind == Work::clear);
     });
 }
 }

@@ -11,6 +11,24 @@
 namespace ito::native::torrent {
 using Priorities = std::vector<lt::download_priority_t>;
 
+// Grant whole pieces only. Unselected boundary bytes deny an entire
+// piece. Synthetic padding neither confers nor disqualifies a grant.
+inline std::vector<bool> shareable_pieces(lt::file_storage const& files, Priorities const& priorities)
+{
+    std::vector<bool> allowed(files.num_pieces(), false);
+    for (bool const selected : {true, false}) {
+        for (auto slot : files.file_range()) {
+            if (!files.file_size(slot) || files.pad_file_at(slot)) continue;
+            if ((priorities.at(static_cast<int>(slot)) == lt::default_priority) != selected) continue;
+            auto const begin = files.file_offset(slot);
+            auto const last = begin + files.file_size(slot) - 1;
+            std::fill(allowed.begin() + begin / files.piece_length(),
+                      allowed.begin() + last / files.piece_length() + 1, selected);
+        }
+    }
+    return allowed;
+}
+
 class Selection {
     enum class Proof : uint32_t { absent, pending, notified, surveyed, withdrawn };
     Proof proof_ = Proof::absent;
@@ -63,6 +81,11 @@ public:
         if (survey) proof_ = Proof::surveyed;
         else if (notified && pending()) proof_ = Proof::notified;
         return true;
+    }
+
+    std::vector<bool> shareable(lt::file_storage const& files) const
+    {
+        return confirmed() ? shareable_pieces(files, expected_) : std::vector<bool>{};
     }
 
     // Every issued deadline raises the piece priority. Require a

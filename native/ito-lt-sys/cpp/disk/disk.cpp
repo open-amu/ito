@@ -39,13 +39,16 @@ uint32_t Exchange::poll(ito_lt_request& request, uint8_t* data)
     return ITO_LT_OK;
 }
 
-uint32_t Exchange::complete(uint64_t ticket, uint32_t success, uint8_t const* data, uint32_t length)
+uint32_t Exchange::complete(uint64_t ticket, uint32_t success, uint8_t const* data, uint32_t length,
+                            bool& upload)
 {
     std::lock_guard lock(gate_);
     if (phase_ != Phase::delivered || ticket != request_.ticket) return ITO_LT_STALE;
-    uint32_t const expected = success && request_.kind == ITO_LT_READ ? request_.length : 0;
+    bool const peer = request_.kind == ITO_LT_UPLOAD_READ;
+    uint32_t const expected = success && (peer || request_.kind == ITO_LT_READ) ? request_.length : 0;
     if (success > 1 || length != expected || (length && !data)) return ITO_LT_INVALID;
     if (length) std::memcpy(bytes_.data(), data, length);
+    upload = peer;
     phase_ = success ? Phase::succeeded : Phase::failed;
     replied_.notify_one();
     return ITO_LT_OK;
@@ -73,6 +76,7 @@ void ManagedDisk::configure(lt::session_params& params)
 }
 
 disk::ReadProof const& ManagedDisk::proof() const { return state_->proof(); }
+disk::Upload& ManagedDisk::upload() const { return state_->upload(); }
 bool ManagedDisk::idle() const { return state_->idle(); }
 bool ManagedDisk::detached() const { return state_->detached(); }
 bool ManagedDisk::failed() const { return state_->failed(); }
@@ -89,8 +93,9 @@ uint32_t ManagedDisk::poll(ito_lt_request& request, uint8_t* data)
 
 uint32_t ManagedDisk::complete(uint64_t ticket, uint32_t success, uint8_t const* data, uint32_t length)
 {
-    auto const status = state_->exchange().complete(ticket, success, data, length);
-    if (status == ITO_LT_OK && !success) state_->fail();
+    bool upload = false;
+    auto const status = state_->exchange().complete(ticket, success, data, length, upload);
+    if (status == ITO_LT_OK && !success && !upload) state_->fail();
     return status;
 }
 }

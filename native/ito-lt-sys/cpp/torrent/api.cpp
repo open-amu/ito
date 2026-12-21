@@ -187,3 +187,32 @@ extern "C" uint32_t ito_lt_torrent_post_stats(uint64_t session) noexcept
 {
     return call(session, [](Owner& current) { return current.post(); });
 }
+
+extern "C" uint32_t ito_lt_torrent_open_swarm(uint32_t queue_limit, uint16_t const* ports,
+    uint32_t count, uint32_t download_limit, uint32_t upload_limit, uint64_t* session) noexcept
+try {
+    if (!queue_limit || queue_limit > ITO_LT_MAX_QUEUE || !count || count > ITO_LT_MAX_SEEDS
+        || !disjoint(session, ports, count) || !download_limit || download_limit >= INT32_MAX
+        || !upload_limit || upload_limit >= INT32_MAX) return ITO_LT_INVALID;
+    std::vector<uint16_t> seeds(ports, ports + count);
+    std::sort(seeds.begin(), seeds.end());
+    if (!seeds.front() || std::adjacent_find(seeds.begin(), seeds.end()) != seeds.end())
+        return ITO_LT_INVALID;
+    if (!ito_lt_library_version()) return ITO_LT_FAILED;
+    return torrents().open(queue_limit, *session, ito::native::torrent::Loopback(
+        std::move(seeds), static_cast<int>(download_limit), static_cast<int>(upload_limit)));
+} catch (...) {
+    return ITO_LT_FAILED;
+}
+
+extern "C" uint32_t ito_lt_torrent_swarm(uint64_t session, ito_lt_swarm* observation) noexcept
+{
+    if (!aligned(observation)) return ITO_LT_INVALID;
+    return call(session, [&](Owner& current) { return current.swarm(*observation); });
+}
+
+extern "C" uint32_t ito_lt_torrent_set_upload(uint64_t session, uint32_t enabled) noexcept
+{
+    if (enabled > 1) return ITO_LT_INVALID;
+    return call(session, [&](Owner& current) { return current.set_upload(enabled != 0); });
+}

@@ -8,7 +8,7 @@ from compilation import check_flags
 
 BOOST = Path("/tmp/include path").resolve()
 FLAGS = (
-    "c++ -DTORRENT_NO_DEPRECATE -DTORRENT_DISABLE_DHT -DTORRENT_DISABLE_ENCRYPTION "
+    "c++ -DTORRENT_NO_DEPRECATE -DTORRENT_DISABLE_DHT "
     "-DTORRENT_DISABLE_MUTABLE_TORRENTS -DTORRENT_USE_I2P=0 "
     f"-fexceptions -isystem {shlex.quote(str(BOOST))}"
 )
@@ -36,6 +36,7 @@ class CompileTests(unittest.TestCase):
     def test_no_extra_dependencies_or_changed_features_can_enter_the_build(self):
         for altered in (
             FLAGS + " -DTORRENT_DISABLE_LOGGING",
+            FLAGS + " -DTORRENT_DISABLE_ENCRYPTION",
             FLAGS + " -DTORRENT_DISABLE_LOGGING=1",
             FLAGS + " " + ASSERTIONS,
             FLAGS + " -DTORRENT_USE_OPENSSL=1",

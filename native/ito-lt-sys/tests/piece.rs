@@ -42,6 +42,9 @@ impl Disk {
                             assert_eq!(bytes, &[b'x'; BLOCK]);
                             self.written += bytes.len();
                         }
+                        DiskRequest::UploadRead { .. } => {
+                            panic!("offline picker attempted to upload")
+                        }
                         DiskRequest::Read { offset, bytes } => {
                             assert_eq!(offset, self.read as u64);
                             assert_eq!(bytes.len(), BLOCK);

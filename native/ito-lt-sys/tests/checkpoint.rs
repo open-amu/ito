@@ -26,6 +26,7 @@ fn settle(session: &mut TorrentSession, written: &mut Vec<u64>) {
         let result = session
             .service(|request| {
                 match request {
+                    DiskRequest::UploadRead { .. } => panic!("offline picker attempted to upload"),
                     DiskRequest::Read { offset, bytes } => {
                         assert!(written.contains(&offset));
                         bytes.copy_from_slice(&PIECE);

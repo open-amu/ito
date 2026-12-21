@@ -4,6 +4,8 @@ mod checkpoint;
 mod disk;
 mod layout;
 mod playback;
+mod swarm;
+pub use swarm::SwarmStatus;
 
 pub use disk::DiskRequest;
 pub use layout::{Ingest, Priorities, TorrentFile, TorrentLayout};
@@ -33,7 +35,7 @@ pub struct TorrentSession {
 }
 
 /// One of eight workers, reserved before dispatch authorization.
-/// Only the explicit loopback reservation can contact a peer after load.
+/// Only explicit network reservations can contact local peers after load.
 /// Explicit close or Drop synchronously releases an unused reservation.
 ///
 /// ```

@@ -48,6 +48,10 @@ class Reads {
 public:
     ReadHealth const& health() const { return health_; }
     void reset_health() { health_ = {}; }
+    void invalidate(lt::piece_index_t piece, int count)
+    {
+        health_.invalidate(piece, count);
+    }
 
     uint32_t request(lt::torrent_handle const& handle, uint64_t request,
                      lt::piece_index_t piece, uint32_t length, int deadline)

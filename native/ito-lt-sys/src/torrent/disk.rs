@@ -15,6 +15,14 @@ pub enum DiskRequest<'a> {
         /// Initially zeroed. A short read must fail.
         bytes: &'a mut [u8],
     },
+    /// An outbound peer read. Failure closes the native upload gate and
+    /// marks the piece suspect. It must not fail an unrelated control.
+    UploadRead {
+        /// Byte offset within the torrent.
+        offset: u64,
+        /// Initially zeroed. A short read must fail.
+        bytes: &'a mut [u8],
+    },
     /// Replace a block. A partial write must invalidate coverage.
     Write {
         /// Byte offset in the logical torrent.
@@ -70,13 +78,17 @@ pub(super) fn service<E>(
     };
     let n = length as usize;
     let request = match kind {
-        1 | 2 if (1..=BLOCK).contains(&n) => {
+        1 | 2 | 5 if (1..=BLOCK).contains(&n) => {
             let bytes = block.get_mut(..n).ok_or(NativeError::Protocol)?;
-            if kind == 1 {
-                bytes.fill(0);
-                DiskRequest::Read { offset, bytes }
-            } else {
+            if kind == 2 {
                 DiskRequest::Write { offset, bytes }
+            } else {
+                bytes.fill(0);
+                if kind == 5 {
+                    DiskRequest::UploadRead { offset, bytes }
+                } else {
+                    DiskRequest::Read { offset, bytes }
+                }
             }
         }
         3 if (1..=MAX_PIECE).contains(&n) => DiskRequest::Clear { offset, length },
@@ -84,7 +96,7 @@ pub(super) fn service<E>(
         _ => return Err(NativeError::Protocol),
     };
     let result = apply(request);
-    let response = if kind == 1 && result.is_ok() {
+    let response = if matches!(kind, 1 | 5) && result.is_ok() {
         block.get(..n).ok_or(NativeError::Protocol)?
     } else {
         &[]
