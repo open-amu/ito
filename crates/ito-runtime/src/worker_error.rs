@@ -11,6 +11,13 @@ use ito_ports::{control::Action, store::StoreFailure};
 pub enum WorkerError {
     /// The original backend session is unavailable. Never reroute automatically.
     DriverNotBuilt(Session),
+    /// The replacement writer has no sealed observation yet. Pump
+    /// [crate::Checkpoints::recheck] before requesting another capture.
+    CheckpointRecheckRequired(Binding),
+    /// The live driver contradicted its session's declared picker format.
+    /// Retain the claim and verify the session before retrying. A different
+    /// historical bitmap alone only requires a full selected-piece scan.
+    IncompatibleCheckpoint(Session),
     /// The storage history was restored and has not been independently surveyed.
     RecoveryRequired,
     /// Create evidence could not be attributed to the indicated attempt.
@@ -84,6 +91,8 @@ impl fmt::Display for WorkerError {
     fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
         match self {
             Self::DriverNotBuilt(_) => f.write_str("original driver session unavailable"),
+            Self::CheckpointRecheckRequired(_) => f.write_str("checkpoint requires recheck"),
+            Self::IncompatibleCheckpoint(_) => f.write_str("checkpoint format mismatch"),
             Self::RecoveryRequired => f.write_str("restored profile requires inventory"),
             Self::UnmatchedEvidence => f.write_str("unmatched create evidence"),
             Self::UnmatchedReply => f.write_str("unmatched control reply"),
@@ -112,6 +121,8 @@ impl Error for WorkerError {
             Self::Planning(error) => Some(error),
             Self::Storage(error) | Self::RetryInspection { cause: error, .. } => Some(error),
             Self::DriverNotBuilt(_)
+            | Self::CheckpointRecheckRequired(_)
+            | Self::IncompatibleCheckpoint(_)
             | Self::RecoveryRequired
             | Self::UnmatchedEvidence
             | Self::StopReportTooLarge { .. }

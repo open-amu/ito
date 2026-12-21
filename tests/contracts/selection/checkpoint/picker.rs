@@ -1,0 +1,162 @@
+//! A driver retains an in-flight verification across host workers. One
+//! poll settles it, including a failed rehash that must not be retried.
+
+use super::{Binding, Selection, Session, StoreFailure, Trial};
+use ito_domain::{CreateAttempt, Download};
+use ito_fs::WriteHandle;
+use ito_ports::{
+    checkpoint::{Capture, CheckpointDriver, DriverFormat, Recheck},
+    delivery::{CreateDriver, CreateEvidence, InventoryRetry},
+    files::{ManagedDriver, Manifest},
+    session::DriverSession,
+    store::History,
+};
+use std::cell::{Cell, RefCell};
+
+pub(super) struct Picker<'a> {
+    trial: &'a Trial,
+    files: &'a Selection,
+    format: DriverFormat,
+    next_label: Cell<Option<DriverFormat>>,
+    verified: Cell<[bool; 7]>,
+    pending: Cell<Option<u32>>,
+    next: Cell<u32>,
+    pub(super) submitted: RefCell<Vec<u32>>,
+    pub(super) grants: Cell<u32>,
+}
+
+impl<'a> Picker<'a> {
+    pub(super) fn source(trial: &'a Trial, files: &'a Selection) -> Self {
+        let source = Self::replacement(trial, files, "test/1");
+        // Piece 3 is pure padding. Piece 4 belonged to an earlier selection.
+        // Neither positive bit grants access under the current selection.
+        source
+            .verified
+            .set([false, false, true, true, true, false, true]);
+        source
+    }
+
+    pub(super) fn replacement(trial: &'a Trial, files: &'a Selection, format: &str) -> Self {
+        Self {
+            trial,
+            files,
+            format: DriverFormat::new(format).expect("dialect"),
+            next_label: Cell::default(),
+            verified: Cell::default(),
+            pending: Cell::default(),
+            next: Cell::default(),
+            submitted: RefCell::default(),
+            grants: Cell::default(),
+        }
+    }
+
+    pub(super) fn mislabel_next_capture(&self, label: &DriverFormat) {
+        assert_ne!(label, &self.format);
+        assert!(self.next_label.replace(Some(label.clone())).is_none());
+    }
+
+    fn check(&self, history: History, binding: Binding, selection: &Selection) {
+        assert_eq!(history, self.trial.host.history);
+        assert_eq!(selection, self.files);
+        assert_eq!(self.session(), binding.attempt.execution.session);
+        let task = self.trial.snapshot();
+        assert_eq!(task.writers().binding_paused(binding), Some(true));
+        assert_eq!(task.confirmed_selection(), Some(self.files.key()));
+    }
+}
+
+impl DriverSession for Picker<'_> {
+    fn session(&self) -> Session {
+        self.trial.driver.session()
+    }
+}
+
+impl CheckpointDriver for Picker<'_> {
+    fn format(&self) -> &DriverFormat {
+        &self.format
+    }
+
+    fn capture(
+        &self,
+        history: History,
+        binding: Binding,
+        selection: &Selection,
+        flush: bool,
+    ) -> Result<Capture, StoreFailure> {
+        self.check(history, binding, selection);
+        assert!(flush);
+        assert_eq!(self.pending.get(), None);
+        Ok(Capture {
+            format: self
+                .next_label
+                .take()
+                .unwrap_or_else(|| self.format.clone()),
+            verified: self.verified.get().to_vec(),
+            downloaded_bytes: if binding == self.trial.binding { 5 } else { 0 },
+            needs_recheck: false,
+        })
+    }
+
+    fn restart_cursor(
+        &self,
+        history: History,
+        binding: Binding,
+        selection: &Selection,
+    ) -> Result<u32, StoreFailure> {
+        self.check(history, binding, selection);
+        Ok(self.pending.get().unwrap_or(self.next.get()))
+    }
+
+    fn restart_piece(
+        &self,
+        history: History,
+        binding: Binding,
+        selection: &Selection,
+        index: u32,
+    ) -> Result<Recheck, StoreFailure> {
+        self.check(history, binding, selection);
+        assert_ne!(binding, self.trial.binding);
+        assert!(self.trial.snapshot().rechecking());
+        let Some(previous) = self.pending.take() else {
+            assert!(index >= self.next.get(), "duplicate submission");
+            self.submitted.borrow_mut().push(index);
+            self.pending.set(Some(index));
+            return Ok(Recheck::Pending);
+        };
+        assert_eq!(previous, index);
+        self.next.set(index + 1);
+        if index == 2 {
+            return Ok(Recheck::Missing);
+        }
+        let mut bits = self.verified.get();
+        bits[index as usize] = true;
+        self.verified.set(bits);
+        Ok(Recheck::Verified)
+    }
+}
+
+impl CreateDriver for Picker<'_> {
+    fn create(&self, _: CreateAttempt, _: Download) -> CreateEvidence {
+        panic!("missing base")
+    }
+
+    fn inventory(&self, _: CreateAttempt) -> Result<CreateEvidence, InventoryRetry> {
+        panic!("no uncertain call")
+    }
+}
+
+impl ManagedDriver<WriteHandle> for Picker<'_> {
+    fn create_files(
+        &self,
+        attempt: CreateAttempt,
+        download: Download,
+        manifest: &Manifest,
+        handle: WriteHandle,
+    ) -> CreateEvidence {
+        assert_eq!(self.grants.replace(1), 0);
+        assert_eq!(self.trial.snapshot().execution(), attempt.execution);
+        self.trial
+            .driver
+            .create_files(attempt, download, manifest, handle)
+    }
+}

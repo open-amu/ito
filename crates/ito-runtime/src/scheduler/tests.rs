@@ -183,3 +183,40 @@ fn an_impossible_charge_stays_out_of_range_even_when_another_call_is_active() {
     assert!(scheduler.urgent(8192).is_ok());
     assert_eq!(scheduler.usage(), Ok(Capacity::default()));
 }
+
+#[test]
+fn a_single_slot_writer_can_stop_between_recheck_turns_even_with_a_full_workspace() {
+    let reserve = Capacity {
+        messages: 1,
+        bytes: 4096,
+    };
+    let total = Capacity {
+        messages: 2,
+        bytes: 8192,
+    };
+    let scheduler = Scheduler::new(Limits::new(total, reserve, 1).expect("one slot"));
+    let instance = InstanceId::new(7).expect("instance");
+    let workspace = scheduler.ordinary(4096).expect("all ordinary bytes");
+    let turn = workspace.driver_turn(instance).expect("poll");
+    assert!(matches!(
+        scheduler.control(instance, ActionKind::Stop),
+        Err(StoreFailure::Busy)
+    ));
+    drop(turn);
+    let stop = scheduler
+        .control(instance, ActionKind::Stop)
+        .expect("urgent stop");
+    assert!(matches!(
+        workspace.driver_turn(instance),
+        Err(StoreFailure::Busy)
+    ));
+    drop(stop);
+    drop(workspace.driver_turn(instance).expect("recheck"));
+    scheduler.seal().expect("close");
+    assert!(matches!(
+        workspace.driver_turn(instance),
+        Err(StoreFailure::Closed)
+    ));
+    drop(workspace);
+    assert_eq!(scheduler.usage(), Ok(Capacity::default()));
+}

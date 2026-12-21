@@ -4,6 +4,8 @@
 
 #[path = "selection/admission.rs"]
 mod admission;
+#[path = "selection/checkpoint.rs"]
+mod checkpoint;
 #[path = "selection/driver.rs"]
 mod driver;
 #[path = "selection/handoff.rs"]

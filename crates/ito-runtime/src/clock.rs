@@ -1,4 +1,4 @@
-//! Supply wall time at the host boundary, keeping domain decisions deterministic.
+//! Supply wall and monotonic time at the host boundary, keeping domain decisions deterministic.
 
 use std::time::{SystemTime, UNIX_EPOCH};
 
@@ -14,5 +14,22 @@ impl Clock for SystemClock {
         SystemTime::now()
             .duration_since(UNIX_EPOCH)
             .map_or(0, |elapsed| elapsed.as_secs())
+    }
+}
+
+/// Monotonic host clock. Create once per profile lifetime and lend the
+/// same origin to every worker, including replacements within that host.
+#[derive(Clone, Debug)]
+pub struct ElapsedClock(std::time::Instant);
+
+impl Default for ElapsedClock {
+    fn default() -> Self {
+        Self(std::time::Instant::now())
+    }
+}
+
+impl ito_ports::clock::MonotonicClock for ElapsedClock {
+    fn elapsed(&self) -> std::time::Duration {
+        self.0.elapsed()
     }
 }

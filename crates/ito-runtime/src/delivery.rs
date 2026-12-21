@@ -100,6 +100,15 @@ where
         };
         let plan = plan_dispatch(&facts.task, attempt, facts.claim)?;
         let evidence = call(driver, attempt, facts.task.download(), plan, &mut permit)?;
+        self.finish(attempt, evidence)
+    }
+
+    // A replacement create uses the same uncertainty and quarantine rules.
+    pub(crate) fn finish(
+        &self,
+        attempt: CreateAttempt,
+        evidence: CreateEvidence,
+    ) -> Result<CreateAttempt, WorkerError> {
         if evidence.attempt() != attempt || evidence::requires_inventory_ticket(evidence) {
             // Preserve the foreign reply even if scheduling the original
             // lookup fails. Attempt both writes if either store call fails.

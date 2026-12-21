@@ -2,7 +2,8 @@
 //! calls always run outside the storage transaction.
 //!
 //! Use [`Delivery`] for creates and their evidence, [`Controls`] for one
-//! binding, and [`Recovery`] for startup, surveys and release. All lookups
+//! binding, [`Checkpoints`] for durable observations and paused restarts,
+//! and [`Recovery`] for startup, surveys and release. All lookups
 //! use [`ito_ports::session::DriverResolver`] for the original session.
 //! Construct each worker with its store, history and borrowed resolver.
 //! A restore survey uses its own [`ito_ports::recovery::RecoverySurvey`]
@@ -13,6 +14,8 @@
 //! An unknown commit outcome must be resolved with the original request ID.
 #![forbid(unsafe_code)]
 
+mod checkpoint;
+pub use checkpoint::Checkpoints;
 mod clock;
 mod control;
 mod delivery;
@@ -28,7 +31,7 @@ pub mod shutdown;
 pub mod watch;
 mod worker_error;
 
-pub use clock::SystemClock;
+pub use clock::{ElapsedClock, SystemClock};
 pub use control::Controls;
 pub use delivery::Delivery;
 pub use files::{Files, ReadLease};

@@ -16,6 +16,23 @@ impl Host {
         Delivery::new(self.store.as_ref(), self.history, drivers, &self.scheduler)
     }
 
+    /// Keep the same monotonic origin even when replacing the worker.
+    pub fn checkpoints<'a, R>(
+        &'a self,
+        drivers: &'a R,
+    ) -> ito_runtime::Checkpoints<'a, SqliteStore, R>
+    where
+        R: DriverResolver<Driver: ito_ports::checkpoint::CheckpointDriver> + ?Sized,
+    {
+        ito_runtime::Checkpoints::new(
+            self.store.as_ref(),
+            self.history,
+            drivers,
+            &self.scheduler,
+            &self.elapsed,
+        )
+    }
+
     /// Only binding control is needed for this worker.
     pub fn controls<'a, R>(&'a self, drivers: &'a R) -> Controls<'a, SqliteStore, R>
     where
