@@ -1,6 +1,8 @@
 //! The real offline worker must pass the same host contract as the fake.
 //! Tests supply deterministic pieces without trackers, sockets or sleeps.
 
+#[path = "libtorrent/address.rs"]
+mod address;
 #[path = "libtorrent/admission.rs"]
 mod admission;
 #[path = "libtorrent/checkpoint.rs"]

@@ -110,7 +110,7 @@ def check(release: bool, sanitizer: str) -> None:
         audit.extend(["--sanitizer", sanitizer])
     run(*audit, str(probe))
     run(*audit, str(build / "tests/native/ito_lt_archive"))
-    for executable in ("probe_seed", "probe_client"):
+    for executable in ("probe_seed", "probe_client", "probe_address"):
         run(*audit, "--peer", str(build / "probe" / executable))
     run(str(probe))
     run("ctest", "--test-dir", str(build), "--output-on-failure", "--no-tests=error",
@@ -126,6 +126,7 @@ def check(release: bool, sanitizer: str) -> None:
     run(*audit, "--managed", str(executable))
     run(*audit, "--managed-peer", str(peer))
     os.environ["ITO_LT_SEED"] = str((build / "probe/probe_seed").resolve(strict=True))
+    os.environ["ITO_LT_ADDRESS"] = str((build / "probe/probe_address").resolve(strict=True))
     for suite in (options, driver, contracts):
         run("cargo", "test", *suite)
         ignored = capture("cargo", "test", *suite, "--", "--ignored", "--list")

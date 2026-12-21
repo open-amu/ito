@@ -10,6 +10,11 @@ target_link_libraries(probe_disk_tests PRIVATE probe_disk)
 add_test(NAME disk_contract COMMAND probe_disk_tests)
 set_tests_properties(disk_contract PROPERTIES TIMEOUT 30)
 
+add_executable(probe_address fixture/address.cpp)
+target_link_libraries(probe_address PRIVATE torrent-rasterbar)
+target_include_directories(probe_address PRIVATE ../include)
+add_dependencies(ito_lt_checks probe_address)
+
 add_executable(probe_scale fixture/scale.cpp)
 target_link_libraries(probe_scale PRIVATE torrent-rasterbar)
 add_test(NAME metadata_scale COMMAND probe_scale)

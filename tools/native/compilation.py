@@ -68,7 +68,7 @@ def audit(build: Path, sanitizer: str) -> None:
         "probe/fixture/seed.cpp", "probe/client/main.cpp", "probe/client/segment.cpp",
         "probe/disk/interface.cpp",
         "probe/disk/recovery.cpp", "probe/disk/recheck.cpp",
-        "probe/fixture/scale.cpp", "probe/disk/tests/main.cpp",
+        "probe/fixture/address.cpp", "probe/fixture/scale.cpp", "probe/disk/tests/main.cpp",
         "tests/native/abi.c", "tests/native/incompatible.cpp", "tests/native/session.cpp",
     }
     boost = (CACHE / load()["boost"]["directory"]).resolve()
