@@ -3,7 +3,10 @@
 
 use std::{fs, io::Read, os::unix::fs::symlink};
 
-use ito_ports::files::{FileRoot, MAX_COMPONENT_BYTES, MAX_TARGETS};
+use ito_ports::{
+    files::{FileKind, FileRoot, MAX_COMPONENT_BYTES, MAX_TARGETS, Target},
+    store::StoreFailure,
+};
 use tempfile::tempdir;
 
 use super::{payload, registered};
@@ -54,8 +57,35 @@ fn invalid_names_and_collisions_fail_before_allocating_a_container() {
         assert!(root.prepare(&[payload(right), payload(left)]).is_err());
     }
     assert!(root.prepare(&[]).is_err());
-    assert!(root.prepare(&vec![payload("a"); MAX_TARGETS + 1]).is_err());
     assert_eq!(count(), initial);
+}
+
+#[test]
+fn a_boundary_file_counts_towards_the_same_limit_as_the_selected_payloads() {
+    let (temp, root) = registered();
+    let count = || fs::read_dir(temp.path()).expect("root contents").count();
+    let mut targets: Vec<_> = (1..MAX_TARGETS)
+        .map(|slot| payload(&format!("file-{slot}")))
+        .collect();
+    targets.push(Target {
+        path: "boundary".into(),
+        kind: FileKind::Boundary,
+    });
+    let group = root.prepare(&targets).expect("exactly at the limit");
+    assert_eq!(group.artifacts.len(), MAX_TARGETS);
+    let directory = temp.path().join(group.name());
+    for (artifact, expected) in group.artifacts.iter().zip(&targets) {
+        assert!(artifact.target == *expected);
+        assert!(directory.join(&expected.path).is_file());
+    }
+
+    let before = count();
+    targets.push(payload("one-more"));
+    assert!(matches!(
+        root.prepare(&targets),
+        Err(StoreFailure::OutOfRange)
+    ));
+    assert_eq!(count(), before);
 }
 
 #[test]
