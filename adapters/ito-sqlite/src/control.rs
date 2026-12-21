@@ -19,6 +19,7 @@ use rusqlite::{Connection, OptionalExtension, params};
 
 use crate::{Result, SqliteStore, StoreError, authority, projection, recovery};
 
+pub(crate) use action::pending;
 pub(crate) use stop::{drained, recover};
 
 fn required(changes: usize) -> Result<()> {

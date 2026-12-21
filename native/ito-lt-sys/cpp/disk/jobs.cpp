@@ -6,7 +6,10 @@
 
 namespace ito::native::disk {
 namespace {
-constexpr unsigned data_jobs = ITO_LT_MAX_PIECE / ITO_LT_BLOCK + 1;
+// One complete add_piece plus hash may coexist with every requested
+// read. At most seven extra blocks round up eight partial final blocks.
+constexpr unsigned read_jobs = ITO_LT_MAX_READ_BYTES / ITO_LT_BLOCK + ITO_LT_MAX_READ_REQUESTS - 1;
+constexpr unsigned data_jobs = ITO_LT_MAX_PIECE / ITO_LT_BLOCK + 1 + read_jobs;
 constexpr unsigned fence_jobs = 4;
 
 lt::storage_error failure(int code, Work kind)

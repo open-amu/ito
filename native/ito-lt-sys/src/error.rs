@@ -9,12 +9,16 @@ use super::VersionError;
 pub enum NativeError {
     /// Replace the native build before opening a session. Nothing was started.
     Version(VersionError),
-    /// Correct the queue or page length. The request did not run.
+    /// Correct the input, limit or request identity. The request did not run.
     Invalid,
-    /// The session is closed. Open a new session for subsequent work.
+    /// The session is closed or the read ID has expired. Use a fresh ID
+    /// for an authorized read or reopen a closed session.
     Stale,
     /// No request was accepted. Free a session slot or drain outstanding alerts before retrying.
     Busy,
+    /// A failed read was consumed or a suspect piece submission rejected.
+    /// Pause and reset the picker before recovering this piece.
+    PieceRecheckRequired,
     /// Native progress is uncertain. Drain available alerts, reconcile and close.
     Failed,
     /// The bridge broke its contract. Discard this stream and check the build before retrying.
@@ -31,9 +35,10 @@ impl fmt::Display for NativeError {
     fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
         f.write_str(match self {
             Self::Version(error) => return error.fmt(f),
-            Self::Invalid => "invalid native limit",
-            Self::Stale => "closed native session",
+            Self::Invalid => "invalid native request",
+            Self::Stale => "stale native session or read request",
             Self::Busy => "native capacity unavailable",
+            Self::PieceRecheckRequired => "piece readback requires rechecking",
             Self::Failed => "native operation failed",
             Self::Protocol => "invalid native response",
         })
@@ -44,7 +49,12 @@ impl core::error::Error for NativeError {
     fn source(&self) -> Option<&(dyn core::error::Error + 'static)> {
         match self {
             Self::Version(error) => Some(error),
-            Self::Invalid | Self::Stale | Self::Busy | Self::Failed | Self::Protocol => None,
+            Self::Invalid
+            | Self::Stale
+            | Self::Busy
+            | Self::PieceRecheckRequired
+            | Self::Failed
+            | Self::Protocol => None,
         }
     }
 }

@@ -8,12 +8,12 @@ use std::fs;
 const BLOCK: usize = 16 * 1024;
 const PIECE: usize = BLOCK * 2;
 
-enum Format {
+pub(super) enum Format {
     V2,
     Hybrid,
 }
 
-fn first_piece() -> Vec<u8> {
+pub(super) fn first_piece() -> Vec<u8> {
     let mut data = vec![b'A'; BLOCK];
     data.extend_from_slice(b"xyz");
     data.resize(PIECE, 0);
@@ -49,7 +49,7 @@ fn metadata(format: Format) -> Vec<u8> {
     bytes
 }
 
-fn trial(format: Format) -> Trial {
+pub(super) fn trial(format: Format) -> Trial {
     let trial = Trial::new(metadata(format), 64);
     assert_eq!(trial.manifest.piece_count(), 2);
     assert_eq!(trial.manifest.piece_length(), PIECE as u64);

@@ -171,7 +171,7 @@ impl Trial {
         observed
     }
 
-    fn retire(self) {
+    fn drain(&self) {
         let task = self.task();
         let task_id = task.execution().task;
         let request = self.client.remove(99, task_id, task.control_version());
@@ -182,11 +182,21 @@ impl Trial {
         assert_eq!(files.release(task_id), Ok(false));
         assert_eq!(self.drive(), Progress::Drained);
         assert_eq!(self.driver.pump(self.binding), Err(DriverError::Closed));
+    }
+
+    fn release(self) {
+        let task_id = self.binding.attempt.execution.task;
+        let files = self.host.files(&self.root);
         assert_eq!(files.release(task_id), Ok(true));
         assert!(self.task().is_released());
         assert_eq!(self.database.totals().claims, 0);
         self.driver.close().expect("join session");
         self.host.close();
+    }
+
+    fn retire(self) {
+        self.drain();
+        self.release();
     }
 }
 

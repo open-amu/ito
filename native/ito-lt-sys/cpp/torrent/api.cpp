@@ -133,6 +133,29 @@ extern "C" uint32_t ito_lt_torrent_have(uint64_t session, uint32_t piece, uint32
     return call(session, [&](Owner& current) { return current.have(piece, *have); });
 }
 
+extern "C" uint32_t ito_lt_torrent_request_read(uint64_t session, uint64_t request, uint32_t piece,
+                                                uint32_t deadline_ms) noexcept
+{
+    if (!request || deadline_ms > INT32_MAX) return ITO_LT_INVALID;
+    return call(session, [&](Owner& current) { return current.request_read(request, piece, deadline_ms); });
+}
+
+extern "C" uint32_t ito_lt_torrent_cancel_read(uint64_t session, uint64_t request) noexcept
+{
+    if (!request) return ITO_LT_INVALID;
+    return call(session, [&](Owner& current) { return current.cancel_read(request); });
+}
+
+extern "C" uint32_t ito_lt_torrent_poll_read(uint64_t session, uint64_t request, uint8_t* bytes,
+                                             uint32_t capacity, uint32_t* length) noexcept
+{
+    if (!request || !aligned(length) || capacity > ITO_LT_MAX_PIECE
+        || (capacity ? !disjoint(length, bytes, capacity) : bytes != nullptr)) return ITO_LT_INVALID;
+    return call(session, [&](Owner& current) {
+        return current.poll_read(request, bytes, capacity, *length);
+    });
+}
+
 extern "C" uint32_t ito_lt_torrent_poll(uint64_t session, ito_lt_request* request,
                                         uint8_t* data, uint32_t capacity) noexcept
 {

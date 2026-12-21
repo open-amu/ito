@@ -5,6 +5,9 @@ mod control;
 mod ledger;
 mod limits;
 mod permit;
+mod playback;
+pub use playback::PLAYBACK_BYTES;
+pub(crate) use playback::{Registration, Reservation};
 
 #[cfg(test)]
 mod tests;
@@ -41,6 +44,7 @@ struct Shared {
     ledger: Mutex<Ledger>,
     drained: Condvar,
     file_drain: AtomicBool,
+    media: Mutex<playback::Media>,
 }
 
 impl Scheduler {

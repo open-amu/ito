@@ -13,6 +13,7 @@ mod delivery;
 mod error;
 mod files;
 mod open;
+mod playback;
 mod projection;
 mod quota;
 mod reader;
@@ -43,6 +44,7 @@ pub struct SqliteStore {
     reader: reader::Reader,
     clock: Arc<dyn Clock + Send + Sync>,
     watch: watch::Signal,
+    spans: playback::Spans,
     previous_clean: bool,
     history: History,
 }
@@ -94,6 +96,7 @@ impl SqliteStore {
             writer,
             clock,
             watch,
+            spans: playback::Spans::default(),
             previous_clean,
             history,
         })

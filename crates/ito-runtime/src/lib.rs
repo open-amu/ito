@@ -17,6 +17,8 @@ mod clock;
 mod control;
 mod delivery;
 mod files;
+pub mod playback;
+pub use playback::Playback;
 mod recovery;
 mod routing;
 pub mod scheduler;

@@ -62,7 +62,7 @@ pub(super) fn reserve(db: &Connection, history: History, proposal: Proposal) -> 
     })
 }
 
-pub(super) fn pending(
+pub(crate) fn pending(
     db: &Connection,
     history: History,
     binding: Binding,

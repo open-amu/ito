@@ -53,6 +53,9 @@ pub struct TorrentLayout {
     pub files: Vec<TorrentFile>,
     /// Initial verification completed.
     pub checked: bool,
+    /// A read invalidated at least one piece since the last picker reset.
+    /// Pause and reset before restoring possession, even when checked.
+    pub needs_recheck: bool,
     /// Observed pause state.
     pub paused: bool,
     /// The peer payload gate is open for the authorized selection.
@@ -94,6 +97,7 @@ impl TorrentLayout {
                 })
                 .collect::<Result<_, NativeError>>()?,
             checked: flag(raw.checked)?,
+            needs_recheck: flag(raw.needs_recheck)?,
             paused: flag(raw.paused)?,
             transferring: flag(raw.transferring)?,
             idle: flag(raw.idle)?,

@@ -72,6 +72,7 @@ void ManagedDisk::configure(lt::session_params& params)
     };
 }
 
+disk::ReadProof const& ManagedDisk::proof() const { return state_->proof(); }
 bool ManagedDisk::idle() const { return state_->idle(); }
 bool ManagedDisk::detached() const { return state_->detached(); }
 bool ManagedDisk::failed() const { return state_->failed(); }

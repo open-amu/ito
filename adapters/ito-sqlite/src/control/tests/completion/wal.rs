@@ -83,6 +83,7 @@ impl Profile {
             reader,
             clock,
             watch,
+            spans: crate::playback::Spans::default(),
             previous_clean: true,
             history,
         };

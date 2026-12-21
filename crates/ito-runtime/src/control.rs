@@ -163,6 +163,7 @@ fn needs_inspection_retry(cause: StoreFailure) -> bool {
         | F::InvalidPlan
         | F::UnmatchedEvidence
         | F::RecoveryRequired
+        | F::PieceRecheckRequired { .. }
         | F::OutOfRange
         | F::Busy
         | F::Closed

@@ -24,6 +24,7 @@ mod commands;
 pub mod control;
 mod dispatch;
 mod error;
+pub mod playback;
 mod reconcile;
 pub mod recovery;
 

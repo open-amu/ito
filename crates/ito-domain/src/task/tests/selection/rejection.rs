@@ -113,6 +113,26 @@ fn a_refused_replacement_keeps_the_previous_choice_but_consumes_its_own_version(
 }
 
 #[test]
+fn rechecking_the_confirmed_files_skips_a_rejected_replacement_version() {
+    let (initial, next, pending) = replacement();
+    let fallback = reject(&pending, &next);
+    let latest = fallback.latest_selection().expect("rejected version");
+    let recheck = initial.for_recheck(latest).expect("retry original files");
+    assert_eq!(recheck.files(), initial.files());
+    assert_eq!(recheck.selection_version().get(), 3);
+    let active = submit(&fallback, &recheck);
+    assert_eq!(active.confirmed_selection(), Some(initial.key()));
+    assert_eq!(active.selection(), Some(Pending(recheck.key())));
+    assert_eq!(
+        active.binding_action(binding(&active)),
+        Some(ControlEffect::Select(recheck.key()))
+    );
+    let verified = confirm(&active, &recheck);
+    assert_eq!(verified.selection(), Some(Confirmed(recheck.key())));
+    assert_eq!(verified.latest_selection(), Some(recheck.key()));
+}
+
+#[test]
 fn a_restore_rechecks_only_the_effective_choice_and_never_renumbers_it() {
     let (initial, next, pending) = replacement();
     let fallback = reject(&pending, &next);

@@ -2,9 +2,11 @@
 
 mod disk;
 mod layout;
+mod playback;
 
 pub use disk::DiskRequest;
 pub use layout::{Ingest, Priorities, TorrentFile, TorrentLayout};
+pub use playback::{MAX_READ_BYTES, MAX_READ_REQUESTS};
 
 use crate::{
     NativeError,
@@ -110,11 +112,8 @@ impl TorrentSession {
     /// Poll alerts and return one complete snapshot. After a gap, keep
     /// payload blocked until a separate survey establishes the priorities.
     pub fn inspect(&mut self) -> Result<TorrentLayout, NativeError> {
-        let raw = self
-            .live
-            .as_mut()
-            .ok_or(NativeError::Stale)?
-            .inspect(&mut self.files)?;
+        let live = self.live.as_mut().ok_or(NativeError::Stale)?;
+        let raw = live.inspect(&mut self.files)?;
         TorrentLayout::decode(raw, &self.files)
     }
 
@@ -151,11 +150,13 @@ impl TorrentSession {
 
     /// Supply one selected piece including synthetic zero padding. Only
     /// [Self::have] proves that libtorrent has accepted its hash.
+    /// [NativeError::PieceRecheckRequired] rejects writes until a paused reset.
     pub fn submit_piece(&mut self, index: u32, data: &[u8]) -> Result<(), NativeError> {
         self.handle()?.piece(index, data)
     }
 
     /// Query verified possession using the original zero-based index.
+    /// A failed readback suppresses possession until a paused reset.
     pub fn have(&mut self, index: u32) -> Result<bool, NativeError> {
         self.handle()?.have(index)
     }

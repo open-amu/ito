@@ -77,7 +77,10 @@ impl NativeSession {
         let result = operation(live);
         if let Err(error) = result {
             match error {
-                NativeError::Protocol | NativeError::Stale | NativeError::Version(_) => {
+                NativeError::PieceRecheckRequired
+                | NativeError::Protocol
+                | NativeError::Stale
+                | NativeError::Version(_) => {
                     let _ = self.close();
                 }
                 // Failed can still leave copied alerts available after loss.

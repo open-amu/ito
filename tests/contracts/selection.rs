@@ -14,10 +14,16 @@ mod interleaved;
 mod interruption;
 #[path = "selection/ordering.rs"]
 mod ordering;
+#[path = "selection/playback.rs"]
+mod playback;
+#[path = "selection/recheck.rs"]
+mod recheck;
 #[path = "selection/recovery.rs"]
 mod recovery;
 #[path = "selection/rejection.rs"]
 mod rejection;
+#[path = "selection/windows.rs"]
+mod windows;
 
 use driver::Driver;
 use ito_contracts::{Client, Database, Host, selection::verify_selection};

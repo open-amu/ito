@@ -4,6 +4,7 @@
 
 #include "../session/offline.hpp"
 #include "../disk/disk.hpp"
+#include "reads.hpp"
 #include <libtorrent/torrent_status.hpp>
 
 namespace ito::native::torrent {
@@ -18,8 +19,12 @@ class Observations {
     uint64_t loss_epoch_ = 0;
     uint64_t reconciled_ = 0;
     unsigned stats_ = 0;
+    Reads reads_;
 
 public:
+    Reads& reads() { return reads_; }
+    ReadHealth const& health() const { return reads_.health(); }
+    bool reading() const { return reads_.pending(); }
     uint64_t loss_epoch() const { return loss_epoch_; }
     bool incomplete() const { return loss_epoch_ != reconciled_; }
     void verified() { reconciled_ = loss_epoch_; }
@@ -33,19 +38,20 @@ public:
         return ITO_LT_OK;
     }
 
-    bool capture(lt::session& backend, lt::torrent_handle const& handle, Notices& seen)
+    bool capture(lt::session& backend, lt::torrent_handle const& handle,
+                 ManagedDisk const& disk, Notices& seen)
     {
         // This synchronous inventory fences prior stats and control posts.
         // The reply count is bounded even when some replies have been lost.
         auto const current = backend.get_torrents();
         if (current.size() != 1 || current.front() != handle) return false;
         std::vector<lt::alert*> borrowed;
+        bool const settled = disk.idle();
         backend.pop_alerts(&borrowed);
+        if (!borrowed.empty()) reads_.rotated();
         stats_ = 0;
         for (auto const* alert : borrowed) {
             if (lt::alert_cast<lt::alerts_dropped_alert>(alert)) {
-                if (loss_epoch_ == UINT64_MAX) return false;
-                ++loss_epoch_;
                 seen.loss = true;
                 continue;
             }
@@ -55,12 +61,28 @@ public:
             if (!item) continue;
             if (item->handle != handle || lt::alert_cast<lt::file_error_alert>(alert)
                 || lt::alert_cast<lt::torrent_error_alert>(alert)) return false;
+            if (auto const* reply = lt::alert_cast<lt::read_piece_alert>(alert)) {
+                auto const metadata = handle.torrent_file();
+                if (!metadata || !reads_.receive(*reply, *metadata, disk.proof())) return false;
+            }
             if (auto const* reply = lt::alert_cast<lt::file_prio_alert>(alert)) {
                 if (reply->error || seen.priority) return false;
                 seen.priority = true;
             }
             if (lt::alert_cast<lt::torrent_paused_alert>(alert)) seen.paused = true;
         }
+        // Even the loss notice can be dropped. With no callbacks left
+        // at the fence a missing read result cannot arrive in a later pop.
+        if (settled && reads_.awaiting_reply()) seen.loss = true;
+        if (seen.loss) {
+            if (loss_epoch_ == UINT64_MAX) return false;
+            ++loss_epoch_;
+            reads_.cancel(handle);
+        }
+        if (settled) reads_.drained();
+        // A single stats reply ensures the next pop rotates the alert
+        // allocator even if the torrent has no further activity.
+        if (reads_.borrowed()) backend.post_session_stats();
         return true;
     }
 };

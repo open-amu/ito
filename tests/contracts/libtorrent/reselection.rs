@@ -6,7 +6,7 @@ use ito_domain::SelectionStatus;
 use ito_ports::files::FileStore;
 use std::{fs, path::PathBuf};
 
-fn pause(t: &Trial, request: u64) {
+pub(super) fn pause(t: &Trial, request: u64) {
     let task = t.snapshot();
     t.host
         .service
@@ -44,10 +44,19 @@ fn propose(t: &Trial, request: u64, choice: &Selection) {
     );
 }
 
-fn replace(t: &Trial, request: u64, previous: &Selection, files: &[FileId]) -> Selection {
+pub(super) fn replace(
+    t: &Trial,
+    request: u64,
+    previous: &Selection,
+    files: &[FileId],
+) -> Selection {
     let choice = previous
         .replace(previous.manifest_id(), previous.selection_version(), files)
         .expect("change");
+    install_paused(t, request, choice)
+}
+
+pub(super) fn install_paused(t: &Trial, request: u64, choice: Selection) -> Selection {
     propose(t, request, &choice);
     assert_eq!(t.drive(), Progress::Applied);
     let selected = t.snapshot();

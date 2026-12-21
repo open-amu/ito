@@ -1,0 +1,77 @@
+// Keep one disk reply under host control to force cancellation between
+// scheduling a piece and observing its untagged native completion.
+#pragma once
+
+#include "recheck.hpp"
+
+namespace contract::torrent {
+inline void cancelled_disk_work_cannot_complete_a_replacement_read()
+{
+    Paused test(true);
+    auto const current = test.session;
+    auto request = [current](uint64_t token, uint32_t deadline) {
+        return ito_lt_torrent_request_read(current, token, 0, deadline);
+    };
+    uint32_t length = 71;
+    auto poll = [&](uint64_t token, uint8_t* bytes = nullptr, uint32_t capacity = 0) {
+        return ito_lt_torrent_poll_read(current, token, bytes, capacity, &length);
+    };
+    verify(request(1, 0) == ITO_LT_BUSY, "read while paused");
+    verify(ito_lt_torrent_pause(current, 0) == ITO_LT_OK && !test.wait().paused,
+           "resume for playback failed");
+    verify(request(0, 0) == ITO_LT_INVALID && request(1, UINT32_MAX) == ITO_LT_INVALID
+           && ito_lt_torrent_request_read(current, 1, 1, 0) == ITO_LT_INVALID
+           && ito_lt_torrent_cancel_read(current, 0) == ITO_LT_INVALID
+           && poll(0) == ITO_LT_INVALID && poll(1) == ITO_LT_STALE && length == 71,
+           "invalid read consumed a request or wrote output");
+
+    verify(request(1, INT32_MAX) == ITO_LT_OK && request(1, 0) == ITO_LT_OK
+           && poll(1) == ITO_LT_OK && !length, "deadline did not stay pending");
+    Block scratch{};
+    ito_lt_request held{};
+    auto const until = std::chrono::steady_clock::now() + std::chrono::seconds(5);
+    while (!held.ticket) {
+        verify(ito_lt_torrent_poll(current, &held, scratch.data(), scratch.size()) == ITO_LT_OK
+               && std::chrono::steady_clock::now() < until, "no async read issued");
+        std::this_thread::yield();
+    }
+    verify(held.kind == ITO_LT_READ && request(1, 2) == ITO_LT_OK
+           && ito_lt_torrent_cancel_read(current, 1) == ITO_LT_OK
+           && poll(1) == ITO_LT_STALE && request(2, 1) == ITO_LT_BUSY,
+           "new reader aliased retired I/O");
+    test.host.complete(current, held, scratch);
+    while (request(2, 1) == ITO_LT_BUSY) {
+        verify(std::chrono::steady_clock::now() < until, "retired read never drained");
+        inspect(current, test.slot, &test.host);
+    }
+    verify(poll(2) == ITO_LT_OK && length == 0 && request(1, 0) == ITO_LT_STALE
+           && ito_lt_torrent_cancel_read(current, 1) == ITO_LT_OK,
+           "retired request affected the replacement");
+    do {
+        inspect(current, test.slot, &test.host);
+        verify(poll(2) == ITO_LT_OK && std::chrono::steady_clock::now() < until,
+               "pending piece never became visible");
+    } while (!length);
+    verify(length == 3 && test.host.reads == 3, "wrong read count or piece size");
+    verify(request(2, 5) == ITO_LT_OK && test.wait().checked
+           && test.host.reads == 3, "duplicate read after completion");
+
+    std::array<uint8_t, 4> out{1, 2, 3, 4};
+    length = 77;
+    verify(poll(2, nullptr, 3) == ITO_LT_INVALID && poll(2, out.data(), 0) == ITO_LT_INVALID
+           && poll(2, out.data(), 2) == ITO_LT_INVALID && poll(2, out.data(), 4) == ITO_LT_INVALID
+           && poll(2, out.data(), ITO_LT_MAX_PIECE + 1) == ITO_LT_INVALID
+           && poll(2, reinterpret_cast<uint8_t*>(&length), 3) == ITO_LT_INVALID
+           && ito_lt_torrent_poll_read(current, 2, nullptr, 0, nullptr) == ITO_LT_INVALID
+           && length == 77 && out == std::array<uint8_t, 4>{1, 2, 3, 4},
+           "invalid buffer consumed or modified a read result");
+    verify(poll(2, out.data(), 3) == ITO_LT_OK && length == 3
+           && out == std::array<uint8_t, 4>{'a', 'b', 'c', 4}
+           && poll(2) == ITO_LT_STALE && request(2, 1) == ITO_LT_STALE,
+           "read size, lifetime or single consumption broken");
+    verify(request(UINT64_MAX, 0) == ITO_LT_OK && ito_lt_torrent_close(current) == ITO_LT_OK
+           && request(3, 0) == ITO_LT_STALE && poll(UINT64_MAX) == ITO_LT_STALE
+           && ito_lt_torrent_cancel_read(current, UINT64_MAX) == ITO_LT_STALE,
+           "read survived close");
+}
+}

@@ -4,6 +4,7 @@
 
 #include "exchange.hpp"
 #include "layout.hpp"
+#include "read_proof.hpp"
 #include <atomic>
 #include <memory>
 
@@ -17,6 +18,7 @@ class State {
     std::atomic<unsigned> pending_{0};
     std::atomic<uint64_t> cleared_{0};
     Exchange exchange_;
+    ReadProof proof_;
 public:
     bool claim()
     {
@@ -51,8 +53,10 @@ public:
     bool reset()
     {
         auto expected = Phase::checked;
-        return !cancelled_ && !failed_ && idle()
-            && phase_.compare_exchange_strong(expected, Phase::resetting);
+        if (cancelled_ || failed_ || !idle()
+            || !phase_.compare_exchange_strong(expected, Phase::resetting)) return false;
+        proof_.reset();
+        return true;
     }
 
     bool check(bool empty_request)
@@ -102,6 +106,7 @@ public:
     bool detached() const { return phase_ == Phase::detached; }
     uint64_t clear_epoch() const { return cleared_; }
     Layout const& layout() const { return *layout_; }
+    ReadProof& proof() { return proof_; }
     Exchange& exchange() { return exchange_; }
 };
 }

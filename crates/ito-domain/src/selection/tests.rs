@@ -3,6 +3,7 @@
 
 mod completion;
 mod layout;
+mod recheck;
 
 use super::*;
 use crate::{DomainError::*, LayoutEntry};

@@ -10,21 +10,26 @@ mod validate;
 #[cfg(test)]
 mod tests;
 
-use crate::{SqliteStore, StoreError, commit, files, recovery};
+use crate::{SqliteStore, StoreError, commit, control, files, recovery};
 use ito_domain::{Desired, ExecutionId, SelectionStatus, Task};
 use ito_ports::{
     acceptance::{Admission, Receipt, Request},
     files::{PayloadLease, PayloadRoot, SelectionAdmission, SelectionInput, SelectionStore},
-    store::{CommitPlan, StoreFailure},
+    store::{CommitPlan, History, StoreFailure},
 };
 use rusqlite::Connection;
 
 pub(crate) use persist::persist;
 pub(crate) use projection::{confirm, invalidate, rebuild, reject};
-pub(crate) use read::{check_replay, files};
+pub(crate) use read::{check_replay, files, span};
 pub(crate) use validate::validate;
 
-fn check_owner(db: &Connection, task: &Task, input: &SelectionInput) -> crate::Result<()> {
+fn check_owner(
+    db: &Connection,
+    history: History,
+    task: &Task,
+    input: &SelectionInput,
+) -> crate::Result<()> {
     if !task.writers().contains(input.binding()) {
         return Err(StoreError::UnmatchedBinding);
     }
@@ -46,7 +51,17 @@ fn check_owner(db: &Connection, task: &Task, input: &SelectionInput) -> crate::R
             && previous.files() == input.choice().files()
             && key != input.choice().key()
         {
-            return Err(StoreError::InvalidPlan);
+            // Same files with a new version explicitly request a recheck.
+            // A pause intent alone cannot fence a late resume or selection.
+            let latest = task.latest_selection().ok_or(StoreError::Corrupt)?;
+            if task.confirmed_selection() != Some(key)
+                || task.desired() != Desired::Paused
+                || task.writers().binding_paused(input.binding()) != Some(true)
+                || control::pending(db, history, input.binding())?.is_some()
+                || previous.for_recheck(latest).as_ref() != Ok(input.choice())
+            {
+                return Err(StoreError::InvalidPlan);
+            }
         }
     }
     Ok(())
@@ -78,7 +93,7 @@ impl SelectionStore for SqliteStore {
                 Admission::Intent(Some(task)) => task,
                 _ => return Err(StoreError::InvalidPlan),
             };
-            check_owner(db, &task, input)?;
+            check_owner(db, request.scope.history(), &task, input)?;
             let execution = task.execution().id;
             let base = files::load(db, execution)?.ok_or(StoreError::InvalidPlan)?;
             files::check_held(db, execution, &base)?;

@@ -50,7 +50,7 @@ get_target_property(upstream_version torrent-rasterbar VERSION)
 if(NOT "v${upstream_version}" STREQUAL tag)
     message(FATAL_ERROR "libtorrent headers do not match sources.lock")
 endif()
-add_library(ito_lt STATIC cpp/abi.cpp cpp/session.cpp cpp/torrent/api.cpp
+add_library(ito_lt STATIC cpp/abi.cpp cpp/session.cpp cpp/torrent/api.cpp cpp/torrent/readback.cpp
     cpp/disk/disk.cpp cpp/disk/interface.cpp cpp/disk/jobs.cpp cpp/disk/transfer.cpp)
 target_compile_options(ito_lt PRIVATE -Wall -Wextra -Wpedantic -Werror)
 target_include_directories(ito_lt PUBLIC include)

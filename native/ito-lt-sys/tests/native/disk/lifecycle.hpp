@@ -91,7 +91,8 @@ inline void close_and_detach_revoke_unanswered_tickets_and_retire_every_callback
 inline void queue_budget_counts_callbacks_and_preserves_fences()
 {
     Fixture f;
-    constexpr unsigned budget = ITO_LT_MAX_PIECE / block + 1;
+    constexpr unsigned budget = (ITO_LT_MAX_PIECE + ITO_LT_MAX_READ_BYTES) / block
+        + ITO_LT_MAX_READ_REQUESTS;
     unsigned returned = 0;
     for (unsigned i = 0; i < budget; ++i) {
         f.disk->async_read(f.storage, {first, 0, 1}, [&](auto, auto const& error) {

@@ -6,7 +6,7 @@ use crate::{Result, StoreError};
 use ito_ports::{
     acceptance::Receipt,
     files::{Payload, SelectionInput},
-    store::CommitPlan,
+    store::{CommitPlan, History},
 };
 use rusqlite::{Connection, params};
 
@@ -19,13 +19,14 @@ fn inserted(changes: usize) -> Result<()> {
 
 pub(crate) fn persist(
     db: &Connection,
+    history: History,
     plan: &CommitPlan,
     input: &SelectionInput,
     payloads: &[Payload],
     receipt: Receipt,
 ) -> Result<()> {
     let task = plan.expected().ok_or(StoreError::InvalidPlan)?;
-    check_owner(db, task, input)?;
+    check_owner(db, history, task, input)?;
     let choice = input.choice();
     if payloads
         .iter()

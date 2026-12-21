@@ -1,5 +1,5 @@
 // The interface owns one FIFO and one worker. Budget one maximum-sized
-// piece, its hash, and four fence callbacks. Abort revokes the outstanding
+// piece, its hash, eight playback reads and four fences. Abort revokes the outstanding
 // ticket, returns all completions to the network thread and joins on close.
 #pragma once
 

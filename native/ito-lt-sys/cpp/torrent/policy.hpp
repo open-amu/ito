@@ -3,6 +3,7 @@
 #pragma once
 
 #include "ito_lt.h"
+#include "download_only.hpp"
 #include <libtorrent/add_torrent_params.hpp>
 #include <libtorrent/bdecode.hpp>
 #include <libtorrent/magnet_uri.hpp>
@@ -159,6 +160,10 @@ inline lt::add_torrent_params admission(std::shared_ptr<lt::torrent_info> metada
     namespace flag = lt::torrent_flags;
     lt::add_torrent_params params;
     params.ti = std::move(metadata);
+    // Register before add_torrent. The upload_mode flag only blocks downloads.
+    params.extensions.emplace_back([](lt::torrent_handle const&, lt::client_data_t) {
+        return std::make_shared<DownloadOnly>();
+    });
     // Required by libtorrent. Only ManagedDisk sees this inert placeholder.
     params.save_path = ".";
     params.flags = flag::duplicate_is_error | flag::apply_ip_filter | flag::upload_mode

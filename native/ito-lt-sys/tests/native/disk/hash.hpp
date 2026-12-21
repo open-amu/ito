@@ -3,6 +3,7 @@
 #pragma once
 
 #include "fixture.hpp"
+#include "../../../cpp/disk/read_proof.hpp"
 #include <libtorrent/hasher.hpp>
 
 namespace contract::disk {
@@ -45,6 +46,14 @@ inline void v2_only_and_hash2_read_the_unpadded_file_range()
     });
     f.supply(block, b);
     f.next();
+    auto const data = a + b;
+    auto const size = static_cast<int>(data.size());
+    verify(f.host.proof().matches(first, data.data(), size)
+           && !f.host.proof().matches(first, data.data(), size - 1)
+           && !f.host.proof().matches(last, data.data(), size),
+           "v2 read proof crossed a piece or length boundary");
+    verify(f.host.reset() && !f.host.proof().matches(first, data.data(), size),
+           "v2 read proof survived reset");
 }
 
 inline void v1_final_piece_has_no_implicit_tail()

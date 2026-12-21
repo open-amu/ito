@@ -15,5 +15,6 @@ pub use alert::{AlertPage, NativeAlert};
 pub use error::NativeError;
 pub use session::NativeSession;
 pub use torrent::{
-    DiskRequest, Ingest, Priorities, TorrentFile, TorrentLayout, TorrentSession, TorrentSlot,
+    DiskRequest, Ingest, MAX_READ_BYTES, MAX_READ_REQUESTS, Priorities, TorrentFile, TorrentLayout,
+    TorrentSession, TorrentSlot,
 };

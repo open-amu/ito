@@ -47,7 +47,8 @@ class LinkageTests(unittest.TestCase):
                 check_linkage(platform, libraries, symbols, managed=True)
             exports = [f"0000000001234567 T {prefix}ito_lt_torrent_{name}\n" for name in (
                 "open", "load", "close", "inspect", "select", "pause", "piece", "have",
-                "poll", "complete", "post_stats", "paused", "reset", "recheck")]
+                "poll", "complete", "post_stats", "paused", "reset", "recheck",
+                "request_read", "poll_read", "cancel_read")]
             image = symbols + "".join(exports)
             check_linkage(platform, libraries, image, managed=True)
             for export in exports:

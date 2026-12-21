@@ -1,5 +1,6 @@
 //! Length-checked calls on a separate registry class from diagnostics.
 
+mod playback;
 mod transfer;
 
 use super::{MAX_QUEUE, NativeError, NonZeroU64, check_abi, limit, status};
@@ -38,6 +39,7 @@ pub(crate) struct Snapshot {
     pub(crate) idle: u32,
     pub(crate) ingest: u32,
     pub(crate) transferring: u32,
+    pub(crate) needs_recheck: u32,
 }
 
 // SAFETY: Mirrors ito_lt.h. All buffers are copied synchronously. No
@@ -120,7 +122,7 @@ impl Torrent {
     pub(crate) fn piece(&mut self, index: u32, data: &[u8]) -> Result<(), NativeError> {
         let n = limit(data.len(), MAX_PIECE)?;
         // SAFETY: The native call copies exactly n readable bytes.
-        status(unsafe { ito_lt_torrent_piece(self.0.get(), index, data.as_ptr(), n) })
+        piece_status(unsafe { ito_lt_torrent_piece(self.0.get(), index, data.as_ptr(), n) })
     }
 
     pub(crate) fn have(&mut self, index: u32) -> Result<bool, NativeError> {
@@ -158,6 +160,15 @@ impl Torrent {
         // SAFETY: Replies with no data pass null and zero. Others retain
         // the entire initialized read buffer for the duration of the call.
         status(unsafe { ito_lt_torrent_complete(self.0.get(), ticket, ok.into(), ptr, n) })
+    }
+}
+
+// Only offline submission and read polling report suspect data. Other
+// operations must reject this code as a protocol error.
+fn piece_status(code: u32) -> Result<(), NativeError> {
+    match code {
+        5 => Err(NativeError::PieceRecheckRequired),
+        other => status(other),
     }
 }
 

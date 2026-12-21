@@ -2,6 +2,7 @@
 //! to the disk. Only the native piece picker can report hash acceptance.
 
 mod gate;
+mod playback;
 mod selection;
 pub(super) use selection::{Change, Step};
 
@@ -30,6 +31,9 @@ pub struct Observation {
     pub manifest: FileManifest,
     /// Initial verification complete and no unresolved alert gap.
     pub checked: bool,
+    /// A read invalidated possession. Pause and recheck the selection.
+    /// For completion or checkpointing always query [Libtorrent::have].
+    pub needs_recheck: bool,
     /// Alert loss count for this instance.
     pub loss_epoch: u64,
     /// Network payload bytes, excluding local submissions.
@@ -49,6 +53,7 @@ pub(super) struct Live<W: ManagedWrite> {
     disk: ManagedDisk<W>,
     layout: FileManifest,
     installed: Option<Selection>,
+    reads: playback::Requests,
     lifetimes: usize,
 }
 
@@ -60,6 +65,7 @@ impl<W: ManagedWrite> Live<W> {
             disk,
             layout,
             installed: None,
+            reads: playback::Requests::default(),
         }
     }
 
@@ -70,6 +76,7 @@ impl<W: ManagedWrite> Live<W> {
     }
 
     pub(super) fn pause(&mut self, paused: bool) -> Result<()> {
+        self.cancel_reads()?;
         let snapshot = self.pump()?;
         if !snapshot.checked || (!snapshot.idle && !snapshot.transferring) {
             return Err(DriverError::Pending);
@@ -118,7 +125,13 @@ impl<W: ManagedWrite> Live<W> {
             result.map_err(DriverError::Storage)?;
             progress = true;
         }
-        Ok((self.native.inspect()?, progress))
+        let snapshot = self.native.inspect()?;
+        if !snapshot.checked {
+            // A background pump can observe and then reconcile a gap
+            // before the next playback poll. Never resurrect those reads.
+            self.reads.invalidate();
+        }
+        Ok((snapshot, progress))
     }
 
     fn matches(&self, snapshot: &TorrentLayout) -> bool {
@@ -149,6 +162,7 @@ impl<W: ManagedWrite> Libtorrent<W> {
             Ok(Observation {
                 manifest: live.layout.clone(),
                 checked: snapshot.checked,
+                needs_recheck: snapshot.needs_recheck,
                 loss_epoch: snapshot.loss_epoch,
                 network_bytes: snapshot.payload_bytes,
                 transferring: snapshot.transferring,

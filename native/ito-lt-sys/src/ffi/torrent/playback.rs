@@ -1,0 +1,67 @@
+//! Probe a completed piece before allocating. No pointer outlives a call,
+//! and only copying the exact logical piece consumes the native result.
+
+use super::{MAX_PIECE, NativeError, Torrent, piece_status, status};
+
+// SAFETY: All declarations match ito_lt.h. The bridge retains no Rust
+// memory, catches exceptions and returns only integer status codes.
+unsafe extern "C" {
+    fn ito_lt_torrent_request_read(session: u64, request: u64, piece: u32, deadline_ms: u32)
+    -> u32;
+    fn ito_lt_torrent_cancel_read(session: u64, request: u64) -> u32;
+    fn ito_lt_torrent_poll_read(
+        session: u64,
+        request: u64,
+        bytes: *mut u8,
+        capacity: u32,
+        length: *mut u32,
+    ) -> u32;
+}
+
+impl Torrent {
+    pub(crate) fn request_read(
+        &mut self,
+        request: u64,
+        index: u32,
+        deadline_ms: u32,
+    ) -> Result<(), NativeError> {
+        // SAFETY: Only checked numeric identities and a duration cross the ABI.
+        status(unsafe { ito_lt_torrent_request_read(self.0.get(), request, index, deadline_ms) })
+    }
+
+    pub(crate) fn cancel_read(&mut self, request: u64) -> Result<(), NativeError> {
+        // SAFETY: The native registry validates both integer identities.
+        status(unsafe { ito_lt_torrent_cancel_read(self.0.get(), request) })
+    }
+
+    pub(crate) fn poll_read(&mut self, request: u64) -> Result<Option<Vec<u8>>, NativeError> {
+        let mut length = u32::MAX;
+        // SAFETY: A zero-capacity probe only writes the aligned length.
+        piece_status(unsafe {
+            ito_lt_torrent_poll_read(self.0.get(), request, core::ptr::null_mut(), 0, &mut length)
+        })?;
+        if length == 0 {
+            return Ok(None);
+        }
+        if length as usize > MAX_PIECE {
+            return Err(NativeError::Protocol);
+        }
+        let mut bytes = vec![0; length as usize];
+        let mut copied = 0;
+        // SAFETY: The allocation outlives the copy, is disjoint from
+        // copied and has exactly length initialized, writable bytes.
+        piece_status(unsafe {
+            ito_lt_torrent_poll_read(
+                self.0.get(),
+                request,
+                bytes.as_mut_ptr(),
+                length,
+                &mut copied,
+            )
+        })?;
+        if copied != length {
+            return Err(NativeError::Protocol);
+        }
+        Ok(Some(bytes))
+    }
+}
