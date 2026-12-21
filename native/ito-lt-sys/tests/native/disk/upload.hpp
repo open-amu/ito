@@ -74,8 +74,9 @@ inline void no_stale_or_suspect_bytes_can_reach_a_peer()
     Fixture f;
     auto& gate = f.host.upload();
     auto request = [&] {
-        f.disk->async_read(f.storage, {last, 5, 4}, [](auto buffer, auto const& error) {
+        f.disk->async_read(f.storage, {last, 5, 4}, [&](auto buffer, auto const& error) {
             verify(!buffer && error, "failed verification delivered data");
+            verify(!gate.status().pending && f.host.idle(), "rejected upload still holds its permit");
         }, lt::disk_interface::force_copy);
     };
     verify(gate.enable(grant()), "initial grant failed");

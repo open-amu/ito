@@ -5,20 +5,18 @@ mod disk;
 mod layout;
 mod playback;
 mod swarm;
-pub use swarm::SwarmStatus;
-
 pub use disk::DiskRequest;
 pub use layout::{Ingest, Priorities, TorrentFile, TorrentLayout};
 pub use playback::{MAX_READ_BYTES, MAX_READ_REQUESTS};
+pub use swarm::SwarmStatus;
 
 use crate::{
     NativeError,
     ffi::torrent::{BLOCK, File, MAX_FILES, Torrent},
 };
 
-/// One libtorrent worker with no direct filesystem access. Only
-/// [Self::service] can satisfy its I/O. Explicit close and Drop cancel
-/// unfinished requests and synchronously join the native worker.
+/// Only [Self::service] can satisfy disk requests. Close and Drop cancel
+/// remaining requests and synchronously join the worker.
 ///
 /// ```
 /// use ito_lt_sys::TorrentSession;

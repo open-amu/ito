@@ -36,6 +36,9 @@ uint32_t Owner::set_upload(bool enabled)
 uint32_t Owner::swarm(ito_lt_swarm& observation)
 {
     if (!network_.swarm() || !source_.loaded()) return ITO_LT_INVALID;
+    // A host may poll this counter before the next picker inspection.
+    // Fence queued sends as soon as the disk has invalidated its grant.
+    if (disk_.upload().status().suspect >= 0) revoke(true);
     auto const& handle = source_.handle();
     auto const status = handle.status(lt::torrent_handle::query_pieces);
     if (!network_.observe(status)) return ITO_LT_FAILED;

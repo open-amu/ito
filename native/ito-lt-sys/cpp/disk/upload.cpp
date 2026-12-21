@@ -70,7 +70,13 @@ void Interface::upload(lt::storage_index_t storage, lt::peer_request const& requ
     jobs_.submit(storage, {Work::upload,
         [pending](Exchange& host, Layout const& layout) { return (*pending)->verify(host, layout); },
         [pending, handler = std::move(handler)](lt::storage_error const& error) {
-            if (error || !(*pending)->allowed()) return handler({}, rejected());
+            if (error || !(*pending)->allowed()) {
+                // The worker may still own the transfer closure after
+                // posting this completion. Release the block explicitly
+                // before the network thread observes the rejection.
+                pending->reset();
+                return handler({}, rejected());
+            }
             handler(pending->release()->handoff(), {});
         }, {}});
 }
