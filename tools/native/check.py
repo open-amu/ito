@@ -1,4 +1,4 @@
-"""Run one offline native build in its own target directory and audit both consumers."""
+"""Run one offline native build in its own target directory and audit its consumers."""
 
 import argparse
 import json
@@ -70,14 +70,16 @@ def check(release: bool, sanitizer: str) -> None:
                      "--message-format=json-render-diagnostics")
     probe, build = artifacts([json.loads(line) for line in report.splitlines()])
     audit_compilation(build, sanitizer)
-    run("cmake", "--build", str(build), "--target", "ito_lt_checks")
+    run("cmake", "--build", str(build), "--target", "ito_lt_checks",
+        "--parallel", os.environ["CARGO_BUILD_JOBS"])
     audit = [sys.executable, "-B", "tools/native/linkage.py"]
     if sanitizer:
         audit.extend(["--sanitizer", sanitizer])
     run(*audit, str(probe))
     run(*audit, str(build / "tests/native/ito_lt_archive"))
     run(str(probe))
-    run("ctest", "--test-dir", str(build), "--output-on-failure", "--no-tests=error")
+    run("ctest", "--test-dir", str(build), "--output-on-failure", "--no-tests=error",
+        "--parallel", "3")
     run("cargo", "test", *options)
     ignored = capture("cargo", "test", *options, "--", "--ignored", "--list")
     require(not any(line.endswith(": test") for line in ignored.splitlines()),

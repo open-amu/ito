@@ -44,6 +44,7 @@ fn main() -> Result<(), Box<dyn Error>> {
         "cpp",
         "include",
         "tests/native",
+        "probe",
         "sources.lock",
         "vendor/libtorrent",
         "../../.gitmodules",

@@ -56,3 +56,4 @@ target_link_libraries(ito_lt PRIVATE torrent-rasterbar)
 
 enable_testing()
 add_subdirectory(tests/native)
+add_subdirectory(probe EXCLUDE_FROM_ALL)
