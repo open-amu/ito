@@ -31,6 +31,9 @@ fn main() {
     if role == "network" {
         return network::run(&path);
     }
+    if role == "network-apply" {
+        return network::apply(&path);
+    }
     if role == "stop-pages" {
         return stop_pages::run(&path);
     }

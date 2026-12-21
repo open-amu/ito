@@ -1,0 +1,214 @@
+//! One binding's proof cannot widen another's eligibility. Only confirmations
+//! of the complete set of active participants can advance the shared barrier.
+
+use super::{
+    driver::{Driver, observed},
+    *,
+};
+use ito_ports::network::{NetworkAction, NetworkPhase, NetworkSessionStore, NetworkStatus};
+use ito_runtime::NetworkProgress::{Pending, Ready, Restricted};
+
+fn status(host: &Host, binding: Binding) -> NetworkStatus {
+    host.store
+        .network_status(host.history, binding)
+        .expect("read group")
+}
+
+fn origin(host: &Host, binding: Binding) -> NetworkAction {
+    host.store
+        .network_origin(host.history, binding)
+        .expect("read origin")
+        .expect("first action")
+}
+
+#[test]
+fn widening_waits_for_both_bindings_and_a_restriction_is_visible_before_either_acknowledges() {
+    let db = Database::temporary();
+    let host = db.create();
+    let first = bind(&host);
+    let second = bind_task(&host, 2, 11, 21, 8);
+    let totals = db.totals();
+    let driver = Driver::new(&host);
+    let worker = host.network().with_drivers(&driver);
+    let open = configure(&host, settings(4));
+    let public = context(SourcePrivacy::Public);
+    assert_eq!(
+        driver::sample(&worker, &open, first, public),
+        Ok(Restricted(NetworkSettings::CLOSED))
+    );
+    assert_eq!(
+        driver::sample(&worker, &open, second, public),
+        Ok(Ready(settings(4)))
+    );
+    let first_origin = origin(&host, first);
+    let second_origin = origin(&host, second);
+    assert_eq!(
+        driver.actions(),
+        [first_origin.clone(), second_origin.clone()]
+    );
+    assert_eq!(status(&host, first).published, Some(second_origin.sequence));
+    let wider = configure(&host, settings(8));
+    assert_eq!(
+        driver::sample(&worker, &wider, first, public),
+        Ok(Restricted(settings(4)))
+    );
+    let partial = status(&host, first);
+    assert!(!partial.settled);
+    assert_eq!(partial.published, Some(second_origin.sequence));
+    assert_eq!(
+        partial.latest.expect("first proof").phase,
+        NetworkPhase::Confirmed
+    );
+
+    driver.respond(|_| NetworkInspection::Pending);
+    assert_eq!(
+        driver::sample(&worker, &wider, second, public),
+        Ok(Pending(settings(4)))
+    );
+    let waiting = status(&host, second);
+    assert!(!waiting.settled);
+    assert_eq!(waiting.published, partial.published);
+    let last = waiting.latest.expect("pending");
+    assert_eq!(last.phase, NetworkPhase::Pending);
+    assert_eq!(last.overlap, settings(4));
+    driver.respond(|action| NetworkInspection::Observed(observed(action)));
+    for binding in [second, first] {
+        assert_eq!(
+            driver::sample(&worker, &wider, binding, public),
+            Ok(Ready(settings(8)))
+        );
+        let settled = status(&host, binding);
+        assert!(settled.settled);
+        assert_eq!(settled.published, Some(last.action.sequence));
+        assert_eq!(settled.last_issued, settled.published);
+    }
+    assert_eq!(driver.actions().len(), 4);
+
+    let closed = configure(&host, NetworkSettings::CLOSED);
+    driver.respond(|_| NetworkInspection::Pending);
+    for binding in [first, second] {
+        assert_eq!(
+            driver::sample(&worker, &closed, binding, public),
+            Ok(Pending(NetworkSettings::CLOSED))
+        );
+        assert_eq!(status(&host, binding).published, Some(last.action.sequence));
+    }
+    assert_eq!(driver.actions().len(), 6);
+    assert_eq!(origin(&host, first), first_origin);
+    assert_eq!(origin(&host, second), second_origin);
+    assert_eq!(db.totals(), totals);
+    assert_eq!(host.scheduler.usage(), Ok(Capacity::default()));
+    host.close();
+}
+
+#[test]
+fn new_source_evidence_requires_a_new_sequence_even_when_the_host_policy_is_unchanged() {
+    let db = Database::temporary();
+    let host = db.create();
+    let binding = bind(&host);
+    let driver = Driver::new(&host);
+    let worker = host.network().with_drivers(&driver);
+    let open = configure(&host, settings(8));
+    let public = context(SourcePrivacy::Public);
+    let private = context(SourcePrivacy::Private);
+    assert_eq!(
+        driver::sample(&worker, &open, binding, public),
+        Ok(Ready(settings(8)))
+    );
+    let original = origin(&host, binding);
+
+    driver.respond(|_| NetworkInspection::Pending);
+    let direct = tcp(8);
+    assert_eq!(
+        driver::sample(&worker, &open, binding, private),
+        Ok(Pending(direct))
+    );
+    let current = status(&host, binding);
+    assert!(!current.settled);
+    assert_eq!(current.published, Some(original.sequence));
+    let latest = current.latest.expect("new evidence").action;
+    assert_eq!(latest.policy, original.policy);
+    assert!(latest.sequence > original.sequence);
+    assert_eq!(latest.context, private);
+    for feature in [Dht, Pex] {
+        assert_eq!(
+            latest.effective().denial(feature),
+            Some(NetworkDenial::Privacy)
+        );
+    }
+
+    driver.respond(|action| NetworkInspection::Observed(observed(action)));
+    assert_eq!(
+        driver::sample(&worker, &open, binding, private),
+        Ok(Ready(direct))
+    );
+    for privacy in [
+        SourcePrivacy::Public,
+        SourcePrivacy::DeclaredPublic,
+        SourcePrivacy::Unknown,
+    ] {
+        assert_eq!(
+            driver::sample(&worker, &open, binding, context(privacy)),
+            Err(WorkerError::Planning(ito_engine::PlanError::Domain(
+                ito_domain::DomainError::StaleExecution
+            )))
+        );
+    }
+    let actions = driver.actions();
+    assert_eq!(actions.len(), 2);
+    assert_eq!(actions[0], original);
+    assert_eq!(actions[1], latest);
+    assert_eq!(origin(&host, binding), original);
+    assert_eq!(host.network().policy(), Ok(open));
+    host.close();
+}
+
+#[test]
+fn interrupted_widening_never_becomes_the_floor_for_a_later_version() {
+    let db = Database::temporary();
+    let host = db.create();
+    let first = bind(&host);
+    let second = bind_task(&host, 2, 11, 21, 8);
+    let driver = Driver::new(&host);
+    let worker = host.network().with_drivers(&driver);
+    let public = context(SourcePrivacy::Public);
+    let baseline = configure(&host, settings(4));
+    assert_eq!(
+        driver::sample(&worker, &baseline, first, public),
+        Ok(Restricted(NetworkSettings::CLOSED))
+    );
+    assert_eq!(
+        driver::sample(&worker, &baseline, second, public),
+        Ok(Ready(settings(4)))
+    );
+    let published = status(&host, first).published;
+    let wider = configure(&host, settings(8));
+    assert_eq!(
+        driver::sample(&worker, &wider, first, public),
+        Ok(Restricted(settings(4)))
+    );
+    let newest = configure(&host, settings(12));
+    // The first binding confirmed eight locally. Only four were ever published.
+    assert_eq!(
+        driver::sample(&worker, &newest, first, public),
+        Ok(Restricted(settings(4)))
+    );
+    driver.respond(|_| NetworkInspection::Pending);
+    // The second skipped a version. It cannot prove that no revocation intervened.
+    assert_eq!(
+        driver::sample(&worker, &newest, second, public),
+        Ok(Pending(NetworkSettings::CLOSED))
+    );
+    assert_eq!(status(&host, second).published, published);
+    driver.respond(|action| NetworkInspection::Observed(observed(action)));
+    assert_eq!(
+        driver::sample(&worker, &newest, second, public),
+        Ok(Ready(settings(12)))
+    );
+    assert_eq!(
+        driver::sample(&worker, &newest, first, public),
+        Ok(Ready(settings(12)))
+    );
+    assert_eq!(driver.actions().len(), 5);
+    host.close();
+}

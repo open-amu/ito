@@ -1,5 +1,22 @@
 //! Exercise host policy through the public runtime and an independent SQL reader.
 
+#[path = "network/barrier.rs"]
+mod barrier;
+#[path = "network/driver.rs"]
+mod driver;
+#[path = "network/fence.rs"]
+mod fence;
+#[path = "network/ordering.rs"]
+mod ordering;
+#[path = "network/participants.rs"]
+mod participants;
+#[path = "network/privacy.rs"]
+mod privacy;
+#[path = "network/readback.rs"]
+mod readback;
+#[path = "network/turn.rs"]
+mod turn;
+
 use ito_contracts::{Database, Host, writer};
 use ito_domain::{
     Binding, BindingId, NetworkCapabilities,
@@ -7,13 +24,21 @@ use ito_domain::{
     NetworkConditions, NetworkContext, NetworkDenial, NetworkLimits, NetworkPolicy,
     NetworkSettings, SourcePrivacy,
 };
-use ito_ports::{acceptance::EngineService, store::StoreFailure};
-use ito_runtime::{WorkerError, scheduler::Capacity};
+use ito_ports::{acceptance::EngineService, network::NetworkInspection, store::StoreFailure};
+use ito_runtime::{NetworkSnapshot, WorkerError, scheduler::Capacity};
 use std::{sync::Barrier, thread};
 
 fn settings(connections: u32) -> NetworkSettings {
+    requested([OutboundTcp, Dht, Pex].into(), connections)
+}
+
+fn tcp(connections: u32) -> NetworkSettings {
+    requested([OutboundTcp].into(), connections)
+}
+
+fn requested(features: NetworkCapabilities, connections: u32) -> NetworkSettings {
     NetworkSettings::new(
-        [OutboundTcp, Dht, Pex].into(),
+        features,
         NetworkLimits::new(connections, 16384, 4096).expect("finite limits"),
     )
     .expect("valid settings")
@@ -31,18 +56,30 @@ fn context(privacy: SourcePrivacy) -> NetworkContext {
     }
 }
 
+fn configure(host: &Host, settings: NetworkSettings) -> NetworkSnapshot {
+    let worker = host.network();
+    let current = worker.policy().expect("load policy");
+    worker
+        .configure(&current, settings, Default::default())
+        .expect("configure")
+}
+
 fn bind(host: &Host) -> Binding {
+    bind_task(host, 1, 10, 20, 7)
+}
+
+fn bind_task(host: &Host, request: u64, source: u64, output: u64, lifetime: u64) -> Binding {
     let client = host.client(1);
     let receipt = host
         .service
-        .submit(client.create(1, 10, 20))
+        .submit(client.create(request, source, output))
         .expect("accept");
     let ready = host.snapshot(client.scope, receipt.task);
     let (sent, attempt) = host.dispatch(&ready, 1);
-    host.observe(&sent, writer(attempt, 7));
+    host.observe(&sent, writer(attempt, lifetime));
     Binding {
         attempt,
-        id: BindingId::new(7).expect("binding"),
+        id: BindingId::new(lifetime).expect("binding"),
     }
 }
 

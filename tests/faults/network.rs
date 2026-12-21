@@ -1,4 +1,8 @@
-//! Crash between a durable host edit and the next session startup.
+//! Crash after committing a policy or granting an external send. A fresh
+//! process may only inspect the original send, even without a prior reply.
+
+#[path = "network/inspection.rs"]
+mod inspection;
 
 use ito_contracts::{Database, crash};
 use ito_domain::{NetworkCapability::OutboundTcp, NetworkConditions, NetworkLimits};
@@ -10,12 +14,9 @@ use std::{
     time::Duration,
 };
 
-#[test]
-fn a_kill_after_commit_preserves_both_the_request_and_the_condition_that_blocks_it() {
-    let db = Database::temporary();
-    db.create().close();
+fn kill_owner(db: &Database, role: &str) -> String {
     let mut child = Command::new(env!("CARGO_BIN_EXE_restart_fixture"))
-        .arg("network")
+        .arg(role)
         .arg(db.path())
         .stdin(Stdio::piped())
         .stdout(Stdio::piped())
@@ -27,13 +28,20 @@ fn a_kill_after_commit_preserves_both_the_request_and_the_condition_that_blocks_
         let _ = send.send(BufReader::new(pipe).lines().next());
     });
     let observed = recv.recv_timeout(Duration::from_secs(30));
-    if matches!(&observed, Ok(Some(Ok(value))) if value == "2") {
-        crash::kill_at_barrier(&mut child);
-    } else {
+    let Ok(Some(Ok(message))) = observed else {
         crash::reap(&mut child);
-        panic!("policy did not commit before timeout: {observed:?}");
-    }
+        panic!("owner missed the network barrier: {observed:?}");
+    };
+    crash::kill_at_barrier(&mut child);
     reader.join().expect("join observer");
+    message
+}
+
+#[test]
+fn a_kill_after_commit_preserves_both_the_request_and_the_condition_that_blocks_it() {
+    let db = Database::temporary();
+    db.create().close();
+    assert_eq!(kill_owner(&db, "network"), "2");
 
     let host = db.reopen();
     let worker = host.network();
