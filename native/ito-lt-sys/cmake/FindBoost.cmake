@@ -1,0 +1,16 @@
+# Only the verified Boost headers may satisfy libtorrent's find_package request.
+# Never search the package registry or silently add a binary Boost component.
+if(Boost_FIND_COMPONENTS OR NOT EXISTS "${ITO_BOOST_ROOT}/boost/version.hpp")
+    message(FATAL_ERROR "Expected the pinned header-only Boost distribution")
+endif()
+file(STRINGS "${ITO_BOOST_ROOT}/boost/version.hpp" definition REGEX "^#define BOOST_VERSION [0-9]+$")
+string(REGEX REPLACE "^#define BOOST_VERSION " "" Boost_VERSION "${definition}")
+math(EXPR Boost_MAJOR_VERSION "${Boost_VERSION} / 100000")
+math(EXPR Boost_MINOR_VERSION "(${Boost_VERSION} / 100) % 1000")
+math(EXPR patch "${Boost_VERSION} % 100")
+if(NOT "boost_${Boost_MAJOR_VERSION}_${Boost_MINOR_VERSION}_${patch}" STREQUAL ITO_BOOST_DIRECTORY)
+    message(FATAL_ERROR "Boost headers do not match sources.lock")
+endif()
+add_library(Boost::headers INTERFACE IMPORTED)
+set_property(TARGET Boost::headers PROPERTY INTERFACE_INCLUDE_DIRECTORIES "${ITO_BOOST_ROOT}")
+set(Boost_FOUND TRUE)

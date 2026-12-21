@@ -1,0 +1,30 @@
+//! A mismatched bridge must fail before any version-specific native call.
+
+use super::*;
+
+#[test]
+fn an_incompatible_abi_never_calls_the_library() {
+    for observed in [0, ABI_VERSION + 1, u32::MAX] {
+        let mut called = false;
+        let result = verify(observed, || {
+            called = true;
+            LIBRARY_VERSION
+        });
+        assert_eq!(result, Err(VersionError::Bridge));
+        assert!(!called);
+    }
+}
+
+#[test]
+fn a_native_exception_or_an_unpinned_release_prevents_registration() {
+    for observed in [0, LIBRARY_VERSION - 1, LIBRARY_VERSION + 1, u32::MAX] {
+        assert_eq!(verify(ABI_VERSION, || observed), Err(VersionError::Library));
+    }
+}
+
+#[test]
+fn the_linked_library_passes_repeated_checks_without_a_session() {
+    for _ in 0..32 {
+        assert_eq!(check_abi(), Ok(()));
+    }
+}

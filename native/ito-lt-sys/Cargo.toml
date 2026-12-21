@@ -1,0 +1,26 @@
+[package]
+name = "ito-lt-sys"
+version.workspace = true
+edition.workspace = true
+publish.workspace = true
+links = "ito_lt"
+
+[features]
+default = []
+native = []
+
+[[example]]
+name = "abi"
+required-features = ["native"]
+
+# Same lint policy as ito-volume-sys. Only the FFI leaf can opt in to unsafe.
+[lints.rust]
+unsafe_code = "deny"
+missing_docs = "deny"
+unreachable_pub = "deny"
+
+[lints.clippy]
+dbg_macro = "deny"
+todo = "deny"
+unimplemented = "deny"
+unwrap_used = "deny"

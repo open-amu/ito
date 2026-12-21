@@ -7,7 +7,9 @@ members = [
     "adapters/ito-sqlite",
     "adapters/ito-fs",
     "adapters/ito-volume-sys",
+    "native/ito-lt-sys",
 ]
+default-members = ["crates/*", "adapters/*"]
 exclude = ["tests"]
 resolver = "3"
 
