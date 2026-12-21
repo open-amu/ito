@@ -17,7 +17,8 @@ use ito_runtime::{Periodic, scheduler::Capacity, shutdown::ShutdownState};
 use std::time::Duration;
 
 pub(super) fn capture(launch: Launch<'_>, origin: Origin) {
-    let trial = start(&launch, Role::Capture(origin));
+    let (trial, action) = start(&launch, Role::Capture(origin));
+    assert_eq!(action, None);
     let choice = middle(&trial, launch.format);
     trial.select(choice.clone());
     if matches!(origin, Origin::Shutdown) {

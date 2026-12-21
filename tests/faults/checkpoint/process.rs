@@ -31,6 +31,9 @@ pub(super) enum Origin {
 
 #[derive(Clone, Copy, Debug)]
 pub(super) enum Cut {
+    Bound,
+    Paused,
+    Selecting,
     Submitted,
     Verified,
 }
@@ -48,6 +51,9 @@ impl Role {
             Self::Capture(Origin::Pause) => "capture",
             Self::Capture(Origin::Periodic) => "periodic",
             Self::Capture(Origin::Shutdown) => "shutdown",
+            Self::Interrupt(Cut::Bound) => "bound",
+            Self::Interrupt(Cut::Paused) => "paused",
+            Self::Interrupt(Cut::Selecting) => "selecting",
             Self::Interrupt(Cut::Submitted) => "submitted",
             Self::Interrupt(Cut::Verified) => "verified",
             Self::Restart => "restart",
@@ -86,6 +92,9 @@ pub(super) fn worker() -> bool {
         Ok("capture") => capture(launch, Origin::Pause),
         Ok("periodic") => capture(launch, Origin::Periodic),
         Ok("shutdown") => capture(launch, Origin::Shutdown),
+        Ok("bound") => restart(launch, Some(Cut::Bound)),
+        Ok("paused") => restart(launch, Some(Cut::Paused)),
+        Ok("selecting") => restart(launch, Some(Cut::Selecting)),
         Ok("submitted") => restart(launch, Some(Cut::Submitted)),
         Ok("verified") => restart(launch, Some(Cut::Verified)),
         Ok("restart") => restart(launch, None),

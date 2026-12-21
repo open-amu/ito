@@ -116,7 +116,7 @@ fn preflight_rejects_a_redirected_edge_or_a_modified_dispatch_intent() -> Result
     for (guard, change) in [
         (
             "protect_restart_update",
-            "UPDATE restarts SET checkpoint_execution=NULL WHERE origin!=4",
+            "UPDATE restarts SET checkpoint_execution=origin WHERE origin!=4",
         ),
         (
             "immutable_restart_intent",

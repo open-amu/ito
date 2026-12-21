@@ -2,13 +2,14 @@
 //! granted restart can replace the session and inherit the paused choice.
 
 use super::super::{DriverError, Trial};
-use super::{Launch, Role};
+use super::{Launch, Role, inherited};
 use ito_contracts::Host;
 use ito_domain::{ControlEffect, InstanceEpoch, ManifestId, SelectionStatus, Session, Task};
 use ito_fs::{Root, WriteHandle};
 use ito_libtorrent::{Libtorrent, LoopbackPeer};
 use ito_ports::{
-    checkpoint::CheckpointStore, delivery::CreateEvidence, files::FileStore, store::StoreFailure,
+    checkpoint::CheckpointStore, control::Action, delivery::CreateEvidence, files::FileStore,
+    store::StoreFailure,
 };
 use ito_runtime::WorkerError;
 
@@ -73,11 +74,12 @@ pub(super) fn reject_live_handoff(trial: &Trial<()>, launch: &Launch<'_>) {
     contender.close().expect("retire unused contender");
 }
 
-pub(super) fn start(launch: &Launch<'_>, role: Role) -> Trial<()> {
+pub(super) fn start(launch: &Launch<'_>, role: Role) -> (Trial<()>, Option<Action>) {
     let host = Host::attach(launch.database);
     let root = Root::register(launch.directory, host.history.profile).expect("reopen root");
     let client = host.client(1);
     let old = host.snapshot(client.scope, launch.task);
+    let previous_action = inherited::pending(&host, &old);
     let group = host
         .store
         .manifest(host.history, launch.task)
@@ -121,7 +123,8 @@ pub(super) fn start(launch: &Launch<'_>, role: Role) -> Trial<()> {
         assert_eq!(task.binding_action(binding), Some(ControlEffect::Pause));
         assert_eq!(
             task.selection(),
-            old.confirmed_selection().map(SelectionStatus::Pending)
+            old.selection()
+                .map(|choice| SelectionStatus::Pending(choice.key()))
         );
         assert!(
             host.store
@@ -137,7 +140,7 @@ pub(super) fn start(launch: &Launch<'_>, role: Role) -> Trial<()> {
         );
         assert_eq!(host.snapshot(client.scope, launch.task), task);
     }
-    Trial {
+    let trial = Trial {
         driver,
         binding,
         client,
@@ -145,5 +148,6 @@ pub(super) fn start(launch: &Launch<'_>, role: Role) -> Trial<()> {
         root,
         directory,
         storage: (),
-    }
+    };
+    (trial, previous_action)
 }

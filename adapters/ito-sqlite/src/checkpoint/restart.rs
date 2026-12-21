@@ -1,7 +1,7 @@
 //! Only live claims move. Historical receipts and mappings stay in place.
 
 use crate::{Result, StoreError, files, selection};
-use ito_domain::{BindingId, CheckpointSerial, ExecutionId, Task};
+use ito_domain::{BindingId, CheckpointSerial, Creation, ExecutionId, Task};
 use ito_ports::store::History;
 use rusqlite::{Connection, OptionalExtension};
 
@@ -34,19 +34,45 @@ pub(crate) fn handoff(
     let old = previous.execution().id;
     let owner = next.execution();
     let fresh = owner.id.get();
-    let key = previous
-        .confirmed_selection()
-        .ok_or(StoreError::InvalidPlan)?;
+    let (source, manifest, version) = if previous.rechecking() {
+        db.query_row(
+            "SELECT checkpoint_execution, manifest_id, selection_version
+               FROM restarts WHERE execution_id=?1 AND serial=?2",
+            [old.get(), serial.get()],
+            |r| {
+                Ok((
+                    r.get::<_, u64>(0)?,
+                    r.get::<_, u64>(1)?,
+                    r.get::<_, u64>(2)?,
+                ))
+            },
+        )
+        .optional()?
+        .ok_or(StoreError::StalePlan)?
+    } else {
+        let key = previous
+            .confirmed_selection()
+            .ok_or(StoreError::InvalidPlan)?;
+        (
+            old.get(),
+            key.manifest_id.get(),
+            key.selection_version.get(),
+        )
+    };
     let base = files::load(db, old)?.ok_or(StoreError::Corrupt)?;
     one(db.execute(
         "UPDATE identity_sequence SET serial=serial+1
          WHERE singleton=1 AND serial<4294967295 AND ((store_epoch<<32) | (serial+1))=?1",
         [fresh],
     )?)?;
-    one(db.execute(
+    let retired = db.execute(
         "UPDATE bindings SET active=0 WHERE execution_id=?1 AND active=1",
         [old.get()],
-    )?)?;
+    )?;
+    // A proven absent create must not retire another writer's binding.
+    if retired != usize::from(previous.creation() != Creation::Ready) {
+        return Err(StoreError::Corrupt);
+    }
     one(db.execute(
         "UPDATE executions SET active=0 WHERE execution_id=?1 AND active=1",
         [old.get()],
@@ -64,17 +90,8 @@ pub(crate) fn handoff(
     )?)?;
     one(db.execute(
         "INSERT INTO restarts(execution_id,origin,serial,manifest_id,selection_version,checkpoint_execution)
-         VALUES (?1,?2,?3,?4,?5,
-             (SELECT coalesce(checkpoint_execution,origin) FROM restarts
-               WHERE execution_id=?2 AND ?6))",
-        rusqlite::params![
-            fresh,
-            old.get(),
-            serial.get(),
-            key.manifest_id.get(),
-            key.selection_version.get(),
-            previous.rechecking(),
-        ],
+         VALUES (?1,?2,?3,?4,?5,?6)",
+        [fresh, old.get(), serial.get(), manifest, version, source],
     )?)?;
     // ON DELETE retires exactly the old auxiliary and payload claim rows.
     one(db.execute("DELETE FROM claims WHERE execution_id=?1", [old.get()])?)?;
@@ -138,18 +155,18 @@ pub(crate) fn inherit(db: &Connection, execution: ExecutionId, binding: BindingI
     one(db.execute(
         "INSERT INTO content_layouts(execution_id,binding_id,manifest_id,layout)
          SELECT r.execution_id,?2,l.manifest_id,l.layout FROM restarts r
-         JOIN content_layouts l ON l.execution_id=r.origin WHERE r.execution_id=?1",
+         JOIN content_layouts l ON l.execution_id=r.checkpoint_execution WHERE r.execution_id=?1",
         [fresh, binding.get()],
     )?)?;
     one(db.execute(
         "INSERT INTO selections(execution_id,manifest_id,selection_version,operation_id,member_count)
          SELECT r.execution_id,s.manifest_id,1,NULL,s.member_count FROM restarts r JOIN selections s
-         ON s.execution_id=r.origin AND s.selection_version=r.selection_version WHERE r.execution_id=?1",
+         ON s.execution_id=r.checkpoint_execution AND s.selection_version=r.selection_version WHERE r.execution_id=?1",
         [fresh],
     )?)?;
     let copied = db.execute(
         "INSERT INTO selection_members(execution_id,selection_version,file_id)
-         SELECT ?1,1,m.file_id FROM restarts r JOIN selection_members m ON m.execution_id=r.origin
+         SELECT ?1,1,m.file_id FROM restarts r JOIN selection_members m ON m.execution_id=r.checkpoint_execution
          AND m.selection_version=r.selection_version WHERE r.execution_id=?1",
         [fresh],
     )?;

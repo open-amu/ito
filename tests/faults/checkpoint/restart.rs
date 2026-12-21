@@ -3,7 +3,7 @@
 
 use super::{
     super::{DriverError, Trial, transfer::middle},
-    FIRST_AVAILABLE, Launch, Role, finish,
+    FIRST_AVAILABLE, Launch, Role, finish, inherited,
     layout::PIECE,
     poll,
     process::{Cut, barrier},
@@ -12,13 +12,26 @@ use super::{
 use ito_domain::{Completion, Desired, Selection};
 use ito_ports::{
     checkpoint::{CheckpointDriver, CheckpointStore},
-    control::Progress,
+    control::{Action, Progress},
 };
 use ito_runtime::WorkerError;
 
-fn install(trial: &Trial<()>, launch: &Launch<'_>) -> Selection {
+fn install(
+    trial: &Trial<()>,
+    launch: &Launch<'_>,
+    cut: Option<Cut>,
+    previous: Option<Action>,
+) -> Selection {
     let bound = trial.task();
+    if matches!(cut, Some(Cut::Bound)) {
+        inherited::interrupt(trial, Cut::Bound);
+    }
     let choice = middle(trial, launch.format);
+    if matches!(cut, Some(Cut::Paused)) {
+        // No proof wait. This writer may lose its only metadata peer.
+        assert_eq!(trial.drive(), Progress::Applied);
+        inherited::interrupt(trial, Cut::Paused);
+    }
     // A v2-only magnet must collect the piece proof before a pause
     // disconnects its sole metadata peer. Payload is still forbidden.
     poll("restart proof", || {
@@ -41,6 +54,12 @@ fn install(trial: &Trial<()>, launch: &Launch<'_>) -> Selection {
         controls.drive_selection(trial.binding, &trial.root),
         Ok(Progress::Uncertain)
     );
+    if let Some(action) = previous {
+        inherited::late_reply(trial, &choice, action);
+    }
+    if matches!(cut, Some(Cut::Selecting)) {
+        inherited::interrupt(trial, Cut::Selecting);
+    }
     assert_eq!(trial.drive(), Progress::Applied);
     let paused = trial.task();
     assert_eq!(paused.desired(), bound.desired());
@@ -79,8 +98,8 @@ fn install(trial: &Trial<()>, launch: &Launch<'_>) -> Selection {
 }
 
 pub(super) fn restart(launch: Launch<'_>, cut: Option<Cut>) {
-    let trial = start(&launch, cut.map_or(Role::Restart, Role::Interrupt));
-    let choice = install(&trial, &launch);
+    let (trial, previous) = start(&launch, cut.map_or(Role::Restart, Role::Interrupt));
+    let choice = install(&trial, &launch, cut, previous);
     let paused = trial.task();
     let mut worker = trial.host.checkpoints(&trial.driver);
     assert_eq!(

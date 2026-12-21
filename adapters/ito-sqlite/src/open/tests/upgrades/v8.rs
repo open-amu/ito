@@ -69,7 +69,7 @@ fn migrating_a_paused_v8_recheck_preserves_the_exact_source_without_crediting_a_
             assert!(
                 db.prepare(
                     "SELECT 1 FROM attempts JOIN restarts USING(execution_id)
-                  WHERE restart_intent='paused' AND checkpoint_execution IS NULL"
+                  WHERE restart_intent='paused' AND checkpoint_execution=origin"
                 )?
                 .exists([])?
             );
@@ -115,15 +115,102 @@ fn migration_rolls_back_both_new_columns_and_keeps_the_untouched_v8_backup() -> 
     Ok(())
 }
 
+// Extend the frozen v8 recheck with two authentic format-1 samples. The
+// first retained the second piece, then the writer downloaded the first.
+fn completed(path: &std::path::Path) -> Result<Connection> {
+    let db = fixtures::v8_rechecking(path)?;
+    db.execute_batch(include_str!("../fixtures/v8_completed.sql"))?;
+    Ok(db)
+}
+
 #[test]
-fn a_v8_restart_without_a_real_checkpoint_is_not_treated_as_an_interrupted_recheck() -> Result<()> {
+fn migrating_a_completed_v8_restart_reclaims_only_the_retired_writer_and_keeps_fallback()
+-> Result<()> {
     let dir = tempfile::tempdir()?;
     let path = dir.path().join("state.db");
-    fixtures::v8_rechecking(&path)?.execute_batch("DELETE FROM checkpoints")?;
-    assert!(matches!(
-        writer(&path, existing_mode()),
-        Err(StoreError::Corrupt)
-    ));
-    assert!(!dir.path().join("state.db.before-v8.bak").exists());
+    completed(&path)?;
+    let task_id = TaskId::new((11 << 32) | 42).expect("task");
+    for (serial, verified, bytes) in [(2, [true, true], 16_384), (1, [false, true], 0)] {
+        let store = SqliteStore::open(&path, existing_mode(), FixedClock)?;
+        let task = store
+            .read(|db| projection::task(db, task_id))?
+            .expect("task");
+        assert_eq!(task.desired(), Desired::Paused);
+        assert_eq!(task.control_version().get(), 3);
+        assert_eq!(task.revision().get(), 14);
+        assert_eq!(task.checkpoint_serial().expect("watermark").get(), 2);
+        assert!(!task.rechecking());
+        let saved = store
+            .checkpoint(store.history, &task)
+            .expect("load")
+            .expect("sample");
+        assert_eq!(saved.binding().attempt.execution, task.execution());
+        assert_eq!(saved.serial().get(), serial);
+        assert_eq!(saved.verified(), verified);
+        assert_eq!(saved.stats().downloaded_bytes(), bytes);
+        assert_eq!(
+            store.baseline(store.history, &task),
+            Ok(Some(saved.stats().clone()))
+        );
+        store.read(|db| {
+            assert!(
+                db.prepare(
+                    "SELECT 1 FROM restart_links l JOIN claims c USING(execution_id)
+                   WHERE l.source=?1 AND l.execution_id=?2
+                     AND (SELECT count(*) FROM checkpoints)=2
+                     AND (SELECT count(*) FROM checkpoints WHERE execution_id=?2)=2
+                     AND (SELECT count(*) FROM events WHERE kind='checkpoint')=3
+                     AND NOT EXISTS (SELECT 1 FROM required_sources)"
+                )?
+                .exists([task_id.get(), task.execution().id.get()])?
+            );
+            Ok(())
+        })?;
+        store.close()?;
+        if serial == 2 {
+            assert_eq!(
+                Connection::open(&path)?.execute(
+                    "UPDATE checkpoints SET digest=zeroblob(32) WHERE serial=2",
+                    []
+                )?,
+                1
+            );
+        }
+    }
+    let backup = Connection::open_with_flags(
+        dir.path().join("state.db.before-v8.bak"),
+        OpenFlags::SQLITE_OPEN_READ_ONLY,
+    )?;
+    assert_eq!(
+        backup.query_row("SELECT count(*) FROM checkpoints", [], |r| r
+            .get::<_, usize>(0))?,
+        3
+    );
+    Ok(())
+}
+
+#[test]
+fn v8_requires_the_original_source_even_when_the_replacement_already_published() -> Result<()> {
+    for fixture in [fixtures::v8_rechecking, completed] {
+        let dir = tempfile::tempdir()?;
+        let path = dir.path().join("state.db");
+        assert_eq!(
+            fixture(&path)?.execute(
+                "DELETE FROM checkpoints WHERE execution_id=((11 << 32) | 42)",
+                []
+            )?,
+            1
+        );
+        assert!(matches!(
+            writer(&path, existing_mode()),
+            Err(StoreError::Corrupt)
+        ));
+        assert!(!dir.path().join("state.db.before-v8.bak").exists());
+        assert_eq!(
+            Connection::open(&path)?
+                .query_row("PRAGMA user_version", [], |r| r.get::<_, i32>(0))?,
+            8
+        );
+    }
     Ok(())
 }

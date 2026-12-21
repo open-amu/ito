@@ -32,12 +32,11 @@ pub(crate) fn rebuild(
             Some("paused") => Desired::Paused,
             _ => return Err(StoreError::Corrupt),
         };
-        (row.get::<_, Option<u64>>("checkpoint_execution")?, intent)
+        (row.get::<_, u64>("checkpoint_execution")?, intent)
     } else {
-        (None, Desired::Paused)
+        (row.get("origin")?, Desired::Paused)
     };
-    let source =
-        ExecutionId::new(source.unwrap_or(row.get("origin")?)).ok_or(StoreError::Corrupt)?;
+    let source = ExecutionId::new(source).ok_or(StoreError::Corrupt)?;
     Task::rebuild_restart(download, attempt, revision, manifest_id, source, intent)
         .map_err(|_| StoreError::Corrupt)
 }

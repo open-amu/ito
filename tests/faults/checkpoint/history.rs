@@ -15,7 +15,10 @@ pub(super) fn check(database: &Database, origin: Origin, generation: u64, rechec
         Origin::Periodic => ("run", 2, 1),
         Origin::Shutdown => ("run", 2, 2),
     };
-    let checkpoints = samples + u64::from(rechecked);
+    // Once the final writer seals a replacement, old picker slots can be
+    // reclaimed. The handoff edges and revision events must all survive.
+    let slots = if rechecked { 1 } else { samples };
+    let events = samples + u64::from(rechecked);
     let (clean, watermark, latest): (bool, u64, u64) = db
         .query_row(
             "SELECT s.clean,s.high_water,e.high_water
@@ -55,13 +58,14 @@ pub(super) fn check(database: &Database, origin: Origin, generation: u64, rechec
         (control_version, active, files, payloads),
         (commands, generation, 2, 1)
     );
-    let records: (u64, u64, u64, u64, u64) = db
+    let records: (u64, u64, u64, u64, u64, u64) = db
         .query_row(
             "SELECT (SELECT count(*) FROM checkpoints),
                 (SELECT count(*) FROM events WHERE kind='checkpoint'),
                 (SELECT count(*) FROM events WHERE kind='restart'),
                 (SELECT count(*) FROM unmatched_creates WHERE kind='bound'),
-                (SELECT count(*) FROM bindings WHERE active=1)",
+                (SELECT count(*) FROM bindings WHERE active=1),
+                (SELECT count(*) FROM restarts)",
             [],
             |row| {
                 Ok((
@@ -70,12 +74,32 @@ pub(super) fn check(database: &Database, origin: Origin, generation: u64, rechec
                     row.get(2)?,
                     row.get(3)?,
                     row.get(4)?,
+                    row.get(5)?,
                 ))
             },
         )
         .expect("handoff records");
     assert_eq!(
         records,
-        (checkpoints, checkpoints, generation - 1, generation - 1, 1)
+        (
+            slots,
+            events,
+            generation - 1,
+            generation - 1,
+            1,
+            generation - 1
+        )
+    );
+    let generation_with_slots: u64 = db
+        .query_row(
+            "SELECT generation FROM executions JOIN checkpoints USING(execution_id)
+             GROUP BY generation HAVING count(*)=?1",
+            [slots],
+            |row| row.get(0),
+        )
+        .expect("one checkpoint owner");
+    assert_eq!(
+        generation_with_slots,
+        if rechecked { generation } else { 1 }
     );
 }

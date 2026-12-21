@@ -18,15 +18,29 @@ pub(crate) fn verify_v8(db: &Connection) -> Result<()> {
     {
         return Err(StoreError::Corrupt);
     }
-    Ok(())
+    if db
+        .prepare(
+            "SELECT 1 FROM restarts r LEFT JOIN selection_heads h ON h.execution_id=r.origin
+         WHERE h.confirmed_version IS NOT r.selection_version OR h.pending_version IS NOT NULL",
+        )?
+        .exists([])?
+    {
+        return Err(StoreError::Corrupt);
+    }
+    validate_inheritance(db, "origin")
 }
 
 /// The source view checks each edge against its predecessor. A valid
 /// chain therefore ends at a direct source even after repeated crashes.
 pub(crate) fn validate_sources(db: &Connection) -> Result<()> {
     for query in [
-        "SELECT 1 FROM restarts r LEFT JOIN restart_sources s USING(execution_id)
+        "SELECT 1 FROM restarts r LEFT JOIN restart_links l USING(execution_id)
+          WHERE l.execution_id IS NULL",
+        "SELECT 1 FROM required_sources r LEFT JOIN restart_sources s USING(execution_id)
           WHERE s.source IS NULL",
+        "SELECT 1 FROM checkpoints c JOIN executions x USING(execution_id)
+          WHERE x.active=0 AND NOT EXISTS (
+            SELECT 1 FROM required_sources r WHERE r.source=c.execution_id)",
         "SELECT 1 FROM attempts a JOIN executions x USING(execution_id)
            LEFT JOIN events e ON e.task_id=x.task_id AND e.revision=a.dispatch_revision
           WHERE x.generation>1 AND a.dispatch_revision IS NOT NULL
@@ -37,7 +51,7 @@ pub(crate) fn validate_sources(db: &Connection) -> Result<()> {
             return Err(StoreError::Corrupt);
         }
     }
-    Ok(())
+    validate_inheritance(db, "checkpoint_execution")
 }
 
 pub(crate) fn validate(db: &Connection) -> Result<()> {
@@ -53,10 +67,8 @@ pub(crate) fn validate(db: &Connection) -> Result<()> {
          WHERE l.binding_id IS NOT c.binding_id",
         "SELECT 1 FROM restarts r JOIN executions x USING(execution_id)
          JOIN executions p ON p.execution_id=r.origin
-         LEFT JOIN selection_heads h ON h.execution_id=p.execution_id
          WHERE p.task_id!=x.task_id OR p.generation+1!=x.generation
            OR p.instance_id!=x.instance_id OR p.instance_epoch>=x.instance_epoch
-           OR h.confirmed_version IS NOT r.selection_version OR h.pending_version IS NOT NULL
            OR EXISTS (SELECT 1 FROM bindings WHERE execution_id=p.execution_id AND active=1)",
         "SELECT 1 FROM selections s JOIN executions x USING(execution_id)
          WHERE (s.operation_id IS NULL)!=(x.generation>1 AND s.selection_version=1)",
@@ -80,13 +92,6 @@ pub(crate) fn validate(db: &Connection) -> Result<()> {
          LEFT JOIN payloads p ON p.execution_id=r.origin
               AND p.file_id=n.file_id AND p.file_token=n.file_token
          WHERE l.execution_id IS NULL AND p.file_id IS NULL",
-        "SELECT 1 FROM restarts r JOIN content_layouts l USING(execution_id)
-         JOIN content_layouts p ON p.execution_id=r.origin
-         WHERE l.layout!=p.layout OR l.manifest_id!=r.manifest_id
-           OR EXISTS(SELECT file_id FROM selection_members WHERE execution_id=r.origin AND selection_version=r.selection_version
-              EXCEPT SELECT file_id FROM selection_members WHERE execution_id=r.execution_id AND selection_version=1)
-           OR EXISTS(SELECT file_id FROM selection_members WHERE execution_id=r.execution_id AND selection_version=1
-              EXCEPT SELECT file_id FROM selection_members WHERE execution_id=r.origin AND selection_version=r.selection_version)"
     ] {
         if db.prepare(query)?.exists([])? {
             return Err(StoreError::Corrupt);
@@ -102,6 +107,24 @@ pub(crate) fn validate(db: &Connection) -> Result<()> {
     while let Some(row) = rows.next()? {
         let task_id = TaskId::new(row.get(0)?).ok_or(StoreError::Corrupt)?;
         projection::task(db, task_id)?.ok_or(StoreError::Corrupt)?;
+    }
+    Ok(())
+}
+
+// The v8 preflight compares the immediate predecessor. From v9 on,
+// compare the immutable selection installed by the actual source instead.
+fn validate_inheritance(db: &Connection, source: &str) -> Result<()> {
+    let sql = format!(
+        "SELECT 1 FROM restarts r JOIN content_layouts l USING(execution_id)
+         JOIN content_layouts p ON p.execution_id=r.{source}
+         WHERE l.layout!=p.layout OR l.manifest_id!=r.manifest_id
+           OR EXISTS(SELECT file_id FROM selection_members WHERE execution_id=r.{source} AND selection_version=r.selection_version
+              EXCEPT SELECT file_id FROM selection_members WHERE execution_id=r.execution_id AND selection_version=1)
+           OR EXISTS(SELECT file_id FROM selection_members WHERE execution_id=r.execution_id AND selection_version=1
+              EXCEPT SELECT file_id FROM selection_members WHERE execution_id=r.{source} AND selection_version=r.selection_version)"
+    );
+    if db.prepare(&sql)?.exists([])? {
+        return Err(StoreError::Corrupt);
     }
     Ok(())
 }

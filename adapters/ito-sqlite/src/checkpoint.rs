@@ -13,7 +13,7 @@ mod tests;
 mod validate;
 
 use crate::{Result, SqliteStore, StoreError, authority, commit};
-use ito_domain::{Binding, Creation, ExecutionId, Selection, SharingStats, Task};
+use ito_domain::{Binding, ExecutionId, Selection, SelectionStatus, SharingStats, Task};
 use ito_ports::{
     checkpoint::{Checkpoint, CheckpointStore, GroupSize},
     files::{Manifest, Payload, PayloadLease, PayloadRoot, WriteLease},
@@ -30,6 +30,12 @@ struct Group {
     choice: Selection,
     base: Manifest,
     payloads: Vec<Payload>,
+}
+
+// Pending without this exact inherited barrier is an ordinary unconfirmed
+// user selection. It never qualifies for a checkpoint or another create.
+fn awaiting_inheritance(task: &Task) -> bool {
+    task.rechecking() && matches!(task.selection(), Some(SelectionStatus::Pending(_)))
 }
 
 impl Group {
@@ -62,7 +68,7 @@ impl CheckpointStore for SqliteStore {
         task: &Task,
     ) -> std::result::Result<(Selection, Manifest, Vec<Payload>), StoreFailure> {
         self.read(|db| {
-            let group = if task.creation() == Creation::Ready {
+            let group = if awaiting_inheritance(task) {
                 scope::waiting_group(db, history, task)?.0
             } else {
                 current(db, history, task)?
@@ -134,7 +140,7 @@ impl CheckpointStore for SqliteStore {
         task: &Task,
     ) -> std::result::Result<Checkpoint, StoreFailure> {
         self.read(|db| {
-            if task.creation() == Creation::Ready {
+            if awaiting_inheritance(task) {
                 return Ok(scope::waiting(db, history, task)?.1);
             }
             let group = current(db, history, task)?;
@@ -171,12 +177,14 @@ impl CheckpointStore for SqliteStore {
                     return Err(StoreError::InvalidPlan);
                 };
                 let task = plan.expected().ok_or(StoreError::InvalidPlan)?;
-                let (group, sealed) = if task.execution() == attempt.execution {
+                if task.execution() != attempt.execution
+                    && restart::next_execution(db, history)? != attempt.execution.id
+                {
+                    return Err(StoreError::StalePlan);
+                }
+                let (group, sealed) = if awaiting_inheritance(task) {
                     scope::waiting(db, history, task)?
                 } else {
-                    if restart::next_execution(db, history)? != attempt.execution.id {
-                        return Err(StoreError::StalePlan);
-                    }
                     let group = current(db, history, task)?;
                     let sealed = if task.rechecking() {
                         origin::candidates(db, history, task, &group)?

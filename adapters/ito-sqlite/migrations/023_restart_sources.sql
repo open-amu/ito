@@ -1,36 +1,80 @@
--- Ownership always moves one generation at a time. When the previous
--- writer died during recheck it had no checkpoint of its own. Only then
--- may this immutable edge name a more distant source for the same serial.
-ALTER TABLE restarts ADD COLUMN checkpoint_execution INTEGER REFERENCES executions
-    CHECK(checkpoint_execution!=origin AND checkpoint_execution!=execution_id);
+-- origin is the immediate owner of the files. The immutable selection
+-- and checkpoint may come from an earlier execution. A proven absent
+-- owner never had a binding and therefore has no selection row at all.
+CREATE TEMP TABLE v8_restarts AS SELECT * FROM restarts;
+DROP TABLE restarts;
+CREATE TABLE restarts (
+    execution_id INTEGER PRIMARY KEY REFERENCES executions,
+    origin INTEGER NOT NULL UNIQUE REFERENCES executions,
+    serial INTEGER NOT NULL CHECK(serial>0),
+    manifest_id INTEGER NOT NULL CHECK(manifest_id>0),
+    selection_version INTEGER NOT NULL CHECK(selection_version>0),
+    checkpoint_execution INTEGER NOT NULL REFERENCES executions,
+    FOREIGN KEY(checkpoint_execution,manifest_id,selection_version)
+        REFERENCES selections(execution_id,manifest_id,selection_version),
+    CHECK(origin!=execution_id AND checkpoint_execution!=execution_id)
+) STRICT;
+INSERT INTO restarts SELECT *,origin FROM temp.v8_restarts;
+DROP TABLE temp.v8_restarts;
+CREATE INDEX inherited_checkpoints ON restarts(checkpoint_execution,serial);
+CREATE TRIGGER protect_restart_update BEFORE UPDATE ON restarts
+BEGIN SELECT RAISE(ABORT,'immutable restart'); END;
+CREATE TRIGGER protect_restart_delete BEFORE DELETE ON restarts
+BEGIN SELECT RAISE(ABORT,'immutable restart'); END;
+
+-- Keep the chain independently verifiable after the bitmaps are retired.
+-- Each indirect edge must exactly repeat its predecessor's source. Neither
+-- a refused selection nor an unanswered create is evidence of absence.
+CREATE VIEW restart_links AS
+SELECT r.execution_id,r.checkpoint_execution AS source,r.serial,r.selection_version
+  FROM restarts r JOIN executions x USING(execution_id)
+  JOIN executions old ON old.execution_id=r.origin
+  JOIN outbox o ON o.execution_id=r.origin AND o.kind='create'
+  LEFT JOIN selection_heads h ON h.execution_id=r.origin
+ WHERE x.task_id=old.task_id AND old.active=0 AND x.instance_id=old.instance_id
+   AND x.generation=old.generation+1 AND x.instance_epoch>old.instance_epoch
+   AND ((r.checkpoint_execution=r.origin AND h.pending_version IS NULL
+          AND h.confirmed_version=r.selection_version)
+     OR (r.checkpoint_execution!=r.origin AND EXISTS (
+            SELECT 1 FROM restarts p WHERE p.execution_id=r.origin
+             AND p.checkpoint_execution=r.checkpoint_execution AND p.serial=r.serial
+             AND p.manifest_id=r.manifest_id AND p.selection_version=r.selection_version)
+         AND ((o.result='applied' AND h.selection_version=1
+               AND (h.pending_version=1 OR h.confirmed_version=1))
+           OR (o.state='ready' AND h.execution_id IS NULL AND EXISTS (
+               SELECT 1 FROM evidence e WHERE e.execution_id=r.origin
+                 AND e.attempt=o.last_attempt AND e.source='projection' AND e.kind='not_applied')))));
 
 CREATE VIEW restart_sources AS
-SELECT r.execution_id,c.execution_id AS source,c.serial,c.selection_version,c.issued_epoch
-  FROM restarts r
-  JOIN checkpoints c ON c.execution_id=coalesce(r.checkpoint_execution,r.origin)
-                    AND c.serial=r.serial
- WHERE (r.checkpoint_execution IS NULL AND c.selection_version=r.selection_version)
-    OR (r.checkpoint_execution IS NOT NULL AND r.selection_version=1
-        AND NOT EXISTS (SELECT 1 FROM checkpoints WHERE execution_id=r.origin)
-        AND EXISTS (SELECT 1 FROM restarts p
-                     WHERE p.execution_id=r.origin AND p.serial=r.serial
-                       AND coalesce(p.checkpoint_execution,p.origin)=r.checkpoint_execution));
+SELECT l.*,c.issued_epoch FROM restart_links l
+  JOIN checkpoints c ON c.execution_id=l.source AND c.serial=l.serial
+                    AND c.selection_version=l.selection_version;
 
-CREATE TRIGGER check_restart_source AFTER INSERT ON restarts
+CREATE TRIGGER check_restart AFTER INSERT ON restarts
 BEGIN
-    SELECT RAISE(ABORT,'unverified restart source') WHERE NOT EXISTS (
+    SELECT RAISE(ABORT,'invalid execution handoff') WHERE NOT EXISTS (
         SELECT 1 FROM restart_sources s JOIN store_meta m ON m.store_epoch=s.issued_epoch
-         WHERE s.execution_id=NEW.execution_id);
+          JOIN executions x USING(execution_id)
+         WHERE s.execution_id=NEW.execution_id AND x.active=1
+           AND (NEW.origin=NEW.checkpoint_execution OR NOT EXISTS (
+                SELECT 1 FROM checkpoints WHERE execution_id=NEW.origin)));
 END;
 
--- A source is retained even across repeated crashes and cannot be
--- pruned as if it still belonged to a running writer.
-CREATE INDEX inherited_checkpoints ON restarts(checkpoint_execution,serial)
-    WHERE checkpoint_execution IS NOT NULL;
+-- Keep every active execution's slots. Until its first publication, keep
+-- the exact candidate source as well, including an inherited counter baseline.
+CREATE VIEW required_sources AS
+SELECT r.execution_id,r.checkpoint_execution AS source,r.serial
+  FROM restarts r JOIN executions x USING(execution_id)
+ WHERE x.active=1 AND NOT EXISTS (
+       SELECT 1 FROM checkpoints c WHERE c.execution_id=r.execution_id);
+
+DELETE FROM checkpoints WHERE execution_id IN (
+    SELECT execution_id FROM executions WHERE active=0
+    EXCEPT SELECT source FROM required_sources
+);
 CREATE TRIGGER protect_restart_source BEFORE DELETE ON checkpoints
-WHEN EXISTS (SELECT 1 FROM restarts WHERE serial=OLD.serial AND
-             ((origin=OLD.execution_id AND checkpoint_execution IS NULL)
-              OR checkpoint_execution=OLD.execution_id))
+WHEN EXISTS (SELECT 1 FROM required_sources
+              WHERE source=OLD.execution_id AND serial=OLD.serial)
 BEGIN SELECT RAISE(ABORT,'checkpoint in use'); END;
 
 -- v8 allowed only paused restarts. Later control requests can change the

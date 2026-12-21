@@ -7,6 +7,8 @@ mod capture;
 mod finish;
 #[path = "checkpoint/history.rs"]
 mod history;
+#[path = "checkpoint/inherited.rs"]
+mod inherited;
 #[path = "checkpoint/process.rs"]
 mod process;
 #[path = "checkpoint/restart.rs"]
@@ -24,7 +26,11 @@ use ito_contracts::Database;
 use ito_fs::{Root, WriteHandle};
 use ito_ports::{files::FileStore, store::StoreFailure};
 use process::{Cut, Launch, Origin, Role};
-use std::{fs::OpenOptions, os::unix::fs::FileExt};
+use std::{
+    fs::OpenOptions,
+    net::{Ipv4Addr, TcpListener},
+    os::unix::fs::FileExt,
+};
 
 #[derive(Clone, Copy, Debug)]
 enum Mutation {
@@ -94,11 +100,19 @@ fn interrupt(format: Format, origin: Origin, cuts: &[Cut], mutation: Mutation) {
     history::check(&database, origin, 1, false);
 
     for (index, &cut) in cuts.iter().enumerate() {
-        let interrupted = launch.spawn(Role::Interrupt(cut));
+        // A silent loopback listener makes a missing v2 proof deterministic.
+        // The next host gets the real peer only after the old one is dead.
+        let silent = matches!(cut, Cut::Bound)
+            .then(|| TcpListener::bind((Ipv4Addr::LOCALHOST, 0)).expect("silent metadata peer"));
+        let port = silent.as_ref().map_or(launch.port, |listener| {
+            listener.local_addr().expect("loopback port").port()
+        });
+        let interrupted = Launch { port, ..launch }.spawn(Role::Interrupt(cut));
         interrupted.expect("rechecking");
         exclusive();
         format.check_partial(&directory, FIRST_AVAILABLE);
         interrupted.kill();
+        drop(silent);
         history::check(&database, origin, index as u64 + 2, false);
     }
 
@@ -156,6 +170,26 @@ fn interrupted_transfers_rehash_saved_pieces_before_resuming() {
     interrupt(Format::V1, Origin::Pause, &[], Mutation::Truncate);
     interrupt(Format::V2, Origin::Pause, &[], Mutation::Corrupt);
     interrupt(Format::Hybrid, Origin::Pause, &[], Mutation::Corrupt);
+}
+
+#[test]
+fn a_kill_after_binding_without_waiting_for_v2_piece_proofs_keeps_the_original_candidates() {
+    interrupt(Format::V2, Origin::Periodic, &[Cut::Bound], Mutation::None);
+}
+
+#[test]
+fn a_kill_after_pausing_before_selection_keeps_the_original_candidates() {
+    interrupt(Format::V2, Origin::Pause, &[Cut::Paused], Mutation::None);
+}
+
+#[test]
+fn a_kill_after_sending_the_inherited_selection_requires_a_fresh_readback() {
+    interrupt(
+        Format::V2,
+        Origin::Periodic,
+        &[Cut::Selecting],
+        Mutation::None,
+    );
 }
 
 #[test]
