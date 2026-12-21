@@ -20,6 +20,22 @@ impl Task {
         expected: ControlVersion,
         desired: Desired,
     ) -> Result<Self, DomainError> {
+        self.check_command(task, expected)?;
+        if self.desired() == desired {
+            return Err(DomainError::UnchangedIntent);
+        }
+        Ok(Self {
+            phase: Phase::Claimed(desired),
+            control_version: expected.next().ok_or(DomainError::VersionExhausted)?,
+            ..self.next_revision()?
+        })
+    }
+
+    pub(super) fn check_command(
+        &self,
+        task: TaskId,
+        expected: ControlVersion,
+    ) -> Result<(), DomainError> {
         if self.execution().task != task {
             return Err(DomainError::TaskMismatch);
         }
@@ -32,13 +48,6 @@ impl Task {
         if self.desired() == Desired::Removed {
             return Err(DomainError::AlreadyRemoved);
         }
-        if self.desired() == desired {
-            return Err(DomainError::UnchangedIntent);
-        }
-        Ok(Self {
-            phase: Phase::Claimed(desired),
-            control_version: expected.next().ok_or(DomainError::VersionExhausted)?,
-            ..self.next_revision()?
-        })
+        Ok(())
     }
 }

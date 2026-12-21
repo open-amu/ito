@@ -8,7 +8,7 @@ use alloc::{sync::Arc, vec, vec::Vec};
 
 use crate::{DomainError, FileId, FileManifest, ManifestId};
 pub use confirmation::{Completion, ConfirmedSelection};
-pub use version::SelectionVersion;
+pub use version::{SelectionKey, SelectionVersion};
 
 /// Immutable requested payload set in canonical file identity order.
 ///
@@ -65,6 +65,34 @@ impl Selection {
             selection_version: expected.next()?,
             files,
         })
+    }
+
+    /// Rebuild an immutable request from an independently verified version
+    /// chain. Reject noncanonical sets rather than correcting stored order.
+    pub fn rebuild(
+        manifest: &FileManifest,
+        selection_version: SelectionVersion,
+        files: &[FileId],
+    ) -> Result<Self, DomainError> {
+        let mut choice = Self::new(manifest, manifest.manifest_id(), files)?;
+        if choice.files() != files {
+            return Err(DomainError::InvalidSelection);
+        }
+        choice.selection_version = selection_version;
+        Ok(choice)
+    }
+
+    /// Full immutable layout required to check a priority reply.
+    pub fn manifest(&self) -> &FileManifest {
+        &self.manifest
+    }
+
+    /// Correlation key scoped to the owning execution.
+    pub fn key(&self) -> crate::SelectionKey {
+        crate::SelectionKey {
+            manifest_id: self.manifest_id(),
+            selection_version: self.selection_version,
+        }
     }
 
     /// Content identity to correlate with the backend observation.

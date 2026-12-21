@@ -8,6 +8,7 @@ mod phase;
 mod quarantine;
 mod rebuild;
 mod remove;
+mod selection;
 mod writers;
 
 use crate::{
@@ -21,6 +22,7 @@ pub use outcome::{CreateOutcome, CreateRejection, NonExecution, NonExecutionProo
 use phase::Phase;
 pub use quarantine::QuarantineAction;
 pub use remove::Removal;
+pub use selection::SelectionStatus;
 pub use writers::Writers;
 
 /// Immutable business inputs for a managed download.
@@ -69,6 +71,7 @@ pub struct Task {
     revision: Revision,
     phase: Phase,
     writers: Writers,
+    selection: Option<SelectionStatus>,
 }
 
 impl Task {
@@ -86,6 +89,7 @@ impl Task {
             revision: Revision::INITIAL,
             phase: Phase::Claimed(Desired::Run),
             writers: Writers::new(execution),
+            selection: None,
         }
     }
 

@@ -2,7 +2,7 @@
 
 use core::num::NonZeroU64;
 
-use crate::DomainError;
+use crate::{DomainError, ManifestId};
 
 /// Nonzero optimistic version scoped to one immutable content manifest.
 ///
@@ -33,10 +33,20 @@ impl SelectionVersion {
         self.0.get()
     }
 
-    pub(super) fn next(self) -> Result<Self, DomainError> {
+    pub(crate) fn next(self) -> Result<Self, DomainError> {
         self.0
             .checked_add(1)
             .map(Self)
             .ok_or(DomainError::VersionExhausted)
     }
+}
+
+/// Identifies an immutable choice within one execution. Always correlate
+/// with a binding and an action before accepting a priority observation.
+#[derive(Clone, Copy, Debug, Eq, PartialEq)]
+pub struct SelectionKey {
+    /// Identity of the content layout.
+    pub manifest_id: ManifestId,
+    /// Monotonic version of the requested set.
+    pub selection_version: SelectionVersion,
 }

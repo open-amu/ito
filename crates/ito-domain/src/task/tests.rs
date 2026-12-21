@@ -3,6 +3,7 @@
 mod control;
 mod intent;
 mod phase;
+mod selection;
 mod writers;
 
 use super::DomainError::{
