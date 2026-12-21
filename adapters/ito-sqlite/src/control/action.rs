@@ -25,7 +25,10 @@ pub(super) const GRANT: CommitCheck<Action> = CommitCheck {
         // The original worker never received this key, so no send was
         // possible. Only this process can prove that. A restart must inspect.
         if let Some(row) = unclaimed(db, *action)? {
-            row.not_applied(db, *action)?;
+            if let Some(attempt) = row.stop_attempt {
+                stop::resolve(db, action.binding, attempt, false)?;
+            }
+            row.set_state(db, *action, "unpublished", None)?;
         }
         Ok(())
     },

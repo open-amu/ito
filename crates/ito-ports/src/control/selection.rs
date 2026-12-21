@@ -32,6 +32,12 @@ pub trait SelectionControlStore: ControlStore {
         key: SelectionKey,
     ) -> Result<(Selection, Manifest, Vec<Payload>), StoreFailure>;
 
+    /// An identity mismatch while pinning the current choice proves non-send
+    /// only if no other worker has acquired a grant. Recheck the proposal,
+    /// ownership and absence of an outstanding call in the same transaction.
+    /// On conflict or an unknown commit reload the task before acting.
+    fn reject_unpinned(&self, history: History, proposal: Proposal) -> Result<(), StoreFailure>;
+
     /// Revalidate the pinned group and grant the unique send right in one
     /// transaction. Do not send if commit is uncertain. Dropping an unused
     /// lease relinquishes the pin, never the durable file claim.

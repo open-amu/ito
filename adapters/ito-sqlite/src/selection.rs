@@ -7,8 +7,11 @@ mod projection;
 mod read;
 mod validate;
 
+#[cfg(test)]
+mod tests;
+
 use crate::{SqliteStore, StoreError, commit, files, recovery};
-use ito_domain::{Desired, ExecutionId, Task};
+use ito_domain::{Desired, ExecutionId, SelectionStatus, Task};
 use ito_ports::{
     acceptance::{Admission, Receipt, Request},
     files::{PayloadLease, PayloadRoot, SelectionAdmission, SelectionInput, SelectionStore},
@@ -17,7 +20,7 @@ use ito_ports::{
 use rusqlite::Connection;
 
 pub(crate) use persist::persist;
-pub(crate) use projection::{confirm, invalidate, rebuild};
+pub(crate) use projection::{confirm, invalidate, rebuild, reject};
 pub(crate) use read::{check_replay, files};
 pub(crate) use validate::validate;
 
@@ -31,12 +34,18 @@ fn check_owner(db: &Connection, task: &Task, input: &SelectionInput) -> crate::R
     if task.desired() == Desired::Removed {
         return Err(StoreError::StalePlan);
     }
-    if let Some(status) = task.selection() {
-        let (previous, _, _) = files(db, input.binding(), status.key())?;
+    // The first rejection can leave no effective priorities. The original
+    // layout remains authoritative, but those files can be requested again.
+    let effective = task.selection().map(SelectionStatus::key);
+    if let Some(key) = effective.or(task.latest_selection()) {
+        let (previous, _, _) = files(db, input.binding(), key)?;
         if previous.manifest() != input.choice().manifest() {
             return Err(StoreError::StalePlan);
         }
-        if previous.files() == input.choice().files() && previous.key() != input.choice().key() {
+        if effective.is_some()
+            && previous.files() == input.choice().files()
+            && key != input.choice().key()
+        {
             return Err(StoreError::InvalidPlan);
         }
     }

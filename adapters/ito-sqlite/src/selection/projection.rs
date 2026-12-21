@@ -1,12 +1,18 @@
 //! Rebuild from the current head without scanning selections or prunable
-//! events. Commands and backend confirmations contribute different revisions.
+//! events. Commands, confirmations and rejections contribute different revisions.
 
 use crate::{Result, StoreError};
 use ito_domain::{
-    BindingId, ControlVersion, Desired, ManifestId, SelectionKey, SelectionStatus,
-    SelectionVersion, Task,
+    BindingId, ControlVersion, Desired, ManifestId, SelectionHistory, SelectionKey,
+    SelectionStatus, SelectionVersion, Task,
 };
-use rusqlite::{Connection, OptionalExtension};
+use ito_ports::store::SelectionRejection;
+use rusqlite::{Connection, OptionalExtension, params};
+
+fn optional_version(raw: Option<u64>) -> Result<Option<SelectionVersion>> {
+    raw.map(|value| SelectionVersion::new(value).ok_or(StoreError::Corrupt))
+        .transpose()
+}
 
 pub(crate) fn rebuild(
     db: &Connection,
@@ -27,7 +33,8 @@ pub(crate) fn rebuild(
         .ok_or(StoreError::Corrupt)?;
     let row = db
         .prepare_cached(
-            "SELECT manifest_id,binding_id,selection_version,confirmations,confirmed
+            "SELECT manifest_id,binding_id,selection_version,pending_version,confirmed_version,
+                    confirmations,rejections
         FROM selection_heads JOIN content_layouts USING(execution_id)
         WHERE execution_id=?1",
         )?
@@ -37,11 +44,14 @@ pub(crate) fn rebuild(
                 row.get(1)?,
                 row.get(2)?,
                 row.get(3)?,
-                row.get::<_, bool>(4)?,
+                row.get(4)?,
+                row.get(5)?,
+                row.get(6)?,
             ))
         })
         .optional()?;
-    let Some((manifest, writer, version, count, confirmed)) = row else {
+    let Some((manifest, writer, latest, pending, confirmed, confirmations, rejections)) = row
+    else {
         return if choices == 0 {
             Ok(task)
         } else {
@@ -49,7 +59,7 @@ pub(crate) fn rebuild(
         };
     };
     let binding_id = BindingId::new(writer).ok_or(StoreError::Corrupt)?;
-    if version != choices
+    if latest != choices
         || !task
             .writers()
             .bindings()
@@ -59,22 +69,28 @@ pub(crate) fn rebuild(
     }
     let key = SelectionKey {
         manifest_id: ManifestId::new(manifest).ok_or(StoreError::Corrupt)?,
-        selection_version: SelectionVersion::new(version).ok_or(StoreError::Corrupt)?,
+        selection_version: SelectionVersion::new(latest).ok_or(StoreError::Corrupt)?,
     };
-    let status = if confirmed {
-        SelectionStatus::Confirmed(key)
-    } else {
-        SelectionStatus::Pending(key)
-    };
-    task.rebuild_selection(status, count, verified_cycles)
+    let history = SelectionHistory::rebuild(
+        key,
+        optional_version(pending)?,
+        optional_version(confirmed)?,
+        confirmations,
+        rejections,
+    )
+    .map_err(|_| StoreError::Corrupt)?;
+    task.rebuild_selection(history, verified_cycles)
         .map_err(|_| StoreError::Corrupt)
 }
 
 pub(crate) fn invalidate(db: &Connection, task: &Task) -> Result<()> {
-    if let Some(SelectionStatus::Confirmed(key)) = task.selection()
+    // Restoring a pending change also invalidates the previous fallback.
+    // Otherwise the next rejection could republish an old observation.
+    if let Some(key) = task.confirmed_selection()
         && db.execute(
-            "UPDATE selection_heads SET confirmed=0
-            WHERE execution_id=?1 AND selection_version=?2 AND confirmed=1",
+            "UPDATE selection_heads
+             SET pending_version=coalesce(pending_version,confirmed_version),confirmed_version=NULL
+             WHERE execution_id=?1 AND confirmed_version=?2",
             [task.execution().id.get(), key.selection_version.get()],
         )? != 1
     {
@@ -86,9 +102,51 @@ pub(crate) fn invalidate(db: &Connection, task: &Task) -> Result<()> {
 pub(crate) fn confirm(db: &Connection, task: &Task, key: SelectionKey) -> Result<()> {
     if task.selection() != Some(SelectionStatus::Pending(key))
         || db.execute(
-            "UPDATE selection_heads SET confirmed=1,confirmations=confirmations+1
-            WHERE execution_id=?1 AND selection_version=?2 AND confirmed=0",
+            "UPDATE selection_heads SET confirmed_version=?2,pending_version=NULL,
+                                        confirmations=confirmations+1
+             WHERE execution_id=?1 AND pending_version=?2",
             [task.execution().id.get(), key.selection_version.get()],
+        )? != 1
+    {
+        return Err(StoreError::Corrupt);
+    }
+    Ok(())
+}
+
+pub(crate) fn reject(
+    db: &Connection,
+    task: &Task,
+    key: SelectionKey,
+    reason: SelectionRejection,
+) -> Result<()> {
+    if task.selection() != Some(SelectionStatus::Pending(key)) {
+        return Err(StoreError::Corrupt);
+    }
+    let execution = task.execution().id.get();
+    let rejected = key.selection_version.get();
+    let reason = match reason {
+        SelectionRejection::NotApplied => "not_applied",
+        SelectionRejection::PinFailed => "pin_failed",
+    };
+    // Only the matching terminal delivery can prove a refusal. A pin
+    // failure can follow any number of locally retired, unpublished keys.
+    let inserted = db.execute(
+        "INSERT INTO selection_rejections(execution_id,selection_version,issued_epoch,reason,control_id)
+         SELECT ?1,?2,m.store_epoch,?3,CASE WHEN ?3='not_applied' THEN a.control_id END
+         FROM content_layouts l JOIN store_meta m ON m.singleton=1
+         LEFT JOIN control_actions a ON a.control_id=(
+            SELECT max(control_id) FROM control_actions
+            WHERE execution_id=?1 AND kind='select' AND selection_version=?2 AND issued_epoch=m.store_epoch)
+         WHERE l.execution_id=?1 AND l.manifest_id=?4 AND (
+            (?3='pin_failed' AND (a.control_id IS NULL OR a.state='unpublished')) OR
+            (?3='not_applied' AND a.binding_id=l.binding_id AND a.state='not_applied'))",
+        params![execution, rejected, reason, key.manifest_id.get()],
+    )?;
+    if inserted != 1
+        || db.execute(
+            "UPDATE selection_heads SET pending_version=NULL,rejections=rejections+1
+         WHERE execution_id=?1 AND pending_version=?2",
+            [execution, rejected],
         )? != 1
     {
         return Err(StoreError::Corrupt);

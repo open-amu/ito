@@ -3,7 +3,7 @@
 
 use ito_contracts::Offline;
 use ito_domain::TaskId;
-use ito_ports::watch::{PAGE_ROWS, SNAPSHOT_ROWS, TaskRange};
+use ito_ports::watch::{PAGE_ROWS, Projection, SNAPSHOT_ROWS, TaskRange, WatchStore};
 
 use super::*;
 
@@ -28,6 +28,12 @@ fn a_history_over_budget_can_be_discovered_without_guessing_ids_or_dropping_tomb
         .submit(client.remove(maximum + 3, first, original.control_version()))
         .expect("remove");
     assert!(host.recovery(&Offline).release(first).expect("release"));
+    let snapshot = host
+        .store
+        .snapshot(scope, Filter::All)
+        .expect("last permitted row");
+    assert!(snapshot.rows.capacity() * size_of::<Projection>() <= 1024 * 1024);
+    drop(snapshot);
     let complete = view(&watch, client);
     assert_eq!(complete.rows().len(), usize::from(SNAPSHOT_ROWS));
     assert!(complete.rows()[0].released);

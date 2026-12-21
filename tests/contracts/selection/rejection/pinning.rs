@@ -1,0 +1,264 @@
+//! Permanent identity loss can retire an unsent choice. A transient error,
+//! changed intent or concurrent send grant never proves non-application.
+
+use super::*;
+use crate::interleaved::{Interleaved, SyncPoint};
+use ito_ports::{control::SelectionDriver, files::PayloadLease};
+use std::{cell::Cell, fs};
+
+fn three_files() -> Selection {
+    let manifest_id = ManifestId::new(82).expect("manifest");
+    let entries = [7, 11, 13].map(|number| LayoutEntry::Payload {
+        file_id: file(number),
+        bytes: 4,
+    });
+    let manifest = FileManifest::new(manifest_id, 4, &entries).expect("layout");
+    Selection::new(&manifest, manifest_id, &[file(7)]).expect("first choice")
+}
+
+#[test]
+fn a_missing_or_replaced_payload_retires_the_unsent_choice_and_keeps_its_claim() {
+    for changed in [false, true] {
+        for replaced in [false, true] {
+            let mut t = Trial::new();
+            let first = three_files();
+            let selection = if changed {
+                confirm(&t, 2, first.clone());
+                replace(&first, &[file(7), file(11)])
+            } else {
+                first
+            };
+            let fallback = t.snapshot().selection();
+            let request = t.request(3);
+            let input = t.input(selection.clone());
+            let receipt = t
+                .host
+                .files(&t.root)
+                .select(request, input.clone())
+                .expect("pending");
+            let pending = t.snapshot();
+            let (_, base, files) = t
+                .host
+                .store
+                .selection_files(t.host.history, t.binding, selection.key())
+                .expect("targets");
+            let damaged = files.last().expect("last selected member");
+            let path = t
+                ._dir
+                .path()
+                .join(base.name())
+                .join(&damaged.artifact.target.path);
+            fs::remove_file(&path).expect("remove");
+            if replaced {
+                fs::write(&path, b"unmanaged").expect("different object");
+            }
+            let before = t.db.totals();
+            let worker = t.host.controls(&t.driver);
+            assert_eq!(
+                worker.drive_selection(t.binding, &t.root),
+                Err(StoreFailure::Unauthorized.into())
+            );
+            let rejected = assert_rejected(&t, &pending, fallback);
+            assert_eq!(
+                t.db.totals(),
+                ito_contracts::Totals {
+                    events: before.events + 1,
+                    ..before
+                }
+            );
+            assert_eq!(t.driver.sends.get(), usize::from(changed));
+            assert_eq!(
+                t.driver.probe(damaged.file_id),
+                Err(StoreFailure::Unauthorized)
+            );
+            if changed {
+                assert_eq!(t.driver.probe(file(7)), Ok(()));
+            }
+            let targets = selection.files().len() as u64;
+            assert_eq!(t.counts(), (targets, targets, targets, u64::from(changed)));
+            assert_eq!(t.host.files(&t.root).select(request, input), Ok(receipt));
+            assert_idle(&t);
+            t.host.close();
+            t.host = t.db.reopen();
+            assert_eq!(t.snapshot(), rejected);
+            assert_idle(&t);
+            let next = replace(&selection, &[file(13)]);
+            let confirmed = confirm(&t, 4, next);
+            assert_eq!(t.counts(), (targets + 1, targets + 1, targets + 1, targets));
+            if replaced {
+                assert_eq!(fs::read(&path).expect("untouched"), b"unmanaged");
+            } else {
+                assert!(!path.try_exists().expect("not recreated"));
+            }
+            t.host
+                .service
+                .submit(
+                    t.client
+                        .remove(5, receipt.task, confirmed.control_version()),
+                )
+                .expect("remove");
+            assert_eq!(
+                t.host.controls(&t.driver).drive(t.binding),
+                Ok(Progress::Drained)
+            );
+            assert_eq!(t.host.files(&t.root).release(receipt.task), Ok(true));
+            assert_eq!(t.counts(), (targets + 1, targets + 1, 0, targets));
+        }
+    }
+}
+
+#[test]
+fn transient_pin_errors_and_a_different_root_leave_the_same_choice_eligible() {
+    let t = Trial::new();
+    let first = choice(&[file(7)]);
+    t.host
+        .files(&t.root)
+        .select(t.request(2), t.input(first.clone()))
+        .expect("pending");
+    let pending = t.snapshot();
+    let totals = t.db.totals();
+    let worker = t.host.controls(&t.driver);
+    let directory = tempfile::tempdir().expect("other directory");
+    let other = Root::register(directory.path(), t.host.history.profile).expect("other root");
+    assert_eq!(
+        worker.drive_selection(t.binding, &other),
+        Err(StoreFailure::Unauthorized.into())
+    );
+    assert_eq!(t.snapshot(), pending);
+    for failure in [StoreFailure::Busy, StoreFailure::Unavailable] {
+        let root = Interleaved {
+            root: &t.root,
+            interrupt: &|point| {
+                assert_eq!(point, SyncPoint::BeforePin);
+                Err(failure)
+            },
+        };
+        assert_eq!(
+            worker.drive_selection(t.binding, &root),
+            Err(failure.into())
+        );
+        assert_eq!(t.snapshot(), pending);
+        assert_eq!(t.db.totals(), totals);
+        assert_eq!(t.counts(), (1, 1, 1, 0));
+        assert_eq!(t.driver.sends.get(), 0);
+        assert_eq!(worker.drive(t.binding), Ok(Progress::SelectionRequired));
+    }
+    assert_eq!(
+        worker.drive_selection(t.binding, &t.root),
+        Ok(Progress::Applied)
+    );
+    assert_eq!(
+        t.snapshot().selection(),
+        Some(SelectionStatus::Confirmed(first.key()))
+    );
+    assert_eq!(t.driver.sends.get(), 1);
+}
+
+#[test]
+fn another_worker_can_win_the_send_grant_without_changing_the_revision_during_a_failed_pin() {
+    let t = Trial::new();
+    let first = choice(&[file(7)]);
+    t.host
+        .files(&t.root)
+        .select(t.request(2), t.input(first.clone()))
+        .expect("pending");
+    let pending = t.snapshot();
+    let totals = t.db.totals();
+    let proposal = Proposal::for_binding(&pending, t.binding).expect("can send");
+    let store = &t.host.store;
+    let history = t.host.history;
+    let (_, base, payloads) = store
+        .selection_files(history, t.binding, first.key())
+        .expect("group");
+    let lease = PayloadLease::acquire(&t.root, base, payloads).expect("winner pins");
+    let winner = Cell::new(None);
+    let root = Interleaved {
+        root: &t.root,
+        interrupt: &|point| {
+            assert_eq!(point, SyncPoint::BeforePin);
+            winner.set(Some(store.begin_selection(history, proposal, &lease)?));
+            Err(StoreFailure::Unauthorized)
+        },
+    };
+    let worker = t.host.controls(&t.driver);
+    assert_eq!(
+        worker.drive_selection(t.binding, &root),
+        Err(StoreFailure::StalePlan.into())
+    );
+    assert_eq!(t.snapshot(), pending);
+    assert_eq!(t.db.totals(), totals);
+    assert_eq!(
+        store
+            .control_snapshot(history, t.binding)
+            .expect("winner")
+            .pending,
+        Some(Pending::Dispatching)
+    );
+    assert_eq!(t.counts(), (1, 1, 1, 1));
+    assert_eq!(
+        worker.drive_selection(t.binding, &t.root),
+        Ok(Progress::Idle)
+    );
+    assert_eq!(t.driver.sends.get(), 0);
+    let action = winner.get().expect("issued");
+    let report = t.driver.select(action, &first, lease.into_handle());
+    assert_eq!(worker.observe(report), Ok(Progress::Applied));
+    assert_eq!(
+        t.snapshot().selection(),
+        Some(SelectionStatus::Confirmed(first.key()))
+    );
+    assert_eq!(t.snapshot().revision().get(), pending.revision().get() + 1);
+    assert_eq!(t.driver.sends.get(), 1);
+}
+
+#[test]
+fn changing_intent_during_a_failed_pin_invalidates_even_an_equivalent_proposal() {
+    let t = Trial::new();
+    let selection = choice(&[file(7)]);
+    let receipt = t
+        .host
+        .files(&t.root)
+        .select(t.request(2), t.input(selection.clone()))
+        .expect("pending");
+    let root = Interleaved {
+        root: &t.root,
+        interrupt: &|point| {
+            assert_eq!(point, SyncPoint::BeforePin);
+            let paused = t
+                .host
+                .service
+                .submit(t.client.pause(3, receipt.task, receipt.control_version))
+                .expect("pause intent");
+            t.host
+                .service
+                .submit(t.client.resume(4, receipt.task, paused.control_version))
+                .expect("resume intent");
+            Err(StoreFailure::Unauthorized)
+        },
+    };
+    let worker = t.host.controls(&t.driver);
+    assert_eq!(
+        worker.drive_selection(t.binding, &root),
+        Err(StoreFailure::StalePlan.into())
+    );
+    let current = t.snapshot();
+    assert_eq!(
+        current.selection(),
+        Some(SelectionStatus::Pending(selection.key()))
+    );
+    assert_eq!(current.revision().get(), receipt.revision.get() + 2);
+    assert_eq!(
+        current.control_version().get(),
+        receipt.control_version.get() + 2
+    );
+    assert_eq!(t.counts(), (1, 1, 1, 0));
+    assert_eq!(t.driver.sends.get(), 0);
+    assert_eq!(
+        worker.drive_selection(t.binding, &t.root),
+        Ok(Progress::Applied)
+    );
+    assert_eq!(
+        t.snapshot().selection(),
+        Some(SelectionStatus::Confirmed(selection.key()))
+    );
+}

@@ -25,7 +25,8 @@ pub const PAGE_ROWS: u16 = 4096;
 
 /// One immutable materialization or client replica. A complete view can
 /// span several pages but never more than 1 MiB of public row data.
-pub const SNAPSHOT_ROWS: u16 = 16_384;
+pub const SNAPSHOT_ROWS: u16 = (1024 * 1024 / size_of::<Projection>()) as u16;
+const _: () = assert!(SNAPSHOT_ROWS > PAGE_ROWS);
 const _: () = assert!(SNAPSHOT_ROWS as usize * size_of::<Projection>() <= 1024 * 1024);
 
 /// One scan bounds rows examined, including invisible events.

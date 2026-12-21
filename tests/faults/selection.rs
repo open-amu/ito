@@ -1,17 +1,19 @@
-//! Kill the issuing host after its select reached an independent writer.
-//! Recovery must inspect that exact action without reacquiring a send right.
+//! Kill the issuing host before or after a refusal. Recovery must inspect
+//! only unresolved actions and never reacquire a send right for a refusal.
 #![cfg(any(target_os = "linux", target_os = "macos"))]
 
 #[path = "selection/driver.rs"]
 mod driver;
 #[path = "selection/process.rs"]
 mod process;
+#[path = "selection/rejection.rs"]
+mod rejection;
 
 use driver::{Driver, ENABLED};
-use ito_contracts::{Database, Totals};
+use ito_contracts::{Client, Database, Host, Totals};
 use ito_domain::{
     Binding, BindingId, FileId, FileManifest, LayoutEntry, ManifestId, RequestId, Selection,
-    SelectionKey, SelectionStatus,
+    SelectionKey, SelectionStatus, Task,
 };
 use ito_fs::Root;
 use ito_ports::{
@@ -88,6 +90,37 @@ fn assert_single_action(db: &Database, action: Action, expected: &str) {
     assert_eq!(observed, (1, 1, 1));
 }
 
+fn bind(host: &Host, client: Client, root: &Root, driver: &Driver) -> Binding {
+    let base = Target {
+        path: "edge".into(),
+        kind: FileKind::Boundary,
+    };
+    let created = host
+        .files(root)
+        .create(client.create(1, 2, 3), &[base])
+        .expect("base");
+    let attempt = host
+        .delivery(driver)
+        .dispatch_files(created.task, root)
+        .expect("writer");
+    Binding {
+        attempt,
+        id: BindingId::new(9).expect("binding"),
+    }
+}
+
+fn request(client: Client, current: &Task, number: u64) -> Request {
+    Request {
+        scope: client.scope,
+        window: client.window,
+        command: Command::Select(Select {
+            request: RequestId::new(number).expect("request"),
+            task: current.execution().task,
+            expected: current.control_version(),
+        }),
+    }
+}
+
 #[test]
 fn killing_the_issuer_after_select_allows_only_inspection_of_the_original_action() {
     if process::is_issuer() {
@@ -100,33 +133,10 @@ fn killing_the_issuer_after_select_allows_only_inspection_of_the_original_action
     let history = host.history;
     let dir = tempfile::tempdir().expect("managed directory");
     let root = Root::register(dir.path(), history.profile).expect("root");
-    let base = Target {
-        path: "edge".into(),
-        kind: FileKind::Boundary,
-    };
-    let created = host
-        .files(&root)
-        .create(client.create(1, 2, 3), &[base])
-        .expect("base");
-    let task = created.task;
     let driver = Driver::new(host.session);
-    let attempt = host
-        .delivery(&driver)
-        .dispatch_files(task, &root)
-        .expect("writer");
-    let binding = Binding {
-        attempt,
-        id: BindingId::new(9).expect("binding"),
-    };
-    let request = Request {
-        scope: client.scope,
-        window: client.window,
-        command: Command::Select(Select {
-            request: RequestId::new(2).expect("request"),
-            task,
-            expected: created.control_version,
-        }),
-    };
+    let binding = bind(&host, client, &root, &driver);
+    let task = binding.attempt.execution.task;
+    let request = request(client, &host.snapshot(client.scope, task), 2);
     let input = SelectionInput::new(binding, choice()).expect("selection");
     let key = input.choice().key();
     let receipt = host

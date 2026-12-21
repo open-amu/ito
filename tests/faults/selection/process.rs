@@ -1,5 +1,5 @@
-//! The issuer blocks inside its first driver call. The parent owns the
-//! single reply pipe, uses a deadline only for hangs, and reaps every child.
+//! Stop the issuer inside the driver call or after its rejection commits.
+//! The parent owns both pipes, bounds the wait and reaps every child.
 
 use std::{
     env,
@@ -16,7 +16,10 @@ use ito_contracts::{Host, fake};
 use ito_domain::{Selection, Session, TaskId};
 use ito_fs::{PayloadHandle, Root};
 use ito_ports::{
-    control::{Action, ActionKind, ControlDriver, Report, SelectionDriver, StopPageRequest},
+    control::{
+        Action, ActionKind, ControlDriver, Outcome, Progress, Report, SelectionDriver,
+        StopPageRequest,
+    },
     delivery::DeliveryStore,
     session::DriverSession,
 };
@@ -47,7 +50,13 @@ pub(super) fn issue() {
     let result = host
         .controls(&Sender(host.session))
         .drive_selection(binding, &root);
-    panic!("issuer escaped the pending call: {result:?}");
+    assert_eq!(result, Ok(Progress::NotApplied));
+    // Keep the host and SQLite writer open so the kill cannot degenerate
+    // into a clean shutdown after the parent has seen the durable result.
+    println!("REJECTED");
+    io::stdout().flush().expect("committed rejection");
+    let _ = io::stdin().read_exact(&mut [0]);
+    panic!("issuer must be killed after acknowledging rejection");
 }
 
 pub(super) fn frame(action: Action, enabled: &[bool]) -> String {
@@ -98,55 +107,87 @@ impl SelectionDriver<PayloadHandle> for Sender {
             .expect("priorities");
         println!("\n{}", frame(action, &priorities));
         io::stdout().flush().expect("outbound selection");
-        let _reply = io::stdin().read_exact(&mut [0]);
-        drop(pins);
-        panic!("the parent must kill this process before replying")
+        let mut reply = [0];
+        io::stdin().read_exact(&mut reply).expect("writer reply");
+        assert_eq!(reply, *b"N");
+        pins.close().expect("declined handles");
+        Report {
+            action,
+            outcome: Outcome::NotApplied,
+        }
     }
 }
 
-pub(super) struct Issuer(Child);
+pub(super) struct Issuer {
+    child: Child,
+    messages: mpsc::Receiver<String>,
+    reader: Option<thread::JoinHandle<()>>,
+}
 
 impl Issuer {
+    fn message(&self) -> String {
+        self.messages
+            .recv_timeout(Duration::from_secs(15))
+            .expect("issuer synchronization point")
+    }
+
+    pub(super) fn reject(&mut self) {
+        self.child
+            .stdin
+            .as_mut()
+            .expect("writer pipe")
+            .write_all(b"N")
+            .expect("refusal");
+        assert_eq!(self.message(), "REJECTED");
+    }
+
     pub(super) fn kill(mut self) {
-        assert!(self.0.try_wait().expect("running issuer").is_none());
-        self.0.kill().expect("kill issuer");
-        assert_eq!(self.0.wait().expect("reap issuer").signal(), Some(9));
+        assert!(self.child.try_wait().expect("running issuer").is_none());
+        self.child.kill().expect("kill issuer");
+        assert_eq!(self.child.wait().expect("reap issuer").signal(), Some(9));
+        self.reader
+            .take()
+            .expect("reader")
+            .join()
+            .expect("reader exit");
     }
 }
 
 impl Drop for Issuer {
     fn drop(&mut self) {
-        let _ = self.0.kill();
-        let _ = self.0.wait();
+        let _ = self.child.kill();
+        let _ = self.child.wait();
+        if let Some(reader) = self.reader.take() {
+            let _ = reader.join();
+        }
     }
 }
 
 pub(super) fn intercept(db: &Path, directory: &Path, task: TaskId) -> (Issuer, String) {
-    let mut issuer = Issuer(
-        Command::new(env::current_exe().expect("test executable"))
-            .args(["--exact", TEST, "--nocapture"])
-            .env(DATABASE, db)
-            .env(DIRECTORY, directory)
-            .env(TASK, task.get().to_string())
-            .stdin(Stdio::piped())
-            .stdout(Stdio::piped())
-            .spawn()
-            .expect("isolated host"),
-    );
-    let output = issuer.0.stdout.take().expect("outbound pipe");
-    let (send, receive) = mpsc::sync_channel(1);
+    let mut child = Command::new(env::current_exe().expect("test executable"))
+        .args(["--exact", TEST, "--nocapture"])
+        .env(DATABASE, db)
+        .env(DIRECTORY, directory)
+        .env(TASK, task.get().to_string())
+        .stdin(Stdio::piped())
+        .stdout(Stdio::piped())
+        .spawn()
+        .expect("isolated host");
+    let output = child.stdout.take().expect("outbound pipe");
+    let (send, messages) = mpsc::sync_channel(2);
     let reader = thread::spawn(move || {
         for line in BufReader::new(output).lines() {
             let line = line.expect("issuer output");
-            if line.starts_with("SELECT ") {
-                send.send(line).expect("parent");
-                return;
+            if line.starts_with("SELECT ") || line == "REJECTED" {
+                send.try_send(line).expect("at most two issuer frames");
             }
         }
     });
-    let message = receive
-        .recv_timeout(Duration::from_secs(15))
-        .expect("selection sent");
-    reader.join().expect("pipe reader");
+    let issuer = Issuer {
+        child,
+        messages,
+        reader: Some(reader),
+    };
+    let message = issuer.message();
     (issuer, message)
 }

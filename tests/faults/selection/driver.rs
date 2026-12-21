@@ -6,13 +6,16 @@ use std::{
     num::NonZeroU64,
 };
 
-use ito_domain::{CreateAttempt, Download, Selection, Session};
+use ito_domain::{CreateAttempt, Download, FileId, Selection, SelectionKey, Session};
 use ito_fs::{PayloadHandle, WriteHandle};
 use ito_ports::{
-    control::{Action, ControlDriver, Outcome, Report, SelectionDriver, StopPageRequest},
+    control::{
+        Action, ActionKind, ControlDriver, Outcome, Report, SelectionDriver, StopPageRequest,
+    },
     delivery::{CreateDriver, CreateEvidence, InventoryRetry},
     files::{ManagedDriver, Manifest},
     session::DriverSession,
+    store::StoreFailure,
 };
 
 // Driver slot order differs from file ID order and includes padding.
@@ -22,6 +25,7 @@ pub(super) struct Driver {
     session: Session,
     owner: RefCell<Option<WriteHandle>>,
     applied: Cell<Option<Action>>,
+    expected: Cell<Option<SelectionKey>>,
     inspections: Cell<usize>,
 }
 
@@ -31,12 +35,16 @@ impl Driver {
             session,
             owner: RefCell::default(),
             applied: Cell::default(),
+            expected: Cell::default(),
             inspections: Cell::default(),
         }
     }
 
     pub(super) fn apply(&self, action: Action, handle: PayloadHandle) {
-        assert!(self.applied.get().is_none());
+        if let Some(previous) = self.applied.get() {
+            assert_ne!(previous.kind, action.kind);
+            assert_ne!(previous.id, action.id);
+        }
         self.owner
             .borrow_mut()
             .as_mut()
@@ -48,6 +56,18 @@ impl Driver {
 
     pub(super) fn inspections(&self) -> usize {
         self.inspections.get()
+    }
+
+    pub(super) fn expect_selection(&self, key: SelectionKey) {
+        assert!(self.expected.replace(Some(key)).is_none());
+    }
+
+    pub(super) fn probe(&self, file_id: FileId) -> Result<(), StoreFailure> {
+        self.owner
+            .borrow_mut()
+            .as_mut()
+            .expect("live owner")
+            .write_payload(file_id, &[])
     }
 
     pub(super) fn close(self) {
@@ -118,7 +138,16 @@ impl ControlDriver for Driver {
 }
 
 impl SelectionDriver<PayloadHandle> for Driver {
-    fn select(&self, _: Action, _: &Selection, _: PayloadHandle) -> Report {
-        panic!("replayed a selection after its issuer died")
+    fn select(&self, action: Action, choice: &Selection, pins: PayloadHandle) -> Report {
+        // Only a new user command can authorize the surviving receiver to
+        // install another group. Inspections cannot manufacture this right.
+        assert_eq!(self.expected.take(), Some(choice.key()), "unexpected send");
+        assert_eq!(action.kind, ActionKind::Select(choice.key()));
+        self.apply(action, pins);
+        let enabled = choice.priorities(choice.manifest()).expect("priorities");
+        Report {
+            action,
+            outcome: Outcome::Selected { enabled },
+        }
     }
 }

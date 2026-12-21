@@ -225,6 +225,7 @@ fn a_suppressed_selection_event_rolls_back_the_entire_group_and_receipt() -> Res
             "selections",
             "selection_members",
             "selection_heads",
+            "selection_rejections",
             "payloads",
             "payload_claims",
         ] {

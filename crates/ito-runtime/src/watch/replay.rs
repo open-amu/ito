@@ -156,7 +156,13 @@ impl View {
                         self.rows[index] = change.clone();
                     }
                 }
-                Err(index) => self.rows.insert(index, change.clone()),
+                Err(index) => {
+                    let maximum = usize::from(SNAPSHOT_ROWS);
+                    if self.rows.len() == self.rows.capacity() && self.rows.len() > maximum / 2 {
+                        self.rows.reserve_exact(maximum - self.rows.len());
+                    }
+                    self.rows.insert(index, change.clone());
+                }
             }
         }
         self.cursor = batch.next;

@@ -26,6 +26,9 @@ pub(super) fn effects(
         )?),
         Write::RestoreHold => crate::selection::invalidate(db, previous),
         Write::SelectionConfirmed(_, key) => crate::selection::confirm(db, previous, *key),
+        Write::SelectionRejected(_, key, reason) => {
+            crate::selection::reject(db, previous, *key, *reason)
+        }
         Write::Select(..)
         | Write::Release
         | Write::Pause(_)

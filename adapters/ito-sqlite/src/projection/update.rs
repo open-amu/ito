@@ -36,6 +36,7 @@ impl Change {
             }
             Write::Select(..)
             | Write::SelectionConfirmed(..)
+            | Write::SelectionRejected(..)
             | Write::Create(_)
             | Write::Remove(..)
             | Write::Bind(_)

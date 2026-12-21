@@ -64,6 +64,16 @@ impl Claim {
     }
 }
 
+/// Proof that a choice could not have changed the effective payload set.
+/// Each case requires a different check inside the storage transaction.
+#[derive(Clone, Copy, Debug, Eq, PartialEq)]
+pub enum SelectionRejection {
+    /// The matching driver action completed without side effects.
+    NotApplied,
+    /// The verified group no longer matches and no worker has a send grant.
+    PinFailed,
+}
+
 /// Writes required in the same transaction as the task projection and its
 /// revision event. Only a verified terminal release can drop a claim.
 #[derive(Clone, Debug, Eq, PartialEq)]
@@ -74,6 +84,8 @@ pub enum Write {
     Select(RequestId, Selection),
     /// Record a correlated effective priority vector with its selection key.
     SelectionConfirmed(Binding, SelectionKey),
+    /// Retire this request without discarding its membership or receipt.
+    SelectionRejected(Binding, SelectionKey, SelectionRejection),
     /// Revoke create eligibility and persist the pause request.
     Pause(RequestId),
     /// Advance run intent without resetting the current delivery.
@@ -130,6 +142,7 @@ impl Write {
             | Self::RestoreVerified
             | Self::Select(..)
             | Self::SelectionConfirmed(..)
+            | Self::SelectionRejected(..)
             | Self::ObservedPause(..)
             | Self::Release
             | Self::Create(_)
@@ -163,6 +176,7 @@ impl Write {
             | Self::RestoreVerified
             | Self::Select(..)
             | Self::SelectionConfirmed(..)
+            | Self::SelectionRejected(..)
             | Self::ObservedPause(..)
             | Self::Release
             | Self::Create(_)

@@ -35,11 +35,11 @@ fn log() -> Result<(tempfile::TempDir, Connection, Scope)> {
          INSERT INTO operations VALUES(1,1,1,'create');
          UPDATE event_cursor SET high_water=6,retained_after=2;
          INSERT INTO events(seq,task_id,revision,control_version,kind,desired,creation,frozen,
-                            manifest_id,selection_version,selection_status)
-         VALUES (3,1,3,1,'bound','run','bound',0,NULL,NULL,NULL),
-                (4,1,4,2,'select','run','bound',0,42,1,'pending'),
-                (5,1,5,2,'selection_confirmed','run','bound',0,42,1,'confirmed'),
-                (6,1,6,3,'select','run','bound',0,42,2,'pending');",
+                            manifest_id,selection_version,selection_status,latest_selection_version)
+         VALUES (3,1,3,1,'bound','run','bound',0,NULL,NULL,NULL,NULL),
+                (4,1,4,2,'select','run','bound',0,42,1,'pending',1),
+                (5,1,5,2,'selection_confirmed','run','bound',0,42,1,'confirmed',1),
+                (6,1,6,3,'select','run','bound',0,42,2,'pending',2);",
     )?;
     Ok((directory, db, scope))
 }
@@ -79,6 +79,9 @@ fn an_incomplete_or_mislabeled_selection_cannot_enter_history() -> Result<()> {
     let (_directory, db, scope) = log()?;
     for patch in [
         "manifest_id=NULL",
+        "latest_selection_version=NULL",
+        "rejected_version=1",
+        "kind='selection_rejected'",
         "selection_version=NULL",
         "selection_version=2",
         "selection_status=NULL",

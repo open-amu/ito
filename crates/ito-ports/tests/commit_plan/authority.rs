@@ -18,6 +18,7 @@ fn check(plan: &CommitPlan, allowed: &[WriteAuthority], lookup: Option<CreateAtt
         Delivery,
         Inventory,
         ControlReply,
+        SelectionPreparation,
         BackupActivation,
         RestoreSurvey,
         Release,
@@ -99,7 +100,19 @@ fn selection_and_readback_require_distinct_authorities() -> Result<(), DomainErr
     let readback = choice.confirm(&manifest, choice.selection_version(), &[true])?;
     let confirmed = CommitPlan::selection_confirmed(select.next(), binding, &readback)?
         .expect("first confirmation");
-    for (plan, authority) in [(select, Acceptance), (confirmed, ControlReply)] {
+    let rejection = |reason| {
+        CommitPlan::selection_rejected(select.next(), binding, choice.key(), reason)
+            .expect("matching writer")
+            .expect("pending")
+    };
+    let refused = rejection(ito_ports::store::SelectionRejection::NotApplied);
+    let unpinned = rejection(ito_ports::store::SelectionRejection::PinFailed);
+    for (plan, authority) in [
+        (select, Acceptance),
+        (confirmed, ControlReply),
+        (refused, ControlReply),
+        (unpinned, SelectionPreparation),
+    ] {
         check(&plan, &[authority], None);
         assert_eq!(plan.stop_targets().count(), 0);
         assert_eq!(plan.reconciliation_keys().count(), 0);

@@ -22,7 +22,9 @@ where
     /// selection after restart. Recheck the projection after each step.
     /// Only [Self::drive] can send a new pause, resume or stop.
     /// The driver owns the handle after dispatch. On any uncertain result use
-    /// inspection only. On [WorkerError::SelectionReportTooLarge] correct
+    /// inspection only. If payload identity verification fails before a send,
+    /// reload the projection. The store can reject the choice only while this
+    /// proposal is still eligible. On [WorkerError::SelectionReportTooLarge] correct
     /// the readback before retrying the inspection.
     pub fn drive_selection<F: PayloadRoot>(
         &self,
@@ -62,7 +64,16 @@ where
         if base.root != root.identity()? {
             return Err(StoreFailure::Unauthorized.into());
         }
-        let lease = PayloadLease::acquire(root, base, payloads)?;
+        let lease = match PayloadLease::acquire(root, base, payloads) {
+            Ok(lease) => lease,
+            // Scope and root are already verified. Busy and transient I/O
+            // failures leave the choice untouched for a later attempt.
+            Err(StoreFailure::Unauthorized) => {
+                self.store.reject_unpinned(self.history, proposal)?;
+                return Err(StoreFailure::Unauthorized.into());
+            }
+            Err(error) => return Err(error.into()),
+        };
         let action = self.store.begin_selection(self.history, proposal, &lease)?;
         self.finish(
             action,

@@ -1,0 +1,129 @@
+//! Rebuild the current choice without retaining individual control replies.
+//! A restore may reopen one confirmed choice or invalidate a pending fallback.
+
+use super::{Creation, DomainError, Head, SelectionKey, SelectionVersion, Stage, Task};
+use crate::{CreateOutcome, Desired, Revision};
+
+/// Bounded reconstruction facts. Storage must independently verify the
+/// command chain, manifest and binding before rebuilding a task.
+///
+/// ```
+/// use ito_domain::{SelectionHistory, SelectionKey};
+/// fn accepted(key: SelectionKey) -> SelectionHistory {
+///     SelectionHistory::rebuild(key, None, Some(key.selection_version), 1, 0).expect("first choice")
+/// }
+/// ```
+///
+/// ```compile_fail
+/// use ito_domain::{SelectionHistory, SelectionKey};
+/// fn accepted(key: SelectionKey) -> SelectionHistory {
+///     SelectionHistory::rebuild(key, None, Some(key.selection_version), 1, 0).expect("first choice")
+/// }
+/// fn forge(history: &mut SelectionHistory) { history.observations = 0; }
+/// ```
+#[derive(Clone, Debug, Eq, PartialEq)]
+pub struct SelectionHistory {
+    head: Head,
+    observations: u64,
+    required_holds: u64,
+}
+
+impl SelectionHistory {
+    /// Validate the request high-water mark, current priorities and cumulative
+    /// replies. Count every recheck after restore, even on an older version.
+    /// [`Task::rebuild_selection`] also checks the available restore cycles.
+    pub fn rebuild(
+        latest: SelectionKey,
+        pending: Option<SelectionVersion>,
+        confirmed: Option<SelectionVersion>,
+        confirmations: u64,
+        rejections: u64,
+    ) -> Result<Self, DomainError> {
+        let invalid = DomainError::InvalidSelection;
+        let high = latest.selection_version.get();
+        let observations = confirmations.checked_add(rejections).ok_or(invalid)?;
+        // A refusal closes one version permanently. Each confirmation beyond
+        // the other settled versions required a restore to reopen a choice.
+        let settled = high - u64::from(pending.is_some());
+        let successes = settled.checked_sub(rejections).ok_or(invalid)?;
+        let reopened = confirmations.checked_sub(successes).ok_or(invalid)?;
+        match (pending, confirmed) {
+            (_, Some(active)) => {
+                if successes == 0
+                    || successes > active.get()
+                    || active.get() > high
+                    || pending.is_some_and(|v| v.get() != high || active.get() >= high)
+                {
+                    return Err(invalid);
+                }
+            }
+            (Some(open), None) => {
+                // Older choices can only reappear after a restore. Every
+                // subsequent version must have been refused.
+                if open.get() > high
+                    || successes >= open.get()
+                    || (open.get() < high && reopened == 0)
+                {
+                    return Err(invalid);
+                }
+            }
+            (None, None) if rejections == 0 => return Err(invalid),
+            (None, None) => {}
+        }
+        // A hold taken during replacement can erase the prior confirmation
+        // without reopening it. The outstanding request already took its place.
+        let lost_fallback = successes != 0 && confirmed.is_none();
+        let stage = match pending {
+            Some(version) => Stage::Pending {
+                version,
+                previous: confirmed,
+            },
+            None => Stage::Settled(confirmed),
+        };
+        Ok(Self {
+            head: Head { latest, stage },
+            observations,
+            required_holds: reopened.max(u64::from(lost_fallback)),
+        })
+    }
+}
+
+impl Task {
+    /// Apply validated selection history after rebuilding intent and progress.
+    /// Commands already advanced both versions. Each observed outcome adds
+    /// one revision, including refusals and post-restore rechecks.
+    pub fn rebuild_selection(
+        mut self,
+        history: SelectionHistory,
+        verified_cycles: u64,
+    ) -> Result<Self, DomainError> {
+        let head = history.head;
+        let held = self.frozen_after_restore();
+        let unverified = held && matches!(head.stage, Stage::Pending { .. });
+        let bound = matches!(
+            self.creation(),
+            Creation::Bound(..)
+                | Creation::Quarantined {
+                    recorded: CreateOutcome::Bound(_),
+                    ..
+                }
+        );
+        let commands = self.control_version.get() - u64::from(self.desired() != Desired::Run);
+        if self.selection.is_some()
+            || !bound
+            || head.latest.selection_version.get() >= commands
+            || history.required_holds.saturating_sub(u64::from(unverified)) > verified_cycles
+            || (held && head.confirmed().is_some())
+        {
+            return Err(DomainError::InvalidSelection);
+        }
+        self.revision = self
+            .revision
+            .get()
+            .checked_add(history.observations)
+            .and_then(Revision::new)
+            .ok_or(DomainError::VersionExhausted)?;
+        self.selection = Some(head);
+        Ok(self)
+    }
+}

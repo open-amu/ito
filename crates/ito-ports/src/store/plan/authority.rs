@@ -16,6 +16,8 @@ pub enum WriteAuthority {
     Inventory,
     /// A reply to a pending control for this binding lifetime.
     ControlReply,
+    /// Failure to pin a selection before any control sender acquired it.
+    SelectionPreparation,
     /// The transaction activating a backup under a fresh store epoch.
     BackupActivation,
     /// Independent verification of the entire restored profile.
@@ -53,7 +55,12 @@ impl Write {
                 observed: CreateOutcome::NotApplied(_),
                 ..
             } => authority == A::Inventory,
-            Self::SelectionConfirmed(..) | Self::ObservedPause(..) => authority == A::ControlReply,
+            Self::SelectionRejected(_, _, crate::store::SelectionRejection::PinFailed) => {
+                authority == A::SelectionPreparation
+            }
+            Self::SelectionRejected(_, _, crate::store::SelectionRejection::NotApplied)
+            | Self::SelectionConfirmed(..)
+            | Self::ObservedPause(..) => authority == A::ControlReply,
             Self::RestoreHold => authority == A::BackupActivation,
             Self::RestoreVerified => authority == A::RestoreSurvey,
             Self::Release => authority == A::Release,

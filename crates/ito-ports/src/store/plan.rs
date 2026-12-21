@@ -85,6 +85,7 @@ impl CommitPlan {
             | Write::RestoreVerified
             | Write::Select(..)
             | Write::SelectionConfirmed(..)
+            | Write::SelectionRejected(..)
             | Write::ObservedPause(..)
             | Write::Release => &[],
         };
@@ -128,6 +129,7 @@ impl CommitPlan {
             | Write::RestoreVerified
             | Write::Select(..)
             | Write::SelectionConfirmed(..)
+            | Write::SelectionRejected(..)
             | Write::ObservedPause(..)
             | Write::Release => None,
         };

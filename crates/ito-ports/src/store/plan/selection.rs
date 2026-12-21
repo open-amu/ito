@@ -20,6 +20,23 @@ impl CommitPlan {
         ))
     }
 
+    /// Reject only the pending version on authoritative non-execution.
+    /// Storage must recheck the delivery or the absence of any send grant.
+    pub fn selection_rejected(
+        current: &Task,
+        binding: Binding,
+        key: ito_domain::SelectionKey,
+        reason: crate::store::SelectionRejection,
+    ) -> Result<Option<Self>, DomainError> {
+        Ok(current.reject_selection(binding, key)?.map(|next| {
+            Self::update(
+                current,
+                next,
+                Write::SelectionRejected(binding, key, reason),
+            )
+        }))
+    }
+
     /// Only a control transaction matching the original action may apply this
     /// observation. Retire a late reply without changing a newer projection.
     pub fn selection_confirmed(

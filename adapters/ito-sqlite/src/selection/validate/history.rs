@@ -1,0 +1,56 @@
+//! A command survives rejection, but only a current readback can authorize
+//! its priorities. Old readbacks explain history without granting a fallback.
+
+use crate::{Result, StoreError};
+use rusqlite::Connection;
+
+pub(super) fn validate(db: &Connection) -> Result<()> {
+    for query in [
+        // Every earlier key for this version and epoch must be unpublished.
+        // Only the terminal action named by the rejection proves a refusal.
+        "SELECT 1 FROM selection_rejections r
+         JOIN selection_heads h USING(execution_id)
+         JOIN content_layouts l USING(execution_id)
+         LEFT JOIN control_actions a ON a.control_id=r.control_id
+         WHERE r.selection_version=h.pending_version OR r.selection_version=h.confirmed_version
+            OR r.issued_epoch>(SELECT store_epoch FROM store_meta WHERE singleton=1)
+            OR (r.reason='not_applied' AND (
+                a.control_id IS NULL OR a.kind!='select' OR a.state!='not_applied'
+                OR a.execution_id!=r.execution_id OR a.binding_id!=l.binding_id
+                OR a.issued_epoch!=r.issued_epoch OR a.selection_version!=r.selection_version
+                OR a.manifest_id!=l.manifest_id))
+            OR EXISTS (SELECT 1 FROM control_actions x
+                WHERE x.kind='select' AND x.execution_id=r.execution_id
+                  AND x.selection_version=r.selection_version AND x.issued_epoch>=r.issued_epoch
+                  AND (x.issued_epoch>r.issued_epoch OR x.control_id>r.control_id
+                       OR (x.control_id IS NOT r.control_id AND x.state!='unpublished')))",
+        // Every superseded version was confirmed or rejected. A pending
+        // version below the watermark is a restored prior confirmation.
+        "SELECT 1 FROM selections s JOIN selection_heads h USING(execution_id)
+         JOIN content_layouts l USING(execution_id)
+         LEFT JOIN selection_rejections r ON r.execution_id=s.execution_id
+            AND r.selection_version=s.selection_version
+         WHERE r.execution_id IS NULL
+           AND (s.selection_version IS NOT h.pending_version OR s.selection_version<h.selection_version)
+           AND (s.selection_version>h.pending_version OR s.selection_version>h.confirmed_version
+             OR (s.selection_version=h.selection_version AND h.confirmed_version IS NOT s.selection_version)
+             OR NOT EXISTS (SELECT 1 FROM control_actions a WHERE a.execution_id=l.execution_id
+                AND a.kind='select' AND a.state='applied' AND a.selection_version=s.selection_version
+                AND a.binding_id=l.binding_id))",
+        // A pending reply after removal or quarantine may be recorded as
+        // applied while leaving the task unchanged. Do not count that reply
+        // as the previous effective set. Released tombstones never reactivate.
+        "SELECT 1 FROM selection_heads h JOIN content_layouts l USING(execution_id)
+         JOIN executions x USING(execution_id) JOIN tasks t USING(task_id)
+         WHERE t.released=0 AND h.confirmed_version IS NOT (
+            SELECT max(a.selection_version) FROM control_actions a
+            WHERE a.execution_id=l.execution_id AND a.kind='select' AND a.state='applied'
+              AND a.binding_id=l.binding_id AND a.selection_version IS NOT h.pending_version
+              AND a.issued_epoch=(SELECT store_epoch FROM store_meta WHERE singleton=1))",
+    ] {
+        if db.prepare(query)?.exists([])? {
+            return Err(StoreError::Corrupt);
+        }
+    }
+    Ok(())
+}

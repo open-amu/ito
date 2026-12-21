@@ -157,7 +157,7 @@ fn an_unpublished_key_is_retired_before_the_next_snapshot_even_when_cleanup_need
 
         profile.blocked.store(false, Ordering::Release);
         assert_eq!(profile.snapshot(), Ok(None));
-        assert_eq!(profile.first_delivery()?, "not_applied");
+        assert_eq!(profile.first_delivery()?, "unpublished");
         if stop {
             let ready: bool = profile.inspector.query_row(
                 "SELECT state='ready' AND result IS NULL FROM outbox WHERE kind='stop'",
@@ -174,7 +174,7 @@ fn an_unpublished_key_is_retired_before_the_next_snapshot_even_when_cleanup_need
         assert_eq!(fresh.id.get(), 2);
         assert_eq!(profile.snapshot(), Ok(Some(Pending::Dispatching)));
         assert_eq!(count(&profile.inspector, "control_actions"), 2);
-        assert_eq!(profile.first_delivery()?, "not_applied");
+        assert_eq!(profile.first_delivery()?, "unpublished");
         profile.store.close()?;
     }
     Ok(())
@@ -188,7 +188,7 @@ fn losing_the_cleanup_commit_reply_cannot_retire_the_next_workers_key() -> Resul
         profile.blocked.store(false, Ordering::Release);
         profile.lose_commit.store(true, Ordering::Release);
         assert_eq!(profile.grant(), Err(StoreFailure::Unavailable));
-        assert_eq!(profile.first_delivery()?, "not_applied");
+        assert_eq!(profile.first_delivery()?, "unpublished");
         assert_eq!(count(&profile.inspector, "control_actions"), 1);
         profile.blocked.store(false, Ordering::Release);
         assert_eq!(profile.grant().expect("fresh grant").id.get(), 2);

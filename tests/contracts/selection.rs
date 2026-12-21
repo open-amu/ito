@@ -8,10 +8,14 @@ mod admission;
 mod driver;
 #[path = "selection/handoff.rs"]
 mod handoff;
+#[path = "selection/interleaved.rs"]
+mod interleaved;
 #[path = "selection/ordering.rs"]
 mod ordering;
 #[path = "selection/recovery.rs"]
 mod recovery;
+#[path = "selection/rejection.rs"]
+mod rejection;
 
 use driver::Driver;
 use ito_contracts::{Client, Database, Host, selection::verify_selection};

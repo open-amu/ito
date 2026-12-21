@@ -28,6 +28,7 @@ fn row(task: u64, sequence: u64, revision: u64, creation: CreationStage) -> Proj
         control_version: ControlVersion::INITIAL,
         revision: Revision::new(revision).expect("revision"),
         creation,
+        latest_selection: None,
         selection: None,
         desired: Desired::Run,
         frozen: false,
@@ -53,6 +54,25 @@ fn stale_or_equal_revisions_at_later_sequences_cannot_replace_a_newer_observatio
     local.apply(&delayed).expect("consume stale rows");
     assert_eq!(local.rows(), &[current]);
     assert_eq!(local.cursor(), cursor(7));
+}
+
+#[test]
+fn growing_a_full_replica_to_the_last_permitted_row_respects_the_byte_budget() {
+    let full = u64::from(SNAPSHOT_ROWS);
+    let existing = (1..full)
+        .map(|task| row(task, task, 1, CreationStage::Ready))
+        .collect();
+    let mut local = View::new(cursor(full - 1), existing);
+    let final_row = Batch::new(
+        cursor(full - 1),
+        Scan {
+            scanned: full,
+            changes: vec![row(full, full, 1, CreationStage::Ready)],
+        },
+    );
+    local.apply(&final_row).expect("final addition");
+    assert_eq!(local.rows().len(), usize::from(SNAPSHOT_ROWS));
+    assert!(local.rows.capacity() * size_of::<Projection>() <= 1024 * 1024);
 }
 
 #[test]

@@ -83,7 +83,8 @@ pub enum Progress {
     SelectionRequired,
     /// A call may have run. Only a lookup may follow.
     Uncertain,
-    /// The action did not run. The next step may replan.
+    /// The action did not run. A rejected selection restores the earlier
+    /// confirmed choice or no choice. Reload before accepting a new version.
     NotApplied,
     /// Observed pause, resume or exact selection readback was persisted.
     Applied,

@@ -29,6 +29,7 @@ pub(super) fn append(db: &Connection, plan: &CommitPlan, seq: i64) -> Result<()>
         Write::Resume(_) => "resume",
         Write::Select(..) => "select",
         Write::SelectionConfirmed(..) => "selection_confirmed",
+        Write::SelectionRejected(..) => "selection_rejected",
         Write::Remove(..) => "remove",
         Write::Dispatch(_) => "dispatch",
         Write::Reconcile(_) => "uncertain",
@@ -54,10 +55,16 @@ pub(super) fn append(db: &Connection, plan: &CommitPlan, seq: i64) -> Result<()>
         Some(SelectionStatus::Confirmed(key)) => (Some(key), Some("confirmed")),
         None => (None, None),
     };
+    let rejected = if let Write::SelectionRejected(_, key, _) = plan.write() {
+        Some(key.selection_version.get())
+    } else {
+        None
+    };
     let inserted = db.execute(
         "INSERT INTO events(seq,task_id,revision,control_version,kind,desired,creation,frozen,
-                            paused,released,manifest_id,selection_version,selection_status)
-         VALUES (?1,?2,?3,?4,?5,?6,?7,?8,?9,?10,?11,?12,?13)",
+                            paused,released,manifest_id,selection_version,selection_status,
+                            latest_selection_version,rejected_version)
+         VALUES (?1,?2,?3,?4,?5,?6,?7,?8,?9,?10,?11,?12,?13,?14,?15)",
         params![
             seq,
             projection.task.get(),
@@ -69,9 +76,13 @@ pub(super) fn append(db: &Connection, plan: &CommitPlan, seq: i64) -> Result<()>
             projection.frozen,
             projection.paused,
             projection.released,
-            selection.map(|key| key.manifest_id.get()),
+            projection.latest_selection.map(|key| key.manifest_id.get()),
             selection.map(|key| key.selection_version.get()),
             status,
+            projection
+                .latest_selection
+                .map(|key| key.selection_version.get()),
+            rejected,
         ],
     )?;
     if inserted != 1 {

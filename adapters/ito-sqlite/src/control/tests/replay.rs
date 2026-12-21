@@ -70,7 +70,7 @@ fn a_previous_version_can_only_replay_its_own_readback_while_a_new_version_is_pe
          INSERT INTO payloads VALUES(4,x'000000000000000c',x'00000000000000000000000000000005');
          INSERT INTO payload_claims VALUES(4,x'00000000000000000000000000000005');
          INSERT INTO selection_members VALUES(4,2,x'000000000000000c');
-         UPDATE selection_heads SET selection_version=2,confirmed=0;
+         UPDATE selection_heads SET selection_version=2,pending_version=2;
          UPDATE tasks SET control_version=3, revision=6, updated_seq=6;
          UPDATE event_cursor SET high_water=6;",
     )?;
@@ -111,25 +111,63 @@ fn a_previous_version_can_only_replay_its_own_readback_while_a_new_version_is_pe
 }
 
 #[test]
-fn proof_of_nonapplication_permits_a_new_action_but_never_reuses_the_old_key() -> Result<()> {
+fn a_driver_refusal_retires_the_choice_and_a_late_success_cannot_resurrect_it() -> Result<()> {
     let (db, first) = issued()?;
     let before = task(&db);
+    for expected in [Some(first), None] {
+        assert_eq!(
+            record(&db, expected, first, Outcome::NotApplied)?,
+            Some(Progress::NotApplied)
+        );
+        assert_eq!(pending(&db, first)?, None);
+        assert!(matches!(
+            issue(&db, first.history, first.binding),
+            Err(StoreError::StalePlan)
+        ));
+    }
+    let after = task(&db);
+    assert_eq!(after.selection(), None);
+    assert_eq!(after.latest_selection(), Some(key(first)));
+    assert_eq!(after.control_version(), before.control_version());
+    assert_eq!(after.revision().get(), before.revision().get() + 1);
+    assert_eq!(record(&db, None, first, selected())?, None);
+    assert_eq!(task(&db), after);
+    assert_eq!(count(&db, "events"), 1);
+    assert_eq!(count(&db, "unmatched_controls"), 1);
+    assert_eq!(count(&db, "selection_rejections"), 1);
+    assert_eq!(count(&db, "payload_claims"), 1);
+    assert!(
+        db.prepare(
+            "SELECT 1 FROM events WHERE kind='selection_rejected'
+               AND rejected_version=1 AND latest_selection_version=1 AND selection_version IS NULL"
+        )?
+        .exists([])?
+    );
+    crate::selection::validate(&db)?;
+    Ok(())
+}
+
+#[test]
+fn a_failed_rejection_event_rolls_back_the_action_the_choice_and_the_observation() -> Result<()> {
+    let (db, first) = issued()?;
+    let before = task(&db);
+    db.execute_batch(
+        "CREATE TEMP TRIGGER skip_rejection BEFORE INSERT ON events
+        WHEN NEW.kind='selection_rejected' BEGIN SELECT RAISE(IGNORE); END;",
+    )?;
+    assert!(matches!(
+        record(&db, Some(first), first, Outcome::NotApplied),
+        Err(StoreError::Corrupt)
+    ));
+    assert_eq!(task(&db), before);
+    assert_eq!(pending(&db, first)?, Some(Pending::Dispatching));
+    assert_eq!(count(&db, "selection_rejections"), 0);
+    assert_eq!(count(&db, "events"), 0);
+    db.execute_batch("DROP TRIGGER skip_rejection")?;
     assert_eq!(
         record(&db, Some(first), first, Outcome::NotApplied)?,
         Some(Progress::NotApplied)
     );
-    let second = issue(&db, first.history, first.binding)?;
-    assert_ne!(first.id, second.id);
-    assert_eq!(key(first), key(second));
-    assert_eq!(record(&db, None, first, selected())?, None);
-    assert_eq!(task(&db), before);
-    assert_eq!(count(&db, "events"), 0);
-    assert_eq!(count(&db, "unmatched_controls"), 1);
-    assert_eq!(pending(&db, second)?, Some(Pending::Dispatching));
-    assert_eq!(
-        record(&db, Some(second), second, selected())?,
-        Some(Progress::Applied)
-    );
-    assert_eq!(count(&db, "events"), 1);
+    assert_eq!(task(&db).selection(), None);
     Ok(())
 }

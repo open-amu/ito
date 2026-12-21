@@ -3,7 +3,10 @@
 
 use std::{fs::File, sync::Arc};
 
-use ito_ports::files::{Artifact, FileId, Manifest, Payload};
+use ito_ports::{
+    files::{Artifact, FileId, Manifest, Payload},
+    store::StoreFailure,
+};
 use rustix::fs::OFlags;
 
 use crate::{
@@ -11,8 +14,8 @@ use crate::{
     guard::Guard,
     manifest::{Parents, resolve},
     object::{
-        check_identity, check_private, create_file, directory, identity, lock_error, open_file,
-        sync,
+        check_identity, check_private, create_file, directory, entry_exists, identity, lock_error,
+        open_file, sync,
     },
     root::Anchor,
     stamp::{self, Stamp},
@@ -139,7 +142,16 @@ impl Container {
             Access::Write => OFlags::WRONLY | OFlags::APPEND,
         };
         let (parent, leaf) = resolve(&self.directory, &artifact.target, Parents::Existing)?;
-        let file = open_file(&parent, leaf, flags)?;
+        let file = match open_file(&parent, leaf, flags) {
+            // A missing reserved payload cannot be replaced or retried under
+            // its old identity. Keep unrelated I/O errors retryable.
+            Err(StoreFailure::Unavailable)
+                if matches!(member, Member::Payload(_)) && !entry_exists(&parent, leaf)? =>
+            {
+                return Err(StoreFailure::Unauthorized);
+            }
+            result => result?,
+        };
         let stamp = match member {
             Member::Base(index) => Stamp::artifact(&self.name, self.total, index, artifact),
             Member::Payload(file_id) => Stamp::payload(&self.name, file_id, artifact),

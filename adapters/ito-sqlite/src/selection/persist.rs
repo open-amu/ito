@@ -37,7 +37,7 @@ pub(crate) fn persist(
     let owner = task.execution().id;
     let execution = owner.get();
     let version = choice.selection_version().get();
-    if task.selection().is_none() {
+    if task.latest_selection().is_none() {
         inserted(db.execute(
             "INSERT INTO content_layouts(execution_id,binding_id,manifest_id,layout)
             VALUES (?1,?2,?3,?4)",
@@ -78,16 +78,17 @@ pub(crate) fn persist(
             params![execution, version, raw],
         )?)?;
     }
-    if task.selection().is_none() {
+    if task.latest_selection().is_none() {
         inserted(db.execute(
-            "INSERT INTO selection_heads(execution_id,selection_version,confirmations,confirmed)
-        VALUES(?1,?2,0,0)",
+            "INSERT INTO selection_heads(execution_id,selection_version,pending_version,
+                                         confirmed_version,confirmations,rejections)
+             VALUES(?1,?2,?2,NULL,0,0)",
             [execution, version],
         )?)?;
     } else {
         inserted(db.execute(
-            "UPDATE selection_heads SET selection_version=?2,confirmed=0
-        WHERE execution_id=?1 AND confirmed=1 AND selection_version+1=?2",
+            "UPDATE selection_heads SET selection_version=?2,pending_version=?2
+             WHERE execution_id=?1 AND pending_version IS NULL AND selection_version+1=?2",
             [execution, version],
         )?)?;
     }

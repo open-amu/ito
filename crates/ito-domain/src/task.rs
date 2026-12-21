@@ -22,7 +22,7 @@ pub use outcome::{CreateOutcome, CreateRejection, NonExecution, NonExecutionProo
 use phase::Phase;
 pub use quarantine::QuarantineAction;
 pub use remove::Removal;
-pub use selection::SelectionStatus;
+pub use selection::{SelectionHistory, SelectionStatus};
 pub use writers::Writers;
 
 /// Immutable business inputs for a managed download.
@@ -71,7 +71,7 @@ pub struct Task {
     revision: Revision,
     phase: Phase,
     writers: Writers,
-    selection: Option<SelectionStatus>,
+    selection: Option<selection::Head>,
 }
 
 impl Task {

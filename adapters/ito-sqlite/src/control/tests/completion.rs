@@ -10,7 +10,9 @@ use rusqlite::Transaction;
 
 fn available(stop: bool) -> Result<(WriteConnection, Action)> {
     let (db, previous) = issued()?;
-    record(&db, None, previous, Outcome::NotApplied)?;
+    // This fixture needs a send right that never reached a driver. A
+    // definitive driver refusal would retire the selection itself.
+    (action::GRANT.abandon)(&db, &previous)?;
     if stop {
         remove(&db)?;
     }

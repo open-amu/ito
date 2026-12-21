@@ -1,5 +1,5 @@
-//! The fake writer retains ownership across host restarts. A lost response
-//! still changes priorities, so a second send would be observable.
+//! A lost response can hide either installed priorities or a refusal.
+//! Only a successful change may replace the previous writer's handles.
 
 use ito_domain::{CreateAttempt, Download, Selection, Session};
 use ito_fs::{PayloadHandle, WriteHandle};
@@ -8,8 +8,9 @@ use ito_ports::{
         Action, ActionKind, Child, ControlDriver, Outcome, Report, SelectionDriver, StopPageRequest,
     },
     delivery::{CreateDriver, CreateEvidence, InventoryRetry},
-    files::{ManagedDriver, Manifest},
+    files::{FileId, ManagedDriver, Manifest},
     session::DriverSession,
+    store::StoreFailure,
 };
 use std::cell::{Cell, RefCell};
 
@@ -19,6 +20,7 @@ pub(super) struct Driver {
     pub(super) sends: Cell<usize>,
     pub(super) inspections: Cell<usize>,
     pub(super) response: RefCell<Option<Outcome>>,
+    pub(super) lose_reply: Cell<bool>,
     pub(super) last: RefCell<Option<Report>>,
 }
 
@@ -30,6 +32,7 @@ impl Driver {
             sends: Cell::default(),
             inspections: Cell::default(),
             response: RefCell::default(),
+            lose_reply: Cell::default(),
             last: RefCell::default(),
         }
     }
@@ -49,6 +52,14 @@ impl Driver {
             .expect("owner")
             .detach_payloads()
             .expect("drain");
+    }
+
+    pub(super) fn probe(&self, file_id: FileId) -> Result<(), StoreFailure> {
+        self.writer
+            .borrow_mut()
+            .as_mut()
+            .expect("owner")
+            .write_payload(file_id, &[])
     }
 
     pub(super) fn report(&self) -> Report {
@@ -86,23 +97,37 @@ impl SelectionDriver<PayloadHandle> for Driver {
     fn select(&self, action: Action, choice: &Selection, handle: PayloadHandle) -> Report {
         assert_eq!(action.kind, ActionKind::Select(choice.key()));
         self.sends.set(self.sends.get() + 1);
-        self.writer
-            .borrow_mut()
-            .as_mut()
-            .expect("owner")
-            .install_payloads(handle)
-            .expect("pins");
-        let enabled = choice
-            .priorities(choice.manifest())
-            .expect("priority slots");
-        let exact = Outcome::Selected { enabled };
+        let response = self.response.take();
+        let exact = match &response {
+            Some(Outcome::NotApplied) => {
+                handle.close().expect("decline unused pins");
+                Outcome::NotApplied
+            }
+            Some(Outcome::Stopping { .. }) => panic!("a selection cannot seal a stop"),
+            None | Some(Outcome::Applied | Outcome::Unknown | Outcome::Selected { .. }) => {
+                self.writer
+                    .borrow_mut()
+                    .as_mut()
+                    .expect("owner")
+                    .install_payloads(handle)
+                    .expect("pins");
+                let enabled = choice
+                    .priorities(choice.manifest())
+                    .expect("priority slots");
+                Outcome::Selected { enabled }
+            }
+        };
         self.last.replace(Some(Report {
             action,
             outcome: exact.clone(),
         }));
         Report {
             action,
-            outcome: self.response.take().unwrap_or(exact),
+            outcome: if self.lose_reply.replace(false) {
+                Outcome::Unknown
+            } else {
+                response.unwrap_or(exact)
+            },
         }
     }
 }

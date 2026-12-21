@@ -26,6 +26,6 @@ INSERT INTO selections VALUES(4,8,1,2,1);
 INSERT INTO payloads VALUES(4,x'000000000000000b',x'00000000000000000000000000000004');
 INSERT INTO payload_claims SELECT execution_id,file_token FROM payloads;
 INSERT INTO selection_members VALUES(4,1,x'000000000000000b');
-INSERT INTO selection_heads VALUES(4,1,0,0);
+INSERT INTO selection_heads VALUES(4,1,1,NULL,0,0);
 UPDATE tasks SET control_version=2,revision=4,updated_seq=4;
 UPDATE event_cursor SET high_water=4,retained_after=4;

@@ -80,6 +80,12 @@ pub(super) fn snapshot(
             let task = projection::task(db, task_id)?.ok_or(StoreError::Corrupt)?;
             Projection::from_task(&task, sequence)
         };
+        // A version watermark makes the byte ceiling fall between powers
+        // of two. Do not double the last allocation beyond that ceiling.
+        let maximum = usize::from(limit);
+        if rows.len() == rows.capacity() && rows.len() > maximum / 2 {
+            rows.reserve_exact(maximum - rows.len());
+        }
         rows.push(head);
     }
     let snapshot = SnapshotRows {

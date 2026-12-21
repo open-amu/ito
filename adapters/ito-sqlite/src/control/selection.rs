@@ -27,6 +27,22 @@ impl SelectionControlStore for SqliteStore {
         .map_err(Into::into)
     }
 
+    fn reject_unpinned(&self, history: History, proposal: Proposal) -> Result<(), StoreFailure> {
+        let ActionKind::Select(key) = proposal.kind() else {
+            return Err(StoreFailure::InvalidPlan);
+        };
+        self.writer
+            .transact(move |db| {
+                let binding = proposal.binding();
+                // Another sender can acquire a grant without advancing revision.
+                if verify_action(db, history, binding)? != proposal {
+                    return Err(StoreError::StalePlan);
+                }
+                crate::commit::selection_unpinned(db, binding, key)
+            })
+            .map_err(Into::into)
+    }
+
     fn begin_selection<F: PayloadRoot>(
         &self,
         history: History,

@@ -36,29 +36,41 @@ fn stage(value: &str) -> Result<CreationStage> {
     }
 }
 
-fn selection(row: &Row<'_>) -> Result<Option<SelectionStatus>> {
-    let manifest_id = row.get::<_, Option<u64>>("manifest_id")?;
-    let selection_version = row.get::<_, Option<u64>>("selection_version")?;
+fn selection(row: &Row<'_>) -> Result<(Option<SelectionKey>, Option<SelectionStatus>)> {
+    let latest = match (
+        row.get("manifest_id")?,
+        row.get("latest_selection_version")?,
+    ) {
+        (Some(id), Some(version)) => Some(SelectionKey {
+            manifest_id: ManifestId::new(id).ok_or(StoreError::Corrupt)?,
+            selection_version: SelectionVersion::new(version).ok_or(StoreError::Corrupt)?,
+        }),
+        (None, None) => None,
+        _ => return Err(StoreError::Corrupt),
+    };
+    let version = row.get::<_, Option<u64>>("selection_version")?;
     let status = row.get::<_, Option<String>>("selection_status")?;
-    let Some(status) = status else {
-        if manifest_id.is_some() || selection_version.is_some() {
-            return Err(StoreError::Corrupt);
-        }
-        return Ok(None);
+    let (version, status) = match (version, status) {
+        (None, None) => return Ok((latest, None)),
+        (Some(version), Some(status)) => (version, status),
+        _ => return Err(StoreError::Corrupt),
     };
-    let key = SelectionKey {
-        manifest_id: manifest_id
-            .and_then(ManifestId::new)
-            .ok_or(StoreError::Corrupt)?,
-        selection_version: selection_version
-            .and_then(SelectionVersion::new)
-            .ok_or(StoreError::Corrupt)?,
+    let Some(last) = latest else {
+        return Err(StoreError::Corrupt);
     };
-    match status.as_str() {
-        "pending" => Ok(Some(SelectionStatus::Pending(key))),
-        "confirmed" => Ok(Some(SelectionStatus::Confirmed(key))),
-        _ => Err(StoreError::Corrupt),
+    if version > last.selection_version.get() {
+        return Err(StoreError::Corrupt);
     }
+    let key = SelectionKey {
+        manifest_id: last.manifest_id,
+        selection_version: SelectionVersion::new(version).ok_or(StoreError::Corrupt)?,
+    };
+    let choice = match status.as_str() {
+        "pending" => SelectionStatus::Pending(key),
+        "confirmed" => SelectionStatus::Confirmed(key),
+        _ => return Err(StoreError::Corrupt),
+    };
+    Ok((latest, Some(choice)))
 }
 
 pub(super) fn decode(row: &Row<'_>) -> Result<Projection> {
@@ -68,6 +80,7 @@ pub(super) fn decode(row: &Row<'_>) -> Result<Projection> {
         "removed" => Desired::Removed,
         _ => return Err(StoreError::Corrupt),
     };
+    let (latest_selection, selection) = selection(row)?;
     Ok(Projection {
         sequence: NonZeroU64::new(row.get("seq")?).ok_or(StoreError::Corrupt)?,
         task: TaskId::new(row.get("task_id")?).ok_or(StoreError::Corrupt)?,
@@ -75,7 +88,8 @@ pub(super) fn decode(row: &Row<'_>) -> Result<Projection> {
         control_version: ControlVersion::new(row.get("control_version")?)
             .ok_or(StoreError::Corrupt)?,
         creation: stage(&row.get::<_, String>("creation")?)?,
-        selection: selection(row)?,
+        selection,
+        latest_selection,
         desired,
         frozen: row.get("frozen")?,
         paused: row.get("paused")?,

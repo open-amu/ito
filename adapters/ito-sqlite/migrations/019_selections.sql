@@ -21,13 +21,38 @@ CREATE TABLE selections (
     FOREIGN KEY(execution_id,manifest_id) REFERENCES content_layouts(execution_id,manifest_id)
 ) STRICT;
 
+-- selection_version is the highest issued command, even after rejection.
+-- A restore can reopen an older confirmed version for a fresh readback.
 CREATE TABLE selection_heads (
     execution_id INTEGER PRIMARY KEY,
-    selection_version INTEGER NOT NULL,
+    selection_version INTEGER NOT NULL CHECK(selection_version>0),
+    pending_version INTEGER CHECK(pending_version BETWEEN 1 AND selection_version),
+    confirmed_version INTEGER CHECK(confirmed_version BETWEEN 1 AND selection_version),
     confirmations INTEGER NOT NULL CHECK(confirmations>=0),
-    confirmed INTEGER NOT NULL CHECK(confirmed IN (0,1)),
-    CHECK(confirmations>=selection_version-1+confirmed),
-    FOREIGN KEY(execution_id,selection_version) REFERENCES selections(execution_id,selection_version)
+    rejections INTEGER NOT NULL CHECK(rejections BETWEEN 0 AND selection_version),
+    CHECK(confirmations>=selection_version-rejections-(pending_version IS NOT NULL)),
+    CHECK(rejections<=selection_version-(pending_version IS NOT NULL)-(confirmed_version IS NOT NULL)),
+    CHECK(confirmed_version IS NULL OR confirmations>0),
+    CHECK(pending_version IS NULL OR pending_version=selection_version OR confirmations>0),
+    CHECK(pending_version IS NULL OR confirmed_version IS NULL OR
+          (confirmed_version<pending_version AND pending_version=selection_version)),
+    CHECK(rejections>0 OR coalesce(pending_version,confirmed_version,0)=selection_version),
+    FOREIGN KEY(execution_id,selection_version) REFERENCES selections(execution_id,selection_version),
+    FOREIGN KEY(execution_id,pending_version) REFERENCES selections(execution_id,selection_version),
+    FOREIGN KEY(execution_id,confirmed_version) REFERENCES selections(execution_id,selection_version)
+) STRICT;
+
+-- Only an actual driver rejection has a control ID. A failed pin cannot
+-- grant a send right. Unpublished grants never retire a selection version.
+CREATE TABLE selection_rejections (
+    execution_id INTEGER NOT NULL,
+    selection_version INTEGER NOT NULL,
+    issued_epoch INTEGER NOT NULL REFERENCES store_epochs,
+    reason TEXT NOT NULL CHECK(reason IN ('not_applied','pin_failed')),
+    control_id INTEGER UNIQUE REFERENCES control_actions,
+    PRIMARY KEY(execution_id,selection_version),
+    FOREIGN KEY(execution_id,selection_version) REFERENCES selections(execution_id,selection_version),
+    CHECK((reason='not_applied')=(control_id IS NOT NULL))
 ) STRICT;
 
 -- Changing priorities never changes an existing file's physical identity.
@@ -67,6 +92,25 @@ CREATE TRIGGER protect_selections_update BEFORE UPDATE ON selections
 BEGIN SELECT RAISE(ABORT,'immutable selections'); END;
 CREATE TRIGGER protect_selections_delete BEFORE DELETE ON selections
 BEGIN SELECT RAISE(ABORT,'immutable selections'); END;
+CREATE TRIGGER protect_selection_rejections_update BEFORE UPDATE ON selection_rejections
+BEGIN SELECT RAISE(ABORT,'immutable selection_rejections'); END;
+CREATE TRIGGER protect_selection_rejections_delete BEFORE DELETE ON selection_rejections
+BEGIN SELECT RAISE(ABORT,'immutable selection_rejections'); END;
+CREATE TRIGGER check_selection_rejection BEFORE INSERT ON selection_rejections
+BEGIN
+    SELECT RAISE(ABORT,'invalid selection rejection') WHERE NOT EXISTS (
+        SELECT 1 FROM selection_heads h JOIN store_meta m ON m.singleton=1
+        WHERE h.execution_id=NEW.execution_id AND h.pending_version=NEW.selection_version
+          AND m.store_epoch=NEW.issued_epoch);
+END;
+CREATE TRIGGER guard_selection_head BEFORE UPDATE ON selection_heads
+WHEN NEW.execution_id!=OLD.execution_id
+  OR NEW.selection_version NOT BETWEEN OLD.selection_version AND OLD.selection_version+1
+  OR NEW.confirmations NOT BETWEEN OLD.confirmations AND OLD.confirmations+1
+  OR NEW.rejections NOT BETWEEN OLD.rejections AND OLD.rejections+1
+  OR EXISTS (SELECT 1 FROM selection_rejections r WHERE r.execution_id=NEW.execution_id
+              AND r.selection_version IN (NEW.pending_version,NEW.confirmed_version))
+BEGIN SELECT RAISE(ABORT,'invalid selection history'); END;
 CREATE TRIGGER protect_selection_members_update BEFORE UPDATE ON selection_members
 BEGIN SELECT RAISE(ABORT,'immutable selection_members'); END;
 CREATE TRIGGER protect_selection_members_delete BEFORE DELETE ON selection_members
@@ -75,7 +119,7 @@ CREATE TRIGGER check_selection BEFORE INSERT ON selections
 BEGIN
     SELECT RAISE(ABORT,'invalid selection version')
       WHERE NEW.selection_version != coalesce((SELECT selection_version+1 FROM selection_heads
-            WHERE execution_id=NEW.execution_id AND confirmed=1),1);
+            WHERE execution_id=NEW.execution_id AND pending_version IS NULL),1);
     SELECT RAISE(ABORT,'invalid selection operation') WHERE NOT EXISTS (
         SELECT 1 FROM operations JOIN executions USING(task_id)
         WHERE execution_id=NEW.execution_id AND operation_id=NEW.operation_id AND kind='select');

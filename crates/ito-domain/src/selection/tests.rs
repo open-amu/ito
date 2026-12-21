@@ -54,6 +54,10 @@ fn commands_cannot_guess_files_from_slots_or_accept_a_stale_manifest() {
     ] {
         assert_eq!(Selection::new(&manifest, key, files), Err(error));
         assert_eq!(chosen.replace(key, version, files), Err(error));
+        assert_eq!(
+            Selection::after_rejection(&manifest, chosen.key(), files),
+            Err(error)
+        );
     }
     assert_eq!(
         Selection::new(&manifest, manifest_id(6), &[id(4)]),
@@ -61,6 +65,14 @@ fn commands_cannot_guess_files_from_slots_or_accept_a_stale_manifest() {
     );
     assert_eq!(
         chosen.replace(manifest_id(6), version, &[id(8)]),
+        Err(ManifestChanged)
+    );
+    let foreign = SelectionKey {
+        manifest_id: manifest_id(6),
+        ..chosen.key()
+    };
+    assert_eq!(
+        Selection::after_rejection(&manifest, foreign, chosen.files()),
         Err(ManifestChanged)
     );
     assert_eq!(chosen, request(&manifest, &[id(4)]));
@@ -106,6 +118,10 @@ fn exhaustion_rejects_changes_without_invalidating_an_idempotent_request() {
     let key = final_set.manifest_id();
     assert_eq!(
         final_set.replace(key, version, &[id(8)]),
+        Err(VersionExhausted)
+    );
+    assert_eq!(
+        Selection::after_rejection(&manifest, final_set.key(), final_set.files()),
         Err(VersionExhausted)
     );
     assert_eq!(

@@ -12,7 +12,7 @@ CREATE TABLE control_actions (
     binding_id INTEGER NOT NULL,
     kind TEXT NOT NULL CHECK (kind IN ('pause','resume','stop','select')),
     state TEXT NOT NULL CHECK (state IN
-        ('dispatching','uncertain','not_applied','applied','stopping','drained')),
+        ('dispatching','uncertain','unpublished','not_applied','applied','stopping','drained')),
     stop_attempt INTEGER,
     child_count INTEGER CHECK (child_count > 0),
     legacy_stop_attempt INTEGER,
@@ -51,7 +51,12 @@ CREATE UNIQUE INDEX one_pending_control ON control_actions(binding_id)
     WHERE superseded_epoch IS NULL AND state IN ('dispatching','uncertain','stopping');
 CREATE UNIQUE INDEX one_drained_control ON control_actions(binding_id) WHERE state='drained';
 
--- Other sends require a definitive NotApplied or a new backup history.
+-- Find the last grant for an exact version without scanning old deliveries.
+CREATE INDEX selection_deliveries ON control_actions(execution_id,selection_version,issued_epoch,control_id)
+    WHERE kind='select';
+
+-- A rejected request cannot be sent again. Unpublished keys are retired
+-- without rejecting the choice. Restore rechecks in a new history.
 CREATE UNIQUE INDEX one_selection_readback ON control_actions(execution_id,selection_version,issued_epoch)
     WHERE kind='select' AND state='applied';
 
@@ -69,7 +74,8 @@ END;
 
 -- A different readback target must always receive a fresh action key.
 CREATE TRIGGER immutable_control_identity BEFORE UPDATE ON control_actions
-WHEN OLD.control_id!=NEW.control_id OR OLD.kind!=NEW.kind OR OLD.issued_epoch!=NEW.issued_epoch
+WHEN OLD.state='unpublished' OR (NEW.state='unpublished' AND OLD.state!='dispatching')
+     OR OLD.control_id!=NEW.control_id OR OLD.kind!=NEW.kind OR OLD.issued_epoch!=NEW.issued_epoch
      OR OLD.execution_id!=NEW.execution_id OR OLD.binding_id!=NEW.binding_id
      OR OLD.manifest_id IS NOT NEW.manifest_id OR OLD.selection_version IS NOT NEW.selection_version
      OR OLD.stop_attempt IS NOT NEW.stop_attempt OR OLD.legacy_stop_attempt IS NOT NEW.legacy_stop_attempt

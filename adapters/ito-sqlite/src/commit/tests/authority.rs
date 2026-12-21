@@ -50,7 +50,7 @@ fn crossed_acceptance_delivery_and_release_leave_the_reservation_intact() {
     );
 }
 
-fn selection_plans(bound: &Task, binding: Binding) -> [CommitPlan; 2] {
+fn selection_plans(bound: &Task, binding: Binding) -> [CommitPlan; 4] {
     let manifest_id = ManifestId::new(11).expect("manifest");
     let file_id = FileId::new(12).expect("file");
     let layout = [LayoutEntry::Payload { file_id, bytes: 8 }];
@@ -68,7 +68,14 @@ fn selection_plans(bound: &Task, binding: Binding) -> [CommitPlan; 2] {
     let confirmed = CommitPlan::selection_confirmed(select.next(), binding, &readback)
         .expect("matching writer")
         .expect("first confirmation");
-    [select, confirmed]
+    let rejected = |reason| {
+        CommitPlan::selection_rejected(select.next(), binding, choice.key(), reason)
+            .expect("matching writer")
+            .expect("pending")
+    };
+    let refused = rejected(ito_ports::store::SelectionRejection::NotApplied);
+    let unpinned = rejected(ito_ports::store::SelectionRejection::PinFailed);
+    [select, confirmed, refused, unpinned]
 }
 
 #[test]
@@ -113,8 +120,10 @@ fn a_live_inventory_ticket_cannot_authorize_commands_backup_actions_or_a_control
     };
     let bound = CommitPlan::bind(current, binding).expect("binding");
     let observed = CommitPlan::observed_pause(bound.next(), binding, true).expect("observed");
-    let [select, confirmed] = selection_plans(bound.next(), binding);
-    for plan in [pause, hold, verified, observed, select, confirmed] {
+    let [select, confirmed, refused, unpinned] = selection_plans(bound.next(), binding);
+    for plan in [
+        pause, hold, verified, observed, select, confirmed, refused, unpinned,
+    ] {
         assert_eq!(
             store.persist(history, plan.clone(), Some(ticket)),
             Err(StoreFailure::InvalidPlan)

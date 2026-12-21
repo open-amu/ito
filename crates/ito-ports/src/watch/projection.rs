@@ -52,7 +52,10 @@ pub struct Projection {
     pub desired: Desired,
     /// Public stage without the underlying driver's identifiers.
     pub creation: CreationStage,
-    /// Requested content and its confirmation as of this revision.
+    /// Highest accepted choice, including rejected requests. A later choice
+    /// must advance this version even when the effective set rolled back.
+    pub latest_selection: Option<ito_domain::SelectionKey>,
+    /// Effective content and its confirmation as of this revision.
     /// A missing selection grants no payload access.
     pub selection: Option<SelectionStatus>,
     /// Dispatch is blocked by restore or contradictory evidence.
@@ -73,6 +76,7 @@ impl Projection {
             revision: task.revision(),
             desired: task.desired(),
             creation: task.creation().into(),
+            latest_selection: task.latest_selection(),
             selection: task.selection(),
             frozen: task.is_frozen(),
             paused: task.writers().all_paused(),

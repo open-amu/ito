@@ -74,6 +74,8 @@ pub enum Outcome {
     /// Call still pending or outcome unavailable. Poll without resending.
     Unknown,
     /// Authoritative proof that the old call ended without side effects.
+    /// For Select this requires retaining the earlier effective priorities
+    /// and handles intact. If the old set may have changed, use Unknown.
     NotApplied,
     /// Pause or resume observed, or stop or selection accepted. Acceptance
     /// proves neither handle closure nor the installed priorities.

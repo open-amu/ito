@@ -74,9 +74,7 @@ impl Task {
         let mut next = self.next_revision()?;
         next.writers.inherit();
         // A restored database cannot attest to priorities in the live backend.
-        next.selection = self
-            .selection
-            .map(|status| super::SelectionStatus::Pending(status.key()));
+        next.selection = self.selection.map(super::selection::Head::inherit);
         Ok(next)
     }
 

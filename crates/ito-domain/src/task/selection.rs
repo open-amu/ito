@@ -1,8 +1,12 @@
-//! Only a normal bound writer may change priorities. A selection key orders
-//! requests, while its confirmation is a separate, revocable observation.
+//! A refused request never consumes an earlier confirmation or gives back
+//! its version. A restored writer must verify its priorities independently.
 
-use super::{Creation, Desired, DomainError, Task};
-use crate::{Binding, ControlVersion, Revision, Selection, SelectionKey, SelectionVersion, TaskId};
+mod history;
+mod outcome;
+
+use super::{Creation, DomainError, Task};
+use crate::{ControlVersion, Selection, SelectionKey, SelectionVersion, TaskId};
+pub use history::SelectionHistory;
 
 /// Compact status for task snapshots. The potentially large manifest and
 /// member set are loaded separately only by selection operations.
@@ -15,7 +19,7 @@ pub enum SelectionStatus {
 }
 
 impl SelectionStatus {
-    /// Stable key independent of the latest observation.
+    /// The effective choice may precede the most recently accepted request.
     pub const fn key(self) -> SelectionKey {
         match self {
             Self::Pending(key) | Self::Confirmed(key) => key,
@@ -23,14 +27,104 @@ impl SelectionStatus {
     }
 }
 
+#[derive(Clone, Copy, Debug, Eq, PartialEq)]
+pub(super) struct Head {
+    latest: SelectionKey,
+    stage: Stage,
+}
+
+#[derive(Clone, Copy, Debug, Eq, PartialEq)]
+enum Stage {
+    Pending {
+        version: SelectionVersion,
+        previous: Option<SelectionVersion>,
+    },
+    Settled(Option<SelectionVersion>),
+}
+
+impl Head {
+    fn key(self, selection_version: SelectionVersion) -> SelectionKey {
+        SelectionKey {
+            selection_version,
+            ..self.latest
+        }
+    }
+
+    fn confirmed(self) -> Option<SelectionVersion> {
+        match self.stage {
+            Stage::Pending { previous, .. } => previous,
+            Stage::Settled(version) => version,
+        }
+    }
+
+    pub(super) fn inherit(self) -> Self {
+        let version = match self.stage {
+            Stage::Pending { version, .. } | Stage::Settled(Some(version)) => version,
+            Stage::Settled(None) => return self,
+        };
+        Self {
+            stage: Stage::Pending {
+                version,
+                previous: None,
+            },
+            ..self
+        }
+    }
+
+    fn request(current: Option<Self>, key: SelectionKey) -> Result<Self, DomainError> {
+        let required = match current {
+            None => SelectionVersion::INITIAL,
+            Some(head) => {
+                if matches!(head.stage, Stage::Pending { .. }) {
+                    return Err(DomainError::NotReady);
+                }
+                if head.latest.manifest_id != key.manifest_id {
+                    return Err(DomainError::ManifestChanged);
+                }
+                if head.confirmed() == Some(key.selection_version) {
+                    return Err(DomainError::UnchangedIntent);
+                }
+                head.latest.selection_version.next()?
+            }
+        };
+        if key.selection_version != required {
+            return Err(DomainError::SelectionConflict);
+        }
+        Ok(Self {
+            latest: key,
+            stage: Stage::Pending {
+                version: required,
+                previous: current.and_then(Self::confirmed),
+            },
+        })
+    }
+}
+
 impl Task {
-    /// No selection exists during metadata discovery or for ordinary downloads.
+    /// Pending choice, or the effective confirmation after a refusal.
+    /// No effective choice does not imply that version one is available.
     pub fn selection(&self) -> Option<SelectionStatus> {
-        self.selection
+        let head = self.selection?;
+        match head.stage {
+            Stage::Pending { version, .. } => Some(SelectionStatus::Pending(head.key(version))),
+            Stage::Settled(version) => version.map(|v| SelectionStatus::Confirmed(head.key(v))),
+        }
+    }
+
+    /// Highest accepted request, including rejected and superseded choices.
+    pub fn latest_selection(&self) -> Option<SelectionKey> {
+        self.selection.map(|head| head.latest)
+    }
+
+    /// Last valid readback, retained while a replacement is pending.
+    /// This does not grant read access or lift a payload barrier.
+    pub fn confirmed_selection(&self) -> Option<SelectionKey> {
+        let head = self.selection?;
+        Some(head.key(head.confirmed()?))
     }
 
     /// Accept a new choice without resuming a paused writer. Serialize
-    /// requests until the earlier choice has a confirmed priority readback.
+    /// requests until the earlier choice is confirmed or definitively refused.
     pub fn select(
         &self,
         task: TaskId,
@@ -41,81 +135,10 @@ impl Task {
         if self.is_frozen() || !matches!(self.creation(), Creation::Bound(..)) {
             return Err(DomainError::NotReady);
         }
-        let key = choice.key();
-        let required = match self.selection {
-            None => SelectionVersion::INITIAL,
-            Some(SelectionStatus::Pending(_)) => return Err(DomainError::NotReady),
-            Some(SelectionStatus::Confirmed(old)) => {
-                if old.manifest_id != key.manifest_id {
-                    return Err(DomainError::ManifestChanged);
-                }
-                if old == key {
-                    return Err(DomainError::UnchangedIntent);
-                }
-                old.selection_version.next()?
-            }
-        };
-        if key.selection_version != required {
-            return Err(DomainError::SelectionConflict);
-        }
         Ok(Self {
-            selection: Some(SelectionStatus::Pending(key)),
+            selection: Some(Head::request(self.selection, choice.key())?),
             control_version: expected.next().ok_or(DomainError::VersionExhausted)?,
             ..self.next_revision()?
         })
-    }
-
-    /// An already matched action may finish after removal, restore or
-    /// quarantine. Retire the action without reopening its payload barrier.
-    pub fn confirm_selection(
-        &self,
-        binding: Binding,
-        confirmed: &crate::ConfirmedSelection<'_>,
-    ) -> Result<Option<Self>, DomainError> {
-        if !self.writers.contains(binding) {
-            return Err(DomainError::StaleExecution);
-        }
-        let key = confirmed.selection().key();
-        if self.selection != Some(SelectionStatus::Pending(key))
-            || self.desired() == Desired::Removed
-            || self.is_frozen()
-        {
-            return Ok(None);
-        }
-        Ok(Some(Self {
-            selection: Some(SelectionStatus::Confirmed(key)),
-            ..self.next_revision()?
-        }))
-    }
-
-    /// Reconstruct a bounded summary after rebuilding intent and progress.
-    /// Each accepted choice already advanced both versions through intent.
-    /// Each exact readback contributes only one additional revision.
-    pub fn rebuild_selection(
-        mut self,
-        status: SelectionStatus,
-        confirmations: u64,
-        verified_cycles: u64,
-    ) -> Result<Self, DomainError> {
-        let version = status.key().selection_version.get();
-        let confirmed = matches!(status, SelectionStatus::Confirmed(_));
-        if self.selection.is_some()
-            || !self.writers.bindings().any(|b| Some(b.attempt.number)==self.last_attempt())
-            || version >= self.control_version.get()
-            || confirmations < version - u64::from(!confirmed)
-            // A restored choice can only be confirmed again once its hold was verified.
-            || confirmations.saturating_sub(version) > verified_cycles
-            || (self.frozen_after_restore() && confirmed)
-        {
-            return Err(DomainError::InvalidSelection);
-        }
-        self.revision = self
-            .revision
-            .get()
-            .checked_add(confirmations)
-            .and_then(Revision::new)
-            .ok_or(DomainError::VersionExhausted)?;
-        self.selection = Some(status);
-        Ok(self)
     }
 }

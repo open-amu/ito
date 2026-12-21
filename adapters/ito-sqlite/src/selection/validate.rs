@@ -1,8 +1,10 @@
 //! A missing mapping, orphaned command or impossible acknowledgement must
 //! fail preflight even if all earlier projection events were pruned.
 
+mod history;
+
 use crate::{Result, StoreError, projection};
-use ito_domain::TaskId;
+use ito_domain::{Desired, SelectionStatus, TaskId};
 use rusqlite::Connection;
 
 pub(crate) fn validate(db: &Connection) -> Result<()> {
@@ -18,23 +20,14 @@ pub(crate) fn validate(db: &Connection) -> Result<()> {
                OR h.selection_version!=(SELECT count(*) FROM selections s WHERE s.execution_id=l.execution_id)
                OR h.selection_version!=(SELECT max(s.selection_version) FROM selections s WHERE s.execution_id=l.execution_id)
                OR h.confirmations>(SELECT count(*) FROM control_actions a WHERE a.execution_id=l.execution_id
-                    AND a.kind='select' AND a.state='applied')",
-        // A newer choice requires a completed earlier one. Only a live,
-        // confirmed head must also be backed by the current store history.
-        "SELECT 1 FROM selections s JOIN selection_heads h USING(execution_id)
-            JOIN content_layouts l USING(execution_id) JOIN executions x USING(execution_id)
-            JOIN tasks t USING(task_id)
-            WHERE (s.selection_version<h.selection_version OR h.confirmed=1)
-              AND NOT EXISTS (SELECT 1 FROM control_actions a
-                    WHERE a.execution_id=l.execution_id AND a.kind='select' AND a.state='applied'
-                      AND a.selection_version=s.selection_version AND a.binding_id=l.binding_id
-                      AND (t.released=1 OR s.selection_version<h.selection_version
-                           OR a.issued_epoch=(SELECT store_epoch FROM store_meta WHERE singleton=1)))",
+                    AND a.binding_id=l.binding_id AND a.kind='select' AND a.state='applied')
+               OR h.rejections!=(SELECT count(*) FROM selection_rejections r WHERE r.execution_id=l.execution_id)",
     ] {
         if db.prepare(query)?.exists([])? {
             return Err(StoreError::Corrupt);
         }
     }
+    history::validate(db)?;
     let mut stmt = db.prepare(
         "SELECT x.task_id,l.binding_id FROM content_layouts l JOIN executions x USING(execution_id)",
     )?;
@@ -48,8 +41,37 @@ pub(crate) fn validate(db: &Connection) -> Result<()> {
             .bindings()
             .find(|b| b.id.get() == binding_id)
             .ok_or(StoreError::Corrupt)?;
-        let status = task.selection().ok_or(StoreError::Corrupt)?;
-        super::files(db, binding, status.key())?;
+        // Always check the original layout, even if all choices were
+        // rejected. A fallback may carry a different set of physical pins.
+        let latest = task.latest_selection().ok_or(StoreError::Corrupt)?;
+        super::files(db, binding, latest)?;
+        // Only a removed or frozen task may ignore the current delivery's
+        // full readback. Otherwise an applied pending key would be reissued.
+        if let Some(SelectionStatus::Pending(key)) = task.selection()
+            && task.desired() != Desired::Removed
+            && !task.is_frozen()
+            && db
+                .prepare_cached(
+                    "SELECT 1 FROM control_actions WHERE kind='select' AND state='applied'
+                 AND execution_id=?1 AND selection_version=?2
+                 AND issued_epoch=(SELECT store_epoch FROM store_meta WHERE singleton=1)",
+                )?
+                .exists([task.execution().id.get(), key.selection_version.get()])?
+        {
+            return Err(StoreError::Corrupt);
+        }
+        let effective = task.selection().map(SelectionStatus::key);
+        if let Some(key) = effective
+            && key != latest
+        {
+            super::files(db, binding, key)?;
+        }
+        if let Some(key) = task.confirmed_selection()
+            && Some(key) != effective
+            && key != latest
+        {
+            super::files(db, binding, key)?;
+        }
     }
     Ok(())
 }

@@ -63,7 +63,7 @@ fn a_missing_substituted_or_mutated_selection_key_never_reaches_the_control_queu
     let (db, action) = issued()?;
     // A completed action frees the pending slot. The key constraints must
     // still reject every malformed insertion individually.
-    record(&db, None, action, Outcome::NotApplied)?;
+    (action::GRANT.abandon)(&db, &action)?;
     for row in [
         "'select',NULL,NULL",
         "'select',8,NULL",
@@ -90,6 +90,27 @@ fn a_missing_substituted_or_mutated_selection_key_never_reaches_the_control_queu
     assert_eq!(count(&db, "events"), 0);
     assert_eq!(pending(&db, action)?, None);
     assert!(action::lookup(&db, action)?.is_some());
+    Ok(())
+}
+
+#[test]
+fn an_unpublished_grant_cannot_prove_a_refusal_even_inside_the_commit_boundary() -> Result<()> {
+    let (db, action) = issued()?;
+    let before = task(&db);
+    (action::GRANT.abandon)(&db, &action)?;
+    let tx = db.unchecked_transaction()?;
+    assert!(matches!(
+        crate::commit::selection_not_applied(&tx, &before, action.binding, key(action)),
+        Err(StoreError::Corrupt)
+    ));
+    tx.rollback()?;
+    assert_eq!(record(&db, None, action, Outcome::NotApplied)?, None);
+    assert_eq!(task(&db), before);
+    assert_eq!(count(&db, "selection_rejections"), 0);
+    assert_eq!(count(&db, "events"), 0);
+    crate::commit::selection_unpinned(&db, action.binding, key(action))?;
+    assert_eq!(task(&db).selection(), None);
+    crate::selection::validate(&db)?;
     Ok(())
 }
 

@@ -3,7 +3,7 @@
 
 use ito_domain::{Binding, Task};
 use ito_ports::files::Manifest;
-use ito_ports::store::{CommitPlan, WriteAuthority};
+use ito_ports::store::{CommitPlan, SelectionRejection, WriteAuthority};
 use rusqlite::Connection;
 
 use super::CheckedWrite;
@@ -49,6 +49,37 @@ pub(crate) fn selection_reply(
         CheckedWrite::new(&plan, WriteAuthority::ControlReply)?.record(db)?;
     }
     Ok(())
+}
+
+/// Consume a negative reply only after the delivery has been matched.
+/// No rejection can undo a later intent, new history or different version.
+pub(crate) fn selection_not_applied(
+    db: &Connection,
+    task: &Task,
+    binding: Binding,
+    key: ito_domain::SelectionKey,
+) -> Result<()> {
+    if let Some(plan) =
+        CommitPlan::selection_rejected(task, binding, key, SelectionRejection::NotApplied)
+            .map_err(|_| StoreError::Corrupt)?
+    {
+        CheckedWrite::new(&plan, WriteAuthority::ControlReply)?.record(db)?;
+    }
+    Ok(())
+}
+
+/// A pin failure belongs only to a still-eligible proposal with no sender.
+pub(crate) fn selection_unpinned(
+    db: &Connection,
+    binding: Binding,
+    key: ito_domain::SelectionKey,
+) -> Result<()> {
+    let task = crate::projection::task(db, binding.attempt.execution.task)?
+        .ok_or(StoreError::StalePlan)?;
+    let plan = CommitPlan::selection_rejected(&task, binding, key, SelectionRejection::PinFailed)
+        .map_err(|_| StoreError::Corrupt)?
+        .ok_or(StoreError::StalePlan)?;
+    CheckedWrite::new(&plan, WriteAuthority::SelectionPreparation)?.record(db)
 }
 
 /// Verify all stop obligations and delete only this execution's claim.

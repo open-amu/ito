@@ -71,6 +71,7 @@ fn resolve(db: &Connection, report: &Report, delivery: Delivery) -> Result<Optio
     let (awaiting, terminal) = match delivery.state.as_str() {
         "dispatching" | "uncertain" => (true, None),
         "stopping" => (false, None),
+        "unpublished" => return Ok(None),
         "not_applied" => (false, Some(Progress::NotApplied)),
         "applied" => (false, Some(Progress::Applied)),
         "drained" => (false, Some(Progress::Drained)),
@@ -109,6 +110,9 @@ fn resolve(db: &Connection, report: &Report, delivery: Delivery) -> Result<Optio
         }
         Outcome::NotApplied if awaiting => {
             delivery.not_applied(db, action)?;
+            if let ActionKind::Select(key) = action.kind {
+                commit::selection_not_applied(db, &task, action.binding, key)?;
+            }
             Progress::NotApplied
         }
         Outcome::Selected { .. } if awaiting => {

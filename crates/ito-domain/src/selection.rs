@@ -67,6 +67,19 @@ impl Selection {
         })
     }
 
+    /// Propose a new command after a definitive refusal, even for the same
+    /// files. Supply [`Task::latest_selection`](crate::Task::latest_selection)
+    /// so an earlier effective choice cannot cause a version to be reused.
+    pub fn after_rejection(
+        manifest: &FileManifest,
+        latest: SelectionKey,
+        files: &[FileId],
+    ) -> Result<Self, DomainError> {
+        let mut choice = Self::new(manifest, latest.manifest_id, files)?;
+        choice.selection_version = latest.selection_version.next()?;
+        Ok(choice)
+    }
+
     /// Rebuild an immutable request from an independently verified version
     /// chain. Reject noncanonical sets rather than correcting stored order.
     pub fn rebuild(
@@ -100,7 +113,7 @@ impl Selection {
         self.manifest.manifest_id()
     }
 
-    /// Changes only when the requested file set changes.
+    /// Orders accepted requests, including a new command after rejection.
     pub const fn selection_version(&self) -> SelectionVersion {
         self.selection_version
     }
