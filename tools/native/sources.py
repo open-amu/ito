@@ -9,6 +9,7 @@ import re
 import subprocess
 from dataclasses import dataclass
 from pathlib import Path
+from typing import Optional
 
 ROOT = Path(__file__).resolve().parents[2]
 BRIDGE = Path("native/ito-lt-sys")
@@ -81,15 +82,28 @@ class Checkout:
                          f"submodule.{name}.{key}")
             require(actual == expected, f"unexpected submodule {key} for {name}")
 
-    def verify(self) -> None:
-        require(not self.root.is_symlink() and (self.root / ".git").exists(),
-                f"{self.relative} not initialized, run tools/native/fetch.py")
-        require(git(self.root, "rev-parse", "HEAD") == self.pin["commit"],
-                f"wrong revision for {self.relative}")
-        # Each required nested repository is checked independently below.
-        require(not git(self.root, "status", "--porcelain", "--ignored",
+    def clean_revision(self) -> Optional[str]:
+        """Only an absent or empty directory may be initialized as a new checkout."""
+        require(self.root.resolve() == self.parent.resolve() / self.relative,
+                f"unexpected symlink in {self.relative}")
+        if not (self.root / ".git").exists():
+            require(not self.root.exists() or not any(self.root.iterdir()),
+                    f"nonempty checkout without git metadata in {self.relative}")
+            return None
+
+        # A child's checked-out HEAD can legitimately lag its new gitlink.
+        # Ignoring that drift must not hide a staged change to the gitlink itself.
+        require(not git(self.root, "diff", "--cached", "--ignore-submodules=none",
+                        "--name-only", "HEAD") and
+                not git(self.root, "status", "--porcelain", "--ignored",
                         "--untracked-files=all", "--ignore-submodules=all"),
                 f"modified sources in {self.relative}")
+        return git(self.root, "rev-parse", "HEAD")
+
+    def verify(self) -> None:
+        revision = self.clean_revision()
+        require(revision is not None, f"{self.relative} not initialized, run tools/native/fetch.py")
+        require(revision == self.pin["commit"], f"wrong revision for {self.relative}")
 
 
 def checkouts(pins: dict, root: Path = ROOT) -> tuple[Checkout, Checkout]:

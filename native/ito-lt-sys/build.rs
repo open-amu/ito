@@ -1,7 +1,25 @@
 //! Compile the pinned native inputs only on explicit opt-in. Source preparation
 //! belongs to tools/native/fetch.py and must never happen during a Cargo build.
 
-use std::{env, error::Error, io, path::PathBuf, process::Command};
+use std::{
+    env,
+    error::Error,
+    hash::{DefaultHasher, Hash, Hasher},
+    io,
+    path::PathBuf,
+    process::Command,
+};
+
+// CMake reads CC and CXX only on the first configure of each build tree.
+// Keep paths and flags out of directory names while preserving unset values.
+fn compiler_cache_key() -> String {
+    let mut key = DefaultHasher::new();
+    for variable in ["CC", "CXX"] {
+        println!("cargo::rerun-if-env-changed={variable}");
+        env::var_os(variable).hash(&mut key);
+    }
+    format!("{:016x}", key.finish())
+}
 
 fn run(command: &mut Command, failure: &'static str) -> io::Result<()> {
     if !command.status()?.success() {
@@ -44,13 +62,15 @@ fn main() -> Result<(), Box<dyn Error>> {
         ("linux", "undefined") => Some("ubsan"),
         _ => return Err("unsupported native sanitizer".into()),
     };
+    let compilers = compiler_cache_key();
     run(
         Command::new("python3").args(["-B", "../../tools/native/verify.py"]),
         "native sources unavailable or modified, run tools/native/fetch.py",
     )?;
     let out = PathBuf::from(env::var_os("OUT_DIR").ok_or("missing build directory")?)
         .join("cmake")
-        .join(runtime.unwrap_or("plain"));
+        .join(runtime.unwrap_or("plain"))
+        .join(compilers);
     let mut configure = cmake();
     configure
         .args(["-S", ".", "-G", "Unix Makefiles", "-B"])

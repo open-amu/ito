@@ -122,6 +122,114 @@ class CheckoutTests(unittest.TestCase):
             verify.verify()
         self.check.assert_called_once()
 
+    def publish_upgrade(self):
+        """Move both pins on the local mirrors after the first shallow clone."""
+        nested = self.root.parent / "try_signal.git"
+        upstream = self.root.parent / "libtorrent.git"
+        (nested / "next.hpp").write_text("next signal\n")
+        self.signal.pin["commit"] = commit(nested)
+        register(upstream, self.signal.relative, self.signal.pin)
+        self.library.pin["tag"] = "v2.0.17"
+        header = upstream / "include/libtorrent/version.hpp"
+        header.write_text('#define LIBTORRENT_VERSION "2.0.17.0"\n')
+        git(upstream, "add", "include")
+        git(upstream, "commit", "--quiet", "-m", "new release")
+        self.library.pin["commit"] = git(upstream, "rev-parse", "HEAD")
+        register(self.root, self.library.relative, self.library.pin)
+
+    def heads(self):
+        return tuple(git(item.root, "rev-parse", "HEAD") for item in (self.library, self.signal))
+
+    def test_online_upgrade_advances_both_shallow_checkouts_and_keeps_local_branches(self):
+        fetch.fetch(offline=False)
+        git(self.library.root, "switch", "--quiet", "-c", "local-work")
+        previous = self.heads()
+        self.publish_upgrade()
+        fetch.fetch(offline=False)
+        self.assertEqual(self.heads(), (self.library.pin["commit"], self.signal.pin["commit"]))
+        self.assertEqual(git(self.library.root, "rev-parse", "local-work"), previous[0])
+        for checkout in (self.library, self.signal):
+            self.assertFalse(git(checkout.root, "for-each-ref", "refs/ito/native"))
+        self.assertFalse((self.library.root / "deps/unused/.git").exists())
+        self.assertEqual((self.signal.root / "next.hpp").read_text(), "next signal\n")
+        with patch("fetch.git", side_effect=AssertionError):
+            fetch.fetch(offline=False)
+            verify.verify()
+
+    def test_offline_calls_do_not_repair_or_fetch_an_old_clean_checkout(self):
+        fetch.fetch(offline=False)
+        previous = self.heads()
+        self.publish_upgrade()
+        with patch("fetch.git", side_effect=AssertionError):
+            for operation in (lambda: fetch.fetch(offline=True), verify.verify):
+                with self.assertRaisesRegex(ValueError, "wrong revision"):
+                    operation()
+                self.assertEqual(self.heads(), previous)
+
+    def test_dirty_child_blocks_parent_upgrade_before_any_checkout_changes(self):
+        fetch.fetch(offline=False)
+        previous = self.heads()
+        self.publish_upgrade()
+        for name in ("extra.hpp", "ignored.hpp", ".gitignore"):
+            file = self.signal.root / name
+            original = file.read_bytes() if file.exists() else None
+            file.write_text("local edit")
+            with self.subTest(name=name), self.assertRaisesRegex(ValueError, "modified sources"):
+                fetch.fetch(offline=False)
+            self.assertEqual(self.heads(), previous)
+            self.assertEqual(file.read_text(), "local edit")
+            if original is None:
+                file.unlink()
+            else:
+                file.write_bytes(original)
+
+    def test_staged_nested_gitlink_blocks_a_parent_upgrade(self):
+        fetch.fetch(offline=False)
+        previous = self.heads()
+        self.publish_upgrade()
+        # A staged gitlink is user data even when porcelain ignores checkout drift.
+        register(self.library.root, self.signal.relative, self.signal.pin)
+        with self.assertRaisesRegex(ValueError, "modified sources"):
+            fetch.fetch(offline=False)
+        self.assertEqual(self.heads(), previous)
+        self.signal.check_registration()
+
+    def test_modified_library_blocks_upgrade_and_preserves_a_local_edit(self):
+        fetch.fetch(offline=False)
+        previous = self.heads()
+        self.publish_upgrade()
+        header = self.library.root / "include/libtorrent/version.hpp"
+        header.write_text("local edit\n")
+        with patch("fetch.git", side_effect=AssertionError), self.assertRaisesRegex(
+                ValueError, "modified sources"):
+            fetch.fetch(offline=False)
+        self.assertEqual(self.heads(), previous)
+        self.assertEqual(header.read_text(), "local edit\n")
+
+    def test_bootstrap_rejects_occupied_and_redirected_directories_without_writing(self):
+        checkout = self.library.root
+        checkout.mkdir(parents=True)
+        (checkout / "private").write_text("local")
+        with patch("fetch.git", side_effect=AssertionError), self.assertRaisesRegex(
+                ValueError, "nonempty checkout"):
+            fetch.fetch(offline=False)
+        checkout.rename(self.root / "other")
+        checkout.symlink_to(self.root / "other", target_is_directory=True)
+        with patch("fetch.git", side_effect=AssertionError), self.assertRaisesRegex(
+                ValueError, "unexpected symlink"):
+            fetch.fetch(offline=False)
+        self.assertEqual((checkout / "private").read_text(), "local")
+
+    def test_an_unreferenced_detached_commit_survives_repinning_a_clean_child(self):
+        fetch.fetch(offline=False)
+        (self.signal.root / "private.hpp").write_text("local work\n")
+        previous = commit(self.signal.root)
+        fetch.fetch(offline=False)
+        self.assertEqual(self.heads()[1], self.signal.pin["commit"])
+        reference = f"refs/ito/native/{previous}"
+        self.assertEqual(git(self.signal.root, "rev-parse", reference), previous)
+        self.assertEqual(git(self.signal.root, "show", f"{reference}:private.hpp"), "local work")
+
     def test_missing_nested_checkout_cannot_be_replaced_by_its_parent_or_fetched_offline(self):
         fetch.fetch(offline=False)
         self.signal.root.rename(self.root / "gone")
