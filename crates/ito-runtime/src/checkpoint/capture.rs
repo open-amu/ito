@@ -3,7 +3,7 @@
 
 use super::{
     Checkpoint, CheckpointDriver, CheckpointStore, Checkpoints, DriverResolver, DriverSession,
-    WorkerError,
+    Task, WorkerError,
 };
 use crate::routing::resolve;
 use ito_domain::{Binding, Desired, DomainError};
@@ -52,6 +52,23 @@ impl<S: CheckpointStore, R: DriverResolver<Driver: CheckpointDriver> + ?Sized>
         self.refresh(binding, Fence::Shutdown)
     }
 
+    // Only handoff may reinterpret an incompatible historical layout by
+    // scanning every selected piece. A live picker cannot change dialect.
+    pub(super) fn compatible(
+        &self,
+        driver: &R::Driver,
+        task: &Task,
+    ) -> Result<Option<Checkpoint>, WorkerError> {
+        let previous = self.store.checkpoint(self.history, task)?;
+        if previous
+            .as_ref()
+            .is_some_and(|saved| saved.format() != driver.format())
+        {
+            return Err(WorkerError::IncompatibleCheckpoint(driver.session()));
+        }
+        Ok(previous)
+    }
+
     fn refresh(&self, binding: Binding, fence: Fence) -> Result<Checkpoint, WorkerError> {
         let task = self.task(binding.attempt.execution.task)?;
         if task.rechecking() && task.writers().contains(binding) {
@@ -71,13 +88,7 @@ impl<S: CheckpointStore, R: DriverResolver<Driver: CheckpointDriver> + ?Sized>
         let (permit, choice) = self.selection(&task, binding, fence == Fence::UserPause)?;
         let _turn = permit.driver_turn(task.execution().session.instance)?;
         let driver = resolve(self.drivers, task.execution().session)?;
-        let previous = self.store.checkpoint(self.history, &task)?;
-        if previous
-            .as_ref()
-            .is_some_and(|saved| saved.format() != driver.format())
-        {
-            return Err(WorkerError::IncompatibleCheckpoint(driver.session()));
-        }
+        let previous = self.compatible(driver, &task)?;
         self.seal(
             driver,
             &task,

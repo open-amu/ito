@@ -9,6 +9,7 @@ mod progress;
 pub use progress::{RecheckProgress, RecheckState};
 mod recheck;
 mod restart;
+mod sharing;
 
 use crate::{
     WorkerError,

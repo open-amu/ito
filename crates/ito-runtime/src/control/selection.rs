@@ -49,7 +49,8 @@ where
             return Err(StoreFailure::Unauthorized.into());
         }
         let session = binding.attempt.execution.session;
-        let _permit = self.scheduler.control(session.instance, proposal.kind())?;
+        let permit = self.scheduler.control(session.instance, proposal.kind())?;
+        let _binding_turn = permit.binding_turn(binding)?;
         let driver = resolve(self.drivers, session)?;
         let _admission = self.scheduler.begin_admission()?;
         let (choice, base, payloads) = self.store.selection_files(self.history, binding, key)?;

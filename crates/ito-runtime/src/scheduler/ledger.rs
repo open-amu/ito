@@ -3,7 +3,7 @@
 
 use std::collections::HashMap;
 
-use ito_domain::InstanceId;
+use ito_domain::{Binding, InstanceId};
 use ito_ports::store::StoreFailure;
 
 use super::{Capacity, Limits};
@@ -12,6 +12,7 @@ use super::{Capacity, Limits};
 pub(super) struct Ledger {
     pub(super) sealed: bool,
     pub(super) admissions: super::admission::Admissions,
+    pub(super) sending: Vec<Binding>,
     ordinary: Capacity,
     urgent: Capacity,
     instances: HashMap<InstanceId, Calls>,

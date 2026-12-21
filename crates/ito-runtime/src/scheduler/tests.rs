@@ -1,6 +1,8 @@
 //! A smaller profile may replay a choice without admitting work that its
 //! driver can never send. Only competing reservations justify a retry.
 
+mod sending;
+
 use super::{Capacity, Limits, REQUEST_BYTES, Scheduler};
 use crate::files::selection_bytes;
 use ito_domain::{
