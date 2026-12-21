@@ -12,6 +12,11 @@ constexpr unsigned read_jobs = ITO_LT_MAX_READ_BYTES / ITO_LT_BLOCK + ITO_LT_MAX
 constexpr unsigned data_jobs = ITO_LT_MAX_PIECE / ITO_LT_BLOCK + 1 + read_jobs;
 constexpr unsigned fence_jobs = 4;
 
+bool foreground(Work kind)
+{
+    return kind == Work::read || kind == Work::write;
+}
+
 lt::storage_error failure(int code, Work kind)
 {
     auto const operation = kind == Work::read ? lt::operation_t::file_read
@@ -29,7 +34,7 @@ Jobs::~Jobs() { abort(true); }
 bool Jobs::submit(lt::storage_index_t storage, Job job)
 {
     bool const upload = job.kind == Work::upload;
-    bool const data = job.kind == Work::read || job.kind == Work::write || upload;
+    bool const data = foreground(job.kind) || upload;
     bool throttle = false;
     int reason = 0;
     auto observer = std::move(job.observer);
@@ -40,10 +45,17 @@ bool Jobs::submit(lt::storage_index_t storage, Job job)
         else if (!state_->attached(storage) || (data && !state_->checked())) reason = EACCES;
         else if (!upload && !state_->begin(data_jobs + (data ? 0 : fence_jobs))) reason = ENOBUFS;
         else {
-            throttle = observer && queue_.size() >= 8;
+            throttle = observer && queue_.size() - queued_uploads_ >= 8;
             if (throttle) job.observer = std::move(observer);
             try {
-                queue_.push_back(std::move(job));
+                // Move past at most 32 trailing uploads. Neither normal I/O
+                // nor uploads can pass an earlier clear or flush fence.
+                auto at = queue_.end();
+                if (foreground(job.kind)) {
+                    while (at != queue_.begin() && (at - 1)->kind == Work::upload) --at;
+                }
+                queue_.insert(at, std::move(job));
+                if (upload) ++queued_uploads_;
             } catch (...) {
                 if (!upload) state_->finish(false);
                 throw;
@@ -82,10 +94,28 @@ void Jobs::run()
         if (queue_.empty()) break;
         auto job = std::move(queue_.front());
         queue_.pop_front();
+        if (job.kind == Work::upload) --queued_uploads_;
         lock.unlock();
         perform(std::move(job));
     }
     guard_.reset();
+}
+
+void Jobs::serve_foreground()
+{
+    // The worker and its outstanding exchange are unique. Only ordinary
+    // transfers may run here, so this never recurses into another upload.
+    std::unique_lock lock(gate_);
+    // Bound this turn even if the owner keeps submitting new work.
+    auto remaining = queue_.size();
+    while (remaining && foreground(queue_.front().kind)) {
+        --remaining;
+        auto job = std::move(queue_.front());
+        queue_.pop_front();
+        lock.unlock();
+        perform(std::move(job));
+        lock.lock();
+    }
 }
 
 void Jobs::perform(Job job)

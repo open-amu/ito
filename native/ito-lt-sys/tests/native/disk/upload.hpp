@@ -40,6 +40,10 @@ inline void upload_buffers_count_until_the_peer_releases_them()
         peers.emplace_back(std::move(buffer));
     };
     auto send = [&] { f.disk->async_read(f.storage, {last, 5, 4}, accept, tag); };
+    // Freeze scheduling until the complete upload backlog and playback
+    // read are queued, independent of the worker's first dispatch.
+    f.disk->async_release_files(f.storage, [] {});
+    auto const fence = f.take(ITO_LT_FLUSH, 0, 0);
     for (unsigned i = 0; i < ITO_LT_UPLOAD_JOBS; ++i) send();
     f.disk->async_read(f.storage, {last, 5, 4}, denied, tag);
     verify(gate.status().rejected == 3 && gate.status().pending == ITO_LT_UPLOAD_JOBS
@@ -49,12 +53,12 @@ inline void upload_buffers_count_until_the_peer_releases_them()
         verify(buffer && !error, "playback shared upload pressure");
     });
     f.disk->async_release_files(f.storage, [] {});
-    for (unsigned i = 0; i < ITO_LT_UPLOAD_JOBS; ++i) {
-        f.supply(2 * block, "last-nine", ITO_LT_UPLOAD_READ);
-        f.next();
-    }
+    verify(f.host.complete(fence, 1, nullptr, 0) == ITO_LT_OK, "release failed");
+    f.next();
     f.supply(2 * block + 5, "nine");
     f.next();
+    f.supply(2 * block, "last-nine", ITO_LT_UPLOAD_READ);
+    for (unsigned i = 0; i < ITO_LT_UPLOAD_JOBS; ++i) f.next();
     f.acknowledge(ITO_LT_FLUSH);
     f.next();
     verify(peers.size() == ITO_LT_UPLOAD_JOBS && !f.host.idle(), "lost handoff ownership");
@@ -62,7 +66,6 @@ inline void upload_buffers_count_until_the_peer_releases_them()
     verify(gate.status().rejected == 4 && !f.host.failed(), "freed a live peer buffer");
     peers.pop_back();
     send();
-    f.supply(2 * block, "last-nine", ITO_LT_UPLOAD_READ);
     f.next();
     verify(gate.revoke() && !gate.enable(grant()), "old send queue was not fenced");
     peers.clear();

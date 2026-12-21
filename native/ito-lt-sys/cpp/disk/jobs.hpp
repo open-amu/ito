@@ -1,4 +1,4 @@
-// The interface owns one FIFO and one worker. Budget one maximum-sized
+// The interface owns one bounded queue and one worker. Budget one maximum-sized
 // piece, its hash, eight playback reads and four fences. Uploads
 // carry a separate permit for each of 32 blocks. Abort revokes the outstanding
 // ticket, returns all completions to the network thread and joins on close.
@@ -28,6 +28,7 @@ class Jobs {
     std::mutex gate_;
     std::condition_variable ready_;
     std::deque<Job> queue_;
+    unsigned queued_uploads_ = 0;
     bool aborting_ = false;
     std::thread worker_;
 
@@ -37,6 +38,8 @@ public:
     Jobs(lt::io_context&, std::shared_ptr<State>);
     ~Jobs();
     bool submit(lt::storage_index_t, Job);
+    // Only the worker filling an upload cache can yield between host reads.
+    void serve_foreground();
     void abort(bool wait);
 };
 }

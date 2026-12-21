@@ -57,8 +57,9 @@ bool Interface::async_write(lt::storage_index_t storage, lt::peer_request const&
     if (bytes && request.length > 0 && request.length <= block)
         copy.assign(bytes, bytes + request.length);
     return jobs_.submit(storage, {Work::write,
-        [request, flags, copy = std::move(copy)](Exchange& host, auto const& layout) {
+        [state = state_, request, flags, copy = std::move(copy)](Exchange& host, auto const& layout) {
             if (copy.empty() || !valid(layout, request) || request.start % block != 0) return false;
+            state->upload().invalidate(request.piece);
             return host.write(layout.start(request.piece) + request.start, request.length, copy.data())
                 && (!(flags & flush_piece) || host.flush());
         }, std::move(handler), std::move(observer)});
@@ -120,8 +121,10 @@ void Interface::async_clear_piece(lt::storage_index_t storage, lt::piece_index_t
                                    std::function<void(lt::piece_index_t)> handler)
 {
     jobs_.submit(storage, {Work::clear,
-        [piece](Exchange& host, auto const& layout) {
-            return valid(layout, piece) && host.clear(layout.start(piece), layout.piece_size(piece));
+        [state = state_, piece](Exchange& host, auto const& layout) {
+            if (!valid(layout, piece)) return false;
+            state->upload().invalidate(piece);
+            return host.clear(layout.start(piece), layout.piece_size(piece));
         },
         [piece, handler = std::move(handler)](auto const&) { handler(piece); }, {}});
 }

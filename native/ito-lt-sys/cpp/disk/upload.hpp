@@ -23,6 +23,14 @@ public:
         }
     };
 
+    // The worker alone fills and reads the bytes. Every block handed to
+    // a peer gets its own copy, so a replacement never retains two pieces.
+    struct Piece {
+        explicit Piece(lt::piece_index_t index) : index(index) {}
+        lt::piece_index_t const index;
+        std::vector<char> verified;
+    };
+
     using Permission = std::shared_ptr<Grant const>;
     struct Status {
         bool enabled;
@@ -35,6 +43,7 @@ public:
 private:
     mutable std::mutex gate_;
     Permission permission_;
+    std::shared_ptr<Piece> recent_;
     unsigned pending_ = 0;
     uint64_t rejected_ = 0;
     int suspect_ = -1;
@@ -61,6 +70,7 @@ public:
         bool const active = bool(permission_) || disconnect_;
         disconnect_ = false;
         permission_.reset();
+        recent_.reset();
         return active;
     }
 
@@ -68,6 +78,7 @@ public:
     {
         std::lock_guard lock(gate_);
         permission_.reset();
+        recent_.reset();
         suspect_ = -1;
         disconnect_ = false;
     }
@@ -95,10 +106,33 @@ public:
         return held && held == permission_;
     }
 
+    std::shared_ptr<Piece> lookup(Permission const& held, lt::piece_index_t index)
+    {
+        std::lock_guard lock(gate_);
+        if (!held || held != permission_) return {};
+        if (!recent_ || recent_->index != index) recent_ = std::make_shared<Piece>(index);
+        return recent_;
+    }
+
+    // A foreground write to the piece being read also invalidates an
+    // unfinished fill. Never interpret that interruption as media damage.
+    void invalidate(lt::piece_index_t index)
+    {
+        std::lock_guard lock(gate_);
+        if (recent_ && recent_->index == index) recent_.reset();
+    }
+
+    bool current(std::shared_ptr<Piece> const& piece) const
+    {
+        std::lock_guard lock(gate_);
+        return piece && piece == recent_;
+    }
+
     void fault(lt::piece_index_t piece)
     {
         std::lock_guard lock(gate_);
         permission_.reset();
+        recent_.reset();
         disconnect_ = true;
         if (suspect_ < 0) suspect_ = static_cast<int>(piece);
     }

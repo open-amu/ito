@@ -32,7 +32,7 @@ public:
         return {*this, bytes_.get(), request_.length};
     }
 
-    bool verify(Exchange& host, Layout const& layout)
+    bool verify(Exchange& host, Layout const& layout, Jobs& jobs)
     {
         if (!allowed()) return false;
         auto const piece = request_.piece;
@@ -40,9 +40,23 @@ public:
         int const size = layout.piece_size(piece);
         if (request_.start < 0 || request_.length <= 0 || request_.length > ITO_LT_BLOCK
             || request_.start > size - request_.length) return false;
+        auto cached = state_->upload().lookup(grant_, piece);
+        if (!cached) return false;
+        if (cached->verified.empty() && !fill(host, layout, jobs, cached, size)) return false;
+        bytes_ = std::make_unique<char[]>(request_.length);
+        std::memcpy(bytes_.get(), cached->verified.data() + request_.start, request_.length);
+        return true;
+    }
+
+private:
+    bool fill(Exchange& host, Layout const& layout, Jobs& jobs,
+              std::shared_ptr<Upload::Piece> const& cached, int size)
+    {
+        auto const piece = cached->index;
         std::vector<char> data(size);
         for (int offset = 0; offset < size; offset += ITO_LT_BLOCK) {
-            if (!allowed()) return false;
+            if (offset) jobs.serve_foreground();
+            if (!state_->upload().current(cached)) return false;
             int const count = std::min<int>(ITO_LT_BLOCK, size - offset);
             if (!host.read(layout.start(piece) + offset, count, data.data() + offset, true)) {
                 state_->upload().fault(piece);
@@ -53,8 +67,7 @@ public:
             state_->upload().fault(piece);
             return false;
         }
-        bytes_ = std::make_unique<char[]>(request_.length);
-        std::memcpy(bytes_.get(), data.data() + request_.start, request_.length);
+        cached->verified = std::move(data);
         return true;
     }
 };
@@ -68,7 +81,9 @@ void Interface::upload(lt::storage_index_t storage, lt::peer_request const& requ
     if (!block->allowed()) return handler({}, rejected());
     auto pending = std::make_shared<std::unique_ptr<Block>>(std::move(block));
     jobs_.submit(storage, {Work::upload,
-        [pending](Exchange& host, Layout const& layout) { return (*pending)->verify(host, layout); },
+        [pending, &jobs = jobs_](Exchange& host, Layout const& layout) {
+            return (*pending)->verify(host, layout, jobs);
+        },
         [pending, handler = std::move(handler)](lt::storage_error const& error) {
             if (error || !(*pending)->allowed()) {
                 // The worker may still own the transfer closure after
