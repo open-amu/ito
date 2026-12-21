@@ -7,7 +7,7 @@ use ito_engine::PlanError;
 use ito_ports::{control::Action, store::StoreFailure};
 
 /// Stable outcomes for host scheduling and diagnostics.
-#[derive(Clone, Copy, Debug, Eq, PartialEq)]
+#[derive(Clone, Debug, Eq, PartialEq)]
 pub enum WorkerError {
     /// The original backend session is unavailable. Never reroute automatically.
     DriverNotBuilt(Session),
@@ -25,10 +25,20 @@ pub enum WorkerError {
     StopReportTooLarge {
         /// Original action for a call or lookup. For an unsolicited reply
         /// this is the reported key, not proof of a matching delivery.
-        action: Action,
+        action: Box<Action>,
         /// Child lifetimes supplied in this reply.
         actual: usize,
         /// Child lifetimes permitted in one reply for this profile.
+        limit: usize,
+    },
+    /// The entire priority readback must fit. Correct the driver or budget
+    /// and inspect the original action. Do not truncate it or send it again.
+    SelectionReportTooLarge {
+        /// Original action, or the reported key for unsolicited replies.
+        action: Box<Action>,
+        /// Number of reported priority slots, including padding.
+        actual: usize,
+        /// Maximum number of slots accepted for this reply.
         limit: usize,
     },
     /// The task is not eligible for the requested transition.
@@ -71,6 +81,9 @@ impl fmt::Display for WorkerError {
             Self::StopReportTooLarge { actual, limit, .. } => {
                 write!(f, "stop report has {actual} children, limit is {limit}")
             }
+            Self::SelectionReportTooLarge { actual, limit, .. } => {
+                write!(f, "selection report has {actual} slots, limit is {limit}")
+            }
             Self::Planning(e) => e.fmt(f),
             Self::Storage(e) => e.fmt(f),
             Self::RetryInspection { cause, .. } => {
@@ -89,6 +102,7 @@ impl Error for WorkerError {
             | Self::RecoveryRequired
             | Self::UnmatchedEvidence
             | Self::StopReportTooLarge { .. }
+            | Self::SelectionReportTooLarge { .. }
             | Self::UnmatchedReply => None,
         }
     }

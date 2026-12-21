@@ -1,7 +1,7 @@
 //! An unresolved action always takes precedence over a new intent.
 
 use ito_domain::Binding;
-use ito_ports::control::{Action, ActionKind, ControlSnapshot, Pending, Proposal};
+use ito_ports::control::{Action, ControlSnapshot, Pending, Proposal};
 
 use crate::PlanError;
 
@@ -40,7 +40,7 @@ pub fn plan_control(binding: Binding, facts: ControlSnapshot) -> Result<Work, Pl
         }
         Some(Pending::Inspect { .. }) => Err(PlanError::UnmatchedBinding),
         None => Ok(Proposal::for_binding(&facts.task, binding)
-            .filter(|p| !facts.recovery_required || p.kind() != ActionKind::Resume)
+            .filter(|p| !facts.recovery_required || !p.requires_verified_history())
             .map_or(Work::Idle, Work::Dispatch)),
     }
 }

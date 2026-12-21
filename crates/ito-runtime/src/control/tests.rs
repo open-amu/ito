@@ -1,7 +1,19 @@
 //! The store queue must never retain driver capacity beyond its reservation.
 
-use super::{Child, fit_children};
-use ito_domain::BindingId;
+use super::report::{bounded, fit};
+use crate::{
+    WorkerError,
+    scheduler::{Capacity, Limits, Scheduler},
+};
+use ito_domain::{
+    Attempt, Binding, BindingId, CreateAttempt, Execution, ExecutionId, Generation, InstanceEpoch,
+    InstanceId, ManifestId, SelectionKey, SelectionVersion, Session, TaskId,
+};
+use ito_ports::{
+    control::{Action, ActionKind, Child, Outcome, Report},
+    files::MAX_SLOTS,
+    store::{History, ProfileId, StoreEpoch, StoreFailure},
+};
 use std::num::NonZeroU64;
 
 #[test]
@@ -15,7 +27,7 @@ fn fitting_a_stop_discards_only_unused_capacity_and_never_truncates_a_child() {
     };
     let mut children = Vec::with_capacity(1024);
     children.push(child);
-    assert!(fit_children(&mut children, 1));
+    assert!(fit(&mut children, 1));
     assert_eq!(children.capacity(), 1);
     assert_eq!(children, [child]);
 
@@ -24,6 +36,141 @@ fn fitting_a_stop_discards_only_unused_capacity_and_never_truncates_a_child() {
         ..child
     };
     children.push(other);
-    assert!(!fit_children(&mut children, 1));
+    assert!(!fit(&mut children, 1));
     assert_eq!(children, [child, other]);
+}
+
+fn action() -> Action {
+    let execution = Execution {
+        task: TaskId::new(1).expect("task"),
+        id: ExecutionId::new(2).expect("execution"),
+        generation: Generation::new(1).expect("generation"),
+        session: Session {
+            instance: InstanceId::new(3).expect("instance"),
+            epoch: InstanceEpoch::new(4).expect("session"),
+        },
+    };
+    Action {
+        history: History {
+            profile: ProfileId::new(5).expect("profile"),
+            epoch: StoreEpoch::new(6).expect("history"),
+        },
+        binding: Binding {
+            attempt: CreateAttempt {
+                execution,
+                number: Attempt::new(1).expect("attempt"),
+            },
+            id: BindingId::new(7).expect("binding"),
+        },
+        id: NonZeroU64::MIN,
+        kind: ActionKind::Select(SelectionKey {
+            manifest_id: ManifestId::new(8).expect("manifest"),
+            selection_version: SelectionVersion::INITIAL,
+        }),
+        legacy_stop_attempt: None,
+    }
+}
+
+#[test]
+fn a_complete_readback_fits_independently_of_stop_pages_and_spare_capacity() {
+    let scheduler = Scheduler::default();
+    let action = action();
+    let readback = |count| {
+        let mut enabled = Vec::with_capacity(MAX_SLOTS * 2);
+        enabled.resize(count, false);
+        enabled[count - 1] = true;
+        Report {
+            action,
+            outcome: Outcome::Selected { enabled },
+        }
+    };
+    for count in [1, MAX_SLOTS - 1, MAX_SLOTS] {
+        let reply = bounded(&scheduler, Some(action), readback(count)).expect("complete readback");
+        let Outcome::Selected { enabled } = reply.outcome else {
+            panic!("readback must retain its shape");
+        };
+        assert_eq!(enabled.len(), count);
+        assert_eq!(enabled.capacity(), count);
+        assert!(enabled[count - 1]);
+    }
+    assert_eq!(
+        bounded(&scheduler, Some(action), readback(MAX_SLOTS + 1)),
+        Err(WorkerError::SelectionReportTooLarge {
+            action: Box::new(action),
+            actual: MAX_SLOTS + 1,
+            limit: MAX_SLOTS,
+        }),
+    );
+    let foreign = Action {
+        kind: ActionKind::Pause,
+        ..action
+    };
+    let wrong = Report {
+        action: foreign,
+        ..readback(MAX_SLOTS)
+    };
+    // An unsolicited observation prepaid for its actual shape even though
+    // storage will quarantine it. A pause call paid for a smaller envelope.
+    assert_eq!(bounded(&scheduler, None, wrong.clone()), Ok(wrong.clone()));
+    assert_eq!(
+        bounded(&scheduler, Some(foreign), wrong),
+        Err(WorkerError::SelectionReportTooLarge {
+            action: Box::new(foreign),
+            actual: MAX_SLOTS,
+            limit: scheduler.unexpected_slot_limit(),
+        }),
+    );
+}
+
+#[test]
+fn a_selection_prepays_for_pins_once_but_lookups_and_notifications_only_need_the_readback() {
+    let scheduler = Scheduler::default();
+    let action = action();
+    let instance = action.binding.attempt.execution.session.instance;
+    let query = scheduler.inspection(action).expect("lookup");
+    let reply = scheduler.usage().expect("lookup budget");
+    assert!(reply.bytes > MAX_SLOTS);
+    drop(query);
+    let notification = scheduler.notification(true).expect("notification");
+    assert_eq!(scheduler.usage(), Ok(reply));
+    drop(notification);
+    let send = scheduler.control(instance, action.kind).expect("dispatch");
+    let bytes = scheduler.usage().expect("send budget").bytes;
+    assert_eq!(
+        bytes,
+        reply.bytes + crate::files::selection_bytes().expect("files")
+    );
+    drop(send);
+    assert_eq!(scheduler.usage(), Ok(Capacity::default()));
+
+    let budget = |ordinary| {
+        Scheduler::new(
+            Limits::new(
+                Capacity {
+                    messages: 3,
+                    bytes: ordinary + 4096,
+                },
+                Capacity {
+                    messages: 1,
+                    bytes: 4096,
+                },
+                2,
+            )
+            .expect("profile"),
+        )
+    };
+    let small = budget(bytes - 1);
+    assert!(matches!(
+        small.control(instance, action.kind),
+        Err(StoreFailure::OutOfRange)
+    ));
+    assert_eq!(small.usage(), Ok(Capacity::default()));
+    let exact = budget(bytes);
+    let first = exact.control(instance, action.kind).expect("exact fit");
+    assert!(matches!(
+        exact.control(instance, action.kind),
+        Err(StoreFailure::Busy)
+    ));
+    drop(first);
+    assert_eq!(exact.usage(), Ok(Capacity::default()));
 }

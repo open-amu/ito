@@ -4,7 +4,10 @@
 mod action;
 mod children;
 mod reply;
+mod selection;
 mod stop;
+#[cfg(test)]
+mod tests;
 
 use ito_domain::{Binding, Task};
 use ito_ports::{
@@ -48,6 +51,22 @@ fn target(db: &Connection, binding: Binding) -> Result<(Task, bool)> {
     Ok((task, retired))
 }
 
+// Recheck the same proposal under both send rights. A selection additionally
+// needs the pinned group rechecked before this transaction may reserve a key.
+fn verify_action(db: &Connection, history: History, binding: Binding) -> Result<Proposal> {
+    authority::check_history(db, history)?;
+    let (task, retired) = target(db, binding)?;
+    let proposal = Proposal::for_binding(&task, binding).ok_or(StoreError::StalePlan)?;
+    if retired
+        || !projection::claim(db, task.download().output)?.permits_control(&task, binding)
+        || action::pending(db, history, binding)?.is_some()
+        || (proposal.requires_verified_history() && !recovery::can_dispatch(db)?)
+    {
+        return Err(StoreError::StalePlan);
+    }
+    Ok(proposal)
+}
+
 impl ControlStore for SqliteStore {
     fn control_snapshot(
         &self,
@@ -76,19 +95,11 @@ impl ControlStore for SqliteStore {
         let urgent = match proposal.kind() {
             ActionKind::Stop => true,
             ActionKind::Pause | ActionKind::Resume => false,
+            ActionKind::Select(_) => return Err(StoreFailure::InvalidPlan),
         };
         self.writer
             .submit(urgent, move |db| {
-                authority::check_history(db, history)?;
-                let binding = proposal.binding();
-                let (task, retired) = target(db, binding)?;
-                if retired
-                    || Proposal::for_binding(&task, binding) != Some(proposal)
-                    || !projection::claim(db, task.download().output)?
-                        .permits_control(&task, binding)
-                    || action::pending(db, history, binding)?.is_some()
-                    || (proposal.kind() == ActionKind::Resume && !recovery::can_dispatch(db)?)
-                {
+                if verify_action(db, history, proposal.binding())? != proposal {
                     return Err(StoreError::StalePlan);
                 }
                 action::reserve(db, history, proposal)

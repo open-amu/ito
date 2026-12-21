@@ -5,7 +5,8 @@ mod plan;
 
 use ito_domain::{
     Binding, BindingAction, BindingId, CreateAttempt, CreateOutcome, CreateRejection, Desired,
-    Execution, NonExecution, OutputId, QuarantineAction, Removal, RequestId, Task,
+    Execution, NonExecution, OutputId, QuarantineAction, Removal, RequestId, Selection,
+    SelectionKey, Task,
 };
 
 pub use crate::identity::{History, ProfileId, StoreEpoch};
@@ -69,6 +70,10 @@ impl Claim {
 pub enum Write {
     /// Reserve the output and enqueue one pending create, saving receipt and event.
     Create(RequestId),
+    /// Reserve the complete selection, store its fingerprint and queue control.
+    Select(RequestId, Selection),
+    /// Record a correlated effective priority vector with its selection key.
+    SelectionConfirmed(Binding, SelectionKey),
     /// Revoke create eligibility and persist the pause request.
     Pause(RequestId),
     /// Advance run intent without resetting the current delivery.
@@ -123,6 +128,8 @@ impl Write {
             Self::HistoricalWriter(_, Desired::Run | Desired::Paused) => &[],
             Self::RestoreHold
             | Self::RestoreVerified
+            | Self::Select(..)
+            | Self::SelectionConfirmed(..)
             | Self::ObservedPause(..)
             | Self::Release
             | Self::Create(_)
@@ -154,6 +161,8 @@ impl Write {
             Self::HistoricalWriter(binding, _) => Some(binding.attempt),
             Self::RestoreHold
             | Self::RestoreVerified
+            | Self::Select(..)
+            | Self::SelectionConfirmed(..)
             | Self::ObservedPause(..)
             | Self::Release
             | Self::Create(_)

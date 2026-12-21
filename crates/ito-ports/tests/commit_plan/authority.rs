@@ -2,10 +2,11 @@
 
 use ito_domain::{
     Attempt, Binding, BindingId, CreateAttempt, CreateOutcome, CreateRejection, DomainError,
-    NonExecution, NonExecutionProof, RejectionCode, RequestId, Task,
+    FileId, FileManifest, LayoutEntry, ManifestId, NonExecution, NonExecutionProof, RejectionCode,
+    RequestId, Selection, Task,
 };
 use ito_ports::{
-    acceptance::{Assignment, Create, Pause, Resume},
+    acceptance::{Assignment, Create, Pause, Resume, Select},
     store::{CommitPlan, WriteAuthority, WriteAuthority::*},
 };
 
@@ -75,6 +76,34 @@ fn every_intent_change_requires_scoped_acceptance() -> Result<(), DomainError> {
     let removal = CommitPlan::remove(&task, remove(&task))?;
     for plan in [create, pause, resume, removal] {
         check(&plan, &[Acceptance], None);
+    }
+    Ok(())
+}
+
+#[test]
+fn selection_and_readback_require_distinct_authorities() -> Result<(), DomainError> {
+    let task = snapshot(1);
+    let binding = writer(&task);
+    let bound = task.dispatch(binding.attempt)?.bind(binding)?.0;
+    let manifest_id = ManifestId::new(1).expect("manifest");
+    let file_id = FileId::new(2).expect("file");
+    let layout = [LayoutEntry::Payload { file_id, bytes: 8 }];
+    let manifest = FileManifest::new(manifest_id, 8, &layout)?;
+    let choice = Selection::new(&manifest, manifest_id, &[file_id])?;
+    let command = Select {
+        request: RequestId::new(3).expect("request"),
+        task: bound.execution().task,
+        expected: bound.control_version(),
+    };
+    let select = CommitPlan::select(&bound, command, &choice)?;
+    let readback = choice.confirm(&manifest, choice.selection_version(), &[true])?;
+    let confirmed = CommitPlan::selection_confirmed(select.next(), binding, &readback)?
+        .expect("first confirmation");
+    for (plan, authority) in [(select, Acceptance), (confirmed, ControlReply)] {
+        check(&plan, &[authority], None);
+        assert_eq!(plan.stop_targets().count(), 0);
+        assert_eq!(plan.reconciliation_keys().count(), 0);
+        assert_eq!(plan.next().writers(), bound.writers());
     }
     Ok(())
 }

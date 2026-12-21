@@ -34,7 +34,9 @@ impl Change {
             Write::Reconcile(_) | Write::Quarantine { .. } | Write::HistoricalWriter(..) => {
                 Self::RenewInventory
             }
-            Write::Create(_)
+            Write::Select(..)
+            | Write::SelectionConfirmed(..)
+            | Write::Create(_)
             | Write::Remove(..)
             | Write::Bind(_)
             | Write::Reject(_)

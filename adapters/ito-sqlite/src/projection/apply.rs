@@ -24,7 +24,9 @@ pub(super) fn effects(
              WHERE execution_id=?1 AND kind='create' AND state='ready'",
             [execution],
         )?),
-        Write::RestoreHold
+        Write::RestoreHold => crate::selection::invalidate(db, previous),
+        Write::SelectionConfirmed(_, key) => crate::selection::confirm(db, previous, *key),
+        Write::Select(..)
         | Write::Release
         | Write::Pause(_)
         | Write::Resume(_)

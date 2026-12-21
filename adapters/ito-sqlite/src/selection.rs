@@ -1,0 +1,117 @@
+//! The current selection is a bounded projection. The physical mappings
+//! and exact operation fingerprints remain immutable across reselection.
+
+mod layout;
+mod persist;
+mod projection;
+mod read;
+mod validate;
+
+use crate::{SqliteStore, StoreError, commit, files, recovery};
+use ito_domain::{Desired, ExecutionId, Task};
+use ito_ports::{
+    acceptance::{Admission, Receipt, Request},
+    files::{PayloadLease, PayloadRoot, SelectionAdmission, SelectionInput, SelectionStore},
+    store::{CommitPlan, StoreFailure},
+};
+use rusqlite::Connection;
+
+pub(crate) use persist::persist;
+pub(crate) use projection::{confirm, invalidate, rebuild};
+pub(crate) use read::{check_replay, files};
+pub(crate) use validate::validate;
+
+fn check_owner(db: &Connection, task: &Task, input: &SelectionInput) -> crate::Result<()> {
+    if !task.writers().contains(input.binding()) {
+        return Err(StoreError::UnmatchedBinding);
+    }
+    if !recovery::can_dispatch(db)? || task.is_frozen() {
+        return Err(StoreError::RecoveryRequired);
+    }
+    if task.desired() == Desired::Removed {
+        return Err(StoreError::StalePlan);
+    }
+    if let Some(status) = task.selection() {
+        let (previous, _, _) = files(db, input.binding(), status.key())?;
+        if previous.manifest() != input.choice().manifest() {
+            return Err(StoreError::StalePlan);
+        }
+        if previous.files() == input.choice().files() && previous.key() != input.choice().key() {
+            return Err(StoreError::InvalidPlan);
+        }
+    }
+    Ok(())
+}
+
+pub(crate) fn check_claims(db: &Connection, execution: ExecutionId) -> crate::Result<()> {
+    if db
+        .prepare_cached(
+            "SELECT 1 FROM payloads p LEFT JOIN payload_claims c
+        USING(execution_id,file_token) WHERE p.execution_id=?1 AND c.file_token IS NULL",
+        )?
+        .exists([execution.get()])?
+    {
+        return Err(StoreError::Corrupt);
+    }
+    Ok(())
+}
+
+impl SelectionStore for SqliteStore {
+    fn prepare_selection(
+        &self,
+        request: Request,
+        input: &SelectionInput,
+    ) -> Result<SelectionAdmission, StoreFailure> {
+        self.read(|db| {
+            let task = match commit::prepare_selection(db, self.clock.as_ref(), request, input)? {
+                Admission::Replay(receipt) => return Ok(SelectionAdmission::Replay(receipt)),
+                Admission::Intent(None) => return Ok(SelectionAdmission::Missing),
+                Admission::Intent(Some(task)) => task,
+                _ => return Err(StoreError::InvalidPlan),
+            };
+            check_owner(db, &task, input)?;
+            let execution = task.execution().id;
+            let base = files::load(db, execution)?.ok_or(StoreError::InvalidPlan)?;
+            files::check_held(db, execution, &base)?;
+            let existing = read::existing(db, execution, input.choice().files())?;
+            Ok(SelectionAdmission::Fresh {
+                task: Box::new(task),
+                base,
+                existing,
+            })
+        })
+        .map_err(Into::into)
+    }
+
+    fn commit_selection<F: PayloadRoot>(
+        &self,
+        request: Request,
+        plan: CommitPlan,
+        input: SelectionInput,
+        lease: &PayloadLease<F>,
+    ) -> Result<Receipt, StoreFailure> {
+        let (profile, base, payloads) = lease.verified();
+        if profile != request.scope.profile {
+            return Err(StoreFailure::Unauthorized);
+        }
+        let clock = self.clock.clone();
+        let pinned = (base.clone(), payloads.to_vec());
+        self.writer
+            .transact(move |db| {
+                // Check authority and replay before the pin. An earlier attempt
+                // could already have committed and even released this claim.
+                let task = match commit::prepare_selection(db, clock.as_ref(), request, &input)? {
+                    Admission::Replay(receipt) => return Ok(receipt),
+                    Admission::Intent(Some(task)) => task,
+                    Admission::Intent(None) => return Err(StoreError::Unauthorized),
+                    _ => return Err(StoreError::InvalidPlan),
+                };
+                if !task.writers().contains(input.binding()) {
+                    return Err(StoreError::UnmatchedBinding);
+                }
+                files::check_held(db, task.execution().id, &pinned.0)?;
+                commit::accept_selection(db, clock.as_ref(), request, &plan, &input, &pinned.1)
+            })
+            .map_err(Into::into)
+    }
+}

@@ -10,6 +10,7 @@ pub(super) fn record(db: &Connection, report: &Report) -> Result<()> {
     let action = report.action;
     let binding = action.binding;
     let owner = binding.attempt.execution;
+    let (kind, manifest_id, selection_version) = action::kind::encode(action.kind);
     let key = format!(
         "{}/{}/{}/{}/{}/{}/{}/{}/{}/{}/{}",
         action.history.profile.get(),
@@ -21,9 +22,15 @@ pub(super) fn record(db: &Connection, report: &Report) -> Result<()> {
         owner.session.epoch.get(),
         binding.attempt.number.get(),
         binding.id.get(),
-        action::kind_name(action.kind),
+        kind,
         action.id
     );
+    let key = match (manifest_id, selection_version) {
+        (Some(manifest_id), Some(selection_version)) => {
+            format!("{key}/{manifest_id}/{selection_version}")
+        }
+        _ => key,
+    };
     let key = match action.legacy_stop_attempt {
         Some(attempt) => format!("{key}/legacy/{}", attempt.get()),
         None => key,
@@ -32,6 +39,13 @@ pub(super) fn record(db: &Connection, report: &Report) -> Result<()> {
         Outcome::Unknown => "unknown".to_owned(),
         Outcome::NotApplied => "not_applied".to_owned(),
         Outcome::Applied => "applied".to_owned(),
+        Outcome::Selected { enabled } => {
+            let flags: String = enabled
+                .iter()
+                .map(|&on| if on { '1' } else { '0' })
+                .collect();
+            format!("selected:{flags}")
+        }
         Outcome::Stopping {
             total,
             offset,

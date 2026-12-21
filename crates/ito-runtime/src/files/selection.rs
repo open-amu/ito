@@ -1,0 +1,101 @@
+//! Extend the original container only after metadata discovery. Acceptance
+//! grants no permission to initiate transfers or communicate with the backend.
+
+use ito_engine::{PlanError, plan_select};
+use ito_ports::{
+    acceptance::{Command, Receipt, Request},
+    files::{
+        FileStore, MAX_SLOTS, MAX_TARGETS, PayloadLease, PayloadRoot, SelectionAdmission,
+        SelectionInput, SelectionStore,
+    },
+    store::StoreFailure,
+};
+
+use super::{Files, group_bytes};
+use crate::ServiceError;
+
+// Two copies of both physical groups plus the indexed and serialized layout.
+pub(crate) fn selection_bytes() -> Result<usize, StoreFailure> {
+    group_bytes(MAX_TARGETS)?
+        .checked_mul(4)
+        .and_then(|groups| groups.checked_add(MAX_SLOTS.checked_mul(128)?))
+        .ok_or(StoreFailure::OutOfRange)
+}
+
+impl<S: SelectionStore + FileStore, F: PayloadRoot> Files<'_, S, F> {
+    /// Supply independently verified binding metadata. Replay the same
+    /// request after an uncertain commit. Failed attempts can leave empty
+    /// unclaimed files. Drop releases all temporary pins before returning.
+    pub fn select(&self, request: Request, input: SelectionInput) -> Result<Receipt, ServiceError> {
+        let Command::Select(command) = request.command else {
+            return Err(StoreFailure::InvalidPlan.into());
+        };
+        if request.scope.history() != self.history || self.root.profile() != self.history.profile {
+            return Err(StoreFailure::Unauthorized.into());
+        }
+        let permit = self.scheduler.request(&request, selection_bytes()?)?;
+        let admission = self.store.prepare_selection(request, &input)?;
+        permit.check_selection_budget(&admission)?;
+        let (task, base, mut existing) = match admission {
+            SelectionAdmission::Replay(receipt) => return Ok(receipt),
+            SelectionAdmission::Missing => return Err(PlanError::TaskNotFound.into()),
+            SelectionAdmission::Fresh {
+                task,
+                base,
+                existing,
+            } => (task, base, existing),
+        };
+        let choice = input.choice();
+        let plan = plan_select(command, Some(&task), choice)?;
+        if !task.writers().contains(input.binding()) {
+            return Err(StoreFailure::UnmatchedBinding.into());
+        }
+        if base.root != self.root.identity()? {
+            return Err(StoreFailure::Unauthorized.into());
+        }
+        // The first read only located the guard. A handoff could have
+        // completed before we acquired it, leaving the directory intact.
+        // Recheck while drain is excluded, before creating even empty files.
+        let _guard = self.root.guard_payloads(&base)?;
+        match self.store.prepare_selection(request, &input)? {
+            SelectionAdmission::Replay(receipt) => return Ok(receipt),
+            SelectionAdmission::Missing => return Err(PlanError::TaskNotFound.into()),
+            SelectionAdmission::Fresh {
+                task: current,
+                base: claimed,
+                existing: held,
+            } => {
+                if current != task || claimed != base || held != existing {
+                    return Err(StoreFailure::StalePlan.into());
+                }
+            }
+        }
+        let missing: Vec<_> = choice
+            .files()
+            .iter()
+            .copied()
+            .filter(|file| {
+                existing
+                    .binary_search_by_key(&file.get(), |item| item.file_id.get())
+                    .is_err()
+            })
+            .collect();
+        if !missing.is_empty() {
+            let prepared = self.root.prepare_payloads(&base, &missing)?;
+            if prepared.iter().map(|file| file.file_id).ne(missing) {
+                return Err(StoreFailure::InvalidPlan.into());
+            }
+            existing.extend(prepared);
+            existing.sort_unstable_by_key(|file| file.file_id.get());
+        }
+        if existing
+            .iter()
+            .map(|file| file.file_id)
+            .ne(choice.files().iter().copied())
+        {
+            return Err(StoreFailure::InvalidPlan.into());
+        }
+        let lease = PayloadLease::acquire(self.root, base, existing)?;
+        Ok(self.store.commit_selection(request, plan, input, &lease)?)
+    }
+}

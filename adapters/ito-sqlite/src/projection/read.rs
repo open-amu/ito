@@ -102,6 +102,14 @@ pub(crate) fn task(db: &Connection, id: TaskId) -> Result<Option<Task>> {
         &super::pause::read(db, owner)?,
         row.get("released")?,
     ))?;
+    task = crate::selection::rebuild(
+        db,
+        task,
+        dispatched,
+        row.get("verified_cycles")?,
+        row.get("pause_requests")?,
+        row.get("resume_requests")?,
+    )?;
     if task.execution() != owner
         || task.revision().get() != row.get::<_, u64>("revision")?
         || task.control_version().get() != row.get::<_, u64>("control_version")?

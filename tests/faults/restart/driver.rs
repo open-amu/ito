@@ -63,6 +63,7 @@ impl Writer {
 
     fn report(&self, verb: &str, action: Action, page: StopPageRequest) -> Report {
         let kind = match action.kind {
+            ActionKind::Select(_) => panic!("selection requires file pins"),
             ActionKind::Pause => "pause",
             ActionKind::Resume => "resume",
             ActionKind::Stop => "stop",

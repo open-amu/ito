@@ -52,6 +52,14 @@ fn historical_references_require_objects_from_their_own_version() -> Result<()> 
             fixtures::v4_accepted_creation(&root.join("v4"))?,
             "DROP INDEX reservation_output",
         ),
+        (
+            fixtures::v5_stop_children(&root.join("v5"))?,
+            "DROP INDEX one_pending_control",
+        ),
+        (
+            fixtures::v6_partial_stop(&root.join("v6"))?,
+            "DROP TRIGGER advance_retention",
+        ),
     ] {
         let schema_version = schema::read_version(&db, false)?;
         schema::check_objects(&db, schema_version)?;

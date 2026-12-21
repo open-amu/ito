@@ -4,7 +4,7 @@ use core::num::NonZeroU64;
 
 use ito_domain::{ControlVersion, RequestId, Revision, TaskId};
 
-use super::{Authorization, Create, OperationId, Pause, PrincipalId, Remove, Resume};
+use super::{Authorization, Create, OperationId, Pause, PrincipalId, Remove, Resume, Select};
 use crate::store::{History, ProfileId, StoreEpoch};
 
 /// Trusted context attached by the authenticated host, never decoded from a command.
@@ -41,7 +41,8 @@ impl Scope {
     }
 }
 
-/// The entire set of business inputs covered by a request fingerprint.
+/// Fixed-width business inputs. Managed creates and selections additionally
+/// require the original targets or selection input on every submission.
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
 pub enum Command {
     /// Create a task.
@@ -50,6 +51,8 @@ pub enum Command {
     Pause(Pause),
     /// Request resumption of progress.
     Resume(Resume),
+    /// Change the selected files through the selection acceptance port.
+    Select(Select),
     /// Remove a task.
     Remove(Remove),
 }
@@ -61,6 +64,7 @@ impl Command {
             Self::Create(create) => create.request,
             Self::Pause(pause) => pause.request,
             Self::Resume(resume) => resume.request,
+            Self::Select(select) => select.request,
             Self::Remove(remove) => remove.request,
         }
     }

@@ -117,8 +117,11 @@ fn an_unavailable_session_never_consumes_an_attempt_or_claims_an_inventory() {
     };
     let before = host.snapshot(client.scope, id);
     let blocked = WorkerError::DriverNotBuilt(host.session);
-    assert_eq!(host.delivery(&Offline).dispatch(id), Err(blocked));
-    assert_eq!(host.delivery(&replacement).dispatch(id), Err(blocked));
+    assert_eq!(host.delivery(&Offline).dispatch(id), Err(blocked.clone()));
+    assert_eq!(
+        host.delivery(&replacement).dispatch(id),
+        Err(blocked.clone())
+    );
     assert_eq!(host.snapshot(client.scope, id), before);
     let (_, attempt) = host.dispatch(&before, 1);
     host.close();

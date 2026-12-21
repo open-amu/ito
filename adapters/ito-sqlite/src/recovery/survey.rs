@@ -100,7 +100,7 @@ fn supersede_controls(db: &Connection, survey: &ProfileInventory) -> Result<()> 
     // have settled. Old inspections cannot supersede this newer phase.
     db.execute(
         "UPDATE control_actions SET superseded_epoch=?1
-         WHERE issued_epoch<?1 AND superseded_epoch IS NULL AND kind IN ('pause','resume')
+         WHERE issued_epoch<?1 AND superseded_epoch IS NULL AND kind IN ('pause','resume','select')
            AND state='uncertain' AND execution_id IN (
                SELECT execution_id FROM executions JOIN tasks USING(task_id)
                WHERE frozen_after_restore=1)",
@@ -110,7 +110,7 @@ fn supersede_controls(db: &Connection, survey: &ProfileInventory) -> Result<()> 
         .prepare_cached(
             "SELECT 1 FROM control_actions a JOIN executions x USING(execution_id)
          JOIN tasks t USING(task_id) WHERE t.frozen_after_restore=1
-           AND a.kind IN ('pause','resume') AND a.superseded_epoch IS NULL
+           AND a.kind IN ('pause','resume','select') AND a.superseded_epoch IS NULL
            AND a.state IN ('dispatching','uncertain')",
         )?
         .exists([])?

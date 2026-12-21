@@ -100,6 +100,36 @@ impl Guard {
     }
 }
 
+/// One shared group lock owned by the host from the admission recheck
+/// through the commit of a selection. Closing or dropping it allows drain
+/// once the last handle has also closed. It grants no write permission.
+///
+/// ```
+/// use ito_fs::PayloadGuard;
+/// fn cancel(guard: PayloadGuard) { guard.close(); }
+/// ```
+///
+/// ```compile_fail
+/// use ito_fs::PayloadGuard;
+/// fn cancel(guard: PayloadGuard) { guard.close(); }
+/// fn forge(guard: PayloadGuard) { cancel(PayloadGuard { ..guard }); }
+/// ```
+#[must_use]
+pub struct PayloadGuard {
+    _guard: Guard,
+}
+
+impl PayloadGuard {
+    pub(super) fn open(anchor: Arc<Anchor>, base: &Manifest) -> Result<Self> {
+        Ok(Self {
+            _guard: Guard::share(anchor, base)?,
+        })
+    }
+
+    /// Relinquish the reservation without modifying any file.
+    pub fn close(self) {}
+}
+
 /// One exclusive group lock through claim release. The store must also
 /// verify the stop evidence and the entire manifest in the transaction.
 /// Closing or dropping the proof cancels exclusion without touching data.

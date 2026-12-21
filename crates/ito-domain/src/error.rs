@@ -25,7 +25,7 @@ pub enum DomainError {
     UnchangedIntent,
     /// The stored commands cannot lead to this intent. Reject the snapshot and investigate.
     InvalidIntentHistory,
-    /// The create action is no longer eligible for delivery.
+    /// The current task state does not permit this action.
     NotReady,
     /// A delivery number was reused or evidence names the wrong attempt.
     UnexpectedAttempt,
@@ -69,7 +69,7 @@ impl fmt::Display for DomainError {
             Self::AlreadyRemoved => f.write_str("task already removed"),
             Self::UnchangedIntent => f.write_str("task already has the requested intent"),
             Self::InvalidIntentHistory => f.write_str("inconsistent intent history"),
-            Self::NotReady => f.write_str("create is ineligible for delivery"),
+            Self::NotReady => f.write_str("task is not ready for this action"),
             Self::UnexpectedAttempt => f.write_str("unexpected create attempt"),
             Self::InvalidManifest => f.write_str("invalid content manifest"),
             Self::ManifestChanged => f.write_str("content manifest changed"),

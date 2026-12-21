@@ -28,7 +28,7 @@ pub(super) fn check(db: &Connection, clock: &dyn Clock, request: Request) -> Res
     let window = window::check(db, clock, request)?;
     match request.command {
         Command::Create(_) => quota::check_claim(db, scope.principal)?,
-        Command::Pause(_) | Command::Resume(_) | Command::Remove(_) => {}
+        Command::Pause(_) | Command::Resume(_) | Command::Remove(_) | Command::Select(_) => {}
     }
     Ok(Decision::Fresh(window))
 }
@@ -63,6 +63,7 @@ pub(super) fn prepare(db: &Connection, clock: &dyn Clock, input: Request) -> Res
         }
         Command::Pause(c) => Ok(Admission::Intent(visible(db, input.scope, c.task)?)),
         Command::Resume(c) => Ok(Admission::Intent(visible(db, input.scope, c.task)?)),
+        Command::Select(c) => Ok(Admission::Intent(visible(db, input.scope, c.task)?)),
         Command::Remove(c) => Ok(Admission::Remove(visible(db, input.scope, c.task)?)),
     }
 }
@@ -77,6 +78,7 @@ pub(super) fn verify(db: &Connection, input: Request, plan: &CommitPlan) -> Resu
         }
         (Command::Pause(c), Write::Pause(id)) => (c.task, c.expected, *id),
         (Command::Resume(c), Write::Resume(id)) => (c.task, c.expected, *id),
+        (Command::Select(c), Write::Select(id, _)) => (c.task, c.expected, *id),
         (Command::Remove(c), Write::Remove(id, _)) => (c.task, c.expected, *id),
         _ => return Err(StoreError::InvalidPlan),
     };

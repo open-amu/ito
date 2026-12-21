@@ -31,9 +31,11 @@ impl Write {
         use WriteAuthority as A;
 
         match self {
-            Self::Create(_) | Self::Pause(_) | Self::Resume(_) | Self::Remove(..) => {
-                authority == A::Acceptance
-            }
+            Self::Create(_)
+            | Self::Select(..)
+            | Self::Pause(_)
+            | Self::Resume(_)
+            | Self::Remove(..) => authority == A::Acceptance,
             Self::Dispatch(_) | Self::Reconcile(_) => authority == A::Delivery,
             Self::Bind(_)
             | Self::Reject(_)
@@ -51,7 +53,7 @@ impl Write {
                 observed: CreateOutcome::NotApplied(_),
                 ..
             } => authority == A::Inventory,
-            Self::ObservedPause(..) => authority == A::ControlReply,
+            Self::SelectionConfirmed(..) | Self::ObservedPause(..) => authority == A::ControlReply,
             Self::RestoreHold => authority == A::BackupActivation,
             Self::RestoreVerified => authority == A::RestoreSurvey,
             Self::Release => authority == A::Release,

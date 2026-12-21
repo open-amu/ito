@@ -20,6 +20,10 @@ use crate::{
     Controls, Delivery, WorkerError, delivery::snapshot, routing::resolve, scheduler::Permit,
 };
 
+// A rejected report carries a boxed copy of the complete issued action.
+// Reserve that key before any operation that may have to return it.
+const FAILURE_BYTES: usize = size_of::<WorkerError>() + size_of::<ito_ports::control::Action>();
+
 impl<S, R> Recovery<'_, S, R>
 where
     S: RecoveryStore + DeliveryStore + ControlStore,
@@ -42,6 +46,8 @@ where
     /// Observe each successful control step after its permit is released,
     /// even if another binding fails. Enqueue [`Progress::Paging`] promptly
     /// and back off on [`Progress::Stopping`]. Do not poll inside the callback.
+    /// Route [Progress::SelectionRequired] to [Controls::drive_selection]
+    /// with the original root, without sending through ordinary control.
     /// These hints convey no dispatch authority. The store owns pending work.
     pub fn recover_page_with_progress(
         &self,
@@ -51,7 +57,7 @@ where
     ) -> Result<Vec<Recovered>, WorkerError> {
         let bytes = usize::from(limit.get())
             .checked_mul(size_of::<TaskId>() + size_of::<Recovered>())
-            .and_then(|bytes| bytes.checked_add(size_of::<WorkerError>()))
+            .and_then(|bytes| bytes.checked_add(FAILURE_BYTES))
             .ok_or(StoreFailure::OutOfRange)?;
         let mut permit = self.scheduler.urgent(bytes)?;
         let ids = self.store.recovery_page(self.history, after, limit)?;
@@ -59,7 +65,7 @@ where
         // A successful owner leaves the prepaid first error slot unused.
         let mut spare = true;
         for task in ids {
-            if !spare && permit.charge(size_of::<WorkerError>()).is_err() {
+            if !spare && permit.charge(FAILURE_BYTES).is_err() {
                 break;
             }
             let outcome = self.recover_one(task, &mut permit, &mut observe);
@@ -133,7 +139,7 @@ impl Failures<'_> {
         step: impl FnOnce() -> Result<T, WorkerError>,
     ) -> Result<Option<T>, Vec<WorkerError>> {
         if !self.errors.is_empty() && self.errors.len() == self.errors.capacity() {
-            if self.permit.charge(size_of::<WorkerError>()).is_err() {
+            if self.permit.charge(FAILURE_BYTES).is_err() {
                 return Err(std::mem::take(&mut self.errors));
             }
             self.errors.reserve_exact(1);

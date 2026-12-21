@@ -2,7 +2,10 @@
 
 use std::num::NonZeroU64;
 
-use ito_domain::{ControlVersion, Desired, Revision, TaskId};
+use ito_domain::{
+    ControlVersion, Desired, ManifestId, Revision, SelectionKey, SelectionStatus, SelectionVersion,
+    TaskId,
+};
 use ito_ports::watch::{CreationStage, Projection};
 use rusqlite::Row;
 
@@ -33,6 +36,31 @@ fn stage(value: &str) -> Result<CreationStage> {
     }
 }
 
+fn selection(row: &Row<'_>) -> Result<Option<SelectionStatus>> {
+    let manifest_id = row.get::<_, Option<u64>>("manifest_id")?;
+    let selection_version = row.get::<_, Option<u64>>("selection_version")?;
+    let status = row.get::<_, Option<String>>("selection_status")?;
+    let Some(status) = status else {
+        if manifest_id.is_some() || selection_version.is_some() {
+            return Err(StoreError::Corrupt);
+        }
+        return Ok(None);
+    };
+    let key = SelectionKey {
+        manifest_id: manifest_id
+            .and_then(ManifestId::new)
+            .ok_or(StoreError::Corrupt)?,
+        selection_version: selection_version
+            .and_then(SelectionVersion::new)
+            .ok_or(StoreError::Corrupt)?,
+    };
+    match status.as_str() {
+        "pending" => Ok(Some(SelectionStatus::Pending(key))),
+        "confirmed" => Ok(Some(SelectionStatus::Confirmed(key))),
+        _ => Err(StoreError::Corrupt),
+    }
+}
+
 pub(super) fn decode(row: &Row<'_>) -> Result<Projection> {
     let desired = match row.get::<_, String>("desired")?.as_str() {
         "run" => Desired::Run,
@@ -47,9 +75,13 @@ pub(super) fn decode(row: &Row<'_>) -> Result<Projection> {
         control_version: ControlVersion::new(row.get("control_version")?)
             .ok_or(StoreError::Corrupt)?,
         creation: stage(&row.get::<_, String>("creation")?)?,
+        selection: selection(row)?,
         desired,
         frozen: row.get("frozen")?,
         paused: row.get("paused")?,
         released: row.get("released")?,
     })
 }
+
+#[cfg(test)]
+mod tests;

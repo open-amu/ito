@@ -2,7 +2,7 @@
 
 use core::num::NonZeroU64;
 
-use ito_domain::{ControlVersion, Creation, Desired, Revision, Task, TaskId};
+use ito_domain::{ControlVersion, Creation, Desired, Revision, SelectionStatus, Task, TaskId};
 
 /// Delivery visible to a client. A frozen projection can still have a binding.
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
@@ -52,6 +52,9 @@ pub struct Projection {
     pub desired: Desired,
     /// Public stage without the underlying driver's identifiers.
     pub creation: CreationStage,
+    /// Requested content and its confirmation as of this revision.
+    /// A missing selection grants no payload access.
+    pub selection: Option<SelectionStatus>,
     /// Dispatch is blocked by restore or contradictory evidence.
     pub frozen: bool,
     /// All known writers have confirmed pause.
@@ -70,6 +73,7 @@ impl Projection {
             revision: task.revision(),
             desired: task.desired(),
             creation: task.creation().into(),
+            selection: task.selection(),
             frozen: task.is_frozen(),
             paused: task.writers().all_paused(),
             released: task.is_released(),

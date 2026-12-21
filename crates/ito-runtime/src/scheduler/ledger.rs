@@ -73,6 +73,7 @@ impl Ledger {
         if self.sealed {
             return Err(StoreFailure::Closed);
         }
+        limits.check_bytes(lane, bytes)?;
         if self.used().messages >= limits.total.messages
             || (matches!(lane, Lane::Ordinary)
                 && self.ordinary.messages >= limits.ordinary.messages)

@@ -14,7 +14,7 @@ use ito_ports::{
 use rusqlite::{Connection, OptionalExtension};
 
 use crate::{SqliteStore, StoreError, authority, commit, projection};
-pub(crate) use manifest::{check_held, insert};
+pub(crate) use manifest::{check_held, insert, load};
 
 pub(crate) fn managed(db: &Connection, execution: ExecutionId) -> crate::Result<bool> {
     Ok(db.query_row(

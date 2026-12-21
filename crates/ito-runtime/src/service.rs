@@ -35,7 +35,11 @@ impl<S: AcceptanceStore> Service<S> {
     }
 
     /// Reserve the request and worst-case reply before the host queues work.
+    /// Selections need their full file input, including for receipt replay.
     pub fn enqueue(&self, request: Request) -> Result<Queued<'_, S>, ServiceError> {
+        if matches!(request.command, Command::Select(_)) {
+            return Err(StoreFailure::InvalidPlan.into());
+        }
         Queued::reserve(self, request)
     }
 
@@ -46,7 +50,13 @@ impl<S: AcceptanceStore> Service<S> {
         for _ in 0..MAX_PLANS {
             let facts = self.store.prepare(request)?;
             let plan = match (request.command, facts) {
-                (_, Admission::Replay(receipt)) => return Ok(receipt),
+                (
+                    Command::Create(_)
+                    | Command::Pause(_)
+                    | Command::Resume(_)
+                    | Command::Remove(_),
+                    Admission::Replay(receipt),
+                ) => return Ok(receipt),
                 (Command::Create(command), Admission::Occupied(output))
                     if output == command.download.output =>
                 {

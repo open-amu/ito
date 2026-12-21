@@ -1,5 +1,6 @@
 //! Transactional acceptance and projection changes. User command planning stays outside the writer.
 
+mod acceptance;
 mod admission;
 mod allocation;
 mod checked;
@@ -14,15 +15,20 @@ use ito_domain::{RequestId, Task, TaskId};
 use ito_ports::{
     acceptance::{AcceptanceStore, Admission, Command, Receipt, Request, Scope},
     clock::Clock,
-    files::{FileIdentity, Manifest, Target},
+    files::Manifest,
     store::{CommitPlan, StoreFailure, Write, WriteAuthority},
 };
 use rusqlite::Connection;
 
 use crate::{Result, SqliteStore, StoreError, authority, files};
 
+pub(crate) use acceptance::{
+    accept_selection, accept_with_files, prepare_create, prepare_selection,
+};
 pub(crate) use checked::CheckedWrite;
-pub(crate) use host::{control_reply, release, release_with_files, restore_hold, restore_verified};
+pub(crate) use host::{
+    control_reply, release, release_with_files, restore_hold, restore_verified, selection_reply,
+};
 
 impl AcceptanceStore for SqliteStore {
     fn prepare(&self, request: Request) -> std::result::Result<Admission, StoreFailure> {
@@ -37,6 +43,7 @@ impl AcceptanceStore for SqliteStore {
             Command::Pause(_) | Command::Resume(_) | Command::Remove(_) => {
                 self.read(|db| admission::prepare(db, self.clock.as_ref(), request))
             }
+            Command::Select(_) => return Err(StoreFailure::InvalidPlan),
         }
         .map_err(Into::into)
     }
@@ -50,6 +57,7 @@ impl AcceptanceStore for SqliteStore {
         let urgent = match request.command {
             Command::Remove(_) => true,
             Command::Create(_) | Command::Pause(_) | Command::Resume(_) => false,
+            Command::Select(_) => return Err(StoreFailure::InvalidPlan),
         };
         self.writer
             .submit(urgent, move |db| accept(db, clock.as_ref(), request, &plan))
@@ -77,20 +85,6 @@ impl AcceptanceStore for SqliteStore {
     }
 }
 
-pub(crate) fn prepare_create(
-    db: &Connection,
-    clock: &dyn Clock,
-    request: Request,
-    root: Option<FileIdentity>,
-    targets: &[Target],
-) -> Result<Admission> {
-    let admission = admission::prepare(db, clock, request)?;
-    if let Admission::Replay(receipt) = admission {
-        files::check_replay(db, receipt.task, root, targets.iter())?;
-    }
-    Ok(admission)
-}
-
 fn accept(
     db: &Connection,
     clock: &dyn Clock,
@@ -98,36 +92,6 @@ fn accept(
     plan: &CommitPlan,
 ) -> Result<Receipt> {
     accept_with_files(db, clock, request, plan, None)
-}
-
-pub(crate) fn accept_with_files(
-    db: &Connection,
-    clock: &dyn Clock,
-    request: Request,
-    plan: &CommitPlan,
-    manifest: Option<&Manifest>,
-) -> Result<Receipt> {
-    let expires = match admission::check(db, clock, request)? {
-        admission::Decision::Replay(receipt) => {
-            if matches!(request.command, Command::Create(_)) {
-                let targets = manifest
-                    .into_iter()
-                    .flat_map(|group| group.artifacts.iter().map(|file| &file.target));
-                files::check_replay(db, receipt.task, manifest.map(|group| group.root), targets)?;
-            }
-            return Ok(receipt);
-        }
-        admission::Decision::Fresh(window) => window.expires,
-    };
-    let write = CheckedWrite::new(plan, WriteAuthority::Acceptance)?;
-    admission::verify(db, request, plan)?;
-    let seq = write.apply(db)?;
-    if let Some(group) = manifest {
-        files::insert(db, plan.next().execution().id, group)?;
-    }
-    let receipt = receipt::save(db, request, plan.next(), seq, expires)?;
-    event::append(db, plan, seq)?;
-    Ok(receipt)
 }
 
 /// An inventory ticket can corroborate evidence about an existing call. It never

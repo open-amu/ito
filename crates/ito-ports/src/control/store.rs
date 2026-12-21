@@ -62,6 +62,15 @@ impl Proposal {
     pub fn kind(self) -> ActionKind {
         self.kind
     }
+
+    /// Effects that can enable new payload work must wait for a complete
+    /// post-restore survey. A stop or pause remains safe during recovery.
+    pub fn requires_verified_history(self) -> bool {
+        match self.kind {
+            ActionKind::Select(_) | ActionKind::Resume => true,
+            ActionKind::Pause | ActionKind::Stop => false,
+        }
+    }
 }
 
 /// Result of one bounded control step.
@@ -69,11 +78,14 @@ impl Proposal {
 pub enum Progress {
     /// Nothing to send or a delivery is already owned by another worker.
     Idle,
+    /// A new selection must be driven with the original physical root.
+    /// This hint grants no authority and has not contacted the writer.
+    SelectionRequired,
     /// A call may have run. Only a lookup may follow.
     Uncertain,
     /// The action did not run. The next step may replan.
     NotApplied,
-    /// Observed pause or resume was persisted.
+    /// Observed pause, resume or exact selection readback was persisted.
     Applied,
     /// A new seal or observation revealed missing slots or moved the next
     /// live slot beyond the reported page. Queue a read-only inspection
@@ -97,6 +109,9 @@ pub trait ControlStore {
     ) -> Result<ControlSnapshot, StoreFailure>;
 
     /// Atomically grant the only permission to dispatch this proposal.
+    /// A selection has a separate lease requirement and returns
+    /// [StoreFailure::InvalidPlan] here. Use
+    /// [super::SelectionControlStore::begin_selection] for that action.
     fn begin_control(&self, history: History, proposal: Proposal) -> Result<Action, StoreFailure>;
 
     /// Complete the call or lookup for exactly this delivery. A mismatched

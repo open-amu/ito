@@ -1,5 +1,5 @@
-//! v5 required every sealed child in one transaction. Only a v6 store can
-//! interpret absent slots as pages still to be inspected.
+//! v5 required every sealed child in one transaction. Starting with v6,
+//! absent slots can be pages still to be inspected.
 
 use rusqlite::Connection;
 

@@ -14,7 +14,7 @@ use super::{
     children::Page,
     stop, target,
 };
-use crate::{Result, StoreError, commit, projection};
+use crate::{Result, StoreError, commit, projection, selection};
 
 pub(super) fn apply(
     db: &Connection,
@@ -52,6 +52,22 @@ fn resolve(db: &Connection, report: &Report, delivery: Delivery) -> Result<Optio
     if delivery.superseded {
         return Ok(Some(Progress::Idle));
     }
+    // Verify against the immutable selection authorized for this action,
+    // even on replay after another selection was requested or confirmed.
+    let choice;
+    let readback = if let Outcome::Selected { enabled } = &report.outcome {
+        let ActionKind::Select(key) = action.kind else {
+            return Ok(None);
+        };
+        (choice, _, _) = selection::files(db, action.binding, key)?;
+        let Ok(confirmed) = choice.confirm(choice.manifest(), key.selection_version, enabled)
+        else {
+            return Ok(None);
+        };
+        Some(confirmed)
+    } else {
+        None
+    };
     let (awaiting, terminal) = match delivery.state.as_str() {
         "dispatching" | "uncertain" => (true, None),
         "stopping" => (false, None),
@@ -64,6 +80,7 @@ fn resolve(db: &Connection, report: &Report, delivery: Delivery) -> Result<Optio
         return match (&report.outcome, progress) {
             (Outcome::Unknown, _)
             | (Outcome::NotApplied, Progress::NotApplied)
+            | (Outcome::Selected { .. }, Progress::Applied)
             | (Outcome::Applied, Progress::Applied | Progress::Drained) => Ok(terminal),
             (Outcome::Stopping { .. }, Progress::Drained) => {
                 match Page::verify(db, report, &delivery)? {
@@ -97,23 +114,38 @@ fn resolve(db: &Connection, report: &Report, delivery: Delivery) -> Result<Optio
             delivery.set_state(db, action, "not_applied", None)?;
             Progress::NotApplied
         }
-        Outcome::Applied if action.kind != ActionKind::Stop => {
+        Outcome::Selected { .. } if awaiting => {
+            let Some(confirmed) = readback else {
+                return Ok(None);
+            };
+            commit::selection_reply(db, &task, action.binding, &confirmed)?;
             delivery.set_state(db, action, "applied", None)?;
-            commit::control_reply(db, &task, action.binding, action.kind == ActionKind::Pause)?;
             Progress::Applied
         }
-        Outcome::Applied => {
-            if awaiting {
-                stop::resolve(
-                    db,
-                    action.binding,
-                    delivery.stop_attempt.ok_or(StoreError::Corrupt)?,
-                    true,
-                )?;
-                delivery.set_state(db, action, "stopping", None)?;
+        Outcome::Applied => match action.kind {
+            ActionKind::Select(_) => {
+                // Acceptance without readback only permits another lookup.
+                delivery.uncertain(db, action)?;
+                Progress::Uncertain
             }
-            Progress::Stopping
-        }
+            ActionKind::Pause | ActionKind::Resume => {
+                delivery.set_state(db, action, "applied", None)?;
+                commit::control_reply(db, &task, action.binding, action.kind == ActionKind::Pause)?;
+                Progress::Applied
+            }
+            ActionKind::Stop => {
+                if awaiting {
+                    stop::resolve(
+                        db,
+                        action.binding,
+                        delivery.stop_attempt.ok_or(StoreError::Corrupt)?,
+                        true,
+                    )?;
+                    delivery.set_state(db, action, "stopping", None)?;
+                }
+                Progress::Stopping
+            }
+        },
         Outcome::Stopping { .. } if action.kind == ActionKind::Stop => {
             let Some(page) = Page::verify(db, report, &delivery)? else {
                 return Ok(None);

@@ -1,6 +1,7 @@
 //! Control of one verified binding lifetime. Sending a stop and observing
 //! the last closed handle are distinct steps, even if reported together.
 
+mod selection;
 mod store;
 
 use alloc::vec::Vec;
@@ -10,6 +11,7 @@ use ito_domain::{Attempt, Binding, BindingId};
 
 use crate::store::History;
 
+pub use selection::{SelectionControlStore, SelectionDriver};
 pub use store::{ControlSnapshot, ControlStore, Pending, Progress, Proposal};
 
 pub use ito_domain::ControlEffect as ActionKind;
@@ -73,8 +75,16 @@ pub enum Outcome {
     Unknown,
     /// Authoritative proof that the old call ended without side effects.
     NotApplied,
-    /// Pause or resume observed, or stop request accepted without drain proof.
+    /// Pause or resume observed, or stop or selection accepted. Acceptance
+    /// proves neither handle closure nor the installed priorities.
     Applied,
+    /// Successful priority change and complete readback under the payload
+    /// barrier, in manifest order including padding. A partial readback or
+    /// a lost success notification must be reported as [Self::Unknown].
+    Selected {
+        /// One flag per slot. Only payloads in the exact selection are enabled.
+        enabled: Vec<bool>,
+    },
     /// Seal a nonempty inventory against new writers. The first reply can
     /// announce only the total at offset zero. Later replies can overlap,
     /// but membership, native handles and ranks must never change. Return
@@ -118,10 +128,13 @@ pub struct Report {
 pub trait ControlDriver: crate::session::DriverSession {
     /// Send a newly committed action once. Lost answers return unknown.
     /// For stops, return at most the requested first page. Ignore the
-    /// page for pause and resume.
+    /// page for pause and resume. Selection dispatch requires a live
+    /// payload handle and must go through [SelectionDriver::select].
     fn control(&self, action: Action, page: StopPageRequest) -> Report;
     /// Read-only lookup, including after an engine restart. For a sealed
     /// stop supply the requested slice without reopening or resending the
-    /// action. Repeated lookups must use the same sealed inventory.
+    /// action. Repeated lookups must use the same sealed inventory. For a
+    /// selection, query the original action without opening files again.
+    /// Only [Outcome::Selected] proves the corresponding full readback.
     fn inspect_control(&self, action: Action, page: StopPageRequest) -> Report;
 }

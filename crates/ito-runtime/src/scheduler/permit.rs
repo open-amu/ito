@@ -1,9 +1,9 @@
 //! The last owner returns message, byte and instance reservations together.
 //! A borrowed drain slot cannot outlive the request holding it.
 
-use super::{Lane, Scheduler};
+use super::{Lane, Scheduler, control::selection_dispatch_bytes};
 use ito_domain::InstanceId;
-use ito_ports::store::StoreFailure;
+use ito_ports::{files::SelectionAdmission, store::StoreFailure};
 use std::sync::{
     PoisonError,
     atomic::{AtomicBool, Ordering},
@@ -53,6 +53,22 @@ impl Permit {
         Ok(())
     }
 
+    // Dispatch happens after acceptance. Check the peak of the two phases
+    // without holding both reservations or charging a replay for a new send.
+    pub(crate) fn check_selection_budget(
+        &self,
+        admission: &SelectionAdmission,
+    ) -> Result<(), StoreFailure> {
+        match admission {
+            SelectionAdmission::Fresh { .. } => self
+                .scheduler
+                .0
+                .limits
+                .check_bytes(Lane::Ordinary, self.bytes.max(selection_dispatch_bytes()?)),
+            SelectionAdmission::Replay(_) | SelectionAdmission::Missing => Ok(()),
+        }
+    }
+
     // Charge the allocation, including unused capacity. A response that
     // exceeds the budget cannot enter the writer queue.
     pub(crate) fn include<T>(&mut self, values: &Vec<T>) -> Result<(), StoreFailure> {
@@ -68,6 +84,7 @@ impl Permit {
             .bytes
             .checked_add(extra)
             .ok_or(StoreFailure::OutOfRange)?;
+        self.scheduler.0.limits.check_bytes(self.lane, total)?;
         self.scheduler
             .ledger()?
             .include(self.scheduler.0.limits, self.lane, extra)?;

@@ -67,7 +67,7 @@ fn token(bytes: [u8; 16]) -> Result<FileIdentity> {
     FileIdentity::new(u128::from_be_bytes(bytes)).ok_or(StoreError::Corrupt)
 }
 
-pub(super) fn load(db: &Connection, execution: ExecutionId) -> Result<Option<Manifest>> {
+pub(crate) fn load(db: &Connection, execution: ExecutionId) -> Result<Option<Manifest>> {
     let row = db
         .query_row(
             "SELECT root_token,container_token,file_count FROM file_manifests

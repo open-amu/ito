@@ -162,7 +162,7 @@ fn check_oversized_reply(desktop: bool) {
     let sent = worker.drive(binding);
     let action = backend.sent.get().expect("sent once");
     let too_large = Err(WorkerError::StopReportTooLarge {
-        action,
+        action: Box::new(action),
         actual: backend.count,
         limit,
     });

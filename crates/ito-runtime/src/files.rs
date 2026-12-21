@@ -2,6 +2,8 @@
 //! runs inside a database transaction, even while releasing a removed task.
 
 mod reader;
+mod selection;
+pub(crate) use selection::selection_bytes;
 
 use ito_domain::{DomainError, Session, TaskId};
 use ito_engine::{PlanError, plan_create};

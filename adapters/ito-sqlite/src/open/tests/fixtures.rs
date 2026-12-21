@@ -101,3 +101,19 @@ pub(super) fn v5_stop_children(path: &Path) -> Result<Connection> {
     db.execute_batch(include_str!("fixtures/v5_stop_children.sql"))?;
     Ok(db)
 }
+
+pub(super) fn v6_partial_stop(path: &Path) -> Result<Connection> {
+    let db = v5_stop_children(path)?;
+    let tx = db.unchecked_transaction()?;
+    for sql in [
+        include_str!("../../../migrations/014_files.sql"),
+        include_str!("../../../migrations/015_watch.sql"),
+        include_str!("../../../migrations/016_shutdown.sql"),
+        include_str!("../../../migrations/017_stop_pages.sql"),
+        include_str!("fixtures/v6_partial_stop.sql"),
+    ] {
+        tx.execute_batch(sql)?;
+    }
+    tx.commit()?;
+    Ok(db)
+}

@@ -1,8 +1,15 @@
 //! A valid command, driver plan or inventory ticket cannot substitute for
 //! the distinct checks required by another transaction entry point.
 
-use ito_domain::{Attempt, Binding, BindingId, CreateAttempt, NonExecution, NonExecutionProof};
-use ito_ports::{acceptance::Pause, delivery::DeliveryStore, recovery::RecoveryStore};
+use ito_domain::{
+    Attempt, Binding, BindingId, CreateAttempt, FileId, FileManifest, LayoutEntry, ManifestId,
+    NonExecution, NonExecutionProof, Selection,
+};
+use ito_ports::{
+    acceptance::{Pause, Select},
+    delivery::DeliveryStore,
+    recovery::RecoveryStore,
+};
 
 use super::*;
 
@@ -41,6 +48,27 @@ fn crossed_acceptance_delivery_and_release_leave_the_reservation_intact() {
         store.receipt(request.scope, receipt.request),
         Ok(Some(receipt))
     );
+}
+
+fn selection_plans(bound: &Task, binding: Binding) -> [CommitPlan; 2] {
+    let manifest_id = ManifestId::new(11).expect("manifest");
+    let file_id = FileId::new(12).expect("file");
+    let layout = [LayoutEntry::Payload { file_id, bytes: 8 }];
+    let manifest = FileManifest::new(manifest_id, 8, &layout).expect("layout");
+    let choice = Selection::new(&manifest, manifest_id, &[file_id]).expect("choice");
+    let command = Select {
+        request: RequestId::new(13).expect("select"),
+        task: bound.execution().task,
+        expected: bound.control_version(),
+    };
+    let select = CommitPlan::select(bound, command, &choice).expect("selection");
+    let readback = choice
+        .confirm(&manifest, choice.selection_version(), &[true])
+        .expect("readback");
+    let confirmed = CommitPlan::selection_confirmed(select.next(), binding, &readback)
+        .expect("matching writer")
+        .expect("first confirmation");
+    [select, confirmed]
 }
 
 #[test]
@@ -85,7 +113,8 @@ fn a_live_inventory_ticket_cannot_authorize_commands_backup_actions_or_a_control
     };
     let bound = CommitPlan::bind(current, binding).expect("binding");
     let observed = CommitPlan::observed_pause(bound.next(), binding, true).expect("observed");
-    for plan in [pause, hold, verified, observed] {
+    let [select, confirmed] = selection_plans(bound.next(), binding);
+    for plan in [pause, hold, verified, observed, select, confirmed] {
         assert_eq!(
             store.persist(history, plan.clone(), Some(ticket)),
             Err(StoreFailure::InvalidPlan)
@@ -108,6 +137,18 @@ fn a_live_inventory_ticket_cannot_authorize_commands_backup_actions_or_a_control
     assert_eq!(
         store.task(request.scope, receipt.task),
         Ok(Some(current.clone()))
+    );
+    let reader = open::reader(&path).expect("independent reader");
+    assert!(
+        reader
+            .prepare(
+                "SELECT 1 FROM event_cursor WHERE high_water=3
+                 AND NOT EXISTS (SELECT 1 FROM selections)
+                 AND NOT EXISTS (SELECT 1 FROM operations WHERE kind='select')",
+            )
+            .expect("selection side effects")
+            .exists([])
+            .expect("read committed history")
     );
     let proof = NonExecution {
         attempt,

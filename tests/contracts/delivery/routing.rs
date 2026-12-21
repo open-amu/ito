@@ -192,13 +192,13 @@ fn a_lookup_returning_the_wrong_epoch_cannot_authorize_any_work() {
     let correct = Backend(host.session);
     let blocked = WorkerError::DriverNotBuilt(host.session);
     let before = db.totals();
-    assert_eq!(host.delivery(&wrong).dispatch(id), Err(blocked));
+    assert_eq!(host.delivery(&wrong).dispatch(id), Err(blocked.clone()));
     assert_eq!(db.totals(), before);
     let key = host
         .delivery(&correct)
         .dispatch(id)
         .expect("original session");
-    assert_eq!(host.delivery(&wrong).inventory(key), Err(blocked));
+    assert_eq!(host.delivery(&wrong).inventory(key), Err(blocked.clone()));
     assert_eq!(host.delivery(&wrong).pending(id).expect("still due"), [key]);
     let row = host
         .recovery(&wrong)

@@ -4,6 +4,7 @@ mod authority;
 mod commands;
 mod creation;
 mod host;
+mod selection;
 
 use ito_domain::{BindingId, CreateAttempt, Creation, Task};
 
@@ -82,6 +83,8 @@ impl CommitPlan {
             | Write::HistoricalWriter(..)
             | Write::RestoreHold
             | Write::RestoreVerified
+            | Write::Select(..)
+            | Write::SelectionConfirmed(..)
             | Write::ObservedPause(..)
             | Write::Release => &[],
         };
@@ -123,6 +126,8 @@ impl CommitPlan {
             | Write::Quarantine { .. }
             | Write::RestoreHold
             | Write::RestoreVerified
+            | Write::Select(..)
+            | Write::SelectionConfirmed(..)
             | Write::ObservedPause(..)
             | Write::Release => None,
         };

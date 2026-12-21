@@ -1,5 +1,7 @@
 //! Durable delivery identity, including the epoch in which it was issued.
 
+pub(super) mod kind;
+
 use ito_domain::{Attempt, Binding};
 use ito_ports::{
     control::{Action, ActionKind, Pending, Proposal},
@@ -10,27 +12,20 @@ use rusqlite::{Connection, OptionalExtension, params};
 use super::{children, required, stop};
 use crate::{Result, StoreError};
 
-pub(super) fn kind_name(kind: ActionKind) -> &'static str {
-    match kind {
-        ActionKind::Pause => "pause",
-        ActionKind::Resume => "resume",
-        ActionKind::Stop => "stop",
-    }
-}
-
 pub(super) fn reserve(db: &Connection, history: History, proposal: Proposal) -> Result<Action> {
     let binding = proposal.binding();
     let kind = proposal.kind();
-    let attempt = if kind == ActionKind::Stop {
-        Some(stop::dispatch(db, binding)?)
-    } else {
-        None
+    let attempt = match kind {
+        ActionKind::Stop => Some(stop::dispatch(db, binding)?),
+        ActionKind::Pause | ActionKind::Resume | ActionKind::Select(_) => None,
     };
+    let (name, manifest_id, selection_version) = kind::encode(kind);
     let id = db.query_row(
-        "INSERT INTO control_actions(issued_epoch,execution_id,binding_id,kind,state,stop_attempt)
-         VALUES (?1,?2,?3,?4,'dispatching',?5) RETURNING control_id",
+        "INSERT INTO control_actions(issued_epoch,execution_id,binding_id,kind,state,stop_attempt,
+                                      manifest_id,selection_version)
+         VALUES (?1,?2,?3,?4,'dispatching',?5,?6,?7) RETURNING control_id",
         params![history.epoch.get(), binding.attempt.execution.id.get(), binding.id.get(),
-                kind_name(kind), attempt],
+                name, attempt, manifest_id, selection_version],
         |row| row.get(0),
     ).optional()?.ok_or(StoreError::Corrupt)?;
     Ok(Action {
@@ -48,7 +43,8 @@ pub(super) fn pending(
     binding: Binding,
 ) -> Result<Option<Pending>> {
     let mut query = db.prepare_cached(
-        "SELECT control_id, issued_epoch, kind, state, legacy_stop_attempt, child_count FROM control_actions
+        "SELECT control_id, issued_epoch, kind, state, legacy_stop_attempt, child_count,
+                manifest_id, selection_version FROM control_actions
          WHERE binding_id=?1 AND superseded_epoch IS NULL AND state IN ('dispatching','uncertain','stopping')",
     )?;
     let mut rows = query.query([binding.id.get()])?;
@@ -58,12 +54,7 @@ pub(super) fn pending(
     if row.get::<_, String>("state")? == "dispatching" {
         return Ok(Some(Pending::Dispatching));
     }
-    let kind = match row.get::<_, String>("kind")?.as_str() {
-        "pause" => ActionKind::Pause,
-        "resume" => ActionKind::Resume,
-        "stop" => ActionKind::Stop,
-        _ => return Err(StoreError::Corrupt),
-    };
+    let kind = kind::decode(row)?;
     let epoch = StoreEpoch::new(row.get("issued_epoch")?).ok_or(StoreError::Corrupt)?;
     let legacy_stop_attempt = row
         .get::<_, Option<u64>>("legacy_stop_attempt")?
@@ -91,6 +82,7 @@ pub(super) struct Delivery {
 pub(super) fn lookup(db: &Connection, action: Action) -> Result<Option<Delivery>> {
     let binding = action.binding;
     let owner = binding.attempt.execution;
+    let (name, manifest_id, selection_version) = kind::encode(action.kind);
     // Invalid or over-wide values cannot name a persisted lifetime.
     if [
         action.id.get(),
@@ -103,6 +95,8 @@ pub(super) fn lookup(db: &Connection, action: Action) -> Result<Option<Delivery>
         binding.id.get(),
         binding.attempt.number.get(),
         action.legacy_stop_attempt.map_or(0, Attempt::get),
+        manifest_id.unwrap_or_default(),
+        selection_version.unwrap_or_default(),
     ]
     .iter()
     .any(|&v| i64::try_from(v).is_err())
@@ -117,11 +111,12 @@ pub(super) fn lookup(db: &Connection, action: Action) -> Result<Option<Delivery>
          WHERE a.control_id=?1 AND a.issued_epoch=?2 AND a.kind=?3
            AND a.binding_id=?4 AND a.execution_id=?5 AND b.attempt=?6
            AND x.task_id=?7 AND x.generation=?8 AND x.instance_id=?9 AND x.instance_epoch=?10
-           AND a.legacy_stop_attempt IS ?11",
+           AND a.legacy_stop_attempt IS ?11
+           AND a.manifest_id IS ?12 AND a.selection_version IS ?13",
             params![
                 action.id.get(),
                 action.history.epoch.get(),
-                kind_name(action.kind),
+                name,
                 binding.id.get(),
                 owner.id.get(),
                 binding.attempt.number.get(),
@@ -129,7 +124,9 @@ pub(super) fn lookup(db: &Connection, action: Action) -> Result<Option<Delivery>
                 owner.generation.get(),
                 owner.session.instance.get(),
                 owner.session.epoch.get(),
-                action.legacy_stop_attempt.map(Attempt::get)
+                action.legacy_stop_attempt.map(Attempt::get),
+                manifest_id,
+                selection_version,
             ],
             |row| {
                 Ok(Delivery {

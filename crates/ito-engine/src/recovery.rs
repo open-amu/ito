@@ -9,6 +9,9 @@ use ito_ports::{delivery::DeliverySnapshot, store::Claim};
 pub enum RecoveryState {
     /// A new transaction B can be planned by the scheduler.
     ReadyToCreate,
+    /// Use managed selection control with the original root. It inspects
+    /// any existing action before requesting another send right.
+    SelectionPending,
     /// Keep the current execution and any outstanding work.
     Retained,
     /// No new writes until conflicts or the profile hold are resolved.
@@ -32,6 +35,14 @@ pub fn classify(snapshot: &DeliverySnapshot) -> RecoveryState {
         && snapshot.next.is_some()
     {
         RecoveryState::ReadyToCreate
+    } else if task.desired() == Desired::Run
+        && matches!(
+            task.selection(),
+            Some(ito_domain::SelectionStatus::Pending(_))
+        )
+        && snapshot.claim == Claim::held_by(task)
+    {
+        RecoveryState::SelectionPending
     } else {
         RecoveryState::Retained
     }

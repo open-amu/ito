@@ -12,7 +12,7 @@ use ito_ports::{
 };
 
 use crate::{
-    Drain, PayloadHandle, Reader, Result, WriteHandle,
+    Drain, PayloadGuard, PayloadHandle, Reader, Result, WriteHandle,
     container::Container,
     manifest,
     object::{check_private, identity},
@@ -127,7 +127,12 @@ impl FileRoot for Root {
 }
 
 impl PayloadRoot for Root {
+    type PayloadGuard = PayloadGuard;
     type PayloadHandle = PayloadHandle;
+
+    fn guard_payloads(&self, base: &Manifest) -> Result<PayloadGuard> {
+        PayloadGuard::open(Arc::clone(&self.anchor), base)
+    }
 
     fn prepare_payloads(&self, base: &Manifest, missing: &[FileId]) -> Result<Vec<Payload>> {
         Container::prepare_payloads(Arc::clone(&self.anchor), base, missing)

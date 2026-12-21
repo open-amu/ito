@@ -10,6 +10,8 @@ pub enum ControlEffect {
     Pause,
     /// Resume a paused writer.
     Resume,
+    /// Change priorities under the payload barrier. Never resume implicitly.
+    Select(crate::SelectionKey),
     /// Stop the writer and its children without deleting data.
     Stop,
 }
@@ -35,12 +37,15 @@ impl Task {
             Desired::Paused if self.writers.binding_paused(binding) == Some(false) => {
                 Some(ControlEffect::Pause)
             }
-            Desired::Run
-                if !self.is_frozen() && self.writers.binding_paused(binding) == Some(true) =>
-            {
-                Some(ControlEffect::Resume)
-            }
-            _ => None,
+            Desired::Run if !self.is_frozen() => match self.selection {
+                Some(super::SelectionStatus::Pending(key)) => Some(ControlEffect::Select(key)),
+                Some(super::SelectionStatus::Confirmed(_)) | None => self
+                    .writers
+                    .binding_paused(binding)
+                    .filter(|paused| *paused)
+                    .map(|_| ControlEffect::Resume),
+            },
+            Desired::Paused | Desired::Run => None,
         }
     }
 }

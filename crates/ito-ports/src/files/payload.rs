@@ -102,13 +102,23 @@ fn check_input(
 /// A host capable of adding payload files to an auxiliary-only base. The
 /// original write handle remains the sole owner of the directory write lock.
 pub trait PayloadRoot: FileRoot {
+    /// One shared lock per selection admission. Drop releases it without
+    /// changing any file or granting the right to write.
+    type PayloadGuard;
+
     /// Pins for at most [MAX_TARGETS] payloads. They block drain until closed
     /// or dropped but grant no write authority on their own.
     type PayloadHandle;
 
+    /// Exclude drain on this exact base without allocating any payloads.
+    /// The host must recheck admission after acquisition and retain the
+    /// guard until commit returns. If drain won, retry from admission.
+    fn guard_payloads(&self, base: &Manifest) -> Result<Self::PayloadGuard, StoreFailure>;
+
     /// Create empty, exclusively named files only for missing IDs in canonical
-    /// order. Retain all prior mappings. A failed or uncommitted preparation
-    /// grants no access to its candidates. Resolve unknown commits by receipt.
+    /// order under the host's [Self::guard_payloads] reservation. Retain all
+    /// prior mappings. Failed preparations grant no access to candidates.
+    /// Resolve unknown commits by receipt.
     fn prepare_payloads(
         &self,
         base: &Manifest,

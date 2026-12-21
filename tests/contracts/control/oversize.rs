@@ -60,7 +60,7 @@ fn a_failed_fallback_preserves_the_issued_key_until_bounded_pages_arrive() {
     assert_eq!(
         controls.drive(binding),
         Err(WorkerError::StopReportTooLarge {
-            action,
+            action: Box::new(action),
             actual: total,
             limit,
         })

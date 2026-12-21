@@ -46,7 +46,7 @@ fn a_full_error_budget_returns_releases_and_a_resumable_cursor() {
     // The page envelope fits, with exactly two extra error records.
     let limit = NonZeroU16::new(128).expect("page");
     let bytes = usize::from(limit.get()) * (size_of::<TaskId>() + size_of::<Recovered>())
-        + 2 * size_of::<WorkerError>();
+        + 2 * (size_of::<WorkerError>() + size_of::<Action>());
     let scheduler = Scheduler::new(
         Limits::new(
             Capacity { messages: 4, bytes },

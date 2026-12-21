@@ -2,7 +2,7 @@
 
 use std::num::NonZeroU64;
 
-use ito_domain::Desired;
+use ito_domain::{Desired, SelectionStatus};
 use ito_ports::{
     store::{CommitPlan, Write},
     watch::Projection,
@@ -27,6 +27,8 @@ pub(super) fn append(db: &Connection, plan: &CommitPlan, seq: i64) -> Result<()>
         Write::Create(_) => "create",
         Write::Pause(_) => "pause",
         Write::Resume(_) => "resume",
+        Write::Select(..) => "select",
+        Write::SelectionConfirmed(..) => "selection_confirmed",
         Write::Remove(..) => "remove",
         Write::Dispatch(_) => "dispatch",
         Write::Reconcile(_) => "uncertain",
@@ -47,9 +49,15 @@ pub(super) fn append(db: &Connection, plan: &CommitPlan, seq: i64) -> Result<()>
         Desired::Removed => "removed",
     };
     let creation = crate::watch::encode_stage(projection.creation);
+    let (selection, status) = match projection.selection {
+        Some(SelectionStatus::Pending(key)) => (Some(key), Some("pending")),
+        Some(SelectionStatus::Confirmed(key)) => (Some(key), Some("confirmed")),
+        None => (None, None),
+    };
     let inserted = db.execute(
-        "INSERT INTO events(seq,task_id,revision,control_version,kind,desired,creation,frozen,paused,released)
-         VALUES (?1,?2,?3,?4,?5,?6,?7,?8,?9,?10)",
+        "INSERT INTO events(seq,task_id,revision,control_version,kind,desired,creation,frozen,
+                            paused,released,manifest_id,selection_version,selection_status)
+         VALUES (?1,?2,?3,?4,?5,?6,?7,?8,?9,?10,?11,?12,?13)",
         params![
             seq,
             projection.task.get(),
@@ -60,7 +68,10 @@ pub(super) fn append(db: &Connection, plan: &CommitPlan, seq: i64) -> Result<()>
             creation,
             projection.frozen,
             projection.paused,
-            projection.released
+            projection.released,
+            selection.map(|key| key.manifest_id.get()),
+            selection.map(|key| key.selection_version.get()),
+            status,
         ],
     )?;
     if inserted != 1 {

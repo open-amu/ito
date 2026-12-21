@@ -17,6 +17,7 @@ mod projection;
 mod quota;
 mod reader;
 mod recovery;
+mod selection;
 mod shutdown;
 mod watch;
 mod writer;

@@ -85,6 +85,17 @@ const SCHEMA: &[Migration] = &[
         after: None,
         validate: Some(hooks::verify_v6),
     },
+    Migration {
+        schema_version: 7,
+        scripts: &[
+            include_str!("../../../migrations/018_selection_events.sql"),
+            include_str!("../../../migrations/019_selections.sql"),
+            include_str!("../../../migrations/020_selection_controls.sql"),
+        ],
+        before: None,
+        after: None,
+        validate: Some(crate::selection::validate),
+    },
 ];
 
 pub(in crate::open) const CURRENT: i32 = SCHEMA[SCHEMA.len() - 1].schema_version;

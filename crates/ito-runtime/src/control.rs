@@ -1,6 +1,9 @@
 //! Serialize one binding's controls. Only a new, durably authorized action
 //! may reach the driver. An unresolved delivery permits inspection alone.
 
+mod report;
+mod selection;
+
 #[cfg(test)]
 mod tests;
 
@@ -8,7 +11,7 @@ use ito_domain::Binding;
 use ito_engine::control::{Work, plan_control};
 use ito_ports::{
     control::{
-        Action, Child, ControlDriver, ControlStore, Outcome, Progress, Report, StopPageRequest,
+        Action, ActionKind, ControlDriver, ControlStore, Outcome, Progress, Report, StopPageRequest,
     },
     session::DriverResolver,
     store::{History, StoreFailure},
@@ -49,30 +52,37 @@ where
     /// On [`WorkerError::RetryInspection`] retain the original action key.
     /// On [`WorkerError::StopReportTooLarge`] only inspect the original
     /// action once the driver can provide a reply within the budget.
+    /// A new selection requires [Self::drive_selection]. This entry point
+    /// can inspect an existing selection, but returns [Progress::SelectionRequired]
+    /// before sending one without payload pins.
     pub fn drive(&self, binding: Binding) -> Result<Progress, WorkerError> {
-        let session = binding.attempt.execution.session;
         let facts = self.store.control_snapshot(self.history, binding)?;
-        let (action, _permit, driver) = match plan_control(binding, facts)? {
+        let proposal = match plan_control(binding, facts)? {
             Work::Idle => return Ok(Progress::Idle),
-            Work::Inspect { action, offset } => {
-                // An interrupted lookup is already eligible for another inspection.
-                let _permit = self.scheduler.inspection(session.instance)?;
-                let driver = resolve(self.drivers, session)?;
-                let report = driver.inspect_control(action, self.page(offset));
-                let reply = self.bounded_report(action, report)?;
-                return Ok(self.store.finish_control(self.history, action, reply)?);
-            }
-            Work::Dispatch(proposal) => {
-                let permit = self.scheduler.control(session.instance, proposal.kind())?;
-                let driver = resolve(self.drivers, session)?;
-                (
-                    self.store.begin_control(self.history, proposal)?,
-                    permit,
-                    driver,
-                )
-            }
+            Work::Inspect { action, offset } => return self.inspect(action, offset),
+            Work::Dispatch(proposal) => match proposal.kind() {
+                ActionKind::Select(_) => return Ok(Progress::SelectionRequired),
+                ActionKind::Pause | ActionKind::Resume | ActionKind::Stop => proposal,
+            },
         };
-        let reply = match self.bounded_report(action, driver.control(action, self.page(0))) {
+        let session = binding.attempt.execution.session;
+        let _permit = self.scheduler.control(session.instance, proposal.kind())?;
+        let driver = resolve(self.drivers, session)?;
+        let action = self.store.begin_control(self.history, proposal)?;
+        self.finish(action, driver.control(action, self.page(0)))
+    }
+
+    fn inspect(&self, action: Action, offset: usize) -> Result<Progress, WorkerError> {
+        // An interrupted lookup is already eligible for another inspection.
+        let _permit = self.scheduler.inspection(action)?;
+        let driver = resolve(self.drivers, action.binding.attempt.execution.session)?;
+        let report = driver.inspect_control(action, self.page(offset));
+        let reply = report::bounded(self.scheduler, Some(action), report)?;
+        Ok(self.store.finish_control(self.history, action, reply)?)
+    }
+
+    fn finish(&self, action: Action, report: Report) -> Result<Progress, WorkerError> {
+        let reply = match report::bounded(self.scheduler, Some(action), report) {
             Ok(reply) => reply,
             Err(error) => {
                 // The call escaped. A failed fallback must return the retry
@@ -93,8 +103,9 @@ where
     /// Correlate a late control notification without granting a new delivery.
     /// Oversized notifications leave all pending work unchanged.
     pub fn observe(&self, report: Report) -> Result<Progress, WorkerError> {
-        let _permit = self.scheduler.notification()?;
-        let report = self.bounded_report(report.action, report)?;
+        let selected = matches!(report.outcome, Outcome::Selected { .. });
+        let _permit = self.scheduler.notification(selected)?;
+        let report = report::bounded(self.scheduler, None, report)?;
         Ok(self.store.record_control(self.history, report)?)
     }
 
@@ -130,35 +141,6 @@ where
             limit: self.scheduler.stop_child_limit(),
         }
     }
-
-    fn bounded_report(&self, action: Action, mut report: Report) -> Result<Report, WorkerError> {
-        match &mut report.outcome {
-            Outcome::Stopping { children, .. } => {
-                let limit = self.scheduler.stop_child_limit();
-                if !fit_children(children, limit) {
-                    return Err(WorkerError::StopReportTooLarge {
-                        action,
-                        actual: children.len(),
-                        limit,
-                    });
-                }
-            }
-            Outcome::Applied | Outcome::NotApplied | Outcome::Unknown => {}
-        }
-        Ok(report)
-    }
-}
-
-// A driver's allocation policy cannot change the inventory or carry more
-// bytes into the store than the permit covers.
-fn fit_children(children: &mut Vec<Child>, limit: usize) -> bool {
-    if children.len() > limit {
-        return false;
-    }
-    if children.capacity() > limit {
-        *children = std::mem::take(children).into_boxed_slice().into_vec();
-    }
-    true
 }
 
 // A mismatched reply already scheduled inspection. A mismatched binding

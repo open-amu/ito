@@ -10,14 +10,15 @@ use crate::{Result, StoreError};
 
 const CANONICAL_VERSION: i64 = 1;
 
-// No secrets or routing data are part of a command. Use an injective
-// representation: one tag and two fixed-width, big-endian argument values.
+// This covers the command header only. Managed files and selections also
+// compare their immutable inputs before returning any replay.
 fn canonical(command: Command) -> [u8; 17] {
     let (tag, first, second) = match command {
         Command::Create(c) => (1, c.download.source.get(), c.download.output.get()),
         Command::Remove(c) => (2, c.task.get(), c.expected.get()),
         Command::Pause(c) => (3, c.task.get(), c.expected.get()),
         Command::Resume(c) => (4, c.task.get(), c.expected.get()),
+        Command::Select(c) => (5, c.task.get(), c.expected.get()),
     };
     let mut bytes = [tag; 17];
     bytes[1..9].copy_from_slice(&first.to_be_bytes());
@@ -87,6 +88,7 @@ pub(super) fn save(
         Command::Remove(_) => "remove",
         Command::Pause(_) => "pause",
         Command::Resume(_) => "resume",
+        Command::Select(_) => "select",
     };
     let operation = db.query_row(
         "INSERT INTO operations(task_id,principal_id,kind) VALUES (?1,?2,?3)

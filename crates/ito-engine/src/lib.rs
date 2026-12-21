@@ -27,7 +27,7 @@ mod error;
 mod reconcile;
 pub mod recovery;
 
-pub use commands::{plan_create, plan_pause, plan_remove, plan_resume};
+pub use commands::{plan_create, plan_pause, plan_remove, plan_resume, plan_select};
 pub use dispatch::plan_dispatch;
 pub use error::PlanError;
 pub use reconcile::reconcile_create;

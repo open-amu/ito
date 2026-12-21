@@ -62,6 +62,19 @@ pub struct Resume {
     pub expected: ControlVersion,
 }
 
+/// Request a complete file selection for the current execution. This
+/// header is meaningful only with the matching selection input and file
+/// reservations. Submitting it alone cannot create or replay a receipt.
+#[derive(Clone, Copy, Debug, Eq, PartialEq)]
+pub struct Select {
+    /// Stable identity retained across retries with the original file set.
+    pub request: RequestId,
+    /// Task that owns the manifest and its physical targets.
+    pub task: TaskId,
+    /// Task control version, independent of the file selection version.
+    pub expected: ControlVersion,
+}
+
 /// Synchronous local service. A lost reply can be resolved by querying the
 /// receipt or repeating the identical request, including its original window.
 pub trait EngineService {
@@ -69,6 +82,7 @@ pub trait EngineService {
     type Error: core::error::Error;
 
     /// Return the original receipt on replay, or accept atomically.
+    /// A bare [`Command::Select`] is rejected even on replay.
     fn submit(&self, request: Request) -> Result<Receipt, Self::Error>;
 
     /// Look up acceptance under current authorization, including after expiry.

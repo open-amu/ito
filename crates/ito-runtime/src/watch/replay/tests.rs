@@ -28,6 +28,7 @@ fn row(task: u64, sequence: u64, revision: u64, creation: CreationStage) -> Proj
         control_version: ControlVersion::INITIAL,
         revision: Revision::new(revision).expect("revision"),
         creation,
+        selection: None,
         desired: Desired::Run,
         frozen: false,
         paused: false,

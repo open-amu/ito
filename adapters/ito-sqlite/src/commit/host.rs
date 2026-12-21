@@ -35,6 +35,22 @@ pub(crate) fn control_reply(
     CheckedWrite::new(&plan, WriteAuthority::ControlReply)?.record(db)
 }
 
+/// Only a full readback for the action stored by the same control transaction
+/// can advance the selection. Duplicates and retired choices never reopen it.
+pub(crate) fn selection_reply(
+    db: &Connection,
+    task: &Task,
+    binding: Binding,
+    confirmed: &ito_domain::ConfirmedSelection<'_>,
+) -> Result<()> {
+    if let Some(plan) = CommitPlan::selection_confirmed(task, binding, confirmed)
+        .map_err(|_| StoreError::Corrupt)?
+    {
+        CheckedWrite::new(&plan, WriteAuthority::ControlReply)?.record(db)?;
+    }
+    Ok(())
+}
+
 /// Verify all stop obligations and delete only this execution's claim.
 pub(crate) fn release(db: &Connection, plan: &CommitPlan) -> Result<bool> {
     release_with_files(db, plan, None)
@@ -56,6 +72,7 @@ pub(crate) fn release_with_files(
     if !recovery::can_dispatch(db)? || !control::drained(db, task)? {
         return Ok(false);
     }
+    crate::selection::check_claims(db, execution)?;
     write.record(db)?;
     let owner = task.execution();
     if db.execute(

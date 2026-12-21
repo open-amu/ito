@@ -2,7 +2,7 @@
 
 use ito_ports::store::StoreFailure;
 
-use super::{CONTROL_BYTES, MAX_CONTROL_BYTES, REQUEST_BYTES};
+use super::{CONTROL_BYTES, Lane, MAX_CONTROL_BYTES, REQUEST_BYTES};
 
 /// Maximum number and total payload bytes of outstanding messages.
 /// The queue includes calls waiting for storage and replies awaiting handoff.
@@ -35,6 +35,18 @@ pub struct Limits {
 }
 
 impl Limits {
+    // Waiting for a slot cannot make a single oversized reservation fit.
+    pub(super) fn check_bytes(self, lane: Lane, bytes: usize) -> Result<(), StoreFailure> {
+        let ceiling = match lane {
+            Lane::Ordinary => self.ordinary.bytes,
+            Lane::Urgent => self.total.bytes,
+        };
+        if bytes > ceiling {
+            return Err(StoreFailure::OutOfRange);
+        }
+        Ok(())
+    }
+
     // A single emergency reply must fit when all ordinary bytes are held.
     // Prepay for its worst case before authorizing a driver call.
     pub(super) fn control_bytes(self) -> usize {

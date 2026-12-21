@@ -4,6 +4,8 @@
 use core::num::NonZeroU64;
 
 use ito_domain::{BindingId, DomainError, ExecutionId, Task};
+use ito_domain::{FileId, FileManifest, LayoutEntry, ManifestId, Selection};
+use ito_ports::control::ActionKind;
 use ito_ports::store::{Claim, History, ProfileId, StoreEpoch};
 
 use super::*;
@@ -105,4 +107,62 @@ fn profile_barrier_blocks_resume_without_hiding_an_outstanding_inspection() {
     };
     assert_eq!(action.kind(), ActionKind::Resume);
     assert_eq!(action.binding(), writer);
+}
+
+#[test]
+fn a_selection_requires_verified_ownership_but_its_inspection_precedes_new_intent() {
+    let writer = binding();
+    let file_id = FileId::new(3).expect("file");
+    let manifest_id = ManifestId::new(4).expect("manifest");
+    let manifest = FileManifest::new(
+        manifest_id,
+        4,
+        &[LayoutEntry::Payload { file_id, bytes: 7 }],
+    )
+    .expect("layout");
+    let choice = Selection::new(&manifest, manifest_id, &[file_id]).expect("choice");
+    let task = bound();
+    let task_id = task.execution().task;
+    let selected = task
+        .select(task_id, task.control_version(), &choice)
+        .expect("select");
+    let kind = ActionKind::Select(choice.key());
+    let plan = plan_control(writer, snapshot(selected.clone())).expect("authorized");
+    let Work::Dispatch(proposal) = plan else {
+        panic!("new selection must be eligible");
+    };
+    assert_eq!(proposal.kind(), kind);
+    let mut held = snapshot(selected.clone());
+    held.recovery_required = true;
+    assert_eq!(plan_control(writer, held), Ok(Work::Idle));
+
+    let action = Action {
+        kind,
+        ..inspect(writer)
+    };
+    let paused = selected
+        .pause(task_id, selected.control_version())
+        .expect("pause");
+    let removed = selected
+        .remove(task_id, selected.control_version())
+        .expect("remove")
+        .0;
+    for (task, next) in [(paused, ActionKind::Pause), (removed, ActionKind::Stop)] {
+        let mut waiting = snapshot(task.clone());
+        waiting.recovery_required = true;
+        waiting.pending = Some(Pending::Dispatching);
+        assert_eq!(plan_control(writer, waiting), Ok(Work::Idle));
+        let mut query = snapshot(task.clone());
+        query.recovery_required = true;
+        query.pending = Some(Pending::Inspect { action, offset: 0 });
+        assert_eq!(
+            plan_control(writer, query),
+            Ok(Work::Inspect { action, offset: 0 })
+        );
+        let Work::Dispatch(proposal) = plan_control(writer, snapshot(task)).expect("resolved")
+        else {
+            panic!("intent must survive selection delivery");
+        };
+        assert_eq!(proposal.kind(), next);
+    }
 }

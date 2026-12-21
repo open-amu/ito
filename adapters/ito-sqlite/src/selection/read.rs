@@ -1,0 +1,139 @@
+//! Replays and delayed reports need the historical group. Releasing an
+//! output deletes only live claims, never the file-to-token mapping.
+
+use super::layout;
+use crate::{Result, StoreError, files};
+use ito_domain::{Binding, ExecutionId, FileId, Selection, SelectionKey};
+use ito_ports::{
+    acceptance::Receipt,
+    files::{FileIdentity, MAX_TARGETS, Manifest, Payload, SelectionInput},
+};
+use rusqlite::{Connection, OptionalExtension, params};
+
+fn payload(file_id: FileId, raw: [u8; 16]) -> Result<Payload> {
+    let token = FileIdentity::new(u128::from_be_bytes(raw)).ok_or(StoreError::Corrupt)?;
+    Ok(Payload::new(file_id, token))
+}
+
+pub(super) fn existing(
+    db: &Connection,
+    execution: ExecutionId,
+    files: &[FileId],
+) -> Result<Vec<Payload>> {
+    let mut lookup =
+        db.prepare_cached("SELECT file_token FROM payloads WHERE execution_id=?1 AND file_id=?2")?;
+    let mut found = Vec::new();
+    for &file_id in files {
+        let raw = lookup
+            .query_row(params![execution.get(), file_id.get().to_be_bytes()], |r| {
+                r.get(0)
+            })
+            .optional()?;
+        if let Some(raw) = raw {
+            found.push(payload(file_id, raw)?);
+        }
+    }
+    Ok(found)
+}
+
+struct Group {
+    choice: Selection,
+    base: Manifest,
+    payloads: Vec<Payload>,
+    operation: u64,
+}
+
+fn load(db: &Connection, binding: Binding, key: SelectionKey) -> Result<Option<Group>> {
+    let owner = binding.attempt.execution;
+    let header = db
+        .query_row(
+            "SELECT layout,member_count,t.released,s.operation_id FROM selections s
+         JOIN content_layouts l USING(execution_id,manifest_id)
+         JOIN bindings b USING(execution_id,binding_id)
+         JOIN executions x USING(execution_id) JOIN tasks t USING(task_id)
+         WHERE l.execution_id=?1 AND s.manifest_id=?2 AND s.selection_version=?3
+           AND b.binding_id=?4 AND b.attempt=?5 AND x.task_id=?6 AND x.generation=?7
+           AND x.instance_id=?8 AND x.instance_epoch=?9",
+            params![
+                owner.id.get(),
+                key.manifest_id.get(),
+                key.selection_version.get(),
+                binding.id.get(),
+                binding.attempt.number.get(),
+                owner.task.get(),
+                owner.generation.get(),
+                owner.session.instance.get(),
+                owner.session.epoch.get()
+            ],
+            |r| {
+                Ok((
+                    r.get::<_, Vec<u8>>(0)?,
+                    r.get::<_, usize>(1)?,
+                    r.get::<_, bool>(2)?,
+                    r.get(3)?,
+                ))
+            },
+        )
+        .optional()?;
+    let Some((layout, count, released, operation)) = header else {
+        return Ok(None);
+    };
+    if !(1..=MAX_TARGETS).contains(&count) {
+        return Err(StoreError::Corrupt);
+    }
+    let manifest = layout::decode(key.manifest_id, &layout)?;
+    let mut stmt = db.prepare_cached(
+        "SELECT p.file_id,p.file_token FROM selection_members m JOIN payloads p USING(execution_id,file_id)
+         WHERE m.execution_id=?1 AND m.selection_version=?2 ORDER BY p.file_id",
+    )?;
+    let mut rows = stmt.query([owner.id.get(), key.selection_version.get()])?;
+    let mut payloads = Vec::with_capacity(count);
+    let mut ids = Vec::with_capacity(count);
+    while let Some(row) = rows.next()? {
+        if ids.len() >= count {
+            return Err(StoreError::Corrupt);
+        }
+        let file_id = FileId::new(u64::from_be_bytes(row.get(0)?)).ok_or(StoreError::Corrupt)?;
+        ids.push(file_id);
+        payloads.push(payload(file_id, row.get(1)?)?);
+    }
+    if ids.len() != count {
+        return Err(StoreError::Corrupt);
+    }
+    let choice = Selection::rebuild(&manifest, key.selection_version, &ids)
+        .map_err(|_| StoreError::Corrupt)?;
+    let base = files::load(db, owner.id)?.ok_or(StoreError::Corrupt)?;
+    Payload::check_group(&base, &payloads).map_err(|_| StoreError::Corrupt)?;
+    if !released {
+        files::check_held(db, owner.id, &base)?;
+        super::check_claims(db, owner.id)?;
+    }
+    Ok(Some(Group {
+        choice,
+        base,
+        payloads,
+        operation,
+    }))
+}
+
+pub(crate) fn files(
+    db: &Connection,
+    binding: Binding,
+    key: SelectionKey,
+) -> Result<(Selection, Manifest, Vec<Payload>)> {
+    let group = load(db, binding, key)?.ok_or(StoreError::Corrupt)?;
+    Ok((group.choice, group.base, group.payloads))
+}
+
+pub(crate) fn check_replay(
+    db: &Connection,
+    receipt: Receipt,
+    input: &SelectionInput,
+) -> Result<()> {
+    let group =
+        load(db, input.binding(), input.choice().key())?.ok_or(StoreError::RequestConflict)?;
+    if group.operation != receipt.operation.get() || &group.choice != input.choice() {
+        return Err(StoreError::RequestConflict);
+    }
+    Ok(())
+}
