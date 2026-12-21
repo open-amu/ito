@@ -36,7 +36,7 @@ mod sharing;
 mod task;
 mod version;
 
-pub use error::TransitionError;
+pub use error::DomainError;
 pub use execution::{Binding, CreateAttempt, Execution, Session};
 pub use id::{
     Attempt, BindingId, ExecutionId, FileId, Generation, InstanceEpoch, InstanceId, ManifestId,

@@ -2,7 +2,7 @@
 //! observations. No backend completion flag can stand in for the first two.
 
 use super::{Selection, SelectionVersion};
-use crate::{ByteRange, FileId, FileManifest, FileSpan, ManifestId, PieceMap, TransitionError};
+use crate::{ByteRange, DomainError, FileId, FileManifest, FileSpan, ManifestId, PieceMap};
 
 /// A snapshot of an exact priority readback. Discard when the binding, the
 /// selection or the manifest changes. This grants no file lease.
@@ -29,10 +29,10 @@ impl Selection {
         current: &FileManifest,
         observed: SelectionVersion,
         enabled: &[bool],
-    ) -> Result<ConfirmedSelection<'_>, TransitionError> {
+    ) -> Result<ConfirmedSelection<'_>, DomainError> {
         self.check_request(current.manifest_id(), observed)?;
         if self.priorities(current)? != enabled {
-            return Err(TransitionError::UnconfirmedSelection);
+            return Err(DomainError::UnconfirmedSelection);
         }
         Ok(ConfirmedSelection(self))
     }
@@ -74,14 +74,14 @@ impl<'a> ConfirmedSelection<'a> {
     }
 
     /// Resolve only a selected payload. Callers still check access and visibility.
-    pub fn file(&self, file_id: FileId) -> Result<FileSpan, TransitionError> {
+    pub fn file(&self, file_id: FileId) -> Result<FileSpan, DomainError> {
         if self
             .0
             .files()
             .binary_search_by_key(&file_id.get(), |key| key.get())
             .is_err()
         {
-            return Err(TransitionError::InvalidSelection);
+            return Err(DomainError::InvalidSelection);
         }
         self.0.manifest.file(file_id)
     }
@@ -93,10 +93,10 @@ impl<'a> ConfirmedSelection<'a> {
         manifest_id: ManifestId,
         observed: SelectionVersion,
         verified: &[bool],
-    ) -> Result<Completion, TransitionError> {
+    ) -> Result<Completion, DomainError> {
         self.0.check_request(manifest_id, observed)?;
         if self.0.manifest.piece_count() != verified.len() as u64 {
-            return Err(TransitionError::UnconfirmedSelection);
+            return Err(DomainError::UnconfirmedSelection);
         }
         if verified.iter().all(|&bit| bit) {
             return Ok(Completion::AllVerified);

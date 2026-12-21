@@ -3,10 +3,10 @@
 
 use super::{binding, new_task, remove};
 use crate::{
-    Attempt, Binding, ControlEffect, CreateAttempt, CreateOutcome, Creation, Desired, NonExecution,
-    NonExecutionProof, Task, TransitionError,
+    Attempt, Binding, ControlEffect, CreateAttempt, CreateOutcome, Creation, Desired, DomainError,
+    NonExecution, NonExecutionProof, Task,
 };
-use TransitionError::{AlreadyRemoved, NotReady, UnexpectedAttempt};
+use DomainError::{AlreadyRemoved, NotReady, UnexpectedAttempt};
 
 fn retired() -> (Task, Binding) {
     let task = new_task();

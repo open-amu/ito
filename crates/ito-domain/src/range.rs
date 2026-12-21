@@ -3,7 +3,7 @@
 
 mod pieces;
 
-use crate::TransitionError;
+use crate::DomainError;
 pub use pieces::{PieceMap, PieceSlice};
 
 /// A nonempty half-open interval `[start, end)` in one byte coordinate system.
@@ -28,27 +28,27 @@ pub struct ByteRange {
 
 impl ByteRange {
     /// Reject reversed or empty intervals before requesting any pieces.
-    pub fn new(start: u64, end: u64) -> Result<Self, TransitionError> {
+    pub fn new(start: u64, end: u64) -> Result<Self, DomainError> {
         if start >= end {
-            return Err(TransitionError::InvalidRange);
+            return Err(DomainError::InvalidRange);
         }
         Ok(Self { start, end })
     }
 
     /// Reject a length whose exclusive endpoint would wrap.
-    pub fn from_offset(offset: u64, length: u64) -> Result<Self, TransitionError> {
+    pub fn from_offset(offset: u64, length: u64) -> Result<Self, DomainError> {
         let end = offset
             .checked_add(length)
-            .ok_or(TransitionError::RangeOverflow)?;
+            .ok_or(DomainError::RangeOverflow)?;
         Self::new(offset, end)
     }
 
     /// Decode a signed offset and length. Both endpoints must fit in `i64`.
-    pub fn from_signed(offset: i64, length: i64) -> Result<Self, TransitionError> {
-        let offset = u64::try_from(offset).map_err(|_| TransitionError::InvalidRange)?;
-        let length = u64::try_from(length).map_err(|_| TransitionError::InvalidRange)?;
+    pub fn from_signed(offset: i64, length: i64) -> Result<Self, DomainError> {
+        let offset = u64::try_from(offset).map_err(|_| DomainError::InvalidRange)?;
+        let length = u64::try_from(length).map_err(|_| DomainError::InvalidRange)?;
         let range = Self::from_offset(offset, length)?;
-        i64::try_from(range.end).map_err(|_| TransitionError::RangeOverflow)?;
+        i64::try_from(range.end).map_err(|_| DomainError::RangeOverflow)?;
         Ok(range)
     }
 

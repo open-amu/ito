@@ -2,7 +2,7 @@
 
 use super::scenario::{Scenario, observe};
 use ito_domain::{
-    Binding, BindingId, Creation, Desired, NonExecution, NonExecutionProof, TransitionError,
+    Binding, BindingId, Creation, Desired, DomainError, NonExecution, NonExecutionProof,
 };
 use ito_engine::{plan_remove, reconcile_create};
 use ito_ports::{
@@ -114,7 +114,7 @@ fn new_quarantined_writers_invalidate_stale_removals_and_replays_do_nothing() {
     assert_eq!(task.creation(), conflict.next().creation());
     assert_eq!(task.control_version(), after.next().control_version());
     assert_eq!(task.revision().get(), after.next().revision().get() + 1);
-    assert_eq!(task.dispatch(a.attempt), Err(TransitionError::NotReady));
+    assert_eq!(task.dispatch(a.attempt), Err(DomainError::NotReady));
     for known in [a, b, c] {
         assert_eq!(reconcile_create(task, Bound(known)), Ok(None));
     }

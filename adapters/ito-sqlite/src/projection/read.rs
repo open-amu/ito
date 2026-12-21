@@ -3,8 +3,8 @@
 
 use ito_domain::{
     Attempt, Binding, ControlVersion, CreateAttempt, CreateOutcome, CreateRejection, Creation,
-    Desired, Download, Execution, ExecutionId, Generation, InstanceEpoch, InstanceId, NonExecution,
-    OutputId, Revision, Session, SourceId, Task, TaskId, TransitionError,
+    Desired, DomainError, Download, Execution, ExecutionId, Generation, InstanceEpoch, InstanceId,
+    NonExecution, OutputId, Revision, Session, SourceId, Task, TaskId,
 };
 use ito_ports::store::Claim;
 use rusqlite::{Connection, Row};
@@ -112,7 +112,7 @@ pub(crate) fn task(db: &Connection, id: TaskId) -> Result<Option<Task>> {
     Ok(Some(task))
 }
 
-fn valid<T>(result: std::result::Result<T, TransitionError>) -> Result<T> {
+fn valid<T>(result: std::result::Result<T, DomainError>) -> Result<T> {
     result.map_err(|_| StoreError::Corrupt)
 }
 

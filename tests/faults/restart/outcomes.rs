@@ -1,15 +1,14 @@
 //! Dispatch eligibility and distinct no-writer outcomes at the process boundary.
 
 use ito_contracts::{Database, fake};
-use ito_domain::{Creation, RejectionCode, TransitionError};
+use ito_domain::{Creation, DomainError, RejectionCode};
 use ito_engine::PlanError;
 use ito_ports::acceptance::EngineService;
 use ito_runtime::WorkerError;
 
 use super::{driver::Writer, intercept_dispatch};
 
-const NOT_READY: WorkerError =
-    WorkerError::Planning(PlanError::Transition(TransitionError::NotReady));
+const NOT_READY: WorkerError = WorkerError::Planning(PlanError::Domain(DomainError::NotReady));
 
 #[test]
 fn removal_before_dispatch_never_contacts_the_writer() {

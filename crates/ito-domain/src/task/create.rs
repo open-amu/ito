@@ -1,6 +1,6 @@
 //! Intent authorizes dispatch. A verified binding can still arrive after removal.
 
-use super::{CreateOutcome, Desired, Task, TransitionError};
+use super::{CreateOutcome, Desired, DomainError, Task};
 use crate::{Attempt, Binding, BindingId, CreateAttempt, RejectionCode};
 
 /// Public delivery projection. A pending create becomes superseded on removal.
@@ -41,22 +41,22 @@ pub enum BindingAction {
 
 impl Task {
     /// Advance the projection for dispatch while preserving the control version.
-    pub fn dispatch(&self, attempt: CreateAttempt) -> Result<Self, TransitionError> {
+    pub fn dispatch(&self, attempt: CreateAttempt) -> Result<Self, DomainError> {
         self.check_execution(attempt.execution)?;
         if self.desired() != Desired::Run || self.is_frozen() {
-            return Err(TransitionError::NotReady);
+            return Err(DomainError::NotReady);
         }
         self.with_writers(self.writers.dispatch(attempt.number)?)
     }
 
     /// Record a lost response as a new revision without granting a new delivery.
-    pub fn mark_uncertain(&self, attempt: CreateAttempt) -> Result<Self, TransitionError> {
+    pub fn mark_uncertain(&self, attempt: CreateAttempt) -> Result<Self, DomainError> {
         self.check_execution(attempt.execution)?;
         self.with_writers(self.writers.mark_uncertain(attempt.number)?)
     }
 
     /// Accept evidence for an outstanding create, preserving the latest user intent.
-    pub fn bind(&self, binding: Binding) -> Result<(Self, BindingAction), TransitionError> {
+    pub fn bind(&self, binding: Binding) -> Result<(Self, BindingAction), DomainError> {
         self.check_execution(binding.attempt.execution)?;
         let next = self.with_writers(self.writers.bind(binding.attempt.number, binding.id)?)?;
         let action = match self.desired() {

@@ -4,8 +4,8 @@
 mod authority;
 
 use ito_domain::{
-    Attempt, ControlVersion, CreateAttempt, Download, ExecutionId, InstanceEpoch, InstanceId,
-    OutputId, RequestId, Session, SourceId, Task, TaskId, TransitionError,
+    Attempt, ControlVersion, CreateAttempt, DomainError, Download, ExecutionId, InstanceEpoch,
+    InstanceId, OutputId, RequestId, Session, SourceId, Task, TaskId,
 };
 use ito_ports::{
     acceptance::Remove,
@@ -44,7 +44,7 @@ fn constructors_cannot_retarget_a_stale_command_or_delivery() {
     };
     assert_eq!(
         CommitPlan::remove(&task, wrong_task),
-        Err(TransitionError::TaskMismatch)
+        Err(DomainError::TaskMismatch)
     );
 
     let stale = Remove {
@@ -53,7 +53,7 @@ fn constructors_cannot_retarget_a_stale_command_or_delivery() {
     };
     assert_eq!(
         CommitPlan::remove(&task, stale),
-        Err(TransitionError::VersionConflict {
+        Err(DomainError::VersionConflict {
             expected: stale.expected,
             actual: task.control_version(),
         })
@@ -65,7 +65,7 @@ fn constructors_cannot_retarget_a_stale_command_or_delivery() {
     };
     assert_eq!(
         CommitPlan::dispatch(&task, other_session),
-        Err(TransitionError::StaleExecution)
+        Err(DomainError::StaleExecution)
     );
 }
 

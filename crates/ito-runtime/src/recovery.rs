@@ -3,7 +3,7 @@
 
 mod page;
 
-use ito_domain::{TaskId, TransitionError};
+use ito_domain::{DomainError, TaskId};
 use ito_engine::PlanError;
 use ito_ports::{
     delivery::DeliveryStore,
@@ -114,7 +114,7 @@ impl<S: RecoveryStore + DeliveryStore, R: ?Sized> Recovery<'_, S, R> {
         }
         match CommitPlan::release(&current.task) {
             Ok(plan) => Ok(self.store.release_claim(self.history, plan)?),
-            Err(TransitionError::NotReady) => Ok(false),
+            Err(DomainError::NotReady) => Ok(false),
             Err(other) => Err(PlanError::from(other).into()),
         }
     }

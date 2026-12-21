@@ -3,7 +3,7 @@
 
 use alloc::sync::Arc;
 
-use super::{CreateOutcome, Desired, Task, TransitionError};
+use super::{CreateOutcome, Desired, DomainError, Task};
 use crate::{Attempt, Binding, BindingId, CreateAttempt};
 
 /// Obligations that must be committed together while dispatch is frozen.
@@ -41,7 +41,7 @@ impl Task {
         &self,
         attempt: CreateAttempt,
         observed: CreateOutcome,
-    ) -> Result<Option<(Self, QuarantineAction)>, TransitionError> {
+    ) -> Result<Option<(Self, QuarantineAction)>, DomainError> {
         self.check_execution(attempt.execution)?;
         let Some(writers) = self.writers.compare_outcome(attempt.number, observed)? else {
             return Ok(None);
@@ -53,7 +53,7 @@ impl Task {
 
     /// Propose freezing the output after discovering an older writer. Storage
     /// must verify the actual retired delivery and its original absence proof.
-    pub fn historical_writer(&self, binding: Binding) -> Result<Option<Self>, TransitionError> {
+    pub fn historical_writer(&self, binding: Binding) -> Result<Option<Self>, DomainError> {
         self.check_execution(binding.attempt.execution)?;
         self.writers
             .record_historical(binding)?

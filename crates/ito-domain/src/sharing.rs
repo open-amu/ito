@@ -7,7 +7,7 @@ mod measurement;
 pub use goal::{SharingCondition, SharingDecision, SharingGoal};
 use measurement::Measurement;
 
-use crate::{Binding, TransitionError};
+use crate::{Binding, DomainError};
 
 /// Atomic sample of both native cumulative counters, taken before delivery.
 /// The monotonic clock belongs to this binding and orders all of its samples.
@@ -105,20 +105,20 @@ impl SharingStats {
         &self,
         sample: SharingSample,
         interval: SharingInterval,
-    ) -> Result<Self, TransitionError> {
+    ) -> Result<Self, DomainError> {
         if sample.binding != self.last.binding {
-            return Err(TransitionError::StaleExecution);
+            return Err(DomainError::StaleExecution);
         }
         if sample == self.last {
             return Ok(self.clone());
         }
         if sample.monotonic_ms <= self.last.monotonic_ms {
-            return Err(TransitionError::StaleSample);
+            return Err(DomainError::StaleSample);
         }
         let active = match interval {
             SharingInterval::ActiveSince(start) => {
                 if start != self.last.monotonic_ms {
-                    return Err(TransitionError::InvalidSharingHistory);
+                    return Err(DomainError::InvalidSharingHistory);
                 }
                 self.active.advance(start, sample.monotonic_ms)?
             }
@@ -139,7 +139,7 @@ impl SharingStats {
 
     /// Start a new execution after a confirmed final checkpoint and a known
     /// initial reading. Neither shutdown time nor the initial counters are added.
-    pub fn restart(&self, baseline: SharingSample) -> Result<Self, TransitionError> {
+    pub fn restart(&self, baseline: SharingSample) -> Result<Self, DomainError> {
         let old = self.last.binding.attempt.execution;
         let new = baseline.binding.attempt.execution;
         if self.last.binding.id == baseline.binding.id
@@ -148,7 +148,7 @@ impl SharingStats {
             || old.session == new.session
             || old.generation.get() >= new.generation.get()
         {
-            return Err(TransitionError::StaleExecution);
+            return Err(DomainError::StaleExecution);
         }
         Ok(Self {
             last: baseline,
@@ -158,7 +158,7 @@ impl SharingStats {
 
     /// Restart after a crash or from an unknown initial counter history.
     /// The unobserved tail cannot be reconstructed by later native readings.
-    pub fn restart_with_gap(&self, baseline: SharingSample) -> Result<Self, TransitionError> {
+    pub fn restart_with_gap(&self, baseline: SharingSample) -> Result<Self, DomainError> {
         let next = self.restart(baseline)?;
         Ok(Self {
             download: next.download.with_gap(),

@@ -1,7 +1,7 @@
 //! Control replies can change observations only for a verified writer lifetime.
 
 use super::{binding, new_task};
-use crate::TransitionError;
+use crate::DomainError;
 
 #[test]
 fn only_the_complete_binding_key_can_change_a_writer_observation() {
@@ -18,23 +18,23 @@ fn only_the_complete_binding_key_can_change_a_writer_observation() {
     assert_eq!(bound.writers().binding_paused(wrong), None);
     assert_eq!(
         bound.observed_pause(wrong, true),
-        Err(TransitionError::NotReady)
+        Err(DomainError::NotReady)
     );
     let held = bound.freeze_after_restore().expect("hold");
     assert_eq!(held.writers().binding_paused(writer), None);
     assert_eq!(
         held.verify_restore(&[wrong]),
-        Err(TransitionError::UnexpectedAttempt)
+        Err(DomainError::UnexpectedAttempt)
     );
     assert_eq!(
         held.verify_restore(&[writer, writer]),
-        Err(TransitionError::UnexpectedAttempt)
+        Err(DomainError::UnexpectedAttempt)
     );
     let verified = held.verify_restore(&[writer]).expect("independent pause");
     assert!(verified.writers().all_paused());
     assert_eq!(verified.writers().binding_paused(writer), Some(true));
     assert_eq!(
         verified.observed_pause(writer, true),
-        Err(TransitionError::NotReady)
+        Err(DomainError::NotReady)
     );
 }

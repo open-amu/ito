@@ -6,7 +6,7 @@ mod quarantine;
 mod scenario;
 mod stops;
 
-use ito_domain::{BindingAction, Creation, Desired, Removal, TransitionError};
+use ito_domain::{BindingAction, Creation, Desired, DomainError, Removal};
 use ito_engine::{plan_dispatch, plan_remove, reconcile_create};
 use ito_ports::{
     delivery::CreateEvidence,
@@ -32,11 +32,11 @@ fn removal_wins_and_invalidates_the_queued_create() {
     assert!(!dispatch.matches(Some(removed), claim));
     assert_eq!(
         plan_dispatch(removed, case.binding.attempt, claim),
-        Err(TransitionError::NotReady.into())
+        Err(DomainError::NotReady.into())
     );
     assert_eq!(
         reconcile_create(removed, CreateEvidence::Bound(case.binding)),
-        Err(TransitionError::UnexpectedAttempt.into())
+        Err(DomainError::UnexpectedAttempt.into())
     );
 }
 

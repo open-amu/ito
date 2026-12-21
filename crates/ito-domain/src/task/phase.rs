@@ -1,7 +1,7 @@
 //! Output ownership and writer conflicts are independent. Discovery after
 //! release must preserve the tombstone while re-establishing the stop duty.
 
-use super::{Creation, Desired, Task, TransitionError};
+use super::{Creation, Desired, DomainError, Task};
 use crate::Binding;
 
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
@@ -33,16 +33,16 @@ impl Task {
 
     /// A candidate for release still requires a transactional check of the
     /// claim, outstanding effects and all child handle lifetimes.
-    pub fn release(&self) -> Result<Self, TransitionError> {
+    pub fn release(&self) -> Result<Self, DomainError> {
         if self.writers.has_conflict() {
-            return Err(TransitionError::NotReady);
+            return Err(DomainError::NotReady);
         }
         self.release_projection()
     }
 
     // A new release also needs an unfrozen snapshot. A recorded release
     // can predate a conflict, but cannot predate a still-pending delivery.
-    pub(super) fn release_projection(&self) -> Result<Self, TransitionError> {
+    pub(super) fn release_projection(&self) -> Result<Self, DomainError> {
         if self.phase != Phase::Claimed(Desired::Removed)
             || self.frozen_after_restore()
             || !matches!(
@@ -53,7 +53,7 @@ impl Task {
                     | Creation::Quarantined { .. }
             )
         {
-            return Err(TransitionError::NotReady);
+            return Err(DomainError::NotReady);
         }
         Ok(Self {
             phase: Phase::Released,
@@ -64,9 +64,9 @@ impl Task {
     /// Mark an execution inherited from a restored backup. The original facts
     /// remain available for inventory and removal. A new delivery is unsafe
     /// until an independent investigation accounts for the lost history.
-    pub fn freeze_after_restore(&self) -> Result<Self, TransitionError> {
+    pub fn freeze_after_restore(&self) -> Result<Self, DomainError> {
         if self.is_released() {
-            return Err(TransitionError::NotReady);
+            return Err(DomainError::NotReady);
         }
         if self.frozen_after_restore() {
             return Ok(self.clone());
@@ -83,9 +83,9 @@ impl Task {
 
     /// Clear only the backup hold. Storage must verify the complete profile
     /// survey in the same transaction. Conflicting writers stay quarantined.
-    pub fn verify_restore(&self, paused: &[Binding]) -> Result<Self, TransitionError> {
+    pub fn verify_restore(&self, paused: &[Binding]) -> Result<Self, DomainError> {
         if !self.frozen_after_restore() {
-            return Err(TransitionError::NotReady);
+            return Err(DomainError::NotReady);
         }
         let mut verified = self.next_revision()?;
         verified.writers.verify(paused)?;

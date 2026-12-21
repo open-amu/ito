@@ -11,8 +11,8 @@ mod remove;
 mod writers;
 
 use crate::{
-    Attempt, ControlVersion, Execution, ExecutionId, Generation, OutputId, Revision, Session,
-    SourceId, TaskId, TransitionError,
+    Attempt, ControlVersion, DomainError, Execution, ExecutionId, Generation, OutputId, Revision,
+    Session, SourceId, TaskId,
 };
 
 pub use control::ControlEffect;
@@ -131,22 +131,19 @@ impl Task {
     }
 
     /// Reject observations and deliveries from other ownership histories.
-    pub fn check_execution(&self, execution: Execution) -> Result<(), TransitionError> {
+    pub fn check_execution(&self, execution: Execution) -> Result<(), DomainError> {
         if self.execution() != execution {
-            return Err(TransitionError::StaleExecution);
+            return Err(DomainError::StaleExecution);
         }
         Ok(())
     }
 
-    fn next_revision(&self) -> Result<Self, TransitionError> {
+    fn next_revision(&self) -> Result<Self, DomainError> {
         self.with_writers(self.writers.clone())
     }
 
-    fn with_writers(&self, writers: Writers) -> Result<Self, TransitionError> {
-        let revision = self
-            .revision
-            .next()
-            .ok_or(TransitionError::VersionExhausted)?;
+    fn with_writers(&self, writers: Writers) -> Result<Self, DomainError> {
+        let revision = self.revision.next().ok_or(DomainError::VersionExhausted)?;
         Ok(Self {
             revision,
             writers,

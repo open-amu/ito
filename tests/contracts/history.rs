@@ -2,8 +2,8 @@
 
 use ito_contracts::{Client, Database, Host, writer};
 use ito_domain::{
-    Attempt, Binding, BindingId, CreateAttempt, Creation, Desired, NonExecution, NonExecutionProof,
-    Task, TransitionError,
+    Attempt, Binding, BindingId, CreateAttempt, Creation, Desired, DomainError, NonExecution,
+    NonExecutionProof, Task,
 };
 use ito_engine::reconcile_create;
 use ito_ports::{
@@ -128,7 +128,7 @@ fn only_a_real_retired_delivery_can_freeze_a_later_ready_action() {
         number: Attempt::new(4).expect("new attempt"),
         ..current
     };
-    assert_eq!(blocked.dispatch(fresh), Err(TransitionError::NotReady));
+    assert_eq!(blocked.dispatch(fresh), Err(DomainError::NotReady));
     let check = claim_inventory(&host, current).expect("retired successor");
     let found = host.observe(&blocked, writer(check.attempt(), 7));
     assert!(matches!(found.creation(), Creation::Quarantined { .. }));

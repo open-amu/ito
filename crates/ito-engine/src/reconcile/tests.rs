@@ -112,7 +112,7 @@ fn every_part_of_execution_identity_must_match() {
         for event in outcomes(evidence) {
             assert_eq!(
                 reconcile_create(&current, event),
-                Err(TransitionError::StaleExecution.into())
+                Err(DomainError::StaleExecution.into())
             );
         }
     }
@@ -130,7 +130,7 @@ fn no_delivery_or_wrong_attempt_cannot_supply_evidence() {
         for event in outcomes(other) {
             assert_eq!(
                 reconcile_create(&current, event),
-                Err(TransitionError::UnexpectedAttempt.into())
+                Err(DomainError::UnexpectedAttempt.into())
             );
         }
     }

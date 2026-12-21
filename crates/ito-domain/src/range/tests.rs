@@ -3,8 +3,8 @@
 
 use super::{ByteRange, PieceMap};
 use crate::{
+    DomainError::{InvalidRange, RangeOverflow},
     FileId, FileManifest, FileSpan, LayoutEntry, ManifestId,
-    TransitionError::{InvalidRange, RangeOverflow},
 };
 use alloc::vec::Vec;
 

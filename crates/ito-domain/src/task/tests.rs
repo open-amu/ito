@@ -5,10 +5,10 @@ mod intent;
 mod phase;
 mod writers;
 
-use super::TransitionError::{
+use super::DomainError::{
     AlreadyRemoved, NotReady, StaleExecution, UnexpectedAttempt, VersionExhausted,
 };
-use super::{BindingAction, Creation, Desired, Download, Removal, Task, TransitionError};
+use super::{BindingAction, Creation, Desired, DomainError, Download, Removal, Task};
 use crate::{
     Attempt, Binding, BindingId, ControlVersion, CreateAttempt, ExecutionId, InstanceEpoch,
     InstanceId, OutputId, Revision, Session, SourceId, TaskId,
@@ -39,7 +39,7 @@ fn binding(task: &Task) -> Binding {
     }
 }
 
-fn remove(task: &Task) -> Result<(Task, Removal), TransitionError> {
+fn remove(task: &Task) -> Result<(Task, Removal), DomainError> {
     task.remove(task.execution().task, task.control_version())
 }
 

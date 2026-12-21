@@ -6,7 +6,7 @@ mod ordering;
 use std::{sync::Barrier, thread};
 
 use ito_contracts::{Client, Database, Host, Totals};
-use ito_domain::{Desired, TransitionError};
+use ito_domain::{Desired, DomainError};
 use ito_engine::{PlanError, plan_pause};
 use ito_ports::{
     acceptance::{AcceptanceStore, Command, EngineService, Receipt},
@@ -61,9 +61,7 @@ fn replay_precedes_version_checks_but_still_verifies_the_entire_command() {
     ] {
         assert_eq!(
             host.service.submit(command),
-            Err(Planning(PlanError::Transition(
-                TransitionError::AlreadyRemoved
-            )))
+            Err(Planning(PlanError::Domain(DomainError::AlreadyRemoved)))
         );
     }
     assert_eq!(
@@ -100,7 +98,7 @@ fn competing_changes_at_one_control_version_have_exactly_one_winner() {
         .expect("loser");
     assert_eq!(
         *loser,
-        Planning(PlanError::Transition(TransitionError::VersionConflict {
+        Planning(PlanError::Domain(DomainError::VersionConflict {
             expected: first.control_version,
             actual: winner.control_version,
         }))

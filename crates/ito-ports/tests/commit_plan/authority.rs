@@ -1,8 +1,8 @@
 //! A valid proposal still requires one of the permitted transaction entry points.
 
 use ito_domain::{
-    Attempt, Binding, BindingId, CreateAttempt, CreateOutcome, CreateRejection, NonExecution,
-    NonExecutionProof, RejectionCode, RequestId, Task, TransitionError,
+    Attempt, Binding, BindingId, CreateAttempt, CreateOutcome, CreateRejection, DomainError,
+    NonExecution, NonExecutionProof, RejectionCode, RequestId, Task,
 };
 use ito_ports::{
     acceptance::{Assignment, Create, Pause, Resume},
@@ -42,7 +42,7 @@ fn writer(task: &Task) -> Binding {
 }
 
 #[test]
-fn every_intent_change_requires_scoped_acceptance() -> Result<(), TransitionError> {
+fn every_intent_change_requires_scoped_acceptance() -> Result<(), DomainError> {
     let task = snapshot(1);
     let owner = task.execution();
     let create = CommitPlan::create(
@@ -80,7 +80,7 @@ fn every_intent_change_requires_scoped_acceptance() -> Result<(), TransitionErro
 }
 
 #[test]
-fn a_lookup_can_prove_absence_but_cannot_start_a_call() -> Result<(), TransitionError> {
+fn a_lookup_can_prove_absence_but_cannot_start_a_call() -> Result<(), DomainError> {
     let task = snapshot(1);
     let binding = writer(&task);
     let attempt = binding.attempt;
@@ -114,7 +114,7 @@ fn a_lookup_can_prove_absence_but_cannot_start_a_call() -> Result<(), Transition
 }
 
 #[test]
-fn a_historical_lookup_uses_the_original_attempt() -> Result<(), TransitionError> {
+fn a_historical_lookup_uses_the_original_attempt() -> Result<(), DomainError> {
     let task = snapshot(1);
     let binding = writer(&task);
     let attempt = binding.attempt;
@@ -137,7 +137,7 @@ fn a_historical_lookup_uses_the_original_attempt() -> Result<(), TransitionError
 }
 
 #[test]
-fn privileged_operations_have_disjoint_entry_points() -> Result<(), TransitionError> {
+fn privileged_operations_have_disjoint_entry_points() -> Result<(), DomainError> {
     let task = snapshot(1);
     let hold = CommitPlan::restore_hold(&task)?.expect("first hold");
     check(&hold, &[BackupActivation], None);
@@ -156,8 +156,8 @@ fn privileged_operations_have_disjoint_entry_points() -> Result<(), TransitionEr
 }
 
 #[test]
-fn the_incoming_observation_determines_authority_even_after_a_conflict()
--> Result<(), TransitionError> {
+fn the_incoming_observation_determines_authority_even_after_a_conflict() -> Result<(), DomainError>
+{
     let task = snapshot(1);
     let first = writer(&task);
     let key = first.attempt;

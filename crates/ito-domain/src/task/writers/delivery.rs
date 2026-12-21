@@ -3,9 +3,7 @@
 //! superseded while retaining the proof for a possible contradictory reply.
 
 use super::{Writers, conflict::Conflict};
-use crate::{
-    Attempt, BindingId, Creation, Desired, NonExecutionProof, RejectionCode, TransitionError,
-};
+use crate::{Attempt, BindingId, Creation, Desired, DomainError, NonExecutionProof, RejectionCode};
 
 #[derive(Clone, Debug, Eq, PartialEq)]
 pub(super) enum Delivery {
@@ -50,29 +48,29 @@ impl Writers {
         }
     }
 
-    pub(in crate::task) fn dispatch(&self, number: Attempt) -> Result<Self, TransitionError> {
+    pub(in crate::task) fn dispatch(&self, number: Attempt) -> Result<Self, DomainError> {
         let Delivery::Pending(last) = self.latest else {
-            return Err(TransitionError::NotReady);
+            return Err(DomainError::NotReady);
         };
         if last.is_some_and(|(prior, _)| number.get() <= prior.get()) {
-            return Err(TransitionError::UnexpectedAttempt);
+            return Err(DomainError::UnexpectedAttempt);
         }
         Ok(self.with_delivery(Delivery::Dispatching(number)))
     }
 
-    pub(in crate::task) fn mark_uncertain(&self, number: Attempt) -> Result<Self, TransitionError> {
+    pub(in crate::task) fn mark_uncertain(&self, number: Attempt) -> Result<Self, DomainError> {
         if self.latest != Delivery::Dispatching(number) {
-            return Err(TransitionError::UnexpectedAttempt);
+            return Err(DomainError::UnexpectedAttempt);
         }
         Ok(self.with_delivery(Delivery::Uncertain(number)))
     }
 
-    fn check_pending(&self, attempt: Attempt) -> Result<(), TransitionError> {
+    fn check_pending(&self, attempt: Attempt) -> Result<(), DomainError> {
         match self.latest {
             Delivery::Dispatching(number) | Delivery::Uncertain(number) if number == attempt => {
                 Ok(())
             }
-            _ => Err(TransitionError::UnexpectedAttempt),
+            _ => Err(DomainError::UnexpectedAttempt),
         }
     }
 
@@ -80,7 +78,7 @@ impl Writers {
         &self,
         number: Attempt,
         id: BindingId,
-    ) -> Result<Self, TransitionError> {
+    ) -> Result<Self, DomainError> {
         self.check_pending(number)?;
         self.check_lifetime(id)?;
         Ok(self.with_delivery(Delivery::Bound(number, id)))
@@ -90,7 +88,7 @@ impl Writers {
         &self,
         number: Attempt,
         reason: RejectionCode,
-    ) -> Result<Self, TransitionError> {
+    ) -> Result<Self, DomainError> {
         self.check_pending(number)?;
         Ok(self.with_delivery(Delivery::Rejected(number, reason)))
     }
@@ -99,9 +97,9 @@ impl Writers {
         &self,
         number: Attempt,
         proof: NonExecutionProof,
-    ) -> Result<Self, TransitionError> {
+    ) -> Result<Self, DomainError> {
         if self.latest != Delivery::Uncertain(number) {
-            return Err(TransitionError::UnexpectedAttempt);
+            return Err(DomainError::UnexpectedAttempt);
         }
         Ok(self.with_delivery(Delivery::Pending(Some((number, proof)))))
     }

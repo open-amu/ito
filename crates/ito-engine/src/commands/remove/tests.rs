@@ -2,7 +2,7 @@
 
 use super::*;
 use crate::fixtures::{REMOVE, binding, dispatched, ready};
-use ito_domain::{ControlVersion, Desired, Removal, TaskId, TransitionError};
+use ito_domain::{ControlVersion, Desired, DomainError, Removal, TaskId};
 use ito_ports::store::{Claim, Write};
 
 #[test]
@@ -37,7 +37,7 @@ fn different_task_stale_version_and_terminal_intent_have_distinct_failures() {
     };
     assert_eq!(
         plan_remove(other, Some(&task)),
-        Err(TransitionError::TaskMismatch.into())
+        Err(DomainError::TaskMismatch.into())
     );
 
     let (removed, _) = task
@@ -46,7 +46,7 @@ fn different_task_stale_version_and_terminal_intent_have_distinct_failures() {
     let actual = removed.control_version();
     assert_eq!(
         plan_remove(REMOVE, Some(&removed)),
-        Err(TransitionError::VersionConflict {
+        Err(DomainError::VersionConflict {
             expected: ControlVersion::INITIAL,
             actual
         }
@@ -58,6 +58,6 @@ fn different_task_stale_version_and_terminal_intent_have_distinct_failures() {
     };
     assert_eq!(
         plan_remove(repeated, Some(&removed)),
-        Err(TransitionError::AlreadyRemoved.into())
+        Err(DomainError::AlreadyRemoved.into())
     );
 }

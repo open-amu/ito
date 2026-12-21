@@ -1,6 +1,6 @@
 //! Acceptance plans keep a scoped request alongside each intent change.
 
-use ito_domain::{Task, TransitionError};
+use ito_domain::{DomainError, Task};
 
 use super::{CommitPlan, Write};
 use crate::acceptance::{Assignment, Create, Pause, Remove, Resume};
@@ -21,7 +21,7 @@ impl CommitPlan {
     }
 
     /// Save pause intent even when the driver call is still in flight.
-    pub fn pause(current: &Task, command: Pause) -> Result<Self, TransitionError> {
+    pub fn pause(current: &Task, command: Pause) -> Result<Self, DomainError> {
         Ok(Self::update(
             current,
             current.pause(command.task, command.expected)?,
@@ -30,7 +30,7 @@ impl CommitPlan {
     }
 
     /// Resume under a fresh control version, retaining all outstanding work.
-    pub fn resume(current: &Task, command: Resume) -> Result<Self, TransitionError> {
+    pub fn resume(current: &Task, command: Resume) -> Result<Self, DomainError> {
         Ok(Self::update(
             current,
             current.resume(command.task, command.expected)?,
@@ -39,7 +39,7 @@ impl CommitPlan {
     }
 
     /// Encode an authorized removal against the supplied snapshot.
-    pub fn remove(current: &Task, command: Remove) -> Result<Self, TransitionError> {
+    pub fn remove(current: &Task, command: Remove) -> Result<Self, DomainError> {
         let (next, obligation) = current.remove(command.task, command.expected)?;
         Ok(Self::update(
             current,

@@ -1,7 +1,7 @@
 //! Later intent changes must not rewrite the revision that authorized dispatch.
 
 use super::*;
-use ito_domain::{Creation, Revision, TransitionError};
+use ito_domain::{Creation, DomainError, Revision};
 use ito_ports::store::Write;
 
 #[test]
@@ -105,7 +105,7 @@ fn retiring_a_dispatch_after_restore_does_not_authorize_a_retry() {
     };
     assert_eq!(
         CommitPlan::dispatch(&ready, retry),
-        Err(TransitionError::NotReady)
+        Err(DomainError::NotReady)
     );
     let error = db.execute(
         "INSERT INTO attempts (execution_id, attempt, effect_id, generation, instance_id, instance_epoch,

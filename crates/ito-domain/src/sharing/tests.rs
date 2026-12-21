@@ -11,8 +11,8 @@ use super::{
     SharingSample, SharingStats,
 };
 use crate::{
-    Attempt, Binding, BindingId, Completion, CreateAttempt, Execution, ExecutionId, Generation,
-    InstanceEpoch, InstanceId, Session, TaskId, TransitionError::*,
+    Attempt, Binding, BindingId, Completion, CreateAttempt, DomainError::*, Execution, ExecutionId,
+    Generation, InstanceEpoch, InstanceId, Session, TaskId,
 };
 
 fn sample(generation: u64, tick: u64, downloaded: u64, uploaded: u64) -> SharingSample {

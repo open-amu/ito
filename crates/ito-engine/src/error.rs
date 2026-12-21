@@ -1,7 +1,7 @@
 //! Planning failures cannot grant permission to change the store or call a driver.
 
 use core::fmt;
-use ito_domain::TransitionError;
+use ito_domain::DomainError;
 
 /// Planning failures have no side effects. Correlated conflicts produce a
 /// quarantine plan so storage can persist them with the task projection.
@@ -18,12 +18,12 @@ pub enum PlanError {
     /// Control facts do not identify the requested writer lifetime.
     UnmatchedBinding,
     /// The proposed change violates a domain rule.
-    Transition(TransitionError),
+    Domain(DomainError),
 }
 
-impl From<TransitionError> for PlanError {
-    fn from(error: TransitionError) -> Self {
-        Self::Transition(error)
+impl From<DomainError> for PlanError {
+    fn from(error: DomainError) -> Self {
+        Self::Domain(error)
     }
 }
 
@@ -35,7 +35,7 @@ impl fmt::Display for PlanError {
             Self::OutputOccupied => f.write_str("output already reserved"),
             Self::OwnershipUnverified => f.write_str("required ownership could not be verified"),
             Self::UnmatchedBinding => f.write_str("control facts identify a different binding"),
-            Self::Transition(error) => write!(f, "invalid transition: {error}"),
+            Self::Domain(error) => write!(f, "domain rule violated: {error}"),
         }
     }
 }
@@ -43,7 +43,7 @@ impl fmt::Display for PlanError {
 impl core::error::Error for PlanError {
     fn source(&self) -> Option<&(dyn core::error::Error + 'static)> {
         match self {
-            Self::Transition(error) => Some(error),
+            Self::Domain(error) => Some(error),
             _ => None,
         }
     }

@@ -1,7 +1,7 @@
 //! Execution and reservation lifetimes across backup activation.
 
 use ito_contracts::Database;
-use ito_domain::{Creation, TransitionError};
+use ito_domain::{Creation, DomainError};
 use ito_engine::plan_dispatch;
 use ito_ports::{
     acceptance::{AcceptanceStore, Admission, EngineService},
@@ -41,7 +41,7 @@ fn an_inherited_ready_execution_cannot_reissue_a_lost_attempt() {
     assert!(held.is_frozen());
     assert_eq!(
         plan_dispatch(&held, attempt, Claim::held_by(&held)),
-        Err(TransitionError::NotReady.into())
+        Err(DomainError::NotReady.into())
     );
     assert!(matches!(
         restored.store.commit_transition(restored.history, stale),

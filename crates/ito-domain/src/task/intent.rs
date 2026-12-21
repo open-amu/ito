@@ -1,16 +1,16 @@
 //! A command changes intent exactly once. Writer observations are recorded independently.
 
-use super::{Desired, Phase, Task, TransitionError};
+use super::{Desired, DomainError, Phase, Task};
 use crate::{ControlVersion, TaskId};
 
 impl Task {
     /// Revoke pending create eligibility while keeping the delivery history.
-    pub fn pause(&self, task: TaskId, expected: ControlVersion) -> Result<Self, TransitionError> {
+    pub fn pause(&self, task: TaskId, expected: ControlVersion) -> Result<Self, DomainError> {
         self.change_intent(task, expected, Desired::Paused)
     }
 
     /// Request progress. An outstanding delivery or recovery hold still blocks creation.
-    pub fn resume(&self, task: TaskId, expected: ControlVersion) -> Result<Self, TransitionError> {
+    pub fn resume(&self, task: TaskId, expected: ControlVersion) -> Result<Self, DomainError> {
         self.change_intent(task, expected, Desired::Run)
     }
 
@@ -19,25 +19,25 @@ impl Task {
         task: TaskId,
         expected: ControlVersion,
         desired: Desired,
-    ) -> Result<Self, TransitionError> {
+    ) -> Result<Self, DomainError> {
         if self.execution().task != task {
-            return Err(TransitionError::TaskMismatch);
+            return Err(DomainError::TaskMismatch);
         }
         if self.control_version != expected {
-            return Err(TransitionError::VersionConflict {
+            return Err(DomainError::VersionConflict {
                 expected,
                 actual: self.control_version,
             });
         }
         if self.desired() == Desired::Removed {
-            return Err(TransitionError::AlreadyRemoved);
+            return Err(DomainError::AlreadyRemoved);
         }
         if self.desired() == desired {
-            return Err(TransitionError::UnchangedIntent);
+            return Err(DomainError::UnchangedIntent);
         }
         Ok(Self {
             phase: Phase::Claimed(desired),
-            control_version: expected.next().ok_or(TransitionError::VersionExhausted)?,
+            control_version: expected.next().ok_or(DomainError::VersionExhausted)?,
             ..self.next_revision()?
         })
     }

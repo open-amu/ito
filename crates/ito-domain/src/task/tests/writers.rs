@@ -6,9 +6,9 @@ use alloc::vec::Vec;
 use super::{binding, new_task};
 use crate::{
     Attempt, Binding, BindingId, ControlEffect, CreateAttempt, CreateOutcome, Creation,
-    NonExecution, NonExecutionProof, Task, TransitionError,
+    DomainError, NonExecution, NonExecutionProof, Task,
 };
-use TransitionError::{NotReady, UnexpectedAttempt};
+use DomainError::{NotReady, UnexpectedAttempt};
 
 fn successor() -> (Task, Binding, Binding) {
     let task = new_task();

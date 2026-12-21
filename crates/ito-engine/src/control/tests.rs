@@ -3,7 +3,7 @@
 
 use core::num::NonZeroU64;
 
-use ito_domain::{BindingId, ExecutionId, Task, TransitionError};
+use ito_domain::{BindingId, DomainError, ExecutionId, Task};
 use ito_ports::store::{Claim, History, ProfileId, StoreEpoch};
 
 use super::*;
@@ -51,7 +51,7 @@ fn mismatched_facts_cannot_overtake_or_inspect_another_writers_action() {
     foreign.attempt.execution.id = ExecutionId::new(11).expect("another execution");
     assert_eq!(
         plan_control(foreign, snapshot(bound())),
-        Err(PlanError::Transition(TransitionError::StaleExecution))
+        Err(PlanError::Domain(DomainError::StaleExecution))
     );
 
     let mut wrong_action = snapshot(bound());

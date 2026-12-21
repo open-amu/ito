@@ -4,7 +4,7 @@
 use core::ops::Range;
 
 use super::ByteRange;
-use crate::{FileId, FileSpan, ManifestId, TransitionError};
+use crate::{DomainError, FileId, FileSpan, ManifestId};
 
 /// A file-relative request checked against one immutable payload span.
 /// Mapping alone proves neither content verification nor read visibility.
@@ -27,14 +27,14 @@ pub struct PieceMap {
 
 impl PieceMap {
     /// Reject the entire request if any byte lies outside this payload.
-    pub fn new(file: FileSpan, range: ByteRange) -> Result<Self, TransitionError> {
+    pub fn new(file: FileSpan, range: ByteRange) -> Result<Self, DomainError> {
         if range.end() > file.length() {
-            return Err(TransitionError::InvalidRange);
+            return Err(DomainError::InvalidRange);
         }
         let start = file
             .offset()
             .checked_add(range.start())
-            .ok_or(TransitionError::RangeOverflow)?;
+            .ok_or(DomainError::RangeOverflow)?;
         let absolute = ByteRange::from_offset(start, range.length())?;
         Ok(Self { file, absolute })
     }

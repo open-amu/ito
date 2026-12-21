@@ -5,7 +5,7 @@ mod completion;
 mod layout;
 
 use super::*;
-use crate::{LayoutEntry, TransitionError::*};
+use crate::{DomainError::*, LayoutEntry};
 
 fn id(n: u64) -> FileId {
     FileId::new(n).expect("fixture file")

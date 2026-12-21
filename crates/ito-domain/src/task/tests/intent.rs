@@ -1,6 +1,6 @@
 //! Only fresh changes to a live intent advance both versions.
 
-use crate::{ControlVersion, Desired, Revision, Task, TaskId, TransitionError};
+use crate::{ControlVersion, Desired, DomainError, Revision, Task, TaskId};
 
 use super::{binding, new_task};
 
@@ -9,22 +9,22 @@ fn version_checks_precede_repeated_target_checks() {
     let task = new_task();
     let id = task.execution().task;
     let old = task.control_version();
-    assert_eq!(task.resume(id, old), Err(TransitionError::UnchangedIntent));
+    assert_eq!(task.resume(id, old), Err(DomainError::UnchangedIntent));
     assert_eq!(
         task.pause(TaskId::new(2).expect("another task"), old),
-        Err(TransitionError::TaskMismatch)
+        Err(DomainError::TaskMismatch)
     );
     let paused = task.pause(id, old).expect("live pause");
     assert_eq!(
         paused.pause(id, old),
-        Err(TransitionError::VersionConflict {
+        Err(DomainError::VersionConflict {
             expected: old,
             actual: paused.control_version()
         })
     );
     assert_eq!(
         paused.pause(id, paused.control_version()),
-        Err(TransitionError::UnchangedIntent)
+        Err(DomainError::UnchangedIntent)
     );
     let running = paused.resume(id, paused.control_version()).expect("resume");
     assert_eq!(running.creation(), task.creation());
@@ -46,7 +46,7 @@ fn resume_cannot_lift_a_recovery_hold_or_authorize_redelivery() {
         let resumed = paused.resume(id, paused.control_version()).expect("resume");
         assert_eq!(resumed.is_frozen(), before.is_frozen());
         assert_eq!(resumed.creation(), before.creation());
-        assert_eq!(resumed.dispatch(attempt), Err(TransitionError::NotReady));
+        assert_eq!(resumed.dispatch(attempt), Err(DomainError::NotReady));
     }
 }
 
@@ -55,7 +55,7 @@ fn rebuilding_intent_rejects_impossible_versions_and_cannot_wrap_revisions() {
     let initial = ControlVersion::INITIAL;
     let second = ControlVersion::new(2).expect("second");
     let task = new_task();
-    let invalid = Err(TransitionError::InvalidIntentHistory);
+    let invalid = Err(DomainError::InvalidIntentHistory);
     for (start, current, desired) in [
         (initial, initial, Desired::Removed),
         (initial, initial, Desired::Paused),
@@ -76,7 +76,7 @@ fn rebuilding_intent_rejects_impossible_versions_and_cannot_wrap_revisions() {
     );
     assert_eq!(
         sent.rebuild_intent(initial, second, Desired::Paused, 1, 0),
-        Err(TransitionError::VersionExhausted)
+        Err(DomainError::VersionExhausted)
     );
 }
 
@@ -113,7 +113,7 @@ fn version_changes_unrelated_to_pause_do_not_invert_intent() {
             replay
                 .clone()
                 .rebuild_intent(second, fourth, Desired::Paused, pauses, resumes),
-            Err(TransitionError::InvalidIntentHistory)
+            Err(DomainError::InvalidIntentHistory)
         );
     }
 }

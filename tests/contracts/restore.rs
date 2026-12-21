@@ -4,7 +4,7 @@
 mod inherited;
 
 use ito_contracts::{Database, Totals, writer};
-use ito_domain::{Desired, TransitionError};
+use ito_domain::{Desired, DomainError};
 use ito_engine::{PlanError, reconcile_create};
 use ito_ports::{
     acceptance::{EngineService, Request},
@@ -161,7 +161,7 @@ fn restored_history_does_not_accept_or_replay_old_keys() {
     let (sent, _) = restored.dispatch(&ready, 1);
     assert_eq!(
         reconcile_create(&sent, writer(attempt, 9)),
-        Err(TransitionError::StaleExecution.into())
+        Err(DomainError::StaleExecution.into())
     );
 }
 

@@ -1,6 +1,6 @@
 //! Resume restores run intent without authorizing another create or bypassing a freeze.
 
-use ito_domain::{ControlEffect, Desired, RequestId, TaskId, TransitionError};
+use ito_domain::{ControlEffect, Desired, DomainError, RequestId, TaskId};
 use ito_ports::store::{Claim, Write};
 
 use super::*;
@@ -60,17 +60,17 @@ fn resume_requires_a_visible_matching_task_and_fresh_paused_intent() {
     };
     assert_eq!(plan_resume(initial, None), Err(PlanError::TaskNotFound));
     for (command, current, rejection) in [
-        (foreign, &paused, TransitionError::TaskMismatch),
+        (foreign, &paused, DomainError::TaskMismatch),
         (
             initial,
             &paused,
-            TransitionError::VersionConflict {
+            DomainError::VersionConflict {
                 expected: initial.expected,
                 actual: paused.control_version(),
             },
         ),
-        (initial, &running, TransitionError::UnchangedIntent),
-        (resume(&removed), &removed, TransitionError::AlreadyRemoved),
+        (initial, &running, DomainError::UnchangedIntent),
+        (resume(&removed), &removed, DomainError::AlreadyRemoved),
     ] {
         assert_eq!(plan_resume(command, Some(current)), Err(rejection.into()));
     }

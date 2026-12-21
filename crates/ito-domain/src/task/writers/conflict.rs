@@ -4,7 +4,7 @@
 use alloc::{sync::Arc, vec::Vec};
 
 use super::{Delivery, Writers};
-use crate::{Attempt, BindingId, CreateOutcome, Creation, TransitionError};
+use crate::{Attempt, BindingId, CreateOutcome, Creation, DomainError};
 
 #[derive(Clone, Debug, Eq, PartialEq)]
 pub(super) struct Conflict {
@@ -70,9 +70,9 @@ impl Writers {
         &self,
         number: Attempt,
         observed: CreateOutcome,
-    ) -> Result<Option<Self>, TransitionError> {
+    ) -> Result<Option<Self>, DomainError> {
         if self.last_attempt() != Some(number) {
-            return Err(TransitionError::UnexpectedAttempt);
+            return Err(DomainError::UnexpectedAttempt);
         }
         if let Some(id) = observed.writer() {
             self.check_lifetime(id)?;
@@ -85,7 +85,7 @@ impl Writers {
             }
             Delivery::Quarantined { conflict, .. } => conflict.extend(observed),
             Delivery::Pending(None) | Delivery::Dispatching(_) | Delivery::Uncertain(_) => {
-                return Err(TransitionError::UnexpectedAttempt);
+                return Err(DomainError::UnexpectedAttempt);
             }
         };
         Ok(merged.map(|conflict| self.with_delivery(Delivery::Quarantined { number, conflict })))

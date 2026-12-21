@@ -1,6 +1,6 @@
 //! A rejection ends the action. Non-execution can permit another attempt.
 
-use super::{Task, TransitionError};
+use super::{DomainError, Task};
 use crate::{BindingId, CreateAttempt, RejectionCode};
 
 /// The driver definitively rejected a delivery without starting a writer.
@@ -55,7 +55,7 @@ impl CreateOutcome {
 
 impl Task {
     /// Close the action. A rejection never authorizes retry of the same action.
-    pub fn reject_create(&self, rejection: CreateRejection) -> Result<Self, TransitionError> {
+    pub fn reject_create(&self, rejection: CreateRejection) -> Result<Self, DomainError> {
         self.check_execution(rejection.attempt.execution)?;
         self.with_writers(
             self.writers
@@ -65,7 +65,7 @@ impl Task {
 
     /// Retire an uncertain delivery. Only a live intent can become ready again.
     /// Neither transition relinquishes ownership of the output.
-    pub fn confirm_non_execution(&self, evidence: NonExecution) -> Result<Self, TransitionError> {
+    pub fn confirm_non_execution(&self, evidence: NonExecution) -> Result<Self, DomainError> {
         self.check_execution(evidence.attempt.execution)?;
         self.with_writers(
             self.writers

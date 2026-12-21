@@ -2,12 +2,12 @@
 
 use super::{CommitPlan, Write};
 use ito_domain::{
-    Binding, CreateAttempt, CreateOutcome, CreateRejection, NonExecution, Task, TransitionError,
+    Binding, CreateAttempt, CreateOutcome, CreateRejection, DomainError, NonExecution, Task,
 };
 
 impl CommitPlan {
     /// Encode the only eligible transition out of the ready state.
-    pub fn dispatch(current: &Task, attempt: CreateAttempt) -> Result<Self, TransitionError> {
+    pub fn dispatch(current: &Task, attempt: CreateAttempt) -> Result<Self, DomainError> {
         Ok(Self::update(
             current,
             current.dispatch(attempt)?,
@@ -16,7 +16,7 @@ impl CommitPlan {
     }
 
     /// Keep the attempt identity for a later read-only lookup.
-    pub fn uncertain(current: &Task, attempt: CreateAttempt) -> Result<Self, TransitionError> {
+    pub fn uncertain(current: &Task, attempt: CreateAttempt) -> Result<Self, DomainError> {
         Ok(Self::update(
             current,
             current.mark_uncertain(attempt)?,
@@ -25,19 +25,19 @@ impl CommitPlan {
     }
 
     /// Encode newly correlated evidence. A removed intent always requires a stop.
-    pub fn bind(current: &Task, binding: Binding) -> Result<Self, TransitionError> {
+    pub fn bind(current: &Task, binding: Binding) -> Result<Self, DomainError> {
         let (next, action) = current.bind(binding)?;
         Ok(Self::update(current, next, Write::Bind(action)))
     }
 
     /// Close a rejected action without scheduling another delivery.
-    pub fn reject(current: &Task, rejection: CreateRejection) -> Result<Self, TransitionError> {
+    pub fn reject(current: &Task, rejection: CreateRejection) -> Result<Self, DomainError> {
         let next = current.reject_create(rejection)?;
         Ok(Self::update(current, next, Write::Reject(rejection)))
     }
 
     /// Persist proof of non-execution together with the new action state.
-    pub fn not_applied(current: &Task, evidence: NonExecution) -> Result<Self, TransitionError> {
+    pub fn not_applied(current: &Task, evidence: NonExecution) -> Result<Self, DomainError> {
         let next = current.confirm_non_execution(evidence)?;
         Ok(Self::update(current, next, Write::NotApplied(evidence)))
     }
@@ -47,7 +47,7 @@ impl CommitPlan {
         current: &Task,
         attempt: CreateAttempt,
         observed: CreateOutcome,
-    ) -> Result<Option<Self>, TransitionError> {
+    ) -> Result<Option<Self>, DomainError> {
         Ok(current
             .compare_create_outcome(attempt, observed)?
             .map(|(next, action)| {
@@ -60,7 +60,7 @@ impl CommitPlan {
     pub fn historical_writer(
         current: &Task,
         binding: Binding,
-    ) -> Result<Option<Self>, TransitionError> {
+    ) -> Result<Option<Self>, DomainError> {
         Ok(current.historical_writer(binding)?.map(|next| {
             Self::update(
                 current,

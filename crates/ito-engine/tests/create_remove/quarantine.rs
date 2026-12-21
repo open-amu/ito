@@ -2,8 +2,8 @@
 
 use super::scenario::{Scenario, observe};
 use ito_domain::{
-    Attempt, CreateAttempt, CreateOutcome, CreateRejection, Creation, Desired, NonExecution,
-    NonExecutionProof, RejectionCode, Removal, TransitionError,
+    Attempt, CreateAttempt, CreateOutcome, CreateRejection, Creation, Desired, DomainError,
+    NonExecution, NonExecutionProof, RejectionCode, Removal,
 };
 use ito_engine::{plan_dispatch, plan_remove, reconcile_create};
 use ito_ports::{
@@ -91,11 +91,11 @@ fn a_late_writer_invalidates_retry_plans_and_blocks_fresh_dispatch() {
     assert!(!quarantine.matches(Some(ready), Claim::Unknown));
     assert_eq!(
         plan_dispatch(blocked, second, claim),
-        Err(TransitionError::NotReady.into())
+        Err(DomainError::NotReady.into())
     );
     assert_eq!(
         CommitPlan::dispatch(blocked, second),
-        Err(TransitionError::NotReady)
+        Err(DomainError::NotReady)
     );
     for event in [
         Bound(case.binding),
@@ -106,7 +106,7 @@ fn a_late_writer_invalidates_retry_plans_and_blocks_fresh_dispatch() {
     }
     assert_eq!(
         reconcile_create(blocked, Rejected(refusal(second))),
-        Err(TransitionError::UnexpectedAttempt.into())
+        Err(DomainError::UnexpectedAttempt.into())
     );
 }
 

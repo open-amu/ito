@@ -6,7 +6,7 @@ mod version;
 
 use alloc::{sync::Arc, vec, vec::Vec};
 
-use crate::{FileId, FileManifest, ManifestId, TransitionError};
+use crate::{DomainError, FileId, FileManifest, ManifestId};
 pub use confirmation::{Completion, ConfirmedSelection};
 pub use version::SelectionVersion;
 
@@ -36,9 +36,9 @@ impl Selection {
         manifest: &FileManifest,
         manifest_id: ManifestId,
         files: &[FileId],
-    ) -> Result<Self, TransitionError> {
+    ) -> Result<Self, DomainError> {
         if manifest.manifest_id() != manifest_id {
-            return Err(TransitionError::ManifestChanged);
+            return Err(DomainError::ManifestChanged);
         }
         Ok(Self {
             manifest: manifest.clone(),
@@ -54,7 +54,7 @@ impl Selection {
         manifest_id: ManifestId,
         expected: SelectionVersion,
         files: &[FileId],
-    ) -> Result<Self, TransitionError> {
+    ) -> Result<Self, DomainError> {
         self.check_request(manifest_id, expected)?;
         let files = canonical(&self.manifest, files)?;
         if files == self.files {
@@ -84,9 +84,9 @@ impl Selection {
 
     /// Resolve against the *current* mapping, even if the host accidentally
     /// reused an identity. Padding and unselected payloads always remain off.
-    pub fn priorities(&self, current: &FileManifest) -> Result<Vec<bool>, TransitionError> {
+    pub fn priorities(&self, current: &FileManifest) -> Result<Vec<bool>, DomainError> {
         if current != &self.manifest {
-            return Err(TransitionError::ManifestChanged);
+            return Err(DomainError::ManifestChanged);
         }
         let mut enabled = vec![false; current.slot_count()];
         for &file_id in self.files() {
@@ -99,25 +99,25 @@ impl Selection {
         &self,
         manifest_id: ManifestId,
         expected: SelectionVersion,
-    ) -> Result<(), TransitionError> {
+    ) -> Result<(), DomainError> {
         if self.manifest_id() != manifest_id {
-            return Err(TransitionError::ManifestChanged);
+            return Err(DomainError::ManifestChanged);
         }
         if self.selection_version != expected {
-            return Err(TransitionError::SelectionConflict);
+            return Err(DomainError::SelectionConflict);
         }
         Ok(())
     }
 }
 
-fn canonical(manifest: &FileManifest, files: &[FileId]) -> Result<Arc<[FileId]>, TransitionError> {
+fn canonical(manifest: &FileManifest, files: &[FileId]) -> Result<Arc<[FileId]>, DomainError> {
     if files.is_empty() || files.len() > manifest.slot_count() {
-        return Err(TransitionError::InvalidSelection);
+        return Err(DomainError::InvalidSelection);
     }
     let mut ordered = files.to_vec();
     ordered.sort_unstable_by_key(|file_id| file_id.get());
     if ordered.windows(2).any(|pair| pair[0] == pair[1]) {
-        return Err(TransitionError::InvalidSelection);
+        return Err(DomainError::InvalidSelection);
     }
     for &file_id in &ordered {
         manifest.file(file_id)?;

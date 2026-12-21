@@ -3,7 +3,7 @@
 
 use alloc::{collections::BTreeMap, sync::Arc, vec::Vec};
 
-use crate::{FileId, ManifestId, TransitionError};
+use crate::{DomainError, FileId, ManifestId};
 
 /// Untrusted entries in driver order, including alignment gaps.
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
@@ -57,9 +57,9 @@ impl FileManifest {
         manifest_id: ManifestId,
         piece_length: u64,
         entries: &[LayoutEntry],
-    ) -> Result<Self, TransitionError> {
+    ) -> Result<Self, DomainError> {
         if piece_length == 0 {
-            return Err(TransitionError::InvalidManifest);
+            return Err(DomainError::InvalidManifest);
         }
         let mut indices = BTreeMap::new();
         let mut ends = Vec::with_capacity(entries.len());
@@ -69,21 +69,21 @@ impl FileManifest {
             let bytes = match *entry {
                 LayoutEntry::Payload { file_id, bytes } => {
                     if indices.insert(file_id.get(), index).is_some() {
-                        return Err(TransitionError::InvalidManifest);
+                        return Err(DomainError::InvalidManifest);
                     }
                     has_payload |= bytes != 0;
                     bytes
                 }
-                LayoutEntry::Padding { bytes: 0 } => return Err(TransitionError::InvalidManifest),
+                LayoutEntry::Padding { bytes: 0 } => return Err(DomainError::InvalidManifest),
                 LayoutEntry::Padding { bytes } => bytes,
             };
             offset = offset
                 .checked_add(bytes)
-                .ok_or(TransitionError::RangeOverflow)?;
+                .ok_or(DomainError::RangeOverflow)?;
             ends.push(offset);
         }
         if !has_payload {
-            return Err(TransitionError::InvalidManifest);
+            return Err(DomainError::InvalidManifest);
         }
         Ok(Self {
             manifest_id,
@@ -113,12 +113,12 @@ impl FileManifest {
     }
 
     /// Map an identity in this manifest. Unknown IDs require a fresh mapping.
-    pub fn file(&self, file_id: FileId) -> Result<FileSpan, TransitionError> {
+    pub fn file(&self, file_id: FileId) -> Result<FileSpan, DomainError> {
         let &index = self
             .layout
             .indices
             .get(&file_id.get())
-            .ok_or(TransitionError::ManifestChanged)?;
+            .ok_or(DomainError::ManifestChanged)?;
         let ends = &self.layout.ends;
         let offset = index.checked_sub(1).map_or(0, |previous| ends[previous]);
         Ok(FileSpan {

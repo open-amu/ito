@@ -2,7 +2,7 @@
 
 use ito_contracts::writer;
 use ito_domain::{
-    Attempt, CreateAttempt, Creation, Desired, NonExecution, NonExecutionProof, TransitionError,
+    Attempt, CreateAttempt, Creation, Desired, DomainError, NonExecution, NonExecutionProof,
 };
 use ito_engine::{PlanError, plan_dispatch};
 use ito_ports::{acceptance::EngineService, delivery::CreateEvidence, store::Claim};
@@ -29,7 +29,7 @@ fn a_pause_revokes_ready_dispatch_and_resume_requires_a_fresh_plan() {
     assert_eq!(paused.creation(), Creation::Ready);
     assert_eq!(
         plan_dispatch(&paused, attempt, claim),
-        Err(PlanError::Transition(TransitionError::NotReady))
+        Err(PlanError::Domain(DomainError::NotReady))
     );
     assert!(matches!(
         host.store.commit_transition(host.history, stale.clone()),
@@ -83,7 +83,7 @@ fn a_proven_absence_during_pause_preserves_the_attempt_until_a_new_authorization
     let resumed = host.snapshot(client.scope, first.task);
     assert_eq!(
         resumed.dispatch(attempt),
-        Err(TransitionError::UnexpectedAttempt)
+        Err(DomainError::UnexpectedAttempt)
     );
     let (retry, delivery) = host.dispatch(&resumed, 17);
     let bound = host.observe(&retry, writer(delivery, 8));

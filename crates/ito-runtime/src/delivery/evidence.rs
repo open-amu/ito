@@ -1,7 +1,7 @@
 //! Commit driver evidence against the latest intent. Only replanning is
 //! retryable. Never repeat the call or reuse a stale inventory ticket.
 
-use ito_domain::{CreateAttempt, TransitionError};
+use ito_domain::{CreateAttempt, DomainError};
 use ito_engine::{PlanError, reconcile_create};
 use ito_ports::{
     delivery::{CreateDriver, CreateEvidence, DeliveryStore, InventoryRetry},
@@ -123,8 +123,8 @@ where
                     plan
                 }
                 Ok(Some(_))
-                | Err(PlanError::Transition(
-                    TransitionError::StaleExecution | TransitionError::UnexpectedAttempt,
+                | Err(PlanError::Domain(
+                    DomainError::StaleExecution | DomainError::UnexpectedAttempt,
                 )) => return self.unmatched(evidence),
                 Err(error) => return Err(error.into()),
             };

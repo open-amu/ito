@@ -1,6 +1,6 @@
 //! Removing the intent preserves obligations to verified and possible writers.
 
-use super::{Creation, Desired, QuarantineAction, Task, TransitionError};
+use super::{Creation, Desired, DomainError, QuarantineAction, Task};
 use crate::{BindingId, ControlVersion, CreateAttempt, TaskId};
 
 /// Obligation created by removing a task. None of these proves that files are idle.
@@ -24,7 +24,7 @@ impl Task {
         &self,
         task: TaskId,
         expected: ControlVersion,
-    ) -> Result<(Self, Removal), TransitionError> {
+    ) -> Result<(Self, Removal), DomainError> {
         let next = self.change_intent(task, expected, Desired::Removed)?;
         let obligation = match self.creation() {
             Creation::Ready => Removal::SupersedeCreate,
@@ -39,7 +39,7 @@ impl Task {
             }
             Creation::Bound(_, id) => Removal::Stop(id),
             Creation::Rejected(..) => Removal::NoPendingCreate,
-            Creation::Superseded => return Err(TransitionError::AlreadyRemoved),
+            Creation::Superseded => return Err(DomainError::AlreadyRemoved),
         };
         Ok((next, obligation))
     }

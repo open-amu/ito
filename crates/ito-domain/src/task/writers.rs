@@ -8,7 +8,7 @@ mod pause;
 
 use alloc::sync::Arc;
 
-use super::TransitionError;
+use super::DomainError;
 use crate::{Binding, BindingId, CreateAttempt, Execution};
 use delivery::Delivery;
 
@@ -56,7 +56,7 @@ impl Writers {
         self.verification = Verification::AwaitingSurvey;
     }
 
-    pub(super) fn verify(&mut self, paused: &[Binding]) -> Result<(), TransitionError> {
+    pub(super) fn verify(&mut self, paused: &[Binding]) -> Result<(), DomainError> {
         self.replace_paused(paused)?;
         self.verification = Verification::Verified;
         Ok(())
@@ -143,32 +143,27 @@ impl Writers {
             .binary_search_by_key(&id.get(), |b| b.id.get())
     }
 
-    fn check_lifetime(&self, id: BindingId) -> Result<(), TransitionError> {
+    fn check_lifetime(&self, id: BindingId) -> Result<(), DomainError> {
         if self.history_index(id).is_ok() {
-            return Err(TransitionError::UnexpectedAttempt);
+            return Err(DomainError::UnexpectedAttempt);
         }
         Ok(())
     }
 
-    pub(super) fn record_historical(
-        &self,
-        binding: Binding,
-    ) -> Result<Option<Self>, TransitionError> {
-        let last = self
-            .last_attempt()
-            .ok_or(TransitionError::UnexpectedAttempt)?;
+    pub(super) fn record_historical(&self, binding: Binding) -> Result<Option<Self>, DomainError> {
+        let last = self.last_attempt().ok_or(DomainError::UnexpectedAttempt)?;
         if binding.attempt.number.get() >= last.get()
             || self.current().is_some_and(|(_, ids)| {
                 ids.binary_search_by_key(&binding.id.get(), |id| id.get())
                     .is_ok()
             })
         {
-            return Err(TransitionError::UnexpectedAttempt);
+            return Err(DomainError::UnexpectedAttempt);
         }
         let known = self.historical();
         let index = match self.history_index(binding.id) {
             Ok(i) if known[i] == binding => return Ok(None),
-            Ok(_) => return Err(TransitionError::UnexpectedAttempt),
+            Ok(_) => return Err(DomainError::UnexpectedAttempt),
             Err(i) => i,
         };
         let mut writers = known.to_vec();

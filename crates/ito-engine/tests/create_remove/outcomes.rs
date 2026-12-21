@@ -2,8 +2,8 @@
 
 use super::scenario::{Scenario, observe};
 use ito_domain::{
-    Attempt, CreateAttempt, CreateRejection, Creation, Desired, NonExecution, NonExecutionProof,
-    RejectionCode, Removal, TransitionError,
+    Attempt, CreateAttempt, CreateRejection, Creation, Desired, DomainError, NonExecution,
+    NonExecutionProof, RejectionCode, Removal,
 };
 use ito_engine::{plan_dispatch, plan_remove, reconcile_create};
 use ito_ports::{
@@ -48,7 +48,7 @@ fn rejection_closes_the_action_even_if_the_intent_was_already_removed() {
         };
         assert_eq!(
             plan_dispatch(rejected, retry, Claim::held_by(rejected)),
-            Err(TransitionError::NotReady.into())
+            Err(DomainError::NotReady.into())
         );
         let after = plan_remove(case.remove, Some(rejected)).expect("remove rejected task");
         assert_eq!(
@@ -75,7 +75,7 @@ fn proven_non_execution_retires_the_old_attempt_before_another_dispatch() {
     };
     assert_eq!(
         reconcile_create(sent.next(), NotApplied(evidence)),
-        Err(TransitionError::UnexpectedAttempt.into())
+        Err(DomainError::UnexpectedAttempt.into())
     );
     let lost = observe(sent.next(), OutcomeUnknown(attempt));
     let retired = observe(lost.next(), NotApplied(evidence));
@@ -90,7 +90,7 @@ fn proven_non_execution_retires_the_old_attempt_before_another_dispatch() {
     for stale in [case.binding.attempt, attempt] {
         assert_eq!(
             plan_dispatch(ready, stale, claim),
-            Err(TransitionError::UnexpectedAttempt.into())
+            Err(DomainError::UnexpectedAttempt.into())
         );
     }
     let fresh = CreateAttempt {
@@ -100,11 +100,11 @@ fn proven_non_execution_retires_the_old_attempt_before_another_dispatch() {
     let retry = plan_dispatch(ready, fresh, claim).expect("new number");
     assert_eq!(
         reconcile_create(retry.next(), NotApplied(evidence)),
-        Err(TransitionError::UnexpectedAttempt.into())
+        Err(DomainError::UnexpectedAttempt.into())
     );
     assert_eq!(
         reconcile_create(retry.next(), OutcomeUnknown(attempt)),
-        Err(TransitionError::UnexpectedAttempt.into())
+        Err(DomainError::UnexpectedAttempt.into())
     );
 }
 
@@ -134,8 +134,5 @@ fn removal_and_proven_non_execution_supersede_the_create_in_either_order() {
     assert!(matches!(conflict.write(), Write::Quarantine { .. }));
     assert_eq!(conflict.write().reconciliation_key(), Some(attempt));
     assert_eq!(conflict.write().stop_targets(), &[case.binding.id]);
-    assert_eq!(
-        late.next().dispatch(attempt),
-        Err(TransitionError::NotReady)
-    );
+    assert_eq!(late.next().dispatch(attempt), Err(DomainError::NotReady));
 }

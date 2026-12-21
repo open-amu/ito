@@ -4,9 +4,10 @@ use core::fmt;
 
 use crate::ControlVersion;
 
-/// A rejected change never modifies the input snapshot.
+/// A domain rule rejected input, evidence or a proposed transition.
+/// Failure never modifies the input snapshot.
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
-pub enum TransitionError {
+pub enum DomainError {
     /// The command targets a different task.
     TaskMismatch,
     /// Another user command has advanced the control version.
@@ -54,7 +55,7 @@ pub enum TransitionError {
     VersionExhausted,
 }
 
-impl fmt::Display for TransitionError {
+impl fmt::Display for DomainError {
     fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
         match self {
             Self::TaskMismatch => f.write_str("command and snapshot refer to different tasks"),
@@ -86,4 +87,4 @@ impl fmt::Display for TransitionError {
     }
 }
 
-impl core::error::Error for TransitionError {}
+impl core::error::Error for DomainError {}

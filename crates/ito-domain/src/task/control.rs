@@ -1,6 +1,6 @@
 //! A verified writer remains addressable even when new deliveries are frozen.
 
-use super::{Desired, Task, TransitionError};
+use super::{Desired, DomainError, Task};
 use crate::Binding;
 
 /// Desired effect on one verified binding lifetime.
@@ -16,9 +16,9 @@ pub enum ControlEffect {
 
 impl Task {
     /// A previously authorized action may complete after a change in intent.
-    pub fn observed_pause(&self, binding: Binding, paused: bool) -> Result<Self, TransitionError> {
+    pub fn observed_pause(&self, binding: Binding, paused: bool) -> Result<Self, DomainError> {
         if self.is_released() {
-            return Err(TransitionError::NotReady);
+            return Err(DomainError::NotReady);
         }
         self.with_writers(self.writers.observe_pause(binding, paused)?)
     }

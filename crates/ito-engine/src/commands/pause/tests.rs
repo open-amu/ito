@@ -1,6 +1,6 @@
 //! Pause changes intent without fabricating a writer observation or retiring a delivery.
 
-use ito_domain::{ControlEffect, Desired, RequestId, TaskId, TransitionError};
+use ito_domain::{ControlEffect, Desired, DomainError, RequestId, TaskId};
 use ito_ports::store::{Claim, Write};
 
 use super::*;
@@ -30,10 +30,7 @@ fn pausing_a_live_task_preserves_every_delivery_and_writer_observation() {
         assert_eq!(next.revision().get(), current.revision().get() + 1);
         assert_eq!(next.writers(), current.writers());
         assert_eq!(next.creation(), current.creation());
-        assert_eq!(
-            next.dispatch(binding().attempt),
-            Err(TransitionError::NotReady)
-        );
+        assert_eq!(next.dispatch(binding().attempt), Err(DomainError::NotReady));
         for writer in current.writers().bindings() {
             assert_eq!(next.binding_action(writer), Some(ControlEffect::Pause));
         }
@@ -55,17 +52,17 @@ fn pause_requires_a_visible_matching_task_and_fresh_running_intent() {
     };
     assert_eq!(plan_pause(first, None), Err(PlanError::TaskNotFound));
     for (command, current, rejection) in [
-        (foreign, &running, TransitionError::TaskMismatch),
+        (foreign, &running, DomainError::TaskMismatch),
         (
             first,
             &paused,
-            TransitionError::VersionConflict {
+            DomainError::VersionConflict {
                 expected: first.expected,
                 actual: paused.control_version(),
             },
         ),
-        (pause(&paused), &paused, TransitionError::UnchangedIntent),
-        (pause(&removed), &removed, TransitionError::AlreadyRemoved),
+        (pause(&paused), &paused, DomainError::UnchangedIntent),
+        (pause(&removed), &removed, DomainError::AlreadyRemoved),
     ] {
         assert_eq!(plan_pause(command, Some(current)), Err(rejection.into()));
     }

@@ -1,7 +1,7 @@
 //! Reconstruct a snapshot from retained facts without replaying unbounded histories.
 //! Rebuilding grants no authority to dispatch, release a claim or contact a driver.
 
-use super::{Desired, Download, Phase, Task, TransitionError};
+use super::{Desired, DomainError, Download, Phase, Task};
 use crate::{Binding, ControlVersion, CreateAttempt, Revision};
 
 impl Task {
@@ -14,12 +14,12 @@ impl Task {
         download: Download,
         attempt: CreateAttempt,
         revision: Revision,
-    ) -> Result<Self, TransitionError> {
+    ) -> Result<Self, DomainError> {
         let owner = attempt.execution;
         let mut sent =
             Self::new(owner.task, owner.id, owner.session, download).dispatch(attempt)?;
         if revision.get() < sent.revision.get() {
-            return Err(TransitionError::UnexpectedAttempt);
+            return Err(DomainError::UnexpectedAttempt);
         }
         sent.revision = revision;
         Ok(sent)
@@ -36,8 +36,8 @@ impl Task {
         desired: Desired,
         pause_requests: u64,
         resume_requests: u64,
-    ) -> Result<Self, TransitionError> {
-        let invalid = TransitionError::InvalidIntentHistory;
+    ) -> Result<Self, DomainError> {
+        let invalid = DomainError::InvalidIntentHistory;
         // Every dispatch requires Run. Other versioned commands may leave
         // that intent unchanged, regardless of the parity of either version.
         if self.control_version != ControlVersion::INITIAL
@@ -63,7 +63,7 @@ impl Task {
             .get()
             .checked_add(changes)
             .and_then(Revision::new)
-            .ok_or(TransitionError::VersionExhausted)?;
+            .ok_or(DomainError::VersionExhausted)?;
         if desired == Desired::Removed {
             return Ok(self.remove(self.execution().task, self.control_version)?.0);
         }
@@ -82,13 +82,13 @@ impl Task {
         pause_changes: u64,
         paused: &[Binding],
         released: bool,
-    ) -> Result<Self, TransitionError> {
+    ) -> Result<Self, DomainError> {
         self.revision = verified_cycles
             .checked_mul(2)
             .and_then(|offset| offset.checked_add(pause_changes))
             .and_then(|offset| offset.checked_add(self.revision.get()))
             .and_then(Revision::new)
-            .ok_or(TransitionError::VersionExhausted)?;
+            .ok_or(DomainError::VersionExhausted)?;
         self.writers
             .rebuild_pauses(verified_cycles, pause_changes, paused)?;
         if released {

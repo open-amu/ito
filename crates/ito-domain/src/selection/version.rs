@@ -2,7 +2,7 @@
 
 use core::num::NonZeroU64;
 
-use crate::TransitionError;
+use crate::DomainError;
 
 /// Nonzero optimistic version scoped to one immutable content manifest.
 ///
@@ -33,10 +33,10 @@ impl SelectionVersion {
         self.0.get()
     }
 
-    pub(super) fn next(self) -> Result<Self, TransitionError> {
+    pub(super) fn next(self) -> Result<Self, DomainError> {
         self.0
             .checked_add(1)
             .map(Self)
-            .ok_or(TransitionError::VersionExhausted)
+            .ok_or(DomainError::VersionExhausted)
     }
 }

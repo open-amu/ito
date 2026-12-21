@@ -1,7 +1,7 @@
 //! A historical writer can freeze delivery only if the original create was dispatched and retired.
 
 use super::*;
-use ito_domain::TransitionError;
+use ito_domain::DomainError;
 
 fn retire(db: &Connection, sent: &Task, attempt: CreateAttempt) -> Task {
     let uncertain = persist(db, CommitPlan::uncertain(sent, attempt).expect("unknown"));
@@ -40,7 +40,7 @@ fn only_an_actual_retired_delivery_can_freeze_a_newer_creation() {
     };
     assert_eq!(
         CommitPlan::historical_writer(&sent, old),
-        Err(TransitionError::UnexpectedAttempt)
+        Err(DomainError::UnexpectedAttempt)
     );
     old.attempt.number = Attempt::new(1).expect("gap");
     assert!(matches!(
@@ -50,7 +50,7 @@ fn only_an_actual_retired_delivery_can_freeze_a_newer_creation() {
     old.attempt.execution.session.epoch = InstanceEpoch::new(42).expect("stale");
     assert_eq!(
         CommitPlan::historical_writer(&sent, old),
-        Err(TransitionError::StaleExecution)
+        Err(DomainError::StaleExecution)
     );
 }
 
@@ -140,7 +140,7 @@ fn a_retired_writer_blocks_further_dispatch_even_after_the_latest_retry_is_retir
     };
     assert_eq!(
         CommitPlan::dispatch(&retired, fresh),
-        Err(TransitionError::NotReady)
+        Err(DomainError::NotReady)
     );
     assert!(db.execute(
         "INSERT INTO attempts (execution_id, attempt, effect_id, generation, instance_id, instance_epoch,

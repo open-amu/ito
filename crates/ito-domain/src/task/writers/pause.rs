@@ -4,7 +4,7 @@
 use alloc::vec::Vec;
 
 use super::Writers;
-use crate::{Binding, BindingId, TransitionError};
+use crate::{Binding, BindingId, DomainError};
 
 impl Writers {
     fn paused_index(&self, id: BindingId) -> Result<usize, usize> {
@@ -31,9 +31,9 @@ impl Writers {
         &self,
         binding: Binding,
         paused: bool,
-    ) -> Result<Self, TransitionError> {
+    ) -> Result<Self, DomainError> {
         if !self.contains(binding) {
-            return Err(TransitionError::NotReady);
+            return Err(DomainError::NotReady);
         }
         let mut ids = self.paused_ids().to_vec();
         match (self.paused_index(binding.id), paused) {
@@ -41,7 +41,7 @@ impl Writers {
             (Ok(i), false) => {
                 ids.remove(i);
             }
-            _ => return Err(TransitionError::NotReady),
+            _ => return Err(DomainError::NotReady),
         }
         Ok(Self {
             paused: (!ids.is_empty()).then(|| ids.into()),
@@ -54,20 +54,20 @@ impl Writers {
         verified_cycles: u64,
         pause_changes: u64,
         paused: &[Binding],
-    ) -> Result<(), TransitionError> {
+    ) -> Result<(), DomainError> {
         if pause_changes > 0 && self.is_empty() {
-            return Err(TransitionError::NotReady);
+            return Err(DomainError::NotReady);
         }
         // Before the first complete survey every writer starts running.
         // Each observation flips one bit. Each pause no longer present must
         // therefore pair with a resume. A survey can replace the entire set.
         if verified_cycles == 0 {
-            let count = u64::try_from(paused.len()).map_err(|_| TransitionError::NotReady)?;
+            let count = u64::try_from(paused.len()).map_err(|_| DomainError::NotReady)?;
             let paired = pause_changes
                 .checked_sub(count)
-                .ok_or(TransitionError::NotReady)?;
+                .ok_or(DomainError::NotReady)?;
             if !paired.is_multiple_of(2) {
-                return Err(TransitionError::NotReady);
+                return Err(DomainError::NotReady);
             }
         }
         self.replace_paused(paused)
@@ -75,17 +75,17 @@ impl Writers {
 
     // Reconstruction validates identities even if the snapshot is inherited
     // and its observations cannot yet be trusted.
-    pub(super) fn replace_paused(&mut self, paused: &[Binding]) -> Result<(), TransitionError> {
+    pub(super) fn replace_paused(&mut self, paused: &[Binding]) -> Result<(), DomainError> {
         let mut ids = Vec::with_capacity(paused.len());
         for &binding in paused {
             if !self.contains(binding) {
-                return Err(TransitionError::UnexpectedAttempt);
+                return Err(DomainError::UnexpectedAttempt);
             }
             ids.push(binding.id);
         }
         ids.sort_unstable_by_key(|id| id.get());
         if ids.windows(2).any(|pair| pair[0] == pair[1]) {
-            return Err(TransitionError::UnexpectedAttempt);
+            return Err(DomainError::UnexpectedAttempt);
         }
         self.paused = (!ids.is_empty()).then(|| ids.into());
         Ok(())

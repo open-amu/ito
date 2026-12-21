@@ -3,7 +3,7 @@
 
 mod reader;
 
-use ito_domain::{Session, TaskId, TransitionError};
+use ito_domain::{DomainError, Session, TaskId};
 use ito_engine::{PlanError, plan_create};
 use ito_ports::{
     acceptance::{Admission, Assignment, Command, Receipt, Request},
@@ -122,7 +122,7 @@ impl<'a, S: FileStore, F: FileRoot> Files<'a, S, F> {
         }
         let plan = match CommitPlan::release(&current.task) {
             Ok(plan) => plan,
-            Err(TransitionError::NotReady) => return Ok(false),
+            Err(DomainError::NotReady) => return Ok(false),
             Err(other) => return Err(PlanError::from(other).into()),
         };
         let _slot = permit.file_drain()?;

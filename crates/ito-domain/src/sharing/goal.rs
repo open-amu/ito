@@ -4,7 +4,7 @@
 use alloc::sync::Arc;
 
 use super::{SharingStats, measurement::Measurement};
-use crate::{Completion, TransitionError};
+use crate::{Completion, DomainError};
 
 /// Requested thresholds. A goal validates all operands together before use.
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
@@ -69,13 +69,13 @@ impl SharingGoal {
 
     /// Stop on the first satisfied condition. Reject empty lists, repeated
     /// quantities and zero operands. Correct the goal before retrying.
-    pub fn any(conditions: &[SharingCondition]) -> Result<Self, TransitionError> {
+    pub fn any(conditions: &[SharingCondition]) -> Result<Self, DomainError> {
         canonical(conditions).map(|values| Self(Policy::Any(values)))
     }
 
     /// Require all thresholds. The input requirements are the same as for
     /// [Self::any].
-    pub fn all(conditions: &[SharingCondition]) -> Result<Self, TransitionError> {
+    pub fn all(conditions: &[SharingCondition]) -> Result<Self, DomainError> {
         canonical(conditions).map(|values| Self(Policy::All(values)))
     }
 
@@ -107,10 +107,10 @@ impl SharingGoal {
     }
 }
 
-fn canonical(input: &[SharingCondition]) -> Result<Arc<[SharingCondition]>, TransitionError> {
+fn canonical(input: &[SharingCondition]) -> Result<Arc<[SharingCondition]>, DomainError> {
     use SharingCondition::*;
     if input.is_empty() {
-        return Err(TransitionError::InvalidSharingGoal);
+        return Err(DomainError::InvalidSharingGoal);
     }
     let mut slots = [None; 4];
     for &condition in input {
@@ -135,10 +135,10 @@ fn canonical(input: &[SharingCondition]) -> Result<Arc<[SharingCondition]>, Tran
                     },
                 )
             }
-            _ => return Err(TransitionError::InvalidSharingGoal),
+            _ => return Err(DomainError::InvalidSharingGoal),
         };
         if slots[slot].replace(value).is_some() {
-            return Err(TransitionError::InvalidSharingGoal);
+            return Err(DomainError::InvalidSharingGoal);
         }
     }
     Ok(slots.into_iter().flatten().collect())

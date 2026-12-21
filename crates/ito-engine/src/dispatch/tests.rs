@@ -2,7 +2,7 @@
 
 use super::*;
 use crate::fixtures::{binding, ready};
-use ito_domain::{ExecutionId, OutputId, TransitionError};
+use ito_domain::{DomainError, ExecutionId, OutputId};
 
 #[test]
 fn both_the_queue_entry_and_the_claim_must_match_the_task() {
@@ -31,6 +31,6 @@ fn both_the_queue_entry_and_the_claim_must_match_the_task() {
     }
     assert_eq!(
         plan_dispatch(&task, stale, Claim::held_by(&task)),
-        Err(TransitionError::StaleExecution.into())
+        Err(DomainError::StaleExecution.into())
     );
 }

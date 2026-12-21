@@ -1,6 +1,6 @@
 //! Correlate creation evidence without discarding a newer attempt or a late writer.
 
-use ito_domain::{CreateOutcome, Creation, Task, TransitionError};
+use ito_domain::{CreateOutcome, Creation, DomainError, Task};
 use ito_ports::{delivery::CreateEvidence, store::CommitPlan};
 
 use crate::PlanError;
@@ -36,7 +36,7 @@ pub fn reconcile_create(
         {
             return Ok(None);
         }
-        return Err(TransitionError::UnexpectedAttempt.into());
+        return Err(DomainError::UnexpectedAttempt.into());
     }
 
     let creation = current.creation();

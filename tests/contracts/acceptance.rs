@@ -3,7 +3,7 @@
 use std::{sync::Barrier, thread};
 
 use ito_contracts::{Database, Totals};
-use ito_domain::{Creation, Desired, TransitionError};
+use ito_domain::{Creation, Desired, DomainError};
 use ito_engine::PlanError;
 use ito_ports::{acceptance::EngineService, store::StoreFailure};
 use ito_runtime::ServiceError::{Planning, Storage};
@@ -109,12 +109,10 @@ fn removal_supersedes_the_action_but_keeps_both_receipts() {
     let stale = client.remove(12, first.task, first.control_version);
     assert_eq!(
         host.service.submit(stale),
-        Err(Planning(PlanError::Transition(
-            TransitionError::VersionConflict {
-                expected: first.control_version,
-                actual: last.control_version
-            }
-        )))
+        Err(Planning(PlanError::Domain(DomainError::VersionConflict {
+            expected: first.control_version,
+            actual: last.control_version
+        })))
     );
     let state: String = db
         .reader()
