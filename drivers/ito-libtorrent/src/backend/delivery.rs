@@ -1,8 +1,7 @@
 //! Authenticate the exact dispatch before adding a single torrent. Neither
 //! file IDs nor binding IDs are derived from peer names or info hashes.
 
-use super::{DriverError, Libtorrent, Result, transfer::Live};
-use crate::disk::ManagedDisk;
+use super::{DriverError, Libtorrent, Result, attachment::Attachment};
 use ito_domain::{
     CreateAttempt, CreateRejection, Download, FileId, FileManifest, LayoutEntry, ManifestId,
     RejectionCode,
@@ -13,7 +12,7 @@ use ito_ports::{
     files::{FileKind, ManagedDriver, ManagedWrite, Manifest},
 };
 
-fn layout(id: ManifestId, readback: TorrentLayout) -> Result<FileManifest> {
+pub(super) fn layout(id: ManifestId, readback: TorrentLayout) -> Result<FileManifest> {
     let entries = readback
         .files
         .into_iter()
@@ -38,10 +37,15 @@ pub(super) fn reject(attempt: CreateAttempt) -> CreateEvidence {
     }
 }
 
+pub(super) enum Source {
+    Metainfo(Vec<u8>),
+    Magnet(String),
+}
+
 pub(super) struct Registration {
     download: Download,
     manifest: ManifestId,
-    metadata: Vec<u8>,
+    source: Source,
     slot: TorrentSlot,
 }
 
@@ -49,13 +53,13 @@ impl Registration {
     pub(super) fn new(
         download: Download,
         manifest: ManifestId,
-        metadata: Vec<u8>,
+        source: Source,
         slot: TorrentSlot,
     ) -> Self {
         Self {
             download,
             manifest,
-            metadata,
+            source,
             slot,
         }
     }
@@ -69,36 +73,25 @@ impl Registration {
         download: Download,
         boundary: Option<usize>,
         writer: W,
-    ) -> Result<Live<W>> {
+    ) -> Result<Attachment<W>> {
         let Some(boundary) = boundary.filter(|_| self.download == download) else {
             let closed = writer.close().map_err(DriverError::Storage);
             self.close()?;
             closed?;
             return Err(DriverError::Unauthorized);
         };
-        let mut native = match self.slot.load(&self.metadata) {
+        let loaded = match self.source {
+            Source::Metainfo(bytes) => self.slot.load(&bytes),
+            Source::Magnet(uri) => self.slot.load_magnet(&uri),
+        };
+        let native = match loaded {
             Ok(native) => native,
             Err(error) => {
                 writer.close().map_err(DriverError::Storage)?;
                 return Err(error.into());
             }
         };
-        let layout = match native
-            .inspect()
-            .map_err(DriverError::from)
-            .and_then(|s| layout(self.manifest, s))
-        {
-            Ok(layout) => layout,
-            Err(error) => {
-                let joined = native.close();
-                writer.close().map_err(DriverError::Storage)?;
-                joined?;
-                return Err(error);
-            }
-        };
-        let disk = ManagedDisk::new(writer, &layout, boundary).map_err(DriverError::Storage)?;
-
-        Ok(Live::new(native, disk, layout))
+        Attachment::attach(native, self.manifest, writer, boundary)
     }
 }
 

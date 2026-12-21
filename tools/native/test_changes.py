@@ -13,6 +13,7 @@ class SelectionTests(unittest.TestCase):
                      "drivers/ito-libtorrent/src/lib.rs", "tools/check.sh",
                      "crates/ito-domain/src/task.rs", "adapters/ito-fs/src/lib.rs",
                      "tests/contracts/libtorrent.rs", "tests/contracts/libtorrent/formats.rs",
+                     "tests/contracts/libtorrent_peer.rs", "tests/contracts/libtorrent_peer/seed.rs",
                      "tests/src/selection.rs",
                      ".github/workflows/ci.yml", ".cargo/config.toml", ".gitmodules",
                      "rust-toolchain.toml", "Cargo.lock", "Cargo.toml", "crates/ito-domain/Cargo.toml"):

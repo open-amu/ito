@@ -1,4 +1,4 @@
-// Advertise a TCP port only after the loopback listener and all pieces are ready.
+// Advertise a port only after the loopback listener and promised pieces are ready.
 // The supervisor owns stdin and closes it to release the session and its handles.
 #include "layout.hpp"
 #include "network.hpp"
@@ -6,6 +6,7 @@
 #include <libtorrent/add_torrent_params.hpp>
 #include <libtorrent/alert_types.hpp>
 #include <libtorrent/extensions/ut_metadata.hpp>
+#include <libtorrent/magnet_uri.hpp>
 #include <libtorrent/session.hpp>
 #include <libtorrent/torrent_info.hpp>
 #include <libtorrent/torrent_status.hpp>
@@ -15,10 +16,17 @@
 #include <limits>
 #include <memory>
 #include <stdexcept>
+#include <string>
+#include <string_view>
 
 namespace {
 
-lt::torrent_handle load_seed(lt::session& session, std::filesystem::path const& directory)
+// This piece lies entirely inside b.bin in all three layouts. Only an explicit
+// command on stdin can expose the rest of the torrent to a gated client.
+constexpr lt::piece_index_t first_available{4};
+
+lt::torrent_handle load_seed(lt::session& session, std::filesystem::path const& directory,
+                             bool gated)
 {
     // Local peers normally bypass global rate limits. Charge this connection
     // to the global class so the supervisor can interrupt a partial transfer.
@@ -30,6 +38,10 @@ lt::torrent_handle load_seed(lt::session& session, std::filesystem::path const& 
     lt::add_torrent_params params;
     params.extensions.push_back(lt::create_ut_metadata_plugin);
     params.ti = std::make_shared<lt::torrent_info>((directory / "seed.torrent").string());
+    if (gated) {
+        params.have_pieces.resize(params.ti->num_pieces(), false);
+        params.have_pieces.set_bit(first_available);
+    }
     params.save_path = (directory / "data").string();
     params.flags &= ~(lt::torrent_flags::paused | lt::torrent_flags::auto_managed);
     params.flags |= lt::torrent_flags::disable_pex | lt::torrent_flags::disable_dht
@@ -37,11 +49,10 @@ lt::torrent_handle load_seed(lt::session& session, std::filesystem::path const& 
     return session.add_torrent(params);
 }
 
-int ready_port(lt::session& session, lt::torrent_handle const& handle)
+int ready_port(lt::session& session, lt::torrent_handle const& handle, bool gated, int port = 0)
 {
     using namespace std::chrono_literals;
     auto const deadline = std::chrono::steady_clock::now() + 30s;
-    int port = 0;
     bool checked = false;
     while (std::chrono::steady_clock::now() < deadline) {
         session.wait_for_alert(500ms);
@@ -64,7 +75,10 @@ int ready_port(lt::session& session, lt::torrent_handle const& handle)
         }
         auto const status = handle.status();
         if (status.errc) throw std::runtime_error("seed unavailable");
-        if (port > 0 && checked && status.is_seeding) return port;
+        if (port == 0 || !checked) continue;
+        if (gated && (status.num_pieces != 1 || !handle.have_piece(first_available)))
+            throw std::runtime_error("incorrect initial piece set");
+        if (gated || status.is_seeding) return port;
     }
     throw std::runtime_error("seed startup timed out");
 }
@@ -73,12 +87,30 @@ int ready_port(lt::session& session, lt::torrent_handle const& handle)
 
 int main(int argc, char* argv[])
 try {
-    if (argc != 3) throw std::invalid_argument("expected directory and torrent format");
+    if (argc != 3 && argc != 4) throw std::invalid_argument("expected directory and torrent format");
+    bool const gated = argc == 4 && std::string_view(argv[3]) == "gated";
+    if (argc == 4 && !gated && std::string_view(argv[3]) != "magnet")
+        throw std::invalid_argument("unknown seed mode");
     auto const directory = std::filesystem::absolute(argv[1]);
     probe::make_fixture(directory, argv[2]);
     lt::session session(probe::loopback(probe::Role::seed));
-    auto const handle = load_seed(session, directory);
-    std::cout << ready_port(session, handle) << std::endl;
+    auto const handle = load_seed(session, directory, gated);
+    auto const port = ready_port(session, handle, gated);
+    std::cout << port << std::endl;
+    if (argc == 4) {
+        // Only exchange exact topics. Metadata must cross the peer connection.
+        lt::add_torrent_params identity;
+        identity.info_hashes = handle.info_hashes();
+        std::cout << lt::make_magnet_uri(identity) << std::endl;
+    }
+    if (gated) {
+        std::string command;
+        if (!std::getline(std::cin, command)) return std::cin.eof() ? 0 : 1;
+        if (command != "complete") throw std::invalid_argument("unknown seed command");
+        handle.force_recheck();
+        ready_port(session, handle, false, port);
+        std::cout << "complete" << std::endl;
+    }
     std::cin.ignore(std::numeric_limits<std::streamsize>::max());
     return std::cin.eof() ? 0 : 1;
 } catch (...) {

@@ -28,6 +28,23 @@ pub(super) enum ActionState {
 }
 
 impl<P> Control<P> {
+    /// Native I/O can be idle between two retained pieces. Report work
+    /// still owned by the control thread, including any terminal failure.
+    pub(super) fn settled(&self) -> super::Result<bool> {
+        match self {
+            Self::Waiting(_) => Ok(false),
+            Self::Sent(_, ActionState::Failed(error)) => Err(*error),
+            Self::Idle
+            | Self::Sent(
+                _,
+                ActionState::Inspect
+                | ActionState::Applied
+                | ActionState::NotApplied
+                | ActionState::Sealed(_),
+            ) => Ok(true),
+        }
+    }
+
     pub(super) fn blocks_payload(&self) -> bool {
         match self {
             Self::Idle | Self::Sent(_, ActionState::Applied | ActionState::NotApplied) => false,
@@ -69,6 +86,17 @@ impl<W: ManagedWrite> Owner<W> {
             }
             ActionState::Applied | ActionState::Inspect => {}
         }
+        if matches!(action.kind, ActionKind::Pause | ActionKind::Resume) {
+            let observed = self
+                .lifetime
+                .attachment(action.binding)
+                .and_then(|group| group.observed_pause());
+            if observed != Ok(action.kind == ActionKind::Pause) {
+                return Outcome::Unknown;
+            }
+            self.control = Control::Sent(action, ActionState::Applied);
+            return Outcome::Applied;
+        }
         let Ok(live) = self.lifetime.access(action.binding) else {
             return Outcome::Unknown;
         };
@@ -79,8 +107,6 @@ impl<W: ManagedWrite> Owner<W> {
             return Outcome::Unknown;
         }
         let outcome = match action.kind {
-            ActionKind::Pause if snapshot.paused => Outcome::Applied,
-            ActionKind::Resume if !snapshot.paused => Outcome::Applied,
             ActionKind::Select(key) if live.selected(key, &snapshot) => Outcome::Selected {
                 enabled: snapshot.files.iter().map(|f| f.enabled).collect(),
             },

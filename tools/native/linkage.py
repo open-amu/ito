@@ -47,15 +47,15 @@ def macos_libraries(output: str) -> set[str]:
     return names
 
 
-def linux_libraries(output: str) -> set[str]:
+def linux_libraries(output: str) -> list[str]:
     """Use the ELF dynamic section so no loader environment can hide a dependency."""
-    names = set()
+    names = []
     for line in output.splitlines():
         if "(NEEDED)" in line:
             match = re.search(r"\(NEEDED\)\s+Shared library: \[([^\]]+)\]\s*$", line)
             if not match:
                 raise ValueError("invalid ELF dependency")
-            names.add(match.group(1))
+            names.append(match.group(1))
     if "libc.so.6" not in names:
         raise ValueError("missing Linux runtime")
     return names
@@ -68,7 +68,7 @@ def definitions(symbols: str) -> set[str]:
 
 def check_linkage(platform: str, libraries: str, symbols: str,
                   sanitizer: Optional[str] = None, *, peer: bool = False,
-                  managed: bool = False) -> set[str]:
+                  managed: bool = False, managed_peer: bool = False) -> set[str]:
     """Return the verified direct dependencies, or fail on a mismatched build."""
     functions = definitions(symbols)
     if platform == "darwin":
@@ -76,7 +76,8 @@ def check_linkage(platform: str, libraries: str, symbols: str,
         permitted = MACOS
         bridge = "_ito_lt_abi_version"
     elif platform == "linux":
-        dependencies = linux_libraries(libraries)
+        needed = linux_libraries(libraries)
+        dependencies = set(needed)
         permitted = LINUX
         bridge = "ito_lt_abi_version"
     else:
@@ -91,6 +92,10 @@ def check_linkage(platform: str, libraries: str, symbols: str,
             permitted = permitted | runtimes
         elif runtimes or marker in functions:
             raise ValueError("unexpected sanitizer runtime")
+    if platform == "linux" and sanitizer == "address":
+        pattern, _ = SANITIZERS["address"]
+        if any(re.fullmatch(pattern, name) for name in needed) and not re.fullmatch(pattern, needed[0]):
+            raise ValueError("ASan must be the first dynamic dependency")
     unexpected = dependencies - permitted
     if unexpected:
         names = sorted(Path(name).name for name in unexpected)
@@ -107,10 +112,12 @@ def check_linkage(platform: str, libraries: str, symbols: str,
         raise ValueError("missing static ABI bridge")
     if "libtorrent::version()" not in functions:
         raise ValueError("missing static libtorrent version")
-    if managed:
-        api = {prefix + "ito_lt_torrent_" + method for method in (
-            "open", "load", "close", "inspect", "select", "pause", "piece", "have", "poll",
-            "complete", "post_stats")}
+    if managed or managed_peer:
+        methods = {"close", "inspect", "select", "pause", "paused", "have", "poll",
+                   "complete", "reset", "recheck"}
+        methods.update({"open_loopback", "load_magnet", "start"} if managed_peer
+                       else {"open", "load", "piece", "post_stats"})
+        api = {prefix + "ito_lt_torrent_" + method for method in methods}
     if not session or not api.issubset(functions):
         raise ValueError("missing static session bridge")
     return dependencies
@@ -128,6 +135,7 @@ def main() -> None:
     role = parser.add_mutually_exclusive_group()
     role.add_argument("--peer", action="store_true")
     role.add_argument("--managed", action="store_true")
+    role.add_argument("--managed-peer", action="store_true")
     args = parser.parse_args()
     binary = str(args.binary.resolve(strict=True))
     if sys.platform == "darwin":
@@ -137,7 +145,8 @@ def main() -> None:
     else:
         raise ValueError("unsupported native target")
     dependencies = check_linkage(sys.platform, libraries, inspect("nm", "-C", binary),
-                                 args.sanitizer, peer=args.peer, managed=args.managed)
+                                 args.sanitizer, peer=args.peer, managed=args.managed,
+                                 managed_peer=args.managed_peer)
     print(f"PASS: {args.binary.name} static symbols with " + ", ".join(sorted(dependencies)))
 
 

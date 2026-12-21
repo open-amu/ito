@@ -1,7 +1,7 @@
 //! Keep one authorized but unsent command while the native worker is
 //! checking or surveying. Only this worker sends it, never a lookup.
 
-use ito_domain::Selection;
+use super::super::transfer::{Change, Step};
 use ito_ports::{
     control::{Action, ActionKind, Outcome},
     files::{ManagedPayload, ManagedWrite},
@@ -16,7 +16,7 @@ use super::{ActionState, Control, DriverError, Owner};
 
 pub(in crate::backend) enum Queued<P> {
     Motion(Action),
-    Selection(Action, Selection, P),
+    Selection(Action, Box<Change<P>>),
 }
 
 impl<P: ManagedPayload> Queued<P> {
@@ -29,7 +29,7 @@ impl<P: ManagedPayload> Queued<P> {
     pub(in crate::backend) fn cancel(self) -> Result<()> {
         match self {
             Self::Motion(_) => Ok(()),
-            Self::Selection(_, _, pins) => pins.close().map_err(DriverError::Storage),
+            Self::Selection(_, change) => change.cancel(),
         }
     }
 }
@@ -37,11 +37,13 @@ impl<P: ManagedPayload> Queued<P> {
 impl<W: ManagedWrite> Owner<W> {
     pub(in crate::backend) fn run(mut self, receiver: Receiver<Job<W>>) -> Result<()> {
         loop {
-            if matches!(self.control, Control::Waiting(_)) {
-                self.advance();
-            }
-            let job = if matches!(self.control, Control::Waiting(_)) {
-                match receiver.recv_timeout(Duration::from_millis(10)) {
+            let delay = if matches!(self.control, Control::Waiting(_)) {
+                self.advance().1
+            } else {
+                None
+            };
+            let job = if let Some(delay) = delay {
+                match receiver.recv_timeout(delay) {
                     Ok(job) => job,
                     Err(RecvTimeoutError::Timeout) => continue,
                     Err(RecvTimeoutError::Disconnected) => break,
@@ -69,39 +71,56 @@ impl<W: ManagedWrite> Owner<W> {
 
     pub(super) fn schedule(&mut self, command: Queued<W::Payload>) -> Outcome {
         self.control = Control::Waiting(command);
-        self.advance()
+        self.advance().0
     }
 
-    fn advance(&mut self) -> Outcome {
-        let Control::Waiting(command) = std::mem::replace(&mut self.control, Control::Idle) else {
-            return Outcome::Unknown;
+    // Yield to any waiting owner job between pieces. Only an outstanding
+    // native operation needs a timer before the next poll.
+    fn advance(&mut self) -> (Outcome, Option<Duration>) {
+        let Control::Waiting(mut command) = std::mem::replace(&mut self.control, Control::Idle)
+        else {
+            return (Outcome::Unknown, None);
         };
         let action = command.action();
-        let result = match self.lifetime.access(action.binding).and_then(|live| {
-            let observation = live.pump()?;
-            Ok((live, observation.checked && observation.idle))
-        }) {
-            Ok((_, false)) => {
-                self.control = Control::Waiting(command);
-                return Outcome::Unknown;
-            }
-            Ok((live, true)) => match command {
-                Queued::Motion(action) => {
-                    live.pause(action.kind == ActionKind::Pause).map(|_| true)
+        let result = match &mut command {
+            Queued::Motion(action) => {
+                let result = self
+                    .lifetime
+                    .attachment(action.binding)
+                    .and_then(|group| group.motion(action.kind == ActionKind::Pause));
+                match result {
+                    Ok(()) => Ok(Step::Inspect),
+                    Err(DriverError::Pending) => Ok(Step::Wait),
+                    Err(error) => Err(error),
                 }
-                Queued::Selection(_, selection, pins) => live.assign(&selection, pins),
+            }
+            Queued::Selection(_, change) => match self.lifetime.access(action.binding) {
+                Ok(live) => change.advance(live),
+                Err(DriverError::Pending) => Ok(Step::Refused),
+                Err(error) => Err(error),
+            },
+        };
+        let (state, outcome) = match result {
+            Ok(step @ (Step::Wait | Step::Continue)) => {
+                self.control = Control::Waiting(command);
+                let delay = if matches!(step, Step::Wait) {
+                    Duration::from_millis(10)
+                } else {
+                    Duration::ZERO
+                };
+                return (Outcome::Unknown, Some(delay));
+            }
+            Ok(Step::Inspect) => (ActionState::Inspect, Outcome::Unknown),
+            Ok(Step::Refused) => match command.cancel() {
+                Ok(()) => (ActionState::NotApplied, Outcome::NotApplied),
+                Err(error) => (ActionState::Failed(error), Outcome::Unknown),
             },
             Err(error) => {
                 let _ = command.cancel();
-                Err(error)
+                (ActionState::Failed(error), Outcome::Unknown)
             }
         };
-        let (state, outcome) = match result {
-            Ok(true) => (ActionState::Inspect, Outcome::Unknown),
-            Ok(false) => (ActionState::NotApplied, Outcome::NotApplied),
-            Err(error) => (ActionState::Failed(error), Outcome::Unknown),
-        };
         self.control = Control::Sent(action, state);
-        outcome
+        (outcome, None)
     }
 }

@@ -29,6 +29,11 @@ path = "contracts/libtorrent.rs"
 required-features = ["native"]
 
 [[test]]
+name = "libtorrent_peer"
+path = "contracts/libtorrent_peer.rs"
+required-features = ["native"]
+
+[[test]]
 name = "acceptance"
 path = "contracts/acceptance.rs"
 

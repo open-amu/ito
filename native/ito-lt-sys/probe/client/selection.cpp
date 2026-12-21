@@ -50,6 +50,8 @@ void overflow(Trial& trial, std::vector<lt::download_priority_t> const& prioriti
 {
     // Synchronous session queries fence previously posted work. Intentionally
     // stop consuming until low-priority alerts are known to exceed the queue.
+    trial.alerts.collect(trial.session, trial.handle);
+    require(!trial.alerts.dropped && !trial.alerts.failures, "loss before fault injection");
     lt::settings_pack settings;
     settings.set_int(lt::settings_pack::alert_queue_size, 2);
     trial.session.apply_settings(settings);
@@ -62,6 +64,14 @@ void overflow(Trial& trial, std::vector<lt::download_priority_t> const& prioriti
     auto const deadline = std::chrono::steady_clock::now() + std::chrono::seconds(5);
     while (trial.handle.get_file_priorities() != priorities)
         require(std::chrono::steady_clock::now() < deadline, "priority update did not complete");
+    // The loss marker is itself enqueued by pop_alerts. Leave room for
+    // it even when outstanding peer logs exceeded the reduced threshold.
+    // Readback has already fenced the priority reply. No alerts were
+    // drained and no priority was resubmitted during the overload.
+    settings.set_int(lt::settings_pack::alert_queue_size, 4096);
+    trial.session.apply_settings(settings);
+    require(trial.session.get_settings().get_int(lt::settings_pack::alert_queue_size) == 4096,
+            "queue size did not recover");
     trial.alerts.collect(trial.session, trial.handle);
     require(trial.alerts.lost_priority && !trial.alerts.priorities && !trial.alerts.failures,
             "priority loss not detected");
@@ -83,8 +93,6 @@ void overflow(Trial& trial, std::vector<lt::download_priority_t> const& prioriti
     // Keep the lost batch invalid. A fresh observer may only collect the
     // explicit stop and removal evidence for this trial.
     trial.disk->seal();
-    settings.set_int(lt::settings_pack::alert_queue_size, 4096);
-    trial.session.apply_settings(settings);
     Alerts cleanup;
     trial.handle.pause();
     cleanup.wait(trial.session, trial.handle, "missing cleanup pause", [&] { return cleanup.paused; });

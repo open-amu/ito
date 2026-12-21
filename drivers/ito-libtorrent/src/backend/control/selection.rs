@@ -1,6 +1,7 @@
 //! An issued selection takes ownership of all pins through the original
 //! action. A conflicting invocation may only discard the incoming pins.
 
+use super::super::transfer::Change;
 use super::{Libtorrent, Queued};
 use ito_domain::Selection;
 use ito_ports::{
@@ -17,7 +18,10 @@ impl<W: ManagedWrite> SelectionDriver<W::Payload> for Libtorrent<W> {
                     let _ = pins.close();
                     return Outcome::Unknown;
                 }
-                owner.schedule(Queued::Selection(action, selection, pins))
+                owner.schedule(Queued::Selection(
+                    action,
+                    Box::new(Change::new(selection, pins)),
+                ))
             })
             .unwrap_or(Outcome::Unknown);
         Report { action, outcome }

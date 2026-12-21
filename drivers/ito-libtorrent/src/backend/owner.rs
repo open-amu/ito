@@ -3,6 +3,7 @@
 
 use super::{
     DriverError, Result,
+    attachment::Attachment,
     delivery::{Registration, reject},
     transfer::Live,
 };
@@ -13,7 +14,7 @@ pub(super) struct Lifetime<W: ManagedWrite>(Stage<W>);
 
 enum Stage<W: ManagedWrite> {
     Registered(Registration),
-    Bound(Binding, Box<Live<W>>),
+    Bound(Binding, Attachment<W>),
     Retired(CreateEvidence, Result<()>),
 }
 
@@ -83,7 +84,7 @@ impl<W: ManagedWrite> Lifetime<W> {
             return fallback;
         };
         self.0 = match config.attach(download, boundary, writer) {
-            Ok(live) => Stage::Bound(Binding { attempt, id }, Box::new(live)),
+            Ok(live) => Stage::Bound(Binding { attempt, id }, live),
             Err(DriverError::Invalid | DriverError::Unauthorized) => {
                 Stage::Retired(reject(attempt), Ok(()))
             }
@@ -97,6 +98,10 @@ impl<W: ManagedWrite> Lifetime<W> {
     }
 
     pub(super) fn access(&mut self, binding: Binding) -> Result<&mut Live<W>> {
+        self.attachment(binding)?.ready()
+    }
+
+    pub(super) fn attachment(&mut self, binding: Binding) -> Result<&mut Attachment<W>> {
         match &mut self.0 {
             Stage::Bound(current, live) if *current == binding => Ok(live),
             Stage::Retired(CreateEvidence::Bound(current), _) if *current == binding => {

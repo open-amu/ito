@@ -1,13 +1,13 @@
 //! Transfer exactly one bounded work page. Physical coverage is private
 //! to the disk. Only the native piece picker can report hash acceptance.
 
+mod gate;
 mod selection;
+pub(super) use selection::{Change, Step};
 
 use super::{DriverError, Libtorrent, Result};
 use crate::disk::ManagedDisk;
-use ito_domain::{
-    Binding, Creation, Desired, FileManifest, Selection, SelectionKey, SelectionStatus, Task,
-};
+use ito_domain::{Binding, FileManifest, Selection, SelectionKey};
 use ito_lt_sys::{DiskRequest, Ingest, Priorities, TorrentLayout, TorrentSession};
 use ito_ports::files::ManagedWrite;
 
@@ -34,6 +34,8 @@ pub struct Observation {
     pub loss_epoch: u64,
     /// Network payload bytes, excluding local submissions.
     pub network_bytes: u64,
+    /// The peer is permitted to send selected payload bytes.
+    pub transferring: bool,
     /// Disk and control work settled.
     pub idle: bool,
     /// Paused with all earlier disk operations fenced.
@@ -68,7 +70,19 @@ impl<W: ManagedWrite> Live<W> {
     }
 
     pub(super) fn pause(&mut self, paused: bool) -> Result<()> {
+        let snapshot = self.pump()?;
+        if !snapshot.checked || (!snapshot.idle && !snapshot.transferring) {
+            return Err(DriverError::Pending);
+        }
         Ok(self.native.pause(paused)?)
+    }
+
+    pub(super) fn observed_pause(&mut self) -> Result<bool> {
+        let snapshot = self.pump()?;
+        if !snapshot.checked || (!snapshot.idle && !snapshot.transferring) {
+            return Err(DriverError::Pending);
+        }
+        Ok(self.native.paused()?)
     }
 
     pub(super) fn selected(&self, key: SelectionKey, snapshot: &TorrentLayout) -> bool {
@@ -118,7 +132,8 @@ impl<W: ManagedWrite> Live<W> {
 
 impl<W: ManagedWrite> Libtorrent<W> {
     /// Service at most 64 requests including initial flushes. Poll again
-    /// on a later host step while verification is pending.
+    /// on a later host step while verification is pending. [DriverError::Pending]
+    /// means discovery has not yet received a complete layout.
     pub fn pump(&self, binding: Binding) -> Result<Observation> {
         self.call(move |owner| {
             let live = owner.lifetime.access(binding)?;
@@ -128,7 +143,8 @@ impl<W: ManagedWrite> Libtorrent<W> {
                 checked: snapshot.checked,
                 loss_epoch: snapshot.loss_epoch,
                 network_bytes: snapshot.payload_bytes,
-                idle: snapshot.idle,
+                transferring: snapshot.transferring,
+                idle: owner.control.settled()? && snapshot.idle,
                 paused: snapshot.paused,
                 piece: match snapshot.ingest {
                     Ingest::Idle => PieceState::Idle,
@@ -136,47 +152,6 @@ impl<W: ManagedWrite> Libtorrent<W> {
                     Ingest::Rejected => PieceState::Rejected,
                 },
             })
-        })?
-    }
-
-    /// Submit one exact logical piece (up to 4 MiB) for local verification.
-    /// The trusted host supplies its latest committed projection, serialized
-    /// with intent changes. Never infer authority from backend readback alone.
-    pub fn submit_piece(&self, task: &Task, index: u32, data: Vec<u8>) -> Result<()> {
-        let (Creation::Bound(number, id), Some(SelectionStatus::Confirmed(key))) =
-            (task.creation(), task.selection())
-        else {
-            return Err(DriverError::Unauthorized);
-        };
-        let binding = Binding {
-            attempt: ito_domain::CreateAttempt {
-                execution: task.execution(),
-                number,
-            },
-            id,
-        };
-        if task.is_frozen()
-            || task.desired() != Desired::Run
-            || task.writers().binding_paused(binding) != Some(false)
-        {
-            return Err(DriverError::Unauthorized);
-        }
-        if !(1..=4 << 20).contains(&data.len()) {
-            return Err(DriverError::Invalid);
-        }
-        self.call(move |owner| {
-            if owner.control.blocks_payload() {
-                return Err(DriverError::Pending);
-            }
-            let live = owner.lifetime.access(binding)?;
-            if live.installed.as_ref().map(|selection| selection.key()) != Some(key) {
-                return Err(DriverError::Unauthorized);
-            }
-            let snapshot = live.pump()?;
-            if !live.matches(&snapshot) || !snapshot.idle || snapshot.paused {
-                return Err(DriverError::Pending);
-            }
-            Ok(live.native.submit_piece(index, &data)?)
         })?
     }
 

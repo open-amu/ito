@@ -22,11 +22,11 @@ def artifacts(messages: list[dict]) -> tuple[Path, Path]:
     return Path(probe["executable"]).resolve(strict=True), archive(messages, probe["package_id"])
 
 
-def contract_artifacts(messages: list[dict]) -> tuple[Path, Path]:
+def contract_artifacts(messages: list[dict], name: str) -> tuple[Path, Path]:
     """The separate contracts workspace may have its own build script output."""
     products = [item for item in messages if item["reason"] == "compiler-artifact"]
     tests = [item for item in products if item["target"]["kind"] == ["test"]
-             and item["target"]["name"] == "libtorrent"]
+             and item["target"]["name"] == name]
     bridges = [item for item in products if item["target"]["kind"] == ["lib"]
                and item["target"]["name"] == "ito_lt_sys"]
     require(len(tests) == 1 and len(bridges) == 1 and bridges[0]["features"] == ["native"],
@@ -72,6 +72,9 @@ def check(release: bool, sanitizer: str) -> None:
         ASAN_OPTIONS="detect_leaks=1:halt_on_error=1",
         UBSAN_OPTIONS="halt_on_error=1:print_stacktrace=1",
     )
+    if sanitizer == "address":
+        target = host.upper().replace("-", "_")
+        os.environ[f"CARGO_TARGET_{target}_LINKER"] = str(ROOT / "tools/native/link-address.sh")
     os.environ.setdefault("CARGO_BUILD_JOBS", "2" if sanitizer else "4")
     common = ["--locked", "--offline", "--target", host, "--no-default-features",
               "--features", "native"]
@@ -79,7 +82,8 @@ def check(release: bool, sanitizer: str) -> None:
         common.append("--release")
     options = [*common, "-p", "ito-lt-sys"]
     driver = [*common, "-p", "ito-libtorrent"]
-    contracts = [*common, "--manifest-path", "tests/Cargo.toml", "--test", "libtorrent"]
+    contracts = [*common, "--manifest-path", "tests/Cargo.toml",
+                 "--test", "libtorrent", "--test", "libtorrent_peer"]
     # Keep compilation of the actual probe independent of clippy's artifact tree.
     if not release and not sanitizer:
         run("cargo", "clippy", *options, "--all-targets", "--", "-D", "warnings")
@@ -106,10 +110,15 @@ def check(release: bool, sanitizer: str) -> None:
         "--parallel", "3")
     report = capture("cargo", "test", *contracts, "--no-run",
                      "--message-format=json-render-diagnostics")
-    executable, linked = contract_artifacts([json.loads(line) for line in report.splitlines()])
+    messages = [json.loads(line) for line in report.splitlines()]
+    executable, linked = contract_artifacts(messages, "libtorrent")
+    peer, peer_build = contract_artifacts(messages, "libtorrent_peer")
+    require(executable != peer and linked == peer_build, "expected two contracts and one bridge")
     if linked != build:
         audit_compilation(linked, sanitizer)
     run(*audit, "--managed", str(executable))
+    run(*audit, "--managed-peer", str(peer))
+    os.environ["ITO_LT_SEED"] = str((build / "probe/probe_seed").resolve(strict=True))
     for suite in (options, driver, contracts):
         run("cargo", "test", *suite)
         ignored = capture("cargo", "test", *suite, "--", "--ignored", "--list")

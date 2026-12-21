@@ -40,13 +40,19 @@ class ArtifactTests(unittest.TestCase):
                       target={"name": "libtorrent", "kind": ["test"]})
         bridge = dict(self.probe, target={"name": "ito_lt_sys", "kind": ["lib"]})
         artifacts = [binary, bridge, self.script]
-        self.assertEqual(contract_artifacts(artifacts), (self.exe, self.build))
+        self.assertEqual(contract_artifacts(artifacts, "libtorrent"), (self.exe, self.build))
         for invalid in ([self.probe, bridge, self.script], [binary, self.script],
                         [binary, dict(bridge, features=["default", "native"]), self.script],
                         [binary, bridge, dict(self.script, package_id="contracts")],
                         [*artifacts, bridge], [*artifacts, binary]):
             with self.assertRaises(ValueError):
-                contract_artifacts(invalid)
+                contract_artifacts(invalid, "libtorrent")
+
+        peer = dict(binary, target={"name": "libtorrent_peer", "kind": ["test"]})
+        with self.assertRaises(ValueError):
+            contract_artifacts(artifacts, "libtorrent_peer")
+        self.assertEqual(contract_artifacts([*artifacts, peer], "libtorrent_peer"),
+                         (self.exe, self.build))
 
     def test_a_missing_or_extra_feature_fails_the_audit(self):
         for features in ([], ["native", "extra"]):

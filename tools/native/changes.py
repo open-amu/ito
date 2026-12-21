@@ -8,8 +8,9 @@ import subprocess
 def affects_native(path: str) -> bool:
     source = PurePosixPath(path)
     return (source.parts[0] in {"native", "drivers", "crates", "adapters", ".cargo", ".github"}
-            or path.startswith(("tests/src/", "tests/contracts/libtorrent/"))
-            or path == "tests/contracts/libtorrent.rs"
+            or path.startswith(("tests/src/", "tests/contracts/libtorrent/",
+                                "tests/contracts/libtorrent_peer/"))
+            or path in {"tests/contracts/libtorrent.rs", "tests/contracts/libtorrent_peer.rs"}
             or source.name in {"Cargo.toml", "Cargo.lock", "rust-toolchain.toml",
                                ".gitmodules", ".gitattributes"}
             or path.startswith("tools/native/") or path == "tools/check.sh")

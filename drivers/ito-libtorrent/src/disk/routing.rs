@@ -73,19 +73,36 @@ impl Routes {
     pub(super) fn request(&self, offset: u64, count: usize) -> Result<Transfer<'_>> {
         let length = u64::try_from(count).map_err(|_| StoreFailure::OutOfRange)?;
         let end = offset.checked_add(length).ok_or(StoreFailure::OutOfRange)?;
-        let piece = offset / self.piece_length;
         if !(1..=BLOCK).contains(&length)
             || end > self.total
-            || (end - 1) / self.piece_length != piece
+            || (end - 1) / self.piece_length != offset / self.piece_length
         {
             return Err(StoreFailure::OutOfRange);
         }
+        self.transfer(offset, end)
+    }
+
+    pub(super) fn selects(&self, piece: u64) -> bool {
         let index = self.selected.partition_point(|span| span.end <= piece);
-        if !self
-            .selected
+        self.selected
             .get(index)
             .is_some_and(|span| span.contains(&piece))
-        {
+    }
+
+    /// Only reselection can request a whole piece, including its padding.
+    pub(super) fn piece(&self, piece: u32) -> Result<Transfer<'_>> {
+        let offset = u64::from(piece)
+            .checked_mul(self.piece_length)
+            .filter(|&start| start < self.total)
+            .ok_or(StoreFailure::OutOfRange)?;
+        let end = offset
+            .checked_add(self.piece_length)
+            .ok_or(StoreFailure::OutOfRange)?;
+        self.transfer(offset, end.min(self.total))
+    }
+
+    fn transfer(&self, offset: u64, end: u64) -> Result<Transfer<'_>> {
+        if !self.selects(offset / self.piece_length) {
             return Err(StoreFailure::Unauthorized);
         }
         let first = self
@@ -148,6 +165,10 @@ pub(super) struct Slice {
 }
 
 impl Transfer<'_> {
+    pub(super) fn len(&self) -> usize {
+        (self.end - self.offset) as usize
+    }
+
     pub(super) fn slices(&self) -> impl Iterator<Item = Slice> {
         self.extents.iter().map(|extent| {
             let start = self.offset.max(extent.bytes.start);
@@ -156,8 +177,8 @@ impl Transfer<'_> {
                 Destination::Payload(_) => start - extent.bytes.start,
                 Destination::Boundary | Destination::Padding => start,
             };
-            // The full request fits in a single 16 KiB buffer, even for a
-            // file beyond the host's addressable memory.
+            // Every request fits in a piece even for a file beyond the
+            // host's addressable memory.
             let buffer = (start - self.offset) as usize..(end - self.offset) as usize;
             Slice {
                 destination: extent.destination,

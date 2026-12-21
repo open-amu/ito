@@ -47,15 +47,7 @@ fn slot_and_selection_limits_are_independent_and_the_overflow_rejection_is_repla
         .expect("file")
         .task;
     let download = host.snapshot(client.scope, id).download();
-    let driver = Libtorrent::new(
-        host.session,
-        host.history,
-        download,
-        ManifestId::new(1).expect("id"),
-        metadata(MAX_SLOTS + 1),
-        64,
-    )
-    .expect("registration");
+    let driver = register(&host, download, &metadata(MAX_SLOTS + 1), 64);
     let attempt = host
         .delivery(&driver)
         .dispatch_files(id, &root)

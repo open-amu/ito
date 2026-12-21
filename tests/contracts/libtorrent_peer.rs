@@ -1,0 +1,215 @@
+//! Every real peer operation uses the durable host path. Only the native
+//! observation pump runs outside the control and selection protocols.
+
+#[path = "libtorrent_peer/layout.rs"]
+mod layout;
+#[path = "libtorrent_peer/seed.rs"]
+mod seed;
+#[path = "libtorrent_peer/transfer.rs"]
+mod transfer;
+
+use ito_contracts::{Client, Database, Host, selection::verify_selection};
+use ito_domain::{Binding, Desired, ManifestId, RequestId, Selection, Task};
+use ito_fs::{Root, WriteHandle};
+use ito_libtorrent::{DriverError, Libtorrent, LoopbackPeer, Observation};
+use ito_ports::{
+    acceptance::{Command, EngineService, Request, Select},
+    control::Progress,
+    files::{FileKind, FileStore, SelectionInput, Target},
+};
+use std::{
+    net::{Ipv4Addr, TcpListener},
+    path::PathBuf,
+    time::{Duration, Instant},
+};
+use tempfile::TempDir;
+
+fn poll<T>(label: &str, mut step: impl FnMut() -> Option<T>) -> T {
+    let deadline = Instant::now() + Duration::from_secs(60);
+    loop {
+        if let Some(result) = step() {
+            return result;
+        }
+        assert!(Instant::now() < deadline, "unsettled {label}");
+        std::thread::yield_now();
+    }
+}
+
+struct Trial {
+    driver: Libtorrent<WriteHandle>,
+    binding: Binding,
+    client: Client,
+    host: Host,
+    database: Database,
+    root: Root,
+    directory: PathBuf,
+    _workspace: TempDir,
+}
+
+impl Trial {
+    fn new(peer: LoopbackPeer, magnet: String, queue_limit: usize) -> Self {
+        let database = Database::temporary();
+        let host = database.create();
+        let client = host.client(1);
+        let workspace = tempfile::tempdir().expect("private root");
+        let root = Root::register(workspace.path(), host.history.profile).expect("register");
+        let targets = [
+            Target {
+                path: "edge".into(),
+                kind: FileKind::Boundary,
+            },
+            Target {
+                path: "checkpoint".into(),
+                kind: FileKind::Control,
+            },
+        ];
+        let receipt = host
+            .files(&root)
+            .create(client.create(1, 2, 3), &targets)
+            .expect("base claims");
+        let group = host
+            .store
+            .manifest(host.history, receipt.task)
+            .expect("base manifest");
+        let directory = workspace.path().join(group.name());
+        let task = host.snapshot(client.scope, receipt.task);
+        let driver = Libtorrent::from_magnet(
+            host.session,
+            host.history,
+            task.download(),
+            ManifestId::new(71).expect("layout"),
+            magnet,
+            peer,
+            queue_limit,
+        )
+        .expect("bind a peer source");
+        let attempt = host
+            .delivery(&driver)
+            .dispatch_files(receipt.task, &root)
+            .expect("dispatch");
+        let task = host.snapshot(client.scope, receipt.task);
+        let binding = task
+            .writers()
+            .bindings()
+            .next()
+            .expect("discovery owns base pins");
+        assert_eq!(binding.attempt, attempt);
+        assert_eq!(task.selection(), None);
+        layout::check_empty(&directory, 0);
+        Self {
+            driver,
+            binding,
+            client,
+            host,
+            database,
+            root,
+            directory,
+            _workspace: workspace,
+        }
+    }
+
+    fn task(&self) -> Task {
+        self.host
+            .snapshot(self.client.scope, self.binding.attempt.execution.task)
+    }
+
+    fn drive(&self) -> Progress {
+        let controls = self.host.controls(&self.driver);
+        poll("control", || {
+            let step = controls.drive(self.binding).expect("drive binding");
+            (!matches!(
+                step,
+                Progress::Uncertain | Progress::Paging | Progress::Stopping
+            ))
+            .then_some(step)
+        })
+    }
+
+    fn select_request(&self, request: u64) -> Request {
+        let task = self.task();
+        Request {
+            scope: self.client.scope,
+            window: self.client.window,
+            command: Command::Select(Select {
+                task: task.execution().task,
+                request: RequestId::new(request).expect("selection request"),
+                expected: task.control_version(),
+            }),
+        }
+    }
+
+    fn select(&self, choice: Selection) -> Task {
+        let input = SelectionInput::new(self.binding, choice).expect("bounded choice");
+        let (_, task) = verify_selection(
+            &self.host,
+            &self.root,
+            &self.driver,
+            self.select_request(2),
+            input,
+            |sent| {
+                assert_eq!(sent, Progress::Uncertain);
+                assert_eq!(
+                    self.driver.start_transfer(&self.task()),
+                    Err(DriverError::Unauthorized)
+                );
+                Ok(self.drive())
+            },
+        );
+        task
+    }
+
+    fn motion(&self, request: Request, paused: bool) -> Task {
+        let receipt = self.host.service.submit(request).expect("intent");
+        assert_eq!(self.drive(), Progress::Applied);
+        let observed = self.task();
+        assert_eq!(
+            observed.writers().binding_paused(self.binding),
+            Some(paused)
+        );
+        assert_eq!(observed.control_version(), receipt.control_version);
+        assert_eq!(observed.revision().get(), receipt.revision.get() + 1);
+        observed
+    }
+
+    fn retire(self) {
+        let task = self.task();
+        let task_id = task.execution().task;
+        let request = self.client.remove(99, task_id, task.control_version());
+        self.host.service.submit(request).expect("remove");
+        assert_eq!(self.task().desired(), Desired::Removed);
+        assert_eq!(self.database.stops(), [self.binding.id.get()]);
+        let files = self.host.files(&self.root);
+        assert_eq!(files.release(task_id), Ok(false));
+        assert_eq!(self.drive(), Progress::Drained);
+        assert_eq!(self.driver.pump(self.binding), Err(DriverError::Closed));
+        assert_eq!(files.release(task_id), Ok(true));
+        assert!(self.task().is_released());
+        assert_eq!(self.database.totals().claims, 0);
+        self.driver.close().expect("join session");
+        self.host.close();
+    }
+}
+
+#[test]
+fn an_unresponsive_peer_cannot_prevent_pause_resume_or_removal_before_metadata() {
+    let listener = TcpListener::bind((Ipv4Addr::LOCALHOST, 0)).expect("silent loopback peer");
+    let peer = LoopbackPeer::new(listener.local_addr().expect("peer").port()).expect("port");
+    let trial = Trial::new(
+        peer,
+        format!("magnet:?xt=urn:btih:{}", "ab".repeat(20)),
+        256,
+    );
+    let pending = || assert_eq!(trial.driver.pump(trial.binding), Err(DriverError::Pending));
+    pending();
+    let task = trial.task();
+    let task_id = task.execution().task;
+    let paused = trial.motion(trial.client.pause(2, task_id, task.control_version()), true);
+    pending();
+    trial.motion(
+        trial.client.resume(3, task_id, paused.control_version()),
+        false,
+    );
+    pending();
+    layout::check_empty(&trial.directory, 0);
+    trial.retire();
+}

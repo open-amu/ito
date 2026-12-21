@@ -76,6 +76,21 @@ fn slot_and_group_limits_apply_independently_including_padding_and_empty_files()
     assert!(closed.load(Ordering::SeqCst));
     assert!(disk.has_payloads());
     assert!(!disk.has_data());
+    assert_eq!(
+        disk.begin_reselection(&excessive),
+        Err(StoreFailure::OutOfRange)
+    );
+    disk.write(0, &[4; MAX_TARGETS + 1])
+        .expect("original group");
+    let next = choice(&manifest, &selected[1..]);
+    disk.begin_reselection(&next)
+        .expect("exact reselection limit");
+    assert!(disk.stage_verified(0, &next).expect("have"));
+    disk.reinstall(&next, Pins::for_selection(&next))
+        .expect("exact replacement limit");
+    let bytes = disk.read_staged(0).expect("candidate");
+    assert_eq!(&bytes[..MAX_TARGETS + 1], &[4; MAX_TARGETS + 1]);
+    assert!(bytes[MAX_TARGETS + 1..].iter().all(|&byte| byte == 0));
     disk.close().expect("release");
 
     let mut oversized = Writer::new();

@@ -9,12 +9,14 @@ mod control;
 mod formats;
 #[path = "libtorrent/pieces.rs"]
 mod pieces;
+#[path = "libtorrent/reselection.rs"]
+mod reselection;
 #[path = "libtorrent/stop.rs"]
 mod stop;
 
 use ito_contracts::{Client, Database, Host, selection::verify_selection};
 use ito_domain::{
-    Binding, FileId, FileManifest, LayoutEntry, ManifestId, RequestId, Selection, Task,
+    Binding, Download, FileId, FileManifest, LayoutEntry, ManifestId, RequestId, Selection, Task,
 };
 use ito_fs::{Root, WriteHandle};
 use ito_libtorrent::{DriverError, Libtorrent, Observation, PieceState};
@@ -39,6 +41,29 @@ fn wait<T>(mut step: impl FnMut() -> Option<T>) -> T {
         assert!(Instant::now() < deadline, "unsettled native operation");
         std::thread::yield_now();
     }
+}
+
+fn register(
+    host: &Host,
+    download: Download,
+    metadata: &[u8],
+    queue: usize,
+) -> Libtorrent<WriteHandle> {
+    // A test binary may run more tests than the eight instance slots.
+    wait(|| {
+        match Libtorrent::new(
+            host.session,
+            host.history,
+            download,
+            ManifestId::new(71).expect("layout"),
+            metadata.to_vec(),
+            queue,
+        ) {
+            Ok(driver) => Some(driver),
+            Err(DriverError::Pending) => None,
+            Err(error) => panic!("registration failed: {error:?}"),
+        }
+    })
 }
 
 struct Trial {
@@ -74,15 +99,7 @@ impl Trial {
             .create(client.create(1, 2, 3), &targets)
             .expect("base claims");
         let download = host.snapshot(client.scope, first.task).download();
-        let driver = Libtorrent::new(
-            host.session,
-            host.history,
-            download,
-            ManifestId::new(71).expect("layout"),
-            metadata,
-            queue,
-        )
-        .expect("owner");
+        let driver = register(&host, download, &metadata, queue);
         let attempt = host
             .delivery(&driver)
             .dispatch_files(first.task, &root)

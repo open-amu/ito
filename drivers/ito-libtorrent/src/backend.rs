@@ -1,9 +1,11 @@
 //! All native calls and descriptor transfers run on one bounded owner thread.
 //! Registration grants neither a binding nor permission to submit data.
 
+mod attachment;
 mod control;
 mod delivery;
 mod owner;
+mod peer;
 mod transfer;
 
 use ito_domain::{Download, ManifestId, Session};
@@ -25,6 +27,7 @@ struct Owner<W: ManagedWrite> {
     lifetime: Lifetime<W>,
     control: control::Control<W::Payload>,
 }
+pub use peer::LoopbackPeer;
 pub use transfer::{Observation, PieceState};
 
 type Job<W> = Box<dyn FnOnce(&mut Owner<W>) + Send>;
@@ -99,15 +102,30 @@ impl<W: ManagedWrite> Libtorrent<W> {
             return Err(DriverError::Invalid);
         }
         let slot = TorrentSlot::reserve(queue_limit)?;
+        Self::spawn(
+            session,
+            history,
+            delivery::Registration::new(
+                download,
+                manifest,
+                delivery::Source::Metainfo(metadata),
+                slot,
+            ),
+        )
+    }
+
+    fn spawn(
+        session: Session,
+        history: History,
+        registration: delivery::Registration,
+    ) -> Result<Self> {
         let (sender, receiver) = sync_channel::<Job<W>>(0);
         let worker = thread::Builder::new()
             .name("ito-libtorrent".into())
             .spawn(move || {
                 Owner {
                     history,
-                    lifetime: Lifetime::new(delivery::Registration::new(
-                        download, manifest, metadata, slot,
-                    )),
+                    lifetime: Lifetime::new(registration),
                     control: control::Control::Idle,
                 }
                 .run(receiver)

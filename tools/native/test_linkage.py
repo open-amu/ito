@@ -34,7 +34,7 @@ def macos(*extra: str) -> str:
 def linux(*extra: str) -> str:
     return "Dynamic section at offset 0x99 contains entries:\n" + "".join(
         f" 0x0000000000000001 (NEEDED)             Shared library: [{name}]\n"
-        for name in ("libgcc_s.so.1", "libc.so.6", *extra)
+        for name in (*extra, "libgcc_s.so.1", "libc.so.6")
     )
 
 
@@ -47,12 +47,22 @@ class LinkageTests(unittest.TestCase):
                 check_linkage(platform, libraries, symbols, managed=True)
             exports = [f"0000000001234567 T {prefix}ito_lt_torrent_{name}\n" for name in (
                 "open", "load", "close", "inspect", "select", "pause", "piece", "have",
-                "poll", "complete", "post_stats")]
+                "poll", "complete", "post_stats", "paused", "reset", "recheck")]
             image = symbols + "".join(exports)
             check_linkage(platform, libraries, image, managed=True)
             for export in exports:
                 with self.assertRaises(ValueError):
                     check_linkage(platform, libraries, image.replace(export, ""), managed=True)
+
+            with self.assertRaises(ValueError):
+                check_linkage(platform, libraries, image, managed_peer=True)
+            ingress = [f"0000000001234567 T {prefix}ito_lt_torrent_{name}\n" for name in
+                       ("open_loopback", "load_magnet", "start")]
+            peer = image + "".join(ingress)
+            check_linkage(platform, libraries, peer, managed_peer=True)
+            for export in ingress:
+                with self.assertRaises(ValueError):
+                    check_linkage(platform, libraries, peer.replace(export, ""), managed_peer=True)
 
     def test_macos_accepts_the_two_frameworks_required_by_the_ip_notifier(self):
         names = macos(
@@ -84,6 +94,10 @@ class LinkageTests(unittest.TestCase):
         ):
             with self.subTest(name=name), self.assertRaisesRegex(ValueError, "unexpected"):
                 check_linkage("linux", linux(name), ELF_SYMBOLS)
+
+    def test_a_late_address_runtime_is_present_but_cannot_instrument_the_process(self):
+        with self.assertRaisesRegex(ValueError, "ASan must be the first"):
+            check_linkage("linux", linux("libm.so.6", "libasan.so.8"), ELF_SYMBOLS, "address")
 
     def test_only_the_requested_sanitizer_runtime_may_be_present(self):
         for mode, library, marker in (

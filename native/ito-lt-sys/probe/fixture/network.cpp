@@ -14,6 +14,9 @@ lt::session_params loopback(Role role)
     for (auto key : {sp::enable_dht, sp::enable_lsd, sp::enable_upnp, sp::enable_natpmp,
                      sp::enable_incoming_utp, sp::enable_outgoing_utp})
         settings.set_bool(key, false);
+    // The metadata connection can still owe the client v2 piece proofs
+    // while upload_mode fences payloads. Keep both ends through selection.
+    settings.set_bool(sp::close_redundant_connections, false);
     settings.set_bool(sp::enable_incoming_tcp, role == Role::seed);
     settings.set_bool(sp::enable_outgoing_tcp, role == Role::client);
     auto mask = category::error | category::status;

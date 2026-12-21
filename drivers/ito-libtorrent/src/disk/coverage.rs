@@ -30,6 +30,29 @@ impl Coverage {
         !self.pages.is_empty()
     }
 
+    /// Seek directly to a covered block. Failed writes can leave allocated
+    /// pages empty, and a sparse torrent can skip entire pages.
+    pub(super) fn next_block(&self, from: u64) -> Option<u64> {
+        let (first, index, bit) = position(from);
+        for (&page, words) in self.pages.range(first..) {
+            let start = if page == first { index } else { 0 };
+            for (slot, &word) in words.iter().enumerate().skip(start) {
+                let eligible = if (page, slot) == (first, index) {
+                    word & !(bit - 1)
+                } else {
+                    word
+                };
+                if eligible != 0 {
+                    let word = page.checked_mul(WORDS as u64)?.checked_add(slot as u64)?;
+                    return word
+                        .checked_mul(BITS)?
+                        .checked_add(eligible.trailing_zeros().into());
+                }
+            }
+        }
+        None
+    }
+
     pub(super) fn begin(&mut self, offset: u64) -> Pending<'_> {
         let (page, index, bit) = position(offset / BLOCK);
         let words = self

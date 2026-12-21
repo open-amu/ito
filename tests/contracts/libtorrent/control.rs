@@ -144,3 +144,59 @@ fn a_grant_during_alert_loss_waits_for_readiness_and_executes_once() {
     assert_eq!(t.settle().piece, PieceState::Idle);
     t.driver.close().expect("close");
 }
+
+#[test]
+fn startup_can_inspect_an_undelivered_grant_but_only_the_original_sender_can_apply_it() {
+    use ito_ports::control::{ControlDriver, Outcome, Proposal, StopPageRequest};
+
+    let mut t = Trial::new(pieces::metadata(), 64);
+    let task = t.confirm(&[file(2)]);
+    t.host
+        .service
+        .submit(
+            t.client
+                .pause(3, task.execution().task, task.control_version()),
+        )
+        .expect("pause");
+    let proposed = t.snapshot();
+    let grant = Proposal::for_binding(&proposed, t.binding).expect("motion");
+    let action = t
+        .host
+        .store
+        .begin_control(t.host.history, grant)
+        .expect("record before delivery");
+    t.host.close();
+    t.host = t.db.reopen();
+    for _ in 0..3 {
+        let pending = t
+            .host
+            .store
+            .control_snapshot(t.host.history, t.binding)
+            .expect("recover");
+        assert_eq!(
+            pending.pending,
+            Some(Pending::Inspect { action, offset: 0 })
+        );
+        assert_eq!(
+            t.host.controls(&t.driver).drive(t.binding),
+            Ok(Progress::Uncertain)
+        );
+        assert_eq!(t.snapshot(), proposed);
+        assert!(!t.settle().paused);
+    }
+    let page = StopPageRequest {
+        offset: 0,
+        limit: 1,
+    };
+    let original = t.driver.control(action, page);
+    assert_eq!(original.outcome, Outcome::Unknown);
+    assert_eq!(t.drive(), Progress::Applied);
+    assert!(t.settle().paused);
+    assert_eq!(t.snapshot().revision().get(), proposed.revision().get() + 1);
+    assert_eq!(t.driver.control(action, page).outcome, Outcome::Applied);
+    assert_eq!(
+        t.host.controls(&t.driver).drive(t.binding),
+        Ok(Progress::Idle)
+    );
+    t.driver.close().expect("stop");
+}

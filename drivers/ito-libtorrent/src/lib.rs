@@ -1,4 +1,4 @@
-//! A supervised offline libtorrent session with an exclusive, pathless disk.
+//! A supervised libtorrent session with an exclusive, pathless disk.
 
 #[cfg(feature = "native")]
 mod backend;
@@ -6,4 +6,4 @@ mod backend;
 mod disk;
 
 #[cfg(feature = "native")]
-pub use backend::{DriverError, Libtorrent, Observation, PieceState};
+pub use backend::{DriverError, Libtorrent, LoopbackPeer, Observation, PieceState};

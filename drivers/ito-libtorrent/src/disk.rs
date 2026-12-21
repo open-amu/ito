@@ -2,6 +2,7 @@
 //! confirmed selection permits transfers, and file bytes alone prove nothing.
 
 mod coverage;
+mod reselection;
 mod routing;
 
 use ito_domain::{FileManifest, Selection};
@@ -11,6 +12,7 @@ use ito_ports::{
 };
 
 use coverage::Coverage;
+use reselection::Mapping;
 use routing::{Destination, Routes};
 
 type Result<T> = std::result::Result<T, StoreFailure>;
@@ -26,7 +28,7 @@ pub(crate) struct ManagedDisk<W: ManagedWrite> {
     writer: W,
     manifest: FileManifest,
     boundary_index: usize,
-    routes: Option<Routes>,
+    mapping: Mapping,
     coverage: Coverage,
 }
 
@@ -53,7 +55,7 @@ impl<W: ManagedWrite> ManagedDisk<W> {
             writer,
             manifest: manifest.clone(),
             boundary_index,
-            routes: None,
+            mapping: Mapping::Detached,
             coverage: Coverage::default(),
         })
     }
@@ -66,8 +68,8 @@ impl<W: ManagedWrite> ManagedDisk<W> {
         self.writer.has_payloads()
     }
 
-    /// Even a failed write may have changed physical bytes. Until remapping
-    /// can revalidate them, changes are allowed only before the first write.
+    /// Even a failed write may have changed physical bytes. After the first
+    /// attempt a priority change requires a fresh native verification pass.
     pub(crate) fn has_data(&self) -> bool {
         self.coverage.has_data()
     }
@@ -79,7 +81,7 @@ impl<W: ManagedWrite> ManagedDisk<W> {
             payloads.close()?;
             return Err(StoreFailure::OutOfRange);
         }
-        if self.has_data() || !payloads.matches(selection.files()) {
+        if self.has_data() || !self.mapping.replaceable() || !payloads.matches(selection.files()) {
             payloads.close()?;
             return Err(StoreFailure::Unauthorized);
         }
@@ -90,19 +92,21 @@ impl<W: ManagedWrite> ManagedDisk<W> {
                 return Err(error);
             }
         };
-        self.routes = None;
+        self.mapping = Mapping::Detached;
         self.writer.install_payloads(payloads)?;
-        self.routes = Some(routes);
+        self.mapping = Mapping::Installed(routes);
         Ok(())
     }
 
     pub(crate) fn detach(&mut self) -> Result<()> {
-        self.routes = None;
+        self.mapping = Mapping::Detached;
         self.writer.detach_payloads()
     }
 
     pub(crate) fn write(&mut self, offset: u64, bytes: &[u8]) -> Result<()> {
-        let routes = self.routes.as_ref().ok_or(StoreFailure::Unauthorized)?;
+        let routes = self
+            .mapping
+            .writable(offset / self.manifest.piece_length())?;
         let transfer = routes.block(offset, bytes)?;
         let pending = self.coverage.begin(offset);
         for slice in transfer.slices() {
@@ -133,7 +137,7 @@ impl<W: ManagedWrite> ManagedDisk<W> {
     }
 
     fn read_exact(&mut self, offset: u64, bytes: &mut [u8]) -> Result<()> {
-        let routes = self.routes.as_ref().ok_or(StoreFailure::Unauthorized)?;
+        let routes = self.mapping.active()?;
         let transfer = routes.request(offset, bytes.len())?;
         for slice in transfer.slices() {
             if slice.destination != Destination::Padding && !self.coverage.includes(slice.absolute)
