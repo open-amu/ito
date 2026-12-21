@@ -1,0 +1,17 @@
+{
+  "libtorrent": {
+    "url": "https://github.com/arvidn/libtorrent.git",
+    "tag": "v2.0.16",
+    "commit": "0a49da5d07a961b8f3e423a3a2ca83517ad8b37d"
+  },
+  "try_signal": {
+    "url": "https://github.com/arvidn/try_signal.git",
+    "commit": "105cce59972f925a33aa6b1c3109e4cd3caf583d"
+  },
+  "boost": {
+    "url": "https://archives.boost.io/release/1.88.0/source/boost_1_88_0.tar.bz2",
+    "directory": "boost_1_88_0",
+    "sha256": "46d9d2c06637b219270877c9e16155cbd015b6dc84349af064c088e9b5b12f7b",
+    "tree_sha256": "6dfaa6d65fb4739a86663b75896bfe9b2dcebbe00c90194ad0213365bd0d388a"
+  }
+}

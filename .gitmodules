@@ -1,0 +1,3 @@
+[submodule "native/ito-lt-sys/vendor/libtorrent"]
+	path = native/ito-lt-sys/vendor/libtorrent
+	url = https://github.com/arvidn/libtorrent.git
