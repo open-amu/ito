@@ -14,7 +14,8 @@ use ito_ports::{
     checkpoint::{CheckpointDriver, CheckpointStore},
     control::{Action, Progress},
 };
-use ito_runtime::WorkerError;
+use ito_runtime::{RecheckState, WorkerError};
+use std::time::Instant;
 
 fn install(
     trial: &Trial<()>,
@@ -98,6 +99,7 @@ fn install(
 }
 
 pub(super) fn restart(launch: Launch<'_>, cut: Option<Cut>) {
+    let opened = Instant::now();
     let (trial, previous) = start(&launch, cut.map_or(Role::Restart, Role::Interrupt));
     let choice = install(&trial, &launch, cut, previous);
     let paused = trial.task();
@@ -152,6 +154,20 @@ pub(super) fn restart(launch: Launch<'_>, cut: Option<Cut>) {
             .expect("recheck")
             .then_some(())
     });
+    // Host timing includes opening the profile, taking the locks, metadata
+    // discovery and confirmation. Only the worker counts settled piece bytes.
+    let report = worker.recheck_progress().expect("sealed recheck");
+    let elapsed = opened.elapsed();
+    assert_eq!(report.binding, trial.binding);
+    assert_eq!(report.phase, RecheckState::Complete);
+    assert_eq!(report.checked_bytes, PIECE as u64);
+    assert!(elapsed >= report.elapsed);
+    eprintln!(
+        "restart_us={} recheck_us={} checked_bytes={}",
+        elapsed.as_micros(),
+        report.elapsed.as_micros(),
+        report.checked_bytes
+    );
     let recovered = trial
         .driver
         .have(trial.binding, FIRST_AVAILABLE)

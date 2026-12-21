@@ -3,30 +3,11 @@
 
 use super::*;
 use ito_domain::Desired;
-use ito_ports::{checkpoint::Checkpoint, clock::MonotonicClock};
+use ito_ports::checkpoint::Checkpoint;
 use ito_runtime::{Checkpoints, Periodic};
-use std::{
-    sync::atomic::{AtomicU64, Ordering},
-    time::Duration,
-};
 
 #[path = "periodic/wal.rs"]
 mod wal;
-
-#[derive(Default)]
-struct Clock(AtomicU64);
-
-impl Clock {
-    fn set(&self, ms: u64) {
-        self.0.store(ms, Ordering::SeqCst);
-    }
-}
-
-impl MonotonicClock for Clock {
-    fn elapsed(&self) -> Duration {
-        Duration::from_millis(self.0.load(Ordering::SeqCst))
-    }
-}
 
 fn tick(trial: &Trial, driver: &Observer<'_>, clock: &Clock) -> Result<Periodic, WorkerError> {
     let h = &trial.host;

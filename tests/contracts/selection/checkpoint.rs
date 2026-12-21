@@ -14,16 +14,37 @@ mod observer;
 mod periodic;
 #[path = "checkpoint/picker.rs"]
 mod picker;
+#[path = "checkpoint/progress.rs"]
+mod progress;
 #[path = "checkpoint/restart.rs"]
 mod restart;
 #[path = "checkpoint/shutdown.rs"]
 mod shutdown;
 use ito_domain::{DomainError, InstanceEpoch, InstanceId, Session};
 use ito_engine::PlanError;
-use ito_ports::checkpoint::CheckpointStore;
+use ito_ports::{checkpoint::CheckpointStore, clock::MonotonicClock};
 use ito_runtime::{WorkerError, scheduler::Capacity};
 use observer::Observer;
 use picker::Picker;
+use std::{
+    sync::atomic::{AtomicU64, Ordering},
+    time::Duration,
+};
+
+#[derive(Default)]
+struct Clock(AtomicU64);
+
+impl Clock {
+    fn set(&self, ms: u64) {
+        self.0.store(ms, Ordering::SeqCst);
+    }
+}
+
+impl MonotonicClock for Clock {
+    fn elapsed(&self) -> Duration {
+        Duration::from_millis(self.0.load(Ordering::SeqCst))
+    }
+}
 
 fn installed() -> Trial {
     let trial = Trial::new();

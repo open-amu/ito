@@ -5,6 +5,9 @@ mod budget;
 mod capture;
 pub use capture::Periodic;
 mod observe;
+mod progress;
+pub use progress::{RecheckProgress, RecheckState};
+mod recheck;
 mod restart;
 
 use crate::{
@@ -23,7 +26,7 @@ use ito_ports::{
     session::{DriverResolver, DriverSession},
     store::{Claim, History, StoreFailure, Write},
 };
-use restart::Cursor;
+use recheck::Cursor;
 
 /// Host worker for a single in-process restart at a time. Borrow the same
 /// profile scheduler as delivery. Keep this worker while polling a restart.
@@ -36,6 +39,7 @@ pub struct Checkpoints<'a, S, R: ?Sized> {
     scheduler: &'a Scheduler,
     clock: &'a dyn ito_ports::clock::MonotonicClock,
     cursor: Option<Cursor>,
+    measurement: Option<progress::Measurement>,
 }
 
 impl<'a, S: CheckpointStore, R: DriverResolver<Driver: CheckpointDriver> + ?Sized>
@@ -56,6 +60,7 @@ impl<'a, S: CheckpointStore, R: DriverResolver<Driver: CheckpointDriver> + ?Size
             scheduler,
             clock,
             cursor: None,
+            measurement: None,
         }
     }
 

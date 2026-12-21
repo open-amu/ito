@@ -1,29 +1,18 @@
-//! The previous picker has no authority in the new session. Process a
-//! single candidate per turn and yield to removal between turns.
+//! The previous picker has no authority in the new session. Reacquire the
+//! complete physical group before committing a replacement execution.
 
 use super::{
-    Binding, CheckpointDriver, CheckpointStore, Checkpoints, DriverResolver, Permit, Selection,
-    StoreFailure, WorkerError, Workspace, Write,
+    CheckpointDriver, CheckpointStore, Checkpoints, DriverResolver, StoreFailure, WorkerError,
+    Workspace, Write,
 };
 use crate::Delivery;
 use crate::routing::resolve;
-use ito_domain::{CreateAttempt, Creation, Generation, Revision, Session, TaskId};
-use ito_engine::checkpoint::{plan_restart, plan_retry_restart, recheck_candidates};
+use ito_domain::{CreateAttempt, Creation, Session, TaskId};
+use ito_engine::checkpoint::{plan_restart, plan_retry_restart};
 use ito_ports::{
-    checkpoint::{DriverFormat, Recheck},
     files::{ManagedDriver, ManagedPayload, PayloadLease, PayloadRoot, WriteLease},
     store::Claim,
 };
-
-pub(super) struct Cursor {
-    binding: Binding,
-    revision: Revision,
-    selection: Selection,
-    candidates: Vec<bool>,
-    format: DriverFormat,
-    offset: usize,
-    permit: Permit,
-}
 
 impl<S: CheckpointStore, R: DriverResolver<Driver: CheckpointDriver> + ?Sized>
     Checkpoints<'_, S, R>
@@ -89,94 +78,5 @@ impl<S: CheckpointStore, R: DriverResolver<Driver: CheckpointDriver> + ?Sized>
         }
         let evidence = driver.create_files(attempt, task.download(), &manifest, handle);
         delivery.finish(attempt, evidence)
-    }
-
-    /// Pump one candidate. False means more work, true means a new
-    /// checkpoint was sealed. Missing pieces remain missing. Drive the existing intent after sealing.
-    /// A paused task still needs an explicit resume. On failure keep this worker for retry.
-    pub fn recheck(&mut self, binding: Binding) -> Result<bool, WorkerError> {
-        let owner = binding.attempt.execution;
-        let task = self.task(owner.task)?;
-        if !task.rechecking() {
-            self.cursor = None;
-            return if owner.generation != Generation::FIRST
-                && task.checkpoint_serial().is_some()
-                && task
-                    .confirmed_selection()
-                    .is_some_and(|key| task.check_capture(binding, key, true).is_ok())
-            {
-                Ok(true)
-            } else {
-                Err(StoreFailure::StalePlan.into())
-            };
-        }
-        if self.cursor.is_none() {
-            let (permit, selection) = self.selection(&task, binding, true)?;
-            let original = self.store.candidates(self.history, &task)?;
-            let driver = resolve(self.drivers, owner.session)?;
-            let format = driver.format().clone();
-            let candidates = recheck_candidates(&original, &selection, &format)?;
-            let offset = {
-                let _turn = permit.driver_turn(owner.session.instance)?;
-                usize::try_from(driver.restart_cursor(self.history, binding, &selection)?)
-                    .map_err(|_| StoreFailure::OutOfRange)?
-            };
-            if offset > candidates.len() {
-                return Err(StoreFailure::StalePlan.into());
-            }
-            self.cursor = Some(Cursor {
-                binding,
-                revision: task.revision(),
-                selection,
-                candidates,
-                format,
-                offset,
-                permit,
-            });
-        }
-        let cursor = self.cursor.as_mut().ok_or(StoreFailure::StalePlan)?;
-        if binding != cursor.binding {
-            return Err(StoreFailure::Busy.into());
-        }
-        if task.revision() != cursor.revision {
-            self.cursor = None;
-            return Err(StoreFailure::StalePlan.into());
-        }
-        let driver = resolve(self.drivers, owner.session)?;
-        if driver.format() != &cursor.format {
-            return Err(WorkerError::IncompatibleCheckpoint(owner.session));
-        }
-        if let Some(index) = cursor
-            .candidates
-            .iter()
-            .enumerate()
-            .skip(cursor.offset)
-            .find_map(|(index, verified)| verified.then_some(index))
-        {
-            let _turn = cursor.permit.driver_turn(owner.session.instance)?;
-            let piece = u32::try_from(index).map_err(|_| StoreFailure::OutOfRange)?;
-            match driver.restart_piece(self.history, binding, &cursor.selection, piece)? {
-                Recheck::Pending => {}
-                Recheck::Verified | Recheck::Missing => {
-                    cursor.offset = index.checked_add(1).ok_or(StoreFailure::OutOfRange)?
-                }
-            }
-            return Ok(false);
-        }
-        // No observation exists on the new execution yet. Reload only its
-        // inherited accounting baseline, never credit the previous picker.
-        let cursor = self.cursor.as_ref().ok_or(StoreFailure::StalePlan)?;
-        let turn = cursor.permit.driver_turn(owner.session.instance)?;
-        self.seal(
-            driver,
-            &task,
-            binding,
-            cursor.selection.clone(),
-            None,
-            false,
-        )?;
-        drop(turn);
-        self.cursor = None;
-        Ok(true)
     }
 }
