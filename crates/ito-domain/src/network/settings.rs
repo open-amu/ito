@@ -23,6 +23,18 @@ pub struct NetworkLimits {
 }
 
 impl NetworkLimits {
+    /// Single BT session ceiling. The native receiver checks this same
+    /// constant against its maximum simultaneous write and hash bursts.
+    pub const MAX_SESSION_CONNECTIONS: u32 =
+        include!("../../../../limits/bt_session_connections.inc");
+
+    pub(super) fn for_session(self) -> Self {
+        Self {
+            connections: self.connections.min(Self::MAX_SESSION_CONNECTIONS),
+            ..self
+        }
+    }
+
     /// Bound both transfer directions in bytes per second.
     pub fn new(connections: u32, download: u32, upload: u32) -> Option<Self> {
         if [connections, download, upload]

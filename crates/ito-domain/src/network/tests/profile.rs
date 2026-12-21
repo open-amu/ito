@@ -164,3 +164,22 @@ fn the_persistent_encoding_is_independent_of_insertion_order_and_rejects_future_
         assert_eq!(NetworkCapabilities::from_bits(bits), None);
     }
 }
+
+#[test]
+fn a_profile_can_budget_many_sessions_but_each_execution_fits_its_receive_window() {
+    for (requested, expected) in [(1, 1), (16, 16), (17, 16), (i32::MAX as u32, 16)] {
+        let limits = NetworkLimits::new(requested, 65536, 2048).expect("profile budget");
+        let settings = NetworkSettings::new([NetworkCapability::OutboundTcp].into(), limits)
+            .expect("TCP request");
+        let policy = NetworkPolicy::initial()
+            .configure(settings, NetworkConditions::default())
+            .expect("version")
+            .expect("changed");
+        assert_eq!(policy.settings().limits(), Some(limits));
+        let effective = policy.evaluate(context());
+        assert_eq!(
+            effective.settings().limits(),
+            NetworkLimits::new(expected, 65536, 2048)
+        );
+    }
+}

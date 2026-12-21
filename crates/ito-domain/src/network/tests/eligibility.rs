@@ -1,6 +1,8 @@
 //! Host intent cannot override restrictive evidence. Every withheld
 //! capability has a reason that survives independent re-evaluation.
 
+mod discovery;
+
 use super::*;
 use NetworkCapability::*;
 use NetworkDenial::*;
@@ -47,15 +49,15 @@ fn one_ceiling(mask: NetworkCapabilities) -> [(NetworkContext, NetworkDenial); 5
 }
 
 #[test]
-fn independent_ceiling_failures_withhold_only_the_unavailable_route() {
-    let policy = policy([OutboundTcp, HttpsTracker].into());
-    let absent = [HttpsTracker].into();
-    for (constraints, reason) in one_ceiling(absent) {
+fn a_web_seed_keeps_its_own_transport_when_the_peer_route_is_lost() {
+    let policy = policy([OutboundTcp, HttpsTracker, WebSeed].into());
+    for (constraints, reason) in one_ceiling([HttpsTracker, WebSeed].into()) {
         let effective = policy.evaluate(constraints);
         assert_eq!(effective.network_version(), policy.network_version());
-        assert_eq!(effective.settings(), settings(absent));
+        assert_eq!(effective.settings(), settings([WebSeed].into()));
         assert_eq!(effective.denial(OutboundTcp), Some(reason));
-        assert_eq!(effective.denial(HttpsTracker), None);
+        assert_eq!(effective.denial(HttpsTracker), Some(RequiresPeerTransport));
+        assert_eq!(effective.denial(WebSeed), None);
         assert_eq!(effective.denial(Dht), Some(NotRequested));
         assert_eq!(policy.evaluate(constraints), effective);
     }
@@ -79,6 +81,7 @@ fn independent_ceiling_failures_withhold_only_the_unavailable_route() {
         assert_eq!(effective.settings(), NetworkSettings::CLOSED);
         assert_eq!(effective.denial(OutboundTcp), Some(reason));
         assert_eq!(effective.denial(HttpsTracker), Some(reason));
+        assert_eq!(effective.denial(WebSeed), Some(reason));
     }
 }
 
@@ -129,7 +132,7 @@ fn lifting_one_condition_cannot_open_a_network_while_another_still_applies() {
 }
 
 #[test]
-fn only_verified_public_sources_can_use_non_tracker_routes_except_for_declared_dht() {
+fn verified_metadata_permits_listening_but_private_sources_retain_site_only_discovery() {
     let profile = policy(
         [
             OutboundTcp,
@@ -149,11 +152,11 @@ fn only_verified_public_sources_can_use_non_tracker_routes_except_for_declared_d
         ]
         .into(),
     );
-    for privacy in [
-        SourcePrivacy::Private,
-        SourcePrivacy::Unknown,
-        SourcePrivacy::DeclaredPublic,
-        SourcePrivacy::Public,
+    for (privacy, verified, dht) in [
+        (SourcePrivacy::Private, true, false),
+        (SourcePrivacy::Unknown, false, false),
+        (SourcePrivacy::DeclaredPublic, false, true),
+        (SourcePrivacy::Public, true, true),
     ] {
         let effective = profile.evaluate(NetworkContext {
             privacy,
@@ -169,17 +172,17 @@ fn only_verified_public_sources_can_use_non_tracker_routes_except_for_declared_d
             assert_eq!(effective.denial(feature), None);
         }
         let restricted = privacy != SourcePrivacy::Public;
-        for feature in [Listen, Pex, WebSeed, LocalDiscovery] {
+        for feature in [Pex, WebSeed, LocalDiscovery] {
             assert_eq!(effective.denial(feature), restricted.then_some(Privacy));
         }
+        assert_eq!(effective.denial(Listen), (!verified).then_some(Privacy));
         for feature in [PortMapping, Utp, Ipv6] {
             assert_eq!(
                 effective.denial(feature),
-                restricted.then_some(RequiresListen)
+                (!verified).then_some(RequiresListen)
             );
         }
-        let hidden = matches!(privacy, SourcePrivacy::Unknown | SourcePrivacy::Private);
-        assert_eq!(effective.denial(Dht), hidden.then_some(Privacy));
+        assert_eq!(effective.denial(Dht), (!dht).then_some(Privacy));
     }
 }
 
@@ -204,7 +207,15 @@ fn an_unavailable_proxy_cannot_fall_back_to_a_direct_connection() {
     ] {
         assert_eq!(effective.denial(feature), None);
     }
-    for feature in [Listen, PortMapping, LocalDiscovery, Dht, Utp, UdpTracker] {
+    for feature in [
+        Listen,
+        PortMapping,
+        LocalDiscovery,
+        LocalNetwork,
+        Dht,
+        Utp,
+        UdpTracker,
+    ] {
         assert_eq!(effective.denial(feature), Some(ProxyRestriction));
     }
     assert_eq!(effective.denial(Ipv6), Some(RequiresListen));

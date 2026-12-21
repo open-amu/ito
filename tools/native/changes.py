@@ -7,7 +7,7 @@ import subprocess
 
 def affects_native(path: str) -> bool:
     source = PurePosixPath(path)
-    return (source.parts[0] in {"native", "drivers", "crates", "adapters", ".cargo", ".github"}
+    return (source.parts[0] in {"native", "drivers", "limits", "crates", "adapters", ".cargo", ".github"}
             or path.startswith(("bench/network/", "tests/src/", "tests/contracts/libtorrent/",
                                 "tests/contracts/libtorrent_peer/", "tests/faults/checkpoint/"))
             or path in {"tests/contracts/libtorrent.rs", "tests/contracts/libtorrent_peer.rs",

@@ -27,11 +27,20 @@ fn pending_changes_keep_the_lowest_limit_in_each_direction() {
 }
 
 #[test]
-fn two_independent_routes_cannot_keep_peer_exchange_without_a_shared_transport() {
-    let tcp = settings([Pex, OutboundTcp, PeerEncryption, HttpsTracker].into());
-    let utp = settings([Pex, Utp, Listen, PeerEncryption, HttpsTracker].into());
-    assert_eq!(tcp.intersect(utp), settings([HttpsTracker].into()));
-    assert_eq!(utp.intersect(tcp), settings([HttpsTracker].into()));
+fn two_independent_routes_cannot_keep_discovery_without_a_shared_transport() {
+    let shared = [
+        HttpTracker,
+        UdpTracker,
+        HttpsTracker,
+        Dht,
+        Pex,
+        PeerEncryption,
+        WebSeed,
+    ];
+    let tcp = settings(shared.into_iter().chain([OutboundTcp]).collect());
+    let utp = settings(shared.into_iter().chain([Utp, Listen]).collect());
+    assert_eq!(tcp.intersect(utp), settings([WebSeed].into()));
+    assert_eq!(utp.intersect(tcp), settings([WebSeed].into()));
 }
 
 #[test]
@@ -61,15 +70,25 @@ fn all_requested_sets_only_narrow_and_explain_every_omitted_feature() {
         if granted.contains(Proxy) {
             assert!(!granted.contains(Listen) && !granted.contains(UdpTracker));
             assert!(!granted.contains(LocalDiscovery) && !granted.contains(Dht));
+            assert!(!granted.contains(LocalNetwork));
         }
         if granted.contains(Utp) || granted.contains(Ipv6) || granted.contains(PortMapping) {
             assert!(granted.contains(Listen));
         }
         if granted.contains(LocalDiscovery) {
-            assert!(granted.contains(LocalNetwork));
+            assert!(granted.contains(LocalNetwork) && granted.contains(Listen));
         }
-        if granted.contains(Pex) || granted.contains(PeerEncryption) {
-            assert!(granted.contains(OutboundTcp) || granted.contains(Listen));
+        if !granted.contains(OutboundTcp) && !granted.contains(Listen) {
+            for feature in [
+                HttpTracker,
+                UdpTracker,
+                HttpsTracker,
+                Dht,
+                Pex,
+                PeerEncryption,
+            ] {
+                assert!(!granted.contains(feature));
+            }
         }
 
         // A deterministic permutation exercises partial overlaps and both

@@ -56,6 +56,15 @@ add_library(ito_lt STATIC cpp/abi.cpp cpp/session.cpp cpp/session/network.cpp
     cpp/torrent/swarm.cpp
     cpp/disk/disk.cpp cpp/disk/interface.cpp cpp/disk/jobs.cpp cpp/disk/transfer.cpp
     cpp/disk/upload.cpp)
+# Cargo and standalone CMake builds use the same per-session contract.
+set(peer_ceiling "${CMAKE_CURRENT_SOURCE_DIR}/../../limits/bt_session_connections.inc")
+set_property(DIRECTORY APPEND PROPERTY CMAKE_CONFIGURE_DEPENDS "${peer_ceiling}")
+file(READ "${peer_ceiling}" peer_count)
+string(STRIP "${peer_count}" peer_count)
+if(NOT peer_count MATCHES "^[1-9][0-9]*$")
+    message(FATAL_ERROR "Invalid BT session connection ceiling")
+endif()
+target_compile_definitions(ito_lt PUBLIC ITO_LT_SESSION_CONNECTIONS=${peer_count})
 target_compile_options(ito_lt PRIVATE -Wall -Wextra -Wpedantic -Werror)
 target_include_directories(ito_lt PUBLIC include)
 target_link_libraries(ito_lt PRIVATE torrent-rasterbar)

@@ -16,7 +16,8 @@ pub enum SourcePrivacy {
     DeclaredPublic,
     /// Verified metadata establishes public distribution.
     Public,
-    /// Only the site's trackers and their own peers are eligible.
+    /// Only site discovery and site-authorized peers are eligible.
+    /// Verified metadata permits a listener when site policy allows it.
     Private,
 }
 
@@ -25,7 +26,8 @@ impl SourcePrivacy {
         use NetworkCapability::*;
         match feature {
             Dht => matches!(self, Self::Public | Self::DeclaredPublic),
-            Pex | LocalDiscovery | WebSeed | Listen => self == Self::Public,
+            Listen => matches!(self, Self::Public | Self::Private),
+            Pex | LocalDiscovery | WebSeed => self == Self::Public,
             OutboundTcp | Utp | PortMapping | HttpTracker | UdpTracker | HttpsTracker
             | LocalNetwork | Proxy | Ipv6 | PeerEncryption => true,
         }
@@ -109,7 +111,7 @@ impl NetworkPolicy {
 
         let mut decision = EffectiveNetwork {
             network_version: self.network_version(),
-            limits: self.settings().limits(),
+            limits: self.settings().limits().map(NetworkLimits::for_session),
             denials: [Some(NotRequested); NetworkCapability::ALL.len()],
         };
         for feature in NetworkCapability::ALL {

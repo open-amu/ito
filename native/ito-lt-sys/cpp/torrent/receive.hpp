@@ -6,16 +6,18 @@
 #include <libtorrent/extensions.hpp>
 #include <libtorrent/peer_connection_handle.hpp>
 #include <libtorrent/settings_pack.hpp>
+#include <cstdint>
 #include <memory>
 
 namespace ito::native::torrent {
 struct ReceiveLimits {
     using sp = lt::settings_pack;
-    static constexpr int connections = 16;
+    static constexpr int connections = ITO_LT_SESSION_CONNECTIONS;
+    static_assert(connections > 0);
     static constexpr int bytes = 512 * 1024;
     // Include partial blocks at both ends. Bitfields for the maximum
     // piece count must still fit in a single protocol message.
-    static constexpr unsigned burst = connections * (bytes / ITO_LT_BLOCK + 2);
+    static constexpr auto burst = std::uint64_t{connections} * (bytes / ITO_LT_BLOCK + 2);
     static_assert(bytes > ITO_LT_MAX_PIECES / 8 + 5);
     static_assert(burst <= disk::JobBudget::writes && burst <= disk::JobBudget::hashes);
 

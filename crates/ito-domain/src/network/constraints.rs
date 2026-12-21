@@ -59,8 +59,8 @@ impl NetworkConditions {
 }
 
 impl NetworkCapabilities {
-    /// Use only surviving root permissions. In particular, a proxied
-    /// connection cannot depend on a listener or an unverified UDP route.
+    /// Use only surviving transports. Discovery can disclose the info hash
+    /// even when none of the returned peers could be used.
     pub(super) fn prerequisite(self, feature: NetworkCapability) -> Option<NetworkDenial> {
         use NetworkCapability::*;
         use NetworkDenial::{
@@ -69,13 +69,19 @@ impl NetworkCapabilities {
 
         let proxy = self.contains(Proxy);
         let listener = self.contains(Listen) && !proxy;
+        let peer_transport = listener || self.contains(OutboundTcp);
         match feature {
-            Listen | PortMapping | LocalDiscovery | Dht | Utp | UdpTracker if proxy => {
+            // Private addresses behind a proxy refer to the proxy's network.
+            Listen | PortMapping | LocalDiscovery | LocalNetwork | Dht | Utp | UdpTracker
+                if proxy =>
+            {
                 Some(ProxyRestriction)
             }
-            Utp | PortMapping | Ipv6 if !listener => Some(RequiresListen),
             LocalDiscovery if !self.contains(LocalNetwork) => Some(RequiresLocalNetwork),
-            Pex | PeerEncryption if !(listener || self.contains(OutboundTcp)) => {
+            Utp | PortMapping | Ipv6 | LocalDiscovery if !listener => Some(RequiresListen),
+            HttpTracker | UdpTracker | HttpsTracker | Dht | Pex | PeerEncryption
+                if !peer_transport =>
+            {
                 Some(RequiresPeerTransport)
             }
             OutboundTcp | Utp | Listen | PortMapping | HttpTracker | UdpTracker | HttpsTracker
