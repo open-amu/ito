@@ -75,7 +75,7 @@ pub enum NetworkPhase {
     Pending,
     /// The requested settings and physical resources agreed at inspection.
     Confirmed,
-    /// A later inspection lost the proof. This sequence still cannot be
+    /// An inspection invalidated a prior grant or overlap. This sequence cannot be
     /// sent again, and no other writer may rely on the old confirmation.
     Unverified,
 }

@@ -95,13 +95,9 @@ impl<S: NetworkSessionStore, R: DriverResolver<Driver: NetworkDriver> + ?Sized> 
         let NetworkSessionSnapshot {
             facts, mut status, ..
         } = self.current(expected, action)?;
-        let confirmed = status
-            .latest
-            .as_ref()
-            .is_some_and(|row| row.phase == NetworkPhase::Confirmed);
-        if confirmed
-            && !matches!(&reply, NetworkInspection::Observed(value) if value.matches(action))
-        {
+        let record = status.latest.as_ref().ok_or(StoreFailure::StalePlan)?;
+        let confirmed = record.phase == NetworkPhase::Confirmed;
+        if record.loses_proof(&reply) {
             // Withhold expansion on other bindings too. A lost proof is
             // persisted before returning even a transient pending result.
             let plan = SessionPlan::invalidate(&facts, &status, action).map_err(PlanError::from)?;

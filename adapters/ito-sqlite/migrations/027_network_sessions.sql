@@ -104,7 +104,8 @@ BEGIN
         OLD.phase NOT IN ('pending','unverified') OR
         (NEW.overlap_mask,NEW.overlap_connections,NEW.overlap_download,NEW.overlap_upload)
         IS NOT (OLD.overlap_mask,OLD.overlap_connections,OLD.overlap_download,OLD.overlap_upload));
-    SELECT RAISE(ABORT,'no prior confirmation') WHERE NEW.phase='unverified' AND OLD.phase!='confirmed';
+    SELECT RAISE(ABORT,'no prior network grant') WHERE NEW.phase='unverified'
+        AND OLD.phase!='confirmed' AND (OLD.phase!='pending' OR OLD.overlap_mask=0);
     SELECT RAISE(ABORT,'readback changed network action') WHERE NEW.phase!='pending' AND
         (NEW.sequence, NEW.task_revision, NEW.control_version, NEW.network_version,
          NEW.capabilities, NEW.connection_limit, NEW.download_limit, NEW.upload_limit,

@@ -100,7 +100,7 @@ pub(super) fn apply(db: &Connection, first: bool, record: &NetworkRecord) -> Res
              SET phase='unverified',overlap_mask=0,overlap_connections=NULL,
                  overlap_download=NULL,overlap_upload=NULL
              WHERE binding_id=?1 AND slot='latest' AND store_epoch=?2
-               AND sequence=?3 AND phase='confirmed'"
+               AND sequence=?3 AND (phase='confirmed' OR (phase='pending' AND overlap_mask!=0))"
         }
     };
     let changed = db.execute(

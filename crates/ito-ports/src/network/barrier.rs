@@ -1,7 +1,9 @@
 //! A newer grant exposes only the overlap that survived every change
 //! since the last profile-wide publication, including superseded sends.
 
-use super::{NetworkAction, NetworkPhase, NetworkSequence, NetworkStatus};
+use super::{
+    NetworkAction, NetworkInspection, NetworkPhase, NetworkRecord, NetworkSequence, NetworkStatus,
+};
 use crate::store::History;
 use ito_domain::{
     Binding, DomainError, NetworkCapabilities, NetworkContext, NetworkPolicy, NetworkSettings,
@@ -85,5 +87,25 @@ impl NetworkStatus {
         }
         self.published_settings()
             .intersect(action.effective().settings())
+    }
+}
+
+impl NetworkRecord {
+    /// An unanswered expansion can preserve the old range. A contradiction
+    /// or fence discredits that range too, including on later inspections.
+    pub fn loses_proof(&self, reply: &NetworkInspection) -> bool {
+        match reply {
+            NetworkInspection::Pending => self.phase == NetworkPhase::Confirmed,
+            NetworkInspection::Observed(value) if value.matches(&self.action) => false,
+            NetworkInspection::Observed(_) | NetworkInspection::Fenced(_) => self.has_proof(),
+        }
+    }
+
+    pub(crate) fn has_proof(&self) -> bool {
+        match self.phase {
+            NetworkPhase::Confirmed => true,
+            NetworkPhase::Pending => self.overlap != NetworkSettings::CLOSED,
+            NetworkPhase::Unverified => false,
+        }
     }
 }

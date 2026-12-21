@@ -146,3 +146,48 @@ fn losing_physical_proof_must_never_preserve_an_overlap_or_edit_the_action() -> 
     assert!(matches!(network::validate(&db), Err(StoreError::Corrupt)));
     Ok(())
 }
+
+#[test]
+fn a_pending_grant_can_only_lose_an_existing_overlap_and_cannot_regain_it_on_reopen() -> Result<()>
+{
+    let dir = tempfile::tempdir()?;
+    let path = dir.path().join("pending.db");
+    let store = open(&path);
+    let binding = bind(&store, 1);
+    let initial = send(&store, binding, SourcePrivacy::Public);
+    let no_grant =
+        || SessionPlan::invalidate(&facts(&store, binding), &status(&store, binding), &initial);
+    assert!(no_grant().is_err());
+    store
+        .commit_session(&confirm(&store, &initial))
+        .expect("publish");
+    configure(&store, 8);
+    let wider = send(&store, binding, SourcePrivacy::Public);
+    let stale = confirm(&store, &wider);
+    assert_eq!(
+        status(&store, binding).published_settings(),
+        initial.effective().settings()
+    );
+    let lost = invalidate(&store, &wider);
+    store
+        .commit_session(&lost)
+        .expect("discard pending overlap");
+    assert_eq!(store.commit_session(&stale), Err(StoreFailure::StalePlan));
+    assert_eq!(store.commit_session(&lost), Err(StoreFailure::StalePlan));
+    let expected = status(&store, binding);
+    assert_eq!(expected.published_settings(), NetworkSettings::CLOSED);
+    assert_eq!(expected.last_issued, Some(wider.sequence));
+    assert_eq!(expected.published, Some(initial.sequence));
+    store.close()?;
+
+    let store = SqliteStore::open(&path, existing(original()), FixedClock)?;
+    assert_eq!(status(&store, binding), expected);
+    store
+        .commit_session(&confirm(&store, &wider))
+        .expect("fresh observation");
+    assert_eq!(
+        status(&store, binding).published_settings(),
+        wider.effective().settings()
+    );
+    Ok(())
+}

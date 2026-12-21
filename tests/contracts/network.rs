@@ -8,6 +8,8 @@ mod driver;
 mod fence;
 #[path = "network/ordering.rs"]
 mod ordering;
+#[path = "network/overlap.rs"]
+mod overlap;
 #[path = "network/participants.rs"]
 mod participants;
 #[path = "network/privacy.rs"]

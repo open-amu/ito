@@ -16,10 +16,7 @@ impl CommitPlan<NetworkRecord, SessionGuard> {
         action: &NetworkAction,
     ) -> Result<Self, DomainError> {
         let current = status.latest.as_ref().ok_or(DomainError::NotReady)?;
-        if current.phase != NetworkPhase::Confirmed
-            || &current.action != action
-            || !action.permitted(facts)
-        {
+        if !current.has_proof() || &current.action != action || !action.permitted(facts) {
             return Err(DomainError::StaleExecution);
         }
         Ok(Self::guarded(
