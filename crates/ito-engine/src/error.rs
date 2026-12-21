@@ -17,6 +17,8 @@ pub enum PlanError {
     OwnershipUnverified,
     /// Control facts do not identify the requested writer lifetime.
     UnmatchedBinding,
+    /// The requested playback range cannot fit even on an idle engine.
+    PlaybackLimit(crate::playback::PlaybackLimit),
     /// The proposed change violates a domain rule.
     Domain(DomainError),
 }
@@ -35,6 +37,16 @@ impl fmt::Display for PlanError {
             Self::OutputOccupied => f.write_str("output already reserved"),
             Self::OwnershipUnverified => f.write_str("required ownership could not be verified"),
             Self::UnmatchedBinding => f.write_str("control facts identify a different binding"),
+            Self::PlaybackLimit(limit) => f.write_str(match limit {
+                crate::playback::PlaybackLimit::WindowBytes => {
+                    "requested playback window is too large"
+                }
+                crate::playback::PlaybackLimit::WindowPieces => {
+                    "too many pieces in playback window"
+                }
+                crate::playback::PlaybackLimit::PieceBytes => "native piece is too large",
+                crate::playback::PlaybackLimit::PieceIndex => "native piece index is out of range",
+            }),
             Self::Domain(error) => write!(f, "domain rule violated: {error}"),
         }
     }

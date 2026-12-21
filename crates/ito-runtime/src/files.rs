@@ -64,6 +64,34 @@ impl<'a, S: FileStore, F: FileRoot> Files<'a, S, F> {
         }
     }
 
+    /// Group local readers for a single task, confirmed selection and caller.
+    /// Opening a reader acquires the physical lock and original driver grant.
+    pub fn playback<R>(
+        &self,
+        scope: ito_ports::acceptance::Scope,
+        task: TaskId,
+        selection: ito_domain::SelectionKey,
+        drivers: &'a R,
+    ) -> Result<crate::Playback<'a, S, F, R>, WorkerError>
+    where
+        S: ito_ports::playback::PlaybackStore,
+        F: ito_ports::files::PayloadRoot,
+        R: ito_ports::session::DriverResolver<Driver: ito_ports::playback::PlaybackDriver> + ?Sized,
+    {
+        if scope.history() != self.history || self.root.profile() != self.history.profile {
+            return Err(StoreFailure::Unauthorized.into());
+        }
+        Ok(crate::Playback::new(
+            self.store,
+            self.root,
+            self.scheduler,
+            drivers,
+            scope,
+            task,
+            selection,
+        ))
+    }
+
     /// Authenticate before preparing files. The original ordered target list
     /// forms part of the replay key. A failed commit never authorizes use of
     /// the prepared directory. Resolve an unknown outcome by receipt lookup.

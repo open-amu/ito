@@ -1,0 +1,134 @@
+//! One caller's local readers share verified piece requests. The host
+//! serializes this object with its controls and polls while work is pending.
+
+mod demand;
+mod reader;
+mod window;
+
+use crate::{
+    WorkerError,
+    scheduler::{Registration, Scheduler},
+};
+use demand::Flights;
+use ito_domain::{ByteRange, SelectionKey, TaskId};
+use ito_ports::{
+    acceptance::Scope,
+    files::PayloadRoot,
+    playback::{PlaybackDriver, PlaybackStore},
+    session::DriverResolver,
+    store::StoreFailure,
+};
+use reader::Reader;
+use std::{
+    collections::BTreeMap,
+    num::NonZeroU64,
+    sync::atomic::{AtomicU64, Ordering},
+};
+
+/// The caller's opaque local file lease. It cannot name a different reader
+/// after close, including in another playback group in this process.
+#[derive(Clone, Copy, Debug, Eq, Ord, PartialEq, PartialOrd)]
+pub struct ReaderId(NonZeroU64);
+
+/// A particular seek. Replacing a window invalidates all copies immediately.
+#[derive(Clone, Copy, Debug, Eq, PartialEq)]
+pub struct ReadTicket {
+    reader: ReaderId,
+    generation: NonZeroU64,
+}
+
+/// A complete borrow or the first still-missing file-local slice. Ready data
+/// stays charged to the owner until replacement, cancellation or close.
+#[derive(Debug, Eq, PartialEq)]
+pub enum RangeStatus<'a> {
+    /// Continue polling the same ticket, without issuing another seek.
+    Waiting(ByteRange),
+    /// The old window has stopped requesting data. Seek again to retry.
+    TimedOut(ByteRange),
+    /// Only the authorized interval. Copy or consume before the next call.
+    Ready(&'a [u8]),
+}
+
+// Opaque identifiers are never replayed or persisted. Even a replacement
+// worker serving the same still-live driver must not reuse its predecessor's ID.
+fn next_id() -> Result<NonZeroU64, StoreFailure> {
+    static NEXT: AtomicU64 = AtomicU64::new(1);
+    NEXT.try_update(Ordering::Relaxed, Ordering::Relaxed, |n| n.checked_add(1))
+        .ok()
+        .and_then(NonZeroU64::new)
+        .ok_or(StoreFailure::OutOfRange)
+}
+
+/// A single task's playback owner. Construct through [crate::Files::playback].
+/// Each open reader holds its own drain guard and one 30-second lease. Each
+/// has at most one 8 MiB window. At most eight native requests are outstanding
+/// here. The profile scheduler shares one delivery budget across all tasks.
+/// Close readers explicitly. Drop revokes remaining interests synchronously.
+#[must_use]
+pub struct Playback<
+    'a,
+    S: PlaybackStore,
+    F: PayloadRoot,
+    R: DriverResolver<Driver: PlaybackDriver> + ?Sized,
+> {
+    store: &'a S,
+    root: &'a F,
+    scheduler: &'a Scheduler,
+    drivers: &'a R,
+    scope: Scope,
+    task: TaskId,
+    selection: SelectionKey,
+    registration: Option<Registration>,
+    readers: BTreeMap<ReaderId, Reader<F::PayloadGuard>>,
+    flights: Flights,
+}
+
+impl<'a, S: PlaybackStore, F: PayloadRoot, R: DriverResolver<Driver: PlaybackDriver> + ?Sized>
+    Playback<'a, S, F, R>
+{
+    pub(crate) fn new(
+        store: &'a S,
+        root: &'a F,
+        scheduler: &'a Scheduler,
+        drivers: &'a R,
+        scope: Scope,
+        task: TaskId,
+        selection: SelectionKey,
+    ) -> Self {
+        Self {
+            store,
+            root,
+            scheduler,
+            drivers,
+            scope,
+            task,
+            selection,
+            registration: None,
+            readers: BTreeMap::new(),
+            flights: Flights::default(),
+        }
+    }
+
+    /// Cancel all pending windows and give up every physical lease. If a
+    /// driver is unavailable it still owns cleanup of its bounded requests.
+    pub fn close(mut self) -> Result<(), WorkerError> {
+        self.clear()
+    }
+
+    fn clear(&mut self) -> Result<(), WorkerError> {
+        self.readers.clear();
+        let result = self.refresh();
+        if self.flights.is_empty() {
+            self.registration = None;
+        }
+        result
+    }
+}
+
+impl<S: PlaybackStore, F: PayloadRoot, R: DriverResolver<Driver: PlaybackDriver> + ?Sized> Drop
+    for Playback<'_, S, F, R>
+{
+    fn drop(&mut self) {
+        let _ = self.clear();
+    }
+}

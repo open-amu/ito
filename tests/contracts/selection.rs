@@ -20,6 +20,8 @@ mod playback;
 mod recovery;
 #[path = "selection/rejection.rs"]
 mod rejection;
+#[path = "selection/windows.rs"]
+mod windows;
 
 use driver::Driver;
 use ito_contracts::{Client, Database, Host, selection::verify_selection};
