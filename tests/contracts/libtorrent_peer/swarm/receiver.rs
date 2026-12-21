@@ -120,7 +120,9 @@ pub(super) fn request<D>(trial: &Trial<D>, kind: Request, expected: u64) {
                 result.trim().parse::<u64>().expect("verified payload"),
                 expected
             );
-            if matches!(kind, Request::Complete) {
+            if matches!(kind, Request::Interior) {
+                layout::check_interior_piece(worker.directory.path());
+            } else {
                 assert!(incoming);
                 layout::check_receiver(worker.directory.path());
                 // Even with an initial one-second quota, the full payload

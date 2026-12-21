@@ -112,7 +112,12 @@ inline int receive(std::filesystem::path const& directory, std::string_view purp
             std::cout << handle.status().total_payload_download << std::endl;
             return 0;
         }
-        if (encrypted && (piece ? handle.have_piece(target) : status.is_seeding)) {
+        // A second have_piece() call may observe a completion newer than
+        // the byte counter. Accept both facts only from the same readback.
+        bool const complete = piece
+            ? status.pieces.size() > static_cast<int>(target) && status.pieces[target]
+            : status.is_seeding;
+        if (encrypted && complete) {
             std::cout << status.total_payload_download << std::endl;
             return 0;
         }
