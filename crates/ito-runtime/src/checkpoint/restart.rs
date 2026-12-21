@@ -31,7 +31,9 @@ impl<S: CheckpointStore, R: DriverResolver<Driver: CheckpointDriver> + ?Sized>
     /// Grant a new execution of the *same* task, after the original
     /// process has exited. The live file locks must all be reacquired.
     /// Never retry an ambiguous create. Only a conclusive inventory can
-    /// return a replacement to Ready for a new attempt in that session.
+    /// return an unbound grant to Ready. The original session retries that
+    /// execution. A newer session must take a new generation and fresh pins,
+    /// even if the earlier grant never reached selection readback.
     /// Complete metadata discovery, drive pause and verify the inherited
     /// selection before calling [Self::recheck].
     pub fn restart<F: PayloadRoot>(
@@ -55,17 +57,16 @@ impl<S: CheckpointStore, R: DriverResolver<Driver: CheckpointDriver> + ?Sized>
         let _turn = permit.driver_turn(session.instance)?;
         let driver = resolve(self.drivers, session)?;
         let claim = Claim::held_by(&task);
-        let plan = if task.creation() == Creation::Ready && task.rechecking() {
-            let saved = self.store.candidates(self.history, &task)?;
+        let saved = if task.rechecking() {
+            self.store.candidates(self.history, &task)?
+        } else {
+            self.store
+                .checkpoint(self.history, &task)?
+                .ok_or(WorkerError::CheckpointMissing(task_id))?
+        };
+        let plan = if task.creation() == Creation::Ready && task.execution().session == session {
             plan_retry_restart(&task, claim, &saved, session)?
         } else {
-            let saved = if task.rechecking() {
-                self.store.candidates(self.history, &task)?
-            } else {
-                self.store
-                    .checkpoint(self.history, &task)?
-                    .ok_or(WorkerError::CheckpointMissing(task_id))?
-            };
             let fresh = self.store.next_execution(self.history)?;
             plan_restart(&task, claim, &saved, fresh, session)?
         };

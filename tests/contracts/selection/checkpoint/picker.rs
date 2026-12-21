@@ -23,6 +23,7 @@ pub(super) struct Picker<'a> {
     next: Cell<u32>,
     pub(super) submitted: RefCell<Vec<u32>>,
     pub(super) grants: Cell<u32>,
+    pub(super) lose_reply: Cell<bool>,
 }
 
 impl<'a> Picker<'a> {
@@ -47,6 +48,7 @@ impl<'a> Picker<'a> {
             next: Cell::default(),
             submitted: RefCell::default(),
             grants: Cell::default(),
+            lose_reply: Cell::default(),
         }
     }
 
@@ -155,6 +157,10 @@ impl ManagedDriver<WriteHandle> for Picker<'_> {
     ) -> CreateEvidence {
         assert_eq!(self.grants.replace(1), 0);
         assert_eq!(self.trial.snapshot().execution(), attempt.execution);
+        if self.lose_reply.replace(false) {
+            handle.close().expect("drop the unbound grant");
+            return CreateEvidence::OutcomeUnknown(attempt);
+        }
         self.trial
             .driver
             .create_files(attempt, download, manifest, handle)

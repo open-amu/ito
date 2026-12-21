@@ -88,3 +88,82 @@ pub(super) fn handoff(trial: &Trial, picker: &Picker<'_>) -> Binding {
     );
     fresh
 }
+
+#[test]
+fn a_proven_absent_grant_retries_locally_or_transfers_to_a_new_session() {
+    use ito_domain::{Creation, NonExecution, NonExecutionProof};
+    use ito_ports::delivery::CreateEvidence;
+
+    for replace_session in [false, true] {
+        let (mut trial, saved) = prepared();
+        let task_id = trial.snapshot().execution().task;
+        let second = trial.driver.session();
+        let third = Session {
+            epoch: InstanceEpoch::new(second.epoch.get() + 1).expect("next epoch"),
+            ..second
+        };
+        let driver = Picker::replacement(&trial, saved.selection(), "test/1");
+        driver.lose_reply.set(true);
+        let attempt = trial
+            .host
+            .checkpoints(&driver)
+            .restart(task_id, second, &trial.root)
+            .expect("lost reply");
+        let uncertain = trial.snapshot();
+        assert_eq!(uncertain.creation(), Creation::Uncertain(attempt.number));
+        for session in [second, third] {
+            let probe = Observer::for_session(&trial, session);
+            assert_eq!(
+                trial
+                    .host
+                    .checkpoints(&probe)
+                    .restart(task_id, session, &trial.root),
+                Err(WorkerError::Storage(StoreFailure::StalePlan))
+            );
+            assert_eq!(trial.snapshot(), uncertain);
+            assert_eq!(probe.calls(), 0);
+        }
+        let ready = trial.host.observe(
+            &uncertain,
+            CreateEvidence::NotApplied(NonExecution {
+                attempt,
+                proof: NonExecutionProof::CompleteInventory,
+            }),
+        );
+        assert_eq!(ready.creation(), Creation::Ready);
+        assert!(ready.rechecking());
+        trial.host.close();
+        trial.host = trial.db.reopen();
+        assert_eq!(trial.snapshot(), ready);
+        if replace_session {
+            trial.driver = Driver::with_writer(third, BindingId::new(11).expect("next writer"));
+        }
+        let driver = Picker::replacement(&trial, saved.selection(), "test/1");
+        let binding = handoff(&trial, &driver);
+        let delivered = binding.attempt;
+        if replace_session {
+            assert_eq!(delivered.execution.generation.get(), 3);
+            assert_ne!(delivered.execution.id, attempt.execution.id);
+            assert_eq!(delivered.number.get(), 1);
+        } else {
+            assert_eq!(delivered.execution, attempt.execution);
+            assert_eq!(delivered.number.get(), 2);
+        }
+        let host = &trial.host;
+        assert_eq!(
+            host.store.candidates(host.history, &trial.snapshot()),
+            Ok(saved.clone())
+        );
+        let mut worker = host.checkpoints(&driver);
+        for _ in 0..8 {
+            if worker.recheck(binding).expect("drive recheck") {
+                break;
+            }
+        }
+        assert!(!trial.snapshot().rechecking());
+        drop(worker);
+        trial.host.close();
+        trial.host = trial.db.reopen();
+        assert_eq!(trial.snapshot().execution(), delivered.execution);
+    }
+}
