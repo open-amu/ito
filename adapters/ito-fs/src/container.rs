@@ -4,7 +4,7 @@
 use std::{fs::File, sync::Arc};
 
 use ito_ports::{
-    files::{Artifact, FileId, Manifest, Payload},
+    files::{Artifact, FileId, FileKind, Manifest, Payload},
     store::StoreFailure,
 };
 use rustix::fs::OFlags;
@@ -37,6 +37,17 @@ pub(super) enum Access {
 pub(super) enum Member {
     Base(usize),
     Payload(FileId),
+}
+
+impl Member {
+    // Only selected payloads and declared boundary storage need a readable
+    // writer pin. Legacy base payloads stay append-only.
+    pub(super) fn supports_offsets(&self, kind: FileKind) -> bool {
+        match self {
+            Self::Base(_) => kind == FileKind::Boundary,
+            Self::Payload(_) => kind == FileKind::Payload,
+        }
+    }
 }
 
 impl From<usize> for Member {
@@ -139,6 +150,9 @@ impl Container {
     ) -> Result<File> {
         let flags = match access {
             Access::Read => OFlags::RDONLY,
+            // Linux applies O_APPEND even to pwrite. A positional descriptor
+            // must never carry it, including while serving legacy appends.
+            Access::Write if member.supports_offsets(artifact.target.kind) => OFlags::RDWR,
             Access::Write => OFlags::WRONLY | OFlags::APPEND,
         };
         let (parent, leaf) = resolve(&self.directory, &artifact.target, Parents::Existing)?;

@@ -3,6 +3,8 @@
 
 #[path = "payloads/identity.rs"]
 mod identity;
+#[path = "payloads/positioned.rs"]
+mod positioned;
 
 use std::{fs, path::PathBuf};
 

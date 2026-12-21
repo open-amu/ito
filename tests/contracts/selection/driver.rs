@@ -1,6 +1,9 @@
 //! A lost response can hide either installed priorities or a refusal.
 //! Only a successful change may replace the previous writer's handles.
 
+#[path = "driver/pieces.rs"]
+mod pieces;
+
 use ito_domain::{CreateAttempt, Download, Selection, Session};
 use ito_fs::{PayloadHandle, WriteHandle};
 use ito_ports::{

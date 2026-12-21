@@ -64,12 +64,14 @@ impl PayloadHandle {
         Ok(())
     }
 
-    pub(super) fn append(&mut self, file_id: FileId, bytes: &[u8]) -> Result<()> {
+    // This borrow cannot outlive the installed selection. Only its owner
+    // can use the pin, and detaching the selection requires exclusive access.
+    pub(super) fn selected(&mut self, file_id: FileId) -> Result<(&mut Pin<FileId>, &Container)> {
         let slot = self
             .files
             .binary_search_by_key(&file_id.get(), |file| file.member().get())
             .map_err(|_| StoreFailure::Unauthorized)?;
-        self.files[slot].append(&self.container, bytes)
+        Ok((&mut self.files[slot], &self.container))
     }
 
     /// Audit and flush every file and return the first failure before

@@ -65,12 +65,17 @@ fn validate(metadata: &std::fs::Metadata, device: u64) -> Result<()> {
 }
 
 pub(super) fn check_identity(file: &File, expected: Object) -> Result<()> {
+    verified_length(file, expected).map(drop)
+}
+
+// Reuse the descriptor identity check for the writer's EOF observation.
+pub(super) fn verified_length(file: &File, expected: Object) -> Result<u64> {
     let metadata = file.metadata().map_err(|_| StoreFailure::Unavailable)?;
     validate(&metadata, expected.device)?;
     if metadata.ino() != expected.inode {
         return Err(StoreFailure::Unauthorized);
     }
-    Ok(())
+    Ok(metadata.len())
 }
 
 pub(super) fn directory(parent: &File, name: &OsStr) -> Result<File> {

@@ -1,5 +1,5 @@
 //! A driver receives the entire verified group or no writable file at all.
-//! Failed appends may already have written bytes and must not be replayed.
+//! A failed write may already have changed bytes and must be reconciled.
 
 mod payload;
 
@@ -22,6 +22,11 @@ use crate::{
 /// One driver owns a private directory lock, a base group and at most one
 /// installed selection. Each group has up to MAX_TARGETS files. Drop cancels
 /// without reporting flush errors. Prefer explicit close on a normal stop.
+///
+/// Positioned operations check physical ownership and transfer a nonempty
+/// interval whose exclusive end fits in i64. The driver enforces logical
+/// lengths, tracks written coverage and verifies hashes. A successful read
+/// can include zeros from a sparse hole and grants no access to clients.
 #[must_use]
 pub struct WriteHandle {
     files: Vec<Pin>,
@@ -60,6 +65,26 @@ impl WriteHandle {
             .append(&self.container, bytes)
     }
 
+    /// Read exactly from a boundary file by its base manifest ordinal.
+    /// Failure clears the whole buffer, including any partial read. Check
+    /// coverage and identity before retrying a short read (Unavailable).
+    pub fn read_boundary_at(&mut self, index: usize, offset: u64, bytes: &mut [u8]) -> Result<()> {
+        self.files
+            .get_mut(index)
+            .ok_or(StoreFailure::OutOfRange)
+            .and_then(|file| file.read_at(&self.container, offset, bytes))
+            .inspect_err(|_| bytes.fill(0))
+    }
+
+    /// Write exactly to a boundary file by its base manifest ordinal.
+    /// On OutcomeUnknown, invalidate coverage and verify before retrying.
+    pub fn write_boundary_at(&mut self, index: usize, offset: u64, bytes: &[u8]) -> Result<()> {
+        self.files
+            .get_mut(index)
+            .ok_or(StoreFailure::OutOfRange)?
+            .write_at(&self.container, offset, bytes)
+    }
+
     /// Consume the selection authorized for this writer under its existing
     /// directory lock. Stop payload I/O before switching. A failure retires
     /// the old pins and leaves the payload barrier closed. Inspect before
@@ -87,13 +112,39 @@ impl WriteHandle {
         self.payloads.take().map_or(Ok(()), PayloadHandle::close)
     }
 
-    /// Append only to an installed file ID after confirming the selection.
-    /// As for [Self::write_all], inspect uncertain writes before retrying.
-    pub fn write_payload(&mut self, file_id: FileId, bytes: &[u8]) -> Result<()> {
+    fn selected(&mut self, file_id: FileId) -> Result<(&mut Pin<FileId>, &Container)> {
         self.payloads
             .as_mut()
             .ok_or(StoreFailure::Unauthorized)?
-            .append(file_id, bytes)
+            .selected(file_id)
+    }
+
+    /// Append only to an installed file ID after confirming the selection.
+    /// As for [Self::write_all], inspect uncertain writes before retrying.
+    pub fn write_payload(&mut self, file_id: FileId, bytes: &[u8]) -> Result<()> {
+        let (file, container) = self.selected(file_id)?;
+        file.append(container, bytes)
+    }
+
+    /// Read exactly from a currently installed payload at a file-relative
+    /// offset. Failure clears the whole buffer. Recheck coverage and identity
+    /// before retrying a short read (Unavailable).
+    pub fn read_payload_at(
+        &mut self,
+        file_id: FileId,
+        offset: u64,
+        bytes: &mut [u8],
+    ) -> Result<()> {
+        self.selected(file_id)
+            .and_then(|(file, container)| file.read_at(container, offset, bytes))
+            .inspect_err(|_| bytes.fill(0))
+    }
+
+    /// Write exactly to a currently installed payload at a file-relative
+    /// offset. On OutcomeUnknown, invalidate coverage and verify before retrying.
+    pub fn write_payload_at(&mut self, file_id: FileId, offset: u64, bytes: &[u8]) -> Result<()> {
+        let (file, container) = self.selected(file_id)?;
+        file.write_at(container, offset, bytes)
     }
 
     /// Flush and audit every member, even after a failure. Report the first
