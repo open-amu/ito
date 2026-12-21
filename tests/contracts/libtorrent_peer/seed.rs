@@ -1,5 +1,5 @@
-//! The peer lives in a separate process and directory. It may disclose only
-//! a loopback port and exact topics, never paths or metainfo to the client.
+//! A separate seed process reports one loopback port and payload counter
+//! per listener. Only exact topics cross the metadata boundary.
 
 use super::{layout::Format, poll};
 use std::{
@@ -23,7 +23,7 @@ pub(super) enum Availability {
     SecureFull,
 }
 
-pub(super) struct Seed {
+pub(super) struct Seed<const N: usize = 1> {
     child: Child,
     replies: Receiver<String>,
     reader: Option<JoinHandle<()>>,
@@ -32,19 +32,48 @@ pub(super) struct Seed {
 
 impl Seed {
     pub(super) fn launch(format: Format, availability: Availability) -> (Self, u16, String) {
+        let mode = match availability {
+            Availability::Full => "magnet",
+            Availability::Gated => "gated",
+            Availability::SecureA => "secure-a",
+            Availability::SecureB => "secure-b",
+            Availability::SecureFull => "secure-full",
+        };
+        let (seed, [port], magnet) = Self::spawn(format, mode);
+        (seed, port, magnet)
+    }
+
+    pub(super) fn uploaded(&mut self) -> u64 {
+        let [bytes] = self.uploads();
+        bytes
+    }
+
+    pub(super) fn publish_remaining(&mut self) {
+        self.child
+            .stdin
+            .as_mut()
+            .expect("seed control")
+            .write_all(b"complete\n")
+            .expect("let the seed recheck all pieces");
+        assert_eq!(self.reply(), "complete");
+    }
+}
+
+impl Seed<8> {
+    pub(super) fn burst() -> (Self, [u16; 8], String) {
+        Self::spawn(Format::V1, "burst")
+    }
+}
+
+impl<const N: usize> Seed<N> {
+    fn spawn(format: Format, mode: &str) -> (Self, [u16; N], String) {
         let path = std::env::var_os("ITO_LT_SEED").expect("run via tools/check.sh native");
         let data = tempfile::tempdir().expect("seed directory");
         let mut child = Command::new(path)
             .current_dir(data.path())
             .arg(data.path())
             .arg(format.argument())
-            .arg(match availability {
-                Availability::Full => "magnet",
-                Availability::Gated => "gated",
-                Availability::SecureA => "secure-a",
-                Availability::SecureB => "secure-b",
-                Availability::SecureFull => "secure-full",
-            })
+            .arg(mode)
             .stdin(Stdio::piped())
             .stdout(Stdio::piped())
             .spawn()
@@ -65,10 +94,10 @@ impl Seed {
             reader: Some(reader),
             _data: data,
         };
-        let port = seed.reply().parse().expect("TCP port");
+        let ports = seed.numbers();
         let magnet = seed.reply();
         format.check_topics(&magnet);
-        (seed, port, magnet)
+        (seed, ports, magnet)
     }
 
     fn reply(&self) -> String {
@@ -77,24 +106,31 @@ impl Seed {
             .expect("seed readiness")
     }
 
-    pub(super) fn uploaded(&mut self) -> u64 {
+    fn numbers<T: std::str::FromStr>(&self) -> [T; N]
+    where
+        T::Err: std::fmt::Debug,
+    {
+        let reply = self.reply();
+        let mut fields = reply.split_ascii_whitespace();
+        let values = std::array::from_fn(|_| {
+            fields
+                .next()
+                .expect("one field per listener")
+                .parse()
+                .expect("numeric reply")
+        });
+        assert_eq!(fields.next(), None, "unadvertised listener");
+        values
+    }
+
+    pub(super) fn uploads(&mut self) -> [u64; N] {
         self.child
             .stdin
             .as_mut()
             .expect("seed control")
             .write_all(b"uploaded\n")
             .expect("query payload upload");
-        self.reply().parse().expect("payload counter")
-    }
-
-    pub(super) fn publish_remaining(&mut self) {
-        self.child
-            .stdin
-            .as_mut()
-            .expect("seed control")
-            .write_all(b"complete\n")
-            .expect("let the seed recheck all pieces");
-        assert_eq!(self.reply(), "complete");
+        self.numbers()
     }
 
     pub(super) fn close(mut self) {
@@ -104,7 +140,7 @@ impl Seed {
     }
 }
 
-impl Drop for Seed {
+impl<const N: usize> Drop for Seed<N> {
     fn drop(&mut self) {
         // An assertion failure or timeout must not leave a listener behind.
         ito_contracts::crash::reap(&mut self.child);

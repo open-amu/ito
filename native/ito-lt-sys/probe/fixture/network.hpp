@@ -1,4 +1,4 @@
-// A swarm has exactly one passive seed and one explicit outbound client.
+// Seed sessions listen passively. Clients dial explicit loopback endpoints.
 #pragma once
 
 #include <libtorrent/session_params.hpp>

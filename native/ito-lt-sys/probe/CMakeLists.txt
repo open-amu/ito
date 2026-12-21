@@ -24,7 +24,7 @@ add_dependencies(ito_lt_checks probe_scale probe_disk_tests)
 
 add_library(probe_fixture STATIC fixture/layout.cpp fixture/network.cpp)
 target_link_libraries(probe_fixture PUBLIC torrent-rasterbar)
-add_executable(probe_seed fixture/seed.cpp)
+add_executable(probe_seed fixture/seed.cpp throughput/sample.cpp)
 target_link_libraries(probe_seed PRIVATE probe_fixture)
 add_executable(probe_client client/main.cpp client/alerts.cpp client/session.cpp
                client/selection.cpp client/pieces.cpp client/stop.cpp)
