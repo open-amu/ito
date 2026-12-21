@@ -2,7 +2,6 @@
 
 mod control;
 mod create;
-mod error;
 mod intent;
 mod outcome;
 mod phase;
@@ -13,12 +12,11 @@ mod writers;
 
 use crate::{
     Attempt, ControlVersion, Execution, ExecutionId, Generation, OutputId, Revision, Session,
-    SourceId, TaskId,
+    SourceId, TaskId, TransitionError,
 };
 
 pub use control::ControlEffect;
 pub use create::{BindingAction, Creation};
-pub use error::TransitionError;
 pub use outcome::{CreateOutcome, CreateRejection, NonExecution, NonExecutionProof};
 use phase::Phase;
 pub use quarantine::QuarantineAction;

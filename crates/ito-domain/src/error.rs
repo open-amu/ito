@@ -1,4 +1,4 @@
-//! Rejected transitions leave the original task and its version tokens intact.
+//! Domain errors distinguish invalid inputs, stale observations and exhausted counters.
 
 use core::fmt;
 
@@ -28,7 +28,21 @@ pub enum TransitionError {
     NotReady,
     /// A delivery number was reused or evidence names the wrong attempt.
     UnexpectedAttempt,
-    /// A new revision or control version cannot be represented.
+    /// Reject malformed or ambiguous content layouts before assigning any files.
+    InvalidManifest,
+    /// Reload the immutable manifest and obtain a new selection.
+    ManifestChanged,
+    /// Supply a nonempty set of distinct payload identities.
+    InvalidSelection,
+    /// Read the latest selection before proposing another change.
+    SelectionConflict,
+    /// Keep the payload barrier closed and inspect the effective priorities.
+    UnconfirmedSelection,
+    /// Correct the byte request before retrying.
+    InvalidRange,
+    /// Reduce the requested range or reject the unrepresentable layout.
+    RangeOverflow,
+    /// A new revision, control or selection version cannot be represented.
     VersionExhausted,
 }
 
@@ -48,7 +62,14 @@ impl fmt::Display for TransitionError {
             Self::InvalidIntentHistory => f.write_str("inconsistent intent history"),
             Self::NotReady => f.write_str("create is ineligible for delivery"),
             Self::UnexpectedAttempt => f.write_str("unexpected create attempt"),
-            Self::VersionExhausted => f.write_str("task version exhausted"),
+            Self::InvalidManifest => f.write_str("invalid content manifest"),
+            Self::ManifestChanged => f.write_str("content manifest changed"),
+            Self::InvalidSelection => f.write_str("invalid file selection"),
+            Self::SelectionConflict => f.write_str("selection version conflict"),
+            Self::UnconfirmedSelection => f.write_str("selection not confirmed"),
+            Self::InvalidRange => f.write_str("invalid byte range"),
+            Self::RangeOverflow => f.write_str("range overflow"),
+            Self::VersionExhausted => f.write_str("version exhausted"),
         }
     }
 }

@@ -1,0 +1,129 @@
+//! Only identities in the current content manifest may enter a selection.
+//! A requested selection still needs a correlated priority readback.
+
+mod confirmation;
+mod version;
+
+use alloc::{sync::Arc, vec, vec::Vec};
+
+use crate::{FileId, FileManifest, ManifestId, TransitionError};
+pub use confirmation::{Completion, ConfirmedSelection};
+pub use version::SelectionVersion;
+
+/// Immutable requested payload set in canonical file identity order.
+///
+/// ```
+/// use ito_domain::Selection;
+/// fn count(selection: &Selection) -> usize { selection.files().len() }
+/// ```
+///
+/// ```compile_fail
+/// use ito_domain::Selection;
+/// fn count(selection: &Selection) -> usize { selection.files().len() }
+/// fn forge(selection: &mut Selection) { selection.files = selection.files().into(); }
+/// ```
+#[derive(Clone, Debug, Eq, PartialEq)]
+pub struct Selection {
+    manifest: FileManifest,
+    selection_version: SelectionVersion,
+    files: Arc<[FileId]>,
+}
+
+impl Selection {
+    /// Resolve an initial user choice against the observed manifest. No
+    /// selection represents the metadata-only stage. Empty sets are invalid.
+    pub fn new(
+        manifest: &FileManifest,
+        manifest_id: ManifestId,
+        files: &[FileId],
+    ) -> Result<Self, TransitionError> {
+        if manifest.manifest_id() != manifest_id {
+            return Err(TransitionError::ManifestChanged);
+        }
+        Ok(Self {
+            manifest: manifest.clone(),
+            selection_version: SelectionVersion::INITIAL,
+            files: canonical(manifest, files)?,
+        })
+    }
+
+    /// Replace a whole set atomically. Reordering the same files does not
+    /// change the version. A changed manifest requires user reconfirmation.
+    pub fn replace(
+        &self,
+        manifest_id: ManifestId,
+        expected: SelectionVersion,
+        files: &[FileId],
+    ) -> Result<Self, TransitionError> {
+        self.check_request(manifest_id, expected)?;
+        let files = canonical(&self.manifest, files)?;
+        if files == self.files {
+            return Ok(self.clone());
+        }
+        Ok(Self {
+            manifest: self.manifest.clone(),
+            selection_version: expected.next()?,
+            files,
+        })
+    }
+
+    /// Content identity to correlate with the backend observation.
+    pub fn manifest_id(&self) -> ManifestId {
+        self.manifest.manifest_id()
+    }
+
+    /// Changes only when the requested file set changes.
+    pub const fn selection_version(&self) -> SelectionVersion {
+        self.selection_version
+    }
+
+    /// Stable identities, independent of the driver's slot order.
+    pub fn files(&self) -> &[FileId] {
+        &self.files
+    }
+
+    /// Resolve against the *current* mapping, even if the host accidentally
+    /// reused an identity. Padding and unselected payloads always remain off.
+    pub fn priorities(&self, current: &FileManifest) -> Result<Vec<bool>, TransitionError> {
+        if current != &self.manifest {
+            return Err(TransitionError::ManifestChanged);
+        }
+        let mut enabled = vec![false; current.slot_count()];
+        for &file_id in self.files() {
+            enabled[current.file(file_id)?.driver_index()] = true;
+        }
+        Ok(enabled)
+    }
+
+    fn check_request(
+        &self,
+        manifest_id: ManifestId,
+        expected: SelectionVersion,
+    ) -> Result<(), TransitionError> {
+        if self.manifest_id() != manifest_id {
+            return Err(TransitionError::ManifestChanged);
+        }
+        if self.selection_version != expected {
+            return Err(TransitionError::SelectionConflict);
+        }
+        Ok(())
+    }
+}
+
+fn canonical(manifest: &FileManifest, files: &[FileId]) -> Result<Arc<[FileId]>, TransitionError> {
+    if files.is_empty() || files.len() > manifest.slot_count() {
+        return Err(TransitionError::InvalidSelection);
+    }
+    let mut ordered = files.to_vec();
+    ordered.sort_unstable_by_key(|file_id| file_id.get());
+    if ordered.windows(2).any(|pair| pair[0] == pair[1]) {
+        return Err(TransitionError::InvalidSelection);
+    }
+    for &file_id in &ordered {
+        manifest.file(file_id)?;
+    }
+    Ok(ordered.into())
+}
+
+#[cfg(test)]
+mod tests;

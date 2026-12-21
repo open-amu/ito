@@ -26,18 +26,26 @@
 
 extern crate alloc;
 
+mod error;
 mod execution;
 mod id;
+mod manifest;
+mod range;
+mod selection;
 mod task;
 mod version;
 
+pub use error::TransitionError;
 pub use execution::{Binding, CreateAttempt, Execution, Session};
 pub use id::{
-    Attempt, BindingId, ExecutionId, Generation, InstanceEpoch, InstanceId, OutputId,
-    RejectionCode, RequestId, SourceId, TaskId,
+    Attempt, BindingId, ExecutionId, FileId, Generation, InstanceEpoch, InstanceId, ManifestId,
+    OutputId, RejectionCode, RequestId, SourceId, TaskId,
 };
+pub use manifest::{FileManifest, FileSpan, LayoutEntry};
+pub use range::{ByteRange, PieceMap, PieceSlice};
+pub use selection::{Completion, ConfirmedSelection, Selection, SelectionVersion};
 pub use task::{
     BindingAction, ControlEffect, CreateOutcome, CreateRejection, Creation, Desired, Download,
-    NonExecution, NonExecutionProof, QuarantineAction, Removal, Task, TransitionError, Writers,
+    NonExecution, NonExecutionProof, QuarantineAction, Removal, Task, Writers,
 };
 pub use version::{ControlVersion, Revision};

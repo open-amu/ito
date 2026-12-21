@@ -34,6 +34,10 @@ identifiers! {
     RequestId,
     /// Reference to an immutable, authorized source version.
     SourceId,
+    /// Immutable source, name and layout mapping assigned by the host.
+    ManifestId,
+    /// Stable payload identity scoped to its manifest, never a driver index.
+    FileId,
     /// Reference to a managed container, never an arbitrary filesystem path.
     OutputId,
     /// Identity of one execution that may own the output.
