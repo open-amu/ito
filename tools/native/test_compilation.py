@@ -9,9 +9,12 @@ from compilation import check_flags
 BOOST = Path("/tmp/include path").resolve()
 FLAGS = (
     "c++ -DTORRENT_NO_DEPRECATE -DTORRENT_DISABLE_DHT -DTORRENT_DISABLE_ENCRYPTION "
-    "-DTORRENT_DISABLE_LOGGING -DTORRENT_DISABLE_MUTABLE_TORRENTS -DTORRENT_USE_I2P=0 "
+    "-DTORRENT_DISABLE_MUTABLE_TORRENTS -DTORRENT_USE_I2P=0 "
     f"-fexceptions -isystem {shlex.quote(str(BOOST))}"
 )
+
+
+ASSERTIONS = "-DTORRENT_USE_ASSERTS=1 -DTORRENT_USE_INVARIANT_CHECKS=1"
 
 
 class CompileTests(unittest.TestCase):
@@ -22,6 +25,9 @@ class CompileTests(unittest.TestCase):
 
     def test_no_extra_dependencies_or_changed_features_can_enter_the_build(self):
         for altered in (
+            FLAGS + " -DTORRENT_DISABLE_LOGGING",
+            FLAGS + " -DTORRENT_DISABLE_LOGGING=1",
+            FLAGS + " " + ASSERTIONS,
             FLAGS + " -DTORRENT_USE_OPENSSL=1",
             FLAGS + " -DTORRENT_LINKING_SHARED",
             FLAGS + " -DTORRENT_DISABLE_EXTENSIONS",
@@ -32,10 +38,19 @@ class CompileTests(unittest.TestCase):
             with self.subTest(altered=altered), self.assertRaises(ValueError):
                 check_flags(altered, BOOST, "", cpp=True)
 
+    def test_every_sanitized_cpp_unit_requires_assertions_and_invariant_checks(self):
+        flags = FLAGS + " -fsanitize=address -fno-sanitize-recover=all "
+        for altered in ("", *ASSERTIONS.split(), ASSERTIONS.replace("=1", "=0"),
+                        ASSERTIONS + " -DTORRENT_USE_ASSERTS=0", ASSERTIONS + " -UTORRENT_USE_ASSERTS"):
+            with self.subTest(altered=altered), self.assertRaises(ValueError):
+                check_flags(flags + altered, BOOST, "address", cpp=True)
+
     def test_each_translation_unit_must_match_the_requested_sanitizer(self):
         for cpp in (True, False):
             for kind in ("address", "undefined"):
                 valid = FLAGS + f" -fsanitize={kind} -fno-sanitize-recover=all"
+                if cpp:
+                    valid += " " + ASSERTIONS
                 check_flags(valid, BOOST, kind, cpp=cpp)
                 with self.assertRaises(ValueError):
                     check_flags(valid, BOOST, "", cpp=cpp)

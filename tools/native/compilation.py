@@ -8,15 +8,16 @@ from sources import BRIDGE, CACHE, ROOT, load, require
 
 REQUIRED = {
     "-DTORRENT_NO_DEPRECATE", "-DTORRENT_DISABLE_DHT", "-DTORRENT_DISABLE_ENCRYPTION",
-    "-DTORRENT_DISABLE_LOGGING", "-DTORRENT_DISABLE_MUTABLE_TORRENTS",
+    "-DTORRENT_DISABLE_MUTABLE_TORRENTS",
     "-DTORRENT_USE_I2P=0", "-fexceptions",
 }
 FORBIDDEN = {
     "-DTORRENT_USE_OPENSSL", "-DTORRENT_USE_LIBCRYPTO", "-DTORRENT_USE_GNUTLS",
     "-DTORRENT_USE_LIBGCRYPT", "-DTORRENT_DISABLE_EXTENSIONS",
     "-DTORRENT_DISABLE_STREAMING", "-DTORRENT_BUILDING_SHARED", "-DTORRENT_LINKING_SHARED",
-    "-fno-exceptions",
+    "-DTORRENT_DISABLE_LOGGING", "-fno-exceptions",
 }
+CHECKS = {"TORRENT_USE_ASSERTS", "TORRENT_USE_INVARIANT_CHECKS"}
 
 
 def check_flags(command: str, boost: Path, sanitizer: str, *, cpp: bool) -> None:
@@ -27,6 +28,10 @@ def check_flags(command: str, boost: Path, sanitizer: str, *, cpp: bool) -> None
     if sanitizer:
         require("-fno-sanitize-recover=all" in flags, "sanitizer failures must be fatal")
     if cpp:
+        configured = [flag for flag in flags if flag.startswith(("-D", "-U"))
+                      and flag[2:].split("=", 1)[0] in CHECKS]
+        expected_checks = [f"-D{name}=1" for name in CHECKS] if sanitizer else []
+        require(sorted(configured) == sorted(expected_checks), "incorrect upstream checks")
         require(REQUIRED.issubset(flags) and not FORBIDDEN.intersection(
             flag.split("=", 1)[0] for flag in flags), "unexpected libtorrent features")
         includes = [Path(arg).resolve() for key, arg in zip(flags, flags[1:]) if key == "-isystem"]

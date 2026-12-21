@@ -20,23 +20,30 @@ foreach(package IN ITEMS OpenSSL GnuTLS LibGcrypt)
     set(CMAKE_DISABLE_FIND_PACKAGE_${package} ON)
 endforeach()
 foreach(feature IN ITEMS BUILD_SHARED_LIBS static_runtime deprecated-functions dht i2p
-        logging encryption gnutls mutable-torrents developer-options python-bindings
+        encryption gnutls mutable-torrents python-bindings
         python-egg-info python-install-system-dir build_tests build_examples build_tools)
     set(${feature} OFF CACHE BOOL "Ito native configuration" FORCE)
 endforeach()
-foreach(feature IN ITEMS exceptions extensions streaming)
+# Logging affects the C++ interface. Sessions choose diagnostic categories via
+# alert_mask, so collecting extra evidence never requires a different binary.
+foreach(feature IN ITEMS exceptions extensions streaming logging)
     set(${feature} ON CACHE BOOL "Ito native configuration" FORCE)
 endforeach()
 
+set(checks off)
 if(ITO_SANITIZER)
     if(NOT CMAKE_SYSTEM_NAME STREQUAL "Linux" OR NOT CMAKE_CXX_COMPILER_ID STREQUAL "GNU"
        OR NOT ITO_SANITIZER MATCHES "^(address|undefined)$")
         message(FATAL_ERROR "Sanitizers require Linux GCC and address or undefined")
     endif()
+    set(checks on)
     add_compile_options(-fsanitize=${ITO_SANITIZER} -fno-omit-frame-pointer
                         -fno-sanitize-recover=all -O1)
     add_link_options(-fsanitize=${ITO_SANITIZER})
 endif()
+set(developer-options ${checks} CACHE BOOL "Expose upstream checks" FORCE)
+set(asserts ${checks} CACHE STRING "Keep upstream assertions in sanitized builds" FORCE)
+set(invariant-checks ${checks} CACHE STRING "Check invariants in sanitized builds" FORCE)
 
 add_subdirectory(vendor/libtorrent EXCLUDE_FROM_ALL)
 get_target_property(upstream_version torrent-rasterbar VERSION)
