@@ -1,7 +1,7 @@
 // Exercise raw caller memory, generation separation and recovery from an
 // actual lost priority notification without relying on thread scheduling.
-#include "ito_lt.h"
-#include "session/check.hpp"
+#include "torrent/recheck.hpp"
+#include "torrent/loopback.hpp"
 #include <array>
 #include <chrono>
 #include <cstddef>
@@ -9,34 +9,10 @@
 #include <string>
 #include <thread>
 
-namespace {
-using contract::verify;
-using Block = std::array<uint8_t, ITO_LT_BLOCK>;
+namespace contract::torrent {
 static_assert(sizeof(ito_lt_request) == 24 && offsetof(ito_lt_request, kind) == 16);
 static_assert(sizeof(ito_lt_file) == 16 && offsetof(ito_lt_file, enabled) == 12);
 static_assert(sizeof(ito_lt_snapshot) == 48 && offsetof(ito_lt_snapshot, ingest) == 40);
-
-uint64_t open_session(uint32_t limit)
-{
-    uint64_t current = 0;
-    verify(ito_lt_torrent_open(limit, &current) == ITO_LT_OK && current, "open failed");
-    return current;
-}
-
-// A single v1 piece containing the three bytes "abc". The tracker and URL
-// seed must be stripped before admission. The fixture never needs a path.
-std::string metadata()
-{
-    return "d8:announce16:http://127.0.0.14:infod6:lengthi3e4:name1:x12:piece lengthi16384e"
-           "6:pieces20:\xa9\x99\x3e\x36\x47\x06\x81\x6a\xba\x3e\x25\x71\x78\x50\xc2\x6c"
-           "\x9c\xd0\xd8\x9d" "e8:url-list16:http://127.0.0.1e";
-}
-
-uint32_t load(uint64_t current, std::string const& content)
-{
-    return ito_lt_torrent_load(current, reinterpret_cast<uint8_t const*>(content.data()),
-                               static_cast<uint32_t>(content.size()));
-}
 
 void validate_inputs()
 {
@@ -121,61 +97,6 @@ void validate_disk_outputs()
            && ito_lt_torrent_complete(current, 1, 1, nullptr, 0) == ITO_LT_STALE,
            "invented disk reply accepted");
     verify(ito_lt_torrent_close(current) == ITO_LT_OK, "empty shutdown failed");
-}
-
-struct Host {
-    Block disk{};
-    unsigned writes = 0;
-    unsigned reads = 0;
-    unsigned clears = 0;
-    unsigned flushes = 0;
-
-    void complete(uint64_t current, ito_lt_request request, Block const& scratch)
-    {
-        bool const read = request.kind == ITO_LT_READ;
-        verify(!request.offset && request.length == (request.kind == ITO_LT_FLUSH ? 0u : 3u),
-               "wrong disk mapping");
-        if (request.kind == ITO_LT_WRITE) {
-            disk = scratch;
-            ++writes;
-        } else if (read) {
-            verify(writes > clears, "read of unwritten data");
-            ++reads;
-        } else if (request.kind == ITO_LT_CLEAR) {
-            disk.fill(0);
-            ++clears;
-        } else {
-            verify(request.kind == ITO_LT_FLUSH, "unknown disk request");
-            ++flushes;
-        }
-        auto const ticket = request.ticket;
-        verify(ito_lt_torrent_complete(current, ticket, 1, disk.data(), 1) == ITO_LT_INVALID
-               && ito_lt_torrent_complete(current, ticket, 1, read ? disk.data() : nullptr,
-                                          read ? 3 : 0) == ITO_LT_OK
-               && ito_lt_torrent_complete(current, ticket, 1, nullptr, 0) == ITO_LT_STALE,
-               "malformed or replayed completion advanced the disk");
-    }
-};
-
-ito_lt_snapshot inspect(uint64_t current, ito_lt_file& slot, Host* host = nullptr)
-{
-    Block scratch{};
-    ito_lt_request request{};
-    verify(ito_lt_torrent_poll(current, &request, scratch.data(), scratch.size()) == ITO_LT_OK,
-           "disk poll failed");
-    // An all-disabled torrent can be considered finished on initial check.
-    // Its flush is real work even before a user selection exists.
-    if (request.ticket && host) host->complete(current, request, scratch);
-    else if (request.ticket)
-        verify(request.kind == ITO_LT_FLUSH
-               && ito_lt_torrent_complete(current, request.ticket, 1, nullptr, 0) == ITO_LT_OK,
-               "payload before authorization");
-    ito_lt_snapshot snapshot{};
-    verify(ito_lt_torrent_inspect(current, &snapshot, &slot, 1) == ITO_LT_OK
-           && !snapshot.payload_bytes && !snapshot.reserved && snapshot.file_count == 1
-           && snapshot.piece_length == ITO_LT_BLOCK && slot.bytes == 3 && !slot.padding,
-           "bad snapshot");
-    return snapshot;
 }
 
 void failed_piece_requires_a_completed_clear()
@@ -263,11 +184,17 @@ void loss_requires_survey()
 
 int main()
 try {
-    verify(ito_lt_abi_version() == 3 && ito_lt_library_version() == 20016, "native handshake");
+    using namespace contract::torrent;
+    using contract::verify;
+    verify(ito_lt_abi_version() == 4 && ito_lt_library_version() == 20016, "native handshake");
     validate_inputs();
     validate_disk_outputs();
+    a_single_outbound_tcp_peer_is_the_only_network_capability();
+    only_exact_topics_can_authorize_metadata();
     loss_requires_survey();
     failed_piece_requires_a_completed_clear();
+    reset_withdraws_old_have_and_rechecks_at_most_one_copy();
+    an_empty_picker_cannot_become_a_recheck_source();
     return 0;
 } catch (std::exception const& error) {
     std::cerr << error.what() << '\n';

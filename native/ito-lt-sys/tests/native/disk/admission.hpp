@@ -75,6 +75,32 @@ inline void priorities_must_describe_every_slot_and_exclude_padding()
     }
 }
 
+inline void a_reset_authorizes_exactly_one_empty_picker()
+{
+    Fixture f;
+    verify(f.host.checked() && f.host.reset() && !f.host.checked() && !f.host.reset(),
+           "reset grant was reused");
+    f.disk->async_check_files(f.storage, nullptr, {}, [](auto status, auto const& error) {
+        verify(!error && status == lt::status_t::no_error, "explicit reset rejected");
+    });
+    f.next();
+    verify(f.host.checked(), "empty picker did not finish");
+    f.disk->async_check_files(f.storage, nullptr, {}, [](auto status, auto const& error) {
+        verify(error && status == lt::status_t::fatal_disk_error, "unsolicited reset accepted");
+    });
+    f.next();
+    verify(f.host.failed(), "ungranted reset not observable");
+
+    Fixture other;
+    lt::add_torrent_params resume;
+    verify(other.host.reset(), "empty request not accepted");
+    other.disk->async_check_files(other.storage, &resume, {}, [](auto status, auto const& error) {
+        verify(error && status == lt::status_t::fatal_disk_error, "resume data entered reset");
+    });
+    other.next();
+    verify(other.host.failed(), "unexpected reset data not observable");
+}
+
 inline void path_mutations_are_denied_without_consulting_the_host()
 {
     Fixture f;

@@ -11,10 +11,12 @@ _Static_assert(sizeof(ito_lt_batch) == 16, "batch size");
 _Static_assert(offsetof(ito_lt_batch, loss_epoch) == 0, "loss epoch offset");
 _Static_assert(offsetof(ito_lt_batch, count) == 8, "count offset");
 _Static_assert(offsetof(ito_lt_batch, more) == 12, "more offset");
+_Static_assert(sizeof(ito_lt_snapshot) == 48, "snapshot size");
+_Static_assert(offsetof(ito_lt_snapshot, transferring) == 44, "network gate offset");
 
 int main(void)
 {
-    if (ito_lt_abi_version() != 3) return 1;
+    if (ito_lt_abi_version() != 4) return 1;
     if (ito_lt_library_version() != 20016) return 2;
     uint64_t session = 0;
     if (ito_lt_session_open(64, &session) != ITO_LT_OK || !session) return 3;

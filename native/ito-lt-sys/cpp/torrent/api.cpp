@@ -52,6 +52,47 @@ try {
     return ITO_LT_FAILED;
 }
 
+extern "C" uint32_t ito_lt_torrent_open_loopback(uint32_t queue_limit, uint32_t port,
+                                                 uint64_t* session) noexcept
+try {
+    if (!aligned(session) || !queue_limit || queue_limit > ITO_LT_MAX_QUEUE
+        || !port || port > UINT16_MAX) return ITO_LT_INVALID;
+    if (!ito_lt_library_version()) return ITO_LT_FAILED;
+    return torrents().open(queue_limit, *session, static_cast<uint16_t>(port));
+} catch (...) {
+    return ITO_LT_FAILED;
+}
+
+extern "C" uint32_t ito_lt_torrent_load_magnet(uint64_t session, uint8_t const* magnet,
+                                               uint32_t length) noexcept
+{
+    if (!magnet || !length || length > ITO_LT_MAX_MAGNET) return ITO_LT_INVALID;
+    return call(session, [&](Owner& current) { return current.magnet(magnet, length); });
+}
+
+extern "C" uint32_t ito_lt_torrent_start(uint64_t session) noexcept
+{
+    return call(session, [](Owner& current) { return current.start(); });
+}
+
+extern "C" uint32_t ito_lt_torrent_paused(uint64_t session, uint32_t* paused) noexcept
+{
+    if (!aligned(paused)) return ITO_LT_INVALID;
+    return call(session, [&](Owner& current) { return current.paused(*paused); });
+}
+
+extern "C" uint32_t ito_lt_torrent_reset(uint64_t session) noexcept
+{
+    return call(session, [](Owner& current) { return current.reset(); });
+}
+
+extern "C" uint32_t ito_lt_torrent_recheck(uint64_t session, uint32_t piece,
+                                          uint8_t const* data, uint32_t length) noexcept
+{
+    if (!data || !length || length > ITO_LT_MAX_PIECE) return ITO_LT_INVALID;
+    return call(session, [&](Owner& current) { return current.piece(piece, data, length, true); });
+}
+
 extern "C" uint32_t ito_lt_torrent_load(uint64_t session, uint8_t const* meta, uint32_t length) noexcept
 {
     if (!meta || !length || length > ITO_LT_MAX_META) return ITO_LT_INVALID;

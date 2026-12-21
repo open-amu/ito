@@ -3,6 +3,7 @@
 #include "disk/hash.hpp"
 #include "disk/lifecycle.hpp"
 #include "disk/admission.hpp"
+#include "disk/backpressure.hpp"
 #include "disk/layout.hpp"
 #include <cstddef>
 #include <iostream>
@@ -100,8 +101,10 @@ int main() try
     a_failed_clear_never_publishes_a_retry_credential();
     close_and_detach_revoke_unanswered_tickets_and_retire_every_callback();
     queue_budget_counts_callbacks_and_preserves_fences();
+    the_ninth_queued_write_throttles_and_wakes_exactly_once();
     a_session_cannot_acquire_two_storage_owners();
     only_fresh_unlinked_storage_can_enter_the_checked_phase();
+    a_reset_authorizes_exactly_one_empty_picker();
     priorities_must_describe_every_slot_and_exclude_padding();
     path_mutations_are_denied_without_consulting_the_host();
 } catch (std::exception const& error) {

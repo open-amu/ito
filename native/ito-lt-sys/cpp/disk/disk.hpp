@@ -23,6 +23,7 @@ public:
     bool detached() const;
     bool failed() const;
     bool checked() const;
+    bool reset();
     uint64_t clear_epoch() const;
 
     // Exactly one outstanding ticket per session. Only a successful poll

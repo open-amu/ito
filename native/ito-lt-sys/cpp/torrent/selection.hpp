@@ -12,14 +12,18 @@ namespace ito::native::torrent {
 using Priorities = std::vector<lt::download_priority_t>;
 
 class Selection {
-    enum class Proof : uint32_t { absent, pending, notified, surveyed };
+    enum class Proof : uint32_t { absent, pending, notified, surveyed, withdrawn };
     Proof proof_ = Proof::absent;
     Priorities expected_;
 
 public:
     bool pending() const { return proof_ == Proof::pending; }
     bool confirmed() const { return proof_ == Proof::notified || proof_ == Proof::surveyed; }
-    uint32_t evidence() const { return static_cast<uint32_t>(proof_); }
+    uint32_t evidence() const
+    {
+        return proof_ == Proof::withdrawn ? 0u : static_cast<uint32_t>(proof_);
+    }
+    void withdraw() { proof_ = Proof::withdrawn; }
 
     uint32_t submit(lt::torrent_handle const& handle, lt::file_storage const& layout,
                     uint8_t const* enabled, uint32_t count)
@@ -34,7 +38,7 @@ public:
             requested[index] = lt::default_priority;
             any = true;
         }
-        if (!any || requested == expected_) return ITO_LT_INVALID;
+        if (!any || (requested == expected_ && proof_ != Proof::withdrawn)) return ITO_LT_INVALID;
         // Close the old gate before an asynchronous operation can take effect.
         expected_ = std::move(requested);
         proof_ = Proof::pending;
@@ -44,11 +48,12 @@ public:
 
     void invalidate()
     {
-        if (proof_ != Proof::absent) proof_ = Proof::pending;
+        if (confirmed()) proof_ = Proof::pending;
     }
 
     bool observe(Priorities const& actual, bool notified, bool survey)
     {
+        if (proof_ == Proof::withdrawn) return !notified && expected_ == actual;
         if (proof_ == Proof::absent)
             return !notified && std::all_of(actual.begin(), actual.end(),
                 [](auto p) { return p == lt::dont_download; });

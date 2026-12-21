@@ -5,6 +5,7 @@
 #include "ito_lt.h"
 #include <libtorrent/add_torrent_params.hpp>
 #include <libtorrent/bdecode.hpp>
+#include <libtorrent/magnet_uri.hpp>
 #include <libtorrent/torrent_info.hpp>
 #include <memory>
 #include <vector>
@@ -47,6 +48,20 @@ inline bool valid_info(lt::bdecode_node const& info)
     return true;
 }
 
+inline bool safe_layout(lt::torrent_info const& metadata)
+{
+    auto const& files = metadata.files();
+    if (!metadata.is_valid() || files.num_files() < 1 || files.num_files() > ITO_LT_MAX_FILES
+        || metadata.piece_length() < ITO_LT_BLOCK || metadata.piece_length() > ITO_LT_MAX_PIECE
+        || metadata.piece_length() % ITO_LT_BLOCK != 0 || metadata.num_pieces() < 1
+        || metadata.num_pieces() > ITO_LT_MAX_PIECES || metadata.is_i2p()
+        || !metadata.trackers().empty() || !metadata.web_seeds().empty() || !metadata.nodes().empty())
+        return false;
+    for (auto slot : files.file_range())
+        if (files.file_flags(slot) & lt::file_storage::flag_symlink) return false;
+    return true;
+}
+
 inline std::shared_ptr<lt::torrent_info> parse(uint8_t const* data, uint32_t length)
 {
     lt::load_torrent_limits limits;
@@ -81,19 +96,62 @@ inline std::shared_ptr<lt::torrent_info> parse(uint8_t const* data, uint32_t len
         return {};
     }
     auto const& files = metadata->files();
-    if (!metadata->is_valid() || files.num_files() < 1 || files.num_files() > ITO_LT_MAX_FILES
-        || metadata->piece_length() < ITO_LT_BLOCK || metadata->piece_length() > ITO_LT_MAX_PIECE
-        || metadata->piece_length() % ITO_LT_BLOCK != 0 || metadata->num_pieces() < 1
-        || metadata->is_i2p() || !metadata->trackers().empty()
-        || !metadata->web_seeds().empty() || !metadata->nodes().empty()) return {};
+    if (!safe_layout(*metadata)) return {};
     for (auto slot : files.file_range()) {
-        if (files.file_flags(slot) & lt::file_storage::flag_symlink) return {};
         // Offline v2 validation cannot fetch missing piece layers from peers.
         if (metadata->info_hashes().has_v2() && !files.pad_file_at(slot)
             && files.file_size(slot) > metadata->piece_length()
             && metadata->piece_layer(slot).empty()) return {};
     }
     return metadata;
+}
+
+// Only exact topics may enter the upstream parser. In particular, reject
+// peers, trackers and priority ranges before they can allocate anything.
+inline lt::info_hash_t topics(uint8_t const* data, uint32_t length)
+{
+    lt::string_view const uri{reinterpret_cast<char const*>(data), length};
+    if (uri.substr(0, 8) != "magnet:?") return {};
+    auto rest = uri.substr(8);
+    bool v1 = false;
+    bool v2 = false;
+    for (;;) {
+        auto const end = rest.find('&');
+        auto field = rest.substr(0, end);
+        if (!v1 && field.size() == 52 && field.substr(0, 12) == "xt=urn:btih:") {
+            v1 = true;
+            field.remove_prefix(12);
+        } else if (!v2 && field.size() == 80 && field.substr(0, 16) == "xt=urn:btmh:1220") {
+            v2 = true;
+            field.remove_prefix(16);
+        } else return {};
+        if (field.find_first_not_of("0123456789abcdefABCDEF") != lt::string_view::npos)
+            return {};
+        if (end == lt::string_view::npos) break;
+        rest.remove_prefix(end + 1);
+    }
+    lt::error_code error;
+    auto const hashes = lt::parse_magnet_uri(uri, error).info_hashes;
+    if (error || hashes.has_v1() != v1 || hashes.has_v2() != v2) return {};
+    return hashes;
+}
+
+inline bool matches(lt::torrent_info const& metadata, lt::info_hash_t const& expected)
+{
+    // Hybrid metadata may supply an additional hash. It cannot replace
+    // even one requested topic with another (including truncated v2).
+    auto const actual = metadata.info_hashes();
+    if ((expected.has_v1() && expected.v1 != actual.v1)
+        || (expected.has_v2() && expected.v2 != actual.v2) || !safe_layout(metadata))
+        return false;
+    lt::load_torrent_limits limits;
+    auto const bytes = metadata.info_section();
+    if (bytes.empty() || bytes.size() > ITO_LT_MAX_META) return false;
+    lt::error_code error;
+    auto const info = lt::bdecode(bytes, error, nullptr, limits.max_decode_depth,
+                                  limits.max_decode_tokens);
+    return !error && info.type() == lt::bdecode_node::dict_t
+        && info.data_section().size() == bytes.size() && valid_info(info);
 }
 
 inline lt::add_torrent_params admission(std::shared_ptr<lt::torrent_info> metadata)
@@ -106,7 +164,7 @@ inline lt::add_torrent_params admission(std::shared_ptr<lt::torrent_info> metada
     params.flags = flag::duplicate_is_error | flag::apply_ip_filter | flag::upload_mode
         | flag::default_dont_download | flag::disable_pex | flag::disable_dht | flag::disable_lsd
         | flag::override_trackers | flag::override_web_seeds;
-    params.file_priorities.assign(params.ti->num_files(), lt::dont_download);
+    if (params.ti) params.file_priorities.assign(params.ti->num_files(), lt::dont_download);
     return params;
 }
 }

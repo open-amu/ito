@@ -23,11 +23,12 @@ char const* version()
 
 int main()
 {
-    if (ito_lt_abi_version() != 3) return 1;
+    if (ito_lt_abi_version() != 4) return 1;
     uint64_t handle = 123;
     auto const rejected = [&handle] {
         return ito_lt_library_version() == 0
-            && ito_lt_session_open(64, &handle) == ITO_LT_FAILED && handle == 123;
+            && ito_lt_session_open(64, &handle) == ITO_LT_FAILED && handle == 123
+            && ito_lt_torrent_open_loopback(64, 1234, &handle) == ITO_LT_FAILED && handle == 123;
     };
     if (!rejected()) return 2;
     failure = Failure::missing;

@@ -1,0 +1,71 @@
+// The first successful admission fixes the only handle and its source.
+// Acquired metadata must still match the requested topics and file policy
+// before any layout or peer payload can be exposed.
+#pragma once
+
+#include "loopback.hpp"
+#include "policy.hpp"
+
+namespace ito::native::torrent {
+
+class Source {
+    lt::torrent_handle handle_;
+    lt::info_hash_t requested_;
+    std::shared_ptr<lt::torrent_info const> metadata_;
+
+public:
+    lt::torrent_handle const& handle() const { return handle_; }
+    bool loaded() const { return handle_.is_valid(); }
+    bool known() const { return bool(metadata_); }
+    lt::torrent_info const& metadata() const { return *metadata_; }
+    bool contains(uint32_t index) const
+    {
+        return known() && index < static_cast<uint32_t>(metadata_->num_pieces());
+    }
+
+    uint32_t add(lt::session& backend, Loopback const& network, bool magnet,
+                 uint8_t const* data, uint32_t length)
+    {
+        if (loaded() || network.enabled() != magnet) return ITO_LT_INVALID;
+        std::shared_ptr<lt::torrent_info> local;
+        if (magnet) {
+            requested_ = topics(data, length);
+            if (!requested_.has_v1() && !requested_.has_v2()) return ITO_LT_INVALID;
+        } else {
+            local = parse(data, length);
+            if (!local) return ITO_LT_INVALID;
+            metadata_ = local;
+        }
+        auto params = admission(std::move(local));
+        if (magnet) {
+            params.info_hashes = requested_;
+            params.extensions.push_back(lt::create_ut_metadata_plugin);
+        }
+        lt::error_code error;
+        handle_ = backend.add_torrent(params, error);
+        if (error || !loaded()) return ITO_LT_FAILED;
+        network.connect(handle_);
+        return ITO_LT_OK;
+    }
+
+    bool observe(bool has_metadata)
+    {
+        if (!has_metadata) return !known();
+        if (known()) return true;
+        auto metadata = handle_.torrent_file();
+        if (!metadata || !matches(*metadata, requested_)) return false;
+        metadata_ = std::move(metadata);
+        return true;
+    }
+
+    void describe(ito_lt_file* files, std::vector<lt::download_priority_t> const& actual) const
+    {
+        auto const& layout = metadata_->files();
+        for (auto slot : layout.file_range()) {
+            auto const index = static_cast<int>(slot);
+            files[index] = {static_cast<uint64_t>(layout.file_size(slot)), layout.pad_file_at(slot),
+                            actual[index] != lt::dont_download};
+        }
+    }
+};
+}

@@ -1,4 +1,4 @@
-//! The native feature owns offline sessions and pulls copied alerts through a checked ABI.
+//! The native feature owns isolated sessions and pulls copied alerts through a checked ABI.
 //! Without it, this crate builds without CMake, external sources or a C++ runtime.
 
 #![cfg(feature = "native")]

@@ -68,10 +68,11 @@ uint32_t ito_lt_session_post_stats(uint64_t session) ITO_LT_NOEXCEPT;
 uint32_t ito_lt_session_poll(uint64_t session, ito_lt_alert* alerts, uint32_t capacity,
                              ito_lt_batch* batch) ITO_LT_NOEXCEPT;
 
-/* One isolated offline session accepts one metainfo buffer. No path,
- * plugin, resume data or network policy is supplied by the caller. */
+/* One isolated torrent per session. The optional loopback mode accepts
+ * only info hashes. No paths, URLs, plugins or resume data are inherited. */
 enum {
     ITO_LT_MAX_META = 4194304,
+    ITO_LT_MAX_MAGNET = 4096,
     ITO_LT_MAX_FILES = 8192,
     ITO_LT_BLOCK = 16384,
     ITO_LT_MAX_PIECE = 4194304,
@@ -104,7 +105,7 @@ typedef struct ito_lt_snapshot {
     uint32_t priorities;
     uint32_t idle;
     uint32_t ingest;
-    uint32_t reserved;
+    uint32_t transferring;  /* Network payload enabled and not paused. */
 } ito_lt_snapshot;
 
 /* All pointers must be aligned and valid for the stated sizes, outputs
@@ -112,6 +113,23 @@ typedef struct ito_lt_snapshot {
  * except for the slot counts of inspect and select. */
 uint32_t ito_lt_torrent_open(uint32_t queue_limit, uint64_t* session) ITO_LT_NOEXCEPT;
 uint32_t ito_lt_torrent_load(uint64_t session, uint8_t const* meta, uint32_t length) ITO_LT_NOEXCEPT;
+/* Only outgoing TCP to 127.0.0.1:port. Magnet queries accept one hex btih,
+ * one btmh (1220 + hex) or both. Inspect returns BUSY until metadata arrives.
+ * Start grants payload only for the observed selection. A pause retains
+ * this grant. A reset revokes it. Local piece injection is offline only. */
+uint32_t ito_lt_torrent_open_loopback(uint32_t queue_limit, uint32_t port,
+                                      uint64_t* session) ITO_LT_NOEXCEPT;
+uint32_t ito_lt_torrent_load_magnet(uint64_t session, uint8_t const* magnet,
+                                    uint32_t length) ITO_LT_NOEXCEPT;
+uint32_t ito_lt_torrent_start(uint64_t session) ITO_LT_NOEXCEPT;
+/* Motion remains observable while waiting for metadata. BUSY while pending. */
+uint32_t ito_lt_torrent_paused(uint64_t session, uint32_t* paused) ITO_LT_NOEXCEPT;
+/* Reset only a paused, idle torrent. Wait for checked and idle before
+ * selecting again. Recheck accepts one copy per previously verified piece
+ * until resume. Pump and query have() for each individual verification. */
+uint32_t ito_lt_torrent_reset(uint64_t session) ITO_LT_NOEXCEPT;
+uint32_t ito_lt_torrent_recheck(uint64_t session, uint32_t piece,
+                                uint8_t const* data, uint32_t length) ITO_LT_NOEXCEPT;
 uint32_t ito_lt_torrent_close(uint64_t session) ITO_LT_NOEXCEPT;
 uint32_t ito_lt_torrent_inspect(uint64_t session, ito_lt_snapshot* snapshot, ito_lt_file* files,
                                 uint32_t capacity) ITO_LT_NOEXCEPT;

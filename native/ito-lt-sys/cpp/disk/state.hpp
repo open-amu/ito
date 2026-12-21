@@ -9,7 +9,7 @@
 
 namespace ito::native::disk {
 class State {
-    enum class Phase { fresh, claimed, attached, checked, detached };
+    enum class Phase { fresh, claimed, attached, checked, resetting, detached };
     std::atomic<Phase> phase_{Phase::fresh};
     std::unique_ptr<Layout const> layout_;
     std::atomic<bool> cancelled_{false};
@@ -37,7 +37,7 @@ public:
     {
         auto const current = phase_.load();
         return storage == lt::storage_index_t{} && !cancelled_ && !failed_
-            && (current == Phase::attached || current == Phase::checked);
+            && (current == Phase::attached || current == Phase::checked || current == Phase::resetting);
     }
 
     void detach()
@@ -46,10 +46,22 @@ public:
         cancel();
     }
 
-    bool check()
+    // Only the paused owner can authorize another empty picker. No
+    // payload job is admitted until the matching disk check arrives.
+    bool reset()
+    {
+        auto expected = Phase::checked;
+        return !cancelled_ && !failed_ && idle()
+            && phase_.compare_exchange_strong(expected, Phase::resetting);
+    }
+
+    bool check(bool empty_request)
     {
         auto expected = Phase::attached;
-        return !cancelled_ && phase_.compare_exchange_strong(expected, Phase::checked);
+        if (cancelled_ || failed_) return false;
+        if (phase_.compare_exchange_strong(expected, Phase::checked)) return true;
+        expected = Phase::resetting;
+        return empty_request && phase_.compare_exchange_strong(expected, Phase::checked);
     }
 
     void cancel() noexcept

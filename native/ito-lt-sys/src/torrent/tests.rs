@@ -12,6 +12,7 @@ fn records_follow_the_public_c_layout() {
     assert_eq!(offset_of!(Request, length), 20);
     assert_eq!(size_of::<Snapshot>(), 48);
     assert_eq!(offset_of!(Snapshot, ingest), 40);
+    assert_eq!(offset_of!(Snapshot, transferring), 44);
 }
 
 #[test]
@@ -66,7 +67,13 @@ fn a_partial_or_malformed_readback_is_never_confirmation() {
             ..good()
         },
         Snapshot {
-            reserved: 1,
+            transferring: 2,
+            checked: 1,
+            priorities: 2,
+            ..good()
+        },
+        Snapshot {
+            transferring: 1,
             ..good()
         },
     ] {
@@ -86,6 +93,51 @@ fn a_partial_or_malformed_readback_is_never_confirmation() {
             TorrentLayout::decode(good(), &[file]),
             Err(NativeError::Protocol)
         );
+    }
+}
+
+#[test]
+fn a_peer_gate_requires_unpaused_confirmation_or_a_fresh_survey() {
+    for (checked, paused, priorities, allowed) in [
+        (1, 0, 2, true),
+        (1, 0, 3, true),
+        (1, 0, 0, false),
+        (1, 0, 1, false),
+        (1, 1, 2, false),
+        (0, 0, 2, false),
+    ] {
+        let raw = Snapshot {
+            checked,
+            paused,
+            priorities,
+            loss_epoch: 1,
+            transferring: 1,
+            file_count: 1,
+            piece_length: 16384,
+            ..Default::default()
+        };
+        let state = TorrentLayout::decode(raw, &[File::default()]);
+        assert_eq!(
+            state.map(|s| s.transferring),
+            if allowed {
+                Ok(true)
+            } else {
+                Err(NativeError::Protocol)
+            }
+        );
+    }
+}
+
+#[test]
+fn invalid_magnets_retire_the_loopback_reservation_without_leaking_generations() {
+    let port = core::num::NonZeroU16::new(u16::MAX).expect("valid endpoint");
+    for text in ["", "magnet:?", &"x".repeat(4096), &"x".repeat(4097)]
+        .into_iter()
+        .cycle()
+        .take(12)
+    {
+        let slot = TorrentSlot::reserve_loopback(1, port).expect("reservation");
+        assert!(matches!(slot.load_magnet(text), Err(NativeError::Invalid)));
     }
 }
 

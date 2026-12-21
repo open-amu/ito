@@ -8,6 +8,7 @@
 #include <cstddef>
 #include <memory>
 #include <mutex>
+#include <utility>
 
 namespace ito::native {
 
@@ -46,7 +47,8 @@ class Slots {
     std::array<Slot, ITO_LT_MAX_SESSIONS> slots_{};
 
 public:
-    uint32_t open(uint32_t limit, uint64_t& handle)
+    template <class... Args>
+    uint32_t open(uint32_t limit, uint64_t& handle, Args&&... args)
     {
         std::unique_lock lock(mutex_);
         for (std::size_t index = 0; index < slots_.size(); ++index) {
@@ -60,7 +62,7 @@ public:
             lock.unlock();
             std::unique_ptr<Session> owner;
             try {
-                owner = std::make_unique<Session>(limit);
+                owner = std::make_unique<Session>(limit, std::forward<Args>(args)...);
             } catch (...) {
                 lock.lock();
                 slot.phase = Phase::free;

@@ -45,7 +45,8 @@ void Interface::async_check_files(lt::storage_index_t storage, lt::add_torrent_p
     bool const fresh = !resume || (!(resume->flags & (lt::torrent_flags::seed_mode
         | lt::torrent_flags::no_verify_files)) && resume->have_pieces.count() == 0
         && resume->verified_pieces.count() == 0 && resume->unfinished_pieces.empty());
-    bool const accepted = state_->attached(storage) && fresh && links.empty() && state_->check();
+    bool const accepted = state_->attached(storage) && fresh && links.empty()
+        && state_->check(resume == nullptr);
     if (!accepted) state_->fail();
     lt::post(context_, [handler = std::move(handler), accepted] {
         if (accepted) handler(lt::status_t::no_error, {});

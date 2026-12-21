@@ -55,6 +55,8 @@ pub struct TorrentLayout {
     pub checked: bool,
     /// Observed pause state.
     pub paused: bool,
+    /// The peer payload gate is open for the authorized selection.
+    pub transferring: bool,
     /// Evidence for the current priorities.
     pub priorities: Priorities,
     /// No outstanding disk jobs.
@@ -66,7 +68,8 @@ pub struct TorrentLayout {
 impl TorrentLayout {
     pub(super) fn decode(raw: Snapshot, files: &[File]) -> Result<Self, NativeError> {
         let length = raw.piece_length as usize;
-        if raw.reserved != 0
+        if raw.transferring != 0
+            && (raw.checked != 1 || raw.paused != 0 || !matches!(raw.priorities, 2 | 3))
             || raw.file_count == 0
             || !(BLOCK..=MAX_PIECE).contains(&length)
             || !length.is_multiple_of(BLOCK)
@@ -92,6 +95,7 @@ impl TorrentLayout {
                 .collect::<Result<_, NativeError>>()?,
             checked: flag(raw.checked)?,
             paused: flag(raw.paused)?,
+            transferring: flag(raw.transferring)?,
             idle: flag(raw.idle)?,
             priorities: match raw.priorities {
                 0 => Priorities::Unset,

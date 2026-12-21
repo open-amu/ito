@@ -76,6 +76,7 @@ bool ManagedDisk::idle() const { return state_->idle(); }
 bool ManagedDisk::detached() const { return state_->detached(); }
 bool ManagedDisk::failed() const { return state_->failed(); }
 bool ManagedDisk::checked() const { return state_->checked(); }
+bool ManagedDisk::reset() { return state_->reset(); }
 uint64_t ManagedDisk::clear_epoch() const { return state_->clear_epoch(); }
 void ManagedDisk::cancel() noexcept { state_->cancel(); }
 

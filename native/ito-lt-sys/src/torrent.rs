@@ -1,4 +1,4 @@
-//! One metainfo buffer and one disk queue share a revocable generation.
+//! One authorized source and one disk queue share a revocable generation.
 
 mod disk;
 mod layout;
@@ -11,7 +11,7 @@ use crate::{
     ffi::torrent::{BLOCK, File, MAX_FILES, Torrent},
 };
 
-/// One offline libtorrent worker with no filesystem or peer access. Only
+/// One libtorrent worker with no direct filesystem access. Only
 /// [Self::service] can satisfy its I/O. Explicit close and Drop cancel
 /// unfinished requests and synchronously join the native worker.
 ///
@@ -29,8 +29,8 @@ pub struct TorrentSession {
     block: Vec<u8>,
 }
 
-/// One of eight offline workers, reserved before dispatch authorization.
-/// It cannot load peer data or issue disk requests until [Self::load].
+/// One of eight workers, reserved before dispatch authorization.
+/// Only the explicit loopback reservation can contact a peer after load.
 /// Explicit close or Drop synchronously releases an unused reservation.
 ///
 /// ```
@@ -50,11 +50,33 @@ impl TorrentSlot {
         Ok(Self(Some(Torrent::reserve(queue_limit)?)))
     }
 
+    /// Restrict discovery and payloads to a single 127.0.0.1 TCP port.
+    /// Registration makes no connection. Use [Self::load_magnet] after dispatch.
+    pub fn reserve_loopback(
+        queue_limit: usize,
+        port: core::num::NonZeroU16,
+    ) -> Result<Self, NativeError> {
+        Ok(Self(Some(Torrent::loopback(queue_limit, port)?)))
+    }
+
+    /// Bind one hash-only magnet (at most 4096 bytes). Until metainfo
+    /// arrives [TorrentSession::inspect] returns [NativeError::Busy].
+    pub fn load_magnet(self, magnet: &str) -> Result<TorrentSession, NativeError> {
+        self.attach(|handle| handle.load_magnet(magnet.as_bytes()))
+    }
+
     /// Consume this reservation to load exactly one authorized torrent.
     /// A rejected or uncertain load retires the worker before returning.
-    pub fn load(mut self, metadata: &[u8]) -> Result<TorrentSession, NativeError> {
+    pub fn load(self, metadata: &[u8]) -> Result<TorrentSession, NativeError> {
+        self.attach(|handle| handle.load(metadata))
+    }
+
+    fn attach(
+        mut self,
+        load: impl FnOnce(&mut Torrent) -> Result<(), NativeError>,
+    ) -> Result<TorrentSession, NativeError> {
         let mut handle = self.0.take().ok_or(NativeError::Stale)?;
-        if let Err(error) = handle.load(metadata) {
+        if let Err(error) = load(&mut handle) {
             handle.close()?;
             return Err(error);
         }
@@ -104,6 +126,27 @@ impl TorrentSession {
     /// Request pause or resume. Inspect for completion.
     pub fn pause(&mut self, paused: bool) -> Result<(), NativeError> {
         self.handle()?.pause(paused)
+    }
+
+    /// Query motion even before metainfo exists. A pending fence returns [NativeError::Busy].
+    pub fn paused(&mut self) -> Result<bool, NativeError> {
+        self.handle()?.paused()
+    }
+
+    /// Authorize the loopback peer after the host has committed the observed priorities.
+    pub fn start_transfer(&mut self) -> Result<(), NativeError> {
+        self.handle()?.start()
+    }
+
+    /// Invalidate the paused picker's previous state before changing routes.
+    /// Wait for a fresh checked, idle observation before assigning priorities.
+    pub fn reset(&mut self) -> Result<(), NativeError> {
+        self.handle()?.reset()
+    }
+
+    /// Rehash one previously verified piece while still paused after a reset.
+    pub fn recheck(&mut self, index: u32, data: &[u8]) -> Result<(), NativeError> {
+        self.handle()?.recheck(index, data)
     }
 
     /// Supply one selected piece including synthetic zero padding. Only

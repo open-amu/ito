@@ -1,5 +1,7 @@
 //! Length-checked calls on a separate registry class from diagnostics.
 
+mod transfer;
+
 use super::{MAX_QUEUE, NativeError, NonZeroU64, check_abi, limit, status};
 
 pub(crate) const MAX_FILES: usize = 8192;
@@ -35,7 +37,7 @@ pub(crate) struct Snapshot {
     pub(crate) priorities: u32,
     pub(crate) idle: u32,
     pub(crate) ingest: u32,
-    pub(crate) reserved: u32,
+    pub(crate) transferring: u32,
 }
 
 // SAFETY: Mirrors ito_lt.h. All buffers are copied synchronously. No

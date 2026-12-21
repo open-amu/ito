@@ -8,15 +8,6 @@
 
 namespace ito::native::torrent {
 
-inline lt::session_params settings(ManagedDisk& disk, uint32_t limit)
-{
-    auto params = offline_settings(limit);
-    namespace cat = lt::alert_category;
-    params.settings.set_int(lt::settings_pack::alert_mask, cat::error | cat::storage | cat::status);
-    disk.configure(params);
-    return params;
-}
-
 struct Notices {
     bool priority = false;
     bool paused = false;
