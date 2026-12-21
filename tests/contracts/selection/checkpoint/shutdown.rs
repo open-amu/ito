@@ -1,6 +1,8 @@
 //! A temporary halt must not manufacture a user command, drop another
 //! writer's claim, repeat a successful flush or hide an unclosed handle.
 
+#[path = "shutdown/admission.rs"]
+mod admission;
 #[path = "shutdown/driver.rs"]
 mod driver;
 

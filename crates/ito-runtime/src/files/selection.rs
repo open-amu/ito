@@ -37,6 +37,7 @@ impl<S: SelectionStore + FileStore, F: PayloadRoot> Files<'_, S, F> {
             return Err(StoreFailure::Unauthorized.into());
         }
         let permit = self.scheduler.request(&request, selection_bytes()?)?;
+        let _admission = self.scheduler.begin_admission()?;
         let admission = self.store.prepare_selection(request, &input)?;
         permit.check_selection_budget(&admission)?;
         let (task, base, mut existing) = match admission {

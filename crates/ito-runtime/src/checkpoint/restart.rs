@@ -51,6 +51,7 @@ impl<S: CheckpointStore, R: DriverResolver<Driver: CheckpointDriver> + ?Sized>
             payloads,
             ..
         } = self.workspace(&task)?;
+        let _admission = self.scheduler.begin_admission()?;
         let _turn = permit.driver_turn(session.instance)?;
         let driver = resolve(self.drivers, session)?;
         let claim = Claim::held_by(&task);

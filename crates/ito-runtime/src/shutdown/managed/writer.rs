@@ -37,7 +37,7 @@ impl<'a, F: FileRoot> Writer<'a, F> {
         }
     }
 
-    pub(super) fn check(
+    pub(super) fn snapshot(
         &self,
         store: &impl CheckpointStore,
         history: History,
@@ -64,7 +64,15 @@ impl<'a, F: FileRoot> Writer<'a, F> {
             || (task.desired() == Desired::Paused
                 && task.writers().binding_paused(self.binding) != Some(true))
         {
-            return Err(StoreFailure::Busy.into());
+            // Only preflight can still let a host finish user controls.
+            // A newly pending command after sealing invalidates this plan.
+            return Err(match self.state {
+                State::Live => StoreFailure::Busy,
+                State::Paused | State::Flushed(_) | State::Closed(..) | State::Exclusive(..) => {
+                    StoreFailure::StalePlan
+                }
+            }
+            .into());
         }
         Ok(task)
     }
@@ -93,10 +101,10 @@ impl<'a, F: FileRoot> Writer<'a, F> {
         deadline: Instant,
     ) -> Result<bool, WorkerError> {
         if matches!(self.state, State::Paused) {
-            let task = self.check(store, history)?;
+            let task = self.snapshot(store, history)?;
             let stamp = if task.confirmed_selection().is_some() {
                 let saved = worker.final_capture(self.binding)?;
-                let next = self.check(store, history)?;
+                let next = self.snapshot(store, history)?;
                 if next.checkpoint_serial() != Some(saved.serial())
                     || next.confirmed_selection() != Some(saved.selection().key())
                     || task.control_version() != next.control_version()

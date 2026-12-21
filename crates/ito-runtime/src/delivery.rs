@@ -93,6 +93,7 @@ where
         }
         let execution = facts.task.execution();
         let mut permit = self.scheduler.dispatch(execution.session.instance)?;
+        let _admission = self.scheduler.begin_admission()?;
         let driver = resolve(self.drivers, execution.session)?;
         let attempt = CreateAttempt {
             execution,

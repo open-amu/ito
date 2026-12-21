@@ -70,6 +70,15 @@ impl<
         })
     }
 
+    pub(super) fn preflight(&self) -> Result<(), WorkerError> {
+        self.store.check_history(self.history)?;
+        for writer in &self.writers {
+            writer.snapshot(self.store, self.history)?;
+            super::resolve(self.drivers, writer.binding.attempt.execution.session)?;
+        }
+        self.check_groups()
+    }
+
     pub(super) fn check_groups(&self) -> Result<(), WorkerError> {
         let groups = self
             .writers

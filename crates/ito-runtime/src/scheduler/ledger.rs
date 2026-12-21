@@ -11,6 +11,7 @@ use super::{Capacity, Limits};
 #[derive(Default)]
 pub(super) struct Ledger {
     pub(super) sealed: bool,
+    pub(super) admissions: super::admission::Admissions,
     ordinary: Capacity,
     urgent: Capacity,
     instances: HashMap<InstanceId, Calls>,

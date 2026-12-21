@@ -33,7 +33,8 @@ impl<'a, S: AcceptanceStore> Queued<'a, S> {
     }
 
     /// Run once. Admission to the scheduler does not grant authorization.
-    /// Storage still rechecks the request and window at commit.
+    /// A shutdown seal rejects unstarted work with Closed. Storage still
+    /// rechecks the request and window at commit.
     pub fn run(self) -> Reply {
         Reply {
             result: self.service.accept(self.request),

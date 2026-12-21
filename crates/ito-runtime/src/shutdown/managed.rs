@@ -51,7 +51,9 @@ impl<
     F: FileRoot,
 > ManagedShutdown<'a, S, R, F>
 {
-    /// Make one cooperative pass. Pending indicates an asynchronous pause,
+    /// Make one cooperative pass. An admission overlapping preflight
+    /// returns Busy before sealing. Complete pending controls and retry.
+    /// Pending indicates an asynchronous pause,
     /// close or drain. Retry with backoff on the same coordinator. Sessions
     /// that already closed are never asked to sample or close again.
     pub fn close(&mut self, timeout: Duration) -> Result<ShutdownState, WorkerError> {
@@ -62,13 +64,7 @@ impl<
         match self.phase {
             Phase::Clean => return Ok(ShutdownState::Clean),
             Phase::Open => {
-                self.store.check_history(self.history)?;
-                for writer in &self.writers {
-                    writer.check(self.store, self.history)?;
-                    resolve(self.drivers, writer.binding.attempt.execution.session)?;
-                }
-                self.check_groups()?;
-                self.scheduler.seal()?;
+                self.scheduler.seal_after(|| self.preflight())?;
                 self.phase = Phase::Draining;
             }
             Phase::Draining | Phase::Retiring(_) => {}

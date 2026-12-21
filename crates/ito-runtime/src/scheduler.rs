@@ -1,6 +1,7 @@
 //! One profile budget spans admission, execution and response handoff.
 //! No scheduler lock survives a call to storage or an external driver.
 
+mod admission;
 mod cadence;
 mod control;
 mod ledger;

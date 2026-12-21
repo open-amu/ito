@@ -47,6 +47,7 @@ impl<S: AcceptanceStore> Service<S> {
         // Bound contention. The only automatic retry is a known, rolled back
         // race. In particular an uncertain commit never starts another command.
         const MAX_PLANS: usize = 8;
+        let _admission = self.scheduler.begin_admission()?;
         for _ in 0..MAX_PLANS {
             let facts = self.store.prepare(request)?;
             let plan = match (request.command, facts) {
