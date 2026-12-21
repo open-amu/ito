@@ -6,7 +6,7 @@ use super::{Launch, Role, inherited};
 use ito_contracts::Host;
 use ito_domain::{ControlEffect, InstanceEpoch, ManifestId, SelectionStatus, Session, Task};
 use ito_fs::{Root, WriteHandle};
-use ito_libtorrent::{Libtorrent, LoopbackPeer};
+use ito_libtorrent::Libtorrent;
 use ito_ports::{
     checkpoint::CheckpointStore, control::Action, delivery::CreateEvidence, files::FileStore,
     store::StoreFailure,
@@ -26,16 +26,13 @@ fn peer(
     task: &Task,
     session: Session,
 ) -> Libtorrent<WriteHandle> {
-    Libtorrent::from_magnet(
+    launch.source.driver(
         session,
         host.history,
         task.download(),
         ManifestId::new(71).expect("same layout"),
         launch.magnet.to_owned(),
-        LoopbackPeer::new(launch.port).expect("peer"),
-        256,
     )
-    .expect("magnet")
 }
 
 /// A contender cannot replace the active owner, including one between
@@ -80,6 +77,7 @@ pub(super) fn start(launch: &Launch<'_>, role: Role) -> (Trial<()>, Option<Actio
     let client = host.client(1);
     let old = host.snapshot(client.scope, launch.task);
     let previous_action = inherited::pending(&host, &old);
+    let previous_grant = super::sharing::prior(&host, &old);
     let group = host
         .store
         .manifest(host.history, launch.task)
@@ -149,5 +147,8 @@ pub(super) fn start(launch: &Launch<'_>, role: Role) -> (Trial<()>, Option<Actio
         directory,
         storage: (),
     };
+    if let Some(grant) = previous_grant {
+        super::sharing::reject_prior(&trial, grant);
+    }
     (trial, previous_action)
 }

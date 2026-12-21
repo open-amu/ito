@@ -4,10 +4,9 @@
 use super::{
     super::{
         Trial,
-        transfer::{middle, wait_for_pieces},
+        transfer::{middle, partial, wait_for_pieces},
     },
-    FIRST_AVAILABLE, Launch, Role,
-    layout::PIECE,
+    Launch, Role, Source, layout,
     process::{Origin, barrier},
     session::{reject_live_handoff, start},
 };
@@ -20,8 +19,17 @@ pub(super) fn capture(launch: Launch<'_>, origin: Origin) {
     let (trial, action) = start(&launch, Role::Capture(origin));
     assert_eq!(action, None);
     let choice = middle(&trial, launch.format);
+    launch.source.check_encryption(&trial);
+    layout::check_empty(&trial.directory, 0);
     trial.select(choice.clone());
-    if matches!(origin, Origin::Shutdown) {
+    if let Source::Tracked { .. } = launch.source {
+        let before = trial.driver.pump(trial.binding).expect("selection fence");
+        assert_eq!(before.network_bytes, 0);
+        assert!(!before.transferring);
+        layout::check_empty(&trial.directory, 1);
+        barrier("selected");
+    }
+    if matches!(origin, Origin::Shutdown | Origin::SharingShutdown) {
         let worker = trial.host.checkpoints(&trial.driver);
         let Periodic::Captured(empty) = worker.periodic(trial.binding).expect("before transfer")
         else {
@@ -36,10 +44,17 @@ pub(super) fn capture(launch: Launch<'_>, origin: Origin) {
         .driver
         .start_transfer(&selected)
         .expect("first transfer");
-    let first = wait_for_pieces(&trial, FIRST_AVAILABLE..FIRST_AVAILABLE + 1);
-    assert_eq!(first.network_bytes, PIECE as u64);
+    let first = wait_for_pieces(&trial, launch.source.initial());
+    assert_eq!(first.network_bytes, launch.source.bytes());
+    if let Source::Tracked { .. } = launch.source {
+        partial(&trial, &selected, &first.manifest, launch.format);
+    }
     let worker = trial.host.checkpoints(&trial.driver);
     assert_eq!(worker.completion(trial.binding), Ok(Completion::Incomplete));
+    let shared = matches!(origin, Origin::Sharing | Origin::SharingShutdown);
+    if shared {
+        super::sharing::activate(&trial);
+    }
     let saved = match origin {
         Origin::Pause => {
             trial.motion(
@@ -55,11 +70,12 @@ pub(super) fn capture(launch: Launch<'_>, origin: Origin) {
             assert_eq!(trial.task(), sealed);
             snapshot
         }
-        Origin::Shutdown => {
+        Origin::Shutdown | Origin::SharingShutdown => {
             drop(worker);
             return shutdown(trial, &choice);
         }
-        Origin::Periodic => {
+        Origin::Periodic | Origin::Sharing => {
+            let before = trial.task();
             let Periodic::Captured(snapshot) =
                 worker.periodic(trial.binding).expect("initial tick")
             else {
@@ -67,7 +83,7 @@ pub(super) fn capture(launch: Launch<'_>, origin: Origin) {
             };
             let sealed = trial.task();
             assert_eq!(sealed.control_version(), selected.control_version());
-            assert_eq!(sealed.revision().get(), selected.revision().get() + 1);
+            assert_eq!(sealed.revision().get(), before.revision().get() + 1);
             assert_eq!(sealed.desired(), Desired::Run);
             assert_eq!(sealed.writers().binding_paused(trial.binding), Some(false));
             let after = trial.driver.pump(trial.binding).expect("still running");
@@ -82,12 +98,18 @@ pub(super) fn capture(launch: Launch<'_>, origin: Origin) {
         }
     };
     let mut expected = vec![false; first.manifest.piece_count() as usize];
-    expected[FIRST_AVAILABLE as usize] = true;
+    for index in launch.source.initial() {
+        expected[index as usize] = true;
+    }
     assert_eq!(saved.verified(), expected);
     assert_eq!(saved.stats().downloaded_bytes(), first.network_bytes);
     assert!(saved.stats().is_complete());
     assert_eq!(saved.binding(), trial.binding);
-    assert_eq!(saved.serial().get(), 1);
+    assert_eq!(saved.serial().get(), if shared { 3 } else { 1 });
+    assert_eq!(
+        saved.stats().uploaded_bytes(),
+        u64::from(shared) * layout::PIECE as u64
+    );
     assert_eq!(
         trial
             .host

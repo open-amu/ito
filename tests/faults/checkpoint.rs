@@ -15,11 +15,14 @@ mod process;
 mod restart;
 #[path = "checkpoint/session.rs"]
 mod session;
+#[path = "checkpoint/sharing.rs"]
+mod sharing;
 
 use super::{
     layout::{self, Format},
     poll,
-    seed::{Availability, FIRST_AVAILABLE, Seed},
+    seed::FIRST_AVAILABLE,
+    swarm::{Network, Peers, Source},
     targets,
 };
 use ito_contracts::Database;
@@ -40,11 +43,15 @@ enum Mutation {
 }
 
 fn interrupt(format: Format, origin: Origin, cuts: &[Cut], mutation: Mutation) {
+    exercise(format, origin, cuts, mutation, Network::Direct);
+}
+
+fn exercise(format: Format, origin: Origin, cuts: &[Cut], mutation: Mutation, network: Network) {
     eprintln!(
-        "checkpoint {} {origin:?} {cuts:?} {mutation:?}",
+        "checkpoint {} {network:?} {origin:?} {cuts:?} {mutation:?}",
         format.argument()
     );
-    let (mut seed, port, magnet) = Seed::launch(format, Availability::Gated);
+    let (mut peers, magnet) = Peers::launch(format, network);
     let database = Database::temporary();
     let host = database.create();
     let profile = host.history.profile;
@@ -64,11 +71,11 @@ fn interrupt(format: Format, origin: Origin, cuts: &[Cut], mutation: Mutation) {
     root.close();
     host.close();
 
-    let launch = Launch {
+    let mut launch = Launch {
         database: &database.path(),
         directory: &path,
         task: receipt.task,
-        port,
+        source: peers.source(),
         magnet: &magnet,
         format,
     };
@@ -78,14 +85,19 @@ fn interrupt(format: Format, origin: Origin, cuts: &[Cut], mutation: Mutation) {
             Err(StoreFailure::Busy)
         ));
     };
-    let first = launch.spawn(Role::Capture(origin));
+    let mut first = launch.spawn(Role::Capture(origin));
+    if let Network::Swarm = network {
+        first.expect("selected");
+        peers.assert_fenced();
+        first.proceed();
+    }
     match origin {
-        Origin::Pause | Origin::Periodic => {
+        Origin::Pause | Origin::Periodic | Origin::Sharing => {
             first.expect("saved");
             exclusive();
             first.kill();
         }
-        Origin::Shutdown => {
+        Origin::Shutdown | Origin::SharingShutdown => {
             first.expect("closed");
             // The original process and driver wrapper are still alive.
             // Process exit cannot be the reason these locks are free.
@@ -96,21 +108,25 @@ fn interrupt(format: Format, origin: Origin, cuts: &[Cut], mutation: Mutation) {
             first.finish();
         }
     }
-    format.check_partial(&directory, FIRST_AVAILABLE);
+    format.check_partial_group(&directory, launch.source.initial());
     history::check(&database, origin, 1, false);
+    // Only source B can serve the next host. Both original contributions
+    // must be accounted for before the supervisor retires A.
+    let mut peers = peers.disconnect_first(&magnet);
+    launch.source = peers.source();
 
     for (index, &cut) in cuts.iter().enumerate() {
         // A silent loopback listener makes a missing v2 proof deterministic.
         // The next host gets the real peer only after the old one is dead.
         let silent = matches!(cut, Cut::Bound)
             .then(|| TcpListener::bind((Ipv4Addr::LOCALHOST, 0)).expect("silent metadata peer"));
-        let port = silent.as_ref().map_or(launch.port, |listener| {
-            listener.local_addr().expect("loopback port").port()
+        let source = silent.as_ref().map_or(launch.source, |listener| {
+            Source::Direct(listener.local_addr().expect("loopback port").port())
         });
-        let interrupted = Launch { port, ..launch }.spawn(Role::Interrupt(cut));
+        let interrupted = Launch { source, ..launch }.spawn(Role::Interrupt(cut));
         interrupted.expect("rechecking");
         exclusive();
-        format.check_partial(&directory, FIRST_AVAILABLE);
+        format.check_partial_group(&directory, launch.source.initial());
         interrupted.kill();
         drop(silent);
         history::check(&database, origin, index as u64 + 2, false);
@@ -142,9 +158,9 @@ fn interrupt(format: Format, origin: Origin, cuts: &[Cut], mutation: Mutation) {
     history::check(&database, origin, generation, true);
     // Until the parent observes that exact verdict, no other piece is
     // available. The replacement cannot accidentally finish a fresh copy.
-    seed.publish_remaining();
+    peers.publish_remaining();
     last.finish();
-    seed.close();
+    peers.close();
 
     let totals = database.totals();
     assert_eq!(
@@ -216,4 +232,36 @@ fn a_kill_after_a_running_checkpoint_preserves_run_through_recheck_and_completio
 #[test]
 fn a_clean_shutdown_flushes_running_progress_inside_the_cooldown_and_releases_its_pins() {
     interrupt(Format::Hybrid, Origin::Shutdown, &[], Mutation::None);
+}
+
+#[test]
+fn two_encrypted_sources_handoff_one_selection_to_the_surviving_peer() {
+    for format in [Format::V1, Format::V2, Format::Hybrid] {
+        exercise(format, Origin::Pause, &[], Mutation::None, Network::Swarm);
+    }
+}
+
+#[test]
+fn a_repeated_kill_and_a_changed_piece_require_a_fresh_download_from_the_survivor() {
+    exercise(
+        Format::V2,
+        Origin::Periodic,
+        &[Cut::Verified],
+        Mutation::Corrupt,
+        Network::Swarm,
+    );
+    exercise(
+        Format::V1,
+        Origin::Shutdown,
+        &[],
+        Mutation::Truncate,
+        Network::Swarm,
+    );
+}
+
+#[test]
+fn upload_totals_survive_restart_but_a_ratio_goal_with_an_accounting_gap_blocks_sharing() {
+    for origin in [Origin::Sharing, Origin::SharingShutdown] {
+        exercise(Format::V1, origin, &[], Mutation::None, Network::Swarm);
+    }
 }

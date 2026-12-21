@@ -3,9 +3,7 @@
 
 use super::{
     super::{DriverError, Trial, transfer::middle},
-    FIRST_AVAILABLE, Launch, Role, finish, inherited,
-    layout::PIECE,
-    poll,
+    FIRST_AVAILABLE, Launch, Role, finish, inherited, poll,
     process::{Cut, barrier},
     session::{reject_live_handoff, start},
 };
@@ -33,16 +31,22 @@ fn install(
         assert_eq!(trial.drive(), Progress::Applied);
         inherited::interrupt(trial, Cut::Paused);
     }
+    launch.source.check_encryption(trial);
     // A v2-only magnet must collect the piece proof before a pause
     // disconnects its sole metadata peer. Payload is still forbidden.
     poll("restart proof", || {
         let observed = trial.driver.pump(trial.binding).expect("collect proofs");
         assert_eq!(observed.network_bytes, 0);
         assert!(!observed.transferring);
-        trial
-            .driver
-            .restart_ready(trial.binding, FIRST_AVAILABLE)
-            .expect("restart proof")
+        launch
+            .source
+            .initial()
+            .all(|index| {
+                trial
+                    .driver
+                    .restart_ready(trial.binding, index)
+                    .expect("restart proof")
+            })
             .then_some(())
     });
     assert_eq!(trial.drive(), Progress::Applied);
@@ -77,18 +81,22 @@ fn install(
         .store
         .candidates(trial.host.history, &paused)
         .expect("sealed origin");
-    assert_eq!(
-        source.serial().get(),
-        if trial.host.store.previously_clean() {
-            2
-        } else {
-            1
-        }
-    );
+    let shared = source.stats().uploaded_bytes() > 0;
+    let previous = if trial.host.store.previously_clean() {
+        2
+    } else {
+        1
+    };
+    assert_eq!(source.serial().get(), previous + 2 * u64::from(shared));
     assert_eq!(source.binding().attempt.execution.generation.get(), 1);
     assert_eq!(source.selection(), &choice);
-    assert!(source.verified()[FIRST_AVAILABLE as usize]);
-    assert_eq!(source.stats().downloaded_bytes(), PIECE as u64);
+    assert!(
+        launch
+            .source
+            .initial()
+            .all(|index| source.verified()[index as usize])
+    );
+    assert_eq!(source.stats().downloaded_bytes(), launch.source.bytes());
     assert_eq!(
         trial
             .driver
@@ -160,7 +168,7 @@ pub(super) fn restart(launch: Launch<'_>, cut: Option<Cut>) {
     let elapsed = opened.elapsed();
     assert_eq!(report.binding, trial.binding);
     assert_eq!(report.phase, RecheckState::Complete);
-    assert_eq!(report.checked_bytes, PIECE as u64);
+    assert_eq!(report.checked_bytes, launch.source.bytes());
     assert!(elapsed >= report.elapsed);
     println!(
         "\nRECHECK restart_us={} recheck_us={} checked_bytes={}",
@@ -168,9 +176,17 @@ pub(super) fn restart(launch: Launch<'_>, cut: Option<Cut>) {
         report.elapsed.as_micros(),
         report.checked_bytes
     );
+    let mut initial = launch.source.initial();
+    let last = initial.next_back().expect("received a piece");
+    assert!(initial.all(|index| {
+        trial
+            .driver
+            .have(trial.binding, index)
+            .expect("earlier piece")
+    }));
     let recovered = trial
         .driver
-        .have(trial.binding, FIRST_AVAILABLE)
+        .have(trial.binding, last)
         .expect("fresh picker");
     let observed = trial.driver.pump(trial.binding).expect("rechecked");
     assert!(observed.paused && !observed.transferring && observed.idle && observed.checked);
@@ -197,14 +213,15 @@ pub(super) fn restart(launch: Launch<'_>, cut: Option<Cut>) {
     }
     assert_eq!(trial.task(), rebuilt);
     assert_eq!(sealed.serial().get(), 1);
+    super::sharing::restored(&trial, &sealed);
     assert_eq!(sealed.stats().last_sample().binding, trial.binding);
     assert_eq!(sealed.stats().last_sample().downloaded_bytes, 0);
-    assert_eq!(sealed.stats().downloaded_bytes(), PIECE as u64);
+    assert_eq!(sealed.stats().downloaded_bytes(), launch.source.bytes());
     assert!(!sealed.stats().is_complete());
-    assert_eq!(sealed.verified()[FIRST_AVAILABLE as usize], recovered);
+    assert_eq!(sealed.verified()[last as usize], recovered);
     assert_eq!(
         sealed.verified().iter().filter(|bit| **bit).count(),
-        usize::from(recovered)
+        launch.source.initial().len() - usize::from(!recovered)
     );
     assert_eq!(
         trial.driver.start_transfer(&paused),

@@ -1,0 +1,63 @@
+//! A bounded owner turn yields a coherent observation. Neither the layout
+//! nor a successful digest grants access to a playback window.
+
+use super::{Binding, FileManifest, Libtorrent, ManagedWrite, PieceState, Result};
+
+/// Read-only backend observations. Neither the layout nor a successful
+/// hash is a client read lease.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct Observation {
+    /// Immutable mapping. File IDs are one-based native slots, excluding padding.
+    pub manifest: FileManifest,
+    /// Initial verification complete and no unresolved alert gap.
+    pub checked: bool,
+    /// A read invalidated possession. Pause and recheck the selection.
+    /// Use [Libtorrent::have] or [ito_ports::checkpoint::CheckpointDriver::capture]
+    /// to exclude suspect pieces from completion and checkpoints.
+    pub needs_recheck: bool,
+    /// Alert loss count for this instance.
+    pub loss_epoch: u64,
+    /// Network payload bytes, excluding local submissions.
+    pub network_bytes: u64,
+    /// The peer is permitted to send selected payload bytes.
+    pub transferring: bool,
+    /// Disk and control work settled.
+    pub idle: bool,
+    /// Paused with all earlier disk operations fenced.
+    pub paused: bool,
+    /// State of the latest piece submission.
+    pub piece: PieceState,
+}
+
+impl<W: ManagedWrite> Libtorrent<W> {
+    /// Service at most 64 requests including initial flushes. Poll again
+    /// on a later host step while verification is pending. [crate::DriverError::Pending]
+    /// means discovery has not yet received a complete layout.
+    pub fn pump(&self, binding: Binding) -> Result<Observation> {
+        self.call(move |owner| {
+            let live = owner.lifetime.access(binding)?;
+            let snapshot = live.pump()?;
+            Ok(Observation {
+                manifest: live.layout.clone(),
+                checked: snapshot.checked,
+                needs_recheck: snapshot.needs_recheck,
+                loss_epoch: snapshot.loss_epoch,
+                network_bytes: snapshot.payload_bytes,
+                transferring: snapshot.transferring,
+                idle: owner.control.settled()? && snapshot.idle,
+                paused: snapshot.paused,
+                piece: PieceState::observed(snapshot.ingest),
+            })
+        })?
+    }
+
+    /// Query native possession after verification. Never authorizes a read.
+    pub fn have(&self, binding: Binding, index: u32) -> Result<bool> {
+        self.call(move |owner| Ok(owner.lifetime.access(binding)?.native.have(index)?))?
+    }
+
+    /// Schedule one diagnostic sample. Pump after at most 64 posts.
+    pub fn post_stats(&self, binding: Binding) -> Result<()> {
+        self.call(move |owner| Ok(owner.lifetime.access(binding)?.native.post_stats()?))?
+    }
+}

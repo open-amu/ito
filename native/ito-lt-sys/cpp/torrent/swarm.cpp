@@ -2,24 +2,35 @@
 // authorize sharing. No grant survives a pause, loss or failed read.
 #include "owner.hpp"
 #include <libtorrent/peer_info.hpp>
+#include <libtorrent/torrent.hpp>
+#include <future>
 
 namespace ito::native::torrent {
-void Owner::revoke(bool reconnect)
+void Owner::revoke()
 {
     if (!disk_.upload().revoke() || !source_.loaded()) return;
     // Cancel queued sends and fence the network thread. A detached
     // buffer still consumes its permit until libtorrent returns it.
     auto handle = source_.handle();
-    handle.clear_peers();
-    handle.status({});
-    if (reconnect && motion_.running()) network_.connect(handle);
+    // In 2.0.16 the picker can retain peer pointers across disconnects.
+    // Keep the roster intact. Only the session thread may touch the
+    // native torrent. Deliver any exception to the owner through the fence.
+    std::packaged_task<void()> disconnect([handle] {
+        auto const torrent = handle.native_handle();
+        if (!torrent) throw lt::system_error(lt::errors::invalid_torrent_handle);
+        torrent->disconnect_all(lt::error_code{}, lt::operation_t::unknown);
+    });
+    auto done = disconnect.get_future();
+    lt::post(backend_.get_context(), [task = std::move(disconnect)]() mutable { task(); });
+    done.get();
+    if (motion_.running()) network_.connect(handle);
 }
 
 uint32_t Owner::set_upload(bool enabled)
 {
     if (!network_.swarm() || !source_.loaded()) return ITO_LT_INVALID;
     if (!enabled) {
-        revoke(true);
+        revoke();
         return ITO_LT_OK;
     }
     if (!network_.open() || !ready() || !motion_.running() || !selection_.confirmed()
@@ -38,7 +49,7 @@ uint32_t Owner::swarm(ito_lt_swarm& observation)
     if (!network_.swarm() || !source_.loaded()) return ITO_LT_INVALID;
     // A host may poll this counter before the next picker inspection.
     // Fence queued sends as soon as the disk has invalidated its grant.
-    if (disk_.upload().status().suspect >= 0) revoke(true);
+    if (disk_.upload().status().suspect >= 0) revoke();
     auto const& handle = source_.handle();
     auto const status = handle.status(lt::torrent_handle::query_pieces);
     if (!network_.observe(status)) return ITO_LT_FAILED;

@@ -22,14 +22,14 @@ use std::{
 
 // Each of these scenarios needs each piece at most once. Repeated requests
 // may update an existing deadline, but cannot start a second native read.
-struct Reads<'a> {
-    trial: &'a Trial,
+struct Reads<'a, D> {
+    trial: &'a Trial<D>,
     key: SelectionKey,
     requests: RefCell<BTreeMap<u32, PieceRequest>>,
 }
 
-impl<'a> Reads<'a> {
-    fn new(trial: &'a Trial, key: SelectionKey) -> Self {
+impl<'a, D> Reads<'a, D> {
+    fn new(trial: &'a Trial<D>, key: SelectionKey) -> Self {
         Self {
             trial,
             key,
@@ -48,13 +48,13 @@ impl<'a> Reads<'a> {
     }
 }
 
-impl DriverSession for Reads<'_> {
+impl<D> DriverSession for Reads<'_, D> {
     fn session(&self) -> Session {
         self.trial.driver.session()
     }
 }
 
-impl PlaybackDriver for Reads<'_> {
+impl<D> PlaybackDriver for Reads<'_, D> {
     fn request_piece(&self, request: PieceRequest, deadline_ms: u32) -> Result<(), StoreFailure> {
         assert_eq!(request.binding, self.trial.binding);
         assert_eq!(request.selection, self.key);
@@ -96,10 +96,10 @@ pub(crate) fn verify<R: DriverResolver<Driver: PlaybackDriver>>(
     });
 }
 
-pub(super) fn partial(trial: &Trial, task: &Task, manifest: &FileManifest, format: Format) {
+pub(crate) fn partial<D>(trial: &Trial<D>, task: &Task, manifest: &FileManifest, format: Format) {
     let file = format.check_manifest(manifest);
     let offset = manifest.file(file).expect("selected file").offset() as usize;
-    let before = trial.storage.database.totals();
+    let before = trial.task();
     let reads = Reads::new(trial, task.confirmed_selection().expect("effective choice"));
     let mut playback = reads.playback();
     let a = playback.open(file).expect("first reader");
@@ -130,7 +130,7 @@ pub(super) fn partial(trial: &Trial, task: &Task, manifest: &FileManifest, forma
     assert_eq!(reads.requests.borrow().len(), 2);
     playback.close().expect("withdraw the missing piece");
     assert_eq!(trial.host.scheduler.playback_bytes(), Ok(0));
-    assert_eq!(trial.storage.database.totals(), before);
+    assert_eq!(trial.task(), before);
 }
 
 pub(super) fn read_and_drain(trial: &Trial, choice: &Selection, format: Format) {

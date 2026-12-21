@@ -10,7 +10,7 @@ bool Owner::readback(Priorities& actual)
     auto const fault = disk_.upload().status().suspect;
     if (fault >= 0 && source_.known())
         observations_.reads().invalidate(lt::piece_index_t{fault}, source_.metadata().num_pieces());
-    if (seen.loss || observations_.health().needs_recheck()) revoke(true);
+    if (seen.loss || observations_.health().needs_recheck()) revoke();
     if (seen.loss) {
         selection_.invalidate();
         network_.interrupt(source_.handle());

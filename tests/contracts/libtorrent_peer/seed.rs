@@ -18,6 +18,9 @@ pub(super) const FIRST_AVAILABLE: u32 = 4;
 pub(super) enum Availability {
     Full,
     Gated,
+    SecureA,
+    SecureB,
+    SecureFull,
 }
 
 pub(super) struct Seed {
@@ -38,6 +41,9 @@ impl Seed {
             .arg(match availability {
                 Availability::Full => "magnet",
                 Availability::Gated => "gated",
+                Availability::SecureA => "secure-a",
+                Availability::SecureB => "secure-b",
+                Availability::SecureFull => "secure-full",
             })
             .stdin(Stdio::piped())
             .stdout(Stdio::piped())
@@ -46,7 +52,7 @@ impl Seed {
         let stdout = child.stdout.take().expect("seed pipe");
         let (tx, replies) = sync_channel(3);
         let reader = thread::spawn(move || {
-            for line in BufReader::new(stdout).lines().take(3) {
+            for line in BufReader::new(stdout).lines() {
                 let Ok(line) = line else { break };
                 if tx.send(line).is_err() {
                     break;
@@ -69,6 +75,16 @@ impl Seed {
         self.replies
             .recv_timeout(Duration::from_secs(45))
             .expect("seed readiness")
+    }
+
+    pub(super) fn uploaded(&mut self) -> u64 {
+        self.child
+            .stdin
+            .as_mut()
+            .expect("seed control")
+            .write_all(b"uploaded\n")
+            .expect("query payload upload");
+        self.reply().parse().expect("payload counter")
     }
 
     pub(super) fn publish_remaining(&mut self) {

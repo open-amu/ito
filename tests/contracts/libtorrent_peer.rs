@@ -7,6 +7,10 @@ mod checkpoint;
 mod layout;
 #[path = "libtorrent_peer/seed.rs"]
 mod seed;
+#[path = "libtorrent_peer/slots.rs"]
+mod slots;
+#[path = "libtorrent_peer/swarm.rs"]
+mod swarm;
 #[path = "libtorrent_peer/transfer.rs"]
 mod transfer;
 
@@ -42,6 +46,7 @@ fn poll<T>(label: &str, mut step: impl FnMut() -> Option<T>) -> T {
 struct Profile {
     database: Database,
     _workspace: TempDir,
+    _slot: slots::Slot,
 }
 
 struct Trial<D = Profile> {
@@ -69,6 +74,29 @@ fn targets() -> [Target; 2] {
 
 impl Trial {
     fn new(peer: LoopbackPeer, magnet: String, queue_limit: usize) -> Self {
+        Self::attach(|session, history, download, manifest| {
+            Libtorrent::from_magnet(
+                session,
+                history,
+                download,
+                manifest,
+                magnet,
+                peer,
+                queue_limit,
+            )
+            .expect("bind a peer source")
+        })
+    }
+
+    fn attach(
+        register: impl FnOnce(
+            ito_domain::Session,
+            ito_ports::store::History,
+            ito_domain::Download,
+            ManifestId,
+        ) -> Libtorrent<WriteHandle>,
+    ) -> Self {
+        let slot = slots::Slot::acquire();
         let database = Database::temporary();
         let host = database.create();
         let client = host.client(1);
@@ -84,16 +112,12 @@ impl Trial {
             .expect("base manifest");
         let directory = workspace.path().join(group.name());
         let task = host.snapshot(client.scope, receipt.task);
-        let driver = Libtorrent::from_magnet(
+        let driver = register(
             host.session,
             host.history,
             task.download(),
             ManifestId::new(71).expect("layout"),
-            magnet,
-            peer,
-            queue_limit,
-        )
-        .expect("bind a peer source");
+        );
         let attempt = host
             .delivery(&driver)
             .dispatch_files(receipt.task, &root)
@@ -117,6 +141,7 @@ impl Trial {
             storage: Profile {
                 database,
                 _workspace: workspace,
+                _slot: slot,
             },
         }
     }
@@ -129,9 +154,13 @@ impl<D> Trial<D> {
     }
 
     fn drive(&self) -> Progress {
-        let controls = self.host.controls(&self.driver);
+        self.drive_binding(&self.driver, self.binding)
+    }
+
+    fn drive_binding(&self, driver: &Libtorrent<WriteHandle>, binding: Binding) -> Progress {
+        let controls = self.host.controls(driver);
         poll("control", || {
-            let step = controls.drive(self.binding).expect("drive binding");
+            let step = controls.drive(binding).expect("drive binding");
             (!matches!(
                 step,
                 Progress::Uncertain | Progress::Paging | Progress::Stopping

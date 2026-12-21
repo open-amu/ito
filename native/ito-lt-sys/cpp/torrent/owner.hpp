@@ -33,7 +33,7 @@ class Owner {
     }
 
     bool readback(Priorities& actual);
-    void revoke(bool reconnect);
+    void revoke();
 
 public:
     explicit Owner(uint32_t limit, uint16_t port = 0)

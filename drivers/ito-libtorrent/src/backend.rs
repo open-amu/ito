@@ -29,7 +29,7 @@ struct Owner<W: ManagedWrite> {
     control: control::Control<W::Payload>,
     shutdown: Arc<shutdown::Fence>,
 }
-pub use peer::LoopbackPeer;
+pub use peer::{LoopbackPeer, LoopbackSwarm};
 pub use transfer::{Observation, PieceState};
 
 type Job<W> = Box<dyn FnOnce(&mut Owner<W>) + Send>;

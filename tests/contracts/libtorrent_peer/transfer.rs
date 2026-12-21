@@ -12,7 +12,7 @@ use super::{
     poll,
     seed::{Availability, FIRST_AVAILABLE, Seed},
 };
-pub(super) use playback::verify;
+pub(super) use playback::{partial, verify};
 use std::ops::Range;
 
 fn selected(
@@ -90,7 +90,9 @@ fn pause_partial(trial: &Trial, task: &Task, format: Format) -> Task {
     let first = wait_for_pieces(trial, FIRST_AVAILABLE..FIRST_AVAILABLE + 1);
     assert!(first.transferring);
     assert_eq!(first.network_bytes, PIECE as u64);
-    playback::partial(trial, task, &first.manifest, format);
+    let before = trial.storage.database.totals();
+    partial(trial, task, &first.manifest, format);
+    assert_eq!(trial.storage.database.totals(), before);
     let request = trial
         .client
         .pause(3, task.execution().task, task.control_version());
