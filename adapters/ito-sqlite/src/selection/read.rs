@@ -3,12 +3,33 @@
 
 use super::layout;
 use crate::{Result, StoreError, files};
-use ito_domain::{Binding, ExecutionId, FileId, Selection, SelectionKey};
+use ito_domain::{Binding, ExecutionId, FileId, FileSpan, ManifestId, Selection, SelectionKey};
 use ito_ports::{
     acceptance::Receipt,
     files::{FileIdentity, MAX_TARGETS, Manifest, Payload, SelectionInput},
 };
 use rusqlite::{Connection, OptionalExtension, params};
+
+/// Resolve immutable coordinates only after the caller verified membership.
+pub(crate) fn span(
+    db: &Connection,
+    execution: ExecutionId,
+    manifest: ManifestId,
+    file: FileId,
+) -> Result<FileSpan> {
+    let bytes = db
+        .prepare_cached(
+            "SELECT layout FROM content_layouts WHERE execution_id=?1 AND manifest_id=?2",
+        )?
+        .query_row([execution.get(), manifest.get()], |row| {
+            row.get::<_, Vec<u8>>(0)
+        })
+        .optional()?
+        .ok_or(StoreError::Corrupt)?;
+    layout::decode(manifest, &bytes)?
+        .file(file)
+        .map_err(|_| StoreError::Corrupt)
+}
 
 fn payload(file_id: FileId, raw: [u8; 16]) -> Result<Payload> {
     let token = FileIdentity::new(u128::from_be_bytes(raw)).ok_or(StoreError::Corrupt)?;

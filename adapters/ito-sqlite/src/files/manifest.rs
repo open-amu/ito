@@ -121,14 +121,14 @@ pub(crate) fn check_held(
     check_count(db, execution, manifest.artifacts.len())
 }
 
-pub(super) fn check_count(db: &Connection, execution: ExecutionId, expected: usize) -> Result<()> {
-    let count: usize = db.query_row(
-        "SELECT count(*) FROM file_claims JOIN artifacts USING(execution_id,ordinal,file_token)
-         JOIN file_manifests USING(execution_id,container_token)
-         WHERE execution_id=?1",
-        [execution.get()],
-        |r| r.get(0),
-    )?;
+pub(crate) fn check_count(db: &Connection, execution: ExecutionId, expected: usize) -> Result<()> {
+    let count: usize = db
+        .prepare_cached(
+            "SELECT count(*) FROM file_claims JOIN artifacts USING(execution_id,ordinal,file_token)
+             JOIN file_manifests USING(execution_id,container_token)
+             WHERE execution_id=?1",
+        )?
+        .query_row([execution.get()], |r| r.get(0))?;
     if count != expected {
         // Pinning is outside the transaction. A release may have committed
         // after the worker read its manifest while the retained files stayed

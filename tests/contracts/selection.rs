@@ -14,6 +14,8 @@ mod interleaved;
 mod interruption;
 #[path = "selection/ordering.rs"]
 mod ordering;
+#[path = "selection/playback.rs"]
+mod playback;
 #[path = "selection/recovery.rs"]
 mod recovery;
 #[path = "selection/rejection.rs"]

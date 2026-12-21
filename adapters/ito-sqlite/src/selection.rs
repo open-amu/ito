@@ -21,7 +21,7 @@ use rusqlite::Connection;
 
 pub(crate) use persist::persist;
 pub(crate) use projection::{confirm, invalidate, rebuild, reject};
-pub(crate) use read::{check_replay, files};
+pub(crate) use read::{check_replay, files, span};
 pub(crate) use validate::validate;
 
 fn check_owner(db: &Connection, task: &Task, input: &SelectionInput) -> crate::Result<()> {
