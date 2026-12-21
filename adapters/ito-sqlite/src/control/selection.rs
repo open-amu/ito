@@ -8,7 +8,7 @@ use ito_ports::{
     store::{History, StoreFailure},
 };
 
-use super::{action, verify_action};
+use super::verify_action;
 use crate::{SqliteStore, StoreError, selection};
 
 impl SelectionControlStore for SqliteStore {
@@ -33,26 +33,13 @@ impl SelectionControlStore for SqliteStore {
         proposal: Proposal,
         lease: &PayloadLease<F>,
     ) -> Result<Action, StoreFailure> {
-        let ActionKind::Select(key) = proposal.kind() else {
+        let ActionKind::Select(_) = proposal.kind() else {
             return Err(StoreFailure::InvalidPlan);
         };
         let (profile, base, payloads) = lease.verified();
         if profile != history.profile {
             return Err(StoreFailure::Unauthorized);
         }
-        let pinned = (base.clone(), payloads.to_vec());
-        self.writer
-            .submit(false, move |db| {
-                let binding = proposal.binding();
-                if verify_action(db, history, binding)? != proposal {
-                    return Err(StoreError::StalePlan);
-                }
-                let (_, base, payloads) = selection::files(db, binding, key)?;
-                if (base, payloads) != pinned {
-                    return Err(StoreError::StalePlan);
-                }
-                action::reserve(db, history, proposal)
-            })
-            .map_err(Into::into)
+        self.grant_control(history, proposal, Some((base.clone(), payloads.to_vec())))
     }
 }

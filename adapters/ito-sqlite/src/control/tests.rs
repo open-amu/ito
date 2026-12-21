@@ -1,5 +1,6 @@
 //! Verify physical control correlation independently of runtime filtering.
 
+mod completion;
 mod replay;
 mod safety;
 

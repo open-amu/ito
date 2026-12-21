@@ -10,7 +10,26 @@ use ito_ports::{
 use rusqlite::{Connection, OptionalExtension, params};
 
 use super::{children, required, stop};
-use crate::{Result, StoreError};
+use crate::{Result, StoreError, authority, writer::CommitCheck};
+
+// Only the fresh, still unclaimed dispatch may be handed to the caller.
+// Lookup checks the entire key, including the concrete selection version.
+fn unclaimed(db: &Connection, action: Action) -> Result<Option<Delivery>> {
+    authority::check_history(db, action.history)?;
+    Ok(lookup(db, action)?.filter(|row| !row.superseded && row.state == "dispatching"))
+}
+
+pub(super) const GRANT: CommitCheck<Action> = CommitCheck {
+    confirm: |db, action| Ok(unclaimed(db, *action)?.is_some()),
+    abandon: |db, action| {
+        // The original worker never received this key, so no send was
+        // possible. Only this process can prove that. A restart must inspect.
+        if let Some(row) = unclaimed(db, *action)? {
+            row.not_applied(db, *action)?;
+        }
+        Ok(())
+    },
+};
 
 pub(super) fn reserve(db: &Connection, history: History, proposal: Proposal) -> Result<Action> {
     let binding = proposal.binding();
@@ -141,6 +160,13 @@ pub(super) fn lookup(db: &Connection, action: Action) -> Result<Option<Delivery>
 }
 
 impl Delivery {
+    pub(super) fn not_applied(&self, db: &Connection, action: Action) -> Result<()> {
+        if let Some(attempt) = self.stop_attempt {
+            stop::resolve(db, action.binding, attempt, false)?;
+        }
+        self.set_state(db, action, "not_applied", None)
+    }
+
     pub(super) fn set_state(
         &self,
         db: &Connection,

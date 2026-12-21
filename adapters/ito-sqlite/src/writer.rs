@@ -3,6 +3,7 @@
 mod connection;
 mod queue;
 
+use std::sync::atomic::{AtomicBool, Ordering};
 use std::{
     fs::{File, OpenOptions, TryLockError},
     path::Path,
@@ -19,7 +20,7 @@ use queue::{Consumer, Queue};
 
 type Job = Box<dyn FnOnce(&mut WriteConnection) + Send>;
 
-pub(crate) use connection::WriteConnection;
+pub(crate) use connection::{CommitCheck, WriteConnection};
 
 /// The store owns one worker, one write connection and at most 64 waiting
 /// jobs. A full queue returns [`StoreError::Busy`]. Accepted jobs cannot
@@ -30,6 +31,7 @@ pub(crate) struct Writer {
     thread: Mutex<Option<JoinHandle<()>>>,
     clock: Arc<dyn Clock + Send + Sync>,
     watch: watch::Signal,
+    needs_cleanup: Arc<AtomicBool>,
 }
 
 /// The sidecar must remain in place after unlock. Unlinking it would allow
@@ -58,6 +60,7 @@ impl Writer {
     ) -> Result<Self> {
         let queue = Arc::new(Queue::default());
         let worker = Arc::clone(&queue);
+        let needs_cleanup = db.cleanup_signal();
         let thread = thread::Builder::new()
             .name("ito-sqlite".into())
             .spawn(move || {
@@ -72,11 +75,21 @@ impl Writer {
             thread: Mutex::new(Some(thread)),
             clock,
             watch,
+            needs_cleanup,
         })
     }
 
     pub(crate) fn check_open(&self) -> Result<()> {
         self.queue.check_open()
+    }
+
+    /// A reader looking for outstanding work may be the first caller after
+    /// readback failed. Avoid waiting for an unrelated write to make progress.
+    pub(crate) fn flush_deferred(&self) -> Result<()> {
+        if self.needs_cleanup.load(Ordering::Acquire) {
+            self.submit(true, |_| Ok(()))?;
+        }
+        Ok(())
     }
 
     pub(crate) fn transact<T, F>(&self, operation: F) -> Result<T>
@@ -92,18 +105,32 @@ impl Writer {
         T: Send + 'static,
         F: FnOnce(&Connection) -> Result<T> + Send + 'static,
     {
+        self.submit_checked(urgent, operation, None)
+    }
+
+    pub(crate) fn submit_checked<T, F>(
+        &self,
+        urgent: bool,
+        operation: F,
+        check: Option<CommitCheck<T>>,
+    ) -> Result<T>
+    where
+        T: Send + 'static,
+        F: FnOnce(&Connection) -> Result<T> + Send + 'static,
+    {
         let (reply, wait) = mpsc::sync_channel(1);
         let clock = Arc::clone(&self.clock);
         let signal = self.watch.clone();
         let job = Box::new(move |db: &mut WriteConnection| {
-            let result = db.transaction(
-                |db| {
-                    let value = operation(db)?;
-                    watch::stamp(db, clock.now())?;
-                    Ok(value)
-                },
-                Transaction::commit,
-            );
+            let stamped = |db: &Connection| {
+                let value = operation(db)?;
+                watch::stamp(db, clock.now())?;
+                Ok(value)
+            };
+            let result = match check {
+                Some(check) => db.checked_transaction(stamped, |tx| tx.commit(), check),
+                None => db.transaction(stamped, Transaction::commit),
+            };
             if result.is_ok() {
                 signal.notify();
             }

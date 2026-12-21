@@ -108,10 +108,7 @@ fn resolve(db: &Connection, report: &Report, delivery: Delivery) -> Result<Optio
             }
         }
         Outcome::NotApplied if awaiting => {
-            if let Some(attempt) = delivery.stop_attempt {
-                stop::resolve(db, action.binding, attempt, false)?;
-            }
-            delivery.set_state(db, action, "not_applied", None)?;
+            delivery.not_applied(db, action)?;
             Progress::NotApplied
         }
         Outcome::Selected { .. } if awaiting => {

@@ -12,6 +12,7 @@ mod tests;
 use ito_domain::{Binding, Task};
 use ito_ports::{
     control::{Action, ActionKind, ControlSnapshot, ControlStore, Progress, Proposal, Report},
+    files::{Manifest, Payload},
     store::{History, StoreFailure},
 };
 use rusqlite::{Connection, OptionalExtension, params};
@@ -73,6 +74,7 @@ impl ControlStore for SqliteStore {
         history: History,
         binding: Binding,
     ) -> std::result::Result<ControlSnapshot, StoreFailure> {
+        self.writer.flush_deferred()?;
         self.read(|db| {
             authority::check_history(db, history)?;
             let (task, retired) = target(db, binding)?;
@@ -92,19 +94,7 @@ impl ControlStore for SqliteStore {
         history: History,
         proposal: Proposal,
     ) -> std::result::Result<Action, StoreFailure> {
-        let urgent = match proposal.kind() {
-            ActionKind::Stop => true,
-            ActionKind::Pause | ActionKind::Resume => false,
-            ActionKind::Select(_) => return Err(StoreFailure::InvalidPlan),
-        };
-        self.writer
-            .submit(urgent, move |db| {
-                if verify_action(db, history, proposal.binding())? != proposal {
-                    return Err(StoreError::StalePlan);
-                }
-                action::reserve(db, history, proposal)
-            })
-            .map_err(Into::into)
+        self.grant_control(history, proposal, None)
     }
 
     fn finish_control(
@@ -126,6 +116,41 @@ impl ControlStore for SqliteStore {
 }
 
 impl SqliteStore {
+    // Both entry points must resolve an ambiguous send grant before any
+    // other writer can claim the same binding or reuse a rolled-back key.
+    fn grant_control(
+        &self,
+        history: History,
+        proposal: Proposal,
+        pinned: Option<(Manifest, Vec<Payload>)>,
+    ) -> std::result::Result<Action, StoreFailure> {
+        let (urgent, selected) = match (proposal.kind(), pinned) {
+            (ActionKind::Stop, None) => (true, None),
+            (ActionKind::Pause | ActionKind::Resume, None) => (false, None),
+            (ActionKind::Select(key), Some(group)) => (false, Some((key, group))),
+            _ => return Err(StoreFailure::InvalidPlan),
+        };
+        self.writer
+            .submit_checked(
+                urgent,
+                move |db| {
+                    let binding = proposal.binding();
+                    if verify_action(db, history, binding)? != proposal {
+                        return Err(StoreError::StalePlan);
+                    }
+                    if let Some((key, group)) = selected {
+                        let (_, base, payloads) = crate::selection::files(db, binding, key)?;
+                        if (base, payloads) != group {
+                            return Err(StoreError::StalePlan);
+                        }
+                    }
+                    action::reserve(db, history, proposal)
+                },
+                Some(action::GRANT),
+            )
+            .map_err(Into::into)
+    }
+
     fn save_control(
         &self,
         history: History,
