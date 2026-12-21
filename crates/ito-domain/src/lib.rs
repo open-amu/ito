@@ -26,6 +26,7 @@
 
 extern crate alloc;
 
+mod address;
 mod error;
 mod execution;
 mod id;
@@ -36,6 +37,7 @@ mod sharing;
 mod task;
 mod version;
 
+pub use address::{AddressRule, AddressScope};
 pub use error::DomainError;
 pub use execution::{Binding, CreateAttempt, Execution, Session};
 pub use id::{
