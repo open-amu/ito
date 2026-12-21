@@ -80,6 +80,24 @@ impl Selection {
         Ok(choice)
     }
 
+    /// Request a fresh verification of the confirmed files after pausing
+    /// the writer. Pass [`Task::latest_selection`](crate::Task::latest_selection)
+    /// from the same task, including versions consumed by rejected changes.
+    /// Submit through the normal selection path and await a new confirmation.
+    /// Reload on conflict. A changed manifest requires user reconfirmation.
+    pub fn for_recheck(&self, latest: SelectionKey) -> Result<Self, DomainError> {
+        if latest.manifest_id != self.manifest_id() {
+            return Err(DomainError::ManifestChanged);
+        }
+        if latest.selection_version.get() < self.selection_version.get() {
+            return Err(DomainError::SelectionConflict);
+        }
+        Ok(Self {
+            selection_version: latest.selection_version.next()?,
+            ..self.clone()
+        })
+    }
+
     /// Rebuild an immutable request from an independently verified version
     /// chain. Reject noncanonical sets rather than correcting stored order.
     pub fn rebuild(

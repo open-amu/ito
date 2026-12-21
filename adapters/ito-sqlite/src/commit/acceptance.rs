@@ -122,7 +122,7 @@ fn commit(
     match input {
         Input::Create(Some(group)) => files::insert(db, plan.next().execution().id, group)?,
         Input::Selection(input, payloads) => {
-            selection::persist(db, plan, input, payloads, receipt)?
+            selection::persist(db, request.scope.history(), plan, input, payloads, receipt)?
         }
         Input::Create(None) | Input::Intent => {}
     }

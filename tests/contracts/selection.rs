@@ -16,6 +16,8 @@ mod interruption;
 mod ordering;
 #[path = "selection/playback.rs"]
 mod playback;
+#[path = "selection/recheck.rs"]
+mod recheck;
 #[path = "selection/recovery.rs"]
 mod recovery;
 #[path = "selection/rejection.rs"]
