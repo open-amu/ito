@@ -1,6 +1,6 @@
 # These targets consume the same native configuration as the bridge. No
 # experiment, fixture peer or test hook is linked into the Rust package.
-add_compile_options(-Wall -Wextra -Wpedantic)
+add_compile_options(-Wall -Wextra -Wpedantic -Werror)
 
 add_library(probe_disk STATIC disk/probe.cpp disk/files.cpp disk/jobs.cpp
             disk/interface.cpp disk/transfer.cpp)

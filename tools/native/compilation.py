@@ -20,8 +20,14 @@ FORBIDDEN = {
 CHECKS = {"TORRENT_USE_ASSERTS", "TORRENT_USE_INVARIANT_CHECKS"}
 
 
-def check_flags(command: str, boost: Path, sanitizer: str, *, cpp: bool) -> None:
+def check_flags(command: str, boost: Path, sanitizer: str, *, cpp: bool,
+                probe: bool = False) -> None:
     flags = shlex.split(command)
+    require(("-Werror" in flags) == probe, "warnings-as-errors must be scoped to probes")
+    if probe:
+        require({"-Wall", "-Wextra", "-Wpedantic"}.issubset(flags)
+                and not any(f == "-w" or f.startswith("-Wno-error") for f in flags),
+                "probe warnings disabled")
     instrumentation = [flag for flag in flags if flag.startswith(("-fsanitize=", "-fno-sanitize="))]
     expected = [f"-fsanitize={sanitizer}"] if sanitizer else []
     require(instrumentation == expected, "incorrect native sanitizer instrumentation")
@@ -51,6 +57,7 @@ def audit(build: Path, sanitizer: str) -> None:
     for entry in commands:
         source = Path(entry["file"]).resolve().relative_to(ROOT / BRIDGE)
         expected.discard(source.as_posix())
-        check_flags(entry["command"], boost, sanitizer, cpp=source.suffix == ".cpp")
+        check_flags(entry["command"], boost, sanitizer, cpp=source.suffix == ".cpp",
+                    probe=source.parts[0] == "probe")
     require(not expected, "missing native compilation units")
     print(f"PASS: verified {len(commands)} native compile commands")
