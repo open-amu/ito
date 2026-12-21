@@ -15,7 +15,7 @@ class SelectionTests(unittest.TestCase):
                      "tests/contracts/libtorrent.rs", "tests/contracts/libtorrent/formats.rs",
                      "tests/contracts/libtorrent_peer.rs", "tests/contracts/libtorrent_peer/seed.rs",
                      "tests/faults/checkpoint.rs", "tests/faults/checkpoint/process.rs",
-                     "tests/src/selection.rs",
+                     "tests/src/selection.rs", "bench/network/capacity/main.rs",
                      ".github/workflows/ci.yml", ".cargo/config.toml", ".gitmodules",
                      "rust-toolchain.toml", "Cargo.lock", "Cargo.toml", "crates/ito-domain/Cargo.toml"):
             with self.subTest(path=path):

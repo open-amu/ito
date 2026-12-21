@@ -22,10 +22,11 @@ def artifacts(messages: list[dict]) -> tuple[Path, Path]:
     return Path(probe["executable"]).resolve(strict=True), archive(messages, probe["package_id"])
 
 
-def contract_artifacts(messages: list[dict], name: str) -> tuple[Path, Path]:
+def contract_artifacts(messages: list[dict], name: str, *, kind: str = "test") -> tuple[Path, Path]:
     """The separate contracts workspace may have its own build script output."""
+    require(kind in ("test", "bench"), "unexpected contract target kind")
     products = [item for item in messages if item["reason"] == "compiler-artifact"]
-    tests = [item for item in products if item["target"]["kind"] == ["test"]
+    tests = [item for item in products if item["target"]["kind"] == [kind]
              and item["target"]["name"] == name]
     bridges = [item for item in products if item["target"]["kind"] == ["lib"]
                and item["target"]["name"] == "ito_lt_sys"]
@@ -57,7 +58,8 @@ def run(*args: str) -> None:
     subprocess.run(args, check=True)
 
 
-def check(release: bool, sanitizer: str) -> None:
+def prepare(release: bool, sanitizer: str) -> str:
+    """Verify the pins and select a single isolated, offline host build."""
     verify()
     # CMake's test targets must have the same include search path as build.rs.
     for name in ("CMAKE_PREFIX_PATH", "CMAKE_TOOLCHAIN_FILE", "CMAKE_PROJECT_INCLUDE",
@@ -76,6 +78,11 @@ def check(release: bool, sanitizer: str) -> None:
         target = host.upper().replace("-", "_")
         os.environ[f"CARGO_TARGET_{target}_LINKER"] = str(ROOT / "tools/native/link-address.sh")
     os.environ.setdefault("CARGO_BUILD_JOBS", "2" if sanitizer else "4")
+    return host
+
+
+def check(release: bool, sanitizer: str) -> None:
+    host = prepare(release, sanitizer)
     common = ["--locked", "--offline", "--target", host, "--no-default-features",
               "--features", "native"]
     if release:

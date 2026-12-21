@@ -92,7 +92,8 @@ def check_session_plugins(imports: str) -> None:
 
 def check_linkage(platform: str, libraries: str, symbols: str,
                   sanitizer: Optional[str] = None, *, peer: bool = False,
-                  managed: bool = False, managed_peer: bool = False) -> set[str]:
+                  managed: bool = False, managed_peer: bool = False,
+                  benchmark: bool = False) -> set[str]:
     """Return the verified direct dependencies, or fail on a mismatched build."""
     functions = definitions(symbols)
     if platform == "darwin":
@@ -147,6 +148,11 @@ def check_linkage(platform: str, libraries: str, symbols: str,
                         "capture", "restart_piece", "restart_ready"} if managed_peer
                        else {"open", "load", "piece", "post_stats"})
         api = {prefix + "ito_lt_torrent_" + method for method in methods}
+    if benchmark:
+        # Release linking drops unused controls. Require the managed swarm
+        # and the custom disk path even in a stripped-down measurement.
+        methods = ("open_swarm", "load_magnet", "start", "inspect", "poll", "complete", "close")
+        api = {prefix + "ito_lt_torrent_" + method for method in methods}
     if not session or not api.issubset(functions):
         raise ValueError("missing static session bridge")
     return dependencies
@@ -165,6 +171,7 @@ def main() -> None:
     role.add_argument("--peer", action="store_true")
     role.add_argument("--managed", action="store_true")
     role.add_argument("--managed-peer", action="store_true")
+    role.add_argument("--benchmark", action="store_true")
     args = parser.parse_args()
     binary = str(args.binary.resolve(strict=True))
     if sys.platform == "darwin":
@@ -175,7 +182,7 @@ def main() -> None:
         raise ValueError("unsupported native target")
     dependencies = check_linkage(sys.platform, libraries, inspect("nm", "-C", binary),
                                  args.sanitizer, peer=args.peer, managed=args.managed,
-                                 managed_peer=args.managed_peer)
+                                 managed_peer=args.managed_peer, benchmark=args.benchmark)
     print(f"PASS: {args.binary.name} static symbols with " + ", ".join(sorted(dependencies)))
 
 

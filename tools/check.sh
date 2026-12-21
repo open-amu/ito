@@ -9,8 +9,13 @@ if [ "${1-}" = native ]; then
     shift
     exec python3 -B tools/native/check.py "$@"
 fi
+if [ "${1-}" = network ]; then
+    shift
+    exec python3 -B tools/native/network.py "$@"
+fi
 if [ "$#" -ne 0 ]; then
     echo 'usage: ./tools/check.sh [native [--release] [--sanitizer address|undefined]]' >&2
+    echo '       ./tools/check.sh network capacity' >&2
     exit 2
 fi
 

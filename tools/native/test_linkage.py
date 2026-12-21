@@ -101,6 +101,11 @@ class LinkageTests(unittest.TestCase):
                         "capture", "restart_piece", "restart_ready")]
             peer = image + "".join(ingress)
             check_linkage(platform, libraries, peer, managed_peer=True)
+            check_linkage(platform, libraries, peer, benchmark=True)
+            with self.assertRaises(ValueError):
+                check_linkage(platform, libraries, image, benchmark=True)
+            with self.assertRaises(ValueError):
+                check_linkage(platform, libraries, peer.replace("torrent_poll", ""), benchmark=True)
             for export in ingress:
                 with self.assertRaises(ValueError):
                     check_linkage(platform, libraries, peer.replace(export, ""), managed_peer=True)

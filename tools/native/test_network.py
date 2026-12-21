@@ -1,0 +1,54 @@
+"""No native process may consume inputs from a different probe or build."""
+
+import os
+import subprocess
+import tempfile
+import unittest
+from pathlib import Path
+from unittest.mock import patch
+
+import network
+from sources import ROOT
+
+
+class NetworkTests(unittest.TestCase):
+    def test_the_check_entry_refuses_external_targets_before_loading_native_tools(self):
+        with tempfile.TemporaryDirectory() as directory:
+            for args in ([], ["public"], ["discovery", "extra"], ["../capacity"],
+                         ["discovery", "--sanitizer", "other"], ["throughput", "host"]):
+                result = subprocess.run([ROOT / "tools/check.sh", "network", *args],
+                                        cwd=directory, capture_output=True, timeout=5)
+                self.assertEqual(result.returncode, 2)
+                self.assertIn(b"usage:", result.stderr)
+
+    def test_measurement_uses_the_audited_archives_and_isolated_executables(self):
+        with tempfile.TemporaryDirectory() as directory:
+            build = Path(directory).resolve()
+            for name, relative in network.PEERS.items():
+                fixture = build / relative
+                fixture.parent.mkdir(parents=True, exist_ok=True)
+                fixture.touch()
+                binary = build / name
+                with (self.subTest(experiment=name),
+                      patch.dict(os.environ, ITO_LT_BUILD="/other", ITO_LT_SEED="/wrong",
+                                 CARGO_BUILD_JOBS="2"),
+                      patch.object(network, "prepare", return_value="host") as prepare,
+                      patch.object(network, "run") as run,
+                      patch.object(network, "capture", return_value="{}") as cargo,
+                      patch.object(network, "contract_artifacts",
+                                   return_value=(binary, build)) as artifacts,
+                      patch.object(network, "audit") as audit):
+                    network.measure(name)
+                    prepare.assert_called_once_with(release=True, sanitizer="")
+                    artifacts.assert_called_once_with([{}], "network_" + name, kind="bench")
+                    self.assertIn("--offline", cargo.call_args.args)
+                    self.assertIn("--locked", cargo.call_args.args)
+                    self.assertIn("--no-run", cargo.call_args.args)
+                    audit.assert_called_once_with(build, "")
+                    self.assertEqual(os.environ["ITO_LT_BENCH"], str(binary))
+                    self.assertEqual(os.environ["ITO_LT_SEED"], str(fixture))
+                    self.assertEqual(os.environ["ITO_LT_BUILD"], str(build))
+                    peer, measured, script = run.call_args_list[-3:]
+                    self.assertEqual(peer.args[-2:], ("--peer", str(fixture)))
+                    self.assertEqual(measured.args[-2:], ("--benchmark", str(binary)))
+                    self.assertEqual(Path(script.args[-1]), ROOT / "bench/network" / name / "check.py")

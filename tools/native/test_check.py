@@ -54,6 +54,20 @@ class ArtifactTests(unittest.TestCase):
         self.assertEqual(contract_artifacts([*artifacts, peer], "libtorrent_peer"),
                          (self.exe, self.build))
 
+    def test_a_benchmark_must_use_its_own_bridge_and_cannot_be_replaced_by_a_test(self):
+        binary = dict(self.probe, package_id="contracts",
+                      target={"name": "network", "kind": ["bench"]})
+        test = dict(binary, target={"name": "network", "kind": ["test"]},
+                    executable=str(self.root / "unrelated"))
+        bridge = dict(self.probe, target={"name": "ito_lt_sys", "kind": ["lib"]})
+        messages = [bridge, self.script]
+        self.assertEqual(contract_artifacts([test, binary, *messages], "network", kind="bench"),
+                         (self.exe, self.build))
+        for kind, items in (("test", [binary]), ("bench", [test]), ("bench", [binary, binary]),
+                            ("example", [self.probe])):
+            with self.assertRaises(ValueError):
+                contract_artifacts([*items, *messages], "network", kind=kind)
+
     def test_a_missing_or_extra_feature_fails_the_audit(self):
         for features in ([], ["native", "extra"]):
             with self.assertRaisesRegex(ValueError, "features"):

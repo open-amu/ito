@@ -132,6 +132,12 @@ name = "file_io"
 path = "../bench/file_io.rs"
 harness = false
 
+[[bench]]
+name = "network_capacity"
+path = "../bench/network/capacity/main.rs"
+required-features = ["native"]
+harness = false
+
 [lints.rust]
 unsafe_code = "forbid"
 missing_docs = "deny"
