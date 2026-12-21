@@ -1,0 +1,17 @@
+[package]
+name = "ito-libtorrent"
+version.workspace = true
+edition.workspace = true
+publish.workspace = true
+
+[features]
+default = []
+native = ["dep:ito-lt-sys", "ito-lt-sys/native"]
+
+[dependencies]
+ito-domain.workspace = true
+ito-ports.workspace = true
+ito-lt-sys = { workspace = true, optional = true }
+
+[lints]
+workspace = true

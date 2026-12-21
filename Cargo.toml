@@ -8,6 +8,7 @@ members = [
     "adapters/ito-fs",
     "adapters/ito-volume-sys",
     "native/ito-lt-sys",
+    "drivers/ito-libtorrent",
 ]
 default-members = ["crates/*", "adapters/*"]
 exclude = ["tests"]
@@ -19,6 +20,7 @@ edition = "2024"
 publish = false
 
 [workspace.dependencies]
+ito-lt-sys = { path = "native/ito-lt-sys", default-features = false }
 ito-domain = { path = "crates/ito-domain" }
 ito-ports = { path = "crates/ito-ports" }
 ito-engine = { path = "crates/ito-engine" }

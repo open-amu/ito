@@ -1,0 +1,126 @@
+//! One monotonic command stream per binding. Only the original action
+//! can inspect an outstanding effect. A lookup never repeats a mutation.
+
+mod queue;
+use queue::Queued;
+mod selection;
+mod stop;
+
+use super::{DriverError, Libtorrent, Owner};
+use ito_ports::{
+    control::{Action, ActionKind, ControlDriver, Outcome, Report, StopPageRequest},
+    files::ManagedWrite,
+};
+
+pub(super) enum Control<P> {
+    Idle,
+    Waiting(Queued<P>),
+    Sent(Action, ActionState),
+}
+
+#[derive(Clone, Copy)]
+pub(super) enum ActionState {
+    Inspect,
+    Applied,
+    NotApplied,
+    Sealed(usize),
+    Failed(DriverError),
+}
+
+impl<P> Control<P> {
+    pub(super) fn blocks_payload(&self) -> bool {
+        match self {
+            Self::Idle | Self::Sent(_, ActionState::Applied | ActionState::NotApplied) => false,
+            Self::Waiting(_)
+            | Self::Sent(
+                _,
+                ActionState::Inspect | ActionState::Sealed(_) | ActionState::Failed(_),
+            ) => true,
+        }
+    }
+}
+
+impl<W: ManagedWrite> Owner<W> {
+    fn accepts(&self, action: Action) -> bool {
+        self.history == action.history
+            && self.lifetime.owns(action.binding)
+            && action.legacy_stop_attempt.is_none()
+            && !self.control.blocks_payload()
+            && match self.control {
+                Control::Idle => true,
+                Control::Waiting(_) => false,
+                Control::Sent(previous, _) => previous.id < action.id,
+            }
+    }
+
+    fn inspect(&mut self, action: Action, page: StopPageRequest) -> Outcome {
+        let Control::Sent(original, receipt) = self.control else {
+            return Outcome::Unknown;
+        };
+        if original != action {
+            return Outcome::Unknown;
+        }
+        match receipt {
+            ActionState::NotApplied => return Outcome::NotApplied,
+            ActionState::Failed(_) => return Outcome::Unknown,
+            ActionState::Sealed(total) => return stop::page(total, page),
+            ActionState::Applied if !matches!(action.kind, ActionKind::Select(_)) => {
+                return Outcome::Applied;
+            }
+            ActionState::Applied | ActionState::Inspect => {}
+        }
+        let Ok(live) = self.lifetime.access(action.binding) else {
+            return Outcome::Unknown;
+        };
+        let Ok(snapshot) = live.pump() else {
+            return Outcome::Unknown;
+        };
+        if !snapshot.checked || !snapshot.idle {
+            return Outcome::Unknown;
+        }
+        let outcome = match action.kind {
+            ActionKind::Pause if snapshot.paused => Outcome::Applied,
+            ActionKind::Resume if !snapshot.paused => Outcome::Applied,
+            ActionKind::Select(key) if live.selected(key, &snapshot) => Outcome::Selected {
+                enabled: snapshot.files.iter().map(|f| f.enabled).collect(),
+            },
+            ActionKind::Stop | ActionKind::Select(_) | ActionKind::Pause | ActionKind::Resume => {
+                return Outcome::Unknown;
+            }
+        };
+        self.control = Control::Sent(action, ActionState::Applied);
+        outcome
+    }
+}
+
+impl<W: ManagedWrite> ControlDriver for Libtorrent<W> {
+    fn control(&self, action: Action, page: StopPageRequest) -> Report {
+        let outcome = self
+            .call(move |owner| {
+                if matches!(action.kind, ActionKind::Select(_)) {
+                    return Outcome::Unknown;
+                }
+                if owner.accepts(action) {
+                    if action.kind == ActionKind::Stop {
+                        let state = match owner.lifetime.stop(action.binding) {
+                            Ok(total) => ActionState::Sealed(total),
+                            Err(error) => ActionState::Failed(error),
+                        };
+                        owner.control = Control::Sent(action, state);
+                    } else {
+                        return owner.schedule(Queued::Motion(action));
+                    }
+                }
+                owner.inspect(action, page)
+            })
+            .unwrap_or(Outcome::Unknown);
+        Report { action, outcome }
+    }
+
+    fn inspect_control(&self, action: Action, page: StopPageRequest) -> Report {
+        let outcome = self
+            .call(move |owner| owner.inspect(action, page))
+            .unwrap_or(Outcome::Unknown);
+        Report { action, outcome }
+    }
+}

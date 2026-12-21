@@ -1,0 +1,132 @@
+//! A reservation can produce one binding. Retirement preserves the exact
+//! creation evidence, even after all native and descriptor resources are gone.
+
+use super::{
+    DriverError, Result,
+    delivery::{Registration, reject},
+    transfer::Live,
+};
+use ito_domain::{Binding, BindingId, CreateAttempt, Download};
+use ito_ports::{delivery::CreateEvidence, files::ManagedWrite};
+
+pub(super) struct Lifetime<W: ManagedWrite>(Stage<W>);
+
+enum Stage<W: ManagedWrite> {
+    Registered(Registration),
+    Bound(Binding, Box<Live<W>>),
+    Retired(CreateEvidence, Result<()>),
+}
+
+impl<W: ManagedWrite> Lifetime<W> {
+    pub(super) fn new(registration: Registration) -> Self {
+        Self(Stage::Registered(registration))
+    }
+
+    pub(super) fn inventory(&self, attempt: CreateAttempt) -> CreateEvidence {
+        let result = match self.0 {
+            Stage::Registered(_) => return CreateEvidence::OutcomeUnknown(attempt),
+            Stage::Bound(binding, _) => CreateEvidence::Bound(binding),
+            Stage::Retired(evidence, _) => evidence,
+        };
+        if result.attempt() == attempt {
+            result
+        } else {
+            CreateEvidence::OutcomeUnknown(attempt)
+        }
+    }
+
+    pub(super) fn unmanaged(&self, attempt: CreateAttempt) -> CreateEvidence {
+        match self.0 {
+            Stage::Bound(binding, _) if binding.attempt == attempt => {
+                CreateEvidence::Bound(binding)
+            }
+            Stage::Retired(result, _) if result.attempt() == attempt => result,
+            Stage::Registered(_) | Stage::Bound(..) | Stage::Retired(..) => reject(attempt),
+        }
+    }
+
+    pub(super) fn bind(
+        &mut self,
+        attempt: CreateAttempt,
+        download: Download,
+        boundary: Option<usize>,
+        writer: W,
+    ) -> CreateEvidence {
+        let fallback = CreateEvidence::OutcomeUnknown(attempt);
+        let previous = std::mem::replace(
+            &mut self.0,
+            Stage::Retired(fallback, Err(DriverError::Native)),
+        );
+        let config = match previous {
+            Stage::Registered(config) => config,
+            Stage::Bound(binding, _) => {
+                self.0 = previous;
+                let _ = writer.close();
+                return if binding.attempt == attempt {
+                    CreateEvidence::Bound(binding)
+                } else {
+                    reject(attempt)
+                };
+            }
+            Stage::Retired(evidence, _) => {
+                self.0 = previous;
+                let _ = writer.close();
+                return if evidence.attempt() == attempt {
+                    evidence
+                } else {
+                    reject(attempt)
+                };
+            }
+        };
+        let Some(id) = BindingId::new(1) else {
+            let _ = writer.close();
+            return fallback;
+        };
+        self.0 = match config.attach(download, boundary, writer) {
+            Ok(live) => Stage::Bound(Binding { attempt, id }, Box::new(live)),
+            Err(DriverError::Invalid | DriverError::Unauthorized) => {
+                Stage::Retired(reject(attempt), Ok(()))
+            }
+            Err(error) => Stage::Retired(fallback, Err(error)),
+        };
+        self.inventory(attempt)
+    }
+
+    pub(super) fn owns(&self, binding: Binding) -> bool {
+        matches!(self.0, Stage::Bound(current, _) if current == binding)
+    }
+
+    pub(super) fn access(&mut self, binding: Binding) -> Result<&mut Live<W>> {
+        match &mut self.0 {
+            Stage::Bound(current, live) if *current == binding => Ok(live),
+            Stage::Retired(CreateEvidence::Bound(current), _) if *current == binding => {
+                Err(DriverError::Closed)
+            }
+            Stage::Bound(..) | Stage::Retired(..) | Stage::Registered(_) => {
+                Err(DriverError::Unauthorized)
+            }
+        }
+    }
+
+    pub(super) fn stop(&mut self, binding: Binding) -> Result<usize> {
+        if !self.owns(binding) {
+            return Err(DriverError::Unauthorized);
+        }
+        let evidence = CreateEvidence::Bound(binding);
+        let retired = Stage::Retired(evidence, Err(DriverError::Native));
+        let Stage::Bound(_, live) = std::mem::replace(&mut self.0, retired) else {
+            return Err(DriverError::Closed);
+        };
+        let result = live.retire();
+        self.0 = Stage::Retired(evidence, result.map(|_| ()));
+        result
+    }
+
+    pub(super) fn close(self) -> Result<()> {
+        match self.0 {
+            Stage::Registered(registration) => registration.close(),
+            Stage::Retired(_, result) => result,
+            Stage::Bound(_, live) => live.retire().map(|_| ()),
+        }
+    }
+}

@@ -100,6 +100,7 @@ dependencies = [
  "ito-domain",
  "ito-engine",
  "ito-fs",
+ "ito-libtorrent",
  "ito-ports",
  "ito-runtime",
  "ito-sqlite",
@@ -130,6 +131,19 @@ dependencies = [
  "rustix",
  "unicode-normalization",
 ]
+
+[[package]]
+name = "ito-libtorrent"
+version = "0.1.0"
+dependencies = [
+ "ito-domain",
+ "ito-lt-sys",
+ "ito-ports",
+]
+
+[[package]]
+name = "ito-lt-sys"
+version = "0.1.0"
 
 [[package]]
 name = "ito-ports"

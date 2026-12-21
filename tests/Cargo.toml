@@ -8,7 +8,11 @@ edition = "2024"
 publish = false
 autotests = false
 
+[features]
+native = ["dep:ito-libtorrent"]
+
 [dependencies]
+ito-libtorrent = { path = "../drivers/ito-libtorrent", default-features = false, features = ["native"], optional = true }
 ito-domain = { path = "../crates/ito-domain" }
 ito-engine = { path = "../crates/ito-engine" }
 ito-ports = { path = "../crates/ito-ports" }
@@ -18,6 +22,11 @@ ito-volume-sys = { path = "../adapters/ito-volume-sys" }
 ito-sqlite = { path = "../adapters/ito-sqlite" }
 rusqlite = { version = "0.44", features = ["bundled", "backup", "fallible_uint"] }
 tempfile = "3"
+
+[[test]]
+name = "libtorrent"
+path = "contracts/libtorrent.rs"
+required-features = ["native"]
 
 [[test]]
 name = "acceptance"
