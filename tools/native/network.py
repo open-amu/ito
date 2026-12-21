@@ -16,6 +16,7 @@ from sources import BRIDGE, ROOT
 # addresses, build directories or executable paths cross the check entry.
 PEERS = {
     "capacity": Path("probe/probe_seed"),
+    "throughput": Path("probe/throughput/probe_throughput"),
 }
 
 

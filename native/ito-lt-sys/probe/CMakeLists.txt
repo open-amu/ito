@@ -42,3 +42,6 @@ add_dependencies(ito_lt_checks probe_segment)
 add_test(NAME segmented_contract COMMAND python3 -B "${CMAKE_CURRENT_SOURCE_DIR}/segment.py"
          $<TARGET_FILE:probe_segment>)
 set_tests_properties(segmented_contract PROPERTIES TIMEOUT 180)
+
+# Built explicitly by the opt-in network check, outside the contract suite.
+add_subdirectory(throughput EXCLUDE_FROM_ALL)

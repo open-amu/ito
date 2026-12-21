@@ -15,7 +15,7 @@ if [ "${1-}" = network ]; then
 fi
 if [ "$#" -ne 0 ]; then
     echo 'usage: ./tools/check.sh [native [--release] [--sanitizer address|undefined]]' >&2
-    echo '       ./tools/check.sh network {discovery [--sanitizer address|undefined],capacity}' >&2
+    echo '       ./tools/check.sh network {discovery [--sanitizer address|undefined],capacity,throughput}' >&2
     exit 2
 fi
 

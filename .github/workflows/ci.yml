@@ -99,6 +99,15 @@ jobs:
             *) exit 2 ;;
           esac
 
+      # Only assertions about isolation, resource ownership and transferred
+      # bytes gate CI. Keep the rates in the job log for diagnosis.
+      - name: Verify isolated discovery and loopback transfers
+        if: matrix.mode == 'release' && runner.os == 'Linux'
+        run: |
+          ./tools/check.sh network discovery
+          ./tools/check.sh network capacity
+          ./tools/check.sh network throughput
+
   # One stable check for branch protection, even when the matrix is omitted.
   native_result:
     name: Native checks
