@@ -162,8 +162,8 @@ pub(super) fn restart(launch: Launch<'_>, cut: Option<Cut>) {
     assert_eq!(report.phase, RecheckState::Complete);
     assert_eq!(report.checked_bytes, PIECE as u64);
     assert!(elapsed >= report.elapsed);
-    eprintln!(
-        "restart_us={} recheck_us={} checked_bytes={}",
+    println!(
+        "\nRECHECK restart_us={} recheck_us={} checked_bytes={}",
         elapsed.as_micros(),
         report.elapsed.as_micros(),
         report.checked_bytes

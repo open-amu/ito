@@ -137,12 +137,21 @@ impl Launch<'_> {
         let pipe = child.stdout.take().expect("host output");
         let (send, messages) = mpsc::sync_channel(1);
         let reader = thread::spawn(move || {
+            // Child processes share stderr. Route timing through each private
+            // pipe so concurrent hosts cannot interleave parts of a number.
+            let mut reported = false;
             for line in BufReader::new(pipe).lines() {
-                if let Some(stage) = line.expect("host output").strip_prefix("CHECKPOINT ") {
+                let line = line.expect("host output");
+                if let Some(stage) = line.strip_prefix("CHECKPOINT ") {
                     send.try_send(stage.to_owned())
                         .expect("one barrier per host");
+                } else if let Some(sample) = line.strip_prefix("RECHECK ") {
+                    assert!(!reported, "duplicate recheck sample");
+                    reported = true;
+                    eprintln!("{sample}");
                 }
             }
+            assert_eq!(reported, matches!(role, Role::Restart));
         });
         Worker {
             child,
