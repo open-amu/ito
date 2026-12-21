@@ -3,11 +3,11 @@
 
 use super::{CommitPlan, Write};
 use crate::{
-    checkpoint::Checkpoint,
+    checkpoint::{Checkpoint, MeterBaseline},
     sharing::{SharingAction, SharingDirective},
     store::History,
 };
-use ito_domain::{DomainError, SharingPolicy, Task};
+use ito_domain::{Desired, DomainError, SharingPolicy, Task};
 
 impl CommitPlan {
     /// Store a host policy without granting any external action. Changes
@@ -40,6 +40,13 @@ impl CommitPlan {
         snapshot: Checkpoint,
         directive: SharingDirective,
     ) -> Result<Self, DomainError> {
+        // Shutdown can drain a running task, but it cannot issue a
+        // sharing setting from that same terminal observation.
+        if task.desired() == Desired::Run
+            && matches!(snapshot.baseline(), MeterBaseline::Drained(_))
+        {
+            return Err(DomainError::NotReady);
+        }
         let next = task.checkpoint(
             snapshot.binding(),
             snapshot.selection().key(),

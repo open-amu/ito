@@ -4,6 +4,7 @@
 mod bitmap;
 mod context;
 mod counters;
+mod fence;
 mod slot;
 #[cfg(test)]
 mod tests;
@@ -48,7 +49,7 @@ pub(super) fn exact(
         group.choice.selection_version().get(),
     ])?;
     let row = rows.next()?.ok_or(StoreError::StalePlan)?;
-    Slot::read(row)?.decode(group.binding, &group.choice, context)
+    Slot::read(row)?.decode(db, group.binding, &group.choice, context)
 }
 
 // Caller holds the original task transaction. Read both slots before
@@ -126,7 +127,11 @@ pub(super) fn save(
     }
     let previous = predecessor(db, execution_id, checkpoint.serial().get())?;
     let context = context::fingerprint(history, download, binding, choice, base, payloads);
-    let slot = Slot::encode(checkpoint, context);
+    let slot = Slot::encode(
+        checkpoint,
+        context,
+        fence::watermark(db, checkpoint.baseline())?,
+    );
     slot.insert(db, history, checkpoint)?;
     let owner = binding.attempt.execution;
     if owner.generation != Generation::FIRST && slot.serial() == 1 {
@@ -161,7 +166,7 @@ pub(super) fn load(
     ])?;
     let mut failure = StoreError::StalePlan;
     while let Some(row) = rows.next()? {
-        match Slot::read(row).and_then(|slot| slot.decode(binding, choice, context)) {
+        match Slot::read(row).and_then(|slot| slot.decode(db, binding, choice, context)) {
             Ok(checkpoint) => return Ok(checkpoint),
             Err(StoreError::Corrupt) => failure = StoreError::Corrupt,
             Err(StoreError::StalePlan) => continue,

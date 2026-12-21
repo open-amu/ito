@@ -92,30 +92,34 @@ pub(super) fn restored(trial: &Trial<()>, checkpoint: &Checkpoint) {
 
 // Both writers saw valid files. The old serial still cannot authorize a
 // new grant when an interrupted transfer leaves either byte counter open.
-pub(super) fn suspend_ratio(trial: &Trial<()>) {
+pub(super) fn check_ratio(trial: &Trial<()>, drained: bool) -> bool {
     let worker = trial.host.checkpoints(&trial.driver);
     let setting = worker.sharing_policy(trial.binding).expect("policy");
     if setting == SharingPolicy::Disabled {
-        return;
+        return false;
     }
     assert_eq!(setting, policy());
+    let expected = if drained {
+        SharingReply::Active
+    } else {
+        SharingReply::Stopped
+    };
+    assert_eq!(worker.drive_sharing(trial.binding), Ok(expected));
     assert_eq!(
-        worker.drive_sharing(trial.binding),
-        Ok(SharingReply::Stopped)
-    );
-    assert!(
-        !trial
+        trial
             .driver
             .swarm(trial.binding)
-            .expect("unreliable denominator")
-            .upload_enabled
+            .expect("upload gate")
+            .upload_enabled,
+        drained
     );
     let status = trial
         .host
         .store
         .sharing_status(trial.host.history, &trial.task())
         .expect("new setting");
-    let stopped = status.latest.expect("explicit revocation");
-    assert_eq!(stopped.binding(), trial.binding);
-    assert!(!stopped.enabled());
+    let action = status.latest.expect("independent authorization");
+    assert_eq!(action.binding(), trial.binding);
+    assert_eq!(action.enabled(), drained);
+    true
 }

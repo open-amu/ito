@@ -121,7 +121,7 @@ fn the_active_meter_roundtrips_unsigned_values_and_cannot_be_cleared_to_fake_an_
             active_ms: u64::MAX,
             needs_recheck: false,
         },
-        stats,
+        ito_ports::checkpoint::MeterBaseline::Open(stats),
     )
     .expect("coherent");
     save(&f.db, f.history, f.download, &saved, &f.base, &f.payloads).expect("save");

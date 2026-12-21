@@ -20,6 +20,7 @@ const TASK: &str = "ITO_CHECKPOINT_TEST_TASK";
 const MAGNET: &str = "ITO_CHECKPOINT_TEST_MAGNET";
 const SOURCE: &str = "ITO_CHECKPOINT_TEST_SOURCE";
 const FORMAT: &str = "ITO_CHECKPOINT_TEST_FORMAT";
+const DRAINED: &str = "ITO_CHECKPOINT_TEST_DRAINED";
 const ROLE: &str = "ITO_CHECKPOINT_TEST_ROLE";
 
 #[derive(Clone, Copy, Debug)]
@@ -66,6 +67,7 @@ impl Role {
 }
 
 pub(super) struct Launch<'a> {
+    pub(super) drained: bool,
     pub(super) database: &'a Path,
     pub(super) directory: &'a Path,
     pub(super) task: TaskId,
@@ -80,6 +82,10 @@ pub(super) fn worker() -> bool {
     };
     let directory = PathBuf::from(env::var_os(ROOT).expect("root"));
     let launch = Launch {
+        drained: env::var(DRAINED)
+            .expect("original fence")
+            .parse()
+            .expect("drained"),
         database: Path::new(&database),
         directory: &directory,
         task: TaskId::new(env::var(TASK).expect("task").parse().expect("number")).expect("nonzero"),
@@ -131,6 +137,7 @@ impl Launch<'_> {
             .current_dir(self.directory)
             .args(["--exact", TEST, "--nocapture"])
             .env(DATABASE, self.database)
+            .env(DRAINED, self.drained.to_string())
             .env(ROOT, self.directory)
             .env(TASK, self.task.get().to_string())
             .env(SOURCE, self.source.argument())

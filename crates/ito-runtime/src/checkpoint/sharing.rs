@@ -5,10 +5,10 @@ mod turn;
 use turn::After;
 
 use super::{
-    Binding, CheckpointDriver, Checkpoints, DriverResolver, DriverSession, Selection, StoreFailure,
-    Task, WorkerError, Write, sample_capture,
+    Binding, CheckpointDriver, Checkpoints, DriverResolver, Flush, MeterBaseline, Selection,
+    StoreFailure, Task, WorkerError, Write,
 };
-use ito_domain::{Desired, SharingPolicy, SharingStats};
+use ito_domain::{Desired, SharingPolicy};
 use ito_engine::{
     checkpoint::completion,
     sharing::{plan_configure_sharing, plan_sharing},
@@ -51,8 +51,8 @@ impl<S: SharingStore, R: DriverResolver<Driver: SharingDriver> + ?Sized> Checkpo
                     After::Observed(saved)
                 });
             }
-            let (actual, stats) = self.fenced(driver, &task, binding, &choice)?;
-            let plan = plan_configure_sharing(&task, choice, actual, stats, policy)?;
+            let (actual, baseline) = self.fenced(driver, &task, binding, &choice)?;
+            let plan = plan_configure_sharing(&task, choice, actual, baseline, policy)?;
             let Write::Sharing(snapshot, _) = plan.write() else {
                 return Err(StoreFailure::InvalidPlan.into());
             };
@@ -78,8 +78,8 @@ impl<S: SharingStore, R: DriverResolver<Driver: SharingDriver> + ?Sized> Checkpo
                 self.unchanged(&task)?;
                 return Ok(After::Observed(reply));
             }
-            let (actual, stats) = self.fenced(driver, &task, binding, &choice)?;
-            let plan = plan_sharing(self.history, &task, choice, actual, stats, status.policy)?;
+            let (actual, baseline) = self.fenced(driver, &task, binding, &choice)?;
+            let plan = plan_sharing(self.history, &task, choice, actual, baseline, status.policy)?;
             let Write::Sharing(_, SharingDirective::Authorize(_, action)) = plan.write() else {
                 return Err(StoreFailure::InvalidPlan.into());
             };
@@ -116,7 +116,8 @@ impl<S: SharingStore, R: DriverResolver<Driver: SharingDriver> + ?Sized> Checkpo
             return Err(StoreFailure::StalePlan.into());
         }
         let actual = driver.capture(self.history, binding, choice, false)?;
-        let stats = self.account(driver, task, binding, &actual)?;
+        let prior = self.compatible(driver, task)?;
+        let stats = self.account(driver, task, binding, &actual, prior.as_ref())?;
         let current = completion(task, binding, choice, &actual)?;
         let enabled = policy.enabled(task, binding, &stats, current, actual.needs_recheck);
         if enabled != previous.enabled() || actual.needs_recheck != previous.needs_recheck() {
@@ -139,36 +140,14 @@ impl<S: SharingStore, R: DriverResolver<Driver: SharingDriver> + ?Sized> Checkpo
         task: &Task,
         binding: Binding,
         choice: &Selection,
-    ) -> Result<(Capture, SharingStats), WorkerError> {
-        let actual = match task.desired() {
-            Desired::Run => driver.capture_running(self.history, binding, choice)?,
-            Desired::Paused => driver.capture(self.history, binding, choice, true)?,
+    ) -> Result<(Capture, MeterBaseline), WorkerError> {
+        let flush = match task.desired() {
+            Desired::Run => Flush::Running,
+            Desired::Paused => Flush::Drained,
             Desired::Removed => return Err(StoreFailure::StalePlan.into()),
         };
-        let stats = self.account(driver, task, binding, &actual)?;
-        Ok((actual, stats))
-    }
-
-    fn account(
-        &self,
-        driver: &R::Driver,
-        task: &Task,
-        binding: Binding,
-        actual: &Capture,
-    ) -> Result<SharingStats, WorkerError> {
-        if &actual.format != driver.format() {
-            return Err(WorkerError::IncompatibleCheckpoint(driver.session()));
-        }
-        let baseline = match self.compatible(driver, task)? {
-            Some(saved) => Some(saved.stats().clone()),
-            None => self.store.baseline(self.history, task)?,
-        };
-        Ok(sample_capture(
-            binding,
-            actual,
-            self.sample_tick()?,
-            baseline.as_ref(),
-        )?)
+        let previous = self.compatible(driver, task)?;
+        self.flushed(driver, task, binding, choice, previous.as_ref(), flush)
     }
 }
 

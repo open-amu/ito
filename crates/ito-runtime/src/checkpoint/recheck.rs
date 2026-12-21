@@ -123,7 +123,7 @@ impl<S: CheckpointStore, R: DriverResolver<Driver: CheckpointDriver> + ?Sized>
             binding,
             cursor.selection.clone(),
             None,
-            false,
+            super::Flush::Drained,
         )?;
         drop(turn);
         self.cursor = None;

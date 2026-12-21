@@ -2,6 +2,7 @@
 //! keys model only the constraints the checkpoint migration may reference.
 
 mod encoding;
+mod fence;
 mod slots;
 
 use super::*;
@@ -11,7 +12,7 @@ use ito_domain::{
     Session, SharingInterval, SharingSample, SharingStats, SourceId, TaskId,
 };
 use ito_ports::{
-    checkpoint::{Capture, DriverFormat, MAX_PIECES},
+    checkpoint::{Capture, DriverFormat, MAX_PIECES, MeterBaseline},
     files::{Artifact, FileIdentity, FileKind, Target},
     store::{ProfileId, StoreEpoch},
 };
@@ -69,6 +70,8 @@ impl Fixture {
         // The migration replaces the create-attempt guard. These codec
         // tests never issue a create. Baseline tests exercise the real DDL.
         db.execute_batch("PRAGMA foreign_keys=ON;
+            CREATE TABLE control_actions(control_id INTEGER PRIMARY KEY,execution_id INTEGER,
+                binding_id INTEGER,kind TEXT,state TEXT,superseded_epoch INTEGER);
             CREATE TABLE attempts(effect_id INTEGER);
             CREATE TRIGGER guard_create_attempt BEFORE INSERT ON attempts
             BEGIN SELECT RAISE(ABORT,'unexpected create'); END;
@@ -118,6 +121,10 @@ impl Fixture {
     }
 
     fn snapshot(&self, serial: u64) -> Checkpoint {
+        self.measured(serial, MeterBaseline::Open)
+    }
+
+    fn measured(&self, serial: u64, meter: fn(SharingStats) -> MeterBaseline) -> Checkpoint {
         let sample = SharingSample {
             binding: binding(),
             monotonic_ms: 0,
@@ -146,7 +153,7 @@ impl Fixture {
                 active_ms: 0,
                 needs_recheck: false,
             },
-            stats,
+            meter(stats),
         )
         .expect("snapshot")
     }

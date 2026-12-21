@@ -62,7 +62,7 @@ fn migrating_a_paused_v8_recheck_preserves_the_exact_source_without_crediting_a_
         assert_eq!(saved.verified(), [false, true]);
         assert_eq!(
             store.baseline(store.history, &task),
-            Ok(Some(saved.stats().clone()))
+            Ok(Some(saved.baseline().clone()))
         );
         store.writer.transact(|db| {
             assert!(!db.prepare("PRAGMA foreign_key_check")?.exists([])?);
@@ -150,7 +150,7 @@ fn migrating_a_completed_v8_restart_reclaims_only_the_retired_writer_and_keeps_f
         assert_eq!(saved.stats().downloaded_bytes(), bytes);
         assert_eq!(
             store.baseline(store.history, &task),
-            Ok(Some(saved.stats().clone()))
+            Ok(Some(saved.baseline().clone()))
         );
         store.read(|db| {
             assert!(

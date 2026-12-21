@@ -76,6 +76,10 @@ fn exercise(format: Format, origin: Origin, cuts: &[Cut], mutation: Mutation, ne
         directory: &path,
         task: receipt.task,
         source: peers.source(),
+        drained: matches!(
+            origin,
+            Origin::Pause | Origin::Shutdown | Origin::SharingShutdown
+        ),
         magnet: &magnet,
         format,
     };
@@ -260,7 +264,7 @@ fn a_repeated_kill_and_a_changed_piece_require_a_fresh_download_from_the_survivo
 }
 
 #[test]
-fn upload_totals_survive_restart_but_a_ratio_goal_with_an_accounting_gap_blocks_sharing() {
+fn only_a_drained_sharing_checkpoint_preserves_the_ratio_and_permits_new_uploads() {
     for origin in [Origin::Sharing, Origin::SharingShutdown] {
         exercise(Format::V1, origin, &[], Mutation::None, Network::Swarm);
     }

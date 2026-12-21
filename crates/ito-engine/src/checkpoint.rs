@@ -13,10 +13,10 @@ use crate::PlanError;
 use alloc::{vec, vec::Vec};
 use ito_domain::{
     Attempt, Binding, ByteRange, CheckpointSerial, Completion, CreateAttempt, DomainError,
-    Execution, ExecutionId, Generation, PieceMap, Selection, Session, SharingStats, Task,
+    Execution, ExecutionId, Generation, PieceMap, Selection, Session, Task,
 };
 use ito_ports::{
-    checkpoint::{Capture, Checkpoint, DriverFormat},
+    checkpoint::{Capture, Checkpoint, DriverFormat, MeterBaseline},
     store::{Claim, CommitPlan},
 };
 
@@ -86,20 +86,20 @@ pub fn plan_checkpoint(
     task: &Task,
     choice: Selection,
     capture: Capture,
-    stats: SharingStats,
+    baseline: MeterBaseline,
     previous: Option<&Checkpoint>,
 ) -> Result<Option<CommitPlan>, PlanError> {
-    let binding = stats.last_sample().binding;
+    let binding = baseline.stats().last_sample().binding;
     task.check_checkpoint(binding, choice.key())?;
     if let Some(saved) = previous
         && Some(saved.serial()) == task.checkpoint_serial()
         && saved.binding() == binding
         && saved.matches(&choice, &capture)
-        && saved.stats() == &stats
+        && saved.baseline() == &baseline
     {
         return Ok(None);
     }
-    let snapshot = next_snapshot(task, choice, capture, stats)?;
+    let snapshot = next_snapshot(task, choice, capture, baseline)?;
     Ok(Some(CommitPlan::checkpoint(task, snapshot)?))
 }
 
@@ -107,16 +107,16 @@ pub(crate) fn next_snapshot(
     task: &Task,
     choice: Selection,
     capture: Capture,
-    stats: SharingStats,
+    baseline: MeterBaseline,
 ) -> Result<Checkpoint, PlanError> {
-    let binding = stats.last_sample().binding;
+    let binding = baseline.stats().last_sample().binding;
     let serial = task
         .checkpoint_serial()
         .map_or(0, CheckpointSerial::get)
         .checked_add(1)
         .and_then(CheckpointSerial::new)
         .ok_or(DomainError::VersionExhausted)?;
-    let snapshot = Checkpoint::new(serial, binding, choice, capture, stats)
+    let snapshot = Checkpoint::new(serial, binding, choice, capture, baseline)
         .map_err(|_| DomainError::UnconfirmedSelection)?;
     Ok(snapshot)
 }

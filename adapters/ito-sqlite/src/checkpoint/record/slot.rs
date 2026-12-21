@@ -1,7 +1,7 @@
 //! The row digest covers the exact bytes that will be decoded, including
 //! both the execution context and the driver's checkpoint dialect.
 
-use super::{bitmap, counters};
+use super::{bitmap, counters, fence};
 use crate::{Result, StoreError, checkpoint::columns};
 use ito_domain::{Binding, CheckpointSerial, Selection};
 use ito_ports::checkpoint::{Capture, Checkpoint, DriverFormat, MAX_PIECES};
@@ -20,6 +20,7 @@ pub(super) struct Slot {
     needs_recheck: bool,
     counters: [u8; 49],
     active_counter: Option<[u8; 8]>,
+    drained_after_resume: Option<u64>,
 }
 
 impl Slot {
@@ -37,8 +38,9 @@ impl Slot {
         let inserted = db.execute(
             "INSERT INTO checkpoints
             (execution_id,serial,issued_epoch,binding_id,selection_version,format_version,
-             driver,context,piece_count,verified,needs_recheck,counters,digest,active_counter)
-         VALUES (?1,?2,?3,?4,?5,?6,?7,?8,?9,?10,?11,?12,?13,?14)",
+             driver,context,piece_count,verified,needs_recheck,counters,digest,active_counter,
+             drained_after_resume)
+         VALUES (?1,?2,?3,?4,?5,?6,?7,?8,?9,?10,?11,?12,?13,?14,?15)",
             params![
                 binding.attempt.execution.id.get(),
                 self.serial,
@@ -54,6 +56,7 @@ impl Slot {
                 &self.counters[..],
                 self.digest(),
                 self.active_counter,
+                self.drained_after_resume,
             ],
         )?;
         if inserted != 1 {
@@ -62,9 +65,14 @@ impl Slot {
         Ok(())
     }
 
-    pub(super) fn encode(checkpoint: &Checkpoint, context: [u8; 32]) -> Self {
+    pub(super) fn encode(
+        checkpoint: &Checkpoint,
+        context: [u8; 32],
+        drained_after_resume: Option<u64>,
+    ) -> Self {
         Self {
             serial: checkpoint.serial().get(),
+            drained_after_resume,
             driver: checkpoint.format().clone(),
             context,
             piece_count: checkpoint.verified().len(),
@@ -93,6 +101,10 @@ impl Slot {
             hash.update(b"ito/sharing/active");
             hash.update(meter);
         }
+        if let Some(watermark) = self.drained_after_resume {
+            hash.update(b"ito/sharing/drained");
+            hash.update(watermark.to_be_bytes());
+        }
         hash.finalize().into()
     }
 
@@ -113,6 +125,9 @@ impl Slot {
         let slot = Self {
             serial: row.get("serial")?,
             active_counter: read_meter(row)?,
+            drained_after_resume: row
+                .get("drained_after_resume")
+                .map_err(|_| StoreError::Corrupt)?,
             driver,
             context: columns::fixed(row, "context")?,
             piece_count,
@@ -128,6 +143,7 @@ impl Slot {
 
     pub(super) fn decode(
         self,
+        db: &Connection,
         binding: Binding,
         choice: &Selection,
         expected: [u8; 32],
@@ -152,7 +168,7 @@ impl Slot {
             binding,
             choice.clone(),
             capture,
-            stats,
+            fence::rebuild(db, self.serial, self.drained_after_resume, stats)?,
         )
         .map_err(|_| StoreError::Corrupt)
     }

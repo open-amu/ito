@@ -108,7 +108,7 @@ fn checkpoint_plans(confirmed: &Task, binding: Binding, choice: Selection) -> [C
         binding,
         choice,
         capture,
-        stats,
+        ito_ports::checkpoint::MeterBaseline::Open(stats),
     )
     .expect("checkpoint");
     let saved = CommitPlan::checkpoint(&paused, snapshot.clone()).expect("capture");

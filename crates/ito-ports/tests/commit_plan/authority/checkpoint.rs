@@ -8,7 +8,7 @@ use ito_domain::{
     SelectionStatus, SharingSample, SharingStats, Task, TaskId,
 };
 use ito_ports::{
-    checkpoint::{Capture, Checkpoint, DriverFormat, MAX_PIECES},
+    checkpoint::{Capture, Checkpoint, DriverFormat, MAX_PIECES, MeterBaseline},
     store::{Claim, CommitPlan, StoreFailure, Write, WriteAuthority},
 };
 
@@ -48,7 +48,7 @@ fn sealed(binding: Binding, serial: u64) -> Checkpoint {
         binding,
         choice(1),
         capture,
-        stats,
+        MeterBaseline::Open(stats),
     )
     .expect("coherent capture")
 }
@@ -82,8 +82,15 @@ fn a_picker_must_match_its_writer_baseline_and_manifest_exactly() {
     let elsewhere = writer(&snapshot(6));
     let serial = CheckpointSerial::new(1).expect("serial");
     let (capture, stats) = observation(binding, 1);
-    let save =
-        |writer, files, capture| Checkpoint::new(serial, writer, files, capture, stats.clone());
+    let save = |writer, files, capture| {
+        Checkpoint::new(
+            serial,
+            writer,
+            files,
+            capture,
+            MeterBaseline::Open(stats.clone()),
+        )
+    };
     let invalid = Err(StoreFailure::InvalidPlan);
     assert_eq!(save(elsewhere, choice(1), capture.clone()), invalid);
     assert_eq!(save(binding, choice(2), capture.clone()), invalid);
@@ -237,6 +244,22 @@ fn only_the_sharing_entry_can_seal_a_policy_or_request_an_upload_setting() -> Re
         epoch: StoreEpoch::new(2).expect("history"),
     };
     let policy = SharingPolicy::Seed(SharingGoal::CONTINUOUS);
+    // A host shutdown can drain a Run task, but that snapshot must not
+    // simultaneously issue a fresh authorization to move more bytes.
+    let (picker, stats) = observation(binding, 1);
+    let drained = Checkpoint::new(
+        CheckpointSerial::new(1).expect("first"),
+        binding,
+        choice(1),
+        picker,
+        MeterBaseline::Drained(stats),
+    )
+    .expect("drained");
+    assert!(CommitPlan::checkpoint(&task, drained.clone()).is_ok());
+    assert_eq!(
+        CommitPlan::authorize_sharing(history, &task, drained, policy.clone()),
+        Err(DomainError::NotReady)
+    );
     let config = CommitPlan::configure_sharing(&task, sealed(binding, 1), policy.clone())?;
     let grant =
         CommitPlan::authorize_sharing(history, config.next(), sealed(binding, 2), policy.clone())?;

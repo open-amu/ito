@@ -1,18 +1,18 @@
 //! Account only the native deltas on this writer. After a handoff the
-//! preceding sample cannot speak for the tail lost with that session.
+//! preceding sample must also prove the original writer had drained.
 
 use crate::PlanError;
 use ito_domain::{Binding, DomainError, SharingSample, SharingStats};
-use ito_ports::checkpoint::Capture;
+use ito_ports::checkpoint::{Capture, MeterBaseline};
 
-/// Use the original cumulative sample as the only baseline. Transfers
-/// on a replacement writer start at zero, with an unobserved crash tail.
+/// Observe only downloads. Use the original binding and its closing
+/// evidence under the same handoff rules as a complete capture.
 /// Upload and active-time increments require independent sharing evidence.
 pub fn sample(
     binding: Binding,
     downloaded_bytes: u64,
     monotonic_ms: u64,
-    previous: Option<&SharingStats>,
+    previous: Option<&MeterBaseline>,
 ) -> Result<SharingStats, PlanError> {
     let stats = baseline(binding, previous)?;
     let uploaded_bytes = stats.last_sample().uploaded_bytes;
@@ -31,7 +31,7 @@ pub fn sample_capture(
     binding: Binding,
     capture: &Capture,
     monotonic_ms: u64,
-    previous: Option<&SharingStats>,
+    previous: Option<&MeterBaseline>,
 ) -> Result<SharingStats, PlanError> {
     let stats = baseline(binding, previous)?;
     let sample = SharingSample {
@@ -43,7 +43,7 @@ pub fn sample_capture(
     Ok(stats.observe_meter(sample, capture.active_ms)?)
 }
 
-fn baseline(binding: Binding, previous: Option<&SharingStats>) -> Result<SharingStats, PlanError> {
+fn baseline(binding: Binding, previous: Option<&MeterBaseline>) -> Result<SharingStats, PlanError> {
     let baseline = SharingSample {
         binding,
         monotonic_ms: 0,
@@ -51,8 +51,9 @@ fn baseline(binding: Binding, previous: Option<&SharingStats>) -> Result<Sharing
         uploaded_bytes: 0,
     };
     Ok(match previous {
-        Some(prior) if prior.last_sample().binding == binding => prior.clone(),
-        Some(prior) => prior.restart_with_gap(baseline)?,
+        Some(prior) if prior.stats().last_sample().binding == binding => prior.stats().clone(),
+        Some(MeterBaseline::Drained(prior)) => prior.restart(baseline)?,
+        Some(MeterBaseline::Open(prior)) => prior.restart_with_gap(baseline)?,
         None if binding.attempt.execution.generation.get() == 1 => SharingStats::new(baseline),
         None => return Err(DomainError::InvalidSharingHistory.into()),
     })

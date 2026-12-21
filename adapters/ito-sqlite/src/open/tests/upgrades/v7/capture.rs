@@ -48,7 +48,7 @@ fn first(binding: Binding, choice: Selection) -> Checkpoint {
         binding,
         choice,
         observation,
-        stats,
+        ito_ports::checkpoint::MeterBaseline::Open(stats),
     )
     .expect("capture")
 }

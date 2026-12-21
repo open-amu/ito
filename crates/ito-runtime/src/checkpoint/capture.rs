@@ -114,7 +114,10 @@ impl<S: CheckpointStore, R: DriverResolver<Driver: CheckpointDriver> + ?Sized>
             binding,
             choice,
             previous.as_ref(),
-            fence == Fence::Running,
+            match fence {
+                Fence::Running => super::Flush::Running,
+                Fence::UserPause | Fence::Shutdown => super::Flush::Drained,
+            },
         )
     }
 }

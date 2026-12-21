@@ -5,7 +5,7 @@ use super::{CURRENT, existing_mode, fixtures, writer};
 use crate::{Result, SqliteStore, StoreError, open::tests::create_mode, projection};
 use ito_domain::TaskId;
 use ito_ports::{
-    checkpoint::CheckpointStore,
+    checkpoint::{CheckpointStore, MeterBaseline},
     clock::Clock,
     sharing::{SharingStatus, SharingStore},
 };
@@ -23,6 +23,8 @@ impl Clock for FixedClock {
 fn a_new_profile_requires_the_sharing_table_and_its_guards_on_reopen() -> Result<()> {
     for damage in [
         "DROP TABLE sharing_settings",
+        "DROP TRIGGER check_meter_fence",
+        "DROP INDEX resume_history",
         "DROP TRIGGER check_sharing_setting",
         "DROP TRIGGER protect_sharing_setting",
     ] {
@@ -70,6 +72,7 @@ fn both_v9_slots_retain_their_digests_without_granting_a_completed_picker_upload
         assert_eq!(saved.stats().downloaded_bytes(), downloaded);
         assert_eq!(saved.stats().uploaded_bytes(), 0);
         assert_eq!(saved.stats().active_counter_ms(), 0);
+        assert!(matches!(saved.baseline(), MeterBaseline::Open(_)));
         assert_eq!(
             store.sharing_status(store.history, &task),
             Ok(SharingStatus::default())

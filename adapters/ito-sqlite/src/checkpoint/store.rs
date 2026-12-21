@@ -6,9 +6,9 @@ use super::{
     scope::{self, current},
 };
 use crate::{SqliteStore, StoreError, authority, commit};
-use ito_domain::{ExecutionId, Selection, SharingStats, Task};
+use ito_domain::{ExecutionId, Selection, Task};
 use ito_ports::{
-    checkpoint::{Checkpoint, CheckpointStore, GroupSize},
+    checkpoint::{Checkpoint, CheckpointStore, GroupSize, MeterBaseline},
     files::{Manifest, Payload, PayloadLease, PayloadRoot, WriteLease},
     store::{CommitPlan, History, StoreFailure, Write},
 };
@@ -76,7 +76,7 @@ impl CheckpointStore for SqliteStore {
         &self,
         history: History,
         task: &Task,
-    ) -> std::result::Result<Option<SharingStats>, StoreFailure> {
+    ) -> std::result::Result<Option<MeterBaseline>, StoreFailure> {
         self.read(|db| baseline::load(db, history, task))
             .map_err(Into::into)
     }

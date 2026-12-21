@@ -107,12 +107,12 @@ fn restart(store: &SqliteStore) -> Result<(Binding, Binding)> {
             active_ms: 0,
             needs_recheck: false,
         },
-        SharingStats::new(SharingSample {
+        ito_ports::checkpoint::MeterBaseline::Open(SharingStats::new(SharingSample {
             binding,
             monotonic_ms: 1,
             downloaded_bytes: 0,
             uploaded_bytes: 0,
-        }),
+        })),
     )
     .expect("capture");
     let save = CommitPlan::checkpoint(&paused, saved.clone()).expect("save");

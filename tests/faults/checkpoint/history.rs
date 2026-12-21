@@ -76,6 +76,21 @@ pub(super) fn check(database: &Database, origin: Origin, generation: u64, rechec
         (control_version, active, files, payloads),
         (commands, generation, 2, 1)
     );
+    let drained: bool = db
+        .query_row(
+            "SELECT drained_after_resume IS NOT NULL FROM checkpoints ORDER BY serial DESC LIMIT 1",
+            [],
+            |row| row.get(0),
+        )
+        .expect("meter evidence");
+    assert_eq!(
+        drained,
+        rechecked
+            || matches!(
+                origin,
+                Origin::Pause | Origin::Shutdown | Origin::SharingShutdown
+            )
+    );
     let records: (u64, u64, u64, u64, u64, u64) = db
         .query_row(
             "SELECT (SELECT count(*) FROM checkpoints),

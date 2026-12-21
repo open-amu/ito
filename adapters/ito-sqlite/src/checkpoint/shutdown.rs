@@ -4,7 +4,7 @@
 use super::{record, scope};
 use crate::{Result, StoreError};
 use ito_domain::{Binding, CheckpointSerial, Task};
-use ito_ports::store::History;
+use ito_ports::{checkpoint::MeterBaseline, store::History};
 use rusqlite::Connection;
 
 pub(crate) fn verify_shutdown(
@@ -18,6 +18,9 @@ pub(crate) fn verify_shutdown(
     if group.binding != binding || task.checkpoint_serial() != Some(serial) {
         return Err(StoreError::StalePlan);
     }
-    record::exact(db, history, task.download(), &group, serial)?;
+    let saved = record::exact(db, history, task.download(), &group, serial)?;
+    if !matches!(saved.baseline(), MeterBaseline::Drained(_)) {
+        return Err(StoreError::StalePlan);
+    }
     Ok(())
 }

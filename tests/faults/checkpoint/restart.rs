@@ -217,7 +217,13 @@ pub(super) fn restart(launch: Launch<'_>, cut: Option<Cut>) {
     assert_eq!(sealed.stats().last_sample().binding, trial.binding);
     assert_eq!(sealed.stats().last_sample().downloaded_bytes, 0);
     assert_eq!(sealed.stats().downloaded_bytes(), launch.source.bytes());
-    assert!(!sealed.stats().is_complete());
+    assert_eq!(sealed.stats().is_complete(), launch.drained);
+    assert_eq!(
+        sealed.stats().ratio(),
+        launch
+            .drained
+            .then_some((sealed.stats().uploaded_bytes(), launch.source.bytes(),))
+    );
     assert_eq!(sealed.verified()[last as usize], recovered);
     assert_eq!(
         sealed.verified().iter().filter(|bit| **bit).count(),

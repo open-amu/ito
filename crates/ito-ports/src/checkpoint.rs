@@ -2,8 +2,10 @@
 //! can suggest what to rehash, never what to publish or upload.
 
 mod format;
+mod meter;
 mod store;
 pub use format::DriverFormat;
+pub use meter::MeterBaseline;
 pub use store::{CheckpointStore, GroupSize};
 
 use crate::{
@@ -116,7 +118,7 @@ pub struct Checkpoint {
     serial: CheckpointSerial,
     selection: Selection,
     capture: Arc<Capture>,
-    stats: SharingStats,
+    baseline: MeterBaseline,
 }
 
 impl Checkpoint {
@@ -127,8 +129,9 @@ impl Checkpoint {
         binding: Binding,
         selection: Selection,
         capture: Capture,
-        stats: SharingStats,
+        baseline: MeterBaseline,
     ) -> Result<Self, StoreFailure> {
+        let stats = baseline.stats();
         if capture.verified.len() > MAX_PIECES {
             return Err(StoreFailure::OutOfRange);
         }
@@ -145,7 +148,7 @@ impl Checkpoint {
             serial,
             selection,
             capture: Arc::new(capture),
-            stats,
+            baseline,
         })
     }
     /// Monotonic sequence within this execution.
@@ -158,7 +161,7 @@ impl Checkpoint {
     }
     /// Original writer lifetime.
     pub fn binding(&self) -> Binding {
-        self.stats.last_sample().binding
+        self.stats().last_sample().binding
     }
     /// Exact confirmed layout and selected members.
     pub fn selection(&self) -> &Selection {
@@ -174,7 +177,12 @@ impl Checkpoint {
     }
     /// Cumulative traffic and the last observed binding baseline.
     pub fn stats(&self) -> &SharingStats {
-        &self.stats
+        self.baseline.stats()
+    }
+    /// Handoff evidence. A subsequent resume invalidates a drained sample
+    /// even before its reply has reached the store.
+    pub fn baseline(&self) -> &MeterBaseline {
+        &self.baseline
     }
     /// Whether repeating this observation would change any durable fact.
     pub fn matches(&self, selection: &Selection, capture: &Capture) -> bool {

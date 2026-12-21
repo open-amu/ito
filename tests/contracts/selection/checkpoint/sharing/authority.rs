@@ -116,8 +116,15 @@ fn a_changed_dialect_a_foreign_history_or_an_uncommitted_policy_never_enables_up
         let actual = d.capture_running(h.history, b, &selection).expect("fence");
         let baseline = h.store.baseline(h.history, &inactive).expect("baseline");
         let stats = sample_capture(b, &actual, u64::MAX, baseline.as_ref()).expect("observation");
-        let forged =
-            plan_sharing(history, &inactive, selection, actual, stats, policy).expect("plan");
+        let forged = plan_sharing(
+            history,
+            &inactive,
+            selection,
+            actual,
+            ito_ports::checkpoint::MeterBaseline::Open(stats),
+            policy,
+        )
+        .expect("plan");
         assert_eq!(
             h.store.save_sharing(h.history, forged),
             Err(StoreFailure::StalePlan)
