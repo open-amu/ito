@@ -82,6 +82,22 @@ fn a_missing_or_replaced_payload_retires_the_unsent_choice_and_keeps_its_claim()
             t.host = t.db.reopen();
             assert_eq!(t.snapshot(), rejected);
             assert_idle(&t);
+            // A new request for the same ID must never mint a fresh object.
+            let retry = Selection::after_rejection(
+                selection.manifest(),
+                selection.key(),
+                &[damaged.file_id],
+            )
+            .expect("new version");
+            let totals = t.db.totals();
+            assert_eq!(
+                t.host.files(&t.root).select(t.request(6), t.input(retry)),
+                Err(StoreFailure::Unauthorized.into())
+            );
+            assert_eq!(t.snapshot(), rejected);
+            assert_eq!(t.db.totals(), totals);
+            assert_eq!(t.counts(), (targets, targets, targets, u64::from(changed)));
+            assert_eq!(t.driver.sends.get(), usize::from(changed));
             let next = replace(&selection, &[file(13)]);
             let confirmed = confirm(&t, 4, next);
             assert_eq!(t.counts(), (targets + 1, targets + 1, targets + 1, targets));
@@ -125,7 +141,11 @@ fn transient_pin_errors_and_a_different_root_leave_the_same_choice_eligible() {
         Err(StoreFailure::Unauthorized.into())
     );
     assert_eq!(t.snapshot(), pending);
-    for failure in [StoreFailure::Busy, StoreFailure::Unavailable] {
+    for failure in [
+        StoreFailure::Busy,
+        StoreFailure::Unavailable,
+        StoreFailure::Unavailable,
+    ] {
         let root = Interleaved {
             root: &t.root,
             interrupt: &|point| {
@@ -133,10 +153,28 @@ fn transient_pin_errors_and_a_different_root_leave_the_same_choice_eligible() {
                 Err(failure)
             },
         };
-        assert_eq!(
-            worker.drive_selection(t.binding, &root),
-            Err(failure.into())
-        );
+        let error = worker
+            .drive_selection(t.binding, &root)
+            .expect_err("no grant");
+        if failure == StoreFailure::Unavailable {
+            assert_eq!(
+                error,
+                ito_runtime::WorkerError::PayloadPinUnavailable {
+                    binding: t.binding,
+                    selection: first.key()
+                }
+            );
+            assert_eq!(
+                std::error::Error::source(&error).and_then(|e| e.downcast_ref::<StoreFailure>()),
+                Some(&failure)
+            );
+            assert_eq!(
+                error.to_string(),
+                "payload pin unavailable, back off before retrying"
+            );
+        } else {
+            assert_eq!(error, failure.into());
+        }
         assert_eq!(t.snapshot(), pending);
         assert_eq!(t.db.totals(), totals);
         assert_eq!(t.counts(), (1, 1, 1, 0));

@@ -24,7 +24,8 @@ where
     /// The driver owns the handle after dispatch. On any uncertain result use
     /// inspection only. If payload identity verification fails before a send,
     /// reload the projection. The store can reject the choice only while this
-    /// proposal is still eligible. On [WorkerError::SelectionReportTooLarge] correct
+    /// proposal is still eligible. On [WorkerError::PayloadPinUnavailable] back off
+    /// for this selection only. On [WorkerError::SelectionReportTooLarge] correct
     /// the readback before retrying the inspection.
     pub fn drive_selection<F: PayloadRoot>(
         &self,
@@ -71,6 +72,12 @@ where
             Err(StoreFailure::Unauthorized) => {
                 self.store.reject_unpinned(self.history, proposal)?;
                 return Err(StoreFailure::Unauthorized.into());
+            }
+            Err(StoreFailure::Unavailable) => {
+                return Err(WorkerError::PayloadPinUnavailable {
+                    binding,
+                    selection: key,
+                });
             }
             Err(error) => return Err(error.into()),
         };

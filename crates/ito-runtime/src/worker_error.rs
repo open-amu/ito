@@ -2,7 +2,7 @@
 
 use std::{error::Error, fmt};
 
-use ito_domain::Session;
+use ito_domain::{Binding, SelectionKey, Session};
 use ito_engine::PlanError;
 use ito_ports::{control::Action, store::StoreFailure};
 
@@ -40,6 +40,15 @@ pub enum WorkerError {
         actual: usize,
         /// Maximum number of slots accepted for this reply.
         limit: usize,
+    },
+    /// The physical group could not be pinned. Coalesce diagnostics by
+    /// binding and selection, back off and reload before retrying. This
+    /// worker acquired no grant. Do not block pause or removal on retry.
+    PayloadPinUnavailable {
+        /// Original writer lifetime.
+        binding: Binding,
+        /// Exact choice this worker tried to pin.
+        selection: SelectionKey,
     },
     /// The task is not eligible for the requested transition.
     Planning(PlanError),
@@ -84,6 +93,9 @@ impl fmt::Display for WorkerError {
             Self::SelectionReportTooLarge { actual, limit, .. } => {
                 write!(f, "selection report has {actual} slots, limit is {limit}")
             }
+            Self::PayloadPinUnavailable { .. } => {
+                f.write_str("payload pin unavailable, back off before retrying")
+            }
             Self::Planning(e) => e.fmt(f),
             Self::Storage(e) => e.fmt(f),
             Self::RetryInspection { cause, .. } => {
@@ -96,6 +108,7 @@ impl fmt::Display for WorkerError {
 impl Error for WorkerError {
     fn source(&self) -> Option<&(dyn Error + 'static)> {
         match self {
+            Self::PayloadPinUnavailable { .. } => Some(&StoreFailure::Unavailable),
             Self::Planning(error) => Some(error),
             Self::Storage(error) | Self::RetryInspection { cause: error, .. } => Some(error),
             Self::DriverNotBuilt(_)
