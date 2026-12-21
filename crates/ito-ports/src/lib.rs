@@ -25,6 +25,7 @@ pub mod clock;
 pub mod control;
 pub mod delivery;
 pub mod files;
+pub mod network;
 pub mod playback;
 pub mod recovery;
 pub mod session;
