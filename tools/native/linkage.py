@@ -72,6 +72,24 @@ def definitions(symbols: str) -> set[str]:
     return set(re.findall(r"^[0-9a-fA-F]+ [Tt] (.+)$", symbols, flags=re.MULTILINE))
 
 
+def check_session_plugins(imports: str) -> None:
+    """Inspect only the bridge's imports. The upstream archive always defines
+    smart_ban, whose force_copy reads would enter our peer upload path.
+    """
+    if "::create_smart_ban_plugin(" in imports or "::read_session_params(" in imports:
+        raise ValueError("bridge can load the smart_ban plugin")
+
+    # Default construction and the settings-only overload install smart_ban.
+    # A copied or moved configuration keeps its existing explicit plugin list.
+    sessions = re.findall(r"::session::session\((.*)\)", imports)
+    params = re.findall(r"::session_params::session_params\((.*)\)", imports)
+    if not sessions or any("::session_params" not in args for args in sessions):
+        raise ValueError("session must start with explicit plugin configuration")
+    initial = [args for args in params if "::session_params" not in args]
+    if not initial or any("::plugin>" not in args for args in initial):
+        raise ValueError("session parameters must specify the plugin list")
+
+
 def check_linkage(platform: str, libraries: str, symbols: str,
                   sanitizer: Optional[str] = None, *, peer: bool = False,
                   managed: bool = False, managed_peer: bool = False) -> set[str]:

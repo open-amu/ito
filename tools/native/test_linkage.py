@@ -2,7 +2,7 @@
 
 import unittest
 
-from linkage import check_linkage
+from linkage import check_linkage, check_session_plugins
 
 
 MAC_SYMBOLS = """0000000100005000 T _ito_lt_abi_version
@@ -36,6 +36,44 @@ def linux(*extra: str) -> str:
         f" 0x0000000000000001 (NEEDED)             Shared library: [{name}]\n"
         for name in (*extra, "libgcc_s.so.1", "libc.so.6")
     )
+
+
+class SessionPluginTests(unittest.TestCase):
+    PARAMS = "libtorrent::v2::session_params::session_params("
+    SESSION = "libtorrent::session::session("
+    BRIDGE = (
+        PARAMS + "libtorrent::settings_pack const&, std::__1::vector<"
+        "std::__1::shared_ptr<libtorrent::v2::plugin>>)"
+        "\n" + SESSION + "libtorrent::v2::session_params&&)"
+        "\nlibtorrent::create_ut_metadata_plugin(libtorrent::torrent_handle const&, "
+        "libtorrent::client_data_t)\n"
+    )
+
+    def test_explicit_session_plugins_are_accepted_with_both_archive_formats(self):
+        check_session_plugins(self.BRIDGE)
+        linux = (self.BRIDGE.replace("std::__1::", "std::")
+                 + self.PARAMS + "libtorrent::v2::session_params&&)\n")
+        check_session_plugins("session.cpp.o:\n" + "".join(
+            "                 U " + symbol + "\n" for symbol in linux.splitlines()))
+
+    def test_smart_ban_and_implicit_defaults_are_rejected_even_alongside_valid_sessions(self):
+        for call in (
+            self.PARAMS + ")", self.PARAMS + "libtorrent::settings_pack&&)",
+            self.SESSION + ")", self.SESSION + "libtorrent::settings_pack const&)",
+            "libtorrent::read_session_params(libtorrent::bdecode_node const&, flags)",
+            "libtorrent::create_smart_ban_plugin(libtorrent::torrent_handle const&, "
+            "libtorrent::client_data_t)",
+        ):
+            with self.subTest(call=call), self.assertRaisesRegex(ValueError, "plugin"):
+                check_session_plugins(self.BRIDGE + "   U " + call + "\n")
+
+    def test_missing_archive_imports_cannot_prove_explicit_session_configuration(self):
+        for incomplete in ("", self.BRIDGE.replace(self.SESSION, "missing("),
+                           self.BRIDGE.replace(self.PARAMS, "missing("),
+                           self.SESSION + "libtorrent::v2::session_params&&)\n"
+                           + self.PARAMS + "libtorrent::v2::session_params const&)\n"):
+            with self.subTest(symbols=incomplete), self.assertRaisesRegex(ValueError, "plugin"):
+                check_session_plugins(incomplete)
 
 
 class LinkageTests(unittest.TestCase):

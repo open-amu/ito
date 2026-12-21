@@ -1,8 +1,9 @@
 """Label outgoing disk reads at the only peer call site in pinned libtorrent.
 
-Upstream gives playback and peers identical async_read flags. Set force_copy
-for the peer path only. A locally cancelled request is a protocol rejection,
-not a medium failure. No upstream checkout is modified, even temporarily.
+Upstream gives playback and peers identical async_read flags. The bridge
+import audit excludes smart_ban, which also requests force_copy reads.
+A locally cancelled peer request is a protocol rejection. No upstream
+checkout is modified, even temporarily.
 """
 
 from pathlib import Path

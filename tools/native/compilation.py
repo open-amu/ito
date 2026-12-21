@@ -5,6 +5,7 @@ import shlex
 from pathlib import Path
 
 import peer_source
+from linkage import check_session_plugins, inspect
 from sources import BRIDGE, CACHE, ROOT, load, require
 
 REQUIRED = {
@@ -75,4 +76,5 @@ def audit(build: Path, sanitizer: str) -> None:
         check_flags(entry["command"], boost, sanitizer, cpp=source.suffix == ".cpp",
                     owned=source.parts[0] in {"cpp", "probe", "tests"})
     require(not expected, "missing native compilation units")
+    check_session_plugins(inspect("nm", "-u", "-C", str(build / "lib/libito_lt.a")))
     print(f"PASS: verified {len(commands)} native compile commands")
