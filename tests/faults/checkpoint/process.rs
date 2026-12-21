@@ -6,7 +6,6 @@ use ito_domain::TaskId;
 use std::{
     env,
     io::{self, BufRead, BufReader, Read, Write},
-    os::unix::process::ExitStatusExt,
     path::{Path, PathBuf},
     process::{Child, Command, Stdio},
     sync::mpsc,
@@ -154,13 +153,7 @@ impl Worker {
     }
 
     pub(super) fn kill(mut self) {
-        assert!(self.child.try_wait().expect("capture status").is_none());
-        // Child::wait closes the stdin it owns before waiting. Keep the
-        // gate open until SIGKILL has taken effect so the worker cannot
-        // observe EOF, unwind and release a lock before the crash.
-        let _gate = self.child.stdin.take().expect("hold the parent gate");
-        self.child.kill().expect("kill host at barrier");
-        assert_eq!(self.child.wait().expect("reap host").signal(), Some(9));
+        ito_contracts::crash::kill_at_barrier(&mut self.child);
         self.join();
     }
 
@@ -189,9 +182,7 @@ impl Worker {
 
 impl Drop for Worker {
     fn drop(&mut self) {
-        let _gate = self.child.stdin.take();
-        let _ = self.child.kill();
-        let _ = self.child.wait();
+        ito_contracts::crash::reap(&mut self.child);
         if let Some(reader) = self.reader.take() {
             let _ = reader.join();
         }

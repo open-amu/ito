@@ -1,6 +1,7 @@
 //! Public service fixtures. Each database has its own directory and adjustable clock.
 
 mod client;
+pub mod crash;
 mod database;
 mod delivery;
 pub mod fake;

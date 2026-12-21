@@ -91,8 +91,7 @@ impl Seed {
 impl Drop for Seed {
     fn drop(&mut self) {
         // An assertion failure or timeout must not leave a listener behind.
-        let _ = self.child.kill();
-        let _ = self.child.wait();
+        ito_contracts::crash::reap(&mut self.child);
         if let Some(reader) = self.reader.take() {
             let _ = reader.join();
         }
