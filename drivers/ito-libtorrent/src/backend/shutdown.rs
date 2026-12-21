@@ -69,8 +69,7 @@ impl<W: ManagedWrite> Owner<W> {
                 if !self.lifetime.owns(binding) {
                     return Err(DriverError::Closed);
                 }
-                self.control.settled()?;
-                if self.control.blocks_payload() {
+                if !self.control.settled()? || self.control.blocks_payload() {
                     return Err(DriverError::Pending);
                 }
                 self.lifetime.attachment(binding)?.motion(true)?;
