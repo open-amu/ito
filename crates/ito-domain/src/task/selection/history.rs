@@ -109,7 +109,9 @@ impl Task {
                 }
         );
         let commands = self.control_version.get() - u64::from(self.desired() != Desired::Run);
-        if self.selection.is_some()
+        if (self.selection.is_some()
+            && (self.execution().generation == crate::Generation::FIRST
+                || self.selection != Some(Head::restart(head.latest.manifest_id))))
             || !bound
             || head.latest.selection_version.get() >= commands
             || history.required_holds.saturating_sub(u64::from(unverified)) > verified_cycles

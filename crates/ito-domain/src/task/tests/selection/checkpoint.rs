@@ -1,0 +1,204 @@
+//! Only a paused, proven writer can hand off. No earlier grant, pause,
+//! priority observation or verified byte is valid in a fresh session.
+
+use super::{binding, bound, choice};
+use crate::{
+    Binding, CheckpointSerial, ControlEffect, ControlVersion, CreateAttempt, Desired, DomainError,
+    ExecutionId, Generation, InstanceEpoch, NonExecution, NonExecutionProof, SelectionHistory,
+    Task, TaskId,
+};
+
+fn serial(value: u64) -> CheckpointSerial {
+    CheckpointSerial::new(value).expect("serial")
+}
+
+fn confirmed(task: &Task, writer: Binding) -> Task {
+    let selection = choice();
+    let proof = selection
+        .confirm(selection.manifest(), selection.selection_version(), &[true])
+        .expect("readback");
+    task.confirm_selection(writer, &proof)
+        .expect("match")
+        .expect("advance")
+}
+
+fn paused() -> Task {
+    let task = bound();
+    let writer = binding(&task);
+    let task_id = task.execution().task;
+    let selected = task
+        .select(task_id, task.control_version(), &choice())
+        .expect("select");
+    let active = confirmed(&selected, writer);
+    let paused = active
+        .pause(task_id, active.control_version())
+        .expect("pause");
+    assert_eq!(
+        paused.checkpoint(writer, choice().key(), serial(1)),
+        Err(DomainError::NotReady)
+    );
+    paused.observed_pause(writer, true).expect("quiescent")
+}
+
+fn replacement(task: &Task) -> CreateAttempt {
+    let mut attempt = binding(task).attempt;
+    attempt.execution.generation = Generation::new(2).expect("generation");
+    attempt.execution.id = ExecutionId::new(99).expect("execution");
+    attempt.execution.session.epoch = InstanceEpoch::new(5).expect("epoch");
+    attempt
+}
+
+fn saved() -> Task {
+    let paused = paused();
+    paused
+        .checkpoint(binding(&paused), choice().key(), serial(1))
+        .expect("seal")
+}
+
+fn restarted() -> Task {
+    let task = saved();
+    task.restart(binding(&task), choice().key(), replacement(&task))
+        .expect("grant")
+}
+
+#[test]
+fn a_serial_is_contiguous_and_a_handoff_requires_exactly_the_next_generation_and_a_new_session() {
+    let task = saved();
+    let writer = binding(&task);
+    let key = choice().key();
+    for value in [1, 3] {
+        assert_eq!(
+            task.checkpoint(writer, key, serial(value)),
+            Err(DomainError::StaleSample)
+        );
+    }
+    let second = task.checkpoint(writer, key, serial(2)).expect("next");
+    assert_eq!(second.revision().get(), task.revision().get() + 1);
+    assert_eq!(second.control_version(), task.control_version());
+    let attempt = replacement(&task);
+    let mut wrong = [attempt; 4];
+    wrong[0].execution.id = task.execution().id;
+    wrong[1].execution.session = task.execution().session;
+    wrong[2].execution.generation = Generation::new(3).expect("skip");
+    wrong[3].execution.task = TaskId::new(99).expect("other");
+    for invalid in wrong {
+        assert_eq!(
+            task.restart(writer, key, invalid),
+            Err(DomainError::StaleExecution)
+        );
+    }
+    assert!(paused().restart(writer, key, attempt).is_err());
+    assert!(
+        task.freeze_after_restore()
+            .expect("held")
+            .restart(writer, key, attempt)
+            .is_err()
+    );
+}
+
+#[test]
+fn the_new_writer_must_pause_confirm_and_rehash_before_any_resume_or_reselection() {
+    let task = restarted();
+    let writer = binding(&task);
+    let task_id = task.execution().task;
+    let control_version = task.control_version();
+    assert_eq!(task.checkpoint_serial(), None);
+    assert!(task.rechecking());
+    assert_eq!(task.desired(), Desired::Paused);
+    assert!(matches!(
+        task.resume(task_id, ControlVersion::INITIAL),
+        Err(DomainError::VersionConflict { .. })
+    ));
+    let bound = task.bind(writer).expect("writer").0;
+    assert_eq!(bound.binding_action(writer), Some(ControlEffect::Pause));
+    let paused = bound.observed_pause(writer, true).expect("paused");
+    assert_eq!(
+        paused.binding_action(writer),
+        Some(ControlEffect::Select(choice().key()))
+    );
+    let confirmed = confirmed(&paused, writer);
+    for stage in [&task, &bound, &paused, &confirmed] {
+        assert_eq!(
+            stage.resume(task_id, control_version),
+            Err(DomainError::NotReady)
+        );
+        assert_eq!(
+            stage.select(task_id, control_version, &choice()),
+            Err(DomainError::NotReady)
+        );
+        assert!(
+            !stage
+                .remove(task_id, control_version)
+                .expect("remove")
+                .0
+                .rechecking()
+        );
+    }
+    let verified = confirmed
+        .checkpoint(writer, choice().key(), serial(1))
+        .expect("new checkpoint");
+    assert!(!verified.rechecking());
+    assert_eq!(
+        verified
+            .resume(task_id, control_version)
+            .expect("resume")
+            .binding_action(writer),
+        Some(ControlEffect::Resume)
+    );
+    let refused = paused
+        .reject_selection(writer, choice().key())
+        .expect("rejection")
+        .expect("changed");
+    assert!(!refused.rechecking());
+    assert!(refused.resume(task_id, control_version).is_ok());
+}
+
+#[test]
+fn only_proven_absence_permits_another_pinned_attempt_in_the_same_session() {
+    let task = restarted();
+    let attempt = binding(&task).attempt;
+    let uncertain = task.mark_uncertain(attempt).expect("unknown");
+    assert!(task.retry_restart().is_err());
+    assert!(uncertain.retry_restart().is_err());
+    let ready = uncertain
+        .confirm_non_execution(NonExecution {
+            attempt,
+            proof: NonExecutionProof::CompleteInventory,
+        })
+        .expect("no writer");
+    let (retry, next) = ready.retry_restart().expect("retry");
+    assert_eq!(retry.execution(), attempt.execution);
+    assert_eq!(next.number.get(), 2);
+    assert_eq!(ready.dispatch(next), Err(DomainError::NotReady));
+    assert!(
+        ready
+            .freeze_after_restore()
+            .expect("hold")
+            .retry_restart()
+            .is_err()
+    );
+    assert!(
+        ready
+            .remove(ready.execution().task, ready.control_version())
+            .expect("remove")
+            .0
+            .retry_restart()
+            .is_err()
+    );
+    assert!(retry.retry_restart().is_err());
+}
+
+#[test]
+fn rebuilding_an_ordinary_choice_cannot_overwrite_an_existing_pending_head() {
+    let task = bound();
+    let pending = task
+        .select(task.execution().task, task.control_version(), &choice())
+        .expect("pending");
+    let key = choice().key();
+    let history =
+        SelectionHistory::rebuild(key, None, Some(key.selection_version), 1, 0).expect("history");
+    assert_eq!(
+        pending.rebuild_selection(history, 0),
+        Err(DomainError::InvalidSelection)
+    );
+}

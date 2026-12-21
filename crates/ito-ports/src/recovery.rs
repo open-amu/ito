@@ -46,7 +46,9 @@ pub struct LiveWriter {
 pub struct ProfileInventory {
     /// Storage history in which this survey was requested.
     pub history: History,
-    /// Original sessions covered, including retired sessions with no writers.
+    /// Cover original sessions even when no writer remains. A retired
+    /// execution with a committed handoff and no active binding needs no
+    /// separate empty entry. Still include every observed live writer.
     pub sessions: Vec<Session>,
     /// Every live writer in the managed profile, including unknown tasks.
     pub writers: Vec<LiveWriter>,

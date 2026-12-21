@@ -1,6 +1,7 @@
 //! Versioned choices and observed priorities have different authorities and
 //! lifetimes. Rebuild must account for each accepted command and readback.
 
+mod checkpoint;
 mod history;
 mod rejection;
 

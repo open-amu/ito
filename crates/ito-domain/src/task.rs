@@ -1,5 +1,6 @@
 //! Only user commands change intent. Only evidence can advance a dispatched creation.
 
+mod checkpoint;
 mod control;
 mod create;
 mod intent;
@@ -70,6 +71,7 @@ pub struct Task {
     control_version: ControlVersion,
     revision: Revision,
     phase: Phase,
+    checkpoint: Option<crate::CheckpointSerial>,
     writers: Writers,
     selection: Option<selection::Head>,
 }
@@ -90,6 +92,7 @@ impl Task {
             phase: Phase::Claimed(Desired::Run),
             writers: Writers::new(execution),
             selection: None,
+            checkpoint: None,
         }
     }
 

@@ -48,6 +48,8 @@ identifiers! {
     InstanceId,
     /// Lifetime of a backend session. Reconnecting alone does not change it.
     InstanceEpoch,
+    /// Sequence of flushed observations within one execution.
+    CheckpointSerial,
     /// Delivery number of a create action within its execution.
     Attempt,
     /// Internal binding lifetime, distinct from a reusable native ID.
@@ -57,5 +59,6 @@ identifiers! {
 }
 
 impl Generation {
-    pub(crate) const FIRST: Self = Self(NonZeroU64::MIN);
+    /// The original execution, before any restart handoff.
+    pub const FIRST: Self = Self(NonZeroU64::MIN);
 }

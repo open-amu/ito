@@ -1,0 +1,164 @@
+//! A picker observation is scoped to one confirmed selection. A checkpoint
+//! can suggest what to rehash, never what to publish or upload.
+
+mod format;
+mod store;
+pub use format::DriverFormat;
+pub use store::{CheckpointStore, GroupSize};
+
+use crate::{
+    session::DriverSession,
+    store::{History, StoreFailure},
+};
+use alloc::{sync::Arc, vec::Vec};
+use ito_domain::{Binding, CheckpointSerial, Selection, SharingStats};
+
+/// One coherent readback of the driver's picker, excluding suspect pieces.
+#[derive(Clone, Debug, Eq, PartialEq)]
+pub struct Capture {
+    /// The producing driver's compatibility identifier.
+    pub format: DriverFormat,
+    /// One flag per piece, in manifest order, including boundary pieces.
+    pub verified: Vec<bool>,
+    /// Cumulative payload received over the current binding's network.
+    pub downloaded_bytes: u64,
+    /// At least one read failed verification. Do not enable sharing.
+    pub needs_recheck: bool,
+}
+
+/// Result of replaying one checkpoint candidate into a fresh picker.
+#[derive(Clone, Copy, Debug, Eq, PartialEq)]
+pub enum Recheck {
+    /// Pump and inspect this same candidate again before advancing.
+    Pending,
+    /// The replacement picker independently verified the entire piece.
+    Verified,
+    /// Discard the claim. The piece still needs downloading.
+    Missing,
+}
+
+/// Trusted original-session observations and bounded restart verification.
+/// Losing the session invalidates any outstanding probe and its progress.
+pub trait CheckpointDriver: DriverSession {
+    /// Stable piece-numbering semantics for this session. A different
+    /// historical format requires scanning the entire selected range.
+    /// Live observations must always carry the format declared here.
+    fn format(&self) -> &DriverFormat;
+
+    /// Verify the installed selection and read the entire filtered picker.
+    /// For durable capture require a fenced pause, flush and audit all pins.
+    /// Retry Busy on a later turn, reload the binding on a stale observation.
+    fn capture(
+        &self,
+        history: History,
+        binding: Binding,
+        selection: &Selection,
+        flush: bool,
+    ) -> Result<Capture, StoreFailure>;
+
+    /// Recover the first index to scan after replacing a host worker.
+    /// Return zero before any submission, the in-flight index while pending,
+    /// or one past the last completed candidate, including a missing one.
+    /// The position expires on transfer or reselection and grants no rights.
+    fn restart_cursor(
+        &self,
+        history: History,
+        binding: Binding,
+        selection: &Selection,
+    ) -> Result<u32, StoreFailure>;
+
+    /// Rehash one selected piece through the new binding's fixed handles.
+    /// Submit in increasing order, before the first transfer. A repeated
+    /// pending index only observes work already admitted. Retire on loss.
+    fn restart_piece(
+        &self,
+        history: History,
+        binding: Binding,
+        selection: &Selection,
+        index: u32,
+    ) -> Result<Recheck, StoreFailure>;
+}
+
+/// Maximum picker size in this format. Stored candidates occupy at most 128 KiB.
+pub const MAX_PIECES: usize = 1 << 20;
+
+/// A flushed binding-local candidate set. Compare the complete immutable
+/// selection and all physical identities again before reuse.
+///
+/// ```
+/// use ito_ports::checkpoint::Checkpoint;
+/// fn count(snapshot: &Checkpoint) -> usize { snapshot.verified().len() }
+/// ```
+/// ```compile_fail
+/// use ito_ports::checkpoint::Checkpoint;
+/// fn count(snapshot: &Checkpoint) -> usize { snapshot.verified().len() }
+/// fn bypass(snapshot: &Checkpoint) -> usize { snapshot.capture.verified.len() }
+/// ```
+#[derive(Clone, Debug, Eq, PartialEq)]
+pub struct Checkpoint {
+    serial: CheckpointSerial,
+    selection: Selection,
+    capture: Arc<Capture>,
+    stats: SharingStats,
+}
+
+impl Checkpoint {
+    /// Validate counters, original writer and bitmap shape. Invalid input
+    /// requires fresh evidence, never resizing or truncating a picker.
+    pub fn new(
+        serial: CheckpointSerial,
+        binding: Binding,
+        selection: Selection,
+        capture: Capture,
+        stats: SharingStats,
+    ) -> Result<Self, StoreFailure> {
+        if capture.verified.len() > MAX_PIECES {
+            return Err(StoreFailure::OutOfRange);
+        }
+        if selection.manifest().piece_count() != capture.verified.len() as u64
+            || stats.last_sample().binding != binding
+            || stats.last_sample().downloaded_bytes != capture.downloaded_bytes
+            || (capture.needs_recheck && capture.verified.iter().all(|v| *v))
+        {
+            return Err(StoreFailure::InvalidPlan);
+        }
+        Ok(Self {
+            serial,
+            selection,
+            capture: Arc::new(capture),
+            stats,
+        })
+    }
+    /// Monotonic sequence within this execution.
+    pub fn serial(&self) -> CheckpointSerial {
+        self.serial
+    }
+    /// Compatibility identifier supplied by the driver at capture time.
+    pub fn format(&self) -> &DriverFormat {
+        &self.capture.format
+    }
+    /// Original writer lifetime.
+    pub fn binding(&self) -> Binding {
+        self.stats.last_sample().binding
+    }
+    /// Exact confirmed layout and selected members.
+    pub fn selection(&self) -> &Selection {
+        &self.selection
+    }
+    /// Candidates for independent hash verification, in manifest order.
+    pub fn verified(&self) -> &[bool] {
+        &self.capture.verified
+    }
+    /// Previous suspect bytes forbid automatic sharing.
+    pub fn needs_recheck(&self) -> bool {
+        self.capture.needs_recheck
+    }
+    /// Cumulative traffic and the last observed binding baseline.
+    pub fn stats(&self) -> &SharingStats {
+        &self.stats
+    }
+    /// Whether repeating this observation would change any durable fact.
+    pub fn matches(&self, selection: &Selection, capture: &Capture) -> bool {
+        self.selection == *selection && self.capture.as_ref() == capture
+    }
+}

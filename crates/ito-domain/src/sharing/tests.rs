@@ -2,6 +2,7 @@
 //! across explicitly authorized task executions.
 
 mod goals;
+mod rebuild;
 mod sequences;
 
 use super::{
