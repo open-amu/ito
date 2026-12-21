@@ -3,6 +3,8 @@
 
 #[path = "playback/limits.rs"]
 mod limits;
+#[path = "playback/recheck.rs"]
+mod recheck;
 #[path = "playback/visibility.rs"]
 mod visibility;
 

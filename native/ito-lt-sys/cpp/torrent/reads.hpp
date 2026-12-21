@@ -2,7 +2,7 @@
 // until the old reply arrives or a disk and alert fence proves it cannot.
 #pragma once
 
-#include "../disk/read_proof.hpp"
+#include "read_health.hpp"
 #include "ito_lt.h"
 #include <libtorrent/alert_types.hpp>
 #include <libtorrent/torrent_info.hpp>
@@ -16,16 +16,18 @@ class Reads {
     struct Waiting { int deadline; };
     struct Reading {};
     struct Draining {};
+    struct Failed {};
     struct Available { boost::shared_array<char> bytes; uint32_t size; };
     struct Slot {
         uint64_t request;
         lt::piece_index_t piece;
         uint32_t length;
-        std::variant<Waiting, Reading, Draining, Available> phase;
+        std::variant<Waiting, Reading, Draining, Failed, Available> phase;
     };
 
     // At most eight reservations totalling 8 MiB, including retired I/O.
     // Only the session owner mutates them or consumes an owned alert buffer.
+    ReadHealth health_;
     std::vector<Slot> slots_;
     uint64_t latest_ = 0;
     bool borrowed_ = false;
@@ -44,6 +46,9 @@ class Reads {
     }
 
 public:
+    ReadHealth const& health() const { return health_; }
+    void reset_health() { health_ = {}; }
+
     uint32_t request(lt::torrent_handle const& handle, uint64_t request,
                      lt::piece_index_t piece, uint32_t length, int deadline)
     {
@@ -65,6 +70,13 @@ public:
         if (request <= latest_) return ITO_LT_STALE;
         if (occupied || length > remaining || slots_.size() == ITO_LT_MAX_READ_REQUESTS)
             return ITO_LT_BUSY;
+        if (health_.suspect(piece)) {
+            // A fresh request gets its own terminal result. Never issue
+            // more I/O against a piece the old picker still claims to own.
+            slots_.push_back({request, piece, length, Failed{}});
+            latest_ = request;
+            return ITO_LT_OK;
+        }
         slots_.push_back({request, piece, length, Waiting{deadline}});
         latest_ = request;
         handle.set_piece_deadline(piece, deadline);
@@ -117,21 +129,10 @@ public:
                 slots_.erase(it);
                 return true;
             }
-            if (!std::holds_alternative<Reading>(slot.phase)
-                || reply.error || !reply.buffer || reply.size <= 0
-                || reply.size != metadata.piece_size_for_req(slot.piece)
-                || static_cast<uint32_t>(reply.size) > slot.length) return false;
-
-            // Possession is historical. Confirm that the returned physical
-            // bytes still match the v1 digest and/or the v2 hash pass.
-            auto const hashes = metadata.info_hashes();
-            auto const* data = reply.buffer.get();
-            if (hashes.has_v1() && lt::hasher(data, reply.size).final()
-                != metadata.hash_for_piece(slot.piece)) return false;
-            if (hashes.has_v2()) {
-                auto const length = metadata.files().piece_size2(slot.piece);
-                if (length <= 0 || length > reply.size || !proof.matches(slot.piece, data, length))
-                    return false;
+            if (!std::holds_alternative<Reading>(slot.phase)) return false;
+            if (!health_.verify(reply, slot.length, metadata, proof)) {
+                slot.phase = Failed{};
+                return true;
             }
             slot.phase = Available{reply.buffer, static_cast<uint32_t>(reply.size)};
             return true;
@@ -162,6 +163,10 @@ public:
     {
         for (auto it = slots_.begin(); it != slots_.end(); ++it) {
             if (it->request != request || draining(*it)) continue;
+            if (std::holds_alternative<Failed>(it->phase)) {
+                slots_.erase(it);
+                return ITO_LT_PIECE_RECHECK_REQUIRED;
+            }
             auto const* ready = std::get_if<Available>(&it->phase);
             if (!bytes) {
                 length = ready ? it->length : 0;

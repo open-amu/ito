@@ -18,7 +18,14 @@ bool Owner::readback(Priorities& actual)
     if (!source_.observe(status.has_metadata)) return false;
     checked_ = source_.known() && disk_.checked() && status.state != lt::torrent_status::checking_files
         && status.state != lt::torrent_status::checking_resume_data;
-    if (checked_ && !recheck_.verify_empty(source_.handle())) return false;
+    // The picker can finish its empty check before the reset flush has
+    // completed. Refuse new work until both fences have been observed.
+    if (recheck_.clearing() && !disk_.idle()) checked_ = false;
+    if (checked_ && recheck_.clearing()) {
+        if (!recheck_.verify_empty(source_.handle())) return false;
+        // Dispatching a reset alone cannot prove that the old picker is gone.
+        observations_.reads().reset_health();
+    }
     ingest_.observe(source_.handle(), disk_);
     bool const settled = disk_.idle() && !ingest_.pending();
     bool const survey = observations_.incomplete() && !seen.loss && settled

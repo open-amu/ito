@@ -12,13 +12,14 @@ class Recheck {
     bool clearing_ = false;
 public:
     uint32_t reset(lt::torrent_handle const& handle, ManagedDisk& disk, Loopback& network,
-                   Selection& selection, Ingest& ingest, int pieces)
+                   Selection& selection, Ingest& ingest, int pieces, ReadHealth const& health)
     {
         auto status = handle.status(lt::torrent_handle::query_pieces);
         if (status.pieces.size() != pieces || !(status.flags & lt::torrent_flags::paused))
             return ITO_LT_FAILED;
         if (!disk.reset()) return ITO_LT_BUSY;
         previous_ = std::move(status.pieces);
+        health.filter(previous_);
         clearing_ = true;
         network.reset(handle);
         selection.withdraw();
@@ -27,9 +28,11 @@ public:
         return ITO_LT_OK;
     }
 
+    bool clearing() const { return clearing_; }
+
     bool verify_empty(lt::torrent_handle const& handle)
     {
-        if (!clearing_) return true;
+        if (!clearing_) return false;
         auto const status = handle.status(lt::torrent_handle::query_pieces);
         if (status.pieces.size() != previous_.size() || status.pieces.count() != 0) return false;
         clearing_ = false;

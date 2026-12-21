@@ -3,7 +3,8 @@
 
 use super::{DriverError, Libtorrent, Live, Result};
 use ito_domain::{Binding, CreateAttempt, Creation, Desired, SelectionStatus, Task};
-use ito_ports::files::ManagedWrite;
+use ito_lt_sys::NativeError;
+use ito_ports::{files::ManagedWrite, store::StoreFailure};
 
 impl<W: ManagedWrite> Libtorrent<W> {
     /// Allow the registered peer to send payloads for the current selection.
@@ -20,13 +21,20 @@ impl<W: ManagedWrite> Libtorrent<W> {
 
     /// Submit one exact logical piece (up to 4 MiB) for offline verification.
     /// The trusted host supplies its latest projection, serialized with intent
-    /// changes. Magnet sessions reject locally supplied pieces.
+    /// changes. Magnet sessions reject locally supplied pieces. A suspect
+    /// piece needs a paused selection recheck even if have returns false.
     pub fn submit_piece(&self, task: &Task, index: u32, data: Vec<u8>) -> Result<()> {
         if !(1..=4 << 20).contains(&data.len()) {
             return Err(DriverError::Invalid);
         }
         self.admit(task, move |live, _| {
-            Ok(live.native.submit_piece(index, &data)?)
+            live.native.submit_piece(index, &data).map_err(|error| {
+                if error == NativeError::PieceRecheckRequired {
+                    DriverError::Storage(StoreFailure::PieceRecheckRequired { piece_index: index })
+                } else {
+                    DriverError::from(error)
+                }
+            })
         })
     }
 

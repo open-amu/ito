@@ -1,6 +1,7 @@
 // Exercise raw caller memory, generation separation and recovery from an
 // actual lost priority notification without relying on thread scheduling.
 #include "torrent/playback.hpp"
+#include "torrent/read_health.hpp"
 #include "torrent/loopback.hpp"
 #include "torrent/upload.hpp"
 #include <array>
@@ -13,7 +14,8 @@
 namespace contract::torrent {
 static_assert(sizeof(ito_lt_request) == 24 && offsetof(ito_lt_request, kind) == 16);
 static_assert(sizeof(ito_lt_file) == 16 && offsetof(ito_lt_file, enabled) == 12);
-static_assert(sizeof(ito_lt_snapshot) == 48 && offsetof(ito_lt_snapshot, ingest) == 40);
+static_assert(sizeof(ito_lt_snapshot) == 56 && offsetof(ito_lt_snapshot, ingest) == 40);
+static_assert(offsetof(ito_lt_snapshot, needs_recheck) == 48);
 
 void validate_inputs()
 {
@@ -44,6 +46,7 @@ void validate_inputs()
     ito_lt_file slot{7, 2, 3};
     ito_lt_snapshot snapshot{};
     snapshot.loss_epoch = 5;
+    snapshot.needs_recheck = 9;
     verify(ito_lt_torrent_inspect(current, &snapshot, &slot, 1) == ITO_LT_INVALID,
            "unloaded readback accepted");
     verify(load(current, metadata()) == ITO_LT_OK && load(current, metadata()) == ITO_LT_INVALID,
@@ -55,7 +58,8 @@ void validate_inputs()
     verify(ito_lt_torrent_inspect(current, nullptr, &slot, 1) == ITO_LT_INVALID
            && ito_lt_torrent_inspect(current, &snapshot, nullptr, 1) == ITO_LT_INVALID
            && ito_lt_torrent_inspect(current, &snapshot, overlap, 1) == ITO_LT_INVALID
-           && snapshot.loss_epoch == 5 && slot.bytes == 7 && slot.padding == 2 && slot.enabled == 3,
+           && snapshot.loss_epoch == 5 && snapshot.needs_recheck == 9
+           && slot.bytes == 7 && slot.padding == 2 && slot.enabled == 3,
            "invalid layout modified output");
     uint32_t have = 91;
     uint8_t enabled = 1;
@@ -120,7 +124,8 @@ void failed_piece_requires_a_completed_clear()
     auto const initial = wait();
     std::array<uint8_t, 3> bytes{'b', 'a', 'd'};
     auto write = [&] { return ito_lt_torrent_piece(current, 0, bytes.data(), bytes.size()); };
-    verify(initial.checked && !slot.enabled && !host.writes && write() == ITO_LT_BUSY,
+    verify(initial.checked && !initial.needs_recheck && !slot.enabled && !host.writes
+           && write() == ITO_LT_BUSY,
            "wrote before selection");
     uint8_t const enabled = 1;
     verify(ito_lt_torrent_select(current, &enabled, 1) == ITO_LT_OK && write() == ITO_LT_BUSY,
@@ -187,7 +192,7 @@ int main()
 try {
     using namespace contract::torrent;
     using contract::verify;
-    verify(ito_lt_abi_version() == 5 && ito_lt_library_version() == 20016, "native handshake");
+    verify(ito_lt_abi_version() == 7 && ito_lt_library_version() == 20016, "native handshake");
     validate_inputs();
     validate_disk_outputs();
     a_single_outbound_tcp_peer_is_the_only_network_capability();
@@ -196,6 +201,8 @@ try {
     loss_requires_survey();
     failed_piece_requires_a_completed_clear();
     cancelled_disk_work_cannot_complete_a_replacement_read();
+    malformed_reads_cannot_reuse_earlier_possession();
+    failed_read_is_consumed_without_overwriting_caller_memory();
     reset_withdraws_old_have_and_rechecks_at_most_one_copy();
     an_empty_picker_cannot_become_a_recheck_source();
     return 0;

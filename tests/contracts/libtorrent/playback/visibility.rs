@@ -67,7 +67,7 @@ fn changing_a_v2_selection_rebuilds_read_proof_and_discards_the_unclaimed_old_re
     t.driver.close().expect("retire");
 }
 
-fn denied_after_edit(t: &Trial, task: &Task) {
+fn denied_after_edit(t: &Trial, task: &Task, expected: StoreFailure) {
     assert_eq!(t.driver.have(t.binding, 0), Ok(true));
     let read = request(t, task.confirmed_selection().expect("choice"), 1, 0);
     issue(t, read);
@@ -76,7 +76,7 @@ fn denied_after_edit(t: &Trial, task: &Task) {
         Ok(None) => None,
         Ok(Some(_)) => panic!("corrupted piece delivered"),
     });
-    assert_eq!(failure, StoreFailure::Unavailable);
+    assert_eq!(failure, expected);
     assert_eq!(t.snapshot(), *task);
 }
 
@@ -107,7 +107,8 @@ fn a_modified_partial_v2_leaf_cannot_be_hidden_by_valid_padding_or_a_previous_ha
     assert_eq!(bytes.len(), 16_387);
     bytes[16_386] ^= 1;
     fs::write(payload, bytes).expect("modify partial leaf");
-    denied_after_edit(&t, &task);
+    denied_after_edit(&t, &task, recheck::REQUIRED);
+    recheck::repair(&t, &t.choose(&[file(1)]), formats::first_piece());
     t.driver.close().expect("retire");
 }
 
@@ -126,7 +127,7 @@ fn a_lost_read_stays_invalid_after_the_background_pump_recovers_priorities() {
     assert_eq!(t.driver.poll_piece(lost), Err(StoreFailure::Unavailable));
     assert_eq!(
         t.driver.request_piece(lost, 0),
-        Err(StoreFailure::StalePlan)
+        Err(StoreFailure::Unavailable)
     );
     let next = request(&t, key, 2, 0);
     issue(&t, next);
@@ -150,7 +151,13 @@ fn a_torn_or_modified_neighbor_cannot_be_read_using_an_earlier_picker_result() {
             .manifest(t.host.history, task.execution().task)
             .expect("group");
         fs::write(t.dir.path().join(base.name()).join("edge"), bytes).expect("external edit");
-        denied_after_edit(&t, &task);
+        if bytes.is_empty() {
+            // Short disk I/O still retires a broken storage path.
+            denied_after_edit(&t, &task, StoreFailure::Unavailable);
+        } else {
+            denied_after_edit(&t, &task, recheck::REQUIRED);
+            recheck::repair(&t, &t.choose(&[file(2)]), pieces::first());
+        }
         t.driver.close().expect("retire");
     }
 }

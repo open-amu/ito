@@ -3,6 +3,7 @@
 #pragma once
 
 #include "selection.hpp"
+#include "read_health.hpp"
 #include "../disk/disk.hpp"
 #include <variant>
 
@@ -27,10 +28,12 @@ public:
 
     uint32_t submit(lt::torrent_handle const& handle, lt::torrent_info const& metadata,
                     Selection const& selection, ManagedDisk const& disk,
-                    lt::piece_index_t piece, uint8_t const* data, uint32_t length)
+                    lt::piece_index_t piece, uint8_t const* data, uint32_t length,
+                    ReadHealth const& health)
     {
-        if (!selection.accepts(metadata.files(), piece, data, length)
-            || handle.have_piece(piece)) return ITO_LT_INVALID;
+        if (!selection.accepts(metadata.files(), piece, data, length)) return ITO_LT_INVALID;
+        if (health.suspect(piece)) return ITO_LT_PIECE_RECHECK_REQUIRED;
+        if (handle.have_piece(piece)) return ITO_LT_INVALID;
         // v2-only omits the trailing pad in a request. Hybrids cover it in
         // the v1 hash, so use libtorrent's precise length after checking it.
         auto const request_size = metadata.piece_size_for_req(piece);

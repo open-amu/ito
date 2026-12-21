@@ -16,6 +16,9 @@ pub enum NativeError {
     Stale,
     /// No request was accepted. Free a session slot or drain outstanding alerts before retrying.
     Busy,
+    /// A failed read was consumed or a suspect piece submission rejected.
+    /// Pause and reset the picker before recovering this piece.
+    PieceRecheckRequired,
     /// Native progress is uncertain. Drain available alerts, reconcile and close.
     Failed,
     /// The bridge broke its contract. Discard this stream and check the build before retrying.
@@ -35,6 +38,7 @@ impl fmt::Display for NativeError {
             Self::Invalid => "invalid native request",
             Self::Stale => "stale native session or read request",
             Self::Busy => "native capacity unavailable",
+            Self::PieceRecheckRequired => "piece readback requires rechecking",
             Self::Failed => "native operation failed",
             Self::Protocol => "invalid native response",
         })
@@ -45,7 +49,12 @@ impl core::error::Error for NativeError {
     fn source(&self) -> Option<&(dyn core::error::Error + 'static)> {
         match self {
             Self::Version(error) => Some(error),
-            Self::Invalid | Self::Stale | Self::Busy | Self::Failed | Self::Protocol => None,
+            Self::Invalid
+            | Self::Stale
+            | Self::Busy
+            | Self::PieceRecheckRequired
+            | Self::Failed
+            | Self::Protocol => None,
         }
     }
 }

@@ -23,6 +23,7 @@ class Observations {
 
 public:
     Reads& reads() { return reads_; }
+    ReadHealth const& health() const { return reads_.health(); }
     bool reading() const { return reads_.pending(); }
     uint64_t loss_epoch() const { return loss_epoch_; }
     bool incomplete() const { return loss_epoch_ != reconciled_; }

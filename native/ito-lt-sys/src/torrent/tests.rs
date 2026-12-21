@@ -10,9 +10,10 @@ fn records_follow_the_public_c_layout() {
     assert_eq!(offset_of!(File, enabled), 12);
     assert_eq!(size_of::<Request>(), 24);
     assert_eq!(offset_of!(Request, length), 20);
-    assert_eq!(size_of::<Snapshot>(), 48);
+    assert_eq!(size_of::<Snapshot>(), 56);
     assert_eq!(offset_of!(Snapshot, ingest), 40);
     assert_eq!(offset_of!(Snapshot, transferring), 44);
+    assert_eq!(offset_of!(Snapshot, needs_recheck), 48);
 }
 
 #[test]
@@ -61,6 +62,10 @@ fn a_partial_or_malformed_readback_is_never_confirmation() {
             checked: 2,
             ..good()
         },
+        Snapshot {
+            needs_recheck: 2,
+            ..good()
+        },
         Snapshot { idle: 2, ..good() },
         Snapshot {
             ingest: 3,
@@ -93,6 +98,25 @@ fn a_partial_or_malformed_readback_is_never_confirmation() {
             TorrentLayout::decode(good(), &[file]),
             Err(NativeError::Protocol)
         );
+    }
+}
+
+#[test]
+fn read_health_survives_both_initial_verification_and_an_alert_gap() {
+    for checked in [0, 1] {
+        for needs_recheck in [0, 1] {
+            let raw = Snapshot {
+                file_count: 1,
+                piece_length: 16384,
+                loss_epoch: 1,
+                checked,
+                needs_recheck,
+                ..Default::default()
+            };
+            let layout = TorrentLayout::decode(raw, &[File::default()]).expect("valid flags");
+            assert_eq!(layout.checked, checked == 1);
+            assert_eq!(layout.needs_recheck, needs_recheck == 1);
+        }
     }
 }
 

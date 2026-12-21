@@ -150,11 +150,13 @@ impl TorrentSession {
 
     /// Supply one selected piece including synthetic zero padding. Only
     /// [Self::have] proves that libtorrent has accepted its hash.
+    /// [NativeError::PieceRecheckRequired] rejects writes until a paused reset.
     pub fn submit_piece(&mut self, index: u32, data: &[u8]) -> Result<(), NativeError> {
         self.handle()?.piece(index, data)
     }
 
     /// Query verified possession using the original zero-based index.
+    /// A failed readback suppresses possession until a paused reset.
     pub fn have(&mut self, index: u32) -> Result<bool, NativeError> {
         self.handle()?.have(index)
     }

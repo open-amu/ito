@@ -1,7 +1,7 @@
 //! Probe a completed piece before allocating. No pointer outlives a call,
 //! and only copying the exact logical piece consumes the native result.
 
-use super::{MAX_PIECE, NativeError, Torrent, status};
+use super::{MAX_PIECE, NativeError, Torrent, piece_status, status};
 
 // SAFETY: All declarations match ito_lt.h. The bridge retains no Rust
 // memory, catches exceptions and returns only integer status codes.
@@ -37,7 +37,7 @@ impl Torrent {
     pub(crate) fn poll_read(&mut self, request: u64) -> Result<Option<Vec<u8>>, NativeError> {
         let mut length = u32::MAX;
         // SAFETY: A zero-capacity probe only writes the aligned length.
-        status(unsafe {
+        piece_status(unsafe {
             ito_lt_torrent_poll_read(self.0.get(), request, core::ptr::null_mut(), 0, &mut length)
         })?;
         if length == 0 {
@@ -50,7 +50,7 @@ impl Torrent {
         let mut copied = 0;
         // SAFETY: The allocation outlives the copy, is disjoint from
         // copied and has exactly length initialized, writable bytes.
-        status(unsafe {
+        piece_status(unsafe {
             ito_lt_torrent_poll_read(
                 self.0.get(),
                 request,

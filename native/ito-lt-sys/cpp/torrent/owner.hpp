@@ -77,7 +77,8 @@ public:
         snapshot = {observations_.loss_epoch(), network_.payload(),
                     static_cast<uint32_t>(layout.piece_length()),
                     static_cast<uint32_t>(layout.num_files()), ready(), motion_.paused(),
-                    selection_.evidence(), idle(), ingest_.status(), network_.open() && motion_.running()};
+                    selection_.evidence(), idle(), ingest_.status(), network_.open() && motion_.running(),
+                    observations_.health().needs_recheck()};
         source_.describe(files, actual);
         return ITO_LT_OK;
     }
@@ -130,7 +131,7 @@ public:
         if (!source_.known() || !selection_.confirmed()) return ITO_LT_INVALID;
         if (!motion_.paused() || !idle()) return ITO_LT_BUSY;
         auto const result = recheck_.reset(source_.handle(), disk_, network_, selection_, ingest_,
-                                           source_.metadata().num_pieces());
+                                           source_.metadata().num_pieces(), observations_.health());
         if (result == ITO_LT_OK) checked_ = false;
         return result;
     }
@@ -143,7 +144,7 @@ public:
         if (!idle() || motion_.paused() != recheck || !selection_.confirmed()
             || observations_.diagnostics_pending()) return ITO_LT_BUSY;
         auto const result = ingest_.submit(source_.handle(), source_.metadata(), selection_,
-                                           disk_, piece, data, length);
+                                           disk_, piece, data, length, observations_.health());
         if (recheck && result == ITO_LT_OK) recheck_.consume(piece);
         return result;
     }
@@ -152,7 +153,8 @@ public:
     {
         if (!source_.contains(index)) return ITO_LT_INVALID;
         if (!ready()) return ITO_LT_BUSY;
-        have = source_.handle().have_piece(lt::piece_index_t{static_cast<int>(index)});
+        auto const piece = lt::piece_index_t{static_cast<int>(index)};
+        have = !observations_.health().suspect(piece) && source_.handle().have_piece(piece);
         return ITO_LT_OK;
     }
 

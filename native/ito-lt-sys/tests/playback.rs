@@ -157,19 +157,52 @@ fn v2_alerts_must_still_match_the_leaves_given_to_the_picker() {
 }
 
 fn reject_modified_data(t: &mut Trial) {
+    assert!(!t.settle().needs_recheck);
     t.tamper = true;
     t.session.request_read(1, 0, 0).expect("request");
     let deadline = Instant::now() + Duration::from_secs(30);
     loop {
-        if let Err(error) = t.tick() {
-            assert_eq!(error, NativeError::Failed);
-            break;
+        t.tick()
+            .expect("one failed read must not disable the session");
+        match t.session.poll_read(1) {
+            Err(NativeError::PieceRecheckRequired) => break,
+            Ok(None) => assert!(Instant::now() < deadline, "corruption was not observed"),
+            other => panic!("unexpected read result {other:?}"),
         }
-        assert_eq!(t.session.poll_read(1), Ok(None));
-        assert!(Instant::now() < deadline, "corruption was not observed");
     }
-    assert_eq!(t.session.poll_read(1), Err(NativeError::Failed));
-    t.session.close().expect("retire failed worker");
+    assert_eq!(t.session.poll_read(1), Err(NativeError::Stale));
+    assert_eq!(t.session.have(0), Ok(false));
+    let read_bytes = t.read_bytes;
+    let old_piece = vec![b'x'; t.written];
+    assert!(t.settle().needs_recheck);
+    assert_eq!(
+        t.session.submit_piece(0, &old_piece),
+        Err(NativeError::PieceRecheckRequired)
+    );
+    for request in 2..=12 {
+        t.session.request_read(request, 0, 0).expect("new id");
+        assert_eq!(
+            t.session.poll_read(request),
+            Err(NativeError::PieceRecheckRequired)
+        );
+    }
+    assert_eq!(t.read_bytes, read_bytes);
+    t.session.pause(true).expect("pause remains available");
+    let paused = t.settle();
+    assert!(paused.paused && paused.needs_recheck);
+    assert_eq!(t.session.have(0), Ok(false));
+    t.session.reset().expect("retire prior possession");
+    // Disk service is intentionally withheld. The reset command alone
+    // cannot clear the last observation of damage.
+    let pending = t.session.inspect().expect("reset pending");
+    assert!(!pending.checked && pending.needs_recheck, "{pending:?}");
+    let cleared = t.settle();
+    assert!(cleared.checked && !cleared.needs_recheck && cleared.paused);
+    assert_eq!(t.session.have(0), Ok(false));
+    t.session.select(&[true]).expect("resubmit choice");
+    t.settle();
+    assert_eq!(t.session.recheck(0, &old_piece), Err(NativeError::Invalid));
+    t.session.close().expect("retire healthy worker");
 }
 
 #[test]

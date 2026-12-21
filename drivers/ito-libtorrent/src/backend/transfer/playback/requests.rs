@@ -43,6 +43,9 @@ impl Requests {
     ) -> Result<(), StoreFailure> {
         let first = self.position(request)?.is_none();
         if first {
+            if self.lost.contains(&request) {
+                return Err(StoreFailure::Unavailable);
+            }
             if self.latest.is_some_and(|latest| request.read_id <= latest) {
                 return Err(StoreFailure::StalePlan);
             }
@@ -73,8 +76,17 @@ impl Requests {
                 StoreFailure::StalePlan
             });
         };
-        let Some(bytes) = native.poll_read(request.read_id.get()).map_err(failure)? else {
-            return Ok(None);
+        let result = native.poll_read(request.read_id.get());
+        let bytes = match result {
+            Ok(None) => return Ok(None),
+            Ok(Some(bytes)) => bytes,
+            Err(NativeError::PieceRecheckRequired) => {
+                self.active.swap_remove(index);
+                return Err(StoreFailure::PieceRecheckRequired {
+                    piece_index: request.index,
+                });
+            }
+            Err(error) => return Err(failure(error)),
         };
         self.active.swap_remove(index);
         if bytes.len() != length || !native.have(request.index).map_err(failure)? {
@@ -109,8 +121,9 @@ fn failure(error: NativeError) -> StoreFailure {
         NativeError::Busy => StoreFailure::Busy,
         NativeError::Invalid => StoreFailure::OutOfRange,
         NativeError::Stale => StoreFailure::StalePlan,
-        NativeError::Failed | NativeError::Protocol | NativeError::Version(_) => {
-            StoreFailure::Unavailable
-        }
+        NativeError::PieceRecheckRequired
+        | NativeError::Failed
+        | NativeError::Protocol
+        | NativeError::Version(_) => StoreFailure::Unavailable,
     }
 }

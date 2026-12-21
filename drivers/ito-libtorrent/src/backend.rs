@@ -57,7 +57,12 @@ impl From<NativeError> for DriverError {
             NativeError::Invalid => Self::Invalid,
             NativeError::Busy => Self::Pending,
             NativeError::Stale => Self::Closed,
-            NativeError::Failed | NativeError::Protocol | NativeError::Version(_) => Self::Native,
+            // Piece operations map the recheck signal with their original index.
+            // No other native operation may produce it.
+            NativeError::PieceRecheckRequired
+            | NativeError::Failed
+            | NativeError::Protocol
+            | NativeError::Version(_) => Self::Native,
         }
     }
 }

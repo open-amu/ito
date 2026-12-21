@@ -53,6 +53,10 @@ pub(super) fn replace(
     let choice = previous
         .replace(previous.manifest_id(), previous.selection_version(), files)
         .expect("change");
+    install_paused(t, request, choice)
+}
+
+pub(super) fn install_paused(t: &Trial, request: u64, choice: Selection) -> Selection {
     propose(t, request, &choice);
     assert_eq!(t.drive(), Progress::Applied);
     let selected = t.snapshot();

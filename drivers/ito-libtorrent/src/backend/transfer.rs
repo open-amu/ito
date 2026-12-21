@@ -31,6 +31,9 @@ pub struct Observation {
     pub manifest: FileManifest,
     /// Initial verification complete and no unresolved alert gap.
     pub checked: bool,
+    /// A read invalidated possession. Pause and recheck the selection.
+    /// For completion or checkpointing always query [Libtorrent::have].
+    pub needs_recheck: bool,
     /// Alert loss count for this instance.
     pub loss_epoch: u64,
     /// Network payload bytes, excluding local submissions.
@@ -159,6 +162,7 @@ impl<W: ManagedWrite> Libtorrent<W> {
             Ok(Observation {
                 manifest: live.layout.clone(),
                 checked: snapshot.checked,
+                needs_recheck: snapshot.needs_recheck,
                 loss_epoch: snapshot.loss_epoch,
                 network_bytes: snapshot.payload_bytes,
                 transferring: snapshot.transferring,

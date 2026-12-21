@@ -21,7 +21,8 @@ enum {
     ITO_LT_INVALID = 1,
     ITO_LT_STALE = 2,
     ITO_LT_BUSY = 3,
-    ITO_LT_FAILED = 4
+    ITO_LT_FAILED = 4,
+    ITO_LT_PIECE_RECHECK_REQUIRED = 5
 };
 
 enum { ITO_LT_STATS = 1, ITO_LT_DROPPED = 2 };
@@ -108,6 +109,7 @@ typedef struct ito_lt_snapshot {
     uint32_t idle;
     uint32_t ingest;
     uint32_t transferring;  /* Network payload enabled and not paused. */
+    uint32_t needs_recheck; /* A read invalidated possession since the last picker reset. */
 } ito_lt_snapshot;
 
 /* All pointers must be aligned and valid for the stated sizes, outputs
@@ -138,6 +140,9 @@ uint32_t ito_lt_torrent_inspect(uint64_t session, ito_lt_snapshot* snapshot, ito
 uint32_t ito_lt_torrent_select(uint64_t session, uint8_t const* enabled,
                                uint32_t count) ITO_LT_NOEXCEPT;
 uint32_t ito_lt_torrent_pause(uint64_t session, uint32_t paused) ITO_LT_NOEXCEPT;
+/* A suspect piece reports have=0 but cannot be overwritten in the old
+ * picker. PIECE_RECHECK_REQUIRED rejects the submission without writing.
+ * Pause, reset and install the selection before downloading it again. */
 uint32_t ito_lt_torrent_piece(uint64_t session, uint32_t piece, uint8_t const* data,
                               uint32_t length) ITO_LT_NOEXCEPT;
 uint32_t ito_lt_torrent_have(uint64_t session, uint32_t piece, uint32_t* have) ITO_LT_NOEXCEPT;
@@ -149,7 +154,9 @@ uint32_t ito_lt_torrent_request_read(uint64_t session, uint64_t request, uint32_
                                      uint32_t deadline_ms) ITO_LT_NOEXCEPT;
 uint32_t ito_lt_torrent_cancel_read(uint64_t session, uint64_t request) ITO_LT_NOEXCEPT;
 /* Query with NULL,0 for the exact logical piece length, zero if pending.
- * Copy once with exactly that capacity. Consume only on successful copy.
+ * Copy once with exactly that capacity. A successful copy consumes the result.
+ * PIECE_RECHECK_REQUIRED consumes one failed read without writing outputs.
+ * Pause and reset the picker before restoring possession of that piece.
  * STALE means cancelled, revoked or already consumed. The caller must clip
  * boundary pieces to the requested file. Errors leave outputs untouched. */
 uint32_t ito_lt_torrent_poll_read(uint64_t session, uint64_t request, uint8_t* bytes,
