@@ -46,8 +46,8 @@ pub use manifest::{FileManifest, FileSpan, LayoutEntry};
 pub use range::{ByteRange, PieceMap, PieceSlice};
 pub use selection::{Completion, ConfirmedSelection, Selection, SelectionKey, SelectionVersion};
 pub use sharing::{
-    SharingCondition, SharingDecision, SharingGaps, SharingGoal, SharingInterval, SharingSample,
-    SharingStats,
+    SharingCondition, SharingDecision, SharingGaps, SharingGoal, SharingInterval, SharingPolicy,
+    SharingRule, SharingSample, SharingStats,
 };
 pub use task::{
     BindingAction, ControlEffect, CreateOutcome, CreateRejection, Creation, Desired, Download,

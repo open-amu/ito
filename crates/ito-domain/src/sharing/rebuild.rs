@@ -30,12 +30,14 @@ impl SharingStats {
     pub fn after_restore(&self) -> Self {
         let mut last = self.last.clone();
         last.monotonic_ms = 0;
-        Self::rebuild_restored(
+        let mut restored = Self::rebuild_restored(
             last,
             self.download.total(),
             self.upload.total(),
             self.active.total(),
-        )
+        );
+        restored.active_counter_ms = self.active_counter_ms;
+        restored
     }
 
     /// Whether host time was reset within this binding. All three totals
@@ -57,6 +59,7 @@ impl SharingStats {
             download: Measurement::LowerBound(downloaded_bytes),
             upload: Measurement::LowerBound(uploaded_bytes),
             active: Measurement::LowerBound(active_ms),
+            active_counter_ms: 0,
             origin: TimeOrigin::RestoredHost,
         }
     }
@@ -84,6 +87,7 @@ impl SharingStats {
             download: measurement(downloaded_bytes, gaps.download),
             upload: measurement(uploaded_bytes, gaps.upload),
             active: measurement(active_ms, gaps.active),
+            active_counter_ms: 0,
             origin: TimeOrigin::Binding,
         })
     }

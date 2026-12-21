@@ -4,10 +4,13 @@
 mod conditions;
 mod goal;
 mod measurement;
+mod meter;
+mod policy;
 mod rebuild;
 
-pub use goal::{SharingCondition, SharingDecision, SharingGoal};
+pub use goal::{SharingCondition, SharingDecision, SharingGoal, SharingRule};
 use measurement::Measurement;
+pub use policy::SharingPolicy;
 pub use rebuild::SharingGaps;
 
 use crate::{Binding, DomainError};
@@ -58,6 +61,7 @@ pub struct SharingStats {
     upload: Measurement,
     active: Measurement,
     origin: TimeOrigin,
+    active_counter_ms: u64,
 }
 
 // After backup activation a surviving writer can keep its counters while
@@ -77,6 +81,7 @@ impl SharingStats {
             upload: Measurement::ZERO,
             active: Measurement::ZERO,
             origin: TimeOrigin::Binding,
+            active_counter_ms: 0,
         }
     }
 
@@ -148,6 +153,7 @@ impl SharingStats {
             active,
             last: sample,
             origin: self.origin,
+            active_counter_ms: self.active_counter_ms,
         })
     }
 
@@ -167,6 +173,7 @@ impl SharingStats {
         Ok(Self {
             last: baseline,
             origin: TimeOrigin::Binding,
+            active_counter_ms: 0,
             ..self.clone()
         })
     }

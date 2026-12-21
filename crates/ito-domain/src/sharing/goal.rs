@@ -64,7 +64,31 @@ enum Policy {
     All(Arc<[SharingCondition]>),
 }
 
+/// Read-only view of a validated goal for durable codecs. Rebuild through
+/// the goal constructors to reject noncanonical or impossible conditions.
+#[derive(Clone, Copy, Debug, Eq, PartialEq)]
+pub enum SharingRule<'a> {
+    /// Stop irrespective of current counters.
+    ManualStop,
+    /// Apply no automatic threshold.
+    Continuous,
+    /// Stop when one condition has been proven.
+    Any(&'a [SharingCondition]),
+    /// Require every condition.
+    All(&'a [SharingCondition]),
+}
+
 impl SharingGoal {
+    /// Return the canonical operands, never the caller's ordering.
+    pub fn rule(&self) -> SharingRule<'_> {
+        match &self.0 {
+            Policy::ManualStop => SharingRule::ManualStop,
+            Policy::Continuous => SharingRule::Continuous,
+            Policy::Any(items) => SharingRule::Any(items),
+            Policy::All(items) => SharingRule::All(items),
+        }
+    }
+
     /// Immediate user-requested stop, regardless of selection or statistics.
     pub const MANUAL_STOP: Self = Self(Policy::ManualStop);
     /// No automatic stop. Authorization and resource constraints still apply.
