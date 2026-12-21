@@ -24,7 +24,7 @@ CHECKS = {"TORRENT_USE_ASSERTS", "TORRENT_USE_INVARIANT_CHECKS"}
 
 
 def check_flags(command: str, boost: Path, sanitizer: str, *, cpp: bool,
-                owned: bool = False) -> None:
+                owned: bool = False, discovery: bool = False) -> None:
     flags = shlex.split(command)
     require(("-Werror" in flags) == owned, "warnings-as-errors must be scoped to Ito targets")
     if owned:
@@ -41,7 +41,15 @@ def check_flags(command: str, boost: Path, sanitizer: str, *, cpp: bool,
                       and flag[2:].split("=", 1)[0] in CHECKS]
         expected_checks = [f"-D{name}=1" for name in CHECKS] if sanitizer else []
         require(sorted(configured) == sorted(expected_checks), "incorrect upstream checks")
-        require(REQUIRED.issubset(flags) and not FORBIDDEN.intersection(
+        # Only the stand-alone discovery experiment may build DHT. Check
+        # every definition and undefinition, including later overrides.
+        dht = [arg for arg in flags if arg[:2] in {"-D", "-U"}
+               and arg[2:].split("=", 1)[0] == "TORRENT_DISABLE_DHT"]
+        require(not {"-D", "-U"}.intersection(flags) and
+                dht == ([] if discovery else ["-DTORRENT_DISABLE_DHT"]),
+                "unexpected DHT configuration")
+        required = REQUIRED - {"-DTORRENT_DISABLE_DHT"} if discovery else REQUIRED
+        require(required.issubset(flags) and not FORBIDDEN.intersection(
             flag.split("=", 1)[0] for flag in flags), "unexpected libtorrent features")
         includes = [Path(arg).resolve() for key, arg in zip(flags, flags[1:]) if key == "-isystem"]
         require(boost in includes, "missing pinned Boost include directory")

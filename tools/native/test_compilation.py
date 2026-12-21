@@ -18,6 +18,22 @@ ASSERTIONS = "-DTORRENT_USE_ASSERTS=1 -DTORRENT_USE_INVARIANT_CHECKS=1"
 
 
 class CompileTests(unittest.TestCase):
+    def test_only_the_standalone_discovery_build_compiles_dht(self):
+        discovery = FLAGS.replace("-DTORRENT_DISABLE_DHT ", "")
+        check_flags(discovery, BOOST, "", cpp=True, discovery=True)
+        for isolated, flags in ((False, discovery), (True, FLAGS)):
+            with self.subTest(isolated=isolated), self.assertRaisesRegex(ValueError, "DHT"):
+                check_flags(flags, BOOST, "", cpp=True, discovery=isolated)
+
+    def test_an_override_cannot_switch_either_dht_abi(self):
+        for isolated in (False, True):
+            flags = FLAGS.replace("-DTORRENT_DISABLE_DHT ", "") if isolated else FLAGS
+            for change in ("-DTORRENT_DISABLE_DHT=0", "-UTORRENT_DISABLE_DHT",
+                           "-U TORRENT_DISABLE_DHT", "-D TORRENT_DISABLE_DHT=1"):
+                with self.subTest(change=change, isolated=isolated), self.assertRaisesRegex(
+                        ValueError, "DHT"):
+                    check_flags(flags + " " + change, BOOST, "", cpp=True, discovery=isolated)
+
     def test_only_ito_targets_must_treat_warnings_as_errors(self):
         flags = FLAGS + " -Wall -Wextra -Wpedantic -Werror"
         check_flags(flags, BOOST, "", cpp=True, owned=True)

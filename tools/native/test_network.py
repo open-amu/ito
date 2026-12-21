@@ -2,13 +2,14 @@
 
 import os
 import subprocess
+import sys
 import tempfile
 import unittest
 from pathlib import Path
 from unittest.mock import patch
 
 import network
-from sources import ROOT
+from sources import BRIDGE, ROOT
 
 
 class NetworkTests(unittest.TestCase):
@@ -20,6 +21,17 @@ class NetworkTests(unittest.TestCase):
                                         cwd=directory, capture_output=True, timeout=5)
                 self.assertEqual(result.returncode, 2)
                 self.assertIn(b"usage:", result.stderr)
+
+    def test_only_the_separate_discovery_build_receives_the_selected_sanitizer(self):
+        for options in ([], ["--sanitizer", "address"], ["--sanitizer", "undefined"]):
+            with (self.subTest(options=options),
+                  patch.object(sys, "argv", ["network", "discovery", *options]),
+                  patch.object(network, "measure") as managed,
+                  patch.object(network, "run") as run):
+                network.check()
+                managed.assert_not_called()
+                script = ROOT / BRIDGE / "probe/discovery/check.py"
+                run.assert_called_once_with(sys.executable, "-B", str(script), *options)
 
     def test_measurement_uses_the_audited_archives_and_isolated_executables(self):
         with tempfile.TemporaryDirectory() as directory:

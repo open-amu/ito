@@ -9,7 +9,7 @@ import sys
 
 from check import capture, contract_artifacts, prepare, run
 from compilation import audit
-from sources import ROOT
+from sources import BRIDGE, ROOT
 
 
 # Keep the process fixture and its native target paired. No user-supplied
@@ -48,10 +48,17 @@ def measure(name: str) -> None:
 def check() -> None:
     parser = argparse.ArgumentParser(description=__doc__, allow_abbrev=False)
     probes = parser.add_subparsers(dest="experiment", required=True)
+    discovery = probes.add_parser("discovery", allow_abbrev=False)
+    discovery.add_argument("--sanitizer", choices=("address", "undefined"))
     for name in PEERS:
         probes.add_parser(name)
     args = parser.parse_args()
-    measure(args.experiment)
+    if args.experiment == "discovery":
+        # DHT changes the upstream ABI. Never route this through a managed build.
+        options = ["--sanitizer", args.sanitizer] if args.sanitizer else []
+        run(sys.executable, "-B", str(ROOT / BRIDGE / "probe/discovery/check.py"), *options)
+    else:
+        measure(args.experiment)
 
 
 if __name__ == "__main__":
