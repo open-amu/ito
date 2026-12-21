@@ -1,6 +1,9 @@
 //! A dedicated shutdown path can seal a saturated profile. A timeout
 //! preserves the dirty marker, original claims and every durable obligation.
 
+mod managed;
+pub use managed::ManagedShutdown;
+
 use std::time::{Duration, Instant};
 
 use ito_ports::{

@@ -23,6 +23,7 @@ pub enum Periodic {
 enum Fence {
     UserPause,
     Running,
+    Shutdown,
 }
 
 impl<S: CheckpointStore, R: DriverResolver<Driver: CheckpointDriver> + ?Sized>
@@ -45,12 +46,19 @@ impl<S: CheckpointStore, R: DriverResolver<Driver: CheckpointDriver> + ?Sized>
             })
     }
 
+    /// A host halt needs its own physical pause fence, never a fabricated
+    /// user command or a periodic sample from before shutdown.
+    pub(crate) fn final_capture(&self, binding: Binding) -> Result<Checkpoint, WorkerError> {
+        self.refresh(binding, Fence::Shutdown)
+    }
+
     fn refresh(&self, binding: Binding, fence: Fence) -> Result<Checkpoint, WorkerError> {
         let task = self.task(binding.attempt.execution.task)?;
         if task.rechecking() && task.writers().contains(binding) {
             return Err(WorkerError::CheckpointRecheckRequired(binding));
         }
         let ready = match fence {
+            Fence::Shutdown => true,
             Fence::UserPause => task.desired() == Desired::Paused,
             Fence::Running => {
                 task.desired() == Desired::Run

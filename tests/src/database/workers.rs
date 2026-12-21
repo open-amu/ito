@@ -33,6 +33,31 @@ impl Host {
         )
     }
 
+    /// Reuse the same monotonic origin for the final fenced sample.
+    pub fn managed_shutdown<'a, R, F>(
+        &'a self,
+        drivers: &'a R,
+        root: &'a F,
+        bindings: &[ito_domain::Binding],
+    ) -> Result<
+        ito_runtime::shutdown::ManagedShutdown<'a, SqliteStore, R, F>,
+        ito_runtime::WorkerError,
+    >
+    where
+        R: DriverResolver<Driver: ito_ports::shutdown::ShutdownDriver> + ?Sized,
+        F: ito_ports::files::FileRoot,
+    {
+        ito_runtime::shutdown::ManagedShutdown::new(
+            self.store.as_ref(),
+            self.history,
+            &self.scheduler,
+            drivers,
+            &self.elapsed,
+            root,
+            bindings,
+        )
+    }
+
     /// Only binding control is needed for this worker.
     pub fn controls<'a, R>(&'a self, drivers: &'a R) -> Controls<'a, SqliteStore, R>
     where

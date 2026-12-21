@@ -16,6 +16,8 @@ mod periodic;
 mod picker;
 #[path = "checkpoint/restart.rs"]
 mod restart;
+#[path = "checkpoint/shutdown.rs"]
+mod shutdown;
 use ito_domain::{DomainError, InstanceEpoch, InstanceId, Session};
 use ito_engine::PlanError;
 use ito_ports::checkpoint::CheckpointStore;

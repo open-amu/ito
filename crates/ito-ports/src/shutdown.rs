@@ -7,6 +7,7 @@ use core::time::Duration;
 
 use crate::{
     checkpoint::CheckpointDriver,
+    files::FileIdentity,
     store::{History, StoreFailure},
 };
 use ito_domain::Binding;
@@ -57,6 +58,16 @@ pub trait ShutdownParticipant {
 pub trait ShutdownStore {
     /// Validate ownership before stopping admissions or touching drivers.
     fn check_history(&self, history: History) -> Result<(), StoreFailure>;
+
+    /// Check every active managed binding and its root token in one
+    /// snapshot before signalling any driver. An unresolved managed create
+    /// requires reconciliation first. Success cannot replace the final
+    /// writer transaction's independent check of the complete proof set.
+    fn check_writers(
+        &self,
+        history: History,
+        groups: &[(Binding, FileIdentity)],
+    ) -> Result<(), StoreFailure>;
 
     /// Drain the writer and reader, seal the final watermark and close.
     /// Return false on drain timeout. Do not acknowledge a dirty shutdown.

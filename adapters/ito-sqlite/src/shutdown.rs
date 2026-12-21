@@ -2,7 +2,9 @@
 //! profile with the original owner may seal a new final watermark.
 
 mod proofs;
+use ito_domain::Binding;
 use ito_ports::{
+    files::FileIdentity,
     shutdown::{ShutdownProof, ShutdownStore},
     store::{History, StoreFailure},
 };
@@ -78,6 +80,18 @@ impl ShutdownStore for SqliteStore {
     fn check_history(&self, history: History) -> std::result::Result<(), StoreFailure> {
         self.check_owner(history)?;
         self.writer.check_open().map_err(Into::into)
+    }
+
+    fn check_writers(
+        &self,
+        history: History,
+        groups: &[(Binding, FileIdentity)],
+    ) -> std::result::Result<(), StoreFailure> {
+        self.read(|db| {
+            authority::check_history(db, history)?;
+            proofs::check_writers(db, groups)
+        })
+        .map_err(Into::into)
     }
 
     fn finish_managed(

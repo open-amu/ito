@@ -3,8 +3,12 @@
 
 use crate::{Result, StoreError, checkpoint, control, files, projection};
 use ito_domain::{Binding, CheckpointSerial, Creation, Revision};
-use ito_ports::{files::Manifest, shutdown::ShutdownProof, store::History};
-use rusqlite::Connection;
+use ito_ports::{
+    files::{FileIdentity, Manifest},
+    shutdown::ShutdownProof,
+    store::History,
+};
+use rusqlite::{Connection, OptionalExtension};
 use std::{collections::BTreeSet, sync::Arc};
 
 pub(super) struct Evidence {
@@ -33,7 +37,18 @@ pub(super) fn collect(history: History, proofs: &[ShutdownProof<'_>]) -> Result<
         .collect()
 }
 
-pub(super) fn verify(db: &Connection, history: History, evidence: &[Evidence]) -> Result<()> {
+fn check_count(db: &Connection, provided: usize) -> Result<()> {
+    // A lost reply can hide a live writer with no binding row. Even an
+    // empty proof set needs this check after the last admission drains.
+    if db
+        .prepare_cached(
+            "SELECT 1 FROM outbox JOIN file_manifests USING(execution_id)
+          WHERE kind='create' AND state IN ('dispatching','uncertain')",
+        )?
+        .exists([])?
+    {
+        return Err(StoreError::RecoveryRequired);
+    }
     // Binding IDs are globally unique. Exact cardinality plus membership
     // excludes omissions, substitutions and multiple proofs for one writer.
     let count: usize = db.query_row(
@@ -41,9 +56,51 @@ pub(super) fn verify(db: &Connection, history: History, evidence: &[Evidence]) -
         [],
         |row| row.get(0),
     )?;
-    if count != evidence.len() {
+    if count != provided {
         return Err(StoreError::UnmatchedBinding);
     }
+    Ok(())
+}
+
+pub(super) fn check_writers(db: &Connection, groups: &[(Binding, FileIdentity)]) -> Result<()> {
+    check_count(db, groups.len())?;
+    let mut lookup = db.prepare_cached(
+        "SELECT f.root_token FROM bindings b JOIN executions x USING(execution_id)
+           JOIN file_manifests f USING(execution_id)
+          WHERE b.binding_id=?1 AND b.execution_id=?2 AND b.attempt=?3 AND x.task_id=?4
+            AND x.generation=?5 AND x.instance_id=?6 AND x.instance_epoch=?7
+            AND x.active=1 AND b.active=1",
+    )?;
+    let mut seen = BTreeSet::new();
+    for &(binding, root) in groups {
+        if !seen.insert(binding.id.get()) {
+            return Err(StoreError::UnmatchedBinding);
+        }
+        let owner = binding.attempt.execution;
+        let token: [u8; 16] = lookup
+            .query_row(
+                [
+                    binding.id.get(),
+                    owner.id.get(),
+                    binding.attempt.number.get(),
+                    owner.task.get(),
+                    owner.generation.get(),
+                    owner.session.instance.get(),
+                    owner.session.epoch.get(),
+                ],
+                |row| row.get(0),
+            )
+            .optional()?
+            .ok_or(StoreError::UnmatchedBinding)?;
+        if token != root.get().to_be_bytes() {
+            return Err(StoreError::Unauthorized);
+        }
+    }
+    Ok(())
+}
+
+pub(super) fn verify(db: &Connection, history: History, evidence: &[Evidence]) -> Result<()> {
+    check_count(db, evidence.len())?;
     for item in evidence {
         let binding = item.binding;
         let owner = binding.attempt.execution;

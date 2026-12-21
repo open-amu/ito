@@ -54,6 +54,10 @@ impl Driver {
         }
     }
 
+    pub(super) fn retire(&self) {
+        self.writer.take().expect("owned").close().expect("flush");
+    }
+
     pub(super) fn fence(&self) {
         self.writer
             .borrow_mut()
@@ -149,7 +153,7 @@ impl ControlDriver for Driver {
         let outcome = match action.kind {
             ActionKind::Pause | ActionKind::Resume => Outcome::Applied,
             ActionKind::Stop => {
-                self.writer.take().expect("owned").close().expect("flush");
+                self.retire();
                 Outcome::stopping(vec![Child {
                     lifetime: action.binding.id,
                     native: std::num::NonZeroU64::MIN,

@@ -7,8 +7,10 @@ mod ledger;
 mod limits;
 mod permit;
 mod playback;
+mod shutdown;
 pub use playback::PLAYBACK_BYTES;
 pub(crate) use playback::{Registration, Reservation};
+pub(crate) use shutdown::ShutdownBudget;
 
 #[cfg(test)]
 mod tests;
@@ -45,6 +47,7 @@ struct Shared {
     ledger: Mutex<Ledger>,
     drained: Condvar,
     file_drain: AtomicBool,
+    retiring: AtomicBool,
     media: Mutex<playback::Media>,
     cadence: Mutex<cadence::Cadence>,
 }
