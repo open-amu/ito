@@ -103,6 +103,27 @@ fn reselection_keeps_the_original_guard_and_reuses_only_requested_objects() {
 }
 
 #[test]
+fn admission_keeps_only_the_original_group_out_of_drain_across_host_close() {
+    let (temp, root) = registered();
+    let original = base(&root);
+    let mut altered = original.clone();
+    altered.artifacts.swap(0, 1);
+    assert_eq!(root.guard_payloads(&altered).err(), Some(Unauthorized));
+    let guard = root
+        .guard_payloads(&original)
+        .expect("hold through admission");
+    let other = base(&root);
+    root.close();
+    let next = Root::register(temp.path(), profile(1)).expect("replacement");
+    next.drain(&other).expect("unrelated container").close();
+    assert_eq!(next.drain(&original).err(), Some(Busy));
+    guard.close();
+    let drain = next.drain(&original).expect("admission cancelled");
+    assert_eq!(next.guard_payloads(&original).err(), Some(Busy));
+    drain.close();
+}
+
+#[test]
 fn pending_pins_survive_host_close_and_an_exclusive_drain_blocks_even_preparation() {
     let (temp, root) = registered();
     let group = base(&root);

@@ -1,0 +1,134 @@
+//! The fake writer retains ownership across host restarts. A lost response
+//! still changes priorities, so a second send would be observable.
+
+use ito_domain::{CreateAttempt, Download, Selection, Session};
+use ito_fs::{PayloadHandle, WriteHandle};
+use ito_ports::{
+    control::{
+        Action, ActionKind, Child, ControlDriver, Outcome, Report, SelectionDriver, StopPageRequest,
+    },
+    delivery::{CreateDriver, CreateEvidence, InventoryRetry},
+    files::{ManagedDriver, Manifest},
+    session::DriverSession,
+};
+use std::cell::{Cell, RefCell};
+
+pub(super) struct Driver {
+    session: Session,
+    writer: RefCell<Option<WriteHandle>>,
+    pub(super) sends: Cell<usize>,
+    pub(super) inspections: Cell<usize>,
+    pub(super) response: RefCell<Option<Outcome>>,
+    pub(super) last: RefCell<Option<Report>>,
+}
+
+impl Driver {
+    pub(super) fn new(session: Session) -> Self {
+        Self {
+            session,
+            writer: RefCell::default(),
+            sends: Cell::default(),
+            inspections: Cell::default(),
+            response: RefCell::default(),
+            last: RefCell::default(),
+        }
+    }
+    pub(super) fn custody(&self) -> ito_ports::recovery::PayloadCustody {
+        use ito_ports::recovery::PayloadCustody;
+        if self.writer.borrow().as_ref().expect("owner").has_payloads() {
+            PayloadCustody::Retained
+        } else {
+            PayloadCustody::Detached
+        }
+    }
+
+    pub(super) fn fence(&self) {
+        self.writer
+            .borrow_mut()
+            .as_mut()
+            .expect("owner")
+            .detach_payloads()
+            .expect("drain");
+    }
+
+    pub(super) fn report(&self) -> Report {
+        self.last.borrow().clone().expect("sent")
+    }
+}
+
+impl DriverSession for Driver {
+    fn session(&self) -> Session {
+        self.session
+    }
+}
+impl CreateDriver for Driver {
+    fn create(&self, _: CreateAttempt, _: Download) -> CreateEvidence {
+        panic!("no base handle")
+    }
+    fn inventory(&self, _: CreateAttempt) -> Result<CreateEvidence, InventoryRetry> {
+        panic!("bound")
+    }
+}
+impl ManagedDriver<WriteHandle> for Driver {
+    fn create_files(
+        &self,
+        attempt: CreateAttempt,
+        _: Download,
+        manifest: &Manifest,
+        handle: WriteHandle,
+    ) -> CreateEvidence {
+        assert_eq!(manifest.artifacts.len(), 2);
+        assert!(self.writer.replace(Some(handle)).is_none());
+        ito_contracts::writer(attempt, 9)
+    }
+}
+impl SelectionDriver<PayloadHandle> for Driver {
+    fn select(&self, action: Action, choice: &Selection, handle: PayloadHandle) -> Report {
+        assert_eq!(action.kind, ActionKind::Select(choice.key()));
+        self.sends.set(self.sends.get() + 1);
+        self.writer
+            .borrow_mut()
+            .as_mut()
+            .expect("owner")
+            .install_payloads(handle)
+            .expect("pins");
+        let enabled = choice
+            .priorities(choice.manifest())
+            .expect("priority slots");
+        let exact = Outcome::Selected { enabled };
+        self.last.replace(Some(Report {
+            action,
+            outcome: exact.clone(),
+        }));
+        Report {
+            action,
+            outcome: self.response.take().unwrap_or(exact),
+        }
+    }
+}
+
+impl ControlDriver for Driver {
+    fn control(&self, action: Action, _: StopPageRequest) -> Report {
+        let outcome = match action.kind {
+            ActionKind::Pause | ActionKind::Resume => Outcome::Applied,
+            ActionKind::Stop => {
+                self.writer.take().expect("owned").close().expect("flush");
+                Outcome::stopping(vec![Child {
+                    lifetime: action.binding.id,
+                    native: std::num::NonZeroU64::MIN,
+                    stopped: true,
+                    closed: true,
+                    detached: true,
+                }])
+            }
+            ActionKind::Select(_) => panic!("missing selection pins"),
+        };
+        Report { action, outcome }
+    }
+    fn inspect_control(&self, action: Action, _: StopPageRequest) -> Report {
+        self.inspections.set(self.inspections.get() + 1);
+        let readback = self.report();
+        assert_eq!(action, readback.action);
+        readback
+    }
+}

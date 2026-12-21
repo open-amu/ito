@@ -24,3 +24,6 @@ impl ito_ports::session::DriverResolver for Offline {
 
 #[cfg(any(target_os = "linux", target_os = "macos"))]
 pub mod managed;
+
+#[cfg(any(target_os = "linux", target_os = "macos"))]
+pub mod selection;

@@ -80,6 +80,14 @@ name = "files"
 path = "contracts/files.rs"
 
 [[test]]
+name = "selection"
+path = "contracts/selection.rs"
+
+[[test]]
+name = "selection_restart"
+path = "faults/selection.rs"
+
+[[test]]
 name = "limits"
 path = "contracts/limits.rs"
 
