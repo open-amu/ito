@@ -1,0 +1,93 @@
+//! Physical prerequisites apply both to effective settings and to overlaps.
+//! Two valid sets can rely on different transports and share no viable path.
+
+use super::{NetworkCapabilities, NetworkCapability, NetworkConditions};
+
+/// First unmet requirement for one capability. Re-evaluate after changing
+/// the relevant input. These reasons contain no endpoints or credentials.
+#[derive(Clone, Copy, Debug, Eq, PartialEq)]
+pub enum NetworkDenial {
+    /// The profile has no request for this feature.
+    NotRequested,
+    /// Support is absent from the build manifest.
+    Build,
+    /// The selected driver version does not support this feature.
+    Driver,
+    /// No successful runtime probe supports this feature.
+    Probe,
+    /// The source offers no authorized path for this feature.
+    Source,
+    /// The execution has no valid output authorization.
+    Output,
+    /// User restrictions exclude this capability.
+    User,
+    /// Usage-based charges prevent network activity.
+    Metered,
+    /// Power conservation prevents network activity.
+    LowBattery,
+    /// The user suspended network activity globally.
+    Paused,
+    /// The host is withdrawing routes from the previous network.
+    Switching,
+    /// The required proxy cannot be used. Never retry over a direct route.
+    ProxyUnavailable,
+    /// The configured proxy cannot safely carry this traffic.
+    ProxyRestriction,
+    /// The source's privacy status forbids this path.
+    Privacy,
+    /// The required incoming listener is unavailable.
+    RequiresListen,
+    /// Local network permission is missing.
+    RequiresLocalNetwork,
+    /// No eligible transport can establish a peer connection.
+    RequiresPeerTransport,
+}
+
+impl NetworkConditions {
+    pub(super) fn restriction(self) -> Option<NetworkDenial> {
+        if self.switching {
+            return Some(NetworkDenial::Switching);
+        }
+        if self.paused {
+            return Some(NetworkDenial::Paused);
+        }
+        if self.low_battery {
+            return Some(NetworkDenial::LowBattery);
+        }
+        self.metered.then_some(NetworkDenial::Metered)
+    }
+}
+
+impl NetworkCapabilities {
+    /// Use only surviving root permissions. In particular, a proxied
+    /// connection cannot depend on a listener or an unverified UDP route.
+    pub(super) fn prerequisite(self, feature: NetworkCapability) -> Option<NetworkDenial> {
+        use NetworkCapability::*;
+        use NetworkDenial::{
+            ProxyRestriction, RequiresListen, RequiresLocalNetwork, RequiresPeerTransport,
+        };
+
+        let proxy = self.contains(Proxy);
+        let listener = self.contains(Listen) && !proxy;
+        match feature {
+            Listen | PortMapping | LocalDiscovery | Dht | Utp | UdpTracker if proxy => {
+                Some(ProxyRestriction)
+            }
+            Utp | PortMapping | Ipv6 if !listener => Some(RequiresListen),
+            LocalDiscovery if !self.contains(LocalNetwork) => Some(RequiresLocalNetwork),
+            Pex | PeerEncryption if !(listener || self.contains(OutboundTcp)) => {
+                Some(RequiresPeerTransport)
+            }
+            OutboundTcp | Utp | Listen | PortMapping | HttpTracker | UdpTracker | HttpsTracker
+            | Dht | Pex | LocalDiscovery | LocalNetwork | WebSeed | Proxy | Ipv6
+            | PeerEncryption => None,
+        }
+    }
+
+    pub(super) fn viable(self) -> Self {
+        NetworkCapability::ALL
+            .into_iter()
+            .filter(|&feature| self.contains(feature) && self.prerequisite(feature).is_none())
+            .collect()
+    }
+}

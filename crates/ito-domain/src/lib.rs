@@ -31,6 +31,7 @@ mod error;
 mod execution;
 mod id;
 mod manifest;
+mod network;
 mod range;
 mod selection;
 mod sharing;
@@ -45,6 +46,10 @@ pub use id::{
     InstanceId, ManifestId, OutputId, RejectionCode, RequestId, SourceId, TaskId,
 };
 pub use manifest::{FileManifest, FileSpan, LayoutEntry};
+pub use network::{
+    EffectiveNetwork, NetworkCapabilities, NetworkCapability, NetworkConditions, NetworkContext,
+    NetworkDenial, NetworkLimits, NetworkPolicy, NetworkSettings, NetworkVersion, SourcePrivacy,
+};
 pub use range::{ByteRange, PieceMap, PieceSlice};
 pub use selection::{Completion, ConfirmedSelection, Selection, SelectionKey, SelectionVersion};
 pub use sharing::{
