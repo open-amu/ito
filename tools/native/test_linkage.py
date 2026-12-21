@@ -87,6 +87,33 @@ class LinkageTests(unittest.TestCase):
         dependencies = check_linkage("linux", linux("libstdc++.so.6", "libm.so.6"), ELF_SYMBOLS)
         self.assertEqual(dependencies, {"libgcc_s.so.1", "libc.so.6", "libstdc++.so.6", "libm.so.6"})
 
+    def test_only_the_matching_system_interpreter_can_also_be_a_needed_library(self):
+        for path in ("/lib64/ld-linux-x86-64.so.2", "/lib/ld-linux-aarch64.so.1"):
+            loader = path.rsplit("/", 1)[1]
+            header = f"      [Requesting program interpreter: {path}]\n"
+            with self.subTest(path=path):
+                names = check_linkage("linux", header + linux(loader), ELF_SYMBOLS)
+                self.assertIn(loader, names)
+                self.assertNotIn(loader, check_linkage("linux", header + linux(), ELF_SYMBOLS))
+                check_linkage("linux", header + linux("libasan.so.8", loader),
+                              ELF_SYMBOLS, "address")
+                with self.assertRaisesRegex(ValueError, "ASan must be the first"):
+                    check_linkage("linux", header + linux(loader, "libasan.so.8"),
+                                  ELF_SYMBOLS, "address")
+
+    def test_a_loader_name_cannot_authorize_an_unrelated_needed_library(self):
+        name = "ld-linux-x86-64.so.2"
+        header = f"      [Requesting program interpreter: /lib64/{name}]\n"
+        for output in (
+            linux(name), header + linux("/opt/" + name),
+            header + linux("ld-linux-aarch64.so.1"),
+            header + linux(name, "libssl.so.3"),
+            header.replace("/lib64/", "/opt/") + linux(name),
+            header + header + linux(name),
+        ):
+            with self.subTest(output=output), self.assertRaises(ValueError):
+                check_linkage("linux", output, ELF_SYMBOLS)
+
     def test_linux_fails_closed_on_a_new_direct_dependency(self):
         for name in (
             "libtorrent-rasterbar.so.2.0", "libboost_system.so.1.83.0",

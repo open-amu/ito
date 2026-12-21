@@ -25,6 +25,12 @@ LINUX = {
     "libc.so.6", "libgcc_s.so.1", "libstdc++.so.6", "libm.so.6",
     "libpthread.so.0", "libdl.so.2", "librt.so.1",
 }
+# Some glibc links include the interpreter itself in DT_NEEDED. Verify
+# its exact PT_INTERP path before allowing the corresponding bare SONAME.
+SYSTEM_INTERPRETERS = {
+    "/lib64/ld-linux-x86-64.so.2",
+    "/lib/ld-linux-aarch64.so.1",
+}
 SANITIZERS = {
     "address": (r"libasan\.so\.\d+", "__asan_init"),
     "undefined": (r"libubsan\.so\.\d+", "__ubsan_handle_type_mismatch_v1"),
@@ -79,6 +85,9 @@ def check_linkage(platform: str, libraries: str, symbols: str,
         needed = linux_libraries(libraries)
         dependencies = set(needed)
         permitted = LINUX
+        interpreters = re.findall(r"\[Requesting program interpreter: ([^\]]+)\]", libraries)
+        if len(interpreters) == 1 and interpreters[0] in SYSTEM_INTERPRETERS:
+            permitted = permitted | {Path(interpreters[0]).name}
         bridge = "ito_lt_abi_version"
     else:
         raise ValueError("unsupported native target")
@@ -141,7 +150,7 @@ def main() -> None:
     if sys.platform == "darwin":
         libraries = inspect("otool", "-L", binary)
     elif sys.platform == "linux":
-        libraries = inspect("readelf", "--wide", "--dynamic", binary)
+        libraries = inspect("readelf", "--wide", "--program-headers", "--dynamic", binary)
     else:
         raise ValueError("unsupported native target")
     dependencies = check_linkage(sys.platform, libraries, inspect("nm", "-C", binary),
