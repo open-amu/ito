@@ -193,3 +193,55 @@ fn a_second_crash_requires_the_original_source_and_a_fresh_execution() {
         Err(DomainError::StaleExecution)
     );
 }
+
+#[test]
+fn interrupted_inheritance_needs_a_new_session_but_no_fabricated_pause_or_selection() {
+    let second = grant();
+    let binding_two = binding(&second);
+    let source = binding(&running());
+    let key = choice().key();
+    let mut next = replacement(&second);
+    next.execution.id = ExecutionId::new(100).expect("third");
+    next.execution.generation = Generation::new(3).expect("third");
+    next.execution.session.epoch = InstanceEpoch::new(6).expect("third");
+    let uncertain = second
+        .mark_uncertain(binding_two.attempt)
+        .expect("uncertain");
+    let absent = uncertain
+        .confirm_non_execution(NonExecution {
+            attempt: binding_two.attempt,
+            proof: NonExecutionProof::CompleteInventory,
+        })
+        .expect("confirmed absent");
+    let live = second.bind(binding_two).expect("bound").0;
+    let paused = live.observed_pause(binding_two, true).expect("paused");
+    let frozen = live.freeze_after_restore().expect("frozen");
+    let removed = live
+        .remove(live.execution().task, live.control_version())
+        .expect("remove")
+        .0;
+    let declined = paused
+        .reject_selection(binding_two, key)
+        .expect("outcome")
+        .expect("declined");
+    for blocked in [second, uncertain, frozen, removed, declined] {
+        assert!(blocked.restart(source, key, next).is_err());
+    }
+    for old in [absent, live, paused] {
+        let fresh = old.restart(source, key, next).expect("inherit again");
+        let mut stale = next;
+        stale.execution.session = old.execution().session;
+        assert_eq!(
+            old.restart(source, key, stale),
+            Err(DomainError::StaleExecution)
+        );
+        assert_eq!(fresh.execution(), next.execution);
+        assert_eq!(fresh.revision().get(), old.revision().get() + 1);
+        assert_eq!(fresh.control_version(), old.control_version());
+        assert_eq!(fresh.desired(), old.desired());
+        assert!(fresh.confirmed_selection().is_none());
+        assert_eq!(fresh.checkpoint_serial(), None);
+        assert_eq!(fresh.writers().bindings().count(), 0);
+        assert!(settle(&fresh).rechecking());
+    }
+}

@@ -16,6 +16,22 @@ impl Task {
         binding: Binding,
         key: SelectionKey,
     ) -> Result<(), DomainError> {
+        if !self.rechecking() || self.is_frozen() {
+            return Err(DomainError::NotReady);
+        }
+        // A fresh exclusive group can retire a known writer even if it
+        // never acquired metadata. A missing create reply still requires
+        // inventory before another execution may be granted.
+        match self.creation() {
+            Creation::Ready | Creation::Bound(..) => {}
+            Creation::Dispatching(_)
+            | Creation::Uncertain(_)
+            | Creation::Rejected(..)
+            | Creation::Superseded
+            | Creation::Quarantined { .. } => {
+                return Err(DomainError::NotReady);
+            }
+        }
         let source = binding.attempt.execution;
         let owner = self.execution();
         if self.checkpoint != State::Inherited(source.id)
@@ -40,13 +56,6 @@ impl Task {
     ) -> Result<Self, DomainError> {
         if self.rechecking() {
             self.check_restart_source(binding, key)?;
-            let current = self
-                .writers
-                .bindings()
-                .next()
-                .ok_or(DomainError::NotReady)?;
-            let inherited = self.confirmed_selection().ok_or(DomainError::NotReady)?;
-            self.check_capture(current, inherited, true)?;
         } else {
             self.check_checkpoint(binding, key)?;
             if self.checkpoint_serial().is_none() {

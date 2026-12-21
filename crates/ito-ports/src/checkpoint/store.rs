@@ -26,9 +26,10 @@ pub trait CheckpointStore: FileStore + SelectionControlStore {
     /// Read only fixed-width metadata. This grants no file rights.
     /// Recheck the dimensions against [Self::group] before using its layout.
     fn group_size(&self, history: History, task: &Task) -> Result<GroupSize, StoreFailure>;
-    /// Resolve the current confirmed group, or the original group of a
-    /// paused replacement proven unexecuted by inventory. This is a
-    /// read-only snapshot and cannot authorize dispatch or end-user reads.
+    /// Resolve the current confirmed group or the original group for
+    /// interrupted inheritance. A known binding may still await metadata.
+    /// An unbound grant requires proof of non-execution. Neither snapshot
+    /// can authorize dispatch or end-user reads.
     /// Do not decode picker bitmaps until the caller reserves space for them.
     fn group(
         &self,
