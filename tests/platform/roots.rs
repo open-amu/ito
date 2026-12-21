@@ -7,6 +7,8 @@ mod audit;
 mod leases;
 #[path = "roots/paths.rs"]
 mod paths;
+#[path = "roots/payloads.rs"]
+mod payloads;
 #[path = "roots/registration.rs"]
 mod registration;
 

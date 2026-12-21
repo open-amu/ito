@@ -11,43 +11,49 @@ use ito_ports::{files::Artifact, store::StoreFailure};
 
 use crate::{
     Result,
-    container::{Access, Container},
+    container::{Access, Container, Member},
     object::{Object, check_identity, identity, lock_error},
 };
 
 const AUDIT_BYTES: usize = 4 * 1024 * 1024;
 const AUDIT_INTERVAL: Duration = Duration::from_millis(250);
 
-pub(super) struct Pin {
+// Keep the lookup key and the key used to recheck the stamp identical.
+// Immutable base pins use ordinals. A payload pin carries its stable file ID.
+pub(super) struct Pin<K = usize> {
     file: File,
     object: Object,
     artifact: Artifact,
-    index: usize,
+    member: K,
     audit: Option<(Instant, usize)>,
 }
 
-impl Pin {
+impl<K: Copy + Into<Member>> Pin<K> {
     pub(super) fn open(
         container: &Container,
-        index: usize,
+        member: K,
         artifact: &Artifact,
         access: Access,
     ) -> Result<Self> {
-        let file = container.lookup(index, artifact, access)?;
+        let file = container.lookup(member.into(), artifact, access)?;
         file.try_lock_shared().map_err(lock_error)?;
         Ok(Self {
             object: identity(&file)?,
             file,
             artifact: artifact.clone(),
-            index,
+            member,
             audit: None,
         })
+    }
+
+    pub(super) fn member(&self) -> K {
+        self.member
     }
 
     pub(super) fn verify(&self, container: &Container) -> Result<()> {
         container.check()?;
         check_identity(&self.file, self.object)?;
-        let current = container.lookup(self.index, &self.artifact, Access::Read)?;
+        let current = container.lookup(self.member.into(), &self.artifact, Access::Read)?;
         check_identity(&current, self.object)
     }
 

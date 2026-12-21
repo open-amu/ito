@@ -4,10 +4,13 @@
 mod identity;
 mod lease;
 mod manifest;
+mod payload;
 mod store;
 
 pub use identity::FileIdentity;
+pub use ito_domain::FileId;
 pub use lease::{DrainLease, WriteLease};
+pub use payload::{Payload, PayloadLease, PayloadRoot};
 pub use store::{FileStore, ManagedDriver};
 
 use crate::store::{ProfileId, StoreFailure};

@@ -14,7 +14,7 @@ use std::{
 
 use ito_fs::{Root, WriteHandle};
 use ito_ports::{
-    files::{Artifact, FileIdentity, FileKind, FileRoot, Manifest, Target},
+    files::{Artifact, FileId, FileIdentity, FileKind, FileRoot, Manifest, PayloadRoot, Target},
     store::{ProfileId, StoreFailure},
 };
 use tempfile::tempdir;
@@ -23,6 +23,13 @@ fn video() -> Target {
     Target {
         path: "video".into(),
         kind: FileKind::Payload,
+    }
+}
+
+fn boundary() -> Target {
+    Target {
+        path: "boundary".into(),
+        kind: FileKind::Boundary,
     }
 }
 
@@ -86,6 +93,19 @@ fn a_surviving_driver_excludes_a_replacement_after_host_death() {
         fs::read(path.join(manifest.name()).join("video")).expect("data"),
         b"survivor+next"
     );
+
+    // An in-flight selection can outlive both the issuing host registration
+    // and the primary writer. It must still hold the very same drain lock.
+    let group = restarted.prepare(&[boundary()]).expect("auxiliary group");
+    restarted.close();
+    let mut pending = Process::start("pending", &path, &group);
+    let replacement = Root::register(&path, owner).expect("same profile");
+    assert_eq!(replacement.drain(&group).err(), Some(StoreFailure::Busy));
+    pending.kill();
+    replacement
+        .drain(&group)
+        .expect("pending pins gone")
+        .close();
 }
 
 fn run_child(role: &str) {
@@ -97,7 +117,7 @@ fn run_child(role: &str) {
             let _root = Root::register(path, owner).expect("host");
             wait_for_kill();
         }
-        "driver" => {
+        "driver" | "pending" => {
             let number = |name| {
                 env::var(name)
                     .expect("field")
@@ -105,15 +125,35 @@ fn run_child(role: &str) {
                     .expect("number")
             };
             let object = |name| FileIdentity::new(number(name)).expect("token");
+            let target = if role == "pending" {
+                boundary()
+            } else {
+                video()
+            };
             let manifest = Manifest {
                 root: object("ITO_TEST_ROOT_OBJECT"),
                 container: object("ITO_TEST_ROOT_CONTAINER"),
                 artifacts: vec![Artifact {
-                    target: video(),
-                    key: "video".into(),
-                    identity: object("ITO_TEST_ROOT_VIDEO"),
+                    key: target.path.clone(),
+                    target,
+                    identity: object("ITO_TEST_ROOT_MEMBER"),
                 }],
             };
+            if role == "pending" {
+                let root = Root::register(path, owner).expect("temporary host");
+                let writer = root.write_handle(&manifest).expect("primary writer");
+                let file_id = FileId::new(42).expect("file");
+                let files = root
+                    .prepare_payloads(&manifest, &[file_id])
+                    .expect("payload");
+                let _pins = root
+                    .pin_payloads(&manifest, &files)
+                    .expect("pending transfer");
+                writer.close().expect("only the payload pins survive");
+                root.close();
+                wait_for_kill();
+                return;
+            }
             let mut writer = WriteHandle::attach(path, owner, &manifest).expect("driver");
             writer.write_all(0, b"survivor").expect("before restart");
             wait_for_kill();
@@ -143,7 +183,7 @@ impl Process {
                     manifest.container.get().to_string(),
                 )
                 .env(
-                    "ITO_TEST_ROOT_VIDEO",
+                    "ITO_TEST_ROOT_MEMBER",
                     manifest.artifacts[0].identity.get().to_string(),
                 )
                 .stdin(Stdio::piped())

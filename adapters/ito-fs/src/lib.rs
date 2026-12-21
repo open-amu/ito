@@ -31,4 +31,9 @@ mod write_handle;
 
 type Result<T> = std::result::Result<T, ito_ports::store::StoreFailure>;
 
-pub use {guard::Drain, reader::Reader, root::Root, write_handle::WriteHandle};
+pub use {
+    guard::Drain,
+    reader::Reader,
+    root::Root,
+    write_handle::{PayloadHandle, WriteHandle},
+};

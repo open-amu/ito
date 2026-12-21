@@ -6,7 +6,7 @@ use alloc::{collections::BTreeSet, string::String, vec::Vec};
 use super::FileIdentity;
 use crate::store::StoreFailure;
 
-/// Maximum number of file handles a single writer can pin.
+/// Maximum targets per immutable base group or independently pinned selection.
 pub const MAX_TARGETS: usize = 256;
 /// Maximum directory traversal including the final file.
 pub const MAX_DEPTH: usize = 32;

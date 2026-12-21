@@ -3,16 +3,19 @@
 
 use std::{fs::File, sync::Arc};
 
-use ito_ports::files::{Artifact, Manifest};
+use ito_ports::files::{Artifact, FileId, Manifest, Payload};
 use rustix::fs::OFlags;
 
 use crate::{
     Result,
     guard::Guard,
     manifest::{Parents, resolve},
-    object::{check_identity, check_private, directory, identity, lock_error, open_file},
+    object::{
+        check_identity, check_private, create_file, directory, identity, lock_error, open_file,
+        sync,
+    },
     root::Anchor,
-    stamp::Stamp,
+    stamp::{self, Stamp},
 };
 
 pub(super) struct Container {
@@ -26,6 +29,23 @@ pub(super) struct Container {
 pub(super) enum Access {
     Read,
     Write,
+}
+
+pub(super) enum Member {
+    Base(usize),
+    Payload(FileId),
+}
+
+impl From<usize> for Member {
+    fn from(ordinal: usize) -> Self {
+        Self::Base(ordinal)
+    }
+}
+
+impl From<FileId> for Member {
+    fn from(file_id: FileId) -> Self {
+        Self::Payload(file_id)
+    }
 }
 
 impl Container {
@@ -56,14 +76,75 @@ impl Container {
         self.stamp.verify(&current)
     }
 
-    pub(super) fn lookup(&self, index: usize, artifact: &Artifact, access: Access) -> Result<File> {
+    /// Extensions share the original drain lock. They never take the exclusive
+    /// directory lock away from the writer that already owns the base.
+    pub(super) fn extension(
+        anchor: Arc<Anchor>,
+        base: &Manifest,
+        payloads: &[Payload],
+    ) -> Result<Self> {
+        Payload::check_group(base, payloads)?;
+        let container = Self::open(anchor, base, Access::Read)?;
+        for (index, artifact) in base.artifacts.iter().enumerate() {
+            container.lookup(Member::Base(index), artifact, Access::Read)?;
+        }
+        container.check()?;
+        Ok(container)
+    }
+
+    pub(super) fn check_same(&self, other: &Self) -> Result<()> {
+        self.check()?;
+        other.check()?;
+        check_identity(&other.directory, identity(&self.directory)?)
+    }
+
+    pub(super) fn prepare_payloads(
+        anchor: Arc<Anchor>,
+        base: &Manifest,
+        missing: &[FileId],
+    ) -> Result<Vec<Payload>> {
+        Payload::check_missing(base, missing)?;
+        let payloads = missing
+            .iter()
+            .map(|&file_id| stamp::issue().map(|token| Payload::new(file_id, token)))
+            .collect::<Result<Vec<_>>>()?;
+        let container = Self::extension(anchor, base, &payloads)?;
+        for payload in &payloads {
+            container.create_payload(payload)?;
+        }
+        container.check()?;
+        Ok(payloads)
+    }
+
+    // The name has been checked against the object's random token. Exclusive
+    // creation prevents a prior failed reservation from granting write access.
+    fn create_payload(&self, payload: &Payload) -> Result<()> {
+        let artifact = &payload.artifact;
+        let file = create_file(&self.directory, &artifact.target.path)?;
+        Stamp::payload(&self.name, payload.file_id, artifact).install(&file)?;
+        sync(&file)?;
+        sync(&self.directory)?;
+        let current = self.lookup(Member::Payload(payload.file_id), artifact, Access::Read)?;
+        check_identity(&current, identity(&file)?)
+    }
+
+    pub(super) fn lookup(
+        &self,
+        member: Member,
+        artifact: &Artifact,
+        access: Access,
+    ) -> Result<File> {
         let flags = match access {
             Access::Read => OFlags::RDONLY,
             Access::Write => OFlags::WRONLY | OFlags::APPEND,
         };
         let (parent, leaf) = resolve(&self.directory, &artifact.target, Parents::Existing)?;
         let file = open_file(&parent, leaf, flags)?;
-        Stamp::artifact(&self.name, self.total, index, artifact).verify(&file)?;
+        let stamp = match member {
+            Member::Base(index) => Stamp::artifact(&self.name, self.total, index, artifact),
+            Member::Payload(file_id) => Stamp::payload(&self.name, file_id, artifact),
+        };
+        stamp.verify(&file)?;
         Ok(file)
     }
 }

@@ -1,10 +1,10 @@
 //! An inode number can be reused after unlink. Bind each fresh file to
-//! the random container, its exact role and its ordinal in the complete group.
+//! the container, role and either its immutable base ordinal or stable file ID.
 
 use std::fs::File;
 
 use ito_ports::{
-    files::{Artifact, FileIdentity, FileKind},
+    files::{Artifact, FileId, FileIdentity, FileKind},
     store::StoreFailure,
 };
 use rustix::{
@@ -89,6 +89,17 @@ impl Stamp {
             "{token}/{total}/{index}/{kind}/{:032x}/{}",
             artifact.identity.get(),
             target.path
+        ))
+    }
+
+    // The set and its order can change. Persist only this payload's identity,
+    // never the selection version or its temporary position in the set.
+    pub(super) fn payload(token: &str, file_id: FileId, artifact: &Artifact) -> Self {
+        Self(format!(
+            "payload/{token}/{}/{:032x}/{}",
+            file_id.get(),
+            artifact.identity.get(),
+            artifact.target.path
         ))
     }
 

@@ -1,0 +1,82 @@
+//! Pending selections share the original drain lock but have no independent
+//! write capability. Only the exclusive directory owner may install one.
+
+use std::sync::Arc;
+
+use ito_ports::{
+    files::{FileId, Manifest, Payload},
+    store::StoreFailure,
+};
+
+use super::finish;
+use crate::{
+    Result,
+    container::{Access, Container},
+    pin::Pin,
+    root::Anchor,
+};
+
+/// Pins up to MAX_TARGETS selected files for one transfer to a
+/// [crate::WriteHandle]. Drop cancels an unused transfer. A pending transfer
+/// blocks drain, including after the host exits.
+///
+/// ```
+/// use ito_fs::{PayloadHandle, WriteHandle};
+/// fn install(writer: &mut WriteHandle, pins: PayloadHandle) {
+///     let _ = writer.install_payloads(pins);
+/// }
+/// ```
+///
+/// ```compile_fail
+/// use ito_fs::{PayloadHandle, WriteHandle};
+/// fn install(writer: &mut WriteHandle, pins: PayloadHandle) {
+///     let _ = pins.files;
+///     let _ = writer.install_payloads(pins);
+/// }
+/// ```
+#[must_use]
+pub struct PayloadHandle {
+    files: Vec<Pin<FileId>>,
+    container: Container,
+}
+
+impl PayloadHandle {
+    pub(crate) fn open(anchor: Arc<Anchor>, base: &Manifest, payloads: &[Payload]) -> Result<Self> {
+        let container = Container::extension(anchor, base, payloads)?;
+        let mut files = Vec::with_capacity(payloads.len());
+        for payload in payloads {
+            files.push(Pin::open(
+                &container,
+                payload.file_id,
+                &payload.artifact,
+                Access::Write,
+            )?);
+        }
+        container.check()?;
+        Ok(Self { files, container })
+    }
+
+    pub(super) fn check(&self, owner: &Container) -> Result<()> {
+        owner.check_same(&self.container)?;
+        for file in &self.files {
+            file.verify(&self.container)?;
+        }
+        Ok(())
+    }
+
+    pub(super) fn append(&mut self, file_id: FileId, bytes: &[u8]) -> Result<()> {
+        let slot = self
+            .files
+            .binary_search_by_key(&file_id.get(), |file| file.member().get())
+            .map_err(|_| StoreFailure::Unauthorized)?;
+        self.files[slot].append(&self.container, bytes)
+    }
+
+    /// Audit and flush every file and return the first failure before
+    /// relinquishing the group lock. Inspect uncertain writes before retrying.
+    pub fn close(self) -> Result<()> {
+        finish(&self.files, |file| {
+            file.sync().and(file.verify(&self.container))
+        })
+    }
+}

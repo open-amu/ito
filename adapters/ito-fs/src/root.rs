@@ -7,12 +7,14 @@ mod owner;
 use std::{fs::File, path::Path, sync::Arc};
 
 use ito_ports::{
-    files::{FileIdentity, FileRoot, Manifest, Target},
+    files::{FileId, FileIdentity, FileRoot, Manifest, Payload, PayloadRoot, Target},
     store::ProfileId,
 };
 
 use crate::{
-    Drain, Reader, Result, WriteHandle, manifest,
+    Drain, PayloadHandle, Reader, Result, WriteHandle,
+    container::Container,
+    manifest,
     object::{check_private, identity},
     stamp,
 };
@@ -121,5 +123,17 @@ impl FileRoot for Root {
 
     fn drain(&self, manifest: &Manifest) -> Result<Drain> {
         Drain::open(Arc::clone(&self.anchor), manifest)
+    }
+}
+
+impl PayloadRoot for Root {
+    type PayloadHandle = PayloadHandle;
+
+    fn prepare_payloads(&self, base: &Manifest, missing: &[FileId]) -> Result<Vec<Payload>> {
+        Container::prepare_payloads(Arc::clone(&self.anchor), base, missing)
+    }
+
+    fn pin_payloads(&self, base: &Manifest, payloads: &[Payload]) -> Result<PayloadHandle> {
+        PayloadHandle::open(Arc::clone(&self.anchor), base, payloads)
     }
 }
