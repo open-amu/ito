@@ -125,9 +125,12 @@ const SCHEMA: &[Migration] = &[
     },
     Migration {
         schema_version: 11,
-        scripts: &[include_str!("../../../migrations/026_network.sql")],
+        scripts: &[
+            include_str!("../../../migrations/026_network.sql"),
+            include_str!("../../../migrations/027_network_sessions.sql"),
+        ],
         before: None,
-        after: None,
+        after: Some(|db, _| crate::network::validate(db)),
         validate: Some(crate::network::validate),
     },
 ];

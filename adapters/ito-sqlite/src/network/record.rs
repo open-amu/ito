@@ -9,7 +9,7 @@ use ito_domain::{
 use ito_ports::store::StoreEpoch;
 use rusqlite::{Connection, Row, params};
 
-fn flag(row: &Row<'_>, column: &str) -> Result<bool> {
+pub(super) fn flag(row: &Row<'_>, column: &str) -> Result<bool> {
     match row.get::<_, u8>(column)? {
         0 => Ok(false),
         1 => Ok(true),
@@ -17,13 +17,13 @@ fn flag(row: &Row<'_>, column: &str) -> Result<bool> {
     }
 }
 
-fn settings(row: &Row<'_>) -> Result<NetworkSettings> {
+pub(super) fn settings(row: &Row<'_>, columns: [&str; 4]) -> Result<NetworkSettings> {
     let features =
-        NetworkCapabilities::from_bits(row.get("capabilities")?).ok_or(StoreError::Corrupt)?;
+        NetworkCapabilities::from_bits(row.get(columns[0])?).ok_or(StoreError::Corrupt)?;
     match (
-        row.get("connection_limit")?,
-        row.get("download_limit")?,
-        row.get("upload_limit")?,
+        row.get(columns[1])?,
+        row.get(columns[2])?,
+        row.get(columns[3])?,
     ) {
         (None, None, None) if features == NetworkCapabilities::NONE => Ok(NetworkSettings::CLOSED),
         (Some(connections), Some(download), Some(upload)) => {
@@ -33,6 +33,27 @@ fn settings(row: &Row<'_>) -> Result<NetworkSettings> {
         }
         _ => Err(StoreError::Corrupt),
     }
+}
+
+pub(super) fn decode(row: &Row<'_>) -> Result<NetworkPolicy> {
+    let network_version =
+        NetworkVersion::new(row.get("network_version")?).ok_or(StoreError::Corrupt)?;
+    let conditions = NetworkConditions {
+        metered: flag(row, "metered")?,
+        low_battery: flag(row, "low_battery")?,
+        paused: flag(row, "paused")?,
+        switching: flag(row, "switching")?,
+    };
+    let policy_settings = settings(
+        row,
+        [
+            "capabilities",
+            "connection_limit",
+            "download_limit",
+            "upload_limit",
+        ],
+    )?;
+    NetworkPolicy::rebuild(network_version, policy_settings, conditions).ok_or(StoreError::Corrupt)
 }
 
 pub(super) fn load(db: &Connection) -> Result<NetworkPolicy> {
@@ -47,16 +68,7 @@ pub(super) fn load(db: &Connection) -> Result<NetworkPolicy> {
     {
         return Err(StoreError::Corrupt);
     }
-    let network_version =
-        NetworkVersion::new(row.get("network_version")?).ok_or(StoreError::Corrupt)?;
-    let conditions = NetworkConditions {
-        metered: flag(row, "metered")?,
-        low_battery: flag(row, "low_battery")?,
-        paused: flag(row, "paused")?,
-        switching: flag(row, "switching")?,
-    };
-    let policy = NetworkPolicy::rebuild(network_version, settings(row)?, conditions)
-        .ok_or(StoreError::Corrupt)?;
+    let policy = decode(row)?;
     if rows.next()?.is_some() {
         return Err(StoreError::Corrupt);
     }

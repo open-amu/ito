@@ -26,7 +26,7 @@ const INVALID_FIELDS: &[&str] = &[
     "switching=2",
 ];
 
-fn rejected(db: &Connection, sql: &str) {
+pub(in crate::network) fn rejected(db: &Connection, sql: &str) {
     let error = db.execute(sql, []).expect_err("invalid policy accepted");
     assert_eq!(
         error.sqlite_error_code(),
@@ -64,7 +64,7 @@ fn sqlite_rejects_invalid_limits_flags_and_nonsequential_or_empty_edits() -> Res
     Ok(())
 }
 
-fn inject(db: &Connection, trigger: &str, sql: &str) -> Result<()> {
+pub(in crate::network) fn inject(db: &Connection, trigger: &str, sql: &str) -> Result<()> {
     let definition: String = db.query_row(
         "SELECT sql FROM sqlite_schema WHERE type='trigger' AND name=?1",
         [trigger],

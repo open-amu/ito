@@ -21,6 +21,14 @@ fn assert_closed(db: &Connection) -> Result<()> {
         )?,
         1
     );
+    assert!(
+        db.prepare(
+            "SELECT 1 FROM network_frontier
+             WHERE store_epoch=11 AND network_version=1 AND last_issued IS NULL AND published IS NULL
+               AND settled=NOT EXISTS(SELECT 1 FROM bindings WHERE active=1)
+               AND NOT EXISTS(SELECT 1 FROM network_sessions)"
+        )?.exists([])?
+    );
     Ok(())
 }
 
@@ -57,13 +65,20 @@ fn new_and_upgraded_profiles_start_closed_and_reopen_with_the_same_policy() -> R
 
 #[test]
 fn a_failed_network_upgrade_preserves_the_v10_backup_and_the_clean_watermark() -> Result<()> {
+    for conflict in ["guard_network_policy", "guard_network_publication"] {
+        assert_rollback(conflict)?;
+    }
+    Ok(())
+}
+
+fn assert_rollback(conflict: &str) -> Result<()> {
     let dir = tempfile::tempdir()?;
     let path = dir.path().join("profile.db");
     let backup = dir.path().join("profile.db.before-v10.bak");
-    fixtures::v10_clean_profile(&path)?.execute_batch(
-        "CREATE TRIGGER guard_network_policy BEFORE DELETE ON attempts
+    fixtures::v10_clean_profile(&path)?.execute_batch(&format!(
+        "CREATE TRIGGER {conflict} BEFORE DELETE ON attempts
          BEGIN SELECT RAISE(ABORT,'fixture'); END;",
-    )?;
+    ))?;
     assert!(matches!(
         writer(&path, existing_mode()),
         Err(StoreError::Database(_))
@@ -75,7 +90,7 @@ fn a_failed_network_upgrade_preserves_the_v10_backup_and_the_clean_watermark() -
             10
         );
         assert!(
-            !db.prepare("SELECT 1 FROM sqlite_schema WHERE name='network_policy'")?
+            !db.prepare("SELECT 1 FROM sqlite_schema WHERE name IN ('network_policy','network_publication','network_sessions')")?
                 .exists([])?
         );
         assert!(
@@ -84,7 +99,7 @@ fn a_failed_network_upgrade_preserves_the_v10_backup_and_the_clean_watermark() -
         );
     }
     let preserved = std::fs::read(&backup)?;
-    Connection::open(&path)?.execute_batch("DROP TRIGGER guard_network_policy")?;
+    Connection::open(&path)?.execute_batch(&format!("DROP TRIGGER {conflict}"))?;
     assert_closed(&writer(&path, existing_mode())?)?;
     let reopened = writer(&path, existing_mode())?;
     assert_closed(&reopened)?;
@@ -108,6 +123,12 @@ fn the_network_table_and_all_guards_are_required_on_reopen() -> Result<()> {
         "DROP TRIGGER guard_network_policy",
         "DROP TRIGGER protect_network_policy",
         "DROP TRIGGER preserve_network_policy",
+        "DROP TRIGGER advance_network_session",
+        "DROP TRIGGER retire_network_session",
+        "DROP TRIGGER guard_network_publication",
+        "DROP INDEX network_order",
+        "DROP VIEW network_history",
+        "DROP VIEW network_frontier",
     ] {
         let dir = tempfile::tempdir()?;
         let path = dir.path().join("profile.db");

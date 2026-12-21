@@ -2,6 +2,7 @@
 //! opens the recovery barrier or authorizes a physical connection.
 
 mod record;
+mod session;
 #[cfg(test)]
 mod tests;
 
@@ -14,7 +15,7 @@ use ito_ports::{
 use rusqlite::Connection;
 
 pub(crate) fn validate(db: &Connection) -> Result<()> {
-    record::load(db).map(|_| ())
+    session::validate(db, &record::load(db)?)
 }
 
 pub(crate) fn reset_after_restore(
@@ -22,7 +23,8 @@ pub(crate) fn reset_after_restore(
     previous: StoreEpoch,
     active: StoreEpoch,
 ) -> Result<()> {
-    record::replace(db, previous, active, &NetworkPolicy::initial())
+    record::replace(db, previous, active, &NetworkPolicy::initial())?;
+    validate(db)
 }
 
 fn commit(db: &Connection, history: History, plan: &NetworkPlan) -> Result<()> {

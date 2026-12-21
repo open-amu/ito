@@ -18,7 +18,7 @@ pub use inventory::InventoryTicket;
 pub(crate) use inventory::{
     claim_inventory, pending_inventory, recover_inventory, resume_inventory, suspend_inventory,
 };
-pub(crate) use read::{claim, task};
+pub(crate) use read::{claim, execution, task};
 pub(crate) use update::Change;
 
 pub(crate) fn apply(db: &Connection, write: &CheckedWrite<'_>, sequence: i64) -> Result<()> {

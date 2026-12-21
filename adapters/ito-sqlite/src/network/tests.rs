@@ -3,7 +3,7 @@
 mod commit;
 mod encoding;
 mod history;
-mod validation;
+pub(super) mod validation;
 
 use crate::OpenMode;
 use ito_domain::{
@@ -15,28 +15,28 @@ use ito_ports::{
     store::{History, ProfileId, StoreEpoch},
 };
 
-struct FixedClock;
+pub(super) struct FixedClock;
 impl Clock for FixedClock {
     fn now(&self) -> u64 {
         125
     }
 }
 
-fn original() -> History {
+pub(super) fn original() -> History {
     History {
         profile: ProfileId::new(7).expect("profile"),
         epoch: StoreEpoch::new(11).expect("epoch"),
     }
 }
 
-fn create() -> OpenMode {
+pub(super) fn create() -> OpenMode {
     OpenMode::Create {
         profile: original().profile,
         epoch: original().epoch,
     }
 }
 
-fn existing(history: History) -> OpenMode {
+pub(super) fn existing(history: History) -> OpenMode {
     OpenMode::Existing {
         profile: history.profile,
         epoch: history.epoch,
