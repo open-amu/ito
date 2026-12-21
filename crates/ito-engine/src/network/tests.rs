@@ -1,5 +1,8 @@
 //! A correct profile version never substitutes for writer identity or ownership.
 
+mod readback;
+mod session;
+
 use super::*;
 use crate::fixtures::{binding, live_tasks};
 use ito_domain::{

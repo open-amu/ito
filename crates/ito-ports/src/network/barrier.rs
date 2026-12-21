@@ -1,0 +1,89 @@
+//! A newer grant exposes only the overlap that survived every change
+//! since the last profile-wide publication, including superseded sends.
+
+use super::{NetworkAction, NetworkPhase, NetworkSequence, NetworkStatus};
+use crate::store::History;
+use ito_domain::{
+    Binding, DomainError, NetworkCapabilities, NetworkContext, NetworkPolicy, NetworkSettings,
+    SourcePrivacy,
+};
+
+impl NetworkStatus {
+    pub(crate) fn next_sequence(&self) -> Result<NetworkSequence, DomainError> {
+        self.last_issued
+            .map_or(0, NetworkSequence::get)
+            .checked_add(1)
+            .and_then(NetworkSequence::new)
+            .ok_or(DomainError::VersionExhausted)
+    }
+
+    // A full withdrawal may come from a worker without source evidence.
+    // Retain the known private attribute without granting new permissions
+    // under the stronger evidence (e.g. a private listener).
+    pub(crate) fn successor_context(
+        &self,
+        history: History,
+        binding: Binding,
+        policy: &NetworkPolicy,
+        mut context: NetworkContext,
+    ) -> Result<NetworkContext, DomainError> {
+        let Some(previous) = &self.latest else {
+            return Ok(context);
+        };
+        let action = &previous.action;
+        if action.history != history
+            || action.binding != binding
+            || action.policy.network_version() > policy.network_version()
+            || (action.policy.network_version() == policy.network_version()
+                && &action.policy != policy)
+            || Some(action.sequence) > self.last_issued
+        {
+            return Err(DomainError::StaleExecution);
+        }
+        if action.context.privacy == SourcePrivacy::Private
+            && context.privacy != SourcePrivacy::Private
+        {
+            if policy.evaluate(context).settings() != NetworkSettings::CLOSED {
+                return Err(DomainError::StaleExecution);
+            }
+            context.privacy = SourcePrivacy::Private;
+            context.user = NetworkCapabilities::NONE;
+        }
+        Ok(context)
+    }
+
+    /// Eligibility that has already crossed the publication barrier. A new
+    /// participant must not erase another writer's previously verified range.
+    pub fn published_settings(&self) -> NetworkSettings {
+        let Some(record) = &self.latest else {
+            return NetworkSettings::CLOSED;
+        };
+        if record.phase == NetworkPhase::Confirmed && self.published >= Some(record.action.sequence)
+        {
+            record.action.effective().settings()
+        } else {
+            record.overlap
+        }
+    }
+
+    // A jump may have skipped a full withdrawal. A partially installed
+    // replacement may preserve only overlap with the last published cohort.
+    pub(crate) fn overlap(&self, action: &NetworkAction) -> NetworkSettings {
+        let Some(previous) = &self.latest else {
+            return NetworkSettings::CLOSED;
+        };
+        let old = &previous.action;
+        if old.control_version != action.control_version
+            || action
+                .policy
+                .network_version()
+                .get()
+                .saturating_sub(old.policy.network_version().get())
+                > 1
+        {
+            return NetworkSettings::CLOSED;
+        }
+        self.published_settings()
+            .intersect(action.effective().settings())
+    }
+}

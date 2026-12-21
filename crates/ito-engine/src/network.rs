@@ -1,17 +1,20 @@
 //! A network policy is a desired ceiling. Evaluating one execution also
 //! requires the exact writer, output ownership and the live task intent.
 
+mod session;
+pub use session::{NetworkProgress, plan_session, progress};
+
 #[cfg(test)]
 mod tests;
 
 use crate::PlanError;
 use ito_domain::{
-    Binding, Creation, Desired, DomainError, EffectiveNetwork, NetworkConditions, NetworkContext,
+    Binding, Creation, DomainError, EffectiveNetwork, NetworkConditions, NetworkContext,
     NetworkPolicy, NetworkSettings, Revision,
 };
 use ito_ports::{
     delivery::DeliverySnapshot,
-    network::NetworkPlan,
+    network::{NetworkAction, NetworkPlan},
     store::{Claim, History},
 };
 
@@ -92,11 +95,7 @@ pub fn assess(
     if task.is_released() || facts.claim != Claim::held_by(task) {
         return Err(PlanError::OwnershipUnverified);
     }
-    if facts.recovery_required
-        || task.is_frozen()
-        || task.desired() != Desired::Run
-        || task.writers().binding_paused(binding) != Some(false)
-    {
+    if !NetworkAction::can_open(facts, binding) {
         return Err(DomainError::NotReady.into());
     }
     Ok(NetworkAssessment {

@@ -1,6 +1,10 @@
 //! Read and replace host intent without borrowing user authority. A caller
 //! must resolve an ambiguous commit by loading the profile again.
 
+mod session;
+mod target;
+pub use target::NetworkTarget;
+
 #[cfg(test)]
 mod tests;
 
@@ -48,10 +52,11 @@ impl NetworkSnapshot {
 /// Borrow one open profile and its scheduler. No background work or driver
 /// handles are owned here. Each call returns its permit on exit, including
 /// on conflicts. Dropping the worker does not change a committed policy.
-pub struct Network<'a, S: ?Sized> {
+pub struct Network<'a, S: ?Sized, R: ?Sized = ()> {
     store: &'a S,
     history: History,
     scheduler: &'a Scheduler,
+    drivers: &'a R,
 }
 
 impl<'a, S: NetworkStore + ?Sized> Network<'a, S> {
@@ -61,9 +66,29 @@ impl<'a, S: NetworkStore + ?Sized> Network<'a, S> {
             store,
             history,
             scheduler,
+            drivers: &(),
         }
     }
 
+    /// Bind a resolver borrowed from the host. A policy-only worker has
+    /// no route to a driver. No lookup or registration happens here.
+    pub fn with_drivers<'r, R: ito_ports::session::DriverResolver + ?Sized>(
+        &self,
+        drivers: &'r R,
+    ) -> Network<'r, S, R>
+    where
+        'a: 'r,
+    {
+        Network {
+            store: self.store,
+            history: self.history,
+            scheduler: self.scheduler,
+            drivers,
+        }
+    }
+}
+
+impl<S: NetworkStore + ?Sized, R: ?Sized> Network<'_, S, R> {
     /// Read desired policy even while the recovery barrier is closed.
     pub fn policy(&self) -> Result<NetworkSnapshot, WorkerError> {
         let _permit = self.scheduler.urgent(size_of::<NetworkSnapshot>())?;
@@ -116,7 +141,7 @@ impl<'a, S: NetworkStore + ?Sized> Network<'a, S> {
     }
 }
 
-impl<S: NetworkStore + DeliveryStore> Network<'_, S> {
+impl<S: NetworkStore + DeliveryStore, R: ?Sized> Network<'_, S, R> {
     /// Evaluate a writer against the current policy. Bracket the task
     /// snapshot with policy checks so a concurrent restriction cannot be
     /// attributed to the previous version. The restore barrier alone cannot

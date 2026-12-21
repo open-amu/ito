@@ -1,6 +1,16 @@
 //! The profile owns the desired network policy. A durable policy is never
 //! evidence of an applied setting, a connection grant or a completed revocation.
 
+mod barrier;
+mod readback;
+mod session;
+
+pub use readback::{NetworkConnections, NetworkDriver, NetworkInspection, NetworkReadback};
+pub use session::{
+    NetworkAction, NetworkPhase, NetworkRecord, NetworkSequence, NetworkSessionSnapshot,
+    NetworkSessionStore, NetworkStatus, SessionPlan,
+};
+
 use crate::store::{CommitPlan, History, StoreFailure};
 use ito_domain::NetworkPolicy;
 

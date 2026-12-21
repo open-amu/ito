@@ -7,7 +7,10 @@ mod creation;
 mod host;
 mod network;
 mod selection;
+mod session;
 mod sharing;
+
+pub use session::SessionGuard;
 
 use ito_domain::{BindingId, CreateAttempt, Creation, Task};
 

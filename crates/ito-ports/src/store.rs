@@ -12,7 +12,7 @@ use ito_domain::{
 pub use crate::identity::{History, ProfileId, StoreEpoch};
 pub use claim::Claim;
 pub use failure::StoreFailure;
-pub use plan::{CommitPlan, WriteAuthority};
+pub use plan::{CommitPlan, SessionGuard, WriteAuthority};
 
 /// Proof that a choice could not have changed the effective payload set.
 /// Each case requires a different check inside the storage transaction.
