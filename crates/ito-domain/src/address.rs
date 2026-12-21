@@ -1,7 +1,6 @@
 //! A candidate and a fully installed public filter must agree even when an
 //! IPv6 endpoint encodes an IPv4 destination. Neither is a connection grant.
 
-mod embedded;
 mod registry;
 #[cfg(test)]
 mod tests;
@@ -37,7 +36,12 @@ impl AddressScope {
         match address {
             IpAddr::V4(ip) => Self::ipv4(ip),
             IpAddr::V6(Ipv6Addr::LOCALHOST) => Self::Loopback,
-            IpAddr::V6(ip) => embedded::classify(ip).unwrap_or_else(|| {
+            IpAddr::V6(ip) => {
+                // Only mapped addresses describe the same endpoint. A relay
+                // or translator never inherits the inner address's scope.
+                if let Some(mapped) = ip.to_ipv4_mapped() {
+                    return Self::ipv4(mapped);
+                }
                 V6.iter()
                     .rev()
                     .find_map(|&(base, len, scope)| {
@@ -45,7 +49,7 @@ impl AddressScope {
                         (difference.leading_zeros() >= u32::from(len)).then_some(scope)
                     })
                     .unwrap_or(Self::Reserved)
-            }),
+            }
         }
     }
 
@@ -85,7 +89,7 @@ pub struct AddressRule {
 impl AddressRule {
     /// Emit both families in last-match-wins order without allocating. A
     /// consumer must discard incomplete output on cancellation or failure.
-    /// The local translation block stays entirely closed to public traffic.
+    /// Known translation and relay ranges stay closed to public traffic.
     pub fn public_filter() -> impl Iterator<Item = Self> {
         let v4 = V4.iter().map(|&(base, prefix_len, scope)| Self {
             network: IpAddr::V4(base.into()),
@@ -97,7 +101,13 @@ impl AddressRule {
             prefix_len,
             global: scope == AddressScope::Global,
         });
-        v4.chain(v6).chain(embedded::RULES.iter().copied())
+        let mapped = V4.iter().map(|&(base, len, scope)| Self {
+            network: IpAddr::V6(Ipv4Addr::from(base).to_ipv6_mapped()),
+            // The IPv4 host bits stay in the low end of the mapped address.
+            prefix_len: 128 - (32 - len),
+            global: scope == AddressScope::Global,
+        });
+        v4.chain(v6).chain(mapped)
     }
 
     /// First address of the network, with every host bit clear.

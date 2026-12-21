@@ -62,7 +62,7 @@ fn both_ends_and_both_neighbors_of_every_emitted_prefix_match_the_candidate_chec
 }
 
 #[test]
-fn every_ipv4_rule_keeps_its_scope_in_all_contiguous_ipv6_forms() {
+fn translation_and_relay_prefixes_cannot_inherit_public_or_local_permissions() {
     for rule in AddressRule::public_filter() {
         let IpAddr::V4(base) = rule.network() else {
             continue;
@@ -71,15 +71,21 @@ fn every_ipv4_rule_keeps_its_scope_in_all_contiguous_ipv6_forms() {
         let high = u16::from_be_bytes([a, b]);
         let low = u16::from_be_bytes([c, d]);
         let expected = AddressScope::classify(IpAddr::V4(base));
+        let mapped = IpAddr::V6(base.to_ipv6_mapped());
+        assert_eq!(AddressScope::classify(mapped), expected, "{mapped}");
+        assert_eq!(filtered(mapped), expected == Global, "{mapped}");
         for ip in [
-            base.to_ipv6_mapped(),
             Ipv6Addr::new(0, 0, 0, 0, 0, 0, high, low),
             Ipv6Addr::new(0x64, 0xff9b, 0, 0, 0, 0, high, low),
             Ipv6Addr::new(0x2002, high, low, 0xffff, 0, 0, 0x808, 0x808),
         ] {
             let addr = IpAddr::V6(ip);
-            assert_eq!(AddressScope::classify(addr), expected, "{addr}");
-            assert_eq!(filtered(addr), expected == Global, "{addr}");
+            assert_eq!(
+                AddressScope::classify(addr),
+                AddressScope::Reserved,
+                "{addr}"
+            );
+            assert!(!filtered(addr), "{addr}");
         }
     }
 }

@@ -29,7 +29,8 @@ pub(super) const V4: &[([u8; 4], u8, AddressScope)] = &[
 // https://www.iana.org/assignments/iana-ipv6-special-registry/
 // Only allocated unicast space can be global by default. Treat the entire
 // protocol assignment (including Teredo) as reserved except listed grants.
-// IPv4-derived networks are expanded in embedded.rs, after these defaults.
+// The compatible and known NAT64 prefixes stay under the reserved default.
+// Explicitly exclude 6to4 from global unicast even for globally routed relays.
 pub(super) const V6: &[([u16; 8], u8, AddressScope)] = &[
     ([0; 8], 0, Reserved),
     ([0x2000, 0, 0, 0, 0, 0, 0, 0], 3, Global),
@@ -42,6 +43,7 @@ pub(super) const V6: &[([u16; 8], u8, AddressScope)] = &[
     ([0x2001, 0x20, 0, 0, 0, 0, 0, 0], 28, Global),
     ([0x2001, 0x30, 0, 0, 0, 0, 0, 0], 28, Global),
     ([0x2001, 0xdb8, 0, 0, 0, 0, 0, 0], 32, Documentation),
+    ([0x2002, 0, 0, 0, 0, 0, 0, 0], 16, Reserved),
     ([0x3fff, 0, 0, 0, 0, 0, 0, 0], 20, Documentation),
     ([0xfc00, 0, 0, 0, 0, 0, 0, 0], 7, Private),
     ([0xfe80, 0, 0, 0, 0, 0, 0, 0], 10, LinkLocal),

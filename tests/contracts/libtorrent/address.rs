@@ -90,6 +90,10 @@ fn every_native_filter_boundary_matches_candidate_classification_after_installat
     for text in [
         "::1",
         "::ffff:127.0.0.1",
+        "::8.8.8.8",
+        "::ffff:8.8.8.8",
+        "64:ff9b::808:808",
+        "2002:808:808::1",
         "64:ff9b:1:101:1:100::",
         "64:ff9b:1:a9fe:a9:fe00::",
         "2002:7f00:1::808:808",

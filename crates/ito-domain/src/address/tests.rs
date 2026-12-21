@@ -103,42 +103,28 @@ fn special_ipv6_allocations_override_unicast_and_unassigned_space_stays_closed()
 }
 
 #[test]
-fn tunnel_suffixes_cannot_turn_a_local_endpoint_into_a_global_one() {
-    check(
-        Loopback,
-        &[
-            "::127.0.0.1",
-            "::ffff:127.0.0.1",
-            "64:ff9b::7f00:1",
-            "2002:7f00:1::808:808",
-            "64:ff9b:1:7f00:0:100::",
-        ],
-    );
-    check(
-        LinkLocal,
-        &["::ffff:169.254.169.254", "64:ff9b:1:a9fe:a9:fe00::"],
-    );
-    check(Private, &["64:ff9b:1:a00:0:700::", "2002:c0a8:1:ffff::1"]);
-    check(Documentation, &["64:ff9b:1:c000:2:2100::"]);
-    check(Shared, &["64:ff9b:1:6440:0:100::"]);
-    check(
-        Global,
-        &[
-            "::8.8.8.8",
-            "::ffff:8.8.8.8",
-            "64:ff9b::808:808",
-            "2002:808:808::1",
-        ],
-    );
-    // Local-use translation prefixes can be subdivided. An untrusted
-    // suffix or a seemingly global inner address grants no public route.
+fn only_mapped_addresses_inherit_ipv4_reachability() {
+    check(Loopback, &["::1", "::ffff:127.0.0.1"]);
+    check(LinkLocal, &["::ffff:169.254.169.254"]);
+    check(Global, &["::ffff:8.8.8.8"]);
     check(
         Reserved,
         &[
-            "64:ff9b:1:101:1:100::",
-            "64:ff9b:1:a00:100:700::",
-            "64:ff9b:1:a00:0:700::1",
+            "::",
+            "::2",
+            "::8.8.8.8",
+            "::127.0.0.1",
+            "::ffff:ffff",
+            "64:ff9b::7f00:1",
+            "64:ff9b::808:808",
+            "64:ff9b:1:7f00:0:100::",
+            "64:ff9b:1:a9fe:a9:fe00::",
             "64:ff9b:1::808:808",
+            "64:ff9b:1:a00:0:700::",
+            "2002:c0a8:1:ffff::1",
+            "2002:7f00:1::808:808",
+            "2002:808:808::1",
+            "2002:ffff:ffff:ffff:ffff:ffff:ffff:ffff",
         ],
     );
 }
