@@ -91,6 +91,18 @@ class LinkageTests(unittest.TestCase):
             with self.subTest(symbols=symbols), self.assertRaisesRegex(ValueError, "missing static"):
                 check_linkage("linux", linux(), symbols)
 
+    def test_each_peer_requires_a_static_session_without_the_bridge(self):
+        symbol = "0000000000125000 t libtorrent::session::session()"
+        for platform, runtime, bridge in (
+            ("darwin", macos(), MAC_SYMBOLS), ("linux", linux(), ELF_SYMBOLS),
+        ):
+            check_linkage(platform, runtime, symbol, peer=True)
+            for invalid in ("", symbol.replace(" t ", " U "), symbol + "\n" + bridge):
+                with self.subTest(symbol=invalid), self.assertRaisesRegex(ValueError, "session"):
+                    check_linkage(platform, runtime, invalid, peer=True)
+            with self.assertRaisesRegex(ValueError, "missing static"):
+                check_linkage(platform, runtime, symbol)
+
     def test_unrecognized_dependency_output_cannot_skip_the_allowlist(self):
         for platform, output in (
             ("darwin", ""), ("darwin", "abi:\n"),

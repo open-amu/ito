@@ -1,0 +1,170 @@
+"""Run one isolated loopback swarm and export only structured observations.
+
+The seed lives until stdin EOF. A checkpoint message from a still-live client
+is the sole trigger for SIGKILL. Its replacement starts only after wait().
+"""
+
+import argparse
+import json
+import os
+import re
+import selectors
+import signal
+import subprocess
+import sys
+import tempfile
+import time
+from contextlib import contextmanager
+from pathlib import Path
+
+
+EVENTS = {
+    "checked", "confirmed", "discarded", "dropped", "duplicate_rejected", "file_denied", "finished",
+    "inventory_required", "metadata", "paused", "priority", "read_verified", "removed",
+    "renamed", "saved", "select",
+}
+COUNTERS = {
+    "selected_bytes", "preallocated", "restored_pieces", "parts", "torrent_logs",
+    "peer_logs", "blocks", "dropped", "lost_priority", "transfer_us", "writes", "reads",
+    "v1_hashes", "v2_hashes", "peak_jobs", "boundary_bytes", "stops", "closed", "detached",
+}
+MAX_MESSAGE = 64 * 1024
+CLIENT_SECONDS = 60
+# Let the seed's own 30-second readiness check report its failure first.
+SEED_READY_SECONDS = 35
+SEED_EXIT_SECONDS = 15
+
+
+class ProtocolError(Exception):
+    """Only messages assembled from known labels and status codes may be printed."""
+
+
+def require(condition, message: str) -> None:
+    if not condition:
+        raise ProtocolError(message)
+
+
+@contextmanager
+def launch(executable: Path, work: Path, *args, hold: bool = False):
+    # Inherit stderr so sanitizer reports bypass both the JSON parser and the
+    # protocol buffer. A pipe lets the seed and crash client wait for the host.
+    with subprocess.Popen([executable, *args], cwd=work, stdout=subprocess.PIPE,
+                          stdin=subprocess.PIPE if hold else subprocess.DEVNULL) as child:
+        try:
+            yield child
+        finally:
+            if child.poll() is None:
+                child.kill()
+                child.wait()
+
+
+def receive(child: subprocess.Popen, deadline: float) -> bytes:
+    # A readiness event alone does not bound readline() on a partial record.
+    with selectors.DefaultSelector() as selector:
+        selector.register(child.stdout, selectors.EVENT_READ)
+        remaining = deadline - time.monotonic()
+        require(remaining > 0 and selector.select(remaining), "pipe timed out")
+        return os.read(child.stdout.fileno(), 4096)
+
+
+def wait(child: subprocess.Popen, deadline: float, expected: int = 0) -> None:
+    status = child.wait(timeout=max(0, deadline - time.monotonic()))
+    require(status == expected, f"unexpected process exit {status}")
+
+
+def message(child: subprocess.Popen, deadline: float) -> bytes:
+    reply = bytearray()
+    while True:
+        data = receive(child, deadline)
+        if not data:
+            wait(child, deadline)
+            raise ProtocolError("missing or incomplete response")
+        reply.extend(data)
+        require(len(reply) <= MAX_MESSAGE, "oversized response")
+        if b"\n" in data:
+            require(reply.find(b"\n") == len(reply) - 1, "unexpected extra response")
+            return bytes(reply[:-1])
+
+
+def finish(child: subprocess.Popen, deadline: float, expected: int = 0) -> None:
+    require(not receive(child, deadline), "unexpected extra output")
+    wait(child, deadline, expected)
+
+
+def fields(pairs: list) -> dict:
+    result = {}
+    for key, value in pairs:
+        require(key not in result, "invalid field")
+        if key == "events":
+            require(isinstance(value, list) and all(
+                isinstance(event, str) and event in EVENTS for event in value
+            ), "invalid event list")
+        elif key != "mode":
+            require(key in COUNTERS and type(value) is int and value >= 0, "invalid counter")
+        result[key] = value
+    return result
+
+
+def record(reply: bytes, mode: str, kind: str) -> None:
+    result = json.loads(reply.decode("utf-8"), object_pairs_hook=fields)
+    require(isinstance(result, dict) and result.get("mode") == mode and result.get("events"),
+            "incorrect client mode")
+    print(json.dumps(dict(result, kind=kind), separators=(",", ":")), flush=True)
+
+
+def run_client(executable: Path, work: Path, mode: str, torrent: Path, port: str, kind: str) -> None:
+    output = work / "output"
+    if mode != "restart":
+        work.mkdir()
+        output.mkdir()
+    deadline = time.monotonic() + CLIENT_SECONDS
+    crash = mode == "crash"
+    with launch(executable, work, mode, torrent, output, port, hold=crash) as child:
+        reply = message(child, deadline)
+        if crash:
+            require(reply == b"checkpoint", "missing checkpoint barrier")
+            child.kill()
+            finish(child, deadline, -signal.SIGKILL)
+        else:
+            finish(child, deadline)
+            record(reply, mode, kind)
+
+
+def run(seed: Path, client: Path, kind: str) -> None:
+    step = "seed"
+    try:
+        with tempfile.TemporaryDirectory(prefix="ito-lt-") as tmp:
+            root = Path(tmp).resolve()
+            source = root / "seed"
+            data = source / "data"
+            data.mkdir(parents=True)
+            with launch(seed.resolve(), source, data, kind, hold=True) as host:
+                reply = message(host, time.monotonic() + SEED_READY_SECONDS)
+                require(re.fullmatch(rb"[0-9]{1,5}", reply) and 0 < int(reply) <= 65535,
+                        "invalid seed port")
+                torrent = data / "seed.torrent"
+                require(torrent.is_file() and torrent.stat().st_size, "missing seed metadata")
+                for step in ("managed", "denied", "default", "dropped", "crash", "restart"):
+                    require(host.poll() is None, "seed exited early")
+                    # Only this pair shares the checkpoint and the partial payload.
+                    work = root / ("crash" if step == "restart" else step)
+                    run_client(client.resolve(), work, step, torrent, reply.decode("ascii"), kind)
+                step = "seed shutdown"
+                require(host.poll() is None, "seed exited early")
+                host.stdin.close()
+                finish(host, time.monotonic() + SEED_EXIT_SECONDS)
+    except subprocess.TimeoutExpired:
+        sys.exit(f"FAIL: {kind} {step}: process timed out")
+    except (OSError, ValueError, RuntimeError):
+        sys.exit(f"FAIL: {kind} {step}: process, filesystem or JSON error")
+    except ProtocolError as error:
+        sys.exit(f"FAIL: {kind} {step}: {error}")
+
+
+if __name__ == "__main__":
+    parser = argparse.ArgumentParser(description=__doc__)
+    parser.add_argument("seed", type=Path)
+    parser.add_argument("client", type=Path)
+    parser.add_argument("kind", choices=("v1", "v2", "hybrid"))
+    args = parser.parse_args()
+    run(args.seed, args.client, args.kind)

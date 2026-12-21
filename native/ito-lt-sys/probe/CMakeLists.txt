@@ -16,3 +16,22 @@ add_test(NAME metadata_scale COMMAND probe_scale)
 set_tests_properties(metadata_scale PROPERTIES TIMEOUT 180)
 
 add_dependencies(ito_lt_checks probe_scale probe_disk_tests)
+
+add_library(probe_fixture STATIC fixture/layout.cpp fixture/network.cpp)
+target_link_libraries(probe_fixture PUBLIC torrent-rasterbar)
+add_executable(probe_seed fixture/seed.cpp)
+target_link_libraries(probe_seed PRIVATE probe_fixture)
+add_executable(probe_client client/main.cpp client/alerts.cpp client/session.cpp
+               client/selection.cpp client/pieces.cpp client/stop.cpp)
+target_link_libraries(probe_client PRIVATE probe_fixture probe_disk)
+add_dependencies(ito_lt_checks probe_seed probe_client)
+
+foreach(kind IN ITEMS v1 v2 hybrid)
+    add_test(NAME bt_${kind} COMMAND python3 -B "${CMAKE_CURRENT_SOURCE_DIR}/run.py"
+             $<TARGET_FILE:probe_seed> $<TARGET_FILE:probe_client> ${kind})
+    set_tests_properties(bt_${kind} PROPERTIES TIMEOUT 450)
+endforeach()
+
+add_test(NAME process_contract COMMAND python3 -B -m unittest discover
+         -s "${CMAKE_CURRENT_SOURCE_DIR}/tests")
+set_tests_properties(process_contract PROPERTIES TIMEOUT 90)

@@ -1,4 +1,4 @@
-"""Check the final ABI probe's direct dependencies and static definitions.
+"""Check the native programs' direct dependencies and static definitions.
 
 Inspect the executable without running it. A successful link alone cannot tell
 whether the probe used a host installation or pulled in the pinned archive.
@@ -67,7 +67,7 @@ def definitions(symbols: str) -> set[str]:
 
 
 def check_linkage(platform: str, libraries: str, symbols: str,
-                  sanitizer: Optional[str] = None) -> set[str]:
+                  sanitizer: Optional[str] = None, *, peer: bool = False) -> set[str]:
     """Return the verified direct dependencies, or fail on a mismatched build."""
     functions = definitions(symbols)
     if platform == "darwin":
@@ -95,6 +95,11 @@ def check_linkage(platform: str, libraries: str, symbols: str,
         names = sorted(Path(name).name for name in unexpected)
         raise ValueError("unexpected native dependencies: " + ", ".join(names))
 
+    if peer:
+        if bridge in functions or not any(
+                name.startswith("libtorrent::session::session(") for name in functions):
+            raise ValueError("expected an independent static libtorrent session")
+        return dependencies
     if bridge not in functions:
         raise ValueError("missing static ABI bridge")
     if "libtorrent::version()" not in functions:
@@ -111,6 +116,7 @@ def main() -> None:
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("binary", type=Path)
     parser.add_argument("--sanitizer", choices=SANITIZERS)
+    parser.add_argument("--peer", action="store_true")
     args = parser.parse_args()
     binary = str(args.binary.resolve(strict=True))
     if sys.platform == "darwin":
@@ -120,8 +126,8 @@ def main() -> None:
     else:
         raise ValueError("unsupported native target")
     dependencies = check_linkage(sys.platform, libraries, inspect("nm", "-C", binary),
-                                 args.sanitizer)
-    print("PASS: static Ito and libtorrent symbols with " + ", ".join(sorted(dependencies)))
+                                 args.sanitizer, peer=args.peer)
+    print(f"PASS: {args.binary.name} static symbols with " + ", ".join(sorted(dependencies)))
 
 
 if __name__ == "__main__":

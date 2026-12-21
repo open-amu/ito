@@ -77,6 +77,8 @@ def check(release: bool, sanitizer: str) -> None:
         audit.extend(["--sanitizer", sanitizer])
     run(*audit, str(probe))
     run(*audit, str(build / "tests/native/ito_lt_archive"))
+    for executable in ("probe_seed", "probe_client"):
+        run(*audit, "--peer", str(build / "probe" / executable))
     run(str(probe))
     run("ctest", "--test-dir", str(build), "--output-on-failure", "--no-tests=error",
         "--parallel", "3")
