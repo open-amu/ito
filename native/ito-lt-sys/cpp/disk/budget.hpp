@@ -16,6 +16,11 @@ public:
     // Each partial final block can round up independently.
     static constexpr unsigned reads = ITO_LT_MAX_READ_BYTES / ITO_LT_BLOCK
         + ITO_LT_MAX_READ_REQUESTS - 1;
+    // Completion, pause, recheck and teardown can all request a release
+    // while the host is stalled. Give these payload-free fences a separate
+    // queue allowance larger than the former shared 776-job ceiling. Flushes
+    // inside a write or hash are covered by the parent job's credit.
+    static constexpr unsigned flushes = 1024;
 
     bool can_receive() const
     {
@@ -45,7 +50,7 @@ private:
         // A v2 proof can invalidate multiple pieces. The picker locks each
         // one until its clear completes. Never borrow a pause fence for it.
         case Work::clear: return count(kind) < ITO_LT_MAX_PIECES;
-        case Work::flush: return count(kind) < 4;
+        case Work::flush: return count(kind) < flushes;
         case Work::upload: return false; // Buffers own separate upload permits.
         }
         return false;

@@ -15,7 +15,7 @@ inline void each_job_class_has_its_own_last_credit()
         verify(!limits.take(kind), "job ceiling exceeded");
     };
     fill(Work::read, 519);
-    fill(Work::flush, 4);
+    fill(Work::flush, 1024);
     verify(limits.can_receive(), "housekeeping blocked a peer");
     for (auto kind : {Work::write, Work::hash}) {
         fill(kind, 1024);

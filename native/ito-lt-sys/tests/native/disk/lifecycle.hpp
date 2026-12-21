@@ -91,7 +91,7 @@ inline void close_and_detach_revoke_unanswered_tickets_and_retire_every_callback
     }
 }
 
-inline void queue_budget_counts_callbacks_and_preserves_fences()
+inline void playback_overflow_revokes_the_unanswered_ticket_and_drains_every_read()
 {
     Fixture f;
     constexpr unsigned budget = ITO_LT_MAX_READ_BYTES / block + ITO_LT_MAX_READ_REQUESTS - 1;
@@ -113,16 +113,6 @@ inline void queue_budget_counts_callbacks_and_preserves_fences()
     verify(f.host.failed() && rejected && returned == budget && f.host.idle(),
            "admission failure left an unanswered ticket");
     verify(f.host.complete(ticket, 1, f.data.data(), 1) == ITO_LT_STALE, "revoked reply accepted");
-    Fixture fences;
-    unsigned flushed = 0;
-    for (unsigned i = 0; i < 4; ++i)
-        fences.disk->async_stop_torrent(fences.storage, [&] { ++flushed; });
-    verify(!fences.host.failed(), "reserved fence slots missing");
-    fences.disk->async_stop_torrent(fences.storage, [&] { ++flushed; });
-    verify(fences.host.failed(), "fence capacity silently exceeded");
-    fences.disk->abort(false);
-    fences.network.run();
-    verify(flushed == 5 && fences.host.idle(), "lost a fence completion");
 }
 
 }

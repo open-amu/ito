@@ -2,6 +2,7 @@
 // or network peers. The host controls every reply and cancellation point.
 #include "disk/hash.hpp"
 #include "disk/lifecycle.hpp"
+#include "disk/flush.hpp"
 #include "disk/admission.hpp"
 #include "disk/backpressure.hpp"
 #include "disk/budget.hpp"
@@ -109,13 +110,16 @@ int main() try
     v1_final_piece_has_no_implicit_tail();
     missing_hash_slots_and_out_of_bounds_reads_never_reach_the_host();
     pause_flushes_and_preserves_the_storage_for_later_clears();
+    overlapping_releases_and_stops_wait_for_prior_writes_and_clears();
     a_failed_clear_never_publishes_a_retry_credential();
     close_and_detach_revoke_unanswered_tickets_and_retire_every_callback();
     eight_full_peer_buffers_can_finish_four_maximum_pieces_during_playback();
     a_hash_mismatch_per_block_preserves_every_clear_and_allows_retry();
     each_job_class_has_its_own_last_credit();
     a_direct_excess_write_cancels_without_clearing_or_retiring_the_disk();
-    queue_budget_counts_callbacks_and_preserves_fences();
+    playback_overflow_revokes_the_unanswered_ticket_and_drains_every_read();
+    a_full_release_queue_preserves_writes_and_returns_credit_after_callback_delivery();
+    an_unrepresentable_stop_retires_the_session_without_losing_callbacks();
     the_ninth_queued_write_throttles_and_wakes_exactly_once();
     throttle_subscriptions_do_not_retain_peers_or_wake_a_retired_session();
     a_burst_wakes_each_peer_once_after_the_last_hash_even_with_playback_queued();
