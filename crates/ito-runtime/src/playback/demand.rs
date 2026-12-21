@@ -1,8 +1,14 @@
 //! Coalesce by piece only within the original binding and selection. A
 //! cancelled native ID remains fenced even if its cleanup needs another turn.
 
-use super::{Playback, RangeStatus, ReadTicket, next_read_id};
+mod flight;
+
+use super::{
+    Playback, RangeStatus, ReadTicket, next_read_id,
+    window::{Invalidation, Window},
+};
 use crate::{WorkerError, routing::resolve};
+use flight::Flight;
 use ito_ports::{
     files::PayloadRoot,
     playback::{PieceRequest, PlaybackDriver, PlaybackGrant, PlaybackStore},
@@ -14,18 +20,6 @@ use std::time::Instant;
 const PARALLEL: usize = 8;
 
 pub(super) type Flights = Vec<Flight>;
-pub(super) struct Flight {
-    request: PieceRequest,
-    deadline: Instant,
-    cancelled: bool,
-}
-
-fn remaining(deadline: Instant) -> u32 {
-    let millis = deadline
-        .saturating_duration_since(Instant::now())
-        .as_millis();
-    u32::try_from(millis).unwrap_or(u32::MAX).max(1)
-}
 
 impl<S: PlaybackStore, F: PayloadRoot, R: DriverResolver<Driver: PlaybackDriver> + ?Sized>
     Playback<'_, S, F, R>
@@ -39,8 +33,6 @@ impl<S: PlaybackStore, F: PayloadRoot, R: DriverResolver<Driver: PlaybackDriver>
             .min()
     }
 
-    // Mark every obsolete ID first. Never let one unavailable cancellation
-    // leave another retired request eligible for handoff.
     pub(super) fn refresh(&mut self) -> Result<(), WorkerError> {
         let now = Instant::now();
         for reader in self.readers.values_mut() {
@@ -52,29 +44,30 @@ impl<S: PlaybackStore, F: PayloadRoot, R: DriverResolver<Driver: PlaybackDriver>
         }
         for i in 0..self.flights.len() {
             if self.earliest(self.flights[i].request.index).is_none() {
-                self.flights[i].cancelled = true;
+                self.flights[i].retire();
             }
         }
-        let mut first = None;
-        for i in (0..self.flights.len()).rev() {
-            let flight = &self.flights[i];
-            if !flight.cancelled {
-                continue;
-            }
-            let request = flight.request;
-            let result = resolve(self.drivers, request.binding.attempt.execution.session)
-                .and_then(|driver| Ok(driver.cancel_piece(request)?));
-            match result {
-                Ok(())
-                | Err(WorkerError::Storage(StoreFailure::StalePlan | StoreFailure::Closed)) => {
-                    self.flights.swap_remove(i);
-                }
-                Err(error) => {
-                    first.get_or_insert(error);
-                }
+        flight::withdraw(self.drivers, &mut self.flights)
+    }
+
+    // Explicit close and cancellation report cleanup failures. Polling
+    // can still serve disjoint requests while retired IDs remain fenced.
+    fn refresh_pending(&mut self) -> Result<(), WorkerError> {
+        match self.refresh() {
+            Err(WorkerError::Storage(StoreFailure::Unavailable | StoreFailure::Busy)) => Ok(()),
+            result => result,
+        }
+    }
+
+    fn invalidate(&mut self, reason: Invalidation) -> Result<(), WorkerError> {
+        for reader in self.readers.values_mut() {
+            if let Some(window) = &mut reader.window
+                && window.invalidate(reason)
+            {
+                reader.buffer.resize(0)?;
             }
         }
-        first.map_or(Ok(()), Err)
+        Ok(())
     }
 
     fn issue(
@@ -84,14 +77,13 @@ impl<S: PlaybackStore, F: PayloadRoot, R: DriverResolver<Driver: PlaybackDriver>
         grant: PlaybackGrant,
     ) -> Result<(), WorkerError> {
         for i in 0..self.flights.len() {
-            let request = self.flights[i].request;
-            if let Some(deadline) = self.earliest(request.index)
-                && deadline != self.flights[i].deadline
+            let index = self.flights[i].request.index;
+            if self.flights[i].active()
+                && let Some(deadline) = self.earliest(index)
             {
-                match driver.request_piece(request, remaining(deadline)) {
-                    Ok(()) => self.flights[i].deadline = deadline,
-                    Err(StoreFailure::Busy) => continue,
-                    Err(error) => return Err(error.into()),
+                self.flights[i].update(driver, deadline)?;
+                if !self.flights[i].active() {
+                    self.invalidate(Invalidation::Lost(ticket, index))?;
                 }
             }
         }
@@ -115,25 +107,41 @@ impl<S: PlaybackStore, F: PayloadRoot, R: DriverResolver<Driver: PlaybackDriver>
                 read_id: next_read_id()?,
                 index,
             };
-            match driver.request_piece(request, remaining(deadline)) {
-                Ok(()) => self.flights.push(Flight {
-                    request,
-                    deadline,
-                    cancelled: false,
-                }),
-                Err(StoreFailure::Busy) => break,
-                Err(error) => return Err(error.into()),
+            let Some(flight) = Flight::issue(driver, request, deadline)? else {
+                break;
+            };
+            let lost = !flight.active();
+            self.flights.push(flight);
+            if lost {
+                self.invalidate(Invalidation::Lost(ticket, index))?;
+                break;
             }
         }
         Ok(())
     }
 
-    fn collect(&mut self, driver: &R::Driver) -> Result<(), WorkerError> {
+    fn collect(&mut self, driver: &R::Driver, ticket: ReadTicket) -> Result<(), WorkerError> {
         for i in (0..self.flights.len()).rev() {
+            if !self.flights[i].active() {
+                continue;
+            }
             let request = self.flights[i].request;
             let bytes = match driver.poll_piece(request) {
                 Ok(Some(bytes)) => bytes,
                 Ok(None) | Err(StoreFailure::Busy) => continue,
+                Err(StoreFailure::Unavailable) => {
+                    self.flights[i].retire();
+                    self.invalidate(Invalidation::Lost(ticket, request.index))?;
+                    continue;
+                }
+                Err(StoreFailure::PieceRecheckRequired { piece_index }) => {
+                    if piece_index != request.index {
+                        return Err(WorkerError::UnmatchedReply);
+                    }
+                    self.flights[i].retire();
+                    self.invalidate(Invalidation::Damaged(piece_index))?;
+                    continue;
+                }
                 Err(error) => return Err(error.into()),
             };
             self.flights.swap_remove(i);
@@ -151,15 +159,15 @@ impl<S: PlaybackStore, F: PayloadRoot, R: DriverResolver<Driver: PlaybackDriver>
     }
 
     fn advance(&mut self, ticket: ReadTicket) -> Result<(), WorkerError> {
-        self.refresh()?;
+        self.refresh_pending()?;
         let grant = self.authorized(ticket.reader)?;
-        if matches!(self.current(ticket)?.status(), RangeStatus::Waiting(_)) {
+        if self.current(ticket)?.missing().next().is_some() {
             let session = grant.binding.attempt.execution.session;
             let _permit = self.scheduler.dispatch(session.instance)?;
             let driver = resolve(self.drivers, session)?;
             self.issue(driver, ticket, grant)?;
-            self.collect(driver)?;
-            self.refresh()?;
+            self.collect(driver, ticket)?;
+            self.refresh_pending()?;
             self.authorized(ticket.reader)?;
         }
         Ok(())
@@ -167,7 +175,9 @@ impl<S: PlaybackStore, F: PayloadRoot, R: DriverResolver<Driver: PlaybackDriver>
 
     /// Start or service one bounded batch. Missing slices never authorize a
     /// prefix. Poll again on Waiting. Seek with a fresh deadline on TimedOut.
-    /// A failed authorization or lost read invalidates the affected generation.
+    /// A lost read invalidates only this ticket. Seek again on the same
+    /// lease. A damaged piece invalidates all intervals containing it and
+    /// needs rechecking. Authority and protocol failures close the group.
     pub fn poll(&mut self, ticket: ReadTicket) -> Result<RangeStatus<'_>, WorkerError> {
         self.current(ticket)?;
         if let Err(error) = self.advance(ticket) {
@@ -178,6 +188,10 @@ impl<S: PlaybackStore, F: PayloadRoot, R: DriverResolver<Driver: PlaybackDriver>
             }
             return Err(error);
         }
-        Ok(self.current(ticket)?.status())
+        let reader = self
+            .readers
+            .get_mut(&ticket.reader)
+            .ok_or(StoreFailure::StalePlan)?;
+        Ok(Window::report(&mut reader.window)?)
     }
 }

@@ -74,6 +74,9 @@ pub trait PlaybackDriver: DriverSession {
 
     /// Service bounded work. Only successful, correlated, verified reads
     /// can return bytes. None means the same request still owns its slot.
+    /// Unavailable permits a fresh read after cleanup. PieceRecheckRequired
+    /// consumes the request and names the affected piece. Pause and recheck
+    /// the confirmed selection before trusting that piece again.
     fn poll_piece(&self, request: PieceRequest) -> Result<Option<Vec<u8>>, StoreFailure>;
 
     /// Withdraw the final interest. A late completion must be discarded.

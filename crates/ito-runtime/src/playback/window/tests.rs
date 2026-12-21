@@ -44,10 +44,35 @@ fn exactly_at_timeout_the_remaining_file_gap_is_stable_and_late_data_is_ignored(
     for w in [&mut early, &mut late] {
         w.accept(1, b"defg").expect("last");
     }
-    assert!(early.data.is_empty());
+    assert!(matches!(early.contents, Contents::TimedOut(_)));
     assert_eq!(
-        early.status(),
+        Window::report(&mut Some(early)).expect("timeout"),
         RangeStatus::TimedOut(ByteRange::new(3, 7).expect("tail"))
     );
-    assert_eq!(late.status(), RangeStatus::Ready(b"abcdefg"));
+    assert_eq!(
+        Window::report(&mut Some(late)).expect("report"),
+        RangeStatus::Ready(b"abcdefg")
+    );
+}
+
+#[test]
+fn damage_in_the_same_batch_takes_precedence_over_a_lost_reply() {
+    for damage_first in [false, true] {
+        let mut pending = window(Instant::now() + Duration::from_secs(3));
+        let lost = Invalidation::Lost(pending.ticket, 0);
+        let damage = Invalidation::Damaged(1);
+        if damage_first {
+            assert!(pending.invalidate(damage));
+            assert!(!pending.invalidate(lost));
+        } else {
+            assert!(pending.invalidate(lost));
+            assert!(pending.invalidate(damage));
+        }
+        let mut slot = Some(pending);
+        assert_eq!(
+            Window::report(&mut slot),
+            Err(StoreFailure::PieceRecheckRequired { piece_index: 1 })
+        );
+        assert_eq!(Window::report(&mut slot), Err(StoreFailure::StalePlan));
+    }
 }

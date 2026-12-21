@@ -18,6 +18,10 @@ use std::{
 mod authority;
 #[path = "windows/budget.rs"]
 mod budget;
+#[path = "windows/loss.rs"]
+mod loss;
+#[path = "windows/recheck.rs"]
+mod recheck;
 
 struct Pieces<'a> {
     t: &'a Trial,
@@ -26,8 +30,9 @@ struct Pieces<'a> {
     replies: RefCell<BTreeMap<ReadId, Vec<u8>>>,
     cancellations: RefCell<Vec<PieceRequest>>,
     revoke: Cell<bool>,
-    busy: Cell<bool>,
-    cancel_busy: Cell<bool>,
+    request_error: Cell<Option<StoreFailure>>,
+    response_error: Cell<Option<(PieceRequest, StoreFailure)>>,
+    cancel_error: Cell<Option<StoreFailure>>,
 }
 
 impl<'a> Pieces<'a> {
@@ -48,8 +53,9 @@ impl<'a> Pieces<'a> {
             replies: RefCell::default(),
             cancellations: RefCell::default(),
             revoke: Cell::default(),
-            busy: Cell::default(),
-            cancel_busy: Cell::default(),
+            request_error: Cell::default(),
+            response_error: Cell::default(),
+            cancel_error: Cell::default(),
         }
     }
 
@@ -83,10 +89,7 @@ impl PlaybackDriver for Pieces<'_> {
         assert_eq!(request.selection, self.key);
         assert!((1..=30000).contains(&deadline_ms));
         self.requests.borrow_mut().push((request, deadline_ms));
-        if self.busy.replace(false) {
-            return Err(StoreFailure::Busy);
-        }
-        Ok(())
+        self.request_error.take().map_or(Ok(()), Err)
     }
     fn poll_piece(&self, request: PieceRequest) -> Result<Option<Vec<u8>>, StoreFailure> {
         if self.revoke.replace(false) {
@@ -96,14 +99,17 @@ impl PlaybackDriver for Pieces<'_> {
                 .revoke(self.t.client.scope.principal)
                 .expect("revoke during handoff");
         }
+        if let Some((target, cause)) = self.response_error.get()
+            && target == request
+        {
+            self.response_error.set(None);
+            return Err(cause);
+        }
         Ok(self.replies.borrow_mut().remove(&request.read_id))
     }
     fn cancel_piece(&self, request: PieceRequest) -> Result<(), StoreFailure> {
         self.cancellations.borrow_mut().push(request);
-        if self.cancel_busy.replace(false) {
-            return Err(StoreFailure::Busy);
-        }
-        Ok(())
+        self.cancel_error.take().map_or(Ok(()), Err)
     }
 }
 

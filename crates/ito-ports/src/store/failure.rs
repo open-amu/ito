@@ -33,6 +33,12 @@ pub enum StoreFailure {
     UnmatchedReply,
     /// A post-restore inventory is required before enabling new writers.
     RecoveryRequired,
+    /// Readback no longer proves this piece. Pause the binding and recheck
+    /// the confirmed selection before requesting the affected piece again.
+    PieceRecheckRequired {
+        /// Zero-based index in the request's manifest.
+        piece_index: u32,
+    },
     /// The durable format cannot represent an input.
     OutOfRange,
     /// The bounded writer queue or storage is temporarily busy.
@@ -65,6 +71,9 @@ impl core::fmt::Display for StoreFailure {
             Self::UnmatchedBinding => "unmatched control binding",
             Self::UnmatchedReply => "unmatched control reply",
             Self::RecoveryRequired => "restored profile requires inventory",
+            Self::PieceRecheckRequired { piece_index } => {
+                return write!(f, "piece {piece_index} needs a paused recheck");
+            }
             Self::OutOfRange => "value outside storage range",
             Self::Busy => "storage busy",
             Self::Closed => "storage closed",

@@ -67,7 +67,7 @@ fn a_malformed_piece_fails_closed_and_a_new_lease_can_retry_after_busy() {
         let mut playback = driver.playback();
         let reader = playback.open(file(7)).expect("reader");
         let ticket = playback.seek(reader, 0, 1, deadline()).expect("one byte");
-        driver.busy.set(true);
+        driver.request_error.set(Some(StoreFailure::Busy));
         for _ in 0..2 {
             assert_eq!(playback.poll(ticket), Ok(RangeStatus::Waiting(gap(0, 1))));
         }
@@ -104,7 +104,7 @@ fn a_failed_last_cancellation_retires_the_ticket_and_retries_before_reusing_that
     let old = playback.seek(reader, 0, 2, deadline()).expect("window");
     assert!(matches!(playback.poll(old), Ok(RangeStatus::Waiting(_))));
     let request = driver.requests.borrow()[0].0;
-    driver.cancel_busy.set(true);
+    driver.cancel_error.set(Some(StoreFailure::Busy));
     assert_eq!(
         playback.seek(reader, 1, 2, deadline()),
         Err(StoreFailure::Busy.into())

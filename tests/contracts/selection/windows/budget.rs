@@ -64,3 +64,52 @@ fn an_exactly_full_pool_can_replace_a_window_and_rejects_one_more_byte_without_o
     assert_eq!(t.host.scheduler.playback_bytes(), Ok(0));
     assert_eq!(t.host.scheduler.usage().expect("permits").messages, 0);
 }
+
+#[test]
+fn a_player_can_consume_a_single_piece_in_small_blocks_without_reissuing_the_read() {
+    const PIECE: usize = 4 << 20;
+    const BLOCK: usize = 64 << 10;
+    let t = Trial::new();
+    let manifest_id = ManifestId::new(71).expect("manifest");
+    let content = FileManifest::new(
+        manifest_id,
+        PIECE as u64,
+        &[LayoutEntry::Payload {
+            file_id: file(7),
+            bytes: PIECE as u64,
+        }],
+    )
+    .expect("one piece");
+    let driver = Pieces::new(
+        &t,
+        Selection::new(&content, manifest_id, &[file(7)]).expect("selected"),
+    );
+    let mut playback = driver.playback();
+    let reader = playback.open(file(7)).expect("reader");
+    let ticket = playback
+        .seek(reader, 0, PIECE as i64, deadline())
+        .expect("one window");
+    assert!(matches!(playback.poll(ticket), Ok(RangeStatus::Waiting(_))));
+    let payload = (0..64u8)
+        .flat_map(|n| std::iter::repeat_n(n, BLOCK))
+        .collect::<Vec<_>>();
+    driver.reply(driver.requests.borrow()[0].0, &payload);
+    for block in 0..64u8 {
+        let RangeStatus::Ready(bytes) = playback.poll(ticket).expect("recheck grant") else {
+            panic!("one reply must cover every block");
+        };
+        let from = usize::from(block) * BLOCK;
+        assert!(bytes[from..from + BLOCK].iter().all(|byte| *byte == block));
+        assert_eq!(t.host.scheduler.playback_bytes(), Ok(PIECE));
+    }
+    assert_eq!(driver.requests.borrow().len(), 1);
+    t.host
+        .store
+        .revoke(t.client.scope.principal)
+        .expect("withdraw");
+    assert_eq!(
+        playback.poll(ticket),
+        Err(StoreFailure::Unauthorized.into())
+    );
+    assert_eq!(t.host.scheduler.playback_bytes(), Ok(0));
+}
