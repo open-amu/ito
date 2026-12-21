@@ -17,9 +17,10 @@ where
     S: SelectionControlStore,
     R: DriverResolver + ?Sized,
 {
-    /// Send one selection under the payload barrier or inspect its previous
-    /// action. Use [Self::drive] for other controls. A different pending
-    /// control returns [StoreFailure::InvalidPlan] here, never a driver call.
+    /// Send one selection under the payload barrier or inspect a previously
+    /// issued action for this binding. An unresolved pause can precede a
+    /// selection after restart. Recheck the projection after each step.
+    /// Only [Self::drive] can send a new pause, resume or stop.
     /// The driver owns the handle after dispatch. On any uncertain result use
     /// inspection only. On [WorkerError::SelectionReportTooLarge] correct
     /// the readback before retrying the inspection.
@@ -34,12 +35,7 @@ where
         let facts = self.store.control_snapshot(self.history, binding)?;
         let proposal = match plan_control(binding, facts)? {
             Work::Idle => return Ok(Progress::Idle),
-            Work::Inspect { action, offset } => match action.kind {
-                ActionKind::Select(_) => return self.inspect(action, offset),
-                ActionKind::Pause | ActionKind::Resume | ActionKind::Stop => {
-                    return Err(StoreFailure::InvalidPlan.into());
-                }
-            },
+            Work::Inspect { action, offset } => return self.inspect(action, offset),
             Work::Dispatch(proposal) => proposal,
         };
         let ActionKind::Select(key) = proposal.kind() else {

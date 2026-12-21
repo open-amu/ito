@@ -153,3 +153,71 @@ fn pause_has_priority_and_resume_waits_for_confirmation() {
     assert_eq!(worker.drive(t.binding), Ok(Progress::Idle));
     assert_eq!(t.driver.sends.get(), 1);
 }
+
+#[test]
+fn a_pending_choice_can_only_inspect_an_earlier_unsettled_pause() {
+    use ito_runtime::RecoveryState;
+    use std::num::NonZeroU16;
+
+    let t = Trial::new();
+    let receipt = t
+        .host
+        .files(&t.root)
+        .select(t.request(2), t.input(choice(&[file(7)])))
+        .expect("choice");
+    let paused = t
+        .host
+        .service
+        .submit(t.client.pause(3, receipt.task, receipt.control_version))
+        .expect("pause");
+    let proposal = Proposal::for_binding(&t.snapshot(), t.binding).expect("pause proposal");
+    let action = t
+        .host
+        .store
+        .begin_control(t.host.history, proposal)
+        .expect("call");
+    let unknown = Report {
+        action,
+        outcome: Outcome::Unknown,
+    };
+    assert_eq!(
+        t.host
+            .store
+            .finish_control(t.host.history, action, unknown.clone()),
+        Ok(Progress::Uncertain)
+    );
+    t.driver.last.replace(Some(unknown));
+    t.host
+        .service
+        .submit(t.client.resume(4, receipt.task, paused.control_version))
+        .expect("resume");
+
+    let page = t
+        .host
+        .recovery(&t.driver)
+        .recover_page(None, NonZeroU16::MIN)
+        .expect("recover");
+    assert_eq!(page[0].state, Ok(RecoveryState::SelectionPending));
+    assert_eq!(t.driver.inspections.get(), 1);
+    t.driver.last.replace(Some(Report {
+        action,
+        outcome: Outcome::Applied,
+    }));
+    let worker = t.host.controls(&t.driver);
+    assert_eq!(
+        worker.drive_selection(t.binding, &t.root),
+        Ok(Progress::Applied)
+    );
+    assert!(t.snapshot().writers().all_paused());
+    assert_eq!(t.driver.inspections.get(), 2);
+    assert_eq!(t.driver.sends.get(), 0);
+    assert_eq!(t.counts(), (1, 1, 1, 0));
+    assert_eq!(
+        worker.drive_selection(t.binding, &t.root),
+        Ok(Progress::Applied)
+    );
+    assert_eq!(t.driver.sends.get(), 1);
+    assert_eq!(t.counts(), (1, 1, 1, 1));
+    assert_eq!(worker.drive(t.binding), Ok(Progress::Applied));
+    assert!(!t.snapshot().writers().all_paused());
+}
