@@ -1,7 +1,7 @@
 //! Coalesce by piece only within the original binding and selection. A
 //! cancelled native ID remains fenced even if its cleanup needs another turn.
 
-use super::{Playback, RangeStatus, ReadTicket, next_id};
+use super::{Playback, RangeStatus, ReadTicket, next_read_id};
 use crate::{WorkerError, routing::resolve};
 use ito_ports::{
     files::PayloadRoot,
@@ -112,7 +112,7 @@ impl<S: PlaybackStore, F: PayloadRoot, R: DriverResolver<Driver: PlaybackDriver>
             let request = PieceRequest {
                 binding: grant.binding,
                 selection: grant.selection,
-                id: next_id()?,
+                read_id: next_read_id()?,
                 index,
             };
             match driver.request_piece(request, remaining(deadline)) {

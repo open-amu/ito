@@ -1,7 +1,7 @@
 //! Bind each reader to an authenticated file and pin the shared drain lock
 //! until explicit close. Seeking never extends that lease.
 
-use super::{Playback, ReadTicket, ReaderId, next_id, window::Window};
+use super::{Playback, ReadTicket, ReaderId, WindowGeneration, window::Window};
 use crate::{
     WorkerError,
     files::group_bytes,
@@ -21,6 +21,8 @@ use std::time::{Duration, Instant};
 pub(super) struct Reader<G> {
     pub grant: PlaybackGrant,
     pub window: Option<Window>,
+    // Cancelling a window must not make its ticket valid on the next seek.
+    last_generation: Option<WindowGeneration>,
     pub buffer: Reservation,
     pub expires: Instant,
     _guard: G,
@@ -66,26 +68,30 @@ impl<S: PlaybackStore, F: PayloadRoot, R: DriverResolver<Driver: PlaybackDriver>
         drop(scratch);
         self.store.recheck_playback(self.scope, grant)?;
         permit.check_open()?;
-        let id = ReaderId(next_id()?);
+        let reader_id = ReaderId::issue()?;
         if self.registration.is_none() {
             self.registration = Some(self.scheduler.register_playback(self.task)?);
         }
         self.readers.insert(
-            id,
+            reader_id,
             Reader {
                 grant,
                 window: None,
+                last_generation: None,
                 buffer: Reservation::new(self.scheduler),
                 expires: Instant::now() + Duration::from_secs(30),
                 _guard: guard,
                 permit,
             },
         );
-        Ok(id)
+        Ok(reader_id)
     }
 
-    pub(super) fn authorized(&self, id: ReaderId) -> Result<PlaybackGrant, WorkerError> {
-        let reader = self.readers.get(&id).ok_or(StoreFailure::StalePlan)?;
+    pub(super) fn authorized(&self, reader_id: ReaderId) -> Result<PlaybackGrant, WorkerError> {
+        let reader = self
+            .readers
+            .get(&reader_id)
+            .ok_or(StoreFailure::StalePlan)?;
         reader.permit.check_open()?;
         self.store.recheck_playback(self.scope, reader.grant)?;
         if Instant::now() >= reader.expires {
@@ -98,32 +104,36 @@ impl<S: PlaybackStore, F: PayloadRoot, R: DriverResolver<Driver: PlaybackDriver>
     /// invalidating the previous ticket. Only [Self::poll] starts native work.
     pub fn seek(
         &mut self,
-        id: ReaderId,
+        reader_id: ReaderId,
         offset: i64,
         length: i64,
         deadline: Instant,
     ) -> Result<ReadTicket, WorkerError> {
-        let grant = self.authorized(id)?;
+        let grant = self.authorized(reader_id)?;
         let plan = plan_range(grant.file, offset, length)?;
         let size =
             usize::try_from(plan.file_range().length()).map_err(|_| StoreFailure::OutOfRange)?;
-        let ticket = ReadTicket {
-            reader: id,
-            generation: next_id()?,
-        };
-        let reader = self.readers.get_mut(&id).ok_or(StoreFailure::StalePlan)?;
+        let reader = self
+            .readers
+            .get_mut(&reader_id)
+            .ok_or(StoreFailure::StalePlan)?;
+        let ticket = ReadTicket::issue(reader_id, reader.last_generation)?;
         reader.buffer.replace(size, &mut reader.window)?;
         // Withdraw sole interest before installing the next generation.
         // A failed cancellation must not leave the old ticket deliverable.
         if let Err(error) = self.refresh() {
             self.readers
-                .get_mut(&id)
+                .get_mut(&reader_id)
                 .ok_or(StoreFailure::StalePlan)?
                 .buffer
                 .resize(0)?;
             return Err(error);
         }
-        let reader = self.readers.get_mut(&id).ok_or(StoreFailure::StalePlan)?;
+        let reader = self
+            .readers
+            .get_mut(&reader_id)
+            .ok_or(StoreFailure::StalePlan)?;
+        reader.last_generation = Some(ticket.window_generation);
         reader.window = Some(Window::new(
             ticket,
             deadline.min(reader.expires),
@@ -154,8 +164,10 @@ impl<S: PlaybackStore, F: PayloadRoot, R: DriverResolver<Driver: PlaybackDriver>
     }
 
     /// Revoke all copies of this reader ID and return its physical guard.
-    pub fn close_reader(&mut self, id: ReaderId) -> Result<(), WorkerError> {
-        self.readers.remove(&id).ok_or(StoreFailure::StalePlan)?;
+    pub fn close_reader(&mut self, reader_id: ReaderId) -> Result<(), WorkerError> {
+        self.readers
+            .remove(&reader_id)
+            .ok_or(StoreFailure::StalePlan)?;
         self.refresh()?;
         if self.readers.is_empty() {
             self.registration = None;

@@ -9,16 +9,15 @@ mod visibility;
 use super::*;
 use ito_domain::{BindingId, SelectionKey};
 use ito_ports::{
-    playback::{PieceRequest, PlaybackDriver},
+    playback::{PieceRequest, PlaybackDriver, ReadId},
     store::StoreFailure,
 };
-use std::num::NonZeroU64;
 
 fn request(t: &Trial, selection: SelectionKey, serial: u64, index: u32) -> PieceRequest {
     PieceRequest {
         binding: t.binding,
         selection,
-        id: NonZeroU64::new(serial).expect("one-based request"),
+        read_id: ReadId::new(serial).expect("one-based request"),
         index,
     }
 }

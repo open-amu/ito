@@ -4,7 +4,7 @@
 use super::*;
 use ito_domain::{ByteRange, SelectionKey, Session};
 use ito_ports::{
-    playback::{PieceRequest, PlaybackDriver},
+    playback::{PieceRequest, PlaybackDriver, ReadId},
     session::DriverSession,
 };
 use ito_runtime::{Playback, WorkerError, playback::RangeStatus};
@@ -23,7 +23,7 @@ struct Pieces<'a> {
     t: &'a Trial,
     key: SelectionKey,
     requests: RefCell<Vec<(PieceRequest, u32)>>,
-    replies: RefCell<BTreeMap<u64, Vec<u8>>>,
+    replies: RefCell<BTreeMap<ReadId, Vec<u8>>>,
     cancellations: RefCell<Vec<PieceRequest>>,
     revoke: Cell<bool>,
     busy: Cell<bool>,
@@ -68,7 +68,7 @@ impl<'a> Pieces<'a> {
     fn reply(&self, request: PieceRequest, data: &[u8]) {
         self.replies
             .borrow_mut()
-            .insert(request.id.get(), data.to_vec());
+            .insert(request.read_id, data.to_vec());
     }
 }
 
@@ -96,7 +96,7 @@ impl PlaybackDriver for Pieces<'_> {
                 .revoke(self.t.client.scope.principal)
                 .expect("revoke during handoff");
         }
-        Ok(self.replies.borrow_mut().remove(&request.id.get()))
+        Ok(self.replies.borrow_mut().remove(&request.read_id))
     }
     fn cancel_piece(&self, request: PieceRequest) -> Result<(), StoreFailure> {
         self.cancellations.borrow_mut().push(request);
@@ -159,7 +159,7 @@ fn seeking_to_the_same_piece_never_hands_a_late_reply_to_a_new_generation() {
     driver.reply(obsolete, b"BAD!");
     assert_eq!(playback.poll(new), Ok(RangeStatus::Waiting(gap(1, 4))));
     let current = driver.requests.borrow()[1].0;
-    assert_ne!(current.id, obsolete.id);
+    assert!(current.read_id > obsolete.read_id);
     driver.reply(current, b"abcd");
     assert_eq!(playback.poll(new), Ok(RangeStatus::Ready(b"bcd")));
     assert_eq!(driver.replies.borrow().len(), 1);

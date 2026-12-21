@@ -3,6 +3,8 @@
 
 mod demand;
 mod reader;
+#[cfg(test)]
+mod tests;
 mod window;
 
 use crate::{
@@ -14,7 +16,7 @@ use ito_domain::{ByteRange, SelectionKey, TaskId};
 use ito_ports::{
     acceptance::Scope,
     files::PayloadRoot,
-    playback::{PlaybackDriver, PlaybackStore},
+    playback::{PlaybackDriver, PlaybackStore, ReadId},
     session::DriverResolver,
     store::StoreFailure,
 };
@@ -30,11 +32,28 @@ use std::{
 #[derive(Clone, Copy, Debug, Eq, Ord, PartialEq, PartialOrd)]
 pub struct ReaderId(NonZeroU64);
 
+#[derive(Clone, Copy, Debug, Eq, PartialEq)]
+struct WindowGeneration(NonZeroU64);
+
 /// A particular seek. Replacing a window invalidates all copies immediately.
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
 pub struct ReadTicket {
     reader: ReaderId,
-    generation: NonZeroU64,
+    window_generation: WindowGeneration,
+}
+
+impl ReadTicket {
+    fn issue(reader: ReaderId, previous: Option<WindowGeneration>) -> Result<Self, StoreFailure> {
+        let last = previous.map_or(0, |generation| generation.0.get());
+        let next = last
+            .checked_add(1)
+            .and_then(NonZeroU64::new)
+            .ok_or(StoreFailure::OutOfRange)?;
+        Ok(Self {
+            reader,
+            window_generation: WindowGeneration(next),
+        })
+    }
 }
 
 /// A complete borrow or the first still-missing file-local slice. Ready data
@@ -49,14 +68,31 @@ pub enum RangeStatus<'a> {
     Ready(&'a [u8]),
 }
 
-// Opaque identifiers are never replayed or persisted. Even a replacement
-// worker serving the same still-live driver must not reuse its predecessor's ID.
-fn next_id() -> Result<NonZeroU64, StoreFailure> {
-    static NEXT: AtomicU64 = AtomicU64::new(1);
-    NEXT.try_update(Ordering::Relaxed, Ordering::Relaxed, |n| n.checked_add(1))
+// Readers and driver requests must remain unique across replacement workers.
+// try_update returns the previous value. The last valid serial is issued
+// exactly once, then the counter stays exhausted.
+fn issue_serial(last: &AtomicU64) -> Option<u64> {
+    let increment = |value: u64| value.checked_add(1);
+    last.try_update(Ordering::Relaxed, Ordering::Relaxed, increment)
         .ok()
-        .and_then(NonZeroU64::new)
+        .and_then(increment)
+}
+
+fn next_read_id() -> Result<ReadId, StoreFailure> {
+    static LAST_READ: AtomicU64 = AtomicU64::new(0);
+    issue_serial(&LAST_READ)
+        .and_then(ReadId::new)
         .ok_or(StoreFailure::OutOfRange)
+}
+
+impl ReaderId {
+    fn issue() -> Result<Self, StoreFailure> {
+        static LAST_READER: AtomicU64 = AtomicU64::new(0);
+        issue_serial(&LAST_READER)
+            .and_then(NonZeroU64::new)
+            .map(Self)
+            .ok_or(StoreFailure::OutOfRange)
+    }
 }
 
 /// A single task's playback owner. Construct through [crate::Files::playback].

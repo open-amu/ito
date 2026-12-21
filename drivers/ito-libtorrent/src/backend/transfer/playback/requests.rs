@@ -2,14 +2,17 @@
 //! until the corresponding alert is consumed, cancelled or lost.
 
 use ito_lt_sys::{MAX_READ_REQUESTS, NativeError, TorrentSession};
-use ito_ports::{playback::PieceRequest, store::StoreFailure};
+use ito_ports::{
+    playback::{PieceRequest, ReadId},
+    store::StoreFailure,
+};
 
 /// Owned by one live binding. Both lists are bounded by the native slot
 /// count. Only active reads hold bytes, all of them in the native queue.
 /// Retirement closes that queue before releasing any route.
 #[derive(Default)]
 pub(in crate::backend::transfer) struct Requests {
-    latest: u64,
+    latest: Option<ReadId>,
     active: Vec<PieceRequest>,
     lost: Vec<PieceRequest>,
 }
@@ -22,7 +25,10 @@ impl Requests {
     }
 
     fn position(&self, request: PieceRequest) -> Result<Option<usize>, StoreFailure> {
-        let position = self.active.iter().position(|item| item.id == request.id);
+        let position = self
+            .active
+            .iter()
+            .position(|item| item.read_id == request.read_id);
         if position.is_some_and(|i| self.active[i] != request) {
             return Err(StoreFailure::StalePlan);
         }
@@ -37,7 +43,7 @@ impl Requests {
     ) -> Result<(), StoreFailure> {
         let first = self.position(request)?.is_none();
         if first {
-            if request.id.get() <= self.latest {
+            if self.latest.is_some_and(|latest| request.read_id <= latest) {
                 return Err(StoreFailure::StalePlan);
             }
             if self.active.len() >= MAX_READ_REQUESTS {
@@ -45,10 +51,10 @@ impl Requests {
             }
         }
         native
-            .request_read(request.id.get(), request.index, deadline_ms)
+            .request_read(request.read_id.get(), request.index, deadline_ms)
             .map_err(failure)?;
         if first {
-            self.latest = request.id.get();
+            self.latest = Some(request.read_id);
             self.active.push(request);
         }
         Ok(())
@@ -67,7 +73,7 @@ impl Requests {
                 StoreFailure::StalePlan
             });
         };
-        let Some(bytes) = native.poll_read(request.id.get()).map_err(failure)? else {
+        let Some(bytes) = native.poll_read(request.read_id.get()).map_err(failure)? else {
             return Ok(None);
         };
         self.active.swap_remove(index);
@@ -83,7 +89,7 @@ impl Requests {
         request: PieceRequest,
     ) -> Result<(), StoreFailure> {
         if let Some(index) = self.position(request)? {
-            native.cancel_read(request.id.get()).map_err(failure)?;
+            native.cancel_read(request.read_id.get()).map_err(failure)?;
             self.active.swap_remove(index);
         }
         Ok(())
@@ -91,7 +97,7 @@ impl Requests {
 
     pub(super) fn cancel_all(&mut self, native: &mut TorrentSession) -> Result<(), NativeError> {
         while let Some(request) = self.active.last() {
-            native.cancel_read(request.id.get())?;
+            native.cancel_read(request.read_id.get())?;
             self.active.pop();
         }
         Ok(())

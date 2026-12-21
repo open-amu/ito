@@ -2,7 +2,7 @@
 //! a second consumer of the same native reply.
 
 use super::*;
-use crate::playback::{ReaderId, next_id};
+use crate::playback::ReaderId;
 use ito_domain::{FileId, FileManifest, LayoutEntry, ManifestId};
 use std::time::Duration;
 
@@ -23,10 +23,7 @@ fn window(deadline: Instant) -> Window {
     )
     .expect("plan");
     Window::new(
-        ReadTicket {
-            reader: ReaderId(next_id().expect("reader")),
-            generation: next_id().expect("generation"),
-        },
+        ReadTicket::issue(ReaderId::issue().expect("reader"), None).expect("ticket"),
         deadline,
         plan,
         7,

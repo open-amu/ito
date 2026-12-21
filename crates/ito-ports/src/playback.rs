@@ -2,12 +2,52 @@
 //! neighbors. Only the runtime holding a current grant may cut it for a reader.
 
 mod store;
+#[cfg(test)]
+mod tests;
 
 use crate::{session::DriverSession, store::StoreFailure};
 use alloc::vec::Vec;
 use core::num::NonZeroU64;
 use ito_domain::{Binding, SelectionKey};
 pub use store::{PlaybackGrant, PlaybackStore};
+
+/// Monotonic number of one native piece read, independent of reader IDs
+/// and the generations of windows sharing that read. A raw number cannot
+/// replace a request identity, even if it is known to be nonzero.
+///
+/// ```
+/// use core::num::NonZeroU64;
+/// use ito_ports::playback::{PieceRequest, ReadId};
+/// fn check(request: &mut PieceRequest, serial: NonZeroU64) {
+///     assert_eq!(ReadId::new(serial.get()), Some(request.read_id));
+/// }
+/// ```
+///
+/// ```compile_fail
+/// use core::num::NonZeroU64;
+/// use ito_ports::playback::{PieceRequest, ReadId};
+/// fn check(request: &mut PieceRequest, serial: NonZeroU64) {
+///     assert_eq!(ReadId::new(serial.get()), Some(request.read_id));
+///     request.read_id = serial;
+/// }
+/// ```
+#[derive(Clone, Copy, Debug, Eq, Ord, PartialEq, PartialOrd)]
+pub struct ReadId(NonZeroU64);
+
+impl ReadId {
+    /// Decode a host-issued request number. Zero is reserved by the bridge.
+    pub const fn new(raw: u64) -> Option<Self> {
+        match NonZeroU64::new(raw) {
+            Some(value) => Some(Self(value)),
+            None => None,
+        }
+    }
+
+    /// Numeric representation for the native boundary.
+    pub const fn get(self) -> u64 {
+        self.0.get()
+    }
+}
 
 /// Identity of one native read shared by all interested playback windows.
 /// A completed or cancelled ID never names another read in this binding.
@@ -18,7 +58,7 @@ pub struct PieceRequest {
     /// Currently installed and confirmed choice.
     pub selection: SelectionKey,
     /// Host-issued, strictly increasing on first submission.
-    pub id: NonZeroU64,
+    pub read_id: ReadId,
     /// Zero-based manifest piece, including any padding.
     pub index: u32,
 }

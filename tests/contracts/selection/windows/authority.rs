@@ -113,7 +113,9 @@ fn a_failed_last_cancellation_retires_the_ticket_and_retries_before_reusing_that
     assert_eq!(t.host.scheduler.playback_bytes(), Ok(0));
     driver.reply(request, b"old!");
     let new = playback.seek(reader, 1, 2, deadline()).expect("retry");
+    assert_ne!(old, new);
+    assert_eq!(playback.poll(old), Err(StoreFailure::StalePlan.into()));
     assert_eq!(&*driver.cancellations.borrow(), &[request, request]);
     assert!(matches!(playback.poll(new), Ok(RangeStatus::Waiting(_))));
-    assert_ne!(driver.requests.borrow()[1].0.id, request.id);
+    assert!(driver.requests.borrow()[1].0.read_id > request.read_id);
 }
