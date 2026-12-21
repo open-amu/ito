@@ -35,3 +35,10 @@ endforeach()
 add_test(NAME process_contract COMMAND python3 -B -m unittest discover
          -s "${CMAKE_CURRENT_SOURCE_DIR}/tests")
 set_tests_properties(process_contract PROPERTIES TIMEOUT 90)
+
+add_executable(probe_segment client/segment.cpp)
+target_link_libraries(probe_segment PRIVATE probe_disk)
+add_dependencies(ito_lt_checks probe_segment)
+add_test(NAME segmented_contract COMMAND python3 -B "${CMAKE_CURRENT_SOURCE_DIR}/segment.py"
+         $<TARGET_FILE:probe_segment>)
+set_tests_properties(segmented_contract PROPERTIES TIMEOUT 180)
