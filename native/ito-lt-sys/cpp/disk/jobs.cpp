@@ -1,7 +1,6 @@
 // Never wait for host I/O on the network thread. The guard keeps it alive
 // until every accepted job, including a cancelled job, has posted a result.
 #include "jobs.hpp"
-#include <libtorrent/disk_observer.hpp>
 #include <cerrno>
 
 namespace ito::native::disk {
@@ -12,14 +11,19 @@ constexpr unsigned read_jobs = ITO_LT_MAX_READ_BYTES / ITO_LT_BLOCK + ITO_LT_MAX
 constexpr unsigned data_jobs = ITO_LT_MAX_PIECE / ITO_LT_BLOCK + 1 + read_jobs;
 constexpr unsigned fence_jobs = 4;
 
+bool download(Work kind)
+{
+    return kind == Work::write || kind == Work::hash;
+}
+
 bool foreground(Work kind)
 {
-    return kind == Work::read || kind == Work::write;
+    return kind == Work::read || download(kind);
 }
 
 lt::storage_error failure(int code, Work kind)
 {
-    auto const operation = kind == Work::read ? lt::operation_t::file_read
+    auto const operation = (kind == Work::read || kind == Work::hash) ? lt::operation_t::file_read
                                              : lt::operation_t::file_write;
     return lt::storage_error(lt::error_code(code, lt::generic_category()), operation);
 }
@@ -45,17 +49,16 @@ bool Jobs::submit(lt::storage_index_t storage, Job job)
         else if (!state_->attached(storage) || (data && !state_->checked())) reason = EACCES;
         else if (!upload && !state_->begin(data_jobs + (data ? 0 : fence_jobs))) reason = ENOBUFS;
         else {
-            throttle = observer && queue_.size() - queued_uploads_ >= 8;
-            if (throttle) job.observer = std::move(observer);
+            bool const transfer = download(job.kind);
+            throttle = observer && pressure_->blocked();
             try {
-                // Move past at most 32 trailing uploads. Neither normal I/O
-                // nor uploads can pass an earlier clear or flush fence.
-                auto at = queue_.end();
-                if (foreground(job.kind)) {
-                    while (at != queue_.begin() && (at - 1)->kind == Work::upload) --at;
+                if (throttle && !pressure_->subscribe(observer, data_jobs)) {
+                    state_->finish(false);
+                    reason = ENOBUFS;
+                } else {
+                    enqueue(std::move(job));
+                    if (transfer) pressure_->accepted();
                 }
-                queue_.insert(at, std::move(job));
-                if (upload) ++queued_uploads_;
             } catch (...) {
                 if (!upload) state_->finish(false);
                 throw;
@@ -73,6 +76,18 @@ bool Jobs::submit(lt::storage_index_t storage, Job job)
     }
     ready_.notify_one();
     return throttle;
+}
+
+// Called with the admission gate held.
+void Jobs::enqueue(Job job)
+{
+    // Move past at most 32 trailing uploads. Neither normal I/O
+    // nor uploads can pass an earlier clear or flush fence.
+    auto at = queue_.end();
+    if (foreground(job.kind)) {
+        while (at != queue_.begin() && (at - 1)->kind == Work::upload) --at;
+    }
+    queue_.insert(at, std::move(job));
 }
 
 void Jobs::abort(bool wait)
@@ -94,7 +109,6 @@ void Jobs::run()
         if (queue_.empty()) break;
         auto job = std::move(queue_.front());
         queue_.pop_front();
-        if (job.kind == Work::upload) --queued_uploads_;
         lock.unlock();
         perform(std::move(job));
     }
@@ -130,9 +144,9 @@ void Jobs::perform(Job job)
     }
     if (job.kind != Work::upload && error && error.ec.value() != ECANCELED) state_->fail();
     lt::post(context_, [state = state_, error, kind = job.kind,
-                        done = std::move(job.complete), observer = std::move(job.observer)] {
+                        done = std::move(job.complete), pressure = pressure_] {
         done(error);
-        if (observer) observer->on_disk();
+        if (download(kind)) pressure->completed(state->cancelled() || state->failed());
         if (kind != Work::upload) state->finish(!error && kind == Work::clear);
     });
 }

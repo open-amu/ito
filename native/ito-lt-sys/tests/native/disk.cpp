@@ -111,6 +111,8 @@ int main() try
     close_and_detach_revoke_unanswered_tickets_and_retire_every_callback();
     queue_budget_counts_callbacks_and_preserves_fences();
     the_ninth_queued_write_throttles_and_wakes_exactly_once();
+    throttle_subscriptions_do_not_retain_peers_or_wake_a_retired_session();
+    a_burst_wakes_each_peer_once_after_the_last_hash_even_with_playback_queued();
     a_session_cannot_acquire_two_storage_owners();
     only_fresh_unlinked_storage_can_enter_the_checked_phase();
     a_reset_authorizes_exactly_one_empty_picker();

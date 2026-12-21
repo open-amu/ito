@@ -5,6 +5,7 @@
 #pragma once
 
 #include "state.hpp"
+#include "pressure.hpp"
 #include <libtorrent/disk_interface.hpp>
 #include <libtorrent/io_context.hpp>
 #include <deque>
@@ -13,7 +14,7 @@
 namespace ito::native::disk {
 using Complete = std::function<void(lt::storage_error const&)>;
 using Transfer = std::function<bool(Exchange&, Layout const&)>;
-enum class Work { read, write, clear, flush, upload };
+enum class Work { read, write, hash, clear, flush, upload };
 struct Job {
     Work kind;
     Transfer transfer;
@@ -28,10 +29,12 @@ class Jobs {
     std::mutex gate_;
     std::condition_variable ready_;
     std::deque<Job> queue_;
-    unsigned queued_uploads_ = 0;
+    // Posted callbacks can outlive Jobs. Waiters never own the connection.
+    std::shared_ptr<DownloadPressure> pressure_ = std::make_shared<DownloadPressure>();
     bool aborting_ = false;
     std::thread worker_;
 
+    void enqueue(Job job);
     void run();
     void perform(Job job);
 public:

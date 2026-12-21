@@ -70,7 +70,7 @@ void Interface::async_hash(lt::storage_index_t storage, lt::piece_index_t piece,
 {
     auto digest = std::make_shared<lt::sha1_hash>();
     // The completion owns the output span until invoked on the network thread.
-    jobs_.submit(storage, {Work::read,
+    jobs_.submit(storage, {Work::hash,
         [state = state_, digest, flags, piece, v2](Exchange& host, auto const& layout) {
             if (!valid(layout, piece)) return false;
             int const v1_size = flags & v1_hash ? layout.piece_size(piece) : 0;
@@ -102,7 +102,7 @@ void Interface::async_hash2(lt::storage_index_t storage, lt::piece_index_t piece
                             lt::disk_job_flags_t, Hash2 handler)
 {
     auto digest = std::make_shared<lt::sha256_hash>();
-    jobs_.submit(storage, {Work::read,
+    jobs_.submit(storage, {Work::hash,
         [digest, piece, offset](Exchange& host, auto const& layout) {
             if (!valid(layout, piece) || offset < 0 || offset % block != 0
                 || offset >= layout.piece_size2(piece)) return false;
