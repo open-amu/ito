@@ -89,7 +89,7 @@ impl Routes {
             .is_some_and(|span| span.contains(&piece))
     }
 
-    /// Only reselection can request a whole piece, including its padding.
+    /// A whole piece includes its padding even when a payload ends earlier.
     pub(super) fn piece(&self, piece: u32) -> Result<Transfer<'_>> {
         let offset = u64::from(piece)
             .checked_mul(self.piece_length)

@@ -68,6 +68,15 @@ impl<W: ManagedWrite> ManagedDisk<W> {
         self.writer.has_payloads()
     }
 
+    /// Only a piece intersecting an installed payload can be requested.
+    /// The length includes any unselected neighbors and synthetic padding.
+    pub(crate) fn selected_piece_length(&self, index: u32) -> Result<usize> {
+        let Mapping::Installed(routes) = &self.mapping else {
+            return Err(StoreFailure::Unauthorized);
+        };
+        Ok(routes.piece(index)?.len())
+    }
+
     /// Even a failed write may have changed physical bytes. After the first
     /// attempt a priority change requires a fresh native verification pass.
     pub(crate) fn has_data(&self) -> bool {

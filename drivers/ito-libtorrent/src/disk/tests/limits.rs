@@ -117,6 +117,33 @@ fn an_unverified_boundary_or_a_preinstalled_selection_cannot_enter_the_disk() {
 }
 
 #[test]
+fn a_selected_piece_includes_its_neighbors_but_never_grants_access_during_reselection() {
+    let entries = [payload(1, BLOCK * 2 - 1), payload(2, 3), payload(3, 1)];
+    let mut disk = installed(BLOCK, &entries, &[2]);
+    let next = choice(&disk.manifest, &[1]);
+    assert_eq!(
+        disk.selected_piece_length(0),
+        Err(StoreFailure::Unauthorized)
+    );
+    assert_eq!(disk.selected_piece_length(1), Ok(SIZE));
+    assert_eq!(disk.selected_piece_length(2), Ok(3));
+    assert_eq!(disk.selected_piece_length(3), Err(StoreFailure::OutOfRange));
+    disk.begin_reselection(&next).expect("change");
+    assert_eq!(
+        disk.selected_piece_length(1),
+        Err(StoreFailure::Unauthorized)
+    );
+    disk.cancel_reselection(&next).expect("revert");
+    assert_eq!(disk.selected_piece_length(1), Ok(SIZE));
+    disk.detach().expect("detach");
+    assert_eq!(
+        disk.selected_piece_length(1),
+        Err(StoreFailure::Unauthorized)
+    );
+    disk.close().expect("release");
+}
+
+#[test]
 fn malformed_or_cross_piece_requests_leave_prior_coverage_and_bytes_intact() {
     let mut disk = installed(BLOCK, &[payload(1, 2 * BLOCK)], &[1]);
     let bytes = vec![7; SIZE + 1];

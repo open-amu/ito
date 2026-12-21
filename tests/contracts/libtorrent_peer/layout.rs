@@ -92,7 +92,7 @@ impl Format {
 
     pub(super) fn check_download(self, directory: &Path) {
         let files = payloads(directory, 1);
-        check_bytes(&files[0], &pattern(1, B));
+        check_bytes(&files[0], &middle_bytes());
         let mut edge = Vec::new();
         if matches!(self, Self::V1) {
             edge = pattern(0, A);
@@ -126,6 +126,10 @@ impl Format {
         };
         check_bytes(&directory.join("edge"), &edge);
     }
+}
+
+pub(super) fn middle_bytes() -> Vec<u8> {
+    pattern(1, B)
 }
 
 fn pattern(index: usize, size: usize) -> Vec<u8> {

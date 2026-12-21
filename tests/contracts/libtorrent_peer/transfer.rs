@@ -1,6 +1,8 @@
 //! The seeder first exposes exactly one interior piece. No timing assumption
 //! or payload injection is needed to pause a genuinely partial transfer.
 
+#[path = "transfer/playback.rs"]
+mod playback;
 #[path = "transfer/reselection.rs"]
 mod reselection;
 
@@ -82,6 +84,7 @@ fn pause_partial(trial: &Trial, task: &Task, format: Format) -> Task {
     let first = wait_for_pieces(trial, FIRST_AVAILABLE..FIRST_AVAILABLE + 1);
     assert!(first.transferring);
     assert_eq!(first.network_bytes, PIECE as u64);
+    playback::partial(trial, task, &first.manifest, format);
     let request = trial
         .client
         .pause(3, task.execution().task, task.control_version());
@@ -95,7 +98,7 @@ fn pause_partial(trial: &Trial, task: &Task, format: Format) -> Task {
 }
 
 fn transfer(format: Format) {
-    let (mut seed, trial, _, task) = selected(format, Availability::Gated, 256);
+    let (mut seed, trial, choice, task) = selected(format, Availability::Gated, 256);
     let paused = pause_partial(&trial, &task, format);
     seed.publish_remaining();
     let stopped = trial.driver.pump(trial.binding).expect("paused");
@@ -111,7 +114,8 @@ fn transfer(format: Format) {
     assert!(complete.network_bytes >= 32 * PIECE as u64 + 2311);
     assert_eq!(trial.task(), resumed);
     format.check_download(&trial.directory);
-    trial.retire();
+    playback::read_and_drain(&trial, &choice, format);
+    trial.release();
     seed.close();
 }
 

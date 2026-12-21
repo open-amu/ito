@@ -123,7 +123,7 @@ def check_linkage(platform: str, libraries: str, symbols: str,
         raise ValueError("missing static libtorrent version")
     if managed or managed_peer:
         methods = {"close", "inspect", "select", "pause", "paused", "have", "poll",
-                   "complete", "reset", "recheck"}
+                   "complete", "reset", "recheck", "request_read", "poll_read", "cancel_read"}
         methods.update({"open_loopback", "load_magnet", "start"} if managed_peer
                        else {"open", "load", "piece", "post_stats"})
         api = {prefix + "ito_lt_torrent_" + method for method in methods}

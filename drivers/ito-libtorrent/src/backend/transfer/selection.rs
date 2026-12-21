@@ -43,12 +43,12 @@ impl<P: ManagedPayload> Change<P> {
         }
     }
 
-    /// One observation, at most one retained piece and one native
-    /// mutation per tick. A lookup can never originate one of these steps.
+    /// Only the owner may process a retained piece or mutate the picker.
     pub(in crate::backend) fn advance<W: ManagedWrite<Payload = P>>(
         &mut self,
         live: &mut Live<W>,
     ) -> Result<Step> {
+        live.cancel_reads()?;
         let (snapshot, progress) = live.service_page()?;
         if !snapshot.checked {
             return Ok(if progress { Step::Continue } else { Step::Wait });
