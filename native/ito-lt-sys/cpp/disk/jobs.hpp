@@ -1,0 +1,41 @@
+// The interface owns one FIFO and one worker. Budget one maximum-sized
+// piece, its hash, and four fence callbacks. Abort revokes the outstanding
+// ticket, returns all completions to the network thread and joins on close.
+#pragma once
+
+#include "state.hpp"
+#include <libtorrent/disk_interface.hpp>
+#include <libtorrent/io_context.hpp>
+#include <deque>
+#include <thread>
+
+namespace ito::native::disk {
+using Complete = std::function<void(lt::storage_error const&)>;
+using Transfer = std::function<bool(Exchange&, Layout const&)>;
+enum class Work { read, write, clear, flush };
+struct Job {
+    Work kind;
+    Transfer transfer;
+    Complete complete;
+    std::shared_ptr<lt::disk_observer> observer;
+};
+
+class Jobs {
+    lt::io_context& context_;
+    lt::executor_work_guard<lt::io_context::executor_type> guard_;
+    std::shared_ptr<State> state_;
+    std::mutex gate_;
+    std::condition_variable ready_;
+    std::deque<Job> queue_;
+    bool aborting_ = false;
+    std::thread worker_;
+
+    void run();
+    void perform(Job job);
+public:
+    Jobs(lt::io_context&, std::shared_ptr<State>);
+    ~Jobs();
+    bool submit(lt::storage_index_t, Job);
+    void abort(bool wait);
+};
+}

@@ -1,0 +1,111 @@
+//! Decode only complete, canonical snapshots. Never reinterpret malformed flags.
+
+use crate::{
+    NativeError,
+    ffi::torrent::{BLOCK, File, MAX_PIECE, Snapshot, flag},
+};
+
+/// Evidence for the latest priority assignment, independent of pause state.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum Priorities {
+    /// No assignment issued.
+    Unset,
+    /// Await a complete observation without resending.
+    Pending,
+    /// Successful notification and matching readback.
+    Confirmed,
+    /// A fresh, independent survey after an alert gap matched the assignment.
+    Surveyed,
+}
+
+/// Status of one whole-piece operation.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum Ingest {
+    /// No unfinished piece. Query possession separately.
+    Idle,
+    /// Writes, hashing or a failure fence are pending.
+    Pending,
+    /// Verification failed. No client may use those bytes.
+    Rejected,
+}
+
+/// One native slot. Metainfo names never cross the bridge.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub struct TorrentFile {
+    /// Logical length in the piece span.
+    pub bytes: u64,
+    /// Padding is synthetic and has no host file.
+    pub padding: bool,
+    /// Actual libtorrent priority is nonzero.
+    pub enabled: bool,
+}
+
+/// Complete readback of one session, in native slot order.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct TorrentLayout {
+    /// Sticky alert loss counter.
+    pub loss_epoch: u64,
+    /// Network payload received, excluding local piece submissions.
+    pub payload_bytes: u64,
+    /// Nominal piece size in bytes.
+    pub piece_length: u32,
+    /// Every slot, including padding.
+    pub files: Vec<TorrentFile>,
+    /// Initial verification completed.
+    pub checked: bool,
+    /// Observed pause state.
+    pub paused: bool,
+    /// Evidence for the current priorities.
+    pub priorities: Priorities,
+    /// No outstanding disk jobs.
+    pub idle: bool,
+    /// State of the last submitted piece.
+    pub ingest: Ingest,
+}
+
+impl TorrentLayout {
+    pub(super) fn decode(raw: Snapshot, files: &[File]) -> Result<Self, NativeError> {
+        let length = raw.piece_length as usize;
+        if raw.reserved != 0
+            || raw.file_count == 0
+            || !(BLOCK..=MAX_PIECE).contains(&length)
+            || !length.is_multiple_of(BLOCK)
+        {
+            return Err(NativeError::Protocol);
+        }
+        let slots = files
+            .get(..raw.file_count as usize)
+            .ok_or(NativeError::Protocol)?;
+        Ok(Self {
+            loss_epoch: raw.loss_epoch,
+            payload_bytes: raw.payload_bytes,
+            piece_length: raw.piece_length,
+            files: slots
+                .iter()
+                .map(|f| {
+                    Ok(TorrentFile {
+                        bytes: f.bytes,
+                        padding: flag(f.padding)?,
+                        enabled: flag(f.enabled)?,
+                    })
+                })
+                .collect::<Result<_, NativeError>>()?,
+            checked: flag(raw.checked)?,
+            paused: flag(raw.paused)?,
+            idle: flag(raw.idle)?,
+            priorities: match raw.priorities {
+                0 => Priorities::Unset,
+                1 => Priorities::Pending,
+                2 => Priorities::Confirmed,
+                3 if raw.loss_epoch > 0 => Priorities::Surveyed,
+                _ => return Err(NativeError::Protocol),
+            },
+            ingest: match raw.ingest {
+                0 => Ingest::Idle,
+                1 => Ingest::Pending,
+                2 => Ingest::Rejected,
+                _ => return Err(NativeError::Protocol),
+            },
+        })
+    }
+}

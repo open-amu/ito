@@ -68,6 +68,65 @@ uint32_t ito_lt_session_post_stats(uint64_t session) ITO_LT_NOEXCEPT;
 uint32_t ito_lt_session_poll(uint64_t session, ito_lt_alert* alerts, uint32_t capacity,
                              ito_lt_batch* batch) ITO_LT_NOEXCEPT;
 
+/* One isolated offline session accepts one metainfo buffer. No path,
+ * plugin, resume data or network policy is supplied by the caller. */
+enum {
+    ITO_LT_MAX_META = 4194304,
+    ITO_LT_MAX_FILES = 8192,
+    ITO_LT_BLOCK = 16384,
+    ITO_LT_MAX_PIECE = 4194304,
+    ITO_LT_MAX_PIECES = 1048576
+};
+
+enum { ITO_LT_READ = 1, ITO_LT_WRITE = 2, ITO_LT_CLEAR = 3, ITO_LT_FLUSH = 4 };
+typedef struct ito_lt_request {
+    uint64_t ticket;
+    uint64_t offset;
+    uint32_t kind;
+    uint32_t length;
+} ito_lt_request;
+
+/* Replies are owned snapshots. A disabled slot can be a padding file.
+ * Loss is sticky. A survey must verify a complete readback before rearming. */
+typedef struct ito_lt_file {
+    uint64_t bytes;
+    uint32_t padding;
+    uint32_t enabled;
+} ito_lt_file;
+
+typedef struct ito_lt_snapshot {
+    uint64_t loss_epoch;
+    uint64_t payload_bytes;
+    uint32_t piece_length;
+    uint32_t file_count;
+    uint32_t checked;
+    uint32_t paused;
+    uint32_t priorities;
+    uint32_t idle;
+    uint32_t ingest;
+    uint32_t reserved;
+} ito_lt_snapshot;
+
+/* All pointers must be aligned and valid for the stated sizes, outputs
+ * disjoint. The bridge never retains caller memory. Lengths are in bytes
+ * except for the slot counts of inspect and select. */
+uint32_t ito_lt_torrent_open(uint32_t queue_limit, uint64_t* session) ITO_LT_NOEXCEPT;
+uint32_t ito_lt_torrent_load(uint64_t session, uint8_t const* meta, uint32_t length) ITO_LT_NOEXCEPT;
+uint32_t ito_lt_torrent_close(uint64_t session) ITO_LT_NOEXCEPT;
+uint32_t ito_lt_torrent_inspect(uint64_t session, ito_lt_snapshot* snapshot, ito_lt_file* files,
+                                uint32_t capacity) ITO_LT_NOEXCEPT;
+uint32_t ito_lt_torrent_select(uint64_t session, uint8_t const* enabled,
+                               uint32_t count) ITO_LT_NOEXCEPT;
+uint32_t ito_lt_torrent_pause(uint64_t session, uint32_t paused) ITO_LT_NOEXCEPT;
+uint32_t ito_lt_torrent_piece(uint64_t session, uint32_t piece, uint8_t const* data,
+                              uint32_t length) ITO_LT_NOEXCEPT;
+uint32_t ito_lt_torrent_have(uint64_t session, uint32_t piece, uint32_t* have) ITO_LT_NOEXCEPT;
+uint32_t ito_lt_torrent_poll(uint64_t session, ito_lt_request* request, uint8_t* data,
+                             uint32_t capacity) ITO_LT_NOEXCEPT;
+uint32_t ito_lt_torrent_complete(uint64_t session, uint64_t ticket, uint32_t success,
+                                 uint8_t const* data, uint32_t length) ITO_LT_NOEXCEPT;
+uint32_t ito_lt_torrent_post_stats(uint64_t session) ITO_LT_NOEXCEPT;
+
 #ifdef __cplusplus
 }
 #endif

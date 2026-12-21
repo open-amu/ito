@@ -3,6 +3,8 @@
 
 #![allow(unsafe_code)]
 
+pub(super) mod torrent;
+
 use core::num::NonZeroU64;
 
 use super::{NativeError, check_abi};

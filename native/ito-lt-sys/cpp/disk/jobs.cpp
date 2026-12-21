@@ -1,0 +1,105 @@
+// Never wait for host I/O on the network thread. The guard keeps it alive
+// until every accepted job, including a cancelled job, has posted a result.
+#include "jobs.hpp"
+#include <libtorrent/disk_observer.hpp>
+#include <cerrno>
+
+namespace ito::native::disk {
+namespace {
+constexpr unsigned data_jobs = ITO_LT_MAX_PIECE / ITO_LT_BLOCK + 1;
+constexpr unsigned fence_jobs = 4;
+
+lt::storage_error failure(int code, Work kind)
+{
+    auto const operation = kind == Work::read ? lt::operation_t::file_read
+                                             : lt::operation_t::file_write;
+    return lt::storage_error(lt::error_code(code, lt::generic_category()), operation);
+}
+}
+
+Jobs::Jobs(lt::io_context& context, std::shared_ptr<State> state)
+    : context_(context), guard_(lt::make_work_guard(context)), state_(std::move(state)),
+      worker_([this] { run(); }) {}
+
+Jobs::~Jobs() { abort(true); }
+
+bool Jobs::submit(lt::storage_index_t storage, Job job)
+{
+    bool const data = job.kind == Work::read || job.kind == Work::write;
+    bool throttle = false;
+    int reason = 0;
+    auto observer = std::move(job.observer);
+    {
+        std::lock_guard lock(gate_);
+        if (aborting_ || state_->cancelled()) reason = ECANCELED;
+        else if (state_->failed()) reason = EIO;
+        else if (!state_->attached(storage) || (data && !state_->checked())) reason = EACCES;
+        else if (!state_->begin(data_jobs + (data ? 0 : fence_jobs))) reason = ENOBUFS;
+        else {
+            throttle = observer && queue_.size() >= 8;
+            if (throttle) job.observer = std::move(observer);
+            try {
+                queue_.push_back(std::move(job));
+            } catch (...) {
+                state_->finish(false);
+                throw;
+            }
+        }
+    }
+    if (reason) {
+        // Flush and clear have no error channel. A rejected fence poisons
+        // this session before the callback can be mistaken for success.
+        if (reason != ECANCELED) state_->fail();
+        lt::post(context_, [done = std::move(job.complete), error = failure(reason, job.kind)] {
+            done(error);
+        });
+        return false;
+    }
+    ready_.notify_one();
+    return throttle;
+}
+
+void Jobs::abort(bool wait)
+{
+    {
+        std::lock_guard lock(gate_);
+        aborting_ = true;
+    }
+    state_->cancel();
+    ready_.notify_one();
+    if (wait && worker_.joinable()) worker_.join();
+}
+
+void Jobs::run()
+{
+    for (;;) {
+        std::unique_lock lock(gate_);
+        ready_.wait(lock, [&] { return aborting_ || !queue_.empty(); });
+        if (queue_.empty()) break;
+        auto job = std::move(queue_.front());
+        queue_.pop_front();
+        lock.unlock();
+        perform(std::move(job));
+    }
+    guard_.reset();
+}
+
+void Jobs::perform(Job job)
+{
+    lt::storage_error error;
+    try {
+        if (state_->cancelled()) error = failure(ECANCELED, job.kind);
+        else if (state_->failed() || !job.transfer(state_->exchange(), state_->layout()))
+            error = failure(state_->cancelled() ? ECANCELED : EIO, job.kind);
+    } catch (...) {
+        error = failure(EIO, job.kind);
+    }
+    if (error && error.ec.value() != ECANCELED) state_->fail();
+    lt::post(context_, [state = state_, error, kind = job.kind,
+                        done = std::move(job.complete), observer = std::move(job.observer)] {
+        done(error);
+        if (observer) observer->on_disk();
+        state->finish(!error && kind == Work::clear);
+    });
+}
+}

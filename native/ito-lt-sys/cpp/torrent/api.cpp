@@ -1,0 +1,112 @@
+// Reject invalid output ranges before reserving a live generation. No
+// caller-owned buffer is retained by the session or its disk worker.
+#include "owner.hpp"
+#include "../session/slots.hpp"
+
+namespace {
+using ito::native::torrent::Owner;
+
+auto& torrents()
+{
+    static ito::native::Slots<Owner, ito::native::SessionKind::torrent> registry;
+    return registry;
+}
+
+template <class Operation>
+uint32_t call(uint64_t handle, Operation operation) noexcept
+try {
+    return torrents().call(handle, [&](Owner& current) { return current.call(operation); });
+} catch (...) {
+    return ITO_LT_FAILED;
+}
+
+template <class Output>
+bool aligned(Output* pointer) noexcept
+{
+    return pointer && reinterpret_cast<uintptr_t>(pointer) % alignof(Output) == 0;
+}
+
+template <class Header, class Item>
+bool disjoint(Header* header, Item* items, uint32_t count) noexcept
+{
+    if (!aligned(header) || !aligned(items)) return false;
+    auto const left = reinterpret_cast<uintptr_t>(header);
+    auto const right = reinterpret_cast<uintptr_t>(items);
+    return left < right ? right - left >= sizeof(Header) : left - right >= sizeof(Item) * count;
+}
+}
+
+extern "C" uint32_t ito_lt_torrent_open(uint32_t queue_limit, uint64_t* session) noexcept
+try {
+    if (!aligned(session) || !queue_limit || queue_limit > ITO_LT_MAX_QUEUE) return ITO_LT_INVALID;
+    if (!ito_lt_library_version()) return ITO_LT_FAILED;
+    return torrents().open(queue_limit, *session);
+} catch (...) {
+    return ITO_LT_FAILED;
+}
+
+extern "C" uint32_t ito_lt_torrent_close(uint64_t session) noexcept
+try {
+    return torrents().close(session);
+} catch (...) {
+    return ITO_LT_FAILED;
+}
+
+extern "C" uint32_t ito_lt_torrent_load(uint64_t session, uint8_t const* meta, uint32_t length) noexcept
+{
+    if (!meta || !length || length > ITO_LT_MAX_META) return ITO_LT_INVALID;
+    return call(session, [&](Owner& current) { return current.load(meta, length); });
+}
+
+extern "C" uint32_t ito_lt_torrent_inspect(uint64_t session, ito_lt_snapshot* snapshot,
+                                           ito_lt_file* files, uint32_t capacity) noexcept
+{
+    if (!capacity || capacity > ITO_LT_MAX_FILES || !disjoint(snapshot, files, capacity))
+        return ITO_LT_INVALID;
+    return call(session, [&](Owner& current) { return current.inspect(*snapshot, files, capacity); });
+}
+
+extern "C" uint32_t ito_lt_torrent_select(uint64_t session, uint8_t const* enabled,
+                                          uint32_t count) noexcept
+{
+    if (!enabled || !count || count > ITO_LT_MAX_FILES) return ITO_LT_INVALID;
+    return call(session, [&](Owner& current) { return current.select(enabled, count); });
+}
+
+extern "C" uint32_t ito_lt_torrent_pause(uint64_t session, uint32_t paused) noexcept
+{
+    if (paused > 1) return ITO_LT_INVALID;
+    return call(session, [&](Owner& current) { return current.pause(paused != 0); });
+}
+
+extern "C" uint32_t ito_lt_torrent_piece(uint64_t session, uint32_t piece,
+                                         uint8_t const* data, uint32_t length) noexcept
+{
+    if (!data || !length || length > ITO_LT_MAX_PIECE) return ITO_LT_INVALID;
+    return call(session, [&](Owner& current) { return current.piece(piece, data, length); });
+}
+
+extern "C" uint32_t ito_lt_torrent_have(uint64_t session, uint32_t piece, uint32_t* have) noexcept
+{
+    if (!aligned(have)) return ITO_LT_INVALID;
+    return call(session, [&](Owner& current) { return current.have(piece, *have); });
+}
+
+extern "C" uint32_t ito_lt_torrent_poll(uint64_t session, ito_lt_request* request,
+                                        uint8_t* data, uint32_t capacity) noexcept
+{
+    if (capacity != ITO_LT_BLOCK || !disjoint(request, data, capacity)) return ITO_LT_INVALID;
+    return call(session, [&](Owner& current) { return current.poll(*request, data); });
+}
+
+extern "C" uint32_t ito_lt_torrent_complete(uint64_t session, uint64_t ticket, uint32_t success,
+                                            uint8_t const* data, uint32_t length) noexcept
+{
+    if (success > 1 || length > ITO_LT_BLOCK || (length && !data)) return ITO_LT_INVALID;
+    return call(session, [&](Owner& current) { return current.complete(ticket, success, data, length); });
+}
+
+extern "C" uint32_t ito_lt_torrent_post_stats(uint64_t session) noexcept
+{
+    return call(session, [](Owner& current) { return current.post(); });
+}

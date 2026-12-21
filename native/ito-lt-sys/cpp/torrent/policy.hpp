@@ -1,0 +1,112 @@
+// The only metainfo that crosses into libtorrent is the immutable info
+// dictionary and its piece layers. No outer URL, peer or resume key survives.
+#pragma once
+
+#include "ito_lt.h"
+#include <libtorrent/add_torrent_params.hpp>
+#include <libtorrent/bdecode.hpp>
+#include <libtorrent/torrent_info.hpp>
+#include <memory>
+#include <vector>
+
+namespace ito::native::torrent {
+
+inline bool link_attribute(lt::bdecode_node const& file)
+{
+    return file.dict_find("symlink path")
+        || file.dict_find_string_value("attr").find('l') != lt::string_view::npos;
+}
+
+// Check the original entries before libtorrent has sanitized any links.
+// The decoder's depth and token limits also bound this traversal.
+inline bool valid_tree(lt::bdecode_node const& tree, int& count)
+{
+    for (int i = 0; i < tree.dict_size(); ++i) {
+        auto const entry = tree.dict_at(i);
+        if (entry.second.type() != lt::bdecode_node::dict_t) return false;
+        if (entry.first.empty()) {
+            if (++count > ITO_LT_MAX_FILES || link_attribute(entry.second)) return false;
+        } else if (!valid_tree(entry.second, count)) return false;
+    }
+    return true;
+}
+
+inline bool valid_info(lt::bdecode_node const& info)
+{
+    if (!info || link_attribute(info)) return false;
+    if (auto const files = info.dict_find_list("files")) {
+        if (files.list_size() > ITO_LT_MAX_FILES) return false;
+        for (int i = 0; i < files.list_size(); ++i) {
+            auto const file = files.list_at(i);
+            if (file.type() != lt::bdecode_node::dict_t || link_attribute(file)) return false;
+        }
+    }
+    int count = 0;
+    if (auto const tree = info.dict_find_dict("file tree"))
+        return valid_tree(tree, count);
+    return true;
+}
+
+inline std::shared_ptr<lt::torrent_info> parse(uint8_t const* data, uint32_t length)
+{
+    lt::load_torrent_limits limits;
+    limits.max_buffer_size = ITO_LT_MAX_META;
+    limits.max_pieces = ITO_LT_MAX_PIECES;
+    lt::error_code error;
+    lt::span<char const> bytes{reinterpret_cast<char const*>(data), static_cast<int>(length)};
+    auto const root = lt::bdecode(bytes, error, nullptr, limits.max_decode_depth,
+                                  limits.max_decode_tokens);
+    if (error || root.type() != lt::bdecode_node::dict_t
+        || root.data_section().size() != bytes.size()) return {};
+    auto const info = root.dict_find_dict("info");
+    if (!valid_info(info)) return {};
+
+    // Copy raw sections to preserve the exact bytes covered by the info hashes.
+    std::string clean = "d4:info";
+    auto append = [&](lt::bdecode_node const& node) {
+        auto const section = node.data_section();
+        clean.append(section.data(), static_cast<std::size_t>(section.size()));
+    };
+    append(info);
+    if (auto const layers = root.dict_find_dict("piece layers")) {
+        clean += "12:piece layers";
+        append(layers);
+    }
+    clean += 'e';
+    std::shared_ptr<lt::torrent_info> metadata;
+    try {
+        metadata = std::make_shared<lt::torrent_info>(lt::span<char const>{clean}, limits,
+                                                      lt::from_span);
+    } catch (lt::system_error const&) {
+        return {};
+    }
+    auto const& files = metadata->files();
+    if (!metadata->is_valid() || files.num_files() < 1 || files.num_files() > ITO_LT_MAX_FILES
+        || metadata->piece_length() < ITO_LT_BLOCK || metadata->piece_length() > ITO_LT_MAX_PIECE
+        || metadata->piece_length() % ITO_LT_BLOCK != 0 || metadata->num_pieces() < 1
+        || metadata->is_i2p() || !metadata->trackers().empty()
+        || !metadata->web_seeds().empty() || !metadata->nodes().empty()) return {};
+    for (auto slot : files.file_range()) {
+        if (files.file_flags(slot) & lt::file_storage::flag_symlink) return {};
+        // Offline v2 validation cannot fetch missing piece layers from peers.
+        if (metadata->info_hashes().has_v2() && !files.pad_file_at(slot)
+            && files.file_size(slot) > metadata->piece_length()
+            && metadata->piece_layer(slot).empty()) return {};
+    }
+    return metadata;
+}
+
+inline lt::add_torrent_params admission(std::shared_ptr<lt::torrent_info> metadata)
+{
+    namespace flag = lt::torrent_flags;
+    lt::add_torrent_params params;
+    params.ti = std::move(metadata);
+    // Required by libtorrent. Only ManagedDisk sees this inert placeholder.
+    params.save_path = ".";
+    params.flags = flag::duplicate_is_error | flag::apply_ip_filter | flag::upload_mode
+        | flag::default_dont_download | flag::disable_pex | flag::disable_dht | flag::disable_lsd
+        | flag::override_trackers | flag::override_web_seeds;
+    params.file_priorities.assign(params.ti->num_files(), lt::dont_download);
+    return params;
+}
+}

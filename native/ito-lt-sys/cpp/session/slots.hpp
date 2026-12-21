@@ -19,9 +19,13 @@ constexpr uint64_t next_generation(uint64_t previous) noexcept
     return previous == (UINT64_MAX >> slot_bits) ? 0 : previous + 1;
 }
 
-// The bridge owns one table. No queue of competing users accumulates:
+// Separate tables must never accept one another's handles. Allocate odd
+// generations to stats sessions and even generations to managed torrents.
+enum class SessionKind { stats, torrent };
+
+// The bridge owns one table per kind. No queue of competing users accumulates:
 // callers retry BUSY, while one closer can wait for one admitted operation.
-template <class Session>
+template <class Session, SessionKind Kind = SessionKind::stats>
 class Slots {
     enum class Phase { free, opening, ready, working, revoked, closing };
 
@@ -47,7 +51,9 @@ public:
         std::unique_lock lock(mutex_);
         for (std::size_t index = 0; index < slots_.size(); ++index) {
             auto& slot = slots_[index];
-            auto const generation = next_generation(slot.generation);
+            auto generation = next_generation(slot.generation);
+            if (generation && (generation % 2 == 0) != (Kind == SessionKind::torrent))
+                generation = next_generation(generation);
             if (slot.phase != Phase::free || generation == 0) continue;
 
             slot.phase = Phase::opening;

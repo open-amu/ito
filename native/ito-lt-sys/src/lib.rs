@@ -8,8 +8,12 @@ mod alert;
 mod error;
 mod ffi;
 mod session;
+mod torrent;
 
 pub use abi::{VersionError, check_abi};
 pub use alert::{AlertPage, NativeAlert};
 pub use error::NativeError;
 pub use session::NativeSession;
+pub use torrent::{
+    DiskRequest, Ingest, Priorities, TorrentFile, TorrentLayout, TorrentSession, TorrentSlot,
+};

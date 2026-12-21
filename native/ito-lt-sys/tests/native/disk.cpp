@@ -1,0 +1,110 @@
+// Exercise the production disk implementation with no file handles, paths
+// or network peers. The host controls every reply and cancellation point.
+#include "disk/hash.hpp"
+#include "disk/lifecycle.hpp"
+#include "disk/admission.hpp"
+#include "disk/layout.hpp"
+#include <cstddef>
+#include <iostream>
+#include <limits>
+
+namespace contract::disk {
+static_assert(sizeof(ito_lt_request) == 24 && offsetof(ito_lt_request, kind) == 16);
+
+void malformed_replies_preserve_the_original_ticket_and_owned_bytes()
+{
+    Fixture f;
+    f.empty();
+    verify(f.host.complete(1, 1, nullptr, 0) == ITO_LT_STALE, "early reply accepted");
+    std::string bytes("last-nine");
+    f.disk->async_write(f.storage, {last, 0, 9}, bytes.data(), {},
+        [&](auto const& error) { verify(!error && !f.host.idle(), "write completion order"); });
+    bytes.assign(9, 'x');
+    auto const write = f.take(ITO_LT_WRITE, 2 * block, 9);
+    verify(std::string(f.data.begin(), f.data.begin() + 9) == "last-nine", "borrowed write buffer");
+    verify(f.host.complete(write + 1, 1, nullptr, 0) == ITO_LT_STALE
+           && f.host.complete(write, 2, nullptr, 0) == ITO_LT_INVALID
+           && f.host.complete(write, 1, f.data.data(), 1) == ITO_LT_INVALID,
+           "bad write reply accepted");
+    verify(f.host.complete(write, 1, nullptr, 0) == ITO_LT_OK
+           && f.host.complete(write, 1, nullptr, 0) == ITO_LT_STALE, "reused write ticket");
+    f.next();
+    f.disk->async_read(f.storage, {last, 5, 4}, [](auto buffer, auto const& error) {
+        verify(!error && buffer && std::string(buffer.data(), buffer.size()) == "nine", "read bytes");
+    });
+    auto const read = f.take(ITO_LT_READ, 2 * block + 5, 4);
+    std::array<uint8_t, 5> reply{'n', 'i', 'n', 'e', '!'};
+    verify(f.host.complete(write, 1, reply.data(), 4) == ITO_LT_STALE
+           && f.host.complete(read, 1, nullptr, 4) == ITO_LT_INVALID
+           && f.host.complete(read, 1, reply.data(), 3) == ITO_LT_INVALID
+           && f.host.complete(read, 1, reply.data(), 5) == ITO_LT_INVALID
+           && f.host.complete(read, 0, reply.data(), 4) == ITO_LT_INVALID,
+           "bad read reply accepted");
+    verify(f.host.complete(read, 1, reply.data(), 4) == ITO_LT_OK, "valid read rejected");
+    reply.fill(0);
+    f.next();
+    verify(f.host.idle() && !f.host.failed(), "ticket validation damaged transfer");
+}
+
+void invalid_transfer_ranges_never_escape_the_worker()
+{
+    for (auto range : {lt::peer_request{last, 0, 10}, {last, -1, 2}, {first, 0, block + 1},
+                       {first, 0, 0}, {first, std::numeric_limits<int>::max(), 1},
+                       {lt::piece_index_t{2}, 0, 1}, {lt::piece_index_t{-1}, 0, 1}}) {
+        Fixture f;
+        f.disk->async_read(f.storage, range, [](auto buffer, auto const& error) {
+            verify(error && !buffer, "out of bounds read succeeded");
+        });
+        f.next();
+        f.retired();
+        verify(f.host.failed(), "invalid read not observable");
+    }
+    for (auto range : {lt::peer_request{first, 1, 4}, {last, 0, 10}, {first, 0, block + 1}}) {
+        Fixture f;
+        std::array<char, block> bytes{};
+        f.disk->async_write(f.storage, range, bytes.data(), {},
+            [](auto const& error) { verify(bool(error), "out of bounds write succeeded"); });
+        f.next();
+        f.retired();
+        verify(f.host.failed(), "invalid write not observable");
+    }
+}
+
+void denied_host_reads_never_return_a_buffer()
+{
+    Fixture f;
+    f.disk->async_read(f.storage, {first, 0, block}, [](auto buffer, auto const& error) {
+        verify(error && !buffer, "host error returned bytes");
+    });
+    auto const ticket = f.take(ITO_LT_READ, 0, block);
+    verify(f.host.complete(ticket, 0, nullptr, 0) == ITO_LT_OK, "host error rejected");
+    f.next();
+    verify(f.host.idle() && f.host.failed(), "host failure lost");
+}
+}
+
+int main() try
+{
+    using namespace contract::disk;
+    the_final_byte_of_the_maximum_layout_keeps_its_full_offset();
+    the_layout_limit_counts_padding_and_empty_files();
+    malformed_replies_preserve_the_original_ticket_and_owned_bytes();
+    invalid_transfer_ranges_never_escape_the_worker();
+    read_buffer_ownership_outlives_the_worker();
+    denied_host_reads_never_return_a_buffer();
+    hybrid_hashes_include_padding_only_for_v1();
+    v2_only_and_hash2_read_the_unpadded_file_range();
+    v1_final_piece_has_no_implicit_tail();
+    missing_hash_slots_and_out_of_bounds_reads_never_reach_the_host();
+    pause_flushes_and_preserves_the_storage_for_later_clears();
+    a_failed_clear_never_publishes_a_retry_credential();
+    close_and_detach_revoke_unanswered_tickets_and_retire_every_callback();
+    queue_budget_counts_callbacks_and_preserves_fences();
+    a_session_cannot_acquire_two_storage_owners();
+    only_fresh_unlinked_storage_can_enter_the_checked_phase();
+    priorities_must_describe_every_slot_and_exclude_padding();
+    path_mutations_are_denied_without_consulting_the_host();
+} catch (std::exception const& error) {
+    std::cerr << error.what() << '\n';
+    return 1;
+}

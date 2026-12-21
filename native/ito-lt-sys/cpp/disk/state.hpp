@@ -1,0 +1,95 @@
+// Each session installs a single immutable layout on its network thread.
+// Queue admission publishes it to the worker. It outlives every callback.
+#pragma once
+
+#include "exchange.hpp"
+#include "layout.hpp"
+#include <atomic>
+#include <memory>
+
+namespace ito::native::disk {
+class State {
+    enum class Phase { fresh, claimed, attached, checked, detached };
+    std::atomic<Phase> phase_{Phase::fresh};
+    std::unique_ptr<Layout const> layout_;
+    std::atomic<bool> cancelled_{false};
+    std::atomic<bool> failed_{false};
+    std::atomic<unsigned> pending_{0};
+    std::atomic<uint64_t> cleared_{0};
+    Exchange exchange_;
+public:
+    bool claim()
+    {
+        auto expected = Phase::fresh;
+        return !cancelled_ && phase_.compare_exchange_strong(expected, Phase::claimed);
+    }
+
+    bool attach(lt::file_storage const& layout)
+    {
+        if (cancelled_ || failed_ || phase_ != Phase::claimed) return false;
+        layout_ = Layout::capture(layout);
+        if (!layout_) return false;
+        phase_ = Phase::attached;
+        return true;
+    }
+
+    bool attached(lt::storage_index_t storage) const
+    {
+        auto const current = phase_.load();
+        return storage == lt::storage_index_t{} && !cancelled_ && !failed_
+            && (current == Phase::attached || current == Phase::checked);
+    }
+
+    void detach()
+    {
+        phase_ = Phase::detached;
+        cancel();
+    }
+
+    bool check()
+    {
+        auto expected = Phase::attached;
+        return !cancelled_ && phase_.compare_exchange_strong(expected, Phase::checked);
+    }
+
+    void cancel() noexcept
+    {
+        cancelled_ = true;
+        exchange_.cancel();
+    }
+
+    bool begin(unsigned limit)
+    {
+        // Only the network thread admits jobs. A completion can only reduce
+        // the count. Include posted callbacks in the queue budget.
+        if (pending_ >= limit) return false;
+        ++pending_;
+        return true;
+    }
+
+    void finish(bool cleared)
+    {
+        // Only successful CLEAR transfers can advance this counter. Tickets
+        // cannot wrap, so neither can the subset of acknowledged clears.
+        if (cleared) ++cleared_;
+        --pending_;
+    }
+
+    // No one will answer another request once the owner sees failure.
+    // Release any outstanding wait, even if failure came from admission
+    // on the network thread while a different job was in progress.
+    void fail() noexcept
+    {
+        failed_ = true;
+        exchange_.cancel();
+    }
+    bool idle() const { return pending_ == 0; }
+    bool failed() const { return failed_; }
+    bool cancelled() const { return cancelled_; }
+    bool checked() const { return phase_ == Phase::checked && !cancelled_; }
+    bool detached() const { return phase_ == Phase::detached; }
+    uint64_t clear_epoch() const { return cleared_; }
+    Layout const& layout() const { return *layout_; }
+    Exchange& exchange() { return exchange_; }
+};
+}
