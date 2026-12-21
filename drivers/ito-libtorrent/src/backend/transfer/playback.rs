@@ -23,7 +23,7 @@ impl<W: ManagedWrite> Owner<W> {
     // collection. It never waits here for a piece or a future alert.
     fn playback(&mut self, request: PieceRequest) -> Result<(&mut Live<W>, usize), StoreFailure> {
         let live = self.lifetime.access(request.binding).map_err(failure)?;
-        if self.control.blocks_payload() {
+        if self.shutdown.fenced() || self.control.blocks_payload() {
             return Err(StoreFailure::StalePlan);
         }
         let snapshot = live.pump().map_err(failure)?;

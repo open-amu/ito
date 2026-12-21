@@ -48,7 +48,14 @@ bool Owner::readback(Priorities& actual)
 uint32_t Owner::capture(uint8_t* candidates, uint32_t capacity, uint32_t& count)
 {
     if (!source_.loaded()) return ITO_LT_INVALID;
-    if (!source_.known() || !idle() || !selection_.confirmed()) return ITO_LT_BUSY;
+    // Paused captures require the complete disk fence. While running,
+    // outstanding reads and queued network writes need not starve a
+    // sample: the owner services no disk request across this call.
+    auto const observable = [&] {
+        return ready() && selection_.confirmed() && !selection_.pending()
+            && !ingest_.pending() && (motion_.running() || idle());
+    };
+    if (!source_.known() || !observable()) return ITO_LT_BUSY;
     auto const expected = source_.metadata().num_pieces();
     if (!capacity) {
         count = static_cast<uint32_t>(expected);
@@ -63,7 +70,7 @@ uint32_t Owner::capture(uint8_t* candidates, uint32_t capacity, uint32_t& count)
     Priorities actual;
     if (status.errc || status.handle != source_.handle()
         || status.pieces.size() != expected || !readback(actual)) return ITO_LT_FAILED;
-    if (!idle() || !selection_.confirmed()) return ITO_LT_BUSY;
+    if (!observable()) return ITO_LT_BUSY;
     observations_.health().filter(status.pieces);
     for (auto piece : status.pieces.range())
         candidates[static_cast<int>(piece)] = status.pieces[piece];

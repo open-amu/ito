@@ -94,6 +94,10 @@ impl<W: ManagedWrite> Attachment<W> {
         }
     }
 
+    pub(super) fn selected(&self) -> bool {
+        matches!(self, Self::Ready(live) if live.has_selection())
+    }
+
     pub(super) fn retire(self) -> Result<usize> {
         match self {
             Self::Discovery {

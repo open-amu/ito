@@ -35,6 +35,13 @@ inline void cancelled_disk_work_cannot_complete_a_replacement_read()
                && std::chrono::steady_clock::now() < until, "no async read issued");
         std::this_thread::yield();
     }
+    // Hold a real disk request across both passes of a running checkpoint.
+    // A read backlog must not suppress a stable, independently held piece.
+    uint32_t count = 0;
+    uint8_t owned = 0;
+    verify(ito_lt_torrent_capture(current, nullptr, 0, &count) == ITO_LT_OK && count == 1
+           && ito_lt_torrent_capture(current, &owned, 1, &count) == ITO_LT_OK && owned == 1
+           && poll(1) == ITO_LT_OK && !length, "running capture blocked or consumed an active read");
     verify(held.kind == ITO_LT_READ && request(1, 2) == ITO_LT_OK
            && ito_lt_torrent_cancel_read(current, 1) == ITO_LT_OK
            && poll(1) == ITO_LT_STALE && request(2, 1) == ITO_LT_BUSY,

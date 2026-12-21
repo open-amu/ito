@@ -133,7 +133,13 @@ impl<W: ManagedWrite> ManagedDriver<W> for Libtorrent<W> {
                 && manifest.artifacts.len() == writer.base_count()
                 && edges.next().is_none()
         });
-        self.call(move |owner| owner.lifetime.bind(attempt, download, index, writer))
-            .unwrap_or(CreateEvidence::OutcomeUnknown(attempt))
+        self.call(move |owner| {
+            let evidence = owner.lifetime.bind(attempt, download, index, writer);
+            if let CreateEvidence::Bound(binding) = evidence {
+                owner.shutdown.bind(binding);
+            }
+            evidence
+        })
+        .unwrap_or(CreateEvidence::OutcomeUnknown(attempt))
     }
 }

@@ -1,0 +1,119 @@
+//! One-way gate shared by the host and owner. The host never waits for a
+//! native operation. No lock is held across a native or descriptor call.
+
+use ito_domain::Binding;
+use ito_ports::store::{History, StoreFailure};
+use std::sync::{Mutex, OnceLock, TryLockError};
+
+#[derive(Clone, Copy)]
+pub(super) enum Phase {
+    Open,
+    Requested,
+    Pausing,
+    Paused,
+    Flushed,
+    Closing,
+    Closed,
+    Failed(StoreFailure),
+}
+
+pub(in crate::backend) struct Fence {
+    history: History,
+    binding: OnceLock<Binding>,
+    phase: Mutex<Phase>,
+}
+
+impl Fence {
+    pub(in crate::backend) fn new(history: History) -> Self {
+        Self {
+            history,
+            binding: OnceLock::new(),
+            phase: Mutex::new(Phase::Open),
+        }
+    }
+
+    pub(in crate::backend) fn bind(&self, binding: Binding) {
+        // A driver instance owns one execution for its whole lifetime.
+        let _ = self.binding.set(binding);
+    }
+
+    pub(super) fn authorize(&self, history: History, binding: Binding) -> Result<(), StoreFailure> {
+        if self.history != history {
+            return Err(StoreFailure::WrongEpoch);
+        }
+        if self.binding.get() != Some(&binding) {
+            return Err(StoreFailure::Unauthorized);
+        }
+        Ok(())
+    }
+
+    /// Return true only after the owner has observed the native fence.
+    pub(super) fn signal(&self) -> Result<bool, StoreFailure> {
+        let mut phase = match self.phase.try_lock() {
+            Ok(phase) => phase,
+            Err(TryLockError::WouldBlock) => return Ok(false),
+            Err(TryLockError::Poisoned(_)) => return Err(StoreFailure::Closed),
+        };
+        match *phase {
+            Phase::Open => {
+                *phase = Phase::Requested;
+                Ok(false)
+            }
+            Phase::Requested | Phase::Pausing => Ok(false),
+            Phase::Paused | Phase::Flushed | Phase::Closing | Phase::Closed => Ok(true),
+            Phase::Failed(error) => Err(error),
+        }
+    }
+
+    pub(super) fn close(&self) -> Result<bool, StoreFailure> {
+        let mut phase = self.phase.lock().map_err(|_| StoreFailure::Closed)?;
+        match *phase {
+            Phase::Flushed => {
+                *phase = Phase::Closing;
+                Ok(false)
+            }
+            Phase::Closing => Ok(false),
+            Phase::Closed => Ok(true),
+            Phase::Failed(error) => Err(error),
+            Phase::Open | Phase::Requested | Phase::Pausing | Phase::Paused => {
+                Err(StoreFailure::Busy)
+            }
+        }
+    }
+
+    pub(super) fn phase(&self) -> Phase {
+        self.phase
+            .lock()
+            .map_or(Phase::Failed(StoreFailure::Closed), |phase| *phase)
+    }
+
+    pub(super) fn publish(&self, phase: Phase) {
+        if let Ok(mut current) = self.phase.lock() {
+            *current = phase;
+        }
+    }
+
+    pub(in crate::backend) fn fenced(&self) -> bool {
+        !matches!(self.phase(), Phase::Open)
+    }
+
+    /// A flush started before the host's pause cannot authorize retirement.
+    pub(in crate::backend) fn check_capture(&self, flush: bool) -> Result<bool, StoreFailure> {
+        match self.phase() {
+            Phase::Open => Ok(false),
+            Phase::Requested | Phase::Pausing => Err(StoreFailure::Busy),
+            Phase::Paused | Phase::Flushed if flush => Ok(true),
+            Phase::Paused | Phase::Flushed => Err(StoreFailure::StalePlan),
+            Phase::Closing | Phase::Closed => Err(StoreFailure::Closed),
+            Phase::Failed(error) => Err(error),
+        }
+    }
+
+    pub(in crate::backend) fn flushed(&self) {
+        if let Ok(mut phase) = self.phase.lock()
+            && matches!(*phase, Phase::Paused)
+        {
+            *phase = Phase::Flushed;
+        }
+    }
+}
