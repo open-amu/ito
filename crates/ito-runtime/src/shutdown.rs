@@ -18,6 +18,9 @@ use crate::scheduler::Scheduler;
 pub enum ShutdownState {
     /// Final watermark committed and ownership released.
     Clean,
+    /// A managed driver or file guard is not ready. Reuse this coordinator
+    /// on the next host turn, without treating this as a missed deadline.
+    Pending,
     /// Admissions remain sealed. Retain all resources for a retry or crash recovery.
     TimedOut,
 }

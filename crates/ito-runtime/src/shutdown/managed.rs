@@ -4,7 +4,7 @@
 mod admission;
 mod writer;
 
-use super::{Phase, ShutdownState};
+use super::ShutdownState;
 use crate::{
     Checkpoints, WorkerError,
     files::group_bytes,
@@ -34,8 +34,14 @@ pub struct ManagedShutdown<'a, S, R: ?Sized, F: FileRoot> {
     drivers: &'a R,
     clock: &'a dyn MonotonicClock,
     writers: Vec<Writer<'a, F>>,
-    budget: Option<ShutdownBudget>,
     phase: Phase,
+}
+
+enum Phase {
+    Open,
+    Draining,
+    Retiring(ShutdownBudget),
+    Clean,
 }
 
 impl<
@@ -45,8 +51,8 @@ impl<
     F: FileRoot,
 > ManagedShutdown<'a, S, R, F>
 {
-    /// Make one cooperative pass. TimedOut also covers a pending asynchronous
-    /// pause or close. Retry with backoff on the same coordinator. Sessions
+    /// Make one cooperative pass. Pending indicates an asynchronous pause,
+    /// close or drain. Retry with backoff on the same coordinator. Sessions
     /// that already closed are never asked to sample or close again.
     pub fn close(&mut self, timeout: Duration) -> Result<ShutdownState, WorkerError> {
         let deadline = Instant::now()
@@ -65,21 +71,38 @@ impl<
                 self.scheduler.seal()?;
                 self.phase = Phase::Draining;
             }
-            Phase::Draining => {}
+            Phase::Draining | Phase::Retiring(_) => {}
         }
         // Signal all sessions before waiting for any one of them.
         let mut ready = true;
+        let mut failure = None;
         for writer in &mut self.writers {
-            ready &= writer.pause(self.drivers, self.history)?;
+            match writer.pause(self.drivers, self.history) {
+                Ok(done) => ready &= done,
+                Err(error) => {
+                    failure.get_or_insert(error);
+                }
+            }
         }
-        if !ready || !self.scheduler.drain(remaining())? || remaining().is_zero() {
+        if let Some(error) = failure {
+            return Err(error);
+        }
+        if remaining().is_zero() {
             return Ok(ShutdownState::TimedOut);
         }
-        if self.budget.is_none() {
-            self.check_groups()?;
-            self.budget = Some(self.reserve()?);
+        if !ready {
+            return Ok(ShutdownState::Pending);
         }
-        let budget = self.budget.as_ref().ok_or(StoreFailure::InvalidPlan)?;
+        if !self.scheduler.drain(remaining())? || remaining().is_zero() {
+            return Ok(ShutdownState::TimedOut);
+        }
+        if matches!(self.phase, Phase::Draining) {
+            self.check_groups()?;
+            self.phase = Phase::Retiring(self.reserve()?);
+        }
+        let Phase::Retiring(budget) = &self.phase else {
+            return Err(StoreFailure::InvalidPlan.into());
+        };
         let worker = Checkpoints::new(
             self.store,
             self.history,
@@ -97,8 +120,11 @@ impl<
                 Err(error) => return Err(error),
             }
         }
-        if !ready || remaining().is_zero() {
+        if remaining().is_zero() {
             return Ok(ShutdownState::TimedOut);
+        }
+        if !ready {
+            return Ok(ShutdownState::Pending);
         }
         let proofs = self
             .writers
@@ -113,14 +139,17 @@ impl<
         }
         drop(proofs);
         self.writers.clear();
-        self.budget = None;
         self.phase = Phase::Clean;
         Ok(ShutdownState::Clean)
     }
 
     fn reserve(&self) -> Result<ShutdownBudget, WorkerError> {
         // Include retained guards, proof references, and the writer's copy.
-        let mut bytes = 0usize;
+        let mut bytes = self
+            .writers
+            .capacity()
+            .checked_mul(size_of::<Writer<'_, F>>())
+            .ok_or(StoreFailure::OutOfRange)?;
         for writer in &self.writers {
             let count = self
                 .store
@@ -128,9 +157,7 @@ impl<
             let group = group_bytes(count)?;
             bytes = bytes
                 .checked_add(group)
-                .and_then(|n| {
-                    n.checked_add(size_of::<Writer<'_, F>>() + 3 * size_of::<ShutdownProof<'_>>())
-                })
+                .and_then(|n| n.checked_add(3 * size_of::<ShutdownProof<'_>>()))
                 .ok_or(StoreFailure::OutOfRange)?;
         }
         Ok(self.scheduler.shutdown_budget(bytes)?)

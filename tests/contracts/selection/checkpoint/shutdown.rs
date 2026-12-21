@@ -38,7 +38,7 @@ fn an_async_halt_flushes_both_writers_and_retries_only_the_one_still_closing() {
         Err(WorkerError::Storage(StoreFailure::Closed))
     );
     sessions.closing.set(true);
-    assert_eq!(shutdown.close(WAIT), Ok(ShutdownState::TimedOut));
+    assert_eq!(shutdown.close(WAIT), Ok(ShutdownState::Pending));
     assert!(!marker(&t).0);
     let partial = h
         .store
@@ -86,9 +86,9 @@ fn an_unclosed_handle_keeps_the_profile_dirty_despite_a_valid_driver_statement()
     let mut shutdown = h
         .managed_shutdown(&sessions, &t.root, &[t.binding])
         .expect("coordinator");
-    assert_eq!(shutdown.close(WAIT), Ok(ShutdownState::TimedOut));
+    assert_eq!(shutdown.close(WAIT), Ok(ShutdownState::Pending));
     assert!(!marker(&t).0);
-    assert_eq!(shutdown.close(WAIT), Ok(ShutdownState::TimedOut));
+    assert_eq!(shutdown.close(WAIT), Ok(ShutdownState::Pending));
     assert_eq!(sessions.calls.borrow().len(), 3);
     t.driver.retire();
     assert_eq!(shutdown.close(WAIT), Ok(ShutdownState::Clean));
@@ -228,7 +228,7 @@ fn a_corrupt_final_sample_cannot_be_acknowledged_using_the_previous_valid_copy()
     let mut shutdown = h
         .managed_shutdown(&sessions, &t.root, &[t.binding])
         .expect("coordinator");
-    assert_eq!(shutdown.close(WAIT), Ok(ShutdownState::TimedOut));
+    assert_eq!(shutdown.close(WAIT), Ok(ShutdownState::Pending));
     let db = rusqlite::Connection::open(t.db.path()).expect("inject damage");
     assert_eq!(
         db.execute(
@@ -267,4 +267,47 @@ fn a_writer_before_selection_needs_the_base_lock_but_cannot_manufacture_a_sample
     );
     assert_eq!(before.checkpoint_serial(), None);
     next.close();
+}
+
+#[test]
+fn a_halt_failure_does_not_skip_an_independent_root_or_repeat_its_pause() {
+    use ito_runtime::{ElapsedClock, shutdown::ManagedShutdown};
+    let t = installed();
+    let h = &t.host;
+    let dir = tempfile::tempdir().expect("other volume root");
+    let root = Root::register(dir.path(), h.history.profile).expect("register");
+    let (second, other) = budget::task_on_root(&t, &root);
+    let sessions = Sessions::new(&t, Some((&second, other)));
+    sessions.pause_error.set(Some(StoreFailure::Unavailable));
+    let clock = ElapsedClock::default();
+    let mut shutdown = ManagedShutdown::with_roots(
+        h.store.as_ref(),
+        h.history,
+        &h.scheduler,
+        &sessions,
+        &clock,
+        [(t.binding, &t.root), (other, &root)],
+    )
+    .expect("two registered roots");
+    assert_eq!(
+        shutdown.close(WAIT),
+        Err(WorkerError::Storage(StoreFailure::Unavailable))
+    );
+    assert_eq!(
+        &*sessions.calls.borrow(),
+        &[(t.binding, "pause"), (other, "pause")]
+    );
+    assert!(!marker(&t).0);
+    assert_eq!(shutdown.close(WAIT), Ok(ShutdownState::Clean));
+    assert_eq!(
+        sessions
+            .calls
+            .borrow()
+            .iter()
+            .filter(|call| **call == (other, "pause"))
+            .count(),
+        1
+    );
+    assert_eq!(t.counts(), (2, 2, 2, 2));
+    assert!(marker(&t).0);
 }

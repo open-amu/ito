@@ -16,6 +16,7 @@ pub(super) struct Sessions<'a> {
     format: DriverFormat,
     pub(super) calls: RefCell<Vec<(Binding, &'static str)>>,
     pub(super) pending: Cell<bool>,
+    pub(super) pause_error: Cell<Option<StoreFailure>>,
     pub(super) closing: Cell<bool>,
     pub(super) held: Cell<bool>,
     pub(super) mismatch: Cell<bool>,
@@ -30,6 +31,7 @@ impl<'a> Sessions<'a> {
             format: DriverFormat::new("test/1").expect("format"),
             calls: RefCell::default(),
             pending: Cell::default(),
+            pause_error: Cell::default(),
             closing: Cell::default(),
             held: Cell::default(),
             mismatch: Cell::default(),
@@ -60,6 +62,9 @@ impl DriverSession for Sessions<'_> {
 impl ShutdownDriver for Sessions<'_> {
     fn pause_for_shutdown(&self, h: History, b: Binding) -> Result<bool, StoreFailure> {
         self.record(h, b, "pause");
+        if let Some(error) = self.pause_error.take() {
+            return Err(error);
+        }
         Ok(!self.pending.take())
     }
     fn close_writer(

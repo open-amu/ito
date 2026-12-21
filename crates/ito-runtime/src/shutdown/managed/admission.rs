@@ -45,7 +45,12 @@ impl<
     ) -> Result<Self, WorkerError> {
         let mut writers: Vec<Writer<'a, F>> = Vec::new();
         for (binding, root) in groups {
-            scheduler.check_writers(writers.len() + 1)?;
+            scheduler.check_writers(
+                writers
+                    .len()
+                    .checked_add(1)
+                    .ok_or(StoreFailure::OutOfRange)?,
+            )?;
             if root.profile() != history.profile {
                 return Err(StoreFailure::Unauthorized.into());
             }
@@ -61,7 +66,6 @@ impl<
             drivers,
             clock,
             writers,
-            budget: None,
             phase: Phase::Open,
         })
     }

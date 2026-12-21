@@ -4,17 +4,21 @@ use super::*;
 use ito_domain::SharingGoal;
 
 pub(super) fn another_task(trial: &Trial) -> (Driver, Binding) {
+    task_on_root(trial, &trial.root)
+}
+
+pub(super) fn task_on_root(trial: &Trial, root: &Root) -> (Driver, Binding) {
     let host = &trial.host;
     let client = trial.client;
     let first = host
-        .files(&trial.root)
+        .files(root)
         .create(client.create(4, 12, 13), &targets())
         .expect("second task");
     let lifetime = BindingId::new(11).expect("second writer");
     let driver = Driver::with_writer(host.session, lifetime);
     let attempt = host
         .delivery(&driver)
-        .dispatch_files(first.task, &trial.root)
+        .dispatch_files(first.task, root)
         .expect("second dispatch");
     let binding = Binding {
         attempt,
@@ -31,7 +35,7 @@ pub(super) fn another_task(trial: &Trial) -> (Driver, Binding) {
     };
     verify_selection(
         host,
-        &trial.root,
+        root,
         &driver,
         request,
         SelectionInput::new(binding, choice(&[file(7)])).expect("small selection"),
