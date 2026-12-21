@@ -77,6 +77,10 @@ void ManagedDisk::configure(lt::session_params& params)
 
 disk::ReadProof const& ManagedDisk::proof() const { return state_->proof(); }
 disk::Upload& ManagedDisk::upload() const { return state_->upload(); }
+std::shared_ptr<disk::JobBudget const> ManagedDisk::budget() const
+{
+    return {state_, &state_->budget()};
+}
 bool ManagedDisk::idle() const { return state_->idle(); }
 bool ManagedDisk::detached() const { return state_->detached(); }
 bool ManagedDisk::failed() const { return state_->failed(); }

@@ -1,6 +1,5 @@
-// The interface owns one bounded queue and one worker. Budget one maximum-sized
-// piece, its hash, eight playback reads and four fences. Uploads
-// carry a separate permit for each of 32 blocks. Abort revokes the outstanding
+// One worker drains the bounded queue. Upload buffers carry separate
+// permits through network delivery. Abort revokes the outstanding
 // ticket, returns all completions to the network thread and joins on close.
 #pragma once
 
@@ -14,7 +13,6 @@
 namespace ito::native::disk {
 using Complete = std::function<void(lt::storage_error const&)>;
 using Transfer = std::function<bool(Exchange&, Layout const&)>;
-enum class Work { read, write, hash, clear, flush, upload };
 struct Job {
     Work kind;
     Transfer transfer;

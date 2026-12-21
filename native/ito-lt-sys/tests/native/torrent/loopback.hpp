@@ -16,6 +16,8 @@ inline void a_single_outbound_tcp_peer_is_the_only_network_capability()
     for (uint16_t port : {0, 1, 65535}) {
         auto settings = ito::native::torrent::Loopback(port).settings(disk, 8);
         auto const& policy = settings.settings;
+        if (port) verify(ito::native::torrent::ReceiveLimits::matches(policy),
+                         "single peer escaped receive limits");
         verify(policy.get_int(sp::allowed_fast_set_size) == 0, "offered fast upload slots");
         verify(policy.get_str(sp::listen_interfaces).empty()
                && policy.get_str(sp::dht_bootstrap_nodes).empty(), "unexpected listener");

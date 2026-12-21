@@ -2,6 +2,8 @@
 // not strand the network thread behind its own outstanding callbacks.
 #pragma once
 
+#include <boost/asio/error.hpp>
+
 #include "fixture.hpp"
 #include <cerrno>
 
@@ -70,7 +72,8 @@ inline void close_and_detach_revoke_unanswered_tickets_and_retire_every_callback
             verify(error && !buffer && ++calls == 1, "read survived cancellation");
         });
         f.disk->async_write(f.storage, {last, 0, 9}, "last-nine", {}, [&](auto const& error) {
-            verify(error && ++calls == 2, "write survived cancellation");
+            verify(error.ec == boost::asio::error::operation_aborted && ++calls == 2,
+                   "cancelled write would trigger a picker failure");
         });
         f.disk->async_stop_torrent(f.storage, [&] { verify(++calls == 3, "lost stop callback"); });
         auto const ticket = path ? f.take(ITO_LT_READ, 0, block) : 1;
@@ -91,8 +94,7 @@ inline void close_and_detach_revoke_unanswered_tickets_and_retire_every_callback
 inline void queue_budget_counts_callbacks_and_preserves_fences()
 {
     Fixture f;
-    constexpr unsigned budget = (ITO_LT_MAX_PIECE + ITO_LT_MAX_READ_BYTES) / block
-        + ITO_LT_MAX_READ_REQUESTS;
+    constexpr unsigned budget = ITO_LT_MAX_READ_BYTES / block + ITO_LT_MAX_READ_REQUESTS - 1;
     unsigned returned = 0;
     for (unsigned i = 0; i < budget; ++i) {
         f.disk->async_read(f.storage, {first, 0, 1}, [&](auto, auto const& error) {
@@ -100,7 +102,7 @@ inline void queue_budget_counts_callbacks_and_preserves_fences()
             ++returned;
         });
     }
-    verify(!f.host.failed(), "queue rejected maximum piece");
+    verify(!f.host.failed(), "queue rejected maximum playback demand");
     auto const ticket = f.take(ITO_LT_READ, 0, 1);
     bool rejected = false;
     f.disk->async_read(f.storage, {first, 0, 1}, [&](auto, auto const& error) {
@@ -113,14 +115,14 @@ inline void queue_budget_counts_callbacks_and_preserves_fences()
     verify(f.host.complete(ticket, 1, f.data.data(), 1) == ITO_LT_STALE, "revoked reply accepted");
     Fixture fences;
     unsigned flushed = 0;
-    for (unsigned i = 0; i < budget + 4; ++i)
+    for (unsigned i = 0; i < 4; ++i)
         fences.disk->async_stop_torrent(fences.storage, [&] { ++flushed; });
     verify(!fences.host.failed(), "reserved fence slots missing");
     fences.disk->async_stop_torrent(fences.storage, [&] { ++flushed; });
     verify(fences.host.failed(), "fence capacity silently exceeded");
     fences.disk->abort(false);
     fences.network.run();
-    verify(flushed == budget + 5 && fences.host.idle(), "lost a fence completion");
+    verify(flushed == 5 && fences.host.idle(), "lost a fence completion");
 }
 
 }

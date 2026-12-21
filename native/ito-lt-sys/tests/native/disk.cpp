@@ -4,6 +4,8 @@
 #include "disk/lifecycle.hpp"
 #include "disk/admission.hpp"
 #include "disk/backpressure.hpp"
+#include "disk/budget.hpp"
+#include "disk/burst.hpp"
 #include "disk/layout.hpp"
 #include "disk/upload.hpp"
 #include "disk/upload_cache.hpp"
@@ -109,6 +111,10 @@ int main() try
     pause_flushes_and_preserves_the_storage_for_later_clears();
     a_failed_clear_never_publishes_a_retry_credential();
     close_and_detach_revoke_unanswered_tickets_and_retire_every_callback();
+    eight_full_peer_buffers_can_finish_four_maximum_pieces_during_playback();
+    a_hash_mismatch_per_block_preserves_every_clear_and_allows_retry();
+    each_job_class_has_its_own_last_credit();
+    a_direct_excess_write_cancels_without_clearing_or_retiring_the_disk();
     queue_budget_counts_callbacks_and_preserves_fences();
     the_ninth_queued_write_throttles_and_wakes_exactly_once();
     throttle_subscriptions_do_not_retain_peers_or_wake_a_retired_session();

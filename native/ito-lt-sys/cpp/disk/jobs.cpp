@@ -1,16 +1,11 @@
 // Never wait for host I/O on the network thread. The guard keeps it alive
 // until every accepted job, including a cancelled job, has posted a result.
 #include "jobs.hpp"
+#include <boost/asio/error.hpp>
 #include <cerrno>
 
 namespace ito::native::disk {
 namespace {
-// One complete add_piece plus hash may coexist with every requested
-// read. At most seven extra blocks round up eight partial final blocks.
-constexpr unsigned read_jobs = ITO_LT_MAX_READ_BYTES / ITO_LT_BLOCK + ITO_LT_MAX_READ_REQUESTS - 1;
-constexpr unsigned data_jobs = ITO_LT_MAX_PIECE / ITO_LT_BLOCK + 1 + read_jobs;
-constexpr unsigned fence_jobs = 4;
-
 bool download(Work kind)
 {
     return kind == Work::write || kind == Work::hash;
@@ -25,6 +20,8 @@ lt::storage_error failure(int code, Work kind)
 {
     auto const operation = (kind == Work::read || kind == Work::hash) ? lt::operation_t::file_read
                                              : lt::operation_t::file_write;
+    // The picker compares the category as well as the numeric value.
+    if (code == ECANCELED) return lt::storage_error(boost::asio::error::operation_aborted, operation);
     return lt::storage_error(lt::error_code(code, lt::generic_category()), operation);
 }
 }
@@ -37,7 +34,8 @@ Jobs::~Jobs() { abort(true); }
 
 bool Jobs::submit(lt::storage_index_t storage, Job job)
 {
-    bool const upload = job.kind == Work::upload;
+    auto const kind = job.kind;
+    bool const upload = kind == Work::upload;
     bool const data = foreground(job.kind) || upload;
     bool throttle = false;
     int reason = 0;
@@ -47,20 +45,19 @@ bool Jobs::submit(lt::storage_index_t storage, Job job)
         if (aborting_ || state_->cancelled()) reason = ECANCELED;
         else if (state_->failed()) reason = EIO;
         else if (!state_->attached(storage) || (data && !state_->checked())) reason = EACCES;
-        else if (!upload && !state_->begin(data_jobs + (data ? 0 : fence_jobs))) reason = ENOBUFS;
-        else {
+        else if (!upload && !state_->begin(kind)) {
+            // ReceiveGate intercepts full peer queues before the picker.
+            // A direct excess write still owes its caller a cancellation.
+            reason = kind == Work::write ? ECANCELED : ENOBUFS;
+        } else {
             bool const transfer = download(job.kind);
             throttle = observer && pressure_->blocked();
             try {
-                if (throttle && !pressure_->subscribe(observer, data_jobs)) {
-                    state_->finish(false);
-                    reason = ENOBUFS;
-                } else {
-                    enqueue(std::move(job));
-                    if (transfer) pressure_->accepted();
-                }
+                if (throttle) throttle = pressure_->subscribe(observer, JobBudget::writes);
+                enqueue(std::move(job));
+                if (transfer) pressure_->accepted();
             } catch (...) {
-                if (!upload) state_->finish(false);
+                if (!upload) state_->finish(kind, false);
                 throw;
             }
         }
@@ -142,12 +139,12 @@ void Jobs::perform(Job job)
     } catch (...) {
         error = failure(EIO, job.kind);
     }
-    if (job.kind != Work::upload && error && error.ec.value() != ECANCELED) state_->fail();
+    if (job.kind != Work::upload && error && error.ec != boost::asio::error::operation_aborted) state_->fail();
     lt::post(context_, [state = state_, error, kind = job.kind,
                         done = std::move(job.complete), pressure = pressure_] {
         done(error);
         if (download(kind)) pressure->completed(state->cancelled() || state->failed());
-        if (kind != Work::upload) state->finish(!error && kind == Work::clear);
+        if (kind != Work::upload) state->finish(kind, !error && kind == Work::clear);
     });
 }
 }

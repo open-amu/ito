@@ -24,7 +24,8 @@ public:
         return known() && index < static_cast<uint32_t>(metadata_->num_pieces());
     }
 
-    uint32_t add(lt::session& backend, Loopback const& network, bool magnet,
+    uint32_t add(lt::session& backend, Loopback const& network, ManagedDisk const& disk,
+                 bool magnet,
                  uint8_t const* data, uint32_t length)
     {
         if (loaded() || network.enabled() != magnet) return ITO_LT_INVALID;
@@ -41,6 +42,10 @@ public:
         network.configure(params);
         if (magnet) {
             params.info_hashes = requested_;
+            params.extensions.emplace_back([budget = disk.budget()](lt::torrent_handle const&,
+                                                                    lt::client_data_t) {
+                return std::make_shared<ReceiveGate>(budget);
+            });
             params.extensions.push_back(lt::create_ut_metadata_plugin);
         }
         lt::error_code error;

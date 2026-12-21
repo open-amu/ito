@@ -2,7 +2,9 @@
 // encrypted swarm grants a listener and an independent upload budget.
 #pragma once
 
+#include "receive.hpp"
 #include "../session/offline.hpp"
+#include <stdexcept>
 #include "../disk/disk.hpp"
 #include <libtorrent/add_torrent_params.hpp>
 #include <libtorrent/extensions/ut_metadata.hpp>
@@ -50,6 +52,7 @@ public:
         params.settings.set_int(sp::allowed_fast_set_size, 0);
         params.settings.set_int(sp::alert_mask, cat::error | cat::storage | cat::status);
         if (enabled()) {
+            ReceiveLimits::apply(params.settings);
             // Metadata peers are never allowed to expand the allowlist.
             auto const policy = swarm() ? sp::pe_forced : sp::pe_disabled;
             params.settings.set_int(sp::in_enc_policy, policy);
@@ -59,7 +62,6 @@ public:
                 params.settings.set_str(sp::listen_interfaces, "127.0.0.1:0");
                 params.settings.set_bool(sp::enable_incoming_tcp, true);
                 params.settings.set_bool(sp::allow_multiple_connections_per_ip, true);
-                params.settings.set_int(sp::connections_limit, 16);
                 params.settings.set_int(sp::max_allowed_in_request_queue, ITO_LT_UPLOAD_JOBS);
                 params.settings.set_int(sp::send_buffer_watermark, 2 * ITO_LT_BLOCK);
                 params.settings.set_int(sp::send_buffer_low_watermark, ITO_LT_BLOCK);
@@ -90,15 +92,18 @@ public:
     void restrict_ports(lt::session& backend) const
     {
         if (!enabled()) return;
-        if (swarm()) {
-            // Use the ordinary global class, not the privileged local
-            // peer class. Per-torrent limits apply in addition to this.
-            lt::ip_filter classes;
-            auto const local = lt::make_address("127.0.0.1");
-            classes.add_rule(local, local, 1u << static_cast<uint32_t>(lt::session::global_peer_class_id));
-            backend.set_peer_class_filter(classes);
-        }
+        // Apply the ordinary connection factor even on loopback.
+        lt::ip_filter classes;
+        auto const local = lt::make_address("127.0.0.1");
+        auto const global = lt::session::global_peer_class_id;
+        auto const mask = 1u << static_cast<uint32_t>(global);
+        classes.add_rule(local, local, mask);
+        backend.set_peer_class_filter(classes);
         backend.set_port_filter(permitted_ports());
+        if (!ReceiveLimits::matches(backend.get_settings())
+            || backend.get_peer_class_filter().access(local) != mask
+            || backend.get_peer_class(global).connection_limit_factor != 100)
+            throw std::runtime_error("unverified peer receive limits");
     }
 
     void connect(lt::torrent_handle const& handle) const

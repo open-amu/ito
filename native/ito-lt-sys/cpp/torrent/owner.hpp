@@ -66,12 +66,12 @@ public:
 
     uint32_t load(uint8_t const* data, uint32_t length)
     {
-        return source_.add(backend_, network_, false, data, length);
+        return source_.add(backend_, network_, disk_, false, data, length);
     }
 
     uint32_t magnet(uint8_t const* data, uint32_t length)
     {
-        return source_.add(backend_, network_, true, data, length);
+        return source_.add(backend_, network_, disk_, true, data, length);
     }
 
     uint32_t inspect(ito_lt_snapshot& snapshot, ito_lt_file* files, uint32_t capacity)

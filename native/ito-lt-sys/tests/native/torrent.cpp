@@ -4,6 +4,7 @@
 #include "torrent/checkpoint_peer.hpp"
 #include "torrent/playback.hpp"
 #include "torrent/read_health.hpp"
+#include "torrent/receive.hpp"
 #include "torrent/loopback.hpp"
 #include "torrent/upload.hpp"
 #include "torrent/swarm.hpp"
@@ -198,6 +199,7 @@ try {
     verify(ito_lt_abi_version() == 9 && ito_lt_library_version() == 20016, "native handshake");
     validate_inputs();
     controlled_peers_cannot_expand_the_network();
+    saturated_receive_returns_the_block_to_the_surviving_peer();
     peer_admission_and_observations_are_bounded();
     only_complete_selected_pieces_can_be_shared();
     capture_requires_exact_disjoint_outputs_and_a_live_generation();

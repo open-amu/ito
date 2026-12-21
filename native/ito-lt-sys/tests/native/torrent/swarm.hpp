@@ -22,6 +22,8 @@ inline void controlled_peers_cannot_expand_the_network()
            && policy.get_bool(sp::enable_incoming_tcp) && policy.get_bool(sp::enable_outgoing_tcp)
            && policy.get_bool(sp::allow_multiple_connections_per_ip)
            && policy.get_int(sp::connections_limit) == 16
+           && policy.get_int(sp::connections_slack) == 0
+           && policy.get_int(sp::max_peer_recv_buffer_size) == 512 * 1024
            && policy.get_int(sp::max_allowed_in_request_queue) == ITO_LT_UPLOAD_JOBS
            && policy.get_int(sp::allowed_fast_set_size) == 0, "unbounded swarm");
     verify(policy.get_int(sp::in_enc_policy) == sp::pe_forced
@@ -35,6 +37,21 @@ inline void controlled_peers_cannot_expand_the_network()
                "unexpected peer allowed");
     lt::session backend(std::move(settings));
     network.restrict_ports(backend);
+    for (auto key : {sp::connections_limit, sp::connections_slack, sp::max_peer_recv_buffer_size}) {
+        lt::settings_pack drift;
+        drift.set_int(key, backend.get_settings().get_int(key) + 1);
+        backend.apply_settings(drift);
+        bool refused = false;
+        try {
+            network.restrict_ports(backend);
+        } catch (std::runtime_error const&) {
+            refused = true;
+        }
+        verify(refused, "mismatched live receive limit accepted");
+        ito::native::torrent::ReceiveLimits::apply(drift);
+        backend.apply_settings(drift);
+        network.restrict_ports(backend);
+    }
     auto const local = lt::make_address("127.0.0.1");
     verify(backend.get_peer_class_filter().access(local) == 1u, "privileged local peer");
     auto const ports = network.permitted_ports();
