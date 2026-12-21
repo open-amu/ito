@@ -75,6 +75,7 @@ fn every_pair_of_known_and_unknown_goals_has_a_deterministic_decision() {
                 (Unknown, Stop) | (Stop, Unknown) => (Stop, Unknown),
                 (Unknown, Continue) | (Continue, Unknown) => (Unknown, Continue),
                 (Unknown, Unknown) => (Unknown, Unknown),
+                (HoldForRatio, _) | (_, HoldForRatio) => unreachable!("absolute goals"),
             };
             assert_eq!(any.evaluate(&stats, None), either);
             assert_eq!(all.evaluate(&stats, None), both);

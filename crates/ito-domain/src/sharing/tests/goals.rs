@@ -34,7 +34,7 @@ fn a_confirmed_restart_credits_only_new_bytes_towards_three_halves() {
     assert_eq!(unclean.downloaded_bytes(), 4 * GIB);
     assert_eq!(unclean.active_ms(), 25);
     assert!(!unclean.is_complete());
-    assert_eq!(goal.evaluate(&unclean, None), Unknown);
+    assert_eq!(goal.evaluate(&unclean, None), HoldForRatio);
     assert_eq!(unclean.ratio(), None);
 }
 
@@ -213,4 +213,78 @@ fn a_missing_priority_acknowledgement_leaves_only_completion_undecided() {
             all
         );
     }
+}
+
+#[test]
+fn ratio_gaps_suspend_automatic_sharing_without_masking_a_met_alternative() {
+    let ratio = Ratio {
+        uploaded: 1,
+        downloaded: 1,
+    };
+    let stats = initial()
+        .observe(sample(1, 1, 10, 9), ActiveSince(0))
+        .expect("exact");
+    for gap in [
+        stats.restart_with_gap(sample(2, 2, 5, 5)).expect("crash"),
+        stats
+            .observe(sample(1, 2, 10, 5), Inactive)
+            .expect("upload reset"),
+        stats
+            .observe(sample(1, 2, 5, 9), Inactive)
+            .expect("download reset"),
+    ] {
+        let goal = SharingGoal::any(&[ratio]).expect("ratio");
+        assert_eq!(goal.evaluate(&gap, None), HoldForRatio);
+        let mut later = gap.last_sample().clone();
+        later.monotonic_ms += 1;
+        later.uploaded_bytes += 100;
+        let after = gap.observe(later, ActiveSince(2)).expect("later counters");
+        assert_eq!(after.ratio(), None);
+        assert_eq!(
+            goal.evaluate(&after, Some(Completion::WantedOnly)),
+            HoldForRatio
+        );
+        for (condition, any) in [
+            (UploadedBytes(109), Stop),
+            (ActiveMillis(100), HoldForRatio),
+            (WantedComplete, HoldForRatio),
+        ] {
+            for terms in [[condition, ratio], [ratio, condition]] {
+                assert_eq!(
+                    SharingGoal::any(&terms)
+                        .expect("any")
+                        .evaluate(&after, None),
+                    any
+                );
+                assert_eq!(
+                    SharingGoal::all(&terms)
+                        .expect("all")
+                        .evaluate(&after, None),
+                    HoldForRatio
+                );
+            }
+        }
+        assert_eq!(SharingGoal::CONTINUOUS.evaluate(&after, None), Continue);
+        assert_eq!(SharingGoal::MANUAL_STOP.evaluate(&after, None), Stop);
+    }
+}
+
+#[test]
+fn zero_downloads_can_be_temporary_but_imported_content_needs_an_explicit_goal() {
+    let goal = SharingGoal::any(&[Ratio {
+        uploaded: 1,
+        downloaded: 1,
+    }])
+    .expect("ratio");
+    let stats = initial();
+    for completion in [None, Some(Completion::Incomplete)] {
+        assert_eq!(goal.evaluate(&stats, completion), Unknown);
+    }
+    for completion in [Completion::AllVerified, Completion::WantedOnly] {
+        assert_eq!(goal.evaluate(&stats, Some(completion)), HoldForRatio);
+    }
+    let after = stats
+        .observe(sample(1, 1, 5, 6), UnknownInterval)
+        .expect("clock gap");
+    assert_eq!(goal.evaluate(&after, None), Stop);
 }

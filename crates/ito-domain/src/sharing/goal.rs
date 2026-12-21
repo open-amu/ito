@@ -3,7 +3,7 @@
 
 use alloc::sync::Arc;
 
-use super::{SharingStats, measurement::Measurement};
+use super::{SharingStats, conditions::canonical, measurement::Measurement};
 use crate::{Completion, DomainError};
 
 /// Requested thresholds. A goal validates all operands together before use.
@@ -32,11 +32,14 @@ pub enum SharingDecision {
     Continue,
     /// The goal requests a stop. Retain the files.
     Stop,
-    /// Do not infer success. Obtain missing evidence or change the goal.
+    /// Suspend automatic sharing until reliable history or a different goal
+    /// is available. Never claim success or automatically resume on a timer.
+    HoldForRatio,
+    /// Evidence is pending. Do not infer success. Re-evaluate on progress.
     Unknown,
 }
 
-use SharingDecision::{Continue, Stop, Unknown};
+use SharingDecision::{Continue, HoldForRatio, Stop, Unknown};
 
 /// Validated policy with at most one threshold per independent quantity.
 ///
@@ -87,61 +90,34 @@ impl SharingGoal {
         stats: &SharingStats,
         completion: Option<Completion>,
     ) -> SharingDecision {
-        let (conditions, decisive, otherwise) = match &self.0 {
-            Policy::ManualStop => return Stop,
-            Policy::Continuous => return Continue,
-            Policy::Any(conditions) => (conditions, Stop, Continue),
-            Policy::All(conditions) => (conditions, Continue, Stop),
-        };
-        let mut result = otherwise;
-        for condition in conditions.iter() {
-            let decision = condition.evaluate(stats, completion);
-            if decision == decisive {
-                return decisive;
-            }
-            if decision == Unknown {
-                result = Unknown;
-            }
-        }
-        result
-    }
-}
-
-fn canonical(input: &[SharingCondition]) -> Result<Arc<[SharingCondition]>, DomainError> {
-    use SharingCondition::*;
-    if input.is_empty() {
-        return Err(DomainError::InvalidSharingGoal);
-    }
-    let mut slots = [None; 4];
-    for &condition in input {
-        let (slot, value) = match condition {
-            WantedComplete => (0, condition),
-            UploadedBytes(n) if n > 0 => (1, condition),
-            ActiveMillis(n) if n > 0 => (2, condition),
-            Ratio {
-                uploaded,
-                downloaded,
-            } if uploaded > 0 && downloaded > 0 => {
-                let mut a = uploaded;
-                let mut b = downloaded;
-                while b != 0 {
-                    (a, b) = (b, a % b);
-                }
-                (
-                    3,
-                    Ratio {
-                        uploaded: uploaded / a,
-                        downloaded: downloaded / a,
-                    },
-                )
-            }
-            _ => return Err(DomainError::InvalidSharingGoal),
-        };
-        if slots[slot].replace(value).is_some() {
-            return Err(DomainError::InvalidSharingGoal);
+        let decide = |term: &SharingCondition| term.evaluate(stats, completion);
+        match &self.0 {
+            Policy::ManualStop => Stop,
+            Policy::Continuous => Continue,
+            // A met alternative can conclude the policy even without a usable ratio.
+            Policy::Any(terms) => terms
+                .iter()
+                .map(decide)
+                .max_by_key(|item| match item {
+                    Stop => 3,
+                    HoldForRatio => 2,
+                    Unknown => 1,
+                    Continue => 0,
+                })
+                .unwrap_or(Unknown),
+            // Other unmet requirements must never mask an unusable ratio.
+            Policy::All(terms) => terms
+                .iter()
+                .map(decide)
+                .max_by_key(|item| match item {
+                    HoldForRatio => 3,
+                    Continue => 2,
+                    Unknown => 1,
+                    Stop => 0,
+                })
+                .unwrap_or(Unknown),
         }
     }
-    Ok(slots.into_iter().flatten().collect())
 }
 
 impl SharingCondition {
@@ -158,6 +134,13 @@ impl SharingCondition {
                 downloaded,
             } => {
                 let Some((sent, received)) = stats.ratio() else {
+                    // A clock gap alone does not affect the byte counters.
+                    if !stats.upload.is_complete()
+                        || !stats.download.is_complete()
+                        || completion.is_some_and(Completion::wanted_complete)
+                    {
+                        return HoldForRatio;
+                    }
                     return Unknown;
                 };
                 // Each product of two u64 operands fits in u128 exactly.

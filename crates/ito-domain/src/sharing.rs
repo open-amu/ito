@@ -1,6 +1,7 @@
 //! A task counts only deltas witnessed on the same binding. The caller supplies
 //! monotonic readings and evidence of eligibility throughout each interval.
 
+mod conditions;
 mod goal;
 mod measurement;
 
