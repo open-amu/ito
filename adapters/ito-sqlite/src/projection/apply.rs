@@ -92,9 +92,10 @@ fn dispatch(db: &Connection, attempt: CreateAttempt, revision: Revision) -> Resu
     let delivery = number(attempt.number.get())?;
     required(db.execute(
         "INSERT INTO attempts (execution_id, attempt, effect_id, generation, instance_id, instance_epoch,
-                               ordinal, dispatch_revision, dispatch_control_version)
+                               ordinal, dispatch_revision, dispatch_control_version, restart_intent)
          SELECT x.execution_id, ?2, o.effect_id, x.generation, x.instance_id, x.instance_epoch,
-                COALESCE(a.ordinal, 0) + 1, ?3, t.control_version
+                COALESCE(a.ordinal, 0) + 1, ?3, t.control_version,
+                CASE WHEN x.generation>1 THEN t.desired END
          FROM executions x JOIN tasks t USING (task_id) JOIN outbox o USING (execution_id)
          LEFT JOIN attempts a ON a.execution_id=x.execution_id AND a.attempt=o.last_attempt
          WHERE x.execution_id=?1 AND o.kind='create' AND o.state='ready'",

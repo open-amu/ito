@@ -24,14 +24,7 @@ impl CommitPlan {
     /// original restart edge and reacquire the complete physical group.
     pub fn retry_restart(task: &Task, original: &Checkpoint) -> Result<Self, DomainError> {
         let (next, attempt) = task.retry_restart()?;
-        let prior = original.binding().attempt.execution;
-        if prior.task != task.execution().task
-            || prior.generation.get().checked_add(1) != Some(task.execution().generation.get())
-            || task.latest_selection().map(|key| key.manifest_id)
-                != Some(original.selection().manifest_id())
-        {
-            return Err(DomainError::StaleExecution);
-        }
+        task.check_restart_source(original.binding(), original.selection().key())?;
         Ok(Self::update(
             task,
             next,
@@ -46,9 +39,10 @@ impl CommitPlan {
         checkpoint: &Checkpoint,
         attempt: CreateAttempt,
     ) -> Result<Self, DomainError> {
-        if task
-            .checkpoint_serial()
-            .is_none_or(|s| s.get() < checkpoint.serial().get())
+        if !task.rechecking()
+            && task
+                .checkpoint_serial()
+                .is_none_or(|s| s.get() < checkpoint.serial().get())
         {
             return Err(DomainError::StaleSample);
         }

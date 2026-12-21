@@ -49,6 +49,9 @@ impl Task {
         {
             return Ok(None);
         }
+        if self.rechecking() && self.writers.binding_paused(binding) != Some(true) {
+            return Err(DomainError::NotReady);
+        }
         let effective = match outcome {
             Outcome::Confirmed => Some(key.selection_version),
             Outcome::Rejected => head.confirmed(),

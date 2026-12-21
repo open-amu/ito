@@ -43,7 +43,7 @@ impl Task {
     /// Advance the projection for dispatch while preserving the control version.
     pub fn dispatch(&self, attempt: CreateAttempt) -> Result<Self, DomainError> {
         self.check_execution(attempt.execution)?;
-        if self.desired() != Desired::Run || self.is_frozen() {
+        if self.desired() != Desired::Run || self.is_frozen() || self.rechecking() {
             return Err(DomainError::NotReady);
         }
         self.with_writers(self.writers.dispatch(attempt.number)?)

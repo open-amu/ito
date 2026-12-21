@@ -1,5 +1,5 @@
 //! A checkpoint is meaningful only for the current confirmed selection
-//! and the exact writer that flushed it. Recheck both inside the commit.
+//! and the exact writer that observed it. Recheck both inside the commit.
 
 mod baseline;
 mod origin;
@@ -19,10 +19,11 @@ use ito_ports::{
     files::{Manifest, Payload, PayloadLease, PayloadRoot, WriteLease},
     store::{CommitPlan, History, StoreFailure, Write},
 };
-pub(crate) use restart::{handoff, inherit, manifest_id};
+pub(crate) use origin::rebuild;
+pub(crate) use restart::{handoff, inherit};
 use rusqlite::Connection;
 use scope::current;
-pub(crate) use validate::validate;
+pub(crate) use validate::{validate, validate_sources, verify_v8};
 
 struct Group {
     binding: Binding,
@@ -137,11 +138,7 @@ impl CheckpointStore for SqliteStore {
                 return Ok(scope::waiting(db, history, task)?.1);
             }
             let group = current(db, history, task)?;
-            let (source, serial) = origin::group(db, task, &group)?;
-            if source.payloads != group.payloads {
-                return Err(StoreError::StalePlan);
-            }
-            record::exact(db, history, task.download(), &source, serial)
+            origin::candidates(db, history, task, &group)
         })
         .map_err(Into::into)
     }
@@ -181,7 +178,11 @@ impl CheckpointStore for SqliteStore {
                         return Err(StoreError::StalePlan);
                     }
                     let group = current(db, history, task)?;
-                    let sealed = group.load(db, history, task)?;
+                    let sealed = if task.rechecking() {
+                        origin::candidates(db, history, task, &group)?
+                    } else {
+                        group.load(db, history, task)?
+                    };
                     (group, sealed)
                 };
                 if base != group.base || payloads != group.payloads {

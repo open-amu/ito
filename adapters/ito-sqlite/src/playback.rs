@@ -32,6 +32,7 @@ impl PlaybackStore for SqliteStore {
                 return Err(StoreError::RecoveryRequired);
             }
             if current.is_released()
+                || current.rechecking()
                 || current.desired() != Desired::Run
                 || current.selection() != Some(SelectionStatus::Confirmed(key))
                 || !matches!(current.creation(), Creation::Bound(..))

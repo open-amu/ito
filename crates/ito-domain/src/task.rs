@@ -71,7 +71,7 @@ pub struct Task {
     control_version: ControlVersion,
     revision: Revision,
     phase: Phase,
-    checkpoint: Option<crate::CheckpointSerial>,
+    checkpoint: checkpoint::State,
     writers: Writers,
     selection: Option<selection::Head>,
 }
@@ -92,7 +92,7 @@ impl Task {
             phase: Phase::Claimed(Desired::Run),
             writers: Writers::new(execution),
             selection: None,
-            checkpoint: None,
+            checkpoint: checkpoint::State::Empty,
         }
     }
 

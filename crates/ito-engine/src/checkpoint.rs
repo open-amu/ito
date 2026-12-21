@@ -111,7 +111,7 @@ pub fn sample(
     Ok(stats.observe(now, SharingInterval::Inactive)?)
 }
 
-/// Create the next flushed snapshot. Replaying an identical, still-current
+/// Create the next snapshot. Replaying an identical, still-current
 /// readback consumes neither a serial nor a revision.
 pub fn plan_checkpoint(
     task: &Task,
@@ -121,7 +121,7 @@ pub fn plan_checkpoint(
     previous: Option<&Checkpoint>,
 ) -> Result<Option<CommitPlan>, PlanError> {
     let binding = stats.last_sample().binding;
-    task.check_capture(binding, choice.key(), true)?;
+    task.check_checkpoint(binding, choice.key())?;
     if let Some(saved) = previous
         && Some(saved.serial()) == task.checkpoint_serial()
         && saved.binding() == binding

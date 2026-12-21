@@ -1,7 +1,7 @@
 //! Only live claims move. Historical receipts and mappings stay in place.
 
 use crate::{Result, StoreError, files, selection};
-use ito_domain::{BindingId, CheckpointSerial, ExecutionId, ManifestId, Task};
+use ito_domain::{BindingId, CheckpointSerial, ExecutionId, Task};
 use ito_ports::store::History;
 use rusqlite::{Connection, OptionalExtension};
 
@@ -44,7 +44,7 @@ pub(crate) fn handoff(
         [fresh],
     )?)?;
     one(db.execute(
-        "UPDATE bindings SET active=0 WHERE execution_id=?1 AND active=1 AND paused=1",
+        "UPDATE bindings SET active=0 WHERE execution_id=?1 AND active=1",
         [old.get()],
     )?)?;
     one(db.execute(
@@ -63,14 +63,17 @@ pub(crate) fn handoff(
         ],
     )?)?;
     one(db.execute(
-        "INSERT INTO restarts(execution_id,origin,serial,manifest_id,selection_version)
-         VALUES (?1,?2,?3,?4,?5)",
-        [
+        "INSERT INTO restarts(execution_id,origin,serial,manifest_id,selection_version,checkpoint_execution)
+         VALUES (?1,?2,?3,?4,?5,
+             (SELECT coalesce(checkpoint_execution,origin) FROM restarts
+               WHERE execution_id=?2 AND ?6))",
+        rusqlite::params![
             fresh,
             old.get(),
             serial.get(),
             key.manifest_id.get(),
             key.selection_version.get(),
+            previous.rechecking(),
         ],
     )?)?;
     // ON DELETE retires exactly the old auxiliary and payload claim rows.
@@ -95,8 +98,11 @@ pub(crate) fn handoff(
     check_payloads(db, owner.id)?;
     one(db.execute(
         "UPDATE tasks SET checkpoint_serial=NULL
-         WHERE task_id=?1 AND checkpoint_serial IS NOT NULL",
-        [owner.task.get()],
+         WHERE task_id=?1 AND checkpoint_serial IS ?2",
+        rusqlite::params![
+            owner.task.get(),
+            previous.checkpoint_serial().map(CheckpointSerial::get)
+        ],
     )?)?;
     one(db.execute(
         "INSERT INTO outbox(execution_id,kind,state) VALUES (?1,'create','ready')",
@@ -122,17 +128,6 @@ pub(super) fn check_payloads(db: &Connection, execution: ExecutionId) -> Result<
         return Err(StoreError::Corrupt);
     }
     selection::check_claims(db, execution)
-}
-
-pub(crate) fn manifest_id(db: &Connection, execution: ExecutionId) -> Result<ManifestId> {
-    db.query_row(
-        "SELECT manifest_id FROM restarts WHERE execution_id=?1",
-        [execution.get()],
-        |r| r.get(0),
-    )
-    .optional()?
-    .and_then(ManifestId::new)
-    .ok_or(StoreError::Corrupt)
 }
 
 /// Selection controls reference a real binding. Do not fabricate one on

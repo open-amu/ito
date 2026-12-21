@@ -1,8 +1,44 @@
 //! Cross-generation structure must remain valid after event retention.
 //! The reader checks individual digests so a torn newest copy can fall back.
 
-use crate::{Result, StoreError};
+use crate::{Result, StoreError, projection};
+use ito_domain::TaskId;
 use rusqlite::Connection;
+
+/// Every v8 source must be direct. Do not let migration reinterpret a
+/// missing row as a crash during recheck.
+pub(crate) fn verify_v8(db: &Connection) -> Result<()> {
+    if db
+        .prepare(
+            "SELECT 1 FROM restarts r LEFT JOIN checkpoints c
+            ON c.execution_id=r.origin AND c.serial=r.serial
+          WHERE c.selection_version IS NOT r.selection_version",
+        )?
+        .exists([])?
+    {
+        return Err(StoreError::Corrupt);
+    }
+    Ok(())
+}
+
+/// The source view checks each edge against its predecessor. A valid
+/// chain therefore ends at a direct source even after repeated crashes.
+pub(crate) fn validate_sources(db: &Connection) -> Result<()> {
+    for query in [
+        "SELECT 1 FROM restarts r LEFT JOIN restart_sources s USING(execution_id)
+          WHERE s.source IS NULL",
+        "SELECT 1 FROM attempts a JOIN executions x USING(execution_id)
+           LEFT JOIN events e ON e.task_id=x.task_id AND e.revision=a.dispatch_revision
+          WHERE x.generation>1 AND a.dispatch_revision IS NOT NULL
+            AND (a.restart_intent IS NULL OR (e.seq IS NOT NULL AND
+                 (e.kind!='restart' OR e.desired!=a.restart_intent)))",
+    ] {
+        if db.prepare(query)?.exists([])? {
+            return Err(StoreError::Corrupt);
+        }
+    }
+    Ok(())
+}
 
 pub(crate) fn validate(db: &Connection) -> Result<()> {
     for query in [
@@ -16,11 +52,11 @@ pub(crate) fn validate(db: &Connection) -> Result<()> {
         "SELECT 1 FROM checkpoints c LEFT JOIN content_layouts l USING(execution_id)
          WHERE l.binding_id IS NOT c.binding_id",
         "SELECT 1 FROM restarts r JOIN executions x USING(execution_id)
-         JOIN executions p ON p.execution_id=r.origin LEFT JOIN checkpoints c
-           ON c.execution_id=p.execution_id AND c.serial=r.serial
+         JOIN executions p ON p.execution_id=r.origin
+         LEFT JOIN selection_heads h ON h.execution_id=p.execution_id
          WHERE p.task_id!=x.task_id OR p.generation+1!=x.generation
            OR p.instance_id!=x.instance_id OR p.instance_epoch>=x.instance_epoch
-           OR c.selection_version IS NOT r.selection_version
+           OR h.confirmed_version IS NOT r.selection_version OR h.pending_version IS NOT NULL
            OR EXISTS (SELECT 1 FROM bindings WHERE execution_id=p.execution_id AND active=1)",
         "SELECT 1 FROM selections s JOIN executions x USING(execution_id)
          WHERE (s.operation_id IS NULL)!=(x.generation>1 AND s.selection_version=1)",
@@ -55,6 +91,17 @@ pub(crate) fn validate(db: &Connection) -> Result<()> {
         if db.prepare(query)?.exists([])? {
             return Err(StoreError::Corrupt);
         }
+    }
+    // Selection validation rebuilds bound executions. Also verify the
+    // dispatch intent and candidate source before a binding exists.
+    let mut lookup = db.prepare(
+        "SELECT x.task_id FROM executions x LEFT JOIN content_layouts l USING(execution_id)
+          WHERE x.generation>1 AND x.active=1 AND l.execution_id IS NULL",
+    )?;
+    let mut rows = lookup.query([])?;
+    while let Some(row) = rows.next()? {
+        let task_id = TaskId::new(row.get(0)?).ok_or(StoreError::Corrupt)?;
+        projection::task(db, task_id)?.ok_or(StoreError::Corrupt)?;
     }
     Ok(())
 }

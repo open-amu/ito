@@ -3,6 +3,7 @@
 
 mod baseline;
 mod handoff;
+mod interrupted;
 
 use super::{record, scope};
 use crate::{
@@ -27,7 +28,7 @@ struct Fixture {
 }
 
 impl Fixture {
-    fn new() -> Result<Self> {
+    fn running() -> Result<Self> {
         let mut db = Connection::open_in_memory()?;
         db.execute_batch("PRAGMA foreign_keys=ON")?;
         let history = History {
@@ -44,15 +45,24 @@ impl Fixture {
             "INSERT INTO control_actions(issued_epoch,execution_id,binding_id,kind,state,manifest_id,selection_version)
              VALUES(1,4,7,'select','applied',8,1);
              UPDATE selection_heads SET confirmed_version=1,pending_version=NULL,confirmations=1;
-             INSERT INTO control_actions(issued_epoch,execution_id,binding_id,kind,state)
+             UPDATE tasks SET revision=5,updated_seq=5;
+             UPDATE event_cursor SET high_water=5,retained_after=5;",
+        )?;
+        tx.commit()?;
+        Ok(Self { db, history })
+    }
+
+    fn new() -> Result<Self> {
+        let fixture = Self::running()?;
+        fixture.db.execute_batch(
+            "INSERT INTO control_actions(issued_epoch,execution_id,binding_id,kind,state)
              VALUES(1,4,7,'pause','applied');
              UPDATE tasks SET control_version=3,revision=7,updated_seq=7,
                              desired='paused',pause_requests=1,pause_changes=1;
              UPDATE bindings SET paused=1;
              UPDATE event_cursor SET high_water=7,retained_after=7;",
         )?;
-        tx.commit()?;
-        Ok(Self { db, history })
+        Ok(fixture)
     }
 
     fn task(&self) -> Result<Task> {
@@ -115,6 +125,7 @@ impl Fixture {
 
     fn grant(&self, previous: &Checkpoint) -> Result<Binding> {
         let mut attempt = previous.binding().attempt;
+        attempt.execution = self.task()?.execution();
         attempt.execution.id = restart::next_execution(&self.db, self.history)?;
         let generation = attempt.execution.generation.get() + 1;
         attempt.execution.generation = Generation::new(generation).expect("next generation");

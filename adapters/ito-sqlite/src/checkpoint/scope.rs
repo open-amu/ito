@@ -4,8 +4,7 @@
 use super::{Group, origin, record, restart};
 use crate::{Result, StoreError, authority, control, files, projection, recovery, selection};
 use ito_domain::{
-    Binding, CheckpointSerial, CreateAttempt, Creation, Desired, SelectionKey, SelectionStatus,
-    Task,
+    Binding, CheckpointSerial, CreateAttempt, Creation, SelectionKey, SelectionStatus, Task,
 };
 use ito_ports::{
     checkpoint::{Checkpoint, GroupSize},
@@ -47,7 +46,7 @@ fn verify(db: &Connection, history: History, task: &Task) -> Result<()> {
     Ok(())
 }
 
-/// A negative delivery proof permits another grant under pause. No new
+/// A negative delivery proof permits another pinned grant. No new
 /// binding exists yet. Return the original group only after comparing all
 /// its physical identities to the claims already held by this execution.
 pub(super) fn waiting(
@@ -69,11 +68,7 @@ pub(super) fn waiting_group(
     let Some(SelectionStatus::Pending(key)) = task.selection() else {
         return Err(StoreError::StalePlan);
     };
-    if !task.rechecking()
-        || task.creation() != Creation::Ready
-        || task.desired() != Desired::Paused
-        || task.is_frozen()
-    {
+    if !task.rechecking() || task.creation() != Creation::Ready || task.is_frozen() {
         return Err(StoreError::StalePlan);
     }
     let (source, serial) = origin::read(db, task, key.manifest_id)?;

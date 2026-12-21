@@ -73,13 +73,7 @@ pub(crate) fn task(db: &Connection, id: TaskId) -> Result<Option<Task>> {
             let mut task = if owner.generation.get() == 1 {
                 valid(Task::rebuild_dispatch(download, attempt, revision))?
             } else {
-                let manifest_id = crate::checkpoint::manifest_id(db, owner.id)?;
-                valid(Task::rebuild_restart(
-                    download,
-                    attempt,
-                    revision,
-                    manifest_id,
-                ))?
+                crate::checkpoint::rebuild(db, download, attempt, revision)?
             };
             if row.get::<_, bool>("was_uncertain")? {
                 task = valid(task.mark_uncertain(attempt))?;

@@ -32,30 +32,23 @@ impl Task {
         if !self.writers.contains(binding) || (self.is_released() && !self.is_frozen()) {
             return None;
         }
-        match self.desired() {
-            Desired::Removed => Some(ControlEffect::Stop),
-            Desired::Paused if self.writers.binding_paused(binding) == Some(false) => {
-                Some(ControlEffect::Pause)
+        let must_pause = match self.desired() {
+            Desired::Removed => return Some(ControlEffect::Stop),
+            Desired::Paused => true,
+            Desired::Run => self.restart_requires_pause(),
+        };
+        let paused = self.writers.binding_paused(binding)?;
+        if must_pause && !paused {
+            return Some(ControlEffect::Pause);
+        }
+        if self.is_frozen() || (must_pause && !self.rechecking()) {
+            return None;
+        }
+        match self.selection() {
+            Some(super::SelectionStatus::Pending(key)) => Some(ControlEffect::Select(key)),
+            Some(super::SelectionStatus::Confirmed(_)) | None => {
+                (paused && !must_pause).then_some(ControlEffect::Resume)
             }
-            Desired::Paused
-                if self.rechecking()
-                    && !self.is_frozen()
-                    && self.writers.binding_paused(binding) == Some(true) =>
-            {
-                match self.selection() {
-                    Some(super::SelectionStatus::Pending(key)) => Some(ControlEffect::Select(key)),
-                    Some(super::SelectionStatus::Confirmed(_)) | None => None,
-                }
-            }
-            Desired::Run if !self.is_frozen() => match self.selection() {
-                Some(super::SelectionStatus::Pending(key)) => Some(ControlEffect::Select(key)),
-                Some(super::SelectionStatus::Confirmed(_)) | None => self
-                    .writers
-                    .binding_paused(binding)
-                    .filter(|paused| *paused)
-                    .map(|_| ControlEffect::Resume),
-            },
-            Desired::Paused | Desired::Run => None,
         }
     }
 }
