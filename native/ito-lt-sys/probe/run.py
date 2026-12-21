@@ -14,20 +14,22 @@ import subprocess
 import sys
 import tempfile
 import time
-from contextlib import contextmanager
+from contextlib import ExitStack, contextmanager
 from pathlib import Path
 
+from checkpoint import FAULTS, pin
 
 EVENTS = {
     "checked", "confirmed", "discarded", "dropped", "duplicate_rejected", "file_denied", "finished",
     "inventory_required", "metadata", "paused", "priority", "read_verified", "removed",
-    "renamed", "saved", "select",
+    "renamed", "saved", "select", "rechecked",
 }
 COUNTERS = {
-    "selected_bytes", "preallocated", "restored_pieces", "parts", "torrent_logs",
+    "selected_bytes", "preallocated", "claimed_pieces", "restored_pieces", "parts", "torrent_logs",
     "peer_logs", "blocks", "dropped", "lost_priority", "transfer_us", "writes", "reads",
     "v1_hashes", "v2_hashes", "peak_jobs", "boundary_bytes", "stops", "closed", "detached",
 }
+RECOVERY = {"managed_restart", *FAULTS}
 MAX_MESSAGE = 64 * 1024
 CLIENT_SECONDS = 60
 # Let the seed's own 30-second readiness check report its failure first.
@@ -109,23 +111,45 @@ def record(reply: bytes, mode: str, kind: str) -> None:
     result = json.loads(reply.decode("utf-8"), object_pairs_hook=fields)
     require(isinstance(result, dict) and result.get("mode") == mode and result.get("events"),
             "incorrect client mode")
+    if mode in RECOVERY:
+        # The fixture claims the first, one interior and the final selected
+        # piece. Each injected fault touches only the first of those three.
+        events = result["events"]
+        require(result.get("claimed_pieces") == 3
+                and result.get("restored_pieces") == (2 if mode in FAULTS else 3)
+                and result.get("selected_bytes", 0) > 0
+                and result.get("closed") == result.get("detached") == 1
+                and "rechecked" in events and "read_verified" in events
+                and events.index("rechecked") < events.index("read_verified"),
+                "invalid recovery evidence")
     print(json.dumps(dict(result, kind=kind), separators=(",", ":")), flush=True)
 
 
 def run_client(executable: Path, work: Path, mode: str, torrent: Path, port: str, kind: str) -> None:
     output = work / "output"
-    if mode != "restart":
-        work.mkdir()
-        output.mkdir()
-    deadline = time.monotonic() + CLIENT_SECONDS
-    crash = mode == "crash"
-    with launch(executable, work, mode, torrent, output, port, hold=crash) as child:
-        reply = message(child, deadline)
-        if crash:
-            require(reply == b"checkpoint", "missing checkpoint barrier")
-            child.kill()
-            finish(child, deadline, -signal.SIGKILL)
-        else:
+    # A previous trial may not prepopulate or redirect another pair's root.
+    work.mkdir()
+    output.mkdir()
+    with ExitStack() as held:
+        if mode == "restart" or mode in RECOVERY:
+            before = "managed_crash" if mode in RECOVERY else "crash"
+            deadline = time.monotonic() + CLIENT_SECONDS
+            with launch(executable, work, before, torrent, output, port, hold=True) as writer:
+                if mode in RECOVERY:
+                    # The live writer checks the supervisor's proof against its
+                    # original descriptors before it may transfer or close them.
+                    require(message(writer, deadline) == b"pin", "missing pin barrier")
+                    snapshot = held.enter_context(pin(work))
+                    writer.stdin.write(b"pinned\n")
+                    writer.stdin.flush()
+                require(message(writer, deadline) == b"checkpoint", "missing checkpoint barrier")
+                writer.kill()
+                finish(writer, deadline, -signal.SIGKILL)
+            if mode in FAULTS:
+                snapshot.damage(mode)
+        deadline = time.monotonic() + CLIENT_SECONDS
+        with launch(executable, work, mode, torrent, output, port) as child:
+            reply = message(child, deadline)
             finish(child, deadline)
             record(reply, mode, kind)
 
@@ -144,11 +168,13 @@ def run(seed: Path, client: Path, kind: str) -> None:
                         "invalid seed port")
                 torrent = data / "seed.torrent"
                 require(torrent.is_file() and torrent.stat().st_size, "missing seed metadata")
-                for step in ("managed", "denied", "default", "dropped", "crash", "restart"):
+                trials = ["managed", "denied", "default", "dropped", "restart",
+                          "managed_restart", "managed_corrupt"]
+                if kind == "v1":
+                    trials.append("managed_boundary")
+                for step in trials:
                     require(host.poll() is None, "seed exited early")
-                    # Only this pair shares the checkpoint and the partial payload.
-                    work = root / ("crash" if step == "restart" else step)
-                    run_client(client.resolve(), work, step, torrent, reply.decode("ascii"), kind)
+                    run_client(client.resolve(), root / step, step, torrent, reply.decode("ascii"), kind)
                 step = "seed shutdown"
                 require(host.poll() is None, "seed exited early")
                 host.stdin.close()

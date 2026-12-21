@@ -3,7 +3,7 @@
 add_compile_options(-Wall -Wextra -Wpedantic -Werror)
 
 add_library(probe_disk STATIC disk/probe.cpp disk/files.cpp disk/jobs.cpp
-            disk/interface.cpp disk/transfer.cpp)
+            disk/interface.cpp disk/transfer.cpp disk/recheck.cpp disk/recovery.cpp)
 target_link_libraries(probe_disk PUBLIC torrent-rasterbar)
 add_executable(probe_disk_tests disk/tests/main.cpp)
 target_link_libraries(probe_disk_tests PRIVATE probe_disk)
@@ -29,7 +29,7 @@ add_dependencies(ito_lt_checks probe_seed probe_client)
 foreach(kind IN ITEMS v1 v2 hybrid)
     add_test(NAME bt_${kind} COMMAND python3 -B "${CMAKE_CURRENT_SOURCE_DIR}/run.py"
              $<TARGET_FILE:probe_seed> $<TARGET_FILE:probe_client> ${kind})
-    set_tests_properties(bt_${kind} PROPERTIES TIMEOUT 450)
+    set_tests_properties(bt_${kind} PROPERTIES TIMEOUT 825)
 endforeach()
 
 add_test(NAME process_contract COMMAND python3 -B -m unittest discover

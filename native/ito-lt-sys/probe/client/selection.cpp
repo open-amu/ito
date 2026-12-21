@@ -5,6 +5,7 @@
 #include <algorithm>
 #include <fstream>
 #include <chrono>
+#include <iostream>
 
 namespace probe {
 void check_fixture(lt::torrent_info const& info)
@@ -99,10 +100,6 @@ void overflow(Trial& trial, std::vector<lt::download_priority_t> const& prioriti
 void Trial::select()
 {
     auto const& files = source.files();
-    for (auto index : files.file_range()) {
-        if (files.file_path(index) == payloads[selected_payload].path) selected = index;
-    }
-    require(selected >= lt::file_index_t{}, "target not found");
     barrier(*this);
     std::vector<lt::download_priority_t> priorities(files.num_files(), lt::dont_download);
     require(handle.get_file_priorities() == priorities, "unexpected initial priorities");
@@ -119,12 +116,22 @@ void Trial::select()
         barrier(*this);
         return;
     }
-    if (disk) {
-        disk->authorize(output, selected);
+    if (disk && !managed_restart(mode)) {
+        auto const pins = disk->authorize(output, selected);
+        if (mode == "managed_crash") {
+            // Establish continuity while the original writer still holds all
+            // descriptors. No payload may start on a substituted object.
+            std::cout << "pin" << std::endl;
+            std::string reply;
+            require(std::getline(std::cin, reply) && reply == "pinned" && supervisor_pins() == pins,
+                    "supervisor lost object identity");
+        }
         if (mode == "dropped") return overflow(*this, priorities);
-        // Swap the name after authorization. Only the pinned object may change.
-        fs::rename(output / "payload.bin", output / "pinned.bin");
-        std::ofstream(output / "payload.bin", std::ios::binary) << "untouched";
+        if (mode == "managed") {
+            // The single-process trial checks immunity to path replacement.
+            fs::rename(output / "payload.bin", output / "pinned.bin");
+            std::ofstream(output / "payload.bin", std::ios::binary) << "untouched";
+        }
     } else if (mode == "default") {
         for (auto index : files.file_range()) {
             if (files.pad_file_at(index)) continue;

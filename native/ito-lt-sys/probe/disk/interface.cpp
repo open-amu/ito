@@ -25,6 +25,20 @@ bool supported(lt::file_storage const& layout)
     return layout.num_pieces() == 1 + (layout.total_size() - 1) / layout.piece_length();
 }
 
+bool corresponds(Rechecked const& proof, lt::storage_params const& params)
+{
+    auto const& layout = proof.layout;
+    auto const& current = params.files;
+    if (params.info_hash != proof.hashes.get_best() || current.num_files() != layout.num_files()
+        || current.piece_length() != layout.piece_length()) return false;
+    for (auto index : layout.file_range()) {
+        if (current.file_size(index) != layout.file_size(index)
+            || current.file_offset(index) != layout.file_offset(index)
+            || current.pad_file_at(index) != layout.pad_file_at(index)) return false;
+    }
+    return true;
+}
+
 bool permitted(Session& session, Priorities const& priorities)
 {
     if (session.facts.sealed || !session.layout ||
@@ -38,6 +52,7 @@ bool permitted(Session& session, Priorities const& priorities)
     }
     // The initial all-zero barrier can never restore a revoked write capability.
     if (session.access == Access::selected && !any) return false;
+    if (any && session.access != Access::ready && session.access != Access::selected) return false;
     if (any) session.access = Access::selected;
     return true;
 }
@@ -48,7 +63,8 @@ lt::storage_holder Interface::new_torrent(lt::storage_params const& params,
 {
     auto layout = supported(params.files) ? std::make_unique<lt::file_storage>(params.files) : nullptr;
     std::lock_guard lock(session_->gate);
-    if (!layout || session_->layout || session_->facts.sealed) {
+    if (!layout || session_->layout || session_->facts.sealed ||
+        (session_->rechecked && !corresponds(*session_->rechecked, params))) {
         ++session_->facts.failures;
         return {lt::storage_index_t{1}, *this};
     }
@@ -59,26 +75,30 @@ lt::storage_holder Interface::new_torrent(lt::storage_params const& params,
 void Interface::async_check_files(lt::storage_index_t storage, lt::add_torrent_params const* resume,
     lt::aux::vector<std::string, lt::file_index_t> links, Check handler)
 {
-    // This experiment only accepts a fresh download. Never attest to a cached
-    // piece, seed mode, or a hard-linked object in a different execution.
-    bool fresh;
+    // A checkpoint never grants coverage by itself. Only the host's
+    // independently rehashed bitmap can authorize a nonempty storage.
+    bool accepted;
     {
         std::lock_guard lock(session_->gate);
         bool const registered = session_->layout && storage == lt::storage_index_t{};
-        fresh = registered && session_->access == Access::waiting && !session_->facts.sealed &&
-            links.empty() &&
-            (!resume || (!(resume->flags & lt::torrent_flags::seed_mode) &&
-                resume->have_pieces.count() == 0 && resume->verified_pieces.count() == 0 &&
-                resume->unfinished_pieces.empty()));
-        if (fresh) {
-            session_->access = Access::checked;
+        auto const& checked = session_->rechecked;
+        bool const matches = checked
+            ? resume && resume->info_hashes == checked->hashes && resume->have_pieces == checked->pieces
+            : !resume || resume->have_pieces.count() == 0;
+        accepted = registered && matches && session_->access == Access::waiting &&
+            !session_->facts.sealed && links.empty() &&
+            (!resume || (!(resume->flags & (lt::torrent_flags::seed_mode | lt::torrent_flags::no_verify_files))
+                && resume->verified_pieces.count() == 0 && resume->unfinished_pieces.empty()));
+        if (accepted) {
+            session_->access = checked ? Access::ready : Access::checked;
+            session_->rechecked.reset();
         } else if (registered) {
             session_->facts.sealed = true;
             ++session_->facts.failures;
         }
     }
-    lt::post(context_, [fresh, handler = std::move(handler)] {
-        if (fresh) handler(lt::status_t::no_error, {});
+    lt::post(context_, [accepted, handler = std::move(handler)] {
+        if (accepted) handler(lt::status_t::no_error, {});
         else handler(lt::status_t::fatal_disk_error, denied());
     });
 }

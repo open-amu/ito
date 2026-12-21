@@ -19,7 +19,7 @@ lt::disk_io_constructor_type Disk::constructor() const
     };
 }
 
-void Disk::authorize(std::filesystem::path const& directory, lt::file_index_t selected)
+Pins Disk::authorize(std::filesystem::path const& directory, lt::file_index_t selected)
 {
     {
         std::lock_guard lock(session_->gate);
@@ -33,22 +33,28 @@ void Disk::authorize(std::filesystem::path const& directory, lt::file_index_t se
         session_->access = disk::Access::authorizing;
     }
     std::unique_ptr<disk::Files> files;
+    Pins pins{};
     try {
         files = std::make_unique<disk::Files>(directory, selected);
+        pins = files->pins();
     } catch (...) {
+        files.reset();
         session_->finish_authorization(nullptr);
         throw;
     }
     if (!session_->finish_authorization(std::move(files)))
         throw std::logic_error("disk sealed during authorization");
+    return pins;
 }
 
-bool disk::Session::finish_authorization(std::unique_ptr<Files> candidate)
+bool disk::Session::finish_authorization(std::unique_ptr<Files> candidate,
+                                         std::optional<Rechecked> proof)
 {
     std::unique_lock lock(gate);
     if (candidate && !facts.sealed) {
         files = std::move(candidate);
-        access = Access::ready;
+        rechecked = std::move(proof);
+        access = rechecked ? Access::waiting : Access::ready;
         return true;
     }
     // A stop may already be waiting. Keep the attempt in flight until the

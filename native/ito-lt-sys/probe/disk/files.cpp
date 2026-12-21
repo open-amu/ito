@@ -39,7 +39,7 @@ void transfer(int fd, Buffer data, std::int64_t offset, std::int64_t remaining, 
     while (remaining > 0) {
         auto const n = op(fd, data, static_cast<std::size_t>(remaining), offset);
         if (n < 0 && errno == EINTR) continue;
-        if (n <= 0) throw std::system_error(n == 0 ? EIO : errno, std::generic_category());
+        if (n <= 0) throw std::system_error(n == 0 ? ENODATA : errno, std::generic_category());
         remaining -= n;
         data += n;
         offset += n;
@@ -103,13 +103,19 @@ Written Files::write(lt::file_storage const& layout, lt::peer_request r, char co
 
 void Files::read(lt::file_storage const& layout, lt::peer_request r, char* bytes)
 {
+    read_slices(layout, r, bytes, true);
+}
+
+void Files::read_slices(lt::file_storage const& layout, lt::peer_request r, char* bytes,
+                        bool require_coverage)
+{
     auto cursor = position(layout, r, selected_);
     for (auto const& slice : layout.map_block(r.piece, r.start, r.length)) {
         if (layout.pad_file_at(slice.file_index)) {
             std::fill_n(bytes, slice.size, 0);
         } else {
             auto const end = cursor + slice.size;
-            for (auto pos = cursor; pos < end; pos += block - pos % block) {
+            for (auto pos = cursor; require_coverage && pos < end; pos += block - pos % block) {
                 auto const slot = std::size_t(pos / block);
                 auto const needed = std::min<std::int64_t>(block, end - (pos / block) * block);
                 check(slot < coverage_.size() && needed <= coverage_[slot]);

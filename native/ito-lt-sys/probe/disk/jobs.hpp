@@ -9,6 +9,7 @@
 #include <condition_variable>
 #include <deque>
 #include <mutex>
+#include <optional>
 #include <thread>
 
 namespace probe::disk {
@@ -17,6 +18,11 @@ enum class Access {
     uninstalled, waiting, checked, authorizing, ready, selected,
     cancelling, denied, close_failed
 };
+struct Rechecked {
+    lt::info_hash_t hashes;
+    Pieces pieces;
+    lt::file_storage layout;
+};
 struct Session {
     std::mutex gate;
     std::condition_variable authorization;
@@ -24,9 +30,11 @@ struct Session {
     std::unique_ptr<Files> files;
     std::unique_ptr<lt::file_storage> layout;
     Access access = Access::uninstalled;
+    std::optional<Rechecked> rechecked;
 
     // Consume the single open attempt, even if it threw or lost to a seal.
-    bool finish_authorization(std::unique_ptr<Files> candidate);
+    bool finish_authorization(std::unique_ptr<Files> candidate,
+                              std::optional<Rechecked> proof = std::nullopt);
 };
 
 using Complete = std::function<void(lt::storage_error const&)>;

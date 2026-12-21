@@ -6,6 +6,22 @@
 #include <chrono>
 
 namespace probe {
+Pieces Trial::partial_pieces() const
+{
+    auto const& layout = source.files();
+    auto const offset = layout.file_offset(selected);
+    auto const first = int(offset / piece_bytes);
+    auto const last = int((offset + layout.file_size(selected) - 1) / piece_bytes);
+    require(first + 1 < last && last < source.num_pieces(), "missing interior piece");
+    Pieces result(source.num_pieces(), false);
+    result.set_bit(lt::piece_index_t(first + 1));
+    if (disk) {
+        result.set_bit(lt::piece_index_t(first));
+        result.set_bit(lt::piece_index_t(last));
+    }
+    return result;
+}
+
 void Trial::transfer()
 {
     auto const& layout = source.files();
@@ -13,26 +29,27 @@ void Trial::transfer()
     auto const end = begin + layout.file_size(selected);
     int const first = int(begin / piece_bytes);
     int const last = int((end - 1) / piece_bytes);
-    bool const partial = mode == "crash";
-    require(first + 1 < last && last < source.num_pieces(), "missing interior piece");
-    auto const interior = lt::piece_index_t(first + 1);
-    lt::typed_bitfield<lt::piece_index_t> wanted(source.num_pieces(), false);
-    if (mode == "restart") wanted.set_bit(interior);
+    Pieces wanted(source.num_pieces(), false);
+    if (mode == "restart" || managed_restart(mode)) {
+        wanted = partial_pieces();
+        if (mode == "managed_corrupt" || mode == "managed_boundary")
+            wanted.clear_bit(lt::piece_index_t(first));
+    }
     require(handle.status(lt::torrent_handle::query_pieces).pieces == wanted,
             "unexpected pieces before transfer");
-    if (partial) {
-        // Pin progress to one full interior piece regardless of network speed.
-        wanted.set_bit(interior);
-        std::vector<lt::download_priority_t> one(source.num_pieces(), lt::dont_download);
-        one[first + 1] = lt::default_priority;
-        handle.prioritize_pieces(one);
-        require(handle.get_piece_priorities() == one, "partial priority mismatch");
+    if (interrupted()) {
+        wanted = partial_pieces();
+        std::vector<lt::download_priority_t> subset(source.num_pieces(), lt::dont_download);
+        for (auto piece : layout.piece_range())
+            if (wanted[piece]) subset[int(piece)] = lt::default_priority;
+        handle.prioritize_pieces(subset);
+        require(handle.get_piece_priorities() == subset, "partial priority mismatch");
     }
     auto const start = std::chrono::steady_clock::now();
     handle.unset_flags(lt::torrent_flags::upload_mode);
     handle.connect_peer(peer);
-    if (partial) {
-        wait("partial download incomplete", [&] { return handle.have_piece(interior); });
+    if (interrupted()) {
+        wait("partial download incomplete", [&] { return handle.status().num_pieces == wanted.count(); });
         require(handle.status(lt::torrent_handle::query_pieces).pieces == wanted,
                 "unexpected partial download");
         return;

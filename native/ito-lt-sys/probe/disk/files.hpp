@@ -1,6 +1,7 @@
 // Two pinned private files serve all piece slices. No name from metadata is used.
 #pragma once
 
+#include "probe.hpp"
 #include <libtorrent/file_storage.hpp>
 #include <libtorrent/peer_request.hpp>
 #include <filesystem>
@@ -28,6 +29,9 @@ private:
 class Files {
 public:
     Files(std::filesystem::path const&, lt::file_index_t selected);
+    Files(std::filesystem::path const&, lt::file_index_t selected, Pins const&);
+    Pins pins() const;
+    Pieces recheck(lt::torrent_info const&, Pieces const&);
     lt::file_index_t selected() const { return selected_; }
     void read(lt::file_storage const&, lt::peer_request, char*);
     Written write(lt::file_storage const&, lt::peer_request, char const*);
@@ -35,6 +39,8 @@ public:
     bool flush();
     bool close();
 private:
+    // Only the private recheck path can read bytes without coverage.
+    void read_slices(lt::file_storage const&, lt::peer_request, char*, bool require_coverage);
     // Declared first so unwinding always releases exclusivity last.
     Descriptor directory_, payload_, boundary_;
     lt::file_index_t selected_;

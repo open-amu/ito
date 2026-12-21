@@ -1,6 +1,8 @@
 // Exercise races and negative cases that an honest loopback peer rarely emits.
 #include "admission.hpp"
 #include "authorization.hpp"
+#include "recheck.hpp"
+#include "recovery.hpp"
 #include <libtorrent/disk_observer.hpp>
 #include <libtorrent/hasher.hpp>
 #include <array>
@@ -170,6 +172,10 @@ int main()
 {
     try {
         probe::tests::stop_waits_for_authorization();
+        probe::tests::recovery_requires_all_piece_digests();
+        probe::tests::only_proven_pieces_become_readable();
+        probe::tests::changed_objects_cannot_inherit_coverage();
+        probe::tests::a_forged_resume_bitmap_cannot_grant_access();
         probe::tests::limits_are_inclusive();
         probe::tests::no_implicit_access();
         probe::tests::only_authorized_slices();

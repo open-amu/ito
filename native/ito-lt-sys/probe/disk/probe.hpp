@@ -3,12 +3,27 @@
 
 #include <libtorrent/session_params.hpp>
 #include <libtorrent/units.hpp>
+#include <libtorrent/torrent_info.hpp>
+#include <libtorrent/bitfield.hpp>
+#include <array>
 #include <cstdint>
 #include <filesystem>
 #include <memory>
 
 namespace probe {
 namespace disk { struct Session; }
+
+// The supervisor retains read-only descriptors across this one process change.
+// The numbers alone have no meaning after it releases the descriptors.
+struct PinnedObject {
+    std::uint64_t device, inode;
+    bool operator==(PinnedObject const& other) const
+    {
+        return device == other.device && inode == other.inode;
+    }
+};
+using Pins = std::array<PinnedObject, 3>;
+using Pieces = lt::typed_bitfield<lt::piece_index_t>;
 
 struct DiskSnapshot {
     std::uint64_t writes = 0, reads = 0, v1_hashes = 0, v2_hashes = 0;
@@ -25,7 +40,11 @@ class Disk {
 public:
     Disk();
     lt::disk_io_constructor_type constructor() const;
-    void authorize(std::filesystem::path const& directory, lt::file_index_t selected);
+    Pins authorize(std::filesystem::path const& directory, lt::file_index_t selected);
+    // Before adding a torrent, reacquire exclusivity and check every claimed
+    // piece. Only the resulting bitmap can pass the subsequent storage check.
+    Pieces recover(std::filesystem::path const&, Pins const&, lt::torrent_info const& trusted,
+                   lt::file_index_t selected, Pieces const& claimed);
     void seal();
     DiskSnapshot snapshot() const;
 private:

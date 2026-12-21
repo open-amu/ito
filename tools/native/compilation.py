@@ -50,6 +50,7 @@ def audit(build: Path, sanitizer: str) -> None:
         "cpp/abi.cpp", "vendor/libtorrent/src/version.cpp",
         "vendor/libtorrent/deps/try_signal/try_signal.cpp",
         "probe/fixture/seed.cpp", "probe/client/main.cpp", "probe/disk/interface.cpp",
+        "probe/disk/recovery.cpp", "probe/disk/recheck.cpp",
         "probe/fixture/scale.cpp", "probe/disk/tests/main.cpp",
         "tests/native/abi.c", "tests/native/incompatible.cpp",
     }

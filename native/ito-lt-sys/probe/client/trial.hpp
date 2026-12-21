@@ -10,6 +10,11 @@
 namespace probe {
 namespace fs = std::filesystem;
 
+inline bool managed_restart(std::string const& mode)
+{
+    return mode == "managed_restart" || mode == "managed_corrupt" || mode == "managed_boundary";
+}
+
 struct Trial {
     std::string mode;
     fs::path output;
@@ -20,13 +25,15 @@ struct Trial {
     lt::session& session;
     lt::torrent_handle handle;
     Alerts alerts;
-    unsigned preallocated = 0, restored = 0, parts = 0, read_bytes = 0;
+    unsigned claimed = 0, preallocated = 0, restored = 0, parts = 0, read_bytes = 0;
     std::int64_t elapsed_us = 0;
 
     void wait(char const* stage, std::function<bool()> const& ready)
     {
         alerts.wait(session, handle, stage, ready);
     }
+    bool interrupted() const { return mode == "crash" || mode == "managed_crash"; }
+    Pieces partial_pieces() const;
     void start();
     void select();
     void transfer();
@@ -35,6 +42,7 @@ struct Trial {
 };
 
 lt::session_params client_settings(Disk* disk, bool diagnostics);
+Pins supervisor_pins();
 void check_fixture(lt::torrent_info const& source);
 std::string part_name(lt::torrent_info const& source);
 }

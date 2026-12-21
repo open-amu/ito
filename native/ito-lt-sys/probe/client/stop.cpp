@@ -18,7 +18,7 @@ void contents(fs::path const& path, std::vector<char> const& expected)
 void inspect(Trial& trial)
 {
     bool const renamed = trial.mode == "default";
-    auto const target = trial.disk ? "pinned.bin" : renamed ?
+    auto const target = trial.disk ? (trial.mode == "managed" ? "pinned.bin" : "payload.bin") : renamed ?
         "slot-" + std::to_string(static_cast<int>(trial.selected)) : "ito/b.bin";
     auto const part = part_name(trial.source);
     for (auto const& item : fs::recursive_directory_iterator(trial.output)) {
@@ -31,7 +31,7 @@ void inspect(Trial& trial)
             ++trial.parts;
             continue;
         }
-        require(trial.disk && (relative == "boundary.bin" || relative == "payload.bin"),
+        require(trial.disk && (relative == "boundary.bin" || (trial.mode == "managed" && relative == "payload.bin")),
                 "unreserved file");
     }
     contents(trial.output / target, expected_bytes(selected_payload));
@@ -41,18 +41,23 @@ void inspect(Trial& trial)
         require(trial.parts == unsigned(shared_edges), "unexpected part file count");
         return;
     }
-    contents(trial.output / "payload.bin", {'u','n','t','o','u','c','h','e','d'});
+    if (trial.mode == "managed") contents(trial.output / "payload.bin", {'u','n','t','o','u','c','h','e','d'});
     auto const state = trial.disk->snapshot();
     // The selected v1 bytes cover parts of 33 blocks. The v2 layout
     // aligns both boundaries with padding and never persists those zeros.
     auto const offset = trial.source.files().file_offset(trial.selected) % piece_bytes;
     auto const count = std::uint64_t((offset + trial.read_bytes + piece_bytes - 1) / piece_bytes);
+    auto const downloaded = count - trial.restored;
     auto const overlap = count * piece_bytes - trial.read_bytes;
-    require(state.boundary_bytes == (shared_edges ? overlap : 0)
-            && state.v1_hashes == (hashes.has_v1() ? count : 0)
-            && state.v2_hashes == (hashes.has_v2() ? count : 0), "unexpected piece accounting");
+    // A damaged first piece must be fetched in full, including its prefix.
+    auto const boundary = trial.restored == 0 ? overlap : trial.restored == 2 ? offset : 0;
+    require(state.boundary_bytes == (shared_edges ? boundary : 0)
+            && state.writes == downloaded
+            && state.v1_hashes == (hashes.has_v1() ? downloaded : 0)
+            && state.v2_hashes == (hashes.has_v2() ? downloaded : 0), "unexpected piece accounting");
     require(state.detached && state.closed && state.sealed && !state.pending
-            && !state.failures && state.stops && state.payload_bytes == trial.read_bytes,
+            && !state.failures && state.stops && state.payload_bytes == (trial.restored == 0
+                ? trial.read_bytes : downloaded * piece_bytes - state.boundary_bytes),
             "insufficient drain evidence");
 }
 }
@@ -67,7 +72,7 @@ void Trial::stop()
     if (disk) require(disk->snapshot().closed, "missing disk close");
     handle.save_resume_data(lt::torrent_handle::save_info_dict | lt::torrent_handle::flush_disk_cache);
     wait("missing checkpoint", [&] { return !alerts.checkpoint.empty(); });
-    if (mode == "crash") {
+    if (interrupted()) {
         std::ofstream file("checkpoint.bin", std::ios::binary);
         file.write(alerts.checkpoint.data(), alerts.checkpoint.size());
         file.close();

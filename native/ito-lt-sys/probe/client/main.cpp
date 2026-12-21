@@ -15,7 +15,7 @@ void Trial::report() const
         comma = ",";
     }
     std::cout << "],\"selected_bytes\":" << read_bytes << ",\"preallocated\":" << preallocated
-              << ",\"restored_pieces\":" << restored << ",\"parts\":" << parts
+              << ",\"claimed_pieces\":" << claimed << ",\"restored_pieces\":" << restored << ",\"parts\":" << parts
               << ",\"torrent_logs\":" << alerts.torrent_logs << ",\"peer_logs\":" << alerts.peer_logs
               << ",\"blocks\":" << alerts.blocks << ",\"dropped\":" << alerts.dropped
               << ",\"lost_priority\":" << alerts.lost_priority << ",\"transfer_us\":" << elapsed_us
@@ -33,7 +33,8 @@ try {
     require(argc == 5, "invalid fixture arguments");
     std::string const mode = argv[1];
     require(mode == "managed" || mode == "denied" || mode == "default" || mode == "dropped"
-            || mode == "crash" || mode == "restart", "unknown trial");
+            || mode == "crash" || mode == "restart" || mode == "managed_crash"
+            || managed_restart(mode), "unknown trial");
     std::string const port_text = argv[4];
     unsigned short port{};
     auto const end = port_text.data() + port_text.size();
@@ -41,9 +42,10 @@ try {
     require(parsed.ec == std::errc{} && parsed.ptr == end && port, "invalid port");
     fs::path const directory = fs::absolute(argv[3]);
     require(directory == fs::current_path() / "output" && !fs::is_symlink(directory)
-            && (mode == "restart" || fs::is_empty(directory)), "unexpected output directory");
+            && (mode == "restart" || managed_restart(mode) || fs::is_empty(directory)), "unexpected output directory");
     Disk managed;
-    Disk* const disk = (mode == "managed" || mode == "denied" || mode == "dropped")
+    Disk* const disk = (mode == "managed" || mode == "denied" || mode == "dropped"
+                        || mode == "managed_crash" || managed_restart(mode))
         ? &managed : nullptr;
     lt::session session(client_settings(disk, mode != "default"));
     Trial trial{mode, directory, {lt::make_address("127.0.0.1"), port},
