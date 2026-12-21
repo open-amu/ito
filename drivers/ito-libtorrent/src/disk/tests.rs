@@ -2,6 +2,7 @@
 //! transfers and pin lifetimes as well as bytes returned to the caller.
 
 mod barriers;
+mod checkpoint;
 mod limits;
 mod reselection;
 mod transfers;

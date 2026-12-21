@@ -1,5 +1,6 @@
 //! One authorized source and one disk queue share a revocable generation.
 
+mod checkpoint;
 mod disk;
 mod layout;
 mod playback;
@@ -155,8 +156,7 @@ impl TorrentSession {
         self.handle()?.piece(index, data)
     }
 
-    /// Query verified possession using the original zero-based index.
-    /// A failed readback suppresses possession until a paused reset.
+    /// Query zero-based possession, excluding suspect pieces until a paused reset.
     pub fn have(&mut self, index: u32) -> Result<bool, NativeError> {
         self.handle()?.have(index)
     }

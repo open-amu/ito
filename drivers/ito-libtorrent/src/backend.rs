@@ -67,6 +67,17 @@ impl From<NativeError> for DriverError {
     }
 }
 
+fn failure(error: DriverError) -> StoreFailure {
+    match error {
+        DriverError::Closed => StoreFailure::Closed,
+        DriverError::Unauthorized => StoreFailure::Unauthorized,
+        DriverError::Invalid => StoreFailure::OutOfRange,
+        DriverError::Pending => StoreFailure::Busy,
+        DriverError::Native => StoreFailure::Unavailable,
+        DriverError::Storage(cause) => cause,
+    }
+}
+
 /// A single authenticated instance epoch serves one managed execution.
 /// Calls rendezvous with a private worker without queueing other jobs or
 /// waiting for alerts. At most one granted command waits for readiness.

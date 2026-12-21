@@ -79,12 +79,20 @@ impl<W: ManagedWrite> Lifetime<W> {
                 };
             }
         };
-        let Some(id) = BindingId::new(1) else {
+        // This driver admits at most one writer per execution. Its durable
+        // number must stay unique across session replacement and restart.
+        let Some(binding_id) = BindingId::new(attempt.execution.id.get()) else {
             let _ = writer.close();
             return fallback;
         };
         self.0 = match config.attach(download, boundary, writer) {
-            Ok(live) => Stage::Bound(Binding { attempt, id }, live),
+            Ok(live) => Stage::Bound(
+                Binding {
+                    attempt,
+                    id: binding_id,
+                },
+                live,
+            ),
             Err(DriverError::Invalid | DriverError::Unauthorized) => {
                 Stage::Retired(reject(attempt), Ok(()))
             }

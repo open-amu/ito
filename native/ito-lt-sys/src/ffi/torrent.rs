@@ -1,5 +1,6 @@
 //! Length-checked calls on a separate registry class from diagnostics.
 
+mod checkpoint;
 mod playback;
 mod transfer;
 

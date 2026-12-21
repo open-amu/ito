@@ -134,6 +134,21 @@ uint32_t ito_lt_torrent_paused(uint64_t session, uint32_t* paused) ITO_LT_NOEXCE
 uint32_t ito_lt_torrent_reset(uint64_t session) ITO_LT_NOEXCEPT;
 uint32_t ito_lt_torrent_recheck(uint64_t session, uint32_t piece,
                                 uint8_t const* data, uint32_t length) ITO_LT_NOEXCEPT;
+/* Query availability of the expected hash for this candidate while
+ * magnet discovery is still running. No transfer rights are granted. */
+uint32_t ito_lt_torrent_restart_ready(uint64_t session, uint32_t piece,
+                                      uint32_t* available) ITO_LT_NOEXCEPT;
+/* Rehash pinned checkpoint candidates in strictly increasing order while
+ * paused under the first selection, before authorizing transfer. Inspect
+ * after each submission. A failed hash or missing v2 proof consumes the
+ * candidate with a rejection. Reacquire that piece after resuming. */
+uint32_t ito_lt_torrent_restart_piece(uint64_t session, uint32_t piece,
+                                      uint8_t const* data, uint32_t length) ITO_LT_NOEXCEPT;
+/* Query immutable piece count with NULL,0. Supply exactly count bytes on
+ * the next call to copy one 0/1 flag per piece, excluding suspect pieces.
+ * Requires a settled selection. Errors leave both outputs untouched. */
+uint32_t ito_lt_torrent_capture(uint64_t session, uint8_t* candidates,
+                                uint32_t capacity, uint32_t* count) ITO_LT_NOEXCEPT;
 uint32_t ito_lt_torrent_close(uint64_t session) ITO_LT_NOEXCEPT;
 uint32_t ito_lt_torrent_inspect(uint64_t session, ito_lt_snapshot* snapshot, ito_lt_file* files,
                                 uint32_t capacity) ITO_LT_NOEXCEPT;

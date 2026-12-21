@@ -44,4 +44,75 @@ bool Owner::readback(Priorities& actual)
     }
     return true;
 }
+
+uint32_t Owner::capture(uint8_t* candidates, uint32_t capacity, uint32_t& count)
+{
+    if (!source_.loaded()) return ITO_LT_INVALID;
+    if (!source_.known() || !idle() || !selection_.confirmed()) return ITO_LT_BUSY;
+    auto const expected = source_.metadata().num_pieces();
+    if (!capacity) {
+        count = static_cast<uint32_t>(expected);
+        return ITO_LT_OK;
+    }
+    if (capacity != static_cast<uint32_t>(expected)) return ITO_LT_INVALID;
+
+    // The pinned libtorrent builds query_pieces from the same per-piece
+    // predicate as have_piece(), in one network-thread turn. Fence that
+    // copy with another alert drain so no observed damage is missed.
+    auto status = source_.handle().status(lt::torrent_handle::query_pieces);
+    Priorities actual;
+    if (status.errc || status.handle != source_.handle()
+        || status.pieces.size() != expected || !readback(actual)) return ITO_LT_FAILED;
+    if (!idle() || !selection_.confirmed()) return ITO_LT_BUSY;
+    observations_.health().filter(status.pieces);
+    for (auto piece : status.pieces.range())
+        candidates[static_cast<int>(piece)] = status.pieces[piece];
+    count = static_cast<uint32_t>(expected);
+    return ITO_LT_OK;
+}
+
+uint32_t Owner::restart_ready(uint32_t index, uint32_t& available)
+{
+    if (!source_.contains(index) || restart_.closed()) return ITO_LT_INVALID;
+    if (!ready() || !motion_.stable()) return ITO_LT_BUSY;
+    auto const piece = lt::piece_index_t{static_cast<int>(index)};
+    available = restart_.hashes().ready(source_.handle(), source_.metadata(), piece, motion_.paused());
+    return ITO_LT_OK;
+}
+
+uint32_t Owner::piece(Ingress ingress, uint32_t index, uint8_t const* data, uint32_t length)
+{
+    if (!source_.contains(index)) return ITO_LT_INVALID;
+    auto const piece = lt::piece_index_t{static_cast<int>(index)};
+    switch (ingress) {
+    case Ingress::offline:
+        if (network_.enabled()) return ITO_LT_INVALID;
+        break;
+    case Ingress::retained:
+        if (!recheck_.accepts(piece)) return ITO_LT_INVALID;
+        break;
+    case Ingress::restart:
+        if (!restart_.accepts(index) || network_.granted()) return ITO_LT_INVALID;
+        break;
+    }
+    if (!idle() || motion_.paused() != (ingress != Ingress::offline)
+        || !selection_.confirmed() || observations_.diagnostics_pending()) return ITO_LT_BUSY;
+    if (ingress == Ingress::restart
+        && !restart_.hashes().ready(source_.handle(), source_.metadata(), piece, true)) {
+        if (!selection_.accepts(source_.metadata().files(), piece, data, length))
+            return ITO_LT_INVALID;
+        restart_.consume(index);
+        ingest_.reject();
+        return ITO_LT_OK;
+    }
+    auto const result = ingest_.submit(source_.handle(), source_.metadata(), selection_,
+                                       disk_, piece, data, length, observations_.health());
+    if (result != ITO_LT_OK) return result;
+    switch (ingress) {
+    case Ingress::offline: restart_.finish(); break;
+    case Ingress::retained: recheck_.consume(piece); break;
+    case Ingress::restart: restart_.consume(index); break;
+    }
+    return result;
+}
 }

@@ -1,0 +1,187 @@
+//! Compatible drivers share the meaning of candidate bits. A changed
+//! meaning requires a fresh scan of exactly the pieces intersecting the choice.
+
+use super::{
+    CheckpointDriver, Progress, Selection, Trial, capture, file, formats, paths, pieces,
+    reselection, resume, wait,
+};
+use ito_domain::InstanceEpoch;
+use ito_engine::checkpoint::{plan_checkpoint, sample};
+use ito_ports::checkpoint::{Checkpoint, CheckpointStore, DriverFormat};
+use std::fs;
+
+#[test]
+fn all_torrent_layouts_use_the_same_piece_format_for_live_and_flushed_observations() {
+    let check = |trial: Trial, selected| {
+        let choice = trial.choose(&[selected]);
+        trial.accept(2, choice.clone());
+        let expected = DriverFormat::new("libtorrent-pieces/1").expect("piece format");
+        assert_eq!(trial.driver.format(), &expected);
+        assert_eq!(capture(&trial, &choice, false).format, expected);
+        reselection::pause(&trial, 3);
+        let saved = trial
+            .host
+            .checkpoints(&trial.driver)
+            .capture(trial.binding)
+            .expect("flushed observation");
+        assert_eq!(saved.format(), &expected);
+        trial.driver.close().expect("close");
+    };
+    check(Trial::new(pieces::metadata(), 64), file(2));
+    check(formats::trial(formats::Format::V2), file(1));
+    check(formats::trial(formats::Format::Hybrid), file(1));
+}
+
+// Model a previous implementation through the public commit path. Keep the
+// real pinned bytes, counters, selection and digest intact.
+fn seal(trial: &Trial, choice: &Selection, format: DriverFormat) -> Checkpoint {
+    let mut actual = capture(trial, choice, true);
+    actual.format = format.clone();
+    let stats = sample(trial.binding, actual.downloaded_bytes, 1, None).expect("counters");
+    let plan = plan_checkpoint(&trial.snapshot(), choice.clone(), actual, stats, None)
+        .expect("first plan")
+        .expect("new checkpoint");
+    let store = &trial.host.store;
+    let history = trial.host.history;
+    store.save_checkpoint(history, plan).expect("write");
+    let saved = store
+        .checkpoint(history, &trial.snapshot())
+        .expect("read")
+        .expect("present");
+    assert_eq!(saved.format(), &format);
+    saved
+}
+
+// Reacquire the same group with a new native session and a different alert
+// budget. Neither change alters how candidate bits address whole pieces.
+fn restart(mut trial: Trial, choice: &Selection) -> (Trial, Checkpoint) {
+    let before = trial.snapshot();
+    let old = trial.binding;
+    let original = trial.driver.format().clone();
+    let host = &trial.host;
+    let session = ito_domain::Session {
+        epoch: InstanceEpoch::new(old.attempt.execution.session.epoch.get() + 1)
+            .expect("successor"),
+        ..old.attempt.execution.session
+    };
+    trial.driver.close().expect("retire previous writer");
+    trial.driver = wait(|| {
+        match ito_libtorrent::Libtorrent::new(
+            session,
+            host.history,
+            before.download(),
+            choice.manifest_id(),
+            pieces::metadata(),
+            128,
+        ) {
+            Ok(driver) => Some(driver),
+            Err(ito_libtorrent::DriverError::Pending) => None,
+            Err(error) => panic!("register successor: {error:?}"),
+        }
+    });
+    assert_eq!(trial.driver.format(), &original);
+    let attempt = host
+        .checkpoints(&trial.driver)
+        .restart(before.execution().task, session, &trial.root)
+        .expect("restart");
+    trial.binding = trial
+        .snapshot()
+        .writers()
+        .bindings()
+        .next()
+        .expect("fresh binding");
+    assert_eq!(trial.binding.attempt, attempt);
+    assert_ne!(trial.binding.id, old.id);
+    trial.settle();
+    assert_eq!(trial.drive(), Progress::Applied);
+    assert_eq!(
+        host.controls(&trial.driver)
+            .drive_selection(trial.binding, &trial.root),
+        Ok(Progress::Uncertain)
+    );
+    assert_eq!(trial.drive(), Progress::Applied);
+    for index in 0..2 {
+        assert_eq!(trial.driver.have(trial.binding, index), Ok(false));
+    }
+    let mut worker = host.checkpoints(&trial.driver);
+    wait(|| worker.recheck(trial.binding).expect("rehash").then_some(()));
+    let sealed = trial.snapshot();
+    assert!(!sealed.rechecking());
+    assert_eq!(sealed.control_version(), before.control_version());
+    let observed = trial.settle();
+    assert!(observed.paused && !observed.transferring);
+    assert_eq!(observed.network_bytes, 0);
+    let saved = worker.capture(trial.binding).expect("replay");
+    assert_eq!(trial.snapshot(), sealed);
+    assert_eq!(saved.format(), trial.driver.format());
+    assert_eq!(saved.binding(), trial.binding);
+    assert_eq!(saved.selection(), choice);
+    assert_eq!(saved.serial().get(), 1);
+    drop(worker);
+    (trial, saved)
+}
+
+#[test]
+fn an_incompatible_format_recovers_unrecorded_selected_bytes_and_rejects_a_damaged_candidate() {
+    for compatible in [true, false] {
+        let trial = Trial::new(pieces::metadata(), 64);
+        let choice = trial.choose(&[file(2)]);
+        let task = trial.accept(2, choice.clone());
+        trial
+            .driver
+            .submit_piece(&task, 0, pieces::first())
+            .expect("first boundary");
+        trial.settle();
+        reselection::pause(&trial, 3);
+        let format = if compatible {
+            trial.driver.format().clone()
+        } else {
+            DriverFormat::new("libtorrent/2.0.16/abi8").expect("legacy label")
+        };
+        let previous = seal(&trial, &choice, format);
+        assert_eq!(previous.verified(), [true, false]);
+        resume(&trial, 4);
+        trial
+            .driver
+            .submit_piece(&trial.snapshot(), 1, b"aaatail".to_vec())
+            .expect("unrecorded tail");
+        trial.settle();
+        reselection::pause(&trial, 5);
+        let (_, edge) = paths(&trial);
+        let mut bytes = fs::read(&edge).expect("boundaries");
+        bytes[0] ^= 1;
+        fs::write(edge, bytes).expect("corrupt only the first boundary");
+        let (trial, next) = restart(trial, &choice);
+        assert_eq!(next.verified(), [false, !compatible]);
+        assert_eq!(trial.driver.have(trial.binding, 0), Ok(false));
+        assert_eq!(trial.driver.have(trial.binding, 1), Ok(!compatible));
+        trial.driver.close().expect("close");
+    }
+}
+
+#[test]
+fn a_foreign_empty_picker_rechecks_the_selected_boundary_and_skips_unrelated_pieces() {
+    let trial = Trial::new(pieces::metadata(), 64);
+    let choice = trial.choose(&[file(1)]);
+    trial.accept(2, choice.clone());
+    reselection::pause(&trial, 3);
+    let foreign = DriverFormat::new("fixture/other").expect("foreign format");
+    let saved = seal(&trial, &choice, foreign);
+    assert_eq!(saved.verified(), [false, false]);
+    resume(&trial, 4);
+    trial
+        .driver
+        .submit_piece(&trial.snapshot(), 0, pieces::first())
+        .expect("later bytes");
+    trial.settle();
+    reselection::pause(&trial, 5);
+    let (trial, next) = restart(trial, &choice);
+    assert_eq!(next.verified(), [true, false]);
+    assert_eq!(
+        trial
+            .driver
+            .restart_cursor(trial.host.history, trial.binding, &choice),
+        Ok(1)
+    );
+    trial.driver.close().expect("close");
+}

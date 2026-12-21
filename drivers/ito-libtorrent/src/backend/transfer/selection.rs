@@ -137,7 +137,9 @@ impl<P: ManagedPayload> Change<P> {
             Err(error) => return Err(error.into()),
             Ok(()) => {}
         }
-        live.installed = None;
+        if live.installed.take().is_some() {
+            live.restart.retire();
+        }
         let selection = self.selection.clone();
         let step = match self.take() {
             Phase::Proposed(pins) => {
@@ -179,15 +181,7 @@ impl<W: ManagedWrite> Live<W> {
 
     fn recheck(&mut self, previous: &mut Option<u32>, snapshot: &TorrentLayout) -> Result<Step> {
         if let Some(index) = previous.take() {
-            let accepted = self.native.have(index)?;
-            // A changed physical byte merely loses this candidate. It must
-            // be downloaded again. Inconsistent picker evidence is fatal.
-            if !matches!(
-                (accepted, snapshot.ingest),
-                (true, ito_lt_sys::Ingest::Idle) | (false, ito_lt_sys::Ingest::Rejected)
-            ) {
-                return Err(DriverError::Native);
-            }
+            self.verified_ingest(index, snapshot)?;
         }
         let Some(index) = self.disk.next_staged() else {
             return Ok(Step::Inspect);

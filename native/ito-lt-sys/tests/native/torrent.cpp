@@ -1,5 +1,7 @@
 // Exercise raw caller memory, generation separation and recovery from an
 // actual lost priority notification without relying on thread scheduling.
+#include "torrent/checkpoint.hpp"
+#include "torrent/checkpoint_peer.hpp"
 #include "torrent/playback.hpp"
 #include "torrent/read_health.hpp"
 #include "torrent/loopback.hpp"
@@ -192,11 +194,15 @@ int main()
 try {
     using namespace contract::torrent;
     using contract::verify;
-    verify(ito_lt_abi_version() == 7 && ito_lt_library_version() == 20016, "native handshake");
+    verify(ito_lt_abi_version() == 8 && ito_lt_library_version() == 20016, "native handshake");
     validate_inputs();
+    capture_requires_exact_disjoint_outputs_and_a_live_generation();
+    restart_rehashes_each_candidate_once_and_never_reuses_old_ingress();
+    resuming_reselecting_or_submitting_forecloses_restart_even_after_a_pause();
     validate_disk_outputs();
     a_single_outbound_tcp_peer_is_the_only_network_capability();
     outbound_payload_is_blocked();
+    an_unavailable_v2_piece_layer_leaves_no_pending_verification();
     only_exact_topics_can_authorize_metadata();
     loss_requires_survey();
     failed_piece_requires_a_completed_clear();

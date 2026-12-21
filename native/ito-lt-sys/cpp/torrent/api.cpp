@@ -1,9 +1,13 @@
 // Reject invalid output ranges before reserving a live generation. No
 // caller-owned buffer is retained by the session or its disk worker.
 #include "owner.hpp"
+#include "../session/outputs.hpp"
 #include "../session/slots.hpp"
 
 namespace {
+using ito::native::aligned;
+using ito::native::disjoint;
+using ito::native::sized_output;
 using ito::native::torrent::Owner;
 
 auto& torrents()
@@ -20,19 +24,11 @@ try {
     return ITO_LT_FAILED;
 }
 
-template <class Output>
-bool aligned(Output* pointer) noexcept
+uint32_t submit(Owner::Ingress ingress, uint64_t session, uint32_t piece,
+                uint8_t const* data, uint32_t length) noexcept
 {
-    return pointer && reinterpret_cast<uintptr_t>(pointer) % alignof(Output) == 0;
-}
-
-template <class Header, class Item>
-bool disjoint(Header* header, Item* items, uint32_t count) noexcept
-{
-    if (!aligned(header) || !aligned(items)) return false;
-    auto const left = reinterpret_cast<uintptr_t>(header);
-    auto const right = reinterpret_cast<uintptr_t>(items);
-    return left < right ? right - left >= sizeof(Header) : left - right >= sizeof(Item) * count;
+    if (!data || !length || length > ITO_LT_MAX_PIECE) return ITO_LT_INVALID;
+    return call(session, [&](Owner& current) { return current.piece(ingress, piece, data, length); });
 }
 }
 
@@ -89,8 +85,27 @@ extern "C" uint32_t ito_lt_torrent_reset(uint64_t session) noexcept
 extern "C" uint32_t ito_lt_torrent_recheck(uint64_t session, uint32_t piece,
                                           uint8_t const* data, uint32_t length) noexcept
 {
-    if (!data || !length || length > ITO_LT_MAX_PIECE) return ITO_LT_INVALID;
-    return call(session, [&](Owner& current) { return current.piece(piece, data, length, true); });
+    return submit(Owner::Ingress::retained, session, piece, data, length);
+}
+
+extern "C" uint32_t ito_lt_torrent_restart_ready(uint64_t session, uint32_t piece,
+                                                 uint32_t* available) noexcept
+{
+    if (!aligned(available)) return ITO_LT_INVALID;
+    return call(session, [&](Owner& current) { return current.restart_ready(piece, *available); });
+}
+
+extern "C" uint32_t ito_lt_torrent_restart_piece(uint64_t session, uint32_t piece,
+                                                 uint8_t const* data, uint32_t length) noexcept
+{
+    return submit(Owner::Ingress::restart, session, piece, data, length);
+}
+
+extern "C" uint32_t ito_lt_torrent_capture(uint64_t session, uint8_t* candidates,
+                                           uint32_t capacity, uint32_t* count) noexcept
+{
+    if (!sized_output(count, candidates, capacity, ITO_LT_MAX_PIECES)) return ITO_LT_INVALID;
+    return call(session, [&](Owner& current) { return current.capture(candidates, capacity, *count); });
 }
 
 extern "C" uint32_t ito_lt_torrent_load(uint64_t session, uint8_t const* meta, uint32_t length) noexcept
@@ -123,8 +138,7 @@ extern "C" uint32_t ito_lt_torrent_pause(uint64_t session, uint32_t paused) noex
 extern "C" uint32_t ito_lt_torrent_piece(uint64_t session, uint32_t piece,
                                          uint8_t const* data, uint32_t length) noexcept
 {
-    if (!data || !length || length > ITO_LT_MAX_PIECE) return ITO_LT_INVALID;
-    return call(session, [&](Owner& current) { return current.piece(piece, data, length); });
+    return submit(Owner::Ingress::offline, session, piece, data, length);
 }
 
 extern "C" uint32_t ito_lt_torrent_have(uint64_t session, uint32_t piece, uint32_t* have) noexcept
@@ -149,8 +163,7 @@ extern "C" uint32_t ito_lt_torrent_cancel_read(uint64_t session, uint64_t reques
 extern "C" uint32_t ito_lt_torrent_poll_read(uint64_t session, uint64_t request, uint8_t* bytes,
                                              uint32_t capacity, uint32_t* length) noexcept
 {
-    if (!request || !aligned(length) || capacity > ITO_LT_MAX_PIECE
-        || (capacity ? !disjoint(length, bytes, capacity) : bytes != nullptr)) return ITO_LT_INVALID;
+    if (!request || !sized_output(length, bytes, capacity, ITO_LT_MAX_PIECE)) return ITO_LT_INVALID;
     return call(session, [&](Owner& current) {
         return current.poll_read(request, bytes, capacity, *length);
     });

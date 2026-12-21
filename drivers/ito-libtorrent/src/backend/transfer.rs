@@ -1,27 +1,19 @@
 //! Transfer exactly one bounded work page. Physical coverage is private
 //! to the disk. Only the native piece picker can report hash acceptance.
 
+mod checkpoint;
 mod gate;
+mod ingest;
 mod playback;
 mod selection;
+pub use ingest::PieceState;
 pub(super) use selection::{Change, Step};
 
-use super::{DriverError, Libtorrent, Result};
+use super::{DriverError, Libtorrent, Result, failure};
 use crate::disk::ManagedDisk;
 use ito_domain::{Binding, FileManifest, Selection, SelectionKey};
-use ito_lt_sys::{DiskRequest, Ingest, Priorities, TorrentLayout, TorrentSession};
+use ito_lt_sys::{DiskRequest, Priorities, TorrentLayout, TorrentSession};
 use ito_ports::files::ManagedWrite;
-
-/// Progress of a whole piece supplied by the trusted host.
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
-pub enum PieceState {
-    /// No work outstanding. Query possession separately.
-    Idle,
-    /// Keep pumping. Do not supply another piece yet.
-    Pending,
-    /// Hash verification failed. The failed piece can be replaced.
-    Rejected,
-}
 
 /// Read-only backend observations. Neither the layout nor a successful
 /// hash is a client read lease.
@@ -32,7 +24,8 @@ pub struct Observation {
     /// Initial verification complete and no unresolved alert gap.
     pub checked: bool,
     /// A read invalidated possession. Pause and recheck the selection.
-    /// For completion or checkpointing always query [Libtorrent::have].
+    /// Use [Libtorrent::have] or [ito_ports::checkpoint::CheckpointDriver::capture]
+    /// to exclude suspect pieces from completion and checkpoints.
     pub needs_recheck: bool,
     /// Alert loss count for this instance.
     pub loss_epoch: u64,
@@ -54,6 +47,7 @@ pub(super) struct Live<W: ManagedWrite> {
     layout: FileManifest,
     installed: Option<Selection>,
     reads: playback::Requests,
+    restart: checkpoint::Restart,
     lifetimes: usize,
 }
 
@@ -66,6 +60,7 @@ impl<W: ManagedWrite> Live<W> {
             layout,
             installed: None,
             reads: playback::Requests::default(),
+            restart: checkpoint::Restart::Fresh,
         }
     }
 
@@ -81,7 +76,11 @@ impl<W: ManagedWrite> Live<W> {
         if !snapshot.checked || (!snapshot.idle && !snapshot.transferring) {
             return Err(DriverError::Pending);
         }
-        Ok(self.native.pause(paused)?)
+        self.native.pause(paused)?;
+        if !paused {
+            self.restart.retire();
+        }
+        Ok(())
     }
 
     pub(super) fn observed_pause(&mut self) -> Result<bool> {
@@ -168,11 +167,7 @@ impl<W: ManagedWrite> Libtorrent<W> {
                 transferring: snapshot.transferring,
                 idle: owner.control.settled()? && snapshot.idle,
                 paused: snapshot.paused,
-                piece: match snapshot.ingest {
-                    Ingest::Idle => PieceState::Idle,
-                    Ingest::Pending => PieceState::Pending,
-                    Ingest::Rejected => PieceState::Rejected,
-                },
+                piece: PieceState::observed(snapshot.ingest),
             })
         })?
     }
