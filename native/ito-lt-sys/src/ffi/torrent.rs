@@ -1,5 +1,6 @@
 //! Length-checked calls on a separate registry class from diagnostics.
 
+mod playback;
 mod transfer;
 
 use super::{MAX_QUEUE, NativeError, NonZeroU64, check_abi, limit, status};

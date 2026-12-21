@@ -25,8 +25,9 @@ public:
     }
     void withdraw() { proof_ = Proof::withdrawn; }
 
+    template<class Withdraw>
     uint32_t submit(lt::torrent_handle const& handle, lt::file_storage const& layout,
-                    uint8_t const* enabled, uint32_t count)
+                    uint8_t const* enabled, uint32_t count, Withdraw withdraw_reads)
     {
         if (count != static_cast<uint32_t>(layout.num_files())) return ITO_LT_INVALID;
         Priorities requested(count, lt::dont_download);
@@ -40,6 +41,7 @@ public:
         }
         if (!any || (requested == expected_ && proof_ != Proof::withdrawn)) return ITO_LT_INVALID;
         // Close the old gate before an asynchronous operation can take effect.
+        withdraw_reads();
         expected_ = std::move(requested);
         proof_ = Proof::pending;
         handle.prioritize_files(expected_);
@@ -63,6 +65,13 @@ public:
         return true;
     }
 
+    // Every issued deadline raises the piece priority. Require a
+    // selected nonempty intersection before making any such change.
+    bool covers(lt::file_storage const& files, lt::piece_index_t piece) const
+    {
+        return accepts(files, piece, nullptr, files.piece_size(piece));
+    }
+
     // Host input covers the complete logical piece, including zero padding.
     // Boundary bytes of an unselected file never authorize an unrelated piece.
     bool accepts(lt::file_storage const& files, lt::piece_index_t piece,
@@ -79,7 +88,7 @@ public:
             auto const last = std::min(end, offset + files.file_size(slot));
             if (first >= last) continue;
             if (files.pad_file_at(slot)) {
-                if (!std::all_of(data + (first - begin), data + (last - begin),
+                if (data && !std::all_of(data + (first - begin), data + (last - begin),
                                  [](uint8_t byte) { return byte == 0; })) return false;
             } else if (expected_[static_cast<int>(slot)] == lt::default_priority) {
                 selected = true;

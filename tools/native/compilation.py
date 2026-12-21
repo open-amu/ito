@@ -47,7 +47,7 @@ def check_flags(command: str, boost: Path, sanitizer: str, *, cpp: bool,
 def audit(build: Path, sanitizer: str) -> None:
     commands = json.loads((build / "compile_commands.json").read_text(encoding="utf-8"))
     expected = {
-        "cpp/abi.cpp", "cpp/session.cpp", "cpp/torrent/api.cpp",
+        "cpp/abi.cpp", "cpp/session.cpp", "cpp/torrent/api.cpp", "cpp/torrent/readback.cpp",
         "cpp/disk/disk.cpp", "cpp/disk/interface.cpp", "cpp/disk/jobs.cpp", "cpp/disk/transfer.cpp",
         "tests/native/disk.cpp", "tests/native/torrent.cpp", "vendor/libtorrent/src/version.cpp",
         "vendor/libtorrent/deps/try_signal/try_signal.cpp",

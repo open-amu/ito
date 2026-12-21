@@ -7,7 +7,7 @@
 #include <memory>
 
 namespace ito::native {
-namespace disk { class State; }
+namespace disk { class State; class ReadProof; }
 
 class ManagedDisk {
     std::shared_ptr<disk::State> state_;
@@ -20,6 +20,7 @@ public:
     void configure(lt::session_params&);
     void cancel() noexcept;
     bool idle() const;
+    disk::ReadProof const& proof() const;
     bool detached() const;
     bool failed() const;
     bool checked() const;

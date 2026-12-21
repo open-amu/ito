@@ -76,7 +76,9 @@ enum {
     ITO_LT_MAX_FILES = 8192,
     ITO_LT_BLOCK = 16384,
     ITO_LT_MAX_PIECE = 4194304,
-    ITO_LT_MAX_PIECES = 1048576
+    ITO_LT_MAX_PIECES = 1048576,
+    ITO_LT_MAX_READ_REQUESTS = 8,
+    ITO_LT_MAX_READ_BYTES = 8388608
 };
 
 enum { ITO_LT_READ = 1, ITO_LT_WRITE = 2, ITO_LT_CLEAR = 3, ITO_LT_FLUSH = 4 };
@@ -139,6 +141,20 @@ uint32_t ito_lt_torrent_pause(uint64_t session, uint32_t paused) ITO_LT_NOEXCEPT
 uint32_t ito_lt_torrent_piece(uint64_t session, uint32_t piece, uint8_t const* data,
                               uint32_t length) ITO_LT_NOEXCEPT;
 uint32_t ito_lt_torrent_have(uint64_t session, uint32_t piece, uint32_t* have) ITO_LT_NOEXCEPT;
+/* Each new request must increase from one or higher. Updating a live
+ * request changes only its deadline (0..INT32_MAX ms). BUSY consumes no
+ * ID. Keep inspecting and servicing disk tickets. A lost batch, pause or
+ * change of selection revokes the requests. Cancellation is idempotent. */
+uint32_t ito_lt_torrent_request_read(uint64_t session, uint64_t request, uint32_t piece,
+                                     uint32_t deadline_ms) ITO_LT_NOEXCEPT;
+uint32_t ito_lt_torrent_cancel_read(uint64_t session, uint64_t request) ITO_LT_NOEXCEPT;
+/* Query with NULL,0 for the exact logical piece length, zero if pending.
+ * Copy once with exactly that capacity. Consume only on successful copy.
+ * STALE means cancelled, revoked or already consumed. The caller must clip
+ * boundary pieces to the requested file. Errors leave outputs untouched. */
+uint32_t ito_lt_torrent_poll_read(uint64_t session, uint64_t request, uint8_t* bytes,
+                                  uint32_t capacity, uint32_t* length) ITO_LT_NOEXCEPT;
+
 uint32_t ito_lt_torrent_poll(uint64_t session, ito_lt_request* request, uint8_t* data,
                              uint32_t capacity) ITO_LT_NOEXCEPT;
 uint32_t ito_lt_torrent_complete(uint64_t session, uint64_t ticket, uint32_t success,

@@ -2,9 +2,11 @@
 
 mod disk;
 mod layout;
+mod playback;
 
 pub use disk::DiskRequest;
 pub use layout::{Ingest, Priorities, TorrentFile, TorrentLayout};
+pub use playback::{MAX_READ_BYTES, MAX_READ_REQUESTS};
 
 use crate::{
     NativeError,
@@ -110,11 +112,8 @@ impl TorrentSession {
     /// Poll alerts and return one complete snapshot. After a gap, keep
     /// payload blocked until a separate survey establishes the priorities.
     pub fn inspect(&mut self) -> Result<TorrentLayout, NativeError> {
-        let raw = self
-            .live
-            .as_mut()
-            .ok_or(NativeError::Stale)?
-            .inspect(&mut self.files)?;
+        let live = self.live.as_mut().ok_or(NativeError::Stale)?;
+        let raw = live.inspect(&mut self.files)?;
         TorrentLayout::decode(raw, &self.files)
     }
 

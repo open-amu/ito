@@ -1,0 +1,58 @@
+// A v2 magnet may lack a complete piece layer. Remember a digest of the
+// exact leaf list passed to the picker. Only a successful picker read
+// authorizes comparison. A stored digest alone proves no possession.
+#pragma once
+
+#include "ito_lt.h"
+#include <libtorrent/hasher.hpp>
+#include <libtorrent/units.hpp>
+#include <algorithm>
+#include <array>
+#include <memory>
+#include <mutex>
+#include <vector>
+
+namespace ito::native::disk {
+class ReadProof {
+    // At most 32 MiB of v2 metadata, allocated in 8 KiB pages as touched.
+    // Reset is serialized with the disk fence and discards the old layout.
+    using Page = std::array<lt::sha256_hash, 256>;
+    mutable std::mutex gate_;
+    std::vector<std::unique_ptr<Page>> pages_;
+
+public:
+    void reset()
+    {
+        std::lock_guard lock(gate_);
+        pages_.clear();
+    }
+
+    void record(lt::piece_index_t piece, lt::span<lt::sha256_hash> leaves)
+    {
+        lt::hasher256 hash;
+        for (auto const& leaf : leaves) hash.update(leaf.data(), leaf.size());
+        auto const proof = hash.final();
+        auto const index = static_cast<unsigned>(static_cast<int>(piece));
+        std::lock_guard lock(gate_);
+        if (pages_.size() <= index / 256) pages_.resize(index / 256 + 1);
+        auto& page = pages_[index / 256];
+        if (!page) page = std::make_unique<Page>();
+        (*page)[index % 256] = proof;
+    }
+
+    bool matches(lt::piece_index_t piece, char const* data, int size) const
+    {
+        lt::hasher256 hash;
+        for (int offset = 0; offset < size; offset += ITO_LT_BLOCK) {
+            int const length = std::min<int>(ITO_LT_BLOCK, size - offset);
+            auto const leaf = lt::hasher256(data + offset, length).final();
+            hash.update(leaf.data(), leaf.size());
+        }
+        auto const proof = hash.final();
+        auto const index = static_cast<unsigned>(static_cast<int>(piece));
+        std::lock_guard lock(gate_);
+        return !proof.is_all_zeros() && index / 256 < pages_.size() && pages_[index / 256]
+            && (*pages_[index / 256])[index % 256] == proof;
+    }
+};
+}

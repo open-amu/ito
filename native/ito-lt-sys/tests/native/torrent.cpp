@@ -1,6 +1,6 @@
 // Exercise raw caller memory, generation separation and recovery from an
 // actual lost priority notification without relying on thread scheduling.
-#include "torrent/recheck.hpp"
+#include "torrent/playback.hpp"
 #include "torrent/loopback.hpp"
 #include <array>
 #include <chrono>
@@ -186,13 +186,14 @@ int main()
 try {
     using namespace contract::torrent;
     using contract::verify;
-    verify(ito_lt_abi_version() == 4 && ito_lt_library_version() == 20016, "native handshake");
+    verify(ito_lt_abi_version() == 5 && ito_lt_library_version() == 20016, "native handshake");
     validate_inputs();
     validate_disk_outputs();
     a_single_outbound_tcp_peer_is_the_only_network_capability();
     only_exact_topics_can_authorize_metadata();
     loss_requires_survey();
     failed_piece_requires_a_completed_clear();
+    cancelled_disk_work_cannot_complete_a_replacement_read();
     reset_withdraws_old_have_and_rechecks_at_most_one_copy();
     an_empty_picker_cannot_become_a_recheck_source();
     return 0;
