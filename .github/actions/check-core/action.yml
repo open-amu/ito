@@ -1,0 +1,24 @@
+name: check-core
+description: Verify the migration history and both Rust workspaces
+runs:
+  using: composite
+  steps:
+    # Check the SQL itself even if a change also replaces its checksum.
+    - name: Reject changes to existing SQLite migrations
+      if: github.event_name == 'pull_request' || !github.event.created
+      env:
+        BASE_SHA: ${{ github.event.pull_request.base.sha || github.event.before }}
+      shell: bash
+      run: |
+        git fetch --no-tags --depth=1 origin "$BASE_SHA"
+        git diff --exit-code --no-renames --diff-filter=MDT "$BASE_SHA" HEAD -- adapters/ito-sqlite/migrations/
+    - name: Install the pinned Rust toolchain
+      shell: bash
+      run: rustup toolchain install
+    - name: Check architecture, build, tests and documentation
+      shell: bash
+      run: ./tools/check.sh
+    # Reproduction commits may ignore a failing test until the fix lands.
+    - name: Reject ignored tests on the proposed merge or main
+      shell: bash
+      run: python3 -B tools/style/check_ignored.py

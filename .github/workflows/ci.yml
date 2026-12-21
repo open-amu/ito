@@ -10,34 +10,41 @@ permissions:
 
 jobs:
   core:
-    strategy:
-      matrix:
-        os: [ubuntu-latest, macos-latest]
-    runs-on: ${{ matrix.os }}
+    name: core (ubuntu-latest)
+    runs-on: ubuntu-latest
     steps:
       - uses: actions/checkout@v4
-      # Check the SQL itself even if a change also replaces its checksum.
-      - name: Reject changes to existing SQLite migrations
-        if: github.event_name == 'pull_request' || !github.event.created
-        env:
-          BASE_SHA: ${{ github.event.pull_request.base.sha || github.event.before }}
-        run: |
-          git fetch --no-tags --depth=1 origin "$BASE_SHA"
-          git diff --exit-code --no-renames --diff-filter=MDT "$BASE_SHA" HEAD -- adapters/ito-sqlite/migrations/
-      - name: Install the pinned Rust toolchain
-        run: rustup toolchain install
-      - name: Check architecture, build, tests and documentation
-        run: ./tools/check.sh
+      - uses: ./.github/actions/check-core
       - name: Verify file ownership after Linux loop device changes
-        if: runner.os == 'Linux'
         run: |
           sudo -n apt-get update -qq
           sudo -n apt-get install -y --no-install-recommends xfsprogs e2fsprogs btrfs-progs util-linux
           cargo build --locked --manifest-path tests/Cargo.toml --bin remount_probe
           ./tools/ci/remount.sh tests/target/debug/remount_probe
-      # Reproduction commits may ignore a failing test until the fix lands.
-      - name: Reject ignored tests on the proposed merge or main
-        run: python3 -B tools/style/check_ignored.py
+
+  # One hosted arm64 allocation covers all three checks. An abandoned
+  # runner or a missing mode must still fail the stable check below.
+  macos:
+    name: core (macos-latest)
+    needs: native_changes
+    runs-on: macos-latest
+    timeout-minutes: 60
+    outputs:
+      debug: ${{ steps.debug.outcome }}
+      release: ${{ steps.release.outcome }}
+    steps:
+      - uses: actions/checkout@v4
+      - uses: ./.github/actions/check-core
+      - uses: ./.github/actions/prepare-native
+        if: needs.native_changes.outputs.required == 'true'
+      - name: Verify native Debug
+        id: debug
+        if: needs.native_changes.outputs.required == 'true'
+        run: ./tools/check.sh native
+      - name: Verify native Release
+        id: release
+        if: needs.native_changes.outputs.required == 'true'
+        run: ./tools/check.sh native --release
 
   native_changes:
     runs-on: ubuntu-latest
@@ -61,33 +68,16 @@ jobs:
   native:
     needs: native_changes
     if: needs.native_changes.outputs.required == 'true'
-    name: Native ABI (${{ matrix.os }}, ${{ matrix.mode }})
-    runs-on: ${{ matrix.os }}
+    name: Native ABI (ubuntu-latest, ${{ matrix.mode }})
+    runs-on: ubuntu-latest
     timeout-minutes: 60
     strategy:
       fail-fast: false
       matrix:
-        os: [ubuntu-latest, macos-latest]
-        mode: [debug, release]
-        include:
-          - os: ubuntu-latest
-            mode: address
-          - os: ubuntu-latest
-            mode: undefined
+        mode: [debug, release, address, undefined]
     steps:
       - uses: actions/checkout@v4
-      - name: Install the pinned Rust toolchain and resolve the locked workspace
-        run: |
-          rustup toolchain install
-          cargo fetch --locked
-          cargo fetch --locked --manifest-path tests/Cargo.toml
-      - name: Cache only the checksummed Boost distribution
-        uses: actions/cache@v4
-        with:
-          path: target/native-src/*.tar.bz2
-          key: boost-source-${{ runner.os }}-${{ hashFiles('native/ito-lt-sys/sources.lock') }}
-      - name: Prepare the exact Git revisions and Boost headers
-        run: python3 -B tools/native/fetch.py
+      - uses: ./.github/actions/prepare-native
       - name: Verify the offline native build, C ABI and linked libraries
         env:
           MODE: ${{ matrix.mode }}
@@ -111,17 +101,21 @@ jobs:
   # One stable check for branch protection, even when the matrix is omitted.
   native_result:
     name: Native checks
-    needs: [native_changes, native]
+    needs: [native_changes, macos, native]
     if: always()
     runs-on: ubuntu-latest
     steps:
-      - name: Require the matrix exactly when native inputs changed
+      - name: Require every requested native mode on both platforms
         env:
           DETECTION: ${{ needs.native_changes.result }}
           REQUIRED: ${{ needs.native_changes.outputs.required }}
+          MACOS: ${{ needs.macos.result }}
+          DEBUG: ${{ needs.macos.outputs.debug }}
+          RELEASE: ${{ needs.macos.outputs.release }}
           MATRIX: ${{ needs.native.result }}
         run: |
-          case "$DETECTION/$REQUIRED/$MATRIX" in
-            success/true/success|success/false/skipped) exit 0 ;;
+          case "$DETECTION/$MACOS/$REQUIRED/$DEBUG/$RELEASE/$MATRIX" in
+            success/success/true/success/success/success) exit 0 ;;
+            success/success/false/skipped/skipped/skipped) exit 0 ;;
             *) exit 1 ;;
           esac
