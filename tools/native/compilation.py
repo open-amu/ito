@@ -1,0 +1,49 @@
+"""Audit the commands emitted for the bridge, upstream library and C consumers."""
+
+import json
+import shlex
+from pathlib import Path
+
+from sources import BRIDGE, CACHE, ROOT, load, require
+
+REQUIRED = {
+    "-DTORRENT_NO_DEPRECATE", "-DTORRENT_DISABLE_DHT", "-DTORRENT_DISABLE_ENCRYPTION",
+    "-DTORRENT_DISABLE_LOGGING", "-DTORRENT_DISABLE_MUTABLE_TORRENTS",
+    "-DTORRENT_USE_I2P=0", "-fexceptions",
+}
+FORBIDDEN = {
+    "-DTORRENT_USE_OPENSSL", "-DTORRENT_USE_LIBCRYPTO", "-DTORRENT_USE_GNUTLS",
+    "-DTORRENT_USE_LIBGCRYPT", "-DTORRENT_DISABLE_EXTENSIONS",
+    "-DTORRENT_DISABLE_STREAMING", "-DTORRENT_BUILDING_SHARED", "-DTORRENT_LINKING_SHARED",
+    "-fno-exceptions",
+}
+
+
+def check_flags(command: str, boost: Path, sanitizer: str, *, cpp: bool) -> None:
+    flags = shlex.split(command)
+    instrumentation = [flag for flag in flags if flag.startswith(("-fsanitize=", "-fno-sanitize="))]
+    expected = [f"-fsanitize={sanitizer}"] if sanitizer else []
+    require(instrumentation == expected, "incorrect native sanitizer instrumentation")
+    if sanitizer:
+        require("-fno-sanitize-recover=all" in flags, "sanitizer failures must be fatal")
+    if cpp:
+        require(REQUIRED.issubset(flags) and not FORBIDDEN.intersection(
+            flag.split("=", 1)[0] for flag in flags), "unexpected libtorrent features")
+        includes = [Path(arg).resolve() for key, arg in zip(flags, flags[1:]) if key == "-isystem"]
+        require(boost in includes, "missing pinned Boost include directory")
+
+
+def audit(build: Path, sanitizer: str) -> None:
+    commands = json.loads((build / "compile_commands.json").read_text(encoding="utf-8"))
+    expected = {
+        "cpp/abi.cpp", "vendor/libtorrent/src/version.cpp",
+        "vendor/libtorrent/deps/try_signal/try_signal.cpp",
+        "tests/native/abi.c", "tests/native/incompatible.cpp",
+    }
+    boost = (CACHE / load()["boost"]["directory"]).resolve()
+    for entry in commands:
+        source = Path(entry["file"]).resolve().relative_to(ROOT / BRIDGE)
+        expected.discard(source.as_posix())
+        check_flags(entry["command"], boost, sanitizer, cpp=source.suffix == ".cpp")
+    require(not expected, "missing native compilation units")
+    print(f"PASS: verified {len(commands)} native compile commands")

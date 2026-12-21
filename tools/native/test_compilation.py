@@ -1,0 +1,49 @@
+"""A sanitizer runtime in the binary alone cannot prove the library was instrumented."""
+
+import shlex
+import unittest
+from pathlib import Path
+
+from compilation import check_flags
+
+BOOST = Path("/tmp/include path").resolve()
+FLAGS = (
+    "c++ -DTORRENT_NO_DEPRECATE -DTORRENT_DISABLE_DHT -DTORRENT_DISABLE_ENCRYPTION "
+    "-DTORRENT_DISABLE_LOGGING -DTORRENT_DISABLE_MUTABLE_TORRENTS -DTORRENT_USE_I2P=0 "
+    f"-fexceptions -isystem {shlex.quote(str(BOOST))}"
+)
+
+
+class CompileTests(unittest.TestCase):
+    def test_a_quoted_pinned_include_is_accepted_and_a_system_path_is_rejected(self):
+        check_flags(FLAGS, BOOST, "", cpp=True)
+        with self.assertRaisesRegex(ValueError, "pinned"):
+            check_flags(FLAGS, BOOST.parent / "host", "", cpp=True)
+
+    def test_no_extra_dependencies_or_changed_features_can_enter_the_build(self):
+        for altered in (
+            FLAGS + " -DTORRENT_USE_OPENSSL=1",
+            FLAGS + " -DTORRENT_LINKING_SHARED",
+            FLAGS + " -DTORRENT_DISABLE_EXTENSIONS",
+            FLAGS.replace("-DTORRENT_NO_DEPRECATE", ""),
+            FLAGS.replace("-DTORRENT_USE_I2P=0", "-DTORRENT_USE_I2P=1"),
+            FLAGS + " -fno-exceptions",
+        ):
+            with self.subTest(altered=altered), self.assertRaises(ValueError):
+                check_flags(altered, BOOST, "", cpp=True)
+
+    def test_each_translation_unit_must_match_the_requested_sanitizer(self):
+        for cpp in (True, False):
+            for kind in ("address", "undefined"):
+                valid = FLAGS + f" -fsanitize={kind} -fno-sanitize-recover=all"
+                check_flags(valid, BOOST, kind, cpp=cpp)
+                with self.assertRaises(ValueError):
+                    check_flags(valid, BOOST, "", cpp=cpp)
+                for altered in (FLAGS, valid.replace("-fno-sanitize-recover=all", ""),
+                                valid + f" -fno-sanitize={kind}"):
+                    with self.assertRaises(ValueError):
+                        check_flags(altered, BOOST, kind, cpp=cpp)
+
+
+if __name__ == "__main__":
+    unittest.main()

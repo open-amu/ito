@@ -1,0 +1,106 @@
+"""Check both linkage policies without installing a cross compiler or libtorrent."""
+
+import unittest
+
+from linkage import check_linkage
+
+
+MAC_SYMBOLS = """0000000100005000 T _ito_lt_abi_version
+0000000100005010 t libtorrent::version()
+"""
+ELF_SYMBOLS = """0000000000125000 t ito_lt_abi_version
+0000000000125010 T libtorrent::version()
+"""
+
+
+def macos(*extra: str) -> str:
+    names = ("/usr/lib/libSystem.B.dylib", "/usr/lib/libiconv.2.dylib", *extra)
+    return "abi:\n" + "".join(
+        f"\t{name} (compatibility version 1.0.0, current version 2.0.0)\n"
+        for name in names
+    )
+
+
+def linux(*extra: str) -> str:
+    return "Dynamic section at offset 0x99 contains entries:\n" + "".join(
+        f" 0x0000000000000001 (NEEDED)             Shared library: [{name}]\n"
+        for name in ("libgcc_s.so.1", "libc.so.6", *extra)
+    )
+
+
+class LinkageTests(unittest.TestCase):
+    def test_macos_accepts_the_two_frameworks_required_by_the_ip_notifier(self):
+        names = macos(
+            "/usr/lib/libc++.1.dylib",
+            "/System/Library/Frameworks/CoreFoundation.framework/Versions/A/CoreFoundation",
+            "/System/Library/Frameworks/SystemConfiguration.framework/Versions/A/SystemConfiguration",
+        )
+        self.assertEqual(len(check_linkage("darwin", names, MAC_SYMBOLS)), 5)
+
+    def test_macos_rejects_unexpected_libraries_even_with_a_familiar_name(self):
+        for name in (
+            "@rpath/libtorrent-rasterbar.dylib",
+            "/opt/homebrew/lib/libssl.3.dylib",
+            "@executable_path/libc++.1.dylib",
+            "/usr/lib/libcurl.4.dylib",
+            "/System/Library/Frameworks/AppKit.framework/Versions/C/AppKit",
+        ):
+            with self.subTest(name=name), self.assertRaisesRegex(ValueError, "unexpected"):
+                check_linkage("darwin", macos(name), MAC_SYMBOLS)
+
+    def test_linux_accepts_the_rust_and_cpp_runtime_libraries(self):
+        dependencies = check_linkage("linux", linux("libstdc++.so.6", "libm.so.6"), ELF_SYMBOLS)
+        self.assertEqual(dependencies, {"libgcc_s.so.1", "libc.so.6", "libstdc++.so.6", "libm.so.6"})
+
+    def test_linux_fails_closed_on_a_new_direct_dependency(self):
+        for name in (
+            "libtorrent-rasterbar.so.2.0", "libboost_system.so.1.83.0",
+            "libcrypto.so.3", "libgnutls.so.30", "libgcrypt.so.20", "/opt/local/libc.so.6",
+        ):
+            with self.subTest(name=name), self.assertRaisesRegex(ValueError, "unexpected"):
+                check_linkage("linux", linux(name), ELF_SYMBOLS)
+
+    def test_only_the_requested_sanitizer_runtime_may_be_present(self):
+        for mode, library, marker in (
+            ("address", "libasan.so.8", "__asan_init"),
+            ("undefined", "libubsan.so.1", "__ubsan_handle_type_mismatch_v1"),
+        ):
+            with self.subTest(mode=mode):
+                self.assertIn(library, check_linkage("linux", linux(library), ELF_SYMBOLS, mode))
+                embedded = ELF_SYMBOLS + f"0000000000125100 T {marker}\n"
+                check_linkage("linux", linux(), embedded, mode)
+                with self.assertRaisesRegex(ValueError, "missing Linux sanitizer"):
+                    check_linkage("linux", linux(), ELF_SYMBOLS, mode)
+                with self.assertRaisesRegex(ValueError, "unexpected sanitizer"):
+                    check_linkage("linux", linux(library), ELF_SYMBOLS)
+                with self.assertRaisesRegex(ValueError, "unexpected sanitizer"):
+                    check_linkage("linux", linux(), embedded)
+
+        with self.assertRaisesRegex(ValueError, "unexpected sanitizer"):
+            check_linkage("linux", linux("libasan.so.8", "libubsan.so.1"), ELF_SYMBOLS, "address")
+
+    def test_stripped_missing_imported_or_similar_symbols_cannot_prove_static_linkage(self):
+        for symbols in (
+            "",
+            ELF_SYMBOLS.replace("ito_lt_abi_version", "test_ito_lt_abi_version"),
+            ELF_SYMBOLS.replace("libtorrent::version()", "libtorrent::version_str"),
+            ELF_SYMBOLS.replace("0000000000125010 T", "                 U"),
+            ELF_SYMBOLS.replace("0000000000125000 t", "0000000000125000 D"),
+            MAC_SYMBOLS,
+        ):
+            with self.subTest(symbols=symbols), self.assertRaisesRegex(ValueError, "missing static"):
+                check_linkage("linux", linux(), symbols)
+
+    def test_unrecognized_dependency_output_cannot_skip_the_allowlist(self):
+        for platform, output in (
+            ("darwin", ""), ("darwin", "abi:\n"),
+            ("darwin", macos() + "\tinvalid\n"),
+            ("linux", ""), ("linux", linux() + " (NEEDED) invalid\n"),
+            ("win32", ""),
+        ):
+            with self.subTest(platform=platform, output=output), self.assertRaises(ValueError):
+                check_linkage(platform, output, ELF_SYMBOLS)
+
+
+if __name__ == "__main__":
+    unittest.main(verbosity=2)

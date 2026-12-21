@@ -38,3 +38,41 @@ jobs:
       # Reproduction commits may ignore a failing test until the fix lands.
       - name: Reject ignored tests on the proposed merge or main
         run: python3 -B tools/style/check_ignored.py
+
+  native:
+    name: Native ABI (${{ matrix.os }}, ${{ matrix.mode }})
+    runs-on: ${{ matrix.os }}
+    timeout-minutes: 60
+    strategy:
+      fail-fast: false
+      matrix:
+        os: [ubuntu-latest, macos-latest]
+        mode: [debug, release]
+        include:
+          - os: ubuntu-latest
+            mode: address
+          - os: ubuntu-latest
+            mode: undefined
+    steps:
+      - uses: actions/checkout@v4
+      - name: Install the pinned Rust toolchain and resolve the locked workspace
+        run: |
+          rustup toolchain install
+          cargo fetch --locked
+      - name: Cache only the checksummed Boost distribution
+        uses: actions/cache@v4
+        with:
+          path: target/native-src/*.tar.bz2
+          key: boost-source-${{ runner.os }}-${{ hashFiles('native/ito-lt-sys/sources.lock') }}
+      - name: Prepare the exact Git revisions and Boost headers
+        run: python3 -B tools/native/fetch.py
+      - name: Verify the offline native build, C ABI and linked libraries
+        env:
+          MODE: ${{ matrix.mode }}
+        run: |
+          case "$MODE" in
+            debug) ./tools/check.sh native ;;
+            release) ./tools/check.sh native --release ;;
+            address|undefined) ./tools/check.sh native --sanitizer "$MODE" ;;
+            *) exit 2 ;;
+          esac

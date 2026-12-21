@@ -1,0 +1,131 @@
+"""Check the final ABI probe's direct dependencies and static definitions.
+
+Inspect the executable without running it. A successful link alone cannot tell
+whether the probe used a host installation or pulled in the pinned archive.
+"""
+
+import argparse
+import os
+import re
+import subprocess
+import sys
+from pathlib import Path
+from typing import Optional
+
+
+MACOS = {
+    "/usr/lib/libSystem.B.dylib",
+    "/usr/lib/libc++.1.dylib",
+    "/usr/lib/libiconv.2.dylib",
+    # Upstream's ip_notifier uses these two system frameworks.
+    "/System/Library/Frameworks/CoreFoundation.framework/Versions/A/CoreFoundation",
+    "/System/Library/Frameworks/SystemConfiguration.framework/Versions/A/SystemConfiguration",
+}
+LINUX = {
+    "libc.so.6", "libgcc_s.so.1", "libstdc++.so.6", "libm.so.6",
+    "libpthread.so.0", "libdl.so.2", "librt.so.1",
+}
+SANITIZERS = {
+    "address": (r"libasan\.so\.\d+", "__asan_init"),
+    "undefined": (r"libubsan\.so\.\d+", "__ubsan_handle_type_mismatch_v1"),
+}
+
+
+def macos_libraries(output: str) -> set[str]:
+    """Check install names including the system prefix, even for libc++."""
+    lines = output.splitlines()
+    if not lines or not lines[0].endswith(":"):
+        raise ValueError("missing Mach-O header")
+    names = set()
+    for line in lines[1:]:
+        match = re.fullmatch(r"\s+(.+) \(compatibility version .+\)", line)
+        if not match:
+            raise ValueError("invalid Mach-O dependency")
+        names.add(match.group(1))
+    if "/usr/lib/libSystem.B.dylib" not in names:
+        raise ValueError("missing macOS runtime")
+    return names
+
+
+def linux_libraries(output: str) -> set[str]:
+    """Use the ELF dynamic section so no loader environment can hide a dependency."""
+    names = set()
+    for line in output.splitlines():
+        if "(NEEDED)" in line:
+            match = re.search(r"\(NEEDED\)\s+Shared library: \[([^\]]+)\]\s*$", line)
+            if not match:
+                raise ValueError("invalid ELF dependency")
+            names.add(match.group(1))
+    if "libc.so.6" not in names:
+        raise ValueError("missing Linux runtime")
+    return names
+
+
+def definitions(symbols: str) -> set[str]:
+    """Only accept functions defined in the image, including local text symbols."""
+    return set(re.findall(r"^[0-9a-fA-F]+ [Tt] (.+)$", symbols, flags=re.MULTILINE))
+
+
+def check_linkage(platform: str, libraries: str, symbols: str,
+                  sanitizer: Optional[str] = None) -> set[str]:
+    """Return the verified direct dependencies, or fail on a mismatched build."""
+    functions = definitions(symbols)
+    if platform == "darwin":
+        dependencies = macos_libraries(libraries)
+        permitted = MACOS
+        bridge = "_ito_lt_abi_version"
+    elif platform == "linux":
+        dependencies = linux_libraries(libraries)
+        permitted = LINUX
+        bridge = "ito_lt_abi_version"
+    else:
+        raise ValueError("unsupported native target")
+
+    # GCC normally links a dynamic runtime. Clang can embed the same runtime.
+    for mode, (library, marker) in SANITIZERS.items():
+        runtimes = {name for name in dependencies if re.fullmatch(library, name)}
+        if mode == sanitizer:
+            if platform != "linux" or not (runtimes or marker in functions):
+                raise ValueError("missing Linux sanitizer runtime")
+            permitted = permitted | runtimes
+        elif runtimes or marker in functions:
+            raise ValueError("unexpected sanitizer runtime")
+    unexpected = dependencies - permitted
+    if unexpected:
+        names = sorted(Path(name).name for name in unexpected)
+        raise ValueError("unexpected native dependencies: " + ", ".join(names))
+
+    if bridge not in functions:
+        raise ValueError("missing static ABI bridge")
+    if "libtorrent::version()" not in functions:
+        raise ValueError("missing static libtorrent version")
+    return dependencies
+
+
+def inspect(*args: str) -> str:
+    """Use stable tool output regardless of the host locale."""
+    return subprocess.check_output(args, env={**os.environ, "LC_ALL": "C"}, text=True)
+
+
+def main() -> None:
+    parser = argparse.ArgumentParser(description=__doc__)
+    parser.add_argument("binary", type=Path)
+    parser.add_argument("--sanitizer", choices=SANITIZERS)
+    args = parser.parse_args()
+    binary = str(args.binary.resolve(strict=True))
+    if sys.platform == "darwin":
+        libraries = inspect("otool", "-L", binary)
+    elif sys.platform == "linux":
+        libraries = inspect("readelf", "--wide", "--dynamic", binary)
+    else:
+        raise ValueError("unsupported native target")
+    dependencies = check_linkage(sys.platform, libraries, inspect("nm", "-C", binary),
+                                 args.sanitizer)
+    print("PASS: static Ito and libtorrent symbols with " + ", ".join(sorted(dependencies)))
+
+
+if __name__ == "__main__":
+    try:
+        main()
+    except (OSError, subprocess.CalledProcessError, ValueError) as error:
+        sys.exit(f"FAIL: {error}")

@@ -5,6 +5,15 @@ set -eu
 script=$(python3 -I -c 'import os, sys; print(os.path.realpath(sys.argv[1]))' "$0")
 cd "$(dirname "$script")/.."
 
+if [ "${1-}" = native ]; then
+    shift
+    exec python3 -B tools/native/check.py "$@"
+fi
+if [ "$#" -ne 0 ]; then
+    echo 'usage: ./tools/check.sh [native [--release] [--sanitizer address|undefined]]' >&2
+    exit 2
+fi
+
 python3 -B tools/style/check_style.py
 python3 -B tools/style/test_style.py
 python3 -B -m unittest discover -s tools/native
