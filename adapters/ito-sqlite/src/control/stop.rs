@@ -2,9 +2,10 @@
 //! Only a complete child inventory can retire the verified parent lifetime.
 
 use ito_domain::{Binding, Task};
+use ito_ports::control::Action;
 use rusqlite::{Connection, OptionalExtension, params};
 
-use super::required;
+use super::{action, required};
 use crate::{Result, StoreError};
 
 pub(super) fn dispatch(db: &Connection, binding: Binding) -> Result<i64> {
@@ -26,6 +27,15 @@ pub(super) fn dispatch(db: &Connection, binding: Binding) -> Result<i64> {
         params![attempt, execution, binding.id.get()],
     )?)?;
     Ok(attempt)
+}
+
+// The stop attempt already owns the outbox entry in this transaction.
+// A failed insertion of the new control rolls both changes back together.
+pub(super) fn interrupt_selection(db: &Connection, previous: Action) -> Result<()> {
+    action::lookup(db, previous)?
+        .filter(|row| !row.superseded && row.state == "uncertain")
+        .ok_or(StoreError::StalePlan)?
+        .set_state(db, previous, "interrupted", None)
 }
 
 pub(super) fn uncertain(db: &Connection, binding: Binding, attempt: i64) -> Result<()> {

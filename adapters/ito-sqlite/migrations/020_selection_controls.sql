@@ -12,7 +12,7 @@ CREATE TABLE control_actions (
     binding_id INTEGER NOT NULL,
     kind TEXT NOT NULL CHECK (kind IN ('pause','resume','stop','select')),
     state TEXT NOT NULL CHECK (state IN
-        ('dispatching','uncertain','unpublished','not_applied','pause_required','applied','stopping','drained')),
+        ('dispatching','uncertain','unpublished','not_applied','pause_required','interrupted','applied','stopping','drained')),
     stop_attempt INTEGER,
     child_count INTEGER CHECK (child_count > 0),
     legacy_stop_attempt INTEGER,
@@ -29,7 +29,7 @@ CREATE TABLE control_actions (
     CHECK ((kind = 'select') = (selection_version IS NOT NULL)),
     CHECK ((kind = 'stop') = (stop_attempt IS NOT NULL)),
     CHECK (state NOT IN ('drained','stopping') OR kind = 'stop'),
-    CHECK (state != 'pause_required' OR kind='select'),
+    CHECK (state NOT IN ('pause_required','interrupted') OR kind='select'),
     CHECK (state != 'applied' OR kind != 'stop'),
     CHECK (child_count IS NULL OR state IN ('stopping','drained')),
     CHECK (state != 'drained' OR child_count IS NOT NULL),
@@ -73,9 +73,25 @@ BEGIN
             AND stopped=1 AND closed=1 AND detached=1);
 END;
 
+-- Only an already reserved stop can replace the uncertain selection.
+-- The matching stop control is inserted before this transaction commits.
+CREATE TRIGGER guard_selection_interruption BEFORE UPDATE OF state ON control_actions
+WHEN NEW.state='interrupted'
+BEGIN
+    SELECT RAISE(ABORT,'invalid selection interruption') WHERE OLD.state!='uncertain'
+        OR OLD.superseded_epoch IS NOT NULL OR NOT EXISTS (
+            SELECT 1 FROM content_layouts l JOIN selection_heads h USING(execution_id)
+            JOIN executions x USING(execution_id) JOIN tasks t USING(task_id)
+            JOIN outbox o ON o.execution_id=l.execution_id AND o.binding_id=l.binding_id
+            JOIN recovery_barrier b ON b.store_epoch=OLD.issued_epoch
+            WHERE l.execution_id=OLD.execution_id AND l.binding_id=OLD.binding_id
+              AND h.pending_version=OLD.selection_version AND t.desired='removed'
+              AND o.kind='stop' AND o.state='dispatching' AND b.verified=1);
+END;
+
 -- A different readback target must always receive a fresh action key.
 CREATE TRIGGER immutable_control_identity BEFORE UPDATE ON control_actions
-WHEN OLD.state='unpublished' OR (NEW.state='unpublished' AND OLD.state!='dispatching')
+WHEN OLD.state IN ('unpublished','interrupted') OR (NEW.state='unpublished' AND OLD.state!='dispatching')
      OR OLD.control_id!=NEW.control_id OR OLD.kind!=NEW.kind OR OLD.issued_epoch!=NEW.issued_epoch
      OR OLD.execution_id!=NEW.execution_id OR OLD.binding_id!=NEW.binding_id
      OR OLD.manifest_id IS NOT NEW.manifest_id OR OLD.selection_version IS NOT NEW.selection_version

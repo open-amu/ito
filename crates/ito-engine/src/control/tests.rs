@@ -110,7 +110,7 @@ fn profile_barrier_blocks_resume_without_hiding_an_outstanding_inspection() {
 }
 
 #[test]
-fn a_selection_requires_verified_ownership_but_its_inspection_precedes_new_intent() {
+fn only_a_verified_stop_can_interrupt_a_selection_after_its_sender_finishes() {
     let writer = binding();
     let file_id = FileId::new(3).expect("file");
     let manifest_id = ManifestId::new(4).expect("manifest");
@@ -147,9 +147,33 @@ fn a_selection_requires_verified_ownership_but_its_inspection_precedes_new_inten
         .remove(task_id, selected.control_version())
         .expect("remove")
         .0;
+    let mut wrong_key = choice.key();
+    wrong_key.manifest_id = ManifestId::new(7).expect("foreign manifest");
+    for (prior, offset) in [
+        (action, 1),
+        (
+            Action {
+                kind: ActionKind::Select(wrong_key),
+                ..action
+            },
+            0,
+        ),
+        (
+            Action {
+                legacy_stop_attempt: Some(writer.attempt.number),
+                ..action
+            },
+            0,
+        ),
+    ] {
+        let pending = Pending::Inspect {
+            action: prior,
+            offset,
+        };
+        assert_eq!(Proposal::for_pending(&removed, writer, Some(pending)), None);
+    }
     for (task, next) in [(paused, ActionKind::Pause), (removed, ActionKind::Stop)] {
         let mut waiting = snapshot(task.clone());
-        waiting.recovery_required = true;
         waiting.pending = Some(Pending::Dispatching);
         assert_eq!(plan_control(writer, waiting), Ok(Work::Idle));
         let mut query = snapshot(task.clone());
@@ -159,6 +183,35 @@ fn a_selection_requires_verified_ownership_but_its_inspection_precedes_new_inten
             plan_control(writer, query),
             Ok(Work::Inspect { action, offset: 0 })
         );
+        for kind in [
+            ActionKind::Pause,
+            ActionKind::Resume,
+            ActionKind::Stop,
+            action.kind,
+        ] {
+            let prior = Action { kind, ..action };
+            let mut ready = snapshot(task.clone());
+            ready.pending = Some(Pending::Inspect {
+                action: prior,
+                offset: 0,
+            });
+            let work = plan_control(writer, ready).expect("verified");
+            if next == ActionKind::Stop && kind == action.kind {
+                let Work::Dispatch(stop) = work else {
+                    panic!("removal must not wait for priority verification");
+                };
+                assert_eq!(stop.kind(), ActionKind::Stop);
+                assert_eq!(stop.interrupted_selection(), Some(prior));
+            } else {
+                assert_eq!(
+                    work,
+                    Work::Inspect {
+                        action: prior,
+                        offset: 0
+                    }
+                );
+            }
+        }
         let Work::Dispatch(proposal) = plan_control(writer, snapshot(task)).expect("resolved")
         else {
             panic!("intent must survive selection delivery");

@@ -4,6 +4,8 @@
 
 #[path = "selection/driver.rs"]
 mod driver;
+#[path = "selection/interruption.rs"]
+mod interruption;
 #[path = "selection/process.rs"]
 mod process;
 #[path = "selection/rejection.rs"]

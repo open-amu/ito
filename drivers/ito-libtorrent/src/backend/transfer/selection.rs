@@ -49,15 +49,15 @@ impl<P: ManagedPayload> Change<P> {
         &mut self,
         live: &mut Live<W>,
     ) -> Result<Step> {
-        let snapshot = live.pump()?;
+        let (snapshot, progress) = live.service_page()?;
         if !snapshot.checked {
-            return Ok(Step::Wait);
+            return Ok(if progress { Step::Continue } else { Step::Wait });
         }
         if snapshot.transferring && matches!(self.phase, Phase::Proposed(_)) {
             return Ok(Step::PauseRequired);
         }
         if !snapshot.idle {
-            return Ok(Step::Wait);
+            return Ok(if progress { Step::Continue } else { Step::Wait });
         }
         match &mut self.phase {
             Phase::Proposed(pins) => {

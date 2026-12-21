@@ -15,8 +15,9 @@ use crate::{
 /// barrier. Never reacquire a handle from metadata or reopen an unverified path.
 pub trait SelectionDriver<W>: ControlDriver {
     /// Issue the new action once. Take ownership of the entire payload group
-    /// until every writer using it drains. Uncertain results, including a
-    /// pending asynchronous reply, permit only [ControlDriver::inspect_control].
+    /// until every writer using it drains. Resolve an uncertain result only
+    /// by [ControlDriver::inspect_control] or a correlated notification.
+    /// Removal may instead retire the action with a separately granted stop.
     fn select(&self, action: Action, selection: &Selection, handle: W) -> Report;
 }
 

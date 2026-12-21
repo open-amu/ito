@@ -68,12 +68,7 @@ impl<W: ManagedWrite> Owner<W> {
         self.history == action.history
             && self.lifetime.owns(action.binding)
             && action.legacy_stop_attempt.is_none()
-            && !self.control.blocks_payload()
-            && match self.control {
-                Control::Idle => true,
-                Control::Waiting(_) => false,
-                Control::Sent(previous, _) => previous.id < action.id,
-            }
+            && self.control.permits(action)
     }
 
     fn inspect(&mut self, action: Action, page: StopPageRequest) -> Outcome {
@@ -135,7 +130,10 @@ impl<W: ManagedWrite> ControlDriver for Libtorrent<W> {
                 }
                 if owner.accepts(action) {
                     if action.kind == ActionKind::Stop {
-                        let state = match owner.lifetime.stop(action.binding) {
+                        // Always retire the native session, even if a candidate
+                        // group cannot prove closure. Both proofs are required.
+                        let pins = owner.control.cancel_pending();
+                        let state = match pins.and(owner.lifetime.stop(action.binding)) {
                             Ok(total) => ActionState::Sealed(total),
                             Err(error) => ActionState::Failed(error),
                         };

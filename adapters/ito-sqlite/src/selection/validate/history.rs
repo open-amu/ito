@@ -6,6 +6,16 @@ use rusqlite::Connection;
 
 pub(super) fn validate(db: &Connection) -> Result<()> {
     for query in [
+        // Interruption retires only an uncertain delivery. Even a stop
+        // whose grant was never published must leave its own durable key.
+        "SELECT 1 FROM control_actions a
+         JOIN executions x USING(execution_id) JOIN tasks t USING(task_id)
+         JOIN content_layouts l USING(execution_id) JOIN selection_heads h USING(execution_id)
+         WHERE a.state='interrupted' AND (t.desired!='removed' OR a.binding_id!=l.binding_id
+           OR a.selection_version IS NOT h.pending_version OR NOT EXISTS (
+              SELECT 1 FROM control_actions s WHERE s.kind='stop'
+                AND s.execution_id=a.execution_id AND s.binding_id=a.binding_id
+                AND s.issued_epoch=a.issued_epoch AND s.control_id>a.control_id))",
         // Every earlier key for this version and epoch must be unpublished.
         // Only the terminal action named by the rejection proves a refusal.
         "SELECT 1 FROM selection_rejections r

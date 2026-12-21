@@ -20,7 +20,7 @@ pub(in crate::backend) enum Queued<P> {
 }
 
 impl<P: ManagedPayload> Queued<P> {
-    fn action(&self) -> Action {
+    pub(super) fn action(&self) -> Action {
         match self {
             Self::Motion(action) | Self::Selection(action, ..) => *action,
         }
@@ -30,6 +30,40 @@ impl<P: ManagedPayload> Queued<P> {
         match self {
             Self::Motion(_) => Ok(()),
             Self::Selection(_, change) => change.cancel(),
+        }
+    }
+}
+
+impl<P: ManagedPayload> Control<P> {
+    pub(super) fn permits(&self, next: Action) -> bool {
+        let previous = match self {
+            Self::Idle => return true,
+            Self::Waiting(command) => command.action(),
+            Self::Sent(action, _) => *action,
+        };
+        if next.id <= previous.id
+            || next.binding != previous.binding
+            || next.history != previous.history
+        {
+            return false;
+        }
+        !self.blocks_payload()
+            || (next.kind == ActionKind::Stop && matches!(previous.kind, ActionKind::Select(_)))
+    }
+
+    pub(super) fn cancel_pending(&mut self) -> Result<()> {
+        match std::mem::replace(self, Self::Idle) {
+            Self::Waiting(command) => command.cancel(),
+            Self::Sent(_, ActionState::Failed(error)) => Err(error),
+            Self::Idle
+            | Self::Sent(
+                _,
+                ActionState::Inspect
+                | ActionState::Applied
+                | ActionState::NotApplied
+                | ActionState::PauseRequired
+                | ActionState::Sealed(_),
+            ) => Ok(()),
         }
     }
 }
@@ -54,20 +88,7 @@ impl<W: ManagedWrite> Owner<W> {
             };
             job(&mut self);
         }
-        let cancelled = match self.control {
-            Control::Waiting(command) => command.cancel(),
-            Control::Sent(_, ActionState::Failed(error)) => Err(error),
-            Control::Idle
-            | Control::Sent(
-                _,
-                ActionState::Inspect
-                | ActionState::Applied
-                | ActionState::PauseRequired
-                | ActionState::NotApplied
-                | ActionState::Sealed(_),
-            ) => Ok(()),
-        };
-        cancelled.and(self.lifetime.close())
+        self.control.cancel_pending().and(self.lifetime.close())
     }
 
     pub(super) fn schedule(&mut self, command: Queued<W::Payload>) -> Outcome {

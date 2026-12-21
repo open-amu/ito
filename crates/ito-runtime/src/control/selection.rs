@@ -22,7 +22,8 @@ where
     /// selection after restart. Recheck the projection after each step.
     /// Only [Self::drive] can send a new pause, resume or stop.
     /// The driver owns the handle after dispatch. On any uncertain result use
-    /// inspection only. If payload identity verification fails before a send,
+    /// inspection only. After removal, schedule [Self::drive] for a new
+    /// stop grant. If payload identity verification fails before a send,
     /// reload the projection. The store can reject the choice only while this
     /// proposal is still eligible. On [WorkerError::PayloadPinUnavailable] back off
     /// for this selection only. On [WorkerError::SelectionReportTooLarge] correct

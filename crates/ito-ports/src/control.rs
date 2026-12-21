@@ -135,6 +135,9 @@ pub trait ControlDriver: crate::session::DriverSession {
     /// For stops, return at most the requested first page. Ignore the
     /// page for pause and resume. Selection dispatch requires a live
     /// payload handle and must go through [SelectionDriver::select].
+    /// A newer stop in the same history and binding may interrupt an
+    /// unresolved selection. Fence delayed work and close both pending and
+    /// installed groups before reporting drainage. Never infer a refusal.
     fn control(&self, action: Action, page: StopPageRequest) -> Report;
     /// Read-only lookup, including after an engine restart. For a sealed
     /// stop supply the requested slice without reopening or resending the

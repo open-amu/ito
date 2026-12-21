@@ -57,10 +57,13 @@ fn target(db: &Connection, binding: Binding) -> Result<(Task, bool)> {
 fn verify_action(db: &Connection, history: History, binding: Binding) -> Result<Proposal> {
     authority::check_history(db, history)?;
     let (task, retired) = target(db, binding)?;
-    let proposal = Proposal::for_binding(&task, binding).ok_or(StoreError::StalePlan)?;
+    let pending = action::pending(db, history, binding)?;
+    let proposal = Proposal::for_pending(&task, binding, pending).ok_or(StoreError::StalePlan)?;
     if retired
         || !projection::claim(db, task.download().output)?.permits_control(&task, binding)
-        || action::pending(db, history, binding)?.is_some()
+        || proposal
+            .interrupted_selection()
+            .is_some_and(|a| a.history != history)
         || (proposal.requires_verified_history() && !recovery::can_dispatch(db)?)
     {
         return Err(StoreError::StalePlan);

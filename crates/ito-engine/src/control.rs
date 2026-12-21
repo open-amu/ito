@@ -1,4 +1,5 @@
-//! An unresolved action always takes precedence over a new intent.
+//! Only a stop can supersede an unresolved selection. It cannot overtake
+//! the sender that is still transferring the new file handles.
 
 use ito_domain::Binding;
 use ito_ports::control::{Action, ControlSnapshot, Pending, Proposal};
@@ -33,15 +34,18 @@ pub fn plan_control(binding: Binding, facts: ControlSnapshot) -> Result<Work, Pl
     if !facts.claim.permits_control(&facts.task, binding) {
         return Err(PlanError::OwnershipUnverified);
     }
+    if let Some(proposal) = Proposal::for_pending(&facts.task, binding, facts.pending)
+        && (!facts.recovery_required || !proposal.requires_verified_history())
+    {
+        return Ok(Work::Dispatch(proposal));
+    }
     match facts.pending {
         Some(Pending::Dispatching) => Ok(Work::Idle),
         Some(Pending::Inspect { action, offset }) if action.binding == binding => {
             Ok(Work::Inspect { action, offset })
         }
         Some(Pending::Inspect { .. }) => Err(PlanError::UnmatchedBinding),
-        None => Ok(Proposal::for_binding(&facts.task, binding)
-            .filter(|p| !facts.recovery_required || !p.requires_verified_history())
-            .map_or(Work::Idle, Work::Dispatch)),
+        None => Ok(Work::Idle),
     }
 }
 

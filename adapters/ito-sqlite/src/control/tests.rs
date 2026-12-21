@@ -1,6 +1,7 @@
 //! Verify physical control correlation independently of runtime filtering.
 
 mod completion;
+mod interruption;
 mod replay;
 mod safety;
 
@@ -78,7 +79,7 @@ fn pending(db: &Connection, action: Action) -> Result<Option<Pending>> {
 }
 
 #[test]
-fn an_interrupted_selection_is_only_inspected_until_the_full_priorities_are_known() -> Result<()> {
+fn a_recovered_selection_is_only_inspected_until_the_full_priorities_are_known() -> Result<()> {
     let (db, action) = issued()?;
     let before = task(&db);
     assert_eq!(pending(&db, action)?, Some(Pending::Dispatching));

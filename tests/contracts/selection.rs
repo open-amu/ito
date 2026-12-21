@@ -10,6 +10,8 @@ mod driver;
 mod handoff;
 #[path = "selection/interleaved.rs"]
 mod interleaved;
+#[path = "selection/interruption.rs"]
+mod interruption;
 #[path = "selection/ordering.rs"]
 mod ordering;
 #[path = "selection/recovery.rs"]

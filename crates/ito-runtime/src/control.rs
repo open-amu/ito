@@ -1,5 +1,6 @@
 //! Serialize one binding's controls. Only a new, durably authorized action
-//! may reach the driver. An unresolved delivery permits inspection alone.
+//! may reach the driver. After removal a stop can interrupt a selection
+//! whose original sender has relinquished its grant.
 
 mod report;
 mod selection;

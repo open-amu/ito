@@ -48,8 +48,9 @@ pub(super) fn apply(
 
 fn resolve(db: &Connection, report: &Report, delivery: Delivery) -> Result<Option<Progress>> {
     let action = report.action;
-    // An inspection may have started before a newer complete survey.
-    if delivery.superseded {
+    // An inspection can lose the race to a complete survey or to a stop
+    // grant. Its original key no longer decides the selection's outcome.
+    if delivery.superseded || delivery.state == "interrupted" {
         return Ok(Some(Progress::Idle));
     }
     // Verify against the immutable selection authorized for this action,

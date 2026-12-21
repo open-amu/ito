@@ -1,6 +1,6 @@
 //! Storage facts and conditional writes for serialized binding control.
 
-use ito_domain::{Binding, Revision, Task};
+use ito_domain::{Binding, Revision, SelectionStatus, Task};
 
 use super::{Action, ActionKind, Report};
 use crate::store::{Claim, History, StoreFailure};
@@ -34,41 +34,84 @@ pub struct ControlSnapshot {
 }
 
 /// A proposal grants no right to perform I/O. The store rechecks the exact
-/// revision, ownership, active lifetime and absence of other open deliveries.
+/// revision, ownership, active lifetime and outstanding delivery, if any.
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
 pub struct Proposal {
-    binding: Binding,
     revision: Revision,
-    kind: ActionKind,
+    grant: Grant,
+}
+
+#[derive(Clone, Copy, Debug, Eq, PartialEq)]
+enum Grant {
+    Unblocked(Binding, ActionKind),
+    InterruptSelection(Action),
 }
 
 impl Proposal {
     /// Select a control only for a verified writer under the latest intent.
     pub fn for_binding(task: &Task, binding: Binding) -> Option<Self> {
+        Self::for_pending(task, binding, None)
+    }
+
+    /// Only removal can replace a selection whose sender has relinquished
+    /// its call. Retain the entire prior key so a late reply that wins the
+    /// race invalidates this proposal even when the task revision is unchanged.
+    pub fn for_pending(task: &Task, binding: Binding, pending: Option<Pending>) -> Option<Self> {
         let kind = task.binding_action(binding)?;
+        let grant = match pending {
+            None => Grant::Unblocked(binding, kind),
+            Some(Pending::Inspect { action, offset: 0 }) if kind == ActionKind::Stop => {
+                let ActionKind::Select(key) = action.kind else {
+                    return None;
+                };
+                if action.binding != binding
+                    || action.legacy_stop_attempt.is_some()
+                    || task.selection() != Some(SelectionStatus::Pending(key))
+                {
+                    return None;
+                }
+                Grant::InterruptSelection(action)
+            }
+            Some(Pending::Dispatching | Pending::Inspect { .. }) => return None,
+        };
         Some(Self {
-            binding,
             revision: task.revision(),
-            kind,
+            grant,
         })
     }
 
     /// Target to revalidate under the writer transaction.
     pub fn binding(self) -> Binding {
-        self.binding
+        match self.grant {
+            Grant::Unblocked(binding, _) => binding,
+            Grant::InterruptSelection(action) => action.binding,
+        }
     }
 
     /// Operation authorized if this proposal still matches.
     pub fn kind(self) -> ActionKind {
-        self.kind
+        match self.grant {
+            Grant::Unblocked(_, kind) => kind,
+            Grant::InterruptSelection(_) => ActionKind::Stop,
+        }
     }
 
-    /// Effects that can enable new payload work must wait for a complete
-    /// post-restore survey. A stop or pause remains safe during recovery.
+    /// Retire this delivery only in the same transaction as the new stop.
+    /// It proves neither refusal nor successful priority installation.
+    pub fn interrupted_selection(self) -> Option<Action> {
+        match self.grant {
+            Grant::Unblocked(..) => None,
+            Grant::InterruptSelection(action) => Some(action),
+        }
+    }
+
+    /// Never replace a selection inherited from a backup. New payload work
+    /// also waits for the survey. Unblocked stops and pauses remain safe.
     pub fn requires_verified_history(self) -> bool {
-        match self.kind {
-            ActionKind::Select(_) | ActionKind::Resume => true,
-            ActionKind::Pause | ActionKind::Stop => false,
+        match self.grant {
+            Grant::InterruptSelection(_)
+            | Grant::Unblocked(_, ActionKind::Select(_) | ActionKind::Resume) => true,
+            Grant::Unblocked(_, ActionKind::Pause | ActionKind::Stop) => false,
         }
     }
 }
@@ -115,6 +158,9 @@ pub trait ControlStore {
     /// A selection has a separate lease requirement and returns
     /// [StoreFailure::InvalidPlan] here. Use
     /// [super::SelectionControlStore::begin_selection] for that action.
+    /// An interrupting stop must retire exactly the uncertain selection in
+    /// [Proposal::interrupted_selection] within this history and transaction.
+    /// Ignore its later reports. Release still requires the stop's own seal.
     fn begin_control(&self, history: History, proposal: Proposal) -> Result<Action, StoreFailure>;
 
     /// Complete the call or lookup for exactly this delivery. A mismatched

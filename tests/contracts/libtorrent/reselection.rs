@@ -244,3 +244,48 @@ fn unreadable_staged_bytes_surface_a_diagnostic_without_claiming_the_change_was_
     );
     assert_eq!(t.driver.close(), Err(failure));
 }
+
+#[test]
+fn removal_retires_the_selection_without_waiting_for_the_recheck_or_its_reply() {
+    use ito_ports::control::{ControlDriver, ControlStore, Outcome, Pending, StopPageRequest};
+    let t = Trial::new(pieces::metadata(), 64);
+    let first = t.choose(&[file(2)]);
+    let task = t.accept(2, first.clone());
+    t.driver
+        .submit_piece(&task, 0, pieces::first())
+        .expect("install data");
+    assert_eq!(t.settle().piece, PieceState::Idle);
+    pause(&t, 3);
+    let next = first
+        .replace(first.manifest_id(), first.selection_version(), &[file(1)])
+        .expect("replace");
+    propose(&t, 4, &next);
+    let prior = t
+        .host
+        .store
+        .control_snapshot(t.host.history, t.binding)
+        .expect("pending");
+    let Some(Pending::Inspect { action, .. }) = prior.pending else {
+        panic!("missing inspection")
+    };
+    let id = task.execution().task;
+    t.host
+        .service
+        .submit(t.client.remove(6, id, prior.task.control_version()))
+        .expect("remove");
+    let worker = t.host.controls(&t.driver);
+    assert_eq!(t.host.files(&t.root).release(id), Ok(false));
+    assert_eq!(worker.drive(t.binding), Ok(Progress::Drained));
+    assert_eq!(t.driver.pump(t.binding), Err(DriverError::Closed));
+    let late = t.driver.inspect_control(
+        action,
+        StopPageRequest {
+            offset: 0,
+            limit: 1,
+        },
+    );
+    assert_eq!(late.outcome, Outcome::Unknown);
+    assert_eq!(worker.observe(late), Ok(Progress::Idle));
+    assert_eq!(t.host.files(&t.root).release(id), Ok(true));
+    t.driver.close().expect("closed");
+}

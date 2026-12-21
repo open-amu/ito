@@ -41,6 +41,9 @@ pub(super) fn reserve(db: &Connection, history: History, proposal: Proposal) -> 
         ActionKind::Stop => Some(stop::dispatch(db, binding)?),
         ActionKind::Pause | ActionKind::Resume | ActionKind::Select(_) => None,
     };
+    if let Some(previous) = proposal.interrupted_selection() {
+        stop::interrupt_selection(db, previous)?;
+    }
     let (name, manifest_id, selection_version) = kind::encode(kind);
     let id = db.query_row(
         "INSERT INTO control_actions(issued_epoch,execution_id,binding_id,kind,state,stop_attempt,

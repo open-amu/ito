@@ -1,4 +1,4 @@
-//! Stop the issuer inside the driver call or after its rejection commits.
+//! Kill the issuer inside a select or stop call, or after rejection commits.
 //! The parent owns both pipes, bounds the wait and reaps every child.
 
 use std::{
@@ -47,6 +47,10 @@ pub(super) fn issue() {
     let mut bindings = facts.task.writers().bindings();
     let binding = bindings.next().expect("original binding");
     assert!(bindings.next().is_none());
+    if facts.task.desired() == ito_domain::Desired::Removed {
+        let result = host.controls(&Sender(host.session)).drive(binding);
+        panic!("expected the issuer to be killed during stop, got {result:?}");
+    }
     let result = host
         .controls(&Sender(host.session))
         .drive_selection(binding, &root);
@@ -90,8 +94,12 @@ impl DriverSession for Sender {
 }
 
 impl ControlDriver for Sender {
-    fn control(&self, _: Action, _: StopPageRequest) -> Report {
-        panic!("select requires a handle")
+    fn control(&self, action: Action, _: StopPageRequest) -> Report {
+        assert_eq!(action.kind, ActionKind::Stop);
+        println!("\nSTOP {}", action.id);
+        io::stdout().flush().expect("outbound stop");
+        let _ = io::stdin().read_exact(&mut [0]);
+        panic!("issuer must be killed before a stop reply");
     }
 
     fn inspect_control(&self, _: Action, _: StopPageRequest) -> Report {
@@ -178,7 +186,7 @@ pub(super) fn intercept(db: &Path, directory: &Path, task: TaskId) -> (Issuer, S
     let reader = thread::spawn(move || {
         for line in BufReader::new(output).lines() {
             let line = line.expect("issuer output");
-            if line.starts_with("SELECT ") || line == "REJECTED" {
+            if line.starts_with("SELECT ") || line.starts_with("STOP ") || line == "REJECTED" {
                 send.try_send(line).expect("at most two issuer frames");
             }
         }

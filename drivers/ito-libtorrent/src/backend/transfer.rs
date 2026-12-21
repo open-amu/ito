@@ -90,6 +90,13 @@ impl<W: ManagedWrite> Live<W> {
     }
 
     pub(super) fn pump(&mut self) -> Result<TorrentLayout> {
+        self.service_page().map(|(snapshot, _)| snapshot)
+    }
+
+    // Progress warrants another bounded turn after giving queued controls
+    // a chance to run. Back off only if the native side produced no work.
+    fn service_page(&mut self) -> Result<(TorrentLayout, bool)> {
+        let mut progress = false;
         let width = self.layout.piece_length();
         let total = self.layout.total_bytes();
         let disk = &mut self.disk;
@@ -109,8 +116,9 @@ impl<W: ManagedWrite> Live<W> {
             })?;
             let Some(result) = operation else { break };
             result.map_err(DriverError::Storage)?;
+            progress = true;
         }
-        Ok(self.native.inspect()?)
+        Ok((self.native.inspect()?, progress))
     }
 
     fn matches(&self, snapshot: &TorrentLayout) -> bool {
