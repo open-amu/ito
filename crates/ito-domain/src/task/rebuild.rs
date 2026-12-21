@@ -38,7 +38,7 @@ impl Task {
         resume_requests: u64,
     ) -> Result<Self, DomainError> {
         let invalid = DomainError::InvalidIntentHistory;
-        // A restarted picker starts paused. Ordinary dispatch starts running.
+        // A replacement inherits intent, independently of its physical pause.
         // Only subsequent user commands contribute to the change counts.
         if self.control_version != ControlVersion::INITIAL
             || (self.last_attempt().is_none() && at_dispatch != ControlVersion::INITIAL)

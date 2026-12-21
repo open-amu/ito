@@ -1,12 +1,11 @@
 //! The test supervisor owns both pipes and all temporary data. A child
 //! cannot leave a live torrent, held database lock or blocked reader behind.
 
-use super::{Format, poll};
+use super::{Format, capture::capture, poll, restart::restart};
 use ito_domain::TaskId;
 use std::{
     env,
     io::{self, BufRead, BufReader, Read, Write},
-    os::unix::process::ExitStatusExt,
     path::{Path, PathBuf},
     process::{Child, Command, Stdio},
     sync::mpsc,
@@ -23,9 +22,43 @@ const PORT: &str = "ITO_CHECKPOINT_TEST_PORT";
 const FORMAT: &str = "ITO_CHECKPOINT_TEST_FORMAT";
 const ROLE: &str = "ITO_CHECKPOINT_TEST_ROLE";
 
+#[derive(Clone, Copy, Debug)]
+pub(super) enum Origin {
+    Pause,
+    Periodic,
+    Shutdown,
+}
+
+#[derive(Clone, Copy, Debug)]
+pub(super) enum Cut {
+    Bound,
+    Paused,
+    Selecting,
+    Submitted,
+    Verified,
+}
+
+#[derive(Clone, Copy)]
 pub(super) enum Role {
-    Capture,
+    Capture(Origin),
+    Interrupt(Cut),
     Restart,
+}
+
+impl Role {
+    fn argument(self) -> &'static str {
+        match self {
+            Self::Capture(Origin::Pause) => "capture",
+            Self::Capture(Origin::Periodic) => "periodic",
+            Self::Capture(Origin::Shutdown) => "shutdown",
+            Self::Interrupt(Cut::Bound) => "bound",
+            Self::Interrupt(Cut::Paused) => "paused",
+            Self::Interrupt(Cut::Selecting) => "selecting",
+            Self::Interrupt(Cut::Submitted) => "submitted",
+            Self::Interrupt(Cut::Verified) => "verified",
+            Self::Restart => "restart",
+        }
+    }
 }
 
 pub(super) struct Launch<'a> {
@@ -56,8 +89,15 @@ pub(super) fn worker() -> bool {
         },
     };
     match env::var(ROLE).as_deref() {
-        Ok("capture") => super::capture(launch),
-        Ok("restart") => super::restart(launch),
+        Ok("capture") => capture(launch, Origin::Pause),
+        Ok("periodic") => capture(launch, Origin::Periodic),
+        Ok("shutdown") => capture(launch, Origin::Shutdown),
+        Ok("bound") => restart(launch, Some(Cut::Bound)),
+        Ok("paused") => restart(launch, Some(Cut::Paused)),
+        Ok("selecting") => restart(launch, Some(Cut::Selecting)),
+        Ok("submitted") => restart(launch, Some(Cut::Submitted)),
+        Ok("verified") => restart(launch, Some(Cut::Verified)),
+        Ok("restart") => restart(launch, None),
         _ => panic!("unknown host role"),
     }
     true
@@ -89,13 +129,7 @@ impl Launch<'_> {
             .env(PORT, self.port.to_string())
             .env(MAGNET, self.magnet)
             .env(FORMAT, self.format.argument())
-            .env(
-                ROLE,
-                match role {
-                    Role::Capture => "capture",
-                    Role::Restart => "restart",
-                },
-            )
+            .env(ROLE, role.argument())
             .stdin(Stdio::piped())
             .stdout(Stdio::piped())
             .spawn()
@@ -103,12 +137,21 @@ impl Launch<'_> {
         let pipe = child.stdout.take().expect("host output");
         let (send, messages) = mpsc::sync_channel(1);
         let reader = thread::spawn(move || {
+            // Child processes share stderr. Route timing through each private
+            // pipe so concurrent hosts cannot interleave parts of a number.
+            let mut reported = false;
             for line in BufReader::new(pipe).lines() {
-                if let Some(stage) = line.expect("host output").strip_prefix("CHECKPOINT ") {
+                let line = line.expect("host output");
+                if let Some(stage) = line.strip_prefix("CHECKPOINT ") {
                     send.try_send(stage.to_owned())
                         .expect("one barrier per host");
+                } else if let Some(sample) = line.strip_prefix("RECHECK ") {
+                    assert!(!reported, "duplicate recheck sample");
+                    reported = true;
+                    eprintln!("{sample}");
                 }
             }
+            assert_eq!(reported, matches!(role, Role::Restart));
         });
         Worker {
             child,
@@ -128,9 +171,7 @@ impl Worker {
     }
 
     pub(super) fn kill(mut self) {
-        assert!(self.child.try_wait().expect("capture status").is_none());
-        self.child.kill().expect("kill paused host");
-        assert_eq!(self.child.wait().expect("reap host").signal(), Some(9));
+        ito_contracts::crash::kill_at_barrier(&mut self.child);
         self.join();
     }
 
@@ -159,8 +200,7 @@ impl Worker {
 
 impl Drop for Worker {
     fn drop(&mut self) {
-        let _ = self.child.kill();
-        let _ = self.child.wait();
+        ito_contracts::crash::reap(&mut self.child);
         if let Some(reader) = self.reader.take() {
             let _ = reader.join();
         }

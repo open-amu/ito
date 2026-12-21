@@ -64,6 +64,10 @@ impl<W: ManagedWrite> Live<W> {
         }
     }
 
+    pub(super) fn has_selection(&self) -> bool {
+        self.installed.is_some()
+    }
+
     pub(super) fn retire(mut self) -> Result<usize> {
         let joined = self.native.close().map_err(DriverError::from);
         let closed = self.disk.close().map_err(DriverError::Storage);
@@ -124,13 +128,17 @@ impl<W: ManagedWrite> Live<W> {
             result.map_err(DriverError::Storage)?;
             progress = true;
         }
+        Ok((self.observe()?, progress))
+    }
+
+    fn observe(&mut self) -> Result<TorrentLayout> {
         let snapshot = self.native.inspect()?;
         if !snapshot.checked {
             // A background pump can observe and then reconcile a gap
             // before the next playback poll. Never resurrect those reads.
             self.reads.invalidate();
         }
-        Ok((snapshot, progress))
+        Ok(snapshot)
     }
 
     fn matches(&self, snapshot: &TorrentLayout) -> bool {

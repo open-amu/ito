@@ -110,6 +110,7 @@ impl<'a, S: FileStore, F: FileRoot> Files<'a, S, F> {
             &request,
             bytes.checked_mul(2).ok_or(StoreFailure::OutOfRange)?,
         )?;
+        let _admission = self.scheduler.begin_admission()?;
         self.root.check_targets(targets)?;
         let root = self.root.identity()?;
         let admission = self.store.prepare_files(request, root, targets.to_vec())?;

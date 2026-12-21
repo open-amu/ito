@@ -208,14 +208,12 @@ impl Process {
     }
 
     fn kill(&mut self) {
-        self.0.kill().expect("kill child");
-        assert!(!self.0.wait().expect("reap").success());
+        ito_contracts::crash::kill_at_barrier(&mut self.0);
     }
 }
 
 impl Drop for Process {
     fn drop(&mut self) {
-        let _ = self.0.kill();
-        let _ = self.0.wait();
+        ito_contracts::crash::reap(&mut self.0);
     }
 }

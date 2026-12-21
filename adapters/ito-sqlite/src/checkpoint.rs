@@ -1,26 +1,29 @@
 //! A checkpoint is meaningful only for the current confirmed selection
-//! and the exact writer that flushed it. Recheck both inside the commit.
+//! and the exact writer that observed it. Recheck both inside the commit.
 
 mod baseline;
 mod origin;
 mod record;
 mod restart;
 mod scope;
+mod shutdown;
+pub(crate) use shutdown::verify_shutdown;
 #[cfg(test)]
 mod tests;
 mod validate;
 
 use crate::{Result, SqliteStore, StoreError, authority, commit};
-use ito_domain::{Binding, Creation, ExecutionId, Selection, SharingStats, Task};
+use ito_domain::{Binding, ExecutionId, Selection, SharingStats, Task};
 use ito_ports::{
     checkpoint::{Checkpoint, CheckpointStore, GroupSize},
     files::{Manifest, Payload, PayloadLease, PayloadRoot, WriteLease},
     store::{CommitPlan, History, StoreFailure, Write},
 };
-pub(crate) use restart::{handoff, inherit, manifest_id};
+pub(crate) use origin::rebuild;
+pub(crate) use restart::{handoff, inherit};
 use rusqlite::Connection;
 use scope::current;
-pub(crate) use validate::validate;
+pub(crate) use validate::{validate, validate_sources, verify_v8};
 
 struct Group {
     binding: Binding,
@@ -30,6 +33,17 @@ struct Group {
 }
 
 impl Group {
+    fn latest(&self, db: &Connection, history: History, task: &Task) -> Result<Option<Checkpoint>> {
+        if task.checkpoint_serial().is_none() {
+            return Ok(None);
+        }
+        match self.load(db, history, task) {
+            Ok(snapshot) => Ok(Some(snapshot)),
+            Err(StoreError::StalePlan) => Ok(None),
+            Err(error) => Err(error),
+        }
+    }
+
     fn load(&self, db: &Connection, history: History, task: &Task) -> Result<Checkpoint> {
         record::load(
             db,
@@ -59,7 +73,7 @@ impl CheckpointStore for SqliteStore {
         task: &Task,
     ) -> std::result::Result<(Selection, Manifest, Vec<Payload>), StoreFailure> {
         self.read(|db| {
-            let group = if task.creation() == Creation::Ready {
+            let group = if scope::awaiting_inheritance(task) {
                 scope::waiting_group(db, history, task)?.0
             } else {
                 current(db, history, task)?
@@ -74,18 +88,32 @@ impl CheckpointStore for SqliteStore {
         history: History,
         task: &Task,
     ) -> std::result::Result<Option<Checkpoint>, StoreFailure> {
+        self.read(|db| current(db, history, task)?.latest(db, history, task))
+            .map_err(Into::into)
+    }
+
+    fn restart_group(
+        &self,
+        history: History,
+        task: &Task,
+    ) -> std::result::Result<(Selection, Manifest, Vec<Payload>), StoreFailure> {
+        if scope::awaiting_inheritance(task) {
+            return self.group(history, task);
+        }
         self.read(|db| {
-            let group = current(db, history, task)?;
-            if task.checkpoint_serial().is_none() {
-                return Ok(None);
-            }
-            match group.load(db, history, task) {
-                Ok(snapshot) => Ok(Some(snapshot)),
-                Err(StoreError::StalePlan) => Ok(None),
-                Err(error) => Err(error),
-            }
+            let group = scope::for_restart(db, history, task)?;
+            Ok((group.choice, group.base, group.payloads))
         })
         .map_err(Into::into)
+    }
+
+    fn restart_checkpoint(
+        &self,
+        history: History,
+        task: &Task,
+    ) -> std::result::Result<Option<Checkpoint>, StoreFailure> {
+        self.read(|db| scope::for_restart(db, history, task)?.latest(db, history, task))
+            .map_err(Into::into)
     }
 
     fn baseline(
@@ -131,15 +159,11 @@ impl CheckpointStore for SqliteStore {
         task: &Task,
     ) -> std::result::Result<Checkpoint, StoreFailure> {
         self.read(|db| {
-            if task.creation() == Creation::Ready {
+            if scope::awaiting_inheritance(task) {
                 return Ok(scope::waiting(db, history, task)?.1);
             }
             let group = current(db, history, task)?;
-            let (source, serial) = origin::group(db, task, &group)?;
-            if source.payloads != group.payloads {
-                return Err(StoreError::StalePlan);
-            }
-            record::exact(db, history, task.download(), &source, serial)
+            origin::candidates(db, history, task, &group)
         })
         .map_err(Into::into)
     }
@@ -167,29 +191,7 @@ impl CheckpointStore for SqliteStore {
         let base = base.clone();
         let payloads = payloads.to_vec();
         self.writer
-            .transact(move |db| {
-                let Write::Restart(attempt, serial) = plan.write() else {
-                    return Err(StoreError::InvalidPlan);
-                };
-                let task = plan.expected().ok_or(StoreError::InvalidPlan)?;
-                let (group, sealed) = if task.execution() == attempt.execution {
-                    scope::waiting(db, history, task)?
-                } else {
-                    if restart::next_execution(db, history)? != attempt.execution.id {
-                        return Err(StoreError::StalePlan);
-                    }
-                    let group = current(db, history, task)?;
-                    let sealed = group.load(db, history, task)?;
-                    (group, sealed)
-                };
-                if base != group.base || payloads != group.payloads {
-                    return Err(StoreError::InvalidPlan);
-                }
-                if sealed.serial() != *serial {
-                    return Err(StoreError::StalePlan);
-                }
-                commit::restart(db, &plan)
-            })
+            .transact(move |db| restart::grant(db, history, &plan, &base, &payloads))
             .map_err(Into::into)
     }
 }

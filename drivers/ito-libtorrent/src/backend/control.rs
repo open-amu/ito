@@ -65,7 +65,8 @@ impl<P> Control<P> {
 
 impl<W: ManagedWrite> Owner<W> {
     fn accepts(&self, action: Action) -> bool {
-        self.history == action.history
+        !self.shutdown.fenced()
+            && self.history == action.history
             && self.lifetime.owns(action.binding)
             && action.legacy_stop_attempt.is_none()
             && self.control.permits(action)

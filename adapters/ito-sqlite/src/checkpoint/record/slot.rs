@@ -33,7 +33,7 @@ impl Slot {
         checkpoint: &Checkpoint,
     ) -> Result<()> {
         let binding = checkpoint.binding();
-        db.execute(
+        let inserted = db.execute(
             "INSERT INTO checkpoints
             (execution_id,serial,issued_epoch,binding_id,selection_version,format_version,
              driver,context,piece_count,verified,needs_recheck,counters,digest)
@@ -54,6 +54,9 @@ impl Slot {
                 self.digest()
             ],
         )?;
+        if inserted != 1 {
+            return Err(StoreError::Corrupt);
+        }
         Ok(())
     }
 

@@ -3,8 +3,12 @@
 
 #[path = "checkpoint/compatibility.rs"]
 mod compatibility;
+#[path = "checkpoint/running.rs"]
+mod running;
 #[path = "checkpoint/sharing.rs"]
 mod sharing;
+#[path = "checkpoint/shutdown.rs"]
+mod shutdown;
 
 use super::*;
 use ito_domain::{BindingId, Completion};
@@ -112,6 +116,7 @@ fn capture_requires_matching_history_binding_and_exact_installed_files_before_or
         (history, binding, &different, StoreFailure::Unauthorized),
     ] {
         assert_eq!(t.driver.capture(scope, owner, choice, false), Err(cause));
+        assert_eq!(t.driver.capture_running(scope, owner, choice), Err(cause));
         assert_eq!(t.driver.restart_cursor(scope, owner, choice), Err(cause));
         assert_eq!(t.driver.restart_piece(scope, owner, choice, 0), Err(cause));
     }
@@ -333,6 +338,7 @@ fn suspect_readback_removes_a_piece_from_live_and_durable_completion_observation
     let damaged = capture(&t, &choice, false);
     assert_eq!(damaged.verified, [false, false]);
     assert!(damaged.needs_recheck);
+    assert_eq!(running::capture_running(&t, &choice), damaged);
     reselection::pause(&t, 3);
     assert_eq!(capture(&t, &choice, true), damaged);
     t.driver.close().expect("close");

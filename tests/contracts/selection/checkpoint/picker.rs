@@ -20,9 +20,11 @@ pub(super) struct Picker<'a> {
     next_label: Cell<Option<DriverFormat>>,
     verified: Cell<[bool; 7]>,
     pending: Cell<Option<u32>>,
+    deferred: Cell<Option<Result<Recheck, StoreFailure>>>,
     next: Cell<u32>,
     pub(super) submitted: RefCell<Vec<u32>>,
     pub(super) grants: Cell<u32>,
+    pub(super) lose_reply: Cell<bool>,
 }
 
 impl<'a> Picker<'a> {
@@ -44,10 +46,18 @@ impl<'a> Picker<'a> {
             next_label: Cell::default(),
             verified: Cell::default(),
             pending: Cell::default(),
+            deferred: Cell::default(),
             next: Cell::default(),
             submitted: RefCell::default(),
             grants: Cell::default(),
+            lose_reply: Cell::default(),
         }
+    }
+
+    pub(super) fn defer_poll(&self, cause: Option<StoreFailure>) {
+        assert!(self.pending.get().is_some());
+        let result = cause.map_or(Ok(Recheck::Pending), Err);
+        assert!(self.deferred.replace(Some(result)).is_none());
     }
 
     pub(super) fn mislabel_next_capture(&self, label: &DriverFormat) {
@@ -117,6 +127,10 @@ impl CheckpointDriver for Picker<'_> {
         self.check(history, binding, selection);
         assert_ne!(binding, self.trial.binding);
         assert!(self.trial.snapshot().rechecking());
+        if let Some(deferred) = self.deferred.take() {
+            assert_eq!(self.pending.get(), Some(index));
+            return deferred;
+        }
         let Some(previous) = self.pending.take() else {
             assert!(index >= self.next.get(), "duplicate submission");
             self.submitted.borrow_mut().push(index);
@@ -155,6 +169,10 @@ impl ManagedDriver<WriteHandle> for Picker<'_> {
     ) -> CreateEvidence {
         assert_eq!(self.grants.replace(1), 0);
         assert_eq!(self.trial.snapshot().execution(), attempt.execution);
+        if self.lose_reply.replace(false) {
+            handle.close().expect("drop the unbound grant");
+            return CreateEvidence::OutcomeUnknown(attempt);
+        }
         self.trial
             .driver
             .create_files(attempt, download, manifest, handle)

@@ -1,6 +1,9 @@
 //! A durable dispatch requires the physical pin and the original execution.
 //! Failed verification or failed commit leaves all files untouched.
 
+#[path = "shutdown.rs"]
+mod shutdown;
+
 use super::*;
 use ito_domain::Attempt;
 use ito_engine::plan_dispatch;

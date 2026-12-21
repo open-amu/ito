@@ -69,6 +69,7 @@ where
         let session = binding.attempt.execution.session;
         let _permit = self.scheduler.control(session.instance, proposal.kind())?;
         let driver = resolve(self.drivers, session)?;
+        let _admission = self.scheduler.begin_admission()?;
         let action = self.store.begin_control(self.history, proposal)?;
         self.finish(action, driver.control(action, self.page(0)))
     }

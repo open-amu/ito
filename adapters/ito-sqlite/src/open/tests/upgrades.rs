@@ -7,6 +7,7 @@ mod ownership;
 mod stop_pages;
 mod v6;
 mod v7;
+mod v8;
 
 use rusqlite::Connection;
 

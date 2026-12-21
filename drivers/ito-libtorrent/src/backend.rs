@@ -4,19 +4,20 @@
 mod attachment;
 mod control;
 mod delivery;
+mod error;
 mod owner;
 mod peer;
+mod shutdown;
 mod transfer;
 
 use ito_domain::{Download, ManifestId, Session};
-use ito_lt_sys::{NativeError, TorrentSlot};
-use ito_ports::{
-    files::ManagedWrite,
-    session::DriverSession,
-    store::{History, StoreFailure},
-};
+use ito_lt_sys::TorrentSlot;
+use ito_ports::{files::ManagedWrite, session::DriverSession, store::History};
 use std::{
-    sync::mpsc::{SyncSender, sync_channel},
+    sync::{
+        Arc,
+        mpsc::{SyncSender, sync_channel},
+    },
     thread::{self, JoinHandle},
 };
 
@@ -26,6 +27,7 @@ struct Owner<W: ManagedWrite> {
     history: History,
     lifetime: Lifetime<W>,
     control: control::Control<W::Payload>,
+    shutdown: Arc<shutdown::Fence>,
 }
 pub use peer::LoopbackPeer;
 pub use transfer::{Observation, PieceState};
@@ -33,50 +35,8 @@ pub use transfer::{Observation, PieceState};
 type Job<W> = Box<dyn FnOnce(&mut Owner<W>) + Send>;
 type Result<T> = std::result::Result<T, DriverError>;
 
-/// Local supervision failure. Never translate a failed observation into
-/// proof that a previously issued action did not run.
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
-pub enum DriverError {
-    /// The owner stopped. Reconcile the binding before replacing the session.
-    Closed,
-    /// Resolve the original session, history, binding or confirmed selection.
-    Unauthorized,
-    /// Correct the metadata, block length or request budget before retrying.
-    Invalid,
-    /// Registration needs a free slot. In a live session, pump or inspect before retrying.
-    Pending,
-    /// A native call failed or the ABI disagrees. Retire the session.
-    Native,
-    /// A physical operation failed. Check the original group before recovery.
-    Storage(StoreFailure),
-}
-
-impl From<NativeError> for DriverError {
-    fn from(value: NativeError) -> Self {
-        match value {
-            NativeError::Invalid => Self::Invalid,
-            NativeError::Busy => Self::Pending,
-            NativeError::Stale => Self::Closed,
-            // Piece operations map the recheck signal with their original index.
-            // No other native operation may produce it.
-            NativeError::PieceRecheckRequired
-            | NativeError::Failed
-            | NativeError::Protocol
-            | NativeError::Version(_) => Self::Native,
-        }
-    }
-}
-
-fn failure(error: DriverError) -> StoreFailure {
-    match error {
-        DriverError::Closed => StoreFailure::Closed,
-        DriverError::Unauthorized => StoreFailure::Unauthorized,
-        DriverError::Invalid => StoreFailure::OutOfRange,
-        DriverError::Pending => StoreFailure::Busy,
-        DriverError::Native => StoreFailure::Unavailable,
-        DriverError::Storage(cause) => cause,
-    }
-}
+pub use error::DriverError;
+use error::failure;
 
 /// A single authenticated instance epoch serves one managed execution.
 /// Calls rendezvous with a private worker without queueing other jobs or
@@ -98,6 +58,7 @@ fn failure(error: DriverError) -> StoreFailure {
 /// ```
 pub struct Libtorrent<W: ManagedWrite> {
     session: Session,
+    shutdown: Arc<shutdown::Fence>,
     sender: Option<SyncSender<Job<W>>>,
     worker: Option<JoinHandle<Result<()>>>,
 }
@@ -136,11 +97,14 @@ impl<W: ManagedWrite> Libtorrent<W> {
         registration: delivery::Registration,
     ) -> Result<Self> {
         let (sender, receiver) = sync_channel::<Job<W>>(0);
+        let shutdown = Arc::new(shutdown::Fence::new(history));
+        let fence = Arc::clone(&shutdown);
         let worker = thread::Builder::new()
             .name("ito-libtorrent".into())
             .spawn(move || {
                 Owner {
                     history,
+                    shutdown: fence,
                     lifetime: Lifetime::new(registration),
                     control: control::Control::Idle,
                 }
@@ -149,6 +113,7 @@ impl<W: ManagedWrite> Libtorrent<W> {
             .map_err(|_| DriverError::Closed)?;
         Ok(Self {
             session,
+            shutdown,
             sender: Some(sender),
             worker: Some(worker),
         })

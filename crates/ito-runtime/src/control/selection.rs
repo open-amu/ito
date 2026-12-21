@@ -51,6 +51,7 @@ where
         let session = binding.attempt.execution.session;
         let _permit = self.scheduler.control(session.instance, proposal.kind())?;
         let driver = resolve(self.drivers, session)?;
+        let _admission = self.scheduler.begin_admission()?;
         let (choice, base, payloads) = self.store.selection_files(self.history, binding, key)?;
         let input = SelectionInput::new(binding, choice)?;
         let selection = input.choice();

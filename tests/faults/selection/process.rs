@@ -4,7 +4,6 @@
 use std::{
     env,
     io::{self, BufRead, BufReader, Read, Write},
-    os::unix::process::ExitStatusExt,
     path::{Path, PathBuf},
     process::{Child, Command, Stdio},
     sync::mpsc,
@@ -150,9 +149,7 @@ impl Issuer {
     }
 
     pub(super) fn kill(mut self) {
-        assert!(self.child.try_wait().expect("running issuer").is_none());
-        self.child.kill().expect("kill issuer");
-        assert_eq!(self.child.wait().expect("reap issuer").signal(), Some(9));
+        ito_contracts::crash::kill_at_barrier(&mut self.child);
         self.reader
             .take()
             .expect("reader")
@@ -163,8 +160,7 @@ impl Issuer {
 
 impl Drop for Issuer {
     fn drop(&mut self) {
-        let _ = self.child.kill();
-        let _ = self.child.wait();
+        ito_contracts::crash::reap(&mut self.child);
         if let Some(reader) = self.reader.take() {
             let _ = reader.join();
         }

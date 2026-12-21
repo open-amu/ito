@@ -56,12 +56,16 @@ impl<W: ManagedWrite> Libtorrent<W> {
             id,
         };
         if task.is_frozen()
+            || task.rechecking()
             || task.desired() != Desired::Run
             || task.writers().binding_paused(binding) != Some(false)
         {
             return Err(DriverError::Unauthorized);
         }
         self.call(move |owner| {
+            if owner.shutdown.fenced() {
+                return Err(DriverError::Closed);
+            }
             if owner.control.blocks_payload() {
                 return Err(DriverError::Pending);
             }

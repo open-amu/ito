@@ -14,6 +14,13 @@ use ito_ports::{
     files::{MAX_SLOTS, MAX_TARGETS, Manifest, Payload},
 };
 
+// A restart can inspect an already sealed group during an unresolved
+// motion. It cannot use that exception to take a new sample.
+pub(super) enum GroupRead {
+    Current,
+    Restart,
+}
+
 pub(super) struct Workspace {
     pub(super) permit: Permit,
     pub(super) choice: Selection,
@@ -57,11 +64,18 @@ fn picker_bytes(piece_count: u64) -> Result<usize, StoreFailure> {
 impl<S: CheckpointStore, R: DriverResolver<Driver: CheckpointDriver> + ?Sized>
     Checkpoints<'_, S, R>
 {
-    pub(super) fn workspace(&self, task: &Task) -> Result<Workspace, WorkerError> {
+    pub(super) fn workspace(
+        &self,
+        task: &Task,
+        purpose: GroupRead,
+    ) -> Result<Workspace, WorkerError> {
         let mut permit = self.scheduler.ordinary(size_of::<Task>())?;
         let size = self.store.group_size(self.history, task)?;
         permit.charge(layout_bytes(size)?)?;
-        let (choice, base, payloads) = self.store.group(self.history, task)?;
+        let (choice, base, payloads) = match purpose {
+            GroupRead::Current => self.store.group(self.history, task)?,
+            GroupRead::Restart => self.store.restart_group(self.history, task)?,
+        };
         let layout = choice.manifest();
         if size.target_count != base.artifacts.len() || size.slot_count != layout.slot_count() {
             return Err(StoreFailure::StalePlan.into());

@@ -10,13 +10,13 @@ mod tests;
 
 use super::Group;
 use crate::{Result, StoreError};
-use ito_domain::{Binding, Download, Selection};
+use ito_domain::{Binding, Download, ExecutionId, Generation, Selection};
 use ito_ports::{
     checkpoint::Checkpoint,
     files::{Manifest, Payload},
     store::History,
 };
-use rusqlite::{Connection, params};
+use rusqlite::{Connection, OptionalExtension, params};
 use slot::Slot;
 
 // A restart receipt names one exact serial, even if a newer copy is
@@ -79,6 +79,32 @@ fn predecessor(db: &Connection, execution_id: u64, serial: u64) -> Result<Option
     Ok(None)
 }
 
+// The first sample carries the cumulative baseline. Earlier executions
+// with interrupted rechecks never had slots of their own, so one indexed
+// lookup reaches the last writer whose candidates were actually needed.
+fn retire_source(db: &Connection, execution: ExecutionId) -> Result<()> {
+    let (source, count): (u64, usize) = db
+        .query_row(
+            "SELECT r.checkpoint_execution,count(*) FROM restarts r
+             JOIN executions x ON x.execution_id=r.execution_id
+             JOIN executions p ON p.execution_id=r.checkpoint_execution
+             JOIN checkpoints c ON c.execution_id=p.execution_id
+             WHERE r.execution_id=?1 AND x.active=1 AND p.active=0
+               AND p.task_id=x.task_id AND p.instance_id=x.instance_id
+               AND p.generation<x.generation AND p.instance_epoch<x.instance_epoch
+             GROUP BY r.execution_id
+             HAVING count(*) BETWEEN 1 AND 2 AND max(c.serial=r.serial)=1",
+            [execution.get()],
+            |row| Ok((row.get(0)?, row.get(1)?)),
+        )
+        .optional()?
+        .ok_or(StoreError::Corrupt)?;
+    if db.execute("DELETE FROM checkpoints WHERE execution_id=?1", [source])? != count {
+        return Err(StoreError::Corrupt);
+    }
+    Ok(())
+}
+
 pub(super) fn save(
     db: &Connection,
     history: History,
@@ -102,6 +128,10 @@ pub(super) fn save(
     let context = context::fingerprint(history, download, binding, choice, base, payloads);
     let slot = Slot::encode(checkpoint, context);
     slot.insert(db, history, checkpoint)?;
+    let owner = binding.attempt.execution;
+    if owner.generation != Generation::FIRST && slot.serial() == 1 {
+        retire_source(db, owner.id)?;
+    }
     db.execute(
         "DELETE FROM checkpoints WHERE execution_id=?1 AND serial!=?2 AND serial IS NOT ?3",
         params![execution_id, slot.serial(), previous],

@@ -107,16 +107,21 @@ fn a_picker_must_match_its_writer_baseline_and_manifest_exactly() {
 }
 
 #[test]
-fn capture_needs_both_pause_facts_and_an_unbroken_serial_sequence() -> Result<(), DomainError> {
+fn live_checkpoints_preserve_intent_and_wait_for_a_requested_pause() -> Result<(), DomainError> {
     let (running, binding) = selected()?;
     let requested = running.pause(running.execution().task, running.control_version())?;
     let observed = running.observed_pause(binding, true)?;
-    for task in [&running, &observed, &requested] {
-        assert_eq!(
-            CommitPlan::checkpoint(task, sealed(binding, 1)),
-            Err(DomainError::NotReady)
-        );
+    for task in [&running, &observed] {
+        let save = CommitPlan::checkpoint(task, sealed(binding, 1))?;
+        check(&save, &[WriteAuthority::Checkpoint], None);
+        assert_eq!(save.next().desired(), Desired::Run);
+        assert_eq!(save.next().control_version(), task.control_version());
+        assert_eq!(save.next().writers(), task.writers());
     }
+    assert_eq!(
+        CommitPlan::checkpoint(&requested, sealed(binding, 1)),
+        Err(DomainError::NotReady)
+    );
     let paused = requested.observed_pause(binding, true)?;
     let other = Binding {
         id: BindingId::new(11).expect("other"),
@@ -166,10 +171,9 @@ fn only_restart_can_grant_a_new_writer_under_the_previous_claim() -> Result<(), 
         stale
     );
     let resumed = current.resume(old.task, current.control_version())?;
-    assert_eq!(
-        CommitPlan::restart(&resumed, &checkpoint, fresh),
-        Err(DomainError::NotReady)
-    );
+    let restart = CommitPlan::restart(&resumed, &checkpoint, fresh)?;
+    assert_eq!(restart.next().desired(), Desired::Run);
+    assert!(restart.next().rechecking());
     let [
         mut same,
         mut older,

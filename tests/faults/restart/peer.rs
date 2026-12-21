@@ -62,21 +62,12 @@ impl Peer {
     }
 
     pub(super) fn crash(mut self) {
-        assert!(self.process.try_wait().expect("running engine").is_none());
-        self.process.kill().expect("force process termination");
-        let status = self.process.wait().expect("reap killed process");
-        assert!(!status.success(), "engine shut down cleanly");
-        #[cfg(unix)]
-        {
-            use std::os::unix::process::ExitStatusExt;
-            assert_eq!(status.signal(), Some(9), "engine must be killed");
-        }
+        ito_contracts::crash::kill_at_barrier(&mut self.process);
     }
 }
 
 impl Drop for Peer {
     fn drop(&mut self) {
-        let _ = self.process.kill();
-        let _ = self.process.wait();
+        ito_contracts::crash::reap(&mut self.process);
     }
 }

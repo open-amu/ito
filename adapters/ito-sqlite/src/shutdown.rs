@@ -1,8 +1,11 @@
 //! Invalidate the previous clean marker before recovery. Only a drained
 //! profile with the original owner may seal a new final watermark.
 
+mod proofs;
+use ito_domain::Binding;
 use ito_ports::{
-    shutdown::ShutdownStore,
+    files::FileIdentity,
+    shutdown::{ShutdownProof, ShutdownStore},
     store::{History, StoreFailure},
 };
 use rusqlite::{Connection, OptionalExtension};
@@ -79,19 +82,36 @@ impl ShutdownStore for SqliteStore {
         self.writer.check_open().map_err(Into::into)
     }
 
-    fn finish_shutdown(
+    fn check_writers(
         &self,
         history: History,
+        groups: &[(Binding, FileIdentity)],
+    ) -> std::result::Result<(), StoreFailure> {
+        self.read(|db| {
+            authority::check_history(db, history)?;
+            proofs::check_writers(db, groups)
+        })
+        .map_err(Into::into)
+    }
+
+    fn finish_managed(
+        &self,
+        history: History,
+        proofs: &[ShutdownProof<'_>],
         remaining: Duration,
     ) -> std::result::Result<bool, StoreFailure> {
         self.check_owner(history)?;
         let deadline = Instant::now()
             .checked_add(remaining)
             .ok_or(StoreFailure::OutOfRange)?;
+        let evidence = proofs::collect(history, proofs)?;
         let clean = self.writer.finish(
             deadline,
             || self.reader.quiesce(deadline),
-            move |db| certify(db, history),
+            move |db| {
+                proofs::verify(db, history, &evidence)?;
+                certify(db, history)
+            },
         )?;
         if clean {
             self.reader.close()?;

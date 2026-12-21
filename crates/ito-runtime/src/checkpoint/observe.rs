@@ -3,8 +3,9 @@
 
 use super::{
     Binding, CheckpointDriver, CheckpointStore, Checkpoints, DriverResolver, Selection,
-    StoreFailure, Task, WorkerError, resolve, sample,
+    StoreFailure, Task, WorkerError, sample,
 };
+use crate::routing::resolve;
 use ito_domain::{Completion, SharingGoal};
 use ito_engine::{
     checkpoint::completion,
@@ -22,6 +23,9 @@ impl<S: CheckpointStore, R: DriverResolver<Driver: CheckpointDriver> + ?Sized>
     ) -> Result<T, WorkerError> {
         let owner = binding.attempt.execution;
         let task = self.task(owner.task)?;
+        if task.rechecking() && task.writers().contains(binding) {
+            return Err(WorkerError::CheckpointRecheckRequired(binding));
+        }
         let (permit, choice) = self.selection(&task, binding, false)?;
         let _turn = permit.driver_turn(owner.session.instance)?;
         let driver = resolve(self.drivers, owner.session)?;

@@ -1,10 +1,13 @@
 //! A dedicated shutdown path can seal a saturated profile. A timeout
 //! preserves the dirty marker, original claims and every durable obligation.
 
+mod managed;
+pub use managed::ManagedShutdown;
+
 use std::time::{Duration, Instant};
 
 use ito_ports::{
-    shutdown::{ShutdownParticipant, ShutdownStore},
+    shutdown::{ShutdownParticipant, ShutdownProof, ShutdownStore},
     store::{History, StoreFailure},
 };
 
@@ -15,6 +18,9 @@ use crate::scheduler::Scheduler;
 pub enum ShutdownState {
     /// Final watermark committed and ownership released.
     Clean,
+    /// A managed driver or file guard is not ready. Reuse this coordinator
+    /// on the next host turn, without treating this as a missed deadline.
+    Pending,
     /// Admissions remain sealed. Retain all resources for a retry or crash recovery.
     TimedOut,
 }
@@ -58,6 +64,16 @@ impl<'a, S: ShutdownStore, P: ShutdownParticipant + ?Sized> Shutdown<'a, S, P> {
     /// and pending responses. No callback runs under a scheduler lock.
     /// Timeout is retryable. A successful close is idempotent.
     pub fn close(&mut self, timeout: Duration) -> Result<ShutdownState, StoreFailure> {
+        self.close_with_proofs(timeout, &[])
+    }
+
+    /// End a profile with externally coordinated file writers. Keep each
+    /// drain lease alive through retries. The store rejects incomplete sets.
+    pub fn close_with_proofs(
+        &mut self,
+        timeout: Duration,
+        proofs: &[ShutdownProof<'_>],
+    ) -> Result<ShutdownState, StoreFailure> {
         let deadline = Instant::now()
             .checked_add(timeout)
             .ok_or(StoreFailure::OutOfRange)?;
@@ -78,7 +94,9 @@ impl<'a, S: ShutdownStore, P: ShutdownParticipant + ?Sized> Shutdown<'a, S, P> {
             || remaining().is_zero()
             || !self.participant.finish(remaining())?
             || remaining().is_zero()
-            || !self.store.finish_shutdown(self.history, remaining())?
+            || !self
+                .store
+                .finish_managed(self.history, proofs, remaining())?
         {
             return Ok(ShutdownState::TimedOut);
         }

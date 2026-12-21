@@ -1,11 +1,13 @@
 //! One owner turn checks the binding, installed mapping and backend together.
 //! Sampling the picker never grants a read lease or enables uploads.
 
+mod capture;
 mod restart;
+use capture::Mode;
 
 use super::{Binding, DriverError, Libtorrent, Live, ManagedWrite, Selection, failure};
 use crate::backend::Owner;
-use ito_lt_sys::TorrentLayout;
+
 use ito_ports::{
     checkpoint::{Capture, CheckpointDriver, DriverFormat, Recheck},
     store::{History, StoreFailure},
@@ -25,6 +27,9 @@ impl<W: ManagedWrite> Libtorrent<W> {
     /// query grants no transfer permission or evidence of possession.
     pub fn restart_ready(&self, binding: Binding, index: u32) -> Result<bool, DriverError> {
         self.call(move |owner| {
+            if owner.shutdown.fenced() {
+                return Err(DriverError::Closed);
+            }
             let live = owner.lifetime.access(binding)?;
             if !live.pump()?.checked {
                 return Ok(false);
@@ -46,9 +51,17 @@ impl<W: ManagedWrite> CheckpointDriver for Libtorrent<W> {
         selection: &Selection,
         flush: bool,
     ) -> Result<Capture, StoreFailure> {
-        let choice = selection.clone();
-        self.call(move |owner| owner.checkpoint(history, binding, &choice)?.capture(flush))
-            .map_err(failure)?
+        let mode = if flush { Mode::Paused } else { Mode::Observe };
+        self.sample(history, binding, selection, mode)
+    }
+
+    fn capture_running(
+        &self,
+        history: History,
+        binding: Binding,
+        selection: &Selection,
+    ) -> Result<Capture, StoreFailure> {
+        self.sample(history, binding, selection, Mode::Running)
     }
 
     fn restart_cursor(
@@ -59,6 +72,7 @@ impl<W: ManagedWrite> CheckpointDriver for Libtorrent<W> {
     ) -> Result<u32, StoreFailure> {
         let choice = selection.clone();
         self.call(move |owner| {
+            owner.shutdown.check_capture(false)?;
             owner
                 .checkpoint(history, binding, &choice)?
                 .restart_cursor()
@@ -75,6 +89,7 @@ impl<W: ManagedWrite> CheckpointDriver for Libtorrent<W> {
     ) -> Result<Recheck, StoreFailure> {
         let choice = selection.clone();
         self.call(move |owner| {
+            owner.shutdown.check_capture(false)?;
             owner
                 .checkpoint(history, binding, &choice)?
                 .restart_piece(index)
@@ -103,47 +118,5 @@ impl<W: ManagedWrite> Owner<W> {
             return Err(StoreFailure::Unauthorized);
         }
         Ok(live)
-    }
-}
-
-impl<W: ManagedWrite> Live<W> {
-    fn inspect_selection(&mut self, paused: bool) -> Result<TorrentLayout, StoreFailure> {
-        let snapshot = self.pump().map_err(failure)?;
-        if !snapshot.checked {
-            return Err(StoreFailure::Busy);
-        }
-        if !self.matches(&snapshot) || (paused && !snapshot.paused) {
-            return Err(StoreFailure::StalePlan);
-        }
-        Ok(snapshot)
-    }
-
-    fn capture(&mut self, flush: bool) -> Result<Capture, StoreFailure> {
-        let before = self.inspect_selection(flush)?;
-        if !before.idle {
-            return Err(StoreFailure::Busy);
-        }
-        if flush {
-            self.disk.flush()?;
-        }
-        let verified = self
-            .native
-            .capture()
-            .map_err(|error| failure(error.into()))?;
-        // A read alert, loss or new disk work can invalidate an earlier
-        // observation. Retry rather than combining evidence across it.
-        let after = self.inspect_selection(flush)?;
-        if !after.idle
-            || before.loss_epoch != after.loss_epoch
-            || before.needs_recheck != after.needs_recheck
-        {
-            return Err(StoreFailure::Busy);
-        }
-        Ok(Capture {
-            format: PIECE_FORMAT.clone(),
-            verified,
-            downloaded_bytes: after.payload_bytes,
-            needs_recheck: after.needs_recheck,
-        })
     }
 }

@@ -1,5 +1,7 @@
-//! Only a paused, proven writer can hand off. No earlier grant, pause,
+//! Only a verified writer can hand off. No earlier grant, pause,
 //! priority observation or verified byte is valid in a fresh session.
+
+mod running;
 
 use super::{binding, bound, choice};
 use crate::{

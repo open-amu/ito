@@ -138,3 +138,17 @@ pub(super) fn v7_paused_selection(path: &Path) -> Result<Connection> {
     tx.commit()?;
     Ok(db)
 }
+
+pub(super) fn v8_rechecking(path: &Path) -> Result<Connection> {
+    let db = v7_paused_selection(path)?;
+    let tx = db.unchecked_transaction()?;
+    for sql in [
+        include_str!("../../../migrations/021_restart.sql"),
+        include_str!("../../../migrations/022_checkpoints.sql"),
+        include_str!("fixtures/v8_rechecking.sql"),
+    ] {
+        tx.execute_batch(sql)?;
+    }
+    tx.commit()?;
+    Ok(db)
+}

@@ -106,6 +106,13 @@ const SCHEMA: &[Migration] = &[
         after: None,
         validate: Some(crate::checkpoint::validate),
     },
+    Migration {
+        schema_version: 9,
+        scripts: &[include_str!("../../../migrations/023_restart_sources.sql")],
+        before: Some(crate::checkpoint::verify_v8),
+        after: None,
+        validate: Some(crate::checkpoint::validate_sources),
+    },
 ];
 
 pub(in crate::open) const CURRENT: i32 = SCHEMA[SCHEMA.len() - 1].schema_version;

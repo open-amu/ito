@@ -220,3 +220,43 @@ fn a_single_slot_writer_can_stop_between_recheck_turns_even_with_a_full_workspac
     drop(workspace);
     assert_eq!(scheduler.usage(), Ok(Capacity::default()));
 }
+
+#[test]
+fn shutdown_reserves_locks_once_and_rejects_a_permanently_oversized_flush() {
+    let scheduler = budget(4096);
+    assert_eq!(scheduler.check_writers(4), Ok(()));
+    assert_eq!(scheduler.check_writers(5), Err(StoreFailure::OutOfRange));
+    assert!(matches!(
+        scheduler.shutdown_budget(0),
+        Err(StoreFailure::Busy)
+    ));
+    let active = scheduler.urgent(1).expect("in-flight stop");
+    scheduler.seal().expect("stop admission");
+    assert!(matches!(
+        scheduler.shutdown_budget(0),
+        Err(StoreFailure::Busy)
+    ));
+    drop(active);
+    assert!(matches!(
+        scheduler.shutdown_budget(8193),
+        Err(StoreFailure::OutOfRange)
+    ));
+    let final_pass = scheduler.shutdown_budget(4097).expect("reserved guards");
+    assert!(matches!(
+        scheduler.shutdown_budget(1),
+        Err(StoreFailure::Busy)
+    ));
+    assert!(matches!(scheduler.ordinary(1), Err(StoreFailure::Closed)));
+    assert!(matches!(
+        final_pass.workspace.ordinary(4096),
+        Err(StoreFailure::OutOfRange)
+    ));
+    let permit = final_pass
+        .workspace
+        .ordinary(4095)
+        .expect("exact remainder");
+    assert_eq!(final_pass.workspace.usage().expect("usage").bytes, 8192);
+    drop(permit);
+    drop(final_pass);
+    assert!(scheduler.shutdown_budget(8192).is_ok());
+}
