@@ -166,3 +166,17 @@ pub(super) fn v9_completed(path: &Path) -> Result<Connection> {
     tx.commit()?;
     Ok(db)
 }
+
+pub(super) fn v10_clean_profile(path: &Path) -> Result<Connection> {
+    let db = v9_completed(path)?;
+    let tx = db.unchecked_transaction()?;
+    for sql in [
+        include_str!("../../../migrations/024_sharing_meter.sql"),
+        include_str!("../../../migrations/025_sharing.sql"),
+        include_str!("fixtures/v10_clean_profile.sql"),
+    ] {
+        tx.execute_batch(sql)?;
+    }
+    tx.commit()?;
+    Ok(db)
+}

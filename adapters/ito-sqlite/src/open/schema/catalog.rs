@@ -123,6 +123,13 @@ const SCHEMA: &[Migration] = &[
         after: None,
         validate: Some(crate::checkpoint::validate_sharing),
     },
+    Migration {
+        schema_version: 11,
+        scripts: &[include_str!("../../../migrations/026_network.sql")],
+        before: None,
+        after: None,
+        validate: Some(crate::network::validate),
+    },
 ];
 
 pub(in crate::open) const CURRENT: i32 = SCHEMA[SCHEMA.len() - 1].schema_version;

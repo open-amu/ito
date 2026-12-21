@@ -1,4 +1,4 @@
-//! Eight of 64 waiting slots remain available for stops and evidence.
+//! Eight of 64 slots remain available for stops, withdrawals and evidence.
 //! Four urgent writes at most may overtake the oldest ordinary request.
 
 use std::{

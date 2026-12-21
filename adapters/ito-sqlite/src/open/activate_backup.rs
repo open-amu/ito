@@ -4,7 +4,7 @@ use ito_domain::TaskId;
 use ito_ports::store::StoreEpoch;
 use rusqlite::{OptionalExtension, Transaction};
 
-use crate::{Result, StoreError, commit, projection};
+use crate::{Result, StoreError, commit, network, projection};
 
 pub(super) fn begin_epoch(
     db: &Transaction<'_>,
@@ -28,6 +28,7 @@ pub(super) fn begin_epoch(
     {
         return Err(StoreError::WrongEpoch);
     }
+    network::reset_after_restore(db, previous, epoch)?;
     // Authorization may have been revoked since the backup. The host must
     // revalidate each principal before any request or receipt is visible.
     db.execute(

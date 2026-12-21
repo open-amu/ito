@@ -71,6 +71,14 @@ name = "projection"
 path = "contracts/projection.rs"
 
 [[test]]
+name = "network"
+path = "contracts/network.rs"
+
+[[test]]
+name = "network_restart"
+path = "faults/network.rs"
+
+[[test]]
 name = "recovery"
 path = "contracts/recovery.rs"
 

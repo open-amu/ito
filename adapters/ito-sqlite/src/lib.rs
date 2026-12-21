@@ -13,6 +13,7 @@ mod control;
 mod delivery;
 mod error;
 mod files;
+mod network;
 mod open;
 mod playback;
 mod projection;
