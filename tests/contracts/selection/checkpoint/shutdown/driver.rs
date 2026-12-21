@@ -113,6 +113,8 @@ impl CheckpointDriver for Sessions<'_> {
             format: self.format.clone(),
             verified: vec![false, true, true],
             downloaded_bytes: 8,
+            uploaded_bytes: 0,
+            active_ms: 0,
             needs_recheck: false,
         })
     }

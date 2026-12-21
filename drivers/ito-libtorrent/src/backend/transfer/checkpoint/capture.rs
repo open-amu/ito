@@ -83,6 +83,8 @@ impl<W: ManagedWrite> Live<W> {
             format: PIECE_FORMAT.clone(),
             verified,
             downloaded_bytes: after.payload_bytes,
+            uploaded_bytes: 0,
+            active_ms: 0,
             needs_recheck: after.needs_recheck,
         })
     }

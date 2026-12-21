@@ -1,9 +1,12 @@
 //! A goal, a complete picker and a live writer are independent facts.
 //! Eligibility cannot open a network connection or grant disk access.
 
+mod plan;
+pub use plan::{plan_configure_sharing, plan_sharing};
+
 use crate::{PlanError, checkpoint::completion};
 use ito_domain::{
-    Binding, Completion, Desired, DomainError, Selection, SharingDecision, SharingGoal,
+    Binding, Completion, DomainError, Selection, SharingDecision, SharingGoal, SharingPolicy,
     SharingStats, Task,
 };
 use ito_ports::checkpoint::Capture;
@@ -63,17 +66,20 @@ pub fn assess(
 ) -> Result<SharingAssessment, PlanError> {
     if stats.last_sample().binding != binding
         || stats.last_sample().downloaded_bytes != capture.downloaded_bytes
+        || stats.last_sample().uploaded_bytes != capture.uploaded_bytes
+        || stats.active_counter_ms() != capture.active_ms
     {
         return Err(DomainError::StaleSample.into());
     }
     let completion = completion(task, binding, choice, capture)?;
     let decision = goal.evaluate(&stats, Some(completion));
-    let ready = decision == SharingDecision::Continue
-        && completion.all_verified()
-        && !capture.needs_recheck
-        && !task.rechecking()
-        && task.desired() == Desired::Run
-        && task.writers().binding_paused(binding) == Some(false);
+    let ready = SharingPolicy::Seed(goal.clone()).enabled(
+        task,
+        binding,
+        &stats,
+        completion,
+        capture.needs_recheck,
+    );
     Ok(SharingAssessment {
         completion,
         decision,

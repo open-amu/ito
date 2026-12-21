@@ -22,6 +22,11 @@ pub struct Capture {
     pub verified: Vec<bool>,
     /// Cumulative payload received over the current binding's network.
     pub downloaded_bytes: u64,
+    /// Cumulative payload sent by this binding. Excludes protocol metadata.
+    pub uploaded_bytes: u64,
+    /// Cumulative milliseconds of proven upload eligibility on this binding.
+    /// Count neither paused intervals nor sleep and other unobserved periods.
+    pub active_ms: u64,
     /// At least one read failed verification. Do not enable sharing.
     pub needs_recheck: bool,
 }
@@ -130,6 +135,8 @@ impl Checkpoint {
         if selection.manifest().piece_count() != capture.verified.len() as u64
             || stats.last_sample().binding != binding
             || stats.last_sample().downloaded_bytes != capture.downloaded_bytes
+            || stats.last_sample().uploaded_bytes != capture.uploaded_bytes
+            || stats.active_counter_ms() != capture.active_ms
             || (capture.needs_recheck && capture.verified.iter().all(|v| *v))
         {
             return Err(StoreFailure::InvalidPlan);

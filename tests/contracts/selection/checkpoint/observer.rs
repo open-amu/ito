@@ -110,6 +110,8 @@ impl CheckpointDriver for Observer<'_> {
             format: self.reported.as_ref().unwrap_or(&self.format).clone(),
             verified: vec![false, true, true],
             downloaded_bytes: self.downloaded.get(),
+            uploaded_bytes: 0,
+            active_ms: 0,
             needs_recheck: false,
         })
     }

@@ -11,6 +11,8 @@ use ito_ports::{
     checkpoint::{Capture, Checkpoint, CheckpointStore, DriverFormat},
     delivery::DeliveryStore,
     recovery::RecoveryStore,
+    sharing::SharingStore,
+    store::Write,
 };
 
 use super::*;
@@ -91,6 +93,8 @@ fn checkpoint_plans(confirmed: &Task, binding: Binding, choice: Selection) -> [C
         format: DriverFormat::new("fixture/1").expect("driver format"),
         verified: vec![true],
         downloaded_bytes: 8,
+        uploaded_bytes: 0,
+        active_ms: 0,
         needs_recheck: false,
     };
     let stats = SharingStats::new(SharingSample {
@@ -157,11 +161,27 @@ fn a_live_inventory_ticket_cannot_authorize_commands_backup_actions_or_a_control
     let observed = CommitPlan::observed_pause(bound.next(), binding, true).expect("observed");
     let [select, confirmed, refused, unpinned, checkpoint, restart] =
         selection_plans(bound.next(), binding);
+    let Write::Checkpoint(sample) = checkpoint.write() else {
+        panic!("checkpoint fixture")
+    };
+    let policy = ito_domain::SharingPolicy::Always(ito_domain::SharingGoal::CONTINUOUS);
+    let configure =
+        CommitPlan::configure_sharing(confirmed.next(), sample.as_ref().clone(), policy.clone())
+            .expect("host policy");
+    let grant =
+        CommitPlan::authorize_sharing(history, confirmed.next(), sample.as_ref().clone(), policy)
+            .expect("upload setting");
     let fresh_request = Request {
         command: Command::Pause(pause_command),
         ..request
     };
     for (plan, allowed, forbidden) in [
+        (
+            &configure,
+            WriteAuthority::Sharing,
+            WriteAuthority::ControlReply,
+        ),
+        (&grant, WriteAuthority::Sharing, WriteAuthority::Checkpoint),
         (
             &checkpoint,
             WriteAuthority::Checkpoint,
@@ -183,7 +203,13 @@ fn a_live_inventory_ticket_cannot_authorize_commands_backup_actions_or_a_control
             Err(StoreFailure::InvalidPlan)
         );
     }
-    for wrong in [&dispatch, &confirmed, &restart] {
+    for wrong in [&checkpoint, &dispatch, &confirmed, &restart] {
+        assert_eq!(
+            store.save_sharing(history, wrong.clone()),
+            Err(StoreFailure::InvalidPlan)
+        );
+    }
+    for wrong in [&dispatch, &confirmed, &restart, &configure, &grant] {
         assert_eq!(
             store.save_checkpoint(history, wrong.clone()),
             Err(StoreFailure::InvalidPlan)
@@ -191,6 +217,7 @@ fn a_live_inventory_ticket_cannot_authorize_commands_backup_actions_or_a_control
     }
     for plan in [
         pause, hold, verified, observed, select, confirmed, refused, unpinned, checkpoint, restart,
+        configure, grant,
     ] {
         assert_eq!(
             store.persist(history, plan.clone(), Some(ticket)),
@@ -222,6 +249,7 @@ fn a_live_inventory_ticket_cannot_authorize_commands_backup_actions_or_a_control
                 "SELECT 1 FROM event_cursor WHERE high_water=3
                  AND NOT EXISTS (SELECT 1 FROM selections)
                  AND NOT EXISTS (SELECT 1 FROM checkpoints)
+                 AND NOT EXISTS (SELECT 1 FROM sharing_settings)
                  AND NOT EXISTS (SELECT 1 FROM restarts)
                  AND NOT EXISTS (SELECT 1 FROM operations WHERE kind='select')",
             )

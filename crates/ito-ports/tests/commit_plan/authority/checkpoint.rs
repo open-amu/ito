@@ -28,6 +28,8 @@ fn observation(binding: Binding, pieces: usize) -> (Capture, SharingStats) {
         format: DriverFormat::new("fixture/1").expect("driver format"),
         verified: vec![true; pieces],
         downloaded_bytes: 8,
+        uploaded_bytes: 0,
+        active_ms: 0,
         needs_recheck: false,
     };
     let stats = SharingStats::new(SharingSample {
@@ -216,6 +218,67 @@ fn only_restart_can_grant_a_new_writer_under_the_previous_claim() -> Result<(), 
     assert_eq!(
         next.resume(old.task, next.control_version()),
         Err(DomainError::NotReady)
+    );
+    Ok(())
+}
+
+#[test]
+fn only_the_sharing_entry_can_seal_a_policy_or_request_an_upload_setting() -> Result<(), DomainError>
+{
+    use ito_domain::{SharingGoal, SharingPolicy};
+    use ito_ports::{
+        sharing::SharingDirective,
+        store::{History, ProfileId, StoreEpoch},
+    };
+
+    let (task, binding) = selected()?;
+    let history = History {
+        profile: ProfileId::new(1).expect("profile"),
+        epoch: StoreEpoch::new(2).expect("history"),
+    };
+    let policy = SharingPolicy::Seed(SharingGoal::CONTINUOUS);
+    let config = CommitPlan::configure_sharing(&task, sealed(binding, 1), policy.clone())?;
+    let grant =
+        CommitPlan::authorize_sharing(history, config.next(), sealed(binding, 2), policy.clone())?;
+    let revoke = CommitPlan::authorize_sharing(
+        history,
+        grant.next(),
+        sealed(binding, 3),
+        SharingPolicy::Disabled,
+    )?;
+    for (original, plan, setting) in [
+        (&task, &config, None),
+        (config.next(), &grant, Some(true)),
+        (grant.next(), &revoke, Some(false)),
+    ] {
+        check(plan, &[WriteAuthority::Sharing], None);
+        assert_eq!(plan.stop_targets().count(), 0);
+        assert_eq!(plan.reconciliation_keys().count(), 0);
+        assert_eq!(plan.next().control_version(), task.control_version());
+        assert_eq!(plan.next().revision().get(), original.revision().get() + 1);
+        assert!(plan.matches(Some(original), Claim::held_by(original)));
+        assert!(!plan.matches(Some(plan.next()), Claim::held_by(original)));
+        let Write::Sharing(snapshot, directive) = plan.write() else {
+            panic!("sharing write")
+        };
+        assert_eq!(plan.next().checkpoint_serial(), Some(snapshot.serial()));
+        match directive {
+            SharingDirective::Configure(saved) => {
+                assert_eq!(saved, &policy);
+                assert_eq!(setting, None);
+            }
+            SharingDirective::Authorize(_, action) => {
+                assert_eq!(Some(action.enabled()), setting);
+                assert_eq!(action.serial(), snapshot.serial());
+                assert_eq!(action.history(), history);
+                assert_eq!(action.binding(), binding);
+                assert_eq!(action.selection(), snapshot.selection().key());
+            }
+        }
+    }
+    assert_eq!(
+        CommitPlan::authorize_sharing(history, grant.next(), sealed(binding, 2), policy),
+        Err(DomainError::StaleSample)
     );
     Ok(())
 }

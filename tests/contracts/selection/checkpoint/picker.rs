@@ -103,6 +103,8 @@ impl CheckpointDriver for Picker<'_> {
                 .unwrap_or_else(|| self.format.clone()),
             verified: self.verified.get().to_vec(),
             downloaded_bytes: if binding == self.trial.binding { 5 } else { 0 },
+            uploaded_bytes: 0,
+            active_ms: 0,
             needs_recheck: false,
         })
     }

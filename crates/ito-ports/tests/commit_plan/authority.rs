@@ -23,6 +23,7 @@ fn check(plan: &CommitPlan, allowed: &[WriteAuthority], lookup: Option<CreateAtt
         ControlReply,
         SelectionPreparation,
         Checkpoint,
+        Sharing,
         Restart,
         BackupActivation,
         RestoreSurvey,

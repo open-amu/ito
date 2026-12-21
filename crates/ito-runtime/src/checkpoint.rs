@@ -19,7 +19,7 @@ use budget::Workspace;
 use ito_domain::{Binding, Selection, Task, TaskId};
 use ito_engine::{
     PlanError,
-    checkpoint::{plan_checkpoint, sample},
+    checkpoint::{plan_checkpoint, sample_capture},
 };
 use ito_ports::{
     checkpoint::{Checkpoint, CheckpointDriver, CheckpointStore},
@@ -120,12 +120,7 @@ impl<'a, S: CheckpointStore, R: DriverResolver<Driver: CheckpointDriver> + ?Size
             Some(sealed) => Some(sealed.stats().clone()),
             None => self.store.baseline(self.history, task)?,
         };
-        let stats = sample(
-            binding,
-            actual.downloaded_bytes,
-            self.sample_tick()?,
-            baseline.as_ref(),
-        )?;
+        let stats = sample_capture(binding, &actual, self.sample_tick()?, baseline.as_ref())?;
         let plan = plan_checkpoint(task, choice, actual, stats, previous)?;
         let Some(plan) = plan else {
             if self.task(task.execution().task)? != *task {

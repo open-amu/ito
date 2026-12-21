@@ -37,6 +37,7 @@ impl Change {
                 Self::RenewInventory
             }
             Write::Checkpoint(_)
+            | Write::Sharing(..)
             | Write::Select(..)
             | Write::SelectionConfirmed(..)
             | Write::SelectionRejected(..)

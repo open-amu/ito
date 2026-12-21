@@ -113,6 +113,16 @@ const SCHEMA: &[Migration] = &[
         after: None,
         validate: Some(crate::checkpoint::validate_sources),
     },
+    Migration {
+        schema_version: 10,
+        scripts: &[
+            include_str!("../../../migrations/024_sharing_meter.sql"),
+            include_str!("../../../migrations/025_sharing.sql"),
+        ],
+        before: None,
+        after: None,
+        validate: Some(crate::checkpoint::validate_sharing),
+    },
 ];
 
 pub(in crate::open) const CURRENT: i32 = SCHEMA[SCHEMA.len() - 1].schema_version;

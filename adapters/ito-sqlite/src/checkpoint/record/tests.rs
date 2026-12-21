@@ -86,6 +86,8 @@ impl Fixture {
             INSERT INTO selection_heads VALUES(3,NULL,1);").expect("parents");
         db.execute_batch(include_str!("../../../migrations/022_checkpoints.sql"))
             .expect("schema");
+        db.execute_batch(include_str!("../../../migrations/024_sharing_meter.sql"))
+            .expect("meter");
         let choice = selection(8);
         Self {
             db,
@@ -140,6 +142,8 @@ impl Fixture {
                 format: self.format.clone(),
                 verified: vec![true, false],
                 downloaded_bytes: serial,
+                uploaded_bytes: 0,
+                active_ms: 0,
                 needs_recheck: false,
             },
             stats,

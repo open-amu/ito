@@ -2,7 +2,7 @@
 //! both the execution context and the driver's checkpoint dialect.
 
 use super::{bitmap, counters};
-use crate::{Result, StoreError};
+use crate::{Result, StoreError, checkpoint::columns};
 use ito_domain::{Binding, CheckpointSerial, Selection};
 use ito_ports::checkpoint::{Capture, Checkpoint, DriverFormat, MAX_PIECES};
 use ito_ports::store::History;
@@ -19,6 +19,7 @@ pub(super) struct Slot {
     verified: Vec<u8>,
     needs_recheck: bool,
     counters: [u8; 49],
+    active_counter: Option<[u8; 8]>,
 }
 
 impl Slot {
@@ -36,8 +37,8 @@ impl Slot {
         let inserted = db.execute(
             "INSERT INTO checkpoints
             (execution_id,serial,issued_epoch,binding_id,selection_version,format_version,
-             driver,context,piece_count,verified,needs_recheck,counters,digest)
-         VALUES (?1,?2,?3,?4,?5,?6,?7,?8,?9,?10,?11,?12,?13)",
+             driver,context,piece_count,verified,needs_recheck,counters,digest,active_counter)
+         VALUES (?1,?2,?3,?4,?5,?6,?7,?8,?9,?10,?11,?12,?13,?14)",
             params![
                 binding.attempt.execution.id.get(),
                 self.serial,
@@ -51,7 +52,8 @@ impl Slot {
                 self.verified,
                 self.needs_recheck,
                 &self.counters[..],
-                self.digest()
+                self.digest(),
+                self.active_counter,
             ],
         )?;
         if inserted != 1 {
@@ -69,6 +71,8 @@ impl Slot {
             verified: bitmap::encode(checkpoint.verified()),
             needs_recheck: checkpoint.needs_recheck(),
             counters: counters::encode(checkpoint.stats()),
+            active_counter: std::num::NonZeroU64::new(checkpoint.stats().active_counter_ms())
+                .map(|n| n.get().to_be_bytes()),
         }
     }
 
@@ -85,6 +89,10 @@ impl Slot {
         hash.update([u8::from(self.needs_recheck)]);
         hash.update(self.counters);
         hash.update(&self.verified);
+        if let Some(meter) = self.active_counter {
+            hash.update(b"ito/sharing/active");
+            hash.update(meter);
+        }
         hash.finalize().into()
     }
 
@@ -98,28 +106,21 @@ impl Slot {
             .map_err(|_| StoreError::Corrupt)?;
         let driver = DriverFormat::new(driver).ok_or(StoreError::Corrupt)?;
         let piece_count: usize = row.get("piece_count")?;
-        let verified = blob(row, "verified")?;
+        let verified = columns::bytes(row, "verified")?;
         if !(1..=MAX_PIECES).contains(&piece_count) || verified.len() != piece_count.div_ceil(8) {
             return Err(StoreError::Corrupt);
         }
         let slot = Self {
             serial: row.get("serial")?,
+            active_counter: read_meter(row)?,
             driver,
-            context: blob(row, "context")?
-                .try_into()
-                .map_err(|_| StoreError::Corrupt)?,
+            context: columns::fixed(row, "context")?,
             piece_count,
             verified: verified.to_vec(),
-            needs_recheck: match row.get::<_, u8>("needs_recheck")? {
-                0 => false,
-                1 => true,
-                _ => return Err(StoreError::Corrupt),
-            },
-            counters: blob(row, "counters")?
-                .try_into()
-                .map_err(|_| StoreError::Corrupt)?,
+            needs_recheck: columns::flag(row.get("needs_recheck")?)?,
+            counters: columns::fixed(row, "counters")?,
         };
-        if slot.digest() != blob(row, "digest")? {
+        if slot.digest() != columns::bytes(row, "digest")? {
             return Err(StoreError::Corrupt);
         }
         Ok(slot)
@@ -134,11 +135,16 @@ impl Slot {
         if self.context != expected {
             return Err(StoreError::StalePlan);
         }
-        let stats = counters::decode(binding, &self.counters)?;
+        let active_ms = self.active_counter.map(u64::from_be_bytes).unwrap_or(0);
+        let stats = counters::decode(binding, &self.counters)?
+            .rebuild_meter(active_ms)
+            .map_err(|_| StoreError::Corrupt)?;
         let capture = Capture {
             format: self.driver,
             verified: bitmap::decode(self.piece_count, &self.verified)?,
             downloaded_bytes: stats.last_sample().downloaded_bytes,
+            uploaded_bytes: stats.last_sample().uploaded_bytes,
+            active_ms,
             needs_recheck: self.needs_recheck,
         };
         Checkpoint::new(
@@ -152,8 +158,14 @@ impl Slot {
     }
 }
 
-fn blob<'a>(row: &'a Row<'_>, name: &str) -> Result<&'a [u8]> {
-    row.get_ref(name)?
-        .as_blob()
-        .map_err(|_| StoreError::Corrupt)
+// NULL preserves the original digest of every pre-meter row. An explicit
+// all-zero blob is a second encoding of zero and cannot be admitted.
+fn read_meter(row: &Row<'_>) -> Result<Option<[u8; 8]>> {
+    match row.get_ref("active_counter")? {
+        rusqlite::types::ValueRef::Null => Ok(None),
+        rusqlite::types::ValueRef::Blob(bytes) if bytes != [0; 8] => {
+            bytes.try_into().map(Some).map_err(|_| StoreError::Corrupt)
+        }
+        _ => Err(StoreError::Corrupt),
+    }
 }

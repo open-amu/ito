@@ -39,6 +39,16 @@ pub(super) fn append(db: &Connection, plan: &CommitPlan, seq: i64) -> Result<()>
         Write::Quarantine { .. } => "quarantine",
         Write::HistoricalWriter(..) => "historical_writer",
         Write::Checkpoint(_) => "checkpoint",
+        Write::Sharing(_, directive) => match directive {
+            ito_ports::sharing::SharingDirective::Configure(_) => "sharing_configured",
+            ito_ports::sharing::SharingDirective::Authorize(_, action) => {
+                if action.enabled() {
+                    "sharing_enable"
+                } else {
+                    "sharing_disable"
+                }
+            }
+        },
         Write::Restart(..) => "restart",
         Write::RestoreHold => "restore_hold",
         Write::RestoreVerified => "restore_verified",

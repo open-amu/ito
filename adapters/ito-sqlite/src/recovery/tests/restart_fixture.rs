@@ -103,6 +103,8 @@ fn restart(store: &SqliteStore) -> Result<(Binding, Binding)> {
             format: DriverFormat::new("fixture/1").expect("format"),
             verified: vec![false; 3],
             downloaded_bytes: 0,
+            uploaded_bytes: 0,
+            active_ms: 0,
             needs_recheck: false,
         },
         SharingStats::new(SharingSample {

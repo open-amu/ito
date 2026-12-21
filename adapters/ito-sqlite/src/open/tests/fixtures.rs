@@ -152,3 +152,17 @@ pub(super) fn v8_rechecking(path: &Path) -> Result<Connection> {
     tx.commit()?;
     Ok(db)
 }
+
+pub(super) fn v9_completed(path: &Path) -> Result<Connection> {
+    let db = v8_rechecking(path)?;
+    let tx = db.unchecked_transaction()?;
+    for sql in [
+        include_str!("fixtures/v8_completed.sql"),
+        include_str!("../../../migrations/023_restart_sources.sql"),
+        include_str!("fixtures/v9_completed.sql"),
+    ] {
+        tx.execute_batch(sql)?;
+    }
+    tx.commit()?;
+    Ok(db)
+}

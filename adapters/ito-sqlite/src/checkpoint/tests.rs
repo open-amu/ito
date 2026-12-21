@@ -107,6 +107,8 @@ impl Fixture {
                 format: DriverFormat::new("fixture/1").expect("driver format"),
                 verified: vec![true, false, false],
                 downloaded_bytes: serial,
+                uploaded_bytes: 0,
+                active_ms: 0,
                 needs_recheck: false,
             },
             stats,

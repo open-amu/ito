@@ -41,6 +41,8 @@ fn observation() -> (Task, Binding, Selection, Capture) {
         format: DriverFormat::new("test/1").expect("format"),
         verified: std::vec![true, false],
         downloaded_bytes: 4,
+        uploaded_bytes: 0,
+        active_ms: 0,
         needs_recheck: false,
     };
     (task, writer, choice, actual)
@@ -74,6 +76,12 @@ fn only_complete_filtered_observations_can_qualify_and_mixed_samples_are_rejecte
     actual.downloaded_bytes = 5;
     assert!(inspect(&actual).is_err());
     actual.downloaded_bytes = 4;
+    actual.uploaded_bytes = 1;
+    assert!(inspect(&actual).is_err());
+    actual.uploaded_bytes = 0;
+    actual.active_ms = 1;
+    assert!(inspect(&actual).is_err());
+    actual.active_ms = 0;
     actual.verified.pop();
     assert!(inspect(&actual).is_err());
 }

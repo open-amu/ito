@@ -6,6 +6,7 @@ mod commands;
 mod creation;
 mod host;
 mod selection;
+mod sharing;
 
 use ito_domain::{BindingId, CreateAttempt, Creation, Task};
 
@@ -83,6 +84,7 @@ impl CommitPlan {
             | Write::Quarantine { .. }
             | Write::HistoricalWriter(..)
             | Write::Checkpoint(_)
+            | Write::Sharing(..)
             | Write::Restart(..)
             | Write::RestoreHold
             | Write::RestoreVerified
@@ -129,6 +131,7 @@ impl CommitPlan {
             | Write::NotApplied(_)
             | Write::Quarantine { .. }
             | Write::Checkpoint(_)
+            | Write::Sharing(..)
             | Write::Restart(..)
             | Write::RestoreHold
             | Write::RestoreVerified

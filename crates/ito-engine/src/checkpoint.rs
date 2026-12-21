@@ -3,6 +3,9 @@
 
 extern crate alloc;
 
+mod meter;
+pub use meter::{sample, sample_capture};
+
 #[cfg(test)]
 mod tests;
 
@@ -10,8 +13,7 @@ use crate::PlanError;
 use alloc::{vec, vec::Vec};
 use ito_domain::{
     Attempt, Binding, ByteRange, CheckpointSerial, Completion, CreateAttempt, DomainError,
-    Execution, ExecutionId, Generation, PieceMap, Selection, Session, SharingInterval,
-    SharingSample, SharingStats, Task,
+    Execution, ExecutionId, Generation, PieceMap, Selection, Session, SharingStats, Task,
 };
 use ito_ports::{
     checkpoint::{Capture, Checkpoint, DriverFormat},
@@ -78,39 +80,6 @@ pub fn completion(
     )?)
 }
 
-/// Use the original cumulative sample as the only baseline. Transfers
-/// on a replacement writer start at zero, with an unobserved crash tail.
-/// Upload and active-time increments require independent sharing evidence.
-pub fn sample(
-    binding: Binding,
-    downloaded_bytes: u64,
-    monotonic_ms: u64,
-    previous: Option<&SharingStats>,
-) -> Result<SharingStats, PlanError> {
-    let baseline = SharingSample {
-        binding,
-        monotonic_ms: 0,
-        downloaded_bytes: 0,
-        uploaded_bytes: 0,
-    };
-    let stats = match previous {
-        Some(prior) if prior.last_sample().binding == binding => prior.clone(),
-        Some(prior) => prior.restart_with_gap(baseline)?,
-        None if binding.attempt.execution.generation.get() == 1 => SharingStats::new(baseline),
-        None => return Err(DomainError::InvalidSharingHistory.into()),
-    };
-    let last = stats.last_sample();
-    if downloaded_bytes == last.downloaded_bytes {
-        return Ok(stats);
-    }
-    let now = SharingSample {
-        monotonic_ms,
-        downloaded_bytes,
-        ..*last
-    };
-    Ok(stats.observe(now, SharingInterval::Inactive)?)
-}
-
 /// Create the next snapshot. Replaying an identical, still-current
 /// readback consumes neither a serial nor a revision.
 pub fn plan_checkpoint(
@@ -130,6 +99,17 @@ pub fn plan_checkpoint(
     {
         return Ok(None);
     }
+    let snapshot = next_snapshot(task, choice, capture, stats)?;
+    Ok(Some(CommitPlan::checkpoint(task, snapshot)?))
+}
+
+pub(crate) fn next_snapshot(
+    task: &Task,
+    choice: Selection,
+    capture: Capture,
+    stats: SharingStats,
+) -> Result<Checkpoint, PlanError> {
+    let binding = stats.last_sample().binding;
     let serial = task
         .checkpoint_serial()
         .map_or(0, CheckpointSerial::get)
@@ -138,7 +118,7 @@ pub fn plan_checkpoint(
         .ok_or(DomainError::VersionExhausted)?;
     let snapshot = Checkpoint::new(serial, binding, choice, capture, stats)
         .map_err(|_| DomainError::UnconfirmedSelection)?;
-    Ok(Some(CommitPlan::checkpoint(task, snapshot)?))
+    Ok(snapshot)
 }
 
 /// Retry only in the session covered by the proof of non-execution.
