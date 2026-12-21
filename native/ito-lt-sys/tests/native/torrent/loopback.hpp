@@ -10,10 +10,13 @@ namespace contract::torrent {
 inline void a_single_outbound_tcp_peer_is_the_only_network_capability()
 {
     using sp = lt::settings_pack;
+    auto const download = ito::native::torrent::admission(nullptr);
+    verify(!download.extensions.empty(), "missing outbound payload guard at admission");
     ito::native::ManagedDisk disk;
     for (uint16_t port : {0, 1, 65535}) {
         auto settings = ito::native::torrent::Loopback(port).settings(disk, 8);
         auto const& policy = settings.settings;
+        verify(policy.get_int(sp::allowed_fast_set_size) == 0, "offered fast upload slots");
         verify(policy.get_str(sp::listen_interfaces).empty()
                && policy.get_str(sp::dht_bootstrap_nodes).empty(), "unexpected listener");
         for (auto key : {sp::enable_dht, sp::enable_lsd, sp::enable_upnp, sp::enable_natpmp,

@@ -2,6 +2,7 @@
 // actual lost priority notification without relying on thread scheduling.
 #include "torrent/playback.hpp"
 #include "torrent/loopback.hpp"
+#include "torrent/upload.hpp"
 #include <array>
 #include <chrono>
 #include <cstddef>
@@ -190,6 +191,7 @@ try {
     validate_inputs();
     validate_disk_outputs();
     a_single_outbound_tcp_peer_is_the_only_network_capability();
+    outbound_payload_is_blocked();
     only_exact_topics_can_authorize_metadata();
     loss_requires_survey();
     failed_piece_requires_a_completed_clear();

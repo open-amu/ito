@@ -28,6 +28,7 @@ public:
         using sp = lt::settings_pack;
         namespace cat = lt::alert_category;
         auto params = offline_settings(limit);
+        params.settings.set_int(sp::allowed_fast_set_size, 0);
         params.settings.set_int(sp::alert_mask, cat::error | cat::storage | cat::status);
         if (enabled()) {
             // Keep listen_interfaces empty. No UDP sockets, discovery,
