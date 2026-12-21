@@ -2,6 +2,7 @@
 //! confirmed selection permits transfers, and file bytes alone prove nothing.
 
 mod coverage;
+mod read;
 mod reselection;
 mod routing;
 
@@ -135,38 +136,6 @@ impl<W: ManagedWrite> ManagedDisk<W> {
             }
         }
         pending.complete();
-        Ok(())
-    }
-
-    /// Hash and peer requests may read a subrange of a block. A later error
-    /// must not expose bytes already read from another member of the piece.
-    pub(crate) fn read(&mut self, offset: u64, bytes: &mut [u8]) -> Result<()> {
-        self.read_exact(offset, bytes)
-            .inspect_err(|_| bytes.fill(0))
-    }
-
-    fn read_exact(&mut self, offset: u64, bytes: &mut [u8]) -> Result<()> {
-        let routes = self.mapping.active()?;
-        let transfer = routes.request(offset, bytes.len())?;
-        for slice in transfer.slices() {
-            if slice.destination != Destination::Padding && !self.coverage.includes(slice.absolute)
-            {
-                return Err(StoreFailure::Unavailable);
-            }
-        }
-        for slice in transfer.slices() {
-            let target = &mut bytes[slice.buffer];
-            match slice.destination {
-                Destination::Padding => target.fill(0),
-                Destination::Payload(file_id) => {
-                    self.writer.read_payload_at(file_id, slice.offset, target)?
-                }
-                Destination::Boundary => {
-                    self.writer
-                        .read_boundary_at(self.boundary_index, slice.offset, target)?
-                }
-            }
-        }
         Ok(())
     }
 

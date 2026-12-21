@@ -4,9 +4,11 @@
 mod conditions;
 mod goal;
 mod measurement;
+mod rebuild;
 
 pub use goal::{SharingCondition, SharingDecision, SharingGoal};
 use measurement::Measurement;
+pub use rebuild::SharingGaps;
 
 use crate::{Binding, DomainError};
 
@@ -55,6 +57,15 @@ pub struct SharingStats {
     download: Measurement,
     upload: Measurement,
     active: Measurement,
+    origin: TimeOrigin,
+}
+
+// After backup activation a surviving writer can keep its counters while
+// the replacement host starts a different monotonic clock.
+#[derive(Clone, Copy, Debug, Eq, PartialEq)]
+enum TimeOrigin {
+    Binding,
+    RestoredHost,
 }
 
 impl SharingStats {
@@ -65,6 +76,7 @@ impl SharingStats {
             download: Measurement::ZERO,
             upload: Measurement::ZERO,
             active: Measurement::ZERO,
+            origin: TimeOrigin::Binding,
         }
     }
 
@@ -135,6 +147,7 @@ impl SharingStats {
                 .advance(self.last.uploaded_bytes, sample.uploaded_bytes)?,
             active,
             last: sample,
+            origin: self.origin,
         })
     }
 
@@ -153,6 +166,7 @@ impl SharingStats {
         }
         Ok(Self {
             last: baseline,
+            origin: TimeOrigin::Binding,
             ..self.clone()
         })
     }

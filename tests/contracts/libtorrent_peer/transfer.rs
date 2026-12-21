@@ -7,11 +7,12 @@ mod playback;
 mod reselection;
 
 use super::{
-    DriverError, Observation, Selection, Task, Trial,
+    DriverError, LoopbackPeer, Observation, Selection, Task, Trial,
     layout::{self, Format, PIECE},
     poll,
     seed::{Availability, FIRST_AVAILABLE, Seed},
 };
+pub(super) use playback::verify;
 use std::ops::Range;
 
 fn selected(
@@ -19,28 +20,19 @@ fn selected(
     availability: Availability,
     queue_limit: usize,
 ) -> (Seed, Trial, Selection, Task) {
-    let (seed, peer, magnet) = Seed::launch(format, availability);
+    let (seed, port, magnet) = Seed::launch(format, availability);
+    let peer = LoopbackPeer::new(port).expect("loopback");
     let trial = Trial::new(peer, magnet, queue_limit);
     let unselected = trial.task();
-    let manifest = poll("magnet discovery", || {
-        let observed = match trial.driver.pump(trial.binding) {
-            Err(DriverError::Pending) => return None,
-            result => result.expect("metadata exchange"),
-        };
-        assert_eq!(observed.network_bytes, 0);
-        assert!(!observed.transferring);
-        (observed.checked && observed.idle).then_some(observed.manifest)
-    });
-    let file = format.check_manifest(&manifest);
+    let choice = middle(&trial, format);
     assert_eq!(
         trial.driver.start_transfer(&unselected),
         Err(DriverError::Unauthorized)
     );
     layout::check_empty(&trial.directory, 0);
-    let choice = Selection::new(&manifest, manifest.manifest_id(), &[file]).expect("middle file");
     let task = trial.select(choice.clone());
     let observed = trial.driver.pump(trial.binding).expect("confirmed");
-    assert_eq!(observed.manifest, manifest);
+    assert_eq!(&observed.manifest, choice.manifest());
     assert_eq!(observed.network_bytes, 0);
     assert!(!observed.transferring);
     assert_eq!(
@@ -53,7 +45,21 @@ fn selected(
     (seed, trial, choice, task)
 }
 
-fn wait_for_pieces(trial: &Trial, expected: Range<u32>) -> Observation {
+pub(super) fn middle<D>(trial: &Trial<D>, format: Format) -> Selection {
+    let manifest = poll("magnet discovery", || {
+        let observed = match trial.driver.pump(trial.binding) {
+            Err(DriverError::Pending) => return None,
+            result => result.expect("metadata exchange"),
+        };
+        assert_eq!(observed.network_bytes, 0);
+        assert!(!observed.transferring);
+        (observed.checked && observed.idle).then_some(observed.manifest)
+    });
+    let file = format.check_manifest(&manifest);
+    Selection::new(&manifest, manifest.manifest_id(), &[file]).expect("middle file")
+}
+
+pub(super) fn wait_for_pieces<D>(trial: &Trial<D>, expected: Range<u32>) -> Observation {
     let label = format!("verified pieces {expected:?}");
     poll(&label, || {
         let observed = trial.driver.pump(trial.binding).expect("transfer");
@@ -146,7 +152,7 @@ fn an_alert_gap_interrupts_payload_until_readback_and_removal_cancels_a_partial_
     let (seed, trial, _, task) = selected(Format::V1, Availability::Gated, 8);
     assert_eq!(trial.driver.start_transfer(&task), Ok(()));
     let first = wait_for_pieces(&trial, FIRST_AVAILABLE..FIRST_AVAILABLE + 1);
-    let before = trial.database.totals();
+    let before = trial.storage.database.totals();
     for _ in 0..64 {
         trial
             .driver
@@ -163,7 +169,7 @@ fn an_alert_gap_interrupts_payload_until_readback_and_removal_cancels_a_partial_
     assert_eq!(inventoried.network_bytes, first.network_bytes);
     assert_eq!(trial.driver.have(trial.binding, FIRST_AVAILABLE), Ok(true));
     assert_eq!(trial.task(), task);
-    assert_eq!(trial.database.totals(), before);
+    assert_eq!(trial.storage.database.totals(), before);
     Format::V1.check_partial(&trial.directory, FIRST_AVAILABLE);
     trial.retire();
     seed.close();

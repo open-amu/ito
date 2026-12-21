@@ -7,6 +7,7 @@
 #![forbid(unsafe_code)]
 
 mod authority;
+mod checkpoint;
 mod commit;
 mod control;
 mod delivery;

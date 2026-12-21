@@ -128,6 +128,7 @@ pub struct Host {
     pub store: Arc<SqliteStore>,
     /// One shared profile budget across every session.
     pub scheduler: Scheduler,
+    elapsed: ito_runtime::ElapsedClock,
     /// Public submission and query endpoint.
     pub service: Service<SqliteStore>,
 }
@@ -162,6 +163,7 @@ impl Host {
             session,
             service: Service::new(Arc::clone(&store), session, &scheduler),
             scheduler,
+            elapsed: ito_runtime::ElapsedClock::default(),
             store,
         }
     }

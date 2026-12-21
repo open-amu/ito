@@ -3,6 +3,8 @@
 
 #[path = "libtorrent/admission.rs"]
 mod admission;
+#[path = "libtorrent/checkpoint.rs"]
+mod checkpoint;
 #[path = "libtorrent/control.rs"]
 mod control;
 #[path = "libtorrent/formats.rs"]

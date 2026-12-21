@@ -102,15 +102,36 @@ pub(super) fn v5_stop_children(path: &Path) -> Result<Connection> {
     Ok(db)
 }
 
-pub(super) fn v6_partial_stop(path: &Path) -> Result<Connection> {
-    let db = v5_stop_children(path)?;
-    let tx = db.unchecked_transaction()?;
+fn apply_v6_schema(db: &Connection) -> Result<()> {
     for sql in [
         include_str!("../../../migrations/014_files.sql"),
         include_str!("../../../migrations/015_watch.sql"),
         include_str!("../../../migrations/016_shutdown.sql"),
         include_str!("../../../migrations/017_stop_pages.sql"),
-        include_str!("fixtures/v6_partial_stop.sql"),
+    ] {
+        db.execute_batch(sql)?;
+    }
+    Ok(())
+}
+
+pub(super) fn v6_partial_stop(path: &Path) -> Result<Connection> {
+    let db = v5_stop_children(path)?;
+    let tx = db.unchecked_transaction()?;
+    apply_v6_schema(&tx)?;
+    tx.execute_batch(include_str!("fixtures/v6_partial_stop.sql"))?;
+    tx.commit()?;
+    Ok(db)
+}
+
+pub(super) fn v7_paused_selection(path: &Path) -> Result<Connection> {
+    let db = v5_accepted_creation(path)?;
+    let tx = db.unchecked_transaction()?;
+    apply_v6_schema(&tx)?;
+    for sql in [
+        include_str!("../../../migrations/018_selection_events.sql"),
+        include_str!("../../../migrations/019_selections.sql"),
+        include_str!("../../../migrations/020_selection_controls.sql"),
+        include_str!("fixtures/v7_paused_selection.sql"),
     ] {
         tx.execute_batch(sql)?;
     }

@@ -1,12 +1,14 @@
 //! Rebuild through the same transitions as a live task. The stored projection
 //! and first conflict are checked independently of the facts used to rebuild it.
 
+mod replay;
 use ito_domain::{
-    Attempt, Binding, ControlVersion, CreateAttempt, CreateOutcome, CreateRejection, Creation,
-    Desired, DomainError, Download, Execution, ExecutionId, Generation, InstanceEpoch, InstanceId,
-    NonExecution, OutputId, Revision, Session, SourceId, Task, TaskId,
+    Attempt, ControlVersion, CreateAttempt, Creation, Desired, DomainError, Download, Execution,
+    ExecutionId, Generation, InstanceEpoch, InstanceId, OutputId, Revision, Session, SourceId,
+    Task, TaskId,
 };
 use ito_ports::store::Claim;
+use replay::{action_matches, replay_facts};
 use rusqlite::{Connection, Row};
 
 use super::{decode, evidence, history, number};
@@ -68,7 +70,17 @@ pub(crate) fn task(db: &Connection, id: TaskId) -> Result<Option<Task>> {
                 number: decode(value, Attempt::new)?,
             };
             let revision = decode(row.get("dispatch_revision")?, Revision::new)?;
-            let mut task = valid(Task::rebuild_dispatch(download, attempt, revision))?;
+            let mut task = if owner.generation.get() == 1 {
+                valid(Task::rebuild_dispatch(download, attempt, revision))?
+            } else {
+                let manifest_id = crate::checkpoint::manifest_id(db, owner.id)?;
+                valid(Task::rebuild_restart(
+                    download,
+                    attempt,
+                    revision,
+                    manifest_id,
+                ))?
+            };
             if row.get::<_, bool>("was_uncertain")? {
                 task = valid(task.mark_uncertain(attempt))?;
             }
@@ -110,6 +122,14 @@ pub(crate) fn task(db: &Connection, id: TaskId) -> Result<Option<Task>> {
         row.get("pause_requests")?,
         row.get("resume_requests")?,
     )?;
+    // v7 preflight reads the old schema before running the v8 migration.
+    if row.as_ref().column_index("checkpoint_serial").is_ok()
+        && let Some(serial) = row.get::<_, Option<u64>>("checkpoint_serial")?
+    {
+        task = valid(task.rebuild_checkpoint(
+            ito_domain::CheckpointSerial::new(serial).ok_or(StoreError::Corrupt)?,
+        ))?;
+    }
     if task.execution() != owner
         || task.revision().get() != row.get::<_, u64>("revision")?
         || task.control_version().get() != row.get::<_, u64>("control_version")?
@@ -122,69 +142,4 @@ pub(crate) fn task(db: &Connection, id: TaskId) -> Result<Option<Task>> {
 
 fn valid<T>(result: std::result::Result<T, DomainError>) -> Result<T> {
     result.map_err(|_| StoreError::Corrupt)
-}
-
-fn replay_facts(
-    db: &Connection,
-    row: &Row<'_>,
-    mut task: Task,
-    attempt: CreateAttempt,
-) -> Result<Task> {
-    let mut query = db.prepare_cached(
-        "SELECT evidence_id, kind, binding_id, rejection_code, proof FROM evidence
-         WHERE execution_id=?1 AND attempt=?2 AND source='projection' ORDER BY evidence_id",
-    )?;
-    let mut facts = query.query([
-        number(attempt.execution.id.get())?,
-        number(attempt.number.get())?,
-    ])?;
-    let recorded = row.get::<_, Option<i64>>("recorded_id")?;
-    let observed = row.get::<_, Option<i64>>("observed_id")?;
-    let Some(first) = facts.next()? else {
-        return Ok(task);
-    };
-    let first_id = first.get::<_, i64>("evidence_id")?;
-    task = match evidence::outcome(first)? {
-        CreateOutcome::Bound(id) => valid(task.bind(Binding { attempt, id }))?.0,
-        CreateOutcome::Rejected(reason) => {
-            valid(task.reject_create(CreateRejection { attempt, reason }))?
-        }
-        CreateOutcome::NotApplied(proof) => {
-            valid(task.confirm_non_execution(NonExecution { attempt, proof }))?
-        }
-    };
-    let mut second_id = None;
-    while let Some(fact) = facts.next()? {
-        second_id.get_or_insert(fact.get::<_, i64>("evidence_id")?);
-        task = valid(task.compare_create_outcome(attempt, evidence::outcome(fact)?))?
-            .ok_or(StoreError::Corrupt)?
-            .0;
-    }
-    if observed != second_id || recorded != second_id.map(|_| first_id) {
-        return Err(StoreError::Corrupt);
-    }
-    Ok(task)
-}
-
-fn action_matches(row: &Row<'_>, task: &Task) -> Result<bool> {
-    let state: String = row.get("state")?;
-    let original = match task.creation() {
-        Creation::Ready => return Ok(state == "ready"),
-        Creation::Superseded => return Ok(state == "superseded"),
-        Creation::Dispatching(_) => return Ok(state == "dispatching"),
-        Creation::Uncertain(_) => return Ok(state == "uncertain"),
-        Creation::Bound(_, id) => CreateOutcome::Bound(id),
-        Creation::Rejected(_, code) => CreateOutcome::Rejected(code),
-        Creation::Quarantined { recorded, .. } => recorded,
-    };
-    match original {
-        CreateOutcome::Bound(id) => {
-            Ok(state == "confirmed" && row.get::<_, Option<u64>>("binding_id")? == Some(id.get()))
-        }
-        CreateOutcome::Rejected(reason) => Ok(state == "confirmed"
-            && row.get::<_, Option<u64>>("rejection_code")? == Some(reason.get())),
-        CreateOutcome::NotApplied(_) => {
-            Ok(state == "ready" || (state == "superseded" && task.desired() == Desired::Removed))
-        }
-    }
 }

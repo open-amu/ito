@@ -39,14 +39,15 @@ mod version;
 pub use error::DomainError;
 pub use execution::{Binding, CreateAttempt, Execution, Session};
 pub use id::{
-    Attempt, BindingId, ExecutionId, FileId, Generation, InstanceEpoch, InstanceId, ManifestId,
-    OutputId, RejectionCode, RequestId, SourceId, TaskId,
+    Attempt, BindingId, CheckpointSerial, ExecutionId, FileId, Generation, InstanceEpoch,
+    InstanceId, ManifestId, OutputId, RejectionCode, RequestId, SourceId, TaskId,
 };
 pub use manifest::{FileManifest, FileSpan, LayoutEntry};
 pub use range::{ByteRange, PieceMap, PieceSlice};
 pub use selection::{Completion, ConfirmedSelection, Selection, SelectionKey, SelectionVersion};
 pub use sharing::{
-    SharingCondition, SharingDecision, SharingGoal, SharingInterval, SharingSample, SharingStats,
+    SharingCondition, SharingDecision, SharingGaps, SharingGoal, SharingInterval, SharingSample,
+    SharingStats,
 };
 pub use task::{
     BindingAction, ControlEffect, CreateOutcome, CreateRejection, Creation, Desired, Download,

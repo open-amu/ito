@@ -27,8 +27,8 @@ pub(crate) use acceptance::{
 };
 pub(crate) use checked::CheckedWrite;
 pub(crate) use host::{
-    control_reply, release, release_with_files, restore_hold, restore_verified,
-    selection_not_applied, selection_reply, selection_unpinned,
+    checkpoint, control_reply, release, release_with_files, restart, restore_hold,
+    restore_verified, selection_not_applied, selection_reply, selection_unpinned,
 };
 
 impl AcceptanceStore for SqliteStore {

@@ -33,7 +33,7 @@ pub(crate) fn validate(db: &Connection) -> Result<()> {
     }
     history::validate(db)?;
     let mut stmt = db.prepare(
-        "SELECT x.task_id,l.binding_id FROM content_layouts l JOIN executions x USING(execution_id)",
+        "SELECT x.task_id,l.binding_id FROM content_layouts l JOIN executions x USING(execution_id) WHERE x.active=1",
     )?;
     let mut rows = stmt.query([])?;
     while let Some(row) = rows.next()? {

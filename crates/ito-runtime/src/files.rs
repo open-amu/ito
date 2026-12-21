@@ -3,7 +3,7 @@
 
 mod reader;
 mod selection;
-pub(crate) use selection::selection_bytes;
+pub(crate) use selection::{LAYOUT_SLOT_BYTES, selection_bytes};
 
 use ito_domain::{DomainError, Session, TaskId};
 use ito_engine::{PlanError, plan_create};

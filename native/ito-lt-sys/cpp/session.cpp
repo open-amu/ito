@@ -2,31 +2,18 @@
 // No operation holds a registry lock across a libtorrent call.
 #include "ito_lt.h"
 #include "session/offline.hpp"
+#include "session/outputs.hpp"
 #include "session/slots.hpp"
 
 namespace {
 using ito::native::Offline;
+using ito::native::aligned;
+using ito::native::disjoint;
 
 ito::native::Slots<Offline>& sessions()
 {
     static ito::native::Slots<Offline> registry;
     return registry;
-}
-
-template <class Output>
-bool aligned(Output* pointer) noexcept
-{
-    return pointer && reinterpret_cast<uintptr_t>(pointer) % alignof(Output) == 0;
-}
-
-bool valid_page(ito_lt_alert* alerts, uint32_t capacity, ito_lt_batch* batch) noexcept
-{
-    if (!aligned(alerts) || !aligned(batch) || !capacity || capacity > ITO_LT_MAX_PAGE)
-        return false;
-    auto const start = reinterpret_cast<uintptr_t>(alerts);
-    auto const result = reinterpret_cast<uintptr_t>(batch);
-    return result < start ? start - result >= sizeof(*batch)
-                          : result - start >= sizeof(*alerts) * capacity;
 }
 }
 
@@ -58,7 +45,8 @@ try {
 extern "C" uint32_t ito_lt_session_poll(uint64_t session, ito_lt_alert* alerts, uint32_t capacity,
                                        ito_lt_batch* batch) noexcept
 try {
-    if (!valid_page(alerts, capacity, batch)) return ITO_LT_INVALID;
+    if (!capacity || capacity > ITO_LT_MAX_PAGE || !disjoint(batch, alerts, capacity))
+        return ITO_LT_INVALID;
     return sessions().call(session, [&](Offline& current) {
         return current.alerts.poll(current.backend, alerts, capacity, *batch);
     });

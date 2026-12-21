@@ -20,6 +20,7 @@
 #![no_std]
 #![forbid(unsafe_code)]
 
+pub mod checkpoint;
 mod commands;
 pub mod control;
 mod dispatch;
@@ -27,6 +28,7 @@ mod error;
 pub mod playback;
 mod reconcile;
 pub mod recovery;
+pub mod sharing;
 
 pub use commands::{plan_create, plan_pause, plan_remove, plan_resume, plan_select};
 pub use dispatch::plan_dispatch;

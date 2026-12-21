@@ -76,7 +76,9 @@ impl<W: ManagedWrite> Libtorrent<W> {
             {
                 return Err(DriverError::Pending);
             }
-            grant(live, snapshot.transferring)
+            grant(live, snapshot.transferring)?;
+            live.restart.retire();
+            Ok(())
         })?
     }
 }

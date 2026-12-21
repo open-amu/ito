@@ -37,6 +37,16 @@ impl Task {
             Desired::Paused if self.writers.binding_paused(binding) == Some(false) => {
                 Some(ControlEffect::Pause)
             }
+            Desired::Paused
+                if self.rechecking()
+                    && !self.is_frozen()
+                    && self.writers.binding_paused(binding) == Some(true) =>
+            {
+                match self.selection() {
+                    Some(super::SelectionStatus::Pending(key)) => Some(ControlEffect::Select(key)),
+                    Some(super::SelectionStatus::Confirmed(_)) | None => None,
+                }
+            }
             Desired::Run if !self.is_frozen() => match self.selection() {
                 Some(super::SelectionStatus::Pending(key)) => Some(ControlEffect::Select(key)),
                 Some(super::SelectionStatus::Confirmed(_)) | None => self

@@ -81,10 +81,7 @@ impl Ledger {
             return Err(StoreFailure::Busy);
         }
         if let Some(instance) = instance {
-            let calls = self.instances.get(&instance).copied().unwrap_or_default();
-            if !calls.permits(lane, limits.per_instance) {
-                return Err(StoreFailure::Busy);
-            }
+            self.check_call(limits, lane, instance)?;
         }
         self.include(limits, lane, bytes)?;
         self.lane(lane).messages += 1;
@@ -114,9 +111,42 @@ impl Ledger {
         let reserved = self.lane(lane);
         reserved.messages -= 1;
         reserved.bytes -= bytes;
-        if let Some(instance) = instance
-            && let Some(active) = self.instances.get_mut(&instance)
-        {
+        if let Some(instance) = instance {
+            self.finish_call(lane, instance);
+        }
+    }
+
+    fn check_call(
+        &self,
+        limits: Limits,
+        lane: Lane,
+        instance: InstanceId,
+    ) -> Result<(), StoreFailure> {
+        let calls = self.instances.get(&instance).copied().unwrap_or_default();
+        if !calls.permits(lane, limits.per_instance) {
+            return Err(StoreFailure::Busy);
+        }
+        Ok(())
+    }
+
+    // Long-lived workspaces keep their memory between turns. The driver
+    // slot is held only during the turn that actually calls the instance.
+    pub(super) fn begin_call(
+        &mut self,
+        limits: Limits,
+        lane: Lane,
+        instance: InstanceId,
+    ) -> Result<(), StoreFailure> {
+        if self.sealed {
+            return Err(StoreFailure::Closed);
+        }
+        self.check_call(limits, lane, instance)?;
+        *self.instances.entry(instance).or_default().count(lane) += 1;
+        Ok(())
+    }
+
+    pub(super) fn finish_call(&mut self, lane: Lane, instance: InstanceId) {
+        if let Some(active) = self.instances.get_mut(&instance) {
             *active.count(lane) -= 1;
             if active.ordinary == 0 && active.urgent == 0 {
                 self.instances.remove(&instance);

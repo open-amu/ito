@@ -71,6 +71,20 @@ impl Head {
         }
     }
 
+    pub(super) fn restart(manifest_id: crate::ManifestId) -> Self {
+        let selection_version = SelectionVersion::INITIAL;
+        Self {
+            latest: SelectionKey {
+                manifest_id,
+                selection_version,
+            },
+            stage: Stage::Pending {
+                version: selection_version,
+                previous: None,
+            },
+        }
+    }
+
     fn request(current: Option<Self>, key: SelectionKey) -> Result<Self, DomainError> {
         let required = match current {
             None => SelectionVersion::INITIAL,
@@ -132,7 +146,8 @@ impl Task {
         choice: &Selection,
     ) -> Result<Self, DomainError> {
         self.check_command(task, expected)?;
-        if self.is_frozen() || !matches!(self.creation(), Creation::Bound(..)) {
+        if self.rechecking() || self.is_frozen() || !matches!(self.creation(), Creation::Bound(..))
+        {
             return Err(DomainError::NotReady);
         }
         Ok(Self {

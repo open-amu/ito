@@ -1,6 +1,7 @@
 //! Immutable snapshot preconditions and atomic obligations shared by all plans.
 
 mod authority;
+mod checkpoint;
 mod commands;
 mod creation;
 mod host;
@@ -81,6 +82,8 @@ impl CommitPlan {
             | Write::NotApplied(_)
             | Write::Quarantine { .. }
             | Write::HistoricalWriter(..)
+            | Write::Checkpoint(_)
+            | Write::Restart(..)
             | Write::RestoreHold
             | Write::RestoreVerified
             | Write::Select(..)
@@ -125,6 +128,8 @@ impl CommitPlan {
             | Write::Reject(_)
             | Write::NotApplied(_)
             | Write::Quarantine { .. }
+            | Write::Checkpoint(_)
+            | Write::Restart(..)
             | Write::RestoreHold
             | Write::RestoreVerified
             | Write::Select(..)

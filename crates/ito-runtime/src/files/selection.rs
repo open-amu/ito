@@ -14,11 +14,14 @@ use ito_ports::{
 use super::{Files, group_bytes};
 use crate::ServiceError;
 
+// Include the serialized slot, its entry and the indexed layout.
+pub(crate) const LAYOUT_SLOT_BYTES: usize = 128;
+
 // Two copies of both physical groups plus the indexed and serialized layout.
 pub(crate) fn selection_bytes() -> Result<usize, StoreFailure> {
     group_bytes(MAX_TARGETS)?
         .checked_mul(4)
-        .and_then(|groups| groups.checked_add(MAX_SLOTS.checked_mul(128)?))
+        .and_then(|groups| groups.checked_add(MAX_SLOTS.checked_mul(LAYOUT_SLOT_BYTES)?))
         .ok_or(StoreFailure::OutOfRange)
 }
 

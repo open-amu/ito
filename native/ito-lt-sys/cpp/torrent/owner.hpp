@@ -5,6 +5,7 @@
 #include "observations.hpp"
 #include "source.hpp"
 #include "recheck.hpp"
+#include "restart.hpp"
 
 namespace ito::native::torrent {
 
@@ -17,6 +18,7 @@ class Owner {
     Observations observations_;
     Selection selection_;
     Recheck recheck_;
+    Restart restart_;
     Ingest ingest_;
     Motion motion_;
     bool checked_ = false;
@@ -88,8 +90,10 @@ public:
         if (!source_.known()) return ITO_LT_INVALID;
         if (!ready() || !motion_.stable() || selection_.pending() || ingest_.pending()
             || network_.granted()) return ITO_LT_BUSY;
-        return selection_.submit(source_.handle(), source_.metadata().files(), enabled, count,
+        auto const result = selection_.submit(source_.handle(), source_.metadata().files(), enabled, count,
             [&] { observations_.reads().cancel(source_.handle()); });
+        if (result == ITO_LT_OK) restart_.select();
+        return result;
     }
 
     uint32_t start()
@@ -97,6 +101,7 @@ public:
         if (!network_.enabled() || !source_.loaded()) return ITO_LT_INVALID;
         if (!ready() || !motion_.running() || !selection_.confirmed()
             || observations_.diagnostics_pending()) return ITO_LT_BUSY;
+        restart_.finish();
         network_.start(source_.handle());
         return ITO_LT_OK;
     }
@@ -110,6 +115,7 @@ public:
         auto const result = motion_.request(source_.handle(), paused);
         if (paused && result == ITO_LT_OK) observations_.reads().cancel(source_.handle());
         if (resume && result == ITO_LT_OK) {
+            restart_.finish();
             recheck_.finish();
             network_.resume(source_.handle());
         }
@@ -132,22 +138,17 @@ public:
         if (!motion_.paused() || !idle()) return ITO_LT_BUSY;
         auto const result = recheck_.reset(source_.handle(), disk_, network_, selection_, ingest_,
                                            source_.metadata().num_pieces(), observations_.health());
-        if (result == ITO_LT_OK) checked_ = false;
+        if (result == ITO_LT_OK) {
+            restart_.finish();
+            checked_ = false;
+        }
         return result;
     }
 
-    uint32_t piece(uint32_t index, uint8_t const* data, uint32_t length, bool recheck = false)
-    {
-        if (!source_.contains(index)) return ITO_LT_INVALID;
-        auto const piece = lt::piece_index_t{static_cast<int>(index)};
-        if (recheck ? !recheck_.accepts(piece) : network_.enabled()) return ITO_LT_INVALID;
-        if (!idle() || motion_.paused() != recheck || !selection_.confirmed()
-            || observations_.diagnostics_pending()) return ITO_LT_BUSY;
-        auto const result = ingest_.submit(source_.handle(), source_.metadata(), selection_,
-                                           disk_, piece, data, length, observations_.health());
-        if (recheck && result == ITO_LT_OK) recheck_.consume(piece);
-        return result;
-    }
+    enum class Ingress { offline, retained, restart };
+    uint32_t piece(Ingress ingress, uint32_t index, uint8_t const* data, uint32_t length);
+    uint32_t restart_ready(uint32_t index, uint32_t& available);
+    uint32_t capture(uint8_t* candidates, uint32_t capacity, uint32_t& count);
 
     uint32_t have(uint32_t index, uint32_t& have) const
     {

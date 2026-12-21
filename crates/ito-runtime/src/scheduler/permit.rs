@@ -46,6 +46,19 @@ impl Permit {
         Ok(DrainSlot(active))
     }
 
+    pub(crate) fn driver_turn(&self, instance: InstanceId) -> Result<DriverTurn<'_>, StoreFailure> {
+        if self.instance.is_some() {
+            return Err(StoreFailure::InvalidPlan);
+        }
+        self.scheduler
+            .ledger()?
+            .begin_call(self.scheduler.0.limits, self.lane, instance)?;
+        Ok(DriverTurn {
+            permit: self,
+            instance,
+        })
+    }
+
     pub(crate) fn check_open(&self) -> Result<(), StoreFailure> {
         if self.scheduler.ledger()?.sealed {
             return Err(StoreFailure::Closed);
@@ -101,6 +114,24 @@ impl Drop for Permit {
         if ledger.sealed && ledger.used().messages == 0 {
             shared.drained.notify_all();
         }
+    }
+}
+
+/// One instance slot borrowed from a live workspace for a single call.
+/// Drop it on every return path so an urgent stop can run between polls.
+pub(crate) struct DriverTurn<'a> {
+    permit: &'a Permit,
+    instance: InstanceId,
+}
+impl Drop for DriverTurn<'_> {
+    fn drop(&mut self) {
+        self.permit
+            .scheduler
+            .0
+            .ledger
+            .lock()
+            .unwrap_or_else(PoisonError::into_inner)
+            .finish_call(self.permit.lane, self.instance);
     }
 }
 

@@ -60,6 +60,10 @@ fn historical_references_require_objects_from_their_own_version() -> Result<()> 
             fixtures::v6_partial_stop(&root.join("v6"))?,
             "DROP TRIGGER advance_retention",
         ),
+        (
+            fixtures::v7_paused_selection(&root.join("v7"))?,
+            "DROP TRIGGER guard_selection_head",
+        ),
     ] {
         let schema_version = schema::read_version(&db, false)?;
         schema::check_objects(&db, schema_version)?;

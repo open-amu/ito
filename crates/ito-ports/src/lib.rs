@@ -20,6 +20,7 @@ extern crate alloc;
 mod identity;
 
 pub mod acceptance;
+pub mod checkpoint;
 pub mod clock;
 pub mod control;
 pub mod delivery;

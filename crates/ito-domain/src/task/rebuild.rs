@@ -38,8 +38,8 @@ impl Task {
         resume_requests: u64,
     ) -> Result<Self, DomainError> {
         let invalid = DomainError::InvalidIntentHistory;
-        // Every dispatch requires Run. Other versioned commands may leave
-        // that intent unchanged, regardless of the parity of either version.
+        // A restarted picker starts paused. Ordinary dispatch starts running.
+        // Only subsequent user commands contribute to the change counts.
         if self.control_version != ControlVersion::INITIAL
             || (self.last_attempt().is_none() && at_dispatch != ControlVersion::INITIAL)
             || at_dispatch.get() > self.revision.get()
@@ -51,7 +51,10 @@ impl Task {
         if pause_requests.checked_add(resume_requests).ok_or(invalid)? > changes {
             return Err(invalid);
         }
-        let intent = match pause_requests.checked_sub(resume_requests) {
+        let intent = match pause_requests
+            .checked_add(u64::from(self.desired() == Desired::Paused))
+            .and_then(|n| n.checked_sub(resume_requests))
+        {
             Some(0) => Desired::Run,
             Some(1) => Desired::Paused,
             _ => return Err(invalid),

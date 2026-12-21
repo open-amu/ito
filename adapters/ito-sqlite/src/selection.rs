@@ -19,6 +19,7 @@ use ito_ports::{
 };
 use rusqlite::Connection;
 
+pub(crate) use layout::{encode as encode_layout, slot_count};
 pub(crate) use persist::persist;
 pub(crate) use projection::{confirm, invalidate, rebuild, reject};
 pub(crate) use read::{check_replay, files, span};

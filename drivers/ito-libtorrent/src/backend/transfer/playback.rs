@@ -3,24 +3,13 @@
 
 mod requests;
 
-use super::{DriverError, Libtorrent, Live, ManagedWrite};
+use super::{DriverError, Libtorrent, Live, ManagedWrite, failure};
 use crate::backend::Owner;
 use ito_ports::{
     playback::{PieceRequest, PlaybackDriver},
     store::StoreFailure,
 };
 pub(super) use requests::Requests;
-
-fn failure(error: DriverError) -> StoreFailure {
-    match error {
-        DriverError::Closed => StoreFailure::Closed,
-        DriverError::Unauthorized => StoreFailure::Unauthorized,
-        DriverError::Invalid => StoreFailure::OutOfRange,
-        DriverError::Pending => StoreFailure::Busy,
-        DriverError::Native => StoreFailure::Unavailable,
-        DriverError::Storage(cause) => cause,
-    }
-}
 
 impl<W: ManagedWrite> Live<W> {
     pub(super) fn cancel_reads(&mut self) -> super::Result<()> {

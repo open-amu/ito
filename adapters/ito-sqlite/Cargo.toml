@@ -13,3 +13,4 @@ ito-domain.workspace = true
 ito-ports.workspace = true
 rusqlite.workspace = true
 tempfile.workspace = true
+sha2.workspace = true

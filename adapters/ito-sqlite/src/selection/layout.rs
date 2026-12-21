@@ -5,7 +5,7 @@ use crate::{Result, StoreError};
 use ito_domain::{FileId, FileManifest, LayoutEntry, ManifestId};
 use ito_ports::files::MAX_SLOTS;
 
-pub(super) fn encode(manifest: &FileManifest) -> Vec<u8> {
+pub(crate) fn encode(manifest: &FileManifest) -> Vec<u8> {
     let mut bytes = manifest.piece_length().to_be_bytes().to_vec();
     for entry in manifest.entries() {
         let (file_id, length) = match entry {
@@ -24,12 +24,19 @@ fn number(raw: &[u8]) -> Result<u64> {
     ))
 }
 
-pub(super) fn decode(manifest_id: ManifestId, encoded: &[u8]) -> Result<FileManifest> {
-    let (width, body) = encoded.split_at_checked(8).ok_or(StoreError::Corrupt)?;
-    if !body.len().is_multiple_of(16) || body.len() / 16 > MAX_SLOTS {
+// Use the same shape check for a length-only budget query and a full decode.
+pub(crate) fn slot_count(length: usize) -> Result<usize> {
+    let body = length.checked_sub(8).ok_or(StoreError::Corrupt)?;
+    if !body.is_multiple_of(16) || !(1..=MAX_SLOTS).contains(&(body / 16)) {
         return Err(StoreError::Corrupt);
     }
-    let mut entries = Vec::with_capacity(body.len() / 16);
+    Ok(body / 16)
+}
+
+pub(super) fn decode(manifest_id: ManifestId, encoded: &[u8]) -> Result<FileManifest> {
+    let slots = slot_count(encoded.len())?;
+    let (width, body) = encoded.split_at(8);
+    let mut entries = Vec::with_capacity(slots);
     for slot in body.as_chunks::<16>().0 {
         let bytes = number(&slot[8..])?;
         entries.push(match FileId::new(number(&slot[..8])?) {

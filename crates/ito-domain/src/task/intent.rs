@@ -21,6 +21,9 @@ impl Task {
         desired: Desired,
     ) -> Result<Self, DomainError> {
         self.check_command(task, expected)?;
+        if desired == Desired::Run && self.rechecking() {
+            return Err(DomainError::NotReady);
+        }
         if self.desired() == desired {
             return Err(DomainError::UnchangedIntent);
         }

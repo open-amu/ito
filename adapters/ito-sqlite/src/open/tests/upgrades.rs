@@ -6,6 +6,7 @@ mod legacy_stops;
 mod ownership;
 mod stop_pages;
 mod v6;
+mod v7;
 
 use rusqlite::Connection;
 

@@ -4,7 +4,7 @@
 #[path = "driver/pieces.rs"]
 mod pieces;
 
-use ito_domain::{CreateAttempt, Download, Selection, Session};
+use ito_domain::{Binding, BindingId, CreateAttempt, Download, Selection, Session};
 use ito_fs::{PayloadHandle, WriteHandle};
 use ito_ports::{
     control::{
@@ -19,6 +19,7 @@ use std::cell::{Cell, RefCell};
 
 pub(super) struct Driver {
     session: Session,
+    lifetime: BindingId,
     writer: RefCell<Option<WriteHandle>>,
     pub(super) sends: Cell<usize>,
     pub(super) inspections: Cell<usize>,
@@ -29,8 +30,13 @@ pub(super) struct Driver {
 
 impl Driver {
     pub(super) fn new(session: Session) -> Self {
+        Self::with_writer(session, BindingId::new(9).expect("first writer"))
+    }
+
+    pub(super) fn with_writer(session: Session, lifetime: BindingId) -> Self {
         Self {
             session,
+            lifetime,
             writer: RefCell::default(),
             sends: Cell::default(),
             inspections: Cell::default(),
@@ -93,7 +99,10 @@ impl ManagedDriver<WriteHandle> for Driver {
     ) -> CreateEvidence {
         assert_eq!(manifest.artifacts.len(), 2);
         assert!(self.writer.replace(Some(handle)).is_none());
-        ito_contracts::writer(attempt, 9)
+        CreateEvidence::Bound(Binding {
+            attempt,
+            id: self.lifetime,
+        })
     }
 }
 impl SelectionDriver<PayloadHandle> for Driver {

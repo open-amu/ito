@@ -18,6 +18,10 @@ pub enum WriteAuthority {
     ControlReply,
     /// Failure to pin a selection before any control sender acquired it.
     SelectionPreparation,
+    /// Capture under a live paused writer and its current claims.
+    Checkpoint,
+    /// Fresh write lease and matching previous-generation checkpoint.
+    Restart,
     /// The transaction activating a backup under a fresh store epoch.
     BackupActivation,
     /// Independent verification of the entire restored profile.
@@ -66,6 +70,8 @@ impl Write {
             )
             | Self::SelectionConfirmed(..)
             | Self::ObservedPause(..) => authority == A::ControlReply,
+            Self::Checkpoint(_) => authority == A::Checkpoint,
+            Self::Restart(..) => authority == A::Restart,
             Self::RestoreHold => authority == A::BackupActivation,
             Self::RestoreVerified => authority == A::RestoreSurvey,
             Self::Release => authority == A::Release,

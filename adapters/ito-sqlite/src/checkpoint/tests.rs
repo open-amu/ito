@@ -1,0 +1,175 @@
+//! Exercise task reconstruction, identity transfer and picker accounting
+//! against the complete migrated schema.
+
+mod baseline;
+mod handoff;
+
+use super::{record, scope};
+use crate::{
+    OpenMode, Result, StoreError,
+    checkpoint::{baseline::load, restart},
+    commit, open, projection,
+};
+use ito_domain::{
+    Binding, BindingId, CheckpointSerial, Generation, InstanceEpoch, SharingInterval,
+    SharingSample, SharingStats, Task, TaskId,
+};
+use ito_ports::{
+    checkpoint::{Capture, Checkpoint, DriverFormat},
+    store::{CommitPlan, History, ProfileId, StoreEpoch},
+};
+
+use rusqlite::Connection;
+
+struct Fixture {
+    db: Connection,
+    history: History,
+}
+
+impl Fixture {
+    fn new() -> Result<Self> {
+        let mut db = Connection::open_in_memory()?;
+        db.execute_batch("PRAGMA foreign_keys=ON")?;
+        let history = History {
+            profile: ProfileId::new(1).expect("profile"),
+            epoch: StoreEpoch::new(1).expect("epoch"),
+        };
+        let tx = db.transaction()?;
+        let History { profile, epoch } = history;
+        open::activate(&tx, OpenMode::Create { profile, epoch }, 0)?;
+        tx.execute_batch(include_str!(
+            "../control/tests/fixtures/pending_selection.sql"
+        ))?;
+        tx.execute_batch(
+            "INSERT INTO control_actions(issued_epoch,execution_id,binding_id,kind,state,manifest_id,selection_version)
+             VALUES(1,4,7,'select','applied',8,1);
+             UPDATE selection_heads SET confirmed_version=1,pending_version=NULL,confirmations=1;
+             INSERT INTO control_actions(issued_epoch,execution_id,binding_id,kind,state)
+             VALUES(1,4,7,'pause','applied');
+             UPDATE tasks SET control_version=3,revision=7,updated_seq=7,
+                             desired='paused',pause_requests=1,pause_changes=1;
+             UPDATE bindings SET paused=1;
+             UPDATE event_cursor SET high_water=7,retained_after=7;",
+        )?;
+        tx.commit()?;
+        Ok(Self { db, history })
+    }
+
+    fn task(&self) -> Result<Task> {
+        projection::task(&self.db, TaskId::new(1).expect("task"))?.ok_or(StoreError::Corrupt)
+    }
+
+    fn baseline(&self) -> Result<Option<SharingStats>> {
+        load(&self.db, self.history, &self.task()?)
+    }
+
+    fn seal(&self, serial: u64) -> Result<Checkpoint> {
+        let task = self.task()?;
+        let group = scope::current(&self.db, self.history, &task)?;
+        let start = SharingSample {
+            binding: group.binding,
+            monotonic_ms: 0,
+            downloaded_bytes: 0,
+            uploaded_bytes: 0,
+        };
+        let previous = match self.baseline()? {
+            Some(prior) if prior.last_sample().binding == group.binding => prior,
+            Some(prior) => prior.restart_with_gap(start.clone()).expect("new writer"),
+            None => SharingStats::new(start.clone()),
+        };
+        let stats = previous
+            .observe(
+                SharingSample {
+                    monotonic_ms: serial,
+                    downloaded_bytes: serial,
+                    ..start
+                },
+                SharingInterval::Inactive,
+            )
+            .expect("advance");
+        let snapshot = Checkpoint::new(
+            CheckpointSerial::new(serial).expect("serial"),
+            group.binding,
+            group.choice,
+            Capture {
+                format: DriverFormat::new("fixture/1").expect("driver format"),
+                verified: vec![true, false, false],
+                downloaded_bytes: serial,
+                needs_recheck: false,
+            },
+            stats,
+        )
+        .expect("capture");
+        record::save(
+            &self.db,
+            self.history,
+            task.download(),
+            &snapshot,
+            &group.base,
+            &group.payloads,
+        )?;
+        let plan = CommitPlan::checkpoint(&task, snapshot.clone()).expect("checkpoint");
+        commit::checkpoint(&self.db, &plan)?;
+        Ok(snapshot)
+    }
+
+    fn grant(&self, previous: &Checkpoint) -> Result<Binding> {
+        let mut attempt = previous.binding().attempt;
+        attempt.execution.id = restart::next_execution(&self.db, self.history)?;
+        let generation = attempt.execution.generation.get() + 1;
+        attempt.execution.generation = Generation::new(generation).expect("next generation");
+        attempt.execution.session.epoch = InstanceEpoch::new(generation + 5).expect("new epoch");
+        let plan = CommitPlan::restart(&self.task()?, previous, attempt).expect("restart");
+        commit::restart(&self.db, &plan)?;
+        Ok(Binding {
+            id: BindingId::new(attempt.execution.id.get()).expect("replacement"),
+            attempt,
+        })
+    }
+
+    fn handoff(&self, previous: &Checkpoint) -> Result<Binding> {
+        let binding = self.grant(previous)?;
+        self.bind(binding)?;
+        Ok(binding)
+    }
+
+    fn bind(&self, binding: Binding) -> Result<()> {
+        let bound = CommitPlan::bind(&self.task()?, binding).expect("bound");
+        commit::transition(&self.db, &bound, None)?;
+        commit::control_reply(&self.db, &self.task()?, binding, true)
+    }
+
+    fn replace(&self) -> Result<()> {
+        let task = self.task()?;
+        let owner = task.execution().id.get();
+        self.db.execute_batch(&format!(
+            "INSERT INTO operations VALUES(3,1,1,'select');
+             INSERT INTO selections VALUES({owner},8,2,3,1);
+             INSERT INTO payloads VALUES({owner},x'000000000000000c',x'00000000000000000000000000000005');
+             INSERT INTO payload_claims VALUES({owner},x'00000000000000000000000000000005');
+             INSERT INTO selection_members VALUES({owner},2,x'000000000000000c');
+             UPDATE selection_heads SET selection_version=2,pending_version=2 WHERE execution_id={owner};
+             UPDATE tasks SET control_version=control_version+1,revision=revision+1,updated_seq=updated_seq+1;
+             UPDATE event_cursor SET high_water=high_water+1;"
+        ))?;
+        self.confirm()
+    }
+
+    fn confirm(&self) -> Result<()> {
+        let task = self.task()?;
+        let key = task.selection().expect("pending").key();
+        let binding = task.writers().bindings().next().expect("writer");
+        let group = scope::read(&self.db, binding, key)?;
+        let choice = &group.choice;
+        let flags = choice.priorities(choice.manifest()).expect("flags");
+        let readback = choice
+            .confirm(choice.manifest(), key.selection_version, &flags)
+            .expect("priority readback");
+        self.db.execute(
+            "INSERT INTO control_actions(issued_epoch,execution_id,binding_id,kind,state,manifest_id,selection_version)
+             VALUES(1,?1,?2,'select','applied',8,?3)",
+            [task.execution().id.get(),binding.id.get(),key.selection_version.get()]
+        )?;
+        commit::selection_reply(&self.db, &task, binding, &readback)
+    }
+}

@@ -19,6 +19,7 @@ class Ingest {
     std::variant<Ready, Submitted, Rejected> phase_;
 
 public:
+    void reject() { phase_ = Rejected{}; }
     bool pending() const { return std::holds_alternative<Submitted>(phase_); }
     uint32_t status() const
     {
