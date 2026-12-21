@@ -82,3 +82,25 @@ fn policy_separates_partial_uploads_complete_seeds_and_unproven_ratios() {
     let later = lower.observe_meter(sample(2, 30, 0, 0), 10).expect("time");
     assert!(!goal.permits(&later, AllVerified));
 }
+
+#[test]
+fn a_reset_cannot_publish_active_time_outside_the_first_clock_or_fail_on_rebuild() {
+    let reset = initial()
+        .observe_meter(sample(1, 1, 1, 1), 1)
+        .expect("one active tick")
+        .observe_meter(sample(1, 2, 1, 1), 0)
+        .expect("reset");
+    let later = sample(1, 3, 1, 1);
+    for impossible in [2, 3] {
+        assert_eq!(
+            reset.observe_meter(later.clone(), impossible),
+            Err(InvalidSharingHistory)
+        );
+    }
+    let valid = reset
+        .observe_meter(later.clone(), 1)
+        .expect("another active tick");
+    let rebuilt = SharingStats::rebuild(later, 1, 1, 2, valid.gaps()).expect("rebuild");
+    assert_eq!(rebuilt.clone().rebuild_meter(4), Err(InvalidSharingHistory));
+    assert_eq!(rebuilt.rebuild_meter(1), Ok(valid));
+}

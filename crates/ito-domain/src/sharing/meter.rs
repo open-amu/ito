@@ -17,6 +17,15 @@ impl SharingStats {
         if !self.gaps().active && milliseconds > self.active_ms() {
             return Err(DomainError::InvalidSharingHistory);
         }
+        if !self.clock_rebased() {
+            let tick = self.last.monotonic_ms;
+            if milliseconds > tick {
+                return Err(DomainError::InvalidSharingHistory);
+            }
+            if self.last.binding.attempt.execution.generation.get() == 1 {
+                super::rebuild::check_active(tick, self.active_ms(), self.gaps().active)?;
+            }
+        }
         self.active_counter_ms = milliseconds;
         Ok(self)
     }
@@ -43,10 +52,6 @@ impl SharingStats {
         }
         let mut next = self.observe(sample, SharingInterval::Inactive)?;
         next.active = self.active.advance(self.active_counter_ms, active_ms)?;
-        if !next.clock_rebased() && active_ms > next.last.monotonic_ms {
-            return Err(DomainError::InvalidSharingHistory);
-        }
-        next.active_counter_ms = active_ms;
-        Ok(next)
+        next.rebuild_meter(active_ms)
     }
 }

@@ -76,9 +76,7 @@ impl SharingStats {
     ) -> Result<Self, DomainError> {
         if last.binding.attempt.execution.generation.get() == 1 {
             let tick = last.monotonic_ms;
-            if active_ms > tick || (gaps.active && active_ms == tick) {
-                return Err(DomainError::InvalidSharingHistory);
-            }
+            check_active(tick, active_ms, gaps.active)?;
             check_counter(tick, downloaded_bytes, last.downloaded_bytes, gaps.download)?;
             check_counter(tick, uploaded_bytes, last.uploaded_bytes, gaps.upload)?;
         }
@@ -99,6 +97,15 @@ fn measurement(total: u64, gap: bool) -> Measurement {
     } else {
         Measurement::Exact(total)
     }
+}
+
+// Even one reset consumes a tick that cannot be credited to a proven
+// interval. Apply this same limit before publishing and when decoding.
+pub(super) fn check_active(tick: u64, total: u64, gap: bool) -> Result<(), DomainError> {
+    if total > tick || (gap && total == tick) {
+        return Err(DomainError::InvalidSharingHistory);
+    }
+    Ok(())
 }
 
 fn check_counter(tick: u64, total: u64, last: u64, gap: bool) -> Result<(), DomainError> {
