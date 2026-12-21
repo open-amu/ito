@@ -6,6 +6,8 @@ mod origin;
 mod record;
 mod restart;
 mod scope;
+mod shutdown;
+pub(crate) use shutdown::verify_shutdown;
 #[cfg(test)]
 mod tests;
 mod validate;

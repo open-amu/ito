@@ -138,7 +138,8 @@ fn sealed_admission_blocks_further_reads_but_waits_for_actual_close() {
     let (db, host, client, _dir, root) = setup();
     let (first, group) = accepted(&host, client, &root);
     let driver = Driver::new(&host);
-    host.delivery(&driver)
+    let attempt = host
+        .delivery(&driver)
         .dispatch_files(first.task, &root)
         .expect("writer");
     let mut lease = host
@@ -146,6 +147,11 @@ fn sealed_admission_blocks_further_reads_but_waits_for_actual_close() {
         .reader(client.scope, first.task, 0)
         .expect("lease");
     driver.stop();
+    let snapshot = host.snapshot(client.scope, first.task);
+    let binding = Binding {
+        attempt,
+        id: BindingId::new(9).expect("bound"),
+    };
     let mut shutdown = Shutdown::new(host.store.as_ref(), host.history, &host.scheduler, &Stopped);
     assert_eq!(shutdown.close(Duration::ZERO), Ok(ShutdownState::TimedOut));
     assert_eq!(
@@ -154,8 +160,50 @@ fn sealed_admission_blocks_further_reads_but_waits_for_actual_close() {
     );
     assert!(matches!(root.drain(&group), Err(StoreFailure::Busy)));
     lease.close().expect("final audit");
+    use ito_ports::{
+        files::DrainLease,
+        shutdown::{ShutdownProof, StoppedWriter},
+    };
+    let wait = Duration::from_secs(5);
+    assert_eq!(shutdown.close(wait), Err(StoreFailure::UnmatchedBinding));
+    let drain = DrainLease::acquire(&root, group).expect("independent exclusion");
+    let proof = || {
+        ShutdownProof::new(
+            StoppedWriter {
+                history: host.history,
+                binding,
+            },
+            snapshot.revision(),
+            None,
+            &drain,
+        )
+        .expect("proof under exclusive lock")
+    };
     assert_eq!(
-        shutdown.close(Duration::from_secs(5)),
+        shutdown.close_with_proofs(wait, &[proof(), proof()]),
+        Err(StoreFailure::UnmatchedBinding)
+    );
+    let wrong = ShutdownProof::new(
+        StoppedWriter {
+            history: host.history,
+            binding,
+        },
+        ito_domain::Revision::new(snapshot.revision().get() + 1).expect("wrong revision"),
+        None,
+        &drain,
+    )
+    .expect("well-formed statement");
+    assert_eq!(
+        shutdown.close_with_proofs(wait, &[wrong]),
+        Err(StoreFailure::StalePlan)
+    );
+    let clean: bool = db
+        .reader()
+        .query_row("SELECT clean FROM shutdown_marker", [], |r| r.get(0))
+        .expect("marker");
+    assert!(!clean);
+    assert_eq!(
+        shutdown.close_with_proofs(wait, &[proof()]),
         Ok(ShutdownState::Clean)
     );
     let reopened = db.reopen();

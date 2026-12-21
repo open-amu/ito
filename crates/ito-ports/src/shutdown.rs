@@ -1,5 +1,8 @@
 //! Ordered profile shutdown. Persistent intent and claims outlive a host session.
 
+mod proof;
+pub use proof::ShutdownProof;
+
 use core::time::Duration;
 
 use crate::{
@@ -57,5 +60,16 @@ pub trait ShutdownStore {
 
     /// Drain the writer and reader, seal the final watermark and close.
     /// Return false on drain timeout. Do not acknowledge a dirty shutdown.
-    fn finish_shutdown(&self, history: History, remaining: Duration) -> Result<bool, StoreFailure>;
+    fn finish_shutdown(&self, history: History, remaining: Duration) -> Result<bool, StoreFailure> {
+        self.finish_managed(history, &[], remaining)
+    }
+
+    /// Compare the exact active writer set and the last flushed revisions
+    /// in the watermark transaction, while all group locks remain exclusive.
+    fn finish_managed(
+        &self,
+        history: History,
+        proofs: &[ShutdownProof<'_>],
+        remaining: Duration,
+    ) -> Result<bool, StoreFailure>;
 }
