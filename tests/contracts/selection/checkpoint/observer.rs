@@ -14,7 +14,8 @@ use ito_ports::{
 use std::cell::Cell;
 
 pub(super) struct Observer<'a> {
-    trial: &'a Trial,
+    pub(super) trial: &'a Trial,
+    pub(super) sharing: super::sharing::Probe,
     binding: Binding,
     session: Session,
     format: DriverFormat,
@@ -62,6 +63,7 @@ impl<'a> Observer<'a> {
     pub(super) fn for_binding(trial: &'a Trial, binding: Binding) -> Self {
         Self {
             trial,
+            sharing: super::sharing::Probe::default(),
             binding,
             session: binding.attempt.execution.session,
             format: DriverFormat::new("test/1").expect("format"),
@@ -108,9 +110,16 @@ impl CheckpointDriver for Observer<'_> {
         }
         Ok(Capture {
             format: self.reported.as_ref().unwrap_or(&self.format).clone(),
-            verified: vec![false, true, true],
+            verified: self
+                .sharing
+                .verified
+                .get()
+                .unwrap_or([false, true, true])
+                .to_vec(),
             downloaded_bytes: self.downloaded.get(),
-            needs_recheck: false,
+            uploaded_bytes: self.sharing.uploaded.get(),
+            active_ms: self.sharing.active_ms.get(),
+            needs_recheck: self.sharing.suspect.get(),
         })
     }
     fn capture_running(

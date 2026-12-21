@@ -33,6 +33,8 @@ fn first(binding: Binding, choice: Selection) -> Checkpoint {
         format: DriverFormat::new("fixture/1").expect("driver format"),
         verified: vec![false, true],
         downloaded_bytes: 16_384,
+        uploaded_bytes: 0,
+        active_ms: 0,
         needs_recheck: false,
     };
     let stats = SharingStats::new(SharingSample {
@@ -46,7 +48,7 @@ fn first(binding: Binding, choice: Selection) -> Checkpoint {
         binding,
         choice,
         observation,
-        stats,
+        ito_ports::checkpoint::MeterBaseline::Open(stats),
     )
     .expect("capture")
 }

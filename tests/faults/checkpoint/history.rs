@@ -12,12 +12,27 @@ pub(super) fn check(database: &Database, origin: Origin, generation: u64, rechec
     let db = database.reader();
     let (desired, commands, samples) = match origin {
         Origin::Pause => ("paused", 3, 1),
-        Origin::Periodic => ("run", 2, 1),
-        Origin::Shutdown => ("run", 2, 2),
+        Origin::Periodic | Origin::Sharing => ("run", 2, 1),
+        Origin::Shutdown | Origin::SharingShutdown => ("run", 2, 2),
     };
     // Once the final writer seals a replacement, old picker slots can be
     // reclaimed. The handoff edges and revision events must all survive.
-    let slots = if rechecked { 1 } else { samples };
+    let shared = matches!(origin, Origin::Sharing | Origin::SharingShutdown);
+    let slots = if rechecked {
+        1
+    } else if shared {
+        2
+    } else {
+        samples
+    };
+    let authorizations: u64 = db
+        .query_row(
+            "SELECT count(*) FROM events WHERE kind IN ('sharing_enable','sharing_configured')",
+            [],
+            |row| row.get(0),
+        )
+        .expect("policy and setting");
+    assert_eq!(authorizations, 2 * u64::from(shared));
     let events = samples + u64::from(rechecked);
     let (clean, watermark, latest): (bool, u64, u64) = db
         .query_row(
@@ -27,7 +42,10 @@ pub(super) fn check(database: &Database, origin: Origin, generation: u64, rechec
             |row| Ok((row.get(0)?, row.get(1)?, row.get(2)?)),
         )
         .expect("shutdown watermark");
-    assert_eq!(clean, matches!(origin, Origin::Shutdown) && generation == 1);
+    assert_eq!(
+        clean,
+        matches!(origin, Origin::Shutdown | Origin::SharingShutdown) && generation == 1
+    );
     if clean {
         assert_eq!(watermark, latest);
         assert_eq!(latest, totals.events);
@@ -57,6 +75,21 @@ pub(super) fn check(database: &Database, origin: Origin, generation: u64, rechec
     assert_eq!(
         (control_version, active, files, payloads),
         (commands, generation, 2, 1)
+    );
+    let drained: bool = db
+        .query_row(
+            "SELECT drained_after_resume IS NOT NULL FROM checkpoints ORDER BY serial DESC LIMIT 1",
+            [],
+            |row| row.get(0),
+        )
+        .expect("meter evidence");
+    assert_eq!(
+        drained,
+        rechecked
+            || matches!(
+                origin,
+                Origin::Pause | Origin::Shutdown | Origin::SharingShutdown
+            )
     );
     let records: (u64, u64, u64, u64, u64, u64) = db
         .query_row(

@@ -1,0 +1,117 @@
+// Controlled peer sessions have explicit local endpoints, fixed protocol
+// settings and independent rates. Handshakes never grant payload rights.
+#pragma once
+
+#include "loopback.hpp"
+#include "../../../cpp/torrent/selection.hpp"
+#include <array>
+
+namespace contract::torrent {
+static_assert(sizeof(ito_lt_swarm) == 56 && offsetof(ito_lt_swarm, eligible) == 32
+              && offsetof(ito_lt_swarm, upload_limit) == 48);
+
+inline void controlled_peers_cannot_expand_the_network()
+{
+    using sp = lt::settings_pack;
+    ito::native::ManagedDisk disk;
+    ito::native::torrent::Loopback network({1, 65535}, 2345, 6789);
+    auto settings = network.settings(disk, 64);
+    auto const& policy = settings.settings;
+    verify(policy.get_str(sp::listen_interfaces) == "127.0.0.1:0"
+           && policy.get_str(sp::outgoing_interfaces) == "127.0.0.1"
+           && policy.get_bool(sp::enable_incoming_tcp) && policy.get_bool(sp::enable_outgoing_tcp)
+           && policy.get_bool(sp::allow_multiple_connections_per_ip)
+           && policy.get_int(sp::connections_limit) == 16
+           && policy.get_int(sp::max_allowed_in_request_queue) == ITO_LT_UPLOAD_JOBS
+           && policy.get_int(sp::allowed_fast_set_size) == 0, "unbounded swarm");
+    verify(policy.get_int(sp::in_enc_policy) == sp::pe_forced
+           && policy.get_int(sp::out_enc_policy) == sp::pe_forced
+           && policy.get_int(sp::allowed_enc_level) == sp::pe_rc4, "plaintext allowed");
+    for (auto key : {sp::enable_dht, sp::enable_lsd, sp::enable_upnp, sp::enable_natpmp,
+                     sp::enable_ip_notifier, sp::enable_outgoing_utp, sp::enable_incoming_utp})
+        verify(!policy.get_bool(key), "unexpected network capability");
+    for (auto address : {"0.0.0.0", "127.0.0.2", "255.255.255.255", "::", "::1", "::ffff:127.0.0.1"})
+        verify(settings.ip_filter.access(lt::make_address(address)) == lt::ip_filter::blocked,
+               "unexpected peer allowed");
+    lt::session backend(std::move(settings));
+    network.restrict_ports(backend);
+    auto const local = lt::make_address("127.0.0.1");
+    verify(backend.get_peer_class_filter().access(local) == 1u, "privileged local peer");
+    auto const ports = network.permitted_ports();
+    verify(!ports.access(1) && !ports.access(65535)
+           && ports.access(0) && ports.access(2) && ports.access(65534), "peer port filter");
+}
+
+inline void peer_admission_and_observations_are_bounded()
+{
+    uint64_t session = 777;
+    uint16_t const ports[ITO_LT_MAX_SEEDS + 1]{1, 2, 3, 4, 5, 6, 7, 65535, 8};
+    auto open = [&](uint32_t n, uint32_t down, uint32_t up) {
+        return ito_lt_torrent_open_swarm(1024, ports, n, down, up, &session);
+    };
+    uint16_t const invalid[]{1, 1, 0};
+    verify(open(0, 1, 1) == ITO_LT_INVALID && open(ITO_LT_MAX_SEEDS + 1, 1, 1) == ITO_LT_INVALID
+           && ito_lt_torrent_open_swarm(0, ports, 1, 1, 1, &session) == ITO_LT_INVALID
+           && ito_lt_torrent_open_swarm(1025, ports, 1, 1, 1, &session) == ITO_LT_INVALID
+           && ito_lt_torrent_open_swarm(1, ports, 1, 1, 1, nullptr) == ITO_LT_INVALID
+           && ito_lt_torrent_open_swarm(1, nullptr, 1, 1, 1, &session) == ITO_LT_INVALID
+           && ito_lt_torrent_open_swarm(1, invalid, 2, 1, 1, &session) == ITO_LT_INVALID
+           && ito_lt_torrent_open_swarm(1, invalid + 1, 2, 1, 1, &session) == ITO_LT_INVALID
+           && ito_lt_torrent_open_swarm(1, reinterpret_cast<uint16_t*>(&session), 1, 1, 1,
+                                         &session) == ITO_LT_INVALID, "bad swarm accepted");
+    for (auto bound : {0u, uint32_t(INT32_MAX), UINT32_MAX})
+        verify(open(1, bound, 1) == ITO_LT_INVALID && open(1, 1, bound) == ITO_LT_INVALID,
+               "unlimited rate");
+    verify(session == 777, "failed admission touched output");
+
+    ito_lt_swarm observed{};
+    uint32_t constexpr max = INT32_MAX - 1;
+    for (auto limit : {1u, max}) {
+        auto const up = limit == 1 ? max : 1;
+        verify(open(ITO_LT_MAX_SEEDS, limit, up) == ITO_LT_OK
+               && ito_lt_torrent_swarm(session, nullptr) == ITO_LT_INVALID
+               && ito_lt_torrent_swarm(session, &observed) == ITO_LT_INVALID
+               && ito_lt_torrent_set_upload(session, 1) == ITO_LT_INVALID, "empty session armed");
+        verify(admit(session, "magnet:?xt=urn:btih:" + std::string(40, '4')) == ITO_LT_OK
+               && ito_lt_torrent_set_upload(session, 2) == ITO_LT_INVALID
+               && ito_lt_torrent_set_upload(session, 1) == ITO_LT_BUSY
+               && ito_lt_torrent_set_upload(session, 0) == ITO_LT_OK
+               && ito_lt_torrent_set_upload(session, 0) == ITO_LT_OK, "unexpected upload rights");
+        verify(ito_lt_torrent_swarm(session, &observed) == ITO_LT_OK
+               && observed.download_limit == limit && observed.upload_limit == up
+               && !observed.upload_enabled && !observed.eligible && !observed.uploaded_bytes
+               && !observed.upload_fault && !observed.upload_pending, "swarm observation mismatch");
+        verify(ito_lt_torrent_close(session) == ITO_LT_OK
+               && ito_lt_torrent_swarm(session, &observed) == ITO_LT_STALE
+               && ito_lt_torrent_set_upload(session, 1) == ITO_LT_STALE, "stale session admitted");
+    }
+    for (auto seed : {false, true}) {
+        auto const result = seed ? ito_lt_torrent_open_loopback(8, 1, &session)
+                                 : ito_lt_torrent_open(8, &session);
+        verify(result == ITO_LT_OK && ito_lt_torrent_swarm(session, &observed) == ITO_LT_INVALID
+               && ito_lt_torrent_set_upload(session, 0) == ITO_LT_INVALID
+               && ito_lt_torrent_close(session) == ITO_LT_OK, "changed legacy session policy");
+    }
+}
+
+inline void only_complete_selected_pieces_can_be_shared()
+{
+    using namespace ito::native::torrent;
+    auto const yes = lt::default_priority;
+    auto const no = lt::dont_download;
+    lt::file_storage files;
+    files.add_file("x/a", ITO_LT_BLOCK + 9);
+    files.add_file("x/b", 1);
+    files.add_file("x/c", ITO_LT_BLOCK - 11);
+    files.add_file("x/pad", ITO_LT_BLOCK + 1, lt::file_storage::flag_pad_file);
+    files.add_file("x/last", 3);
+    files.set_piece_length(ITO_LT_BLOCK);
+    files.set_num_pieces(4);
+    verify(shareable_pieces(files, {yes, no, yes, no, yes})
+           == std::vector<bool>({true, false, false, true}), "unselected boundary data shared");
+    verify(shareable_pieces(files, {yes, yes, yes, no, no})
+           == std::vector<bool>({true, true, false, false}), "padding granted a piece");
+    verify(shareable_pieces(files, {no, yes, yes, no, no})
+           == std::vector<bool>({false, false, false, false}), "unselected prefix leaked");
+}
+}

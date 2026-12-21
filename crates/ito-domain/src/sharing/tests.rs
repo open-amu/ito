@@ -2,6 +2,7 @@
 //! across explicitly authorized task executions.
 
 mod goals;
+mod meter;
 mod rebuild;
 mod sequences;
 

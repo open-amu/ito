@@ -69,6 +69,11 @@ pub enum Write {
     HistoricalWriter(Binding, Desired),
     /// Save a flushed picker and its cumulative baseline with a new revision.
     Checkpoint(alloc::sync::Arc<crate::checkpoint::Checkpoint>),
+    /// Record a host policy or grant one setting under this checkpoint.
+    Sharing(
+        alloc::sync::Arc<crate::checkpoint::Checkpoint>,
+        crate::sharing::SharingDirective,
+    ),
     /// Hand off the paused execution and grant the fresh writer once.
     Restart(CreateAttempt, ito_domain::CheckpointSerial),
     /// Freeze an inherited execution during backup activation only.
@@ -95,6 +100,7 @@ impl Write {
             Self::HistoricalWriter(binding, Desired::Removed) => core::slice::from_ref(&binding.id),
             Self::HistoricalWriter(_, Desired::Run | Desired::Paused) => &[],
             Self::Checkpoint(_)
+            | Self::Sharing(..)
             | Self::Restart(..)
             | Self::RestoreHold
             | Self::RestoreVerified
@@ -131,6 +137,7 @@ impl Write {
             }
             Self::HistoricalWriter(binding, _) => Some(binding.attempt),
             Self::Checkpoint(_)
+            | Self::Sharing(..)
             | Self::Restart(..)
             | Self::RestoreHold
             | Self::RestoreVerified

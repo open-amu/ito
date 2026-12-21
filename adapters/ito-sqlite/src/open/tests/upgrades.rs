@@ -8,6 +8,7 @@ mod stop_pages;
 mod v6;
 mod v7;
 mod v8;
+mod v9;
 
 use rusqlite::Connection;
 

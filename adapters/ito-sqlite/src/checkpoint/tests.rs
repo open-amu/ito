@@ -72,7 +72,7 @@ impl Fixture {
     }
 
     fn baseline(&self) -> Result<Option<SharingStats>> {
-        load(&self.db, self.history, &self.task()?)
+        Ok(load(&self.db, self.history, &self.task()?)?.map(|prior| prior.stats().clone()))
     }
 
     fn seal(&self, serial: u64) -> Result<Checkpoint> {
@@ -107,9 +107,11 @@ impl Fixture {
                 format: DriverFormat::new("fixture/1").expect("driver format"),
                 verified: vec![true, false, false],
                 downloaded_bytes: serial,
+                uploaded_bytes: 0,
+                active_ms: 0,
                 needs_recheck: false,
             },
-            stats,
+            ito_ports::checkpoint::MeterBaseline::Open(stats),
         )
         .expect("capture");
         record::save(

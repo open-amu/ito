@@ -1,7 +1,7 @@
 //! The test supervisor owns both pipes and all temporary data. A child
 //! cannot leave a live torrent, held database lock or blocked reader behind.
 
-use super::{Format, capture::capture, poll, restart::restart};
+use super::{Format, Source, capture::capture, poll, restart::restart};
 use ito_domain::TaskId;
 use std::{
     env,
@@ -18,14 +18,17 @@ const DATABASE: &str = "ITO_CHECKPOINT_TEST_DATABASE";
 const ROOT: &str = "ITO_CHECKPOINT_TEST_ROOT";
 const TASK: &str = "ITO_CHECKPOINT_TEST_TASK";
 const MAGNET: &str = "ITO_CHECKPOINT_TEST_MAGNET";
-const PORT: &str = "ITO_CHECKPOINT_TEST_PORT";
+const SOURCE: &str = "ITO_CHECKPOINT_TEST_SOURCE";
 const FORMAT: &str = "ITO_CHECKPOINT_TEST_FORMAT";
+const DRAINED: &str = "ITO_CHECKPOINT_TEST_DRAINED";
 const ROLE: &str = "ITO_CHECKPOINT_TEST_ROLE";
 
 #[derive(Clone, Copy, Debug)]
 pub(super) enum Origin {
     Pause,
     Periodic,
+    Sharing,
+    SharingShutdown,
     Shutdown,
 }
 
@@ -51,6 +54,8 @@ impl Role {
             Self::Capture(Origin::Pause) => "capture",
             Self::Capture(Origin::Periodic) => "periodic",
             Self::Capture(Origin::Shutdown) => "shutdown",
+            Self::Capture(Origin::Sharing) => "sharing",
+            Self::Capture(Origin::SharingShutdown) => "sharing-shutdown",
             Self::Interrupt(Cut::Bound) => "bound",
             Self::Interrupt(Cut::Paused) => "paused",
             Self::Interrupt(Cut::Selecting) => "selecting",
@@ -62,10 +67,11 @@ impl Role {
 }
 
 pub(super) struct Launch<'a> {
+    pub(super) drained: bool,
     pub(super) database: &'a Path,
     pub(super) directory: &'a Path,
     pub(super) task: TaskId,
-    pub(super) port: u16,
+    pub(super) source: Source,
     pub(super) magnet: &'a str,
     pub(super) format: Format,
 }
@@ -76,10 +82,14 @@ pub(super) fn worker() -> bool {
     };
     let directory = PathBuf::from(env::var_os(ROOT).expect("root"));
     let launch = Launch {
+        drained: env::var(DRAINED)
+            .expect("original fence")
+            .parse()
+            .expect("drained"),
         database: Path::new(&database),
         directory: &directory,
         task: TaskId::new(env::var(TASK).expect("task").parse().expect("number")).expect("nonzero"),
-        port: env::var(PORT).expect("port").parse().expect("TCP port"),
+        source: Source::parse(&env::var(SOURCE).expect("source")),
         magnet: &env::var(MAGNET).expect("source"),
         format: match env::var(FORMAT).as_deref() {
             Ok("v1") => Format::V1,
@@ -92,6 +102,8 @@ pub(super) fn worker() -> bool {
         Ok("capture") => capture(launch, Origin::Pause),
         Ok("periodic") => capture(launch, Origin::Periodic),
         Ok("shutdown") => capture(launch, Origin::Shutdown),
+        Ok("sharing") => capture(launch, Origin::Sharing),
+        Ok("sharing-shutdown") => capture(launch, Origin::SharingShutdown),
         Ok("bound") => restart(launch, Some(Cut::Bound)),
         Ok("paused") => restart(launch, Some(Cut::Paused)),
         Ok("selecting") => restart(launch, Some(Cut::Selecting)),
@@ -122,11 +134,13 @@ pub(super) struct Worker {
 impl Launch<'_> {
     pub(super) fn spawn(&self, role: Role) -> Worker {
         let mut child = Command::new(env::current_exe().expect("peer test executable"))
+            .current_dir(self.directory)
             .args(["--exact", TEST, "--nocapture"])
             .env(DATABASE, self.database)
+            .env(DRAINED, self.drained.to_string())
             .env(ROOT, self.directory)
             .env(TASK, self.task.get().to_string())
-            .env(PORT, self.port.to_string())
+            .env(SOURCE, self.source.argument())
             .env(MAGNET, self.magnet)
             .env(FORMAT, self.format.argument())
             .env(ROLE, role.argument())
@@ -144,7 +158,7 @@ impl Launch<'_> {
                 let line = line.expect("host output");
                 if let Some(stage) = line.strip_prefix("CHECKPOINT ") {
                     send.try_send(stage.to_owned())
-                        .expect("one barrier per host");
+                        .expect("one outstanding barrier per host");
                 } else if let Some(sample) = line.strip_prefix("RECHECK ") {
                     assert!(!reported, "duplicate recheck sample");
                     reported = true;
@@ -175,13 +189,17 @@ impl Worker {
         self.join();
     }
 
-    pub(super) fn finish(mut self) {
+    pub(super) fn proceed(&mut self) {
         self.child
             .stdin
-            .take()
+            .as_mut()
             .expect("release pipe")
             .write_all(b"R")
             .expect("allow resume");
+    }
+
+    pub(super) fn finish(mut self) {
+        self.proceed();
         let status = poll("restarted host exit", || {
             self.child.try_wait().expect("restart status")
         });

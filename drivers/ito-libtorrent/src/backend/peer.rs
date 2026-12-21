@@ -1,6 +1,9 @@
 //! Peer authority is supplied out of band. A magnet may identify content
 //! but cannot choose a socket, tracker, web seed or file path.
 
+mod swarm;
+pub use swarm::LoopbackSwarm;
+
 use super::{
     DriverError, Libtorrent, Result,
     delivery::{Registration, Source},

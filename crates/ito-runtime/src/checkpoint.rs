@@ -4,11 +4,13 @@
 mod budget;
 mod capture;
 pub use capture::Periodic;
+mod meter;
 mod observe;
 mod progress;
 pub use progress::{RecheckProgress, RecheckState};
 mod recheck;
 mod restart;
+mod sharing;
 
 use crate::{
     WorkerError,
@@ -19,13 +21,14 @@ use budget::Workspace;
 use ito_domain::{Binding, Selection, Task, TaskId};
 use ito_engine::{
     PlanError,
-    checkpoint::{plan_checkpoint, sample},
+    checkpoint::{plan_checkpoint, sample_capture},
 };
 use ito_ports::{
-    checkpoint::{Checkpoint, CheckpointDriver, CheckpointStore},
+    checkpoint::{Checkpoint, CheckpointDriver, CheckpointStore, MeterBaseline},
     session::{DriverResolver, DriverSession},
     store::{Claim, History, StoreFailure, Write},
 };
+use meter::Flush;
 use recheck::Cursor;
 
 /// Host worker for a single in-process restart at a time. Borrow the same
@@ -89,14 +92,26 @@ impl<'a, S: CheckpointStore, R: DriverResolver<Driver: CheckpointDriver> + ?Size
         binding: Binding,
         flush: bool,
     ) -> Result<(Permit, Selection), WorkerError> {
+        let mut permit = self.scheduler.ordinary(size_of::<Task>())?;
+        let choice = self.load_selection(&mut permit, task, binding, flush)?;
+        Ok((permit, choice))
+    }
+
+    fn load_selection(
+        &self,
+        permit: &mut Permit,
+        task: &Task,
+        binding: Binding,
+        flush: bool,
+    ) -> Result<Selection, WorkerError> {
         let key = task.confirmed_selection().ok_or(StoreFailure::StalePlan)?;
         task.check_capture(binding, key, flush)
             .map_err(PlanError::from)?;
-        let Workspace { permit, choice, .. } = self.workspace(task, budget::GroupRead::Current)?;
+        let Workspace { choice, .. } = self.workspace(permit, task, budget::GroupRead::Current)?;
         if choice.key() != key {
             return Err(StoreFailure::StalePlan.into());
         }
-        Ok((permit, choice))
+        Ok(choice)
     }
 
     fn seal(
@@ -106,27 +121,10 @@ impl<'a, S: CheckpointStore, R: DriverResolver<Driver: CheckpointDriver> + ?Size
         binding: Binding,
         choice: Selection,
         previous: Option<&Checkpoint>,
-        running: bool,
+        flush: Flush,
     ) -> Result<Checkpoint, WorkerError> {
-        let actual = if running {
-            driver.capture_running(self.history, binding, &choice)?
-        } else {
-            driver.capture(self.history, binding, &choice, true)?
-        };
-        if &actual.format != driver.format() {
-            return Err(WorkerError::IncompatibleCheckpoint(driver.session()));
-        }
-        let baseline = match previous {
-            Some(sealed) => Some(sealed.stats().clone()),
-            None => self.store.baseline(self.history, task)?,
-        };
-        let stats = sample(
-            binding,
-            actual.downloaded_bytes,
-            self.sample_tick()?,
-            baseline.as_ref(),
-        )?;
-        let plan = plan_checkpoint(task, choice, actual, stats, previous)?;
+        let (actual, observed) = self.flushed(driver, task, binding, &choice, previous, flush)?;
+        let plan = plan_checkpoint(task, choice, actual, observed, previous)?;
         let Some(plan) = plan else {
             if self.task(task.execution().task)? != *task {
                 return Err(StoreFailure::StalePlan.into());

@@ -38,9 +38,15 @@ fn seal(trial: &Trial, choice: &Selection, format: DriverFormat) -> Checkpoint {
     let mut actual = capture(trial, choice, true);
     actual.format = format.clone();
     let stats = sample(trial.binding, actual.downloaded_bytes, 1, None).expect("counters");
-    let plan = plan_checkpoint(&trial.snapshot(), choice.clone(), actual, stats, None)
-        .expect("first plan")
-        .expect("new checkpoint");
+    let plan = plan_checkpoint(
+        &trial.snapshot(),
+        choice.clone(),
+        actual,
+        ito_ports::checkpoint::MeterBaseline::Drained(stats),
+        None,
+    )
+    .expect("first plan")
+    .expect("new checkpoint");
     let store = &trial.host.store;
     let history = trial.host.history;
     store.save_checkpoint(history, plan).expect("write");

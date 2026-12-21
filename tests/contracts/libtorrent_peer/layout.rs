@@ -103,12 +103,16 @@ impl Format {
     }
 
     pub(super) fn check_partial(self, directory: &Path, index: u32) {
+        self.check_partial_group(directory, index..index + 1);
+    }
+
+    pub(super) fn check_partial_group(self, directory: &Path, pieces: Range<u32>) {
         let start = match self {
             Self::V1 => A,
             Self::V2 | Self::Hybrid => PIECE,
         };
-        let offset = index as usize * PIECE - start;
-        let mut expected = pattern(1, offset + PIECE);
+        let offset = pieces.start as usize * PIECE - start;
+        let mut expected = pattern(1, pieces.end as usize * PIECE - start);
         expected[..offset].fill(0);
         let paths = payloads(directory, 1);
         check_bytes(&directory.join("edge"), &[]);
@@ -177,5 +181,25 @@ pub(super) fn check_empty(directory: &Path, count: usize) {
     check_bytes(&directory.join("edge"), &[]);
     for path in payloads(directory, count) {
         check_bytes(&path, &[]);
+    }
+}
+
+pub(super) fn check_complete_files(directory: &Path) -> u64 {
+    let mut files = payloads(directory, 3);
+    files.sort_by_key(|path| fs::metadata(path).expect("payload").len());
+    check_bytes(&files[0], &pattern(0, A));
+    check_bytes(&files[1], &pattern(2, C));
+    check_bytes(&files[2], &middle_bytes());
+    check_bytes(&directory.join("edge"), &[]);
+    (A + B + C) as u64
+}
+
+pub(super) fn check_receiver(directory: &Path) {
+    let root = directory.join("incoming/ito");
+    for (index, (name, length)) in [("a.bin", A), ("b.bin", B), ("c.bin", C)]
+        .into_iter()
+        .enumerate()
+    {
+        check_bytes(&root.join(name), &pattern(index, length));
     }
 }

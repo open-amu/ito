@@ -28,6 +28,7 @@ pub mod files;
 pub mod playback;
 pub mod recovery;
 pub mod session;
+pub mod sharing;
 pub mod shutdown;
 pub mod store;
 pub mod watch;

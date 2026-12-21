@@ -50,6 +50,7 @@ fn main() -> Result<(), Box<dyn Error>> {
         "../../.gitmodules",
         "../../tools/native/verify.py",
         "../../tools/native/sources.py",
+        "../../tools/native/peer_source.py",
         "../../tools/native/boost.py",
         "../../target/native-src",
     ] {

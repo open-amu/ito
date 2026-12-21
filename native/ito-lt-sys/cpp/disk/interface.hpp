@@ -24,6 +24,7 @@ class Interface final : public lt::disk_interface {
 
     lt::storage_holder new_torrent(lt::storage_params const&, std::shared_ptr<void> const&) override;
     void remove_torrent(lt::storage_index_t) override;
+    void upload(lt::storage_index_t, lt::peer_request const&, Read);
     void async_read(lt::storage_index_t, lt::peer_request const&, Read, lt::disk_job_flags_t) override;
     bool async_write(lt::storage_index_t, lt::peer_request const&, char const*,
                      std::shared_ptr<lt::disk_observer>, Complete, lt::disk_job_flags_t) override;

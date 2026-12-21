@@ -1,6 +1,7 @@
 //! Picker shape, identity, counters and grants must agree before the
 //! adapter can attempt a commit or the host can report sharing eligibility.
 
+mod meter;
 extern crate std;
 use super::*;
 use crate::{fixtures, sharing::assess};
@@ -41,6 +42,8 @@ fn observation() -> (Task, Binding, Selection, Capture) {
         format: DriverFormat::new("test/1").expect("format"),
         verified: std::vec![true, false],
         downloaded_bytes: 4,
+        uploaded_bytes: 0,
+        active_ms: 0,
         needs_recheck: false,
     };
     (task, writer, choice, actual)
@@ -74,6 +77,12 @@ fn only_complete_filtered_observations_can_qualify_and_mixed_samples_are_rejecte
     actual.downloaded_bytes = 5;
     assert!(inspect(&actual).is_err());
     actual.downloaded_bytes = 4;
+    actual.uploaded_bytes = 1;
+    assert!(inspect(&actual).is_err());
+    actual.uploaded_bytes = 0;
+    actual.active_ms = 1;
+    assert!(inspect(&actual).is_err());
+    actual.active_ms = 0;
     actual.verified.pop();
     assert!(inspect(&actual).is_err());
 }
@@ -82,9 +91,10 @@ fn only_complete_filtered_observations_can_qualify_and_mixed_samples_are_rejecte
 fn identical_capture_does_not_advance_the_clock_or_consume_an_event() {
     let (task, writer, choice, actual) = observation();
     let stats = sample(writer, 4, 1, None).expect("first");
-    assert_eq!(sample(writer, 4, 400, Some(&stats)), Ok(stats.clone()));
-    assert!(sample(writer, 5, 1, Some(&stats)).is_err());
-    let reset = sample(writer, 0, 2, Some(&stats)).expect("counter reset");
+    let live = MeterBaseline::Open(stats.clone());
+    assert_eq!(sample(writer, 4, 400, Some(&live)), Ok(stats.clone()));
+    assert!(sample(writer, 5, 1, Some(&live)).is_err());
+    let reset = sample(writer, 0, 2, Some(&live)).expect("counter reset");
     assert_eq!(reset.downloaded_bytes(), 4);
     assert!(reset.gaps().download);
     let paused = task
@@ -92,6 +102,7 @@ fn identical_capture_does_not_advance_the_clock_or_consume_an_event() {
         .expect("intent")
         .observed_pause(writer, true)
         .expect("pause");
+    let stats = MeterBaseline::Drained(stats);
     let sealed = plan_checkpoint(&paused, choice.clone(), actual.clone(), stats.clone(), None)
         .expect("valid")
         .expect("advance");
@@ -112,7 +123,7 @@ fn a_retry_requires_the_original_claim_session_and_a_conclusive_inventory() {
         .observed_pause(writer, true)
         .expect("pause");
     let stats = sample(writer, 4, 1, None).expect("sample");
-    let sealed = plan_checkpoint(&paused, choice, actual, stats, None)
+    let sealed = plan_checkpoint(&paused, choice, actual, MeterBaseline::Drained(stats), None)
         .expect("valid")
         .expect("sealed");
     let Write::Checkpoint(snapshot) = sealed.write() else {
@@ -161,7 +172,7 @@ fn a_different_piece_format_never_authorizes_a_changed_layout_or_changed_files()
         writer,
         choice.clone(),
         actual,
-        sample(writer, 4, 1, None).expect("baseline"),
+        MeterBaseline::Open(sample(writer, 4, 1, None).expect("baseline")),
     )
     .expect("snapshot");
     let format = DriverFormat::new("test/2").expect("new semantics");

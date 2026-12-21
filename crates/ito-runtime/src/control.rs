@@ -67,7 +67,8 @@ where
             },
         };
         let session = binding.attempt.execution.session;
-        let _permit = self.scheduler.control(session.instance, proposal.kind())?;
+        let mut permit = self.scheduler.control(session.instance, proposal.kind())?;
+        let _binding_turn = permit.binding_turn(binding)?;
         let driver = resolve(self.drivers, session)?;
         let _admission = self.scheduler.begin_admission()?;
         let action = self.store.begin_control(self.history, proposal)?;

@@ -47,7 +47,7 @@ pub(super) fn complete(trial: Trial<()>, launch: &Launch<'_>, choice: &Selection
     trial.driver.start_transfer(&resumed).expect("allow peer");
     let selected = launch.format.selected_pieces();
     let transfer = wait_for_pieces(&trial, selected.clone());
-    let saved = usize::from(recovered) * PIECE;
+    let saved = launch.source.bytes() as usize - usize::from(!recovered) * PIECE;
     let bytes = transfer.network_bytes as usize;
     assert!(
         bytes >= layout::middle_bytes().len() - saved && bytes <= selected.len() * PIECE - saved
@@ -61,11 +61,18 @@ pub(super) fn complete(trial: Trial<()>, launch: &Launch<'_>, choice: &Selection
     let assessment = worker
         .sharing(trial.binding, &ratio)
         .expect("post-crash totals");
-    assert_eq!(assessment.decision(), SharingDecision::HoldForRatio);
+    assert_eq!(
+        assessment.decision(),
+        if launch.drained {
+            SharingDecision::Continue
+        } else {
+            SharingDecision::HoldForRatio
+        }
+    );
     assert_eq!(assessment.completion(), Completion::WantedOnly);
     assert_eq!(
         assessment.stats().downloaded_bytes(),
-        PIECE as u64 + transfer.network_bytes
+        launch.source.bytes() + transfer.network_bytes
     );
     assert!(!assessment.eligible());
     assert!(
@@ -79,6 +86,7 @@ pub(super) fn complete(trial: Trial<()>, launch: &Launch<'_>, choice: &Selection
 
     // The replacement clock starts at zero. Count only its new network
     // bytes, including a replacement for any discarded corrupt piece.
+    let shared = super::sharing::check_ratio(&trial, launch.drained);
     let paused = trial.motion(
         trial
             .client
@@ -86,13 +94,19 @@ pub(super) fn complete(trial: Trial<()>, launch: &Launch<'_>, choice: &Selection
         true,
     );
     let complete = worker.capture(trial.binding).expect("finished capture");
-    assert_eq!(complete.serial().get(), 2);
+    // Sharing sealed an open sample. Draining consumes its own serial
+    // even if the two byte counts have not changed.
+    assert_eq!(complete.serial().get(), 2 + u64::from(shared));
+    assert_eq!(
+        complete.stats().uploaded_bytes(),
+        assessment.stats().uploaded_bytes()
+    );
     assert_eq!(
         complete.stats().downloaded_bytes(),
-        PIECE as u64 + transfer.network_bytes
+        launch.source.bytes() + transfer.network_bytes
     );
-    assert!(!complete.stats().is_complete());
-    assert_eq!(complete.stats().ratio(), None);
+    assert_eq!(complete.stats().is_complete(), launch.drained);
+    assert_eq!(complete.stats().ratio(), assessment.stats().ratio());
     for (index, bit) in complete.verified().iter().enumerate() {
         assert_eq!(*bit, selected.contains(&(index as u32)));
     }

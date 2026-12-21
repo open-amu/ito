@@ -2,8 +2,10 @@
 //! can suggest what to rehash, never what to publish or upload.
 
 mod format;
+mod meter;
 mod store;
 pub use format::DriverFormat;
+pub use meter::MeterBaseline;
 pub use store::{CheckpointStore, GroupSize};
 
 use crate::{
@@ -22,6 +24,11 @@ pub struct Capture {
     pub verified: Vec<bool>,
     /// Cumulative payload received over the current binding's network.
     pub downloaded_bytes: u64,
+    /// Cumulative payload sent by this binding. Excludes protocol metadata.
+    pub uploaded_bytes: u64,
+    /// Cumulative milliseconds of proven upload eligibility on this binding.
+    /// Count neither paused intervals nor sleep and other unobserved periods.
+    pub active_ms: u64,
     /// At least one read failed verification. Do not enable sharing.
     pub needs_recheck: bool,
 }
@@ -111,7 +118,7 @@ pub struct Checkpoint {
     serial: CheckpointSerial,
     selection: Selection,
     capture: Arc<Capture>,
-    stats: SharingStats,
+    baseline: MeterBaseline,
 }
 
 impl Checkpoint {
@@ -122,14 +129,17 @@ impl Checkpoint {
         binding: Binding,
         selection: Selection,
         capture: Capture,
-        stats: SharingStats,
+        baseline: MeterBaseline,
     ) -> Result<Self, StoreFailure> {
+        let stats = baseline.stats();
         if capture.verified.len() > MAX_PIECES {
             return Err(StoreFailure::OutOfRange);
         }
         if selection.manifest().piece_count() != capture.verified.len() as u64
             || stats.last_sample().binding != binding
             || stats.last_sample().downloaded_bytes != capture.downloaded_bytes
+            || stats.last_sample().uploaded_bytes != capture.uploaded_bytes
+            || stats.active_counter_ms() != capture.active_ms
             || (capture.needs_recheck && capture.verified.iter().all(|v| *v))
         {
             return Err(StoreFailure::InvalidPlan);
@@ -138,7 +148,7 @@ impl Checkpoint {
             serial,
             selection,
             capture: Arc::new(capture),
-            stats,
+            baseline,
         })
     }
     /// Monotonic sequence within this execution.
@@ -151,7 +161,7 @@ impl Checkpoint {
     }
     /// Original writer lifetime.
     pub fn binding(&self) -> Binding {
-        self.stats.last_sample().binding
+        self.stats().last_sample().binding
     }
     /// Exact confirmed layout and selected members.
     pub fn selection(&self) -> &Selection {
@@ -167,7 +177,12 @@ impl Checkpoint {
     }
     /// Cumulative traffic and the last observed binding baseline.
     pub fn stats(&self) -> &SharingStats {
-        &self.stats
+        self.baseline.stats()
+    }
+    /// Handoff evidence. A subsequent resume invalidates a drained sample
+    /// even before its reply has reached the store.
+    pub fn baseline(&self) -> &MeterBaseline {
+        &self.baseline
     }
     /// Whether repeating this observation would change any durable fact.
     pub fn matches(&self, selection: &Selection, capture: &Capture) -> bool {

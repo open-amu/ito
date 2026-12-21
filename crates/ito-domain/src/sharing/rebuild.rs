@@ -30,12 +30,14 @@ impl SharingStats {
     pub fn after_restore(&self) -> Self {
         let mut last = self.last.clone();
         last.monotonic_ms = 0;
-        Self::rebuild_restored(
+        let mut restored = Self::rebuild_restored(
             last,
             self.download.total(),
             self.upload.total(),
             self.active.total(),
-        )
+        );
+        restored.active_counter_ms = self.active_counter_ms;
+        restored
     }
 
     /// Whether host time was reset within this binding. All three totals
@@ -57,6 +59,7 @@ impl SharingStats {
             download: Measurement::LowerBound(downloaded_bytes),
             upload: Measurement::LowerBound(uploaded_bytes),
             active: Measurement::LowerBound(active_ms),
+            active_counter_ms: 0,
             origin: TimeOrigin::RestoredHost,
         }
     }
@@ -73,9 +76,7 @@ impl SharingStats {
     ) -> Result<Self, DomainError> {
         if last.binding.attempt.execution.generation.get() == 1 {
             let tick = last.monotonic_ms;
-            if active_ms > tick || (gaps.active && active_ms == tick) {
-                return Err(DomainError::InvalidSharingHistory);
-            }
+            check_active(tick, active_ms, gaps.active)?;
             check_counter(tick, downloaded_bytes, last.downloaded_bytes, gaps.download)?;
             check_counter(tick, uploaded_bytes, last.uploaded_bytes, gaps.upload)?;
         }
@@ -84,6 +85,7 @@ impl SharingStats {
             download: measurement(downloaded_bytes, gaps.download),
             upload: measurement(uploaded_bytes, gaps.upload),
             active: measurement(active_ms, gaps.active),
+            active_counter_ms: 0,
             origin: TimeOrigin::Binding,
         })
     }
@@ -95,6 +97,15 @@ fn measurement(total: u64, gap: bool) -> Measurement {
     } else {
         Measurement::Exact(total)
     }
+}
+
+// Even one reset consumes a tick that cannot be credited to a proven
+// interval. Apply this same limit before publishing and when decoding.
+pub(super) fn check_active(tick: u64, total: u64, gap: bool) -> Result<(), DomainError> {
+    if total > tick || (gap && total == tick) {
+        return Err(DomainError::InvalidSharingHistory);
+    }
+    Ok(())
 }
 
 fn check_counter(tick: u64, total: u64, last: u64, gap: bool) -> Result<(), DomainError> {

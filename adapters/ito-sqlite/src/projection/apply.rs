@@ -40,7 +40,7 @@ pub(super) fn effects(
             | Removal::Quarantine(_)
             | Removal::Reconcile(_),
         ) => Ok(()),
-        Write::Checkpoint(snapshot) => required(db.execute(
+        Write::Checkpoint(snapshot) | Write::Sharing(snapshot, _) => required(db.execute(
             "UPDATE tasks SET checkpoint_serial=?1 WHERE task_id=?2 AND coalesce(checkpoint_serial,0)+1=?1",
             [snapshot.serial().get(), next.execution().task.get()],
         )?),

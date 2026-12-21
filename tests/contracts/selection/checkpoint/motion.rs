@@ -2,7 +2,7 @@
 //! A sealed candidate still belongs to the same confirmed file group.
 
 use super::*;
-use ito_ports::session::DriverSession;
+use ito_ports::{checkpoint::MeterBaseline, session::DriverSession};
 
 #[test]
 fn a_lost_resume_reply_after_the_first_seal_cannot_strand_the_next_session() {
@@ -97,10 +97,18 @@ fn interrupted(pausing: bool) {
     let after = trial.snapshot();
     assert_eq!(after.desired(), before.desired());
     assert_eq!(after.execution().generation.get(), 3);
-    assert_eq!(
-        trial.host.store.candidates(trial.host.history, &after),
-        Ok(latest.clone())
-    );
+    let inherited = trial
+        .host
+        .store
+        .candidates(trial.host.history, &after)
+        .expect("original slot");
+    assert_eq!(inherited.serial(), latest.serial());
+    assert_eq!(inherited.binding(), latest.binding());
+    assert_eq!(inherited.verified(), latest.verified());
+    assert_eq!(inherited.selection(), latest.selection());
+    assert_eq!(inherited.stats(), latest.stats());
+    assert!(matches!(latest.baseline(), MeterBaseline::Drained(_)));
+    assert!(matches!(inherited.baseline(), MeterBaseline::Open(_)));
     let late = Report {
         action,
         outcome: Outcome::Applied,
@@ -111,4 +119,19 @@ fn interrupted(pausing: bool) {
     );
     assert_eq!(trial.snapshot(), after);
     assert_eq!(after.writers().binding_paused(third), Some(true));
+    let mut worker = trial.host.checkpoints(&fresh);
+    for _ in 0..8 {
+        if worker.recheck(third).expect("finish") {
+            break;
+        }
+    }
+    let next = trial
+        .host
+        .store
+        .checkpoint(trial.host.history, &trial.snapshot())
+        .expect("readback")
+        .expect("replacement");
+    assert_eq!(next.stats().ratio(), None);
+    assert!(next.stats().gaps().download && next.stats().gaps().upload);
+    assert!(matches!(next.baseline(), MeterBaseline::Drained(_)));
 }

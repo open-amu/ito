@@ -147,3 +147,47 @@ fn a_new_selection_never_falls_back_to_an_older_layout_even_if_every_piece_match
     f.choice = earlier;
     assert_eq!(f.load().expect("old selection only"), f.snapshot(1));
 }
+
+#[test]
+fn a_malformed_active_meter_preserves_the_older_slot_and_never_becomes_zero() {
+    for length in [0, 1, 7, 8, 9] {
+        let f = Fixture::new();
+        f.save(1).expect("zero active time");
+        f.save(2).expect("successor");
+        let absent: bool =
+            f.db.query_row(
+                "SELECT active_counter IS NULL FROM checkpoints WHERE serial=2",
+                [],
+                |row| row.get(0),
+            )
+            .expect("canonical zero");
+        assert!(absent);
+        assert_eq!(f.load().expect("zero meter").stats().active_counter_ms(), 0);
+        // Simulate storage damage, including a noncanonical eight-byte zero.
+        f.db.execute_batch("PRAGMA ignore_check_constraints=ON")
+            .expect("inject damage");
+        f.db.execute(
+            "UPDATE checkpoints SET active_counter=zeroblob(?1) WHERE serial=2",
+            [length],
+        )
+        .expect("damage latest");
+        f.db.execute_batch("PRAGMA ignore_check_constraints=OFF")
+            .expect("restore constraints");
+        assert_eq!(f.load().expect("fallback"), f.snapshot(1));
+        f.save(3).expect("replace damaged slot");
+        assert_eq!(f.count(), 2);
+        assert_eq!(f.load().expect("replacement"), f.snapshot(3));
+        f.db.execute(
+            "UPDATE checkpoints SET active_counter=x'0000000000000001' WHERE serial=3",
+            [],
+        )
+        .expect("damage replacement");
+        assert_eq!(f.load().expect("retained predecessor"), f.snapshot(1));
+        f.db.execute(
+            "UPDATE checkpoints SET active_counter=x'0000000000000001'",
+            [],
+        )
+        .expect("change bound meters");
+        assert!(matches!(f.load(), Err(StoreError::Corrupt)));
+    }
+}

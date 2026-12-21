@@ -14,6 +14,18 @@ pub(super) enum Mode {
     Running,
 }
 
+impl Mode {
+    // Upload buffers may remain queued for the entire transfer. Only
+    // paused or offline observations can require a fully idle picker.
+    fn ready(self, snapshot: &TorrentLayout) -> bool {
+        match self {
+            Self::Paused => snapshot.idle && snapshot.paused,
+            Self::Observe => snapshot.idle || (snapshot.transferring && !snapshot.paused),
+            Self::Running => !snapshot.paused,
+        }
+    }
+}
+
 impl<W: ManagedWrite> Libtorrent<W> {
     pub(super) fn sample(
         &self,
@@ -59,7 +71,7 @@ impl<W: ManagedWrite> Live<W> {
         if mode == Mode::Running && before.paused {
             return Err(StoreFailure::StalePlan);
         }
-        if mode != Mode::Running && !before.idle {
+        if !mode.ready(&before) {
             return Err(StoreFailure::Busy);
         }
         if mode != Mode::Observe {
@@ -72,17 +84,20 @@ impl<W: ManagedWrite> Live<W> {
         // Observe without servicing more writes across the flush fence.
         let after = self.observe().map_err(failure)?;
         if !self.matches(&after)
-            || (mode != Mode::Running && !after.idle)
+            || !mode.ready(&after)
             || before.paused != after.paused
             || before.loss_epoch != after.loss_epoch
             || before.needs_recheck != after.needs_recheck
         {
             return Err(StoreFailure::Busy);
         }
+        let (uploaded_bytes, active_ms) = self.sharing_counters()?;
         Ok(Capture {
             format: PIECE_FORMAT.clone(),
             verified,
             downloaded_bytes: after.payload_bytes,
+            uploaded_bytes,
+            active_ms,
             needs_recheck: after.needs_recheck,
         })
     }

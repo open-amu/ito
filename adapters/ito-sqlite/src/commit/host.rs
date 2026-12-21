@@ -125,6 +125,11 @@ pub(crate) fn checkpoint(db: &Connection, plan: &CommitPlan) -> Result<()> {
     CheckedWrite::new(plan, WriteAuthority::Checkpoint)?.record(db)
 }
 
+/// A policy change or upload setting and its issuing serial are inseparable.
+pub(crate) fn sharing(db: &Connection, plan: &CommitPlan) -> Result<()> {
+    CheckedWrite::new(plan, WriteAuthority::Sharing)?.record(db)
+}
+
 /// The store already holds a fresh write lease and the original payload pins.
 pub(crate) fn restart(db: &Connection, plan: &CommitPlan) -> Result<()> {
     CheckedWrite::new(plan, WriteAuthority::Restart)?.record(db)

@@ -48,7 +48,7 @@ impl Scheduler {
         binding: Binding,
         clock: &dyn MonotonicClock,
         defer: impl FnOnce(Duration) -> T,
-        capture: impl FnOnce() -> Result<T, WorkerError>,
+        capture: impl FnOnce() -> Result<Option<T>, WorkerError>,
     ) -> Result<T, WorkerError> {
         if self.ledger()?.sealed {
             return Err(StoreFailure::Closed.into());
@@ -82,12 +82,13 @@ impl Scheduler {
         // A lost acknowledgement may already have appended WAL frames.
         // Resolve it by reading the committed record on the next due turn.
         let delay = match &result {
-            Ok(_) | Err(WorkerError::Storage(StoreFailure::OutcomeUnknown)) => {
+            Ok(Some(_)) | Err(WorkerError::Storage(StoreFailure::OutcomeUnknown)) => {
                 Duration::from_secs(30)
             }
-            Err(_) => Duration::from_secs(1),
+            // Contention before driver admission has no commit to reconcile.
+            Ok(None) | Err(_) => Duration::from_secs(1),
         };
         turn.next = clock.elapsed().max(now).saturating_add(delay);
-        result
+        result.map(|captured| captured.unwrap_or_else(|| defer(delay)))
     }
 }

@@ -3,6 +3,7 @@
 #pragma once
 
 #include "observations.hpp"
+#include "../disk/upload.hpp"
 #include "source.hpp"
 #include "recheck.hpp"
 #include "restart.hpp"
@@ -32,10 +33,13 @@ class Owner {
     }
 
     bool readback(Priorities& actual);
+    void revoke();
 
 public:
     explicit Owner(uint32_t limit, uint16_t port = 0)
-        : network_(port), backend_(network_.settings(disk_, limit))
+        : Owner(limit, Loopback(port)) {}
+    Owner(uint32_t limit, Loopback network)
+        : network_(std::move(network)), backend_(network_.settings(disk_, limit))
     {
         network_.restrict_ports(backend_);
     }
@@ -47,10 +51,14 @@ public:
         if (failed_ || disk_.failed()) return ITO_LT_FAILED;
         try {
             auto const result = operation(*this);
-            if (result == ITO_LT_FAILED) failed_ = true;
+            if (result == ITO_LT_FAILED) {
+                disk_.upload().revoke();
+                failed_ = true;
+            }
             return result;
         } catch (...) {
             // A mutator may already have reached the network thread.
+            disk_.upload().revoke();
             failed_ = true;
             return ITO_LT_FAILED;
         }
@@ -112,6 +120,7 @@ public:
         if (observations_.incomplete() || (source_.known() && !ready())) return ITO_LT_BUSY;
         bool const resume = motion_.paused() && !paused;
         if (resume && (ingest_.pending() || selection_.pending())) return ITO_LT_BUSY;
+        if (paused) disk_.upload().revoke();
         auto const result = motion_.request(source_.handle(), paused);
         if (paused && result == ITO_LT_OK) observations_.reads().cancel(source_.handle());
         if (resume && result == ITO_LT_OK) {
@@ -132,18 +141,9 @@ public:
         return ITO_LT_OK;
     }
 
-    uint32_t reset()
-    {
-        if (!source_.known() || !selection_.confirmed()) return ITO_LT_INVALID;
-        if (!motion_.paused() || !idle()) return ITO_LT_BUSY;
-        auto const result = recheck_.reset(source_.handle(), disk_, network_, selection_, ingest_,
-                                           source_.metadata().num_pieces(), observations_.health());
-        if (result == ITO_LT_OK) {
-            restart_.finish();
-            checked_ = false;
-        }
-        return result;
-    }
+    uint32_t reset();
+    uint32_t swarm(ito_lt_swarm& observation);
+    uint32_t set_upload(bool enabled);
 
     enum class Ingress { offline, retained, restart };
     uint32_t piece(Ingress ingress, uint32_t index, uint8_t const* data, uint32_t length);
@@ -155,7 +155,8 @@ public:
         if (!source_.contains(index)) return ITO_LT_INVALID;
         if (!ready()) return ITO_LT_BUSY;
         auto const piece = lt::piece_index_t{static_cast<int>(index)};
-        have = !observations_.health().suspect(piece) && source_.handle().have_piece(piece);
+        have = !observations_.health().suspect(piece) && source_.handle().have_piece(piece)
+            && disk_.upload().status().suspect != static_cast<int>(piece);
         return ITO_LT_OK;
     }
 

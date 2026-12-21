@@ -45,7 +45,8 @@ fn handoff(format: &str, expected: &[u32]) {
     assert_eq!(sealed.stats().last_sample().binding, fresh);
     assert_eq!(sealed.stats().last_sample().downloaded_bytes, 0);
     assert_eq!(sealed.stats().downloaded_bytes(), 5);
-    assert!(!sealed.stats().is_complete());
+    assert_eq!(sealed.stats().ratio(), Some((0, 5)));
+    assert!(sealed.stats().is_complete());
     assert_eq!(
         sealed.verified(),
         [

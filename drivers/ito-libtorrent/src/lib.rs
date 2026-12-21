@@ -6,4 +6,6 @@ mod backend;
 mod disk;
 
 #[cfg(feature = "native")]
-pub use backend::{DriverError, Libtorrent, LoopbackPeer, Observation, PieceState};
+pub use backend::{DriverError, Libtorrent, LoopbackPeer, LoopbackSwarm, Observation, PieceState};
+#[cfg(feature = "native")]
+pub use ito_lt_sys::SwarmStatus;

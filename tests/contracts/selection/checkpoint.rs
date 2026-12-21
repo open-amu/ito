@@ -20,6 +20,8 @@ mod picker;
 mod progress;
 #[path = "checkpoint/restart.rs"]
 mod restart;
+#[path = "checkpoint/sharing.rs"]
+mod sharing;
 #[path = "checkpoint/shutdown.rs"]
 mod shutdown;
 use ito_domain::{DomainError, InstanceEpoch, InstanceId, Session};
@@ -179,8 +181,13 @@ fn stale_foreign_or_missing_sessions_leave_the_same_claim_receipt_and_id_availab
 
 #[test]
 fn a_surveyed_writer_can_seal_new_evidence_without_reusing_a_backup_as_restart_authority() {
+    use ito_domain::{SharingGoal, SharingPolicy};
     use ito_ports::recovery::{LiveWriter, ProfileInventory, RecoveryStore};
     let mut t = installed();
+    t.host
+        .checkpoints(&Observer::new(&t))
+        .configure_sharing(t.binding, SharingPolicy::Always(SharingGoal::CONTINUOUS))
+        .expect("old policy");
     pause(&t);
     assert_eq!(
         t.host.controls(&t.driver).drive(t.binding),
@@ -243,6 +250,10 @@ fn a_surveyed_writer_can_seal_new_evidence_without_reusing_a_backup_as_restart_a
         .expect("new pause");
     assert_eq!(controls.drive(t.binding), Ok(Progress::Applied));
     assert_eq!(t.host.store.checkpoint(history, &t.snapshot()), Ok(None));
+    assert_eq!(
+        worker.sharing_policy(t.binding),
+        Ok(SharingPolicy::Disabled)
+    );
     let fresh = worker.capture(t.binding).expect("new flush");
     assert_eq!(fresh.serial().get(), old.serial().get() + 1);
     assert_eq!(

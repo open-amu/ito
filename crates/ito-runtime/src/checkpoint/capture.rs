@@ -3,7 +3,7 @@
 
 use super::{
     Checkpoint, CheckpointDriver, CheckpointStore, Checkpoints, DriverResolver, DriverSession,
-    WorkerError,
+    Permit, StoreFailure, Task, WorkerError,
 };
 use crate::routing::resolve;
 use ito_domain::{Binding, Desired, DomainError};
@@ -31,28 +31,64 @@ impl<S: CheckpointStore, R: DriverResolver<Driver: CheckpointDriver> + ?Sized>
 {
     /// Flush an observed user pause. A lost commit is safe to retry on
     /// the same binding. Finish [Self::recheck] on a replacement first.
+    /// Retry Busy after a competing sharing or control turn ends.
     pub fn capture(&self, binding: Binding) -> Result<Checkpoint, WorkerError> {
-        self.refresh(binding, Fence::UserPause)
+        self.flush(binding, Fence::UserPause)
     }
 
     /// Coalesce timer ticks and progress signals for this binding across
     /// the profile. Sample immediately, then at most once per 30 seconds.
-    /// On failure back off at least one second and inspect again.
+    /// A competing control or sharing turn defers the sample for one
+    /// second. On failure back off at least one second and inspect again.
     pub fn periodic(&self, binding: Binding) -> Result<Periodic, WorkerError> {
         self.scheduler
             .periodic(binding, self.clock, Periodic::Deferred, || {
-                self.refresh(binding, Fence::Running)
-                    .map(Periodic::Captured)
+                let mut permit = self.scheduler.ordinary(size_of::<Task>())?;
+                let mut turn = match permit.binding_turn(binding) {
+                    Ok(turn) => turn,
+                    Err(StoreFailure::Busy) => return Ok(None),
+                    Err(error) => return Err(error.into()),
+                };
+                let saved = self.refresh(turn.permit(), binding, Fence::Running)?;
+                Ok(Some(Periodic::Captured(saved)))
             })
     }
 
     /// A host halt needs its own physical pause fence, never a fabricated
     /// user command or a periodic sample from before shutdown.
     pub(crate) fn final_capture(&self, binding: Binding) -> Result<Checkpoint, WorkerError> {
-        self.refresh(binding, Fence::Shutdown)
+        self.flush(binding, Fence::Shutdown)
     }
 
-    fn refresh(&self, binding: Binding, fence: Fence) -> Result<Checkpoint, WorkerError> {
+    fn flush(&self, binding: Binding, fence: Fence) -> Result<Checkpoint, WorkerError> {
+        let mut permit = self.scheduler.ordinary(size_of::<Task>())?;
+        let mut turn = permit.binding_turn(binding)?;
+        self.refresh(turn.permit(), binding, fence)
+    }
+
+    // Only handoff may reinterpret an incompatible historical layout by
+    // scanning every selected piece. A live picker cannot change dialect.
+    pub(super) fn compatible(
+        &self,
+        driver: &R::Driver,
+        task: &Task,
+    ) -> Result<Option<Checkpoint>, WorkerError> {
+        let previous = self.store.checkpoint(self.history, task)?;
+        if previous
+            .as_ref()
+            .is_some_and(|saved| saved.format() != driver.format())
+        {
+            return Err(WorkerError::IncompatibleCheckpoint(driver.session()));
+        }
+        Ok(previous)
+    }
+
+    fn refresh(
+        &self,
+        permit: &mut Permit,
+        binding: Binding,
+        fence: Fence,
+    ) -> Result<Checkpoint, WorkerError> {
         let task = self.task(binding.attempt.execution.task)?;
         if task.rechecking() && task.writers().contains(binding) {
             return Err(WorkerError::CheckpointRecheckRequired(binding));
@@ -68,23 +104,20 @@ impl<S: CheckpointStore, R: DriverResolver<Driver: CheckpointDriver> + ?Sized>
         if !ready {
             return Err(PlanError::Domain(DomainError::NotReady).into());
         }
-        let (permit, choice) = self.selection(&task, binding, fence == Fence::UserPause)?;
+        let choice = self.load_selection(permit, &task, binding, fence == Fence::UserPause)?;
         let _turn = permit.driver_turn(task.execution().session.instance)?;
         let driver = resolve(self.drivers, task.execution().session)?;
-        let previous = self.store.checkpoint(self.history, &task)?;
-        if previous
-            .as_ref()
-            .is_some_and(|saved| saved.format() != driver.format())
-        {
-            return Err(WorkerError::IncompatibleCheckpoint(driver.session()));
-        }
+        let previous = self.compatible(driver, &task)?;
         self.seal(
             driver,
             &task,
             binding,
             choice,
             previous.as_ref(),
-            fence == Fence::Running,
+            match fence {
+                Fence::Running => super::Flush::Running,
+                Fence::UserPause | Fence::Shutdown => super::Flush::Drained,
+            },
         )
     }
 }

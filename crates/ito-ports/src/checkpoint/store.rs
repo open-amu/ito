@@ -1,14 +1,14 @@
 //! Restart requires a pinned file group and its exact historical evidence.
 //! Budget discovery alone never grants access to either.
 
-use super::Checkpoint;
+use super::{Checkpoint, MeterBaseline};
 use crate::{
     control::SelectionControlStore,
     files::{FileStore, Manifest, Payload, PayloadLease, PayloadRoot, WriteLease},
     store::{CommitPlan, History, StoreFailure},
 };
 use alloc::vec::Vec;
-use ito_domain::{ExecutionId, Selection, SharingStats, Task};
+use ito_domain::{ExecutionId, Selection, Task};
 
 /// Immutable dimensions for reserving layout space before materializing
 /// either the current file group or its inherited predecessor.
@@ -63,9 +63,13 @@ pub trait CheckpointStore: FileStore + SelectionControlStore {
     }
     /// Recover only the counter baseline across selection changes. A new
     /// execution without a sample inherits the original binding's totals.
-    /// Apply [SharingStats::restart_with_gap] before crediting new deltas.
-    fn baseline(&self, history: History, task: &Task)
-    -> Result<Option<SharingStats>, StoreFailure>;
+    /// Only the latest intact sample may carry a drained fence, and only
+    /// until the original binding acquires a new resume send right.
+    fn baseline(
+        &self,
+        history: History,
+        task: &Task,
+    ) -> Result<Option<MeterBaseline>, StoreFailure>;
     /// Original snapshot linked by the restart. This never authorizes transfer.
     fn candidates(&self, history: History, task: &Task) -> Result<Checkpoint, StoreFailure>;
     /// Compare all active facts and persist the checkpoint with its event.

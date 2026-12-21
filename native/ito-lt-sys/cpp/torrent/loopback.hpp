@@ -1,9 +1,10 @@
-// Start with all networking denied. The optional controlled source grants
-// exactly one outbound TCP endpoint and a separate, revocable payload gate.
+// Both modes have an explicit allowlist of loopback endpoints. Only an
+// encrypted swarm grants a listener and an independent upload budget.
 #pragma once
 
 #include "../session/offline.hpp"
 #include "../disk/disk.hpp"
+#include <libtorrent/add_torrent_params.hpp>
 #include <libtorrent/extensions/ut_metadata.hpp>
 #include <libtorrent/torrent_status.hpp>
 
@@ -12,13 +13,31 @@ namespace ito::native::torrent {
 class Loopback {
     enum class Gate { closed, open, surveying };
     Gate gate_ = Gate::closed;
-    uint16_t const port_;
+    std::vector<uint16_t> seeds_;
+    int download_limit_ = 0;
+    int upload_limit_ = 0;
+    uint64_t sent_ = 0;
+    uint64_t uploading_ = 0;
     uint64_t completed_ = 0;
     uint64_t current_ = 0;
 
 public:
-    explicit Loopback(uint16_t port) : port_(port) {}
-    bool enabled() const { return port_ != 0; }
+    explicit Loopback(uint16_t port) { if (port) seeds_.push_back(port); }
+    Loopback(std::vector<uint16_t> seeds, int down, int up)
+        : seeds_(std::move(seeds)), download_limit_(down), upload_limit_(up) {}
+    bool enabled() const { return !seeds_.empty(); }
+    bool swarm() const { return upload_limit_ != 0; }
+    uint64_t uploaded() const { return sent_ + uploading_; }
+
+    void configure(lt::add_torrent_params& params) const
+    {
+        if (!swarm()) return;
+        // The tagged disk path, not an unconditional extension, owns
+        // upload admission. No default plugins, trackers or web seeds.
+        params.extensions.clear();
+        params.download_limit = download_limit_;
+        params.upload_limit = upload_limit_;
+    }
     bool granted() const { return gate_ != Gate::closed; }
     bool open() const { return gate_ == Gate::open; }
     uint64_t payload() const { return completed_ + current_; }
@@ -31,8 +50,20 @@ public:
         params.settings.set_int(sp::allowed_fast_set_size, 0);
         params.settings.set_int(sp::alert_mask, cat::error | cat::storage | cat::status);
         if (enabled()) {
-            // Keep listen_interfaces empty. No UDP sockets, discovery,
-            // inbound TCP, trackers or default extensions are required.
+            // Metadata peers are never allowed to expand the allowlist.
+            auto const policy = swarm() ? sp::pe_forced : sp::pe_disabled;
+            params.settings.set_int(sp::in_enc_policy, policy);
+            params.settings.set_int(sp::out_enc_policy, policy);
+            if (swarm()) {
+                params.settings.set_int(sp::allowed_enc_level, sp::pe_rc4);
+                params.settings.set_str(sp::listen_interfaces, "127.0.0.1:0");
+                params.settings.set_bool(sp::enable_incoming_tcp, true);
+                params.settings.set_bool(sp::allow_multiple_connections_per_ip, true);
+                params.settings.set_int(sp::connections_limit, 16);
+                params.settings.set_int(sp::max_allowed_in_request_queue, ITO_LT_UPLOAD_JOBS);
+                params.settings.set_int(sp::send_buffer_watermark, 2 * ITO_LT_BLOCK);
+                params.settings.set_int(sp::send_buffer_low_watermark, ITO_LT_BLOCK);
+            }
             auto const local = lt::make_address("127.0.0.1");
             params.ip_filter.add_rule(local, local, 0);
             params.settings.set_str(sp::outgoing_interfaces, "127.0.0.1");
@@ -48,18 +79,33 @@ public:
         return params;
     }
 
+    lt::port_filter permitted_ports() const
+    {
+        lt::port_filter ports;
+        ports.add_rule(0, UINT16_MAX, lt::port_filter::blocked);
+        for (auto port : seeds_) ports.add_rule(port, port, 0);
+        return ports;
+    }
+
     void restrict_ports(lt::session& backend) const
     {
         if (!enabled()) return;
-        lt::port_filter ports;
-        ports.add_rule(0, UINT16_MAX, lt::port_filter::blocked);
-        ports.add_rule(port_, port_, 0);
-        backend.set_port_filter(ports);
+        if (swarm()) {
+            // Use the ordinary global class, not the privileged local
+            // peer class. Per-torrent limits apply in addition to this.
+            lt::ip_filter classes;
+            auto const local = lt::make_address("127.0.0.1");
+            classes.add_rule(local, local, 1u << static_cast<uint32_t>(lt::session::global_peer_class_id));
+            backend.set_peer_class_filter(classes);
+        }
+        backend.set_port_filter(permitted_ports());
     }
 
     void connect(lt::torrent_handle const& handle) const
     {
-        if (enabled()) handle.connect_peer({lt::make_address("127.0.0.1"), port_});
+        auto const flags = swarm() && handle.info_hashes().has_v2()
+            ? lt::pex_encryption | lt::pex_lt_v2 : lt::pex_encryption;
+        for (auto port : seeds_) handle.connect_peer({lt::make_address("127.0.0.1"), port}, {}, flags);
     }
 
     bool observe(lt::torrent_status const& status)
@@ -69,6 +115,11 @@ public:
         auto const sample = static_cast<uint64_t>(status.total_payload_download);
         if (sample < current_ || sample > UINT64_MAX - completed_
             || (!granted() && sample != current_)) return false;
+        if (status.total_payload_upload < 0) return false;
+        auto const uploaded = static_cast<uint64_t>(status.total_payload_upload);
+        if (uploaded < uploading_ || uploaded > UINT64_MAX - sent_ || (!swarm() && uploaded))
+            return false;
+        uploading_ = uploaded;
         current_ = sample;
         return true;
     }
@@ -103,6 +154,8 @@ public:
     // A completed pause already fenced the final sample of this interval.
     void resume(lt::torrent_handle const& handle)
     {
+        sent_ += uploading_;
+        uploading_ = 0;
         completed_ += current_;
         current_ = 0;
         if (gate_ == Gate::surveying) start(handle);

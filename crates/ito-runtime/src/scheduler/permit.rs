@@ -2,7 +2,7 @@
 //! A borrowed drain slot cannot outlive the request holding it.
 
 use super::{Lane, Scheduler, control::selection_dispatch_bytes};
-use ito_domain::InstanceId;
+use ito_domain::{Binding, InstanceId};
 use ito_ports::{files::SelectionAdmission, store::StoreFailure};
 use std::sync::{
     PoisonError,
@@ -44,6 +44,27 @@ impl Permit {
             .compare_exchange(false, true, Ordering::Acquire, Ordering::Relaxed)
             .map_err(|_| StoreFailure::Busy)?;
         Ok(DrainSlot(active))
+    }
+
+    // Share, control and checkpoint changes must not overtake each
+    // other. Keep only the binding identity across calls, never a mutex.
+    pub(crate) fn binding_turn(
+        &mut self,
+        binding: Binding,
+    ) -> Result<BindingTurn<'_>, StoreFailure> {
+        let mut ledger = self.scheduler.ledger()?;
+        if ledger.sealed {
+            return Err(StoreFailure::Closed);
+        }
+        if ledger.sending.contains(&binding) || ledger.sending.len() >= ledger.used().messages {
+            return Err(StoreFailure::Busy);
+        }
+        ledger.sending.push(binding);
+        drop(ledger);
+        Ok(BindingTurn {
+            permit: self,
+            binding,
+        })
     }
 
     pub(crate) fn driver_turn(&self, instance: InstanceId) -> Result<DriverTurn<'_>, StoreFailure> {
@@ -113,6 +134,38 @@ impl Drop for Permit {
         ledger.release(self.lane, self.bytes, self.instance);
         if ledger.sealed && ledger.used().messages == 0 {
             shared.drained.notify_all();
+        }
+    }
+}
+
+/// One exclusive sender on the admitted binding, bounded by live requests.
+/// Drop releases the identity on success, cancellation or failure. Read-only
+/// control inspection and unrelated bindings retain their own budgets.
+#[must_use = "keep the binding reserved through the send"]
+pub(crate) struct BindingTurn<'a> {
+    permit: &'a mut Permit,
+    binding: Binding,
+}
+
+impl BindingTurn<'_> {
+    // Reserve before reading the task, then charge this same message
+    // for the actual selection. No second queue entry is required.
+    pub(crate) fn permit(&mut self) -> &mut Permit {
+        self.permit
+    }
+}
+
+impl Drop for BindingTurn<'_> {
+    fn drop(&mut self) {
+        let mut ledger = self
+            .permit
+            .scheduler
+            .0
+            .ledger
+            .lock()
+            .unwrap_or_else(PoisonError::into_inner);
+        if let Some(index) = ledger.sending.iter().position(|key| *key == self.binding) {
+            ledger.sending.swap_remove(index);
         }
     }
 }

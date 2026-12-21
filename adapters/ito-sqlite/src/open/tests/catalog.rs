@@ -68,6 +68,10 @@ fn historical_references_require_objects_from_their_own_version() -> Result<()> 
             fixtures::v8_rechecking(&root.join("v8"))?,
             "DROP TRIGGER check_restart",
         ),
+        (
+            fixtures::v9_completed(&root.join("v9"))?,
+            "DROP VIEW restart_sources",
+        ),
     ] {
         let schema_version = schema::read_version(&db, false)?;
         schema::check_objects(&db, schema_version)?;

@@ -90,3 +90,43 @@ fn the_first_format_binds_the_exact_layout_group_and_counters_in_big_endian_orde
         "3B5E29B94B9F790061F773160E67E8FF20798189A361AE92B7EA096F393A5BB0"
     );
 }
+
+#[test]
+fn the_active_meter_roundtrips_unsigned_values_and_cannot_be_cleared_to_fake_an_old_slot() {
+    let f = Fixture::new();
+    let initial = SharingSample {
+        binding: binding(),
+        monotonic_ms: 0,
+        downloaded_bytes: 0,
+        uploaded_bytes: 0,
+    };
+    let progressed = SharingSample {
+        binding: binding(),
+        monotonic_ms: u64::MAX,
+        downloaded_bytes: 1,
+        uploaded_bytes: u64::MAX,
+    };
+    let stats = SharingStats::new(initial)
+        .observe_meter(progressed, u64::MAX)
+        .expect("all ticks");
+    let saved = Checkpoint::new(
+        CheckpointSerial::new(1).expect("first"),
+        binding(),
+        f.choice.clone(),
+        Capture {
+            format: f.format.clone(),
+            verified: vec![true, false],
+            downloaded_bytes: 1,
+            uploaded_bytes: u64::MAX,
+            active_ms: u64::MAX,
+            needs_recheck: false,
+        },
+        ito_ports::checkpoint::MeterBaseline::Open(stats),
+    )
+    .expect("coherent");
+    save(&f.db, f.history, f.download, &saved, &f.base, &f.payloads).expect("save");
+    assert_eq!(f.load().expect("round trip"), saved);
+    f.db.execute("UPDATE checkpoints SET active_counter=NULL", [])
+        .expect("lost meter");
+    assert!(matches!(f.load(), Err(StoreError::Corrupt)));
+}

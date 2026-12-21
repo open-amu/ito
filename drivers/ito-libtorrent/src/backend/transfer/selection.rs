@@ -48,6 +48,7 @@ impl<P: ManagedPayload> Change<P> {
         &mut self,
         live: &mut Live<W>,
     ) -> Result<Step> {
+        live.revoke_sharing()?;
         live.cancel_reads()?;
         let (snapshot, progress) = live.service_page()?;
         if !snapshot.checked {
