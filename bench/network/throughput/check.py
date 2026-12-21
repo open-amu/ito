@@ -5,6 +5,7 @@ a fresh filesystem, full v1 picker and exactly one already connected peer.
 The no-pump control uses pipe barriers and contributes no timed samples.
 """
 
+import argparse
 import hashlib
 import json
 import os
@@ -20,6 +21,8 @@ from peer import Peer, ProtocolError, require
 MIB = 1 << 20
 LENGTH = 64 * MIB
 ROUNDS = 3
+RATE = 512 * MIB
+SOURCE_LIMITS = {"uncapped": (0, 0), "upload-only": (RATE, 0), "bidirectional": (RATE, RATE)}
 # Both piece lengths use precisely the same payload.
 FIXTURE = "c5e19be61c942bcfb84436bbf6875e89a99033d2f82cd8bc9db23a441355ded8"
 
@@ -46,15 +49,31 @@ def compare(root: Path, managed: bool):
             require(not actual.read(1), "unexpected extra bytes")
 
 
-def sample(width: int, mode: str, root: Path) -> dict:
-    require(width in (MIB, 4 * MIB) and mode in ("managed", "bare", "unserviced"),
-            "unknown workload")
+def verify_source(fields: list[str], quota: str):
+    sent, reverse, upload, download = map(int, fields)
+    require((sent, reverse) == (LENGTH, 0), "source counters differ")
+    require((upload, download) == SOURCE_LIMITS[quota], "incorrect source limits")
+    return dict(source_upload_limit_bytes_s=upload, source_download_limit_bytes_s=download,
+                source_reverse_bytes=reverse)
+
+
+def timings(phase: str, fields: list[str]) -> dict:
+    # An initial block can precede a quota stall. Retain both diagnostics,
+    # but never subtract either one from the elapsed time for goodput.
+    received, elapsed, first, four = map(int, fields)
+    require(received == LENGTH and 0 < first <= four <= elapsed, "incomplete transfer")
+    return {phase + "_us": elapsed, phase + "_first_payload_us": first, phase + "_four_mib_us": four}
+
+
+def sample(width: int, mode: str, root: Path, quota: str) -> dict:
+    require(width in (MIB, 4 * MIB) and mode in ("managed", "bare", "unserviced")
+            and quota in SOURCE_LIMITS, "unknown workload")
     native = Path(os.environ["ITO_LT_SEED"]).resolve(strict=True)
     managed = mode != "bare"
     hold = mode == "unserviced"
     command = [os.environ["ITO_LT_BENCH"]] if managed else [native, "bare"]
-    record = {"mode": mode, "piece_bytes": width, "bytes": LENGTH}
-    with Peer(root / "source", native, "source", str(width)) as seed:
+    record = {"mode": mode, "piece_bytes": width, "bytes": LENGTH, "source_quota": quota}
+    with Peer(root / "source", native, "source", str(width), quota) as seed:
         port, magnet = seed.expect("source", 2)
         with Peer(root / "candidate", *command, str(width), port, magnet) as peer:
             [listener] = peer.expect("ready", 1)
@@ -71,11 +90,10 @@ def sample(width: int, mode: str, root: Path) -> dict:
                 record.update(offered_bytes=int(sent), verified_without_pump=int(verified))
                 peer.send("pump")
 
-            received, elapsed, first, *turns = peer.expect("received", 4 if managed else 3)
-            require(int(received) == LENGTH and 0 < int(first) <= int(elapsed),
-                    "incomplete download")
+            report = peer.expect("received", 5 if managed else 4)
+            download = timings("download", report[:4])
             seed.send("finish")
-            require(seed.expect("sent", 1) == [received], "source counters differ")
+            record.update(verify_source(seed.expect("sent", 4), quota))
             seed.finish()
             if managed:
                 peer.send("seed")
@@ -90,26 +108,27 @@ def sample(width: int, mode: str, root: Path) -> dict:
                     require(0 < int(pending) <= 32, "no pending upload")
                     record.update(queued_without_pump=int(pending))
                     peer.send("pump")
-                uploaded, duration, delay = sink.expect("received", 3)
-                require(int(uploaded) == LENGTH and 0 < int(delay) <= int(duration),
-                        "incomplete upload")
+                upload = timings("seed", sink.expect("received", 4))
                 sink.finish()
 
             peer.send("finish")
             counter, *calls = peer.expect("sent", 2 if managed else 1)
-            require(counter == uploaded, "sender counters differ")
+            require(int(counter) == LENGTH, "sender counters differ")
             peer.finish()
             if not hold:
-                record.update(download_us=int(elapsed), seed_us=int(duration),
-                              download_first_payload_us=int(first), seed_first_payload_us=int(delay))
+                record.update(download)
+                record.update(upload)
                 if managed:
-                    require(int(turns[0]) and int(calls[0]), "missing pump count")
-                    record.update(download_pumps=int(turns[0]), seed_pumps=int(calls[0]))
+                    require(int(report[4]) and int(calls[0]), "missing pump count")
+                    record.update(download_pumps=int(report[4]), seed_pumps=int(calls[0]))
     compare(root, managed)
     return record
 
 
 def summary(samples, phase):
+    groups = {(row["piece_bytes"], row["source_quota"]) for row in samples
+              if row["mode"] in ("bare", "managed")}
+    require(len(groups) == 1, "inconsistent comparison")
     report = {"phase": phase}
     for mode in ("bare", "managed"):
         rates = [row["bytes"] * 1e6 / MIB / row[phase + "_us"]
@@ -123,7 +142,12 @@ def summary(samples, phase):
 
 
 def run():
-    print(json.dumps(dict(platform=sys.platform, arch=platform.machine(), cap_mib_s=512,
+    parser = argparse.ArgumentParser(description=__doc__, allow_abbrev=False)
+    parser.add_argument("--source-quota", choices=SOURCE_LIMITS, default="uncapped")
+    quota = parser.parse_args().source_quota
+    print(json.dumps(dict(platform=sys.platform, arch=platform.machine(),
+                          candidate_cap_mib_s=RATE // MIB, source_quota=quota,
+                          connections_limit=16, connections_slack=0, receive_buffer_kib=512,
                           sha256=FIXTURE, protocol="v1/TCP/pe_forced")), flush=True)
     for width in (MIB, 4 * MIB):
         samples = []
@@ -134,16 +158,17 @@ def run():
             for mode in modes:
                 with tempfile.TemporaryDirectory(prefix="ito-throughput-") as directory:
                     try:
-                        measurement = sample(width, mode, Path(directory))
+                        measurement = sample(width, mode, Path(directory), quota)
                     except Exception:
                         print(json.dumps(dict(failed=True, trial=trial, mode=mode,
-                                              piece_bytes=width)), flush=True)
+                                              piece_bytes=width, source_quota=quota)), flush=True)
                         raise
                 print(json.dumps(dict(measurement, trial=trial)), flush=True)
                 if trial:
                     samples.append(measurement)
         for phase in ("download", "seed"):
-            print(json.dumps(dict(summary(samples, phase), piece_bytes=width)), flush=True)
+            print(json.dumps(dict(summary(samples, phase), piece_bytes=width,
+                                  source_quota=quota)), flush=True)
 
 
 if __name__ == "__main__":

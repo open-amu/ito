@@ -1,6 +1,7 @@
 // A single encrypted connection delivers metadata first. Both receiver
 // clocks start on the payload grant and stop on verified possession.
 #include "../fixture/network.hpp"
+#include "limits.hpp"
 #include "sample.hpp"
 #include <libtorrent/add_torrent_params.hpp>
 #include <libtorrent/alert_types.hpp>
@@ -36,7 +37,9 @@ lt::session_params settings(bool seed)
     cfg.set_int(sp::out_enc_policy, sp::pe_forced);
     cfg.set_int(sp::allowed_enc_level, sp::pe_rc4);
     cfg.set_int(sp::allowed_fast_set_size, 0);
-    cfg.set_int(sp::connections_limit, 16);
+    cfg.set_int(sp::connections_limit, connections);
+    cfg.set_int(sp::connections_slack, 0);
+    cfg.set_int(sp::max_peer_recv_buffer_size, receive_buffer);
     cfg.set_int(sp::max_allowed_in_request_queue, 32);
     cfg.set_int(sp::send_buffer_watermark, 32768);
     cfg.set_int(sp::send_buffer_low_watermark, 16384);
@@ -67,14 +70,22 @@ void until(lt::session& session, lt::torrent_handle const& handle, Predicate pre
     throw std::runtime_error("throughput peer timed out");
 }
 
-void report(lt::session& session, lt::torrent_handle const& handle)
+void report(lt::session& session, lt::torrent_handle const& handle, bool source, Limits expected)
 {
     std::string command;
     while (std::getline(std::cin, command)) {
         require(command == "sent" || command == "finish");
         int const minimum = command == "sent" ? 16384 : length;
         until(session, handle, [&](auto const& s) { return s.total_payload_upload >= minimum; });
-        std::cout << "sent " << handle.status().total_payload_upload << std::endl;
+        auto const status = handle.status();
+        std::cout << "sent " << status.total_payload_upload;
+        if (source && command == "finish") {
+            auto const actual = verify(session, handle, expected);
+            require(status.total_payload_download == 0);
+            std::cout << " " << status.total_payload_download
+                      << " " << actual.upload << " " << actual.download;
+        }
+        std::cout << std::endl;
         if (command == "finish") return;
     }
     throw std::runtime_error("missing final counter");
@@ -102,26 +113,31 @@ void receive(lt::session& session, lt::torrent_handle const& handle, int width, 
     require(std::getline(std::cin, command) && command == "go");
     auto const start = Clock::now();
     auto first = start;
+    auto four = start;
     handle.unset_flags(lt::torrent_flags::upload_mode);
     until(session, handle, [&](auto const& s) {
-        if (s.total_payload_download && first == start) first = Clock::now();
+        auto const observed = Clock::now();
+        if (s.total_payload_download && first == start) first = observed;
+        if (s.total_payload_download >= 4 * mib && four == start) four = observed;
         return s.is_seeding;
     });
     auto const us = std::chrono::duration_cast<std::chrono::microseconds>(Clock::now() - start);
     auto const done = handle.status();
     require(done.total_payload_download == length && done.num_pieces == length / width);
     auto const initial = std::chrono::duration_cast<std::chrono::microseconds>(first - start);
+    auto const prefix = std::chrono::duration_cast<std::chrono::microseconds>(four - start);
     std::cout << "received " << done.total_payload_download << " " << us.count()
-              << " " << initial.count() << std::endl;
+              << " " << initial.count() << " " << prefix.count() << std::endl;
 }
 }
 
 int main(int argc, char* argv[])
 try {
-    require((argc == 3 || argc == 5) && std::filesystem::is_empty("."));
+    require((argc == 4 || argc == 5) && std::filesystem::is_empty("."));
     std::string_view role{argv[1]};
     bool const seed = role == "source";
-    require(seed ? argc == 3 : (role == "bare" || role == "sink") && argc == 5);
+    require(seed ? argc == 4 : (role == "bare" || role == "sink") && argc == 5);
+    auto const limits = seed ? source_limits(argv[3]) : Limits{rate, rate};
     int const width = std::stoi(argv[2]);
     require(width == mib || width == 4 * mib);
     lt::session session(settings(seed));
@@ -136,7 +152,8 @@ try {
         | lt::torrent_flags::disable_pex | lt::torrent_flags::disable_dht
         | lt::torrent_flags::disable_lsd | lt::torrent_flags::override_trackers
         | lt::torrent_flags::override_web_seeds;
-    params.upload_limit = params.download_limit = rate;
+    params.upload_limit = limits.upload;
+    params.download_limit = limits.download;
     if (seed) params.ti = generate(width);
     else {
         std::string_view const magnet{argv[4]};
@@ -146,6 +163,7 @@ try {
         params.flags |= lt::torrent_flags::upload_mode;
     }
     auto const handle = session.add_torrent(params);
+    verify(session, handle, limits);
     if (seed) {
         until(session, handle, [&](auto const& s) { return s.is_seeding && session.listen_port(); });
         lt::add_torrent_params identity;
@@ -153,7 +171,7 @@ try {
         std::cout << "source " << session.listen_port() << " " << lt::make_magnet_uri(identity)
                   << std::endl;
     } else receive(session, handle, width, std::stoi(argv[3]));
-    if (role != "sink") report(session, handle);
+    if (role != "sink") report(session, handle, seed, limits);
     return 0;
 } catch (std::exception const&) {
     std::cerr << "throughput peer failed\n";

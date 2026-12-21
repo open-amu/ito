@@ -6,6 +6,7 @@ import os
 from pathlib import Path
 import subprocess
 import sys
+from typing import Optional
 
 from check import capture, contract_artifacts, prepare, run
 from compilation import audit
@@ -20,7 +21,7 @@ PEERS = {
 }
 
 
-def measure(name: str) -> None:
+def measure(name: str, source_quota: Optional[str] = None) -> None:
     peer = PEERS[name]
     directory = ROOT / "bench/network" / name
     run(sys.executable, "-B", "-m", "unittest", "discover", "-s", str(directory))
@@ -43,7 +44,8 @@ def measure(name: str) -> None:
     run(*linkage, "--benchmark", str(binary))
     os.environ.update(ITO_LT_BUILD=str(build), ITO_LT_BENCH=str(binary),
                       ITO_LT_SEED=str(fixture))
-    run(sys.executable, "-B", str(directory / "check.py"))
+    quota = ["--source-quota", source_quota] if source_quota else []
+    run(sys.executable, "-B", str(directory / "check.py"), *quota)
 
 
 def check() -> None:
@@ -52,14 +54,18 @@ def check() -> None:
     discovery = probes.add_parser("discovery", allow_abbrev=False)
     discovery.add_argument("--sanitizer", choices=("address", "undefined"))
     for name in PEERS:
-        probes.add_parser(name)
+        probe = probes.add_parser(name, allow_abbrev=False)
+        if name == "throughput":
+            probe.add_argument("--source-quota", default="uncapped",
+                               choices=("uncapped", "upload-only", "bidirectional"),
+                               help="Additional rate limits on the synthetic source only")
     args = parser.parse_args()
     if args.experiment == "discovery":
-        # DHT changes the upstream ABI. Never route this through a managed build.
+        # The DHT-on probe runs in its own process beside the DHT-off control.
         options = ["--sanitizer", args.sanitizer] if args.sanitizer else []
         run(sys.executable, "-B", str(ROOT / BRIDGE / "probe/discovery/check.py"), *options)
     else:
-        measure(args.experiment)
+        measure(args.experiment, getattr(args, "source_quota", None))
 
 
 if __name__ == "__main__":

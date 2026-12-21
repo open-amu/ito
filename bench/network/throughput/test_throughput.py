@@ -41,6 +41,29 @@ class Exchange(unittest.TestCase):
 
 
 class Measurement(unittest.TestCase):
+    def test_source_cannot_report_unexpected_limits_or_reverse_payload(self):
+        rate = str(check.RATE)
+        for quota, limits in (("uncapped", ("0", "0")), ("upload-only", (rate, "0")),
+                              ("bidirectional", (rate, rate))):
+            with self.subTest(quota=quota):
+                report = [str(check.LENGTH), "0", *limits]
+                check.verify_source(report, quota)
+                for index in range(len(report)):
+                    changed = report.copy()
+                    changed[index] = "1"
+                    with self.subTest(index=index), self.assertRaises(ProtocolError):
+                        check.verify_source(changed, quota)
+
+    def test_startup_timing_cannot_replace_or_exceed_the_full_transfer(self):
+        record = check.timings("seed", [str(check.LENGTH), "900", "10", "600"])
+        self.assertEqual(record, {"seed_us": 900, "seed_first_payload_us": 10,
+                                  "seed_four_mib_us": 600})
+        for total, first, four in ((900, 0, 600), (900, 601, 600), (900, 10, 901)):
+            with self.subTest(total=total, first=first, four=four), self.assertRaises(ProtocolError):
+                check.timings("download", [str(check.LENGTH), str(total), str(first), str(four)])
+        with self.assertRaises(ProtocolError):
+            check.timings("download", [str(check.LENGTH - 1), "900", "10", "600"])
+
     def test_both_receivers_must_match_the_pinned_source_through_eof(self):
         data = b"abcdefgh"
         with tempfile.TemporaryDirectory() as directory, patch.multiple(
@@ -64,18 +87,23 @@ class Measurement(unittest.TestCase):
                 check.compare(root, True)
 
     def test_incomplete_and_duplicate_groups_cannot_yield_a_ratio(self):
-        rows = [dict(mode=mode, bytes=rate * check.MIB, seed_us=duration)
+        rows = [dict(mode=mode, bytes=rate * check.MIB, seed_us=duration,
+                     piece_bytes=check.MIB, source_quota="uncapped")
                 for mode, duration in (("bare", 1_000_000), ("managed", 2_000_000))
                 for rate in (32, 48, 96)]
         result = check.summary([dict(mode="unserviced"), *rows], "seed")
         self.assertEqual(result["bare"], dict(median_mib_s=48, mad_mib_s=16))
         self.assertEqual(result["managed"], dict(median_mib_s=24, mad_mib_s=8))
         self.assertEqual(result["ratio"], 0.5)
-        for malformed in (rows[:-1], [*rows, rows[0]]):
+        for malformed in (rows[:-1], [*rows, rows[0]],
+                          [*rows[:-1], dict(rows[-1], piece_bytes=4 * check.MIB)],
+                          [*rows[:-1], dict(rows[-1], source_quota="bidirectional")]):
             with self.assertRaises(ProtocolError):
                 check.summary(malformed, "seed")
 
     def test_unknown_width_or_mode_cannot_launch_a_peer(self):
         for width, mode in ((check.MIB + 1, "bare"), (check.MIB, "unknown")):
             with self.subTest(width=width, mode=mode), self.assertRaises(ProtocolError):
-                check.sample(width, mode, Path("."))
+                check.sample(width, mode, Path("."), "uncapped")
+        with self.assertRaises(ProtocolError):
+            check.sample(check.MIB, "bare", Path("."), "unknown")

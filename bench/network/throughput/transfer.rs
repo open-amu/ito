@@ -1,7 +1,7 @@
 //! The optional control run withholds pump calls until the remote sender
 //! reports payload and again until an incoming upload actually holds a permit.
 
-use super::{LENGTH, RATE, Trial, poll};
+use super::{LENGTH, MIB, RATE, Trial, poll};
 use ito_domain::{SharingGoal, SharingPolicy, Task};
 use ito_ports::sharing::SharingReply;
 use std::time::Instant;
@@ -40,13 +40,18 @@ impl Trial {
             assert_eq!(command(), "pump");
         }
         let mut first = None;
+        let mut four_mib = None;
         let mut turns = 0u64;
         poll("download", || {
             turns += 1;
             let sample = self.driver.pump(self.binding).expect("pump");
             assert!(!sample.needs_recheck && sample.network_bytes <= LENGTH);
             if sample.network_bytes > 0 {
-                first.get_or_insert_with(|| start.elapsed().as_micros());
+                let now = start.elapsed().as_micros();
+                first.get_or_insert(now);
+                if sample.network_bytes >= 4 * u64::from(MIB) {
+                    four_mib.get_or_insert(now);
+                }
             }
             if !sample.checked || sample.network_bytes != LENGTH || !sample.idle {
                 return None;
@@ -56,9 +61,10 @@ impl Trial {
                 .then_some(())
         });
         println!(
-            "received {LENGTH} {} {} {turns}",
+            "received {LENGTH} {} {} {} {turns}",
             start.elapsed().as_micros(),
-            first.expect("positive payload")
+            first.expect("positive payload"),
+            four_mib.expect("first four MiB")
         );
         // The previous sender is gone before a fresh, independent receiver
         // connects. A verified full picker is required for this policy.

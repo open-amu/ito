@@ -16,7 +16,10 @@ class NetworkTests(unittest.TestCase):
     def test_the_check_entry_refuses_external_targets_before_loading_native_tools(self):
         with tempfile.TemporaryDirectory() as directory:
             for args in ([], ["public"], ["discovery", "extra"], ["../capacity"],
-                         ["discovery", "--sanitizer", "other"], ["throughput", "host"]):
+                         ["discovery", "--sanitizer", "other"], ["throughput", "host"],
+                         ["capacity", "--source-quota", "uncapped"],
+                         ["throughput", "--source-quota", "unbounded"],
+                         ["throughput", "--source", "uncapped"]):
                 result = subprocess.run([ROOT / "tools/check.sh", "network", *args],
                                         cwd=directory, capture_output=True, timeout=5)
                 self.assertEqual(result.returncode, 2)
@@ -32,6 +35,15 @@ class NetworkTests(unittest.TestCase):
                 managed.assert_not_called()
                 script = ROOT / BRIDGE / "probe/discovery/check.py"
                 run.assert_called_once_with(sys.executable, "-B", str(script), *options)
+
+    def test_only_throughput_selects_a_source_quota(self):
+        for mode in (None, "uncapped", "upload-only", "bidirectional"):
+            options = ["--source-quota", mode] if mode else []
+            with (self.subTest(mode=mode),
+                  patch.object(sys, "argv", ["network", "throughput", *options]),
+                  patch.object(network, "measure") as measure):
+                network.check()
+                measure.assert_called_once_with("throughput", mode or "uncapped")
 
     def test_measurement_uses_the_audited_archives_and_isolated_executables(self):
         with tempfile.TemporaryDirectory() as directory:
@@ -50,7 +62,8 @@ class NetworkTests(unittest.TestCase):
                       patch.object(network, "contract_artifacts",
                                    return_value=(binary, build)) as artifacts,
                       patch.object(network, "audit") as audit):
-                    network.measure(name)
+                    quota = "upload-only" if name == "throughput" else None
+                    network.measure(name, quota)
                     prepare.assert_called_once_with(release=True, sanitizer="")
                     artifacts.assert_called_once_with([{}], "network_" + name, kind="bench")
                     self.assertIn("--offline", cargo.call_args.args)
@@ -63,4 +76,6 @@ class NetworkTests(unittest.TestCase):
                     peer, measured, script = run.call_args_list[-3:]
                     self.assertEqual(peer.args[-2:], ("--peer", str(fixture)))
                     self.assertEqual(measured.args[-2:], ("--benchmark", str(binary)))
-                    self.assertEqual(Path(script.args[-1]), ROOT / "bench/network" / name / "check.py")
+                    options = ("--source-quota", quota) if quota else ()
+                    self.assertEqual(script.args[2:], (str(ROOT / "bench/network" / name / "check.py"),
+                                                       *options))
