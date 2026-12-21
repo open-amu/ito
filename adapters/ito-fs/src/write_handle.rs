@@ -65,15 +65,26 @@ impl WriteHandle {
     /// the old pins and leaves the payload barrier closed. Inspect before
     /// retrying an uncertain flush.
     pub fn install_payloads(&mut self, payloads: PayloadHandle) -> Result<()> {
-        if let Some(previous) = self.payloads.take() {
-            previous.close()?;
-        }
+        self.detach_payloads()?;
         payloads.check(&self.container)?;
         for file in &self.files {
             file.verify(&self.container)?;
         }
         self.payloads = Some(payloads);
         Ok(())
+    }
+
+    /// Report local descriptor custody only. A driver must also account for
+    /// incoming transfers and outstanding jobs before reporting a clean fence.
+    pub fn has_payloads(&self) -> bool {
+        self.payloads.is_some()
+    }
+
+    /// Revoke this writer's selected group after stopping payload I/O. Keep
+    /// the base lock and auxiliary handles. A failed flush requires inspection
+    /// before a restored host can trust the writer again.
+    pub fn detach_payloads(&mut self) -> Result<()> {
+        self.payloads.take().map_or(Ok(()), PayloadHandle::close)
     }
 
     /// Append only to an installed file ID after confirming the selection.
@@ -88,7 +99,7 @@ impl WriteHandle {
     /// Flush and audit every member, even after a failure. Report the first
     /// error and release all handles. An uncertain flush requires inspection.
     pub fn close(mut self) -> Result<()> {
-        let payloads = self.payloads.take().map_or(Ok(()), PayloadHandle::close);
+        let payloads = self.detach_payloads();
         payloads.and(finish(&self.files, |file| {
             file.sync().and(file.verify(&self.container))
         }))

@@ -205,3 +205,31 @@ fn invalid_sets_are_rejected_before_allocating_and_the_payload_limit_is_separate
         .close()
         .expect("close");
 }
+
+#[test]
+fn fencing_revokes_payload_writes_but_keeps_the_base_and_drain_lock() {
+    let (temp, root) = registered();
+    let group = base(&root);
+    let mut writer = root.write_handle(&group).expect("original owner");
+    let id = file_id(3);
+    let files = root.prepare_payloads(&group, &[id]).expect("prepared");
+    writer
+        .install_payloads(root.pin_payloads(&group, &files).expect("pins"))
+        .expect("install");
+    assert!(writer.has_payloads());
+    writer.write_payload(id, b"before").expect("selected");
+    writer.detach_payloads().expect("fence");
+    writer.detach_payloads().expect("already detached");
+    assert!(!writer.has_payloads());
+    assert_eq!(writer.write_payload(id, b"late"), Err(Unauthorized));
+    assert_eq!(
+        fs::read(path(&temp, &group, &files[0])).expect("data"),
+        b"before"
+    );
+    assert_eq!(root.drain(&group).err(), Some(Busy));
+    writer
+        .write_all(0, b"boundary")
+        .expect("auxiliary retained");
+    writer.close().expect("closed");
+    root.drain(&group).expect("exclusive").close();
+}

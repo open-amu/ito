@@ -171,6 +171,7 @@ fn a_backup_cannot_attest_to_current_pause_state_in_either_direction() {
                 binding,
                 output: before.download().output,
                 paused: actual,
+                payloads: ito_ports::recovery::PayloadCustody::Detached,
             }],
         };
         let watermark = restored
@@ -178,6 +179,17 @@ fn a_backup_cannot_attest_to_current_pause_state_in_either_direction() {
             .recovery_watermark(restored.history)
             .expect("barrier")
             .expect("hold");
+        // Even a correct pause observation cannot account for payloads
+        // installed after the backup. Require a new survey after fencing.
+        let mut retaining = survey.clone();
+        retaining.writers[0].payloads = ito_ports::recovery::PayloadCustody::Retained;
+        assert_eq!(
+            restored
+                .store
+                .verify_inventory(restored.history, watermark, retaining),
+            Ok(false)
+        );
+        assert_eq!(restored.snapshot(renewed.scope, id), held);
         assert_eq!(
             restored
                 .store

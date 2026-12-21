@@ -55,6 +55,7 @@ fn live(attempt: CreateAttempt, id: u64, output: u64) -> LiveWriter {
         },
         output: OutputId::new(output).expect("output"),
         paused: false,
+        payloads: ito_ports::recovery::PayloadCustody::Detached,
     }
 }
 

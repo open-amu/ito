@@ -31,6 +31,7 @@ impl RecoverySurvey for Writer {
                 },
                 output: OutputId::new(fields.next()?.parse().ok()?)?,
                 paused: fields.next()?.parse().ok()?,
+                payloads: ito_ports::recovery::PayloadCustody::Detached,
             });
         }
         if fields.next().is_some() {

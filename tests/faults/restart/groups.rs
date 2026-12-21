@@ -43,6 +43,7 @@ fn start(host: &Host, client: Client, writer: &Writer, request: u64, output: u64
         binding,
         output: state.download().output,
         paused: false,
+        payloads: ito_ports::recovery::PayloadCustody::Detached,
     }
 }
 

@@ -4,7 +4,7 @@
 use std::collections::{HashMap, HashSet};
 
 use ito_domain::{Binding, Session, TaskId};
-use ito_ports::recovery::{LiveWriter, ProfileInventory};
+use ito_ports::recovery::{LiveWriter, PayloadCustody, ProfileInventory};
 use rusqlite::{Connection, params};
 
 use crate::{Result, StoreError, commit, projection};
@@ -67,13 +67,20 @@ pub(super) fn complete(db: &Connection, survey: &ProfileInventory) -> Result<boo
 fn known_writer(db: &Connection, writer: LiveWriter) -> Result<bool> {
     let attempt = writer.binding.attempt;
     let owner = attempt.execution;
+    // The backup may predate the first selection. An inherited binding
+    // must relinquish later payload grants even when no head is on disk.
+    let detached = match writer.payloads {
+        PayloadCustody::Detached => true,
+        PayloadCustody::Retained => false,
+    };
     Ok(db
         .prepare_cached(
             "SELECT 1 FROM bindings b JOIN executions x USING(execution_id)
-         JOIN claims c USING(execution_id,task_id)
+         JOIN claims c USING(execution_id,task_id) JOIN tasks t USING(task_id)
          WHERE b.active=1 AND x.active=1 AND b.binding_id=?1 AND b.attempt=?2
            AND x.task_id=?3 AND x.execution_id=?4 AND x.generation=?5
-           AND x.instance_id=?6 AND x.instance_epoch=?7 AND c.output_id=?8",
+           AND x.instance_id=?6 AND x.instance_epoch=?7 AND c.output_id=?8
+           AND (t.frozen_after_restore=0 OR ?9)",
         )?
         .exists(params![
             writer.binding.id.get(),
@@ -83,7 +90,8 @@ fn known_writer(db: &Connection, writer: LiveWriter) -> Result<bool> {
             owner.generation.get(),
             owner.session.instance.get(),
             owner.session.epoch.get(),
-            writer.output.get()
+            writer.output.get(),
+            detached
         ])?)
 }
 

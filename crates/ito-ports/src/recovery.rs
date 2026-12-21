@@ -14,6 +14,18 @@ use crate::{control::ControlDriver, delivery::CreateDriver, store::History};
 pub trait RecoveryDriver: CreateDriver + ControlDriver {}
 impl<D: CreateDriver + ControlDriver + ?Sized> RecoveryDriver for D {}
 
+/// Independent evidence about dynamically granted payloads. This covers
+/// selected handles and pending transfers, including work lost by a restore.
+/// It does not require dropping the original container or auxiliary group.
+#[derive(Clone, Copy, Debug, Eq, PartialEq)]
+pub enum PayloadCustody {
+    /// The payload barrier is closed, prior jobs have drained and no selected
+    /// handles remain. Drivers with no selection capability also report this.
+    Detached,
+    /// A grant is still effective. An inherited writer cannot be verified yet.
+    Retained,
+}
+
 /// A writer discovered independently of the restored database.
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
 pub struct LiveWriter {
@@ -24,6 +36,9 @@ pub struct LiveWriter {
     /// Verified for this lifetime during this survey, including paused writers.
     /// If the adapter cannot tell, the survey must be inconclusive.
     pub paused: bool,
+    /// Observe even if the backup predates the first selection. Pausing alone
+    /// cannot establish that an earlier payload grant was relinquished.
+    pub payloads: PayloadCustody,
 }
 
 /// Complete, quiescent inventory including work started after the backup.
@@ -40,6 +55,8 @@ pub struct ProfileInventory {
 /// Independent host authority covering all sessions and managed outputs.
 /// The old host must be fenced and previous calls settled before returning
 /// Some. A list derived solely from the restored database is insufficient.
+/// Observe custody after fencing. Do not change priorities or detach files
+/// from inside this read-only survey.
 pub trait RecoverySurvey {
     /// Return None whenever completeness or exclusive ownership is in doubt.
     fn survey(&self, history: History) -> Option<ProfileInventory>;
