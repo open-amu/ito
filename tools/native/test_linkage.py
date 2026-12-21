@@ -7,9 +7,19 @@ from linkage import check_linkage
 
 MAC_SYMBOLS = """0000000100005000 T _ito_lt_abi_version
 0000000100005010 t libtorrent::version()
+0000000100005020 t libtorrent::session::session()
+0000000100005030 T _ito_lt_session_open
+0000000100005040 T _ito_lt_session_post_stats
+0000000100005050 T _ito_lt_session_poll
+0000000100005060 T _ito_lt_session_close
 """
 ELF_SYMBOLS = """0000000000125000 t ito_lt_abi_version
 0000000000125010 T libtorrent::version()
+0000000000125020 T libtorrent::session::session()
+0000000000125030 T ito_lt_session_open
+0000000000125040 T ito_lt_session_post_stats
+0000000000125050 T ito_lt_session_poll
+0000000000125060 T ito_lt_session_close
 """
 
 
@@ -90,6 +100,16 @@ class LinkageTests(unittest.TestCase):
         ):
             with self.subTest(symbols=symbols), self.assertRaisesRegex(ValueError, "missing static"):
                 check_linkage("linux", linux(), symbols)
+
+    def test_a_version_stub_cannot_substitute_for_any_part_of_session_delivery(self):
+        for platform, runtime, symbols in (
+            ("darwin", macos(), MAC_SYMBOLS), ("linux", linux(), ELF_SYMBOLS),
+        ):
+            for name in ("session::session(", "session_open", "session_post_stats",
+                         "session_poll", "session_close"):
+                with self.subTest(platform=platform, name=name), self.assertRaisesRegex(
+                        ValueError, "missing static session"):
+                    check_linkage(platform, runtime, symbols.replace(name, "absent"))
 
     def test_each_peer_requires_a_static_session_without_the_bridge(self):
         symbol = "0000000000125000 t libtorrent::session::session()"

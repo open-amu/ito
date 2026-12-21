@@ -21,13 +21,13 @@ CHECKS = {"TORRENT_USE_ASSERTS", "TORRENT_USE_INVARIANT_CHECKS"}
 
 
 def check_flags(command: str, boost: Path, sanitizer: str, *, cpp: bool,
-                probe: bool = False) -> None:
+                owned: bool = False) -> None:
     flags = shlex.split(command)
-    require(("-Werror" in flags) == probe, "warnings-as-errors must be scoped to probes")
-    if probe:
+    require(("-Werror" in flags) == owned, "warnings-as-errors must be scoped to Ito targets")
+    if owned:
         require({"-Wall", "-Wextra", "-Wpedantic"}.issubset(flags)
                 and not any(f == "-w" or f.startswith("-Wno-error") for f in flags),
-                "probe warnings disabled")
+                "Ito warnings disabled")
     instrumentation = [flag for flag in flags if flag.startswith(("-fsanitize=", "-fno-sanitize="))]
     expected = [f"-fsanitize={sanitizer}"] if sanitizer else []
     require(instrumentation == expected, "incorrect native sanitizer instrumentation")
@@ -47,18 +47,18 @@ def check_flags(command: str, boost: Path, sanitizer: str, *, cpp: bool,
 def audit(build: Path, sanitizer: str) -> None:
     commands = json.loads((build / "compile_commands.json").read_text(encoding="utf-8"))
     expected = {
-        "cpp/abi.cpp", "vendor/libtorrent/src/version.cpp",
+        "cpp/abi.cpp", "cpp/session.cpp", "vendor/libtorrent/src/version.cpp",
         "vendor/libtorrent/deps/try_signal/try_signal.cpp",
         "probe/fixture/seed.cpp", "probe/client/main.cpp", "probe/disk/interface.cpp",
         "probe/disk/recovery.cpp", "probe/disk/recheck.cpp",
         "probe/fixture/scale.cpp", "probe/disk/tests/main.cpp",
-        "tests/native/abi.c", "tests/native/incompatible.cpp",
+        "tests/native/abi.c", "tests/native/incompatible.cpp", "tests/native/session.cpp",
     }
     boost = (CACHE / load()["boost"]["directory"]).resolve()
     for entry in commands:
         source = Path(entry["file"]).resolve().relative_to(ROOT / BRIDGE)
         expected.discard(source.as_posix())
         check_flags(entry["command"], boost, sanitizer, cpp=source.suffix == ".cpp",
-                    probe=source.parts[0] == "probe")
+                    owned=source.parts[0] in {"cpp", "probe", "tests"})
     require(not expected, "missing native compilation units")
     print(f"PASS: verified {len(commands)} native compile commands")

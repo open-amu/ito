@@ -1,8 +1,30 @@
-/* Compile the public header as C, including both calls and their exact widths. */
+/* Verify the public C layout and the actual session entry points. */
 #include "ito_lt.h"
+#include <stddef.h>
+
+_Static_assert(sizeof(ito_lt_alert) == 24, "alert size");
+_Static_assert(offsetof(ito_lt_alert, sequence) == 0, "sequence offset");
+_Static_assert(offsetof(ito_lt_alert, payload_bytes) == 8, "payload offset");
+_Static_assert(offsetof(ito_lt_alert, kind) == 16, "kind offset");
+_Static_assert(offsetof(ito_lt_alert, reserved) == 20, "reserved offset");
+_Static_assert(sizeof(ito_lt_batch) == 16, "batch size");
+_Static_assert(offsetof(ito_lt_batch, loss_epoch) == 0, "loss epoch offset");
+_Static_assert(offsetof(ito_lt_batch, count) == 8, "count offset");
+_Static_assert(offsetof(ito_lt_batch, more) == 12, "more offset");
 
 int main(void)
 {
-    if (ito_lt_abi_version() != 1) return 1;
-    return ito_lt_library_version() == 20016 ? 0 : 2;
+    if (ito_lt_abi_version() != 2) return 1;
+    if (ito_lt_library_version() != 20016) return 2;
+    uint64_t session = 0;
+    if (ito_lt_session_open(64, &session) != ITO_LT_OK || !session) return 3;
+    ito_lt_batch page = { 0 };
+    ito_lt_alert output = { 0 };
+    if (ito_lt_session_post_stats(session) != ITO_LT_OK) return 4;
+    if (ito_lt_session_poll(session, &output, 1, &page) != ITO_LT_OK) return 5;
+    if (page.count > 1 || page.more || page.loss_epoch) return 6;
+    if (page.count && (output.kind != ITO_LT_STATS || output.sequence != 1
+                       || output.payload_bytes || output.reserved)) return 7;
+    if (ito_lt_session_close(session) != ITO_LT_OK) return 8;
+    return ito_lt_session_close(session) == ITO_LT_STALE ? 0 : 9;
 }

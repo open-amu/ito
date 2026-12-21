@@ -18,15 +18,15 @@ ASSERTIONS = "-DTORRENT_USE_ASSERTS=1 -DTORRENT_USE_INVARIANT_CHECKS=1"
 
 
 class CompileTests(unittest.TestCase):
-    def test_only_experiment_targets_must_treat_warnings_as_errors(self):
+    def test_only_ito_targets_must_treat_warnings_as_errors(self):
         flags = FLAGS + " -Wall -Wextra -Wpedantic -Werror"
-        check_flags(flags, BOOST, "", cpp=True, probe=True)
+        check_flags(flags, BOOST, "", cpp=True, owned=True)
         with self.assertRaisesRegex(ValueError, "scoped"):
             check_flags(flags, BOOST, "", cpp=True)
         for invalid in (FLAGS, flags + " -w", flags + " -Wno-error=unused",
                         flags.replace("-Wextra", "")):
             with self.subTest(flags=invalid), self.assertRaises(ValueError):
-                check_flags(invalid, BOOST, "", cpp=True, probe=True)
+                check_flags(invalid, BOOST, "", cpp=True, owned=True)
 
     def test_a_quoted_pinned_include_is_accepted_and_a_system_path_is_rejected(self):
         check_flags(FLAGS, BOOST, "", cpp=True)

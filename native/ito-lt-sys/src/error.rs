@@ -1,0 +1,50 @@
+//! Native failures must distinguish local rejection from an uncertain native outcome.
+
+use core::fmt;
+
+use super::VersionError;
+
+/// Recovery instructions for an operation on the local bridge.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum NativeError {
+    /// Replace the native build before opening a session. Nothing was started.
+    Version(VersionError),
+    /// Correct the queue or page length. The request did not run.
+    Invalid,
+    /// The session is closed. Open a new session for subsequent work.
+    Stale,
+    /// No request was accepted. Free a session slot or drain outstanding alerts before retrying.
+    Busy,
+    /// Native progress is uncertain. Drain available alerts, reconcile and close.
+    Failed,
+    /// The bridge broke its contract. Discard this stream and check the build before retrying.
+    Protocol,
+}
+
+impl From<VersionError> for NativeError {
+    fn from(error: VersionError) -> Self {
+        Self::Version(error)
+    }
+}
+
+impl fmt::Display for NativeError {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        f.write_str(match self {
+            Self::Version(error) => return error.fmt(f),
+            Self::Invalid => "invalid native limit",
+            Self::Stale => "closed native session",
+            Self::Busy => "native capacity unavailable",
+            Self::Failed => "native operation failed",
+            Self::Protocol => "invalid native response",
+        })
+    }
+}
+
+impl core::error::Error for NativeError {
+    fn source(&self) -> Option<&(dyn core::error::Error + 'static)> {
+        match self {
+            Self::Version(error) => Some(error),
+            Self::Invalid | Self::Stale | Self::Busy | Self::Failed | Self::Protocol => None,
+        }
+    }
+}

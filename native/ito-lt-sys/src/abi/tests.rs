@@ -4,7 +4,7 @@ use super::*;
 
 #[test]
 fn an_incompatible_abi_never_calls_the_library() {
-    for observed in [0, ABI_VERSION + 1, u32::MAX] {
+    for observed in [0, ABI_VERSION - 1, ABI_VERSION + 1, u32::MAX] {
         let mut called = false;
         let result = verify(observed, || {
             called = true;

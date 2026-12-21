@@ -4,7 +4,7 @@ use core::fmt;
 
 use super::ffi;
 
-const ABI_VERSION: u32 = 1;
+const ABI_VERSION: u32 = 2;
 const LIBRARY_VERSION: u32 = 20_016;
 
 /// The native dependency cannot be registered. Replace the incompatible build

@@ -23,15 +23,20 @@ char const* version()
 
 int main()
 {
-    if (ito_lt_abi_version() != 1) return 1;
-    if (ito_lt_library_version() != 0) return 2;
+    if (ito_lt_abi_version() != 2) return 1;
+    uint64_t handle = 123;
+    auto const rejected = [&handle] {
+        return ito_lt_library_version() == 0
+            && ito_lt_session_open(64, &handle) == ITO_LT_FAILED && handle == 123;
+    };
+    if (!rejected()) return 2;
     failure = Failure::missing;
-    if (ito_lt_library_version() != 0) return 3;
+    if (!rejected()) return 3;
     failure = Failure::exception;
-    if (ito_lt_library_version() != 0) return 4;
+    if (!rejected()) return 4;
     failure = Failure::shorter;
-    if (ito_lt_library_version() != 0) return 5;
+    if (!rejected()) return 5;
     failure = Failure::longer;
-    if (ito_lt_library_version() != 0) return 6;
+    if (!rejected()) return 6;
     return 0;
 }

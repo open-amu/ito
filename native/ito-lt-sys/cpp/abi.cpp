@@ -11,12 +11,12 @@ static_assert(TORRENT_ABI_VERSION == 3, "unexpected libtorrent ABI");
 #error "unexpected native feature or dependency"
 #endif
 
-extern "C" uint32_t ito_lt_abi_version(void)
+extern "C" uint32_t ito_lt_abi_version(void) noexcept
 {
-    return 1;
+    return 2;
 }
 
-extern "C" uint32_t ito_lt_library_version(void)
+extern "C" uint32_t ito_lt_library_version(void) noexcept
 {
     try {
         const char* actual = libtorrent::version();

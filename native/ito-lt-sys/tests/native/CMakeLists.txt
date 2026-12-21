@@ -1,4 +1,4 @@
-# Pull in even the objects the minimal Rust probe does not reach yet. Any
+# Exercise the C consumer separately from the Rust boundary. Any
 # unresolved platform dependency must surface before a driver starts using it.
 add_executable(ito_lt_archive EXCLUDE_FROM_ALL abi.c)
 target_link_libraries(ito_lt_archive PRIVATE ito_lt)
@@ -14,6 +14,15 @@ endif()
 add_executable(ito_lt_incompatible EXCLUDE_FROM_ALL incompatible.cpp)
 target_link_libraries(ito_lt_incompatible PRIVATE ito_lt torrent-rasterbar)
 
-add_custom_target(ito_lt_checks DEPENDS ito_lt_archive ito_lt_incompatible)
+add_executable(ito_lt_sessions EXCLUDE_FROM_ALL session.cpp)
+target_link_libraries(ito_lt_sessions PRIVATE ito_lt torrent-rasterbar)
+
+foreach(test IN ITEMS ito_lt_archive ito_lt_incompatible ito_lt_sessions)
+    target_compile_options(${test} PRIVATE -Wall -Wextra -Wpedantic -Werror)
+endforeach()
+
+add_custom_target(ito_lt_checks DEPENDS ito_lt_archive ito_lt_incompatible ito_lt_sessions)
+add_test(NAME session_contract COMMAND ito_lt_sessions)
+set_tests_properties(session_contract PROPERTIES TIMEOUT 60)
 add_test(NAME c_consumer COMMAND ito_lt_archive)
 add_test(NAME incompatible_library COMMAND ito_lt_incompatible)

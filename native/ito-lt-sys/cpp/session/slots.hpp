@@ -1,0 +1,119 @@
+// A slot is reserved through construction, exclusive use and destruction.
+// Only metadata is protected by the mutex. Native work always runs unlocked.
+#pragma once
+
+#include "ito_lt.h"
+#include <array>
+#include <condition_variable>
+#include <cstddef>
+#include <memory>
+#include <mutex>
+
+namespace ito::native {
+
+constexpr unsigned slot_bits = 3;
+static_assert(ITO_LT_MAX_SESSIONS == 1u << slot_bits);
+
+constexpr uint64_t next_generation(uint64_t previous) noexcept
+{
+    return previous == (UINT64_MAX >> slot_bits) ? 0 : previous + 1;
+}
+
+// The bridge owns one table. No queue of competing users accumulates:
+// callers retry BUSY, while one closer can wait for one admitted operation.
+template <class Session>
+class Slots {
+    enum class Phase { free, opening, ready, working, revoked, closing };
+
+    struct Slot {
+        uint64_t generation = 0;
+        Phase phase = Phase::free;
+        std::unique_ptr<Session> owner;
+
+        bool live(uint64_t handle) const noexcept
+        {
+            return (handle >> slot_bits) == generation
+                && (phase == Phase::ready || phase == Phase::working);
+        }
+    };
+
+    std::mutex mutex_;
+    std::condition_variable released_;
+    std::array<Slot, ITO_LT_MAX_SESSIONS> slots_{};
+
+public:
+    uint32_t open(uint32_t limit, uint64_t& handle)
+    {
+        std::unique_lock lock(mutex_);
+        for (std::size_t index = 0; index < slots_.size(); ++index) {
+            auto& slot = slots_[index];
+            auto const generation = next_generation(slot.generation);
+            if (slot.phase != Phase::free || generation == 0) continue;
+
+            slot.phase = Phase::opening;
+            lock.unlock();
+            std::unique_ptr<Session> owner;
+            try {
+                owner = std::make_unique<Session>(limit);
+            } catch (...) {
+                lock.lock();
+                slot.phase = Phase::free;
+                return ITO_LT_FAILED;
+            }
+            lock.lock();
+            slot.owner = std::move(owner);
+            slot.generation = generation;
+            slot.phase = Phase::ready;
+            handle = (generation << slot_bits) | index;
+            return ITO_LT_OK;
+        }
+        return ITO_LT_BUSY;
+    }
+
+    template <class Operation>
+    uint32_t call(uint64_t handle, Operation operation)
+    {
+        std::unique_lock lock(mutex_);
+        auto& slot = slots_[handle % slots_.size()];
+        if (!slot.live(handle)) return ITO_LT_STALE;
+        if (slot.phase == Phase::working) return ITO_LT_BUSY;
+        slot.phase = Phase::working;
+        auto& session = *slot.owner;
+        lock.unlock();
+
+        uint32_t result;
+        try {
+            result = operation(session);
+        } catch (...) {
+            result = ITO_LT_FAILED;
+        }
+        lock.lock();
+        if (slot.phase == Phase::revoked) {
+            slot.phase = Phase::closing;
+            released_.notify_all();
+        } else {
+            slot.phase = Phase::ready;
+        }
+        return result;
+    }
+
+    uint32_t close(uint64_t handle)
+    {
+        std::unique_lock lock(mutex_);
+        auto& slot = slots_[handle % slots_.size()];
+        if (!slot.live(handle)) return ITO_LT_STALE;
+        if (slot.phase == Phase::working) {
+            // Revoke before waiting so no new owner can overtake close.
+            slot.phase = Phase::revoked;
+            released_.wait(lock, [&slot] { return slot.phase == Phase::closing; });
+        }
+        slot.phase = Phase::closing;
+        auto retiring = std::move(slot.owner);
+        lock.unlock();
+        retiring.reset();
+        lock.lock();
+        slot.phase = Phase::free;
+        return ITO_LT_OK;
+    }
+};
+}

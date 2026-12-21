@@ -95,15 +95,19 @@ def check_linkage(platform: str, libraries: str, symbols: str,
         names = sorted(Path(name).name for name in unexpected)
         raise ValueError("unexpected native dependencies: " + ", ".join(names))
 
+    session = any(name.startswith("libtorrent::session::session(") for name in functions)
+    prefix = "_" if platform == "darwin" else ""
+    api = {prefix + "ito_lt_session_" + method for method in ("open", "close", "post_stats", "poll")}
     if peer:
-        if bridge in functions or not any(
-                name.startswith("libtorrent::session::session(") for name in functions):
+        if bridge in functions or api.intersection(functions) or not session:
             raise ValueError("expected an independent static libtorrent session")
         return dependencies
     if bridge not in functions:
         raise ValueError("missing static ABI bridge")
     if "libtorrent::version()" not in functions:
         raise ValueError("missing static libtorrent version")
+    if not session or not api.issubset(functions):
+        raise ValueError("missing static session bridge")
     return dependencies
 
 
