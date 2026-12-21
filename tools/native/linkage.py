@@ -67,7 +67,8 @@ def definitions(symbols: str) -> set[str]:
 
 
 def check_linkage(platform: str, libraries: str, symbols: str,
-                  sanitizer: Optional[str] = None, *, peer: bool = False) -> set[str]:
+                  sanitizer: Optional[str] = None, *, peer: bool = False,
+                  managed: bool = False) -> set[str]:
     """Return the verified direct dependencies, or fail on a mismatched build."""
     functions = definitions(symbols)
     if platform == "darwin":
@@ -106,6 +107,10 @@ def check_linkage(platform: str, libraries: str, symbols: str,
         raise ValueError("missing static ABI bridge")
     if "libtorrent::version()" not in functions:
         raise ValueError("missing static libtorrent version")
+    if managed:
+        api = {prefix + "ito_lt_torrent_" + method for method in (
+            "open", "load", "close", "inspect", "select", "pause", "piece", "have", "poll",
+            "complete", "post_stats")}
     if not session or not api.issubset(functions):
         raise ValueError("missing static session bridge")
     return dependencies
@@ -120,7 +125,9 @@ def main() -> None:
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("binary", type=Path)
     parser.add_argument("--sanitizer", choices=SANITIZERS)
-    parser.add_argument("--peer", action="store_true")
+    role = parser.add_mutually_exclusive_group()
+    role.add_argument("--peer", action="store_true")
+    role.add_argument("--managed", action="store_true")
     args = parser.parse_args()
     binary = str(args.binary.resolve(strict=True))
     if sys.platform == "darwin":
@@ -130,7 +137,7 @@ def main() -> None:
     else:
         raise ValueError("unsupported native target")
     dependencies = check_linkage(sys.platform, libraries, inspect("nm", "-C", binary),
-                                 args.sanitizer, peer=args.peer)
+                                 args.sanitizer, peer=args.peer, managed=args.managed)
     print(f"PASS: {args.binary.name} static symbols with " + ", ".join(sorted(dependencies)))
 
 

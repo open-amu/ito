@@ -19,8 +19,24 @@ def artifacts(messages: list[dict]) -> tuple[Path, Path]:
     require(len(probes) == 1 and probes[0]["features"] == ["native"],
             "missing probe or unexpected Cargo features")
     probe = probes[0]
+    return Path(probe["executable"]).resolve(strict=True), archive(messages, probe["package_id"])
+
+
+def contract_artifacts(messages: list[dict]) -> tuple[Path, Path]:
+    """The separate contracts workspace may have its own build script output."""
+    products = [item for item in messages if item["reason"] == "compiler-artifact"]
+    tests = [item for item in products if item["target"]["kind"] == ["test"]
+             and item["target"]["name"] == "libtorrent"]
+    bridges = [item for item in products if item["target"]["kind"] == ["lib"]
+               and item["target"]["name"] == "ito_lt_sys"]
+    require(len(tests) == 1 and len(bridges) == 1 and bridges[0]["features"] == ["native"],
+            "missing managed contract or mismatched native feature set")
+    return Path(tests[0]["executable"]).resolve(strict=True), archive(messages, bridges[0]["package_id"])
+
+
+def archive(messages: list[dict], package_id: str) -> Path:
     builds = [item for item in messages if item["reason"] == "build-script-executed"
-              and item["package_id"] == probe["package_id"]]
+              and item["package_id"] == package_id]
     require(len(builds) == 1, "missing native build script output")
     build = builds[0]
     require([link for link in build["linked_libs"] if link.startswith("static=")]
@@ -30,7 +46,7 @@ def artifacts(messages: list[dict]) -> tuple[Path, Path]:
     lib = Path(paths[0].removeprefix("native=")).resolve(strict=True)
     require(lib.name == "lib" and lib.is_relative_to(Path(build["out_dir"]).resolve(strict=True)),
             "native archive outside Cargo output")
-    return Path(probe["executable"]).resolve(strict=True), lib.parent
+    return lib.parent
 
 
 def capture(*args: str) -> str:
@@ -57,15 +73,21 @@ def check(release: bool, sanitizer: str) -> None:
         UBSAN_OPTIONS="halt_on_error=1:print_stacktrace=1",
     )
     os.environ.setdefault("CARGO_BUILD_JOBS", "2" if sanitizer else "4")
-    options = ["--locked", "--offline", "-p", "ito-lt-sys", "--target", host,
-               "--no-default-features", "--features", "native"]
+    common = ["--locked", "--offline", "--target", host, "--no-default-features",
+              "--features", "native"]
     if release:
-        options.append("--release")
+        common.append("--release")
+    options = [*common, "-p", "ito-lt-sys"]
+    driver = [*common, "-p", "ito-libtorrent"]
+    contracts = [*common, "--manifest-path", "tests/Cargo.toml", "--test", "libtorrent"]
     # Keep compilation of the actual probe independent of clippy's artifact tree.
     if not release and not sanitizer:
         run("cargo", "clippy", *options, "--all-targets", "--", "-D", "warnings")
         os.environ["RUSTDOCFLAGS"] = "-D warnings"
         run("cargo", "doc", *options, "--no-deps")
+        run("cargo", "clippy", *driver, "--all-targets", "--", "-D", "warnings")
+        run("cargo", "doc", *driver, "--no-deps")
+        run("cargo", "clippy", *contracts, "--", "-D", "warnings")
     report = capture("cargo", "build", *options, "--example", "abi",
                      "--message-format=json-render-diagnostics")
     probe, build = artifacts([json.loads(line) for line in report.splitlines()])
@@ -82,10 +104,17 @@ def check(release: bool, sanitizer: str) -> None:
     run(str(probe))
     run("ctest", "--test-dir", str(build), "--output-on-failure", "--no-tests=error",
         "--parallel", "3")
-    run("cargo", "test", *options)
-    ignored = capture("cargo", "test", *options, "--", "--ignored", "--list")
-    require(not any(line.endswith(": test") for line in ignored.splitlines()),
-            "ignored native Rust test")
+    report = capture("cargo", "test", *contracts, "--no-run",
+                     "--message-format=json-render-diagnostics")
+    executable, linked = contract_artifacts([json.loads(line) for line in report.splitlines()])
+    if linked != build:
+        audit_compilation(linked, sanitizer)
+    run(*audit, "--managed", str(executable))
+    for suite in (options, driver, contracts):
+        run("cargo", "test", *suite)
+        ignored = capture("cargo", "test", *suite, "--", "--ignored", "--list")
+        require(not any(line.endswith(": test") for line in ignored.splitlines()),
+                "ignored native Rust test")
 
 
 if __name__ == "__main__":

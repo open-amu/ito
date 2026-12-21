@@ -4,7 +4,7 @@ import tempfile
 import unittest
 from pathlib import Path
 
-from check import artifacts
+from check import artifacts, contract_artifacts
 
 
 class ArtifactTests(unittest.TestCase):
@@ -34,6 +34,19 @@ class ArtifactTests(unittest.TestCase):
                          [self.probe, self.probe, self.script], [self.script]):
             with self.assertRaises(ValueError):
                 artifacts(messages)
+
+    def test_only_the_managed_binary_and_its_bridge_can_prove_the_contract_build(self):
+        binary = dict(self.probe, package_id="contracts",
+                      target={"name": "libtorrent", "kind": ["test"]})
+        bridge = dict(self.probe, target={"name": "ito_lt_sys", "kind": ["lib"]})
+        artifacts = [binary, bridge, self.script]
+        self.assertEqual(contract_artifacts(artifacts), (self.exe, self.build))
+        for invalid in ([self.probe, bridge, self.script], [binary, self.script],
+                        [binary, dict(bridge, features=["default", "native"]), self.script],
+                        [binary, bridge, dict(self.script, package_id="contracts")],
+                        [*artifacts, bridge], [*artifacts, binary]):
+            with self.assertRaises(ValueError):
+                contract_artifacts(invalid)
 
     def test_a_missing_or_extra_feature_fails_the_audit(self):
         for features in ([], ["native", "extra"]):

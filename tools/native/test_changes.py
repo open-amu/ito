@@ -11,6 +11,9 @@ class SelectionTests(unittest.TestCase):
     def test_every_native_build_input_triggers_the_matrix(self):
         for path in ("native/ito-lt-sys/vendor/libtorrent", "tools/native/check.py",
                      "drivers/ito-libtorrent/src/lib.rs", "tools/check.sh",
+                     "crates/ito-domain/src/task.rs", "adapters/ito-fs/src/lib.rs",
+                     "tests/contracts/libtorrent.rs", "tests/contracts/libtorrent/formats.rs",
+                     "tests/src/selection.rs",
                      ".github/workflows/ci.yml", ".cargo/config.toml", ".gitmodules",
                      "rust-toolchain.toml", "Cargo.lock", "Cargo.toml", "crates/ito-domain/Cargo.toml"):
             with self.subTest(path=path):
@@ -18,7 +21,7 @@ class SelectionTests(unittest.TestCase):
 
     def test_non_native_changes_do_not_run_the_matrix(self):
         for path in ("tools/native-old/check.py", "tests/contracts/control.rs",
-                     "docs/native.md", "crates/ito-domain/src/task.rs"):
+                     "docs/native.md", "tests/contracts/libtorrent_notes.rs"):
             self.assertFalse(affects_native(path))
 
     def test_gitlinks_and_deletions_are_checked_even_after_many_unrelated_changes(self):

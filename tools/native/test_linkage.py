@@ -39,6 +39,21 @@ def linux(*extra: str) -> str:
 
 
 class LinkageTests(unittest.TestCase):
+    def test_managed_contract_requires_every_disk_and_control_symbol(self):
+        for platform, libraries, symbols, prefix in (
+            ("darwin", macos(), MAC_SYMBOLS, "_"), ("linux", linux(), ELF_SYMBOLS, "")
+        ):
+            with self.assertRaises(ValueError):
+                check_linkage(platform, libraries, symbols, managed=True)
+            exports = [f"0000000001234567 T {prefix}ito_lt_torrent_{name}\n" for name in (
+                "open", "load", "close", "inspect", "select", "pause", "piece", "have",
+                "poll", "complete", "post_stats")]
+            image = symbols + "".join(exports)
+            check_linkage(platform, libraries, image, managed=True)
+            for export in exports:
+                with self.assertRaises(ValueError):
+                    check_linkage(platform, libraries, image.replace(export, ""), managed=True)
+
     def test_macos_accepts_the_two_frameworks_required_by_the_ip_notifier(self):
         names = macos(
             "/usr/lib/libc++.1.dylib",

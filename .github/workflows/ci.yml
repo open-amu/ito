@@ -80,6 +80,7 @@ jobs:
         run: |
           rustup toolchain install
           cargo fetch --locked
+          cargo fetch --locked --manifest-path tests/Cargo.toml
       - name: Cache only the checksummed Boost distribution
         uses: actions/cache@v4
         with:
