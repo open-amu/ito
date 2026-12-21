@@ -3,9 +3,10 @@
 
 use super::{
     Binding, CheckpointDriver, CheckpointStore, Checkpoints, DriverResolver, Permit, Selection,
-    StoreFailure, WorkerError, Workspace, Write, resolve,
+    StoreFailure, WorkerError, Workspace, Write,
 };
 use crate::Delivery;
+use crate::routing::resolve;
 use ito_domain::{CreateAttempt, Creation, Generation, Revision, Session, TaskId};
 use ito_engine::checkpoint::{plan_restart, plan_retry_restart, recheck_candidates};
 use ito_ports::{
@@ -27,7 +28,7 @@ pub(super) struct Cursor {
 impl<S: CheckpointStore, R: DriverResolver<Driver: CheckpointDriver> + ?Sized>
     Checkpoints<'_, S, R>
 {
-    /// Grant a new execution of the *same* paused task, after the original
+    /// Grant a new execution of the *same* task, after the original
     /// process has exited. The live file locks must all be reacquired.
     /// Never retry an ambiguous create. Only a conclusive inventory can
     /// return a replacement to Ready for a new attempt in that session.
@@ -57,10 +58,13 @@ impl<S: CheckpointStore, R: DriverResolver<Driver: CheckpointDriver> + ?Sized>
             let saved = self.store.candidates(self.history, &task)?;
             plan_retry_restart(&task, claim, &saved, session)?
         } else {
-            let saved = self
-                .store
-                .checkpoint(self.history, &task)?
-                .ok_or(StoreFailure::StalePlan)?;
+            let saved = if task.rechecking() {
+                self.store.candidates(self.history, &task)?
+            } else {
+                self.store
+                    .checkpoint(self.history, &task)?
+                    .ok_or(WorkerError::CheckpointMissing(task_id))?
+            };
             let fresh = self.store.next_execution(self.history)?;
             plan_restart(&task, claim, &saved, fresh, session)?
         };
@@ -86,8 +90,8 @@ impl<S: CheckpointStore, R: DriverResolver<Driver: CheckpointDriver> + ?Sized>
     }
 
     /// Pump one candidate. False means more work, true means a new
-    /// checkpoint was sealed. Missing pieces remain missing. Resume is
-    /// a separate user command. On failure keep this worker for retry.
+    /// checkpoint was sealed. Missing pieces remain missing. Drive the existing intent after sealing.
+    /// A paused task still needs an explicit resume. On failure keep this worker for retry.
     pub fn recheck(&mut self, binding: Binding) -> Result<bool, WorkerError> {
         let owner = binding.attempt.execution;
         let task = self.task(owner.task)?;
@@ -161,7 +165,14 @@ impl<S: CheckpointStore, R: DriverResolver<Driver: CheckpointDriver> + ?Sized>
         // inherited accounting baseline, never credit the previous picker.
         let cursor = self.cursor.as_ref().ok_or(StoreFailure::StalePlan)?;
         let turn = cursor.permit.driver_turn(owner.session.instance)?;
-        self.seal(driver, &task, binding, cursor.selection.clone(), None)?;
+        self.seal(
+            driver,
+            &task,
+            binding,
+            cursor.selection.clone(),
+            None,
+            false,
+        )?;
         drop(turn);
         self.cursor = None;
         Ok(true)

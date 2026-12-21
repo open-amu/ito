@@ -1,14 +1,15 @@
-//! Only a flushed readback under an observed pause may become durable.
+//! A durable candidate requires a driver fence, a flush and a live claim.
 //! Completion is a separate, transient observation, never a read grant.
 
 mod budget;
+mod capture;
+pub use capture::Periodic;
 mod observe;
 mod restart;
 
 use crate::{
     WorkerError,
     delivery::snapshot,
-    routing::resolve,
     scheduler::{Permit, Scheduler},
 };
 use budget::Workspace;
@@ -93,29 +94,6 @@ impl<'a, S: CheckpointStore, R: DriverResolver<Driver: CheckpointDriver> + ?Size
         Ok((permit, choice))
     }
 
-    /// Audit every pin and flush a paused writer. Retry Busy with backoff.
-    /// On a lost commit, repeat capture on the same unchanged binding.
-    /// A replacement picker must first finish [Self::recheck].
-    pub fn capture(&self, binding: Binding) -> Result<Checkpoint, WorkerError> {
-        let task = self.task(binding.attempt.execution.task)?;
-        if task.rechecking() && task.writers().contains(binding) {
-            return Err(WorkerError::CheckpointRecheckRequired(binding));
-        }
-        let (permit, choice) = self.selection(&task, binding, true)?;
-        let _turn = permit.driver_turn(task.execution().session.instance)?;
-        let driver = resolve(self.drivers, task.execution().session)?;
-        let previous = self.store.checkpoint(self.history, &task)?;
-        // The same live session cannot change the meaning of its picker.
-        // Only a verified handoff can introduce a different format.
-        if previous
-            .as_ref()
-            .is_some_and(|saved| saved.format() != driver.format())
-        {
-            return Err(WorkerError::IncompatibleCheckpoint(driver.session()));
-        }
-        self.seal(driver, &task, binding, choice, previous.as_ref())
-    }
-
     fn seal(
         &self,
         driver: &R::Driver,
@@ -123,8 +101,13 @@ impl<'a, S: CheckpointStore, R: DriverResolver<Driver: CheckpointDriver> + ?Size
         binding: Binding,
         choice: Selection,
         previous: Option<&Checkpoint>,
+        running: bool,
     ) -> Result<Checkpoint, WorkerError> {
-        let actual = driver.capture(self.history, binding, &choice, true)?;
+        let actual = if running {
+            driver.capture_running(self.history, binding, &choice)?
+        } else {
+            driver.capture(self.history, binding, &choice, true)?
+        };
         if &actual.format != driver.format() {
             return Err(WorkerError::IncompatibleCheckpoint(driver.session()));
         }

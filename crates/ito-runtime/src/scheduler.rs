@@ -1,6 +1,7 @@
 //! One profile budget spans admission, execution and response handoff.
 //! No scheduler lock survives a call to storage or an external driver.
 
+mod cadence;
 mod control;
 mod ledger;
 mod limits;
@@ -45,6 +46,7 @@ struct Shared {
     drained: Condvar,
     file_drain: AtomicBool,
     media: Mutex<playback::Media>,
+    cadence: Mutex<cadence::Cadence>,
 }
 
 impl Scheduler {

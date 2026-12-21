@@ -21,6 +21,8 @@ pub(super) struct Observer<'a> {
     reported: Option<DriverFormat>,
     before_reply: Cell<Option<fn(&Trial)>>,
     calls: Cell<u32>,
+    pub(super) downloaded: Cell<u64>,
+    pub(super) failure: Cell<Option<StoreFailure>>,
 }
 
 impl<'a> Observer<'a> {
@@ -66,6 +68,8 @@ impl<'a> Observer<'a> {
             reported: None,
             before_reply: Cell::default(),
             calls: Cell::default(),
+            downloaded: Cell::new(5),
+            failure: Cell::default(),
         }
     }
 }
@@ -105,10 +109,23 @@ impl CheckpointDriver for Observer<'_> {
         Ok(Capture {
             format: self.reported.as_ref().unwrap_or(&self.format).clone(),
             verified: vec![false, true, true],
-            downloaded_bytes: 5,
+            downloaded_bytes: self.downloaded.get(),
             needs_recheck: false,
         })
     }
+    fn capture_running(
+        &self,
+        history: History,
+        binding: Binding,
+        selection: &Selection,
+    ) -> Result<Capture, StoreFailure> {
+        let sample = self.capture(history, binding, selection, false)?;
+        match self.failure.take() {
+            Some(error) => Err(error),
+            None => Ok(sample),
+        }
+    }
+
     fn restart_cursor(&self, _: History, _: Binding, _: &Selection) -> Result<u32, StoreFailure> {
         panic!("no restart authorized")
     }

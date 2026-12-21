@@ -2,7 +2,7 @@
 //! calls always run outside the storage transaction.
 //!
 //! Use [`Delivery`] for creates and their evidence, [`Controls`] for one
-//! binding, [`Checkpoints`] for durable observations and paused restarts,
+//! binding, [`Checkpoints`] for durable observations and verified restarts,
 //! and [`Recovery`] for startup, surveys and release. All lookups
 //! use [`ito_ports::session::DriverResolver`] for the original session.
 //! Construct each worker with its store, history and borrowed resolver.
@@ -15,7 +15,7 @@
 #![forbid(unsafe_code)]
 
 mod checkpoint;
-pub use checkpoint::Checkpoints;
+pub use checkpoint::{Checkpoints, Periodic};
 mod clock;
 mod control;
 mod delivery;

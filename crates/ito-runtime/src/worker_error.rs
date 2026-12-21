@@ -2,7 +2,7 @@
 
 use std::{error::Error, fmt};
 
-use ito_domain::{Binding, SelectionKey, Session};
+use ito_domain::{Binding, SelectionKey, Session, TaskId};
 use ito_engine::PlanError;
 use ito_ports::{control::Action, store::StoreFailure};
 
@@ -11,6 +11,9 @@ use ito_ports::{control::Action, store::StoreFailure};
 pub enum WorkerError {
     /// The original backend session is unavailable. Never reroute automatically.
     DriverNotBuilt(Session),
+    /// No checkpoint matches this history and selection. Keep ownership,
+    /// obtain a fresh flush from the original writer or stop automatic restart.
+    CheckpointMissing(TaskId),
     /// The replacement writer has no sealed observation yet. Pump
     /// [crate::Checkpoints::recheck] before requesting another capture.
     CheckpointRecheckRequired(Binding),
@@ -91,6 +94,9 @@ impl fmt::Display for WorkerError {
     fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
         match self {
             Self::DriverNotBuilt(_) => f.write_str("original driver session unavailable"),
+            Self::CheckpointMissing(_) => {
+                f.write_str("no checkpoint for the current selection and history")
+            }
             Self::CheckpointRecheckRequired(_) => f.write_str("checkpoint requires recheck"),
             Self::IncompatibleCheckpoint(_) => f.write_str("checkpoint format mismatch"),
             Self::RecoveryRequired => f.write_str("restored profile requires inventory"),
@@ -121,6 +127,7 @@ impl Error for WorkerError {
             Self::Planning(error) => Some(error),
             Self::Storage(error) | Self::RetryInspection { cause: error, .. } => Some(error),
             Self::DriverNotBuilt(_)
+            | Self::CheckpointMissing(_)
             | Self::CheckpointRecheckRequired(_)
             | Self::IncompatibleCheckpoint(_)
             | Self::RecoveryRequired

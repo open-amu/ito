@@ -3,7 +3,7 @@
 use super::*;
 use ito_domain::SharingGoal;
 
-fn another_task(trial: &Trial) -> (Driver, Binding) {
+pub(super) fn another_task(trial: &Trial) -> (Driver, Binding) {
     let host = &trial.host;
     let client = trial.client;
     let first = host

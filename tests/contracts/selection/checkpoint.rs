@@ -2,12 +2,16 @@
 //! another writer. A stale answer must not survive a newer user command.
 
 use super::*;
+#[path = "checkpoint/blocked.rs"]
+mod blocked;
 #[path = "checkpoint/budget.rs"]
 mod budget;
 #[path = "checkpoint/format.rs"]
 mod format;
 #[path = "checkpoint/observer.rs"]
 mod observer;
+#[path = "checkpoint/periodic.rs"]
+mod periodic;
 #[path = "checkpoint/picker.rs"]
 mod picker;
 #[path = "checkpoint/restart.rs"]
