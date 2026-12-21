@@ -1,5 +1,8 @@
 //! Retain the exact closed child ledger across stop-page replays.
 
+#[path = "stop/interrupted.rs"]
+mod interrupted;
+
 use super::*;
 use ito_domain::BindingId;
 use ito_ports::{
