@@ -29,6 +29,7 @@ fn row(task: u64, sequence: u64, revision: u64, creation: CreationStage) -> Proj
         revision: Revision::new(revision).expect("revision"),
         creation,
         latest_selection: None,
+        selection_rejection: None,
         selection: None,
         desired: Desired::Run,
         frozen: false,

@@ -73,6 +73,7 @@ fn resolve(db: &Connection, report: &Report, delivery: Delivery) -> Result<Optio
         "stopping" => (false, None),
         "unpublished" => return Ok(None),
         "not_applied" => (false, Some(Progress::NotApplied)),
+        "pause_required" => (false, Some(Progress::PauseRequired)),
         "applied" => (false, Some(Progress::Applied)),
         "drained" => (false, Some(Progress::Drained)),
         _ => return Err(StoreError::Corrupt),
@@ -81,6 +82,7 @@ fn resolve(db: &Connection, report: &Report, delivery: Delivery) -> Result<Optio
         return match (&report.outcome, progress) {
             (Outcome::Unknown, _)
             | (Outcome::NotApplied, Progress::NotApplied)
+            | (Outcome::PauseRequired, Progress::PauseRequired)
             | (Outcome::Selected { .. }, Progress::Applied)
             | (Outcome::Applied, Progress::Applied | Progress::Drained) => Ok(terminal),
             (Outcome::Stopping { .. }, Progress::Drained) => {
@@ -108,10 +110,30 @@ fn resolve(db: &Connection, report: &Report, delivery: Delivery) -> Result<Optio
                 Progress::Stopping
             }
         }
+        Outcome::PauseRequired if awaiting => {
+            let ActionKind::Select(key) = action.kind else {
+                return Ok(None);
+            };
+            delivery.set_state(db, action, "pause_required", None)?;
+            commit::selection_not_applied(
+                db,
+                &task,
+                action.binding,
+                key,
+                ito_ports::store::SelectionRejection::PauseRequired,
+            )?;
+            Progress::PauseRequired
+        }
         Outcome::NotApplied if awaiting => {
             delivery.not_applied(db, action)?;
             if let ActionKind::Select(key) = action.kind {
-                commit::selection_not_applied(db, &task, action.binding, key)?;
+                commit::selection_not_applied(
+                    db,
+                    &task,
+                    action.binding,
+                    key,
+                    ito_ports::store::SelectionRejection::NotApplied,
+                )?;
             }
             Progress::NotApplied
         }

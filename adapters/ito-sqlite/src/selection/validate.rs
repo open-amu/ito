@@ -15,6 +15,10 @@ pub(crate) fn validate(db: &Connection) -> Result<()> {
             WHERE m.execution_id=s.execution_id AND m.selection_version=s.selection_version)",
         "SELECT 1 FROM payloads p LEFT JOIN payload_claims c USING(execution_id,file_token)
             LEFT JOIN claims a USING(execution_id) WHERE (a.execution_id IS NULL)!=(c.file_token IS NULL)",
+        "SELECT 1 FROM selection_rejections r JOIN executions x USING(execution_id)
+            JOIN event_cursor c ON c.singleton=1 LEFT JOIN events e ON e.seq=r.event_seq
+            WHERE r.event_seq>c.high_water OR (r.event_seq>c.retained_after AND
+              (e.task_id IS NOT x.task_id OR e.rejected_version IS NOT r.selection_version))",
         "SELECT 1 FROM content_layouts l LEFT JOIN selection_heads h USING(execution_id)
             WHERE h.execution_id IS NULL
                OR h.selection_version!=(SELECT count(*) FROM selections s WHERE s.execution_id=l.execution_id)

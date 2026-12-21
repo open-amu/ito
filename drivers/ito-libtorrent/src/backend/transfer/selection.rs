@@ -9,6 +9,7 @@ pub(in crate::backend) enum Step {
     Continue,
     Wait,
     Refused,
+    PauseRequired,
     Inspect,
 }
 
@@ -53,17 +54,18 @@ impl<P: ManagedPayload> Change<P> {
             return Ok(Step::Wait);
         }
         if snapshot.transferring && matches!(self.phase, Phase::Proposed(_)) {
-            return Ok(Step::Refused);
+            return Ok(Step::PauseRequired);
         }
         if !snapshot.idle {
             return Ok(Step::Wait);
         }
         match &mut self.phase {
             Phase::Proposed(pins) => {
-                if !live.accepts(&self.selection, pins)
-                    || (live.disk.has_data() && !snapshot.paused)
-                {
+                if !live.accepts(&self.selection, pins) {
                     return Ok(Step::Refused);
+                }
+                if live.disk.has_data() && !snapshot.paused {
+                    return Ok(Step::PauseRequired);
                 }
                 if snapshot.paused && live.installed.is_some() {
                     live.disk

@@ -14,8 +14,8 @@ pub(super) fn validate(db: &Connection) -> Result<()> {
          LEFT JOIN control_actions a ON a.control_id=r.control_id
          WHERE r.selection_version=h.pending_version OR r.selection_version=h.confirmed_version
             OR r.issued_epoch>(SELECT store_epoch FROM store_meta WHERE singleton=1)
-            OR (r.reason='not_applied' AND (
-                a.control_id IS NULL OR a.kind!='select' OR a.state!='not_applied'
+            OR (r.reason!='pin_failed' AND (
+                a.control_id IS NULL OR a.kind!='select' OR a.state!=r.reason
                 OR a.execution_id!=r.execution_id OR a.binding_id!=l.binding_id
                 OR a.issued_epoch!=r.issued_epoch OR a.selection_version!=r.selection_version
                 OR a.manifest_id!=l.manifest_id))

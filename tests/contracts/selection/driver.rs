@@ -102,9 +102,9 @@ impl SelectionDriver<PayloadHandle> for Driver {
         self.sends.set(self.sends.get() + 1);
         let response = self.response.take();
         let exact = match &response {
-            Some(Outcome::NotApplied) => {
+            Some(refusal @ (Outcome::NotApplied | Outcome::PauseRequired)) => {
                 handle.close().expect("decline unused pins");
-                Outcome::NotApplied
+                refusal.clone()
             }
             Some(Outcome::Stopping { .. }) => panic!("a selection cannot seal a stop"),
             None | Some(Outcome::Applied | Outcome::Unknown | Outcome::Selected { .. }) => {

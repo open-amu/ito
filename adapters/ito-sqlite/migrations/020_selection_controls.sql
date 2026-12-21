@@ -12,7 +12,7 @@ CREATE TABLE control_actions (
     binding_id INTEGER NOT NULL,
     kind TEXT NOT NULL CHECK (kind IN ('pause','resume','stop','select')),
     state TEXT NOT NULL CHECK (state IN
-        ('dispatching','uncertain','unpublished','not_applied','applied','stopping','drained')),
+        ('dispatching','uncertain','unpublished','not_applied','pause_required','applied','stopping','drained')),
     stop_attempt INTEGER,
     child_count INTEGER CHECK (child_count > 0),
     legacy_stop_attempt INTEGER,
@@ -29,6 +29,7 @@ CREATE TABLE control_actions (
     CHECK ((kind = 'select') = (selection_version IS NOT NULL)),
     CHECK ((kind = 'stop') = (stop_attempt IS NOT NULL)),
     CHECK (state NOT IN ('drained','stopping') OR kind = 'stop'),
+    CHECK (state != 'pause_required' OR kind='select'),
     CHECK (state != 'applied' OR kind != 'stop'),
     CHECK (child_count IS NULL OR state IN ('stopping','drained')),
     CHECK (state != 'drained' OR child_count IS NOT NULL),

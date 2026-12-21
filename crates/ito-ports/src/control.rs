@@ -77,6 +77,9 @@ pub enum Outcome {
     /// For Select this requires retaining the earlier effective priorities
     /// and handles intact. If the old set may have changed, use Unknown.
     NotApplied,
+    /// Select alone. Priorities and pins are unchanged. A verified pause
+    /// is required before proposing another selection version.
+    PauseRequired,
     /// Pause or resume observed, or stop or selection accepted. Acceptance
     /// proves neither handle closure nor the installed priorities.
     Applied,

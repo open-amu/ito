@@ -86,6 +86,8 @@ pub enum Progress {
     /// The action did not run. A rejected selection restores the earlier
     /// confirmed choice or no choice. Reload before accepting a new version.
     NotApplied,
+    /// The selection was rejected. Pause the writer and submit a new version.
+    PauseRequired,
     /// Observed pause, resume or exact selection readback was persisted.
     Applied,
     /// A new seal or observation revealed missing slots or moved the next

@@ -126,20 +126,22 @@ pub(crate) fn reject(
     let rejected = key.selection_version.get();
     let reason = match reason {
         SelectionRejection::NotApplied => "not_applied",
+        SelectionRejection::PauseRequired => "pause_required",
         SelectionRejection::PinFailed => "pin_failed",
     };
     // Only the matching terminal delivery can prove a refusal. A pin
     // failure can follow any number of locally retired, unpublished keys.
     let inserted = db.execute(
-        "INSERT INTO selection_rejections(execution_id,selection_version,issued_epoch,reason,control_id)
-         SELECT ?1,?2,m.store_epoch,?3,CASE WHEN ?3='not_applied' THEN a.control_id END
+        "INSERT INTO selection_rejections(execution_id,selection_version,issued_epoch,event_seq,reason,control_id)
+         SELECT ?1,?2,m.store_epoch,(SELECT high_water FROM event_cursor WHERE singleton=1),
+                ?3,CASE WHEN ?3!='pin_failed' THEN a.control_id END
          FROM content_layouts l JOIN store_meta m ON m.singleton=1
          LEFT JOIN control_actions a ON a.control_id=(
             SELECT max(control_id) FROM control_actions
             WHERE execution_id=?1 AND kind='select' AND selection_version=?2 AND issued_epoch=m.store_epoch)
          WHERE l.execution_id=?1 AND l.manifest_id=?4 AND (
             (?3='pin_failed' AND (a.control_id IS NULL OR a.state='unpublished')) OR
-            (?3='not_applied' AND a.binding_id=l.binding_id AND a.state='not_applied'))",
+            (?3!='pin_failed' AND a.binding_id=l.binding_id AND a.state=?3))",
         params![execution, rejected, reason, key.manifest_id.get()],
     )?;
     if inserted != 1

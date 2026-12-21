@@ -23,6 +23,7 @@ pub(super) enum ActionState {
     Inspect,
     Applied,
     NotApplied,
+    PauseRequired,
     Sealed(usize),
     Failed(DriverError),
 }
@@ -39,6 +40,7 @@ impl<P> Control<P> {
                 _,
                 ActionState::Inspect
                 | ActionState::Applied
+                | ActionState::PauseRequired
                 | ActionState::NotApplied
                 | ActionState::Sealed(_),
             ) => Ok(true),
@@ -47,7 +49,11 @@ impl<P> Control<P> {
 
     pub(super) fn blocks_payload(&self) -> bool {
         match self {
-            Self::Idle | Self::Sent(_, ActionState::Applied | ActionState::NotApplied) => false,
+            Self::Idle
+            | Self::Sent(
+                _,
+                ActionState::Applied | ActionState::PauseRequired | ActionState::NotApplied,
+            ) => false,
             Self::Waiting(_)
             | Self::Sent(
                 _,
@@ -78,6 +84,7 @@ impl<W: ManagedWrite> Owner<W> {
             return Outcome::Unknown;
         }
         match receipt {
+            ActionState::PauseRequired => return Outcome::PauseRequired,
             ActionState::NotApplied => return Outcome::NotApplied,
             ActionState::Failed(_) => return Outcome::Unknown,
             ActionState::Sealed(total) => return stop::page(total, page),

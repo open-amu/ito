@@ -4,6 +4,74 @@
 use super::*;
 
 #[test]
+fn a_pause_required_receipt_survives_pruning_without_contaminating_the_next_revision() {
+    use ito_ports::store::SelectionRejection;
+    let mut t = Trial::new();
+    let first = choice(&[file(7)]);
+    confirm(&t, 2, first.clone());
+    let fallback = t.snapshot().selection();
+    let second = replace(&first, &[file(u64::MAX)]);
+    t.host
+        .files(&t.root)
+        .select(t.request(3), t.input(second.clone()))
+        .expect("accepted");
+    let pending = t.snapshot();
+    t.driver.response.replace(Some(Outcome::PauseRequired));
+    t.driver.lose_reply.set(true);
+    let worker = t.host.controls(&t.driver);
+    assert_eq!(
+        worker.drive_selection(t.binding, &t.root),
+        Ok(Progress::Uncertain)
+    );
+    assert_eq!(worker.drive(t.binding), Ok(Progress::PauseRequired));
+    let receipt = t.driver.report();
+    assert_eq!(worker.observe(receipt.clone()), Ok(Progress::PauseRequired));
+    let reverted = assert_rejected(&t, &pending, fallback);
+    let filter = Filter::Task(reverted.execution().task);
+    let head = t
+        .host
+        .store
+        .snapshot(t.client.scope, filter)
+        .expect("public");
+    assert_eq!(
+        head.rows[0].selection_rejection,
+        Some((
+            second.selection_version(),
+            SelectionRejection::PauseRequired
+        ))
+    );
+    t.host.close();
+    rusqlite::Connection::open(t.db.path())
+        .expect("fixture")
+        .execute_batch("DELETE FROM events")
+        .expect("prune");
+    t.host = t.db.reopen();
+    let pruned = t
+        .host
+        .store
+        .snapshot(t.client.scope, filter)
+        .expect("reconstructed");
+    assert_eq!(pruned.rows, head.rows);
+    assert_eq!(
+        t.host.controls(&t.driver).observe(receipt),
+        Ok(Progress::PauseRequired)
+    );
+    t.host
+        .service
+        .submit(
+            t.client
+                .pause(4, reverted.execution().task, reverted.control_version()),
+        )
+        .expect("pause");
+    let newer = t
+        .host
+        .store
+        .snapshot(t.client.scope, filter)
+        .expect("new revision");
+    assert_eq!(newer.rows[0].selection_rejection, None);
+}
+
+#[test]
 fn a_definitive_refusal_preserves_the_prior_group_but_consumes_the_requested_version() {
     for changed in [false, true] {
         let mut t = Trial::new();

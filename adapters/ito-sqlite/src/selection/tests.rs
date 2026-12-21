@@ -95,7 +95,7 @@ fn a_non_send_cannot_stand_in_for_the_later_action_that_rejected_the_selection()
     validate(&db)?;
     assert_eq!(task(&db), before);
     not_applied(&db)?;
-    commit::selection_not_applied(&db, &before, binding, key)?;
+    commit::selection_not_applied(&db, &before, binding, key, SelectionRejection::NotApplied)?;
     assert!(
         db.prepare(
             "SELECT 1 FROM selection_rejections WHERE reason='not_applied'
@@ -127,7 +127,7 @@ fn a_different_history_or_a_later_success_cannot_prove_a_driver_refusal() -> Res
         Err(StoreError::Corrupt)
     ));
     not_applied(&db)?;
-    commit::selection_not_applied(&db, &before, binding, key)?;
+    commit::selection_not_applied(&db, &before, binding, key, SelectionRejection::NotApplied)?;
     validate(&db)?;
     db.execute_batch(
         "DROP TRIGGER protect_selection_rejections_update;

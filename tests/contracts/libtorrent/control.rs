@@ -114,8 +114,37 @@ fn pause_fences_work_and_a_late_change_cannot_replace_the_installed_data() {
         t.host
             .controls(&t.driver)
             .drive_selection(t.binding, &t.root),
-        Ok(Progress::NotApplied)
+        Ok(Progress::PauseRequired)
     );
+    use ito_ports::{
+        store::SelectionRejection,
+        watch::{Filter, WatchStore},
+    };
+    let filter = Filter::Task(id);
+    let head = t
+        .host
+        .store
+        .snapshot(t.client.scope, filter)
+        .expect("public snapshot");
+    let row = &head.rows[0];
+    assert_eq!(
+        row.selection_rejection,
+        Some((
+            row.latest_selection.expect("requested").selection_version,
+            SelectionRejection::PauseRequired
+        ))
+    );
+    let replay = t
+        .host
+        .store
+        .scan(
+            t.client.scope,
+            filter,
+            row.sequence.get() - 1,
+            std::num::NonZeroU16::MIN,
+        )
+        .expect("replay");
+    assert_eq!(replay.changes, head.rows);
     let restored = t.snapshot();
     assert_eq!(
         restored.selection(),

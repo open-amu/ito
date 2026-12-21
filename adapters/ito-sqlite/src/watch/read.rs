@@ -51,9 +51,12 @@ pub(super) fn snapshot(
         }
     };
     let mut query = db.prepare_cached(
-        "SELECT t.task_id AS owner,t.updated_seq,e.* FROM operations o JOIN tasks t USING(task_id)
+        "SELECT t.task_id AS owner,t.updated_seq,e.*,
+                r.selection_version AS declined,r.reason AS refusal FROM operations o JOIN tasks t USING(task_id)
          LEFT JOIN events e ON e.seq=t.updated_seq AND e.task_id=t.task_id AND e.revision=t.revision
              AND e.control_version=t.control_version AND e.desired=t.desired AND e.released=t.released
+         LEFT JOIN selection_rejections r ON r.event_seq=t.updated_seq
+            AND r.execution_id=(SELECT execution_id FROM executions WHERE task_id=t.task_id)
          WHERE o.principal_id=?1 AND o.kind='create' AND o.task_id BETWEEN ?2 AND ?3
          ORDER BY o.task_id LIMIT ?4 + 1",
     )?;
@@ -78,7 +81,9 @@ pub(super) fn snapshot(
             event::decode(row)?
         } else {
             let task = projection::task(db, task_id)?.ok_or(StoreError::Corrupt)?;
-            Projection::from_task(&task, sequence)
+            let mut projection = Projection::from_task(&task, sequence);
+            projection.selection_rejection = event::rejection(row)?;
+            projection
         };
         // A version watermark makes the byte ceiling fall between powers
         // of two. Do not double the last allocation beyond that ceiling.
@@ -106,10 +111,13 @@ pub(super) fn scan(
     let high_water = validate(db, after)?;
     let limit = limit.get().min(SCAN_ROWS);
     let mut query = db.prepare_cached(
-        "SELECT e.*,EXISTS(
+        "SELECT e.*,r.selection_version AS declined,r.reason AS refusal,EXISTS(
              SELECT 1 FROM operations o WHERE o.task_id=e.task_id AND o.kind='create'
              AND o.principal_id=?1
-         ) AS visible FROM events e WHERE seq>?2 ORDER BY seq LIMIT ?3",
+         ) AS visible FROM events e
+         LEFT JOIN selection_rejections r ON r.event_seq=e.seq
+            AND r.execution_id=(SELECT execution_id FROM executions WHERE task_id=e.task_id)
+         WHERE seq>?2 ORDER BY seq LIMIT ?3",
     )?;
     let mut rows = query.query(params![scope.principal.get(), after, limit])?;
     let mut scanned = after;

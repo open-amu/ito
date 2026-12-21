@@ -62,6 +62,7 @@ impl<W: ManagedWrite> Owner<W> {
                 _,
                 ActionState::Inspect
                 | ActionState::Applied
+                | ActionState::PauseRequired
                 | ActionState::NotApplied
                 | ActionState::Sealed(_),
             ) => Ok(()),
@@ -111,7 +112,10 @@ impl<W: ManagedWrite> Owner<W> {
                 return (Outcome::Unknown, Some(delay));
             }
             Ok(Step::Inspect) => (ActionState::Inspect, Outcome::Unknown),
-            Ok(Step::Refused) => match command.cancel() {
+            Ok(step @ (Step::Refused | Step::PauseRequired)) => match command.cancel() {
+                Ok(()) if matches!(step, Step::PauseRequired) => {
+                    (ActionState::PauseRequired, Outcome::PauseRequired)
+                }
                 Ok(()) => (ActionState::NotApplied, Outcome::NotApplied),
                 Err(error) => (ActionState::Failed(error), Outcome::Unknown),
             },

@@ -38,6 +38,7 @@ pub(super) fn record(db: &Connection, report: &Report) -> Result<()> {
     let observation = match &report.outcome {
         Outcome::Unknown => "unknown".to_owned(),
         Outcome::NotApplied => "not_applied".to_owned(),
+        Outcome::PauseRequired => "pause_required".to_owned(),
         Outcome::Applied => "applied".to_owned(),
         Outcome::Selected { enabled } => {
             let flags: String = enabled

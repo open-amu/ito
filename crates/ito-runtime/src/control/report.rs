@@ -40,7 +40,7 @@ pub(super) fn bounded(
                 });
             }
         }
-        Outcome::Applied | Outcome::NotApplied | Outcome::Unknown => {}
+        Outcome::Applied | Outcome::NotApplied | Outcome::PauseRequired | Outcome::Unknown => {}
     }
     Ok(report)
 }

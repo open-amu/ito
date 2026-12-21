@@ -100,7 +100,13 @@ fn an_unpublished_grant_cannot_prove_a_refusal_even_inside_the_commit_boundary()
     (action::GRANT.abandon)(&db, &action)?;
     let tx = db.unchecked_transaction()?;
     assert!(matches!(
-        crate::commit::selection_not_applied(&tx, &before, action.binding, key(action)),
+        crate::commit::selection_not_applied(
+            &tx,
+            &before,
+            action.binding,
+            key(action),
+            ito_ports::store::SelectionRejection::NotApplied
+        ),
         Err(StoreError::Corrupt)
     ));
     tx.rollback()?;

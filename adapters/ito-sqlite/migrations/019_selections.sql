@@ -48,11 +48,12 @@ CREATE TABLE selection_rejections (
     execution_id INTEGER NOT NULL,
     selection_version INTEGER NOT NULL,
     issued_epoch INTEGER NOT NULL REFERENCES store_epochs,
-    reason TEXT NOT NULL CHECK(reason IN ('not_applied','pin_failed')),
+    event_seq INTEGER NOT NULL UNIQUE CHECK(event_seq>0),
+    reason TEXT NOT NULL CHECK(reason IN ('not_applied','pause_required','pin_failed')),
     control_id INTEGER UNIQUE REFERENCES control_actions,
     PRIMARY KEY(execution_id,selection_version),
     FOREIGN KEY(execution_id,selection_version) REFERENCES selections(execution_id,selection_version),
-    CHECK((reason='not_applied')=(control_id IS NOT NULL))
+    CHECK((reason!='pin_failed')=(control_id IS NOT NULL))
 ) STRICT;
 
 -- Changing priorities never changes an existing file's physical identity.

@@ -58,6 +58,12 @@ pub struct Projection {
     /// Effective content and its confirmation as of this revision.
     /// A missing selection grants no payload access.
     pub selection: Option<SelectionStatus>,
+    /// Only on the revision that declined this version. An older choice
+    /// may remain effective, including after backup verification.
+    pub selection_rejection: Option<(
+        ito_domain::SelectionVersion,
+        crate::store::SelectionRejection,
+    )>,
     /// Dispatch is blocked by restore or contradictory evidence.
     pub frozen: bool,
     /// All known writers have confirmed pause.
@@ -78,6 +84,7 @@ impl Projection {
             creation: task.creation().into(),
             latest_selection: task.latest_selection(),
             selection: task.selection(),
+            selection_rejection: None,
             frozen: task.is_frozen(),
             paused: task.writers().all_paused(),
             released: task.is_released(),

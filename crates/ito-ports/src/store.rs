@@ -70,6 +70,8 @@ impl Claim {
 pub enum SelectionRejection {
     /// The matching driver action completed without side effects.
     NotApplied,
+    /// The driver needs a verified pause before it can change this set.
+    PauseRequired,
     /// The verified group no longer matches and no worker has a send grant.
     PinFailed,
 }

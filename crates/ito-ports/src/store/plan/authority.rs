@@ -58,7 +58,12 @@ impl Write {
             Self::SelectionRejected(_, _, crate::store::SelectionRejection::PinFailed) => {
                 authority == A::SelectionPreparation
             }
-            Self::SelectionRejected(_, _, crate::store::SelectionRejection::NotApplied)
+            Self::SelectionRejected(
+                _,
+                _,
+                crate::store::SelectionRejection::NotApplied
+                | crate::store::SelectionRejection::PauseRequired,
+            )
             | Self::SelectionConfirmed(..)
             | Self::ObservedPause(..) => authority == A::ControlReply,
             Self::RestoreHold => authority == A::BackupActivation,

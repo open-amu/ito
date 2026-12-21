@@ -58,10 +58,10 @@ pub(crate) fn selection_not_applied(
     task: &Task,
     binding: Binding,
     key: ito_domain::SelectionKey,
+    reason: SelectionRejection,
 ) -> Result<()> {
-    if let Some(plan) =
-        CommitPlan::selection_rejected(task, binding, key, SelectionRejection::NotApplied)
-            .map_err(|_| StoreError::Corrupt)?
+    if let Some(plan) = CommitPlan::selection_rejected(task, binding, key, reason)
+        .map_err(|_| StoreError::Corrupt)?
     {
         CheckedWrite::new(&plan, WriteAuthority::ControlReply)?.record(db)?;
     }

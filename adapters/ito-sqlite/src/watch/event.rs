@@ -73,6 +73,31 @@ fn selection(row: &Row<'_>) -> Result<(Option<SelectionKey>, Option<SelectionSta
     Ok((latest, Some(choice)))
 }
 
+pub(super) fn rejection(
+    row: &Row<'_>,
+) -> Result<Option<(SelectionVersion, ito_ports::store::SelectionRejection)>> {
+    use ito_ports::store::SelectionRejection;
+    match (
+        row.get("declined")?,
+        row.get::<_, Option<String>>("refusal")?,
+    ) {
+        (None, None) => Ok(None),
+        (Some(version), Some(value)) => {
+            let reason = match value.as_str() {
+                "not_applied" => SelectionRejection::NotApplied,
+                "pause_required" => SelectionRejection::PauseRequired,
+                "pin_failed" => SelectionRejection::PinFailed,
+                _ => return Err(StoreError::Corrupt),
+            };
+            Ok(Some((
+                SelectionVersion::new(version).ok_or(StoreError::Corrupt)?,
+                reason,
+            )))
+        }
+        _ => Err(StoreError::Corrupt),
+    }
+}
+
 pub(super) fn decode(row: &Row<'_>) -> Result<Projection> {
     let desired = match row.get::<_, String>("desired")?.as_str() {
         "run" => Desired::Run,
@@ -81,7 +106,12 @@ pub(super) fn decode(row: &Row<'_>) -> Result<Projection> {
         _ => return Err(StoreError::Corrupt),
     };
     let (latest_selection, selection) = selection(row)?;
+    let selection_rejection = rejection(row)?;
+    if selection_rejection.map(|(version, _)| version.get()) != row.get("rejected_version")? {
+        return Err(StoreError::Corrupt);
+    }
     Ok(Projection {
+        selection_rejection,
         sequence: NonZeroU64::new(row.get("seq")?).ok_or(StoreError::Corrupt)?,
         task: TaskId::new(row.get("task_id")?).ok_or(StoreError::Corrupt)?,
         revision: Revision::new(row.get("revision")?).ok_or(StoreError::Corrupt)?,
