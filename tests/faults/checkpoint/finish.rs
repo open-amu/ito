@@ -1,0 +1,127 @@
+//! The peer's missing pieces are published only after the new picker has
+//! reported its own verdict. Long-term intent alone cannot resume a writer.
+
+use super::{
+    super::{
+        Trial,
+        transfer::{verify, wait_for_pieces},
+    },
+    Launch,
+    layout::{self, PIECE},
+};
+use ito_domain::{
+    Completion, ControlEffect, Desired, Selection, SharingCondition, SharingDecision, SharingGoal,
+};
+use ito_ports::{acceptance::EngineService, control::Progress};
+use ito_runtime::scheduler::Capacity;
+use std::time::{Duration, Instant};
+
+pub(super) fn complete(trial: Trial<()>, launch: &Launch<'_>, choice: &Selection, recovered: bool) {
+    let worker = trial.host.checkpoints(&trial.driver);
+    let before = trial.task();
+    let resumed = match before.desired() {
+        Desired::Paused => {
+            assert_eq!(trial.drive(), Progress::Idle);
+            trial.motion(
+                trial
+                    .client
+                    .resume(4, launch.task, before.control_version()),
+                false,
+            )
+        }
+        Desired::Run => {
+            assert_eq!(
+                before.binding_action(trial.binding),
+                Some(ControlEffect::Resume)
+            );
+            assert_eq!(trial.drive(), Progress::Applied);
+            let resumed = trial.task();
+            assert_eq!(resumed.desired(), Desired::Run);
+            assert_eq!(resumed.control_version(), before.control_version());
+            assert_eq!(resumed.revision().get(), before.revision().get() + 1);
+            assert_eq!(resumed.writers().binding_paused(trial.binding), Some(false));
+            resumed
+        }
+        Desired::Removed => panic!("unexpected removal"),
+    };
+    trial.driver.start_transfer(&resumed).expect("allow peer");
+    let selected = launch.format.selected_pieces();
+    let transfer = wait_for_pieces(&trial, selected.clone());
+    let saved = usize::from(recovered) * PIECE;
+    let bytes = transfer.network_bytes as usize;
+    assert!(
+        bytes >= layout::middle_bytes().len() - saved && bytes <= selected.len() * PIECE - saved
+    );
+    assert_eq!(worker.completion(trial.binding), Ok(Completion::WantedOnly));
+    let ratio = SharingGoal::any(&[SharingCondition::Ratio {
+        uploaded: 1,
+        downloaded: 1,
+    }])
+    .expect("ratio");
+    let assessment = worker
+        .sharing(trial.binding, &ratio)
+        .expect("post-crash totals");
+    assert_eq!(assessment.decision(), SharingDecision::HoldForRatio);
+    assert_eq!(assessment.completion(), Completion::WantedOnly);
+    assert_eq!(
+        assessment.stats().downloaded_bytes(),
+        PIECE as u64 + transfer.network_bytes
+    );
+    assert!(!assessment.eligible());
+    assert!(
+        !worker
+            .sharing(trial.binding, &SharingGoal::CONTINUOUS)
+            .expect("partial")
+            .eligible()
+    );
+    launch.format.check_download(&trial.directory);
+    read_all(&trial, choice);
+
+    // The replacement clock starts at zero. Count only its new network
+    // bytes, including a replacement for any discarded corrupt piece.
+    let paused = trial.motion(
+        trial
+            .client
+            .pause(5, launch.task, resumed.control_version()),
+        true,
+    );
+    let complete = worker.capture(trial.binding).expect("finished capture");
+    assert_eq!(complete.serial().get(), 2);
+    assert_eq!(
+        complete.stats().downloaded_bytes(),
+        PIECE as u64 + transfer.network_bytes
+    );
+    assert!(!complete.stats().is_complete());
+    assert_eq!(complete.stats().ratio(), None);
+    for (index, bit) in complete.verified().iter().enumerate() {
+        assert_eq!(*bit, selected.contains(&(index as u32)));
+    }
+    let files = trial.host.files(&trial.root);
+    let remove = trial
+        .client
+        .remove(6, launch.task, paused.control_version());
+    trial.host.service.submit(remove).expect("remove");
+    assert_eq!(files.release(launch.task), Ok(false));
+    assert_eq!(trial.drive(), Progress::Drained);
+    assert_eq!(files.release(launch.task), Ok(true));
+    assert_eq!(trial.host.scheduler.usage(), Ok(Capacity::default()));
+    trial.driver.close().expect("join session");
+    trial.root.close();
+    trial.host.close();
+}
+
+fn read_all(trial: &Trial<()>, choice: &Selection) {
+    let task = trial.binding.attempt.execution.task;
+    let files = trial.host.files(&trial.root);
+    let expected = layout::middle_bytes();
+    let mut playback = files
+        .playback(trial.client.scope, task, choice.key(), &trial.driver)
+        .expect("authorized");
+    let reader = playback.open(choice.files()[0]).expect("selected member");
+    let deadline = Instant::now() + Duration::from_secs(40);
+    let ticket = playback
+        .seek(reader, 0, expected.len() as i64, deadline)
+        .expect("whole file");
+    verify(&mut playback, ticket, &expected);
+    playback.close().expect("release read lease");
+}

@@ -1,7 +1,7 @@
 //! The test supervisor owns both pipes and all temporary data. A child
 //! cannot leave a live torrent, held database lock or blocked reader behind.
 
-use super::{Format, poll};
+use super::{Format, capture::capture, poll, restart::restart};
 use ito_domain::TaskId;
 use std::{
     env,
@@ -23,9 +23,37 @@ const PORT: &str = "ITO_CHECKPOINT_TEST_PORT";
 const FORMAT: &str = "ITO_CHECKPOINT_TEST_FORMAT";
 const ROLE: &str = "ITO_CHECKPOINT_TEST_ROLE";
 
+#[derive(Clone, Copy, Debug)]
+pub(super) enum Origin {
+    Pause,
+    Periodic,
+    Shutdown,
+}
+
+#[derive(Clone, Copy, Debug)]
+pub(super) enum Cut {
+    Submitted,
+    Verified,
+}
+
+#[derive(Clone, Copy)]
 pub(super) enum Role {
-    Capture,
+    Capture(Origin),
+    Interrupt(Cut),
     Restart,
+}
+
+impl Role {
+    fn argument(self) -> &'static str {
+        match self {
+            Self::Capture(Origin::Pause) => "capture",
+            Self::Capture(Origin::Periodic) => "periodic",
+            Self::Capture(Origin::Shutdown) => "shutdown",
+            Self::Interrupt(Cut::Submitted) => "submitted",
+            Self::Interrupt(Cut::Verified) => "verified",
+            Self::Restart => "restart",
+        }
+    }
 }
 
 pub(super) struct Launch<'a> {
@@ -56,8 +84,12 @@ pub(super) fn worker() -> bool {
         },
     };
     match env::var(ROLE).as_deref() {
-        Ok("capture") => super::capture(launch),
-        Ok("restart") => super::restart(launch),
+        Ok("capture") => capture(launch, Origin::Pause),
+        Ok("periodic") => capture(launch, Origin::Periodic),
+        Ok("shutdown") => capture(launch, Origin::Shutdown),
+        Ok("submitted") => restart(launch, Some(Cut::Submitted)),
+        Ok("verified") => restart(launch, Some(Cut::Verified)),
+        Ok("restart") => restart(launch, None),
         _ => panic!("unknown host role"),
     }
     true
@@ -89,13 +121,7 @@ impl Launch<'_> {
             .env(PORT, self.port.to_string())
             .env(MAGNET, self.magnet)
             .env(FORMAT, self.format.argument())
-            .env(
-                ROLE,
-                match role {
-                    Role::Capture => "capture",
-                    Role::Restart => "restart",
-                },
-            )
+            .env(ROLE, role.argument())
             .stdin(Stdio::piped())
             .stdout(Stdio::piped())
             .spawn()
@@ -129,7 +155,11 @@ impl Worker {
 
     pub(super) fn kill(mut self) {
         assert!(self.child.try_wait().expect("capture status").is_none());
-        self.child.kill().expect("kill paused host");
+        // Child::wait closes the stdin it owns before waiting. Keep the
+        // gate open until SIGKILL has taken effect so the worker cannot
+        // observe EOF, unwind and release a lock before the crash.
+        let _gate = self.child.stdin.take().expect("hold the parent gate");
+        self.child.kill().expect("kill host at barrier");
         assert_eq!(self.child.wait().expect("reap host").signal(), Some(9));
         self.join();
     }
@@ -159,6 +189,7 @@ impl Worker {
 
 impl Drop for Worker {
     fn drop(&mut self) {
+        let _gate = self.child.stdin.take();
         let _ = self.child.kill();
         let _ = self.child.wait();
         if let Some(reader) = self.reader.take() {
