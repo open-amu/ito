@@ -61,14 +61,14 @@ struct Group {
     choice: Selection,
     base: Manifest,
     payloads: Vec<Payload>,
-    operation: u64,
+    operation: Option<u64>,
 }
 
 fn load(db: &Connection, binding: Binding, key: SelectionKey) -> Result<Option<Group>> {
     let owner = binding.attempt.execution;
     let header = db
         .query_row(
-            "SELECT layout,member_count,t.released,s.operation_id FROM selections s
+            "SELECT layout,member_count,(t.released OR NOT x.active),s.operation_id FROM selections s
          JOIN content_layouts l USING(execution_id,manifest_id)
          JOIN bindings b USING(execution_id,binding_id)
          JOIN executions x USING(execution_id) JOIN tasks t USING(task_id)
@@ -153,7 +153,7 @@ pub(crate) fn check_replay(
 ) -> Result<()> {
     let group =
         load(db, input.binding(), input.choice().key())?.ok_or(StoreError::RequestConflict)?;
-    if group.operation != receipt.operation.get() || &group.choice != input.choice() {
+    if group.operation != Some(receipt.operation.get()) || &group.choice != input.choice() {
         return Err(StoreError::RequestConflict);
     }
     Ok(())

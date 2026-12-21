@@ -13,6 +13,7 @@ use crate::Result;
 #[derive(Clone, Copy, Eq, PartialEq)]
 pub(crate) enum Change {
     Dispatch,
+    Restart,
     Verification,
     PauseObservation,
     PauseRequest,
@@ -24,6 +25,7 @@ pub(crate) enum Change {
 impl Change {
     pub(crate) fn for_write(write: &Write) -> Self {
         match write {
+            Write::Restart(..) => Self::Restart,
             Write::Dispatch(_) => Self::Dispatch,
             Write::RestoreVerified => Self::Verification,
             Write::ObservedPause(..) => Self::PauseObservation,
@@ -34,7 +36,8 @@ impl Change {
             Write::Reconcile(_) | Write::Quarantine { .. } | Write::HistoricalWriter(..) => {
                 Self::RenewInventory
             }
-            Write::Select(..)
+            Write::Checkpoint(_)
+            | Write::Select(..)
             | Write::SelectionConfirmed(..)
             | Write::SelectionRejected(..)
             | Write::Create(_)
@@ -62,7 +65,7 @@ impl Change {
         one(db.execute(
             "UPDATE tasks SET desired=?1, control_version=?2, revision=?3, updated_seq=?4, frozen_after_restore=?8,
                  verified_cycles=CASE WHEN ?9 THEN 0 ELSE verified_cycles+?10 END,
-                 pause_changes=pause_changes+?11, released=?12,
+                 pause_changes=CASE WHEN ?15 THEN 0 ELSE pause_changes+?11 END, released=?12,
                  pause_requests=CASE WHEN ?9 THEN 0 ELSE pause_requests+?13 END,
                  resume_requests=CASE WHEN ?9 THEN 0 ELSE resume_requests+?14 END
              WHERE task_id=?5 AND control_version=?6 AND revision=?7",
@@ -75,12 +78,12 @@ impl Change {
                 number(previous.control_version().get())?,
                 number(previous.revision().get())?,
                 next.frozen_after_restore(),
-                self == Self::Dispatch,
+                matches!(self,Self::Dispatch|Self::Restart),
                 self == Self::Verification,
                 self == Self::PauseObservation,
                 next.is_released(),
                 self == Self::PauseRequest,
-                self == Self::ResumeRequest
+                self == Self::ResumeRequest, self == Self::Restart
             ],
         )?)
     }

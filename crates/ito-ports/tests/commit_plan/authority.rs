@@ -1,5 +1,8 @@
 //! A valid proposal still requires one of the permitted transaction entry points.
 
+#[path = "authority/checkpoint.rs"]
+mod checkpoint;
+
 use ito_domain::{
     Attempt, Binding, BindingId, CreateAttempt, CreateOutcome, CreateRejection, DomainError,
     FileId, FileManifest, LayoutEntry, ManifestId, NonExecution, NonExecutionProof, RejectionCode,
@@ -19,6 +22,8 @@ fn check(plan: &CommitPlan, allowed: &[WriteAuthority], lookup: Option<CreateAtt
         Inventory,
         ControlReply,
         SelectionPreparation,
+        Checkpoint,
+        Restart,
         BackupActivation,
         RestoreSurvey,
         Release,

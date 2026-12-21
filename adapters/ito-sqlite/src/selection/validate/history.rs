@@ -52,7 +52,7 @@ pub(super) fn validate(db: &Connection) -> Result<()> {
         // as the previous effective set. Released tombstones never reactivate.
         "SELECT 1 FROM selection_heads h JOIN content_layouts l USING(execution_id)
          JOIN executions x USING(execution_id) JOIN tasks t USING(task_id)
-         WHERE t.released=0 AND h.confirmed_version IS NOT (
+         WHERE x.active=1 AND t.released=0 AND h.confirmed_version IS NOT (
             SELECT max(a.selection_version) FROM control_actions a
             WHERE a.execution_id=l.execution_id AND a.kind='select' AND a.state='applied'
               AND a.binding_id=l.binding_id AND a.selection_version IS NOT h.pending_version

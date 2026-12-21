@@ -50,13 +50,16 @@ pub(super) fn snapshot(
             (first, last)
         }
     };
+    // Selection versions restart with the execution. Resolve the refusal
+    // by its unique sequence, then check the owner even for a pruned head.
     let mut query = db.prepare_cached(
         "SELECT t.task_id AS owner,t.updated_seq,e.*,
                 r.selection_version AS declined,r.reason AS refusal FROM operations o JOIN tasks t USING(task_id)
          LEFT JOIN events e ON e.seq=t.updated_seq AND e.task_id=t.task_id AND e.revision=t.revision
              AND e.control_version=t.control_version AND e.desired=t.desired AND e.released=t.released
          LEFT JOIN selection_rejections r ON r.event_seq=t.updated_seq
-            AND r.execution_id=(SELECT execution_id FROM executions WHERE task_id=t.task_id)
+            AND EXISTS (SELECT 1 FROM executions x
+                        WHERE x.execution_id=r.execution_id AND x.task_id=t.task_id)
          WHERE o.principal_id=?1 AND o.kind='create' AND o.task_id BETWEEN ?2 AND ?3
          ORDER BY o.task_id LIMIT ?4 + 1",
     )?;
@@ -110,13 +113,15 @@ pub(super) fn scan(
 ) -> Result<Scan> {
     let high_water = validate(db, after)?;
     let limit = limit.get().min(SCAN_ROWS);
+    // Retired generations still own their earlier events.
     let mut query = db.prepare_cached(
         "SELECT e.*,r.selection_version AS declined,r.reason AS refusal,EXISTS(
              SELECT 1 FROM operations o WHERE o.task_id=e.task_id AND o.kind='create'
              AND o.principal_id=?1
          ) AS visible FROM events e
          LEFT JOIN selection_rejections r ON r.event_seq=e.seq
-            AND r.execution_id=(SELECT execution_id FROM executions WHERE task_id=e.task_id)
+            AND EXISTS (SELECT 1 FROM executions x
+                        WHERE x.execution_id=r.execution_id AND x.task_id=e.task_id)
          WHERE seq>?2 ORDER BY seq LIMIT ?3",
     )?;
     let mut rows = query.query(params![scope.principal.get(), after, limit])?;

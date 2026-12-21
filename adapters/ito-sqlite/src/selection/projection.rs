@@ -52,14 +52,23 @@ pub(crate) fn rebuild(
         .optional()?;
     let Some((manifest, writer, latest, pending, confirmed, confirmations, rejections)) = row
     else {
-        return if choices == 0 {
+        let inherited = owner.generation != ito_domain::Generation::FIRST
+            && matches!(
+                task.creation(),
+                ito_domain::Creation::Bound(..)
+                    | ito_domain::Creation::Quarantined {
+                        recorded: ito_domain::CreateOutcome::Bound(_),
+                        ..
+                    }
+            );
+        return if choices == 0 && !inherited {
             Ok(task)
         } else {
             Err(StoreError::Corrupt)
         };
     };
     let binding_id = BindingId::new(writer).ok_or(StoreError::Corrupt)?;
-    if latest != choices
+    if Some(latest) != choices.checked_add(u64::from(owner.generation.get() > 1))
         || !task
             .writers()
             .bindings()

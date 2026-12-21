@@ -40,6 +40,16 @@ pub(super) fn effects(
             | Removal::Quarantine(_)
             | Removal::Reconcile(_),
         ) => Ok(()),
+        Write::Checkpoint(snapshot) => required(db.execute(
+            "UPDATE tasks SET checkpoint_serial=?1 WHERE task_id=?2 AND coalesce(checkpoint_serial,0)+1=?1",
+            [snapshot.serial().get(), next.execution().task.get()],
+        )?),
+        Write::Restart(attempt,serial) => {
+            if previous.execution()!=next.execution(){
+                crate::checkpoint::handoff(db,previous,next,*serial)?;
+            }
+            dispatch(db,*attempt,next.revision())
+        }
         Write::Dispatch(attempt) => dispatch(db, *attempt, next.revision()),
         Write::Reconcile(attempt) => {
             let key = [execution, number(attempt.number.get())?];
@@ -64,7 +74,11 @@ pub(super) fn effects(
                 _ => return Err(StoreError::Corrupt),
             };
             evidence::record(db, next, outcome, sequence)?;
-            finish(db, next)
+            finish(db, next)?;
+            if let Creation::Bound(_,binding_id)=next.creation() && next.execution().generation != ito_domain::Generation::FIRST {
+                crate::checkpoint::inherit(db,next.execution().id,binding_id)?;
+            }
+            Ok(())
         }
         Write::Quarantine { observed, .. } => {
             evidence::quarantine(db, previous, next, *observed, sequence)

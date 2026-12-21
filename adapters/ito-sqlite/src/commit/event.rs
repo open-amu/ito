@@ -38,6 +38,8 @@ pub(super) fn append(db: &Connection, plan: &CommitPlan, seq: i64) -> Result<()>
         Write::NotApplied(_) => "not_applied",
         Write::Quarantine { .. } => "quarantine",
         Write::HistoricalWriter(..) => "historical_writer",
+        Write::Checkpoint(_) => "checkpoint",
+        Write::Restart(..) => "restart",
         Write::RestoreHold => "restore_hold",
         Write::RestoreVerified => "restore_verified",
         Write::ObservedPause(_, true) => "paused",

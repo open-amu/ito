@@ -1,0 +1,142 @@
+//! Keep the newest intact predecessor when publishing a new checkpoint.
+//! No old bitmap grants possession, even after every checksum matches.
+
+mod bitmap;
+mod context;
+mod counters;
+mod slot;
+#[cfg(test)]
+mod tests;
+
+use super::Group;
+use crate::{Result, StoreError};
+use ito_domain::{Binding, Download, Selection};
+use ito_ports::{
+    checkpoint::Checkpoint,
+    files::{Manifest, Payload},
+    store::History,
+};
+use rusqlite::{Connection, params};
+use slot::Slot;
+
+// A restart receipt names one exact serial, even if a newer copy is
+// repaired later. Never substitute a different bitmap or counter sample.
+pub(super) fn exact(
+    db: &Connection,
+    history: History,
+    download: Download,
+    group: &Group,
+    serial: ito_domain::CheckpointSerial,
+) -> Result<Checkpoint> {
+    let context = context::fingerprint(
+        history,
+        download,
+        group.binding,
+        &group.choice,
+        &group.base,
+        &group.payloads,
+    );
+    let mut lookup = db.prepare_cached(
+        "SELECT * FROM checkpoints WHERE execution_id=?1 AND serial=?2
+            AND issued_epoch=?3 AND binding_id=?4 AND selection_version=?5",
+    )?;
+    let mut rows = lookup.query([
+        group.binding.attempt.execution.id.get(),
+        serial.get(),
+        history.epoch.get(),
+        group.binding.id.get(),
+        group.choice.selection_version().get(),
+    ])?;
+    let row = rows.next()?.ok_or(StoreError::StalePlan)?;
+    Slot::read(row)?.decode(group.binding, &group.choice, context)
+}
+
+// Caller holds the original task transaction. Read both slots before
+// inserting so a corrupt latest copy cannot evict the good fallback.
+fn predecessor(db: &Connection, execution_id: u64, serial: u64) -> Result<Option<u64>> {
+    let mut lookup = db.prepare_cached(
+        "SELECT * FROM checkpoints WHERE execution_id=?1 ORDER BY serial DESC LIMIT 2",
+    )?;
+    let mut rows = lookup.query([execution_id])?;
+    let mut saw_head = false;
+    while let Some(row) = rows.next()? {
+        if !saw_head {
+            let last: u64 = row.get("serial")?;
+            if last.checked_add(1) != Some(serial) {
+                return Err(StoreError::StalePlan);
+            }
+            saw_head = true;
+        }
+        match Slot::read(row) {
+            Ok(previous) => return Ok(Some(previous.serial())),
+            Err(StoreError::Corrupt) => continue,
+            Err(error) => return Err(error),
+        }
+    }
+    if !saw_head && serial != 1 {
+        return Err(StoreError::StalePlan);
+    }
+    Ok(None)
+}
+
+pub(super) fn save(
+    db: &Connection,
+    history: History,
+    download: Download,
+    checkpoint: &Checkpoint,
+    base: &Manifest,
+    payloads: &[Payload],
+) -> Result<()> {
+    let binding = checkpoint.binding();
+    let execution_id = binding.attempt.execution.id.get();
+    let choice = checkpoint.selection();
+    Payload::check_group(base, payloads).map_err(|_| StoreError::InvalidPlan)?;
+    if !payloads
+        .iter()
+        .map(|file| file.file_id)
+        .eq(choice.files().iter().copied())
+    {
+        return Err(StoreError::InvalidPlan);
+    }
+    let previous = predecessor(db, execution_id, checkpoint.serial().get())?;
+    let context = context::fingerprint(history, download, binding, choice, base, payloads);
+    let slot = Slot::encode(checkpoint, context);
+    slot.insert(db, history, checkpoint)?;
+    db.execute(
+        "DELETE FROM checkpoints WHERE execution_id=?1 AND serial!=?2 AND serial IS NOT ?3",
+        params![execution_id, slot.serial(), previous],
+    )?;
+    Ok(())
+}
+
+pub(super) fn load(
+    db: &Connection,
+    history: History,
+    download: Download,
+    binding: Binding,
+    choice: &Selection,
+    base: &Manifest,
+    payloads: &[Payload],
+) -> Result<Checkpoint> {
+    let context = context::fingerprint(history, download, binding, choice, base, payloads);
+    let mut lookup = db.prepare_cached(
+        "SELECT * FROM checkpoints WHERE execution_id=?1 AND issued_epoch=?2
+            AND binding_id=?3 AND selection_version=?4 ORDER BY serial DESC LIMIT 2",
+    )?;
+    let mut rows = lookup.query([
+        binding.attempt.execution.id.get(),
+        history.epoch.get(),
+        binding.id.get(),
+        choice.selection_version().get(),
+    ])?;
+    let mut failure = StoreError::StalePlan;
+    while let Some(row) = rows.next()? {
+        match Slot::read(row).and_then(|slot| slot.decode(binding, choice, context)) {
+            Ok(checkpoint) => return Ok(checkpoint),
+            Err(StoreError::Corrupt) => failure = StoreError::Corrupt,
+            Err(StoreError::StalePlan) => continue,
+            Err(error) => return Err(error),
+        }
+    }
+    Err(failure)
+}

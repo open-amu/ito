@@ -2,6 +2,8 @@
 //! treated as unsent, including one interrupted before calling the driver.
 
 mod survey;
+#[cfg(test)]
+pub(crate) mod tests;
 
 use ito_domain::{CreateAttempt, Creation, TaskId};
 use ito_ports::{

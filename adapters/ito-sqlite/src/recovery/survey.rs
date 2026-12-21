@@ -26,10 +26,16 @@ pub(super) fn complete(db: &Connection, survey: &ProfileInventory) -> Result<boo
         return Ok(false);
     }
     let sessions: HashSet<_> = survey.sessions.iter().copied().map(session_key).collect();
+    // Only a committed handoff accounts for an inactive predecessor.
+    // Check each execution before deduplicating sessions. Any writer
+    // still reported for that predecessor fails the live checks below.
     let mut original = db.prepare(
-        "SELECT DISTINCT instance_id,instance_epoch FROM executions JOIN tasks USING(task_id)
-         WHERE frozen_after_restore=1 OR (released=1 AND EXISTS (
-             SELECT 1 FROM quarantines q WHERE q.execution_id=executions.execution_id))",
+        "SELECT DISTINCT x.instance_id,x.instance_epoch
+         FROM executions x JOIN tasks t USING(task_id)
+         LEFT JOIN restarts r ON r.origin=x.execution_id
+         WHERE (t.frozen_after_restore=1 AND (x.active=1 OR r.origin IS NULL))
+            OR (t.released=1 AND EXISTS (
+                SELECT 1 FROM quarantines q WHERE q.execution_id=x.execution_id))",
     )?;
     let mut rows = original.query([])?;
     while let Some(row) = rows.next()? {

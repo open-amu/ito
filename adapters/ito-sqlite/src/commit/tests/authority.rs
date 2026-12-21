@@ -2,11 +2,13 @@
 //! the distinct checks required by another transaction entry point.
 
 use ito_domain::{
-    Attempt, Binding, BindingId, CreateAttempt, FileId, FileManifest, LayoutEntry, ManifestId,
-    NonExecution, NonExecutionProof, Selection,
+    Attempt, Binding, BindingId, CheckpointSerial, CreateAttempt, ExecutionId, FileId,
+    FileManifest, Generation, LayoutEntry, ManifestId, NonExecution, NonExecutionProof, Selection,
+    SharingSample, SharingStats,
 };
 use ito_ports::{
     acceptance::{Pause, Select},
+    checkpoint::{Capture, Checkpoint, CheckpointStore, DriverFormat},
     delivery::DeliveryStore,
     recovery::RecoveryStore,
 };
@@ -50,7 +52,7 @@ fn crossed_acceptance_delivery_and_release_leave_the_reservation_intact() {
     );
 }
 
-fn selection_plans(bound: &Task, binding: Binding) -> [CommitPlan; 4] {
+fn selection_plans(bound: &Task, binding: Binding) -> [CommitPlan; 6] {
     let manifest_id = ManifestId::new(11).expect("manifest");
     let file_id = FileId::new(12).expect("file");
     let layout = [LayoutEntry::Payload { file_id, bytes: 8 }];
@@ -75,7 +77,43 @@ fn selection_plans(bound: &Task, binding: Binding) -> [CommitPlan; 4] {
     };
     let refused = rejected(ito_ports::store::SelectionRejection::NotApplied);
     let unpinned = rejected(ito_ports::store::SelectionRejection::PinFailed);
-    [select, confirmed, refused, unpinned]
+    let [checkpoint, restart] = checkpoint_plans(confirmed.next(), binding, choice);
+    [select, confirmed, refused, unpinned, checkpoint, restart]
+}
+
+fn checkpoint_plans(confirmed: &Task, binding: Binding, choice: Selection) -> [CommitPlan; 2] {
+    let paused = confirmed
+        .pause(confirmed.execution().task, confirmed.control_version())
+        .expect("request pause")
+        .observed_pause(binding, true)
+        .expect("confirm pause");
+    let capture = Capture {
+        format: DriverFormat::new("fixture/1").expect("driver format"),
+        verified: vec![true],
+        downloaded_bytes: 8,
+        needs_recheck: false,
+    };
+    let stats = SharingStats::new(SharingSample {
+        binding,
+        monotonic_ms: 10,
+        downloaded_bytes: capture.downloaded_bytes,
+        uploaded_bytes: 0,
+    });
+    let snapshot = Checkpoint::new(
+        CheckpointSerial::new(1).expect("first observation"),
+        binding,
+        choice,
+        capture,
+        stats,
+    )
+    .expect("checkpoint");
+    let saved = CommitPlan::checkpoint(&paused, snapshot.clone()).expect("capture");
+    let mut fresh = binding.attempt;
+    fresh.execution.id = ExecutionId::new(14).expect("new execution");
+    fresh.execution.generation = Generation::new(2).expect("next generation");
+    fresh.execution.session.epoch = InstanceEpoch::new(9).expect("new epoch");
+    let restart = CommitPlan::restart(saved.next(), &snapshot, fresh).expect("restart");
+    [saved, restart]
 }
 
 #[test]
@@ -101,15 +139,12 @@ fn a_live_inventory_ticket_cannot_authorize_commands_backup_actions_or_a_control
         .expect("lookup")
         .expect("ticket");
 
-    let pause = CommitPlan::pause(
-        current,
-        Pause {
-            request: RequestId::new(9).expect("new request"),
-            task: receipt.task,
-            expected: current.control_version(),
-        },
-    )
-    .expect("intent");
+    let pause_command = Pause {
+        request: RequestId::new(9).expect("new request"),
+        task: receipt.task,
+        expected: current.control_version(),
+    };
+    let pause = CommitPlan::pause(current, pause_command).expect("intent");
     let hold = CommitPlan::restore_hold(current)
         .expect("restore")
         .expect("hold");
@@ -120,9 +155,42 @@ fn a_live_inventory_ticket_cannot_authorize_commands_backup_actions_or_a_control
     };
     let bound = CommitPlan::bind(current, binding).expect("binding");
     let observed = CommitPlan::observed_pause(bound.next(), binding, true).expect("observed");
-    let [select, confirmed, refused, unpinned] = selection_plans(bound.next(), binding);
+    let [select, confirmed, refused, unpinned, checkpoint, restart] =
+        selection_plans(bound.next(), binding);
+    let fresh_request = Request {
+        command: Command::Pause(pause_command),
+        ..request
+    };
+    for (plan, allowed, forbidden) in [
+        (
+            &checkpoint,
+            WriteAuthority::Checkpoint,
+            WriteAuthority::Restart,
+        ),
+        (
+            &restart,
+            WriteAuthority::Restart,
+            WriteAuthority::Checkpoint,
+        ),
+    ] {
+        assert!(CheckedWrite::new(plan, allowed).is_ok());
+        assert!(matches!(
+            CheckedWrite::new(plan, forbidden),
+            Err(StoreError::InvalidPlan)
+        ));
+        assert_eq!(
+            store.commit(fresh_request, plan.clone()),
+            Err(StoreFailure::InvalidPlan)
+        );
+    }
+    for wrong in [&dispatch, &confirmed, &restart] {
+        assert_eq!(
+            store.save_checkpoint(history, wrong.clone()),
+            Err(StoreFailure::InvalidPlan)
+        );
+    }
     for plan in [
-        pause, hold, verified, observed, select, confirmed, refused, unpinned,
+        pause, hold, verified, observed, select, confirmed, refused, unpinned, checkpoint, restart,
     ] {
         assert_eq!(
             store.persist(history, plan.clone(), Some(ticket)),
@@ -153,6 +221,8 @@ fn a_live_inventory_ticket_cannot_authorize_commands_backup_actions_or_a_control
             .prepare(
                 "SELECT 1 FROM event_cursor WHERE high_water=3
                  AND NOT EXISTS (SELECT 1 FROM selections)
+                 AND NOT EXISTS (SELECT 1 FROM checkpoints)
+                 AND NOT EXISTS (SELECT 1 FROM restarts)
                  AND NOT EXISTS (SELECT 1 FROM operations WHERE kind='select')",
             )
             .expect("selection side effects")

@@ -1,6 +1,8 @@
 //! Each revision owns its own summary. Replaying after a later selection
 //! must neither infer confirmation nor disclose any physical file mapping.
 
+mod restart;
+
 use std::num::NonZeroU16;
 
 use ito_ports::{

@@ -119,3 +119,13 @@ pub(crate) fn release_with_files(
     }
     Ok(true)
 }
+
+/// Only the checkpoint adapter checks the flushed group and its sealed serial.
+pub(crate) fn checkpoint(db: &Connection, plan: &CommitPlan) -> Result<()> {
+    CheckedWrite::new(plan, WriteAuthority::Checkpoint)?.record(db)
+}
+
+/// The store already holds a fresh write lease and the original payload pins.
+pub(crate) fn restart(db: &Connection, plan: &CommitPlan) -> Result<()> {
+    CheckedWrite::new(plan, WriteAuthority::Restart)?.record(db)
+}
