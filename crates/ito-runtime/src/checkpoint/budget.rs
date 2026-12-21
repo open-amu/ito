@@ -22,7 +22,6 @@ pub(super) enum GroupRead {
 }
 
 pub(super) struct Workspace {
-    pub(super) permit: Permit,
     pub(super) choice: Selection,
     pub(super) base: Manifest,
     pub(super) payloads: Vec<Payload>,
@@ -66,10 +65,10 @@ impl<S: CheckpointStore, R: DriverResolver<Driver: CheckpointDriver> + ?Sized>
 {
     pub(super) fn workspace(
         &self,
+        permit: &mut Permit,
         task: &Task,
         purpose: GroupRead,
     ) -> Result<Workspace, WorkerError> {
-        let mut permit = self.scheduler.ordinary(size_of::<Task>())?;
         let size = self.store.group_size(self.history, task)?;
         permit.charge(layout_bytes(size)?)?;
         let (choice, base, payloads) = match purpose {
@@ -82,7 +81,6 @@ impl<S: CheckpointStore, R: DriverResolver<Driver: CheckpointDriver> + ?Sized>
         }
         permit.charge(picker_bytes(layout.piece_count())?)?;
         Ok(Workspace {
-            permit,
             choice,
             base,
             payloads,

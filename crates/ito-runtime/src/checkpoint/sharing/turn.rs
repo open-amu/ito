@@ -19,14 +19,28 @@ impl<S: SharingStore, R: DriverResolver<Driver: SharingDriver> + ?Sized> Checkpo
         run: impl FnOnce(&R::Driver, Task, Selection) -> Result<After<T>, WorkerError>,
     ) -> Result<T, WorkerError> {
         let session = binding.attempt.execution.session;
-        let (permit, task, choice) = self.prepare_sharing(binding).inspect_err(|_| {
-            // A newly quarantined writer cannot obtain a normal workspace.
-            // Still attempt closure on its exact original driver.
-            let _ = self.inhibit_unverified(binding);
-        })?;
-        let _binding_turn = permit.binding_turn(binding)?;
+        // Take the turn before the first read. A checkpoint committed
+        // during preparation would otherwise look like a lost authority.
+        let mut permit = self
+            .scheduler
+            .ordinary(size_of::<Task>())
+            .inspect_err(|_| {
+                let _ = self.inhibit_unverified(binding);
+            })?;
+        let mut turn = permit.binding_turn(binding)?;
+        let (task, choice) = match self.prepare_sharing(turn.permit(), binding) {
+            Ok(prepared) => prepared,
+            Err(error) => {
+                // A newly quarantined writer cannot obtain a normal workspace.
+                // Still attempt closure using the urgent lane.
+                drop(turn);
+                drop(permit);
+                let _ = self.inhibit_unverified(binding);
+                return Err(error);
+            }
+        };
         let _admission = self.scheduler.begin_admission()?;
-        let _turn = permit.driver_turn(session.instance)?;
+        let _turn = turn.permit().driver_turn(session.instance)?;
         let driver = resolve(self.drivers, session)?;
         match run(driver, task, choice) {
             Ok(After::Observed(result)) => Ok(result),
@@ -43,23 +57,27 @@ impl<S: SharingStore, R: DriverResolver<Driver: SharingDriver> + ?Sized> Checkpo
         }
     }
 
-    fn prepare_sharing(&self, binding: Binding) -> Result<(Permit, Task, Selection), WorkerError> {
+    fn prepare_sharing(
+        &self,
+        permit: &mut Permit,
+        binding: Binding,
+    ) -> Result<(Task, Selection), WorkerError> {
         let task = self.task(binding.attempt.execution.task)?;
         if task.rechecking() {
             return Err(WorkerError::CheckpointRecheckRequired(binding));
         }
-        let (permit, choice) = self.selection(&task, binding, false)?;
-        Ok((permit, task, choice))
+        let choice = self.load_selection(permit, &task, binding, false)?;
+        Ok((task, choice))
     }
 
     fn inhibit_unverified(&self, binding: Binding) -> Result<(), WorkerError> {
         let session = binding.attempt.execution.session;
-        let permit = self
+        let mut permit = self
             .scheduler
             .urgent(size_of::<Binding>() + size_of::<History>())?;
-        let _binding_turn = permit.binding_turn(binding)?;
+        let mut turn = permit.binding_turn(binding)?;
         let _admission = self.scheduler.begin_admission()?;
-        let _turn = permit.driver_turn(session.instance)?;
+        let _turn = turn.permit().driver_turn(session.instance)?;
         let driver = resolve(self.drivers, session)?;
         Ok(driver.inhibit_sharing(self.history, binding)?)
     }

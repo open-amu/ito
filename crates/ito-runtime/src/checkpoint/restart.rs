@@ -36,12 +36,9 @@ impl<S: CheckpointStore, R: DriverResolver<Driver: CheckpointDriver> + ?Sized>
         F::PayloadHandle: ManagedPayload,
     {
         let task = self.task(task_id)?;
-        let Workspace {
-            permit,
-            base,
-            payloads,
-            ..
-        } = self.workspace(&task, super::budget::GroupRead::Restart)?;
+        let mut permit = self.scheduler.ordinary(size_of::<super::Task>())?;
+        let Workspace { base, payloads, .. } =
+            self.workspace(&mut permit, &task, super::budget::GroupRead::Restart)?;
         let _admission = self.scheduler.begin_admission()?;
         let _turn = permit.driver_turn(session.instance)?;
         let driver = resolve(self.drivers, session)?;

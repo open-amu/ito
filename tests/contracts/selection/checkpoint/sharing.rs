@@ -3,6 +3,8 @@
 
 #[path = "sharing/authority.rs"]
 mod authority;
+#[path = "sharing/capture.rs"]
+mod capture;
 #[path = "sharing/inhibition.rs"]
 mod inhibition;
 #[path = "sharing/ordering.rs"]

@@ -46,10 +46,12 @@ impl Permit {
         Ok(DrainSlot(active))
     }
 
-    // A pause followed by a resume cannot complete between the last
-    // snapshot check of a sharing grant and its arrival at the driver.
-    // Keep only the binding identity across calls, never a mutex guard.
-    pub(crate) fn binding_turn(&self, binding: Binding) -> Result<BindingTurn<'_>, StoreFailure> {
+    // Share, control and checkpoint changes must not overtake each
+    // other. Keep only the binding identity across calls, never a mutex.
+    pub(crate) fn binding_turn(
+        &mut self,
+        binding: Binding,
+    ) -> Result<BindingTurn<'_>, StoreFailure> {
         let mut ledger = self.scheduler.ledger()?;
         if ledger.sealed {
             return Err(StoreFailure::Closed);
@@ -58,6 +60,7 @@ impl Permit {
             return Err(StoreFailure::Busy);
         }
         ledger.sending.push(binding);
+        drop(ledger);
         Ok(BindingTurn {
             permit: self,
             binding,
@@ -140,8 +143,16 @@ impl Drop for Permit {
 /// control inspection and unrelated bindings retain their own budgets.
 #[must_use = "keep the binding reserved through the send"]
 pub(crate) struct BindingTurn<'a> {
-    permit: &'a Permit,
+    permit: &'a mut Permit,
     binding: Binding,
+}
+
+impl BindingTurn<'_> {
+    // Reserve before reading the task, then charge this same message
+    // for the actual selection. No second queue entry is required.
+    pub(crate) fn permit(&mut self) -> &mut Permit {
+        self.permit
+    }
 }
 
 impl Drop for BindingTurn<'_> {

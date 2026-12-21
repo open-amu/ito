@@ -90,14 +90,26 @@ impl<'a, S: CheckpointStore, R: DriverResolver<Driver: CheckpointDriver> + ?Size
         binding: Binding,
         flush: bool,
     ) -> Result<(Permit, Selection), WorkerError> {
+        let mut permit = self.scheduler.ordinary(size_of::<Task>())?;
+        let choice = self.load_selection(&mut permit, task, binding, flush)?;
+        Ok((permit, choice))
+    }
+
+    fn load_selection(
+        &self,
+        permit: &mut Permit,
+        task: &Task,
+        binding: Binding,
+        flush: bool,
+    ) -> Result<Selection, WorkerError> {
         let key = task.confirmed_selection().ok_or(StoreFailure::StalePlan)?;
         task.check_capture(binding, key, flush)
             .map_err(PlanError::from)?;
-        let Workspace { permit, choice, .. } = self.workspace(task, budget::GroupRead::Current)?;
+        let Workspace { choice, .. } = self.workspace(permit, task, budget::GroupRead::Current)?;
         if choice.key() != key {
             return Err(StoreFailure::StalePlan.into());
         }
-        Ok((permit, choice))
+        Ok(choice)
     }
 
     fn seal(

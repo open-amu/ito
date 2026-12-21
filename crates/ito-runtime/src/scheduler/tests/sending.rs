@@ -23,8 +23,8 @@ fn a_binding_turn_excludes_exactly_one_lifetime_and_releases_before_its_permit()
         id: BindingId::new(11).expect("second"),
         ..first
     };
-    let ordinary = scheduler.ordinary(1).expect("ordinary");
-    let urgent = scheduler.urgent(1).expect("urgent");
+    let mut ordinary = scheduler.ordinary(1).expect("ordinary");
+    let mut urgent = scheduler.urgent(1).expect("urgent");
     let active = ordinary.binding_turn(first).expect("enable");
     assert_eq!(urgent.binding_turn(first).err(), Some(StoreFailure::Busy));
     let independent = urgent.binding_turn(second).expect("unrelated stop");
