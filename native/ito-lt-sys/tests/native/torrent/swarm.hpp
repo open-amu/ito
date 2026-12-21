@@ -16,7 +16,37 @@ inline void controlled_peers_cannot_expand_the_network()
     ito::native::ManagedDisk disk;
     ito::native::torrent::Loopback network({1, 65535}, 2345, 6789);
     auto settings = network.settings(disk, 64);
-    auto const& policy = settings.settings;
+    verify_closed_settings(settings.settings, settings.ip_filter);
+    lt::session backend(std::move(settings));
+    verify_closed_settings(backend.get_settings(), backend.get_ip_filter());
+    verify(!backend.is_listening() && !backend.listen_port(), "listener started without a grant");
+    for (auto key : {sp::connections_limit, sp::connections_slack, sp::max_peer_recv_buffer_size}) {
+        lt::settings_pack drift;
+        drift.set_int(key, backend.get_settings().get_int(key) + 1);
+        backend.apply_settings(drift);
+        bool refused = false;
+        try {
+            network.activate(backend);
+        } catch (std::runtime_error const&) {
+            refused = true;
+        }
+        verify(refused && !backend.is_listening(), "mismatched live receive limit accepted");
+        verify_closed_settings(backend.get_settings(), backend.get_ip_filter());
+        ito::native::torrent::ReceiveLimits::apply(drift);
+        backend.apply_settings(drift);
+    }
+    network.activate(backend);
+    bool refused = false;
+    try {
+        ito::native::network::verify_idle(backend, 0);
+    } catch (std::runtime_error const&) {
+        refused = true;
+    }
+    verify(refused, "closed startup accepted a live listener");
+    auto const policy = backend.get_settings();
+    auto const filter = backend.get_ip_filter();
+    verify(backend.is_listening() && backend.listen_port() && !backend.is_dht_running(),
+           "swarm lacks loopback listener");
     verify(policy.get_str(sp::listen_interfaces) == "127.0.0.1:0"
            && policy.get_str(sp::outgoing_interfaces) == "127.0.0.1"
            && policy.get_bool(sp::enable_incoming_tcp) && policy.get_bool(sp::enable_outgoing_tcp)
@@ -33,25 +63,8 @@ inline void controlled_peers_cannot_expand_the_network()
                      sp::enable_ip_notifier, sp::enable_outgoing_utp, sp::enable_incoming_utp})
         verify(!policy.get_bool(key), "unexpected network capability");
     for (auto address : {"0.0.0.0", "127.0.0.2", "255.255.255.255", "::", "::1", "::ffff:127.0.0.1"})
-        verify(settings.ip_filter.access(lt::make_address(address)) == lt::ip_filter::blocked,
+        verify(filter.access(lt::make_address(address)) == lt::ip_filter::blocked,
                "unexpected peer allowed");
-    lt::session backend(std::move(settings));
-    network.restrict_ports(backend);
-    for (auto key : {sp::connections_limit, sp::connections_slack, sp::max_peer_recv_buffer_size}) {
-        lt::settings_pack drift;
-        drift.set_int(key, backend.get_settings().get_int(key) + 1);
-        backend.apply_settings(drift);
-        bool refused = false;
-        try {
-            network.restrict_ports(backend);
-        } catch (std::runtime_error const&) {
-            refused = true;
-        }
-        verify(refused, "mismatched live receive limit accepted");
-        ito::native::torrent::ReceiveLimits::apply(drift);
-        backend.apply_settings(drift);
-        network.restrict_ports(backend);
-    }
     auto const local = lt::make_address("127.0.0.1");
     verify(backend.get_peer_class_filter().access(local) == 1u, "privileged local peer");
     auto const ports = network.permitted_ports();

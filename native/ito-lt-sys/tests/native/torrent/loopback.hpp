@@ -3,6 +3,7 @@
 #pragma once
 
 #include "../session/check.hpp"
+#include "../session/network.hpp"
 #include "../../../cpp/torrent/loopback.hpp"
 #include "../../../cpp/torrent/policy.hpp"
 
@@ -12,10 +13,17 @@ inline void a_single_outbound_tcp_peer_is_the_only_network_capability()
     using sp = lt::settings_pack;
     auto const download = ito::native::torrent::admission(nullptr);
     verify(!download.extensions.empty(), "missing outbound payload guard at admission");
-    ito::native::ManagedDisk disk;
     for (uint16_t port : {0, 1, 65535}) {
-        auto settings = ito::native::torrent::Loopback(port).settings(disk, 8);
-        auto const& policy = settings.settings;
+        ito::native::ManagedDisk disk;
+        ito::native::torrent::Loopback network(port);
+        auto settings = network.settings(disk, 8);
+        verify_closed_settings(settings.settings, settings.ip_filter);
+        lt::session backend(std::move(settings));
+        network.activate(backend);
+        auto const policy = backend.get_settings();
+        auto const filter = backend.get_ip_filter();
+        verify(!backend.is_listening() && !backend.listen_port() && !backend.is_dht_running(),
+               "outbound route gained listener");
         if (port) verify(ito::native::torrent::ReceiveLimits::matches(policy),
                          "single peer escaped receive limits");
         verify(policy.get_int(sp::allowed_fast_set_size) == 0, "offered fast upload slots");
@@ -30,9 +38,9 @@ inline void a_single_outbound_tcp_peer_is_the_only_network_capability()
                              && !policy.get_bool(sp::close_redundant_connections))),
                "outgoing TCP policy");
         for (auto address : {"0.0.0.0", "127.0.0.2", "255.255.255.255", "::", "::1", "::ffff:127.0.0.1"})
-            verify(settings.ip_filter.access(lt::make_address(address)) == lt::ip_filter::blocked,
+            verify(filter.access(lt::make_address(address)) == lt::ip_filter::blocked,
                    "unexpected peer allowed");
-        verify(bool(settings.ip_filter.access(lt::make_address("127.0.0.1"))) == !port,
+        verify(bool(filter.access(lt::make_address("127.0.0.1"))) == !port,
                "loopback policy");
     }
 }

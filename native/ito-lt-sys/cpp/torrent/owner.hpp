@@ -41,7 +41,7 @@ public:
     Owner(uint32_t limit, Loopback network)
         : network_(std::move(network)), backend_(network_.settings(disk_, limit))
     {
-        network_.restrict_ports(backend_);
+        network_.activate(backend_);
     }
     ~Owner() { disk_.cancel(); }
 

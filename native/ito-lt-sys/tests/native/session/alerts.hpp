@@ -4,6 +4,7 @@
 
 #include "../../../cpp/session/offline.hpp"
 #include "check.hpp"
+#include "network.hpp"
 
 namespace contract {
 inline void offline_policy()
@@ -11,14 +12,10 @@ inline void offline_policy()
     using sp = lt::settings_pack;
     ito::native::Offline session(ITO_LT_MAX_QUEUE);
     auto const settings = session.backend.get_settings();
-    verify(settings.get_str(sp::listen_interfaces).empty()
-           && settings.get_str(sp::dht_bootstrap_nodes).empty()
-           && !session.backend.is_listening() && session.backend.get_torrents().empty(),
-           "offline session gained a socket or torrent");
-    for (auto key : {sp::enable_dht, sp::enable_lsd, sp::enable_upnp, sp::enable_natpmp,
-                     sp::enable_ip_notifier, sp::enable_incoming_tcp, sp::enable_outgoing_tcp,
-                     sp::enable_incoming_utp, sp::enable_outgoing_utp})
-        verify(!settings.get_bool(key), "network capability enabled");
+    verify_closed_settings(settings, session.backend.get_ip_filter());
+    verify(!session.backend.is_listening() && !session.backend.listen_port()
+           && !session.backend.ssl_listen_port() && !session.backend.is_dht_running()
+           && session.backend.get_torrents().empty(), "unexpected offline session activity");
     verify(settings.get_int(sp::alert_mask) == 0, "unexpected alert source");
 }
 

@@ -126,6 +126,7 @@ try {
     reuse();
     request_limit();
     contract::offline_policy();
+    contract::closed_start_rejects_drift();
     contract::owned_pages();
     contract::lost_alerts();
     contract::failed_operation();
