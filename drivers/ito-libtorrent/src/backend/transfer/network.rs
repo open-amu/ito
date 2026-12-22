@@ -8,9 +8,7 @@ use super::{Libtorrent, Live, ManagedWrite, Result};
 use crate::backend::Owner;
 use ito_domain::{Binding, NetworkCapabilities, NetworkCapability, NetworkLimits, NetworkSettings};
 use ito_lt_sys::Transport;
-use ito_ports::network::{
-    NetworkAction, NetworkConnections, NetworkDriver, NetworkInspection, NetworkReadback,
-};
+use ito_ports::network::{NetworkAction, NetworkDriver, NetworkInspection};
 
 impl<W: ManagedWrite> Libtorrent<W> {
     /// The managed metainfo path supports only the outgoing TCP switch
@@ -49,10 +47,8 @@ impl<W: ManagedWrite> NetworkDriver for Libtorrent<W> {
             let Some(live) = owner.transport(&action) else {
                 return NetworkInspection::Pending;
             };
-            if closing && action.settings() != NetworkSettings::CLOSED {
-                return NetworkInspection::Pending;
-            }
-            live.inspect_route(action)
+            let actual = live.measure();
+            live.route.inspect(action, actual, closing)
         })
         .unwrap_or(NetworkInspection::Pending)
     }
@@ -128,32 +124,5 @@ impl<W: ManagedWrite> Live<W> {
             Libtorrent::<W>::transport_capabilities(),
             NetworkLimits::new(connections, download, upload)?,
         )
-    }
-
-    fn inspect_route(&mut self, action: NetworkAction) -> NetworkInspection {
-        let Some(actual) = self.measure() else {
-            return NetworkInspection::Inconsistent;
-        };
-        if let Some(action) = self.route.receipt(&action, actual) {
-            // ABI 10 rejects the entire measurement unless there are no
-            // sockets, mappings, discovery service or connected/pending peers.
-            return NetworkInspection::Observed(NetworkReadback {
-                action,
-                actual,
-                listening: false,
-                dht_running: false,
-                port_mapping: false,
-                connections: NetworkConnections::default(),
-            });
-        }
-        if actual == NetworkSettings::CLOSED && self.route.closed_through(action.sequence) {
-            return NetworkInspection::Fenced(action);
-        }
-        // The owner is serial. An older open setting on a query for a
-        // newer send cannot be acknowledged as pending indefinitely.
-        if self.route.newer(action.sequence) {
-            return NetworkInspection::Inconsistent;
-        }
-        NetworkInspection::Pending
     }
 }

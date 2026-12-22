@@ -5,6 +5,8 @@
 #include "../torrent/fixture.hpp"
 #include "../../../cpp/torrent/source.hpp"
 #include "../../../cpp/torrent/transport.hpp"
+#include <libtorrent/torrent.hpp>
+#include <libtorrent/torrent_status.hpp>
 
 namespace contract::torrent {
 inline void reject_physical_drift()
@@ -105,5 +107,29 @@ inline void reject_physical_drift()
         verify(backend.get_settings().get_int(sp::upload_rate_limit) == 64,
                "test failed to isolate channel drift");
     });
+
+    // Exercise libtorrent's actual pause-on-disk-error path on its owner
+    // thread. A failed torrent must still be able to prove revocation.
+    verify(transport.configure(backend, handle, {4, 128, 64}) == ITO_LT_OK, "disk error setup");
+    lt::post(backend.get_context(), [handle] {
+        auto const error = boost::system::errc::make_error_code(boost::system::errc::io_error);
+        handle.native_handle()->handle_disk_error("read",
+            {error, lt::file_index_t{0}, lt::operation_t::file_read});
+    });
+    auto const failed = handle.status({});
+    verify(failed.errc && bool(failed.flags & lt::torrent_flags::paused), "missing disk error");
+    ito_lt_transport result{13, 17, 19};
+    verify(transport.inspect(backend, handle, result) == ITO_LT_FAILED && result.connections == 13,
+           "error state confirmed a live transport");
+    verify(transport.configure(backend, handle, {}) == ITO_LT_OK, "error state blocked withdrawal");
+    verify(transport.inspect(backend, handle, result) == ITO_LT_OK
+           && !result.connections && !result.download && !result.upload,
+           "could not confirm closure while paused with an error");
+    verify(transport.configure(backend, handle, {4, 128, 64}) == ITO_LT_FAILED
+           && !backend.get_settings().get_bool(sp::enable_outgoing_tcp),
+           "reopened an errored torrent");
+    backend.set_ip_filter({});
+    verify(transport.inspect(backend, handle, result) == ITO_LT_FAILED,
+           "disk error masked a broken IP filter");
 }
 }

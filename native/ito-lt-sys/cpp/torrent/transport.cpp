@@ -40,13 +40,16 @@ bool equal(ito_lt_transport a, ito_lt_transport b)
     return a.connections == b.connections && a.download == b.download && a.upload == b.upload;
 }
 
-bool isolated(lt::torrent_handle const& handle)
+bool isolated(lt::torrent_handle const& handle, bool require_healthy)
 {
     namespace flags = lt::torrent_flags;
     auto const required = flags::disable_dht | flags::disable_lsd | flags::disable_pex
         | flags::apply_ip_filter | flags::upload_mode;
     auto const status = handle.status({});
-    return status.handle == handle && !status.errc && (status.flags & required) == required
+    // Disk errors can leave a torrent paused indefinitely. They forbid
+    // opening and confirming a grant, but cannot mask physical closure.
+    return status.handle == handle && (!require_healthy || !status.errc)
+        && (status.flags & required) == required
         && !status.num_connections && !status.num_peers && !status.list_peers
         && !status.connect_candidates && handle.trackers().empty() && handle.url_seeds().empty()
         && handle.http_seeds().empty();
@@ -89,9 +92,11 @@ void Transport::initialize(lt::session& backend)
         throw std::runtime_error("outgoing TCP remained enabled");
 }
 
-ito_lt_transport Transport::read(lt::session& backend, lt::torrent_handle const& handle)
+ito_lt_transport Transport::read(lt::session& backend, lt::torrent_handle const& handle,
+                                  bool opening)
 {
     auto const actual = backend.get_settings();
+    bool const enabled = actual.get_bool(sp::enable_outgoing_tcp);
     int const count = actual.get_int(sp::connections_limit);
     auto const channel = backend.get_peer_class(global);
     if (!network::isolated(actual) || actual.get_bool(sp::enable_incoming_tcp)
@@ -104,9 +109,9 @@ ito_lt_transport Transport::read(lt::session& backend, lt::torrent_handle const&
         || backend.get_peer_class_filter().export_filter() != classes().export_filter()
         || !(backend.get_peer_class_type_filter() == lt::peer_class_type_filter{})
         || backend.get_ip_filter().export_filter() != network::closed_filter().export_filter()
-        || !isolated(handle)) throw std::runtime_error("unverified transport");
+        || !isolated(handle, opening || enabled)) throw std::runtime_error("unverified transport");
     network::verify_empty_transport(backend);
-    if (!actual.get_bool(sp::enable_outgoing_tcp)) {
+    if (!enabled) {
         if (count != 1 || channel.upload_limit != 1 || channel.download_limit != 1)
             throw std::runtime_error("disabled transport retained a budget");
         return {};
@@ -127,7 +132,7 @@ uint32_t Transport::configure(lt::session& backend, lt::torrent_handle const& ha
 try {
     if (!valid(request)) return ITO_LT_INVALID;
     if (request.connections) {
-        if (!equal(read(backend, handle), approved_)) throw std::runtime_error("transport changed");
+        if (!equal(read(backend, handle, true), approved_)) throw std::runtime_error("transport changed");
         backend.apply_settings(envelope(request));
     } else initialize(backend);
     if (!equal(read(backend, handle), request)) throw std::runtime_error("inexact transport");

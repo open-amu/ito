@@ -2,7 +2,13 @@
 //! retires its sequence even when the original call never reached this owner.
 
 use ito_domain::NetworkSettings;
-use ito_ports::network::{NetworkAction, NetworkSequence, NetworkStage};
+use ito_ports::network::{
+    NetworkAction, NetworkConnections, NetworkInspection, NetworkReadback, NetworkSequence,
+    NetworkStage,
+};
+
+#[cfg(test)]
+mod tests;
 
 #[derive(Default)]
 pub(in crate::backend::transfer) enum Route {
@@ -74,28 +80,58 @@ impl Route {
         }
     }
 
-    pub(super) fn receipt(
+    pub(super) fn inspect(
         &mut self,
-        expected: &NetworkAction,
-        actual: NetworkSettings,
-    ) -> Option<NetworkAction> {
-        let Self::Installed { action, verified } = self else {
-            return None;
+        expected: NetworkAction,
+        actual: Option<NetworkSettings>,
+        closing: bool,
+    ) -> NetworkInspection {
+        let (action, verified) = match self {
+            Self::Installed { action, verified } => (action, verified),
+            Self::Vacant | Self::Inhibited(_) => return self.inspect_fence(expected, actual),
         };
-        if action.as_ref() == expected {
-            *verified = action.settings() == actual;
-        } else if expected.sequence <= action.sequence || actual == NetworkSettings::CLOSED {
-            return None;
+        // Only an installed grant can be waiting for the shutdown turn.
+        // A withdrawn or unassigned route above must already be closed.
+        if closing && expected.settings() != NetworkSettings::CLOSED {
+            return NetworkInspection::Pending;
         }
-        // A committed replacement may never have reached this owner.
-        // Name the actual installation so the runtime can revoke it.
-        Some(action.as_ref().clone())
+        let Some(actual) = actual.filter(|value| !closing || *value == NetworkSettings::CLOSED)
+        else {
+            return NetworkInspection::Inconsistent;
+        };
+        if action.as_ref() == &expected {
+            *verified = action.settings() == actual;
+        } else if expected.sequence <= action.sequence {
+            return NetworkInspection::Pending;
+        } else if actual == NetworkSettings::CLOSED {
+            return self.inspect_fence(expected, Some(actual));
+        }
+        // Name the actual installation if a replacement never reached us.
+        // ABI 10 rejects any socket, mapper, discovery or pending peer.
+        NetworkInspection::Observed(NetworkReadback {
+            action: action.as_ref().clone(),
+            actual,
+            listening: false,
+            dht_running: false,
+            port_mapping: false,
+            connections: NetworkConnections::default(),
+        })
     }
 
-    pub(super) fn closed_through(&mut self, sequence: NetworkSequence) -> bool {
-        if self.newer(sequence) {
-            self.fence(sequence);
+    fn inspect_fence(
+        &mut self,
+        expected: NetworkAction,
+        actual: Option<NetworkSettings>,
+    ) -> NetworkInspection {
+        // Retire late sends even on a vacant route. Inhibition must then
+        // attempt physical withdrawal, never treat the owner as unused.
+        if self.newer(expected.sequence) {
+            self.fence(expected.sequence);
         }
-        matches!(self, Self::Inhibited(last) if *last >= sequence)
+        if actual == Some(NetworkSettings::CLOSED) {
+            NetworkInspection::Fenced(expected)
+        } else {
+            NetworkInspection::Inconsistent
+        }
     }
 }

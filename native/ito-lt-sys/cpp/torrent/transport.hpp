@@ -10,7 +10,8 @@ namespace ito::native::torrent {
 class Transport {
     ito_lt_transport approved_{};
 
-    static ito_lt_transport read(lt::session& backend, lt::torrent_handle const& handle);
+    static ito_lt_transport read(lt::session& backend, lt::torrent_handle const& handle,
+                                 bool opening = false);
 
 public:
     static bool valid(ito_lt_transport request);
