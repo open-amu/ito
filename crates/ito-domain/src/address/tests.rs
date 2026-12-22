@@ -4,6 +4,36 @@ use super::{AddressScope, AddressScope::*};
 mod filter;
 use filter::filtered;
 
+#[test]
+fn peer_admission_requires_a_canonical_global_address_and_an_unprivileged_port() {
+    use core::net::{Ipv6Addr, SocketAddr, SocketAddrV6};
+    for ip in ["8.8.8.8", "2606:4700:4700::1111"] {
+        for port in [0, 1023, 1024, u16::MAX] {
+            let peer = SocketAddr::new(ip.parse().expect("global"), port);
+            assert_eq!(AddressScope::public_peer(peer), port >= 1024);
+        }
+    }
+    for ip in [
+        "192.168.0.1",
+        "::1",
+        "fe80::1234",
+        "fc00::1",
+        "2001:db8::1",
+        "::ffff:8.8.8.8",
+        "64:ff9b::808:808",
+        "2002:808:808::1",
+        "2001::1",
+    ] {
+        let peer = SocketAddr::new(ip.parse().expect("address"), 6881);
+        assert!(!AddressScope::public_peer(peer), "{ip}");
+    }
+    let global: Ipv6Addr = "2606:4700:4700::1111".parse().expect("global");
+    for (flow, scope) in [(1, 0), (0, 1), (u32::MAX, u32::MAX)] {
+        let peer = SocketAddrV6::new(global, 1024, flow, scope);
+        assert!(!AddressScope::public_peer(peer.into()));
+    }
+}
+
 fn check(expected: AddressScope, examples: &[&str]) {
     for example in examples {
         let address = example.parse().expect("test address");

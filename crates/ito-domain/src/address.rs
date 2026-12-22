@@ -5,7 +5,7 @@ mod registry;
 #[cfg(test)]
 mod tests;
 
-use core::net::{IpAddr, Ipv4Addr, Ipv6Addr};
+use core::net::{IpAddr, Ipv4Addr, Ipv6Addr, SocketAddr};
 use registry::{V4, V6};
 
 /// Reachability of a concrete endpoint, independent of transport or consent.
@@ -30,6 +30,21 @@ pub enum AddressScope {
 }
 
 impl AddressScope {
+    /// Check a numeric public peer before admission to a candidate list.
+    /// The caller must still authorize its family, source and live route.
+    /// Mapped addresses can silently switch families and scope or flow data
+    /// cannot be represented by the protocol's address and port pair.
+    pub fn public_peer(peer: SocketAddr) -> bool {
+        if let SocketAddr::V6(endpoint) = peer
+            && (endpoint.ip().to_ipv4_mapped().is_some()
+                || endpoint.scope_id() != 0
+                || endpoint.flowinfo() != 0)
+        {
+            return false;
+        }
+        peer.port() >= 1024 && Self::classify(peer.ip()) == Self::Global
+    }
+
     /// Classify the actual address after resolution or redirection. The caller
     /// must check again if the endpoint changes. No DNS or socket I/O occurs.
     pub fn classify(address: IpAddr) -> Self {
