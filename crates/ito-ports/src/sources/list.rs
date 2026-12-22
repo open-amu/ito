@@ -62,6 +62,7 @@ impl SourceEntry {
 pub struct SourceList {
     entries: Vec<SourceEntry>,
     supplied: usize,
+    discarded: usize,
 }
 
 impl fmt::Debug for SourceList {
@@ -81,28 +82,70 @@ impl SourceList {
     /// Apply limits before deduplication. Repeated trackers keep the first
     /// tier and position. A different role is a different protocol operation.
     pub fn push(&mut self, kind: SourceKind, tier: u16, value: &str) -> Result<(), SourceError> {
+        self.insert(kind, tier, value.as_bytes(), false)?;
+        Ok(())
+    }
+
+    /// Consider one optional discovery field. A missing value means decoding
+    /// failed within the byte limit. Invalid endpoints consume an input slot
+    /// without entering the sealed list. Return true only for a new entry.
+    pub fn consider(
+        &mut self,
+        kind: SourceKind,
+        tier: u16,
+        value: Option<&[u8]>,
+    ) -> Result<bool, SourceError> {
+        self.insert(kind, tier, value.unwrap_or_default(), true)
+    }
+
+    fn insert(
+        &mut self,
+        kind: SourceKind,
+        tier: u16,
+        value: &[u8],
+        optional: bool,
+    ) -> Result<bool, SourceError> {
         if self.supplied >= MAX_SOURCES
             || value.len() > MAX_SOURCE_BYTES
             || usize::from(tier) >= MAX_SOURCES
         {
             return Err(SourceError::Limit);
         }
-        if !kind.accepts(tier) || !endpoint::valid(kind, value) {
+        if !kind.accepts(tier) {
             return Err(SourceError::Invalid);
         }
-        self.supplied = self.supplied.checked_add(1).ok_or(SourceError::Limit)?;
-        if !self
+        let supplied = self.supplied.checked_add(1).ok_or(SourceError::Limit)?;
+        let Some(value) = core::str::from_utf8(value)
+            .ok()
+            .filter(|url| endpoint::valid(kind, url))
+        else {
+            if !optional {
+                return Err(SourceError::Invalid);
+            }
+            self.discarded = self.discarded.checked_add(1).ok_or(SourceError::Limit)?;
+            self.supplied = supplied;
+            return Ok(false);
+        };
+        self.supplied = supplied;
+        if self
             .entries
             .iter()
             .any(|e| e.kind == kind && e.value() == value)
         {
-            self.entries.push(SourceEntry {
-                kind,
-                tier,
-                value: value.into(),
-            });
+            return Ok(false);
         }
-        Ok(())
+        self.entries.push(SourceEntry {
+            kind,
+            tier,
+            value: value.into(),
+        });
+        Ok(true)
+    }
+
+    /// Number of unusable optional endpoints, excluding duplicates. This
+    /// diagnostic carries no credentials and does not affect replay.
+    pub fn discarded(&self) -> usize {
+        self.discarded
     }
 
     /// Sources to seal, in stable admission order.

@@ -7,6 +7,49 @@ use ito_ports::sources::{MAX_SOURCE_BYTES, MAX_SOURCES};
 const ONE: &str = "magnet:?xt=urn:btih:0123456789012345678901234567890123456789";
 
 #[test]
+fn base32_topics_become_exact_hex_without_forwarding_any_discovery_inputs() {
+    for topic in [
+        "AERUKZ4JAERUKZ4JAERUKZ4JAERUKZ4J",
+        "aerukz4jaerukz4jaerukz4jaerukz4j",
+    ] {
+        let uri = format!("magnet:?xt=urn:btih:{topic}&tr={SECOND}");
+        let (magnet, sources) = Magnet::extract(&uri).expect("base32 btih");
+        assert_eq!(magnet.into_topics(), ONE);
+        assert_eq!(sources.entries()[0].value(), SECOND);
+    }
+    let v2 = format!("xt=urn:btmh:1220{}", "ab".repeat(32));
+    let uri = format!("magnet:?{v2}&XT.1=urn%3Abtih%3A{}", "7".repeat(32));
+    let (hybrid, sources) = Magnet::extract(&uri).expect("all bits set");
+    assert!(sources.entries().is_empty());
+    assert_eq!(
+        hybrid.into_topics(),
+        format!("magnet:?{v2}&xt=urn:btih:{}", "f".repeat(40))
+    );
+}
+
+#[test]
+fn unsupported_discovery_options_leave_the_supported_trackers_in_order() {
+    let uri = format!("{ONE}&tr=wss://a.invalid&ws=&tr={SECOND}&x.pe=peer.invalid:9&");
+    let (magnet, list) = Magnet::extract(&uri).expect("compatible subset");
+    assert_eq!(magnet.into_topics(), ONE);
+    assert_eq!(list.entries().len(), 1);
+    assert_eq!(list.entries()[0].tier(), 0);
+    assert_eq!(list.entries()[0].value(), SECOND);
+    assert_eq!(list.discarded(), 3);
+}
+
+#[test]
+fn irrelevant_parameters_and_discarded_trackers_do_not_renumber_authenticated_sources() {
+    let good = format!("{ONE}&tr={SECOND}&ws={SEED}&tr={TRACKER}");
+    let mixed = format!("{ONE}&tr=&tr={SECOND}&tr={SECOND}&dn=test&tr=%&ws={SEED}&tr={TRACKER}&");
+    let (_, list) = Magnet::extract(&mixed).expect("subset");
+    let (_, control) = Magnet::extract(&good).expect("control");
+    assert_eq!(list.entries()[2].tier(), 1);
+    assert_eq!(list.discarded(), 2);
+    assert_eq!(authenticated(&list), authenticated(&control));
+}
+
+#[test]
 fn only_exact_topics_and_never_peers_trackers_or_display_names_reach_registration() {
     let v2 = format!("xt=urn:btmh:1220{}", "ab".repeat(32));
     let raw = format!(
@@ -70,7 +113,7 @@ fn numbered_and_mixed_case_parameters_retain_every_topic_and_source() {
 }
 
 #[test]
-fn a_bad_source_cannot_downgrade_to_an_anonymous_magnet() {
+fn unusable_optional_endpoints_are_counted_without_creating_a_route() {
     for suffix in [
         "&tr=",
         "&tr=%",
@@ -80,12 +123,27 @@ fn a_bad_source_cannot_downgrade_to_an_anonymous_magnet() {
         "&x.pe=example.invalid:8",
         "&x.pe=192.0.2.1:0",
         "&tr=http://a.invalid/%0A",
-        "&xt=urn:btih:bad",
         "&tr=udp://a.invalid",
-        "&tr=http://a.invalid/#fragment",
         "&ws=file:///tmp/a",
         "&tr=http://a.invalid/%00",
-        "&",
+    ] {
+        let (magnet, list) = Magnet::extract(&format!("{ONE}{suffix}")).expect("identity");
+        assert_eq!(magnet.into_topics(), ONE);
+        assert!(list.entries().is_empty());
+        assert_eq!(list.discarded(), 1);
+    }
+}
+
+#[test]
+fn malformed_topics_and_query_structure_always_reject_the_magnet() {
+    for suffix in [
+        "&xt=urn:btih:bad",
+        "&xt=urn:btih:AERUKZ4JAERUKZ4JAERUKZ4JAERUKZ4J",
+        "&xt=%",
+        "&tr=http://a.invalid/#fragment",
+        "&&",
+        "&=bad",
+        "&tr",
     ] {
         assert_eq!(
             Magnet::extract(&format!("{ONE}{suffix}")).err(),
@@ -96,6 +154,11 @@ fn a_bad_source_cannot_downgrade_to_an_anonymous_magnet() {
         "magnet:?ws=http://a.invalid",
         "magnet:?xt=",
         "magnet:?xt=urn:btih:0000000000000000000000000000000000000000",
+        "magnet:?xt=urn:btih:AAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAA",
+        "magnet:?xt=urn:btih:AERUKZ4JAERUKZ4JAERUKZ4JAERUKZ4=",
+        "magnet:?xt=urn:btih:AERUKZ4JAERUKZ4JAERUKZ4JAERUKZ40",
+        "magnet:?xt=urn:btih:AERUKZ4JAERUKZ4JAERUKZ4JAERUKZ4",
+        "magnet:?xt=urn:btih:AERUKZ4JAERUKZ4JAERUKZ4JAERUKZ4JA",
     ] {
         assert_eq!(Magnet::extract(uri).err(), Some(SourceError::Invalid));
     }
@@ -111,11 +174,15 @@ fn raw_field_and_decoded_byte_limits_are_separate_and_count_duplicates() {
         "%61".repeat(MAX_SOURCE_BYTES - SEED.len())
     );
     let duplicates = format!("{ONE}{}", format!("&ws={SEED}").repeat(MAX_SOURCES));
+    let invalid = format!("{ONE}{}", "&tr=%zz".repeat(MAX_SOURCES));
+    let overlong_invalid = format!("{ONE}&tr=%zz{}", "x".repeat(MAX_SOURCE_BYTES - 3));
     for (value, suffix) in [
         (full, "x"),
         (many, "&dn=x"),
         (url, "%61"),
         (duplicates, "&ws=https://a.invalid"),
+        (invalid, "&ws=https://a.invalid"),
+        (overlong_invalid, "x"),
     ] {
         assert!(Magnet::extract(&value).is_ok());
         assert_eq!(

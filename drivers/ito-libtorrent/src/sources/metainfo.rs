@@ -22,8 +22,8 @@ pub struct Metainfo {
 }
 
 impl Metainfo {
-    /// Accept a single canonical bencoded root up to 4 MiB. An announce
-    /// list supersedes the fallback tracker. Never shuffle tiers on intake.
+    /// Accept a single canonical bencoded root up to 4 MiB. A usable
+    /// announce list supersedes the fallback tracker. Preserve tier order.
     pub fn extract(input: &[u8]) -> Result<(Self, SourceList), SourceError> {
         let root = Bencode::parse(input).map_err(|e| match e {
             BencodeError::Invalid => SourceError::Invalid,
@@ -66,7 +66,10 @@ impl Metainfo {
         let mut sources = SourceList::new();
         if let Some(tiers) = tiers {
             trackers(&mut sources, tiers)?;
-        } else if let Some(value) = fallback {
+        }
+        if sources.entries().is_empty()
+            && let Some(value) = fallback
+        {
             add(&mut sources, SourceKind::Tracker, 0, value)?;
         }
         for (group, kind) in [(seeds, SourceKind::HttpSeed), (urls, SourceKind::WebSeed)] {
@@ -95,21 +98,19 @@ impl Metainfo {
 }
 
 fn trackers(list: &mut SourceList, tiers: Bencode<'_>) -> Result<(), SourceError> {
-    let mut groups = tiers.list().ok_or(SourceError::Invalid)?.peekable();
-    if groups.peek().is_none() {
-        return Err(SourceError::Invalid);
-    }
+    let groups = tiers.list().ok_or(SourceError::Invalid)?;
+    let mut tier = 0u16;
     for (index, group) in groups.enumerate() {
         if index >= MAX_SOURCES {
             return Err(SourceError::Limit);
         }
-        let tier = u16::try_from(index).map_err(|_| SourceError::Limit)?;
-        let mut entries = group.list().ok_or(SourceError::Invalid)?.peekable();
-        if entries.peek().is_none() {
-            return Err(SourceError::Invalid);
-        }
-        for entry in entries {
+        let before = list.entries().len();
+        for entry in group.list().ok_or(SourceError::Invalid)? {
             add(list, SourceKind::Tracker, tier, entry)?;
+        }
+        // Dropped and duplicate-only tiers cannot change the replay tag.
+        if list.entries().len() != before {
+            tier = tier.checked_add(1).ok_or(SourceError::Limit)?;
         }
     }
     Ok(())
@@ -122,6 +123,6 @@ fn add(
     value: Bencode<'_>,
 ) -> Result<(), SourceError> {
     let bytes = value.bytes().ok_or(SourceError::Invalid)?;
-    let url = core::str::from_utf8(bytes).map_err(|_| SourceError::Invalid)?;
-    list.push(kind, tier, url)
+    list.consider(kind, tier, Some(bytes))?;
+    Ok(())
 }

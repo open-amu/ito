@@ -19,6 +19,12 @@ fn string(value: &str) -> String {
     format!("{}:{value}", value.len())
 }
 
+fn authenticated(list: &ito_ports::sources::SourceList) -> Vec<u8> {
+    let mut bytes = Vec::new();
+    list.authenticate(|part| bytes.extend_from_slice(part));
+    bytes
+}
+
 fn enrich(clean: &[u8]) -> Vec<u8> {
     let fallback = string("https://ignored.invalid/secret");
     let tr = string(TRACKER);

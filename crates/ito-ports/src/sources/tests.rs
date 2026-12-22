@@ -97,6 +97,58 @@ fn input_limits_apply_even_to_duplicates_and_failed_insertions_preserve_order() 
 }
 
 #[test]
+fn optional_inputs_share_the_manual_budget_but_only_retained_entries_are_authenticated() {
+    fn authenticated(list: &SourceList) -> alloc::vec::Vec<u8> {
+        let mut bytes = vec![];
+        list.authenticate(|part| bytes.extend_from_slice(part));
+        bytes
+    }
+    let mut strict = SourceList::new();
+    let mut extracted = SourceList::new();
+    for bad in ["", "wss://tracker.invalid/key", "udp://a.invalid"] {
+        assert_eq!(strict.push(Tracker, 0, bad), Err(SourceError::Invalid));
+        assert_eq!(
+            extracted.consider(Tracker, 0, Some(bad.as_bytes())),
+            Ok(false)
+        );
+    }
+    assert_eq!(strict.discarded(), 0);
+    assert_eq!(extracted.consider(Tracker, 0, None), Ok(false));
+    assert_eq!(extracted.consider(Tracker, 0, Some(&[255])), Ok(false));
+    assert_eq!(
+        extracted.consider(WebSeed, 1, None),
+        Err(SourceError::Invalid)
+    );
+    assert_eq!(
+        extracted.consider(WebSeed, 0, Some(&vec![255; MAX_SOURCE_BYTES + 1])),
+        Err(SourceError::Limit)
+    );
+    assert_eq!(
+        extracted.consider(Tracker, 0, Some(URL.as_bytes())),
+        Ok(true)
+    );
+    assert_eq!(
+        extracted.consider(Tracker, 1, Some(URL.as_bytes())),
+        Ok(false)
+    );
+    strict.push(Tracker, 0, URL).expect("manual");
+    assert_eq!(extracted.discarded(), 5);
+    assert_eq!(authenticated(&strict), authenticated(&extracted));
+    for _ in 7..MAX_SOURCES {
+        extracted
+            .push(Tracker, 0, URL)
+            .expect("shared input budget");
+    }
+    assert_eq!(
+        extracted.consider(Tracker, 0, None),
+        Err(SourceError::Limit)
+    );
+    assert_eq!(extracted.push(WebSeed, 0, URL), Err(SourceError::Limit));
+    assert_eq!(extracted.discarded(), 5);
+    assert_eq!(authenticated(&strict), authenticated(&extracted));
+}
+
+#[test]
 fn keyed_input_distinguishes_roles_tiers_order_and_url_spelling() {
     let encoded = |pairs: &[(SourceKind, u16, &str)]| {
         let mut list = SourceList::new();

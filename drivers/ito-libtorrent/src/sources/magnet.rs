@@ -1,6 +1,8 @@
 //! Decode source parameters once. Never pass the original URI, display
 //! names, bootstrap nodes or magnet options to the transfer session.
 
+mod topic;
+
 use ito_lt_sys::validate_topics;
 use ito_ports::sources::{MAX_SOURCE_BYTES, SourceError, SourceKind, SourceList};
 
@@ -24,7 +26,7 @@ pub struct Magnet(String);
 
 impl Magnet {
     /// Extract tr, ws and x.pe in field order. Assign consecutive fallback
-    /// tiers to magnet trackers. Preserve literal plus signs in secrets.
+    /// tiers to usable trackers. Preserve literal plus signs in secrets.
     pub fn extract(input: &str) -> Result<(Self, SourceList), SourceError> {
         if input.len() > MAX_MAGNET_BYTES {
             return Err(SourceError::Limit);
@@ -36,7 +38,7 @@ impl Magnet {
         let mut sources = SourceList::new();
         let mut topics = String::from("magnet:?");
         let mut tier = 0u16;
-        for (index, field) in query.split('&').enumerate() {
+        for (index, field) in query.split_terminator('&').enumerate() {
             if index >= MAX_MAGNET_FIELDS {
                 return Err(SourceError::Limit);
             }
@@ -51,25 +53,21 @@ impl Magnet {
                 .map_or(name, |(base, _)| base);
             match name.to_ascii_lowercase().as_str() {
                 "xt" => {
-                    if topics.len() > "magnet:?".len() {
-                        topics.push('&');
-                    }
-                    topics.push_str("xt=");
-                    let exact = decode(raw)?;
-                    if exact.contains('&') {
-                        return Err(SourceError::Invalid);
-                    }
-                    topics.push_str(&exact);
-                    if !validate_topics(&topics) {
-                        return Err(SourceError::Invalid);
-                    }
+                    let bytes = decode(raw)?.ok_or(SourceError::Invalid)?;
+                    let exact = core::str::from_utf8(&bytes).map_err(|_| SourceError::Invalid)?;
+                    topic::append(&mut topics, exact)?;
                 }
                 "tr" => {
-                    sources.push(SourceKind::Tracker, tier, &decode(raw)?)?;
-                    tier = tier.checked_add(1).ok_or(SourceError::Limit)?;
+                    if sources.consider(SourceKind::Tracker, tier, decode(raw)?.as_deref())? {
+                        tier = tier.checked_add(1).ok_or(SourceError::Limit)?;
+                    }
                 }
-                "ws" => sources.push(SourceKind::WebSeed, 0, &decode(raw)?)?,
-                "x.pe" => sources.push(SourceKind::ExplicitPeer, 0, &decode(raw)?)?,
+                "ws" => {
+                    sources.consider(SourceKind::WebSeed, 0, decode(raw)?.as_deref())?;
+                }
+                "x.pe" => {
+                    sources.consider(SourceKind::ExplicitPeer, 0, decode(raw)?.as_deref())?;
+                }
                 "" => return Err(SourceError::Invalid),
                 _ => {}
             }
@@ -86,29 +84,32 @@ impl Magnet {
     }
 }
 
-fn decode(raw: &str) -> Result<String, SourceError> {
-    let mut input = raw.bytes();
+// Finish counting even after a bad escape. An invalid optional value still
+// consumes its full input budget and cannot hide an oversized field.
+fn decode(raw: &str) -> Result<Option<Vec<u8>>, SourceError> {
+    let mut input = raw.as_bytes();
     let mut bytes = Vec::with_capacity(raw.len().min(MAX_SOURCE_BYTES));
-    while let Some(byte) = input.next() {
+    let mut valid = true;
+    while let Some((&byte, rest)) = input.split_first() {
         if bytes.len() == MAX_SOURCE_BYTES {
             return Err(SourceError::Limit);
         }
-        bytes.push(if byte == b'%' {
-            let high = digit(input.next())?;
-            (high << 4) | digit(input.next())?
-        } else {
-            byte
-        });
+        input = rest;
+        if byte == b'%' {
+            if let [first, second, tail @ ..] = rest
+                && let (Some(high), Some(low)) = (digit(*first), digit(*second))
+            {
+                input = tail;
+                bytes.push((high << 4) | low);
+                continue;
+            }
+            valid = false;
+        }
+        bytes.push(byte);
     }
-    String::from_utf8(bytes).map_err(|_| SourceError::Invalid)
+    Ok(valid.then_some(bytes))
 }
 
-fn digit(byte: Option<u8>) -> Result<u8, SourceError> {
-    let byte = byte.ok_or(SourceError::Invalid)?;
-    match byte {
-        b'0'..=b'9' => Ok(byte - b'0'),
-        b'a'..=b'f' => Ok(byte - b'a' + 10),
-        b'A'..=b'F' => Ok(byte - b'A' + 10),
-        _ => Err(SourceError::Invalid),
-    }
+fn digit(byte: u8) -> Option<u8> {
+    u8::try_from(char::from(byte).to_digit(16)?).ok()
 }
