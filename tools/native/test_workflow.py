@@ -31,6 +31,11 @@ def section(job: str) -> str:
     return re.split(r"\n  [a-z_]+:\n", body, maxsplit=1)[0]
 
 
+def steps(job: str) -> list[str]:
+    body = section(job).split("\n    steps:\n", 1)[1]
+    return re.split(r"^      - ", body, flags=re.MULTILINE)[1:]
+
+
 def plan_script() -> str:
     return textwrap.dedent(section("plan").split("run: |\n", 1)[1])
 
@@ -45,8 +50,65 @@ def targets() -> set[str]:
 
 
 class LayoutTests(unittest.TestCase):
+    def required_step(self, job, marker, *, condition=None):
+        """Check the guard and command on the same step, ignoring comments and other jobs."""
+        self.assertNotRegex(section(job), r"(?m)^ +(?:- )?continue-on-error:")
+        matches = [step for step in steps(job) if marker in (line.strip() for line in step.splitlines())]
+        self.assertEqual(len(matches), 1, f"expected one {job} step containing {marker}")
+        guards = re.findall(r"(?m)^(?:        )?if: (.+)$", matches[0])
+        self.assertEqual(guards, [condition] if condition else [])
+        return matches[0]
+
+    def assert_invocation(self, step, mode, *expected):
+        """Record the selected arguments and ensure the job propagates a failed check."""
+        script = textwrap.dedent(step.split("\n        run: |\n", 1)[1])
+        script = script.replace("${{ matrix.mode }}", mode)
+        with tempfile.TemporaryDirectory() as directory:
+            probe = Path(directory) / "tools/check.sh"
+            probe.parent.mkdir()
+            probe.write_text('#!/bin/sh\nprintf "%s\\n" "$@"\nexit "$CHECK_EXIT"\n', encoding="utf-8")
+            probe.chmod(probe.stat().st_mode | stat.S_IXUSR)
+            for status in (0, 1):
+                with self.subTest(mode=mode, status=status):
+                    env = {"MODE": mode, "PATH": os.environ["PATH"], "CHECK_EXIT": str(status)}
+                    result = subprocess.run(["bash", "--noprofile", "--norc", "-eo", "pipefail", "-c", script],
+                                            cwd=directory, env=env, text=True, capture_output=True)
+                    self.assertEqual(result.stdout.splitlines(), list(expected))
+                    self.assertEqual(result.returncode, status, result.stderr)
+
     def test_one_workflow_reports_one_check(self):
         self.assertEqual(sorted(path.name for path in WORKFLOWS.iterdir()), ["ci.yml"])
+
+    def test_marking_a_draft_ready_replans_the_apple_checks(self):
+        trigger = text().split("\non:\n", 1)[1].split("\n\n", 1)[0]
+        events = re.search(r"(?m)^  pull_request:\n    types: \[([^\]]+)\]$", trigger)
+        self.assertIsNotNone(events)
+        self.assertCountEqual([event.strip() for event in events[1].split(",")],
+                              ["opened", "synchronize", "reopened", "ready_for_review"])
+        plan = self.required_step("plan", "id: scope")
+        self.assertIn("\n          EVENT: ${{ github.event_name }}\n", plan)
+        self.assertIn("\n          DRAFT: ${{ github.event.pull_request.draft }}\n", plan)
+
+    def test_every_native_matrix_entry_runs_its_own_mode(self):
+        commands = {
+            "debug": (),
+            "release": ("--release",),
+            "address": ("--sanitizer", "address"),
+            "undefined": ("--sanitizer", "undefined"),
+        }
+        matrix = section("native").split("\n      matrix:\n", 1)[1].split("\n    steps:", 1)[0]
+        modes = re.fullmatch(r"        mode: \[([^\]]+)\]", matrix)
+        self.assertIsNotNone(modes, "expected a single mode axis without exclusions")
+        self.assertCountEqual([mode.strip() for mode in modes[1].split(",")], commands.keys())
+        step = self.required_step("native", "MODE: ${{ matrix.mode }}")
+        for mode, flags in commands.items():
+            self.assert_invocation(step, mode, "native", *flags)
+
+    def test_wan_uses_both_plain_builds_and_matches_their_profiles(self):
+        step = self.required_step("native", "id: wan",
+                                  condition="matrix.mode == 'debug' || matrix.mode == 'release'")
+        self.assert_invocation(step, "debug", "network", "wan")
+        self.assert_invocation(step, "release", "network", "wan", "--release")
 
     def test_one_macos_allocation_covers_every_apple_result(self):
         workflow = text()
@@ -66,12 +128,13 @@ class LayoutTests(unittest.TestCase):
             self.assertEqual(mac.count(f"id: {name}\n"), 1)
         # A failure must not hide the remaining sections of the one allocation.
         # Skip only the checkout and the toolchain installation.
-        steps = mac.split("\n    steps:\n", 1)[1].split("\n      - ")[2:]
-        self.assertTrue(steps)
-        for step in steps:
+        checks = steps("macos")[2:]
+        self.assertTrue(checks)
+        for step in checks:
             self.assertIn("if: ${{ !cancelled()", step)
 
     def test_every_platform_target_is_exercised(self):
+        self.required_step("platforms", 'run: ./tools/check.sh platform "${{ matrix.target }}" --exercise')
         linux = re.findall(r"- target: (\S+)\n", section("platforms"))
         apple = re.findall(r"run: \./tools/check\.sh platform (\S+)", section("macos"))
         self.assertEqual(len(linux + apple), len(set(linux + apple)))
@@ -89,8 +152,8 @@ class LayoutTests(unittest.TestCase):
         gate = section("result")
         self.assertIn("    name: CI result\n", gate)
         self.assertIn("    if: always()\n", gate)
-        self.assertIn("NEEDS: ${{ toJSON(needs) }}\n", gate)
-        self.assertIn("run: python3 -B tools/native/gate.py\n", gate)
+        step = self.required_step("result", "run: python3 -B tools/native/gate.py")
+        self.assertIn("NEEDS: ${{ toJSON(needs) }}\n", step)
 
     def test_plan_outputs_are_the_gate_scopes(self):
         outputs = section("plan").split("\n    outputs:\n", 1)[1].split("\n    steps:\n", 1)[0]
@@ -118,8 +181,8 @@ class LayoutTests(unittest.TestCase):
         }
         for job, lane in lanes.items():
             with self.subTest(job=job):
-                step = section(job).split("uses: ./.github/actions/native-cache\n")[1].split("\n      - ")[0]
-                self.assertIn(f"\n          lane: {lane}\n", step + "\n")
+                cache, = [step for step in steps(job) if step.startswith("uses: ./.github/actions/native-cache\n")]
+                self.assertIn(f"\n          lane: {lane}\n", cache)
 
 
 class PlanTests(unittest.TestCase):
