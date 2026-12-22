@@ -12,15 +12,6 @@ impl SourceKind {
             Self::WebSeed | Self::HttpSeed | Self::ExplicitPeer => tier == 0,
         }
     }
-
-    fn code(self) -> u8 {
-        match self {
-            Self::Tracker => 1,
-            Self::WebSeed => 2,
-            Self::HttpSeed => 3,
-            Self::ExplicitPeer => 4,
-        }
-    }
 }
 
 /// A validated host-only input. Do not log the value.
@@ -151,18 +142,5 @@ impl SourceList {
     /// Sources to seal, in stable admission order.
     pub fn entries(&self) -> &[SourceEntry] {
         &self.entries
-    }
-
-    /// Feed the exact versioned list to the host's keyed authenticator,
-    /// without allocating another plaintext buffer. Integers are big endian.
-    pub fn authenticate(&self, mut feed: impl FnMut(&[u8])) {
-        feed(b"ito.sources.v1");
-        feed(&(self.entries.len() as u64).to_be_bytes());
-        for entry in &self.entries {
-            feed(&[entry.kind.code()]);
-            feed(&entry.tier.to_be_bytes());
-            feed(&(entry.value.len() as u64).to_be_bytes());
-            feed(entry.value.as_bytes());
-        }
     }
 }

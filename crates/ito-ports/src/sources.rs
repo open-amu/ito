@@ -1,6 +1,7 @@
 //! Admission of sensitive discovery sources. Neither the storage port nor
 //! the native transfer session receives plaintext endpoints.
 
+mod authentication;
 mod endpoint;
 mod list;
 mod sealed;

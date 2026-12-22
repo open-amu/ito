@@ -207,3 +207,65 @@ fn every_ciphertext_has_an_unambiguous_one_based_context() {
         );
     }
 }
+
+#[test]
+fn cold_slots_reproduce_admission_bytes_without_retaining_decoded_values() {
+    let binding = SourceBinding {
+        profile: ProfileId::new(1).expect("profile"),
+        task: TaskId::new(2).expect("task"),
+        source: SourceId::new(3).expect("source"),
+    };
+    let mut list = SourceList::new();
+    let mut recovered = Vec::new();
+    for (ordinal, kind, tier, value) in [
+        (1, Tracker, 2, URL),
+        (2, WebSeed, 0, URL),
+        (3, HttpSeed, 0, URL),
+        (4, ExplicitPeer, 0, "127.0.0.1:9"),
+    ] {
+        list.push(kind, tier, value).expect("valid");
+        let context = SourceContext {
+            binding,
+            count: 4,
+            ordinal,
+            kind,
+            tier,
+            tag: [9; 32],
+        };
+        context
+            .authenticate_value(value, |part| recovered.extend_from_slice(part))
+            .expect("slot");
+        for invalid in [
+            SourceContext {
+                ordinal: 0,
+                ..context
+            },
+            SourceContext {
+                ordinal: 5,
+                ..context
+            },
+            SourceContext {
+                count: 129,
+                ..context
+            },
+            SourceContext {
+                kind: WebSeed,
+                tier: 1,
+                ..context
+            },
+        ] {
+            assert!(
+                invalid
+                    .authenticate_value(value, |_| panic!("invalid bytes"))
+                    .is_err()
+            );
+        }
+        assert_eq!(
+            context.authenticate_value("", |_| panic!("invalid bytes")),
+            Err(SourceError::Invalid)
+        );
+    }
+    let mut expected = Vec::new();
+    list.authenticate(|part| expected.extend_from_slice(part));
+    assert_eq!(recovered, expected);
+}
