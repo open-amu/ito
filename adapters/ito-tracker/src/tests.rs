@@ -1,0 +1,180 @@
+//! Only static answers are supplied here. No test can send a discovery
+//! request to a real tracker, even with a stale or malicious cache.
+
+use super::*;
+use endpoint::verify_peer;
+use ito_ports::network::{
+    TrackerEvent,
+    TrackerProtocol::{Http, Udp},
+};
+use std::{
+    cell::Cell,
+    net::{Ipv4Addr, SocketAddr, SocketAddrV4},
+};
+
+pub(super) fn sample(protocol: TrackerProtocol) -> Announce {
+    Announce {
+        protocol,
+        info_hash: [0xa5; 20],
+        peer_id: [0x2f; 20],
+        key: 0x1a2b3c4d,
+        downloaded: 1 << 33,
+        uploaded: 11,
+        left: 87,
+        event: TrackerEvent::Started,
+        num_want: 16,
+    }
+}
+
+struct Answers(Vec<Ipv4Addr>);
+
+impl Resolver for Answers {
+    fn lookup(&self, host: &str, answers: &mut [Ipv4Addr; MAX_DNS_ANSWERS]) -> Result<usize> {
+        assert_eq!(host, "tracker.invalid");
+        for (dst, source) in answers.iter_mut().zip(&self.0) {
+            *dst = *source;
+        }
+        Ok(self.0.len())
+    }
+}
+
+#[test]
+fn a_single_non_global_answer_blocks_the_whole_origin_before_any_socket_is_opened() {
+    let global = Ipv4Addr::new(8, 8, 8, 8);
+    let origin = Endpoint::parse("http://tracker.invalid/passkey?token=xyz", Http).expect("origin");
+    assert_eq!(origin.resolve(None), Err(TrackerError::Unavailable));
+    for ip in [
+        Ipv4Addr::UNSPECIFIED,
+        Ipv4Addr::LOCALHOST,
+        Ipv4Addr::BROADCAST,
+        Ipv4Addr::new(192, 0, 2, 1),
+        Ipv4Addr::new(172, 16, 1, 1),
+        Ipv4Addr::new(169, 254, 169, 254),
+        Ipv4Addr::new(100, 64, 0, 1),
+        Ipv4Addr::new(224, 1, 2, 3),
+    ] {
+        for answers in [vec![ip, global], vec![global, ip]] {
+            assert_eq!(
+                origin.resolve(Some(&Answers(answers))),
+                Err(TrackerError::Forbidden)
+            );
+        }
+        let url = format!("udp://{ip}:1024/announce");
+        let literal = Endpoint::parse(&url, Udp).expect("numeric origin");
+        assert_eq!(literal.resolve(None), Err(TrackerError::Forbidden));
+    }
+    let complete = Answers(vec![global; MAX_DNS_ANSWERS]);
+    let selected = origin.resolve(Some(&complete)).expect("complete answer");
+    assert_eq!(selected, SocketAddrV4::new(global, 80));
+    assert_eq!(verify_peer(selected, selected.into()), Ok(()));
+    for actual in [
+        "8.8.8.8:81",
+        "1.1.1.1:80",
+        "127.0.0.1:80",
+        "[::ffff:8.8.8.8]:80",
+    ] {
+        assert_eq!(
+            verify_peer(selected, actual.parse::<SocketAddr>().expect("socket")),
+            Err(TrackerError::Forbidden)
+        );
+    }
+    for (ips, error) in [
+        (vec![], TrackerError::Unavailable),
+        (vec![global; MAX_DNS_ANSWERS + 1], TrackerError::Limit),
+    ] {
+        assert_eq!(origin.resolve(Some(&Answers(ips))), Err(error));
+    }
+}
+
+#[test]
+fn origin_and_protocol_checks_cannot_be_skipped_by_decrypted_input() {
+    for (protocol, endpoint) in [
+        (Http, "https://tracker.invalid"),
+        (Udp, "http://tracker.invalid:1234"),
+        (Http, "udp://tracker.invalid:1234"),
+        (Http, "http://[::ffff:8.8.8.8]:80"),
+        (Http, "http://tracker.invalid:443"),
+        (Udp, "udp://tracker.invalid:80"),
+        (Udp, "udp://tracker.invalid:1023"),
+        (Http, "http://user@tracker.invalid/"),
+        (Http, "http://tracker.invalid/\r\nX-Header:secret"),
+        (
+            Http,
+            "http://tracker.invalid/announce?token=x&INFO_HASH=other",
+        ),
+        (Udp, "udp://tracker.invalid:2048/announce?%70ort=8"),
+        (Http, "http://tracker.invalid/announce?passkey=x;peer_id=y"),
+        (Http, "http://0x7f000001/"),
+        (Http, "http://127.1/"),
+        (Udp, "udp://tracker.invalid"),
+        (Http, "http://tracker.invalid/path#fragment"),
+    ] {
+        assert!(Endpoint::parse(endpoint, protocol).is_err());
+    }
+    let valid = Endpoint::parse("UDP://8.8.8.8:1024/announce", Udp).expect("port boundary");
+    assert_eq!(valid.resolve(None).expect("numeric").port(), 1024);
+}
+
+#[test]
+fn withdrawal_is_sticky_and_precedes_resolution_and_delivery() {
+    let timeout = Duration::from_secs(1);
+    let valid = Cell::new(false);
+    let permission = || valid.get();
+    let deadline = Deadline::new(timeout, &permission).expect("clock");
+    assert_eq!(deadline.remaining(), Err(TrackerError::Cancelled));
+    valid.set(true);
+    assert_eq!(deadline.remaining(), Err(TrackerError::Cancelled));
+    let expired = Deadline::new(Duration::ZERO, &permission).expect("deadline");
+    assert_eq!(expired.remaining(), Err(TrackerError::Timeout));
+    let client = Client::new(timeout).expect("client");
+    let target = "http://tracker.invalid/synthetic-key";
+    let request = sample(Http);
+    assert_eq!(
+        client.announce(target, &request, &|| false).err(),
+        Some(TrackerError::Cancelled)
+    );
+    assert_eq!(
+        client.announce(target, &request, &|| true).err(),
+        Some(TrackerError::Unavailable)
+    );
+    assert_eq!(client.active.load(Ordering::Relaxed), 0);
+}
+
+#[test]
+fn empty_or_oversized_requests_and_exhausted_call_slots_never_start_discovery() {
+    assert_eq!(
+        Client::new(Duration::ZERO).err(),
+        Some(TrackerError::Invalid)
+    );
+    assert_eq!(
+        Client::new(Duration::from_secs(46)).err(),
+        Some(TrackerError::Limit)
+    );
+    let client = Client::new(MAX_TIMEOUT).expect("upper limit");
+    let send = |request: &Announce| {
+        client
+            .announce("http://tracker.invalid", request, &|| true)
+            .err()
+    };
+    let mut request = sample(Http);
+    request.num_want = 0;
+    assert_eq!(send(&request), Some(TrackerError::Invalid));
+    request.num_want = MAX_TRACKER_PEERS as u16 + 1;
+    assert_eq!(send(&request), Some(TrackerError::Limit));
+    request.num_want -= 1;
+    assert_eq!(send(&request), Some(TrackerError::Unavailable));
+    request.peer_id = [0; 20];
+    assert_eq!(send(&request), Some(TrackerError::Invalid));
+    let mut request = sample(Udp);
+    request.info_hash = [0; 20];
+    assert_eq!(send(&request), Some(TrackerError::Invalid));
+    let slots: Vec<_> = (0..MAX_CALLS)
+        .map(|_| Slot::acquire(&client.active).expect("slot"))
+        .collect();
+    assert_eq!(
+        Slot::acquire(&client.active).err(),
+        Some(TrackerError::Unavailable)
+    );
+    drop(slots);
+    assert_eq!(client.active.load(Ordering::Relaxed), 0);
+}

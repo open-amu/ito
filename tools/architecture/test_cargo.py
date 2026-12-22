@@ -137,6 +137,15 @@ class CargoArchitectureTests(unittest.TestCase):
             self.check_edge(peer, "ito-credentials", allowed=False)
             self.check_edge("ito-credentials", peer, allowed=False)
 
+    def test_tracker_transport_stays_outside_the_engine_and_transfer_driver(self):
+        for host in ["itod", "ito-ffi"]:
+            self.check_edge(host, "ito-tracker", allowed=True)
+        for peer in ["ito-sqlite", "ito-fs", "ito-runtime", "ito-libtorrent", "ito-lt-sys"]:
+            self.check_edge(peer, "ito-tracker", allowed=False)
+            self.check_edge("ito-tracker", peer, allowed=False)
+        self.check_edge("ito-tracker", "ito-credentials", allowed=False)
+        self.check_edge("ito-credentials", "ito-tracker", allowed=True)
+
     def check_edge(self, source, target, *, allowed):
         with self.subTest(source=source, target=target), tempfile.TemporaryDirectory() as tmp:
             root = Path(tmp)

@@ -247,6 +247,7 @@ dependencies = [
  "hmac",
  "ito-domain",
  "ito-ports",
+ "ito-tracker",
  "security-framework",
  "sha2",
  "zeroize",
@@ -313,6 +314,15 @@ dependencies = [
  "rusqlite",
  "sha2",
  "tempfile",
+]
+
+[[package]]
+name = "ito-tracker"
+version = "0.1.0"
+dependencies = [
+ "getrandom",
+ "ito-domain",
+ "ito-ports",
 ]
 
 [[package]]

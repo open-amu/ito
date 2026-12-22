@@ -6,6 +6,8 @@ mod keys;
 #[cfg(target_os = "macos")]
 mod macos;
 mod sources;
+mod trackers;
+pub use trackers::Trackers;
 
 pub use keys::{KeySlot, KeyStore, KeyVersion, SecretKey};
 #[cfg(target_os = "macos")]

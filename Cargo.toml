@@ -5,6 +5,7 @@ members = [
     "crates/ito-engine",
     "crates/ito-runtime",
     "adapters/ito-credentials",
+    "adapters/ito-tracker",
     "adapters/ito-sqlite",
     "adapters/ito-fs",
     "adapters/ito-volume-sys",
@@ -22,6 +23,7 @@ license = "Apache-2.0"
 publish = false
 
 [workspace.dependencies]
+ito-tracker = { path = "adapters/ito-tracker" }
 ito-lt-sys = { path = "native/ito-lt-sys", default-features = false }
 ito-domain = { path = "crates/ito-domain" }
 ito-ports = { path = "crates/ito-ports" }

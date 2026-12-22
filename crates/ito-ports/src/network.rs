@@ -5,6 +5,12 @@ mod barrier;
 mod readback;
 mod session;
 mod stage;
+mod tracker;
+
+pub use tracker::{
+    Announce, MAX_TRACKER_PEERS, TrackerClient, TrackerDriver, TrackerError, TrackerEvent,
+    TrackerIdentity, TrackerProtocol, TrackerReply, TrackerSources,
+};
 
 pub use barrier::OtherBindings;
 pub use stage::NetworkStage;
