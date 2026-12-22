@@ -54,6 +54,25 @@ impl Route {
         }
     }
 
+    pub(in crate::backend::transfer) fn may_start(
+        &self,
+        version: ito_domain::ControlVersion,
+    ) -> bool {
+        let Self::Installed { action, .. } = self else {
+            return false;
+        };
+        let caps = action.settings().capabilities();
+        action.control_version == version
+            && self.authorizes(action)
+            && (caps.contains(ito_domain::NetworkCapability::HttpTracker)
+                || caps.contains(ito_domain::NetworkCapability::UdpTracker))
+    }
+
+    pub(super) fn authorizes(&self, expected: &NetworkAction) -> bool {
+        matches!(self, Self::Installed { action, verified: true }
+            if action.as_ref() == expected && !action.needs_activation())
+    }
+
     pub(super) fn matches(&self, actual: NetworkSettings) -> bool {
         matches!(self, Self::Installed { action, .. } if action.settings() == actual)
     }
@@ -85,6 +104,7 @@ impl Route {
         expected: NetworkAction,
         actual: Option<NetworkSettings>,
         closing: bool,
+        connections: NetworkConnections,
     ) -> NetworkInspection {
         let (action, verified) = match self {
             Self::Installed { action, verified } => (action, verified),
@@ -107,14 +127,13 @@ impl Route {
             return self.inspect_fence(expected, Some(actual));
         }
         // Name the actual installation if a replacement never reached us.
-        // ABI 10 rejects any socket, mapper, discovery or pending peer.
         NetworkInspection::Observed(NetworkReadback {
             action: action.as_ref().clone(),
             actual,
             listening: false,
             dht_running: false,
             port_mapping: false,
-            connections: NetworkConnections::default(),
+            connections,
         })
     }
 

@@ -42,6 +42,16 @@ pub fn validate_topics(magnet: &str) -> bool {
 /// optional piece layers. Does not establish the validity of the layout
 /// or of any digest. Only native admission can do that.
 pub fn validate_metainfo(input: &[u8]) -> bool {
+    check_envelope(input, false)
+}
+
+/// Require a public v1 or hybrid info dictionary for the managed tracker
+/// registration. The pinned native parser verifies it again at attachment.
+pub fn validate_tracker_metainfo(input: &[u8]) -> bool {
+    check_envelope(input, true)
+}
+
+fn check_envelope(input: &[u8], trackers: bool) -> bool {
     let Some(mut root) = Bencode::parse(input).ok().and_then(Bencode::dictionary) else {
         return false;
     };
@@ -52,13 +62,24 @@ pub fn validate_metainfo(input: &[u8]) -> bool {
         return false;
     };
     // Routing keys in info cannot be stripped without changing the identity.
+    let mut v1 = false;
     if fields.any(|(name, value)| match name {
+        b"private" if trackers => value.integer() != Some(0),
         b"private" => !matches!(value.integer(), Some(0 | 1)),
+        b"pieces" if trackers => {
+            v1 = value
+                .bytes()
+                .is_some_and(|hashes| !hashes.is_empty() && hashes.len().is_multiple_of(20));
+            !v1
+        }
         b"announce" | b"announce-list" | b"nodes" | b"url-list" | b"httpseeds" | b"magnet-uri" => {
             true
         }
         _ => false,
     }) {
+        return false;
+    }
+    if trackers && !v1 {
         return false;
     }
     match root.next() {

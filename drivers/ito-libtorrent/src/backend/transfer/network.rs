@@ -1,13 +1,15 @@
 //! A transport grant belongs to one managed writer. The owner orders
 //! native operations with control and always samples the actual session.
 
+mod measurement;
 mod route;
+mod tracker;
 pub(super) use route::Route;
 
 use super::{Libtorrent, Live, ManagedWrite, Result};
-use crate::backend::Owner;
-use ito_domain::{Binding, NetworkCapabilities, NetworkCapability, NetworkLimits, NetworkSettings};
-use ito_lt_sys::Transport;
+use crate::backend::{Owner, delivery::Mode};
+use ito_domain::{Binding, NetworkCapabilities, NetworkCapability, NetworkSettings};
+use ito_lt_sys::{TrackerPolicy, Transport};
 use ito_ports::network::{NetworkAction, NetworkDriver, NetworkInspection};
 
 impl<W: ManagedWrite> Libtorrent<W> {
@@ -21,53 +23,72 @@ impl<W: ManagedWrite> Libtorrent<W> {
 
 impl<W: ManagedWrite> NetworkDriver for Libtorrent<W> {
     fn network_capabilities(&self) -> Option<NetworkCapabilities> {
-        self.managed_transport.then(Self::transport_capabilities)
+        match self.mode {
+            Mode::Metainfo => Some(Self::transport_capabilities()),
+            Mode::Trackers => Some(Self::tracker_capabilities()),
+            Mode::Loopback => None,
+        }
+    }
+
+    fn accepts_network_source(&self, privacy: ito_domain::SourcePrivacy) -> bool {
+        self.mode.accepts(privacy)
     }
 
     fn network_available(&self, binding: Binding) -> bool {
-        self.managed_transport
+        let mode = self.mode;
+        mode != Mode::Loopback
             && self
                 .call(move |owner| {
                     owner.allows_transport()
-                        && owner
-                            .lifetime
-                            .access(binding)
-                            .is_ok_and(Live::can_open_transport)
+                        && owner.lifetime.access(binding).is_ok_and(|live| {
+                            (mode != Mode::Trackers || live.has_selection())
+                                && live.can_open_transport()
+                        })
                 })
                 .unwrap_or(false)
     }
 
     fn apply_network(&self, action: &NetworkAction) {
-        if !self.managed_transport {
+        if self.mode == Mode::Loopback {
             return;
         }
+        let mode = self.mode;
         let action = action.clone();
         let _ = self.call(move |owner| {
             let can_open = owner.allows_transport();
             if let Some(live) = owner.transport(&action) {
-                live.install(action, can_open);
+                live.install(action, can_open, mode);
             }
         });
     }
 
     fn inspect_network(&self, action: &NetworkAction) -> NetworkInspection {
-        if !self.managed_transport {
+        if self.mode == Mode::Loopback {
             return NetworkInspection::Pending;
         }
+        let mode = self.mode;
         let action = action.clone();
         self.call(move |owner| {
             let closing = owner.shutdown.fenced();
             let Some(live) = owner.transport(&action) else {
                 return NetworkInspection::Pending;
             };
-            let actual = live.measure();
-            live.route.inspect(action, actual, closing)
+            let actual = live.measure(mode);
+            let connections = actual
+                .map(|(_, connections)| connections)
+                .unwrap_or_default();
+            live.route.inspect(
+                action,
+                actual.map(|(settings, _)| settings),
+                closing,
+                connections,
+            )
         })
         .unwrap_or(NetworkInspection::Pending)
     }
 
     fn inhibit_network(&self, binding: Binding) {
-        if !self.managed_transport {
+        if self.mode == Mode::Loopback {
             return;
         }
         let _ = self.call(move |owner| {
@@ -97,7 +118,7 @@ impl<W: ManagedWrite> Live<W> {
         self.native.paused() == Ok(false)
     }
 
-    fn install(&mut self, action: NetworkAction, can_open: bool) {
+    fn install(&mut self, action: NetworkAction, can_open: bool, mode: Mode) {
         if !self.route.newer(action.sequence) {
             return;
         }
@@ -105,12 +126,12 @@ impl<W: ManagedWrite> Live<W> {
         let grant = if settings == NetworkSettings::CLOSED {
             Some(Transport::CLOSED)
         } else if can_open
-            && settings.capabilities() == Libtorrent::<W>::transport_capabilities()
+            && self.permits_policy(mode, &action)
             && self.route.permits(&action)
             && self.can_open_transport()
             && self
-                .measure()
-                .is_some_and(|actual| self.route.matches(actual))
+                .measure(mode)
+                .is_some_and(|(actual, _)| self.route.matches(actual))
         {
             settings.limits().and_then(|limits| {
                 Transport::outbound_tcp(limits.connections(), limits.download(), limits.upload())
@@ -121,7 +142,9 @@ impl<W: ManagedWrite> Live<W> {
         // Consume the sequence even when native acceptance is uncertain.
         self.route.fence(action.sequence);
         if let Some(transport) = grant
-            && self.native.configure_transport(transport).is_ok()
+            && self
+                .configure(mode, transport, settings.capabilities())
+                .is_ok()
         {
             self.route.install(action);
         } else {
@@ -136,14 +159,23 @@ impl<W: ManagedWrite> Live<W> {
         Ok(())
     }
 
-    fn measure(&mut self) -> Option<NetworkSettings> {
-        let actual = self.native.inspect_transport().ok()?;
-        let Some((connections, download, upload)) = actual.limits() else {
-            return Some(NetworkSettings::CLOSED);
-        };
-        NetworkSettings::new(
-            Libtorrent::<W>::transport_capabilities(),
-            NetworkLimits::new(connections, download, upload)?,
-        )
+    fn configure(
+        &mut self,
+        mode: Mode,
+        transport: Transport,
+        capabilities: NetworkCapabilities,
+    ) -> Result<()> {
+        if mode == Mode::Trackers {
+            self.native.configure_trackers(
+                transport,
+                TrackerPolicy {
+                    http: capabilities.contains(NetworkCapability::HttpTracker),
+                    udp: capabilities.contains(NetworkCapability::UdpTracker),
+                },
+            )?;
+        } else {
+            self.native.configure_transport(transport)?;
+        }
+        Ok(())
     }
 }

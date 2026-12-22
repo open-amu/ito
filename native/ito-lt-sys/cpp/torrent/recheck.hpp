@@ -3,7 +3,7 @@
 #pragma once
 
 #include "ingest.hpp"
-#include "loopback.hpp"
+#include "peer_transport.hpp"
 
 namespace ito::native::torrent {
 
@@ -11,7 +11,7 @@ class Recheck {
     lt::typed_bitfield<lt::piece_index_t> previous_;
     bool clearing_ = false;
 public:
-    uint32_t reset(lt::torrent_handle const& handle, ManagedDisk& disk, Loopback& network,
+    uint32_t reset(lt::torrent_handle const& handle, ManagedDisk& disk, PeerTransport& network,
                    Selection& selection, Ingest& ingest, int pieces, ReadHealth const& health)
     {
         auto status = handle.status(lt::torrent_handle::query_pieces);

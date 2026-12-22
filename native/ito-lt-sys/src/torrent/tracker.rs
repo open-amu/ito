@@ -1,0 +1,106 @@
+//! Public tracker sessions have no built-in tracker client, discovery or
+//! listener. A transport policy and a separate candidate list are mandatory.
+
+use super::{NativeError, Torrent, TorrentSession, TorrentSlot, Transport};
+use core::net::SocketAddrV4;
+
+/// Host-approved tracker protocols. Neither bit grants a dial by itself.
+#[derive(Clone, Copy, Default, PartialEq, Eq)]
+pub struct TrackerPolicy {
+    /// Permit peers supplied by an HTTP tracker.
+    pub http: bool,
+    /// Permit peers supplied by a UDP tracker.
+    pub udp: bool,
+}
+
+/// Evidence for every endpoint in a single batch.
+#[derive(Clone, Copy)]
+pub enum PeerOrigin {
+    /// An authorized HTTP announce.
+    Http,
+    /// An authorized UDP announce.
+    Udp,
+}
+
+/// Count each physical connection once, including pending connects.
+pub struct TrackerRoute {
+    /// Actual outgoing TCP and bandwidth settings.
+    pub transport: Transport,
+    /// Protocols admitted to the native roster.
+    pub policy: TrackerPolicy,
+    /// Outgoing TCP connections from HTTP announcements.
+    pub http: u32,
+    /// Outgoing TCP connections from UDP announcements.
+    pub udp: u32,
+}
+
+/// Local wire identity and payload counters, never a diagnostic string.
+#[repr(C)]
+#[derive(Default)]
+pub struct TrackerIdentity {
+    /// Cumulative downloads in this session.
+    pub downloaded: u64,
+    /// Cumulative uploads in this session.
+    pub uploaded: u64,
+    /// Torrent bytes remaining, including unselected files.
+    pub left: u64,
+    /// Actual v1 identity, including for hybrid metainfo.
+    pub info_hash: [u8; 20],
+    /// Session fingerprint shared with every peer handshake.
+    pub peer_id: [u8; 20],
+    /// Stable random tracker key within this session.
+    pub key: u32,
+    pub(crate) reserved: u32,
+}
+
+/// A roster is bounded across all batches for a single policy.
+#[derive(PartialEq, Eq)]
+pub enum PeerAdmission {
+    /// The entire batch was accepted. This does not prove a connection.
+    Accepted,
+    /// Nothing was changed. A fresh grant is required to reset the pool.
+    Full,
+}
+
+/// Recheck the native global IPv4 and non-privileged port rules.
+pub fn tracker_peer_allowed(address: SocketAddrV4) -> bool {
+    Torrent::tracker_peer_allowed(address)
+}
+
+impl TorrentSlot {
+    /// Reserve a listener-free worker. Loading accepts only public v1 or
+    /// hybrid metainfo. No tracker or peer is contacted on registration.
+    pub fn reserve_trackers(queue: usize) -> Result<Self, NativeError> {
+        Torrent::open_trackers(queue).map(|worker| Self(Some(worker)))
+    }
+}
+
+impl TorrentSession {
+    /// Replace the whole route. A new grant never inherits prior candidates.
+    pub fn configure_trackers(
+        &mut self,
+        transport: Transport,
+        policy: TrackerPolicy,
+    ) -> Result<(), NativeError> {
+        self.handle()?.configure_trackers(transport, policy)
+    }
+
+    /// Recheck the filters and attribute all endpoints to approved origins.
+    pub fn inspect_route(&mut self) -> Result<TrackerRoute, NativeError> {
+        self.handle()?.inspect_route()
+    }
+
+    /// Only available with an active grant and a confirmed file selection.
+    pub fn tracker_identity(&mut self) -> Result<TrackerIdentity, NativeError> {
+        self.handle()?.tracker_identity()
+    }
+
+    /// Install one authorized batch of 1..=128 endpoints atomically.
+    pub fn connect_peers(
+        &mut self,
+        origin: PeerOrigin,
+        peers: &[SocketAddrV4],
+    ) -> Result<PeerAdmission, NativeError> {
+        self.handle()?.connect_peers(origin, peers)
+    }
+}

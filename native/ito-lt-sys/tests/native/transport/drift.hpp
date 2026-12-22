@@ -14,8 +14,9 @@ inline void reject_physical_drift()
     using sp = lt::settings_pack;
     using ito::native::torrent::Transport;
     ito::native::ManagedDisk disk;
-    ito::native::torrent::Loopback offline(0);
-    lt::session backend(offline.settings(disk, 32));
+    ito::native::torrent::PeerTransport offline(0);
+    std::optional<lt::session> session(std::in_place, offline.settings(disk, 32));
+    auto& backend = *session;
     struct Cancel {
         ito::native::ManagedDisk& disk;
         ~Cancel() { disk.cancel(); }
@@ -128,6 +129,9 @@ inline void reject_physical_drift()
     verify(transport.configure(backend, handle, {4, 128, 64}) == ITO_LT_FAILED
            && !backend.get_settings().get_bool(sp::enable_outgoing_tcp),
            "reopened an errored torrent");
+    transport.withdraw_or_retire(session, disk, offline, handle);
+    verify(session && handle.is_valid() && transport.inspect(*session, handle, result) == ITO_LT_OK,
+           "a provably closed disk failure retired the backend");
     backend.set_ip_filter({});
     verify(transport.inspect(backend, handle, result) == ITO_LT_FAILED,
            "disk error masked a broken IP filter");

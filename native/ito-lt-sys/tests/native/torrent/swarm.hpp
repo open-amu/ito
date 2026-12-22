@@ -14,7 +14,7 @@ inline void controlled_peers_cannot_expand_the_network()
 {
     using sp = lt::settings_pack;
     ito::native::ManagedDisk disk;
-    ito::native::torrent::Loopback network({1, 65535}, 2345, 6789);
+    ito::native::torrent::PeerTransport network({1, 65535}, 2345, 6789);
     auto settings = network.settings(disk, 64);
     verify_closed_settings(settings.settings, settings.ip_filter);
     lt::session backend(std::move(settings));

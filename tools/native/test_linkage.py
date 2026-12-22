@@ -103,7 +103,8 @@ class LinkageTests(unittest.TestCase):
                 "open", "load", "close", "inspect", "select", "pause", "piece", "have",
                 "poll", "complete", "post_stats", "paused", "reset", "recheck",
                 "request_read", "poll_read", "cancel_read", "configure_transport",
-                "inspect_transport")]
+                "inspect_transport", "open_trackers", "tracker_route", "inspect_route",
+                "tracker_identity", "connect_peers")]
             image = symbols + "".join(exports)
             check_linkage(platform, libraries, image, managed=True)
             for export in exports:

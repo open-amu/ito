@@ -1,5 +1,5 @@
-// Both modes have an explicit allowlist of loopback endpoints. Only an
-// encrypted swarm grants a listener and an independent upload budget.
+// A tracker registration uses the same payload and accounting gates as
+// loopback, but owns neither a listener nor a built-in seed list.
 #pragma once
 
 #include "loopback/transport.hpp"
@@ -12,27 +12,40 @@
 
 namespace ito::native::torrent {
 
-class Loopback {
+class PeerTransport {
     enum class Gate { closed, open, surveying };
     Gate gate_ = Gate::closed;
     std::vector<uint16_t> seeds_;
     int download_limit_ = 0;
     int upload_limit_ = 0;
+    bool trackers_ = false;
     uint64_t sent_ = 0;
     uint64_t uploading_ = 0;
     uint64_t completed_ = 0;
     uint64_t current_ = 0;
 
 public:
-    explicit Loopback(uint16_t port) { if (port) seeds_.push_back(port); }
-    Loopback(std::vector<uint16_t> seeds, int down, int up)
+    explicit PeerTransport(uint16_t port) { if (port) seeds_.push_back(port); }
+    PeerTransport(std::vector<uint16_t> seeds, int down, int up)
         : seeds_(std::move(seeds)), download_limit_(down), upload_limit_(up) {}
-    bool enabled() const { return !seeds_.empty(); }
+    static PeerTransport tracked()
+    {
+        PeerTransport mode(0);
+        mode.trackers_ = true;
+        return mode;
+    }
+    bool tracked_transfer() const { return trackers_; }
+    bool loopback() const { return !seeds_.empty(); }
     bool swarm() const { return upload_limit_ != 0; }
     uint64_t uploaded() const { return sent_ + uploading_; }
 
     void configure(lt::add_torrent_params& params) const
     {
+        if (trackers_) {
+            // Only the tagged disk path may grant an upload.
+            params.extensions.clear();
+            return;
+        }
         if (!swarm()) return;
         // The tagged disk path, not an unconditional extension, owns
         // upload admission. No default plugins, trackers or web seeds.
@@ -51,7 +64,7 @@ public:
         auto params = offline_settings(limit);
         params.settings.set_int(sp::allowed_fast_set_size, 0);
         params.settings.set_int(sp::alert_mask, cat::error | cat::storage | cat::status);
-        if (enabled()) loopback::configure(params.settings, swarm());
+        if (loopback()) loopback::configure(params.settings, swarm());
         disk.configure(params);
         return params;
     }
@@ -69,7 +82,7 @@ public:
         // Even test sessions start closed. Do not install a route until
         // the actual startup policy and the receive budget agree.
         network::verify_closed(backend);
-        if (enabled()) loopback::activate(backend, permitted_ports(), swarm());
+        if (loopback()) loopback::activate(backend, permitted_ports(), swarm());
     }
 
     void connect(lt::torrent_handle const& handle) const
@@ -88,7 +101,7 @@ public:
             || (!granted() && sample != current_)) return false;
         if (status.total_payload_upload < 0) return false;
         auto const uploaded = static_cast<uint64_t>(status.total_payload_upload);
-        if (uploaded < uploading_ || uploaded > UINT64_MAX - sent_ || (!swarm() && uploaded))
+        if (uploaded < uploading_ || uploaded > UINT64_MAX - sent_ || (!swarm() && !trackers_ && uploaded))
             return false;
         uploading_ = uploaded;
         current_ = sample;

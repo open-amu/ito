@@ -6,14 +6,14 @@ use crate::Transport;
 
 #[repr(C)]
 #[derive(Default)]
-struct Actual {
+pub(super) struct Actual {
     connections: u32,
     download: u32,
     upload: u32,
 }
 
 impl Actual {
-    fn decode(self) -> Result<Transport, NativeError> {
+    pub(super) fn decode(self) -> Result<Transport, NativeError> {
         if (self.connections, self.download, self.upload) == (0, 0, 0) {
             return Ok(Transport::CLOSED);
         }
@@ -58,3 +58,14 @@ impl Torrent {
 
 #[cfg(test)]
 mod tests;
+
+#[cfg(test)]
+impl Actual {
+    pub(super) fn open_for_test() -> Self {
+        Self {
+            connections: 4,
+            download: 10000,
+            upload: 5000,
+        }
+    }
+}

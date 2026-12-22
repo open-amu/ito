@@ -22,7 +22,8 @@ enum {
     ITO_LT_STALE = 2,
     ITO_LT_BUSY = 3,
     ITO_LT_FAILED = 4,
-    ITO_LT_PIECE_RECHECK_REQUIRED = 5
+    ITO_LT_PIECE_RECHECK_REQUIRED = 5,
+    ITO_LT_ROSTER_FULL = 6
 };
 
 enum { ITO_LT_STATS = 1, ITO_LT_DROPPED = 2 };
@@ -131,6 +132,38 @@ typedef struct ito_lt_transport {
 uint32_t ito_lt_torrent_configure_transport(uint64_t session, uint32_t connections,
     uint32_t download, uint32_t upload) ITO_LT_NOEXCEPT;
 uint32_t ito_lt_torrent_inspect_transport(uint64_t session, ito_lt_transport* actual) ITO_LT_NOEXCEPT;
+
+/* Public metainfo only. Opting in admits no endpoints. Protocols is a bit
+ * mask (HTTP = 1, UDP = 2) for grants, a single bit for a batch. The host
+ * supplies numeric IPv4 in host order. Never retain caller-owned buffers. */
+typedef struct ito_lt_endpoint {
+    uint32_t address;
+    uint32_t port;
+} ito_lt_endpoint;
+typedef struct ito_lt_route {
+    ito_lt_transport transport;
+    uint32_t protocols;
+    uint32_t http;
+    uint32_t udp;
+    uint32_t candidates;
+} ito_lt_route;
+typedef struct ito_lt_identity {
+    uint64_t downloaded;
+    uint64_t uploaded;
+    uint64_t left;
+    uint8_t info_hash[20];
+    uint8_t peer_id[20];
+    uint32_t key;
+    uint32_t reserved;
+} ito_lt_identity;
+uint32_t ito_lt_torrent_open_trackers(uint32_t queue_limit, uint64_t* session) ITO_LT_NOEXCEPT;
+uint32_t ito_lt_torrent_tracker_route(uint64_t session, uint32_t connections,
+    uint32_t download, uint32_t upload, uint32_t protocols) ITO_LT_NOEXCEPT;
+uint32_t ito_lt_torrent_inspect_route(uint64_t session, ito_lt_route* actual) ITO_LT_NOEXCEPT;
+uint32_t ito_lt_torrent_tracker_identity(uint64_t session, ito_lt_identity* actual) ITO_LT_NOEXCEPT;
+uint32_t ito_lt_torrent_connect_peers(uint64_t session, uint32_t origin,
+    ito_lt_endpoint const* peers, uint32_t count) ITO_LT_NOEXCEPT;
+uint32_t ito_lt_tracker_peer_allowed(uint32_t address, uint32_t port) ITO_LT_NOEXCEPT;
 
 /* Only outgoing TCP to 127.0.0.1:port. Magnet queries accept one hex btih,
  * one btmh (1220 + hex) or both. Inspect returns BUSY until metadata arrives.

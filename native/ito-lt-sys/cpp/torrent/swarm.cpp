@@ -21,14 +21,14 @@ void Owner::revoke()
         torrent->disconnect_all(lt::error_code{}, lt::operation_t::unknown);
     });
     auto done = disconnect.get_future();
-    lt::post(backend_.get_context(), [task = std::move(disconnect)]() mutable { task(); });
+    lt::post(backend_->get_context(), [task = std::move(disconnect)]() mutable { task(); });
     done.get();
     if (motion_.running()) network_.connect(handle);
 }
 
 uint32_t Owner::set_upload(bool enabled)
 {
-    if (!network_.swarm() || !source_.loaded()) return ITO_LT_INVALID;
+    if ((!network_.swarm() && !network_.tracked_transfer()) || !source_.loaded()) return ITO_LT_INVALID;
     if (!enabled) {
         revoke();
         return ITO_LT_OK;
@@ -46,7 +46,7 @@ uint32_t Owner::set_upload(bool enabled)
 
 uint32_t Owner::swarm(ito_lt_swarm& observation)
 {
-    if (!network_.swarm() || !source_.loaded()) return ITO_LT_INVALID;
+    if ((!network_.swarm() && !network_.tracked_transfer()) || !source_.loaded()) return ITO_LT_INVALID;
     // A host may poll this counter before the next picker inspection.
     // Fence queued sends as soon as the disk has invalidated its grant.
     if (disk_.upload().status().suspect >= 0) revoke();
@@ -62,8 +62,9 @@ uint32_t Owner::swarm(ito_lt_swarm& observation)
         ++encrypted;
         if (!(peer.flags & lt::peer_info::local_connection)) ++incoming;
     }
-    int const down = handle.download_limit();
-    int const up = handle.upload_limit();
+    auto const limits = backend_->get_peer_class(lt::session::global_peer_class_id);
+    int const down = network_.tracked_transfer() ? limits.download_limit : handle.download_limit();
+    int const up = network_.tracked_transfer() ? limits.upload_limit : handle.upload_limit();
     if (down <= 0 || up <= 0) return ITO_LT_FAILED;
     auto const grant = disk_.upload().status();
     bool eligible = false;
@@ -75,7 +76,7 @@ uint32_t Owner::swarm(ito_lt_swarm& observation)
             break;
         }
     }
-    observation = {network_.uploaded(), grant.rejected, backend_.listen_port(), encrypted,
+    observation = {network_.uploaded(), grant.rejected, backend_->listen_port(), encrypted,
                    incoming, grant.enabled, eligible, grant.pending, grant.suspect >= 0,
                    static_cast<uint32_t>(down), static_cast<uint32_t>(up)};
     return ITO_LT_OK;

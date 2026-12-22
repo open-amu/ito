@@ -3,6 +3,7 @@
 mod checkpoint;
 mod playback;
 mod swarm;
+mod tracker;
 mod transfer;
 mod transport;
 

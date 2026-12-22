@@ -58,7 +58,7 @@ use error::failure;
 /// ```
 pub struct Libtorrent<W: ManagedWrite> {
     session: Session,
-    managed_transport: bool,
+    mode: delivery::Mode,
     shutdown: Arc<shutdown::Fence>,
     sender: Option<SyncSender<Job<W>>>,
     worker: Option<JoinHandle<Result<()>>>,
@@ -98,7 +98,7 @@ impl<W: ManagedWrite> Libtorrent<W> {
         history: History,
         registration: delivery::Registration,
     ) -> Result<Self> {
-        let managed_transport = registration.managed_transport();
+        let mode = registration.mode();
         let (sender, receiver) = sync_channel::<Job<W>>(0);
         let shutdown = Arc::new(shutdown::Fence::new(history));
         let fence = Arc::clone(&shutdown);
@@ -116,7 +116,7 @@ impl<W: ManagedWrite> Libtorrent<W> {
             .map_err(|_| DriverError::Closed)?;
         Ok(Self {
             session,
-            managed_transport,
+            mode,
             shutdown,
             sender: Some(sender),
             worker: Some(worker),

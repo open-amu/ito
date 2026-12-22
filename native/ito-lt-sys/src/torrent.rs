@@ -5,6 +5,7 @@ mod disk;
 mod layout;
 mod playback;
 mod swarm;
+mod tracker;
 mod transport;
 use crate::{
     NativeError,
@@ -14,6 +15,9 @@ pub use disk::DiskRequest;
 pub use layout::{Ingest, Priorities, TorrentFile, TorrentLayout};
 pub use playback::{MAX_READ_BYTES, MAX_READ_REQUESTS};
 pub use swarm::SwarmStatus;
+pub use tracker::{
+    PeerAdmission, PeerOrigin, TrackerIdentity, TrackerPolicy, TrackerRoute, tracker_peer_allowed,
+};
 pub use transport::Transport;
 
 /// Only [Self::service] can satisfy disk requests. Close and Drop cancel

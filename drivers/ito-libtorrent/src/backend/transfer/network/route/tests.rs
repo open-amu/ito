@@ -69,11 +69,21 @@ fn a_failed_withdrawal_is_inconsistent_for_older_current_and_newer_queries() {
         assert!(route.inhibit());
         let action = query(sequence);
         assert_eq!(
-            route.inspect(action.clone(), Some(open()), false),
+            route.inspect(
+                action.clone(),
+                Some(open()),
+                false,
+                NetworkConnections::default()
+            ),
             NetworkInspection::Inconsistent
         );
         assert_eq!(
-            route.inspect(action.clone(), Some(NetworkSettings::CLOSED), false),
+            route.inspect(
+                action.clone(),
+                Some(NetworkSettings::CLOSED),
+                false,
+                NetworkConnections::default()
+            ),
             NetworkInspection::Fenced(action)
         );
         assert!(!route.newer(query(sequence.max(2)).sequence));
@@ -85,12 +95,17 @@ fn an_unassigned_session_cannot_explain_an_open_transport() {
     for actual in [Some(open()), None] {
         let mut route = Route::default();
         assert_eq!(
-            route.inspect(query(1), actual, false),
+            route.inspect(query(1), actual, false, NetworkConnections::default()),
             NetworkInspection::Inconsistent
         );
         assert!(route.inhibit());
         assert_eq!(
-            route.inspect(query(1), Some(NetworkSettings::CLOSED), false),
+            route.inspect(
+                query(1),
+                Some(NetworkSettings::CLOSED),
+                false,
+                NetworkConnections::default()
+            ),
             NetworkInspection::Fenced(query(1))
         );
     }
@@ -103,11 +118,11 @@ fn late_queries_do_not_mistake_a_new_installation_for_a_failed_withdrawal() {
     current.stage = NetworkStage::Activate(query(1).sequence);
     route.install(current.clone());
     assert_eq!(
-        route.inspect(query(1), Some(open()), false),
+        route.inspect(query(1), Some(open()), false, NetworkConnections::default()),
         NetworkInspection::Pending
     );
     assert!(
-        matches!(route.inspect(current.clone(), Some(open()), false), NetworkInspection::Observed(readback)
+        matches!(route.inspect(current.clone(), Some(open()), false, NetworkConnections::default()), NetworkInspection::Observed(readback)
         if readback.action == current && readback.actual == open())
     );
 }
@@ -119,21 +134,36 @@ fn shutdown_cannot_confirm_an_open_grant_or_hide_a_failed_withdrawal() {
     action.stage = NetworkStage::Activate(query(1).sequence);
     route.install(action.clone());
     assert_eq!(
-        route.inspect(action.clone(), Some(open()), true),
+        route.inspect(
+            action.clone(),
+            Some(open()),
+            true,
+            NetworkConnections::default()
+        ),
         NetworkInspection::Pending
     );
     assert_eq!(
-        route.inspect(query(3), Some(open()), true),
+        route.inspect(query(3), Some(open()), true, NetworkConnections::default()),
         NetworkInspection::Inconsistent
     );
     assert!(route.inhibit());
     for mut retired in [route, Route::default()] {
         assert_eq!(
-            retired.inspect(action.clone(), Some(open()), true),
+            retired.inspect(
+                action.clone(),
+                Some(open()),
+                true,
+                NetworkConnections::default()
+            ),
             NetworkInspection::Inconsistent
         );
         assert_eq!(
-            retired.inspect(action.clone(), Some(NetworkSettings::CLOSED), true),
+            retired.inspect(
+                action.clone(),
+                Some(NetworkSettings::CLOSED),
+                true,
+                NetworkConnections::default()
+            ),
             NetworkInspection::Fenced(action.clone())
         );
     }

@@ -22,7 +22,7 @@ inline void a_busy_udp_port_cannot_change_the_approved_tcp_listener()
     verify(!error, "could not reserve the conflicting UDP port");
     auto const port = occupied.local_endpoint().port();
     ito::native::ManagedDisk disk;
-    ito::native::torrent::Loopback network({1}, 1024, 1024);
+    ito::native::torrent::PeerTransport network({1}, 1024, 1024);
     lt::session backend(network.settings(disk, 8));
     ito::native::network::verify_closed(backend);
     sp route;

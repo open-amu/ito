@@ -194,7 +194,7 @@ try {
     if (!seeds.front() || std::adjacent_find(seeds.begin(), seeds.end()) != seeds.end())
         return ITO_LT_INVALID;
     if (!ito_lt_library_version()) return ITO_LT_FAILED;
-    return torrents().open(queue_limit, *session, ito::native::torrent::Loopback(
+    return torrents().open(queue_limit, *session, ito::native::torrent::PeerTransport(
         std::move(seeds), static_cast<int>(download_limit), static_cast<int>(upload_limit)));
 } catch (...) {
     return ITO_LT_FAILED;

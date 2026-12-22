@@ -53,7 +53,8 @@ if(NOT "v${upstream_version}" STREQUAL tag)
 endif()
 add_library(ito_lt STATIC cpp/abi.cpp cpp/session.cpp cpp/session/network.cpp
     cpp/torrent/api.cpp cpp/torrent/readback.cpp
-    cpp/torrent/swarm.cpp cpp/torrent/transport.cpp
+    cpp/torrent/swarm.cpp cpp/torrent/transport.cpp cpp/torrent/withdrawal.cpp
+    cpp/torrent/tracker.cpp cpp/torrent/tracker/api.cpp cpp/torrent/tracker/roster.cpp
     cpp/disk/disk.cpp cpp/disk/interface.cpp cpp/disk/jobs.cpp cpp/disk/transfer.cpp
     cpp/disk/upload.cpp)
 # Cargo and standalone CMake builds use the same per-session contract.

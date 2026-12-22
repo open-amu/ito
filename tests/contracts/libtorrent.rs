@@ -119,6 +119,10 @@ struct Trial {
 
 impl Trial {
     fn new(metadata: Vec<u8>, queue: usize) -> Self {
+        Self::registered(|host, task| register(host, task, &metadata, queue))
+    }
+
+    fn registered(register: impl FnOnce(&Host, &Task) -> Libtorrent<WriteHandle>) -> Self {
         let db = Database::temporary();
         let host = db.create();
         let client = host.client(1);
@@ -129,7 +133,7 @@ impl Trial {
             .create(client.create(1, 2, 3), &targets())
             .expect("base claims");
         let task = host.snapshot(client.scope, first.task);
-        let driver = register(&host, &task, &metadata, queue);
+        let driver = register(&host, &task);
         let (binding, manifest) = dispatch(&host, &driver, &root, client, first.task);
         Self {
             driver,

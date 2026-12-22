@@ -1,0 +1,80 @@
+// An explicit reservation is still closed until a confirmed choice, a
+// finite budget and an approved tracker protocol agree. No external traffic.
+#pragma once
+
+#include "../torrent/fixture.hpp"
+#include "../../../cpp/torrent/tracker/roster.hpp"
+
+namespace contract::torrent {
+inline void roster_limits()
+{
+    using namespace ito::native::torrent::tracker;
+    Roster roster;
+    ito_lt_endpoint entries[maximum]{};
+    for (uint32_t i = 0; i < maximum; ++i) entries[i] = {0x0b000001, 1024 + i};
+    entries[maximum - 1].port = 1023;
+    verify(roster.append(1, entries, maximum) == ITO_LT_INVALID && roster.empty(),
+           "failed validation left a partial grant");
+    entries[maximum - 1].port = UINT16_MAX;
+    verify(roster.append(1, entries, maximum) == ITO_LT_OK
+           && roster.append(2, entries, maximum) == ITO_LT_OK, "roster boundary or duplicate");
+    entries[0].address = 0x0c000001;
+    verify(roster.append(2, entries, 1) == ITO_LT_ROSTER_FULL, "pool overflow");
+    roster.clear();
+    verify(roster.empty() && roster.append(2, entries, 1) == ITO_LT_OK, "stale grant");
+    for (auto port : {0u, 1u, 1023u, 65536u, UINT32_MAX})
+        verify(!ito_lt_tracker_peer_allowed(0x08080808, port), "invalid peer port");
+    for (auto port : {1024u, 65535u})
+        verify(ito_lt_tracker_peer_allowed(0x08080808, port), "valid peer port");
+}
+
+inline void tracker_contract()
+{
+    auto const plain = open_session(128);
+    verify(load(plain, metadata()) == ITO_LT_OK
+           && ito_lt_torrent_tracker_route(plain, 4, 128, 256, 1) == ITO_LT_INVALID
+           && ito_lt_torrent_close(plain) == ITO_LT_OK, "plain route accepted trackers");
+    uint64_t owner = 0;
+    verify(ito_lt_torrent_open_trackers(128, &owner) == ITO_LT_OK
+           && load(owner, metadata()) == ITO_LT_OK, "tracker setup");
+    ito_lt_identity id{};
+    ito_lt_route actual{};
+    verify(ito_lt_torrent_tracker_route(owner, 0, 0, 0, 1) == ITO_LT_INVALID
+           && ito_lt_torrent_tracker_route(owner, 4, 128, 256, 4) == ITO_LT_INVALID
+           && ito_lt_torrent_tracker_route(owner, 4, 128, 256, 1) == ITO_LT_OK
+           && ito_lt_torrent_tracker_identity(owner, &id) != ITO_LT_OK,
+           "invalid grant or disclosure before selection");
+    ito_lt_file slot{};
+    auto wait = [&] {
+        for (unsigned i = 0; i < 1000; ++i) {
+            auto const state = inspect(owner, slot);
+            if (state.idle) return state.priorities;
+            std::this_thread::sleep_for(std::chrono::milliseconds(1));
+        }
+        throw std::runtime_error("selection timeout");
+    };
+    uint8_t const selected = 1;
+    wait();
+    verify(ito_lt_torrent_select(owner, &selected, 1) == ITO_LT_OK && wait() == 2
+           && ito_lt_torrent_tracker_identity(owner, &id) == ITO_LT_OK
+           && id.left == 3 && !id.uploaded && !id.downloaded
+           && std::string(reinterpret_cast<char*>(id.peer_id), 8) == "-IT0100-",
+           "wire identity missing");
+    // Keep every attempted dial non-routable even if the check regresses.
+    ito_lt_endpoint bad[]{{0x0a000001, 6881}, {0x7f000001, 6881}};
+    verify(ito_lt_torrent_connect_peers(owner, 1, bad, 2) == ITO_LT_INVALID
+           && ito_lt_torrent_connect_peers(owner, 2, bad, 1) == ITO_LT_INVALID
+           && ito_lt_torrent_connect_peers(owner, 1, bad, 129) == ITO_LT_INVALID
+           && ito_lt_torrent_connect_peers(owner, 1, nullptr, 1) == ITO_LT_INVALID
+           && ito_lt_torrent_inspect_route(owner, &actual) == ITO_LT_OK
+           && actual.protocols == 1 && !actual.http && !actual.udp && !actual.candidates,
+           "partial or unauthorized candidate registration");
+    verify(ito_lt_torrent_tracker_route(owner, 0, 0, 0, 0) == ITO_LT_OK
+           && ito_lt_torrent_tracker_identity(owner, &id) != ITO_LT_OK
+           && ito_lt_torrent_inspect_route(owner, &actual) == ITO_LT_OK
+           && !actual.protocols && !actual.candidates, "tracker withdrawal");
+    verify(ito_lt_torrent_close(owner) == ITO_LT_OK
+           && ito_lt_torrent_tracker_identity(owner, &id) == ITO_LT_STALE,
+           "identity escaped registration");
+}
+}

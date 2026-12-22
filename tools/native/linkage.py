@@ -150,7 +150,8 @@ def check_linkage(platform: str, libraries: str, symbols: str,
                         "load_magnet", "start",
                         "capture", "restart_piece", "restart_ready"} if managed_peer
                        else {"open", "load", "piece", "post_stats",
-                             "configure_transport", "inspect_transport"})
+                             "configure_transport", "inspect_transport", "open_trackers",
+                             "tracker_route", "inspect_route", "tracker_identity", "connect_peers"})
         api = {prefix + "ito_lt_torrent_" + method for method in methods}
     if benchmark:
         # Release linking drops unused controls. Require the managed swarm

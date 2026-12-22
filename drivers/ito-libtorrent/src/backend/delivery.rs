@@ -37,7 +37,15 @@ pub(super) fn reject(attempt: CreateAttempt) -> CreateEvidence {
     }
 }
 
+#[derive(Clone, Copy, Eq, PartialEq)]
+pub(super) enum Mode {
+    Metainfo,
+    Trackers,
+    Loopback,
+}
+
 pub(super) enum Source {
+    TrackerMetainfo(Vec<u8>),
     ManagedMetainfo(Vec<u8>),
     LoopbackMagnet(String),
 }
@@ -64,10 +72,11 @@ impl Registration {
         }
     }
 
-    pub(super) fn managed_transport(&self) -> bool {
+    pub(super) fn mode(&self) -> Mode {
         match self.source {
-            Source::ManagedMetainfo(_) => true,
-            Source::LoopbackMagnet(_) => false,
+            Source::ManagedMetainfo(_) => Mode::Metainfo,
+            Source::TrackerMetainfo(_) => Mode::Trackers,
+            Source::LoopbackMagnet(_) => Mode::Loopback,
         }
     }
 
@@ -88,7 +97,9 @@ impl Registration {
             return Err(DriverError::Unauthorized);
         };
         let loaded = match self.source {
-            Source::ManagedMetainfo(bytes) => self.slot.load(&bytes),
+            Source::ManagedMetainfo(bytes) | Source::TrackerMetainfo(bytes) => {
+                self.slot.load(&bytes)
+            }
             Source::LoopbackMagnet(uri) => self.slot.load_magnet(&uri),
         };
         let native = match loaded {

@@ -4,7 +4,7 @@
 
 #include "../session/check.hpp"
 #include "../session/network.hpp"
-#include "../../../cpp/torrent/loopback.hpp"
+#include "../../../cpp/torrent/peer_transport.hpp"
 #include "../../../cpp/torrent/policy.hpp"
 
 namespace contract::torrent {
@@ -15,7 +15,7 @@ inline void a_single_outbound_tcp_peer_is_the_only_network_capability()
     verify(!download.extensions.empty(), "missing outbound payload guard at admission");
     for (uint16_t port : {0, 1, 65535}) {
         ito::native::ManagedDisk disk;
-        ito::native::torrent::Loopback network(port);
+        ito::native::torrent::PeerTransport network(port);
         auto settings = network.settings(disk, 8);
         verify_closed_settings(settings.settings, settings.ip_filter);
         lt::session backend(std::move(settings));

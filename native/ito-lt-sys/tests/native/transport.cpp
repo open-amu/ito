@@ -2,6 +2,8 @@
 // route stays blocked before load, during activation and after withdrawal.
 #include "torrent/fixture.hpp"
 #include "transport/drift.hpp"
+#include "transport/withdrawal.hpp"
+#include "transport/trackers.hpp"
 #include "../../cpp/torrent/owner.hpp"
 #include <cstddef>
 #include <iostream>
@@ -83,7 +85,11 @@ int main()
 try {
     contract::torrent::exact_transport();
     contract::torrent::failure_preserves_withdrawal();
+    contract::torrent::an_unprovable_withdrawal_retires_the_session();
+    contract::torrent::a_retired_slot_can_only_confirm_closure_or_be_released();
     contract::torrent::reject_physical_drift();
+    contract::torrent::tracker_contract();
+    contract::torrent::roster_limits();
     return 0;
 } catch (std::exception const& error) {
     std::cerr << error.what() << '\n';

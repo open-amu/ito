@@ -1,5 +1,5 @@
-// Only an explicit, validated assignment may enable the TCP switch. IP and
-// port filters stay closed even while the switch and both budgets are live.
+// A finite TCP envelope grants no route. An independent roster must
+// account for each physical peer and every exception to closed filters.
 #include "registry.hpp"
 #include "../session/outputs.hpp"
 #include <libtorrent/torrent_status.hpp>
@@ -40,18 +40,20 @@ bool equal(ito_lt_transport a, ito_lt_transport b)
     return a.connections == b.connections && a.download == b.download && a.upload == b.upload;
 }
 
-bool isolated(lt::torrent_handle const& handle, bool require_healthy)
+bool isolated(lt::torrent_handle const& handle, bool require_healthy, bool routed, bool tracked)
 {
     namespace flags = lt::torrent_flags;
     auto const required = flags::disable_dht | flags::disable_lsd | flags::disable_pex
-        | flags::apply_ip_filter | flags::upload_mode;
+        | flags::apply_ip_filter;
     auto const status = handle.status({});
     // Disk errors can leave a torrent paused indefinitely. They forbid
     // opening and confirming a grant, but cannot mask physical closure.
     return status.handle == handle && (!require_healthy || !status.errc)
         && (status.flags & required) == required
-        && !status.num_connections && !status.num_peers && !status.list_peers
-        && !status.connect_candidates && handle.trackers().empty() && handle.url_seeds().empty()
+        && (tracked || (status.flags & flags::upload_mode))
+        && (routed || (!status.num_connections
+            && !status.num_peers && !status.list_peers && !status.connect_candidates))
+        && handle.trackers().empty() && handle.url_seeds().empty()
         && handle.http_seeds().empty();
 }
 }
@@ -93,7 +95,7 @@ void Transport::initialize(lt::session& backend)
 }
 
 ito_lt_transport Transport::read(lt::session& backend, lt::torrent_handle const& handle,
-                                  bool opening)
+                                  bool opening, ito_lt_route* result) const
 {
     auto const actual = backend.get_settings();
     bool const enabled = actual.get_bool(sp::enable_outgoing_tcp);
@@ -108,9 +110,19 @@ ito_lt_transport Transport::read(lt::session& backend, lt::torrent_handle const&
         || channel.download_limit != actual.get_int(sp::download_rate_limit) || channel.download_limit < 1
         || backend.get_peer_class_filter().export_filter() != classes().export_filter()
         || !(backend.get_peer_class_type_filter() == lt::peer_class_type_filter{})
-        || backend.get_ip_filter().export_filter() != network::closed_filter().export_filter()
-        || !isolated(handle, opening || enabled)) throw std::runtime_error("unverified transport");
-    network::verify_empty_transport(backend);
+        || !isolated(handle, opening || enabled, !roster_.empty(), protocols_ != 0))
+        throw std::runtime_error("unverified transport");
+    if (roster_.empty()) {
+        if (backend.get_ip_filter().export_filter() != network::closed_filter().export_filter())
+            throw std::runtime_error("unexpected address grant");
+        network::verify_empty_transport(backend);
+    } else {
+        if (!enabled || !protocols_) throw std::runtime_error("stale tracker roster");
+        ito_lt_route observation{};
+        observation.transport.connections = uint32_t(count);
+        roster_.inspect(backend, handle, observation);
+        if (result) *result = observation;
+    }
     if (!enabled) {
         if (count != 1 || channel.upload_limit != 1 || channel.download_limit != 1)
             throw std::runtime_error("disabled transport retained a budget");
@@ -118,13 +130,6 @@ ito_lt_transport Transport::read(lt::session& backend, lt::torrent_handle const&
     }
     return {static_cast<uint32_t>(count), static_cast<uint32_t>(channel.download_limit),
             static_cast<uint32_t>(channel.upload_limit)};
-}
-
-void Transport::withdraw(lt::session& backend) noexcept
-{
-    approved_ = {};
-    try { initialize(backend); }
-    catch (...) { /* Failure is reported by the caller. Never claim a verified closure. */ }
 }
 
 uint32_t Transport::configure(lt::session& backend, lt::torrent_handle const& handle,
@@ -154,27 +159,16 @@ try {
     return ITO_LT_FAILED;
 }
 
-void Owner::fail()
+bool Transport::observe(lt::session& backend, lt::torrent_handle const& handle,
+                        ito_lt_route& result) const
 {
-    failed_ = true;
-    if (!network_.enabled()) transport_.withdraw(backend_);
-    disk_.upload().revoke();
-}
-
-uint32_t Owner::configure_transport(ito_lt_transport request)
-{
-    if (network_.enabled() || !source_.loaded()) return ITO_LT_INVALID;
-    if (request.connections && (failed_ || disk_.failed())) {
-        fail();
-        return ITO_LT_FAILED;
-    }
-    return transport_.configure(backend_, source_.handle(), request);
-}
-
-uint32_t Owner::inspect_transport(ito_lt_transport& actual)
-{
-    if (network_.enabled() || !source_.loaded()) return ITO_LT_INVALID;
-    return transport_.inspect(backend_, source_.handle(), actual);
+    ito_lt_route observed{};
+    auto const actual = read(backend, handle, false, &observed);
+    if (!equal(actual, approved_)) return false;
+    observed.transport = actual;
+    observed.protocols = protocols_;
+    result = observed;
+    return true;
 }
 }
 

@@ -14,9 +14,10 @@ namespace ito::native::torrent {
 class Owner {
     // Keep the rendezvous alive until libtorrent has joined its worker.
     ManagedDisk disk_;
-    Loopback network_;
+    PeerTransport network_;
     Transport transport_;
-    lt::session backend_;
+    // Empty only once a failed withdrawal has joined the worker.
+    std::optional<lt::session> backend_;
     Source source_;
     Observations observations_;
     Selection selection_;
@@ -40,12 +41,13 @@ class Owner {
 
 public:
     explicit Owner(uint32_t limit, uint16_t port = 0)
-        : Owner(limit, Loopback(port)) {}
-    Owner(uint32_t limit, Loopback network)
-        : network_(std::move(network)), backend_(network_.settings(disk_, limit))
+        : Owner(limit, PeerTransport(port)) {}
+    Owner(uint32_t limit, PeerTransport network)
+        : network_(std::move(network)), backend_(std::in_place, network_.settings(disk_, limit))
     {
-        network_.activate(backend_);
-        if (!network_.enabled()) Transport::initialize(backend_);
+        network_.activate(*backend_);
+        if (network_.tracked_transfer()) transport_.register_identity(*backend_);
+        if (!network_.loopback()) Transport::initialize(*backend_);
     }
     ~Owner() { disk_.cancel(); }
 
@@ -53,7 +55,7 @@ public:
     uint32_t call(Operation operation)
     {
         if (!failed_ && disk_.failed()) fail();
-        if (failed_) return ITO_LT_FAILED;
+        if (failed_ || !backend_) return ITO_LT_FAILED;
         try {
             auto const result = operation(*this);
             if (result == ITO_LT_FAILED) fail();
@@ -67,12 +69,12 @@ public:
 
     uint32_t load(uint8_t const* data, uint32_t length)
     {
-        return source_.add(backend_, network_, disk_, false, data, length);
+        return source_.add(*backend_, network_, disk_, false, data, length);
     }
 
     uint32_t magnet(uint8_t const* data, uint32_t length)
     {
-        return source_.add(backend_, network_, disk_, true, data, length);
+        return source_.add(*backend_, network_, disk_, true, data, length);
     }
 
     uint32_t inspect(ito_lt_snapshot& snapshot, ito_lt_file* files, uint32_t capacity)
@@ -105,32 +107,8 @@ public:
         return result;
     }
 
-    uint32_t start()
-    {
-        if (!network_.enabled() || !source_.loaded()) return ITO_LT_INVALID;
-        if (!ready() || !motion_.running() || !selection_.confirmed()
-            || observations_.diagnostics_pending()) return ITO_LT_BUSY;
-        restart_.finish();
-        network_.start(source_.handle());
-        return ITO_LT_OK;
-    }
-
-    uint32_t pause(bool paused)
-    {
-        if (!source_.loaded()) return ITO_LT_INVALID;
-        if (observations_.incomplete() || (source_.known() && !ready())) return ITO_LT_BUSY;
-        bool const resume = motion_.paused() && !paused;
-        if (resume && (ingest_.pending() || selection_.pending())) return ITO_LT_BUSY;
-        if (paused) disk_.upload().revoke();
-        auto const result = motion_.request(source_.handle(), paused);
-        if (paused && result == ITO_LT_OK) observations_.reads().cancel(source_.handle());
-        if (resume && result == ITO_LT_OK) {
-            restart_.finish();
-            recheck_.finish();
-            network_.resume(source_.handle());
-        }
-        return result;
-    }
+    uint32_t start();
+    uint32_t pause(bool paused);
 
     uint32_t paused(uint32_t& value)
     {
@@ -142,7 +120,10 @@ public:
         return ITO_LT_OK;
     }
 
-    uint32_t configure_transport(ito_lt_transport request);
+    uint32_t configure_transport(ito_lt_transport request, uint32_t protocols = 0);
+    uint32_t inspect_route(ito_lt_route& actual);
+    uint32_t tracker_identity(ito_lt_identity& actual);
+    uint32_t connect_peers(uint32_t origin, ito_lt_endpoint const* peers, uint32_t count);
     uint32_t inspect_transport(ito_lt_transport& actual);
     uint32_t reset();
     uint32_t swarm(ito_lt_swarm& observation);
@@ -188,7 +169,7 @@ public:
     uint32_t post()
     {
         if (!source_.loaded()) return ITO_LT_INVALID;
-        return observations_.post(backend_);
+        return observations_.post(*backend_);
     }
 
     uint32_t poll(ito_lt_request& request, uint8_t* data) { return disk_.poll(request, data); }
