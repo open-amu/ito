@@ -13,7 +13,7 @@ static_assert(TORRENT_ABI_VERSION == 3, "unexpected libtorrent ABI");
 
 extern "C" uint32_t ito_lt_abi_version(void) noexcept
 {
-    return 16;
+    return ITO_LT_ABI_VERSION;
 }
 
 extern "C" uint32_t ito_lt_library_version(void) noexcept

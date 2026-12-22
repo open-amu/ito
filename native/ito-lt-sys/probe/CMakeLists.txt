@@ -55,3 +55,7 @@ add_subdirectory(throughput EXCLUDE_FROM_ALL)
 add_executable(probe_contention EXCLUDE_FROM_ALL contention/main.cpp)
 target_include_directories(probe_contention PRIVATE ../tests/native)
 target_link_libraries(probe_contention PRIVATE ito_lt torrent-rasterbar)
+add_dependencies(ito_lt_checks probe_contention)
+# Exercise the bridge handshake and ordinary schedules before the full benchmark.
+add_test(NAME disk_contention_contract COMMAND probe_contention 1 0)
+set_tests_properties(disk_contention_contract PROPERTIES TIMEOUT 120)

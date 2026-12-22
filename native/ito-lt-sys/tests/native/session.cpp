@@ -123,7 +123,8 @@ void request_limit()
 
 int main()
 try {
-    verify(ito_lt_abi_version() == 16 && ito_lt_library_version() == 20016, "native handshake");
+    verify(ito_lt_abi_version() == ITO_LT_ABI_VERSION && ito_lt_library_version() == 20016,
+           "native handshake");
     validate_outputs();
     reuse();
     request_limit();

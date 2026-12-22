@@ -10,7 +10,8 @@ extern "C" {
 #define ITO_LT_NOEXCEPT
 #endif
 
-/* Check this before any other entry point. */
+/* Compare the linked bridge with this header before any other entry point. */
+enum { ITO_LT_ABI_VERSION = 16 };
 uint32_t ito_lt_abi_version(void) ITO_LT_NOEXCEPT;
 
 /* The linked libtorrent version in MMmmtt form, or zero on inconsistency. */

@@ -47,8 +47,10 @@ void measure(int repeat, int pressure)
 
 int main(int argc, char** argv)
 try {
-    if (ito_lt_abi_version() != 15 || ito_lt_library_version() != LIBTORRENT_VERSION_NUM)
-        throw std::runtime_error("native ABI or library version mismatch");
+    if (ito_lt_abi_version() != ITO_LT_ABI_VERSION)
+        throw std::runtime_error("native ABI version mismatch");
+    if (ito_lt_library_version() != LIBTORRENT_VERSION_NUM)
+        throw std::runtime_error("libtorrent version mismatch");
     if (argc > 3) throw std::invalid_argument("expected [rounds [pressure rounds]]");
     int const repeat = argc > 1 ? rounds(argv[1], 1, 10000) : 100;
     int const pressure = argc > 2 ? rounds(argv[2], 0, repeat) : std::min(5, repeat);
