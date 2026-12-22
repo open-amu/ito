@@ -245,6 +245,7 @@ dependencies = [
  "chacha20poly1305",
  "getrandom",
  "hmac",
+ "ito-domain",
  "ito-ports",
  "security-framework",
  "sha2",

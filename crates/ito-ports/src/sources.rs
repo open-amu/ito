@@ -4,12 +4,13 @@
 mod authentication;
 mod endpoint;
 mod list;
+mod metadata;
 mod sealed;
 #[cfg(test)]
 mod tests;
 
 use alloc::vec::Vec;
-use ito_domain::{SourceId, TaskId};
+use ito_domain::{ManifestId, SourceId, TaskId};
 
 use crate::{
     acceptance::{Admission, Receipt, Request, Scope},
@@ -17,6 +18,7 @@ use crate::{
     store::{CommitPlan, ProfileId, StoreFailure},
 };
 pub use list::{SourceEntry, SourceList};
+pub use metadata::{MetadataAdmission, MetadataInput, MetadataPlan, MetadataStore, SealedMetadata};
 pub use sealed::{SealedEntry, SealedSources};
 
 /// Applies before deduplication as well as to the durable ordered list.
@@ -97,6 +99,17 @@ pub trait SourceVault {
     /// the list's canonical encoding, with a key distinct from encryption.
     /// Randomized ciphertext is unsuitable for replay comparison.
     fn tag(&self, binding: SourceBinding, sources: &SourceList) -> Result<[u8; 32], SourceError>;
+    /// Commit to a distinct metadata namespace including the verified
+    /// manifest ID. Never reuse the initial admission tag for a supplement.
+    /// Providers that only support initial credentials reject this operation.
+    fn metadata_tag(
+        &self,
+        _binding: SourceBinding,
+        _manifest: ManifestId,
+        _sources: &SourceList,
+    ) -> Result<[u8; 32], SourceError> {
+        Err(SourceError::ProtectionFailed)
+    }
     /// Authenticated encryption with fresh nonces and versioned envelopes.
     /// Authenticate the complete context and envelope format.
     fn seal(&self, context: SourceContext, value: &str) -> Result<Vec<u8>, SourceError>;

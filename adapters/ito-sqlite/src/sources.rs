@@ -1,6 +1,7 @@
-//! Initial sources belong to one task, independently of its current writer.
-//! Only file acceptance can seal the set. Storage never handles plaintext.
+//! Initial and later metadata credentials belong to separate immutable
+//! batches. Both follow the task across writer handoffs and retire together.
 
+mod metadata;
 mod read;
 
 use crate::{Result, SqliteStore, StoreError, authority};
@@ -13,7 +14,14 @@ use ito_ports::{
 };
 use rusqlite::{Connection, params};
 
+pub(crate) use metadata::check_layout;
 pub(crate) use read::{check_mode, check_replay, validate};
+
+#[derive(Clone, Copy)]
+enum Batch {
+    Initial,
+    Metadata,
+}
 
 pub(crate) enum SourceMode {
     Plain,
@@ -44,22 +52,7 @@ pub(crate) fn insert(
     if sources.binding() != binding {
         return Err(StoreError::InvalidPlan);
     }
-    let mut insert = db.prepare_cached(
-        "INSERT INTO network_sources(task_id,ordinal,kind,tier,ciphertext)
-         VALUES(?1,?2,?3,?4,?5)",
-    )?;
-    for (ordinal, entry) in (1_u16..).zip(sources.entries()) {
-        if insert.execute(params![
-            owner.task.get(),
-            ordinal,
-            encode(entry.kind()),
-            entry.tier(),
-            entry.ciphertext()
-        ])? != 1
-        {
-            return Err(StoreError::Corrupt);
-        }
-    }
+    insert_entries(db, Batch::Initial, sources)?;
     let inserted = db.execute(
         "INSERT INTO network_source_sets(task_id,profile_id,source_id,initial_execution,entry_count,tag)
          VALUES(?1,?2,?3,?4,?5,?6)",
@@ -78,6 +71,32 @@ pub(crate) fn insert(
     Ok(())
 }
 
+fn insert_entries(db: &Connection, batch: Batch, sources: &SealedSources) -> Result<()> {
+    let mut insert = db.prepare_cached(match batch {
+        Batch::Initial => {
+            "INSERT INTO network_sources(task_id,ordinal,kind,tier,ciphertext)
+         VALUES(?1,?2,?3,?4,?5)"
+        }
+        Batch::Metadata => {
+            "INSERT INTO metadata_sources(task_id,ordinal,kind,tier,ciphertext)
+         VALUES(?1,?2,?3,?4,?5)"
+        }
+    })?;
+    for (ordinal, entry) in (1_u16..).zip(sources.entries()) {
+        if insert.execute(params![
+            sources.binding().task.get(),
+            ordinal,
+            encode(entry.kind()),
+            entry.tier(),
+            entry.ciphertext()
+        ])? != 1
+        {
+            return Err(StoreError::Corrupt);
+        }
+    }
+    Ok(())
+}
+
 /// The release transaction has already retired the task. A suppressed
 /// write must roll back the claim, event and every other cleared envelope.
 pub(crate) fn retire(db: &Connection, task: TaskId) -> Result<()> {
@@ -85,7 +104,12 @@ pub(crate) fn retire(db: &Connection, task: TaskId) -> Result<()> {
         "UPDATE network_sources SET ciphertext=NULL WHERE task_id=?1 AND ciphertext IS NOT NULL",
         [task.get()],
     )?;
-    read::verify_retirement(db, task)
+    read::verify_retirement(db, task, Batch::Initial)?;
+    db.execute(
+        "UPDATE metadata_sources SET ciphertext=NULL WHERE task_id=?1 AND ciphertext IS NOT NULL",
+        [task.get()],
+    )?;
+    read::verify_retirement(db, task, Batch::Metadata)
 }
 
 impl SourceStore for SqliteStore {
@@ -120,7 +144,7 @@ impl SourceStore for SqliteStore {
             if binding.profile != scope.profile || !authority::owns(db, scope, binding.task)? {
                 return Err(StoreError::Unauthorized);
             }
-            read::verify(db, binding, tag, roles.iter().copied())
+            read::verify(db, Batch::Initial, binding, tag, roles.iter().copied())
         })
         .map_err(Into::into)
     }
@@ -135,7 +159,7 @@ impl SourceStore for SqliteStore {
             if !authority::owns(db, scope, task)? {
                 return Ok(None);
             }
-            read::load(db, task)
+            read::load(db, task, Batch::Initial)
         })
         .map_err(Into::into)
     }

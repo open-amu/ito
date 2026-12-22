@@ -1,7 +1,7 @@
 //! Order is authenticated. Reject a missing position, a different owner or
 //! a broken format before exposing any envelope to the credential boundary.
 
-use super::SourceMode;
+use super::{Batch, SourceMode};
 use crate::{Result, StoreError};
 use ito_domain::{SourceId, TaskId};
 use ito_ports::{
@@ -21,7 +21,7 @@ pub(crate) fn validate(db: &Connection) -> Result<()> {
     {
         return Err(StoreError::Corrupt);
     }
-    Ok(())
+    super::metadata::validate(db)
 }
 
 struct Header {
@@ -31,15 +31,24 @@ struct Header {
     tag: [u8; 32],
 }
 
-fn header(db: &Connection, task: TaskId) -> Result<Option<Header>> {
-    let mut query = db.prepare_cached(
-        "SELECT profile_id,source_id,entry_count,tag,complete,retired FROM network_source_inventory
-         WHERE task_id=?1",
-    )?;
+fn header(db: &Connection, task: TaskId, batch: Batch) -> Result<Option<Header>> {
+    let mut query = db.prepare_cached(match batch {
+        Batch::Initial => {
+            "SELECT profile_id,source_id,entry_count,tag,complete,retired
+                            FROM network_source_inventory WHERE task_id=?1"
+        }
+        Batch::Metadata => {
+            "SELECT profile_id,source_id,entry_count,tag,complete,retired
+                             FROM metadata_source_inventory WHERE task_id=?1"
+        }
+    })?;
     let mut rows = query.query([task.get()])?;
     let Some(row) = rows.next()? else {
         if db
-            .prepare_cached("SELECT 1 FROM network_sources WHERE task_id=?1")?
+            .prepare_cached(match batch {
+                Batch::Initial => "SELECT 1 FROM network_sources WHERE task_id=?1",
+                Batch::Metadata => "SELECT 1 FROM metadata_sources WHERE task_id=?1",
+            })?
             .exists([task.get()])?
         {
             return Err(StoreError::Corrupt);
@@ -68,14 +77,18 @@ fn header(db: &Connection, task: TaskId) -> Result<Option<Header>> {
 // At reservation time the caller does not have a task number to authenticate
 // yet. A sourced replay still requires the host to compare the stored tag.
 pub(crate) fn check_mode(db: &Connection, task: TaskId, mode: SourceMode) -> Result<()> {
-    if header(db, task)?.is_some() != matches!(mode, SourceMode::Sourced) {
+    if header(db, task, Batch::Initial)?.is_some() != matches!(mode, SourceMode::Sourced) {
         return Err(StoreError::RequestConflict);
     }
     Ok(())
 }
 
-pub(super) fn verify_retirement(db: &Connection, task: TaskId) -> Result<()> {
-    if header(db, task)?.is_some_and(|set| !set.retired) {
+pub(super) fn has_metadata(db: &Connection, task: TaskId) -> Result<bool> {
+    Ok(header(db, task, Batch::Metadata)?.is_some())
+}
+
+pub(super) fn verify_retirement(db: &Connection, task: TaskId, batch: Batch) -> Result<()> {
+    if header(db, task, batch)?.is_some_and(|set| !set.retired) {
         return Err(StoreError::Corrupt);
     }
     Ok(())
@@ -91,16 +104,17 @@ fn kind(value: ValueRef<'_>) -> Result<SourceKind> {
     }
 }
 
-pub(super) fn load(db: &Connection, task: TaskId) -> Result<Option<SealedSources>> {
-    let Some(header) = header(db, task)? else {
+pub(super) fn load(db: &Connection, task: TaskId, batch: Batch) -> Result<Option<SealedSources>> {
+    let Some(header) = header(db, task, batch)? else {
         return Ok(None);
     };
     if header.retired {
         return Ok(None);
     }
-    let mut query = db.prepare_cached(
-        "SELECT ordinal,kind,tier,ciphertext FROM network_sources WHERE task_id=?1 ORDER BY ordinal",
-    )?;
+    let mut query = db.prepare_cached(match batch {
+        Batch::Initial => "SELECT ordinal,kind,tier,ciphertext FROM network_sources WHERE task_id=?1 ORDER BY ordinal",
+        Batch::Metadata => "SELECT ordinal,kind,tier,ciphertext FROM metadata_sources WHERE task_id=?1 ORDER BY ordinal",
+    })?;
     let mut rows = query.query([task.get()])?;
     let mut entries = Vec::with_capacity(header.count);
     for ordinal in 1..=header.count {
@@ -136,6 +150,7 @@ pub(crate) fn check_replay(
     }
     verify(
         db,
+        Batch::Initial,
         proposed.binding(),
         proposed.tag(),
         proposed.entries().iter().map(|e| (e.kind(), e.tier())),
@@ -146,17 +161,21 @@ pub(crate) fn check_replay(
 // even after the envelopes have been retired.
 pub(super) fn verify(
     db: &Connection,
+    batch: Batch,
     binding: SourceBinding,
     tag: &[u8; 32],
     roles: impl ExactSizeIterator<Item = (SourceKind, u16)>,
 ) -> Result<()> {
-    let stored = header(db, binding.task)?.ok_or(StoreError::RequestConflict)?;
+    let stored = header(db, binding.task, batch)?.ok_or(StoreError::RequestConflict)?;
     if stored.binding != binding || &stored.tag != tag || stored.count != roles.len() {
         return Err(StoreError::RequestConflict);
     }
-    let mut query = db.prepare_cached(
-        "SELECT kind,tier FROM network_sources WHERE task_id=?1 ORDER BY ordinal",
-    )?;
+    let mut query = db.prepare_cached(match batch {
+        Batch::Initial => "SELECT kind,tier FROM network_sources WHERE task_id=?1 ORDER BY ordinal",
+        Batch::Metadata => {
+            "SELECT kind,tier FROM metadata_sources WHERE task_id=?1 ORDER BY ordinal"
+        }
+    })?;
     let mut rows = query.query([binding.task.get()])?;
     for (expected, tier) in roles {
         let row = rows.next()?.ok_or(StoreError::Corrupt)?;

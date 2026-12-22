@@ -5,11 +5,13 @@ mod checkpoint;
 mod commands;
 mod creation;
 mod host;
+mod metadata;
 mod network;
 mod selection;
 mod session;
 mod sharing;
 
+pub use metadata::MetadataGuard;
 pub use session::SessionGuard;
 
 use ito_domain::{BindingId, CreateAttempt, Creation, Task};

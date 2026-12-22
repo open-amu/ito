@@ -130,6 +130,7 @@ const SCHEMA: &[Migration] = &[
             include_str!("../../../migrations/027_network_sessions.sql"),
             include_str!("../../../migrations/028_network_session_guards.sql"),
             include_str!("../../../migrations/029_network_sources.sql"),
+            include_str!("../../../migrations/030_metadata_sources.sql"),
         ],
         before: None,
         after: Some(|db, _| crate::network::validate(db)),

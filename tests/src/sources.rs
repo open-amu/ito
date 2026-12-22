@@ -17,7 +17,7 @@ pub enum Step {
 
 #[derive(Default)]
 struct Ledger {
-    originals: Vec<(SourceBinding, Vec<u8>)>,
+    originals: Vec<(SourceBinding, Option<ito_domain::ManifestId>, Vec<u8>)>,
     tickets: Vec<(SourceContext, String)>,
 }
 
@@ -74,11 +74,30 @@ impl Vault {
     /// Check each saved ticket and its entire reconstructed context against
     /// the original inputs. A successful lookup alone cannot authorize a slot.
     pub fn verify(&self, sealed: &SealedSources, original: &SourceList) {
+        self.verify_batch(sealed, None, original);
+    }
+
+    /// A metadata batch has a separate replay scope even for identical inputs.
+    pub fn verify_metadata(
+        &self,
+        sealed: &ito_ports::sources::SealedMetadata,
+        original: &SourceList,
+    ) {
+        self.verify_batch(sealed.sources(), Some(sealed.manifest_id()), original);
+    }
+
+    fn verify_batch(
+        &self,
+        sealed: &SealedSources,
+        manifest: Option<ito_domain::ManifestId>,
+        original: &SourceList,
+    ) {
         let ledger = self.ledger.lock().expect("test vault");
         assert_eq!(sealed.entries().len(), original.entries().len());
         let index = position(sealed.tag());
         assert!(ticket(index) == *sealed.tag());
-        let (binding, canonical) = &ledger.originals[index];
+        let (binding, layout, canonical) = &ledger.originals[index];
+        assert_eq!(*layout, manifest);
         assert_eq!(*binding, sealed.binding());
         assert!(*canonical == encode(original));
         for (i, (saved, clear)) in sealed.entries().iter().zip(original.entries()).enumerate() {
@@ -116,10 +135,15 @@ fn position(bytes: &[u8]) -> usize {
     usize::try_from(serial).expect("small test set") - 1
 }
 
-impl SourceVault for Vault {
-    fn tag(&self, binding: SourceBinding, sources: &SourceList) -> Result<[u8; 32], SourceError> {
+impl Vault {
+    fn record(
+        &self,
+        binding: SourceBinding,
+        manifest: Option<ito_domain::ManifestId>,
+        sources: &SourceList,
+    ) -> Result<[u8; 32], SourceError> {
         self.check(Step::Tag)?;
-        let key = (binding, encode(sources));
+        let key = (binding, manifest, encode(sources));
         let mut ledger = self.ledger.lock().expect("test vault");
         if let Some(index) = ledger.originals.iter().position(|known| known == &key) {
             return Ok(ticket(index));
@@ -127,6 +151,21 @@ impl SourceVault for Vault {
         let tag = ticket(ledger.originals.len());
         ledger.originals.push(key);
         Ok(tag)
+    }
+}
+
+impl SourceVault for Vault {
+    fn tag(&self, binding: SourceBinding, sources: &SourceList) -> Result<[u8; 32], SourceError> {
+        self.record(binding, None, sources)
+    }
+
+    fn metadata_tag(
+        &self,
+        binding: SourceBinding,
+        manifest: ito_domain::ManifestId,
+        sources: &SourceList,
+    ) -> Result<[u8; 32], SourceError> {
+        self.record(binding, Some(manifest), sources)
     }
 
     fn seal(&self, context: SourceContext, value: &str) -> Result<Vec<u8>, SourceError> {

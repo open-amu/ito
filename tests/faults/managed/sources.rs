@@ -136,3 +136,52 @@ fn a_kill_after_release_preserves_the_receipt_without_any_recoverable_envelopes(
     assert_eq!(shape, (2, 0));
     reopened.close();
 }
+
+#[test]
+fn a_kill_on_either_side_of_metadata_commit_never_changes_the_initial_receipt_or_its_credentials() {
+    use ito_ports::sources::MetadataStore;
+    for committed in [false, true] {
+        let db = Database::temporary();
+        let host = db.create();
+        let client = host.client(1);
+        let request = client.create(10, 20, 30);
+        let path = db.path().canonicalize().expect("database");
+        fs::create_dir(path.with_extension("files")).expect("root");
+        host.close();
+        let mut child = Peer::start("source-admission", &path);
+        let auth = format!(
+            "{} {}",
+            client.scope.authorization.get(),
+            client.window.serial
+        );
+        assert_eq!(child.request(&auth), "sealing");
+        assert_eq!(child.request("commit"), "committed");
+        let initial = envelopes(&db);
+        assert_eq!(child.request("supplement"), "sealing");
+        let before = db.totals();
+        if committed {
+            assert_eq!(child.request("commit"), "supplemented");
+        }
+        child.crash();
+        let reopened = db.reopen();
+        assert_eq!(db.totals(), before);
+        assert_eq!(envelopes(&db), initial);
+        let receipt = reopened
+            .service
+            .receipt(client.scope, request.command.id())
+            .expect("authorized")
+            .expect("receipt");
+        let saved = reopened
+            .store
+            .load_metadata_sources(client.scope, receipt.task)
+            .expect("verify");
+        assert_eq!(saved.is_some(), committed);
+        if let Some(saved) = saved {
+            assert_eq!(saved.manifest_id().get(), 8);
+            assert_eq!(saved.sources().binding().task, receipt.task);
+            assert_eq!(saved.sources().entries().len(), 2);
+            assert_eq!(saved.sources().entries()[1].kind(), SourceKind::WebSeed);
+        }
+        reopened.close();
+    }
+}

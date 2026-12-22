@@ -8,6 +8,46 @@ use ito_sqlite::SqliteStore;
 
 use crate::Host;
 
+/// Claim a real base group before submitting metadata without a live backend.
+/// The caller keeps the physical writer until stop or process termination.
+pub fn bind(
+    host: &Host,
+    client: crate::Client,
+    root: &Root,
+    receipt: ito_ports::acceptance::Receipt,
+) -> (ito_fs::WriteHandle, ito_domain::Binding) {
+    use ito_domain::{Attempt, Binding, BindingId, CreateAttempt};
+    use ito_ports::{
+        delivery::CreateEvidence,
+        files::{FileStore, WriteLease},
+        store::Claim,
+    };
+    let ready = host.snapshot(client.scope, receipt.task);
+    let attempt = CreateAttempt {
+        execution: ready.execution(),
+        number: Attempt::new(1).expect("first attempt"),
+    };
+    let binding = Binding {
+        attempt,
+        id: BindingId::new(9).expect("writer"),
+    };
+    let plan = ito_engine::plan_dispatch(&ready, attempt, Claim::held_by(&ready)).expect("ready");
+    let manifest = host
+        .store
+        .manifest(host.history, receipt.task)
+        .expect("held");
+    let lease = WriteLease::acquire(root, manifest).expect("pinned");
+    host.store
+        .dispatch_files(host.history, plan, &lease)
+        .expect("dispatch");
+    let (_, writer) = lease.into_handle();
+    host.observe(
+        &host.snapshot(client.scope, receipt.task),
+        CreateEvidence::Bound(binding),
+    );
+    (writer, binding)
+}
+
 impl Host {
     /// A single root shares the host's existing admission budget.
     pub fn files<'a>(&'a self, root: &'a Root) -> Files<'a, SqliteStore, Root> {

@@ -9,6 +9,7 @@ publish.workspace = true
 workspace = true
 
 [dependencies]
+ito-domain.workspace = true
 ito-ports.workspace = true
 chacha20poly1305.workspace = true
 getrandom.workspace = true
@@ -21,6 +22,3 @@ security-framework.workspace = true
 
 [target.'cfg(target_os = "macos")'.dev-dependencies]
 tempfile.workspace = true
-
-[dev-dependencies]
-ito-domain.workspace = true

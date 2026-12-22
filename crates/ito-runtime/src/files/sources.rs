@@ -1,12 +1,14 @@
 //! The vault is called after authentication and outside the writer. A key
 //! failure must not create a directory, accept a task or enqueue a writer.
 
+mod metadata;
+
 use ito_ports::{
     acceptance::{Admission, Receipt, Request, Scope},
     files::{FileRoot, Target},
     sources::{
-        MAX_CIPHERTEXT_BYTES, MAX_SOURCE_BYTES, SealedEntry, SourceBinding, SourceError,
-        SourceList, SourceStore, SourceVault,
+        MAX_CIPHERTEXT_BYTES, MAX_SOURCE_BYTES, SealedEntry, SealedSources, SourceBinding,
+        SourceError, SourceList, SourceStore, SourceVault,
     },
     store::StoreFailure,
 };
@@ -39,7 +41,7 @@ impl From<SourceError> for SourceAdmissionError {
     }
 }
 
-/// A profile-specific key boundary for initial source admission. Obtain
+/// A profile-specific key boundary for source admission. Obtain
 /// one through [Files::sources] without changing ordinary file operations.
 pub struct Sources<'a, S, F> {
     files: &'a Files<'a, S, F>,
@@ -65,21 +67,7 @@ impl<S: SourceStore, F: FileRoot> Sources<'_, S, F> {
     ) -> Result<Receipt, SourceAdmissionError> {
         let files = self.files;
         let vault = self.vault;
-        if sources.entries().is_empty() {
-            return Err(SourceError::Invalid.into());
-        }
-        // Charge the bounded input alongside its sealed representation.
-        // Replay reads only the ordered roles and the keyed tag.
-        let extra = sources
-            .entries()
-            .len()
-            .checked_mul(
-                MAX_SOURCE_BYTES
-                    + size_of::<ito_ports::sources::SourceEntry>()
-                    + MAX_CIPHERTEXT_BYTES
-                    + size_of::<SealedEntry>(),
-            )
-            .ok_or(StoreFailure::OutOfRange)?;
+        let extra = batch_bytes(sources)?;
         files.with_targets(request, targets, extra, |command, root| {
             let prepare = || {
                 files
@@ -100,17 +88,7 @@ impl<S: SourceStore, F: FileRoot> Sources<'_, S, F> {
             let plan = files.plan(command, admission)?;
             let owner = binding(plan.next().execution().task);
             let tag = vault.tag(owner, sources)?;
-            let sealed = vault.seal_sources(owner, sources, tag)?;
-            if sealed.binding() != owner
-                || sealed.tag() != &tag
-                || !sealed
-                    .entries()
-                    .iter()
-                    .map(|e| (e.kind(), e.tier()))
-                    .eq(sources.entries().iter().map(|e| (e.kind(), e.tier())))
-            {
-                return Err(SourceError::ProtectionFailed.into());
-            }
+            let sealed = self.seal(owner, sources, tag)?;
 
             // A keychain prompt can outlive the grant or a competing create.
             // Resolve both before allocating any directory. Commit still
@@ -145,6 +123,26 @@ impl<S: SourceStore, F: FileRoot> Sources<'_, S, F> {
         })
     }
 
+    fn seal(
+        &self,
+        owner: SourceBinding,
+        sources: &SourceList,
+        tag: [u8; 32],
+    ) -> Result<SealedSources, SourceError> {
+        let sealed = self.vault.seal_sources(owner, sources, tag)?;
+        if sealed.binding() != owner
+            || sealed.tag() != &tag
+            || !sealed
+                .entries()
+                .iter()
+                .map(|e| (e.kind(), e.tier()))
+                .eq(sources.entries().iter().map(|e| (e.kind(), e.tier())))
+        {
+            return Err(SourceError::ProtectionFailed);
+        }
+        Ok(sealed)
+    }
+
     fn replay(
         &self,
         scope: Scope,
@@ -174,4 +172,22 @@ impl<S: SourceStore, F: FileRoot> Sources<'_, S, F> {
             .verify_source_replay(scope, owner, &tag, &roles)?;
         Ok(receipt)
     }
+}
+
+// Charge the bounded input alongside its sealed representation. Replay
+// reads only the ordered roles and the keyed tag.
+fn batch_bytes(sources: &SourceList) -> Result<usize, SourceAdmissionError> {
+    if sources.entries().is_empty() {
+        return Err(SourceError::Invalid.into());
+    }
+    sources
+        .entries()
+        .len()
+        .checked_mul(
+            MAX_SOURCE_BYTES
+                + size_of::<ito_ports::sources::SourceEntry>()
+                + MAX_CIPHERTEXT_BYTES
+                + size_of::<SealedEntry>(),
+        )
+        .ok_or_else(|| StoreFailure::OutOfRange.into())
 }

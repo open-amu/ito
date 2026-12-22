@@ -1,6 +1,9 @@
 //! Only the platform key store is simulated. Exercise the production vault
 //! through managed file admission, independent SQLite reads and cold replay.
 
+#[path = "credentials/metadata.rs"]
+mod metadata;
+
 use super::*;
 use ito_credentials::{KeySlot, KeyStore, KeyVersion, SecretKey, Vault};
 use ito_ports::{
