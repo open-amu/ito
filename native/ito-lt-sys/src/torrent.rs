@@ -57,21 +57,6 @@ impl TorrentSlot {
         Ok(Self(Some(Torrent::reserve(queue_limit)?)))
     }
 
-    /// Restrict discovery and payloads to a single 127.0.0.1 TCP port.
-    /// Registration makes no connection. Use [Self::load_magnet] after dispatch.
-    pub fn reserve_loopback(
-        queue_limit: usize,
-        port: core::num::NonZeroU16,
-    ) -> Result<Self, NativeError> {
-        Ok(Self(Some(Torrent::loopback(queue_limit, port)?)))
-    }
-
-    /// Bind one hash-only magnet (at most 4096 bytes). Until metainfo
-    /// arrives [TorrentSession::inspect] returns [NativeError::Busy].
-    pub fn load_magnet(self, magnet: &str) -> Result<TorrentSession, NativeError> {
-        self.attach(|handle| handle.load_magnet(magnet.as_bytes()))
-    }
-
     /// Consume this reservation to load exactly one authorized torrent.
     /// A rejected or uncertain load retires the worker before returning.
     pub fn load(self, metadata: &[u8]) -> Result<TorrentSession, NativeError> {

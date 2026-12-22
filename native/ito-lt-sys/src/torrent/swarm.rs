@@ -33,6 +33,18 @@ pub struct SwarmStatus {
 }
 
 impl TorrentSlot {
+    /// Restrict discovery and payloads to a single 127.0.0.1 TCP port.
+    /// Registration makes no connection. Use [Self::load_magnet] after dispatch.
+    pub fn reserve_loopback(queue_limit: usize, port: NonZeroU16) -> Result<Self, NativeError> {
+        Ok(Self(Some(Torrent::loopback(queue_limit, port)?)))
+    }
+
+    /// Bind one hash-only magnet (at most 4096 bytes). Until metainfo
+    /// arrives [TorrentSession::inspect] returns [NativeError::Busy].
+    pub fn load_magnet(self, magnet: &str) -> Result<TorrentSession, NativeError> {
+        self.attach(|handle| handle.load_magnet(magnet.as_bytes()))
+    }
+
     /// Reserve one worker with a loopback-only listener and 1..=8 distinct
     /// outbound seed ports. Both limits are bytes per second in 1..i32::MAX.
     /// Only encrypted TCP peers may connect. No payload flows until the
