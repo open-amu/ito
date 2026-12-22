@@ -54,6 +54,7 @@ def serve(root: Path, origin: socket.socket, sink: socket.socket, case: str) -> 
     context.set_alpn_protocols(["http/1.1"])
     names = []
     context.sni_callback = lambda _sock, name, _server: names.append(name)
+    expect_refusal = case in CERTIFICATE_FAILURES
     origin.settimeout(12)
     client, _ = origin.accept()
     with client:
@@ -62,12 +63,19 @@ def serve(root: Path, origin: socket.socket, sink: socket.socket, case: str) -> 
             try:
                 wire.do_handshake()
             except ssl.SSLError:
-                require(case in CERTIFICATE_FAILURES, "unexpected TLS handshake failure")
+                require(expect_refusal, "unexpected TLS handshake failure")
             else:
-                require(case not in CERTIFICATE_FAILURES, "unauthorized TLS handshake completed")
-                require(wire.selected_alpn_protocol() == "http/1.1", "unexpected TLS protocol")
-                answer(wire, origin.getsockname()[1], sink.getsockname()[1], case)
-    require(names == [ORIGIN], "missing or unexpected TLS server name")
+                require(not expect_refusal, "unauthorized TLS handshake completed")
+            # TLS 1.3 permits one HelloRetryRequest on this same connection.
+            # OpenSSL may report SNI for both ClientHellos. A refused handshake
+            # does not expose a negotiated version through SSLSocket.version().
+            retry_allowed = expect_refusal or wire.version() == "TLSv1.3"
+            require(names == [ORIGIN] or (retry_allowed and names == [ORIGIN, ORIGIN]),
+                    f"missing or unexpected TLS server name ({case}, {len(names)} callbacks)")
+            if expect_refusal:
+                return
+            require(wire.selected_alpn_protocol() == "http/1.1", "unexpected TLS protocol")
+            answer(wire, origin.getsockname()[1], sink.getsockname()[1], case)
 
 
 def check(binary: Path, root: Path, case: str) -> None:
