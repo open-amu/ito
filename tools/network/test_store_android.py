@@ -1,6 +1,9 @@
 """Transient emulator startup must not select a different device or retry a write."""
 
+import os
+from pathlib import Path
 import subprocess
+import tempfile
 import unittest
 from unittest.mock import patch
 
@@ -8,6 +11,24 @@ import store_android
 
 
 class AndroidStoreTests(unittest.TestCase):
+    def test_the_emulator_uses_the_prepared_sdk_even_without_command_line_tools_on_path(self):
+        with tempfile.TemporaryDirectory(prefix="android sdk ") as directory:
+            sdk = Path(directory)
+            env = {"GITHUB_ACTIONS": "true", "RUNNER_ENVIRONMENT": "github-hosted",
+                   "ANDROID_HOME": directory, "PATH": ""}
+            with (patch.dict(os.environ, env), patch.object(store_android, "package"),
+                  patch.object(store_android, "run") as command,
+                  patch.object(subprocess, "Popen"), patch.object(store_android, "exercise") as exercise):
+                store_android.check()
+            command.assert_called_once()
+            manager, *args = command.call_args.args
+            self.assertEqual(Path(manager), sdk / "cmdline-tools/latest/bin/avdmanager")
+            self.assertEqual(args[:2], ["create", "avd"])
+            self.assertEqual(args[args.index("-k") + 1], store_android.IMAGE)
+            adb, _, name = exercise.call_args.args
+            self.assertEqual(adb[0], sdk / "platform-tools/adb")
+            self.assertEqual(args[args.index("-n") + 1], name)
+
     def test_boot_can_lose_the_transport_before_provisioning(self):
         operations = []
         states = iter([subprocess.CalledProcessError(1, "getprop", stderr=b"device offline"),

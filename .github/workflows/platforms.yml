@@ -44,10 +44,11 @@ jobs:
       - name: Prepare the Android NDK and a disposable emulator
         if: matrix.target == 'aarch64-linux-android'
         run: |
-          sdkmanager 'ndk;27.2.12479018' 'platforms;android-35' 'build-tools;35.0.0' \
+          # The hosted SDK includes the command-line tools outside PATH.
+          "$ANDROID_HOME/cmdline-tools/latest/bin/sdkmanager" --sdk_root="$ANDROID_HOME" \
+            'ndk;27.2.12479018' 'platforms;android-35' 'build-tools;35.0.0' \
             'emulator' 'system-images;android-35;google_apis;x86_64'
           echo "ANDROID_NDK_HOME=$ANDROID_HOME/ndk/27.2.12479018" >> "$GITHUB_ENV"
-          echo "RUNNER_ENVIRONMENT=${{ runner.environment }}" >> "$GITHUB_ENV"
           sudo -n setfacl -m "u:$USER:rw" /dev/kvm
       - name: Build native target archives and verify disposable stores
         shell: bash

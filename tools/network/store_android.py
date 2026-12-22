@@ -96,7 +96,8 @@ def check():
         os.environ["ANDROID_AVD_HOME"] = str(root / "avd")
         (root / "avd").mkdir()
         name = "ito-store-" + secrets.token_hex(4)
-        run("avdmanager", "create", "avd", "-n", name, "-k", IMAGE, input=b"no\n")
+        run(sdk / "cmdline-tools/latest/bin/avdmanager", "create", "avd", "-n", name,
+            "-k", IMAGE, input=b"no\n")
         adb = [sdk / "platform-tools/adb", "-s", "emulator-5554"]
         emulator = [sdk / "emulator/emulator", "-avd", name, "-port", "5554", "-no-window",
                     "-no-snapshot", "-no-audio", "-no-boot-anim", "-gpu", "swiftshader_indirect"]
