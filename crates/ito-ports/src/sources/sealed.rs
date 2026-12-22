@@ -2,7 +2,7 @@
 //! The vault alone authenticates the ciphertext and its context.
 
 use super::{MAX_CIPHERTEXT_BYTES, MAX_SOURCES, SourceBinding, SourceContext, SourceKind};
-use alloc::vec::Vec;
+use alloc::{boxed::Box, vec::Vec};
 
 /// A ciphertext and its non-secret dispatch metadata.
 ///
@@ -19,7 +19,7 @@ use alloc::vec::Vec;
 pub struct SealedEntry {
     kind: SourceKind,
     tier: u16,
-    ciphertext: Vec<u8>,
+    ciphertext: Box<[u8]>,
 }
 
 impl core::fmt::Debug for SealedEntry {
@@ -34,13 +34,13 @@ impl core::fmt::Debug for SealedEntry {
 impl SealedEntry {
     /// Accept only representable, nonempty envelopes.
     pub fn new(kind: SourceKind, tier: u16, ciphertext: Vec<u8>) -> Option<Self> {
-        (kind.accepts(tier) && (1..=MAX_CIPHERTEXT_BYTES).contains(&ciphertext.len())).then_some(
+        (kind.accepts(tier) && (1..=MAX_CIPHERTEXT_BYTES).contains(&ciphertext.len())).then(|| {
             Self {
                 kind,
                 tier,
-                ciphertext,
-            },
-        )
+                ciphertext: ciphertext.into_boxed_slice(),
+            }
+        })
     }
 
     /// Protocol role.
@@ -66,13 +66,13 @@ impl SealedEntry {
 /// ```compile_fail
 /// use ito_ports::sources::SealedSources;
 /// fn inspect(set: &SealedSources) { let _ = set.entries(); }
-/// fn erase(set: &mut SealedSources) { set.entries.clear(); }
+/// fn erase(set: &mut SealedSources) { set.entries = Box::default(); }
 /// ```
 #[derive(Eq, PartialEq)]
 pub struct SealedSources {
     binding: SourceBinding,
     tag: [u8; 32],
-    entries: Vec<SealedEntry>,
+    entries: Box<[SealedEntry]>,
 }
 
 impl core::fmt::Debug for SealedSources {
@@ -87,10 +87,10 @@ impl core::fmt::Debug for SealedSources {
 impl SealedSources {
     /// An empty attachment would be ambiguous with plain file admission.
     pub fn new(binding: SourceBinding, tag: [u8; 32], entries: Vec<SealedEntry>) -> Option<Self> {
-        (1..=MAX_SOURCES).contains(&entries.len()).then_some(Self {
+        (1..=MAX_SOURCES).contains(&entries.len()).then(|| Self {
             binding,
             tag,
-            entries,
+            entries: entries.into_boxed_slice(),
         })
     }
 

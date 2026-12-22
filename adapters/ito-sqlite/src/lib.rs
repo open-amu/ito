@@ -22,6 +22,7 @@ mod reader;
 mod recovery;
 mod selection;
 mod shutdown;
+mod sources;
 mod watch;
 mod writer;
 

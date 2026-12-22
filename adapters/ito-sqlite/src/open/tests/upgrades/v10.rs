@@ -26,7 +26,9 @@ fn assert_closed(db: &Connection) -> Result<()> {
             "SELECT 1 FROM network_frontier
              WHERE store_epoch=11 AND network_version=1 AND last_issued IS NULL AND published IS NULL
                AND settled=NOT EXISTS(SELECT 1 FROM bindings WHERE active=1)
-               AND NOT EXISTS(SELECT 1 FROM network_sessions)"
+               AND NOT EXISTS(SELECT 1 FROM network_sessions)
+               AND NOT EXISTS(SELECT 1 FROM network_source_sets)
+               AND NOT EXISTS(SELECT 1 FROM network_sources)"
         )?.exists([])?
     );
     Ok(())
@@ -65,7 +67,11 @@ fn new_and_upgraded_profiles_start_closed_and_reopen_with_the_same_policy() -> R
 
 #[test]
 fn a_failed_network_upgrade_preserves_the_v10_backup_and_the_clean_watermark() -> Result<()> {
-    for conflict in ["guard_network_policy", "guard_network_publication"] {
+    for conflict in [
+        "guard_network_policy",
+        "guard_network_publication",
+        "guard_network_source_set",
+    ] {
         assert_rollback(conflict)?;
     }
     Ok(())
@@ -90,8 +96,11 @@ fn assert_rollback(conflict: &str) -> Result<()> {
             10
         );
         assert!(
-            !db.prepare("SELECT 1 FROM sqlite_schema WHERE name IN ('network_policy','network_publication','network_sessions')")?
-                .exists([])?
+            !db.prepare(
+                "SELECT 1 FROM sqlite_schema WHERE name IN ('network_policy','network_publication',
+                'network_sessions','network_source_sets','network_sources')"
+            )?
+            .exists([])?
         );
         assert!(
             db.prepare("SELECT 1 FROM shutdown_marker WHERE clean=1 AND high_water=14")?

@@ -20,10 +20,10 @@ use ito_ports::{
 };
 use rusqlite::Connection;
 
-use crate::{Result, SqliteStore, StoreError, authority, files};
+use crate::{Result, SqliteStore, StoreError, authority, files, sources::SourceMode};
 
 pub(crate) use acceptance::{
-    accept_selection, accept_with_files, prepare_create, prepare_selection,
+    ManagedFiles, accept_selection, accept_with_files, prepare_create, prepare_selection,
 };
 pub(crate) use checked::CheckedWrite;
 pub(crate) use host::{
@@ -38,8 +38,9 @@ impl AcceptanceStore for SqliteStore {
                 // Only the writer reserves identifiers. No read snapshot or
                 // transaction survives the return to the planner.
                 let clock = Arc::clone(&self.clock);
-                self.writer
-                    .transact(move |db| prepare_create(db, clock.as_ref(), request, None, &[]))
+                self.writer.transact(move |db| {
+                    prepare_create(db, clock.as_ref(), request, None, &[], SourceMode::Plain)
+                })
             }
             Command::Pause(_) | Command::Resume(_) | Command::Remove(_) => {
                 self.read(|db| admission::prepare(db, self.clock.as_ref(), request))

@@ -1,0 +1,141 @@
+//! Order is authenticated. Reject a missing position, a different owner or
+//! a broken format before exposing any envelope to the credential boundary.
+
+use super::SourceMode;
+use crate::{Result, StoreError};
+use ito_domain::{SourceId, TaskId};
+use ito_ports::{
+    sources::{
+        MAX_CIPHERTEXT_BYTES, MAX_SOURCES, SealedEntry, SealedSources, SourceBinding, SourceKind,
+    },
+    store::ProfileId,
+};
+use rusqlite::{Connection, types::ValueRef};
+
+// Startup has already checked foreign keys and row-level constraints.
+// Validate relationships without allocating or decrypting cold payloads.
+pub(crate) fn validate(db: &Connection) -> Result<()> {
+    if db
+        .prepare("SELECT 1 FROM network_source_inventory WHERE complete IS NOT 1")?
+        .exists([])?
+    {
+        return Err(StoreError::Corrupt);
+    }
+    Ok(())
+}
+
+struct Header {
+    binding: SourceBinding,
+    count: usize,
+    tag: [u8; 32],
+}
+
+fn header(db: &Connection, task: TaskId) -> Result<Option<Header>> {
+    let mut query = db.prepare_cached(
+        "SELECT profile_id,source_id,entry_count,tag,complete FROM network_source_inventory
+         WHERE task_id=?1",
+    )?;
+    let mut rows = query.query([task.get()])?;
+    let Some(row) = rows.next()? else {
+        if db
+            .prepare_cached("SELECT 1 FROM network_sources WHERE task_id=?1")?
+            .exists([task.get()])?
+        {
+            return Err(StoreError::Corrupt);
+        }
+        return Ok(None);
+    };
+    let count = row.get("entry_count")?;
+    if !row.get::<_, bool>("complete")? || !(1..=MAX_SOURCES).contains(&count) {
+        return Err(StoreError::Corrupt);
+    }
+    let ValueRef::Blob(tag) = row.get_ref("tag")? else {
+        return Err(StoreError::Corrupt);
+    };
+    Ok(Some(Header {
+        binding: SourceBinding {
+            profile: ProfileId::new(row.get("profile_id")?).ok_or(StoreError::Corrupt)?,
+            task,
+            source: SourceId::new(row.get("source_id")?).ok_or(StoreError::Corrupt)?,
+        },
+        count,
+        tag: tag.try_into().map_err(|_| StoreError::Corrupt)?,
+    }))
+}
+
+// At reservation time the caller does not have a task number to authenticate
+// yet. A sourced replay still requires the host to compare the stored tag.
+pub(crate) fn check_mode(db: &Connection, task: TaskId, mode: SourceMode) -> Result<()> {
+    if header(db, task)?.is_some() != matches!(mode, SourceMode::Sourced) {
+        return Err(StoreError::RequestConflict);
+    }
+    Ok(())
+}
+
+fn kind(value: ValueRef<'_>) -> Result<SourceKind> {
+    match value {
+        ValueRef::Text(b"tracker") => Ok(SourceKind::Tracker),
+        ValueRef::Text(b"web_seed") => Ok(SourceKind::WebSeed),
+        ValueRef::Text(b"http_seed") => Ok(SourceKind::HttpSeed),
+        ValueRef::Text(b"explicit_peer") => Ok(SourceKind::ExplicitPeer),
+        _ => Err(StoreError::Corrupt),
+    }
+}
+
+pub(super) fn load(db: &Connection, task: TaskId) -> Result<Option<SealedSources>> {
+    let Some(header) = header(db, task)? else {
+        return Ok(None);
+    };
+    let mut query = db.prepare_cached(
+        "SELECT ordinal,kind,tier,ciphertext FROM network_sources WHERE task_id=?1 ORDER BY ordinal",
+    )?;
+    let mut rows = query.query([task.get()])?;
+    let mut entries = Vec::with_capacity(header.count);
+    for ordinal in 1..=header.count {
+        let row = rows.next()?.ok_or(StoreError::Corrupt)?;
+        let ValueRef::Blob(bytes) = row.get_ref("ciphertext")? else {
+            return Err(StoreError::Corrupt);
+        };
+        if row.get::<_, usize>("ordinal")? != ordinal || bytes.len() > MAX_CIPHERTEXT_BYTES {
+            return Err(StoreError::Corrupt);
+        }
+        let role = kind(row.get_ref("kind")?)?;
+        let entry =
+            SealedEntry::new(role, row.get("tier")?, bytes.to_vec()).ok_or(StoreError::Corrupt)?;
+        entries.push(entry);
+    }
+    SealedSources::new(header.binding, header.tag, entries)
+        .map(Some)
+        .ok_or(StoreError::Corrupt)
+}
+
+// A racing commit may have used fresh nonces. The tag binds the ordered
+// canonical set. Compare its public shape too, without reading ciphertext.
+pub(crate) fn check_replay(
+    db: &Connection,
+    task: TaskId,
+    proposed: Option<&SealedSources>,
+) -> Result<()> {
+    let Some(proposed) = proposed else {
+        return check_mode(db, task, SourceMode::Plain);
+    };
+    let stored = header(db, task)?.ok_or(StoreError::RequestConflict)?;
+    if stored.binding != proposed.binding()
+        || &stored.tag != proposed.tag()
+        || stored.count != proposed.entries().len()
+    {
+        return Err(StoreError::RequestConflict);
+    }
+    let mut query = db.prepare_cached(
+        "SELECT kind,tier FROM network_sources WHERE task_id=?1 ORDER BY ordinal",
+    )?;
+    let mut rows = query.query([task.get()])?;
+    for entry in proposed.entries() {
+        let row = rows.next()?.ok_or(StoreError::Corrupt)?;
+        if kind(row.get_ref("kind")?)? != entry.kind() || row.get::<_, u16>("tier")? != entry.tier()
+        {
+            return Err(StoreError::RequestConflict);
+        }
+    }
+    Ok(())
+}

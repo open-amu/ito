@@ -15,6 +15,7 @@ use ito_ports::{
 use rusqlite::Connection;
 
 pub(crate) fn validate(db: &Connection) -> Result<()> {
+    crate::sources::validate(db)?;
     session::validate(db, &record::load(db)?)
 }
 
