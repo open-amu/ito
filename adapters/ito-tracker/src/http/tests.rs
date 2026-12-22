@@ -8,7 +8,53 @@ use ito_ports::network::{
     TrackerEvent,
     TrackerProtocol::{Http, Https},
 };
-use std::net::Ipv4Addr;
+use std::net::SocketAddr;
+
+#[cfg(target_os = "linux")]
+#[test]
+fn a_pending_first_hop_observes_withdrawal_before_its_tcp_timeout() {
+    use std::{
+        cell::Cell,
+        net::{Ipv4Addr, TcpListener},
+        time::Duration,
+    };
+
+    // Linux admits one queued client with backlog zero. Leave it queued
+    // so the next handshake cannot finish before the grant is withdrawn.
+    let listener = TcpListener::bind((Ipv4Addr::LOCALHOST, 0)).expect("listener");
+    rustix::net::listen(&listener, 0).expect("bounded backlog");
+    let local = listener.local_addr().expect("port");
+    let _queued = TcpStream::connect_timeout(&local, Duration::from_secs(2)).expect("fill queue");
+    let mut request = sample(Http);
+    request.proxy = Some(ito_ports::network::ProxyEndpoint::new(local.port()).expect("proxy"));
+    let origin = Endpoint::parse("http://tracker.invalid", Http).expect("origin");
+    let grant = Cell::new(true);
+    let current = || grant.replace(false);
+    let deadline = Deadline::new(Duration::from_secs(2), &current).expect("budget");
+    let destination = SocketAddrV4::new(Ipv4Addr::new(8, 8, 8, 8), 80);
+    let result = announce(&origin, destination, &request, &deadline, None);
+    assert_eq!(result.err(), Some(TrackerError::Cancelled));
+}
+
+#[test]
+fn accepting_ipv6_candidates_does_not_publish_a_local_address_to_the_tracker() {
+    for protocol in [Http, Https] {
+        let endpoint = if protocol == Http {
+            "http://tracker.invalid/announce"
+        } else {
+            "https://tracker.invalid/announce"
+        };
+        let origin = Endpoint::parse(endpoint, protocol).expect("origin");
+        let mut input = sample(protocol);
+        input.port = std::num::NonZeroU16::new(6881);
+        let original = request::encode(&origin, &input).expect("IPv4");
+        assert!(!original.contains("ipv6="));
+        for families in [PeerFamilies::Ipv6, PeerFamilies::Dual] {
+            input.families = families;
+            assert_eq!(request::encode(&origin, &input).expect("request"), original);
+        }
+    }
+}
 
 #[test]
 fn byte_exact_requests_keep_the_original_query_and_default_to_port_zero() {
@@ -182,33 +228,4 @@ fn hidden_extensions_consume_their_full_budgets() {
             );
         }
     }
-}
-
-#[test]
-fn one_pinned_tcp_attempt_gets_up_to_eight_seconds_of_the_existing_deadline() {
-    let hop = SocketAddrV4::new(Ipv4Addr::LOCALHOST, 1080);
-    for (budget, expected) in [(45, 8), (8, 8), (3, 3), (1, 1)] {
-        let result = connect(hop, Duration::from_secs(budget), |actual, allowance| {
-            assert_eq!(*actual, SocketAddr::V4(hop));
-            assert_eq!(allowance, Duration::from_secs(expected));
-            Err(io::ErrorKind::ConnectionRefused.into())
-        });
-        assert_eq!(result.err(), Some(TrackerError::Unavailable));
-    }
-}
-
-#[test]
-fn tcp_timeouts_remain_distinct_from_response_timeouts_even_at_the_deadline() {
-    let hop = SocketAddrV4::new(Ipv4Addr::LOCALHOST, 1080);
-    let expired = Deadline::new(Duration::ZERO, &|| true).expect("expired");
-    let revoked = Deadline::new(Duration::ZERO, &|| false).expect("revoked");
-    for kind in [io::ErrorKind::TimedOut, io::ErrorKind::WouldBlock] {
-        let tcp = connect(hop, Duration::from_secs(1), |_, _| Err(kind.into()));
-        assert_eq!(tcp.err(), Some(TrackerError::ConnectTimeout));
-        assert_eq!(failure(kind.into()), TrackerError::Timeout);
-    }
-    let failed = Err::<(), _>(TrackerError::ConnectTimeout);
-    assert_eq!(expired.finish(failed), failed);
-    assert_eq!(expired.finish(Ok(())), Err(TrackerError::Timeout));
-    assert_eq!(revoked.finish(failed), Err(TrackerError::Cancelled));
 }

@@ -12,6 +12,7 @@ workspace = true
 ito-domain.workspace = true
 ito-ports.workspace = true
 getrandom.workspace = true
+rustix = { workspace = true, features = ["event", "net"] }
 rustls.workspace = true
 rustls-platform-verifier.workspace = true
 

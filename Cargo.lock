@@ -647,6 +647,7 @@ dependencies = [
  "ito-ports",
  "jni",
  "rcgen",
+ "rustix",
  "rustls",
  "rustls-platform-verifier",
 ]

@@ -349,6 +349,7 @@ dependencies = [
  "ito-domain",
  "ito-ports",
  "jni",
+ "rustix",
  "rustls",
  "rustls-platform-verifier",
 ]

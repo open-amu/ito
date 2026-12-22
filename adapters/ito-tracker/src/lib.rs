@@ -92,7 +92,9 @@ impl Client {
     /// replies. An already sent request cannot be recalled. Return after
     /// closing the socket. Only the caller schedules later announces.
     /// HTTP(S) allows the first TCP hop at most eight seconds of the
-    /// same deadline and reports [TrackerError::ConnectTimeout] separately.
+    /// same deadline, checking revocation between waits of at most 200 ms.
+    /// [TrackerError::ConnectTimeout] covers only that hop. With SOCKS5,
+    /// the proxy's subsequent CONNECT negotiation uses the reply deadline.
     pub fn announce(
         &self,
         endpoint: &str,
