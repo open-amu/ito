@@ -100,6 +100,9 @@ impl Client {
         deadline.remaining()?;
         if request.proxy != self.proxy
             || (self.proxy.is_some() && request.protocol == TrackerProtocol::Udp)
+            || request
+                .port
+                .is_some_and(|port| port.get() < 1024 || self.proxy.is_some())
         {
             return Err(TrackerError::Forbidden);
         }

@@ -6,7 +6,7 @@ mod grant;
 use super::{Network, NetworkSnapshot};
 use crate::{WorkerError, routing::resolve, scheduler::Due};
 use grant::Grant;
-use ito_domain::Binding;
+use ito_domain::{Binding, NetworkCapability};
 use ito_engine::network::tracker_peer;
 use ito_ports::{
     acceptance::Scope,
@@ -88,20 +88,20 @@ impl<S: NetworkSessionStore + MetadataStore, R: DriverResolver<Driver: TrackerDr
         let identity = grant.with_driver(self, driver, &mut permit, || {
             driver.tracker_identity(&grant.action, grant.selection)
         })?;
-        let event = attempt.event(identity.left, stop, identity.key);
-        if identity.proxy.is_some()
-            != grant
-                .action
-                .settings()
-                .capabilities()
-                .contains(ito_domain::NetworkCapability::Proxy)
+        let caps = grant.action.settings().capabilities();
+        if identity.proxy.is_some() != caps.contains(NetworkCapability::Proxy)
+            || identity.port.is_some() != caps.contains(NetworkCapability::Listen)
+            || identity
+                .port
+                .is_some_and(|port| port.get() < 1024 || identity.proxy.is_some())
         {
             return Err(TrackerError::Forbidden.into());
         }
         let request = Announce {
+            port: identity.port,
             proxy: identity.proxy,
             protocol: target.protocol,
-            event,
+            event: attempt.event(identity.left, stop, identity.key),
             info_hash: identity.info_hash,
             peer_id: identity.peer_id,
             key: identity.key,
@@ -123,7 +123,7 @@ impl<S: NetworkSessionStore + MetadataStore, R: DriverResolver<Driver: TrackerDr
         if reply.interval > 86_400 || reply.peers.len() > MAX_TRACKER_PEERS {
             return Err(TrackerError::Limit.into());
         }
-        let after = attempt.success(event, identity.left, reply.interval);
+        let after = attempt.success(request.event, identity.left, reply.interval);
         if stop {
             reply.peers.clear();
         }
@@ -142,7 +142,7 @@ impl<S: NetworkSessionStore + MetadataStore, R: DriverResolver<Driver: TrackerDr
             Ok(())
         })?;
         Ok(AnnounceProgress::Sent {
-            event,
+            event: request.event,
             offered: reply.peers.len(),
             after,
         })

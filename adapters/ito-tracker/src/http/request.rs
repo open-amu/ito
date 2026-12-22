@@ -35,9 +35,10 @@ pub(super) fn encode(origin: &Endpoint<'_>, request: &Announce) -> Result<String
     };
     write!(
         wire,
-        "&port=0&uploaded={}&downloaded={}&left={}&key={:08X}&numwant={}&compact=1&no_peer_id=1{event} HTTP/1.1\r\n\
+        "&port={}&uploaded={}&downloaded={}&left={}&key={:08X}&numwant={}&compact=1&no_peer_id=1{event} HTTP/1.1\r\n\
          Host: {}\r\nUser-Agent: Ito/{}\r\nAccept-Encoding: identity\r\nConnection: close\r\n\r\n",
-        request.uploaded, request.downloaded, request.left, request.key, request.num_want,
+        request.port.map_or(0, u16::from), request.uploaded, request.downloaded,
+        request.left, request.key, request.num_want,
         origin.authority, env!("CARGO_PKG_VERSION")
     ).map_err(|_| TrackerError::Limit)?;
     Ok(wire)

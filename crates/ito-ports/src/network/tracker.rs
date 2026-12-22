@@ -4,7 +4,7 @@
 use super::{NetworkAction, NetworkDriver};
 use crate::sources::{SealedMetadata, SealedSources};
 use alloc::vec::Vec;
-use core::net::SocketAddrV4;
+use core::{net::SocketAddrV4, num::NonZeroU16};
 use ito_domain::SelectionKey;
 
 /// Count raw records before address filtering or deduplication.
@@ -36,6 +36,8 @@ pub enum TrackerEvent {
 
 /// Transient wire identity and counters, intentionally not printable.
 pub struct Announce {
+    /// Verified transfer port. Send zero when absent. A proxy never publishes a port.
+    pub port: Option<NonZeroU16>,
     /// Verified first hop for both tracker and peer traffic. None requires a direct transport.
     pub proxy: Option<super::ProxyEndpoint>,
     /// Must match the decrypted tracker scheme.
@@ -91,6 +93,8 @@ pub enum TrackerError {
 
 /// Reported by the owner of the exact registered torrent. Not printable.
 pub struct TrackerIdentity {
+    /// Actual authorized transfer listener. Excludes discovery sockets and proxy ports.
+    pub port: Option<NonZeroU16>,
     /// Verified first hop for both tracker and peer traffic. None requires a direct transport.
     pub proxy: Option<super::ProxyEndpoint>,
     /// The actual torrent wire identity.

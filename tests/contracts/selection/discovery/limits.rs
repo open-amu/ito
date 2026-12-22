@@ -3,6 +3,46 @@
 use super::*;
 
 #[test]
+fn a_tracker_port_must_agree_with_both_the_live_listener_and_route() {
+    let outbound = NetworkCapabilities::from([OutboundTcp, HttpTracker]);
+    let listening = [OutboundTcp, HttpTracker, Listen].into();
+    let proxied = [OutboundTcp, HttpTracker, Proxy].into();
+    for (caps, port, allowed) in [
+        (outbound, 0, true),
+        (outbound, 1024, false),
+        (listening, 0, false),
+        (listening, 1023, false),
+        (listening, 1024, true),
+        (listening, u16::MAX, true),
+        (proxied, 0, true),
+        (proxied, u16::MAX, false),
+    ] {
+        let t = Trial::new();
+        let policy = setup_with(&t, SourcePrivacy::Public, caps);
+        t.driver.tracker_port.set(NonZeroU16::new(port));
+        let client = ClientFn(|request: &Announce, _: &dyn Fn() -> bool| {
+            assert!(allowed, "inconsistent listener reached a tracker");
+            assert_eq!(request.port, NonZeroU16::new(port));
+            assert_eq!(request.proxy.is_some(), caps.contains(Proxy));
+            Ok(reply())
+        });
+        let sent = t.host.network().with_drivers(&t.driver).announce(
+            &policy,
+            target(&t),
+            &client,
+            &Clock(0),
+            false,
+        );
+        if allowed {
+            assert!(matches!(sent, Ok(AnnounceProgress::Sent { .. })));
+        } else {
+            assert_eq!(sent, Err(WorkerError::Tracker(TrackerError::Forbidden)));
+        }
+        assert_eq!(t.driver.peers.get(), usize::from(allowed));
+    }
+}
+
+#[test]
 fn transient_failures_back_off_and_multiple_workers_cannot_double_announce() {
     let t = Trial::new();
     let policy = setup(&t, SourcePrivacy::Public);

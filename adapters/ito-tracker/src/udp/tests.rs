@@ -35,6 +35,17 @@ fn each_message_has_a_separate_transaction_and_uses_network_byte_order() {
 }
 
 #[test]
+fn transfer_port_is_big_endian_and_never_displaces_url_data() {
+    for port in [0, 1024, 51413, u16::MAX] {
+        let mut request = sample(Udp);
+        request.port = std::num::NonZeroU16::new(port);
+        let packet = wire::announce(&request, "/x", 7).expect("encoded");
+        assert_eq!(&packet[96..98], &port.to_be_bytes());
+        assert_eq!(&packet[98..], b"\x02\x02/x");
+    }
+}
+
+#[test]
 fn a_route_uses_complete_urldata_options_or_fails_before_the_connect_exchange() {
     let request = sample(Udp);
     let path = format!("/{}", "a".repeat(255));

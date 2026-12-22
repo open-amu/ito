@@ -4,7 +4,7 @@
 use super::*;
 use ito_domain::{
     NetworkCapabilities,
-    NetworkCapability::{HttpTracker, OutboundTcp},
+    NetworkCapability::{HttpTracker, Listen, OutboundTcp, Proxy},
     NetworkContext, NetworkLimits, NetworkSettings, SelectionKey, SourcePrivacy,
 };
 use ito_ports::{
@@ -71,6 +71,10 @@ fn target(t: &Trial) -> TrackerTarget {
 }
 
 fn setup(t: &Trial, privacy: SourcePrivacy) -> NetworkSnapshot {
+    setup_with(t, privacy, [OutboundTcp, HttpTracker].into())
+}
+
+fn setup_with(t: &Trial, privacy: SourcePrivacy, caps: NetworkCapabilities) -> NetworkSnapshot {
     let selected = choice(&[file(7)]);
     let mut sources = SourceList::new();
     sources
@@ -106,11 +110,8 @@ fn setup(t: &Trial, privacy: SourcePrivacy) -> NetworkSnapshot {
         privacy,
         output_authorized: true,
     };
-    let settings = NetworkSettings::new(
-        [OutboundTcp, HttpTracker].into(),
-        NetworkLimits::new(4, 65536, 8192).expect("limits"),
-    )
-    .expect("settings");
+    let settings = NetworkSettings::new(caps, NetworkLimits::new(4, 65536, 8192).expect("limits"))
+        .expect("settings");
     let policy = worker
         .configure(
             &worker.policy().expect("policy"),

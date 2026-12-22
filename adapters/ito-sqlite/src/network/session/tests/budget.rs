@@ -13,6 +13,7 @@ use rusqlite::ErrorCode;
 #[test]
 fn an_individually_valid_activation_must_not_duplicate_a_profile_allocation() -> Result<()> {
     for trackers in [
+        [ito_domain::NetworkCapability::Listen].into(),
         [OutboundTcp, HttpTracker, UdpTracker].into(),
         [OutboundTcp, HttpsTracker].into(),
         [OutboundTcp, ito_domain::NetworkCapability::Dht].into(),

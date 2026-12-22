@@ -172,7 +172,9 @@ fn observed(action: &NetworkAction) -> NetworkReadback {
         action: action.clone(),
         actual,
         dht_running: actual.capabilities().contains(Dht),
-        listening: false,
+        listening: actual
+            .capabilities()
+            .contains(ito_domain::NetworkCapability::Listen),
         port_mapping: false,
         connections: NetworkConnections::default(),
     }

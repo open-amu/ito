@@ -36,7 +36,7 @@ pub(super) fn announce(request: &Announce, target: &str, transaction: u32) -> Re
     packet.extend_from_slice(&[0; 4]); // No alternate IP.
     packet.extend_from_slice(&request.key.to_be_bytes());
     packet.extend_from_slice(&u32::from(request.num_want).to_be_bytes());
-    packet.extend_from_slice(&[0; 2]); // No listener.
+    packet.extend_from_slice(&request.port.map_or(0, u16::from).to_be_bytes());
     if !matches!(target, "" | "/announce") {
         for chunk in target.as_bytes().chunks(255) {
             if packet.len() > MAX_PACKET - 2 - chunk.len() {

@@ -14,6 +14,7 @@ use std::{
 
 fn request(protocol: TrackerProtocol) -> Announce {
     Announce {
+        port: None,
         proxy: None,
         protocol,
         info_hash: [0x11; 20],

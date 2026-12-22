@@ -13,7 +13,7 @@ impl NetworkDriver for Driver {
         NetworkInspection::Observed(NetworkReadback {
             action: action.clone(),
             actual: action.settings(),
-            listening: false,
+            listening: action.settings().capabilities().contains(Listen),
             dht_running: false,
             port_mapping: false,
             connections: NetworkConnections::default(),
@@ -27,12 +27,17 @@ impl NetworkDriver for Driver {
 impl TrackerDriver for Driver {
     fn tracker_identity(
         &self,
-        _: &NetworkAction,
+        action: &NetworkAction,
         selection: SelectionKey,
     ) -> Result<TrackerIdentity, TrackerError> {
         assert_eq!(selection, choice(&[file(7)]).key());
         Ok(TrackerIdentity {
-            proxy: None,
+            port: self.tracker_port.get(),
+            proxy: action
+                .settings()
+                .capabilities()
+                .contains(Proxy)
+                .then(|| ProxyEndpoint::new(1080).expect("proxy")),
             info_hash: [1; 20],
             peer_id: [2; 20],
             key: 5,

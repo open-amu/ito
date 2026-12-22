@@ -14,6 +14,7 @@ use std::{
 
 pub(super) fn sample(protocol: TrackerProtocol) -> Announce {
     Announce {
+        port: None,
         proxy: None,
         protocol,
         info_hash: [0xa5; 20],
@@ -28,6 +29,33 @@ pub(super) fn sample(protocol: TrackerProtocol) -> Announce {
 }
 
 struct Answers(Vec<Ipv4Addr>);
+
+#[test]
+fn privileged_and_proxy_listener_claims_fail_before_resolution() {
+    let direct = Client::new(MAX_TIMEOUT).expect("client");
+    let proxy = ProxyEndpoint::new(1080).expect("proxy");
+    let proxied = Client::new(MAX_TIMEOUT).expect("client").with_proxy(proxy);
+    for (protocol, url) in [
+        (Http, "http://tracker.invalid"),
+        (TrackerProtocol::Https, "https://tracker.invalid"),
+        (Udp, "udp://tracker.invalid:6881"),
+    ] {
+        let mut request = sample(protocol);
+        for port in [1, 1023] {
+            request.port = std::num::NonZeroU16::new(port);
+            assert_eq!(
+                direct.announce(url, &request, &|| true).err(),
+                Some(TrackerError::Forbidden)
+            );
+        }
+        request.proxy = Some(proxy);
+        request.port = std::num::NonZeroU16::new(1024);
+        assert_eq!(
+            proxied.announce(url, &request, &|| true).err(),
+            Some(TrackerError::Forbidden)
+        );
+    }
+}
 
 #[test]
 fn a_proxy_bound_request_cannot_reach_an_unconfigured_transport_or_its_cache() {
@@ -117,6 +145,11 @@ fn origin_and_protocol_checks_cannot_be_skipped_by_decrypted_input() {
             "http://tracker.invalid/announce?token=x&INFO_HASH=other",
         ),
         (Udp, "udp://tracker.invalid:2048/announce?%70ort=8"),
+        (Http, "http://tracker.invalid/announce?PoRt=65535"),
+        (
+            TrackerProtocol::Https,
+            "https://tracker.invalid/announce?x=y&port=6881",
+        ),
         (Http, "http://tracker.invalid/announce?passkey=x;peer_id=y"),
         (Http, "http://0x7f000001/"),
         (Http, "http://127.1/"),

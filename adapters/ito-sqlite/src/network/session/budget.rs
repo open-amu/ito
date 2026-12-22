@@ -3,7 +3,9 @@
 
 use crate::{Result, StoreError};
 use ito_domain::{
-    NetworkCapability::{Dht, HttpTracker, HttpsTracker, OutboundTcp, Pex, UdpTracker},
+    NetworkCapability::{
+        Dht, HttpTracker, HttpsTracker, Listen, LocalDiscovery, OutboundTcp, Pex, UdpTracker,
+    },
     NetworkLimits,
 };
 use ito_ports::network::{NetworkPhase, NetworkRecord, NetworkStage};
@@ -26,12 +28,14 @@ pub(super) fn check(db: &Connection, next: &NetworkRecord) -> Result<()> {
     }
     let physical = action.settings();
     let caps = physical.capabilities();
-    if !caps.contains(OutboundTcp)
-        || !(caps.contains(HttpTracker)
-            || caps.contains(HttpsTracker)
-            || caps.contains(Dht)
-            || caps.contains(Pex)
-            || caps.contains(UdpTracker))
+    if !caps.contains(Listen)
+        && (!caps.contains(OutboundTcp)
+            || !(caps.contains(LocalDiscovery)
+                || caps.contains(HttpTracker)
+                || caps.contains(HttpsTracker)
+                || caps.contains(Dht)
+                || caps.contains(Pex)
+                || caps.contains(UdpTracker)))
     {
         return Ok(());
     }

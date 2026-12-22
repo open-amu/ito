@@ -3,11 +3,14 @@
 
 use super::*;
 use crate::{MAX_TRACKER_PEERS, tests::sample};
-use ito_ports::network::{TrackerEvent, TrackerProtocol::Http};
+use ito_ports::network::{
+    TrackerEvent,
+    TrackerProtocol::{Http, Https},
+};
 use std::net::Ipv4Addr;
 
 #[test]
-fn byte_exact_requests_keep_the_original_query_and_never_advertise_a_listener() {
+fn byte_exact_requests_keep_the_original_query_and_default_to_port_zero() {
     for (url, path) in [
         ("http://host.invalid", "/?"),
         ("http://host.invalid?token=Ab%2Bc", "/?token=Ab%2Bc&"),
@@ -36,6 +39,23 @@ fn byte_exact_requests_keep_the_original_query_and_never_advertise_a_listener() 
                     .expect("event")
                     .contains(&format!("&event={key} "))
             );
+        }
+    }
+}
+
+#[test]
+fn both_web_transports_publish_the_transfer_port_exactly_once() {
+    for (protocol, url) in [
+        (Http, "http://tracker.invalid:6881/announce"),
+        (Https, "https://tracker.invalid:6881/announce"),
+    ] {
+        let origin = Endpoint::parse(url, protocol).expect("origin");
+        for port in [0, 1024, 51413, u16::MAX] {
+            let mut input = sample(protocol);
+            input.port = std::num::NonZeroU16::new(port);
+            let wire = request::encode(&origin, &input).expect("request");
+            assert_eq!(wire.matches("&port=").count(), 1);
+            assert!(wire.contains(&format!("&port={port}&uploaded=")));
         }
     }
 }

@@ -8,6 +8,7 @@ use std::time::Duration;
 
 fn request() -> Announce {
     Announce {
+        port: None,
         proxy: None,
         protocol: TrackerProtocol::Http,
         info_hash: [1; 20],
