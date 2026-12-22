@@ -8,7 +8,7 @@ use ito_ports::sources::{MAX_SOURCE_BYTES, SourceError, SourceKind, SourceList};
 
 /// Bound the original URI including ignored extensions.
 pub const MAX_MAGNET_BYTES: usize = 64 * 1024;
-/// Include ignored fields and both supported topics.
+/// Include ignored extensions, empty fields and both supported topics.
 pub const MAX_MAGNET_FIELDS: usize = 256;
 
 /// One v1 or v2 exact topic, or both. No implicit public declaration.
@@ -42,9 +42,14 @@ impl Magnet {
             if index >= MAX_MAGNET_FIELDS {
                 return Err(SourceError::Limit);
             }
+            // Empty fields are separators, not missing endpoint values.
+            // Charge them before skipping so repeated '&' cannot evade the limit.
+            if field.is_empty() {
+                continue;
+            }
             let (name, raw) = field.split_once('=').ok_or(SourceError::Invalid)?;
-            // A numbered suffix does not assign priority. Normalize the
-            // parameter name only, never the endpoint or topic value.
+            // A numbered suffix does not assign priority. Endpoint values
+            // retain their original case, including path credentials.
             let name = name
                 .rsplit_once('.')
                 .filter(|(_, number)| {
@@ -54,7 +59,7 @@ impl Magnet {
             match name.to_ascii_lowercase().as_str() {
                 "xt" => {
                     let bytes = decode(raw)?.ok_or(SourceError::Invalid)?;
-                    let exact = core::str::from_utf8(&bytes).map_err(|_| SourceError::Invalid)?;
+                    let exact = String::from_utf8(bytes).map_err(|_| SourceError::Invalid)?;
                     topic::append(&mut topics, exact)?;
                 }
                 "tr" => {

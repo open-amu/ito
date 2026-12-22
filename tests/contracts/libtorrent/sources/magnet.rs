@@ -7,6 +7,56 @@ use ito_ports::sources::{MAX_SOURCE_BYTES, MAX_SOURCES};
 const ONE: &str = "magnet:?xt=urn:btih:0123456789012345678901234567890123456789";
 
 #[test]
+fn empty_query_fields_keep_source_order_and_still_consume_the_field_budget() {
+    let raw = format!("magnet:?&&tr={SECOND}&&&{}&&ws={SEED}&&", &ONE[8..]);
+    let (magnet, list) = Magnet::extract(&raw).expect("empty fields");
+    let (_, canonical) = Magnet::extract(&format!("{ONE}&tr={SECOND}&ws={SEED}")).expect("control");
+    assert_eq!(magnet.into_topics(), ONE);
+    assert_eq!(list.discarded(), 0);
+    assert_eq!(authenticated(&list), authenticated(&canonical));
+
+    let full = format!(
+        "magnet:?{}{}&",
+        "&".repeat(MAX_MAGNET_FIELDS - 1),
+        &ONE[8..]
+    );
+    assert_eq!(
+        Magnet::extract(&full).expect("field limit").0.into_topics(),
+        ONE
+    );
+    assert_eq!(
+        Magnet::extract(&format!("{full}&")).err(),
+        Some(SourceError::Limit)
+    );
+}
+
+#[test]
+fn topic_case_normalization_preserves_the_digest_and_does_not_fold_credentials() {
+    let btih = "AbCD".repeat(10);
+    let btmh = "fA".repeat(32);
+    let tracker = "https://a.invalid/UpperCase?Key=MiXeD%2F";
+    let uri = format!(
+        "magnet:?xt=URN:BtIH:{btih}&tr={}&&XT.2=UrN%3AbTmH%3A1220{btmh}",
+        tracker.replace('%', "%25")
+    );
+    let (magnet, sources) = Magnet::extract(&uri).expect("mixed case hybrid");
+    assert_eq!(
+        magnet.into_topics(),
+        format!(
+            "magnet:?xt=urn:btih:{}&xt=urn:btmh:1220{}",
+            "abcd".repeat(10),
+            "fa".repeat(32)
+        )
+    );
+    assert_eq!(sources.entries()[0].value(), tracker);
+    let base32 = "magnet:?xt=URN%3ABTIH%3AAERUKZ4JAERUKZ4JAERUKZ4JAERUKZ4J";
+    assert_eq!(
+        Magnet::extract(base32).expect("base32").0.into_topics(),
+        ONE
+    );
+}
+
+#[test]
 fn base32_topics_become_exact_hex_without_forwarding_any_discovery_inputs() {
     for topic in [
         "AERUKZ4JAERUKZ4JAERUKZ4JAERUKZ4J",
@@ -141,7 +191,12 @@ fn malformed_topics_and_query_structure_always_reject_the_magnet() {
         "&xt=urn:btih:AERUKZ4JAERUKZ4JAERUKZ4JAERUKZ4J",
         "&xt=%",
         "&tr=http://a.invalid/#fragment",
-        "&&",
+        "&&xt=URN:BTIH:0123456789012345678901234567890123456789&&",
+        "&&xt=URN:BTMH:1320bad",
+        "&&xt=urn:btih:bad%26xt=urn:btmh:1220",
+        "&&xt=&&",
+        "&&=bad&&",
+        "&&tr&&",
         "&=bad",
         "&tr",
     ] {
@@ -151,6 +206,7 @@ fn malformed_topics_and_query_structure_always_reject_the_magnet() {
         );
     }
     for uri in [
+        "magnet:?&&&",
         "magnet:?ws=http://a.invalid",
         "magnet:?xt=",
         "magnet:?xt=urn:btih:0000000000000000000000000000000000000000",

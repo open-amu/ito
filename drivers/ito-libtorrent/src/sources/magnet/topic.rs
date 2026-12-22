@@ -5,10 +5,13 @@ use core::fmt::Write;
 use ito_lt_sys::validate_topics;
 use ito_ports::sources::SourceError;
 
-pub(super) fn append(topics: &mut String, exact: &str) -> Result<(), SourceError> {
+pub(super) fn append(topics: &mut String, mut exact: String) -> Result<(), SourceError> {
     if exact.contains('&') {
         return Err(SourceError::Invalid);
     }
+    // All supported URNs and digest alphabets are ASCII case-insensitive.
+    // Fold only the decoded topic, leaving endpoint credentials untouched.
+    exact.make_ascii_lowercase();
     if topics.len() > "magnet:?".len() {
         topics.push('&');
     }
@@ -21,8 +24,8 @@ pub(super) fn append(topics: &mut String, exact: &str) -> Result<(), SourceError
         for group in groups {
             let mut bits = 0_u64;
             for byte in group {
-                let digit = match byte.to_ascii_uppercase() {
-                    value @ b'A'..=b'Z' => value - b'A',
+                let digit = match *byte {
+                    value @ b'a'..=b'z' => value - b'a',
                     value @ b'2'..=b'7' => value - b'2' + 26,
                     _ => return Err(SourceError::Invalid),
                 };
@@ -31,7 +34,7 @@ pub(super) fn append(topics: &mut String, exact: &str) -> Result<(), SourceError
             write!(topics, "{bits:010x}").map_err(|_| SourceError::Invalid)?;
         }
     } else {
-        topics.push_str(exact);
+        topics.push_str(&exact);
     }
     if !validate_topics(topics) {
         return Err(SourceError::Invalid);
