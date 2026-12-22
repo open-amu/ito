@@ -13,7 +13,7 @@ mod sharing;
 mod statistics;
 pub use ingest::PieceState;
 pub use observation::Observation;
-pub(super) use retirement::Retirement;
+pub(super) use retirement::{Retirement, Sealed};
 pub(super) use selection::{Change, Step};
 
 use super::{DriverError, Libtorrent, Result, failure};
@@ -61,7 +61,9 @@ impl<W: ManagedWrite> Live<W> {
 
     pub(super) fn pause(&mut self, paused: bool) -> Result<()> {
         if paused {
-            self.withdraw_transport()?;
+            // An unconfirmed gateway deletion bars another route. The
+            // local pause still needs every native and discovery fence.
+            self.withdraw_local()?;
             self.revoke_sharing()?;
         }
         self.cancel_reads()?;

@@ -113,7 +113,7 @@ impl<W: ManagedWrite> Owner<W> {
         };
         let action = command.action();
         let result = match &mut command {
-            Queued::Stop(_, pins) => match self.lifetime.stop(action.binding) {
+            Queued::Stop(_, pins) => match self.lifetime.stop_writes(action.binding) {
                 Err(DriverError::Pending) => Ok(Step::Wait),
                 result => {
                     let receipt = match pins.and(result) {

@@ -24,13 +24,34 @@ enum Phase {
     #[default]
     Closed,
     Bound(Bound),
-    Releasing(NatPmp),
-    CleanupFailed,
+    Releasing(NatPmp, Result<()>),
+    Inhibited(Result<GatewayReceipt>),
+}
+
+/// Closing the local sockets cannot prove that a router has removed
+/// an external port. Only a local pause or writer drain can use either.
+#[derive(Clone, Copy)]
+pub(super) enum GatewayReceipt {
+    Cleared,
+    Unconfirmed,
+}
+
+impl GatewayReceipt {
+    pub(super) fn confirm(self) -> Result<()> {
+        match self {
+            Self::Cleared => Ok(()),
+            Self::Unconfirmed => Err(DriverError::Native),
+        }
+    }
 }
 
 impl Listener {
     pub(super) fn is_closed(&self) -> bool {
         matches!(self.0, Phase::Closed)
+    }
+
+    pub(super) fn inhibited(&self) -> bool {
+        matches!(self.0, Phase::Inhibited(_))
     }
 
     /// Only after physical readback. This joins the group if authorized,
@@ -86,31 +107,45 @@ impl Listener {
     /// Stop multicast immediately, even if a previous request might have
     /// installed an external mapping. Continue polling until deletion.
     pub(super) fn revoke(&mut self, now: Instant) -> Result<()> {
+        self.retire(now)?.confirm()
+    }
+
+    pub(super) fn retire(&mut self, now: Instant) -> Result<GatewayReceipt> {
         let (mut gateway, closed) = match std::mem::take(&mut self.0) {
-            Phase::Closed => return Ok(()),
-            Phase::CleanupFailed => {
-                self.0 = Phase::CleanupFailed;
-                return Err(DriverError::Native);
+            Phase::Closed => return Ok(GatewayReceipt::Cleared),
+            Phase::Inhibited(receipt) => {
+                self.0 = Phase::Inhibited(receipt);
+                return receipt;
             }
-            Phase::Releasing(gateway) => (gateway, Ok(())),
+            Phase::Releasing(gateway, closed) => (gateway, closed),
             Phase::Bound(bound) => {
                 let (gateway, closed) = bound.retire();
                 let Some(gateway) = gateway else {
-                    return closed;
+                    return self.finish(closed, GatewayReceipt::Cleared);
                 };
                 (gateway, closed)
             }
         };
         match gateway.revoke(now) {
-            MappingStatus::Released | MappingStatus::Failed => closed,
+            MappingStatus::Released | MappingStatus::Failed => {
+                self.finish(closed, GatewayReceipt::Cleared)
+            }
             MappingStatus::Releasing => {
-                self.0 = Phase::Releasing(gateway);
+                self.0 = Phase::Releasing(gateway, closed);
                 Err(DriverError::Pending)
             }
-            MappingStatus::CleanupFailed | MappingStatus::Pending | MappingStatus::Active(_) => {
-                self.0 = Phase::CleanupFailed;
-                Err(DriverError::Native)
+            MappingStatus::CleanupFailed => self.finish(closed, GatewayReceipt::Unconfirmed),
+            MappingStatus::Pending | MappingStatus::Active(_) => {
+                self.finish(Err(DriverError::Native), GatewayReceipt::Unconfirmed)
             }
         }
+    }
+
+    fn finish(&mut self, local: Result<()>, gateway: GatewayReceipt) -> Result<GatewayReceipt> {
+        let receipt = local.map(|()| gateway);
+        if !matches!(receipt, Ok(GatewayReceipt::Cleared)) {
+            self.0 = Phase::Inhibited(receipt);
+        }
+        receipt
     }
 }

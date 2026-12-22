@@ -5,7 +5,7 @@ use super::{
     Live, ManagedWrite, Mode, NetworkAction, NetworkCapability, NetworkSettings, Result,
     TrackerPolicy, Transport,
 };
-use crate::backend::ListenerConfig;
+use crate::backend::{ListenerConfig, listener::GatewayReceipt};
 
 impl<W: ManagedWrite> Live<W> {
     // Lease renewal and withdrawal must progress without UI polling.
@@ -28,7 +28,7 @@ impl<W: ManagedWrite> Live<W> {
     }
 
     pub(super) fn can_open_transport(&mut self) -> bool {
-        self.discovery.available() && self.native.paused() == Ok(false)
+        !self.ingress.inhibited() && self.discovery.available() && self.native.paused() == Ok(false)
     }
 
     pub(super) fn install(
@@ -84,7 +84,11 @@ impl<W: ManagedWrite> Live<W> {
     }
 
     pub(in crate::backend) fn withdraw_transport(&mut self) -> Result<()> {
-        let stopped = self.discovery.stop().and(self.ingress.revoke());
+        self.withdraw_local()?.confirm()
+    }
+
+    pub(in crate::backend::transfer) fn withdraw_local(&mut self) -> Result<GatewayReceipt> {
+        let stopped = self.discovery.stop().and(self.ingress.retire());
         self.proxy = None;
         if self.route.inhibit() {
             self.native.configure_transport(Transport::CLOSED)?;

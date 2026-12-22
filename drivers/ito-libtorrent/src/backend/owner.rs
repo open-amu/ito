@@ -5,7 +5,7 @@ use super::{
     DriverError, Result,
     attachment::Attachment,
     delivery::{Registration, reject},
-    transfer::{Live, Retirement},
+    transfer::{Live, Retirement, Sealed},
 };
 use ito_domain::{Binding, BindingId, CreateAttempt, Download};
 use ito_ports::{delivery::CreateEvidence, files::ManagedWrite};
@@ -149,7 +149,15 @@ impl<W: ManagedWrite> Lifetime<W> {
         }
     }
 
-    pub(super) fn stop(&mut self, binding: Binding) -> Result<usize> {
+    pub(super) fn stop(&mut self, binding: Binding) -> Result<()> {
+        self.seal(binding)?.confirm()
+    }
+
+    pub(super) fn stop_writes(&mut self, binding: Binding) -> Result<usize> {
+        Ok(self.seal(binding)?.writers)
+    }
+
+    fn seal(&mut self, binding: Binding) -> Result<Sealed> {
         let evidence = CreateEvidence::Bound(binding);
         if self.owns(binding) {
             let retired = Stage::Retired(evidence, Err(DriverError::Native));
@@ -165,7 +173,7 @@ impl<W: ManagedWrite> Lifetime<W> {
             return Err(DriverError::Unauthorized);
         }
         let result = retirement.poll().ok_or(DriverError::Pending)?;
-        self.0 = Stage::Retired(evidence, result.map(|_| ()));
+        self.0 = Stage::Retired(evidence, result.and_then(Sealed::confirm));
         result
     }
 
@@ -173,8 +181,8 @@ impl<W: ManagedWrite> Lifetime<W> {
         match self.0 {
             Stage::Registered(registration) => registration.close(),
             Stage::Retired(_, result) => result,
-            Stage::Bound(_, live) => live.retire().finish().map(|_| ()),
-            Stage::Retiring(_, retirement) => retirement.finish().map(|_| ()),
+            Stage::Bound(_, live) => live.retire().finish(),
+            Stage::Retiring(_, retirement) => retirement.finish(),
         }
     }
 }

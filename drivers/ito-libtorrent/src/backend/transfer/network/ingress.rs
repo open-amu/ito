@@ -4,7 +4,10 @@
 use super::{
     Libtorrent, ManagedWrite, Mode, NetworkAction, NetworkCapabilities, NetworkCapability, Result,
 };
-use crate::backend::{DriverError, ListenerConfig, listener::Listener};
+use crate::backend::{
+    DriverError, ListenerConfig,
+    listener::{GatewayReceipt, Listener},
+};
 use ito_domain::SourcePrivacy;
 use ito_lt_sys::ListenerPolicy;
 use std::{net::SocketAddrV4, num::NonZeroU16, time::Instant};
@@ -148,11 +151,19 @@ impl Ingress {
         self.resources.discover(topic)
     }
 
-    pub(in crate::backend::transfer) fn revoke(&mut self) -> Result<()> {
+    pub(super) fn inhibited(&self) -> bool {
+        self.resources.inhibited()
+    }
+
+    pub(super) fn revoke(&mut self) -> Result<()> {
+        self.retire()?.confirm()
+    }
+
+    pub(in crate::backend::transfer) fn retire(&mut self) -> Result<GatewayReceipt> {
         self.granted = None;
         self.port = None;
         let now = Instant::now();
-        let result = self.resources.revoke(now);
+        let result = self.resources.retire(now);
         self.next = matches!(result, Err(DriverError::Pending)).then_some(now);
         result
     }

@@ -2,55 +2,77 @@
 //! result and a possible gateway deletion, never a handle capable of writing.
 
 use super::{DriverError, Live, ManagedWrite, Result, network::Ingress};
+use crate::backend::listener::GatewayReceipt;
 use std::{thread, time::Duration};
 
 pub(in crate::backend) struct Retirement {
-    cleanup: Option<Box<Ingress>>,
+    cleanup: Cleanup,
     result: Result<usize>,
+}
+
+enum Cleanup {
+    Waiting(Box<Ingress>),
+    Done(Result<GatewayReceipt>),
+}
+
+/// A user removal needs the exact sealed writer count. Joining the
+/// owner or claiming clean shutdown additionally needs gateway proof.
+#[derive(Clone, Copy)]
+pub(in crate::backend) struct Sealed {
+    pub(in crate::backend) writers: usize,
+    gateway: GatewayReceipt,
+}
+
+impl Sealed {
+    pub(in crate::backend) fn confirm(self) -> Result<()> {
+        self.gateway.confirm()
+    }
 }
 
 impl<W: ManagedWrite> Live<W> {
     pub(in crate::backend) fn retire(mut self) -> Retirement {
         let stopped = self.discovery.stop();
-        let cleanup = self.ingress.revoke();
+        let cleanup = self.ingress.retire();
         let joined = self.native.close().map_err(DriverError::from);
         let closed = self.disk.close().map_err(DriverError::Storage);
         let result = stopped.and(joined).and(closed).map(|_| self.lifetimes);
-        match cleanup {
-            Err(DriverError::Pending) => Retirement {
-                cleanup: Some(Box::new(self.ingress)),
-                result,
-            },
-            other => Retirement::complete(other.and(result)),
-        }
+        let cleanup = match cleanup {
+            Err(DriverError::Pending) => Cleanup::Waiting(Box::new(self.ingress)),
+            other => Cleanup::Done(other),
+        };
+        Retirement { cleanup, result }
     }
 }
 
 impl Retirement {
     pub(in crate::backend) fn complete(result: Result<usize>) -> Self {
         Self {
-            cleanup: None,
+            cleanup: Cleanup::Done(Ok(GatewayReceipt::Cleared)),
             result,
         }
     }
 
-    pub(in crate::backend) fn poll(&mut self) -> Option<Result<usize>> {
-        if let Some(network) = self.cleanup.as_mut() {
-            match network.revoke() {
+    pub(in crate::backend) fn poll(&mut self) -> Option<Result<Sealed>> {
+        let receipt = match &mut self.cleanup {
+            Cleanup::Waiting(network) => match network.retire() {
                 Err(DriverError::Pending) => return None,
-                outcome => self.result = outcome.and(self.result),
-            }
-            self.cleanup = None;
-        }
-        Some(self.result)
+                outcome => outcome,
+            },
+            Cleanup::Done(receipt) => *receipt,
+        };
+        self.cleanup = Cleanup::Done(receipt);
+        Some(
+            self.result
+                .and_then(|writers| receipt.map(|gateway| Sealed { writers, gateway })),
+        )
     }
 
     // Only when joining an owner whose queue has closed. The gateway's
     // bounded deletion schedule still applies to both mappings in order.
-    pub(in crate::backend) fn finish(mut self) -> Result<usize> {
+    pub(in crate::backend) fn finish(mut self) -> Result<()> {
         loop {
             if let Some(result) = self.poll() {
-                return result;
+                return result?.confirm();
             }
             thread::sleep(Duration::from_millis(10));
         }
