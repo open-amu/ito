@@ -50,3 +50,8 @@ set_tests_properties(segmented_contract PROPERTIES TIMEOUT 180)
 
 # Built explicitly by the opt-in network check, outside the contract suite.
 add_subdirectory(throughput EXCLUDE_FROM_ALL)
+
+# Same disk and work queue as the production driver, without session or peer I/O.
+add_executable(probe_contention EXCLUDE_FROM_ALL contention/main.cpp)
+target_include_directories(probe_contention PRIVATE ../tests/native)
+target_link_libraries(probe_contention PRIVATE ito_lt torrent-rasterbar)

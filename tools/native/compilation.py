@@ -97,7 +97,7 @@ def audit(build: Path, sanitizer: str, messages: list[dict]) -> None:
         "tests/native/disk.cpp", "tests/native/torrent.cpp", "vendor/libtorrent/src/version.cpp",
         "vendor/libtorrent/src/pe_crypto.cpp", peer_source.GENERATED,
         "vendor/libtorrent/deps/try_signal/try_signal.cpp",
-        "probe/fixture/seed.cpp", "probe/client/main.cpp", "probe/client/segment.cpp",
+        "probe/contention/main.cpp", "probe/fixture/seed.cpp", "probe/client/main.cpp", "probe/client/segment.cpp",
         "probe/disk/interface.cpp",
         "probe/disk/recovery.cpp", "probe/disk/recheck.cpp",
         "probe/fixture/address.cpp", "probe/fixture/scale.cpp", "probe/disk/tests/main.cpp",
