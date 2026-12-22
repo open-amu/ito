@@ -25,7 +25,7 @@ use ito_ports::{
     delivery::{DeliverySnapshot, DeliveryStore},
     network::{
         NetworkAction, NetworkConnections, NetworkPlan, NetworkReadback, NetworkSessionStore,
-        NetworkStatus, NetworkStore, SessionPlan,
+        NetworkStatus, NetworkStore, OtherBindings, SessionPlan,
     },
     store::CommitPlan,
 };

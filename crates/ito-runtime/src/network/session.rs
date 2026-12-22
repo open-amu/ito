@@ -13,8 +13,8 @@ use ito_engine::{
 };
 use ito_ports::{
     network::{
-        NetworkAction, NetworkDriver, NetworkInspection, NetworkReadback, NetworkSessionSnapshot,
-        NetworkSessionStore, NetworkStatus, SessionPlan,
+        NetworkAction, NetworkDriver, NetworkInspection, NetworkPhase, NetworkReadback,
+        NetworkSessionSnapshot, NetworkSessionStore, NetworkStatus, SessionPlan,
     },
     session::DriverResolver,
     store::StoreFailure,
@@ -155,6 +155,11 @@ impl<S: NetworkSessionStore, R: DriverResolver<Driver: NetworkDriver> + ?Sized> 
         action: &NetworkAction,
     ) -> Result<(), WorkerError> {
         let snapshot = self.current(expected, action)?;
+        // Invalidation preserves the action for inspection. The sequence
+        // alone cannot prove the sender still owns the pending assignment.
+        if snapshot.status.latest.as_ref().map(|row| row.phase) != Some(NetworkPhase::Pending) {
+            return Err(StoreFailure::StalePlan.into());
+        }
         self.check_activation(&snapshot, action)?;
         driver.apply_network(action);
         Ok(())

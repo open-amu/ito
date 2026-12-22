@@ -5,7 +5,7 @@ use super::read;
 use crate::{Result, StoreError, network::record};
 use ito_domain::Binding;
 use ito_ports::{
-    network::{NetworkSequence, NetworkStatus},
+    network::{NetworkSequence, NetworkStatus, OtherBindings},
     store::History,
 };
 use rusqlite::Connection;
@@ -30,7 +30,11 @@ pub(super) fn current(db: &Connection, history: History) -> Result<NetworkStatus
     Ok(NetworkStatus {
         latest: None,
         settled,
-        peers_confirmed: settled,
+        other_bindings: if settled {
+            OtherBindings::Confirmed
+        } else {
+            OtherBindings::Waiting
+        },
         published,
         last_issued,
     })
@@ -40,9 +44,22 @@ pub(super) fn load(db: &Connection, history: History, binding: Binding) -> Resul
     let mut status = current(db, history)?;
     status.latest = read::pair(db, history, binding)?.map(|pair| pair.latest);
     if !status.settled {
-        status.peers_confirmed = !db
-            .prepare_cached("SELECT 1 FROM network_waiting WHERE binding_id!=?1")?
-            .exists([binding.id.get()])?;
+        // No rows means every *other* binding is confirmed. A missing
+        // assignment contributes zero, and explicit loss wins over any
+        // number of newly joined or changing participants.
+        let lost: Option<bool> = db
+            .prepare_cached(
+                "SELECT max(n.phase IS 'unverified') FROM network_waiting w
+                 LEFT JOIN network_sessions n ON n.binding_id=w.binding_id
+                   AND n.store_epoch=w.store_epoch AND n.slot='latest'
+                 WHERE w.binding_id!=?1",
+            )?
+            .query_row([binding.id.get()], |row| row.get(0))?;
+        status.other_bindings = match lost {
+            None => OtherBindings::Confirmed,
+            Some(false) => OtherBindings::Waiting,
+            Some(true) => OtherBindings::Unverified,
+        };
     }
     Ok(status)
 }

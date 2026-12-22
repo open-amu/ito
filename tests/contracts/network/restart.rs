@@ -5,7 +5,7 @@ use super::{
     driver::{Driver, sample},
     *,
 };
-use ito_ports::network::{NetworkPhase, NetworkSessionStore, NetworkStage};
+use ito_ports::network::{NetworkPhase, NetworkSessionStore, NetworkStage, OtherBindings};
 use ito_runtime::NetworkProgress::{Ready, Restricted};
 
 #[test]
@@ -30,6 +30,13 @@ fn a_reopened_preparation_must_wait_for_its_peers_to_be_inspected_again() {
     let policy = host.network().policy().expect("same policy");
     let driver = Driver::new(&host);
     let worker = host.network().with_drivers(&driver);
+    for binding in [first, second] {
+        let before = host
+            .store
+            .network_status(host.history, binding)
+            .expect("after restart");
+        assert_eq!(before.other_bindings, OtherBindings::Unverified);
+    }
     let step = |binding| sample(&worker, &policy, binding, public);
     assert_eq!(step(first), Ok(Restricted(NetworkSettings::CLOSED)));
     assert!(driver.actions().is_empty());
@@ -38,6 +45,7 @@ fn a_reopened_preparation_must_wait_for_its_peers_to_be_inspected_again() {
         .network_status(host.history, second)
         .expect("other writer");
     assert!(!stale.settled);
+    assert_eq!(stale.other_bindings, OtherBindings::Confirmed);
     assert_eq!(stale.last_issued, Some(old[1].sequence));
     let unverified = stale.latest.expect("preserved assignment");
     assert_eq!(unverified.phase, NetworkPhase::Unverified);

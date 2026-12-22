@@ -10,7 +10,7 @@ use ito_engine::{
 use ito_ports::{
     network::{
         NetworkAction, NetworkDriver, NetworkInspection, NetworkPhase, NetworkSessionSnapshot,
-        NetworkSessionStore, NetworkStage, NetworkStatus, SessionPlan,
+        NetworkSessionStore, NetworkStage, NetworkStatus, OtherBindings, SessionPlan,
     },
     session::DriverResolver,
     store::StoreFailure,
@@ -22,9 +22,9 @@ pub(super) enum Check {
 }
 
 impl<S: NetworkSessionStore, R: DriverResolver<Driver: NetworkDriver> + ?Sized> Network<'_, S, R> {
-    // Issuance makes the local binding pending. Only its own missing
-    // reply may be ignored. Once published, a subsequent activation may
-    // legitimately make another binding pending again.
+    // The transaction already checked every participant. Ordinary changes
+    // delay publication and future grants. Only an explicit loss of proof
+    // can interrupt this activation before it crosses the publication mark.
     pub(super) fn check_activation(
         &self,
         snapshot: &NetworkSessionSnapshot,
@@ -32,7 +32,7 @@ impl<S: NetworkSessionStore, R: DriverResolver<Driver: NetworkDriver> + ?Sized> 
     ) -> Result<(), WorkerError> {
         let status = &snapshot.status;
         if matches!(action.stage, NetworkStage::Activate(_))
-            && !status.peers_confirmed
+            && status.other_bindings == OtherBindings::Unverified
             && status.published < Some(action.sequence)
         {
             let record = status.latest.as_ref().ok_or(StoreFailure::StalePlan)?;

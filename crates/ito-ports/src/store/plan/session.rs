@@ -9,7 +9,7 @@ use crate::{
     delivery::DeliverySnapshot,
     network::{
         NetworkAction, NetworkInspection, NetworkPhase, NetworkRecord, NetworkSequence,
-        NetworkStage, NetworkStatus,
+        NetworkStage, NetworkStatus, OtherBindings,
     },
     store::History,
 };
@@ -70,7 +70,9 @@ impl CommitPlan<NetworkRecord, SessionGuard> {
                         && self.write.settled == status.settled
                         && match action.stage {
                             NetworkStage::Prepare(_) => true,
-                            NetworkStage::Activate(_) => status.peers_confirmed,
+                            NetworkStage::Activate(_) => {
+                                status.other_bindings == OtherBindings::Confirmed
+                            }
                         }
                 }
                 // The writer recomputes publication in this transaction.

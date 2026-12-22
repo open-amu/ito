@@ -10,7 +10,8 @@ use ito_domain::DomainError;
 
 impl CommitPlan<NetworkRecord, SessionGuard> {
     /// Upgrade an already published preparation with a new durable send right.
-    /// Concurrent changes to the group invalidate this plan before dispatch.
+    /// The full group must still satisfy the barrier at commit. Later
+    /// membership changes gate publication and the next activation.
     pub fn activate(
         facts: &DeliverySnapshot,
         status: &NetworkStatus,

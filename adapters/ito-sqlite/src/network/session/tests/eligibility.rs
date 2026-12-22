@@ -52,8 +52,8 @@ fn a_quarantine_blocks_the_peer_even_if_the_prepared_range_was_empty() -> Result
     assert_eq!(first.settings(), NetworkSettings::CLOSED);
     let blocked = status(&store, b);
     assert!(!blocked.settled);
-    assert!(!blocked.peers_confirmed);
-    assert!(status(&store, a).peers_confirmed);
+    assert_eq!(blocked.other_bindings, OtherBindings::Waiting);
+    assert_eq!(status(&store, a).other_bindings, OtherBindings::Confirmed);
     assert_eq!(store.commit_session(&stale), Err(StoreFailure::StalePlan));
 
     let withdraw = SessionPlan::issue(
@@ -74,7 +74,7 @@ fn a_quarantine_blocks_the_peer_even_if_the_prepared_range_was_empty() -> Result
     store
         .commit_session(&confirm(&store, &withdraw.next().action))
         .expect("closed");
-    assert!(status(&store, b).peers_confirmed);
+    assert_eq!(status(&store, b).other_bindings, OtherBindings::Confirmed);
     activate(&store, &other);
     Ok(())
 }
@@ -97,9 +97,10 @@ fn pause_freeze_claim_and_create_identity_are_checked_for_every_participant() ->
         assert_eq!(db.execute(change, [])?, 1);
         let blocked = frontier::load(&db, original(), other.binding)?;
         assert!(!blocked.settled, "{change}");
-        assert!(!blocked.peers_confirmed, "{change}");
-        assert!(
-            frontier::load(&db, original(), first.binding)?.peers_confirmed,
+        assert_eq!(blocked.other_bindings, OtherBindings::Waiting, "{change}");
+        assert_eq!(
+            frontier::load(&db, original(), first.binding)?.other_bindings,
+            OtherBindings::Confirmed,
             "{change}"
         );
         db.execute_batch("ROLLBACK TO loss; RELEASE loss")?;

@@ -5,7 +5,8 @@ mod activation;
 
 use super::*;
 use ito_ports::network::{
-    NetworkInspection, NetworkPhase, NetworkReadback, NetworkSequence, NetworkStatus, SessionPlan,
+    NetworkInspection, NetworkPhase, NetworkReadback, NetworkSequence, NetworkStatus,
+    OtherBindings, SessionPlan,
 };
 
 fn empty() -> NetworkStatus {
@@ -14,7 +15,7 @@ fn empty() -> NetworkStatus {
         published: None,
         last_issued: None,
         settled: false,
-        peers_confirmed: true,
+        other_bindings: OtherBindings::Confirmed,
     }
 }
 

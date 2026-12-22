@@ -72,7 +72,7 @@ fn backup_activation_drops_every_send_right_and_begins_a_fresh_counter() -> Resu
             published: None,
             last_issued: None,
             settled: false,
-            peers_confirmed: false,
+            other_bindings: OtherBindings::Waiting,
         }
     );
     // Only a new, fully closed assignment is admissible during recovery.
@@ -175,7 +175,10 @@ fn only_the_last_proven_stop_can_release_a_stale_network_obligation() -> Result<
     store.close()?;
     let reopened = SqliteStore::open(&path, existing(original()), FixedClock)?;
     assert!(!status(&reopened, b).settled);
-    assert!(status(&reopened, b).peers_confirmed);
+    assert_eq!(
+        status(&reopened, b).other_bindings,
+        OtherBindings::Confirmed
+    );
     reopened
         .commit_session(&confirm(&reopened, &current))
         .expect("reinspect B");

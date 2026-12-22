@@ -6,6 +6,7 @@ mod readback;
 mod session;
 mod stage;
 
+pub use barrier::OtherBindings;
 pub use stage::NetworkStage;
 
 pub use readback::{NetworkConnections, NetworkDriver, NetworkInspection, NetworkReadback};

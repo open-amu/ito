@@ -51,7 +51,7 @@ fn a_second_send_under_the_same_version_waits_for_the_last_participant() -> Resu
     let restarted = status(&store, a);
     assert_eq!(restarted.published, partial.published);
     assert_eq!(restarted.last_issued, partial.last_issued);
-    assert!(!restarted.peers_confirmed);
+    assert_eq!(restarted.other_bindings, OtherBindings::Unverified);
     assert_eq!(restarted.published_settings(), NetworkSettings::CLOSED);
     let latest = restarted.latest.expect("issued before restart");
     assert_eq!(latest.phase, NetworkPhase::Unverified);
@@ -67,7 +67,7 @@ fn a_second_send_under_the_same_version_waits_for_the_last_participant() -> Resu
         .commit_session(&confirm(&store, &third))
         .expect("latest reply");
     assert!(!status(&store, a).settled);
-    assert!(status(&store, b).peers_confirmed);
+    assert_eq!(status(&store, b).other_bindings, OtherBindings::Confirmed);
     store
         .commit_session(&confirm(&store, &second))
         .expect("reinspect B");

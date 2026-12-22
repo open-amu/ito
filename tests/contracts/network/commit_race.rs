@@ -1,6 +1,11 @@
 //! Committing an activation makes its own row pending. A second writer
 //! losing proof in that gap must still prevent the physical send.
 
+#[path = "commit_race/changes.rs"]
+mod changes;
+#[path = "commit_race/proof.rs"]
+mod proof;
+
 use super::{
     driver::{Driver, sample},
     *,
@@ -10,7 +15,7 @@ use ito_ports::{
     delivery::{CreateEvidence, DeliverySnapshot, DeliveryStore},
     network::{
         NetworkAction, NetworkPhase, NetworkPlan, NetworkSessionSnapshot, NetworkSessionStore,
-        NetworkStage, NetworkStatus, NetworkStore, SessionPlan,
+        NetworkStage, NetworkStatus, NetworkStore, OtherBindings, SessionPlan,
     },
     store::{CommitPlan, History},
 };
@@ -43,9 +48,9 @@ fn losing_another_confirmation_after_activation_commits_blocks_the_physical_send
     );
     driver::prepare_closed(&worker, &open, second, public);
     let prepared = driver.actions();
-    let race = RevokeAfterCommit {
+    let race = AfterCommit {
         store: &host.store,
-        other: second,
+        on_activation: &|| invalidate(&host.store, host.history, second),
     };
     let worker = Network::new(&race, host.history, &host.scheduler).with_drivers(&driver);
     let target = worker.prepare(&open, first).expect("fresh target");
@@ -59,7 +64,7 @@ fn losing_another_confirmation_after_activation_commits_blocks_the_physical_send
         .store
         .network_status(host.history, first)
         .expect("activation");
-    assert!(!status.peers_confirmed);
+    assert_eq!(status.other_bindings, OtherBindings::Unverified);
     let committed = status.latest.expect("send consumed");
     assert_eq!(committed.phase, NetworkPhase::Pending);
     assert_eq!(
@@ -102,7 +107,7 @@ fn losing_a_peer_during_the_physical_call_inhibits_the_unsafely_widened_writer()
         .network_status(host.history, first)
         .expect("not published");
     assert!(!status.settled);
-    assert!(!status.peers_confirmed);
+    assert_eq!(status.other_bindings, OtherBindings::Unverified);
     assert!(status.published < status.last_issued);
     let inhibited = status.latest.expect("lost proof");
     assert_eq!(inhibited.phase, NetworkPhase::Pending);
@@ -116,25 +121,26 @@ fn losing_a_peer_during_the_physical_call_inhibits_the_unsafely_widened_writer()
         .network_status(host.history, second)
         .expect("still blocked");
     assert!(!after.settled);
-    assert!(!after.peers_confirmed);
+    assert_eq!(after.other_bindings, OtherBindings::Waiting);
     assert_eq!(driver.actions().len(), 3);
     assert_eq!(host.scheduler.usage(), Ok(Capacity::default()));
     host.close();
 }
 
-struct RevokeAfterCommit<'a> {
+struct AfterCommit<'a> {
     store: &'a SqliteStore,
-    other: Binding,
+    on_activation: &'a dyn Fn(),
 }
 
-impl NetworkSessionStore for RevokeAfterCommit<'_> {
+impl NetworkSessionStore for AfterCommit<'_> {
     fn commit_session(&self, plan: &SessionPlan) -> Result<(), StoreFailure> {
         self.store.commit_session(plan)?;
         let record = plan.next();
-        assert_eq!(record.phase, NetworkPhase::Pending);
-        assert!(matches!(record.action.stage, NetworkStage::Activate(_)));
-        assert_ne!(record.action.binding, self.other);
-        invalidate(self.store, record.action.history, self.other);
+        if record.phase == NetworkPhase::Pending
+            && matches!(record.action.stage, NetworkStage::Activate(_))
+        {
+            (self.on_activation)();
+        }
         Ok(())
     }
 
@@ -163,7 +169,7 @@ impl NetworkSessionStore for RevokeAfterCommit<'_> {
     }
 }
 
-impl NetworkStore for RevokeAfterCommit<'_> {
+impl NetworkStore for AfterCommit<'_> {
     fn network_policy(&self, history: History) -> Result<NetworkPolicy, StoreFailure> {
         self.store.network_policy(history)
     }
@@ -177,7 +183,7 @@ impl NetworkStore for RevokeAfterCommit<'_> {
     }
 }
 
-impl DeliveryStore for RevokeAfterCommit<'_> {
+impl DeliveryStore for AfterCommit<'_> {
     type Ticket = <SqliteStore as DeliveryStore>::Ticket;
 
     fn delivery_snapshot(

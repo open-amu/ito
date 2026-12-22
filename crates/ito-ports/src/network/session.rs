@@ -1,7 +1,7 @@
 //! A policy version can cover several changes in source evidence. Order
 //! actual sends separately so a late reply cannot reopen an older route.
 
-use super::{NetworkStage, NetworkStore};
+use super::{NetworkStage, NetworkStore, OtherBindings};
 use crate::{
     delivery::{DeliverySnapshot, DeliveryStore},
     store::{Claim, CommitPlan, History, StoreFailure},
@@ -105,9 +105,8 @@ pub struct NetworkStatus {
     pub last_issued: Option<NetworkSequence>,
     /// All current participants have acknowledged this profile version.
     pub settled: bool,
-    /// All other active bindings remain verified. During activation the
-    /// current binding itself temporarily owes the next readback.
-    pub peers_confirmed: bool,
+    /// Excludes this binding, which owes a readback after each new send.
+    pub other_bindings: OtherBindings,
 }
 
 /// One storage read, including the authority that can invalidate this assignment.

@@ -9,7 +9,7 @@ fn published(action: NetworkAction) -> NetworkStatus {
         published: Some(action.sequence),
         last_issued: Some(action.sequence),
         settled: true,
-        peers_confirmed: true,
+        other_bindings: OtherBindings::Confirmed,
         latest: Some(ito_ports::network::NetworkRecord {
             action,
             phase: NetworkPhase::Confirmed,
@@ -44,8 +44,10 @@ fn activation_requires_both_a_fresh_readback_and_a_complete_group_at_commit() {
     let mut unpublished = status.clone();
     unpublished.published = None;
     let mut lost_peer = status.clone();
-    lost_peer.peers_confirmed = false;
-    for other in [incomplete, changed, unpublished, lost_peer] {
+    lost_peer.other_bindings = OtherBindings::Unverified;
+    let mut joined = status.clone();
+    joined.other_bindings = OtherBindings::Waiting;
+    for other in [incomplete, changed, unpublished, lost_peer, joined] {
         assert!(SessionPlan::activate(&view, &other, &reply).is_err());
         assert!(!plan.matches(history(), &policy(), &view, &other));
         assert_eq!(

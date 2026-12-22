@@ -1,7 +1,7 @@
 //! The driver receives exactly one absolute setting per sequence. The
 //! policy decision describes the destination, never a shortcut to install it.
 
-use super::{NetworkAction, NetworkPhase, NetworkSequence, NetworkStatus};
+use super::{NetworkAction, NetworkPhase, NetworkSequence, NetworkStatus, OtherBindings};
 use ito_domain::NetworkSettings;
 
 /// Physical authority for a single send, independent of the observation phase.
@@ -37,7 +37,7 @@ impl NetworkStatus {
     /// alone never authorizes a driver call or proves a session still exists.
     pub fn covers(&self, action: &NetworkAction) -> bool {
         self.settled
-            && self.peers_confirmed
+            && self.other_bindings == OtherBindings::Confirmed
             && self.published == self.last_issued
             && self.published >= Some(action.sequence)
             && self.latest.as_ref().is_some_and(|record| {

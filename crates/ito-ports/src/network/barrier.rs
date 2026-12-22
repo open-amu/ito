@@ -10,6 +10,20 @@ use ito_domain::{
     SourcePrivacy,
 };
 
+/// Status of the other active bindings in this history. Only a fully
+/// confirmed group permits committing a new activation.
+#[derive(Clone, Copy, Debug, Eq, PartialEq)]
+pub enum OtherBindings {
+    /// Every other participant is current, or there are no others.
+    Confirmed,
+    /// New membership or a changed assignment must still be verified.
+    /// It does not cancel an activation that already won its transaction.
+    Waiting,
+    /// At least one active binding has explicitly lost its physical proof.
+    /// This takes precedence over ordinary changes to the group.
+    Unverified,
+}
+
 impl NetworkStatus {
     pub(crate) fn next_sequence(&self) -> Result<NetworkSequence, DomainError> {
         self.last_issued
