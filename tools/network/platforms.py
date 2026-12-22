@@ -18,6 +18,8 @@ TARGETS = {
     "aarch64-linux-android": "linux",
 }
 LIBRARIES = {"ito_credentials", "ito_tracker", "rustls", "rustls_platform_verifier", "ring"}
+# The macOS NDK uses this directory on both Apple Silicon and Intel.
+ANDROID_TOOLS = {"darwin": "darwin-x86_64", "linux": "linux-x86_64"}
 
 
 def cargo(command, target, *extra):
@@ -48,7 +50,7 @@ def archive_sizes(messages, target):
 
 
 def configure_android():
-    ndk = Path(os.environ["ANDROID_NDK_HOME"]) / "toolchains/llvm/prebuilt/linux-x86_64/bin"
+    ndk = Path(os.environ["ANDROID_NDK_HOME"]) / "toolchains/llvm/prebuilt" / ANDROID_TOOLS[sys.platform] / "bin"
     for key, name in [("CC", "aarch64-linux-android24-clang"), ("AR", "llvm-ar")]:
         path = ndk / name
         if not path.is_file():
@@ -119,7 +121,11 @@ def check():
     parser.add_argument("--exercise", action="store_true", help="Run isolated platform tests")
     options = parser.parse_args()
     target = options.target
-    if sys.platform != TARGETS[target]:
+    # Cross-build archives locally. The emulator remains restricted to hosted Linux CI.
+    if target == "aarch64-linux-android" and not options.exercise:
+        if sys.platform not in ANDROID_TOOLS:
+            parser.error("the Android NDK build requires a Linux or macOS host")
+    elif sys.platform != TARGETS[target]:
         parser.error("use the target's native toolchain runner")
     os.chdir(ROOT)
     if target == "aarch64-linux-android":

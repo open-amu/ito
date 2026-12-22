@@ -1,12 +1,41 @@
 """A build or empty test selection cannot attest platform trust."""
 
 import json
+import os
 from pathlib import Path
 import subprocess
+import tempfile
 import unittest
 from unittest.mock import Mock, patch
 
 import platforms
+
+
+class AndroidArchiveTests(unittest.TestCase):
+    def test_each_host_uses_its_own_ndk_tools_for_the_same_arm64_target(self):
+        for host, tag in [("linux", "linux-x86_64"), ("darwin", "darwin-x86_64")]:
+            with (self.subTest(host=host), tempfile.TemporaryDirectory() as directory,
+                  patch.object(platforms.sys, "platform", host),
+                  patch.dict(os.environ, ANDROID_NDK_HOME=directory)):
+                tools = Path(directory) / "toolchains/llvm/prebuilt" / tag / "bin"
+                tools.mkdir(parents=True)
+                compiler = tools / "aarch64-linux-android24-clang"
+                compiler.touch()
+                with self.assertRaisesRegex(RuntimeError, "NDK"):
+                    platforms.configure_android()
+                (tools / "llvm-ar").touch()
+                platforms.configure_android()
+                self.assertEqual(os.environ["CC_aarch64_linux_android"], str(compiler))
+                self.assertEqual(os.environ["CARGO_TARGET_AARCH64_LINUX_ANDROID_LINKER"], str(compiler))
+                self.assertEqual(os.environ["AR_aarch64_linux_android"], str(tools / "llvm-ar"))
+
+    def test_a_macos_archive_build_never_starts_the_linux_emulator_fixture(self):
+        args = ["platforms.py", "aarch64-linux-android", "--exercise"]
+        with (patch.object(platforms.sys, "platform", "darwin"), patch.object(platforms.sys, "argv", args),
+              patch("argparse.ArgumentParser.error", side_effect=ValueError),
+              patch.object(platforms, "configure_android") as setup, self.assertRaises(ValueError)):
+            platforms.check()
+        setup.assert_not_called()
 
 
 class PlatformTrustTests(unittest.TestCase):
