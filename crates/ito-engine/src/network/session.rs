@@ -17,6 +17,9 @@ pub enum NetworkProgress {
     Pending(NetworkSettings),
     /// This writer is verified. Other live participants still owe proof.
     Restricted(NetworkSettings),
+    /// The group verified its intersections. Schedule the second stage
+    /// without delay, gathering fresh evidence for this same binding.
+    Prepared(NetworkSettings),
     /// This exact setting is covered by a completed profile-wide barrier.
     Ready(NetworkSettings),
 }
@@ -25,9 +28,10 @@ impl NetworkProgress {
     /// Maximum allowed by both the previous and requested settings until publication.
     pub fn settings(self) -> NetworkSettings {
         match self {
-            Self::Pending(settings) | Self::Restricted(settings) | Self::Ready(settings) => {
-                settings
-            }
+            Self::Pending(settings)
+            | Self::Restricted(settings)
+            | Self::Prepared(settings)
+            | Self::Ready(settings) => settings,
         }
     }
 }
@@ -67,12 +71,11 @@ pub fn progress(
     if !observed.matches(action) || record.phase != NetworkPhase::Confirmed {
         return None;
     }
-    if status.settled
-        && status.published == status.last_issued
-        && status.published >= Some(action.sequence)
-    {
-        Some(NetworkProgress::Ready(observed.actual))
-    } else {
-        Some(NetworkProgress::Restricted(status.published_settings()))
+    if !status.covers(action) {
+        return Some(NetworkProgress::Restricted(status.published_settings()));
     }
+    if action.needs_activation() {
+        return Some(NetworkProgress::Prepared(observed.actual));
+    }
+    Some(NetworkProgress::Ready(observed.actual))
 }

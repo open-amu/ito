@@ -1,14 +1,14 @@
 //! Join both slots to the same binding lifetime. The origin survives every
 //! subsequent policy change and cannot be mistaken for a new send right.
 
-use super::codec;
+use super::{codec, stage};
 use crate::{Result, StoreError, network::record, projection};
 use ito_domain::{
-    Attempt, Binding, BindingId, ControlVersion, CreateAttempt, NetworkLimits, NetworkPolicy,
-    NetworkSettings, Revision, SourcePrivacy,
+    Attempt, Binding, BindingId, ControlVersion, CreateAttempt, NetworkPolicy, NetworkSettings,
+    Revision, SourcePrivacy,
 };
 use ito_ports::{
-    network::{NetworkAction, NetworkPhase, NetworkRecord, NetworkSequence},
+    network::{NetworkAction, NetworkPhase, NetworkRecord, NetworkSequence, NetworkStage},
     store::{History, StoreEpoch},
 };
 use rusqlite::{Connection, Row, Rows, params};
@@ -30,13 +30,16 @@ fn rebuild(row: &Row<'_>, history: History, slot: &str) -> Result<NetworkRecord>
             number: Attempt::new(row.get("attempt")?).ok_or(StoreError::Corrupt)?,
         },
     };
+    let sequence = NetworkSequence::new(row.get("sequence")?).ok_or(StoreError::Corrupt)?;
+    let (stage, physical) = stage::decode(row, sequence)?;
     let action = NetworkAction {
         history: History {
             epoch: StoreEpoch::new(row.get("store_epoch")?).ok_or(StoreError::Corrupt)?,
             ..history
         },
         binding,
-        sequence: NetworkSequence::new(row.get("sequence")?).ok_or(StoreError::Corrupt)?,
+        sequence,
+        stage,
         revision: Revision::new(row.get("task_revision")?).ok_or(StoreError::Corrupt)?,
         control_version: ControlVersion::new(row.get("control_version")?)
             .ok_or(StoreError::Corrupt)?,
@@ -63,13 +66,9 @@ fn rebuild(row: &Row<'_>, history: History, slot: &str) -> Result<NetworkRecord>
         || action.control_version.get() > action.revision.get()
         || action.control_version.get() > row.get("current_control")?
         || action.revision.get() > row.get("current_revision")?
-        || effective
-            .settings()
-            .limits()
-            .map(NetworkLimits::connections)
-            != row.get::<_, Option<u32>>("session_connections")?
-        || (phase == NetworkPhase::Unverified && overlap != NetworkSettings::CLOSED)
-        || effective.settings().intersect(overlap) != overlap
+        || row.get::<_, u32>("target_mask")? != effective.settings().capabilities().bits()
+        || record::flag(row, "explicit_peers")? != effective.explicit_peer_denial().is_none()
+        || !stage::valid(&action, phase, physical, overlap)
         || !matches!(row.get_ref("decision")?, rusqlite::types::ValueRef::Blob(bytes)
             if bytes == codec::decision(&effective))
     {
@@ -91,11 +90,16 @@ fn next(rows: &mut Rows<'_>, history: History) -> Result<Option<Pair>> {
     let first = rebuild(rows.next()?.ok_or(StoreError::Corrupt)?, history, "origin")?;
     let origin = first.action;
     let action = &latest.action;
-    if first.phase != NetworkPhase::Pending
+    if origin.stage != NetworkStage::Prepare(NetworkSettings::CLOSED)
+        || first.phase != NetworkPhase::Pending
         || first.overlap != NetworkSettings::CLOSED
         || origin.history != action.history
         || origin.binding != action.binding
         || origin.sequence > action.sequence
+        || matches!(action.stage, NetworkStage::Activate(prepared) if prepared < origin.sequence
+            || (prepared == origin.sequence && (action.context != origin.context
+                || action.policy != origin.policy || action.control_version != origin.control_version
+                || latest.overlap != NetworkSettings::CLOSED)))
         || (origin.context.privacy == SourcePrivacy::Private
             && action.context.privacy != SourcePrivacy::Private)
         || origin.control_version.get() > action.control_version.get()
@@ -139,6 +143,7 @@ pub(super) fn validate(
     policy: &NetworkPolicy,
     published: Option<NetworkSequence>,
 ) -> Result<()> {
+    stage::validate_predecessors(db)?;
     let mut query = db.prepare("SELECT * FROM network_history ORDER BY binding_id,slot")?;
     let mut rows = query.query([])?;
     while let Some(pair) = next(&mut rows, history)? {
@@ -146,7 +151,10 @@ pub(super) fn validate(
         if action.history != history {
             continue;
         }
-        if action.policy.network_version() > policy.network_version()
+        if matches!(action.stage, NetworkStage::Activate(prepared) if Some(prepared) > published)
+            || (action.settings() != NetworkSettings::CLOSED
+                && Some(pair.origin.sequence) > published)
+            || action.policy.network_version() > policy.network_version()
             || (action.policy.network_version() == policy.network_version()
                 && action.policy != *policy)
             || (pair.active

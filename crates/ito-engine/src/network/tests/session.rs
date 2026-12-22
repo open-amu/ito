@@ -1,6 +1,8 @@
 //! A send must win the profile sequence. A confirmation only needs the
 //! same binding and unchanged authority, even if another writer sent first.
 
+mod activation;
+
 use super::*;
 use ito_ports::network::{
     NetworkInspection, NetworkPhase, NetworkReadback, NetworkSequence, NetworkStatus, SessionPlan,
@@ -12,6 +14,7 @@ fn empty() -> NetworkStatus {
         published: None,
         last_issued: None,
         settled: false,
+        peers_confirmed: true,
     }
 }
 
@@ -30,7 +33,7 @@ fn pending(view: &DeliverySnapshot) -> (NetworkStatus, NetworkReadback) {
         ..empty()
     };
     let reply = NetworkReadback {
-        actual: action.effective().settings(),
+        actual: action.settings(),
         action,
         listening: false,
         dht_running: false,

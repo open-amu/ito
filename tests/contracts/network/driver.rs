@@ -7,7 +7,10 @@ use ito_domain::{
     Session,
 };
 use ito_ports::{
-    network::{NetworkAction, NetworkDriver, NetworkPhase, NetworkReadback, NetworkSessionStore},
+    network::{
+        NetworkAction, NetworkConnections, NetworkDriver, NetworkPhase, NetworkReadback,
+        NetworkSessionStore, NetworkStage,
+    },
     session::DriverSession,
 };
 use std::cell::{Cell, RefCell};
@@ -22,8 +25,46 @@ pub(super) fn sample<R: ito_ports::session::DriverResolver<Driver: NetworkDriver
     worker.drive(&target, context)
 }
 
+// Keep each transition visible in tests that inspect competing authorities.
+pub(super) fn prepare_closed<
+    R: ito_ports::session::DriverResolver<Driver: NetworkDriver> + ?Sized,
+>(
+    worker: &ito_runtime::Network<'_, ito_sqlite::SqliteStore, R>,
+    policy: &NetworkSnapshot,
+    binding: Binding,
+    context: NetworkContext,
+) {
+    assert_eq!(
+        sample(worker, policy, binding, context),
+        Ok(ito_runtime::NetworkProgress::Prepared(
+            NetworkSettings::CLOSED
+        ))
+    );
+}
+
+pub(super) fn open_pair(
+    worker: &ito_runtime::Network<'_, ito_sqlite::SqliteStore, Driver<'_>>,
+    policy: &NetworkSnapshot,
+    first: Binding,
+    second: Binding,
+) {
+    use ito_runtime::NetworkProgress::{Ready, Restricted};
+    let public = context(SourcePrivacy::Public);
+    assert_eq!(
+        sample(worker, policy, first, public),
+        Ok(Restricted(NetworkSettings::CLOSED))
+    );
+    prepare_closed(worker, policy, second, public);
+    for binding in [first, second] {
+        assert_eq!(
+            sample(worker, policy, binding, public),
+            Ok(Ready(policy.policy().settings()))
+        );
+    }
+}
+
 pub(super) fn observed(action: &NetworkAction) -> NetworkReadback {
-    let actual = action.effective().settings();
+    let actual = action.settings();
     let features = actual.capabilities();
     NetworkReadback {
         action: action.clone(),
@@ -33,6 +74,16 @@ pub(super) fn observed(action: &NetworkAction) -> NetworkReadback {
         port_mapping: features.contains(PortMapping),
         connections: Default::default(),
     }
+}
+
+// These peers appear once the transport opens. Withdrawal tests supply
+// their own live counts so that even a closed setting can leak a peer.
+pub(super) fn connected(action: &NetworkAction, peers: NetworkConnections) -> NetworkInspection {
+    let mut reply = observed(action);
+    if reply.actual != NetworkSettings::CLOSED {
+        reply.connections = peers;
+    }
+    NetworkInspection::Observed(reply)
 }
 
 pub(super) struct Driver<'a> {
@@ -104,6 +155,24 @@ impl NetworkDriver for Driver<'_> {
             .expect("send right");
         assert_eq!(committed.phase, NetworkPhase::Pending);
         assert_eq!(&committed.action, action);
+        match action.stage {
+            NetworkStage::Prepare(overlap) => {
+                assert_eq!(action.settings(), overlap);
+                assert_eq!(overlap, committed.overlap);
+            }
+            NetworkStage::Activate(sequence) => {
+                let inspected = self.inspected.borrow();
+                let previous = inspected.last().expect("fresh inspection before opening");
+                assert_eq!(previous.binding, action.binding);
+                assert_eq!(previous.sequence, sequence);
+                assert_eq!(previous.context, action.context);
+                assert_eq!(previous.policy, action.policy);
+                assert_eq!(previous.control_version, action.control_version);
+                assert_eq!(previous.stage, NetworkStage::Prepare(committed.overlap));
+                assert!(action.sequence > sequence);
+                assert_eq!(action.settings(), action.effective().settings());
+            }
+        }
         assert!(
             self.sent
                 .borrow()

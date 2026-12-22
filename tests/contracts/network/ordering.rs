@@ -36,6 +36,12 @@ fn the_wrong_epoch_cannot_consume_a_send_or_inspect_an_existing_binding() {
     assert_eq!(driver::sample(&worker, &policy, binding, public), rejected);
     assert_eq!(host.store.network_origin(host.history, binding), Ok(None));
     let driver = Driver::new(&host);
+    driver::prepare_closed(
+        &host.network().with_drivers(&driver),
+        &policy,
+        binding,
+        public,
+    );
     assert_eq!(
         driver::sample(
             &host.network().with_drivers(&driver),
@@ -49,21 +55,29 @@ fn the_wrong_epoch_cannot_consume_a_send_or_inspect_an_existing_binding() {
     assert!(incorrect.0.actions().is_empty());
     assert!(incorrect.0.inspections().is_empty());
     assert!(incorrect.0.inhibitions().is_empty());
-    assert_eq!(driver.actions().len(), 1);
+    assert_eq!(driver.actions().len(), 2);
     assert_eq!(host.scheduler.usage(), Ok(Capacity::default()));
     host.close();
 }
 
 #[test]
-fn a_withdrawal_committed_inside_apply_inhibits_the_old_action_and_requires_a_fresh_sequence() {
+fn a_withdrawal_inside_activation_inhibits_the_old_action_and_requires_a_fresh_sequence() {
     let db = Database::temporary();
     let host = db.create();
     let binding = bind(&host);
     let initial = configure(&host, settings(8));
     let public = context(SourcePrivacy::Public);
-    let withdraw = |_: &NetworkAction| {
+    let withdraw = |action: &NetworkAction| {
+        assert_eq!(action.settings(), settings(8));
         configure(&host, NetworkSettings::CLOSED);
     };
+    let initial_driver = Driver::new(&host);
+    driver::prepare_closed(
+        &host.network().with_drivers(&initial_driver),
+        &initial,
+        binding,
+        public,
+    );
     let driver = Driver::new(&host).during_send(&withdraw);
     let worker = host.network().with_drivers(&driver);
     assert_eq!(
@@ -75,7 +89,10 @@ fn a_withdrawal_committed_inside_apply_inhibits_the_old_action_and_requires_a_fr
         .store
         .network_status(host.history, binding)
         .expect("discarded reply");
-    assert_eq!(pending.published, None);
+    assert_eq!(
+        pending.published,
+        Some(initial_driver.actions()[0].sequence)
+    );
     assert_eq!(
         pending.latest.expect("lost authority").phase,
         NetworkPhase::Pending
@@ -128,6 +145,12 @@ fn pause_followed_by_resume_during_apply_invalidates_the_send_despite_unchanged_
     assert_eq!(driver.inhibitions(), [binding]);
     assert_eq!(driver.actions().len(), 1);
     let latest = Driver::new(&host);
+    driver::prepare_closed(
+        &host.network().with_drivers(&latest),
+        &policy,
+        binding,
+        public,
+    );
     assert_eq!(
         driver::sample(
             &host.network().with_drivers(&latest),
@@ -138,7 +161,7 @@ fn pause_followed_by_resume_during_apply_invalidates_the_send_despite_unchanged_
         Ok(Ready(settings(8)))
     );
     let sends = latest.actions();
-    assert_eq!(sends.len(), 1);
+    assert_eq!(sends.len(), 2);
     assert_eq!(sends[0].control_version, current.control_version());
     assert!(sends[0].sequence > driver.actions()[0].sequence);
     assert_eq!(host.scheduler.usage(), Ok(Capacity::default()));
@@ -154,6 +177,7 @@ fn a_late_sample_cannot_replace_a_newer_restriction_under_the_same_policy_and_us
     let driver = Driver::new(&host);
     let worker = host.network().with_drivers(&driver);
     let public = context(SourcePrivacy::Public);
+    driver::prepare_closed(&worker, &policy, binding, public);
     assert_eq!(
         driver::sample(&worker, &policy, binding, public),
         Ok(Ready(settings(8)))
@@ -180,8 +204,17 @@ fn a_late_sample_cannot_replace_a_newer_restriction_under_the_same_policy_and_us
         Err(StoreFailure::StalePlan.into())
     );
     assert_eq!(host.store.network_status(host.history, binding), Ok(latest));
-    assert_eq!(driver.actions().len(), 2);
-    assert_eq!(driver.inspections(), driver.actions());
+    let sends = driver.actions();
+    assert_eq!(sends.len(), 3);
+    assert_eq!(
+        driver.inspections(),
+        [
+            sends[0].clone(),
+            sends[0].clone(),
+            sends[1].clone(),
+            sends[2].clone()
+        ]
+    );
     assert!(driver.inhibitions().is_empty());
     assert_eq!(host.scheduler.usage(), Ok(Capacity::default()));
     host.close();

@@ -4,6 +4,7 @@
 mod codec;
 mod frontier;
 mod read;
+mod stage;
 #[cfg(test)]
 mod tests;
 mod write;
@@ -120,9 +121,7 @@ impl NetworkSessionStore for SqliteStore {
         let plan = plan.clone();
         let urgent = match plan.next().phase {
             NetworkPhase::Confirmed | NetworkPhase::Unverified => true,
-            NetworkPhase::Pending => {
-                plan.next().action.effective().settings() == NetworkSettings::CLOSED
-            }
+            NetworkPhase::Pending => plan.next().action.settings() == NetworkSettings::CLOSED,
         };
         self.writer
             .submit(urgent, move |db| commit(db, history, &plan))

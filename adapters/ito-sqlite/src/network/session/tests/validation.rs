@@ -77,7 +77,11 @@ fn a_well_formed_schema_does_not_make_contradictory_session_facts_valid() -> Res
         "decision=zeroblob(14)",
         "session_connections=3",
         "session_connections=17",
-        "session_connections=NULL",
+        "target_mask=1",
+        "explicit_peers=0",
+        "stage='unknown'",
+        "prepared_sequence=1",
+        "session_mask=1,session_connections=4,session_download=2048,session_upload=1024",
         "overlap_mask=1,overlap_connections=10,overlap_download=1,overlap_upload=1",
     ] {
         db.execute_batch("SAVEPOINT damage")?;

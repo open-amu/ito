@@ -1,6 +1,8 @@
 //! Real bindings allow the tests to move task ownership independently of
 //! policy transactions and to prove that the two coordination paths agree.
 
+mod activation;
+mod eligibility;
 mod history;
 mod inspection;
 mod outcome;
@@ -163,22 +165,44 @@ fn send(store: &SqliteStore, binding: Binding, privacy: SourcePrivacy) -> Networ
     plan.next().action.clone()
 }
 
-fn confirm(store: &SqliteStore, action: &NetworkAction) -> SessionPlan {
-    let actual = action.effective().settings();
-    let reply = NetworkReadback {
+fn observed(action: &NetworkAction) -> NetworkReadback {
+    let actual = action.settings();
+    NetworkReadback {
         action: action.clone(),
         actual,
         dht_running: actual.capabilities().contains(Dht),
         listening: false,
         port_mapping: false,
         connections: NetworkConnections::default(),
-    };
+    }
+}
+
+fn activation(store: &SqliteStore, prepared: &NetworkAction) -> SessionPlan {
+    SessionPlan::activate(
+        &facts(store, prepared.binding),
+        &status(store, prepared.binding),
+        &observed(prepared),
+    )
+    .expect("published preparation")
+}
+
+fn activate(store: &SqliteStore, prepared: &NetworkAction) -> NetworkAction {
+    let plan = activation(store, prepared);
+    store.commit_session(&plan).expect("activate");
+    let active = &plan.next().action;
+    store
+        .commit_session(&confirm(store, active))
+        .expect("confirm activation");
+    active.clone()
+}
+
+fn confirm(store: &SqliteStore, action: &NetworkAction) -> SessionPlan {
     SessionPlan::confirm(
         store.history,
         &action.policy,
         &facts(store, action.binding),
         &status(store, action.binding),
-        &reply,
+        &observed(action),
     )
     .expect("confirm")
 }

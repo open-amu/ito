@@ -1,7 +1,13 @@
 //! Exercise host policy through the public runtime and an independent SQL reader.
 
+#[path = "network/activation.rs"]
+mod activation;
 #[path = "network/barrier.rs"]
 mod barrier;
+#[path = "network/commit_race.rs"]
+mod commit_race;
+#[path = "network/connections.rs"]
+mod connections;
 #[path = "network/driver.rs"]
 mod driver;
 #[path = "network/fence.rs"]
@@ -16,6 +22,8 @@ mod participants;
 mod privacy;
 #[path = "network/readback.rs"]
 mod readback;
+#[path = "network/restart.rs"]
+mod restart;
 #[path = "network/turn.rs"]
 mod turn;
 

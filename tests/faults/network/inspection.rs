@@ -11,23 +11,22 @@ use ito_domain::{
 use ito_ports::{
     network::{
         NetworkAction, NetworkDriver, NetworkInspection, NetworkPhase, NetworkReadback,
-        NetworkSessionStore,
+        NetworkSessionStore, NetworkStage,
     },
     session::DriverSession,
     store::StoreFailure,
 };
-use ito_runtime::NetworkProgress::{Pending, Ready};
+use ito_runtime::NetworkProgress::{Pending, Prepared, Ready};
 use std::cell::Cell;
 
 struct Inspector {
-    original: NetworkAction,
-    observed: NetworkSettings,
+    interrupted: NetworkAction,
     inspections: Cell<u32>,
 }
 
 impl DriverSession for Inspector {
     fn session(&self) -> Session {
-        self.original.binding.attempt.execution.session
+        self.interrupted.binding.attempt.execution.session
     }
 }
 
@@ -37,14 +36,14 @@ impl NetworkDriver for Inspector {
     }
 
     fn inspect_network(&self, action: &NetworkAction) -> NetworkInspection {
-        assert_eq!(action, &self.original);
+        assert_eq!(action, &self.interrupted);
         self.inspections.set(self.inspections.get() + 1);
         if self.inspections.get() == 1 {
             return NetworkInspection::Pending;
         }
         NetworkInspection::Observed(NetworkReadback {
             action: action.clone(),
-            actual: self.observed,
+            actual: self.interrupted.settings(),
             listening: false,
             dht_running: false,
             port_mapping: false,
@@ -58,10 +57,19 @@ impl NetworkDriver for Inspector {
 }
 
 #[test]
-fn a_crash_inside_apply_preserves_the_original_denials_and_permits_only_inspection() {
+fn a_crash_inside_preparation_preserves_the_original_denials_and_permits_only_inspection() {
+    check_interrupted_send("network-apply");
+}
+
+#[test]
+fn a_crash_inside_activation_preserves_its_preparation_and_never_reissues_the_grant() {
+    check_interrupted_send("network-activate");
+}
+
+fn check_interrupted_send(role: &str) {
     let db = Database::temporary();
     db.create().close();
-    let message = kill_owner(&db, "network-apply");
+    let message = kill_owner(&db, role);
     let mut fields = message.split_whitespace();
     let attempt = fake::decode_attempt(fields.next().expect("attempt")).expect("issued attempt");
     let lifetime = fields.next().expect("binding").parse().expect("lifetime");
@@ -84,7 +92,10 @@ fn a_crash_inside_apply_preserves_the_original_denials_and_permits_only_inspecti
         .expect("durable origin");
     assert_eq!(original.binding, binding);
     assert_eq!(original.history, host.history);
-    assert_eq!(original.sequence.get(), sequence);
+    assert_eq!(
+        original.stage,
+        NetworkStage::Prepare(NetworkSettings::CLOSED)
+    );
     assert_eq!(original.context.privacy, SourcePrivacy::Private);
     assert!(original.policy.settings().capabilities().contains(Dht));
     assert_eq!(
@@ -101,15 +112,33 @@ fn a_crash_inside_apply_preserves_the_original_denials_and_permits_only_inspecti
         .store
         .network_status(host.history, binding)
         .expect("crash record");
-    assert_eq!(pending.published, None);
     let latest = pending.latest.as_ref().expect("pending");
     assert_eq!(latest.phase, NetworkPhase::Pending);
-    assert_eq!(latest.action, original);
+    let interrupted = &latest.action;
+    assert_eq!(interrupted.sequence.get(), sequence);
+    assert_eq!(interrupted.context, original.context);
+    assert_eq!(interrupted.policy, original.policy);
+    let progress = match interrupted.stage {
+        NetworkStage::Prepare(range) => {
+            assert_eq!(role, "network-apply");
+            assert_eq!(pending.published, None);
+            assert_eq!(interrupted, &original);
+            assert_eq!(range, NetworkSettings::CLOSED);
+            Prepared(range)
+        }
+        NetworkStage::Activate(prior) => {
+            assert_eq!(role, "network-activate");
+            assert_eq!(prior, original.sequence);
+            assert_eq!(pending.published, Some(prior));
+            assert!(interrupted.sequence > prior);
+            assert_eq!(interrupted.settings(), observed);
+            Ready(observed)
+        }
+    };
     let policy = host.network().policy().expect("same profile");
     assert_eq!(&original.policy, policy.policy());
     let inspector = Inspector {
-        original: original.clone(),
-        observed,
+        interrupted: interrupted.clone(),
         inspections: Cell::new(0),
     };
     let worker = host.network().with_drivers(&inspector);
@@ -122,14 +151,14 @@ fn a_crash_inside_apply_preserves_the_original_denials_and_permits_only_inspecti
     );
     assert_eq!(
         host.store.network_status(host.history, binding),
-        Ok(pending)
+        Ok(pending.clone())
     );
     assert_eq!(
         worker.drive(
             &worker.prepare(&policy, binding).expect("target"),
             original.context
         ),
-        Ok(Ready(observed))
+        Ok(progress)
     );
     assert_eq!(inspector.inspections.get(), 2);
     let proof = host
@@ -137,7 +166,7 @@ fn a_crash_inside_apply_preserves_the_original_denials_and_permits_only_inspecti
         .network_status(host.history, binding)
         .expect("verified");
     assert!(proof.settled);
-    assert_eq!(proof.last_issued, Some(original.sequence));
+    assert_eq!(proof.last_issued, Some(interrupted.sequence));
     assert_eq!(proof.published, proof.last_issued);
     assert_eq!(
         proof.latest.expect("observed").phase,

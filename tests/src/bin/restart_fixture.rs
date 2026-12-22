@@ -32,7 +32,10 @@ fn main() {
         return network::run(&path);
     }
     if role == "network-apply" {
-        return network::apply(&path);
+        return network::apply(&path, network::Hold::Preparation);
+    }
+    if role == "network-activate" {
+        return network::apply(&path, network::Hold::Activation);
     }
     if role == "stop-pages" {
         return stop_pages::run(&path);

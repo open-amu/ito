@@ -24,6 +24,7 @@ fn an_inhibited_or_fenced_pending_expansion_never_exposes_its_previous_overlap_a
         let network = host.network().with_drivers(&driver);
         let public = context(SourcePrivacy::Public);
         let open = configure(&host, tcp(4));
+        driver::prepare_closed(&network, &open, binding, public);
         assert_eq!(sample(&network, &open, binding, public), Ok(Ready(tcp(4))));
         let wider = configure(&host, tcp(8));
         let step = || sample(&network, &wider, binding, public);
@@ -42,11 +43,11 @@ fn an_inhibited_or_fenced_pending_expansion_never_exposes_its_previous_overlap_a
             .network_status(host.history, binding)
             .expect("waiting");
         assert!(!status.settled);
-        assert_eq!(status.published, Some(driver.actions()[0].sequence));
+        assert_eq!(status.published, Some(driver.actions()[1].sequence));
         let lost = status.latest.expect("withdrawn");
         assert_eq!(lost.overlap, NetworkSettings::CLOSED);
         assert_eq!(lost.phase, NetworkPhase::Unverified);
-        assert_eq!(driver.actions().len(), 2);
+        assert_eq!(driver.actions().len(), 3);
         host.close();
     }
 }

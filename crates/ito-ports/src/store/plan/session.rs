@@ -1,6 +1,7 @@
 //! Bind each issue or readback to an exact policy, task and publication
 //! barrier. A committed assignment can be inspected but never sent again.
 
+mod activation;
 mod inspection;
 
 use super::CommitPlan;
@@ -8,7 +9,7 @@ use crate::{
     delivery::DeliverySnapshot,
     network::{
         NetworkAction, NetworkInspection, NetworkPhase, NetworkRecord, NetworkSequence,
-        NetworkStatus,
+        NetworkStage, NetworkStatus,
     },
     store::History,
 };
@@ -67,6 +68,10 @@ impl CommitPlan<NetworkRecord, SessionGuard> {
                     self.write.last_issued == status.last_issued
                         && self.write.published == status.published
                         && self.write.settled == status.settled
+                        && match action.stage {
+                            NetworkStage::Prepare(_) => true,
+                            NetworkStage::Activate(_) => status.peers_confirmed,
+                        }
                 }
                 // The writer recomputes publication in this transaction.
                 // No other binding can change this exact observation.
@@ -98,7 +103,8 @@ impl CommitPlan<NetworkRecord, SessionGuard> {
                 return Ok(None);
             }
         }
-        let action = NetworkAction {
+        let mut action = NetworkAction {
+            stage: NetworkStage::Prepare(NetworkSettings::CLOSED),
             history,
             binding,
             sequence: status.next_sequence()?,
@@ -111,6 +117,7 @@ impl CommitPlan<NetworkRecord, SessionGuard> {
             return Err(DomainError::NotReady);
         }
         let overlap = status.overlap(&action);
+        action.stage = NetworkStage::Prepare(overlap);
         Ok(Some(Self::pending(facts, status, action, overlap)))
     }
 
@@ -131,6 +138,7 @@ impl CommitPlan<NetworkRecord, SessionGuard> {
             return Err(DomainError::StaleExecution);
         }
         let action = NetworkAction {
+            stage: NetworkStage::Prepare(NetworkSettings::CLOSED),
             sequence: status.next_sequence()?,
             revision: facts.task.revision(),
             ..fenced.clone()

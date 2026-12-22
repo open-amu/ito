@@ -4,10 +4,13 @@
 use super::{driver::observed, *};
 use ito_domain::Session;
 use ito_ports::{
-    network::{NetworkAction, NetworkDriver, NetworkInspection, NetworkPhase, NetworkSessionStore},
+    network::{
+        NetworkAction, NetworkDriver, NetworkInspection, NetworkPhase, NetworkSessionStore,
+        NetworkStage,
+    },
     session::DriverSession,
 };
-use ito_runtime::NetworkProgress::{Pending, Ready, Restricted};
+use ito_runtime::NetworkProgress::{Pending, Prepared, Ready, Restricted};
 use std::cell::{Cell, RefCell};
 
 #[derive(Clone, Copy)]
@@ -48,8 +51,17 @@ impl NetworkDriver for FencedDriver {
         if let Some(previous) = sent.last() {
             assert!(previous.sequence < action.sequence);
             assert_eq!(previous.binding, action.binding);
-            assert!(matches!(self.probe.get(), Probe::Fenced));
-            self.probe.set(Probe::Live);
+            match action.stage {
+                NetworkStage::Prepare(overlap) => {
+                    assert_eq!(overlap, NetworkSettings::CLOSED);
+                    assert!(matches!(self.probe.get(), Probe::Fenced));
+                    self.probe.set(Probe::Live);
+                }
+                NetworkStage::Activate(prepared) => {
+                    assert_eq!(prepared, previous.sequence);
+                    assert!(matches!(self.probe.get(), Probe::Live));
+                }
+            }
         }
         sent.push(action.clone());
     }
@@ -84,6 +96,7 @@ fn a_proven_fence_after_drift_replaces_the_invalidated_send_without_reusing_its_
     let public = context(SourcePrivacy::Public);
     let open = configure(&host, tcp(4));
     let step = || worker.drive(&worker.prepare(&open, binding).expect("sample"), public);
+    assert_eq!(step(), Ok(Prepared(NetworkSettings::CLOSED)));
     assert_eq!(step(), Ok(Ready(tcp(4))));
     let original = driver.sent.borrow()[0].clone();
     driver.probe.set(Probe::Drift);
@@ -94,7 +107,7 @@ fn a_proven_fence_after_drift_replaces_the_invalidated_send_without_reusing_its_
         .network_status(host.history, binding)
         .expect("lost proof");
     assert!(!failed.settled);
-    assert_eq!(failed.published, Some(original.sequence));
+    assert_eq!(failed.published, Some(driver.sent.borrow()[1].sequence));
     assert_eq!(failed.published_settings(), NetworkSettings::CLOSED);
     assert_eq!(
         failed.latest.expect("assignment").phase,
@@ -109,10 +122,11 @@ fn a_proven_fence_after_drift_replaces_the_invalidated_send_without_reusing_its_
     let second = status.latest.expect("replacement");
     assert_eq!(second.phase, NetworkPhase::Pending);
     assert_eq!(second.overlap, NetworkSettings::CLOSED);
-    assert!(second.action.sequence > original.sequence);
+    assert!(second.action.sequence > driver.sent.borrow()[1].sequence);
     assert_eq!(second.action.policy, original.policy);
+    assert_eq!(step(), Ok(Prepared(NetworkSettings::CLOSED)));
     assert_eq!(step(), Ok(Ready(tcp(4))));
-    assert_eq!(driver.sent.borrow().len(), 2);
+    assert_eq!(driver.sent.borrow().len(), 4);
     assert_eq!(
         host.store.network_origin(host.history, binding),
         Ok(Some(original))
@@ -139,10 +153,11 @@ fn a_missing_readback_never_authorizes_a_replacement_or_restores_a_cached_confir
         assert_eq!(step(), Ok(Pending(NetworkSettings::CLOSED)));
     }
     driver.probe.set(Probe::Live);
+    assert_eq!(step(), Ok(Prepared(NetworkSettings::CLOSED)));
     assert_eq!(step(), Ok(Ready(tcp(8))));
     driver.probe.set(Probe::Unreachable);
     assert_eq!(step(), Ok(Pending(NetworkSettings::CLOSED)));
-    assert_eq!(driver.sent.borrow().len(), 1);
+    assert_eq!(driver.sent.borrow().len(), 2);
     assert_eq!(driver.fences.get(), 0);
     host.close();
 }
@@ -162,11 +177,7 @@ fn a_missing_second_observation_blocks_the_other_binding_until_the_same_send_is_
         )
     };
     let initial = configure(&host, tcp(4));
-    assert_eq!(
-        sample(&initial, first),
-        Ok(Restricted(NetworkSettings::CLOSED))
-    );
-    assert_eq!(sample(&initial, second), Ok(Ready(tcp(4))));
+    driver::open_pair(&worker, &initial, first, second);
     let wider = configure(&host, tcp(8));
     assert_eq!(sample(&wider, first), Ok(Restricted(tcp(4))));
     driver.respond(|_| NetworkInspection::Pending);
@@ -182,7 +193,10 @@ fn a_missing_second_observation_blocks_the_other_binding_until_the_same_send_is_
         stale.latest.expect("assignment").phase,
         NetworkPhase::Unverified
     );
+    assert_eq!(sample(&wider, first), Ok(Prepared(tcp(4))));
+    assert_eq!(driver.actions().len(), 6);
     assert_eq!(sample(&wider, first), Ok(Ready(tcp(8))));
-    assert_eq!(driver.actions().len(), 4);
+    assert_eq!(sample(&wider, second), Ok(Ready(tcp(8))));
+    assert_eq!(driver.actions().len(), 8);
     host.close();
 }

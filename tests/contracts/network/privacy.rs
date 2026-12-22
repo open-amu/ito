@@ -19,16 +19,18 @@ fn a_balanced_outbound_count_cannot_hide_direct_peers_when_only_tracker_candidat
         let worker = host.network().with_drivers(&driver);
         let settings = requested([OutboundTcp, HttpsTracker].into(), 5);
         let open = configure(&host, settings);
+        driver::prepare_closed(&worker, &open, binding, context(privacy));
         driver.respond(|action| {
-            let mut reply = observed(action);
-            reply.connections = NetworkConnections {
-                tcp_out: 2,
-                ipv4: 2,
-                https_tracker: 1,
-                direct: 1,
-                ..Default::default()
-            };
-            NetworkInspection::Observed(reply)
+            driver::connected(
+                action,
+                NetworkConnections {
+                    tcp_out: 2,
+                    ipv4: 2,
+                    https_tracker: 1,
+                    direct: 1,
+                    ..Default::default()
+                },
+            )
         });
         assert_eq!(
             driver::sample(&worker, &open, binding, context(privacy)),
@@ -39,10 +41,10 @@ fn a_balanced_outbound_count_cannot_hide_direct_peers_when_only_tracker_candidat
             .store
             .network_status(host.history, binding)
             .expect("mismatch");
-        assert_eq!(still_pending.published, None);
+        assert_eq!(still_pending.published, Some(driver.actions()[0].sequence));
         assert!(!still_pending.settled);
-        assert_eq!(driver.actions().len(), 1);
-        assert_eq!(driver.inspections().len(), 1);
+        assert_eq!(driver.actions().len(), 2);
+        assert_eq!(driver.inspections().len(), 3);
         host.close();
     }
 }
@@ -56,22 +58,24 @@ fn both_declared_and_verified_public_sources_can_authorize_an_explicit_peer() {
         let driver = Driver::new(&host);
         let worker = host.network().with_drivers(&driver);
         let policy = configure(&host, tcp(1));
+        driver::prepare_closed(&worker, &policy, binding, context(privacy));
         driver.respond(|action| {
-            let mut reply = observed(action);
-            reply.connections = NetworkConnections {
-                tcp_out: 1,
-                ipv4: 1,
-                direct: 1,
-                ..Default::default()
-            };
-            NetworkInspection::Observed(reply)
+            driver::connected(
+                action,
+                NetworkConnections {
+                    tcp_out: 1,
+                    ipv4: 1,
+                    direct: 1,
+                    ..Default::default()
+                },
+            )
         });
         assert_eq!(
             driver::sample(&worker, &policy, binding, context(privacy)),
             Ok(Ready(tcp(1)))
         );
         assert!(driver.inhibitions().is_empty());
-        assert_eq!(driver.actions().len(), 1);
+        assert_eq!(driver.actions().len(), 2);
         host.close();
     }
 }
@@ -100,22 +104,24 @@ fn verified_private_metadata_can_accept_an_ipv6_handshake_while_only_site_peers_
         ),
     );
     let private = context(SourcePrivacy::Private);
+    driver::prepare_closed(&worker, &policy, binding, private);
     let allowed = requested(
         [OutboundTcp, HttpsTracker, Listen, PortMapping, Ipv6, Utp].into(),
         2,
     );
     driver.respond(|action| {
-        let mut reply = observed(action);
-        reply.connections = NetworkConnections {
-            tcp_out: 1,
-            https_tracker: 1,
-            ipv4: 1,
-            utp_in: 1,
-            inbound: 1,
-            ipv6: 1,
-            ..Default::default()
-        };
-        NetworkInspection::Observed(reply)
+        driver::connected(
+            action,
+            NetworkConnections {
+                tcp_out: 1,
+                https_tracker: 1,
+                ipv4: 1,
+                utp_in: 1,
+                inbound: 1,
+                ipv6: 1,
+                ..Default::default()
+            },
+        )
     });
     assert_eq!(
         driver::sample(&worker, &policy, binding, private),
@@ -139,8 +145,39 @@ fn verified_private_metadata_can_accept_an_ipv6_handshake_while_only_site_peers_
         driver::sample(&worker, &policy, binding, private),
         Err(WorkerError::UnmatchedReply)
     );
-    assert_eq!(driver.actions(), [first]);
-    assert_eq!(driver.inspections().len(), 2);
+    assert_eq!(driver.actions()[0], first);
+    assert_eq!(driver.actions().len(), 2);
+    assert_eq!(driver.inspections().len(), 4);
     assert_eq!(driver.inhibitions(), [binding]);
+    host.close();
+}
+
+#[test]
+fn a_new_explicit_peer_permission_needs_preparation_even_when_the_tcp_settings_do_not_change() {
+    let db = Database::temporary();
+    let host = db.create();
+    let binding = bind(&host);
+    let driver = Driver::new(&host);
+    let worker = host.network().with_drivers(&driver);
+    let policy = configure(&host, tcp(1));
+    let unknown = context(SourcePrivacy::Unknown);
+    let declared = context(SourcePrivacy::DeclaredPublic);
+    driver::prepare_closed(&worker, &policy, binding, unknown);
+    assert_eq!(
+        driver::sample(&worker, &policy, binding, unknown),
+        Ok(Ready(tcp(1)))
+    );
+    assert_eq!(
+        driver.actions()[1].effective().explicit_peer_denial(),
+        Some(NetworkDenial::Privacy)
+    );
+
+    driver::prepare_closed(&worker, &policy, binding, declared);
+    assert_eq!(driver.actions()[2].settings(), NetworkSettings::CLOSED);
+    assert_eq!(
+        driver::sample(&worker, &policy, binding, declared),
+        Ok(Ready(tcp(1)))
+    );
+    assert_eq!(driver.actions()[3].effective().explicit_peer_denial(), None);
     host.close();
 }

@@ -4,6 +4,9 @@
 mod barrier;
 mod readback;
 mod session;
+mod stage;
+
+pub use stage::NetworkStage;
 
 pub use readback::{NetworkConnections, NetworkDriver, NetworkInspection, NetworkReadback};
 pub use session::{

@@ -27,14 +27,16 @@ fn withdrawing_a_published_observation_blocks_peers_until_exact_reinspection() -
     let path = dir.path().join("inspection.db");
     let store = open(&path);
     let a = bind(&store, 1);
-    let old = send(&store, a, SourcePrivacy::Unknown);
+    let old = send(&store, a, SourcePrivacy::DeclaredPublic);
     store
         .commit_session(&confirm(&store, &old))
         .expect("publish");
+    activate(&store, &old);
     let current = send(&store, a, SourcePrivacy::Public);
     store
         .commit_session(&confirm(&store, &current))
         .expect("expand");
+    let current = activate(&store, &current);
     let verified = status(&store, a);
     assert_ne!(
         verified.latest.as_ref().expect("current").overlap,
@@ -78,10 +80,7 @@ fn withdrawing_a_published_observation_blocks_peers_until_exact_reinspection() -
         published.published_settings(),
         current.effective().settings()
     );
-    assert_eq!(
-        status(&store, b).published_settings(),
-        peer.effective().settings()
-    );
+    assert_eq!(status(&store, b).published_settings(), peer.settings());
     Ok(())
 }
 
@@ -90,10 +89,11 @@ fn a_replacement_supersedes_unverified_proof_without_inheriting_its_grant() -> R
     let dir = tempfile::tempdir()?;
     let store = open(&dir.path().join("replace.db"));
     let a = bind(&store, 1);
-    let grant = send(&store, a, SourcePrivacy::Unknown);
+    let grant = send(&store, a, SourcePrivacy::DeclaredPublic);
     store
         .commit_session(&confirm(&store, &grant))
         .expect("readback");
+    let grant = activate(&store, &grant);
     store
         .commit_session(&invalidate(&store, &grant))
         .expect("physical proof lost");
@@ -118,10 +118,11 @@ fn losing_physical_proof_must_never_preserve_an_overlap_or_edit_the_action() -> 
     let path = dir.path().join("guards.db");
     let store = open(&path);
     let a = bind(&store, 1);
-    let first = send(&store, a, SourcePrivacy::Unknown);
+    let first = send(&store, a, SourcePrivacy::DeclaredPublic);
     store
         .commit_session(&confirm(&store, &first))
         .expect("first observation");
+    activate(&store, &first);
     let current = send(&store, a, SourcePrivacy::Public);
     store
         .commit_session(&confirm(&store, &current))
@@ -134,7 +135,7 @@ fn losing_physical_proof_must_never_preserve_an_overlap_or_edit_the_action() -> 
     );
     rejected(
         &db,
-        "UPDATE network_sessions SET phase='unverified',sequence=3,
+        "UPDATE network_sessions SET phase='unverified',sequence=42,
         overlap_mask=0,overlap_connections=NULL,overlap_download=NULL,overlap_upload=NULL
         WHERE slot='latest'",
     );
@@ -161,6 +162,7 @@ fn a_pending_grant_can_only_lose_an_existing_overlap_and_cannot_regain_it_on_reo
     store
         .commit_session(&confirm(&store, &initial))
         .expect("publish");
+    let initial = activate(&store, &initial);
     configure(&store, 8);
     let wider = send(&store, binding, SourcePrivacy::Public);
     let stale = confirm(&store, &wider);
@@ -185,6 +187,11 @@ fn a_pending_grant_can_only_lose_an_existing_overlap_and_cannot_regain_it_on_reo
     store
         .commit_session(&confirm(&store, &wider))
         .expect("fresh observation");
+    assert_eq!(
+        status(&store, binding).published_settings(),
+        wider.settings()
+    );
+    activate(&store, &wider);
     assert_eq!(
         status(&store, binding).published_settings(),
         wider.effective().settings()

@@ -30,14 +30,19 @@ pub(super) fn current(db: &Connection, history: History) -> Result<NetworkStatus
     Ok(NetworkStatus {
         latest: None,
         settled,
+        peers_confirmed: settled,
         published,
         last_issued,
     })
 }
 
 pub(super) fn load(db: &Connection, history: History, binding: Binding) -> Result<NetworkStatus> {
-    Ok(NetworkStatus {
-        latest: read::pair(db, history, binding)?.map(|pair| pair.latest),
-        ..current(db, history)?
-    })
+    let mut status = current(db, history)?;
+    status.latest = read::pair(db, history, binding)?.map(|pair| pair.latest);
+    if !status.settled {
+        status.peers_confirmed = !db
+            .prepare_cached("SELECT 1 FROM network_waiting WHERE binding_id!=?1")?
+            .exists([binding.id.get()])?;
+    }
+    Ok(status)
 }

@@ -4,7 +4,7 @@
 use super::codec;
 use crate::{Result, StoreError};
 use ito_domain::NetworkLimits;
-use ito_ports::network::{NetworkPhase, NetworkRecord};
+use ito_ports::network::{NetworkPhase, NetworkRecord, NetworkStage};
 use rusqlite::{Connection, params};
 
 const INSERT: &str = "INSERT INTO network_sessions(
@@ -12,9 +12,11 @@ const INSERT: &str = "INSERT INTO network_sessions(
     network_version,capabilities,connection_limit,download_limit,upload_limit,
     metered,low_battery,paused,switching,
     build_mask,driver_mask,probe_mask,source_mask,user_mask,privacy,output_authorized,
-    decision,overlap_mask,overlap_connections,overlap_download,overlap_upload,session_connections)
+    decision,overlap_mask,overlap_connections,overlap_download,overlap_upload,
+    stage,prepared_sequence,session_mask,session_connections,session_download,session_upload,
+    target_mask,explicit_peers)
     VALUES (?1,?2,?3,?4,'pending',?5,?6,?7,?8,?9,?10,?11,?12,?13,?14,?15,
-            ?16,?17,?18,?19,?20,?21,?22,?23,?24,?25,?26,?27,?28)";
+            ?16,?17,?18,?19,?20,?21,?22,?23,?24,?25,?26,?27,?28,?29,?30,?31,?32,?33,?34,?35)";
 
 const ADVANCE: &str = "UPDATE network_sessions SET
     sequence=?4,phase='pending',task_revision=?5,control_version=?6,
@@ -23,7 +25,8 @@ const ADVANCE: &str = "UPDATE network_sessions SET
     build_mask=?16,driver_mask=?17,probe_mask=?18,source_mask=?19,user_mask=?20,
     privacy=?21,output_authorized=?22,decision=?23,
     overlap_mask=?24,overlap_connections=?25,overlap_download=?26,overlap_upload=?27,
-    session_connections=?28
+    stage=?28,prepared_sequence=?29,session_mask=?30,session_connections=?31,
+    session_download=?32,session_upload=?33,target_mask=?34,explicit_peers=?35
     WHERE binding_id=?1 AND slot=?2 AND store_epoch=?3";
 
 fn issue(db: &Connection, slot: &str, sql: &str, record: &NetworkRecord) -> Result<()> {
@@ -33,7 +36,13 @@ fn issue(db: &Connection, slot: &str, sql: &str, record: &NetworkRecord) -> Resu
     let conditions = action.policy.conditions();
     let context = action.context;
     let overlap = record.overlap.limits();
+    let (stage, prepared) = match action.stage {
+        NetworkStage::Prepare(_) => ("prepare", None),
+        NetworkStage::Activate(sequence) => ("activate", Some(sequence.get())),
+    };
     let effective = action.effective();
+    let physical = action.settings();
+    let budgets = physical.limits();
     let changed = db.execute(
         sql,
         params![
@@ -64,10 +73,14 @@ fn issue(db: &Connection, slot: &str, sql: &str, record: &NetworkRecord) -> Resu
             overlap.map(NetworkLimits::connections),
             overlap.map(NetworkLimits::download),
             overlap.map(NetworkLimits::upload),
-            effective
-                .settings()
-                .limits()
-                .map(NetworkLimits::connections),
+            stage,
+            prepared,
+            physical.capabilities().bits(),
+            budgets.map(NetworkLimits::connections),
+            budgets.map(NetworkLimits::download),
+            budgets.map(NetworkLimits::upload),
+            effective.settings().capabilities().bits(),
+            effective.explicit_peer_denial().is_none(),
         ],
     )?;
     if changed != 1 {

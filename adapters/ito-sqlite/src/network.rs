@@ -18,6 +18,22 @@ pub(crate) fn validate(db: &Connection) -> Result<()> {
     session::validate(db, &record::load(db)?)
 }
 
+// Host replacement loses physical proof for every active session, even
+// assignments superseded by policy edits. Keep the last send for inspection.
+pub(crate) fn restart(db: &Connection) -> Result<()> {
+    db.execute(
+        "UPDATE network_sessions
+         SET phase='unverified',overlap_mask=0,overlap_connections=NULL,
+             overlap_download=NULL,overlap_upload=NULL
+         WHERE slot='latest' AND binding_id IN (SELECT binding_id FROM network_proofs)",
+        [],
+    )?;
+    if db.prepare("SELECT 1 FROM network_proofs")?.exists([])? {
+        return Err(StoreError::Corrupt);
+    }
+    Ok(())
+}
+
 pub(crate) fn reset_after_restore(
     db: &Connection,
     previous: StoreEpoch,

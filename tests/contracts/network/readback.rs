@@ -7,6 +7,7 @@ use super::{
 };
 use ito_ports::network::{
     NetworkAction, NetworkConnections, NetworkPhase, NetworkSequence, NetworkSessionStore,
+    NetworkStage,
 };
 use ito_runtime::NetworkProgress::{Pending, Ready};
 
@@ -32,16 +33,20 @@ fn lost_readbacks_consume_one_send_and_publication_requires_the_clamped_connecti
     let action = &sent[0];
     assert_eq!(action.policy.settings(), tcp(17));
     assert_eq!(action.effective().settings(), tcp(16));
+    assert_eq!(action.settings(), NetworkSettings::CLOSED);
+    driver.respond(|action| NetworkInspection::Observed(observed(action)));
     assert_eq!(driver.inspections(), [action.clone(), action.clone()]);
+    driver::prepare_closed(&worker, &requested, binding, public);
     driver.respond(|action| {
-        let mut reply = observed(action);
-        reply.connections = NetworkConnections {
-            tcp_out: 16,
-            ipv4: 16,
-            direct: 16,
-            ..Default::default()
-        };
-        NetworkInspection::Observed(reply)
+        driver::connected(
+            action,
+            NetworkConnections {
+                tcp_out: 16,
+                ipv4: 16,
+                direct: 16,
+                ..Default::default()
+            },
+        )
     });
     assert_eq!(
         driver::sample(&worker, &requested, binding, public),
@@ -51,14 +56,19 @@ fn lost_readbacks_consume_one_send_and_publication_requires_the_clamped_connecti
         driver::sample(&worker, &requested, binding, public),
         Ok(Ready(tcp(16)))
     );
-    assert_eq!(driver.actions(), sent);
-    assert_eq!(driver.inspections(), vec![action.clone(); 4]);
+    assert_eq!(driver.actions().len(), 2);
+    let activated = &driver.actions()[1];
+    assert_eq!(activated.stage, NetworkStage::Activate(action.sequence));
+    assert_eq!(activated.settings(), tcp(16));
+    let inspections = driver.inspections();
+    assert_eq!(inspections[..4], vec![action.clone(); 4]);
+    assert_eq!(inspections[4..], vec![activated.clone(); 2]);
     let settled = host
         .store
         .network_status(host.history, binding)
         .expect("confirmed");
     assert!(settled.settled);
-    assert_eq!(settled.published, Some(action.sequence));
+    assert_eq!(settled.published, Some(activated.sequence));
     assert_eq!(
         settled.latest.expect("record").phase,
         NetworkPhase::Confirmed
@@ -71,7 +81,7 @@ fn lost_readbacks_consume_one_send_and_publication_requires_the_clamped_connecti
 #[test]
 fn a_mismatched_readback_or_fence_can_neither_confirm_nor_replace_an_outstanding_send() {
     type Answer = fn(&NetworkAction) -> NetworkInspection;
-    let incorrect: [Answer; 4] = [
+    let incorrect: [Answer; 5] = [
         |action| {
             let mut reply = observed(action);
             reply.action.sequence = NetworkSequence::new(99).expect("different send");
@@ -85,6 +95,12 @@ fn a_mismatched_readback_or_fence_can_neither_confirm_nor_replace_an_outstanding
         |action| {
             let mut reply = observed(action);
             reply.actual = tcp(17);
+            NetworkInspection::Observed(reply)
+        },
+        |action| {
+            // The eventual ceiling is still a violation during preparation.
+            let mut reply = observed(action);
+            reply.actual = tcp(16);
             NetworkInspection::Observed(reply)
         },
         |action| {
@@ -137,6 +153,7 @@ fn reporting_closed_settings_with_a_surviving_peer_does_not_complete_withdrawal(
     let worker = host.network().with_drivers(&driver);
     let public = context(SourcePrivacy::Public);
     let open = configure(&host, tcp(8));
+    driver::prepare_closed(&worker, &open, binding, public);
     assert_eq!(
         driver::sample(&worker, &open, binding, public),
         Ok(Ready(tcp(8)))
@@ -161,7 +178,7 @@ fn reporting_closed_settings_with_a_surviving_peer_does_not_complete_withdrawal(
         .network_status(host.history, binding)
         .expect("failed closure");
     assert!(!pending.settled);
-    assert_eq!(pending.published, Some(driver.actions()[0].sequence));
+    assert_eq!(pending.published, Some(driver.actions()[1].sequence));
     assert_eq!(
         pending.latest.expect("closure pending").phase,
         NetworkPhase::Pending
@@ -172,7 +189,7 @@ fn reporting_closed_settings_with_a_surviving_peer_does_not_complete_withdrawal(
         driver::sample(&worker, &closed, binding, public),
         Ok(Ready(NetworkSettings::CLOSED))
     );
-    assert_eq!(driver.actions().len(), 2);
-    assert_eq!(driver.inspections().len(), 3);
+    assert_eq!(driver.actions().len(), 3);
+    assert_eq!(driver.inspections().len(), 5);
     host.close();
 }

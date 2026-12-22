@@ -59,8 +59,28 @@ fn unknown_issue_and_confirmation_cannot_be_sent_twice_after_reopen() -> Result<
     let published = status(&store, binding);
     assert_eq!(published.last_issued, Some(first.sequence));
     assert_eq!(published.published, published.last_issued);
-    assert_eq!(published.latest.as_ref(), Some(reply.next()));
-    assert!(published.settled);
+    assert_eq!(published.latest.expect("assignment").action, *first);
+    assert!(!published.settled);
+    store
+        .commit_session(&confirm(&store, first))
+        .expect("reinspect");
+    let grant = activation(&store, first);
+    store.close()?;
+    lose_reply(&path, &grant)?;
+    let store = SqliteStore::open(&path, existing(original()), FixedClock)?;
+    assert_eq!(store.commit_session(&grant), Err(StoreFailure::StalePlan));
+    let pending = status(&store, binding);
+    assert_eq!(pending.published, Some(first.sequence));
+    assert_eq!(pending.latest.as_ref(), Some(grant.next()));
+    assert_eq!(pending.published_settings(), NetworkSettings::CLOSED);
+    let action = &grant.next().action;
+    store
+        .commit_session(&confirm(&store, action))
+        .expect("inspect activation");
+    assert_eq!(
+        status(&store, binding).published_settings(),
+        action.settings()
+    );
     Ok(())
 }
 

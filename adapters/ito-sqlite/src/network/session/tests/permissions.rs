@@ -52,7 +52,15 @@ fn the_origin_retains_independent_ceilings_and_unclamped_host_limits() -> Result
     );
     assert_eq!(origin.effective().denial(Dht), Some(NetworkDenial::Driver));
     assert_eq!(origin.effective().denial(Pex), Some(NetworkDenial::Probe));
+    store
+        .commit_session(&confirm(&store, origin))
+        .expect("confirm");
+    activate(&store, origin);
     let latest = send(&store, binding, SourcePrivacy::Private);
+    assert_eq!(
+        latest.settings().limits().expect("physical").connections(),
+        NetworkLimits::MAX_SESSION_CONNECTIONS
+    );
     assert_ne!(origin.effective(), latest.effective());
     store.close()?;
     let store = SqliteStore::open(&path, existing(original()), FixedClock)?;

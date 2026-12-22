@@ -1,21 +1,32 @@
 //! Hold a bounded scheduling slot, never a database transaction, during
 //! a driver call. Only the winner of the issuance transaction can send.
 
+mod inspection;
+
 use super::{Network, NetworkSnapshot, NetworkTarget};
 use crate::{WorkerError, routing::resolve};
+use inspection::{Check, report};
 use ito_domain::{NetworkContext, NetworkSettings};
 use ito_engine::{
     PlanError,
-    network::{NetworkProgress, plan_session, progress},
+    network::{NetworkProgress, plan_session},
 };
 use ito_ports::{
     network::{
-        NetworkAction, NetworkDriver, NetworkInspection, NetworkPhase, NetworkReadback,
-        NetworkSessionSnapshot, NetworkSessionStore, NetworkStatus, SessionPlan,
+        NetworkAction, NetworkDriver, NetworkInspection, NetworkReadback, NetworkSessionSnapshot,
+        NetworkSessionStore, NetworkStatus, SessionPlan,
     },
     session::DriverResolver,
     store::StoreFailure,
 };
+
+// A turn may send exactly once. Inspecting a prepared assignment may
+// spend that send right only after verifying the group and driver again.
+enum Turn {
+    Issue,
+    Inspect,
+    VerifyPreparation,
+}
 
 const TURN_BYTES: usize = size_of::<SessionPlan>()
     + size_of::<NetworkStatus>()
@@ -63,87 +74,85 @@ impl<S: NetworkSessionStore, R: DriverResolver<Driver: NetworkDriver> + ?Sized> 
             context,
             &status,
         )?;
-        let sent = plan.is_some();
-        let action = if let Some(plan) = plan {
-            self.store.commit_session(&plan)?;
-            let action = &plan.next().action;
-            self.current(expected, action)
-                .inspect_err(|_| driver.inhibit_network(binding))?;
-            driver.apply_network(action);
-            action.clone()
-        } else {
-            status.latest.ok_or(StoreFailure::StalePlan)?.action
+        let (action, turn) = match plan {
+            Some(plan) => {
+                self.store.commit_session(&plan)?;
+                (plan.next().action.clone(), Turn::Issue)
+            }
+            None => {
+                let action = &status
+                    .latest
+                    .as_ref()
+                    .ok_or(StoreFailure::StalePlan)?
+                    .action;
+                let turn = if status.covers(action) && action.needs_activation() {
+                    Turn::VerifyPreparation
+                } else {
+                    Turn::Inspect
+                };
+                (action.clone(), turn)
+            }
         };
-
-        self.inspect(expected, driver, &action, sent)
+        self.reconcile(expected, driver, &action, turn)
             .inspect_err(|_| {
-                // A reentrant pause, removal or policy edit can invalidate a
-                // just-applied setting. Local inhibition is never a receipt.
+                // Local inhibition is never a receipt. Reentrant edits or
+                // mismatched observations cannot leave a physical route open.
                 driver.inhibit_network(binding);
             })
     }
 
-    fn inspect(
+    fn reconcile(
         &self,
         expected: &NetworkSnapshot,
         driver: &R::Driver,
         action: &NetworkAction,
-        sent: bool,
+        turn: Turn,
     ) -> Result<NetworkProgress, WorkerError> {
-        self.current(expected, action)?;
-        let reply = driver.inspect_network(action);
-        let NetworkSessionSnapshot {
-            facts, mut status, ..
-        } = self.current(expected, action)?;
-        let record = status.latest.as_ref().ok_or(StoreFailure::StalePlan)?;
-        let confirmed = record.phase == NetworkPhase::Confirmed;
-        if record.loses_proof(&reply) {
-            // Withhold expansion on other bindings too. A lost proof is
-            // persisted before returning even a transient pending result.
-            let plan = SessionPlan::invalidate(&facts, &status, action).map_err(PlanError::from)?;
-            self.store.commit_session(&plan)?;
-            status = self.current(expected, action)?.status;
+        if matches!(turn, Turn::Issue) {
+            self.send(expected, driver, action)?;
         }
-        let observed = match reply {
-            NetworkInspection::Pending => None,
-            NetworkInspection::Observed(value) => {
-                if !value.matches(action) {
-                    return Err(WorkerError::UnmatchedReply);
-                }
-                if !confirmed {
-                    let plan = SessionPlan::confirm(
-                        self.history,
-                        &expected.policy,
-                        &facts,
-                        &status,
-                        &value,
-                    )
-                    .map_err(PlanError::from)?;
-                    self.store.commit_session(&plan)?;
-                    status = self.current(expected, action)?.status;
-                }
-                Some(value)
+        let (snapshot, reply) = self.inspect(expected, driver, action, Check::Existing)?;
+        let NetworkSessionSnapshot { facts, status, .. } = snapshot;
+        let plan = match (&reply, turn) {
+            (NetworkInspection::Observed(value), Turn::VerifyPreparation)
+                if status.covers(action) =>
+            {
+                SessionPlan::activate(&facts, &status, value)
             }
-            NetworkInspection::Fenced(ref closed) => {
-                if closed != action {
-                    return Err(WorkerError::UnmatchedReply);
-                }
-                // The original call may have died before reaching the driver.
-                // Only an irreversible fence can justify a new send. Bound
-                // the turn to one send even if every request is rejected.
-                if !sent {
-                    let plan = SessionPlan::replace_fenced(&facts, &status, &reply)
-                        .map_err(PlanError::from)?;
-                    self.store.commit_session(&plan)?;
-                    let fresh = &plan.next().action;
-                    self.current(expected, fresh)?;
-                    driver.apply_network(fresh);
-                    self.current(expected, fresh)?;
-                }
-                return Ok(NetworkProgress::Pending(NetworkSettings::CLOSED));
+            (NetworkInspection::Fenced(_), Turn::VerifyPreparation | Turn::Inspect) => {
+                SessionPlan::replace_fenced(&facts, &status, &reply)
             }
-        };
-        progress(action, &status, observed.as_ref()).ok_or(StoreFailure::StalePlan.into())
+            (
+                NetworkInspection::Pending
+                | NetworkInspection::Observed(_)
+                | NetworkInspection::Fenced(_),
+                Turn::Issue | Turn::Inspect | Turn::VerifyPreparation,
+            ) => {
+                return report(action, &status, &reply);
+            }
+        }
+        .map_err(PlanError::from)?;
+        self.store.commit_session(&plan)?;
+        let fresh = &plan.next().action;
+        self.send(expected, driver, fresh)?;
+        if matches!(reply, NetworkInspection::Fenced(_)) {
+            self.current(expected, fresh)?;
+            return Ok(NetworkProgress::Pending(NetworkSettings::CLOSED));
+        }
+        let (snapshot, reply) = self.inspect(expected, driver, fresh, Check::Activating)?;
+        report(fresh, &snapshot.status, &reply)
+    }
+
+    fn send(
+        &self,
+        expected: &NetworkSnapshot,
+        driver: &R::Driver,
+        action: &NetworkAction,
+    ) -> Result<(), WorkerError> {
+        let snapshot = self.current(expected, action)?;
+        self.check_activation(&snapshot, action)?;
+        driver.apply_network(action);
+        Ok(())
     }
 
     fn current(

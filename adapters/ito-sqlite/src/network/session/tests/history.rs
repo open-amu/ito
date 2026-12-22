@@ -23,6 +23,7 @@ fn backup_activation_drops_every_send_right_and_begins_a_fresh_counter() -> Resu
     let first = send(&store, binding, SourcePrivacy::Public);
     let confirmation = confirm(&store, &first);
     store.commit_session(&confirmation).expect("published");
+    activate(&store, &first);
     let pending = issue(&store, binding, SourcePrivacy::Private);
     store.backup(&path)?;
     store.close()?;
@@ -71,11 +72,16 @@ fn backup_activation_drops_every_send_right_and_begins_a_fresh_counter() -> Resu
             published: None,
             last_issued: None,
             settled: false,
+            peers_confirmed: false,
         }
     );
     // Only a new, fully closed assignment is admissible during recovery.
     let new = send(&restored, binding, SourcePrivacy::Private);
     assert_eq!(new.sequence.get(), 1);
+    assert_eq!(
+        new.stage,
+        ito_ports::network::NetworkStage::Prepare(NetworkSettings::CLOSED)
+    );
     assert_eq!(new.effective().settings(), NetworkSettings::CLOSED);
     assert_eq!(new.history, fresh);
     assert_ne!(new, first);
@@ -87,7 +93,13 @@ fn backup_activation_drops_every_send_right_and_begins_a_fresh_counter() -> Resu
     assert_eq!(restored.network_origin(fresh, other), Ok(None));
     restored.close()?;
     let reopened = SqliteStore::open(&path, existing(fresh), FixedClock)?;
-    assert_eq!(reopened.network_origin(fresh, binding), Ok(Some(new)));
+    assert_eq!(
+        reopened.network_origin(fresh, binding),
+        Ok(Some(new.clone()))
+    );
+    reopened
+        .commit_session(&confirm(&reopened, &new))
+        .expect("reinspect");
     assert!(!status(&reopened, binding).settled);
     let closed = send(&reopened, other, SourcePrivacy::Private);
     reopened
@@ -162,6 +174,11 @@ fn only_the_last_proven_stop_can_release_a_stale_network_obligation() -> Result<
     assert_eq!(active.published, Some(retired));
     store.close()?;
     let reopened = SqliteStore::open(&path, existing(original()), FixedClock)?;
+    assert!(!status(&reopened, b).settled);
+    assert!(status(&reopened, b).peers_confirmed);
+    reopened
+        .commit_session(&confirm(&reopened, &current))
+        .expect("reinspect B");
     assert_eq!(status(&reopened, b), active);
     let next = send(&reopened, b, SourcePrivacy::Private);
     assert_eq!(next.sequence.get(), retired.get() + 1);

@@ -10,7 +10,7 @@ use ito_ports::{
     network::{NetworkAction, NetworkDriver, NetworkSessionStore},
     session::DriverSession,
 };
-use ito_runtime::NetworkProgress::Ready;
+use ito_runtime::NetworkProgress::{Prepared, Ready};
 use std::cell::Cell;
 
 #[test]
@@ -19,35 +19,39 @@ fn competing_workers_with_the_same_target_obtain_exactly_one_send_right() {
     let host = db.create();
     let binding = bind(&host);
     let policy = configure(&host, tcp(8));
-    let target = host.network().prepare(&policy, binding).expect("sample");
-    let start = Barrier::new(12);
-    let run = || {
-        let driver = Driver::new(&host);
-        let network = host.network().with_drivers(&driver);
-        start.wait();
-        let result = network.drive(&target, context(SourcePrivacy::Public));
-        assert_eq!(driver.inspections(), driver.actions());
-        assert!(driver.inhibitions().is_empty());
-        if result == Ok(Ready(tcp(8))) {
-            assert_eq!(driver.actions().len(), 1);
-            return 1;
-        }
-        assert!(
-            [
-                Err(StoreFailure::Busy.into()),
-                Err(StoreFailure::StalePlan.into())
-            ]
-            .contains(&result),
-            "{result:?}"
-        );
-        assert!(driver.actions().is_empty());
-        0
-    };
-    let winners: usize = thread::scope(|scope| {
-        let handles: Vec<_> = (0..12).map(|_| scope.spawn(run)).collect();
-        handles.into_iter().map(|h| h.join().expect("worker")).sum()
-    });
-    assert_eq!(winners, 1);
+    for (progress, inspections) in [(Prepared(NetworkSettings::CLOSED), 1), (Ready(tcp(8)), 2)] {
+        let target = host.network().prepare(&policy, binding).expect("sample");
+        let start = Barrier::new(12);
+        let run = || {
+            let driver = Driver::new(&host);
+            let network = host.network().with_drivers(&driver);
+            start.wait();
+            let result = network.drive(&target, context(SourcePrivacy::Public));
+            assert!(driver.inhibitions().is_empty());
+            if result == Ok(progress) {
+                assert_eq!(driver.inspections().len(), inspections);
+                assert_eq!(driver.inspections().last(), driver.actions().last());
+                assert_eq!(driver.actions().len(), 1);
+                return 1;
+            }
+            assert!(
+                [
+                    Err(StoreFailure::Busy.into()),
+                    Err(StoreFailure::StalePlan.into())
+                ]
+                .contains(&result),
+                "{result:?}"
+            );
+            assert!(driver.actions().is_empty());
+            assert!(driver.inspections().is_empty());
+            0
+        };
+        let winners: usize = thread::scope(|scope| {
+            let handles: Vec<_> = (0..12).map(|_| scope.spawn(run)).collect();
+            handles.into_iter().map(|h| h.join().expect("worker")).sum()
+        });
+        assert_eq!(winners, 1);
+    }
     assert_eq!(host.scheduler.usage(), Ok(Capacity::default()));
     host.close();
 }
@@ -88,7 +92,7 @@ fn an_inspection_excludes_a_second_observer_but_does_not_block_profile_withdrawa
     let public = context(SourcePrivacy::Public);
     let initial = Driver::new(&host);
     let worker = host.network().with_drivers(&initial);
-    assert_eq!(sample(&worker, &policy, binding, public), Ok(Ready(tcp(4))));
+    driver::prepare_closed(&worker, &policy, binding, public);
     let inspect = || {
         assert_eq!(
             sample(&worker, &policy, binding, public),

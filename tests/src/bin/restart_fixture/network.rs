@@ -1,4 +1,4 @@
-//! Stall at the policy commit or inside the first external send. Only the
+//! Stall at the policy commit or inside either network send. Only the
 //! parent may advance past the barrier, by terminating the process.
 
 use ito_contracts::{Host, fake, writer};
@@ -9,7 +9,7 @@ use ito_domain::{
 };
 use ito_ports::{
     acceptance::EngineService,
-    network::{NetworkAction, NetworkDriver, NetworkInspection},
+    network::{NetworkAction, NetworkDriver, NetworkInspection, NetworkReadback, NetworkStage},
     session::DriverSession,
 };
 use std::{io, path::Path};
@@ -34,16 +34,37 @@ pub(super) fn run(path: &Path) {
     assert!(io::stdin().lines().next().is_none());
 }
 
-struct HeldSender(Session);
+#[derive(Clone, Copy, Debug, Eq, PartialEq)]
+pub(super) enum Hold {
+    Preparation,
+    Activation,
+}
+
+struct HeldSender {
+    session: Session,
+    hold: Hold,
+}
 
 impl DriverSession for HeldSender {
     fn session(&self) -> Session {
-        self.0
+        self.session
     }
 }
 
 impl NetworkDriver for HeldSender {
     fn apply_network(&self, action: &NetworkAction) {
+        match action.stage {
+            NetworkStage::Prepare(settings) => {
+                assert_eq!(settings, NetworkSettings::CLOSED);
+                if self.hold == Hold::Activation {
+                    return;
+                }
+            }
+            NetworkStage::Activate(_) => {
+                assert_eq!(self.hold, Hold::Activation);
+                assert_ne!(action.settings(), NetworkSettings::CLOSED);
+            }
+        }
         super::send(&format!(
             "{} {} {}",
             fake::key(action.binding.attempt),
@@ -53,8 +74,17 @@ impl NetworkDriver for HeldSender {
         assert!(io::stdin().lines().next().is_none());
     }
 
-    fn inspect_network(&self, _: &NetworkAction) -> NetworkInspection {
-        panic!("parent must kill the sender before inspection")
+    fn inspect_network(&self, action: &NetworkAction) -> NetworkInspection {
+        assert_eq!(self.hold, Hold::Activation);
+        assert_eq!(action.stage, NetworkStage::Prepare(NetworkSettings::CLOSED));
+        NetworkInspection::Observed(NetworkReadback {
+            action: action.clone(),
+            actual: NetworkSettings::CLOSED,
+            listening: false,
+            dht_running: false,
+            port_mapping: false,
+            connections: Default::default(),
+        })
     }
 
     fn inhibit_network(&self, _: Binding) {
@@ -62,7 +92,7 @@ impl NetworkDriver for HeldSender {
     }
 }
 
-pub(super) fn apply(path: &Path) {
+pub(super) fn apply(path: &Path, hold: Hold) {
     let host = Host::attach(path);
     let client = host.client(1);
     let receipt = host
@@ -96,9 +126,20 @@ pub(super) fn apply(path: &Path) {
         privacy: SourcePrivacy::Private,
         output_authorized: true,
     };
-    let sender = HeldSender(host.session);
-    let result = worker
-        .with_drivers(&sender)
-        .drive(&worker.prepare(&policy, binding).expect("target"), private);
+    let sender = HeldSender {
+        session: host.session,
+        hold,
+    };
+    let worker = worker.with_drivers(&sender);
+    let drive = || worker.drive(&worker.prepare(&policy, binding).expect("target"), private);
+    if hold == Hold::Activation {
+        assert_eq!(
+            drive(),
+            Ok(ito_runtime::NetworkProgress::Prepared(
+                NetworkSettings::CLOSED
+            ))
+        );
+    }
+    let result = drive();
     panic!("sender exited before SIGKILL: {result:?}");
 }

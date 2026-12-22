@@ -130,7 +130,7 @@ impl NetworkReadback {
         let effective = expected.effective();
         self.action == *expected
             && (self.connections.direct == 0 || effective.explicit_peer_denial().is_none())
-            && self.actual == effective.settings()
+            && self.actual == expected.settings()
             && self.listening == caps.contains(Listen)
             && self.dht_running == caps.contains(Dht)
             && self.port_mapping == caps.contains(PortMapping)
@@ -160,6 +160,8 @@ impl From<Option<NetworkReadback>> for NetworkInspection {
 /// One authenticated adapter. The host owns the driver. Applying an action
 /// consumes the caller's only send right. No call waits for an alert.
 pub trait NetworkDriver: DriverSession {
+    /// Install only [NetworkAction::settings]. Initial preparation must
+    /// never use the final policy ceiling to open a route.
     /// Compare sequence numbers within the same history and binding only.
     /// Reject stale epochs and actions for any other lifetime. Withdraw old
     /// routes before installing narrower settings. Inspect even on success.

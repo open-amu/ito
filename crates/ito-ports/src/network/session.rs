@@ -1,7 +1,7 @@
 //! A policy version can cover several changes in source evidence. Order
 //! actual sends separately so a late reply cannot reopen an older route.
 
-use super::NetworkStore;
+use super::{NetworkStage, NetworkStore};
 use crate::{
     delivery::{DeliverySnapshot, DeliveryStore},
     store::{Claim, CommitPlan, History, StoreFailure},
@@ -51,6 +51,8 @@ pub struct NetworkAction {
     pub binding: Binding,
     /// Globally ordered send in this history.
     pub sequence: NetworkSequence,
+    /// Distinguishes the safe intersection from a published expansion.
+    pub stage: NetworkStage,
     /// Task revision at issue, unaffected by subsequent progress.
     pub revision: Revision,
     /// User authority at issue, invalidated even by pause followed by resume.
@@ -62,7 +64,8 @@ pub struct NetworkAction {
 }
 
 impl NetworkAction {
-    /// Apply the original constraints even if newer evidence is now available.
+    /// Reconstruct the desired ceiling and denials. Drivers must use
+    /// [Self::settings] for the actual send and any physical readback.
     pub fn effective(&self) -> EffectiveNetwork {
         self.policy.evaluate(self.context)
     }
@@ -102,6 +105,9 @@ pub struct NetworkStatus {
     pub last_issued: Option<NetworkSequence>,
     /// All current participants have acknowledged this profile version.
     pub settled: bool,
+    /// All other active bindings remain verified. During activation the
+    /// current binding itself temporarily owes the next readback.
+    pub peers_confirmed: bool,
 }
 
 /// One storage read, including the authority that can invalidate this assignment.

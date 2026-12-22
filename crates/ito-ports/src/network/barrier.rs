@@ -62,7 +62,7 @@ impl NetworkStatus {
         };
         if record.phase == NetworkPhase::Confirmed && self.published >= Some(record.action.sequence)
         {
-            record.action.effective().settings()
+            record.action.settings()
         } else {
             record.overlap
         }
@@ -75,7 +75,11 @@ impl NetworkStatus {
             return NetworkSettings::CLOSED;
         };
         let old = &previous.action;
-        if old.control_version != action.control_version
+        // Direct candidates are derived from source evidence, not a bit
+        // in the settings. A newly eligible source needs its own barrier.
+        if (old.effective().explicit_peer_denial().is_some()
+            && action.effective().explicit_peer_denial().is_none())
+            || old.control_version != action.control_version
             || action
                 .policy
                 .network_version()
@@ -101,7 +105,8 @@ impl NetworkRecord {
         }
     }
 
-    pub(crate) fn has_proof(&self) -> bool {
+    /// Whether inhibition must also discard durable confirmation or overlap.
+    pub fn has_proof(&self) -> bool {
         match self.phase {
             NetworkPhase::Confirmed => true,
             NetworkPhase::Pending => self.overlap != NetworkSettings::CLOSED,

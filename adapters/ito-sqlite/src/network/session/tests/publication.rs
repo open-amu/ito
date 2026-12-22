@@ -14,7 +14,7 @@ fn a_second_send_under_the_same_version_waits_for_the_last_participant() -> Resu
     let a = bind(&store, 1);
     let b = bind(&store, 2);
     let before = facts(&store, a);
-    let first = send(&store, a, SourcePrivacy::Unknown);
+    let first = send(&store, a, SourcePrivacy::DeclaredPublic);
     let complete = confirm(&store, &first);
     let second = send(&store, b, SourcePrivacy::Public);
 
@@ -32,6 +32,9 @@ fn a_second_send_under_the_same_version_waits_for_the_last_participant() -> Resu
     let published = status(&store, a);
     assert!(published.settled);
     assert_eq!(published.published, Some(second.sequence));
+    let active = activate(&store, &first);
+    let published = status(&store, a);
+    assert_eq!(published.published, Some(active.sequence));
     let third = send(&store, a, SourcePrivacy::Public);
     assert_eq!(first.policy, third.policy);
     let partial = status(&store, a);
@@ -45,17 +48,29 @@ fn a_second_send_under_the_same_version_waits_for_the_last_participant() -> Resu
     store.close()?;
 
     let store = SqliteStore::open(&path, existing(original()), FixedClock)?;
-    assert_eq!(status(&store, a), partial);
+    let restarted = status(&store, a);
+    assert_eq!(restarted.published, partial.published);
+    assert_eq!(restarted.last_issued, partial.last_issued);
+    assert!(!restarted.peers_confirmed);
+    assert_eq!(restarted.published_settings(), NetworkSettings::CLOSED);
+    let latest = restarted.latest.expect("issued before restart");
+    assert_eq!(latest.phase, NetworkPhase::Unverified);
+    assert_eq!(latest.action, third);
     let origin = store
         .network_origin(original(), a)
         .expect("initial selection")
         .expect("origin");
     assert_eq!(origin, first);
-    assert_eq!(origin.effective().denial(Dht), Some(NetworkDenial::Privacy));
-    assert_eq!(third.effective().denial(Dht), None);
+    assert_eq!(origin.effective().denial(Pex), Some(NetworkDenial::Privacy));
+    assert_eq!(third.effective().denial(Pex), None);
     store
         .commit_session(&confirm(&store, &third))
         .expect("latest reply");
+    assert!(!status(&store, a).settled);
+    assert!(status(&store, b).peers_confirmed);
+    store
+        .commit_session(&confirm(&store, &second))
+        .expect("reinspect B");
     assert_eq!(status(&store, b).published, Some(third.sequence));
     assert!(status(&store, b).settled);
     Ok(())
@@ -99,6 +114,11 @@ fn two_writers_cannot_issue_the_same_profile_sequence() -> Result<()> {
         .expect("second writer");
     assert_eq!(
         status(&store, winner.binding).published_settings(),
+        NetworkSettings::CLOSED
+    );
+    activate(&store, winner);
+    assert_eq!(
+        status(&store, winner.binding).published_settings(),
         winner.effective().settings()
     );
     Ok(())
@@ -114,6 +134,7 @@ fn a_new_binding_and_a_new_version_each_reopen_the_barrier() -> Result<()> {
     store
         .commit_session(&confirm(&store, &first))
         .expect("sole writer");
+    activate(&store, &first);
     assert!(status(&store, a).settled);
     let b = bind(&store, 2);
     assert!(!status(&store, a).settled);
@@ -146,11 +167,14 @@ fn a_new_binding_and_a_new_version_each_reopen_the_barrier() -> Result<()> {
     store
         .commit_session(&confirm(&store, &fourth))
         .expect("changed B");
+    assert_eq!(status(&store, a).published, Some(fourth.sequence));
+    assert_eq!(status(&store, a).published_settings(), latest.settings());
+    let active = activate(&store, &latest);
     assert_eq!(
         status(&store, a).published_settings(),
         latest.effective().settings()
     );
-    assert_eq!(status(&store, a).published, Some(fourth.sequence));
+    assert_eq!(status(&store, a).published, Some(active.sequence));
     store.close()?;
     let db = crate::open::writer(&path, existing(original()))?;
     let count: usize = db.query_row("SELECT COUNT(*) FROM network_sessions", [], |r| r.get(0))?;
