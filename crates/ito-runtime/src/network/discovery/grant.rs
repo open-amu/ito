@@ -157,6 +157,9 @@ impl<'a> Grant<'a> {
         self.current(worker, driver)?;
         worker.verify_route(self.expected, driver, &self.action)?;
         self.current(worker, driver)?;
-        Ok(operation()?)
+        let result = operation()?;
+        self.current(worker, driver)
+            .inspect_err(|_| driver.inhibit_network(binding))?;
+        Ok(result)
     }
 }

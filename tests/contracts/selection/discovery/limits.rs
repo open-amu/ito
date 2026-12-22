@@ -95,3 +95,34 @@ fn a_stale_control_version_cannot_use_a_prior_verified_assignment() {
     );
     assert_eq!(t.driver.peers.get(), 0);
 }
+
+#[test]
+fn physical_drift_while_waiting_closes_the_live_route_before_delivering_candidates() {
+    let t = Trial::new();
+    let policy = setup(&t, SourcePrivacy::Public);
+    let send = ClientFn(|_: &Announce, current: &dyn Fn() -> bool| {
+        assert!(current());
+        t.driver.drift.set(true);
+        Ok(reply())
+    });
+    let step = t.host.network().with_drivers(&t.driver).announce(
+        &policy,
+        target(&t),
+        &send,
+        &Clock(0),
+        false,
+    );
+    assert_eq!(step, Err(WorkerError::UnmatchedReply));
+    assert_eq!(t.driver.peers.get(), 0);
+    assert!(t.driver.inhibited.get());
+    let status = t
+        .host
+        .store
+        .network_status(t.host.history, t.binding)
+        .expect("status");
+    assert_eq!(
+        status.latest.expect("issued").phase,
+        NetworkPhase::Unverified
+    );
+    assert!(!status.settled);
+}

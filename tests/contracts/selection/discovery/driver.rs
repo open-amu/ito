@@ -7,6 +7,9 @@ impl NetworkDriver for Driver {
     }
     fn apply_network(&self, _: &NetworkAction) {}
     fn inspect_network(&self, action: &NetworkAction) -> NetworkInspection {
+        if self.drift.get() {
+            return NetworkInspection::Inconsistent;
+        }
         NetworkInspection::Observed(NetworkReadback {
             action: action.clone(),
             actual: action.settings(),
@@ -16,7 +19,9 @@ impl NetworkDriver for Driver {
             connections: NetworkConnections::default(),
         })
     }
-    fn inhibit_network(&self, _: Binding) {}
+    fn inhibit_network(&self, _: Binding) {
+        self.inhibited.set(true);
+    }
 }
 
 impl TrackerDriver for Driver {

@@ -112,10 +112,17 @@ impl<S: NetworkSessionStore, R: DriverResolver<Driver: NetworkDriver> + ?Sized> 
         driver: &R::Driver,
         action: &NetworkAction,
     ) -> Result<(), WorkerError> {
-        let (snapshot, reply) = self.inspect(expected, driver, action, Check::Existing)?;
-        if !snapshot.status.covers(action)
-            || !matches!(reply, NetworkInspection::Observed(ref observed) if observed.matches(action))
-        {
+        // This binding turn still belongs to the observed sequence. Close
+        // locally even if recording the loss of proof failed. An unrelated
+        // membership change alone only delays candidate ingestion.
+        let (snapshot, reply) = self
+            .inspect(expected, driver, action, Check::Existing)
+            .inspect_err(|_| driver.inhibit_network(action.binding))?;
+        if !matches!(reply, NetworkInspection::Observed(_)) {
+            driver.inhibit_network(action.binding);
+            return Err(StoreFailure::StalePlan.into());
+        }
+        if !snapshot.status.covers(action) {
             return Err(StoreFailure::StalePlan.into());
         }
         Ok(())

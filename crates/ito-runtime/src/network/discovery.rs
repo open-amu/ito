@@ -131,8 +131,6 @@ impl<S: NetworkSessionStore + MetadataStore, R: DriverResolver<Driver: TrackerDr
             }
             Ok(())
         })?;
-        let _call = permit.driver_turn(binding.attempt.execution.session.instance)?;
-        grant.current(self, driver)?;
         Ok(AnnounceProgress::Sent {
             event,
             offered: reply.peers.len(),
