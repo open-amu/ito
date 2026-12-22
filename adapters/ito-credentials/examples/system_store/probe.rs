@@ -1,6 +1,8 @@
 //! Store only a synthetic ciphertext and its replay evidence between starts.
 //! The disposable host owns the system vault and tears it down after the run.
 
+#[cfg(target_os = "ios")]
+mod ios;
 #[cfg(target_os = "linux")]
 mod linux;
 
@@ -132,6 +134,8 @@ pub(super) fn run() {
     linux::readers_share_the_collection_and_fence_rotation(&dir, &store, &original);
     vault.rotate().expect("rotate");
     vault.verify(&original).expect("keep old slots");
+    #[cfg(target_os = "ios")]
+    ios::retained_and_rotated_slots_require_unlock();
     assert!(vault.tag(owner, &list).expect("stable replay") == *original.tag());
     let fresh = vault
         .seal(original.context(1).expect("slot"), TRACKER)

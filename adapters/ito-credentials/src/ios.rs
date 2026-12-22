@@ -15,7 +15,10 @@ use zeroize::Zeroizing;
 
 /// Non-synchronizing items in the host app's default access group.
 /// The host must preserve its signing identity and access group on updates.
-/// Operations fail while the system denies access. Retry after unlock.
+/// Keep the platform's `WhenUnlocked` protection for both replay and
+/// encryption slots. If locking makes a key unavailable, defer the affected
+/// announce and retry after unlock. No background access is required.
+/// Disabling synchronization does not prohibit migration in a device backup.
 pub struct DataProtectionKeychain;
 
 impl KeyStore for DataProtectionKeychain {
