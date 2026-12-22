@@ -4,11 +4,11 @@
 
 use super::{
     DriverError, Instant, ListenerConfig, LocalDiscovery, MappedPorts, MappingStatus, NatPmp,
-    NetworkCapability, NetworkSettings, Result, SocketAddrV4, SourcePrivacy,
+    NetworkCapability, NetworkSettings, Result, SocketAddr, SocketAddrV4, SourcePrivacy,
 };
 
 pub(super) struct Bound {
-    endpoint: SocketAddrV4,
+    endpoint: SocketAddr,
     udp: Option<u16>,
     local: Option<LocalDiscovery>,
     gateway: Option<NatPmp>,
@@ -27,7 +27,7 @@ impl Bound {
         settings: NetworkSettings,
         privacy: SourcePrivacy,
         topic: [u8; 20],
-        endpoint: SocketAddrV4,
+        endpoint: SocketAddr,
         udp: Option<u16>,
     ) -> Result<Self> {
         config.authorize(settings, privacy)?;
@@ -40,8 +40,11 @@ impl Bound {
         }
         let local = if caps.contains(NetworkCapability::LocalDiscovery) {
             let prefix = config.prefix().ok_or(DriverError::Unauthorized)?;
+            let SocketAddr::V4(local) = endpoint else {
+                return Err(DriverError::Unauthorized);
+            };
             Some(LocalDiscovery::open(
-                *endpoint.ip(),
+                *local.ip(),
                 prefix,
                 topic,
                 endpoint.port(),
@@ -72,7 +75,7 @@ impl Bound {
 
     pub(super) fn inspect(
         &mut self,
-        endpoint: SocketAddrV4,
+        endpoint: SocketAddr,
         udp: Option<u16>,
         now: Instant,
     ) -> Result<Option<MappedPorts>> {

@@ -1,8 +1,8 @@
-// A transfer may listen on one exact IPv4 address and optionally one IPv6
+// A transfer may listen on either family or both with one exact
 // address at the same port. Never substitute an interface or a free port.
 #pragma once
 
-#include "../../session/public.hpp"
+#include "../../session/endpoint.hpp"
 #include "listener/sockets.hpp"
 #include <libtorrent/session.hpp>
 #include <algorithm>
@@ -21,10 +21,9 @@ struct Listener {
 
     bool valid() const
     {
-        if (!port) return !address && !utp && !dual();
-        bool const local = address >> 24 == 10 || address >> 20 == 0xac1 || address >> 16 == 0xc0a8;
-        return port >= 1024 && (local || network::public_endpoint(address, port))
-            && (!dual() || global_v6());
+        if (!port) return !address && !utp && !has_v6();
+        bool const valid_v4 = address ? network::private_ip(address) || network::public_endpoint(address, port) : has_v6();
+        return port >= 1024 && valid_v4 && (!has_v6() || network::public_endpoint(lt::address_v6(ipv6), port));
     }
 
     void configure(lt::settings_pack& settings) const
@@ -77,30 +76,18 @@ struct Listener {
 private:
     using sp = lt::settings_pack;
 
-    bool dual() const { return ipv6 != decltype(ipv6){}; }
-
-    // Mirror the global unicast exceptions in ito-domain's address registry.
-    // No mapped, translated or scoped address is a second interface.
-    bool global_v6() const
-    {
-        auto const prefix = uint32_t(ipv6[0]) << 24 | uint32_t(ipv6[1]) << 16
-            | uint32_t(ipv6[2]) << 8 | ipv6[3];
-        if (prefix >> 29 != 1 || prefix >> 16 == 0x2002 || prefix == 0x20010db8
-            || prefix >> 12 == 0x3fff0) return false;
-        if (prefix >> 9 != 0x20010000u >> 9) return true;
-        if (prefix == 0x20010001)
-            return std::all_of(ipv6.begin() + 4, ipv6.end() - 1, [](uint8_t b) { return !b; })
-                && ipv6.back() >= 1 && ipv6.back() <= 3;
-        return prefix == 0x20010003 || (prefix == 0x20010004 && ipv6[4] == 1 && ipv6[5] == 0x12)
-            || prefix >> 4 == 0x2001002 || prefix >> 4 == 0x2001003;
-    }
+    bool has_v6() const { return ipv6 != decltype(ipv6){}; }
 
     std::string interfaces() const
     {
         if (!port) return {};
         auto const suffix = ":" + std::to_string(port);
-        auto result = lt::address_v4(address).to_string() + suffix;
-        if (dual()) result += ",[" + lt::address_v6(ipv6).to_string() + "]" + suffix;
+        std::string result;
+        if (address) result = lt::address_v4(address).to_string() + suffix;
+        if (has_v6()) {
+            if (address) result += ",";
+            result += "[" + lt::address_v6(ipv6).to_string() + "]" + suffix;
+        }
         return result;
     }
 };

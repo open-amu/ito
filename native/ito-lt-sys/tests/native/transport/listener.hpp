@@ -38,6 +38,13 @@ inline void addresses()
     dual.configure(settings);
     require(dual.matches(settings) && settings.get_str(sp::listen_interfaces)
         == "192.168.3.5:51415,[2001:abcd::1]:51415", "incorrect dual-stack request");
+    auto only6 = dual;
+    only6.address = 0;
+    auto ipv6_settings = ito::native::network::closed_settings();
+    only6.configure(ipv6_settings);
+    require(only6.matches(ipv6_settings) && !dual.matches(ipv6_settings)
+        && ipv6_settings.get_str(sp::listen_interfaces) == "[2001:abcd::1]:51415",
+        "IPv6-only request installed an IPv4 wildcard");
     for (auto key : {sp::enable_incoming_tcp, sp::enable_incoming_utp, sp::enable_outgoing_utp,
                      sp::listen_system_port_fallback, sp::enable_dht, sp::enable_lsd, sp::enable_ip_notifier,
                      sp::enable_upnp, sp::enable_natpmp}) {
@@ -62,12 +69,16 @@ inline void addresses()
     require(rejected, "proxy and listener configured together");
 }
 
-inline bool sockets(lt::session& backend, uint16_t port, bool dual)
+enum class Bindings { closed, ipv4, ipv6, dual };
+
+inline bool sockets(lt::session& backend, uint16_t port, Bindings expected)
 {
-    auto const v6 = dual ? lt::address_v6::loopback() : lt::address_v6{};
-    std::packaged_task<bool()> check([session = backend.native_handle(), v6, port] {
-        return ito::native::torrent::tracker::listener::sockets(
-            *session, lt::address_v4::loopback(), v6, port);
+    auto const v4 = expected == Bindings::ipv4 || expected == Bindings::dual
+        ? lt::address_v4::loopback() : lt::address_v4{};
+    auto const v6 = expected == Bindings::ipv6 || expected == Bindings::dual
+        ? lt::address_v6::loopback() : lt::address_v6{};
+    std::packaged_task<bool()> check([session = backend.native_handle(), v4, v6, port] {
+        return ito::native::torrent::tracker::listener::sockets(*session, v4, v6, port);
     });
     auto result = check.get_future();
     lt::post(backend.get_context(), [task = std::move(check)]() mutable { task(); });
@@ -107,37 +118,44 @@ inline void run()
         backend.apply_settings(settings);
         Listener{}.verify(backend);
     };
-    auto open = [&](bool dual, bool utp) {
+    auto open = [&](Bindings request, bool utp) {
         Listener{0xc0a80305, port, utp}.configure(settings);
         auto const suffix = ":" + std::to_string(port);
         // The managed policy cannot bind loopback. Override only the
         // addresses in this private session to exercise the socket audit.
-        settings.set_str(sp::listen_interfaces,
-            "127.0.0.1" + suffix + (dual ? ",[::1]" + suffix : ""));
+        auto const loopback4 = "127.0.0.1" + suffix;
+        auto const loopback6 = "[::1]" + suffix;
+        auto const endpoints = request == Bindings::dual ? loopback4 + "," + loopback6
+            : request == Bindings::ipv4 ? loopback4 : loopback6;
+        settings.set_str(sp::listen_interfaces, endpoints);
         backend.apply_settings(settings);
         auto const actual = backend.get_settings();
         require(actual.get_bool(sp::enable_incoming_utp) == utp
             && actual.get_bool(sp::enable_outgoing_utp) == utp, "uTP drift");
     };
 
-    open(false, false);
-    require(sockets(backend, 0, false), "busy TCP port triggered fallback");
+    open(Bindings::ipv4, false);
+    require(sockets(backend, 0, Bindings::closed), "busy TCP port triggered fallback");
     close();
     tcp.close();
-    open(false, true);
-    require(sockets(backend, 0, false), "busy UDP port triggered fallback");
+    open(Bindings::ipv4, true);
+    require(sockets(backend, 0, Bindings::closed), "busy UDP port triggered fallback");
     close();
     udp.close();
-    open(false, false);
-    require(sockets(backend, port, false) && !sockets(backend, port, true)
-        && !sockets(backend, port == 1024 ? 1025 : 1024, false), "inexact IPv4 listener");
-    open(true, true);
-    require(!sockets(backend, port, true), "partial dual-stack accepted");
+    open(Bindings::ipv4, false);
+    require(sockets(backend, port, Bindings::ipv4) && !sockets(backend, port, Bindings::dual)
+        && !sockets(backend, port == 1024 ? 1025 : 1024, Bindings::ipv4), "inexact IPv4 listener");
+    open(Bindings::dual, true);
+    require(!sockets(backend, port, Bindings::dual), "partial dual-stack accepted");
     close();
     tcp6.close();
     udp6.close();
-    open(true, true);
-    require(sockets(backend, port, true) && !sockets(backend, port, false),
+    open(Bindings::ipv6, false);
+    require(sockets(backend, port, Bindings::ipv6) && !sockets(backend, port, Bindings::ipv4)
+        && !sockets(backend, port, Bindings::dual), "IPv6-only resource mismatch");
+    close();
+    open(Bindings::dual, true);
+    require(sockets(backend, port, Bindings::dual) && !sockets(backend, port, Bindings::ipv4),
         "dual-stack resource mismatch");
     close();
     tcp = lt::tcp::acceptor(io, {local, port});

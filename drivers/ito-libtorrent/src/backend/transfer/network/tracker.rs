@@ -79,7 +79,11 @@ impl<W: ManagedWrite> TrackerDriver for Libtorrent<W> {
         }
         let mode = self.mode;
         let action = action.clone();
-        let peers = peers.to_vec();
+        let peers: Vec<_> = peers
+            .iter()
+            .copied()
+            .map(std::net::SocketAddr::V4)
+            .collect();
         self.call(move |owner| {
             let (live, transferring) = owner.authorized(mode, &action, selection)?;
             if !transferring {

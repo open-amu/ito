@@ -1,18 +1,23 @@
-// This check executes on the session thread before either KRPC send
-// callback. Deny unknown observers and re-evaluate the live filters on
-// replies, retries and bootstrap packets as well as explicit queries.
+// Check both directions before parsing KRPC or invoking a send callback.
+// Even an unsolicited reply can influence the observed external address.
 #pragma once
 
-#include "../session/public.hpp"
+#include "authority.hpp"
 #include <libtorrent/aux_/session_impl.hpp>
 
 namespace ito::native::discovery {
-inline bool allowed(libtorrent::dht::dht_observer* source, libtorrent::udp::endpoint const& target)
+inline bool allowed(libtorrent::dht::dht_observer* source,
+                    libtorrent::aux::listen_socket_handle const& socket,
+                    libtorrent::udp::endpoint const& remote)
 {
     auto* const session = dynamic_cast<libtorrent::aux::session_impl*>(source);
-    auto const ip = target.address();
-    return session && session->settings().get_bool(libtorrent::settings_pack::enable_dht)
-        && ip.is_v4() && network::public_endpoint(ip.to_v4().to_uint(), target.port())
-        && !session->get_ip_filter().access(ip) && !session->get_port_filter().access(target.port());
+    if (!session || !socket || !session->settings().get_bool(lt::settings_pack::enable_dht))
+        return false;
+    auto const local = socket.get_local_endpoint().address();
+    auto const read_only = session->settings().get_bool(lt::settings_pack::dht_read_only);
+    auto const ip = remote.address();
+    return may_bind(local, read_only) && local.is_v6() == ip.is_v6()
+        && network::public_endpoint(ip, remote.port())
+        && !session->get_ip_filter().access(ip) && !session->get_port_filter().access(remote.port());
 }
 }

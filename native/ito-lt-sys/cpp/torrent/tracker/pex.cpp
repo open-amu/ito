@@ -2,23 +2,23 @@
 // budget. A stale connection can never contribute under a newer grant.
 #include "pex.hpp"
 #include "roster.hpp"
-#include "../../session/public.hpp"
+#include "../../session/endpoint.hpp"
 #include <libtorrent/bdecode.hpp>
 #include <algorithm>
 #include <stdexcept>
 
 namespace ito::native::torrent::tracker {
 namespace {
-// Neither IPv6 endpoints nor flags leave this parser. Validate all framing
-// before accepting even one v4 address. No unbounded intermediate vectors.
-bool decode(lt::span<char const> frame, lt::string_view& added)
+// Validate the whole frame, including disabled families, before accepting
+// any hint. The views borrow the input only for the synchronous receive call.
+bool decode(lt::span<char const> frame, lt::string_view& added, lt::string_view& added6)
 {
     if (frame.empty() || frame.size() > Pex::bytes) return false;
     lt::error_code error;
     auto const body = lt::bdecode(frame, error, nullptr, 2, 16);
     if (error || body.type() != lt::bdecode_node::dict_t
         || body.data_section().size() != frame.size()) return false;
-    lt::string_view previous, dropped, added6, dropped6, flags, flags6;
+    lt::string_view previous, dropped, dropped6, flags, flags6;
     bool has_flags = false, has_flags6 = false;
     int const size = body.dict_size();
     if (!size || size > 6) return false;
@@ -44,10 +44,10 @@ bool decode(lt::span<char const> frame, lt::string_view& added)
 }
 }
 
-void Pex::configure(bool enabled)
+void Pex::configure(bool enabled, ito_lt_listener listener)
 {
     std::lock_guard lock(mutex_);
-    active_ = enabled;
+    families_ = enabled ? PeerFamilies::granted(listener) : PeerFamilies{};
     sources_.clear();
     cooldown_.clear();
     pending_ = {};
@@ -61,17 +61,17 @@ void Pex::revoke() noexcept
 bool Pex::enabled() const
 {
     std::lock_guard lock(mutex_);
-    return active_;
+    return families_.enabled();
 }
 
 void Pex::replace(lt::span<Endpoint const> peers)
 {
     std::lock_guard lock(mutex_);
-    if (!active_) return;
+    if (!families_.enabled()) return;
     if (peers.size() > maximum) throw std::logic_error("unbounded PEX sources");
     std::map<Endpoint, Ticket> next;
     for (auto const& peer : peers) {
-        if (!peer.address().is_v4() || !network::public_endpoint(peer.address().to_v4().to_uint(), peer.port()))
+        if (!families_.allows(peer.address().is_v6()) || !network::public_endpoint(peer.address(), peer.port()))
             throw std::logic_error("invalid PEX source");
         auto const retained = sources_.find(peer);
         next.emplace(peer, retained == sources_.end() ? std::make_shared<Grant>() : retained->second);
@@ -103,24 +103,32 @@ bool Pex::receive(Ticket const& grant, Endpoint const& from, lt::span<char const
     }
     if (cooldown_.size() == maximum
         || !cooldown_.emplace(from, now + std::chrono::minutes(1)).second) return false;
-    lt::string_view added;
-    if (!decode(frame, added)) return false;
+    lt::string_view added, added6;
+    if (!decode(frame, added, added6)) return false;
     auto next = pending_;
-    while (!added.empty()) {
-        auto const* p = reinterpret_cast<unsigned char const*>(added.data());
-        uint32_t const address = uint32_t(p[0]) << 24 | uint32_t(p[1]) << 16
-            | uint32_t(p[2]) << 8 | p[3];
-        uint16_t const port = uint16_t(p[4] << 8 | p[5]);
-        added.remove_prefix(6);
-        if (!network::public_endpoint(address, port)
-            || sources_.count(Endpoint(lt::address_v4(address), port))) continue;
-        auto const duplicate = [=](auto const& peer) {
-            return peer.address == address && peer.port == port;
-        };
-        if (std::any_of(next.peers, next.peers + next.count, duplicate)) continue;
-        if (next.count == ITO_PEX_PEERS) return false;
-        next.peers[next.count++] = {address, port};
-    }
+    auto collect = [&](lt::string_view hints, bool v6) {
+        std::size_t const width = v6 ? 16 : 4;
+        while (!hints.empty()) {
+            auto const* p = reinterpret_cast<uint8_t const*>(hints.data());
+            ito_lt_endpoint candidate{};
+            candidate.family = v6 ? 6 : 4;
+            std::copy_n(p, width, candidate.address);
+            candidate.port = uint32_t(p[width]) << 8 | p[width + 1];
+            hints.remove_prefix(width + 2);
+            if (!eligible(candidate)) continue;
+            if (sources_.count(Endpoint(network::decode(candidate), uint16_t(candidate.port)))) continue;
+            auto const duplicate = [&](auto const& peer) {
+                return peer.family == candidate.family && peer.port == candidate.port
+                    && std::equal(candidate.address, candidate.address + width, peer.address);
+            };
+            if (std::any_of(next.peers, next.peers + next.count, duplicate)) continue;
+            if (next.count == ITO_PEX_PEERS) return false;
+            next.peers[next.count++] = candidate;
+        }
+        return true;
+    };
+    if (families_.ipv4 && !collect(added, false)) return false;
+    if (families_.ipv6 && !collect(added6, true)) return false;
     pending_ = next;
     return true;
 }
@@ -128,7 +136,7 @@ bool Pex::receive(Ticket const& grant, Endpoint const& from, lt::span<char const
 bool Pex::poll(ito_pex_page& output)
 {
     std::lock_guard lock(mutex_);
-    if (!active_) return false;
+    if (!families_.enabled()) return false;
     output = pending_;
     pending_ = {};
     return true;

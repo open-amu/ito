@@ -1,18 +1,18 @@
-//! A discovery worker has the lifetime of one applied grant. A roster can
-//! grow only while the corresponding selection is still transferring.
+//! One grant owns at most two independently bound DHT workers. Replacing
+//! or withdrawing it joins both before another grant can start.
 
 use super::{Live, ManagedWrite, NetworkCapabilities, NetworkCapability, Result};
 use crate::backend::{DiscoveryConfig, DriverError};
 use ito_domain::AddressScope;
 use ito_lt_sys::{DiscoverySession, NativeError, PeerAdmission, PeerOrigin};
 use std::{
-    net::SocketAddrV4,
+    net::SocketAddr,
     time::{Duration, Instant},
 };
 
 #[derive(Default)]
 pub(in crate::backend::transfer) struct Discovery {
-    worker: Option<DiscoverySession>,
+    workers: Vec<DiscoverySession>,
     next: Option<Instant>,
 }
 
@@ -21,32 +21,54 @@ impl Discovery {
         &mut self,
         caps: NetworkCapabilities,
         config: Option<&DiscoveryConfig>,
+        listener: Option<&crate::ListenerConfig>,
     ) -> Result<()> {
         if caps.contains(NetworkCapability::Dht) {
             let config = config.ok_or(DriverError::Unauthorized)?;
-            self.worker = Some(config.open()?);
+            self.workers = config.open(listener, caps.contains(NetworkCapability::Ipv6))?;
         }
         self.next = None;
         Ok(())
     }
 
     pub(in crate::backend::transfer) fn stop(&mut self) -> Result<()> {
-        if let Some(worker) = self.worker.take() {
-            worker.close()?;
+        self.next = None;
+        let mut result = Ok(());
+        for worker in self.workers.drain(..) {
+            result = result.and(worker.close());
         }
-        Ok(())
+        Ok(result?)
     }
 
     pub(super) fn matches(&self, expected: bool) -> bool {
-        match &self.worker {
-            None => !expected,
-            Some(worker) => {
-                expected
-                    && worker
-                        .status()
-                        .is_ok_and(|s| s.running && !s.lost && s.read_only && s.port >= 1024)
-            }
+        self.workers.is_empty() != expected
+            && self.workers.iter().all(|worker| {
+                worker
+                    .status()
+                    .is_ok_and(|s| s.running && !s.lost && s.read_only && s.port >= 1024)
+            })
+    }
+
+    fn poll(&mut self, index: usize, topic: [u8; 20]) -> Result<Option<Vec<SocketAddr>>> {
+        let worker = &mut self.workers[index];
+        let status = worker.status()?;
+        if !status.running || status.lost || !status.read_only {
+            return Err(DriverError::Native);
         }
+        if !status.bootstrapped {
+            return Ok(None);
+        }
+        match worker.lookup(topic) {
+            Ok(()) | Err(NativeError::Busy) => {}
+            Err(error) => return Err(error.into()),
+        }
+        let Some(reply) = worker.poll()? else {
+            return Ok(None);
+        };
+        if reply.topic != topic {
+            return Err(DriverError::Unauthorized);
+        }
+        Ok(Some(reply.peers))
     }
 }
 
@@ -73,22 +95,11 @@ impl<W: ManagedWrite> Live<W> {
     }
 
     fn ingest_discovery(&mut self, caps: NetworkCapabilities) -> Result<()> {
-        if let Some(worker) = self.discovery.worker.as_mut() {
-            let status = worker.status()?;
-            if !status.running || status.lost || !status.read_only {
-                return Err(DriverError::Native);
-            }
-            if status.bootstrapped {
-                let topic = self.native.tracker_identity()?.info_hash;
-                match worker.lookup(topic) {
-                    Ok(()) | Err(NativeError::Busy) => {}
-                    Err(error) => return Err(error.into()),
-                }
-                if let Some(reply) = worker.poll()? {
-                    if reply.topic != topic {
-                        return Err(DriverError::Unauthorized);
-                    }
-                    self.accept_candidates(PeerOrigin::Dht, reply.peers)?;
+        if caps.contains(NetworkCapability::Dht) {
+            let topic = self.native.tracker_identity()?.info_hash;
+            for index in 0..self.discovery.workers.len() {
+                if let Some(peers) = self.discovery.poll(index, topic)? {
+                    self.accept_candidates(PeerOrigin::Dht, peers)?;
                 }
             }
         }
@@ -96,6 +107,7 @@ impl<W: ManagedWrite> Live<W> {
             let topic = self.native.tracker_identity()?.info_hash;
             let peers = self.ingress.discover(topic)?;
             if !peers.is_empty() {
+                let peers: Vec<_> = peers.into_iter().map(SocketAddr::V4).collect();
                 self.native.connect_peers(PeerOrigin::Multicast, &peers)?;
             }
         }
@@ -106,15 +118,8 @@ impl<W: ManagedWrite> Live<W> {
         Ok(())
     }
 
-    fn accept_candidates(
-        &mut self,
-        origin: PeerOrigin,
-        mut peers: Vec<SocketAddrV4>,
-    ) -> Result<()> {
-        peers.retain(|peer| {
-            peer.port() >= 1024
-                && AddressScope::classify((*peer.ip()).into()) == AddressScope::Global
-        });
+    fn accept_candidates(&mut self, origin: PeerOrigin, mut peers: Vec<SocketAddr>) -> Result<()> {
+        peers.retain(|peer| AddressScope::public_peer(*peer));
         peers.sort_unstable();
         peers.dedup();
         if !peers.is_empty() {

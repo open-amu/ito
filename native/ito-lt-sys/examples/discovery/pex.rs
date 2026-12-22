@@ -1,87 +1,59 @@
 //! A single authorized TCP peer supplies one further endpoint via BEP 11.
 //! Merely seeing it on the wire never makes it a libtorrent candidate.
 
-use super::{LOCAL, wait};
+#[path = "pex/wire.rs"]
+mod wire;
+
+use super::{LOCAL, LOCAL6, wait};
 use ito_lt_sys::{
-    Bencode, DiskRequest, NativeError, PeerAdmission, PeerOrigin, Priorities, TorrentSession,
-    TorrentSlot, TrackerPolicy, Transport,
+    DiskRequest, ListenerPolicy, NativeError, PeerAdmission, PeerOrigin, Priorities,
+    TorrentSession, TorrentSlot, TrackerPolicy, Transport,
 };
 use std::{
-    io::{ErrorKind, Read, Write},
-    net::{SocketAddrV4, TcpListener, TcpStream},
-    time::Duration,
+    io::ErrorKind,
+    net::{IpAddr, SocketAddr, TcpListener, UdpSocket},
 };
 
 const METADATA: &[u8] = b"d4:infod6:lengthi3e4:name1:x12:piece lengthi16384e6:pieces20:\
     \xa9\x99\x3e\x36\x47\x06\x81\x6a\xba\x3e\x25\x71\x78\x50\xc2\x6c\x9c\xd0\xd8\x9d\x65\x65";
 
-fn peer() -> (TcpListener, SocketAddrV4) {
-    let socket = TcpListener::bind((LOCAL, 0)).expect("local TCP");
+fn peer(ip: IpAddr) -> (TcpListener, SocketAddr) {
+    let socket = TcpListener::bind((ip, 0)).expect("local TCP");
     socket.set_nonblocking(true).expect("nonblocking");
-    let address = SocketAddrV4::new(LOCAL, socket.local_addr().expect("local port").port());
+    let address = socket.local_addr().expect("local port");
     (socket, address)
 }
 
-fn accept(listener: &TcpListener) -> TcpStream {
-    let mut connection = None;
-    wait(|| match listener.accept() {
-        Ok((stream, _)) => {
-            connection = Some(stream);
-            true
-        }
-        Err(error) => {
-            assert_eq!(error.kind(), ErrorKind::WouldBlock);
-            false
-        }
-    });
-    let stream = connection.expect("connection");
-    stream
-        .set_read_timeout(Some(Duration::from_secs(3)))
-        .expect("read timeout");
-    stream
-        .set_write_timeout(Some(Duration::from_secs(3)))
-        .expect("write timeout");
-    stream
-}
-
-fn send(stream: &mut TcpStream, message: u8, body: &[u8]) {
-    let len = u32::try_from(body.len() + 2).expect("frame length");
-    stream.write_all(&len.to_be_bytes()).expect("length");
-    stream.write_all(&[20, message]).expect("extension");
-    stream.write_all(body).expect("body");
-}
-
-fn negotiate(stream: &mut TcpStream, port: u16) -> Option<u8> {
-    let mut hello = [0; 68];
-    stream.read_exact(&mut hello).expect("handshake");
-    assert_eq!(&hello[..20], b"\x13BitTorrent protocol");
-    assert_ne!(hello[25] & 16, 0);
-    hello[20..28].fill(0);
-    hello[25] = 16;
-    hello[48..].fill(b'X');
-    stream.write_all(&hello).expect("handshake");
-    send(
-        stream,
-        0,
-        format!("d1:md12:ut_holepunchi4e6:ut_pexi9ee1:pi{port}ee").as_bytes(),
-    );
+// A dual-stack listener needs the same port on both TCP and UDP sockets.
+// Only fixture allocation may choose another port on conflict.
+fn available_endpoint(primary: IpAddr) -> SocketAddr {
     for _ in 0..16 {
-        let mut length = [0; 4];
-        stream.read_exact(&mut length).expect("length");
-        let length = u32::from_be_bytes(length);
-        assert!(length <= 4096);
-        let mut bytes = vec![0; length as usize];
-        stream.read_exact(&mut bytes).expect("extended message");
-        if let Some(payload) = bytes.strip_prefix(&[20, 0]) {
-            let handshake = Bencode::parse(payload).expect("extension list");
-            let names = super::node::field(handshake, b"m").expect("extensions");
-            assert!(super::node::field(names, b"ut_holepunch").is_none());
-            return super::node::field(names, b"ut_pex")
-                .and_then(Bencode::integer)
-                .map(|id| u8::try_from(id).expect("one-byte ID"));
+        let (_tcp, endpoint) = peer(primary);
+        let Ok(_udp) = UdpSocket::bind(endpoint) else {
+            continue;
+        };
+        if primary.is_ipv6() {
+            return endpoint;
+        }
+        let second = (LOCAL6, endpoint.port());
+        if let (Ok(_tcp6), Ok(_udp6)) = (TcpListener::bind(second), UdpSocket::bind(second)) {
+            return endpoint;
         }
     }
-    panic!("missing extended handshake");
+    panic!("no joint TCP and UDP port");
+}
+
+fn listener(primary: IpAddr) -> ListenerPolicy {
+    let index = std::fs::read_to_string("/sys/class/net/lo/ifindex").expect("isolated link");
+    let interface = index.trim().parse().expect("loopback index");
+    ListenerPolicy {
+        endpoint: available_endpoint(primary),
+        interface,
+        additional_ipv6: primary.is_ipv4().then_some(LOCAL6),
+        prefix: None,
+        utp: false,
+        outbound_tcp: true,
+    }
 }
 
 fn idle(owner: &mut TorrentSession, expected: Priorities) {
@@ -97,7 +69,7 @@ fn idle(owner: &mut TorrentSession, expected: Priorities) {
     });
 }
 
-fn transfer(pex: bool) -> TorrentSession {
+fn transfer(pex: bool, listener: Option<ListenerPolicy>) -> TorrentSession {
     let mut owner = TorrentSlot::reserve_trackers(128)
         .expect("reserve")
         .load(METADATA)
@@ -105,6 +77,7 @@ fn transfer(pex: bool) -> TorrentSession {
     let policy = TrackerPolicy {
         http: true,
         pex,
+        listener,
         ..TrackerPolicy::default()
     };
     owner
@@ -121,21 +94,23 @@ fn transfer(pex: bool) -> TorrentSession {
 }
 
 pub(super) fn exercise(pex: bool) {
-    let mut owner = transfer(pex);
-    let (source, address) = peer();
-    let (target, next) = peer();
+    let v4 = IpAddr::V4(LOCAL);
+    let v6 = IpAddr::V6(LOCAL6);
+    exercise_pair(pex, v4, v4);
+    exercise_pair(pex, v4, v6);
+    exercise_pair(pex, v6, v6);
+}
+
+fn exercise_pair(pex: bool, seed: IpAddr, candidate: IpAddr) {
+    let (source, address) = peer(seed);
+    let (target, next) = peer(candidate);
+    let grant = candidate.is_ipv6().then(|| listener(seed));
+    let mut owner = transfer(pex, grant);
     assert!(owner.connect_peers(PeerOrigin::Http, &[address]) == Ok(PeerAdmission::Accepted));
-    let mut stream = accept(&source);
-    let id = negotiate(&mut stream, address.port());
-    assert_eq!(id.is_some(), pex);
-    let mut frame = b"d5:added24:".to_vec();
-    frame.extend_from_slice(b"\x7f\0\0\x01\x40\x01\x0c\0\0\x01\0\x50");
-    for _ in 0..2 {
-        frame.extend_from_slice(&next.ip().octets());
-        frame.extend_from_slice(&next.port().to_be_bytes());
-    }
-    frame.extend_from_slice(b"7:added.f4:\0\0\0\0e");
-    send(&mut stream, id.unwrap_or(87), &frame);
+    let mut stream = wire::accept(&source);
+    let message = wire::negotiate(&mut stream, address.port());
+    assert_eq!(message.is_some(), pex);
+    wire::offer(&mut stream, message.unwrap_or(87), next);
     if pex {
         wait(|| {
             let peers = owner.poll_pex().expect("suggestions");
@@ -153,9 +128,14 @@ pub(super) fn exercise(pex: bool) {
             ErrorKind::WouldBlock
         );
         assert!(owner.connect_peers(PeerOrigin::Pex, &[next]) == Ok(PeerAdmission::Accepted));
-        let _second = accept(&target);
+        let _second = wire::accept(&target);
         let route = owner.inspect_route().expect("approved target");
         assert_eq!((route.http, route.pex), (1, 1));
+        assert_eq!(
+            route.counts.ipv6,
+            u32::from(seed.is_ipv6()) + u32::from(candidate.is_ipv6())
+        );
+        assert!(route.policy.listener == grant);
     } else {
         assert_eq!(owner.poll_pex(), Err(NativeError::Invalid));
         assert_eq!(
@@ -169,6 +149,7 @@ pub(super) fn exercise(pex: bool) {
     assert_eq!(owner.poll_pex(), Err(NativeError::Invalid));
     let closed = owner.inspect_route().expect("closed");
     assert_eq!((closed.http, closed.pex), (0, 0));
-    assert!(!closed.policy.pex);
+    assert!(!closed.policy.pex && closed.policy.listener.is_none());
+    assert_eq!(closed.counts.ipv6, 0);
     owner.close().expect("join");
 }

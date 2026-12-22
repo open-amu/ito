@@ -3,13 +3,14 @@
 #pragma once
 
 #include "../torrent/fixture.hpp"
+#include "endpoint.hpp"
 #include "../../../cpp/torrent/tracker/roster.hpp"
 
 namespace contract::torrent {
 inline void ingress_limits()
 {
     using namespace ito::native::torrent::tracker;
-    ito_lt_listener g{0xc0a8fd01, 1024, 3, 0, 1, {0x20,1,0x48,0x60,0,1,0,0,0,0,0,0,0,0,0,1}};
+    auto g = dual_listener();
     auto const global = incoming_filter(g);
     for (auto ip : {"127.0.0.1","10.0.0.1","192.168.253.2","100.64.0.1","::1",
                     "2002:202::1","64:ff9b::1","3fff::1","2001:db8::1","fe80::1"})
@@ -21,8 +22,8 @@ inline void ingress_limits()
     verify(valid(g, 96), "authorized subnet");
     auto const lan = incoming_filter(g);
     for (auto ip : {0xc0a8fd00u,0xc0a8fd01u,0xc0a8fdffu,0xc0a8fc01u})
-        verify(!local_peer(g,{ip,1024}) && lan.access(lt::address_v4(ip)), "escaped subnet");
-    verify(local_peer(g,{0xc0a8fdfe,1024}) && !lan.access(lt::address_v4(0xc0a8fdfe)),
+        verify(!local_peer(g, wire_v4(ip, 1024)) && lan.access(lt::address_v4(ip)), "escaped subnet");
+    verify(local_peer(g, wire_v4(0xc0a8fdfe, 1024)) && !lan.access(lt::address_v4(0xc0a8fdfe)),
            "last local host");
     g.prefix = 31;
     verify(!valid(g,96), "empty subnet");
@@ -39,21 +40,21 @@ inline void roster_limits()
     using namespace ito::native::torrent::tracker;
     Roster roster;
     ito_lt_endpoint entries[maximum]{};
-    for (uint32_t i = 0; i < maximum; ++i) entries[i] = {0x0b000001, 1024 + i};
+    for (uint32_t i = 0; i < maximum; ++i) entries[i] = wire_v4(0x0b000001, 1024 + i);
     entries[maximum - 1].port = 1023;
     verify(roster.append(1, entries, maximum) == ITO_LT_INVALID && roster.empty(),
            "failed validation left a partial grant");
     entries[maximum - 1].port = UINT16_MAX;
     verify(roster.append(1, entries, maximum) == ITO_LT_OK
            && roster.append(2, entries, maximum) == ITO_LT_OK, "roster boundary or duplicate");
-    entries[0].address = 0x0c000001;
+    entries[0] = wire_v4(0x0c000001, 1024);
     verify(roster.append(2, entries, 1) == ITO_LT_OK, "full roster refused a new inactive replacement");
     roster.clear();
     verify(roster.empty() && roster.append(2, entries, 1) == ITO_LT_OK, "stale grant");
     for (auto port : {0u, 1u, 1023u, 65536u, UINT32_MAX})
-        verify(!ito_lt_tracker_peer_allowed(0x08080808, port), "invalid peer port");
+        verify(!ito_lt_tracker_peer_allowed(wire_v4(0x08080808, port)), "invalid peer port");
     for (auto port : {1024u, 65535u})
-        verify(ito_lt_tracker_peer_allowed(0x08080808, port), "valid peer port");
+        verify(ito_lt_tracker_peer_allowed(wire_v4(0x08080808, port)), "valid peer port");
 }
 
 inline void tracker_contract()
@@ -103,7 +104,7 @@ inline void tracker_contract()
            && std::string(reinterpret_cast<char*>(id.peer_id), 8) == "-IT0100-",
            "wire identity missing");
     // Keep every attempted dial non-routable even if the check regresses.
-    ito_lt_endpoint bad[]{{0x0a000001, 6881}, {0x7f000001, 6881}};
+    ito_lt_endpoint bad[]{wire_v4(0x0a000001, 6881), wire_v4(0x7f000001, 6881)};
     verify(ito_lt_torrent_connect_peers(owner, 1, bad, 2) == ITO_LT_INVALID
            && ito_lt_torrent_connect_peers(owner, 2, bad, 1) == ITO_LT_INVALID
            && ito_lt_torrent_connect_peers(owner, 1, bad, 129) == ITO_LT_INVALID
@@ -120,11 +121,11 @@ inline void tracker_contract()
            "identity escaped registration");
     // Validate the complete wire-level origin table before resolving a
     // retired token. This reaches no socket or peer even for a valid bit.
-    ito_lt_endpoint const valid{0x0b000001, 8181};
+    auto const valid = wire_v4(0x0b000001, 8181);
     for (uint32_t origin : {1u, 2u, 4u, 8u, 16u})
         verify(ito_lt_torrent_connect_peers(owner, origin, &valid, 1) == ITO_LT_STALE,
                "authorized origin dropped at ABI");
-    ito_lt_endpoint const local{0xc0a8fd02u, 4000};
+    auto const local = wire_v4(0xc0a8fd02u, 4000);
     verify(ito_lt_torrent_connect_peers(owner, 32, &local, 1) == ITO_LT_STALE,
            "local multicast origin was not recognized");
     verify(ito_lt_torrent_connect_peers(owner, 1, &local, 1) == ITO_LT_INVALID,

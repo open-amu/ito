@@ -44,7 +44,7 @@ fn isolated_wan_a_read_only_dht_socket_is_the_only_source_of_a_public_download()
         .expect("deadline");
     let address = SocketAddrV4::new(LOCAL, socket.local_addr().expect("bound").port());
     let seed = Peer::seed();
-    let config = DiscoveryConfig::new(LOCAL, &[address]).expect("bootstrap");
+    let config = DiscoveryConfig::new(LOCAL.into(), &[address.into()]).expect("bootstrap");
     let (storage, id) = profile::create(&[]);
     let trial = profile::attach_with(
         &storage.database.path(),

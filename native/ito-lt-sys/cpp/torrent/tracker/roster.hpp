@@ -10,7 +10,8 @@
 namespace ito::native::torrent::tracker {
 constexpr uint32_t maximum = 128;
 
-bool eligible(ito_lt_endpoint peer);
+bool eligible(ito_lt_endpoint const& peer);
+bool eligible_from(uint32_t source, ito_lt_endpoint const& peer);
 class Pex;
 
 class Roster {

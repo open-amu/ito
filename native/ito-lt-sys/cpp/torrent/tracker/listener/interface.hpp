@@ -17,11 +17,11 @@ inline bool assigned(lt::session& session, ito_lt_listener const& grant)
     if (!grant.port) return !grant.interface_index;
     std::array<uint8_t,16> ipv6{};
     std::copy_n(grant.ipv6, ipv6.size(), ipv6.begin());
-    bool v4 = false;
+    bool v4 = !grant.address;
     bool v6 = ipv6 == std::array<uint8_t,16>{};
     lt::error_code error;
     auto const devices = lt::enum_net_interfaces(session.get_context(), error);
-    if (error || !grant.interface_index) return false;
+    if (error || !grant.interface_index || (v4 && v6)) return false;
     for (auto const& iface : devices) {
         if (!(iface.flags & lt::if_flags::up) || !iface.preferred) continue;
         auto const ip = iface.interface_address;

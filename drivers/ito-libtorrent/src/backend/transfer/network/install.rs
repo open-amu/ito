@@ -60,6 +60,8 @@ impl<W: ManagedWrite> Live<W> {
         let grant = if settings == NetworkSettings::CLOSED {
             Some(Transport::CLOSED)
         } else if can_open
+            && (!listener.is_some_and(|l| l.endpoint().is_ipv6())
+                || settings.capabilities().contains(NetworkCapability::Ipv6))
             && (settings.capabilities().contains(NetworkCapability::Proxy) == proxy.is_some())
             && (discovery.is_some()
                 || ![NetworkCapability::Dht, NetworkCapability::Pex]
@@ -87,7 +89,7 @@ impl<W: ManagedWrite> Live<W> {
             && self.configure(mode, transport, &action, listener).is_ok()
             && self
                 .discovery
-                .activate(settings.capabilities(), discovery)
+                .activate(settings.capabilities(), discovery, listener)
                 .is_ok()
         {
             self.route.install(action);

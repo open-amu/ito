@@ -14,7 +14,10 @@ use super::{
 };
 pub use config::ListenerConfig;
 use ito_domain::{NetworkCapability, NetworkSettings, SourcePrivacy};
-use std::{net::SocketAddrV4, time::Instant};
+use std::{
+    net::{SocketAddr, SocketAddrV4},
+    time::Instant,
+};
 
 #[derive(Default)]
 pub(super) struct Listener(Phase);
@@ -62,7 +65,7 @@ impl Listener {
         settings: NetworkSettings,
         privacy: SourcePrivacy,
         topic: [u8; 20],
-        endpoint: SocketAddrV4,
+        endpoint: SocketAddr,
         udp: Option<u16>,
     ) -> Result<()> {
         if !self.is_closed() {
@@ -78,7 +81,7 @@ impl Listener {
     /// a mapping receipt. The owner must continue polling during cleanup.
     pub(super) fn inspect(
         &mut self,
-        endpoint: SocketAddrV4,
+        endpoint: SocketAddr,
         udp: Option<u16>,
         now: Instant,
     ) -> Result<Option<MappedPorts>> {

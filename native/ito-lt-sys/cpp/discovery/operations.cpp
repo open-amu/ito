@@ -1,26 +1,25 @@
 // No candidate survives a lost batch, an unknown topic or a changed
 // socket. Repeated calls cannot grow the outstanding traversal set.
 #include "session.hpp"
-#include "../session/public.hpp"
+#include "../session/endpoint.hpp"
 #include <libtorrent/alert_types.hpp>
 #include <algorithm>
 
 namespace ito::native::discovery {
 namespace {
-bool append(ito_dht_reply& page, lt::dht_get_peers_reply_alert const& reply)
+bool append(ito_dht_reply& page, lt::dht_get_peers_reply_alert const& reply, bool ipv6)
 {
     if (reply.num_peers() < 0 || reply.num_peers() > ITO_DHT_PEERS) return false;
     std::copy_n(reply.info_hash.data(), 20, page.topic);
     for (auto const& peer : reply.peers()) {
-        if (!peer.address().is_v4()) continue;
-        uint32_t const address = peer.address().to_v4().to_uint();
-        if (!network::public_endpoint(address, peer.port())) continue;
-        auto const duplicate = [=](auto const& row) {
-            return row.address == address && row.port == peer.port();
+        auto const ip = peer.address();
+        if (ip.is_v6() != ipv6 || !network::public_endpoint(ip, peer.port())) continue;
+        auto const duplicate = [&](auto const& row) {
+            return row.port == peer.port() && network::decode(row) == ip;
         };
         if (std::any_of(page.peers, page.peers + page.count, duplicate)) continue;
         if (page.count >= ITO_DHT_PEERS) return false;
-        page.peers[page.count++] = {address, peer.port()};
+        page.peers[page.count++] = network::encode(ip, peer.port());
     }
     return true;
 }
@@ -50,7 +49,7 @@ bool Session::drain()
         auto const* reply = lt::alert_cast<lt::dht_get_peers_reply_alert>(alert);
         if (!reply) continue;
         ito_dht_reply page{};
-        if (!topics_.count(reply->info_hash) || !append(page, *reply)
+        if (!topics_.count(reply->info_hash) || !append(page, *reply, local_.is_v6())
             || (page.count && replies_.size() == 64)) {
             retire();
             return false;

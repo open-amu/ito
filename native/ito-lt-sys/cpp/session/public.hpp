@@ -5,6 +5,11 @@
 #include <cstdint>
 
 namespace ito::native::network {
+inline bool private_ip(uint32_t ip) noexcept
+{
+    return ip >> 24 == 10 || ip >> 20 == 0xac1 || ip >> 16 == 0xc0a8;
+}
+
 struct Prefix { uint32_t address; unsigned length; };
 inline constexpr Prefix denied[] = {
     {0x00000000, 8}, {0x0a000000, 8}, {0x64400000, 10}, {0x7f000000, 8},

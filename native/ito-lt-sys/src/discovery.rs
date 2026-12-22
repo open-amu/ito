@@ -2,7 +2,7 @@
 //! binding. No topic, routing table or candidate survives revocation.
 
 use crate::{NativeError, ffi::discovery::Handle};
-use core::net::{Ipv4Addr, SocketAddrV4};
+use core::net::{IpAddr, SocketAddr};
 
 /// Maximum complete bootstrap list, before admission.
 pub const MAX_DHT_BOOTSTRAP: usize = 16;
@@ -25,7 +25,7 @@ pub struct DiscoveryStatus {
     pub port: u16,
     /// Locally submitted KRPC datagrams, not proof of receipt.
     pub sent: u64,
-    /// Blocked KRPC datagrams and send failures.
+    /// Rejected incoming and outgoing KRPC datagrams and send failures.
     pub dropped: u64,
     /// The worker has retired after loss of a complete observation.
     pub lost: bool,
@@ -36,8 +36,8 @@ pub struct DiscoveryStatus {
 pub struct DiscoveryReply {
     /// Public wire topic supplied by the caller.
     pub topic: [u8; 20],
-    /// Unique, globally routable IPv4 endpoints within this page.
-    pub peers: Vec<SocketAddrV4>,
+    /// Unique, globally routable endpoints in this worker's address family.
+    pub peers: Vec<SocketAddr>,
 }
 
 /// One worker for one immutable grant. The host owns authorization and
@@ -60,12 +60,14 @@ pub struct DiscoverySession {
 }
 
 impl DiscoverySession {
-    /// Bind an assigned public IPv4 interface and bootstrap from 1–16
-    /// distinct public endpoints. No wildcard, private or privileged
-    /// destination is accepted. The worker only owns one UDP socket.
+    /// Bind an assigned global unicast address or, in read-only mode, an
+    /// RFC 1918 IPv4 address. Bootstrap only from 1–16 distinct public
+    /// endpoints of the same address family. Use separate
+    /// workers for IPv4 and IPv6. Each owns a UDP socket, a routing table
+    /// and up to 64 pages of pending replies until closed or retired.
     pub fn new(
-        local: Ipv4Addr,
-        bootstrap: &[SocketAddrV4],
+        local: IpAddr,
+        bootstrap: &[SocketAddr],
         read_only: bool,
     ) -> Result<Self, NativeError> {
         Ok(Self {

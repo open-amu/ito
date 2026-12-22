@@ -19,7 +19,7 @@ struct Topic {
 };
 
 class Session {
-    uint32_t const local_;
+    lt::address const local_;
     bool const read_only_;
     std::unique_ptr<lt::session> backend_;
     std::map<lt::sha1_hash, Topic> topics_;
@@ -31,7 +31,7 @@ class Session {
     void retire();
 
 public:
-    Session(uint32_t local, Nodes const& nodes, bool read_only);
+    Session(bool read_only, lt::address const& local, Nodes const& nodes);
     uint32_t query(lt::sha1_hash const& topic, uint32_t port);
     uint32_t poll(ito_dht_reply& reply);
     uint32_t status(ito_dht_status& output);

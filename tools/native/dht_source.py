@@ -1,4 +1,4 @@
-"""Guard KRPC sends and exclude implicit TCP or proxy UDP listeners in the build tree."""
+"""Guard both KRPC directions and exclude implicit TCP or proxy UDP listeners."""
 
 from pathlib import Path
 import sys
@@ -17,18 +17,28 @@ def filtered(source: bytes) -> bytes:
     header = b'#include "libtorrent/kademlia/dht_tracker.hpp"'
     signature = (b"bool dht_tracker::send_packet(aux::listen_socket_handle const& s, "
                  b"entry& e, udp::endpoint const& addr)\n\t{")
+    incoming = (b"bool dht_tracker::incoming_packet(aux::listen_socket_handle const& s\n"
+                b"\t\t, udp::endpoint const& ep, span<char const> const buf)\n\t{")
     callbacks = (b"m_send_fun(n->first, addr, m_send_buf, ec, {});",
                  b"m_send_fun(s, addr, m_send_buf, ec, {});")
-    require(source.count(header) == source.count(signature) == 1 and
+    require(source.count(header) == source.count(signature) == source.count(incoming) == 1 and
             source.count(b"m_send_fun") == 3 and
             all(source.count(site) == 1 and site in source.split(signature)[1] for site in callbacks),
-            "unexpected KRPC send sites")
+            "unexpected KRPC interception sites")
+    # The pinned UDP dispatcher does not apply the session filter to DHT.
+    # Consume rejected datagrams here so they cannot reach another protocol.
+    receive = b"""
+        if (!::ito::native::discovery::allowed(m_log, s, ep)) {
+            m_counters.inc_stats_counter(counters::dht_messages_in_dropped);
+            return true;
+        }"""
     gate = b"""
-        if (!::ito::native::discovery::allowed(m_log, addr)) {
+        if (!::ito::native::discovery::allowed(m_log, s, addr)) {
             m_counters.inc_stats_counter(counters::dht_messages_out_dropped);
             return false;
         }"""
     return (source.replace(header, header + b'\n#include "ito_dht_guard.hpp"')
+            .replace(incoming, incoming + receive)
             .replace(signature, signature + gate))
 
 

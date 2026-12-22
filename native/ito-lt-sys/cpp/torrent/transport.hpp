@@ -28,7 +28,7 @@ public:
     uint32_t protocols() const { return protocols_; }
     void protocols(uint32_t value)
     {
-        pex_->configure((value & 16) != 0);
+        pex_->configure((value & 16) != 0, roster_.listener());
         protocols_ = value;
     }
     std::shared_ptr<tracker::Pex> const& pex() const { return pex_; }

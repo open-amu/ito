@@ -4,6 +4,7 @@
 #![allow(unsafe_code)]
 
 pub(super) mod discovery;
+mod endpoint;
 pub(super) mod torrent;
 
 use core::num::NonZeroU64;

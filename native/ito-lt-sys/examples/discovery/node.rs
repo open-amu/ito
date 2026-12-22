@@ -1,8 +1,8 @@
 //! Answer only this fixture's transaction. Return one valid endpoint,
 //! a duplicate, a private address and a privileged port.
-use super::{LOCAL, TOPIC, wait};
+use super::{LOCAL, LOCAL6, TOPIC, wait};
 use ito_lt_sys::{Bencode, DiscoverySession};
-use std::net::{Ipv4Addr, SocketAddrV4, UdpSocket};
+use std::net::{IpAddr, Ipv4Addr, Ipv6Addr, SocketAddr, UdpSocket};
 use std::time::Duration;
 
 pub(super) struct Node(UdpSocket);
@@ -14,16 +14,23 @@ pub(super) fn field<'a>(dictionary: Bencode<'a>, key: &[u8]) -> Option<Bencode<'
 }
 
 impl Node {
-    pub(super) fn new() -> Self {
-        let socket = UdpSocket::bind((LOCAL, 0)).expect("fixture");
+    pub(super) fn new(local: IpAddr) -> Self {
+        let socket = UdpSocket::bind((local, 0)).expect("fixture");
         socket
             .set_read_timeout(Some(Duration::from_secs(5)))
             .expect("bounded wait");
         Self(socket)
     }
 
-    pub(super) fn address(&self) -> SocketAddrV4 {
-        SocketAddrV4::new(LOCAL, self.0.local_addr().expect("bound").port())
+    pub(super) fn address(&self) -> SocketAddr {
+        self.0.local_addr().expect("bound")
+    }
+
+    fn loopback(&self) -> IpAddr {
+        match self.address() {
+            SocketAddr::V4(_) => Ipv4Addr::LOCALHOST.into(),
+            SocketAddr::V6(_) => Ipv6Addr::LOCALHOST.into(),
+        }
     }
 
     pub(super) fn reply(&self, port: u16, query: &str, transfer: Option<u16>) {
@@ -38,7 +45,8 @@ impl Node {
         let mut bytes = [0; 1501];
         let (size, origin) = self.0.recv_from(&mut bytes).expect("expected datagram");
         assert!(size < bytes.len());
-        assert_eq!(origin, (LOCAL, port).into());
+        let local = self.address().ip();
+        assert_eq!(origin, (local, port).into());
         let message = Bencode::parse(&bytes[..size]).expect("KRPC");
         assert_eq!(
             field(message, b"q").and_then(Bencode::bytes),
@@ -63,26 +71,37 @@ impl Node {
             }
         }
         let tx = field(message, b"t").expect("transaction").encoded();
-        let mut response = b"d1:rd2:id20:NNNNNNNNNNNNNNNNNNNN5:nodes0:5:token6:issued".to_vec();
+        let mut response = b"d1:rd2:id20:NNNNNNNNNNNNNNNNNNNN".to_vec();
+        if local.is_ipv6() {
+            response.extend_from_slice(b"6:nodes60:");
+        } else {
+            response.extend_from_slice(b"5:nodes0:");
+        }
+        response.extend_from_slice(b"5:token6:issued");
         if let Some(count) = count {
             response.extend_from_slice(b"6:valuesl");
             for index in 0..count {
-                response.extend_from_slice(b"6:\x0c\0\0\x01");
-                response.extend_from_slice(
-                    &(16385 + u16::try_from(index).expect("index")).to_be_bytes(),
+                candidate(
+                    &mut response,
+                    local,
+                    16385 + u16::try_from(index).expect("index"),
                 );
             }
             response.push(b'e');
         } else if transfer == Some(0) {
             response.extend_from_slice(b"6:valuesl");
-            for peer in [
-                [12, 0, 0, 1, 64, 1],
-                [12, 0, 0, 1, 64, 1],
-                [127, 0, 0, 1, 64, 1],
-                [12, 0, 0, 1, 0, 80],
+            let foreign = match local {
+                IpAddr::V4(_) => LOCAL6.into(),
+                IpAddr::V6(_) => LOCAL.into(),
+            };
+            for (ip, port) in [
+                (local, 16385),
+                (foreign, 16385),
+                (local, 16385),
+                (self.loopback(), 16385),
+                (local, 80),
             ] {
-                response.extend_from_slice(b"6:");
-                response.extend_from_slice(&peer);
+                candidate(&mut response, ip, port);
             }
             response.push(b'e');
         }
@@ -93,12 +112,12 @@ impl Node {
     }
 
     pub(super) fn denied_sender(&self, port: u16, session: &DiscoverySession) {
-        let private = UdpSocket::bind((Ipv4Addr::LOCALHOST, 0)).expect("denied address");
+        let private = UdpSocket::bind((self.loopback(), 0)).expect("denied address");
         let before = session.status().expect("before");
         private
             .send_to(
                 b"d1:ad2:id20:QQQQQQQQQQQQQQQQQQQQe1:q4:ping1:t2:xx1:y1:qe",
-                (LOCAL, port),
+                (self.address().ip(), port),
             )
             .expect("local ping");
         wait(|| session.status().expect("after").dropped > before.dropped);
@@ -120,4 +139,18 @@ impl Node {
             std::io::ErrorKind::WouldBlock
         );
     }
+}
+
+fn candidate(output: &mut Vec<u8>, ip: IpAddr, port: u16) {
+    match ip {
+        IpAddr::V4(ip) => {
+            output.extend_from_slice(b"6:");
+            output.extend_from_slice(&ip.octets());
+        }
+        IpAddr::V6(ip) => {
+            output.extend_from_slice(b"18:");
+            output.extend_from_slice(&ip.octets());
+        }
+    }
+    output.extend_from_slice(&port.to_be_bytes());
 }

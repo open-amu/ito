@@ -5,7 +5,7 @@ use super::{DriverError, LocalDiscovery, MappingGrant, Result};
 use ito_domain::{AddressScope, NetworkCapability, NetworkSettings, SourcePrivacy};
 use std::{
     fmt,
-    net::{Ipv4Addr, Ipv6Addr, SocketAddrV4},
+    net::{Ipv4Addr, Ipv6Addr, SocketAddr, SocketAddrV4},
     num::NonZeroU32,
 };
 
@@ -30,9 +30,9 @@ use std::{
 /// ```
 #[derive(Clone)]
 pub struct ListenerConfig {
-    endpoint: SocketAddrV4,
+    endpoint: SocketAddr,
     interface: NonZeroU32,
-    ipv6: Option<Ipv6Addr>,
+    additional_ipv6: Option<Ipv6Addr>,
     prefix: Option<u8>,
     gateway: Option<Ipv4Addr>,
 }
@@ -55,24 +55,46 @@ impl ListenerConfig {
             return Err(DriverError::Invalid);
         }
         Ok(Self {
-            endpoint: SocketAddrV4::new(local, port),
+            endpoint: SocketAddrV4::new(local, port).into(),
             interface,
-            ipv6: None,
+            additional_ipv6: None,
             prefix: None,
             gateway: None,
         })
     }
 
+    /// Require a single global IPv6 socket. Without IPv6 authorization
+    /// this registration must stay closed, including the IPv4 dial path.
+    pub fn new_ipv6(local: Ipv6Addr, interface: NonZeroU32, port: u16) -> Result<Self> {
+        let endpoint = SocketAddr::new(local.into(), port);
+        if !AddressScope::public_peer(endpoint) {
+            return Err(DriverError::Invalid);
+        }
+        Ok(Self {
+            endpoint,
+            interface,
+            additional_ipv6: None,
+            prefix: None,
+            gateway: None,
+        })
+    }
+
+    fn local_ipv4(&self) -> Result<Ipv4Addr> {
+        match self.endpoint {
+            SocketAddr::V4(local) => Ok(*local.ip()),
+            SocketAddr::V6(_) => Err(DriverError::Invalid),
+        }
+    }
+
     /// Register a second native address on the same interface and port.
     /// IPv4-mapped addresses cannot prove a distinct IPv6 listener.
     pub fn with_ipv6(mut self, ip: Ipv6Addr) -> Result<Self> {
-        if self.ipv6.is_some()
-            || ip.to_ipv4_mapped().is_some()
-            || AddressScope::classify(ip.into()) != AddressScope::Global
+        if self.ipv6().is_some()
+            || !AddressScope::public_peer(SocketAddr::new(ip.into(), self.endpoint.port()))
         {
             return Err(DriverError::Invalid);
         }
-        self.ipv6 = Some(ip);
+        self.additional_ipv6 = Some(ip);
         Ok(self)
     }
 
@@ -83,7 +105,7 @@ impl ListenerConfig {
         }
         MappingGrant::new(
             gateway,
-            *self.endpoint.ip(),
+            self.local_ipv4()?,
             self.interface,
             self.endpoint.port(),
             None,
@@ -97,13 +119,13 @@ impl ListenerConfig {
         if self.prefix.is_some() {
             return Err(DriverError::Invalid);
         }
-        LocalDiscovery::validate(*self.endpoint.ip(), prefix)?;
+        LocalDiscovery::validate(self.local_ipv4()?, prefix)?;
         self.prefix = Some(prefix);
         Ok(self)
     }
 
     /// Expected TCP address and port.
-    pub fn endpoint(&self) -> SocketAddrV4 {
+    pub fn endpoint(&self) -> SocketAddr {
         self.endpoint
     }
     /// Interface index verified by the host.
@@ -112,7 +134,10 @@ impl ListenerConfig {
     }
     /// Optional expected IPv6 address.
     pub fn ipv6(&self) -> Option<Ipv6Addr> {
-        self.ipv6
+        match self.endpoint {
+            SocketAddr::V4(_) => self.additional_ipv6,
+            SocketAddr::V6(addr) => Some(*addr.ip()),
+        }
     }
     /// Optional private network prefix length.
     pub fn prefix(&self) -> Option<u8> {
@@ -126,7 +151,7 @@ impl ListenerConfig {
     pub(super) fn mapping(&self, udp: Option<u16>) -> Result<MappingGrant> {
         MappingGrant::new(
             self.gateway.ok_or(DriverError::Unauthorized)?,
-            *self.endpoint.ip(),
+            self.local_ipv4()?,
             self.interface,
             self.endpoint.port(),
             udp,
@@ -143,7 +168,8 @@ impl ListenerConfig {
         if !caps.contains(Listen)
             || caps.contains(Proxy)
             || !matches!(privacy, SourcePrivacy::Public | SourcePrivacy::Private)
-            || (caps.contains(Ipv6) && self.ipv6.is_none())
+            || (caps.contains(Ipv6) && self.ipv6().is_none())
+            || (self.endpoint.is_ipv6() && !caps.contains(Ipv6))
             || (caps.contains(PortMapping) && !self.mapping_enabled())
             || (caps.contains(LocalDiscovery)
                 && (!caps.contains(LocalNetwork)

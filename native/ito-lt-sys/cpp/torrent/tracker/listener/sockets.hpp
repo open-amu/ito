@@ -24,8 +24,9 @@ inline bool exact(lt::aux::listen_socket_t const& socket, lt::tcp::endpoint cons
 
 inline bool sockets(lt::aux::session_impl& session, lt::address_v4 v4, lt::address_v6 v6, uint16_t port)
 {
-    bool want_v4 = port != 0;
+    bool want_v4 = !v4.is_unspecified();
     bool want_v6 = !v6.is_unspecified();
+    if (bool(port) != (want_v4 || want_v6)) return false;
     bool valid = true;
     session.for_each_listen_socket([&](lt::aux::listen_socket_handle const& handle) {
         auto const* socket = handle.get();

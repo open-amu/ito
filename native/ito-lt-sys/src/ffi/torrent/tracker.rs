@@ -1,4 +1,4 @@
-//! The ABI copies numeric addresses in host order, never platform socket
+//! The ABI copies numeric address octets in network order, never platform socket
 //! structures. Invalid outputs cannot release the host's publication barrier.
 
 mod listener;
@@ -7,20 +7,13 @@ mod readback;
 use super::{
     MAX_QUEUE, NativeError, NonZeroU64, Torrent, check_abi, limit, status, transport::Actual,
 };
-use crate::TransferCounts;
 use crate::{PeerAdmission, PeerOrigin, TrackerIdentity, TrackerPolicy, TrackerRoute, Transport};
-use core::net::SocketAddrV4;
+use crate::{TransferCounts, ffi::endpoint::Endpoint};
+use core::net::SocketAddr;
 use listener::Listener;
 
 const MAX: usize = 128;
 const ROSTER_FULL: u32 = 6;
-
-#[derive(Default, Clone, Copy)]
-#[repr(C)]
-struct Endpoint {
-    address: u32,
-    port: u32,
-}
 
 #[derive(Default)]
 #[repr(C)]
@@ -39,7 +32,6 @@ struct Route {
 }
 
 const _: () = {
-    assert!(size_of::<Endpoint>() == 8);
     assert!(size_of::<Route>() == 104);
     assert!(size_of::<TrackerIdentity>() == 72);
 };
@@ -79,7 +71,7 @@ unsafe extern "C" {
         peers: *const Endpoint,
         count: u32,
     ) -> u32;
-    fn ito_lt_tracker_peer_allowed(address: u32, port: u32) -> u32;
+    fn ito_lt_tracker_peer_allowed(peer: Endpoint) -> u32;
 }
 
 impl Torrent {
@@ -155,22 +147,23 @@ impl Torrent {
         Ok(raw)
     }
 
-    pub(crate) fn tracker_peer_allowed(peer: SocketAddrV4) -> bool {
+    pub(crate) fn tracker_peer_allowed(peer: SocketAddr) -> bool {
+        let Ok(raw) = Endpoint::new(peer) else {
+            return false;
+        };
         // SAFETY: Pure numeric classification with no side effects or pointers.
-        check_abi().is_ok()
-            && unsafe { ito_lt_tracker_peer_allowed(peer.ip().to_bits(), peer.port().into()) == 1 }
+        check_abi().is_ok() && unsafe { ito_lt_tracker_peer_allowed(raw) == 1 }
     }
 
     pub(crate) fn connect_peers(
         &mut self,
         origin: PeerOrigin,
-        peers: &[SocketAddrV4],
+        peers: &[SocketAddr],
     ) -> Result<PeerAdmission, NativeError> {
         let count = limit(peers.len(), MAX)?;
         let mut raw = [Endpoint::default(); MAX];
         for (slot, peer) in raw.iter_mut().zip(peers) {
-            slot.address = peer.ip().to_bits();
-            slot.port = peer.port().into();
+            *slot = Endpoint::new(*peer)?;
         }
         let source = match origin {
             PeerOrigin::Http => 1,

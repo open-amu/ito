@@ -21,6 +21,12 @@ use ito_lt_sys::{TrackerPolicy, Transport};
 use ito_ports::network::{NetworkAction, NetworkDriver, NetworkHold, NetworkInspection};
 
 impl<W: ManagedWrite> Libtorrent<W> {
+    fn public_capabilities(&self) -> NetworkCapabilities {
+        self.discovery
+            .as_ref()
+            .map_or_else(Self::tracker_capabilities, |d| d.capabilities())
+    }
+
     /// The managed metainfo path supports only the outgoing TCP switch
     /// and finite rates. Both address and port filters deny all candidates.
     /// A dedicated loopback fixture cannot join this policy path.
@@ -40,8 +46,7 @@ impl<W: ManagedWrite> NetworkDriver for Libtorrent<W> {
                 Some(self.inbound_capabilities(privacy))
             }
             Mode::Trackers(ito_domain::SourcePrivacy::Private) => Some(Self::site_capabilities()),
-            Mode::Trackers(_) if self.discovery.is_some() => Some(Self::discovery_capabilities()),
-            Mode::Trackers(_) => Some(Self::tracker_capabilities()),
+            Mode::Trackers(_) => Some(self.public_capabilities()),
             Mode::Loopback => None,
         }
     }
@@ -52,15 +57,24 @@ impl<W: ManagedWrite> NetworkDriver for Libtorrent<W> {
         if self.proxy.is_some() && !caps.contains(Proxy) {
             return NetworkCapabilities::NONE;
         }
-        // Private peer admission uses the verified listener's subnet.
-        // Losing the socket cannot leave an unusable local-network grant.
-        if !caps.contains(Listen) {
-            return NetworkCapability::ALL
-                .into_iter()
-                .filter(|&c| c != LocalNetwork)
-                .collect();
+        let listener = self.listener.as_ref();
+        let ipv6 = caps.contains(NetworkCapability::Ipv6);
+        let only_v6 = listener.is_some_and(|l| l.endpoint().is_ipv6());
+        if only_v6 && !ipv6 {
+            return NetworkCapabilities::NONE;
         }
-        NetworkCapabilities::ALL
+        NetworkCapability::ALL
+            .into_iter()
+            .filter(|&feature| match feature {
+                LocalNetwork => caps.contains(Listen),
+                NetworkCapability::UdpTracker => !only_v6,
+                NetworkCapability::Dht => self
+                    .discovery
+                    .as_ref()
+                    .is_some_and(|d| d.supports(listener, ipv6)),
+                _ => true,
+            })
+            .collect()
     }
 
     fn accepts_network_source(&self, privacy: ito_domain::SourcePrivacy) -> bool {

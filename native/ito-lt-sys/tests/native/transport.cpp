@@ -4,8 +4,10 @@
 #include "transport/drift.hpp"
 #include "transport/withdrawal.hpp"
 #include "transport/trackers.hpp"
+#include "transport/families.hpp"
 #include "transport/rotation.hpp"
 #include "transport/pex.hpp"
+#include "transport/pex_families.hpp"
 #include "transport/proxy.hpp"
 #include "transport/listener.hpp"
 #include "../../cpp/torrent/owner.hpp"
@@ -94,10 +96,15 @@ try {
     contract::torrent::reject_physical_drift();
     contract::torrent::tracker_contract();
     contract::torrent::roster_limits();
+    contract::torrent::invalid_encodings_never_reach_a_retired_owner();
+    contract::torrent::both_filters_and_roster_follow_listener_families();
     contract::torrent::rotation::only_idle_entries_rotate_and_a_large_offer_retains_a_prefix();
-    contract::torrent::rotation::evicted_pair_leaves_the_retry_cache_even_when_both_filters_still_match();
+    for (bool ipv6 : {false, true})
+        contract::torrent::rotation::evicted_pair_leaves_the_retry_cache_even_when_both_filters_still_match(ipv6);
     contract::torrent::exchange::grants();
     contract::torrent::exchange::limits();
+    contract::torrent::exchange::families_are_gated_by_the_current_grant();
+    contract::torrent::exchange::both_families_share_one_frame_and_page_budget();
     contract::torrent::exchange::rotating_publishers_cannot_reset_the_one_minute_budget();
     contract::torrent::exchange::abi();
     contract::proxy_test::tcp_only();

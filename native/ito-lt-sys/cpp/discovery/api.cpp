@@ -2,8 +2,9 @@
 // first bind. Never substitute a hostname or default public router.
 #include "session.hpp"
 #include "../session/outputs.hpp"
-#include "../session/public.hpp"
+#include "authority.hpp"
 #include "../session/slots.hpp"
+#include <algorithm>
 
 namespace {
 using namespace ito::native;
@@ -14,23 +15,27 @@ Slots<discovery::Session, SessionKind::discovery>& sessions()
 }
 }
 
-extern "C" uint32_t ito_lt_dht_open(uint32_t local, ito_lt_endpoint const* nodes,
+extern "C" uint32_t ito_lt_dht_open(ito_lt_endpoint local, ito_lt_endpoint const* nodes,
                                     uint32_t count, uint32_t read_only, uint64_t* session) noexcept
 try {
     using namespace ito::native;
     if (!count || count > ITO_DHT_BOOTSTRAP || !disjoint(session, nodes, count)
-        || !network::public_endpoint(local, 1024) || read_only > 1) return ITO_LT_INVALID;
+        || local.port || !network::canonical(local) || read_only > 1) return ITO_LT_INVALID;
+    auto const bind = network::decode(local);
+    if (!discovery::may_bind(bind, read_only != 0)) return ITO_LT_INVALID;
     if (!ito_lt_library_version()) return ITO_LT_FAILED;
     discovery::Nodes endpoints;
     for (uint32_t i = 0; i < count; ++i) {
         auto const node = nodes[i];
-        if (!network::public_endpoint(node.address, node.port)) return ITO_LT_INVALID;
-        discovery::Endpoint endpoint(lt::address_v4(node.address), uint16_t(node.port));
+        if (node.family != local.family || !network::canonical(node)) return ITO_LT_INVALID;
+        auto const ip = network::decode(node);
+        if (!network::public_endpoint(ip, node.port)) return ITO_LT_INVALID;
+        discovery::Endpoint endpoint(ip, uint16_t(node.port));
         if (std::find(endpoints.begin(), endpoints.end(), endpoint) != endpoints.end())
             return ITO_LT_INVALID;
         endpoints.push_back(endpoint);
     }
-    return sessions().open(local, *session, endpoints, read_only != 0);
+    return sessions().open(read_only, *session, bind, endpoints);
 } catch (...) {
     return ITO_LT_FAILED;
 }

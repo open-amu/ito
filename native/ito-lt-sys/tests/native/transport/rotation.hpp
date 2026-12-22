@@ -3,6 +3,7 @@
 #pragma once
 
 #include "../torrent/fixture.hpp"
+#include "endpoint.hpp"
 #include "../../../cpp/torrent/tracker/pex.hpp"
 #include "../../../cpp/torrent/tracker/roster.hpp"
 #include <libtorrent/add_torrent_params.hpp>
@@ -14,7 +15,7 @@ using namespace ito::native::torrent::tracker;
 
 inline lt::tcp::endpoint endpoint(ito_lt_endpoint peer)
 {
-    return {lt::address_v4(peer.address), uint16_t(peer.port)};
+    return {ito::native::network::decode(peer), uint16_t(peer.port)};
 }
 
 inline void only_idle_entries_rotate_and_a_large_offer_retains_a_prefix()
@@ -22,8 +23,8 @@ inline void only_idle_entries_rotate_and_a_large_offer_retains_a_prefix()
     Roster roster;
     ito_lt_endpoint old[maximum]{}, fresh[maximum]{};
     for (uint32_t i = 0; i < maximum; ++i) {
-        old[i] = {0x0b000001, 1024 + i};
-        fresh[i] = {0x0c000001, 1024 + i};
+        old[i] = wire_v4(0x0b000001, 1024 + i);
+        fresh[i] = wire_v4(0x0c000001, 1024 + i);
     }
     verify(roster.append(8, old, maximum) == ITO_LT_OK, "initial discovery");
     std::set<lt::tcp::endpoint> all;
@@ -52,7 +53,7 @@ inline void only_idle_entries_rotate_and_a_large_offer_retains_a_prefix()
            "stronger source was downgraded");
 }
 
-inline void evicted_pair_leaves_the_retry_cache_even_when_both_filters_still_match()
+inline void evicted_pair_leaves_the_retry_cache_even_when_both_filters_still_match(bool ipv6)
 {
     // The paused torrent has a real retry list but cannot initiate traffic.
     auto settings = ito::native::network::closed_settings();
@@ -66,16 +67,20 @@ inline void evicted_pair_leaves_the_retry_cache_even_when_both_filters_still_mat
     auto const handle = backend.add_torrent(params);
     Roster roster;
     Pex pex;
-    pex.configure(true);
+    // For IPv6 only the roster receives a simulated listener grant.
+    // This fixture never gives libtorrent permission to bind an acceptor.
+    if (ipv6) roster.listen(dual_listener());
+    pex.configure(true, roster.listener());
+    auto const ip = lt::make_address(ipv6 ? "2001:4860::a" : "11.0.0.1");
     ito_lt_endpoint batch[maximum]{};
-    for (uint32_t i = 0; i < maximum; ++i) batch[i] = {0x0b000001, 4000 + i};
-    batch[2] = {0x0c000001, 4000};
+    for (uint32_t i = 0; i < maximum; ++i) batch[i] = ito::native::network::encode(ip, 4000 + i);
+    batch[2] = wire_v4(0x0c000001, 4000);
     auto const victim = endpoint(batch[0]);
     verify(roster.update(backend, handle, pex, 1, batch, maximum) == ITO_LT_OK, "initial roster");
     roster.connect(handle);
     verify(handle.status({}).list_peers == int(maximum) && pex.authorized(victim),
            "missing initial retries");
-    ito_lt_endpoint const newcomer{0x0c000001, 5000};
+    auto const newcomer = wire_v4(0x0c000001, 5000);
     verify(roster.update(backend, handle, pex, 8, &newcomer, 1) == ITO_LT_OK,
            "admission at capacity");
     roster.connect(handle);
@@ -91,8 +96,11 @@ inline void evicted_pair_leaves_the_retry_cache_even_when_both_filters_still_mat
     auto result = forgotten.get_future();
     lt::post(backend.get_context(), [task = std::move(forgotten)]() mutable { task(); });
     verify(result.get(), "stale exact pair remained dialable");
-    ito_lt_route actual{};
-    roster.inspect(backend, handle, actual);
-    verify(actual.candidates == maximum && !backend.is_listening(), "roster drift");
+    verify(!backend.is_listening(), "unexpected listener");
+    if (!ipv6) {
+        ito_lt_route actual{};
+        roster.inspect(backend, handle, actual);
+        verify(actual.candidates == maximum, "roster drift");
+    }
 }
 }

@@ -35,8 +35,7 @@ impl<W: ManagedWrite> Libtorrent<W> {
         use NetworkCapability::*;
         let base = match self.mode {
             Mode::Trackers(SourcePrivacy::Private) => Self::site_capabilities(),
-            _ if self.discovery.is_some() => Self::discovery_capabilities(),
-            _ => Self::tracker_capabilities(),
+            _ => self.public_capabilities(),
         };
         let Some(config) = self.listener.as_ref() else {
             return base;
@@ -74,7 +73,9 @@ pub(super) fn policy(
     Ok(Some(ListenerPolicy {
         endpoint: config.endpoint(),
         interface: config.interface(),
-        ipv6: config.ipv6().filter(|_| caps.contains(Ipv6)),
+        additional_ipv6: config
+            .ipv6()
+            .filter(|_| config.endpoint().is_ipv4() && caps.contains(Ipv6)),
         prefix,
         utp: caps.contains(Utp),
         outbound_tcp: caps.contains(OutboundTcp),

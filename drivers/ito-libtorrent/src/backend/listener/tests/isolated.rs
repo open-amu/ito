@@ -98,7 +98,14 @@ fn isolated_lan_mapping_is_confirmed_before_announcement_and_deleted_after_a_top
     ]);
     let mut owner = Listener::default();
     owner
-        .activate(&cfg, policy, SourcePrivacy::Public, TOPIC, tcp, Some(udp))
+        .activate(
+            &cfg,
+            policy,
+            SourcePrivacy::Public,
+            TOPIC,
+            tcp.into(),
+            Some(udp),
+        )
         .expect("bind");
     assert_eq!(
         router
@@ -111,16 +118,18 @@ fn isolated_lan_mapping_is_confirmed_before_announcement_and_deleted_after_a_top
         assignment(&router, protocol, internal, external, || {
             assert_eq!(owner.discover(TOPIC), Err(DriverError::Pending));
             assert_eq!(
-                owner.inspect(tcp, Some(udp), Instant::now()),
+                owner.inspect(tcp.into(), Some(udp), Instant::now()),
                 Err(DriverError::Pending)
             );
         });
     }
-    let ports = until(|| match owner.inspect(tcp, Some(udp), Instant::now()) {
-        Ok(Some(ports)) => Some(ports),
-        Err(DriverError::Pending) => None,
-        _ => panic!("no mapping"),
-    });
+    let ports = until(
+        || match owner.inspect(tcp.into(), Some(udp), Instant::now()) {
+            Ok(Some(ports)) => Some(ports),
+            Err(DriverError::Pending) => None,
+            _ => panic!("no mapping"),
+        },
+    );
     assert_eq!((ports.tcp(), ports.udp()), (48001, Some(48002)));
     assert!(remote.poll().expect("not announced yet").is_empty());
     remote.announce().expect("peer");
@@ -138,7 +147,14 @@ fn isolated_lan_mapping_is_confirmed_before_announcement_and_deleted_after_a_top
     assert_eq!(owner.discover([43; 20]), Err(DriverError::Unauthorized));
     assert!(!owner.is_closed());
     assert_eq!(
-        owner.activate(&cfg, policy, SourcePrivacy::Public, TOPIC, tcp, Some(udp)),
+        owner.activate(
+            &cfg,
+            policy,
+            SourcePrivacy::Public,
+            TOPIC,
+            tcp.into(),
+            Some(udp)
+        ),
         Err(DriverError::Unauthorized)
     );
     remote.close().expect("remote closed");

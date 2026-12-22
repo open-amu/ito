@@ -135,12 +135,14 @@ uint32_t ito_lt_torrent_inspect_transport(uint64_t session, ito_lt_transport* ac
 
 /* Bound metainfo only. Private metadata requires HTTPS. Opting in admits no endpoints. Protocols is a bit
  * mask (HTTP = 1, UDP = 2, HTTPS = 4, DHT = 8, PEX = 16) for grants, a single bit for a batch. The host
- * supplies numeric IPv4 in host order. Never retain caller-owned buffers. */
+ * supplies family 4 or 6, then 4 or 16 bytes in network order (unused
+ * tail zero), and a host-order port. Never retain caller-owned buffers. */
 typedef struct ito_lt_endpoint {
-    uint32_t address;
+    uint32_t family;
+    uint8_t address[16];
     uint32_t port;
 } ito_lt_endpoint;
-// Explicit IPv4 and optional IPv6 listener on one unprivileged port.
+// IPv4, IPv6 or both, same port. A zero address means the family is absent.
 // flags: bit 0 enables uTP, bit 1 permits outbound TCP. A zero prefix
 // denies all private peers. Addresses are not inferred from the host.
 typedef struct ito_lt_listener {
@@ -184,7 +186,7 @@ uint32_t ito_lt_torrent_tracker_identity(uint64_t session, ito_lt_identity* actu
  * endpoints if active connections cannot be evicted. */
 uint32_t ito_lt_torrent_connect_peers(uint64_t session, uint32_t origin,
     ito_lt_endpoint const* peers, uint32_t count) ITO_LT_NOEXCEPT;
-uint32_t ito_lt_tracker_peer_allowed(uint32_t address, uint32_t port) ITO_LT_NOEXCEPT;
+uint32_t ito_lt_tracker_peer_allowed(ito_lt_endpoint peer) ITO_LT_NOEXCEPT;
 
 /* Only outgoing TCP to 127.0.0.1:port. Magnet queries accept one hex btih,
  * one btmh (1220 + hex) or both. Inspect returns BUSY until metadata arrives.

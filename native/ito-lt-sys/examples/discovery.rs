@@ -11,7 +11,7 @@ use ito_lt_sys::{
 };
 use node::Node;
 use std::{
-    net::{Ipv4Addr, TcpListener, UdpSocket},
+    net::{IpAddr, Ipv4Addr, Ipv6Addr, SocketAddr, TcpListener, UdpSocket},
     thread,
     time::{Duration, Instant},
 };
@@ -19,6 +19,7 @@ use std::{
 // The upstream dark-Internet filter intentionally ignores the tracker
 // fixture's prefix. Use a second isolated /32 without disabling that filter.
 const LOCAL: Ipv4Addr = Ipv4Addr::new(12, 0, 0, 1);
+const LOCAL6: Ipv6Addr = Ipv6Addr::new(0x2001, 0x4860, 1, 0, 0, 0, 0, 1);
 const TOPIC: [u8; 20] = [b'T'; 20];
 
 fn isolated() {
@@ -34,6 +35,7 @@ fn isolated() {
     let table = std::fs::read_to_string("/proc/net/route").expect("isolated routes");
     assert_eq!(table.lines().count(), 1);
     assert!(UdpSocket::bind((LOCAL, 0)).is_ok());
+    assert!(UdpSocket::bind((LOCAL6, 0)).is_ok());
 }
 
 fn wait(mut ready: impl FnMut() -> bool) {
@@ -44,13 +46,13 @@ fn wait(mut ready: impl FnMut() -> bool) {
     }
 }
 
-fn exercise(read_only: bool) {
-    let node = Node::new();
+fn exercise(local: IpAddr, read_only: bool) {
+    let node = Node::new(local);
     let mut owner =
-        DiscoverySession::new(LOCAL, &[node.address()], read_only).expect("UDP-only discovery");
+        DiscoverySession::new(local, &[node.address()], read_only).expect("UDP-only discovery");
     let initial = owner.status().expect("readback");
     assert!(initial.running && !initial.lost && initial.read_only == read_only);
-    let _tcp = TcpListener::bind((LOCAL, initial.port)).expect("no incidental TCP");
+    let _tcp = TcpListener::bind((local, initial.port)).expect("no incidental TCP");
     assert_eq!(owner.lookup(TOPIC), Err(NativeError::Busy));
     node.reply(initial.port, "get_peers", None);
     wait(|| owner.status().expect("bootstrap").bootstrapped);
@@ -62,10 +64,10 @@ fn exercise(read_only: bool) {
             return false;
         };
         assert_eq!(page.topic, TOPIC);
-        assert_eq!(page.peers, [std::net::SocketAddrV4::new(LOCAL, 16385)]);
+        assert_eq!(page.peers, [SocketAddr::new(local, 16385)]);
         true
     });
-    let transfer = TcpListener::bind((LOCAL, 0)).expect("transfer listener");
+    let transfer = TcpListener::bind((local, 0)).expect("transfer listener");
     let port = transfer.local_addr().expect("port").port();
     if read_only {
         assert_eq!(owner.announce(TOPIC, port), Err(NativeError::Invalid));
@@ -73,26 +75,51 @@ fn exercise(read_only: bool) {
         owner.announce(TOPIC, port).expect("explicit port");
         node.reply(initial.port, "get_peers", Some(0));
         node.reply(initial.port, "announce_peer", Some(port));
-        node.denied_sender(initial.port, &owner);
     }
+    node.denied_sender(initial.port, &owner);
     assert!(owner.status().expect("ready").running);
     owner.close().expect("synchronous stop");
-    let _released = UdpSocket::bind((LOCAL, initial.port)).expect("UDP released");
+    let _released = UdpSocket::bind((local, initial.port)).expect("UDP released");
     node.quiet();
+}
+
+fn independent_tables() {
+    let lookup = |local| {
+        let node = Node::new(local);
+        let mut owner = DiscoverySession::new(local, &[node.address()], true).expect("open");
+        let port = owner.status().expect("inspect").port;
+        node.reply(port, "get_peers", None);
+        wait(|| owner.status().expect("bootstrap").bootstrapped);
+        owner.lookup(TOPIC).expect("independent cooldown");
+        (node, owner, port)
+    };
+    let (_node4, v4, port4) = lookup(LOCAL.into());
+    let (node6, mut v6, port6) = lookup(LOCAL6.into());
+    // Revoke the first worker while both lookups are outstanding.
+    v4.close().expect("revoke IPv4");
+    let _released4 = UdpSocket::bind((LOCAL, port4)).expect("released IPv4");
+    node6.reply(port6, "get_peers", Some(0));
+    wait(|| {
+        v6.poll().expect("surviving worker").is_some_and(|page| {
+            page.topic == TOPIC && page.peers == [SocketAddr::new(LOCAL6.into(), 16385)]
+        })
+    });
+    v6.close().expect("revoke IPv6");
+    let _released6 = UdpSocket::bind((LOCAL6, port6)).expect("released IPv6");
 }
 
 fn budgets() {
     let nodes = (0..MAX_DHT_BOOTSTRAP)
-        .map(|_| Node::new())
+        .map(|_| Node::new(LOCAL.into()))
         .collect::<Vec<_>>();
     let routers = nodes.iter().map(Node::address).collect::<Vec<_>>();
-    DiscoverySession::new(LOCAL, &routers, true)
+    DiscoverySession::new(LOCAL.into(), &routers, true)
         .expect("exact bootstrap limit")
         .close()
         .expect("join");
     for count in [MAX_DHT_PEERS, MAX_DHT_PEERS + 1] {
-        let node = Node::new();
-        let mut owner = DiscoverySession::new(LOCAL, &[node.address()], true).expect("open");
+        let node = Node::new(LOCAL.into());
+        let mut owner = DiscoverySession::new(LOCAL.into(), &[node.address()], true).expect("open");
         let port = owner.status().expect("inspect").port;
         node.reply(port, "get_peers", None);
         wait(|| owner.status().expect("bootstrap").bootstrapped);
@@ -125,9 +152,12 @@ fn main() {
     isolated();
     let mut transfer = NativeSession::open(16).expect("closed transfer-independent session");
     for mode in [true, false] {
-        exercise(mode);
+        exercise(LOCAL.into(), mode);
+        exercise(LOCAL6.into(), mode);
         transfer.post_stats().expect("unaffected worker");
     }
+    independent_tables();
+    println!("PASS: isolated IPv4 and IPv6 DHT routing tables");
     budgets();
     for enabled in [false, true] {
         pex::exercise(enabled);

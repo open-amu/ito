@@ -12,6 +12,11 @@ from test_linkage import ELF_SYMBOLS, linux
 
 TRACKER = b"""#include "libtorrent/kademlia/dht_tracker.hpp"
 m_send_fun(send)
+bool dht_tracker::incoming_packet(aux::listen_socket_handle const& s
+\t\t, udp::endpoint const& ep, span<char const> const buf)
+\t{
+parse_datagram();
+}
 bool dht_tracker::send_packet(aux::listen_socket_handle const& s, entry& e, udp::endpoint const& addr)
 \t{
 m_send_fun(n->first, addr, m_send_buf, ec, {});
@@ -21,8 +26,16 @@ SITE = b"interface_to_endpoints(iface, listen_socket_t::accept_incoming, ifs, ep
 
 
 class DiscoveryAuditTests(unittest.TestCase):
+    def test_incoming_packets_are_filtered_before_they_reach_dht_state(self):
+        patched = dht_source.filtered(TRACKER)
+        self.assertEqual(patched.count(b"discovery::allowed(m_log, s, ep)"), 1)
+        self.assertLess(patched.index(b"discovery::allowed(m_log, s, ep)"), patched.index(b"parse_datagram"))
+        with self.assertRaisesRegex(ValueError, "KRPC"):
+            dht_source.filtered(TRACKER.replace(b"incoming_packet", b"other"))
+
     def test_both_send_sites_are_guarded_and_any_new_or_moved_callback_is_rejected(self):
         patched = dht_source.filtered(TRACKER)
+        self.assertEqual(patched.count(b"discovery::allowed(m_log, s, addr)"), 1)
         self.assertLess(patched.index(b"discovery::allowed"), patched.index(b"m_send_fun(n"))
         self.assertLess(patched.index(b"discovery::allowed"), patched.index(b"m_send_fun(s,"))
         for drift in (TRACKER * 2, TRACKER + b"m_send_fun(", TRACKER.replace(b"s, addr", b"x, addr")):

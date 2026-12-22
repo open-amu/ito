@@ -3,13 +3,14 @@
 #pragma once
 
 #include "../torrent/fixture.hpp"
+#include "endpoint.hpp"
 #include "../../../cpp/torrent/tracker/pex.hpp"
 #include <string_view>
 
 namespace contract::torrent::exchange {
 using ito::native::torrent::tracker::Pex;
 using namespace std::chrono_literals;
-static_assert(sizeof(ito_pex_page) == 1028 && offsetof(ito_pex_page, peers) == 4);
+static_assert(sizeof(ito_pex_page) == 3076 && offsetof(ito_pex_page, peers) == 4);
 
 inline std::string additions(unsigned first, unsigned count)
 {
@@ -24,14 +25,13 @@ inline std::string additions(unsigned first, unsigned count)
 
 struct Sender {
     Pex pex;
-    ito_lt_endpoint source{0x0b000001, 1024};
-    Pex::Endpoint origin{lt::address_v4(source.address), uint16_t(source.port)};
+    Pex::Endpoint origin{lt::address_v4(0x0b000001), 1024};
     Pex::Ticket ticket;
     Pex::Clock::time_point now{};
 
-    void authorize()
+    void authorize(ito_lt_listener listener = {})
     {
-        pex.configure(true);
+        pex.configure(true, listener);
         pex.replace({&origin, 1});
         ticket = pex.ticket(origin);
         verify(ticket && pex.enabled() && pex.authorized(origin), "no source ticket");
@@ -68,7 +68,8 @@ inline void grants()
     sender.now += 1ms;
     verify(!sender.pex.receive(evicted, sender.origin, offer, sender.now), "late evicted sender");
     verify(sender.publish(offer) && sender.pex.poll(pending) && pending.count == 1
-           && pending.peers[0].port == 1024 && pending.peers[0].address == 0x0c000001,
+           && pending.peers[0].port == 1024
+           && ito::native::network::decode(pending.peers[0]) == lt::address_v4(0x0c000001),
            "wrong rate boundary, duplicate or byte order");
     sender.now += 60s;
     verify(sender.publish(offer), "revocation setup");

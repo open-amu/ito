@@ -61,7 +61,7 @@ fn registration_is_bounded_and_debug_never_discloses_network_details() {
         .expect("subnet")
         .with_ipv6(ip)
         .expect("IPv6");
-    assert_eq!(full.endpoint(), SocketAddrV4::new(HOST, u16::MAX));
+    assert_eq!(full.endpoint(), SocketAddr::new(HOST.into(), u16::MAX));
     assert_eq!(full.ipv6(), Some(ip));
     assert_eq!(full.interface(), NonZeroU32::MIN);
     assert_eq!(full.prefix(), Some(24));
@@ -117,7 +117,7 @@ fn private_metadata_accepts_a_verified_listener_but_cannot_discover_or_outlive_d
     let mut owner = Listener::default();
     let cfg = config(6881);
     let tcp = cfg.endpoint();
-    let other = SocketAddrV4::new(tcp.ip().to_owned(), 6882);
+    let other = SocketAddr::new(tcp.ip(), 6882);
     let grant = settings([Listen, Utp]);
     for (endpoint, udp) in [(other, Some(1024)), (tcp, Some(1023)), (tcp, None)] {
         assert_eq!(
@@ -140,4 +140,32 @@ fn private_metadata_accepts_a_verified_listener_but_cannot_discover_or_outlive_d
     assert!(owner.is_closed());
     assert_eq!(owner.discover(TOPIC), Err(DriverError::Unauthorized));
     owner.revoke(now).expect("repeat close");
+}
+
+#[test]
+fn an_ipv6_only_registration_has_no_ipv4_side_effects_or_implicit_fallback() {
+    let local = "2001:4860:1::1".parse().expect("IPv6");
+    let listener = ListenerConfig::new_ipv6(local, NonZeroU32::MIN, 1024).expect("registration");
+    assert_eq!(listener.ipv6(), Some(local));
+    assert_eq!(listener.endpoint(), SocketAddr::new(local.into(), 1024));
+    assert!(listener.clone().with_mapping(NEAR).is_err());
+    assert!(listener.clone().with_local_discovery(24).is_err());
+    assert!(listener.clone().with_ipv6(local).is_err());
+    assert!(
+        listener
+            .authorize(settings([Listen]), SourcePrivacy::Public)
+            .is_err()
+    );
+    assert!(
+        listener
+            .authorize(settings([Listen, Ipv6]), SourcePrivacy::Public)
+            .is_ok()
+    );
+    assert!(ListenerConfig::new_ipv6(local, NonZeroU32::MIN, 1023).is_err());
+    for invalid in ["::1", "::", "fe80::1", "::ffff:11.0.0.1", "2001:db8::1"] {
+        assert!(
+            ListenerConfig::new_ipv6(invalid.parse().expect("IPv6"), NonZeroU32::MIN, 1024)
+                .is_err()
+        );
+    }
 }

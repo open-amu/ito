@@ -49,7 +49,7 @@ fn translate(
         listener.map(|_| NetworkCapability::Listen),
         listener.filter(|s| s.utp).map(|_| NetworkCapability::Utp),
         listener
-            .and_then(|s| s.ipv6)
+            .and_then(|s| s.ipv6())
             .map(|_| NetworkCapability::Ipv6),
         listener
             .and_then(|s| s.prefix)

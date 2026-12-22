@@ -64,9 +64,11 @@ try {
     return ITO_LT_FAILED;
 }
 
-extern "C" uint32_t ito_lt_tracker_peer_allowed(uint32_t address, uint32_t port) noexcept
-{
-    return tracker::eligible({address, port});
+extern "C" uint32_t ito_lt_tracker_peer_allowed(ito_lt_endpoint peer) noexcept
+try {
+    return tracker::eligible(peer);
+} catch (...) {
+    return 0;
 }
 
 extern "C" uint32_t ito_lt_torrent_connect_peers(uint64_t session, uint32_t origin,
@@ -75,8 +77,7 @@ try {
     if (!ito::native::aligned(peers) || !origin || origin > 32 || (origin & (origin - 1))
         || !count || count > tracker::maximum) return ITO_LT_INVALID;
     for (uint32_t i = 0; i < count; ++i)
-        if (origin == 32 ? (!tracker::private_ip(peers[i].address) || peers[i].port < 1024
-                             || peers[i].port > UINT16_MAX) : !tracker::eligible(peers[i]))
+        if (!tracker::eligible_from(origin, peers[i]))
             return ITO_LT_INVALID;
     return torrents().call(session, [&](Owner& owner) {
         return owner.call([&](Owner& live) { return live.connect_peers(origin, peers, count); });

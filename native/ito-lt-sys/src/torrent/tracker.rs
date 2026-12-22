@@ -2,23 +2,33 @@
 //! policy and explicit authorization for each listener or peer are mandatory.
 
 use super::{NativeError, Torrent, TorrentSession, TorrentSlot, Transport};
-use core::net::SocketAddrV4;
+use core::net::{Ipv6Addr, SocketAddr};
 
 /// An exact listener. Zero addresses and fallback ports are rejected.
 #[derive(Clone, Copy, PartialEq, Eq)]
 pub struct ListenerPolicy {
-    /// IPv4 listener and common TCP/UDP port.
-    pub endpoint: SocketAddrV4,
+    /// Primary IPv4 or IPv6 listener and common TCP/UDP port.
+    pub endpoint: SocketAddr,
     /// Both addresses must be assigned to this interface.
     pub interface: core::num::NonZeroU32,
-    /// Optional second address on the same port.
-    pub ipv6: Option<core::net::Ipv6Addr>,
+    /// Only an IPv4 primary can also request an IPv6 listener.
+    pub additional_ipv6: Option<Ipv6Addr>,
     /// Private subnet of endpoint, excluding self, network and broadcast.
     pub prefix: Option<u8>,
     /// Whether to accept and originate uTP.
     pub utp: bool,
     /// Whether to initiate TCP connections.
     pub outbound_tcp: bool,
+}
+
+impl ListenerPolicy {
+    /// IPv6 socket required by this policy, including IPv6-only operation.
+    pub fn ipv6(self) -> Option<Ipv6Addr> {
+        match self.endpoint {
+            SocketAddr::V4(_) => self.additional_ipv6,
+            SocketAddr::V6(address) => Some(*address.ip()),
+        }
+    }
 }
 
 /// Additional dimensions of the physical connection count.
@@ -127,8 +137,8 @@ pub enum PeerAdmission {
     Full,
 }
 
-/// Recheck the native global IPv4 and non-privileged port rules.
-pub fn tracker_peer_allowed(address: SocketAddrV4) -> bool {
+/// Recheck the native global unicast and non-privileged port rules.
+pub fn tracker_peer_allowed(address: SocketAddr) -> bool {
     Torrent::tracker_peer_allowed(address)
 }
 
@@ -165,7 +175,7 @@ impl TorrentSession {
     pub fn connect_peers(
         &mut self,
         origin: PeerOrigin,
-        peers: &[SocketAddrV4],
+        peers: &[SocketAddr],
     ) -> Result<PeerAdmission, NativeError> {
         self.handle()?.connect_peers(origin, peers)
     }

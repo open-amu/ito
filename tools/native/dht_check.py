@@ -7,7 +7,7 @@ import subprocess
 from check import archive
 from linkage import check_linkage, definitions, inspect
 from sources import require
-from wan_isolation import DHT_ADDRESS, verify_target
+from wan_isolation import DHT_ADDRESS, IPV6_ADDRESSES, verify_target
 
 
 def executable(messages: list[dict], build: Path) -> Path:
@@ -34,12 +34,15 @@ def check_pex(symbols: str) -> None:
 
 def exercise(binary: Path) -> None:
     verify_target(DHT_ADDRESS)
+    verify_target(IPV6_ADDRESSES[0])
     env = dict(os.environ, ITO_ISOLATED_WAN="1")
     result = subprocess.run([str(binary)], env=env, timeout=45, umask=0o077,
                             stdout=subprocess.PIPE, stderr=subprocess.STDOUT)
     require(result.returncode == 0 and result.stdout.count(b"PASS: isolated UDP bootstrap") == 1
+            and result.stdout.count(b"PASS: isolated IPv4 and IPv6 DHT routing tables") == 1
             and result.stdout.count(b"PASS: isolated PEX negotiation and explicit admission") == 1,
             "controlled discovery failed")
     verify_target(DHT_ADDRESS)
-    print("PASS: isolated DHT queries, listen port, filtering, revocation and loss", flush=True)
+    verify_target(IPV6_ADDRESSES[0])
+    print("PASS: isolated IPv4 and IPv6 DHT queries, filtering, revocation and loss", flush=True)
     print("PASS: isolated PEX negotiation, explicit dial and revocation", flush=True)

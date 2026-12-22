@@ -3,16 +3,24 @@
 #include "roster.hpp"
 #include "proxy.hpp"
 #include "../../session/network.hpp"
-#include "../../session/public.hpp"
+#include "../../session/endpoint.hpp"
 #include <libtorrent/aux_/session_impl.hpp>
 #include <libtorrent/peer_connection.hpp>
 #include <libtorrent/torrent.hpp>
 #include <future>
 
 namespace ito::native::torrent::tracker {
-bool eligible(ito_lt_endpoint peer)
+bool eligible(ito_lt_endpoint const& peer)
 {
-    return network::public_endpoint(peer.address, peer.port);
+    return network::canonical(peer) && network::public_endpoint(network::decode(peer), peer.port);
+}
+
+bool eligible_from(uint32_t source, ito_lt_endpoint const& peer)
+{
+    if (source == 32) return private_peer(peer);
+    // The admitted UDP tracker transport produces IPv4 records only.
+    if (source == 2 && peer.family != 4) return false;
+    return eligible(peer);
 }
 
 uint32_t Roster::origin(Endpoint const& endpoint) const
@@ -27,11 +35,14 @@ uint32_t Roster::append(uint32_t source, ito_lt_endpoint const* peers, uint32_t 
 {
     if (!peers || !count || count > maximum || !source || source > 32 || (source & (source - 1)))
         return ITO_LT_INVALID;
+    auto const families = PeerFamilies::granted(listener_);
     std::set<Endpoint> batch;
     std::vector<Endpoint> incoming;
     for (uint32_t i = 0; i < count; ++i) {
-        if (source == 32 ? !local_peer(listener_, peers[i]) : !eligible(peers[i])) return ITO_LT_INVALID;
-        Endpoint const peer(lt::address_v4(peers[i].address), uint16_t(peers[i].port));
+        if (!eligible_from(source, peers[i])) return ITO_LT_INVALID;
+        if (source == 32 && !local_peer(listener_, peers[i])) return ITO_LT_INVALID;
+        Endpoint const peer(network::decode(peers[i]), uint16_t(peers[i].port));
+        if (!families.allows(peer.address().is_v6())) return ITO_LT_INVALID;
         if (batch.insert(peer).second && !origin(peer)) incoming.push_back(peer);
     }
 
@@ -104,6 +115,7 @@ void Roster::inspect(lt::session& backend, lt::torrent_handle const& handle,
             if (filter.access(uint16_t(port)) != expected.access(uint16_t(port))) return false;
         if (!binding(listener_).matches(*session)) return false;
         readback.listener = listener_;
+        auto const families = PeerFamilies::granted(listener_);
         // Incoming connections exist before their first handshake names
         // a torrent. The single-torrent session is the accounting boundary.
         for (auto const& peer : session->ito_connections()) {
@@ -115,6 +127,7 @@ void Roster::inspect(lt::session& backend, lt::torrent_handle const& handle,
             } else if (proxy_port || lt::aux::socket_type_idx(peer->get_socket()) != lt::socket_type_t::tcp)
                 return false;
             auto const ip = peer->remote().address();
+            if (!families.allows(ip.is_v6())) return false;
             if (ip.is_v6()) ++readback.ipv6;
             else if (!network::public_endpoint(ip.to_v4().to_uint(), 1024)) ++readback.local;
             if (!peer->is_outgoing()) {
