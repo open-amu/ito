@@ -28,6 +28,10 @@ FAULTS = [
 
 LINKS = [b"ITO_LINK tcp=passed", b"..ITO_LINK utp=passed",
          b"test wan::local ... ITO_LINK discovery=passed"]
+CONTRACTS = [b"ITO_LINK dht_download=passed", b"ITO_LINK slow_handshake=passed",
+             b"ITO_LINK socks5=passed", b"ITO_LINK mapping_stop=passed",
+             b"ITO_LINK mapping_renew=passed", b"ITO_LINK mapping_close=passed",
+             b"ITO_LINK mapping_pause=passed", b"ITO_LINK mapping_flush=passed"]
 
 
 class EvidenceTests(unittest.TestCase):
@@ -89,7 +93,25 @@ class EvidenceTests(unittest.TestCase):
                 evidence.collect(["fixture"], {}, {"mode": "plain"})
         with patch.object(subprocess, "run", return_value=subprocess.CompletedProcess(
                 [], 0, b"\n".join(ROWS))), patch("builtins.print"):
-            evidence.collect(["fixture"], {}, {"mode": "netem"})
+            report = {"mode": "netem", "listed_tests": 1}
+            evidence.collect(["fixture"], {}, report)
+            self.assertEqual(report["verified_tests"], 1)
+
+    def test_missing_plain_contracts_fail_even_if_libtest_exits_successfully(self):
+        for omitted in (CONTRACTS, *([row] for row in CONTRACTS)):
+            data = b"\n".join(row for row in ROWS + FAULTS + LINKS + CONTRACTS if row not in omitted)
+            result = subprocess.CompletedProcess([], 0, data)
+            with (self.subTest(omitted=omitted), patch.object(subprocess, "run", return_value=result),
+                  patch("builtins.print"), self.assertRaisesRegex(ValueError, "missing link")):
+                evidence.collect(["fixture"], {}, {"mode": "plain", "listed_tests": 14})
+
+    def test_every_listed_test_needs_evidence_from_the_current_namespace(self):
+        for mode, output, count in (("netem", ROWS, 1), ("plain", ROWS + FAULTS + LINKS + CONTRACTS, 14)):
+            result = subprocess.CompletedProcess([], 0, b"\n".join(output))
+            with patch.object(subprocess, "run", return_value=result):
+                for listed in (None, count - 1, count + 1):
+                    with self.subTest(mode=mode, listed=listed), self.assertRaisesRegex(ValueError, "count"):
+                        evidence.collect(["fixture"], {}, {"mode": mode, "listed_tests": listed})
 
     def test_success_failure_and_timeout_keep_only_whitelisted_rows(self):
         raw = b"\n".join([b"tracker http://11.0.0.1/passkey?peer_id=test", *ROWS])
@@ -103,7 +125,7 @@ class EvidenceTests(unittest.TestCase):
                     run.return_value = subprocess.CompletedProcess([], int(status == "failed"), raw)
                 path = self.directory / f"{status}.json"
                 try:
-                    with evidence.record(path, stage="contract") as report:
+                    with evidence.record(path, stage="contract", mode="netem", listed_tests=1) as report:
                         evidence.collect(["fixture"], {}, report)
                 except ValueError:
                     self.assertNotEqual(status, "success")
@@ -116,15 +138,16 @@ class EvidenceTests(unittest.TestCase):
                 for value in ("11.0.0.1", "http://", "passkey", "peer_id"):
                     self.assertNotIn(value, contents + str(log.call_args_list))
 
-    def test_only_the_plain_link_attests_dual_stack_and_multicast_once(self):
-        for omitted in LINKS:
-            with self.assertRaisesRegex(ValueError, "missing inbound"):
-                evidence.links(b"\n".join(row for row in LINKS if row != omitted), True)
-        for extra in (*LINKS, b"ITO_LINK extra=passed", LINKS[0] + b" address=private"):
-            with self.assertRaisesRegex(ValueError, "inbound"):
-                evidence.links(b"\n".join([*LINKS, extra]), True)
-        with self.assertRaisesRegex(ValueError, "inbound"):
-            evidence.links(b"\n".join(LINKS), False)
+    def test_only_the_plain_link_attests_each_controlled_connection_once(self):
+        markers = LINKS + CONTRACTS
+        for omitted in markers:
+            with self.assertRaisesRegex(ValueError, "missing link"):
+                evidence.links(b"\n".join(row for row in markers if row != omitted), True)
+        for extra in (*markers, b"ITO_LINK extra=passed", LINKS[0] + b" address=private"):
+            with self.assertRaisesRegex(ValueError, "link evidence"):
+                evidence.links(b"\n".join([*markers, extra]), True)
+        with self.assertRaisesRegex(ValueError, "link evidence"):
+            evidence.links(b"\n".join(markers), False)
 
     def test_missing_current_evidence_cannot_be_satisfied_by_the_previous_run(self):
         with (patch.object(wan, "ROOT", self.directory),
@@ -134,13 +157,13 @@ class EvidenceTests(unittest.TestCase):
               patch.object(wan.dht_check, "exercise"),
               patch.object(wan.wan_tls, "exercise", return_value={"cases": 6}),
               patch.object(wan.wan_lan, "exercise", return_value={"local_discovery": "passed"}),
-              patch.object(wan, "binaries", return_value=(Path("contract"), Path("seed"), Path("dht"), Path("lan"))),
+              patch.object(wan, "binaries", return_value=(Path("contract"), Path("dht"), Path("lan"))),
               patch.object(wan, "verify_target"),
-              patch.object(wan, "capture", return_value="isolated_wan: test"),
+              patch.object(wan, "capture", return_value="isolated_wan: test\n" * 14),
               patch.object(subprocess, "run") as run,
               patch("builtins.print"),
               patch.dict(os.environ, ImageVersion="http://11.0.0.1")):
-            run.return_value = subprocess.CompletedProcess([], 0, b"\n".join(ROWS + FAULTS + LINKS))
+            run.return_value = subprocess.CompletedProcess([], 0, b"\n".join(ROWS + FAULTS + LINKS + CONTRACTS))
             wan.check(False, True)
             run.return_value = subprocess.CompletedProcess([], 0, b"")
             with self.assertRaisesRegex(ValueError, "missing WAN phases"):
@@ -154,6 +177,8 @@ class EvidenceTests(unittest.TestCase):
             if details["status"] == "passed":
                 self.assertTrue(details["drop_first_udp_connect"])
                 self.assertEqual(details["inbound"], {"tcp": "passed", "utp": "passed", "discovery": "passed"})
+                self.assertEqual(details["verified_tests"], 14)
+                self.assertEqual(details["contracts"], {name: "passed" for name in evidence.CONTRACTS})
             else:
                 self.assertNotIn("drop_first_udp_connect", details)
             metadata = json.loads(mode.with_name("run.json").read_text())

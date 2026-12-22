@@ -1,5 +1,6 @@
 """The plain namespace grants only two local IPv6 destinations and no forwarding."""
 
+import errno
 import ipaddress
 from pathlib import Path
 import socket
@@ -21,6 +22,28 @@ def route(address: str) -> str:
 
 
 class DualStackTopology(unittest.TestCase):
+    def test_ipv6_waits_for_the_local_route_after_the_address_ack(self):
+        with (patch.object(isolation, "isolated") as check,
+              patch.object(socket, "socket") as make, patch("time.sleep")):
+            probe = make.return_value.__enter__.return_value
+            probe.connect.side_effect = [OSError(errno.ENETUNREACH, "not yet installed"), None]
+            probe.recv.return_value = b"local"
+            isolation.verify_target(isolation.IPV6_ADDRESSES[0])
+            self.assertEqual(check.call_count, 2)
+            probe.send.assert_called_once_with(b"local")
+
+    def test_route_wait_is_bounded_and_does_not_hide_other_errors(self):
+        for code, attempts in ((errno.ENETUNREACH, 20), (errno.EACCES, 1)):
+            with (self.subTest(code=code), patch.object(isolation, "isolated"),
+                  patch.object(socket, "socket") as make, patch("time.sleep")):
+                probe = make.return_value.__enter__.return_value
+                probe.connect.side_effect = OSError(code, "missing local route")
+                with self.assertRaises(OSError) as error:
+                    isolation.verify_target(isolation.IPV6_ADDRESSES[0])
+                self.assertEqual(error.exception.errno, code)
+                self.assertEqual(probe.connect.call_count, attempts)
+                probe.send.assert_not_called()
+
     def test_only_local_host_routes_are_accepted(self):
         aliases = ("2001:4860:1::1", "2001:4860:1::2")
         self.assertEqual(isolation.IPV6_ADDRESSES, aliases)
@@ -83,10 +106,11 @@ class DualStackTopology(unittest.TestCase):
         setup = wan.SETUP.replace('exec setpriv', 'echo setpriv')
         for mode in ("plain", "netem"):
             result = subprocess.run(["/bin/sh", "-eu", "-c", shell + setup, "wan", "old", "123",
-                                     "456", mode, "python", "wan.py", mode, "driver", "folder"],
+                                     "456", mode, "python", "wan.py", mode, "driver", "dht", "lan", "folder"],
                                     env={"PATH": ""}, text=True, capture_output=True, check=True)
             for address in isolation.FIXTURES:
                 suffix = ("/128 dev lo nodad noprefixroute" if address in isolation.IPV6_ADDRESSES
                           else "/32 scope host dev lo")
                 self.assertEqual(address + suffix in result.stdout, address == wan.ADDRESS or mode == "plain")
-            self.assertIn("--reuid=123 --regid=456 --clear-groups --no-new-privs python wan.py", result.stdout)
+            self.assertIn("--reuid=123 --regid=456 --clear-groups --no-new-privs "
+                          f"python wan.py {mode} driver dht lan folder", result.stdout)

@@ -22,7 +22,11 @@ MAX_OUTPUT = 256 * 1024
 # Single-threaded libtest may print progress on the same line as a sample.
 LINE = re.compile(rb"(?:\.*|test [a-zA-Z0-9_:]+ \.\.\. )ITO_WAN phase=([a-z_]{1,16}) "
                   rb"bytes=([0-9]{1,20}) elapsed_us=([0-9]{1,20})")
-LINK = re.compile(rb"(?:\.*|test [a-zA-Z0-9_:]+ \.\.\. )ITO_LINK (tcp|utp|discovery)=passed")
+INBOUND = frozenset({"tcp", "utp", "discovery"})
+CONTRACTS = frozenset({"dht_download", "slow_handshake", "socks5",
+                       "mapping_stop", "mapping_renew", "mapping_close",
+                       "mapping_pause", "mapping_flush"})
+LINK = re.compile(rb"(?:\.*|test [a-zA-Z0-9_:]+ \.\.\. )ITO_LINK ([a-z0-9_]{1,24})=passed")
 
 
 def links(data: bytes, plain: bool) -> dict[str, str]:
@@ -31,11 +35,12 @@ def links(data: bytes, plain: bool) -> dict[str, str]:
         if b"ITO_LINK" not in line:
             continue
         match = LINK.fullmatch(line)
-        require(plain and match is not None, "unexpected inbound evidence")
+        require(plain and match is not None, "unexpected link evidence")
         name = match[1].decode("ascii")
-        require(name not in confirmed, "duplicate inbound evidence")
+        require(name in INBOUND | CONTRACTS and name not in confirmed, "invalid or duplicate link evidence")
         confirmed[name] = "passed"
-    require(not plain or confirmed.keys() == {"tcp", "utp", "discovery"}, "missing inbound evidence")
+    missing = (INBOUND | CONTRACTS) - confirmed.keys() if plain else set()
+    require(not missing, "missing link evidence: " + ", ".join(sorted(missing)))
     return confirmed
 
 
@@ -81,7 +86,14 @@ def collect(command: list[str], env: dict, evidence: dict) -> None:
     missing = expected - observed
     require(not missing, "missing WAN phases: " + ", ".join(sorted(missing)))
     require(observed == expected, "unexpected WAN phases for the current link")
-    evidence["inbound"] = links(result.stdout, evidence.get("mode") == "plain")
+    confirmed = links(result.stdout, evidence.get("mode") == "plain")
+    # Five phases attest one transfer across a process restart. Each
+    # interruption and each independently confirmed link attests one test.
+    verified = 1 + len(INTERRUPTIONS & observed) + len(confirmed)
+    require(evidence.get("listed_tests") == verified, "unverified WAN test count")
+    evidence["verified_tests"] = verified
+    evidence["inbound"] = {name: state for name, state in confirmed.items() if name in INBOUND}
+    evidence["contracts"] = {name: state for name, state in confirmed.items() if name in CONTRACTS}
     evidence["drop_first_udp_connect"] = "udp_retry" in observed
     for row in rows:
         print("WAN", json.dumps(row, sort_keys=True), flush=True)

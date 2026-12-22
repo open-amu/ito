@@ -61,4 +61,5 @@ fn isolated_wan_the_handshake_is_counted_and_closed_before_another_grant() {
     inspect(&t, true, NetworkConnections::default());
     apply(&t, false, caps);
     t.driver.close().expect("close");
+    eprintln!("ITO_LINK slow_handshake=passed");
 }

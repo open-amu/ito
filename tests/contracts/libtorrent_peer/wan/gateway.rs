@@ -155,6 +155,7 @@ fn isolated_wan_remove_preserves_the_stop_until_both_mapping_deletions_arrive() 
     assert_eq!(trial.drive(), Progress::Drained);
     assert_eq!(files.release(id), Ok(true));
     trial.driver.close().expect("join");
+    eprintln!("ITO_LINK mapping_stop=passed");
 }
 
 #[test]
@@ -181,6 +182,7 @@ fn isolated_wan_quiet_owner_renews_both_mappings_without_any_host_poll() {
         });
         trial.driver.close().expect("finish the renewed lease");
     });
+    eprintln!("ITO_LINK mapping_renew=passed");
 }
 
 #[test]
@@ -208,6 +210,7 @@ fn isolated_wan_owner_join_observes_both_deletions_and_reports_unconfirmed_clean
             }
         );
     }
+    eprintln!("ITO_LINK mapping_close=passed");
 }
 
 #[test]
@@ -252,6 +255,7 @@ fn isolated_wan_unconfirmed_deletion_blocks_grants_without_trapping_pause_or_rem
         assert_eq!(t.host.files(&t.root).release(id), Ok(true));
         assert_eq!(t.driver.close(), Err(DriverError::Native));
     }
+    eprintln!("ITO_LINK mapping_pause=passed");
 }
 
 #[test]
@@ -293,4 +297,5 @@ fn isolated_wan_a_local_flush_cannot_replace_a_missing_gateway_receipt() {
     });
     assert_eq!(result, Err(StoreFailure::Unavailable));
     assert_eq!(t.driver.close(), Err(DriverError::Native));
+    eprintln!("ITO_LINK mapping_flush=passed");
 }

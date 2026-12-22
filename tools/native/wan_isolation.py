@@ -7,6 +7,7 @@ from pathlib import Path
 import socket
 import struct
 import sys
+import time
 
 from sources import require
 
@@ -100,7 +101,17 @@ def verify_target(address: str = ADDRESS) -> None:
     with socket.socket(family, socket.SOCK_DGRAM) as probe:
         probe.settimeout(1)
         probe.bind((address, 0))
-        probe.connect(probe.getsockname())
+        # IFA_F_NODAD still allows RTM_NEWADDR to complete just before
+        # the local IPv6 route is usable. Never send until it is verified.
+        for attempt in range(20):
+            try:
+                probe.connect(probe.getsockname())
+                break
+            except OSError as error:
+                if family != socket.AF_INET6 or error.errno != errno.ENETUNREACH or attempt == 19:
+                    raise
+                time.sleep(0.05)
+                isolated()
         for _ in range(3):
             probe.send(b"local")
             try:

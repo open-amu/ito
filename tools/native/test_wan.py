@@ -76,7 +76,7 @@ class WanTests(unittest.TestCase):
               patch.object(wan, "capture") as listing,
               patch.object(wan.subprocess, "run") as run,
               self.assertRaises(ValueError)):
-            wan.exercise(Path("test"), Path("seed"), Path("dht"), Path("lan"), False, self.directory)
+            wan.exercise(Path("test"), Path("dht"), Path("lan"), False, self.directory)
         self.lan.assert_not_called()
         listing.assert_not_called()
         run.assert_not_called()
@@ -84,10 +84,10 @@ class WanTests(unittest.TestCase):
               patch.object(wan, "capture", return_value="0 tests, 0 benchmarks"),
               patch.object(wan.subprocess, "run") as run,
               self.assertRaises(ValueError)):
-            wan.exercise(Path("test"), Path("seed"), Path("dht"), Path("lan"), False, self.directory)
+            wan.exercise(Path("test"), Path("dht"), Path("lan"), False, self.directory)
         run.assert_not_called()
 
-    def test_the_test_process_sees_only_the_current_modes_flags_and_fixture(self):
+    def test_the_listing_and_run_select_only_the_current_modes_contracts(self):
         for shaped in (False, True):
             with (self.subTest(shaped=shaped),
                   patch.dict(os.environ, ITO_LT_SEED="other", ITO_WAN_NETEM="1", ITO_ISOLATED_LAN="1"),
@@ -95,12 +95,14 @@ class WanTests(unittest.TestCase):
                   patch.object(wan, "calibrate") as probe,
                   patch.object(wan, "capture", return_value="tracker::isolated_wan: test") as listing,
                   patch.object(wan, "collect") as run):
-                wan.exercise(Path("test"), Path("seed"), Path("dht"), Path("lan"), shaped, self.directory)
-                listing.assert_called_once_with("test", "isolated_wan", "--list")
-                self.assertEqual(run.call_args.args[0][0:2], ["test", "isolated_wan"])
+                wan.exercise(Path("test"), Path("dht"), Path("lan"), shaped, self.directory)
+                filters = ["--exact", wan.SHAPED_TEST] if shaped else ["isolated_wan"]
+                listing.assert_called_once_with("test", *filters, "--list")
+                self.assertEqual(run.call_args.args[0],
+                                 ["test", *filters, "--test-threads=1", "--nocapture", "--quiet"])
                 env = run.call_args.args[1]
                 self.assertEqual(env["ITO_ISOLATED_WAN"], "1")
-                self.assertEqual(env["ITO_LT_SEED"], "seed")
+                self.assertNotIn("ITO_LT_SEED", env)
                 self.assertEqual(env.get("ITO_WAN_NETEM"), "1" if shaped else None)
                 self.assertNotIn("ITO_ISOLATED_LAN", env)
                 self.assertEqual(probe.call_count, int(shaped))
@@ -131,12 +133,9 @@ class WanTests(unittest.TestCase):
                 with self.subTest(values=values), self.assertRaises(ValueError):
                     wan_calibration.calibrate({})
 
-    def test_the_plain_linux_contract_and_corresponding_seed_share_one_profile(self):
+    def test_both_profiles_build_without_a_preexisting_loopback_probe(self):
         with tempfile.TemporaryDirectory() as directory:
             build = Path(directory)
-            seed = build / "probe/probe_seed"
-            seed.parent.mkdir()
-            seed.touch()
             for release in (True, False):
                 with (patch.object(wan, "prepare", return_value="host") as prepare,
                       patch.object(wan, "capture", return_value="{}") as cargo,
@@ -145,7 +144,7 @@ class WanTests(unittest.TestCase):
                       patch.object(wan, "contract_artifacts", return_value=(build / "peer", build)),
                       patch.object(wan, "artifacts", return_value=(build / "abi", build))):
                     self.assertEqual(wan.binaries(release),
-                                     (build / "peer", seed.resolve(), build / "dht", build / "lan"))
+                                     (build / "peer", build / "dht", build / "lan"))
                     self.assertEqual("--release" in local.call_args.args[0], release)
                     self.assertEqual(local.call_args.args[1], build)
                     prepare.assert_called_once_with(release, "")

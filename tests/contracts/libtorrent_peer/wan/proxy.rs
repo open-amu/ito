@@ -173,4 +173,5 @@ fn isolated_wan_both_announce_and_payload_pass_through_the_same_local_proxy() {
     trial.driver.close().expect("withdraw and close");
     relay.join().expect("both tunnels");
     seed.finish();
+    eprintln!("ITO_LINK socks5=passed");
 }

@@ -71,4 +71,5 @@ fn isolated_wan_a_read_only_dht_socket_is_the_only_source_of_a_public_download()
     let _rebound = UdpSocket::bind((LOCAL, port)).expect("discovery fully closed");
     trial.driver.close().expect("close");
     peer.finish();
+    eprintln!("ITO_LINK dht_download=passed");
 }
