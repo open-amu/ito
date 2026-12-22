@@ -1,0 +1,121 @@
+//! Structural checks apply equally to new envelopes and cold reads.
+//! The vault alone authenticates the ciphertext and its context.
+
+use super::{MAX_CIPHERTEXT_BYTES, MAX_SOURCES, SourceBinding, SourceContext, SourceKind};
+use alloc::vec::Vec;
+
+/// A ciphertext and its non-secret dispatch metadata.
+///
+/// ```
+/// use ito_ports::sources::{SealedEntry, SourceKind};
+/// let e = SealedEntry::new(SourceKind::Tracker, 0, vec![1]).expect("bounded");
+/// ```
+/// ```compile_fail
+/// use ito_ports::sources::{SealedEntry, SourceKind};
+/// let e = SealedEntry::new(SourceKind::Tracker, 0, vec![1]).expect("bounded");
+/// let _ = SealedEntry { tier: u16::MAX, ..e };
+/// ```
+#[derive(Eq, PartialEq)]
+pub struct SealedEntry {
+    kind: SourceKind,
+    tier: u16,
+    ciphertext: Vec<u8>,
+}
+
+impl core::fmt::Debug for SealedEntry {
+    fn fmt(&self, f: &mut core::fmt::Formatter<'_>) -> core::fmt::Result {
+        f.debug_struct("SealedEntry")
+            .field("kind", &self.kind)
+            .field("tier", &self.tier)
+            .finish_non_exhaustive()
+    }
+}
+
+impl SealedEntry {
+    /// Accept only representable, nonempty envelopes.
+    pub fn new(kind: SourceKind, tier: u16, ciphertext: Vec<u8>) -> Option<Self> {
+        (kind.accepts(tier) && (1..=MAX_CIPHERTEXT_BYTES).contains(&ciphertext.len())).then_some(
+            Self {
+                kind,
+                tier,
+                ciphertext,
+            },
+        )
+    }
+
+    /// Protocol role.
+    pub fn kind(&self) -> SourceKind {
+        self.kind
+    }
+    /// Original tracker tier.
+    pub fn tier(&self) -> u16 {
+        self.tier
+    }
+    /// Opaque authenticated envelope, never suitable for diagnostics.
+    pub fn ciphertext(&self) -> &[u8] {
+        &self.ciphertext
+    }
+}
+
+/// The order is part of the authenticated content.
+///
+/// ```
+/// use ito_ports::sources::SealedSources;
+/// fn inspect(set: &SealedSources) { let _ = set.entries(); }
+/// ```
+/// ```compile_fail
+/// use ito_ports::sources::SealedSources;
+/// fn inspect(set: &SealedSources) { let _ = set.entries(); }
+/// fn erase(set: &mut SealedSources) { set.entries.clear(); }
+/// ```
+#[derive(Eq, PartialEq)]
+pub struct SealedSources {
+    binding: SourceBinding,
+    tag: [u8; 32],
+    entries: Vec<SealedEntry>,
+}
+
+impl core::fmt::Debug for SealedSources {
+    fn fmt(&self, f: &mut core::fmt::Formatter<'_>) -> core::fmt::Result {
+        f.debug_struct("SealedSources")
+            .field("task", &self.binding.task)
+            .field("count", &self.entries.len())
+            .finish_non_exhaustive()
+    }
+}
+
+impl SealedSources {
+    /// An empty attachment would be ambiguous with plain file admission.
+    pub fn new(binding: SourceBinding, tag: [u8; 32], entries: Vec<SealedEntry>) -> Option<Self> {
+        (1..=MAX_SOURCES).contains(&entries.len()).then_some(Self {
+            binding,
+            tag,
+            entries,
+        })
+    }
+
+    /// Stable owner of these envelopes.
+    pub fn binding(&self) -> SourceBinding {
+        self.binding
+    }
+    /// Keyed fingerprint used for admission replay.
+    pub fn tag(&self) -> &[u8; 32] {
+        &self.tag
+    }
+    /// Original order, independent of tracker scheduling.
+    pub fn entries(&self) -> &[SealedEntry] {
+        &self.entries
+    }
+    /// Recover associated data for the trusted client using a one-based ordinal.
+    pub fn context(&self, ordinal: u16) -> Option<SourceContext> {
+        let entry = self.entries.get(usize::from(ordinal.checked_sub(1)?))?;
+        Some(SourceContext {
+            binding: self.binding,
+            ordinal,
+            count: self.entries.len().try_into().ok()?,
+            kind: entry.kind,
+            tier: entry.tier,
+            tag: self.tag,
+        })
+    }
+}

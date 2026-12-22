@@ -1,0 +1,157 @@
+//! Credential limits apply to raw input, retained values and sealed slots.
+
+use super::{SourceKind::*, *};
+use alloc::{format, vec};
+
+const URL: &str = "https://tracker.invalid/a/secret?token=%2f";
+
+#[test]
+fn validate_each_role_before_a_secret_can_be_submitted() {
+    for (kind, endpoint) in [
+        (Tracker, URL),
+        (Tracker, "udp://[2001:db8::1]:65535/announce"),
+        (Tracker, "UDP://tracker.invalid:1"),
+        (WebSeed, "https://192.0.2.1/dir/"),
+        (HttpSeed, "http://host.invalid:80/?v=1"),
+        (ExplicitPeer, "192.0.2.25:1"),
+        (ExplicitPeer, "[2001:db8::1]:65535"),
+    ] {
+        SourceList::new()
+            .push(kind, 0, endpoint)
+            .expect("accepted syntax");
+    }
+    for value in [
+        "",
+        "file:///tmp/secret",
+        "https://",
+        "https:///path",
+        "https://a:",
+        "https://a:0",
+        "https://a:65536",
+        "http://a:+1",
+        "https://a#f",
+        "https://[::1]a",
+        "https://[]",
+        "http://a/%0",
+        "https://a/%gg",
+        "udp://host.invalid",
+        "https://a:1:2",
+        "https://a@b/",
+        "http://a%2fb",
+        "https://a/\r\n",
+        "http://a\\b",
+        "http://a b",
+        "https://127.1",
+        "http://3232235777",
+        "https://0x7f000001",
+        "https://a..b",
+        "https://a.-b",
+        "http://[fe80::1%25en0]",
+    ] {
+        assert_eq!(
+            SourceList::new().push(Tracker, 0, value),
+            Err(SourceError::Invalid)
+        );
+    }
+    for kind in [WebSeed, HttpSeed, ExplicitPeer] {
+        assert_eq!(
+            SourceList::new().push(kind, 0, "udp://a:1"),
+            Err(SourceError::Invalid)
+        );
+        assert_eq!(
+            SourceList::new().push(kind, 1, URL),
+            Err(SourceError::Invalid)
+        );
+    }
+    for peer in [
+        "host.invalid:1",
+        "[::1%1]:9",
+        "192.0.2.1:0",
+        "192.0.2.1:65536",
+    ] {
+        assert_eq!(
+            SourceList::new().push(ExplicitPeer, 0, peer),
+            Err(SourceError::Invalid)
+        );
+    }
+}
+
+#[test]
+fn input_limits_apply_even_to_duplicates_and_failed_insertions_preserve_order() {
+    let mut list = SourceList::new();
+    let tier = u16::try_from(MAX_SOURCES - 1).expect("tier");
+    let full = format!("{URL}{}", "a".repeat(MAX_SOURCE_BYTES - URL.len()));
+    assert_eq!(list.push(Tracker, tier + 1, URL), Err(SourceError::Limit));
+    assert_eq!(
+        list.push(Tracker, 0, &format!("{full}a")),
+        Err(SourceError::Limit)
+    );
+    list.push(Tracker, tier, &full).expect("maximum");
+    for _ in 1..MAX_SOURCES {
+        list.push(Tracker, 0, &full).expect("duplicate");
+    }
+    assert_eq!(list.push(Tracker, 0, &full), Err(SourceError::Limit));
+    assert_eq!(list.entries().len(), 1);
+    assert_eq!(list.entries()[0].tier(), tier);
+    assert!(!format!("{list:?}").contains("secret"));
+}
+
+#[test]
+fn keyed_input_distinguishes_roles_tiers_order_and_url_spelling() {
+    let encoded = |pairs: &[(SourceKind, u16, &str)]| {
+        let mut list = SourceList::new();
+        for &(kind, tier, value) in pairs {
+            list.push(kind, tier, value).expect("valid");
+        }
+        let mut bytes = Vec::new();
+        list.authenticate(|part| bytes.extend_from_slice(part));
+        bytes
+    };
+    let one = encoded(&[(Tracker, 0, URL)]);
+    assert_eq!(one, encoded(&[(Tracker, 0, URL), (Tracker, 1, URL)]));
+    assert_ne!(one, encoded(&[(Tracker, 1, URL)]));
+    assert_ne!(one, encoded(&[(Tracker, 0, &URL.replace("%2f", "%2F"))]));
+    assert_ne!(one, encoded(&[(WebSeed, 0, URL)]));
+    assert_ne!(
+        encoded(&[(WebSeed, 0, URL), (Tracker, 0, URL)]),
+        encoded(&[(Tracker, 0, URL), (WebSeed, 0, URL)])
+    );
+}
+
+#[test]
+fn every_ciphertext_has_an_unambiguous_one_based_context() {
+    let binding = SourceBinding {
+        profile: ProfileId::new(1).expect("profile"),
+        task: TaskId::new(2).expect("task"),
+        source: SourceId::new(3).expect("source"),
+    };
+    for size in [0, MAX_CIPHERTEXT_BYTES + 1] {
+        assert!(SealedEntry::new(Tracker, 0, vec![1; size]).is_none());
+    }
+    assert!(SealedEntry::new(HttpSeed, 1, vec![1]).is_none());
+    assert!(SealedEntry::new(Tracker, MAX_SOURCES as u16, vec![1]).is_none());
+    let many = |n| {
+        (0..n)
+            .map(|_| SealedEntry::new(Tracker, 3, vec![1; MAX_CIPHERTEXT_BYTES]).expect("maximum"))
+            .collect()
+    };
+    for n in [0, MAX_SOURCES + 1] {
+        assert!(SealedSources::new(binding, [2; 32], many(n)).is_none());
+    }
+    let set = SealedSources::new(binding, [2; 32], many(MAX_SOURCES)).expect("maximum");
+    assert!(set.context(0).is_none());
+    assert!(set.context(MAX_SOURCES as u16 + 1).is_none());
+    for ordinal in 1..=MAX_SOURCES as u16 {
+        assert_eq!(
+            set.context(ordinal),
+            Some(SourceContext {
+                binding,
+                ordinal,
+                count: MAX_SOURCES as u16,
+                kind: Tracker,
+                tier: 3,
+                tag: [2; 32]
+            })
+        );
+    }
+}

@@ -1,0 +1,127 @@
+//! Admission of sensitive discovery sources. Neither the storage port nor
+//! the native transfer session receives plaintext endpoints.
+
+mod endpoint;
+mod list;
+mod sealed;
+#[cfg(test)]
+mod tests;
+
+use alloc::vec::Vec;
+use ito_domain::{SourceId, TaskId};
+
+use crate::{
+    acceptance::{Admission, Receipt, Request, Scope},
+    files::{FileIdentity, FileStore, Manifest, Target},
+    store::{CommitPlan, ProfileId, StoreFailure},
+};
+pub use list::{SourceEntry, SourceList};
+pub use sealed::{SealedEntry, SealedSources};
+
+/// Applies before deduplication as well as to the durable ordered list.
+pub const MAX_SOURCES: usize = 128;
+/// Maximum size of a decoded source in bytes.
+pub const MAX_SOURCE_BYTES: usize = 4096;
+/// Allow bounded space for format, key reference, nonce and authentication.
+pub const MAX_CIPHERTEXT_BYTES: usize = MAX_SOURCE_BYTES + 256;
+
+/// Discovery inputs have different authorization and protocol requirements.
+#[derive(Clone, Copy, Debug, Eq, Hash, PartialEq)]
+pub enum SourceKind {
+    /// HTTP, HTTPS or UDP announce URL.
+    Tracker,
+    /// URL list (BEP 19).
+    WebSeed,
+    /// HTTP seed protocol (BEP 17). Never interpret as a BEP 19 server.
+    HttpSeed,
+    /// A literal peer socket address. Requires a separate origin grant.
+    ExplicitPeer,
+}
+
+/// Errors contain neither input fragments nor underlying keychain messages.
+#[derive(Clone, Copy, Debug, Eq, PartialEq)]
+pub enum SourceError {
+    /// An input is malformed or unsupported.
+    Invalid,
+    /// A fixed intake or envelope limit was exceeded.
+    Limit,
+    /// The profile key is unavailable. Block instead of falling back.
+    KeyUnavailable,
+    /// An authenticated envelope could not be produced or verified.
+    ProtectionFailed,
+}
+
+/// Stable through writer replacement and backup activation.
+#[derive(Clone, Copy, Debug, Eq, Hash, PartialEq)]
+pub struct SourceBinding {
+    /// Owning key namespace.
+    pub profile: ProfileId,
+    /// Reserved by the store before the first key operation.
+    pub task: TaskId,
+    /// Immutable host-authenticated source version.
+    pub source: SourceId,
+}
+
+/// Authenticate every field as associated data, including the ordered set
+/// commitment. Never reuse an envelope for a different slot or task.
+#[derive(Clone, Copy, Eq, Hash, PartialEq)]
+pub struct SourceContext {
+    /// Scope of the complete set.
+    pub binding: SourceBinding,
+    /// One-based position in first-occurrence order.
+    pub ordinal: u16,
+    /// Total number of distinct sources.
+    pub count: u16,
+    /// Protocol role.
+    pub kind: SourceKind,
+    /// Zero-based tracker tier, zero for all other roles.
+    pub tier: u16,
+    /// Keyed commitment to the entire set.
+    pub tag: [u8; 32],
+}
+
+impl core::fmt::Debug for SourceContext {
+    fn fmt(&self, f: &mut core::fmt::Formatter<'_>) -> core::fmt::Result {
+        f.debug_struct("SourceContext")
+            .field("ordinal", &self.ordinal)
+            .finish_non_exhaustive()
+    }
+}
+
+/// Trusted host boundary. Use a profile key held in the system keychain.
+/// No plaintext default implementation or generic decryption port exists.
+/// Never retain the inputs or log backend errors that may contain them.
+pub trait SourceVault {
+    /// Produce a stable, domain-separated keyed tag over the binding and
+    /// the list's canonical encoding, with a key distinct from encryption.
+    /// Randomized ciphertext is unsuitable for replay comparison.
+    fn tag(&self, binding: SourceBinding, sources: &SourceList) -> Result<[u8; 32], SourceError>;
+    /// Authenticated encryption with fresh nonces and versioned envelopes.
+    /// Authenticate the complete context and envelope format.
+    fn seal(&self, context: SourceContext, value: &str) -> Result<Vec<u8>, SourceError>;
+}
+
+/// File-backed creation with an immutable attachment in the same transaction.
+pub trait SourceStore: FileStore {
+    /// Check ownership, reserve identity, and reject replays missing sources.
+    fn prepare_sourced_files(
+        &self,
+        request: Request,
+        root: FileIdentity,
+        targets: Vec<Target>,
+    ) -> Result<Admission, StoreFailure>;
+    /// Recheck binding, replay tag, manifest, authority and the creation plan.
+    fn commit_sourced_files(
+        &self,
+        request: Request,
+        plan: CommitPlan,
+        manifest: Manifest,
+        sources: SealedSources,
+    ) -> Result<Receipt, StoreFailure>;
+    /// Return only sealed data for an authorized task. No discovery grant.
+    fn load_sources(
+        &self,
+        scope: Scope,
+        task: TaskId,
+    ) -> Result<Option<SealedSources>, StoreFailure>;
+}

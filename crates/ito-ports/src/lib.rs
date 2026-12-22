@@ -31,5 +31,6 @@ pub mod recovery;
 pub mod session;
 pub mod sharing;
 pub mod shutdown;
+pub mod sources;
 pub mod store;
 pub mod watch;
