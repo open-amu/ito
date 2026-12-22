@@ -1,0 +1,47 @@
+"""Transient emulator startup must not select a different device or retry a write."""
+
+import subprocess
+import unittest
+from unittest.mock import patch
+
+import store_android
+
+
+class AndroidStoreTests(unittest.TestCase):
+    def test_boot_can_lose_the_transport_before_provisioning(self):
+        operations = []
+        states = iter([subprocess.CalledProcessError(1, "getprop", stderr=b"device offline"),
+                       subprocess.TimeoutExpired("getprop", 5), b"0", b"1\n"])
+
+        def adb(command, **_):
+            if "getprop" in command:
+                value = next(states)
+                if isinstance(value, Exception):
+                    raise value
+                return subprocess.CompletedProcess(command, 0, value)
+            if "emu" in command:
+                return subprocess.CompletedProcess(command, 0, "fresh\nOK\n")
+            if "install" in command or "am" in command:
+                operations.append(command[-1])
+            return subprocess.CompletedProcess(command, 0, b"")
+
+        with patch.object(subprocess, "run", side_effect=adb), patch.object(store_android.time, "sleep"):
+            store_android.exercise(["adb"], "fixture.apk", "fresh")
+        self.assertEqual(operations, ["fixture.apk", "provision", store_android.APP,
+                                      "verify", store_android.APP])
+
+    def test_an_unrelated_instance_never_receives_the_application(self):
+        for name in ("other\nOK\n", ""):
+            with (self.subTest(name=name), patch.object(subprocess, "run") as adb,
+                  self.assertRaisesRegex(RuntimeError, "unrelated")):
+                adb.side_effect = [subprocess.CompletedProcess([], 0, b"1"), subprocess.CompletedProcess([], 0, name)]
+                store_android.exercise(["adb"], "fixture.apk", "fresh")
+            self.assertFalse(any("install" in call.args[0] for call in adb.call_args_list))
+
+    def test_unreachable_devices_exhaust_one_startup_deadline(self):
+        with (patch.object(store_android.time, "monotonic", side_effect=[0, 0, 181]),
+              patch.object(store_android.time, "sleep"), patch.object(subprocess, "run") as adb,
+              self.assertRaisesRegex(RuntimeError, "failed to boot")):
+            adb.side_effect = subprocess.CalledProcessError(1, "getprop")
+            store_android.exercise(["adb"], "fixture.apk", "fresh")
+        self.assertEqual(adb.call_count, 1)

@@ -41,15 +41,26 @@ def package(directory, api, build):
     return output
 
 
-def exercise(adb, apk, name):
-    run(*adb, "wait-for-device")
+def await_boot(adb):
+    # ADB may report a device before adbd restarts during the first boot.
+    # Retry only this read. Never replay an installation or provisioning.
     deadline = time.monotonic() + 180
-    while run(*adb, "shell", "getprop", "sys.boot_completed", capture_output=True).stdout.strip() != b"1":
-        if time.monotonic() > deadline:
-            raise RuntimeError("disposable emulator failed to boot")
-        time.sleep(2)
+    while (remaining := deadline - time.monotonic()) > 0:
+        try:
+            ready = subprocess.run([*adb, "shell", "getprop", "sys.boot_completed"],
+                                   check=True, capture_output=True, timeout=min(remaining, 10))
+            if ready.stdout.strip() == b"1":
+                return
+        except (subprocess.CalledProcessError, subprocess.TimeoutExpired):
+            pass
+        time.sleep(min(2, remaining))
+    raise RuntimeError("disposable emulator failed to boot")
+
+
+def exercise(adb, apk, name):
+    await_boot(adb)
     avd = run(*adb, "emu", "avd", "name", capture_output=True, text=True)
-    if avd.stdout.splitlines()[0].strip() != name:
+    if avd.stdout.partition("\n")[0].strip() != name:
         raise RuntimeError("refusing an unrelated emulator")
     run(*adb, "install", apk)
     for role, marker in (("provision", "ready"), ("verify", "verified")):
