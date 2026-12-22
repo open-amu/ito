@@ -168,6 +168,15 @@ pub trait NetworkDriver: DriverSession {
     /// None means the instance cannot serve managed network actions.
     fn network_capabilities(&self) -> Option<NetworkCapabilities>;
 
+    /// Sample whether this binding can currently open a route. The runtime
+    /// holds the driver permit. No alert wait, connection or grant is allowed.
+    /// Drivers with a local pause, shutdown or failure fence must report false
+    /// until the owner is ready again. Recheck at application even after true.
+    /// A driver with no such gate may rely on its registration ceiling.
+    fn network_available(&self, _binding: Binding) -> bool {
+        true
+    }
+
     /// Install only [NetworkAction::settings]. Initial preparation must
     /// never use the final policy ceiling to open a route.
     /// Compare sequence numbers within the same history and binding only.

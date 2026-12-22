@@ -6,7 +6,7 @@ mod inspection;
 use super::{Network, NetworkSnapshot, NetworkTarget};
 use crate::{WorkerError, routing::resolve};
 use inspection::{Check, report};
-use ito_domain::{NetworkContext, NetworkSettings};
+use ito_domain::{NetworkCapabilities, NetworkContext, NetworkSettings};
 use ito_engine::{
     PlanError,
     network::{NetworkProgress, plan_session},
@@ -62,6 +62,12 @@ impl<S: NetworkSessionStore, R: DriverResolver<Driver: NetworkDriver> + ?Sized> 
         let mut turn = permit.binding_turn(binding)?;
         let _admission = self.scheduler.begin_admission()?;
         let _call = turn.permit().driver_turn(session.instance)?;
+        // Withdrawal never depends on the ability to open. For a possible
+        // grant, narrow the probe ceiling before reading the final authority.
+        // A local fence then converges on one confirmed closed assignment.
+        if !closed && !driver.network_available(binding) {
+            context.probe = NetworkCapabilities::NONE;
+        }
         let current = self.session(expected, binding)?;
         if !target.matches(&current) {
             return Err(StoreFailure::StalePlan.into());

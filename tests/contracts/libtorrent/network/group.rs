@@ -5,7 +5,7 @@ use super::*;
 use ito_domain::{InstanceId, Session};
 use ito_runtime::{Files, SystemClock};
 
-fn sibling(t: &Trial) -> (Driver, Binding) {
+pub(super) fn sibling(t: &Trial) -> (Driver, Binding) {
     let session = Session {
         instance: InstanceId::new(9).expect("distinct instance"),
         ..t.host.session

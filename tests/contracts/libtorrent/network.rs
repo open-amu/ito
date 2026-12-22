@@ -3,6 +3,8 @@
 
 #[path = "network/authority.rs"]
 mod authority;
+#[path = "network/availability.rs"]
+mod availability;
 #[path = "network/group.rs"]
 mod group;
 #[path = "network/interruption.rs"]

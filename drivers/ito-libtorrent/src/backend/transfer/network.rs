@@ -24,13 +24,26 @@ impl<W: ManagedWrite> NetworkDriver for Libtorrent<W> {
         self.managed_transport.then(Self::transport_capabilities)
     }
 
+    fn network_available(&self, binding: Binding) -> bool {
+        self.managed_transport
+            && self
+                .call(move |owner| {
+                    owner.allows_transport()
+                        && owner
+                            .lifetime
+                            .access(binding)
+                            .is_ok_and(Live::can_open_transport)
+                })
+                .unwrap_or(false)
+    }
+
     fn apply_network(&self, action: &NetworkAction) {
         if !self.managed_transport {
             return;
         }
         let action = action.clone();
         let _ = self.call(move |owner| {
-            let can_open = !owner.shutdown.fenced() && !owner.control.blocks_payload();
+            let can_open = owner.allows_transport();
             if let Some(live) = owner.transport(&action) {
                 live.install(action, can_open);
             }
@@ -67,6 +80,10 @@ impl<W: ManagedWrite> NetworkDriver for Libtorrent<W> {
 }
 
 impl<W: ManagedWrite> Owner<W> {
+    fn allows_transport(&self) -> bool {
+        !self.shutdown.fenced() && !self.control.blocks_payload()
+    }
+
     fn transport(&mut self, action: &NetworkAction) -> Option<&mut Live<W>> {
         if self.history != action.history {
             return None;
@@ -76,6 +93,10 @@ impl<W: ManagedWrite> Owner<W> {
 }
 
 impl<W: ManagedWrite> Live<W> {
+    fn can_open_transport(&mut self) -> bool {
+        self.native.paused() == Ok(false)
+    }
+
     fn install(&mut self, action: NetworkAction, can_open: bool) {
         if !self.route.newer(action.sequence) {
             return;
@@ -86,7 +107,7 @@ impl<W: ManagedWrite> Live<W> {
         } else if can_open
             && settings.capabilities() == Libtorrent::<W>::transport_capabilities()
             && self.route.permits(&action)
-            && self.native.paused() == Ok(false)
+            && self.can_open_transport()
             && self
                 .measure()
                 .is_some_and(|actual| self.route.matches(actual))
