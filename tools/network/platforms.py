@@ -61,6 +61,12 @@ def configure_android():
 
 TRUST_TEST = "tls::tests::platform_refuses_an_untrusted_tracker_before_announce"
 TRUST_CONTROL = "tls::tests::platform::only_a_current_certificate_for_the_tracker_receives_the_request"
+DPAPI_TESTS = (
+    "windows::tests::concurrent_inserts_preserve_only_the_winners_key",
+    "windows::tests::copied_blobs_are_rejected_in_other_slots_and_profiles",
+    "windows::tests::empty_truncated_and_oversized_blobs_are_unavailable",
+    "windows::tests::successful_insertion_leaves_only_the_slot_file",
+)
 
 
 def exercise_tests(target, package, required, *, features=(), simulator=None):
@@ -100,6 +106,10 @@ def run_fixture(target):
         subprocess.run(["cargo", "test", "-p", "ito-credentials", "--locked", "--release",
                         "--target", target, "--features", "system-store", "macos::tests::"], check=True)
         return
+    if target == "x86_64-pc-windows-msvc":
+        exercise_tests(target, "ito-credentials", DPAPI_TESTS, features=("--features", "system-store"))
+        print("PASS: DPAPI enforced single-writer publication, slot binding, blob checks and cleanup",
+              flush=True)
     if target == "aarch64-linux-android":
         import store_android
         store_android.check()
@@ -126,6 +136,8 @@ def run_fixture(target):
         fixture.check(binary, lambda spawn: exercise_trust(target, spawn))
     else:
         fixture.check(binary)
+        if target == "x86_64-pc-windows-msvc":
+            print("PASS: DPAPI retained and rotated keys after forced process exit", flush=True)
 
 
 def check():

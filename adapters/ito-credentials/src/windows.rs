@@ -15,6 +15,9 @@ use tempfile::NamedTempFile;
 use windows_dpapi::{Scope, decrypt_data, encrypt_data};
 use zeroize::Zeroizing;
 
+#[cfg(test)]
+mod tests;
+
 const UNAVAILABLE: SourceError = SourceError::KeyUnavailable;
 const MAX_BLOB: u64 = 4096;
 

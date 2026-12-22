@@ -9,6 +9,7 @@ import unittest
 from unittest.mock import Mock, patch
 
 import platforms
+import store_desktop
 
 
 class AndroidArchiveTests(unittest.TestCase):
@@ -72,3 +73,40 @@ class PlatformTrustTests(unittest.TestCase):
                 platforms.exercise_trust(target)
                 self.assertEqual(run.call_args.args[0], self.desktop)
                 self.assertEqual(log.call_count, 2)
+
+
+class WindowsStoreTests(unittest.TestCase):
+    target = "x86_64-pc-windows-msvc"
+    binary = str(Path(__file__).resolve())
+
+    def artifact(self, name):
+        return json.dumps({"executable": self.binary, "target": {"name": name}})
+
+    def test_the_windows_probe_runs_after_all_dpapi_cases_in_the_system_store_binary(self):
+        receipts = "\r\n".join(f"test {name} ... ok" for name in reversed(platforms.DPAPI_TESTS))
+        results = [self.artifact("ito_credentials"), receipts, self.artifact("system_store_probe")]
+        with (patch.object(platforms, "exercise_trust") as trust,
+              patch.object(subprocess, "check_output", side_effect=results) as run,
+              patch.object(store_desktop, "check") as probe, patch("builtins.print")):
+            platforms.run_fixture(self.target)
+        trust.assert_called_once_with(self.target)
+        build, execute, _ = run.call_args_list
+        self.assertIn("system-store", build.args[0])
+        self.assertIn("--lib", build.args[0])
+        self.assertIn(self.target, build.args[0])
+        self.assertEqual(execute.args[0], [self.binary, "--exact", *platforms.DPAPI_TESTS,
+                                          "--test-threads=1", "--color=never"])
+        probe.assert_called_once_with(Path(self.binary))
+
+    def test_every_dpapi_case_must_run_before_the_cross_process_probe(self):
+        self.assertEqual(len(set(platforms.DPAPI_TESTS)), 4)
+        for missing in platforms.DPAPI_TESTS:
+            receipts = "\n".join(f"test {name} ... ok" for name in platforms.DPAPI_TESTS if name != missing)
+            results = [self.artifact("ito_credentials"), receipts]
+            with (self.subTest(missing=missing), patch.object(platforms, "exercise_trust"),
+                  patch.object(subprocess, "check_output", side_effect=results),
+                  patch.object(store_desktop, "check") as probe, patch("builtins.print") as log,
+                  self.assertRaisesRegex(RuntimeError, missing)):
+                platforms.run_fixture(self.target)
+            probe.assert_not_called()
+            log.assert_not_called()
