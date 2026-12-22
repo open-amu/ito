@@ -29,9 +29,13 @@ impl NetworkLimits {
         include!("../../../../limits/bt_session_connections.inc");
 
     pub(super) fn for_session(self) -> Self {
+        // The native bandwidth classes clamp INT_MAX even when the
+        // settings pack echoes it. Never promise more than they enforce.
+        const MAX_RATE: u32 = i32::MAX as u32 - 1;
         Self {
             connections: self.connections.min(Self::MAX_SESSION_CONNECTIONS),
-            ..self
+            download: self.download.min(MAX_RATE),
+            upload: self.upload.min(MAX_RATE),
         }
     }
 

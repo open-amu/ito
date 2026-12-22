@@ -183,3 +183,24 @@ fn a_profile_can_budget_many_sessions_but_each_execution_fits_its_receive_window
         );
     }
 }
+
+#[test]
+fn session_rates_match_the_native_bandwidth_classes_in_each_direction() {
+    let maximum = i32::MAX as u32 - 1;
+    for download in [1, maximum, maximum + 1] {
+        for upload in [1, maximum, maximum + 1] {
+            let requested = NetworkLimits::new(1, download, upload).expect("profile bounds");
+            let settings = NetworkSettings::new([NetworkCapability::OutboundTcp].into(), requested)
+                .expect("TCP");
+            let policy = NetworkPolicy::initial()
+                .configure(settings, NetworkConditions::default())
+                .expect("version")
+                .expect("changed");
+            assert_eq!(policy.settings().limits(), Some(requested));
+            assert_eq!(
+                policy.evaluate(context()).settings().limits(),
+                NetworkLimits::new(1, download.min(maximum), upload.min(maximum))
+            );
+        }
+    }
+}
