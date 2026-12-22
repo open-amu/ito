@@ -60,10 +60,16 @@ impl Wire<'_> {
                 .set(buffer[48..].try_into().expect("20-byte peer"))
                 .is_ok()
         );
+        let extended = buffer[25] & 16 != 0;
         buffer[20..28].fill(0);
+        if matches!(role, Role::Introduce6(_)) {
+            assert!(extended, "expected BEP 10 negotiation");
+            buffer[25] = 16;
+        }
         buffer[48..].copy_from_slice(match role {
             Role::Supply(_) => b"-ITEST0-abcdefghijkl",
             Role::Receive => b"-ITEST0-mnopqrstuvwx",
+            Role::Introduce6(_) => b"-ITEST0-pex-only-001",
         });
         self.socket.write_all(&buffer)?;
         match role {
@@ -74,7 +80,37 @@ impl Wire<'_> {
                 self.send(&[1])
             }
             Role::Receive => self.send(&[2]),
+            Role::Introduce6(_) => {
+                self.send(&[5, 0, 0])?;
+                self.send(b"\x14\0d1:md6:ut_pexi9eee")
+            }
         }
+    }
+
+    // This fixture has no pieces. Disclose the seed only after receiving
+    // the writer's own BEP 10 extension number, never our local number.
+    fn introduce6(&mut self, handshake: &[u8], port: u16) -> io::Result<()> {
+        let key = b"6:ut_pexi";
+        let start = handshake
+            .windows(key.len())
+            .position(|item| item == key)
+            .expect("PEX was not negotiated")
+            + key.len();
+        let digits = handshake[start..]
+            .split(|&v| v == b'e')
+            .next()
+            .expect("extension");
+        let message: u8 = str::from_utf8(digits)
+            .expect("integer")
+            .parse()
+            .expect("one byte");
+        assert_ne!(message, 0);
+        let mut frame = vec![20, message];
+        frame.extend(b"d6:added618:");
+        frame.extend(super::NEAR6.octets());
+        frame.extend(port.to_be_bytes());
+        frame.extend(b"8:added6.f1:\0e");
+        self.send(&frame)
     }
 
     fn serve(&mut self, request: &[u8], count: usize) -> io::Result<()> {
@@ -140,6 +176,10 @@ pub(super) fn run(
         }
         match (&role, body[0]) {
             (Role::Supply(count), 6) => wire.serve(&body, *count)?,
+            (Role::Introduce6(port), 20) if body.get(1) == Some(&0) => {
+                wire.introduce6(&body[2..], *port)?;
+            }
+            (Role::Introduce6(_), 6 | 7) => panic!("the PEX peer has no payload"),
             (Role::Receive, 0) => {
                 choked = true;
                 outstanding = false;

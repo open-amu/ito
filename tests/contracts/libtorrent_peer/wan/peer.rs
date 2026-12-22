@@ -1,5 +1,5 @@
-//! One isolated IPv4 endpoint and one outbound connection per test grant.
-//! The peer speaks the v1 base protocol. No discovery, extensions or retries.
+//! One isolated endpoint and one outbound connection per test grant.
+//! Only a dedicated, payload-free peer negotiates the PEX extension.
 
 #[path = "peer/layout.rs"]
 mod layout;
@@ -8,16 +8,21 @@ mod wire;
 
 use std::{
     io::{self, ErrorKind},
-    net::TcpListener,
+    net::{IpAddr, Ipv4Addr, Ipv6Addr, TcpListener},
     sync::{
         Arc, OnceLock,
         atomic::{AtomicBool, AtomicUsize, Ordering},
+        mpsc::{self, Receiver, SyncSender},
     },
     thread::{self, JoinHandle},
     time::{Duration, Instant},
 };
 
 pub(super) use layout::{HASH, metainfo, payload};
+
+const NEAR: IpAddr = IpAddr::V4(Ipv4Addr::new(11, 0, 0, 1));
+pub(super) const LOCAL6: Ipv6Addr = Ipv6Addr::new(0x2001, 0x4860, 1, 0, 0, 0, 0, 1);
+pub(super) const NEAR6: Ipv6Addr = Ipv6Addr::new(0x2001, 0x4860, 1, 0, 0, 0, 0, 2);
 
 #[derive(Default)]
 struct State {
@@ -30,6 +35,7 @@ struct State {
 enum Role {
     Supply(usize),
     Receive,
+    Introduce6(u16),
 }
 
 pub(super) struct Peer {
@@ -40,25 +46,41 @@ pub(super) struct Peer {
 
 impl Peer {
     pub(super) fn seed() -> Self {
-        Self::spawn(Role::Supply(layout::COUNT))
+        Self::spawn(NEAR, Role::Supply(layout::COUNT), None)
+    }
+
+    pub(super) fn seed6() -> Self {
+        Self::spawn(NEAR6.into(), Role::Supply(layout::COUNT), None)
+    }
+
+    pub(super) fn introduce6(seed: &Peer) -> Self {
+        Self::spawn(NEAR, Role::Introduce6(seed.port()), None)
+    }
+
+    // Reserve the socket for observation without racing torrent completion.
+    // The test owns one release signal. A dropped sender cancels the wait.
+    pub(super) fn gated_seed6() -> (Self, SyncSender<()>) {
+        let (release, gate) = mpsc::sync_channel(1);
+        let seed = Self::spawn(NEAR6.into(), Role::Supply(layout::COUNT), Some(gate));
+        (seed, release)
     }
 
     pub(super) fn partial() -> Self {
-        Self::spawn(Role::Supply(4))
+        Self::spawn(NEAR, Role::Supply(4), None)
     }
 
     pub(super) fn leech() -> Self {
-        Self::spawn(Role::Receive)
+        Self::spawn(NEAR, Role::Receive, None)
     }
 
-    fn spawn(role: Role) -> Self {
-        let listener = TcpListener::bind(("11.0.0.1", 0)).expect("isolated peer address");
+    fn spawn(address: IpAddr, role: Role, gate: Option<Receiver<()>>) -> Self {
+        let listener = TcpListener::bind((address, 0)).expect("isolated peer address");
         listener.set_nonblocking(true).expect("nonblocking accept");
         let port = listener.local_addr().expect("bound address").port();
         let state = Arc::new(State::default());
         let shared = Arc::clone(&state);
         let thread = thread::spawn(move || {
-            let result = serve(listener, role, &shared);
+            let result = serve(listener, role, gate, &shared);
             if !shared.retire.load(Ordering::Acquire) {
                 result.expect("peer protocol");
             }
@@ -106,13 +128,23 @@ impl Drop for Peer {
     }
 }
 
-fn serve(listener: TcpListener, role: Role, state: &State) -> io::Result<()> {
+fn serve(
+    listener: TcpListener,
+    role: Role,
+    gate: Option<Receiver<()>>,
+    state: &State,
+) -> io::Result<()> {
     let deadline = Instant::now() + Duration::from_secs(90);
     while !state.retire.load(Ordering::Acquire) {
         assert!(Instant::now() < deadline, "peer accept timeout");
         match listener.accept() {
             Ok((socket, _)) => {
                 drop(listener);
+                if let Some(gate) = gate
+                    && gate.recv_timeout(Duration::from_secs(15)).is_err()
+                {
+                    return Ok(());
+                }
                 return wire::run(socket, role, state, deadline);
             }
             Err(error) if error.kind() == ErrorKind::WouldBlock => {

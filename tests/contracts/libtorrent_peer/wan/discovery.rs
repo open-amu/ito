@@ -1,36 +1,119 @@
-//! A genuine KRPC discovery is the sole source of the sixteen-piece transfer.
-//! The harness has no default route and only two simulated global addresses.
+//! A real KRPC response is the only source of each sixteen-piece transfer.
+//! In dual mode the IPv4 table has no suggestions and IPv6 supplies the seed.
 
 use super::*;
-use ito_domain::NetworkCapability::{Dht, OutboundTcp, Pex};
-use ito_libtorrent::DiscoveryConfig;
-use std::net::{Ipv4Addr, SocketAddrV4, UdpSocket};
+use ito_domain::NetworkCapability::{Dht, Ipv6, Listen, OutboundTcp};
+use ito_libtorrent::{DiscoveryConfig, ListenerConfig};
+use std::net::{IpAddr, Ipv4Addr, SocketAddr, UdpSocket};
 
 const LOCAL: Ipv4Addr = Ipv4Addr::new(12, 0, 0, 1);
 
-fn respond(socket: &UdpSocket, seed: Option<&Peer>) -> u16 {
-    let mut packet = [0; 1501];
-    let (n, origin) = socket.recv_from(&mut packet).expect("lookup");
-    assert_eq!(origin.ip(), LOCAL);
-    let message = &packet[..n];
-    assert!(message.windows(9).any(|key| key == b"get_peers"));
-    let tx = message
-        .windows(5)
-        .position(|v| v == b"1:t2:")
-        .expect("transaction")
-        + 5;
-    let mut response = b"d1:rd2:id20:NNNNNNNNNNNNNNNNNNNN5:nodes0:5:token6:issued".to_vec();
-    if let Some(peer) = seed {
-        assert!(message.windows(20).any(|v| v == peer::HASH));
-        response.extend_from_slice(b"6:valuesl6:\x0b\x00\x00\x01");
-        response.extend_from_slice(&peer.port().to_be_bytes());
-        response.push(b'e');
+struct Router {
+    socket: UdpSocket,
+    bootstrap: SocketAddr,
+    source: IpAddr,
+}
+
+impl Router {
+    fn new(ip: IpAddr) -> Self {
+        let socket = UdpSocket::bind((ip, 0)).expect("isolated router");
+        socket
+            .set_read_timeout(Some(Duration::from_secs(10)))
+            .expect("deadline");
+        let bootstrap = socket.local_addr().expect("bound");
+        Self {
+            socket,
+            bootstrap,
+            source: ip,
+        }
     }
-    response.extend_from_slice(b"e1:t2:");
-    response.extend_from_slice(&message[tx..tx + 2]);
-    response.extend_from_slice(b"1:y1:re");
-    socket.send_to(&response, origin).expect("response");
-    origin.port()
+
+    fn respond(&self, seed: Option<&Peer>) -> SocketAddr {
+        let mut packet = [0; 1501];
+        let (n, origin) = self.socket.recv_from(&mut packet).expect("lookup");
+        assert_eq!(origin.ip(), self.source);
+        let message = &packet[..n];
+        assert!(message.windows(7).any(|key| key == b"2:roi1e"));
+        assert!(message.windows(9).any(|key| key == b"get_peers"));
+        let tx = message
+            .windows(5)
+            .position(|v| v == b"1:t2:")
+            .expect("transaction")
+            + 5;
+        let mut response = b"d1:rd2:id20:NNNNNNNNNNNNNNNNNNNN".to_vec();
+        if origin.is_ipv6() {
+            response.extend_from_slice(b"6:nodes60:");
+        } else {
+            response.extend_from_slice(b"5:nodes0:");
+        }
+        response.extend_from_slice(b"5:token6:issued");
+        if let Some(peer) = seed {
+            assert!(message.windows(20).any(|v| v == peer::HASH));
+            if origin.is_ipv6() {
+                response.extend_from_slice(b"6:valuesl18:");
+                response.extend(peer::NEAR6.octets());
+            } else {
+                response.extend_from_slice(b"6:valuesl6:\x0b\x00\x00\x01");
+            }
+            response.extend_from_slice(&peer.port().to_be_bytes());
+            response.push(b'e');
+        }
+        response.extend_from_slice(b"e1:t2:");
+        response.extend_from_slice(&message[tx..tx + 2]);
+        response.extend_from_slice(b"1:y1:re");
+        self.socket.send_to(&response, origin).expect("response");
+        origin
+    }
+}
+
+fn transfer_from(routers: Vec<Router>, listener: Option<ListenerConfig>, seed: Peer) {
+    let mut config = DiscoveryConfig::peer_exchange();
+    for router in &routers {
+        config = config
+            .with_family(router.source, &[router.bootstrap])
+            .expect("bootstrap");
+    }
+    let caps = if listener.is_some() {
+        [OutboundTcp, Dht, Listen, Ipv6].into()
+    } else {
+        [OutboundTcp, Dht].into()
+    };
+    let (storage, id) = profile::create(&[]);
+    let trial = profile::attach_with(
+        &storage.database.path(),
+        storage._workspace.path(),
+        id,
+        |d| {
+            let d = d.with_discovery(config).expect("enroll");
+            match listener {
+                Some(listener) => d.with_listener(listener).expect("listener"),
+                None => d,
+            }
+        },
+    );
+    apply(&trial, true, caps);
+    let sockets: Vec<_> = routers.iter().map(|r| r.respond(None)).collect();
+    trial.driver.start_transfer(&trial.task()).expect("start");
+    let worker = std::thread::spawn(move || {
+        for (index, router) in routers.iter().enumerate() {
+            let candidate = (index + 1 == routers.len()).then_some(&seed);
+            assert_eq!(router.respond(candidate), sockets[index]);
+        }
+        (seed, sockets)
+    });
+    transfer::wait_for_pieces(&trial, 0..16);
+    let (peer, sockets) = worker.join().expect("authorized query");
+    assert_eq!(peer.bytes(), 262144);
+    assert_eq!(
+        std::fs::read(&layout::payloads(&trial.directory, 1)[0]).expect("read"),
+        peer::payload()
+    );
+    apply(&trial, false, caps);
+    for socket in sockets {
+        let _rebound = UdpSocket::bind(socket).expect("discovery fully closed");
+    }
+    trial.driver.close().expect("close");
+    peer.finish();
 }
 
 #[test]
@@ -38,38 +121,42 @@ fn isolated_wan_a_read_only_dht_socket_is_the_only_source_of_a_public_download()
     if !isolated() || std::env::var_os("ITO_WAN_NETEM").is_some() {
         return;
     }
-    let socket = UdpSocket::bind((LOCAL, 0)).expect("isolated router");
-    socket
-        .set_read_timeout(Some(Duration::from_secs(10)))
-        .expect("deadline");
-    let address = SocketAddrV4::new(LOCAL, socket.local_addr().expect("bound").port());
-    let seed = Peer::seed();
-    let config = DiscoveryConfig::new(LOCAL.into(), &[address.into()]).expect("bootstrap");
-    let (storage, id) = profile::create(&[]);
-    let trial = profile::attach_with(
-        &storage.database.path(),
-        storage._workspace.path(),
-        id,
-        |d| d.with_discovery(config).expect("enroll"),
-    );
-    let caps = [OutboundTcp, Dht, Pex].into();
-    apply(&trial, true, caps);
-    let port = respond(&socket, None);
-    trial.driver.start_transfer(&trial.task()).expect("start");
-    let worker = std::thread::spawn(move || {
-        assert_eq!(respond(&socket, Some(&seed)), port);
-        seed
-    });
-    transfer::wait_for_pieces(&trial, 0..16);
-    let peer = worker.join().expect("authorized query");
-    assert_eq!(peer.bytes(), 262144);
-    assert_eq!(
-        std::fs::read(&layout::payloads(&trial.directory, 1)[0]).expect("read"),
-        peer::payload()
-    );
-    apply(&trial, false, caps);
-    let _rebound = UdpSocket::bind((LOCAL, port)).expect("discovery fully closed");
-    trial.driver.close().expect("close");
-    peer.finish();
+    transfer_from(vec![Router::new(LOCAL.into())], None, Peer::seed());
     eprintln!("ITO_LINK dht_download=passed");
+}
+
+#[test]
+fn isolated_wan_a_private_ipv4_interface_contacts_only_the_public_read_only_router() {
+    if !isolated() || std::env::var_os("ITO_WAN_NETEM").is_some() {
+        return;
+    }
+    let mut router = Router::new(LOCAL.into());
+    router.source = Ipv4Addr::new(192, 168, 253, 1).into();
+    transfer_from(vec![router], None, Peer::seed());
+    eprintln!("ITO_LINK dht_nat=passed");
+}
+
+#[test]
+fn isolated_wan_ipv6_dht_transfers_alone_and_alongside_an_empty_ipv4_table() {
+    if !isolated() || std::env::var_os("ITO_WAN_NETEM").is_some() {
+        return;
+    }
+    let index = std::fs::read_to_string("/sys/class/net/lo/ifindex").expect("isolated link");
+    let interface = index.trim().parse().expect("interface index");
+    let single = ListenerConfig::new_ipv6(peer::LOCAL6, interface, inbound::port()).expect("IPv6");
+    transfer_from(
+        vec![Router::new(peer::LOCAL6.into())],
+        Some(single),
+        Peer::seed6(),
+    );
+    let dual = ListenerConfig::new(LOCAL, interface, inbound::port())
+        .expect("IPv4")
+        .with_ipv6(peer::LOCAL6)
+        .expect("dual");
+    transfer_from(
+        vec![Router::new(LOCAL.into()), Router::new(peer::LOCAL6.into())],
+        Some(dual),
+        Peer::seed6(),
+    );
+    eprintln!("ITO_LINK dht_ipv6=passed");
 }

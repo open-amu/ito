@@ -10,7 +10,7 @@ use ito_libtorrent::ListenerConfig;
 use ito_ports::network::NetworkConnections;
 use std::{
     io::{Read, Write},
-    net::{Ipv6Addr, UdpSocket},
+    net::UdpSocket,
     num::NonZeroU32,
     process::{Child, Command, Stdio},
     sync::mpsc::{self, TryRecvError},
@@ -19,12 +19,10 @@ use std::{
 
 const LOCAL: Ipv4Addr = Ipv4Addr::new(192, 168, 253, 1);
 const NEAR: Ipv4Addr = Ipv4Addr::new(192, 168, 253, 2);
-const LOCAL6: Ipv6Addr = Ipv6Addr::new(0x2001, 0x4860, 1, 0, 0, 0, 0, 1);
-const NEAR6: Ipv6Addr = Ipv6Addr::new(0x2001, 0x4860, 1, 0, 0, 0, 0, 2);
-
+use super::peer::{LOCAL6, NEAR6};
 // Only the fixture may choose an ephemeral port. All four addresses must
 // already belong to this namespace, even when testing a single family.
-fn port() -> u16 {
+pub(super) fn port() -> u16 {
     assert!(TcpListener::bind((NEAR, 0)).is_ok());
     assert!(TcpListener::bind((NEAR6, 0)).is_ok());
     for _ in 0..16 {

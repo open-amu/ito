@@ -1,7 +1,7 @@
-//! Real compact announce responses, with one valid and one forbidden peer.
+//! Real compact announce responses, each with just one eligible peer.
 //! Each listener accepts just one request and retains only its peer identity.
 
-use super::peer::Peer;
+use super::peer::{NEAR6, Peer};
 use ito_ports::network::TrackerProtocol;
 use std::{
     io::{BufRead, BufReader, Write},
@@ -21,10 +21,22 @@ pub(super) struct Station {
 
 impl Station {
     pub(super) fn http(peer: &Peer) -> Self {
+        let peers = compact(peer.port());
+        Self::respond([b"d8:intervali30e5:peers12:".as_slice(), &peers, b"e"].concat())
+    }
+
+    pub(super) fn http_peers6(peer: &Peer) -> Self {
+        let mut body = b"d8:intervali30e6:peers618:".to_vec();
+        body.extend(NEAR6.octets());
+        body.extend(peer.port().to_be_bytes());
+        body.push(b'e');
+        Self::respond(body)
+    }
+
+    fn respond(body: Vec<u8>) -> Self {
         let server = TcpListener::bind((ADDRESS, 0)).expect("isolated HTTP");
         let port = server.local_addr().expect("HTTP").port();
         let url = format!("http://{ADDRESS}:{port}/announce?testkey=fixture");
-        let compact = compact(peer.port());
         let id = thread::spawn(move || {
             let (mut socket, _) = server.accept().expect("local connection");
             socket.set_read_timeout(Some(WAIT)).expect("deadline");
@@ -44,7 +56,6 @@ impl Station {
                     break;
                 }
             }
-            let body = [b"d8:intervali30e5:peers12:".as_slice(), &compact, b"e"].concat();
             write!(
                 socket,
                 "HTTP/1.1 200 OK\r\nContent-Length: {}\r\nConnection: close\r\n\r\n",

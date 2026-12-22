@@ -1,4 +1,4 @@
-//! The isolated runner supplies a single local global-shaped IPv4 address.
+//! The isolated runner supplies only isolated global-shaped addresses.
 //! Never contact a remote peer, use external DNS or rely on Internet uptime.
 
 use super::*;
@@ -28,6 +28,8 @@ mod inbound;
 mod interruption;
 #[path = "wan/peer.rs"]
 mod peer;
+#[path = "wan/pex.rs"]
+mod pex;
 #[path = "wan/profile.rs"]
 mod profile;
 #[path = "wan/proxy.rs"]
@@ -36,6 +38,8 @@ mod proxy;
 mod tls;
 #[path = "wan/tracker.rs"]
 mod tracker;
+#[path = "wan/tracker_ipv6.rs"]
+mod tracker_ipv6;
 
 pub(super) fn isolated() -> bool {
     if std::env::var_os("ITO_ISOLATED_WAN").is_none() {
