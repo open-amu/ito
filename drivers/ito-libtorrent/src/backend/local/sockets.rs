@@ -1,6 +1,9 @@
 //! Bind the sender to the selected interface and restrict multicast to one
 //! hop. The receiver has its own group membership and never sends replies.
 
+#[cfg(all(test, target_os = "linux"))]
+mod tests;
+
 use super::{Ipv4Addr, SocketAddrV4};
 use rustix::net::{self, AddressFamily, SocketType, sockopt};
 use std::{
@@ -50,14 +53,20 @@ impl Sockets {
         #[cfg(target_vendor = "apple")]
         sockopt::set_socket_reuseport(&receiver, true)?;
         sockopt::set_socket_recv_buffer_size(&receiver, 64 << 10)?;
-        net::bind(&receiver, &receive_address(local))?;
         let receiver = UdpSocket::from(receiver);
+        // Another application can join this group on a VPN with the same
+        // IPv4 prefix. Source filtering alone cannot distinguish that link.
+        #[cfg(any(target_os = "linux", target_os = "android"))]
+        ito_lt_sys::restrict_multicast_v4(&receiver)?;
+        net::bind(&receiver, &receive_address(local))?;
         receiver.set_nonblocking(true)?;
         receiver.join_multicast_v4(&GROUP, &local)?;
         Ok(Self { sender, receiver })
     }
 
     pub(super) fn verify(&self, local: Ipv4Addr) -> io::Result<()> {
+        #[cfg(any(target_os = "linux", target_os = "android"))]
+        ito_lt_sys::verify_multicast_v4(&self.receiver)?;
         let sender = self.sender.local_addr()?;
         if sender.ip() != local
             || sender.port() < 1024

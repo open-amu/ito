@@ -607,6 +607,9 @@ dependencies = [
 [[package]]
 name = "ito-lt-sys"
 version = "0.1.0"
+dependencies = [
+ "libc",
+]
 
 [[package]]
 name = "ito-ports"
