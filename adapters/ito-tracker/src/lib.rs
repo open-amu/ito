@@ -90,6 +90,8 @@ impl Client {
     /// must return promptly. Withdrawal blocks further sends and discards
     /// replies. An already sent request cannot be recalled. Return after
     /// closing the socket. Only the caller schedules later announces.
+    /// HTTP(S) allows the first TCP hop at most eight seconds of the
+    /// same deadline and reports [TrackerError::ConnectTimeout] separately.
     pub fn announce(
         &self,
         endpoint: &str,
@@ -127,8 +129,7 @@ impl Client {
             }
             TrackerProtocol::Udp => udp::announce(&origin, address, request, &deadline),
         };
-        deadline.remaining()?;
-        reply
+        deadline.finish(reply)
     }
 }
 

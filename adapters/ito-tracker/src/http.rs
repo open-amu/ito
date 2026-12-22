@@ -15,11 +15,12 @@ use super::{
 };
 use std::{
     io::{self, BufReader, Read, Write},
-    net::{SocketAddrV4, TcpStream},
+    net::{SocketAddr, SocketAddrV4, TcpStream},
     time::Duration,
 };
 
 const MAX_BODY: usize = 64 * 1024;
+const CONNECT_LIMIT: Duration = Duration::from_secs(8);
 
 pub(super) fn announce(
     origin: &Endpoint<'_>,
@@ -29,9 +30,8 @@ pub(super) fn announce(
     tls: Option<std::sync::Arc<rustls::ClientConfig>>,
 ) -> Result<TrackerReply> {
     let bytes = request::encode(origin, request)?;
-    let timeout = deadline.remaining()?.min(Duration::from_secs(3));
     let hop = request.proxy.map_or(address, |endpoint| endpoint.address());
-    let socket = TcpStream::connect_timeout(&hop.into(), timeout).map_err(failure)?;
+    let socket = connect(hop, deadline.remaining()?, TcpStream::connect_timeout)?;
     let actual = socket.peer_addr().map_err(failure)?;
     let mut wire = Channel { socket, deadline };
     match request.proxy {
@@ -48,6 +48,19 @@ pub(super) fn announce(
     };
     deadline.remaining()?;
     bencode::parse(&body, request.num_want)
+}
+
+fn connect(
+    hop: SocketAddrV4,
+    remaining: Duration,
+    dial: impl FnOnce(&SocketAddr, Duration) -> io::Result<TcpStream>,
+) -> Result<TcpStream> {
+    // Allow TCP retransmission on this route without redialing, changing
+    // the pinned address or extending the overall announce deadline.
+    dial(&hop.into(), remaining.min(CONNECT_LIMIT)).map_err(|error| match error.kind() {
+        io::ErrorKind::TimedOut | io::ErrorKind::WouldBlock => TrackerError::ConnectTimeout,
+        _ => failure(error),
+    })
 }
 
 // BufReader may satisfy many small header and body reads from a single

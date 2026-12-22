@@ -83,6 +83,10 @@ pub enum TrackerError {
     KeyUnavailable,
     /// The tracker transport is unavailable.
     Unavailable,
+    /// The first TCP hop did not connect in time. Back off before retrying
+    /// on the same authorized route. No HTTP request was transmitted.
+    ConnectTimeout,
+    /// The overall budget expired outside TCP connection establishment.
     /// Back off before the next authorized request.
     Timeout,
     /// A fixed input or response budget was exceeded.

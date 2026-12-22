@@ -184,3 +184,32 @@ fn hidden_extensions_consume_their_full_budgets() {
         }
     }
 }
+
+#[test]
+fn one_pinned_tcp_attempt_gets_up_to_eight_seconds_of_the_existing_deadline() {
+    let hop = SocketAddrV4::new(Ipv4Addr::LOCALHOST, 1080);
+    for (budget, expected) in [(45, 8), (8, 8), (3, 3), (1, 1)] {
+        let result = connect(hop, Duration::from_secs(budget), |actual, allowance| {
+            assert_eq!(*actual, SocketAddr::V4(hop));
+            assert_eq!(allowance, Duration::from_secs(expected));
+            Err(io::ErrorKind::ConnectionRefused.into())
+        });
+        assert_eq!(result.err(), Some(TrackerError::Unavailable));
+    }
+}
+
+#[test]
+fn tcp_timeouts_remain_distinct_from_response_timeouts_even_at_the_deadline() {
+    let hop = SocketAddrV4::new(Ipv4Addr::LOCALHOST, 1080);
+    let expired = Deadline::new(Duration::ZERO, &|| true).expect("expired");
+    let revoked = Deadline::new(Duration::ZERO, &|| false).expect("revoked");
+    for kind in [io::ErrorKind::TimedOut, io::ErrorKind::WouldBlock] {
+        let tcp = connect(hop, Duration::from_secs(1), |_, _| Err(kind.into()));
+        assert_eq!(tcp.err(), Some(TrackerError::ConnectTimeout));
+        assert_eq!(failure(kind.into()), TrackerError::Timeout);
+    }
+    let failed = Err::<(), _>(TrackerError::ConnectTimeout);
+    assert_eq!(expired.finish(failed), failed);
+    assert_eq!(expired.finish(Ok(())), Err(TrackerError::Timeout));
+    assert_eq!(revoked.finish(failed), Err(TrackerError::Cancelled));
+}

@@ -28,6 +28,18 @@ impl<'a> Deadline<'a> {
         })
     }
 
+    pub(super) fn finish<T>(&self, reply: Result<T>) -> Result<T> {
+        // A short caller deadline may also be the TCP timeout. Preserve
+        // the failing phase in that case, but let withdrawal win either way.
+        match (self.remaining(), reply) {
+            (Err(TrackerError::Timeout), Err(TrackerError::ConnectTimeout)) => {
+                Err(TrackerError::ConnectTimeout)
+            }
+            (Err(error), _) => Err(error),
+            (Ok(_), reply) => reply,
+        }
+    }
+
     pub(super) fn remaining(&self) -> Result<Duration> {
         if self.cancelled.get() || !(self.current)() {
             self.cancelled.set(true);
