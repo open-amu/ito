@@ -10,9 +10,11 @@ import android.security.keystore.KeyGenParameterSpec;
 import android.security.keystore.KeyProperties;
 import android.system.ErrnoException;
 import android.system.Os;
+import android.system.OsConstants;
 
 import java.io.DataInputStream;
 import java.io.File;
+import java.io.FileDescriptor;
 import java.io.FileInputStream;
 import java.io.FileOutputStream;
 import java.io.IOException;
@@ -22,6 +24,7 @@ import java.nio.charset.StandardCharsets;
 import java.security.GeneralSecurityException;
 import java.security.KeyStore;
 import java.util.Arrays;
+import java.util.concurrent.atomic.AtomicBoolean;
 import javax.crypto.Cipher;
 import javax.crypto.KeyGenerator;
 import javax.crypto.SecretKey;
@@ -34,6 +37,8 @@ public final class SourceKeyStore {
     private static final int NONCE = 12;
     private static final int KEY = 32;
     private static final int TAG = 16;
+    // A second channel closing in this VM can release the first channel's file lock.
+    private static final AtomicBoolean INSERTING = new AtomicBoolean();
     private final File root;
     private final UserManager user;
 
@@ -90,15 +95,16 @@ public final class SourceKeyStore {
         }
     }
 
-    /** Consumes and clears the supplied byte array. Existing slots always win. */
+    /** Clears the input. A failed publication may have reached disk. Recheck before retrying. */
     public boolean insert(String account, byte[] key) {
         if (key == null) return false;
+        boolean acquired = INSERTING.compareAndSet(false, true);
         try {
-            if (key.length != KEY) return false;
+            if (!acquired || key.length != KEY) return false;
             File target = slot(account);
             try (RandomAccessFile lock = new RandomAccessFile(new File(root, "insert.lock"), "rw");
                  FileLock guard = lock.getChannel().tryLock()) {
-                if (guard == null || target.exists()) return false;
+                if (guard == null || !absent(target)) return false;
                 Cipher cipher = Cipher.getInstance("AES/GCM/NoPadding");
                 cipher.init(Cipher.ENCRYPT_MODE, wrapping(true));
                 cipher.updateAAD(account.getBytes(StandardCharsets.UTF_8));
@@ -111,10 +117,34 @@ public final class SourceKeyStore {
         } catch (IOException | ErrnoException | GeneralSecurityException | RuntimeException unavailable) {
             return false;
         } finally {
+            if (acquired) INSERTING.set(false);
             Arrays.fill(key, (byte) 0);
         }
     }
 
+    // Only ENOENT authorizes creation. A dangling link still occupies its slot.
+    private static boolean absent(File target) {
+        try {
+            Os.lstat(target.getAbsolutePath());
+            return false;
+        } catch (ErrnoException error) {
+            return error.errno == OsConstants.ENOENT;
+        }
+    }
+
+    private static void syncDirectory(File directory) throws ErrnoException, IOException {
+        FileDescriptor fd = Os.open(directory.getAbsolutePath(),
+                OsConstants.O_RDONLY | OsConstants.O_NOFOLLOW | OsConstants.O_CLOEXEC, 0);
+        try {
+            if (!OsConstants.S_ISDIR(Os.fstat(fd).st_mode)) throw new IOException();
+            Os.fsync(fd);
+        } finally {
+            Os.close(fd);
+        }
+    }
+
+    // All writers of this app-private directory hold insert.lock from the
+    // absence check through publication. Android can deny hard links here.
     private void publish(File target, byte[] nonce, byte[] blob) throws IOException, ErrnoException {
         File staging = File.createTempFile("sealed", ".pending", root);
         try {
@@ -123,7 +153,10 @@ public final class SourceKeyStore {
                 output.write(blob);
                 output.getFD().sync();
             }
-            Os.link(staging.getAbsolutePath(), target.getAbsolutePath());
+            Os.rename(staging.getAbsolutePath(), target.getAbsolutePath());
+            syncDirectory(root);
+            // The first lookup may have created the slot directory.
+            syncDirectory(root.getParentFile());
         } finally {
             staging.delete();
         }
