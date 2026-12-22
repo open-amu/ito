@@ -2,6 +2,7 @@
 //! admissions must agree on replay but never reuse the same ciphertext.
 
 mod integrity;
+mod v1;
 
 use super::*;
 use ito_domain::{SourceId, TaskId};
