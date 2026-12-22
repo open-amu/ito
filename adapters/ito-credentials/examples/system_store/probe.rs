@@ -1,6 +1,9 @@
 //! Store only a synthetic ciphertext and its replay evidence between starts.
 //! The disposable host owns the system vault and tears it down after the run.
 
+#[cfg(target_os = "linux")]
+mod linux;
+
 use ito_credentials::{KeySlot, KeyStore, KeyVersion, Vault};
 use ito_domain::{SourceId, TaskId};
 use ito_ports::{
@@ -125,6 +128,8 @@ pub(super) fn run() {
         SealedSources::new(owner, tag.try_into().expect("tag"), vec![entry]).expect("set");
     let vault = Vault::new(&store, owner.profile, NEXT);
     vault.verify(&original).expect("after forced death");
+    #[cfg(target_os = "linux")]
+    linux::readers_share_the_collection_and_fence_rotation(&dir, &store, &original);
     vault.rotate().expect("rotate");
     vault.verify(&original).expect("keep old slots");
     assert!(vault.tag(owner, &list).expect("stable replay") == *original.tag());
