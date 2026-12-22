@@ -6,6 +6,7 @@ mod control;
 mod delivery;
 mod discovery;
 mod error;
+pub mod mapping;
 mod owner;
 mod peer;
 mod shutdown;

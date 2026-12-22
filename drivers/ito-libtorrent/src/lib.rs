@@ -8,6 +8,8 @@ mod disk;
 pub mod sources;
 
 #[cfg(feature = "native")]
+pub use backend::mapping;
+#[cfg(feature = "native")]
 pub use backend::{
     DiscoveryConfig, DriverError, Libtorrent, LoopbackPeer, LoopbackSwarm, Observation, PieceState,
 };
