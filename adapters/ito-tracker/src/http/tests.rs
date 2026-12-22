@@ -2,6 +2,7 @@
 //! The parser must not rely on TCP segmentation or treat binary IDs as text.
 
 use super::*;
+use crate::PeerFamilies;
 use crate::tests::sample;
 use ito_ports::network::{
     TrackerEvent,
@@ -126,14 +127,12 @@ fn compact_and_expanded_responses_filter_addresses_without_lookup_and_respect_mi
     let compact = b"d8:intervali2e12:min intervali90e5:peers24:\x7f\0\0\x01\x10\0\x08\x08\x08\x08\x04\0\x08\x08\x08\x08\x04\0\x01\x01\x01\x01\x03\xffe";
     let expanded = b"d5:peersld2:ip10:host.local4:porti6500eed2:ip7:8.8.8.84:porti1024eed4:porti65535e2:ip7:1.1.1.1ee12:min intervali90e8:intervali10ee";
     for bytes in [compact.as_slice(), expanded] {
-        let response = bencode::parse(bytes, 1).expect("reply");
+        let response = bencode::parse(bytes, 1, PeerFamilies::Ipv4).expect("reply");
         assert_eq!(response.interval, 90);
-        assert_eq!(
-            response.peers,
-            [SocketAddrV4::new(Ipv4Addr::new(8, 8, 8, 8), 1024)]
-        );
+        assert_eq!(response.peers, [SocketAddr::from(([8, 8, 8, 8], 1024))]);
     }
-    let expanded = bencode::parse(expanded, 2).expect("both legitimate addresses");
+    let expanded =
+        bencode::parse(expanded, 2, PeerFamilies::Ipv4).expect("both legitimate addresses");
     assert_eq!(expanded.peers[1].port(), 65535);
 }
 
@@ -142,7 +141,7 @@ fn malformed_bencode_and_duplicate_keys_do_not_expose_a_partial_reply() {
     let reply = b"d8:intervali1800e5:peers0:e";
     for end in 0..reply.len() {
         assert_eq!(
-            bencode::parse(&reply[..end], 1).err(),
+            bencode::parse(&reply[..end], 1, PeerFamilies::Ipv4).err(),
             Some(TrackerError::Malformed)
         );
     }
@@ -158,12 +157,12 @@ fn malformed_bencode_and_duplicate_keys_do_not_expose_a_partial_reply() {
         "d8:intervali12e5:peers99999999999999999999999999:e",
     ] {
         assert_eq!(
-            bencode::parse(raw.as_bytes(), 20).err(),
+            bencode::parse(raw.as_bytes(), 20, PeerFamilies::Ipv4).err(),
             Some(TrackerError::Malformed)
         );
     }
     assert_eq!(
-        bencode::parse(b"d14:failure reason6:secrete", 1).err(),
+        bencode::parse(b"d14:failure reason6:secrete", 1, PeerFamilies::Ipv4).err(),
         Some(TrackerError::Rejected)
     );
 }
@@ -178,7 +177,7 @@ fn hidden_extensions_consume_their_full_budgets() {
             format!("d8:intervali60e5:peers0:1:z{many}e"),
         ] {
             assert_eq!(
-                bencode::parse(text.as_bytes(), 1).err(),
+                bencode::parse(text.as_bytes(), 1, PeerFamilies::Ipv4).err(),
                 (extra != 0).then_some(TrackerError::Limit)
             );
         }

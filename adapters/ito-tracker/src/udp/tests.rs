@@ -4,6 +4,7 @@
 use super::*;
 use crate::{MAX_TRACKER_PEERS, tests::sample};
 use ito_ports::network::{TrackerEvent, TrackerProtocol::Udp};
+use std::net::SocketAddr;
 
 #[test]
 fn each_message_has_a_separate_transaction_and_uses_network_byte_order() {
@@ -128,7 +129,7 @@ fn reply_checks_lengths_and_preserves_long_intervals_before_offering_public_peer
     response.extend([127, 0, 0, 1, 0x10, 0, 8, 8, 8, 8, 0, 80]);
     response.extend([8, 8, 8, 8, 0x10, 0].repeat(MAX_TRACKER_PEERS - 2));
     let peers = wire::reply(&response, 2).expect("maximum").peers;
-    assert_eq!(peers, [SocketAddrV4::new(Ipv4Addr::new(8, 8, 8, 8), 4096)]);
+    assert_eq!(peers, [SocketAddr::from(([8, 8, 8, 8], 4096))]);
     response.push(0);
     assert_eq!(
         wire::reply(&response, 2).err(),
@@ -153,10 +154,7 @@ fn a_large_datagram_retains_only_requested_peers_and_accounts_for_the_rest() {
     assert_eq!(wire::matches(&request, &response), Ok(true));
     let reply = wire::reply(&response[8..], 1).expect("complete records");
     assert_eq!(reply.interval, 172800);
-    assert_eq!(
-        reply.peers,
-        [SocketAddrV4::new(Ipv4Addr::new(8, 8, 8, 8), 1024)]
-    );
+    assert_eq!(reply.peers, [SocketAddr::from(([8, 8, 8, 8], 1024))]);
     response.resize(payload_limit, 0);
     assert_eq!(wire::matches(&request, &response), Ok(true));
     assert_eq!(

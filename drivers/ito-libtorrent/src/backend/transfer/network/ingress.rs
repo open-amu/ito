@@ -10,6 +10,7 @@ use crate::backend::{
 };
 use ito_domain::SourcePrivacy;
 use ito_lt_sys::ListenerPolicy;
+use ito_ports::network::PeerFamilies;
 use std::{net::SocketAddrV4, num::NonZeroU16, time::Instant};
 
 pub(super) fn extension(feature: NetworkCapability) -> bool {
@@ -129,6 +130,14 @@ impl Ingress {
         let mapped = result?;
         self.port = NonZeroU16::new(mapped.map_or(grant.endpoint.port(), |pair| pair.tcp()));
         Ok(mapped.is_some())
+    }
+
+    pub(super) fn families(&self) -> PeerFamilies {
+        match self.granted {
+            Some(listener) if listener.endpoint.is_ipv6() => PeerFamilies::Ipv6,
+            Some(listener) if listener.ipv6().is_some() => PeerFamilies::Dual,
+            _ => PeerFamilies::Ipv4,
+        }
     }
 
     pub(super) fn port(&self) -> Option<NonZeroU16> {

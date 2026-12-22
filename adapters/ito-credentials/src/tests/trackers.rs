@@ -10,6 +10,7 @@ fn request() -> Announce {
     Announce {
         port: None,
         proxy: None,
+        families: ito_ports::network::PeerFamilies::Ipv4,
         protocol: TrackerProtocol::Http,
         info_hash: [1; 20],
         peer_id: [2; 20],

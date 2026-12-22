@@ -6,8 +6,8 @@ mod grant;
 use super::{Network, NetworkSnapshot};
 use crate::{WorkerError, routing::resolve, scheduler::Due};
 use grant::Grant;
-use ito_domain::{Binding, NetworkCapability};
-use ito_engine::network::tracker_peer;
+use ito_domain::{AddressScope, Binding, NetworkCapability};
+use ito_engine::network::tracker_families;
 use ito_ports::{
     acceptance::Scope,
     clock::MonotonicClock,
@@ -100,6 +100,8 @@ impl<S: NetworkSessionStore + MetadataStore, R: DriverResolver<Driver: TrackerDr
         let request = Announce {
             port: identity.port,
             proxy: identity.proxy,
+            families: tracker_families(caps, target.protocol, identity.families)
+                .ok_or(TrackerError::Forbidden)?,
             protocol: target.protocol,
             event: attempt.event(identity.left, stop, identity.key),
             info_hash: identity.info_hash,
@@ -127,7 +129,9 @@ impl<S: NetworkSessionStore + MetadataStore, R: DriverResolver<Driver: TrackerDr
         if stop {
             reply.peers.clear();
         }
-        reply.peers.retain(tracker_peer);
+        reply
+            .peers
+            .retain(|peer| request.families.allows(*peer) && AddressScope::public_peer(*peer));
         reply.peers.sort_unstable();
         reply.peers.dedup();
         grant.with_driver(self, driver, &mut permit, || {

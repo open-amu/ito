@@ -15,7 +15,7 @@ use ito_ports::{
     network::{MAX_TRACKER_PEERS, TrackerDriver, TrackerError, TrackerIdentity, TrackerProtocol},
     store::History,
 };
-use std::net::SocketAddrV4;
+use std::net::SocketAddr;
 
 #[cfg(test)]
 mod tests;
@@ -40,6 +40,7 @@ impl<W: ManagedWrite> TrackerDriver for Libtorrent<W> {
                 .tracker_identity()
                 .map_err(|_| TrackerError::Unavailable)?;
             Ok(TrackerIdentity {
+                families: live.ingress.families(),
                 proxy: live.proxy,
                 port: live.ingress.port(),
                 info_hash: identity.info_hash,
@@ -58,7 +59,7 @@ impl<W: ManagedWrite> TrackerDriver for Libtorrent<W> {
         action: &NetworkAction,
         selection: SelectionKey,
         origin: TrackerProtocol,
-        peers: &[SocketAddrV4],
+        peers: &[SocketAddr],
     ) -> Result<(), TrackerError> {
         if peers.len() > MAX_TRACKER_PEERS {
             return Err(TrackerError::Limit);
@@ -71,23 +72,32 @@ impl<W: ManagedWrite> TrackerDriver for Libtorrent<W> {
         if !self.mode.tracked() || !action.settings().capabilities().contains(feature) {
             return Err(TrackerError::Forbidden);
         }
-        if peers.iter().any(|peer| {
-            peer.port() < 1024
-                || AddressScope::classify((*peer.ip()).into()) != AddressScope::Global
-        }) {
+        if !peers.iter().copied().all(AddressScope::public_peer) {
             return Err(TrackerError::Invalid);
+        }
+        if peers.iter().any(SocketAddr::is_ipv6)
+            && (!action
+                .settings()
+                .capabilities()
+                .contains(NetworkCapability::Ipv6)
+                || self.proxy.is_some()
+                || origin == TrackerProtocol::Udp)
+        {
+            return Err(TrackerError::Forbidden);
         }
         let mode = self.mode;
         let action = action.clone();
-        let peers: Vec<_> = peers
-            .iter()
-            .copied()
-            .map(std::net::SocketAddr::V4)
-            .collect();
+        let peers = peers.to_vec();
         self.call(move |owner| {
             let (live, transferring) = owner.authorized(mode, &action, selection)?;
             if !transferring {
                 return Err(TrackerError::Cancelled);
+            }
+            if !peers
+                .iter()
+                .all(|peer| live.ingress.families().allows(*peer))
+            {
+                return Err(TrackerError::Forbidden);
             }
             if peers.is_empty() {
                 return Ok(());

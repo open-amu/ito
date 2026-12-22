@@ -4,7 +4,7 @@
 use super::*;
 use ito_domain::{
     NetworkCapabilities,
-    NetworkCapability::{HttpTracker, Listen, OutboundTcp, Proxy},
+    NetworkCapability::{HttpTracker, Ipv6, Listen, OutboundTcp, Proxy, UdpTracker},
     NetworkContext, NetworkLimits, NetworkSettings, SelectionKey, SourcePrivacy,
 };
 use ito_ports::{
@@ -15,7 +15,7 @@ use ito_ports::{
 use ito_runtime::{
     AnnounceProgress, NetworkProgress, NetworkSnapshot, TrackerSlot, TrackerTarget, WorkerError,
 };
-use std::{net::SocketAddrV4, num::NonZeroU16, time::Duration};
+use std::{net::SocketAddr, num::NonZeroU16, time::Duration};
 
 #[path = "discovery/limits.rs"]
 mod limits;
@@ -55,6 +55,11 @@ fn reply() -> TrackerReply {
             "192.168.0.1:6881",
             "8.8.8.8:6881",
             "9.9.9.9:443",
+            "[::ffff:8.8.8.8]:6881",
+            "[2002:808:808::1]:6881",
+            "[2001:db8::1]:6881",
+            "[2606:4700:4700::1111]:6881",
+            "[2606:4700:4700::1111]:6881",
         ]
         .map(|p| p.parse().expect("endpoint"))
         .to_vec(),

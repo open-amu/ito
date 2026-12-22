@@ -10,7 +10,7 @@ use ito_domain::{
     SelectionKey,
 };
 use ito_ports::network::{TrackerDriver, TrackerError, TrackerProtocol};
-use std::net::{Ipv4Addr, SocketAddrV4};
+use std::net::{Ipv4Addr, SocketAddr};
 
 fn register(host: &Host, task: &Task, metadata: &[u8]) -> Result<Driver, DriverError> {
     Driver::with_trackers(
@@ -128,14 +128,18 @@ fn one_invalid_endpoint_rejects_the_entire_batch_and_a_denied_origin_cannot_inst
     let policy = configure(&t.host, settings());
     step(&t, &policy, Prepared(CLOSED));
     let route = step(&t, &policy, Ready(settings()));
-    let connect = |peers: &[SocketAddrV4]| {
+    let connect = |peers: &[SocketAddr]| {
         t.driver
             .connect_peers(&route, key, TrackerProtocol::Http, peers)
     };
-    let local = SocketAddrV4::new(Ipv4Addr::LOCALHOST, 6881);
-    let privileged = SocketAddrV4::new(Ipv4Addr::new(8, 8, 8, 8), 1023);
+    let local = SocketAddr::new(Ipv4Addr::LOCALHOST.into(), 6881);
+    let privileged = SocketAddr::new(Ipv4Addr::new(8, 8, 8, 8).into(), 1023);
     assert_eq!(connect(&[local; 128]), Err(TrackerError::Invalid));
     assert_eq!(connect(&[local; 129]), Err(TrackerError::Limit));
+    assert_eq!(
+        connect(&["[2001:4860:1::1]:6881".parse().expect("IPv6")]),
+        Err(TrackerError::Forbidden)
+    );
     assert_eq!(connect(&[privileged]), Err(TrackerError::Invalid));
     assert_eq!(
         t.driver

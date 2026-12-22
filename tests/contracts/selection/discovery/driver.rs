@@ -32,6 +32,11 @@ impl TrackerDriver for Driver {
     ) -> Result<TrackerIdentity, TrackerError> {
         assert_eq!(selection, choice(&[file(7)]).key());
         Ok(TrackerIdentity {
+            families: if action.settings().capabilities().contains(Ipv6) {
+                PeerFamilies::Dual
+            } else {
+                PeerFamilies::Ipv4
+            },
             port: self.tracker_port.get(),
             proxy: action
                 .settings()
@@ -48,16 +53,16 @@ impl TrackerDriver for Driver {
     }
     fn connect_peers(
         &self,
-        _: &NetworkAction,
+        action: &NetworkAction,
         _: SelectionKey,
         origin: TrackerProtocol,
-        peers: &[SocketAddrV4],
+        peers: &[SocketAddr],
     ) -> Result<(), TrackerError> {
-        assert_eq!(origin, TrackerProtocol::Http);
-        assert_eq!(
-            peers,
-            &["8.8.8.8:6881".parse::<SocketAddrV4>().expect("global")]
-        );
+        let mut expected = vec!["8.8.8.8:6881".parse::<SocketAddr>().expect("global")];
+        if action.settings().capabilities().contains(Ipv6) && origin == TrackerProtocol::Http {
+            expected.push("[2606:4700:4700::1111]:6881".parse().expect("global IPv6"));
+        }
+        assert_eq!(peers, expected);
         self.peers.set(self.peers.get() + 1);
         Ok(())
     }

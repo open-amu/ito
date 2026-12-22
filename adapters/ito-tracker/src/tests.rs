@@ -16,6 +16,7 @@ pub(super) fn sample(protocol: TrackerProtocol) -> Announce {
     Announce {
         port: None,
         proxy: None,
+        families: ito_ports::network::PeerFamilies::Ipv4,
         protocol,
         info_hash: [0xa5; 20],
         peer_id: [0x2f; 20],
@@ -224,4 +225,30 @@ fn empty_or_oversized_requests_and_exhausted_call_slots_never_start_discovery() 
     );
     drop(slots);
     assert_eq!(client.active.load(Ordering::Relaxed), 0);
+}
+
+#[test]
+fn an_ipv6_hint_cannot_widen_an_ipv4_only_proxy_or_udp_tracker() {
+    let direct = Client::new(MAX_TIMEOUT).expect("client");
+    let proxy = ProxyEndpoint::new(1080).expect("proxy");
+    let proxied = Client::new(MAX_TIMEOUT).expect("client").with_proxy(proxy);
+    for (protocol, url) in [
+        (Http, "http://tracker.invalid"),
+        (TrackerProtocol::Https, "https://tracker.invalid"),
+        (Udp, "udp://tracker.invalid:6881"),
+    ] {
+        let mut request = sample(protocol);
+        request.families = PeerFamilies::Dual;
+        if protocol == Udp {
+            assert_eq!(
+                direct.announce(url, &request, &|| true).err(),
+                Some(TrackerError::Forbidden)
+            );
+        }
+        request.proxy = Some(proxy);
+        assert_eq!(
+            proxied.announce(url, &request, &|| true).err(),
+            Some(TrackerError::Forbidden)
+        );
+    }
 }

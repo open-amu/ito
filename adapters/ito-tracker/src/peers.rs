@@ -1,48 +1,93 @@
-//! The transports charge all wire bytes and bencode tokens. Only distinct
-//! eligible endpoints consume the separate candidate budget.
+//! All wire bytes and bencode tokens are charged even when candidates
+//! cannot join the shared, family-aware admission budget.
 
-use super::{MAX_TRACKER_PEERS, Result, TrackerError, TrackerReply};
+use super::{MAX_TRACKER_PEERS, PeerFamilies, Result, TrackerError, TrackerReply};
 use ito_domain::AddressScope;
-use std::net::{Ipv4Addr, SocketAddrV4};
+use std::net::{IpAddr, Ipv4Addr, Ipv6Addr, SocketAddr};
 
 pub(super) struct Peers {
-    accepted: Vec<SocketAddrV4>,
+    accepted: Vec<SocketAddr>,
     requested: usize,
+    families: PeerFamilies,
 }
 
 impl Peers {
-    pub(super) fn new(want: u16) -> Self {
+    pub(super) fn new(want: u16, families: PeerFamilies) -> Self {
         Self {
             accepted: Vec::new(),
             requested: usize::from(want).min(MAX_TRACKER_PEERS),
+            families,
         }
     }
 
-    pub(super) fn compact(&mut self, data: &[u8]) -> Result<()> {
+    pub(super) fn compact_v4(&mut self, data: &[u8]) -> Result<()> {
         let (groups, remainder) = data.as_chunks::<6>();
         if !remainder.is_empty() {
             return Err(TrackerError::Malformed);
         }
-        for &[a, b, c, d, high, low] in groups {
-            if self.accepted.len() == self.requested {
+        for &[octets @ .., high, low] in groups {
+            if !self.has_room(false) {
                 break;
             }
-            self.offer(Ipv4Addr::new(a, b, c, d), u16::from_be_bytes([high, low]));
+            self.offer(
+                Ipv4Addr::from(octets).into(),
+                u16::from_be_bytes([high, low]),
+            );
         }
         Ok(())
     }
 
-    pub(super) fn offer(&mut self, ip: Ipv4Addr, port: u16) {
-        if self.accepted.len() == self.requested
-            || port < 1024
-            || AddressScope::classify(ip.into()) != AddressScope::Global
+    pub(super) fn compact_v6(&mut self, data: &[u8]) -> Result<()> {
+        let (groups, remainder) = data.as_chunks::<18>();
+        if !remainder.is_empty() {
+            return Err(TrackerError::Malformed);
+        }
+        for &[octets @ .., high, low] in groups {
+            if !self.has_room(true) {
+                break;
+            }
+            self.offer(
+                Ipv6Addr::from(octets).into(),
+                u16::from_be_bytes([high, low]),
+            );
+        }
+        Ok(())
+    }
+
+    // A tracker can send an entire family's compact list before the other.
+    // Split a full budget fairly, letting either family use all spare room.
+    fn has_room(&self, ipv6: bool) -> bool {
+        if matches!(
+            (self.families, ipv6),
+            (PeerFamilies::Ipv4, true) | (PeerFamilies::Ipv6, false)
+        ) {
+            return false;
+        }
+        self.accepted.len() < self.requested
+            || (self.families == PeerFamilies::Dual
+                && self.accepted.iter().filter(|p| p.is_ipv6() == ipv6).count()
+                    < self.requested / 2)
+    }
+
+    pub(super) fn offer(&mut self, ip: IpAddr, port: u16) {
+        let peer = SocketAddr::new(ip, port);
+        if !self.has_room(ip.is_ipv6())
+            || !AddressScope::public_peer(peer)
+            || self.accepted.contains(&peer)
         {
             return;
         }
-        let peer = SocketAddrV4::new(ip, port);
-        if !self.accepted.contains(&peer) {
-            self.accepted.push(peer);
+        if self.accepted.len() == self.requested {
+            let Some(slot) = self
+                .accepted
+                .iter()
+                .rposition(|p| p.is_ipv6() != ip.is_ipv6())
+            else {
+                return;
+            };
+            self.accepted.remove(slot);
         }
+        self.accepted.push(peer);
     }
 
     pub(super) fn finish(self, interval: u32) -> Result<TrackerReply> {

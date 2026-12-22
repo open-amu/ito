@@ -24,6 +24,7 @@ fn a_tracker_port_must_agree_with_both_the_live_listener_and_route() {
             assert!(allowed, "inconsistent listener reached a tracker");
             assert_eq!(request.port, NonZeroU16::new(port));
             assert_eq!(request.proxy.is_some(), caps.contains(Proxy));
+            assert_eq!(request.families, PeerFamilies::Ipv4);
             Ok(reply())
         });
         let sent = t.host.network().with_drivers(&t.driver).announce(
@@ -214,5 +215,34 @@ fn long_station_intervals_defer_workers_until_the_host_ceiling_without_failure_b
             })
         );
         assert_eq!(t.driver.peers.get(), 2);
+    }
+}
+
+#[test]
+fn only_an_authorized_direct_web_tracker_can_offer_global_ipv6_candidates() {
+    for (protocol, expected) in [(TrackerProtocol::Http, 2), (TrackerProtocol::Udp, 1)] {
+        let t = Trial::new();
+        let caps = [OutboundTcp, HttpTracker, UdpTracker, Listen, Ipv6].into();
+        let policy = setup_with(&t, SourcePrivacy::Public, caps);
+        t.driver.tracker_port.set(NonZeroU16::new(6881));
+        let mut destination = target(&t);
+        destination.protocol = protocol;
+        let sent = t.host.network().with_drivers(&t.driver).announce(
+            &policy,
+            destination,
+            &ClientFn(|request: &Announce, current: &dyn Fn() -> bool| {
+                assert!(current());
+                assert_eq!(
+                    request.families == PeerFamilies::Dual,
+                    protocol == TrackerProtocol::Http
+                );
+                // Simulate a client that returns both families regardless of the grant.
+                Ok(reply())
+            }),
+            &Clock(0),
+            false,
+        );
+        assert!(matches!(sent, Ok(AnnounceProgress::Sent { offered, .. }) if offered == expected));
+        assert_eq!(t.driver.peers.get(), 1);
     }
 }

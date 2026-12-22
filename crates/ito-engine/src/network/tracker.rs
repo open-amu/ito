@@ -1,13 +1,12 @@
 //! Tracking requires a settled grant, not merely desired capabilities.
 
-use core::net::SocketAddrV4;
 use ito_domain::{
-    AddressScope, NetworkCapability as Feature, SelectionKey, SelectionStatus, SourcePrivacy,
+    NetworkCapabilities, NetworkCapability as Feature, SelectionKey, SelectionStatus, SourcePrivacy,
 };
-use ito_ports::network::{NetworkAction, NetworkSessionSnapshot, TrackerProtocol};
+use ito_ports::network::{NetworkAction, NetworkSessionSnapshot, PeerFamilies, TrackerProtocol};
 
 /// Require an authenticated site tracker for private metadata, authorized
-/// IPv4 TCP and an applied selection. Re-evaluate after every external wait.
+/// outbound TCP and an applied selection. Re-evaluate after every external wait.
 pub fn tracker_selection(
     snapshot: &NetworkSessionSnapshot,
     action: &NetworkAction,
@@ -41,7 +40,24 @@ pub fn tracker_selection(
     }
 }
 
-/// The public tracker profile never grants local, reserved or system ports.
-pub fn tracker_peer(peer: &SocketAddrV4) -> bool {
-    peer.port() >= 1024 && AddressScope::classify((*peer.ip()).into()) == AddressScope::Global
+/// The current tracker transport is IPv4. HTTP(S) can also return peers6,
+/// but UDP compact records use the tracker socket's own address family.
+/// Never let a direct-only candidate escape the required proxy route.
+pub fn tracker_families(
+    caps: NetworkCapabilities,
+    protocol: TrackerProtocol,
+    observed: PeerFamilies,
+) -> Option<PeerFamilies> {
+    let ipv6 = caps.contains(Feature::Ipv6);
+    let proxy = caps.contains(Feature::Proxy);
+    if (observed != PeerFamilies::Ipv4) != ipv6
+        || (ipv6 && (!caps.contains(Feature::Listen) || proxy))
+        || (proxy && protocol == TrackerProtocol::Udp)
+    {
+        return None;
+    }
+    if protocol == TrackerProtocol::Udp {
+        return (observed != PeerFamilies::Ipv6).then_some(PeerFamilies::Ipv4);
+    }
+    Some(observed)
 }

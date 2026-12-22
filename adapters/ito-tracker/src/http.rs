@@ -47,7 +47,7 @@ pub(super) fn announce(
         exchange(wire, bytes.as_bytes())?
     };
     deadline.remaining()?;
-    bencode::parse(&body, request.num_want)
+    bencode::parse(&body, request.num_want, request.families)
 }
 
 fn connect(

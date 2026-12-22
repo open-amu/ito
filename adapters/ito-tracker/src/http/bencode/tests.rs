@@ -1,9 +1,11 @@
 //! Invalid endpoints do not discredit a complete announce. All records,
 //! even beyond numwant, still consume body, token and framing budgets.
 
+mod dual_stack;
+
 use super::*;
 use crate::MAX_TRACKER_PEERS;
-use std::net::{Ipv4Addr, SocketAddrV4};
+use std::net::SocketAddr;
 
 const GOOD: &str = "d2:ip7:8.8.8.84:porti1024ee";
 const ALTERNATE: &str = "d2:ip7:1.1.1.14:porti1025ee";
@@ -16,13 +18,15 @@ fn long_intervals_and_minimums_are_preserved_for_the_scheduler() {
         (u32::MAX, 90, u32::MAX),
     ] {
         let data = format!("d8:intervali{interval}e12:min intervali{minimum}e5:peersl{GOOD}ee");
-        let reply = parse(data.as_bytes(), 1).expect("positive interval");
+        let reply = parse(data.as_bytes(), 1, PeerFamilies::Ipv4).expect("positive interval");
         assert_eq!(reply.interval, expected);
         assert_eq!(reply.peers.len(), 1);
     }
     let overflow = b"d8:intervali18446744073709551616e5:peers0:e";
     assert_eq!(
-        parse(overflow, 1).expect("saturated interval").interval,
+        parse(overflow, 1, PeerFamilies::Ipv4)
+            .expect("saturated interval")
+            .interval,
         u32::MAX
     );
 }
@@ -40,12 +44,12 @@ fn out_of_range_missing_and_wrongly_typed_fields_skip_only_the_unusable_dictiona
         "d4:porti1024ee",
     ] {
         let data = format!("d8:intervali90e5:peersl{invalid}{GOOD}{invalid}{ALTERNATE}ee");
-        let reply = parse(data.as_bytes(), 2).expect("two surviving peers");
+        let reply = parse(data.as_bytes(), 2, PeerFamilies::Ipv4).expect("two surviving peers");
         assert_eq!(
             reply.peers,
             [
-                SocketAddrV4::new(Ipv4Addr::new(8, 8, 8, 8), 1024),
-                SocketAddrV4::new(Ipv4Addr::new(1, 1, 1, 1), 1025)
+                SocketAddr::from(([8, 8, 8, 8], 1024)),
+                SocketAddr::from(([1, 1, 1, 1], 1025))
             ]
         );
     }
@@ -60,24 +64,40 @@ fn compact_responses_keep_the_requested_prefix_and_require_complete_records() {
             bytes.extend(port.to_be_bytes());
         }
         bytes.push(b'e');
-        let result = parse(&bytes, MAX_TRACKER_PEERS as u16).expect("bounded prefix");
+        let result =
+            parse(&bytes, MAX_TRACKER_PEERS as u16, PeerFamilies::Ipv4).expect("bounded prefix");
         assert_eq!(result.peers.len(), MAX_TRACKER_PEERS);
         assert_eq!(result.peers.last().expect("last valid").port(), 1151);
-        assert_eq!(parse(&bytes, 1).expect("small request").peers.len(), 1);
+        assert_eq!(
+            parse(&bytes, 1, PeerFamilies::Ipv4)
+                .expect("small request")
+                .peers
+                .len(),
+            1
+        );
     }
     let tail = b"d8:intervali60e5:peers7:\x08\x08\x08\x08\x04\x00xe";
-    assert_eq!(parse(tail, 1).err(), Some(TrackerError::Malformed));
+    assert_eq!(
+        parse(tail, 1, PeerFamilies::Ipv4).err(),
+        Some(TrackerError::Malformed)
+    );
 }
 
 #[test]
 fn surplus_dictionaries_are_consumed_even_after_the_candidate_budget_is_full() {
     let duplicates = GOOD.repeat(MAX_TRACKER_PEERS + 1);
     let data = format!("d8:intervali60e5:peersl{duplicates}{ALTERNATE}ee");
-    assert_eq!(parse(data.as_bytes(), 2).expect("unique").peers.len(), 2);
+    assert_eq!(
+        parse(data.as_bytes(), 2, PeerFamilies::Ipv4)
+            .expect("unique")
+            .peers
+            .len(),
+        2
+    );
     for tail in ["d2:ip7:8.8.8.84:porti00ee", "d2:ip7:8.8.8.82:ip7:1.1.1.1e"] {
         let data = format!("d8:intervali60e5:peersl{duplicates}{tail}ee");
         assert_eq!(
-            parse(data.as_bytes(), 1).err(),
+            parse(data.as_bytes(), 1, PeerFamilies::Ipv4).err(),
             Some(TrackerError::Malformed)
         );
     }
@@ -86,7 +106,7 @@ fn surplus_dictionaries_are_consumed_even_after_the_candidate_budget_is_full() {
         let peers = GOOD.repeat(681 + extra);
         let data = format!("d8:intervali60e5:peersl{peers}ee");
         assert_eq!(
-            parse(data.as_bytes(), 1).err(),
+            parse(data.as_bytes(), 1, PeerFamilies::Ipv4).err(),
             (extra != 0).then_some(TrackerError::Limit)
         );
     }

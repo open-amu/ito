@@ -2,6 +2,7 @@
 //! evidence of an applied setting, a connection grant or a completed revocation.
 
 mod barrier;
+mod families;
 mod hold;
 mod proxy;
 mod readback;
@@ -9,6 +10,7 @@ mod session;
 mod stage;
 mod tracker;
 
+pub use families::PeerFamilies;
 pub use hold::NetworkHold;
 pub use proxy::ProxyEndpoint;
 pub use tracker::{

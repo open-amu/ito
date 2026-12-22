@@ -19,7 +19,8 @@ use std::{
 };
 
 use ito_ports::network::{
-    Announce, MAX_TRACKER_PEERS, ProxyEndpoint, TrackerError, TrackerProtocol, TrackerReply,
+    Announce, MAX_TRACKER_PEERS, PeerFamilies, ProxyEndpoint, TrackerError, TrackerProtocol,
+    TrackerReply,
 };
 
 use deadline::Deadline;
@@ -101,6 +102,8 @@ impl Client {
         let deadline = Deadline::new(self.timeout, current)?;
         deadline.remaining()?;
         if request.proxy != self.proxy
+            || (request.families != PeerFamilies::Ipv4
+                && (self.proxy.is_some() || request.protocol == TrackerProtocol::Udp))
             || (self.proxy.is_some() && request.protocol == TrackerProtocol::Udp)
             || request
                 .port

@@ -2,6 +2,7 @@
 
 mod readback;
 mod session;
+mod tracker;
 
 use super::*;
 use crate::fixtures::{binding, live_tasks};

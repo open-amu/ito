@@ -1,10 +1,10 @@
 //! The client gets only the wire fields of a bounded public announce.
 //! Neither replies nor errors may carry a URL, passkey or a server message.
 
-use super::{NetworkAction, NetworkDriver};
+use super::{NetworkAction, NetworkDriver, PeerFamilies};
 use crate::sources::{SealedMetadata, SealedSources};
 use alloc::vec::Vec;
-use core::{net::SocketAddrV4, num::NonZeroU16};
+use core::{net::SocketAddr, num::NonZeroU16};
 use ito_domain::SelectionKey;
 
 /// Maximum candidates requested or delivered per announce. The client
@@ -41,6 +41,9 @@ pub struct Announce {
     pub port: Option<NonZeroU16>,
     /// Verified first hop for both tracker and peer traffic. None requires a direct transport.
     pub proxy: Option<super::ProxyEndpoint>,
+    /// Apply the shared budget to these candidate families only. This
+    /// is local admission metadata, never a tracker parameter or IP hint.
+    pub families: PeerFamilies,
     /// Must match the decrypted tracker scheme.
     pub protocol: TrackerProtocol,
     /// Wire hash for this transfer.
@@ -65,9 +68,10 @@ pub struct Announce {
 pub struct TrackerReply {
     /// Requested interval in seconds, subject to the scheduler's bounds.
     pub interval: u32,
-    /// At most num_want distinct approved IPv4 endpoints in wire order.
+    /// At most num_want distinct public candidates across eligible families.
+    /// Preserve wire order among the selected records.
     /// Never logged or persisted.
-    pub peers: Vec<SocketAddrV4>,
+    pub peers: Vec<SocketAddr>,
 }
 
 /// Sanitized failures at the tracker boundary.
@@ -99,6 +103,8 @@ pub enum TrackerError {
 
 /// Reported by the owner of the exact registered torrent. Not printable.
 pub struct TrackerIdentity {
+    /// Address families verified by the transfer owner for this route.
+    pub families: PeerFamilies,
     /// Actual authorized transfer listener. Excludes discovery sockets and proxy ports.
     pub port: Option<NonZeroU16>,
     /// Verified first hop for both tracker and peer traffic. None requires a direct transport.
@@ -134,7 +140,7 @@ pub trait TrackerDriver: NetworkDriver {
         action: &NetworkAction,
         selection: SelectionKey,
         origin: TrackerProtocol,
-        peers: &[SocketAddrV4],
+        peers: &[SocketAddr],
     ) -> Result<(), TrackerError>;
 }
 
