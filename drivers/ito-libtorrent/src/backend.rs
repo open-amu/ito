@@ -65,7 +65,8 @@ pub struct Libtorrent<W: ManagedWrite> {
 }
 
 impl<W: ManagedWrite> Libtorrent<W> {
-    /// Bind host-authenticated metainfo to immutable source and layout IDs.
+    /// Bind host-authenticated, routing-free metainfo to immutable source and layout IDs.
+    /// Use [crate::sources::Metainfo::extract] before registering an external file.
     /// Use a fresh epoch per registration. Limit metadata to 4 MiB and the
     /// alert threshold to 1..=1024. No torrent is added until managed dispatch.
     pub fn new(
@@ -76,7 +77,7 @@ impl<W: ManagedWrite> Libtorrent<W> {
         metadata: Vec<u8>,
         queue_limit: usize,
     ) -> Result<Self> {
-        if !(1..=1024).contains(&queue_limit) || !(1..=4 << 20).contains(&metadata.len()) {
+        if !(1..=1024).contains(&queue_limit) || !ito_lt_sys::validate_metainfo(&metadata) {
             return Err(DriverError::Invalid);
         }
         let slot = TorrentSlot::reserve(queue_limit)?;

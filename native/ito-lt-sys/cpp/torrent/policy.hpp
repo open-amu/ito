@@ -4,6 +4,7 @@
 
 #include "ito_lt.h"
 #include "download_only.hpp"
+#include "envelope.hpp"
 #include <libtorrent/add_torrent_params.hpp>
 #include <libtorrent/bdecode.hpp>
 #include <libtorrent/magnet_uri.hpp>
@@ -35,7 +36,7 @@ inline bool valid_tree(lt::bdecode_node const& tree, int& count)
 
 inline bool valid_info(lt::bdecode_node const& info)
 {
-    if (!info || link_attribute(info)) return false;
+    if (!clean_info(info) || link_attribute(info)) return false;
     if (auto const files = info.dict_find_list("files")) {
         if (files.list_size() > ITO_LT_MAX_FILES) return false;
         for (int i = 0; i < files.list_size(); ++i) {
@@ -72,27 +73,14 @@ inline std::shared_ptr<lt::torrent_info> parse(uint8_t const* data, uint32_t len
     lt::span<char const> bytes{reinterpret_cast<char const*>(data), static_cast<int>(length)};
     auto const root = lt::bdecode(bytes, error, nullptr, limits.max_decode_depth,
                                   limits.max_decode_tokens);
-    if (error || root.type() != lt::bdecode_node::dict_t
-        || root.data_section().size() != bytes.size()) return {};
+    if (error || root.data_section().size() != bytes.size() || !clean_envelope(root)) return {};
     auto const info = root.dict_find_dict("info");
     if (!valid_info(info)) return {};
 
-    // Copy raw sections to preserve the exact bytes covered by the info hashes.
-    std::string clean = "d4:info";
-    auto append = [&](lt::bdecode_node const& node) {
-        auto const section = node.data_section();
-        clean.append(section.data(), static_cast<std::size_t>(section.size()));
-    };
-    append(info);
-    if (auto const layers = root.dict_find_dict("piece layers")) {
-        clean += "12:piece layers";
-        append(layers);
-    }
-    clean += 'e';
+    // Use the original slice. Identity and piece layers must remain byte-exact.
     std::shared_ptr<lt::torrent_info> metadata;
     try {
-        metadata = std::make_shared<lt::torrent_info>(lt::span<char const>{clean}, limits,
-                                                      lt::from_span);
+        metadata = std::make_shared<lt::torrent_info>(bytes, limits, lt::from_span);
     } catch (lt::system_error const&) {
         return {};
     }
@@ -152,7 +140,7 @@ inline bool matches(lt::torrent_info const& metadata, lt::info_hash_t const& exp
     auto const info = lt::bdecode(bytes, error, nullptr, limits.max_decode_depth,
                                   limits.max_decode_tokens);
     return !error && info.type() == lt::bdecode_node::dict_t
-        && info.data_section().size() == bytes.size() && valid_info(info);
+        && info.data_section().size() == bytes.size() && canonical(info) && valid_info(info);
 }
 
 inline lt::add_torrent_params admission(std::shared_ptr<lt::torrent_info> metadata)

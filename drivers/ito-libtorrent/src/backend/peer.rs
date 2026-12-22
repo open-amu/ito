@@ -38,7 +38,7 @@ impl<W: ManagedWrite> Libtorrent<W> {
         peer: LoopbackPeer,
         queue_limit: usize,
     ) -> Result<Self> {
-        if !(1..=4096).contains(&magnet.len()) {
+        if !ito_lt_sys::validate_topics(&magnet) {
             return Err(DriverError::Invalid);
         }
         let slot = TorrentSlot::reserve_loopback(queue_limit, peer.0)?;

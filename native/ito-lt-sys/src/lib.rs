@@ -4,14 +4,18 @@
 #![cfg(feature = "native")]
 
 mod abi;
+mod admission;
 mod alert;
+mod bencode;
 mod error;
 mod ffi;
 mod session;
 mod torrent;
 
 pub use abi::{VersionError, check_abi};
+pub use admission::{validate_metainfo, validate_topics};
 pub use alert::{AlertPage, NativeAlert};
+pub use bencode::{Bencode, BencodeError};
 pub use error::NativeError;
 pub use session::NativeSession;
 pub use torrent::{

@@ -20,7 +20,7 @@ pub(super) fn first_piece() -> Vec<u8> {
     data
 }
 
-fn metadata(format: Format) -> Vec<u8> {
+pub(super) fn metadata(format: Format) -> Vec<u8> {
     // Each file is one piece. Each root is SHA-256 over the two concatenated
     // leaf digests. File a's second leaf is exactly "xyz" without padding.
     const ROOT_A: &[u8; 32] = b"\x05\xf7\x3c\x4a\x09\xdc\xad\x76\x32\xf3\x47\x2f\x05\x86\x3f\x2a\

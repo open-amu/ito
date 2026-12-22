@@ -19,6 +19,8 @@ mod pieces;
 mod playback;
 #[path = "libtorrent/reselection.rs"]
 mod reselection;
+#[path = "libtorrent/sources.rs"]
+mod sources;
 #[path = "libtorrent/stop.rs"]
 mod stop;
 

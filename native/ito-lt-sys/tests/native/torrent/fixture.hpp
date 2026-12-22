@@ -19,13 +19,13 @@ inline uint64_t open_session(uint32_t limit)
     return current;
 }
 
-// A single v1 piece containing the three bytes "abc". The tracker and URL
-// seed must be stripped before admission. The fixture never needs a path.
+// A single v1 piece containing the three bytes "abc". The host sends
+// only the raw info dictionary, never the surrounding source credentials.
 inline std::string metadata()
 {
-    return "d8:announce16:http://127.0.0.14:infod6:lengthi3e4:name1:x12:piece lengthi16384e"
+    return "d4:infod6:lengthi3e4:name1:x12:piece lengthi16384e"
            "6:pieces20:\xa9\x99\x3e\x36\x47\x06\x81\x6a\xba\x3e\x25\x71\x78\x50\xc2\x6c"
-           "\x9c\xd0\xd8\x9d" "e8:url-list16:http://127.0.0.1e";
+           "\x9c\xd0\xd8\x9d" "ee";
 }
 
 inline uint32_t load(uint64_t current, std::string const& content)

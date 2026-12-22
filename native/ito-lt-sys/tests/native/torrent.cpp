@@ -2,6 +2,7 @@
 // actual lost priority notification without relying on thread scheduling.
 #include "torrent/checkpoint.hpp"
 #include "torrent/checkpoint_peer.hpp"
+#include "torrent/envelope.hpp"
 #include "torrent/playback.hpp"
 #include "torrent/read_health.hpp"
 #include "torrent/receive.hpp"
@@ -47,6 +48,7 @@ void validate_inputs()
     auto link = metadata();
     link.insert(link.find("6:length"), "4:attr1:l");
     verify(load(current, link) == ITO_LT_INVALID, "symlink accepted");
+    only_clean_envelopes_are_admitted(current);
 
     ito_lt_file slot{7, 2, 3};
     ito_lt_snapshot snapshot{};

@@ -37,9 +37,19 @@ fn discovery_narrows_ports_and_binds_the_registration_to_the_announced_topic() {
     let scoped = permit().restrict([0xab; 20], &ports).expect("subset");
     assert_eq!(scoped.ports.len(), 1);
     assert_eq!(scoped.ports[0].get(), 5002);
-    for prefix in ["btih:", "btmh:1220"] {
-        let magnet = format!("magnet:?xt=urn:{prefix}{}", "AB".repeat(32));
+    for (prefix, bytes) in [("btih:", 20), ("btmh:1220", 32)] {
+        let magnet = format!("magnet:?xt=urn:{prefix}{}", "AB".repeat(bytes));
         assert_eq!(scoped.check_topic(&magnet), Ok(()));
+        for suffix in [
+            "AB",
+            "&tr=http://tracker.invalid/secret",
+            "&x.pe=192.0.2.1:1",
+        ] {
+            assert_eq!(
+                scoped.check_topic(&format!("{magnet}{suffix}")),
+                Err(DriverError::Invalid)
+            );
+        }
         assert_eq!(
             scoped.check_topic(&magnet.replace('A', "0")),
             Err(DriverError::Unauthorized)
