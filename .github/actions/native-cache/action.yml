@@ -1,0 +1,40 @@
+name: native-cache
+description: Reuse C and C++ objects compiled by earlier runs with the same flags
+inputs:
+  family:
+    description: Objects compiled with identical flags, such as plain, address or undefined
+    required: true
+runs:
+  using: composite
+  steps:
+    # CMake reads the launcher variables at configuration. The compilation
+    # database omits the launcher, so the native audits see the same commands.
+    - name: Install ccache and route CMake compilers through it
+      shell: bash
+      run: |
+        if [ "$RUNNER_OS" = macOS ]; then
+          HOMEBREW_NO_AUTO_UPDATE=1 HOMEBREW_NO_INSTALL_CLEANUP=1 brew install ccache
+        else
+          sudo -n apt-get update -qq
+          sudo -n apt-get install -y --no-install-recommends ccache
+        fi
+        {
+          echo "CCACHE_DIR=$RUNNER_TEMP/ccache"
+          echo "CCACHE_MAXSIZE=500M"
+          echo "CMAKE_C_COMPILER_LAUNCHER=ccache"
+          echo "CMAKE_CXX_COMPILER_LAUNCHER=ccache"
+        } >> "$GITHUB_ENV"
+    # A new runner image may ship another compiler. Key by image so a hit
+    # on unchanged sources never pins a cache full of stale compiler output.
+    - name: Identify the runner image
+      id: image
+      shell: bash
+      run: echo "name=${ImageOS:-unknown}-${ImageVersion:-unknown}" >> "$GITHUB_OUTPUT"
+    - name: Restore objects from earlier runs
+      uses: actions/cache@v4
+      with:
+        path: ${{ runner.temp }}/ccache
+        key: native-objects-${{ inputs.family }}-${{ steps.image.outputs.name }}-${{ hashFiles('native/ito-lt-sys/CMakeLists.txt', 'native/ito-lt-sys/cmake/**', 'native/ito-lt-sys/cpp/**', 'native/ito-lt-sys/include/**', 'native/ito-lt-sys/probe/**', 'native/ito-lt-sys/tests/native/**', 'native/ito-lt-sys/sources.lock', 'limits/**', 'tools/native/*.py') }}
+        restore-keys: |
+          native-objects-${{ inputs.family }}-${{ steps.image.outputs.name }}-
+          native-objects-${{ inputs.family }}-

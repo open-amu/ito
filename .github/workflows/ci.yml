@@ -91,6 +91,11 @@ jobs:
     steps:
       - uses: actions/checkout@v4
       - uses: ./.github/actions/prepare-native
+      # CMake always builds the bridge as Release, so Debug, Release and
+      # the network job compile identical objects and share one cache.
+      - uses: ./.github/actions/native-cache
+        with:
+          family: ${{ (matrix.mode == 'address' || matrix.mode == 'undefined') && matrix.mode || 'plain' }}
       - name: Verify the offline native build, C ABI and linked libraries
         env:
           MODE: ${{ matrix.mode }}
@@ -118,6 +123,9 @@ jobs:
           path: target/ci/wan/${{ matrix.mode }}/run-*/*.json
           if-no-files-found: error
           retention-days: 14
+      - name: Report native object reuse
+        if: always()
+        run: ccache --show-stats
 
   # Split from the Release lane so the experiments run in parallel with
   # the ABI checks. Only assertions about isolation, resource ownership
@@ -131,6 +139,9 @@ jobs:
     steps:
       - uses: actions/checkout@v4
       - uses: ./.github/actions/prepare-native
+      - uses: ./.github/actions/native-cache
+        with:
+          family: plain
       - name: Verify isolated discovery and loopback transfers
         run: |
           ./tools/check.sh network discovery
@@ -147,6 +158,9 @@ jobs:
           path: target/ci/contention/run-*/*
           if-no-files-found: error
           retention-days: 14
+      - name: Report native object reuse
+        if: always()
+        run: ccache --show-stats
 
   platforms:
     name: Platform ${{ matrix.target }} (release)
@@ -229,6 +243,10 @@ jobs:
         uses: ./.github/actions/check-core
       - uses: ./.github/actions/prepare-native
         if: ${{ !cancelled() && needs.plan.outputs.native == 'true' }}
+      - uses: ./.github/actions/native-cache
+        if: ${{ !cancelled() && needs.plan.outputs.native == 'true' }}
+        with:
+          family: plain
       - name: Verify native Debug
         id: debug
         if: ${{ !cancelled() && needs.plan.outputs.native == 'true' }}
@@ -237,6 +255,9 @@ jobs:
         id: release
         if: ${{ !cancelled() && needs.plan.outputs.native == 'true' && needs.plan.outputs.macos_release == 'true' }}
         run: ./tools/check.sh native --release
+      - name: Report native object reuse
+        if: ${{ !cancelled() && needs.plan.outputs.native == 'true' }}
+        run: ccache --show-stats
 
   result:
     name: CI result

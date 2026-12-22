@@ -59,7 +59,7 @@ class LayoutTests(unittest.TestCase):
                         "./tools/check.sh platform aarch64-apple-ios-sim --exercise\n",
                         "./tools/check.sh native\n", "./tools/check.sh native --release\n"):
             self.assertIn(f"run: {command}", mac)
-        for action in ("check-core", "prepare-native"):
+        for action in ("check-core", "prepare-native", "native-cache"):
             self.assertIn(f"uses: ./.github/actions/{action}\n", mac)
         for name in MACOS_SECTIONS:
             self.assertIn(f"      {name}: ${{{{ steps.{name}.outcome }}}}\n", mac)
@@ -103,6 +103,12 @@ class LayoutTests(unittest.TestCase):
         workflow = text()
         self.assertIn("format('pr-{0}', github.event.pull_request.number) || github.run_id", workflow)
         self.assertIn("  cancel-in-progress: true\n", workflow)
+
+    def test_sanitizer_objects_never_share_the_plain_cache(self):
+        self.assertIn("family: ${{ (matrix.mode == 'address' || matrix.mode == 'undefined') "
+                      "&& matrix.mode || 'plain' }}", section("native"))
+        for job in ("network", "macos"):
+            self.assertIn("family: plain\n", section(job))
 
 
 class PlanTests(unittest.TestCase):
