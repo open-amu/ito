@@ -1,44 +1,161 @@
-"""Exercise the actual branch protection decision without a hosted runner."""
+"""Exercise the CI layout and its planning script without a hosted runner."""
 
+import ast
+import os
 from pathlib import Path
+import re
+import stat
 import subprocess
+import tempfile
 import textwrap
 import unittest
 
+from gate import JOBS, MACOS_SECTIONS, SCOPES
 
-WORKFLOW = Path(__file__).resolve().parents[2] / ".github/workflows/ci.yml"
+ROOT = Path(__file__).resolve().parents[2]
+WORKFLOWS = ROOT / ".github/workflows"
+WORKFLOW = WORKFLOWS / "ci.yml"
 
 
-class NativeWorkflowTests(unittest.TestCase):
-    def test_one_macos_allocation_covers_core_and_both_native_modes(self):
-        workflow = WORKFLOW.read_text(encoding="utf-8")
-        self.assertEqual(workflow.count("runs-on: macos-latest"), 1)
-        self.assertNotIn("macos-latest]", workflow)
-        mac = workflow.split("\n  macos:\n")[1].split("\n  native_changes:")[0]
-        self.assertIn("uses: ./.github/actions/check-core", mac)
-        self.assertIn("uses: ./.github/actions/prepare-native", mac)
-        for mode, option in (("debug", ""), ("release", " --release")):
-            self.assertIn(f"run: ./tools/check.sh native{option}\n", mac)
-            self.assertIn(f"steps.{mode}.outcome", mac)
+def text() -> str:
+    return WORKFLOW.read_text(encoding="utf-8")
 
-    def test_only_complete_coverage_or_an_explicit_skip_passes_the_gate(self):
-        workflow = WORKFLOW.read_text(encoding="utf-8")
-        gate = workflow.split("\n  native_result:\n")[1]
-        self.assertIn("if: always()", gate)
-        script = textwrap.dedent(gate.split("run: |\n")[1])
-        names = ("DETECTION", "MACOS", "REQUIRED", "DEBUG", "RELEASE", "MATRIX")
 
-        def check(values, allowed):
-            result = subprocess.run(["bash", "-eu", "-c", script], env=dict(zip(names, values)))
-            self.assertEqual(result.returncode, 0 if allowed else 1, values)
+def job_names() -> list[str]:
+    return re.findall(r"^  ([a-z_]+):\n", text().split("\njobs:\n", 1)[1], re.MULTILINE)
 
-        for required, result in (("true", "success"), ("false", "skipped")):
-            valid = ["success", "success", required, result, result, result]
-            check(valid, True)
-            for index, original in enumerate(valid):
-                for replacement in ("failure", "abandoned", "cancelled", "skipped",
-                                    "success", "true", "false", ""):
-                    if replacement != original:
-                        invalid = valid.copy()
-                        invalid[index] = replacement
-                        check(invalid, False)
+
+def section(job: str) -> str:
+    jobs = "\n" + text().split("\njobs:\n", 1)[1]
+    body = jobs.split(f"\n  {job}:\n", 1)[1]
+    return re.split(r"\n  [a-z_]+:\n", body, maxsplit=1)[0]
+
+
+def plan_script() -> str:
+    return textwrap.dedent(section("plan").split("run: |\n", 1)[1])
+
+
+def targets() -> set[str]:
+    source = (ROOT / "tools/network/platforms.py").read_text(encoding="utf-8")
+    for node in ast.parse(source).body:
+        if isinstance(node, ast.Assign) and any(
+                isinstance(name, ast.Name) and name.id == "TARGETS" for name in node.targets):
+            return set(ast.literal_eval(node.value))
+    raise AssertionError("missing TARGETS")
+
+
+class LayoutTests(unittest.TestCase):
+    def test_one_workflow_reports_one_check(self):
+        self.assertEqual(sorted(path.name for path in WORKFLOWS.iterdir()), ["ci.yml"])
+
+    def test_one_macos_allocation_covers_every_apple_result(self):
+        workflow = text()
+        self.assertEqual(workflow.count("runs-on: macos-"), 1)
+        self.assertNotIn("runner: macos", workflow)
+        mac = section("macos")
+        self.assertIn("runs-on: macos-", mac)
+        for command in ("./tools/check.sh platform aarch64-apple-darwin --exercise\n",
+                        "./tools/check.sh platform aarch64-apple-ios\n",
+                        "./tools/check.sh platform aarch64-apple-ios-sim --exercise\n",
+                        "./tools/check.sh native\n", "./tools/check.sh native --release\n"):
+            self.assertIn(f"run: {command}", mac)
+        for action in ("check-core", "prepare-native"):
+            self.assertIn(f"uses: ./.github/actions/{action}\n", mac)
+        for name in MACOS_SECTIONS:
+            self.assertIn(f"      {name}: ${{{{ steps.{name}.outcome }}}}\n", mac)
+            self.assertEqual(mac.count(f"id: {name}\n"), 1)
+        # A failure must not hide the remaining sections of the one allocation.
+        # Skip only the checkout and the toolchain installation.
+        steps = mac.split("\n    steps:\n", 1)[1].split("\n      - ")[2:]
+        self.assertTrue(steps)
+        for step in steps:
+            self.assertIn("if: ${{ !cancelled()", step)
+
+    def test_every_platform_target_is_exercised(self):
+        linux = re.findall(r"- target: (\S+)\n", section("platforms"))
+        apple = re.findall(r"run: \./tools/check\.sh platform (\S+)", section("macos"))
+        self.assertEqual(len(linux + apple), len(set(linux + apple)))
+        self.assertEqual(set(linux + apple), targets())
+
+    def test_every_job_reports_to_the_gate(self):
+        names = job_names()
+        self.assertEqual(len(names), len(set(names)))
+        needs = re.search(r"\n    needs: \[([^\]]*)\]\n", section("result")).group(1)
+        listed = [name.strip() for name in needs.split(",")]
+        self.assertEqual(sorted(listed), sorted(set(names) - {"result"}))
+        self.assertEqual(sorted(listed), sorted(["plan", *JOBS]))
+
+    def test_the_gate_always_reads_every_result(self):
+        gate = section("result")
+        self.assertIn("    name: CI result\n", gate)
+        self.assertIn("    if: always()\n", gate)
+        self.assertIn("NEEDS: ${{ toJSON(needs) }}\n", gate)
+        self.assertIn("run: python3 -B tools/native/gate.py\n", gate)
+
+    def test_plan_outputs_are_the_gate_scopes(self):
+        outputs = section("plan").split("\n    outputs:\n", 1)[1].split("\n    steps:\n", 1)[0]
+        found = re.findall(r"^      ([a-z_]+): \$\{\{ steps\.scope\.outputs\.([a-z_]+) \}\}$",
+                           outputs, re.MULTILINE)
+        self.assertEqual([name for name, _ in found], list(SCOPES))
+        self.assertTrue(all(name == source for name, source in found))
+
+    def test_only_pull_requests_share_a_cancellable_group(self):
+        workflow = text()
+        self.assertIn("format('pr-{0}', github.event.pull_request.number) || github.run_id", workflow)
+        self.assertIn("  cancel-in-progress: true\n", workflow)
+
+
+class PlanTests(unittest.TestCase):
+    def run_plan(self, event: str, draft: str, base: str = "", diff: str = "",
+                 fetch: int = 0) -> dict[str, str]:
+        with tempfile.TemporaryDirectory() as directory:
+            folder = Path(directory)
+            git = folder / "git"
+            git.write_text(textwrap.dedent("""\
+                #!/bin/sh
+                case "$1" in
+                  fetch) exit "$FAKE_FETCH" ;;
+                  diff) printf '%s\\000' "$FAKE_DIFF" ;;
+                  *) exit 1 ;;
+                esac
+                """), encoding="utf-8")
+            git.chmod(git.stat().st_mode | stat.S_IXUSR)
+            output = folder / "output"
+            env = {"PATH": f"{folder}{os.pathsep}{os.environ['PATH']}", "BASE_SHA": base,
+                   "EVENT": event, "DRAFT": draft, "GITHUB_OUTPUT": str(output),
+                   "FAKE_DIFF": diff, "FAKE_FETCH": str(fetch)}
+            subprocess.run(["bash", "--noprofile", "--norc", "-eo", "pipefail", "-c", plan_script()],
+                           cwd=ROOT, env=env, check=True, capture_output=True)
+            return dict(line.split("=", 1) for line in output.read_text().splitlines())
+
+    def test_drafts_skip_macos_and_pull_requests_skip_macos_release(self):
+        cases = {
+            ("pull_request", "true"): ("false", "false"),
+            ("pull_request", "false"): ("true", "false"),
+            ("push", ""): ("true", "true"),
+            ("workflow_dispatch", ""): ("true", "true"),
+        }
+        for (event, draft), (macos, release) in cases.items():
+            with self.subTest(event=event, draft=draft):
+                plan = self.run_plan(event, draft)
+                self.assertEqual(plan, {"native": "true", "platform": "true",
+                                        "macos": macos, "macos_release": release})
+
+    def test_scopes_follow_the_complete_diff(self):
+        base = "1" * 40
+        for path, native, platform in (("tools/network/smoke.py", "false", "false"),
+                                       ("native/ito-lt-sys/cpp/abi.cpp", "true", "false"),
+                                       ("adapters/ito-credentials/src/lib.rs", "true", "true")):
+            with self.subTest(path=path):
+                plan = self.run_plan("pull_request", "false", base, path)
+                self.assertEqual((plan["native"], plan["platform"]), (native, platform))
+
+    def test_an_unavailable_base_runs_everything(self):
+        for base, fetch in (("", 0), ("0" * 40, 0), ("1" * 40, 1)):
+            with self.subTest(base=base, fetch=fetch):
+                plan = self.run_plan("pull_request", "false", base, "tools/network/smoke.py", fetch)
+                self.assertEqual((plan["native"], plan["platform"]), ("true", "true"))
+
+
+if __name__ == "__main__":
+    unittest.main()

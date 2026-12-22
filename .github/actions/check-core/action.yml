@@ -4,8 +4,9 @@ runs:
   using: composite
   steps:
     # Check the SQL itself even if a change also replaces its checksum.
+    # Manual runs have no base commit and never stand in for a merge check.
     - name: Reject changes to existing SQLite migrations
-      if: github.event_name == 'pull_request' || !github.event.created
+      if: github.event_name == 'pull_request' || (github.event_name == 'push' && !github.event.created)
       env:
         BASE_SHA: ${{ github.event.pull_request.base.sha || github.event.before }}
       shell: bash
