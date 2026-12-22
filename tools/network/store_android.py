@@ -57,6 +57,20 @@ def await_boot(adb):
     raise RuntimeError("disposable emulator failed to boot")
 
 
+def await_receipt(adb, role, marker):
+    deadline = time.monotonic() + 30
+    while (remaining := deadline - time.monotonic()) > 0:
+        probe = subprocess.run([*adb, "shell", "run-as", APP, "cat", "files/" + marker],
+                               timeout=min(10, remaining), capture_output=True)
+        # openFileOutput can create an empty file before the worker writes it.
+        if not probe.returncode and probe.stdout:
+            if probe.stdout != b"\x01":
+                raise RuntimeError("invalid receipt for " + role)
+            return
+        time.sleep(min(0.25, remaining))
+    raise RuntimeError("Android fixture failed at " + role)
+
+
 def exercise(adb, apk, name):
     await_boot(adb)
     avd = run(*adb, "emu", "avd", "name", capture_output=True, text=True)
@@ -64,17 +78,12 @@ def exercise(adb, apk, name):
         raise RuntimeError("refusing an unrelated emulator")
     run(*adb, "install", apk)
     for role, marker in (("provision", "ready"), ("verify", "verified")):
-        run(*adb, "shell", "am", "start", "-W", "-n", ACTIVITY, "--es", "role", role)
-        deadline = time.monotonic() + 30
-        while True:
-            probe = subprocess.run([*adb, "shell", "run-as", APP, "test", "-s", "files/" + marker],
-                                   timeout=10, capture_output=True)
-            if not probe.returncode:
-                break
-            if time.monotonic() > deadline:
-                raise RuntimeError("Android fixture failed at " + role)
-            time.sleep(0.25)
-        run(*adb, "shell", "am", "force-stop", APP)
+        try:
+            run(*adb, "shell", "am", "start", "-W", "-n", ACTIVITY, "--es", "role", role)
+            await_receipt(adb, role, marker)
+        finally:
+            run(*adb, "shell", "am", "force-stop", APP)
+        print("PASS: Android Keystore " + role, flush=True)
 
 
 def check():

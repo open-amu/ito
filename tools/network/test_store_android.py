@@ -21,6 +21,8 @@ class AndroidStoreTests(unittest.TestCase):
                 return subprocess.CompletedProcess(command, 0, value)
             if "emu" in command:
                 return subprocess.CompletedProcess(command, 0, "fresh\nOK\n")
+            if "run-as" in command:
+                return subprocess.CompletedProcess(command, 0, b"\x01")
             if "install" in command or "am" in command:
                 operations.append(command[-1])
             return subprocess.CompletedProcess(command, 0, b"")
@@ -29,6 +31,32 @@ class AndroidStoreTests(unittest.TestCase):
             store_android.exercise(["adb"], "fixture.apk", "fresh")
         self.assertEqual(operations, ["fixture.apk", "provision", store_android.APP,
                                       "verify", store_android.APP])
+
+    def test_a_malformed_receipt_stops_the_app_without_replaying_provisioning(self):
+        for receipt in (b"1", b"\x00", b"\x01\x01"):
+            operations = []
+
+            def adb(command, **_):
+                if "emu" in command:
+                    return subprocess.CompletedProcess(command, 0, "fresh\nOK\n")
+                if "am" in command:
+                    operations.append(command[command.index("am") + 1])
+                return subprocess.CompletedProcess(command, 0, receipt)
+
+            with (self.subTest(receipt=receipt), patch.object(store_android, "await_boot"),
+                  patch.object(subprocess, "run", side_effect=adb)):
+                with self.assertRaisesRegex(RuntimeError, "invalid receipt.*provision"):
+                    store_android.exercise(["adb"], "fixture.apk", "fresh")
+                self.assertEqual(operations, ["start", "force-stop"])
+
+    def test_a_missing_or_empty_marker_can_finish_without_another_activity_start(self):
+        command = ["adb", "shell", "run-as", store_android.APP, "cat", "files/verified"]
+        replies = [subprocess.CompletedProcess(command, code, data)
+                   for code, data in [(1, b""), (0, b""), (0, b"\x01")]]
+        with (patch.object(subprocess, "run", side_effect=replies) as adb,
+              patch.object(store_android.time, "sleep")):
+            store_android.await_receipt(["adb"], "verify", "verified")
+        self.assertEqual([call.args[0] for call in adb.call_args_list], [command] * 3)
 
     def test_an_unrelated_instance_never_receives_the_application(self):
         for name in ("other\nOK\n", ""):
