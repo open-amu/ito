@@ -9,6 +9,8 @@
 #include <libtorrent/add_torrent_params.hpp>
 #include <libtorrent/torrent.hpp>
 #include <libtorrent/torrent_status.hpp>
+#include <chrono>
+#include <string>
 
 namespace contract::torrent::rotation {
 using namespace ito::native::torrent::tracker;
@@ -35,22 +37,53 @@ inline void only_idle_entries_rotate_and_a_large_offer_retains_a_prefix()
     auto const live = std::set{endpoint(old[0]), endpoint(old[2])};
     ito_lt_endpoint const overlap[]{old[0], old[1], fresh[0], fresh[0]};
     verify(roster.append(4, overlap, 4, live) == ITO_LT_OK
-           && roster.origin(endpoint(old[0])) == 4 && !roster.origin(endpoint(old[1]))
-           && roster.origin(endpoint(old[3])) == 8 && roster.origin(endpoint(fresh[0])) == 4,
-           "duplicate displaced a second peer or did not promote the live source");
+           && roster.origin(endpoint(old[0])) == 4 && roster.origin(endpoint(old[1])) == 4
+           && roster.origin(endpoint(old[2])) == 8 && !roster.origin(endpoint(old[3]))
+           && roster.origin(endpoint(old[4])) == 8 && roster.origin(endpoint(fresh[0])) == 4,
+           "rotation did not retire exactly the oldest unreported idle peer");
     fresh[maximum - 1].port = 1;
     verify(roster.append(16, fresh, maximum, live) == ITO_LT_INVALID
-           && roster.origin(endpoint(old[3])) == 8 && !roster.origin(endpoint(fresh[1])),
+           && roster.origin(endpoint(old[1])) == 4 && !roster.origin(endpoint(fresh[1])),
            "invalid tail displaced a previously admitted endpoint");
     fresh[maximum - 1].port = 1024 + maximum - 1;
     verify(roster.append(16, fresh, maximum, live) == ITO_LT_OK
            && roster.origin(endpoint(old[0])) == 4 && roster.origin(endpoint(old[2])) == 8
-           && !roster.origin(endpoint(old[3])) && roster.origin(endpoint(fresh[1])) == 16
+           && !roster.origin(endpoint(fresh[0])) && roster.origin(endpoint(fresh[1])) == 16
            && roster.origin(endpoint(fresh[maximum - 2])) == 16
            && !roster.origin(endpoint(fresh[maximum - 1])), "active slots not protected");
     verify(roster.append(2, old, maximum, live) == ITO_LT_OK
            && roster.origin(endpoint(old[0])) == 4 && roster.origin(endpoint(old[2])) == 2,
            "stronger source was downgraded");
+}
+
+inline void repeated_idle_peers_yield_in_admission_order_when_other_slots_run_out()
+{
+    Roster roster;
+    ito_lt_endpoint old[maximum]{};
+    std::set<lt::tcp::endpoint> live;
+    for (uint32_t i = 0; i < maximum; ++i) {
+        old[i] = wire_v4(0x0b000001, 1024 + i);
+        if (i >= 4) live.insert(endpoint(old[i]));
+    }
+    verify(roster.append(8, old, maximum) == ITO_LT_OK, "initial roster");
+
+    // Only old[3] is both idle and absent. Two more slots must come from
+    // repeated peers, regardless of their order in this response.
+    ito_lt_endpoint const batch[]{old[2], old[0], old[1], old[4],
+        wire_v4(0x0c000001, 1024), wire_v4(0x0c000001, 1025), wire_v4(0x0c000001, 1026)};
+    verify(roster.append(4, batch, 7, live) == ITO_LT_OK
+           && !roster.origin(endpoint(old[3])) && !roster.origin(endpoint(old[0]))
+           && !roster.origin(endpoint(old[1])) && roster.origin(endpoint(old[2])) == 4
+           && roster.origin(endpoint(old[4])) == 4, "repeated offers defeated idle rotation");
+    for (auto i : {4, 5, 6})
+        verify(roster.origin(endpoint(batch[i])) == 4, "repeated peer starved a newcomer");
+
+    // Protection expires with the offer. A promoted source keeps its
+    // original position even after previously live peers become idle.
+    auto const next = wire_v4(0x0c000001, 1027);
+    verify(roster.append(16, &next, 1) == ITO_LT_OK && !roster.origin(endpoint(old[2]))
+           && roster.origin(endpoint(old[4])) == 4 && roster.origin(endpoint(next)) == 16,
+           "repeat offer changed admission order");
 }
 
 inline void evicted_pair_leaves_the_retry_cache_even_when_both_filters_still_match(bool ipv6)
@@ -74,19 +107,28 @@ inline void evicted_pair_leaves_the_retry_cache_even_when_both_filters_still_mat
     auto const ip = lt::make_address(ipv6 ? "2001:4860::a" : "11.0.0.1");
     ito_lt_endpoint batch[maximum]{};
     for (uint32_t i = 0; i < maximum; ++i) batch[i] = ito::native::network::encode(ip, 4000 + i);
-    batch[2] = wire_v4(0x0c000001, 4000);
-    auto const victim = endpoint(batch[0]);
+    batch[2] = wire_v4(0x0c000001, 4001);
+    auto const retained = endpoint(batch[0]);
+    auto const victim = endpoint(batch[1]);
     verify(roster.update(backend, handle, pex, 1, batch, maximum) == ITO_LT_OK, "initial roster");
     roster.connect(handle);
     verify(handle.status({}).list_peers == int(maximum) && pex.authorized(victim),
            "missing initial retries");
-    auto const newcomer = wire_v4(0x0c000001, 5000);
-    verify(roster.update(backend, handle, pex, 8, &newcomer, 1) == ITO_LT_OK,
+    auto const ticket = pex.ticket(retained);
+    auto const now = Pex::Clock::time_point{};
+    std::string const frame = "d5:added0:e";
+    verify(pex.receive(ticket, retained, frame, now), "missing initial PEX grant");
+    ito_lt_endpoint const refresh[]{batch[0], wire_v4(0x0c000001, 5000)};
+    verify(roster.update(backend, handle, pex, 8, refresh, 2) == ITO_LT_OK,
            "admission at capacity");
     roster.connect(handle);
     verify(handle.status({}).list_peers == int(maximum)
-           && !pex.authorized(victim) && pex.authorized(endpoint(newcomer)),
+           && !pex.authorized(victim) && pex.authorized(endpoint(refresh[1])),
            "retired candidate retained a retry or PEX grant");
+    verify(pex.ticket(retained) == ticket && roster.origin(retained) == 1
+           && !pex.receive(ticket, retained, frame, now + std::chrono::milliseconds(59999))
+           && pex.receive(ticket, retained, frame, now + std::chrono::minutes(1)),
+           "refresh changed the stronger source, PEX ticket or cooldown");
     std::packaged_task<bool()> forgotten([&] {
         auto const range = handle.native_handle()->find_peers(victim.address());
         return std::none_of(range.first, range.second, [&](auto const* peer) {

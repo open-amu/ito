@@ -7,6 +7,7 @@
 #include <libtorrent/aux_/session_impl.hpp>
 #include <libtorrent/peer_connection.hpp>
 #include <libtorrent/torrent.hpp>
+#include <bitset>
 #include <future>
 
 namespace ito::native::torrent::tracker {
@@ -46,18 +47,27 @@ uint32_t Roster::append(uint32_t source, ito_lt_endpoint const* peers, uint32_t 
         if (batch.insert(peer).second && !origin(peer)) incoming.push_back(peer);
     }
 
-    // Only evict old, disconnected candidates. A repeated dead subset
-    // must not starve the new tail of a full response. Retained peers keep
-    // their strongest origin in this grant (HTTPS, HTTP, UDP, DHT, PEX).
-    auto const rank = [](uint32_t bit) { return bit == 4 ? 0u : bit; };
+    // Prefer idle peers absent from this offer. A repeat buys one round
+    // of preference only: it cannot pin a dead peer or reset its age.
     auto needed = incoming.size() + entries_.size();
+    std::bitset<maximum> retired;
+    for (bool reported : {false, true}) {
+        for (std::size_t i = 0; needed > maximum && i < entries_.size(); ++i) {
+            auto const& peer = entries_[i].peer;
+            if (live.count(peer) || bool(batch.count(peer)) != reported) continue;
+            retired.set(i);
+            --needed;
+        }
+    }
+
+    // Preserve admission order and the strongest origin of each survivor
+    // in this grant (HTTPS, HTTP, UDP, DHT, PEX).
+    auto const rank = [](uint32_t bit) { return bit == 4 ? 0u : bit; };
     std::vector<Entry> retained;
     retained.reserve(std::min<std::size_t>(needed, maximum));
-    for (auto const& entry : entries_) {
-        if (needed > maximum && !live.count(entry.peer)) {
-            --needed;
-            continue;
-        }
+    for (std::size_t i = 0; i < entries_.size(); ++i) {
+        if (retired.test(i)) continue;
+        auto const& entry = entries_[i];
         auto const promote = batch.count(entry.peer) && rank(source) < rank(entry.origin);
         retained.push_back({entry.peer, promote ? source : entry.origin});
     }
