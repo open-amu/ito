@@ -12,6 +12,8 @@ mod displaced;
 mod identity;
 #[path = "files/leases.rs"]
 mod leases;
+#[path = "files/sources.rs"]
+mod sources;
 
 use ito_contracts::{Client, Database, Host, Offline, Totals, managed::targets};
 use ito_domain::{Binding, BindingId, CreateAttempt, Download, Session};

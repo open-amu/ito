@@ -1,0 +1,95 @@
+//! Termination during sealing must leave the same request usable. Once
+//! accepted, the exact opaque bytes must survive without the original host.
+
+use super::*;
+use ito_ports::sources::{SourceKind, SourceStore};
+
+fn envelopes(db: &Database) -> Vec<Vec<u8>> {
+    db.reader()
+        .prepare("SELECT ciphertext FROM network_sources ORDER BY ordinal")
+        .expect("opaque records")
+        .query_map([], |row| row.get(0))
+        .expect("read")
+        .collect::<Result<_, _>>()
+        .expect("envelopes")
+}
+
+#[test]
+fn a_kill_inside_the_keychain_allows_retry_and_a_kill_after_commit_preserves_every_envelope() {
+    let db = Database::temporary();
+    let host = db.create();
+    let client = host.client(1);
+    let request = client.create(10, 20, 30);
+    let path = db.path().canonicalize().expect("database");
+    let root_path = path.with_extension("files");
+    fs::create_dir(&root_path).expect("private root");
+    host.close();
+
+    let begin = || {
+        let mut child = Peer::start("source-admission", &path);
+        let auth = format!(
+            "{} {}",
+            client.scope.authorization.get(),
+            client.window.serial
+        );
+        assert_eq!(child.request(&auth), "sealing");
+        child
+    };
+    begin().crash();
+    let interrupted = db.reopen();
+    assert_eq!(db.totals(), Totals::default());
+    assert!(envelopes(&db).is_empty());
+    assert_eq!(
+        interrupted
+            .service
+            .receipt(client.scope, request.command.id()),
+        Ok(None)
+    );
+    interrupted.close();
+
+    let mut child = begin();
+    assert_eq!(child.request("commit"), "committed");
+    let saved = envelopes(&db);
+    let tag: Vec<u8> = db
+        .reader()
+        .query_row("SELECT tag FROM network_source_sets", [], |row| row.get(0))
+        .expect("source tag");
+    assert_eq!(saved.len(), 2);
+    assert_ne!(saved[0], saved[1]);
+    child.crash();
+
+    let reopened = db.reopen();
+    let receipt = reopened
+        .service
+        .receipt(client.scope, request.command.id())
+        .expect("authorized")
+        .expect("durable receipt");
+    let sealed = reopened
+        .store
+        .load_sources(client.scope, receipt.task)
+        .expect("authorized")
+        .expect("durable sources");
+    assert_eq!(sealed.binding().task, receipt.task);
+    assert_eq!(
+        sealed.binding().source,
+        reopened
+            .snapshot(client.scope, receipt.task)
+            .download()
+            .source
+    );
+    assert!(sealed.tag().as_slice() == tag);
+    assert_eq!(sealed.entries().len(), saved.len());
+    assert_eq!(sealed.entries()[0].kind(), SourceKind::Tracker);
+    assert_eq!(sealed.entries()[1].kind(), SourceKind::ExplicitPeer);
+    for (entry, original) in sealed.entries().iter().zip(saved) {
+        assert!(entry.ciphertext() == original);
+    }
+    let root = Root::register(&root_path, reopened.history.profile).expect("held root");
+    assert_eq!(
+        reopened.files(&root).create(request, &managed::targets()),
+        Err(ServiceError::Storage(StoreFailure::RequestConflict))
+    );
+    assert_eq!(db.totals(), Totals::created(1));
+    root.close();
+    reopened.close();
+}

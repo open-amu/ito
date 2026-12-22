@@ -6,6 +6,7 @@ mod database;
 mod delivery;
 pub mod fake;
 mod observation;
+pub mod sources;
 
 pub use client::Client;
 pub use database::{Database, Host};

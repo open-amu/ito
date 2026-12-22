@@ -1,23 +1,25 @@
 //! File ownership spans native handles and durable claims. No file access
 //! runs inside a database transaction, even while releasing a removed task.
 
+mod creation;
 mod reader;
+mod sources;
+pub use sources::{SourceAdmissionError, Sources};
 mod selection;
 pub(crate) use selection::{LAYOUT_SLOT_BYTES, selection_bytes};
 
 use ito_domain::{DomainError, Session, TaskId};
-use ito_engine::{PlanError, plan_create};
+use ito_engine::PlanError;
 use ito_ports::{
-    acceptance::{Admission, Assignment, Command, Receipt, Request},
     clock::Clock,
     files::{
         Artifact, DrainLease, FileRoot, FileStore, MAX_KEY_BYTES, MAX_PATH_BYTES, MAX_TARGETS,
-        Manifest, Target,
+        Manifest,
     },
     store::{CommitPlan, History, StoreFailure},
 };
 
-use crate::{ServiceError, WorkerError, delivery::snapshot, scheduler::Scheduler};
+use crate::{WorkerError, delivery::snapshot, scheduler::Scheduler};
 pub use reader::ReadLease;
 
 // The group count is immutable. Charge for both paths at their longest
@@ -90,55 +92,6 @@ impl<'a, S: FileStore, F: FileRoot> Files<'a, S, F> {
             task,
             selection,
         ))
-    }
-
-    /// Authenticate before preparing files. The original ordered target list
-    /// forms part of the replay key. A failed commit never authorizes use of
-    /// the prepared directory. Resolve an unknown outcome by receipt lookup.
-    pub fn create(&self, request: Request, targets: &[Target]) -> Result<Receipt, ServiceError> {
-        let Command::Create(command) = request.command else {
-            return Err(StoreFailure::InvalidPlan.into());
-        };
-        if request.scope.history() != self.history || self.root.profile() != self.history.profile {
-            return Err(StoreFailure::Unauthorized.into());
-        }
-        let bytes = group_bytes(targets.len())?;
-        for entry in targets {
-            entry.check()?;
-        }
-        let _permit = self.scheduler.request(
-            &request,
-            bytes.checked_mul(2).ok_or(StoreFailure::OutOfRange)?,
-        )?;
-        let _admission = self.scheduler.begin_admission()?;
-        self.root.check_targets(targets)?;
-        let root = self.root.identity()?;
-        let admission = self.store.prepare_files(request, root, targets.to_vec())?;
-        let plan = match admission {
-            Admission::Replay(receipt) => return Ok(receipt),
-            Admission::Occupied(output) if output == command.download.output => {
-                return Err(PlanError::OutputOccupied.into());
-            }
-            Admission::Create {
-                task,
-                execution,
-                claim,
-            } => {
-                let assignment = Assignment {
-                    task,
-                    execution,
-                    session: self.session,
-                };
-                plan_create(command, assignment, None, claim)?
-            }
-            _ => return Err(StoreFailure::InvalidPlan.into()),
-        };
-        let manifest = self.root.prepare(targets)?;
-        manifest.check()?;
-        if manifest.root != root || manifest.artifacts.iter().map(|a| &a.target).ne(targets) {
-            return Err(StoreFailure::InvalidPlan.into());
-        }
-        Ok(self.store.commit_files(request, plan, manifest)?)
     }
 
     /// Release one removed execution without deleting its files. One profile
