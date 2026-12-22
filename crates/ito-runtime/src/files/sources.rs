@@ -81,9 +81,12 @@ impl<S: SourceStore, F: FileRoot> Sources<'_, S, F> {
             )
             .ok_or(StoreFailure::OutOfRange)?;
         files.with_targets(request, targets, extra, |command, root| {
-            let admission = files
-                .store
-                .prepare_sourced_files(request, root, targets.to_vec())?;
+            let prepare = || {
+                files
+                    .store
+                    .prepare_sourced_files(request, root, targets.to_vec())
+            };
+            let admission = prepare()?;
             let binding = |task| SourceBinding {
                 profile: files.history.profile,
                 task,
@@ -92,7 +95,7 @@ impl<S: SourceStore, F: FileRoot> Sources<'_, S, F> {
             if let Admission::Replay(receipt) = admission {
                 let owner = binding(receipt.task);
                 let tag = vault.tag(owner, sources)?;
-                return self.replay(request.scope, receipt, sources, owner, &tag);
+                return self.replay(request.scope, receipt, sources, owner, tag);
             }
             let plan = files.plan(command, admission)?;
             let owner = binding(plan.next().execution().task);
@@ -112,20 +115,33 @@ impl<S: SourceStore, F: FileRoot> Sources<'_, S, F> {
             // A keychain prompt can outlive the grant or a competing create.
             // Resolve both before allocating any directory. Commit still
             // rechecks the reservation and claim after filesystem access.
-            let current = files
-                .store
-                .prepare_sourced_files(request, root, targets.to_vec())?;
+            let current = prepare()?;
             if let Admission::Replay(receipt) = current {
                 drop(sealed);
-                return self.replay(request.scope, receipt, sources, owner, &tag);
+                return self.replay(request.scope, receipt, sources, owner, tag);
             }
             if files.plan(command, current)? != plan {
                 return Err(StoreFailure::StalePlan.into());
             }
             let manifest = files.prepare_manifest(targets, root)?;
-            Ok(files
+            match files
                 .store
-                .commit_sourced_files(request, plan, manifest, sealed)?)
+                .commit_sourced_files(request, plan, manifest, sealed)
+            {
+                Ok(receipt) => Ok(receipt),
+                Err(StoreFailure::RequestConflict) => {
+                    // Another copy can win under a new reservation while the
+                    // root prepares its group. Recheck the original command,
+                    // root and targets once. Never retry a write here.
+                    if let Admission::Replay(receipt) = prepare()?
+                        && receipt.task != owner.task
+                    {
+                        return self.replay(request.scope, receipt, sources, owner, tag);
+                    }
+                    Err(StoreFailure::RequestConflict.into())
+                }
+                Err(error) => Err(error.into()),
+            }
         })
     }
 
@@ -134,12 +150,20 @@ impl<S: SourceStore, F: FileRoot> Sources<'_, S, F> {
         scope: Scope,
         receipt: Receipt,
         sources: &SourceList,
-        owner: SourceBinding,
-        tag: &[u8; 32],
+        reserved: SourceBinding,
+        tag: [u8; 32],
     ) -> Result<Receipt, SourceAdmissionError> {
-        if receipt.task != owner.task {
-            return Err(StoreFailure::RequestConflict.into());
-        }
+        // An intervening claim retires all reservations for its output.
+        // A matching receipt can therefore own a different task ID.
+        let owner = SourceBinding {
+            task: receipt.task,
+            ..reserved
+        };
+        let tag = if owner == reserved {
+            tag
+        } else {
+            self.vault.tag(owner, sources)?
+        };
         let roles: Vec<_> = sources
             .entries()
             .iter()
@@ -147,7 +171,7 @@ impl<S: SourceStore, F: FileRoot> Sources<'_, S, F> {
             .collect();
         self.files
             .store
-            .verify_source_replay(scope, owner, tag, &roles)?;
+            .verify_source_replay(scope, owner, &tag, &roles)?;
         Ok(receipt)
     }
 }

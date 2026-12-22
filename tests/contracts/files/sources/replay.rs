@@ -2,8 +2,14 @@
 //! group. Randomized seals cannot become part of the command fingerprint.
 
 use super::*;
+use ito_ports::{
+    files::{FileIdentity, Target},
+    store::ProfileId,
+};
+use ito_runtime::{Files, SystemClock};
 use std::{
     sync::{
+        Arc,
         atomic::{AtomicBool, Ordering},
         mpsc::sync_channel,
     },
@@ -80,17 +86,37 @@ fn replay_matches_original_values_tiers_order_and_attachment_mode_without_reseal
 
 #[test]
 fn concurrently_sealed_copies_recheck_the_tag_before_returning_the_winning_receipt() {
-    for same in [true, false] {
+    race(Race::SharedReservation);
+}
+
+#[test]
+fn a_reservation_replaced_during_sealing_replays_only_the_winning_sources() {
+    race(Race::ReplacedDuringSeal);
+}
+
+#[test]
+fn a_reservation_replaced_after_preflight_replays_only_the_winning_sources() {
+    race(Race::ReplacedDuringPrepare);
+}
+
+#[derive(Clone, Copy)]
+enum Race {
+    SharedReservation,
+    ReplacedDuringSeal,
+    ReplacedDuringPrepare,
+}
+
+fn race(timing: Race) {
+    for same in [false, true] {
         let (db, host, client, dir, root) = setup();
-        // Both calls reserve the same identity and obtain fresh envelopes.
-        // Force the second call to commit while the first waits for its key.
+        // Force the second copy to commit while the first is outside SQLite.
         let (pause, paused) = sync_channel(1);
         let (resume, resumed) = sync_channel(1);
         let first = AtomicBool::new(true);
         let resumed = Mutex::new(resumed);
         let timeout = Duration::from_secs(15);
-        let vault = Vault::with_gate(move |step| {
-            if step == Step::Seal(1) && first.swap(false, Ordering::SeqCst) {
+        let wait = Arc::new(move || {
+            if first.swap(false, Ordering::SeqCst) {
                 pause.send(()).expect("interleave");
                 resumed
                     .lock()
@@ -98,22 +124,54 @@ fn concurrently_sealed_copies_recheck_the_tag_before_returning_the_winning_recei
                     .recv_timeout(timeout)
                     .expect("winner");
             }
+        });
+        let seal = Arc::clone(&wait);
+        let vault = Vault::with_gate(move |step| {
+            if step == Step::Seal(1) && !matches!(timing, Race::ReplacedDuringPrepare) {
+                seal();
+            }
             Ok(())
         });
+        let interrupted = PreparedRoot {
+            root: &root,
+            wait: &|| {
+                assert!(matches!(timing, Race::ReplacedDuringPrepare));
+                wait();
+            },
+        };
+        let files = Files::new(
+            host.store.as_ref(),
+            host.history,
+            &interrupted,
+            host.session,
+            &host.scheduler,
+            &SystemClock,
+        );
         let accepted = trackers(PRIMARY, FALLBACK, 1);
         let delayed = trackers(PRIMARY, FALLBACK, u16::from(same));
-        let run = |list: &SourceList| {
-            host.files(&root)
-                .sources(&vault)
-                .create(client.create(1, 2, 3), &targets(), list)
-        };
+        let request = client.create(1, 2, 3);
         let (early, late) = thread::scope(|scope| {
-            let pending = scope.spawn(|| run(&delayed));
-            paused.recv_timeout(timeout).expect("delayed keychain");
-            let result = run(&accepted);
+            let pending =
+                scope.spawn(|| files.sources(&vault).create(request, &targets(), &delayed));
+            paused.recv_timeout(timeout).expect("delayed admission");
+            let winner = host.files(&root);
+            if !matches!(timing, Race::SharedReservation) {
+                // Winning the same output retires the delayed reservation.
+                // Release lets a duplicate request win under a new task ID.
+                let other = winner
+                    .create(client.create(3, 4, 3), &targets())
+                    .expect("intervening claim");
+                remove(&host, client, other);
+                assert_eq!(winner.release(other.task), Ok(true));
+            }
+            let result = winner
+                .sources(&vault)
+                .create(request, &targets(), &accepted);
             let groups = fs::read_dir(dir.path()).expect("winning group").count();
+            let durable = (db.totals(), counts(&db));
             resume.send(()).expect("resume");
             let late = pending.join().expect("late commit");
+            assert_eq!((db.totals(), counts(&db)), durable);
             assert_eq!(
                 fs::read_dir(dir.path()).expect("same group").count(),
                 groups
@@ -127,9 +185,51 @@ fn concurrently_sealed_copies_recheck_the_tag_before_returning_the_winning_recei
         };
         assert_eq!(late, expected);
         assert_eq!(vault.issued(), 4);
-        assert_eq!(db.totals(), Totals::created(1));
+        if matches!(timing, Race::SharedReservation) {
+            assert_eq!(db.totals(), Totals::created(1));
+            assert_eq!(counts(&db), (1, 2, 2));
+        } else {
+            assert_eq!(db.totals().claims, 1);
+            assert_eq!(counts(&db), (2, 4, 2));
+        }
         assert_eq!(source_counts(&db), (1, 2));
-        assert_eq!(counts(&db), (1, 2, 2));
         vault.verify(&load(&host, client, early.task), &accepted);
+    }
+}
+
+// Interrupt only after preparing the real group and before the acceptance
+// transaction. A late replay must never register this losing manifest.
+struct PreparedRoot<'a> {
+    root: &'a Root,
+    wait: &'a (dyn Fn() + Sync),
+}
+
+impl FileRoot for PreparedRoot<'_> {
+    type WriteHandle = WriteHandle;
+    type Reader = ito_fs::Reader;
+    type Drain = ito_fs::Drain;
+
+    fn profile(&self) -> ProfileId {
+        self.root.profile()
+    }
+    fn identity(&self) -> Result<FileIdentity, StoreFailure> {
+        self.root.identity()
+    }
+    fn check_targets(&self, targets: &[Target]) -> Result<(), StoreFailure> {
+        self.root.check_targets(targets)
+    }
+    fn prepare(&self, targets: &[Target]) -> Result<Manifest, StoreFailure> {
+        let group = self.root.prepare(targets)?;
+        (self.wait)();
+        Ok(group)
+    }
+    fn write_handle(&self, manifest: &Manifest) -> Result<WriteHandle, StoreFailure> {
+        self.root.write_handle(manifest)
+    }
+    fn reader(&self, manifest: &Manifest, index: usize) -> Result<Self::Reader, StoreFailure> {
+        self.root.reader(manifest, index)
+    }
+    fn drain(&self, manifest: &Manifest) -> Result<Self::Drain, StoreFailure> {
+        self.root.drain(manifest)
     }
 }
