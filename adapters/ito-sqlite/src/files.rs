@@ -2,6 +2,7 @@
 //! set of physical claims can authorize dispatch, reading or transfer.
 
 mod manifest;
+mod replay;
 
 use ito_domain::{ExecutionId, TaskId};
 use ito_ports::{
@@ -16,6 +17,7 @@ use rusqlite::{Connection, OptionalExtension};
 
 use crate::{SqliteStore, StoreError, authority, commit, projection, sources::SourceMode};
 pub(crate) use manifest::{check_count, check_held, insert, load};
+pub(crate) use replay::check_replay;
 
 pub(crate) fn managed(db: &Connection, execution: ExecutionId) -> crate::Result<bool> {
     Ok(db.query_row(
@@ -23,30 +25,6 @@ pub(crate) fn managed(db: &Connection, execution: ExecutionId) -> crate::Result<
         [execution.get()],
         |r| r.get(0),
     )?)
-}
-
-pub(crate) fn check_replay<'a>(
-    db: &Connection,
-    task: TaskId,
-    root: Option<FileIdentity>,
-    targets: impl Iterator<Item = &'a Target>,
-) -> crate::Result<()> {
-    let current = projection::task(db, task)?.ok_or(StoreError::Corrupt)?;
-    let stored = manifest::load(db, current.execution().id)?;
-    match (stored, root) {
-        (None, None) => Ok(()),
-        (Some(manifest), Some(root))
-            if manifest.root == root
-                && manifest
-                    .artifacts
-                    .iter()
-                    .map(|file| &file.target)
-                    .eq(targets) =>
-        {
-            Ok(())
-        }
-        _ => Err(StoreError::RequestConflict),
-    }
 }
 
 impl SqliteStore {

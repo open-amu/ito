@@ -17,7 +17,7 @@ fn encode(kind: FileKind) -> &'static str {
     }
 }
 
-fn decode(kind: &str) -> Result<FileKind> {
+pub(super) fn decode(kind: &str) -> Result<FileKind> {
     match kind {
         "payload" => Ok(FileKind::Payload),
         "boundary" => Ok(FileKind::Boundary),
@@ -63,7 +63,7 @@ pub(crate) fn insert(db: &Connection, execution: ExecutionId, manifest: &Manifes
     check_held(db, execution, manifest)
 }
 
-fn token(bytes: [u8; 16]) -> Result<FileIdentity> {
+pub(super) fn token(bytes: [u8; 16]) -> Result<FileIdentity> {
     FileIdentity::new(u128::from_be_bytes(bytes)).ok_or(StoreError::Corrupt)
 }
 

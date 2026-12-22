@@ -1,6 +1,7 @@
 //! An attachment is permanent at first managed acceptance. File and bare
 //! replay paths must never return its receipt for an incomplete request.
 
+mod replay;
 mod seal;
 
 use super::*;

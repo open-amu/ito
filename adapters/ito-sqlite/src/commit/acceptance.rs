@@ -105,14 +105,12 @@ fn commit(
             match input {
                 Input::Create(group) => {
                     let manifest = group.as_ref().map(|files| files.manifest);
-                    let targets = manifest
-                        .into_iter()
-                        .flat_map(|group| group.artifacts.iter().map(|file| &file.target));
+                    let artifacts = manifest.map_or(&[][..], |group| group.artifacts.as_slice());
                     files::check_replay(
                         db,
                         receipt.task,
                         manifest.map(|group| group.root),
-                        targets,
+                        artifacts.iter().map(|file| &file.target),
                     )?;
                     sources::check_replay(db, receipt.task, group.and_then(|files| files.sources))?;
                 }
