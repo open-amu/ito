@@ -22,10 +22,14 @@ pub enum SourcePrivacy {
 }
 
 impl SourcePrivacy {
+    fn allows_public_discovery(self) -> bool {
+        matches!(self, Self::Public | Self::DeclaredPublic)
+    }
+
     fn permits(self, feature: NetworkCapability) -> bool {
         use NetworkCapability::*;
         match feature {
-            Dht => matches!(self, Self::Public | Self::DeclaredPublic),
+            Dht => self.allows_public_discovery(),
             Listen => matches!(self, Self::Public | Self::Private),
             Pex | LocalDiscovery | WebSeed => self == Self::Public,
             OutboundTcp | Utp | PortMapping | HttpTracker | UdpTracker | HttpsTracker
@@ -88,6 +92,7 @@ impl NetworkContext {
 #[derive(Clone, Debug, Eq, PartialEq)]
 pub struct EffectiveNetwork {
     network_version: NetworkVersion,
+    privacy: SourcePrivacy,
     limits: Option<NetworkLimits>,
     denials: [Option<NetworkDenial>; NetworkCapability::ALL.len()],
 }
@@ -111,6 +116,7 @@ impl NetworkPolicy {
 
         let mut decision = EffectiveNetwork {
             network_version: self.network_version(),
+            privacy: context.privacy,
             limits: self.settings().limits().map(NetworkLimits::for_session),
             denials: [Some(NotRequested); NetworkCapability::ALL.len()],
         };
@@ -138,6 +144,23 @@ impl EffectiveNetwork {
     /// One deterministic reason per excluded feature, or none if eligible.
     pub fn denial(&self, feature: NetworkCapability) -> Option<NetworkDenial> {
         self.denials[feature.slot()]
+    }
+
+    /// Explicit peers, including magnet `x.pe`, need public evidence and
+    /// an authorized outbound peer transport. They share the DHT privacy
+    /// threshold without requiring DHT itself. Validate each address separately.
+    pub fn explicit_peer_denial(&self) -> Option<NetworkDenial> {
+        use NetworkCapability::{OutboundTcp, Utp};
+        use NetworkDenial::{NotRequested, Privacy, RequiresPeerTransport};
+
+        if !self.privacy.allows_public_discovery() {
+            return Some(Privacy);
+        }
+        match (self.denial(OutboundTcp), self.denial(Utp)) {
+            (None, _) | (_, None) => None,
+            (Some(NotRequested), Some(NotRequested)) => Some(RequiresPeerTransport),
+            (Some(NotRequested), Some(reason)) | (Some(reason), _) => Some(reason),
+        }
     }
 
     fn capabilities(&self) -> NetworkCapabilities {

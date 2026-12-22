@@ -77,6 +77,9 @@ impl NetworkCapabilities {
             {
                 Some(ProxyRestriction)
             }
+            // A mandatory proxy routes TCP or web seeds, and cannot
+            // reserve a session budget when neither survives.
+            Proxy if !peer_transport && !self.contains(WebSeed) => Some(RequiresPeerTransport),
             LocalDiscovery if !self.contains(LocalNetwork) => Some(RequiresLocalNetwork),
             Utp | PortMapping | Ipv6 | LocalDiscovery if !listener => Some(RequiresListen),
             HttpTracker | UdpTracker | HttpsTracker | Dht | Pex | PeerEncryption

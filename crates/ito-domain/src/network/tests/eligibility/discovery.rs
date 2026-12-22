@@ -64,7 +64,8 @@ fn a_listener_lost_to_privacy_or_proxy_restrictions_cannot_support_discovery() {
     assert_eq!(proxied.denial(LocalNetwork), Some(ProxyRestriction));
     assert_eq!(proxied.denial(HttpsTracker), Some(RequiresPeerTransport));
     assert_eq!(proxied.denial(Pex), Some(RequiresPeerTransport));
-    assert_eq!(proxied.settings(), settings([Proxy].into()));
+    assert_eq!(proxied.settings(), NetworkSettings::CLOSED);
+    assert_eq!(proxied.denial(Proxy), Some(RequiresPeerTransport));
 }
 
 #[test]

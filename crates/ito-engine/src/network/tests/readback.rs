@@ -63,6 +63,8 @@ fn all_sources() -> NetworkConnections {
         dht: 1,
         pex: 1,
         local_discovery: 1,
+        local_network: 1,
+        web_seed: 0,
     }
 }
 
@@ -131,5 +133,53 @@ fn a_private_listener_and_a_site_peer_do_not_authorize_an_explicit_direct_candid
     assert!(reply.matches(&reply.action));
     reply.connections.https_tracker = 0;
     reply.connections.direct = 1;
+    assert!(!reply.matches(&reply.action));
+}
+
+#[test]
+fn a_declared_public_magnet_can_use_an_explicit_candidate_before_metadata() {
+    let mut reply = observation(SourcePrivacy::DeclaredPublic, 1, None);
+    reply.connections = NetworkConnections {
+        tcp_out: 1,
+        ipv4: 1,
+        direct: 1,
+        ..Default::default()
+    };
+    assert!(reply.matches(&reply.action));
+}
+
+#[test]
+fn a_web_seed_uses_a_slot_without_granting_a_peer_transport() {
+    let mut reply = observation(
+        SourcePrivacy::Public,
+        1,
+        Some(NetworkCapability::OutboundTcp),
+    );
+    reply.connections = NetworkConnections {
+        tcp_out: 1,
+        ipv4: 1,
+        web_seed: 1,
+        ..Default::default()
+    };
+    assert!(reply.matches(&reply.action));
+    reply.connections.web_seed = 0;
+    reply.connections.direct = 1;
+    assert!(!reply.matches(&reply.action));
+}
+
+#[test]
+fn an_inbound_local_peer_cannot_survive_a_local_network_withdrawal() {
+    let mut reply = observation(
+        SourcePrivacy::Public,
+        1,
+        Some(NetworkCapability::LocalNetwork),
+    );
+    reply.connections = NetworkConnections {
+        tcp_in: 1,
+        ipv6: 1,
+        inbound: 1,
+        local_network: 1,
+        ..Default::default()
+    };
     assert!(!reply.matches(&reply.action));
 }

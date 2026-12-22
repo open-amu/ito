@@ -48,7 +48,8 @@ pub use id::{
 pub use manifest::{FileManifest, FileSpan, LayoutEntry};
 pub use network::{
     EffectiveNetwork, NetworkCapabilities, NetworkCapability, NetworkConditions, NetworkContext,
-    NetworkDenial, NetworkLimits, NetworkPolicy, NetworkSettings, NetworkVersion, SourcePrivacy,
+    NetworkDenial, NetworkLimits, NetworkPolicy, NetworkSettings, NetworkVersion, PeerOrigin,
+    SourcePrivacy,
 };
 pub use range::{ByteRange, PieceMap, PieceSlice};
 pub use selection::{Completion, ConfirmedSelection, Selection, SelectionKey, SelectionVersion};

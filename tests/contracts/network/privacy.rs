@@ -11,11 +11,7 @@ use ito_runtime::NetworkProgress::Ready;
 
 #[test]
 fn a_balanced_outbound_count_cannot_hide_direct_peers_when_only_tracker_candidates_are_allowed() {
-    for privacy in [
-        SourcePrivacy::Private,
-        SourcePrivacy::Unknown,
-        SourcePrivacy::DeclaredPublic,
-    ] {
+    for privacy in [SourcePrivacy::Private, SourcePrivacy::Unknown] {
         let db = Database::temporary();
         let host = db.create();
         let binding = bind(&host);
@@ -47,6 +43,35 @@ fn a_balanced_outbound_count_cannot_hide_direct_peers_when_only_tracker_candidat
         assert!(!still_pending.settled);
         assert_eq!(driver.actions().len(), 1);
         assert_eq!(driver.inspections().len(), 1);
+        host.close();
+    }
+}
+
+#[test]
+fn both_declared_and_verified_public_sources_can_authorize_an_explicit_peer() {
+    for privacy in [SourcePrivacy::DeclaredPublic, SourcePrivacy::Public] {
+        let db = Database::temporary();
+        let host = db.create();
+        let binding = bind(&host);
+        let driver = Driver::new(&host);
+        let worker = host.network().with_drivers(&driver);
+        let policy = configure(&host, tcp(1));
+        driver.respond(|action| {
+            let mut reply = observed(action);
+            reply.connections = NetworkConnections {
+                tcp_out: 1,
+                ipv4: 1,
+                direct: 1,
+                ..Default::default()
+            };
+            NetworkInspection::Observed(reply)
+        });
+        assert_eq!(
+            driver::sample(&worker, &policy, binding, context(privacy)),
+            Ok(Ready(tcp(1)))
+        );
+        assert!(driver.inhibitions().is_empty());
+        assert_eq!(driver.actions().len(), 1);
         host.close();
     }
 }

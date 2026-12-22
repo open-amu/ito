@@ -4,6 +4,7 @@
 mod capability;
 mod constraints;
 mod effective;
+mod origin;
 mod settings;
 #[cfg(test)]
 mod tests;
@@ -14,6 +15,7 @@ use core::num::NonZeroU64;
 pub use capability::{NetworkCapabilities, NetworkCapability};
 pub use constraints::NetworkDenial;
 pub use effective::{EffectiveNetwork, NetworkContext, SourcePrivacy};
+pub use origin::PeerOrigin;
 pub use settings::{NetworkLimits, NetworkSettings};
 
 /// Positive counter scoped to one profile history. Reaching the signed

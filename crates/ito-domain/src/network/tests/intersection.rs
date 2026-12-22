@@ -68,6 +68,7 @@ fn all_requested_sets_only_narrow_and_explain_every_omitted_feature() {
             }
         }
         if granted.contains(Proxy) {
+            assert!(granted.contains(OutboundTcp) || granted.contains(WebSeed));
             assert!(!granted.contains(Listen) && !granted.contains(UdpTracker));
             assert!(!granted.contains(LocalDiscovery) && !granted.contains(Dht));
             assert!(!granted.contains(LocalNetwork));
@@ -104,4 +105,14 @@ fn all_requested_sets_only_narrow_and_explain_every_omitted_feature() {
             assert_eq!(common, NetworkSettings::CLOSED);
         }
     }
+}
+
+#[test]
+fn losing_the_last_proxied_route_releases_the_budget_during_rollout() {
+    let peers = settings([Proxy, OutboundTcp].into());
+    let web = settings([Proxy, WebSeed].into());
+    assert_eq!(peers.intersect(web), NetworkSettings::CLOSED);
+    assert_eq!(web.intersect(peers), NetworkSettings::CLOSED);
+    assert_eq!(web.intersect(web), web);
+    assert_eq!(peers.intersect(peers), peers);
 }
