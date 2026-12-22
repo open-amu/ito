@@ -18,7 +18,7 @@ use super::{Libtorrent, Live, ManagedWrite, Result};
 use crate::backend::{Owner, delivery::Mode};
 use ito_domain::{Binding, NetworkCapabilities, NetworkCapability, NetworkSettings};
 use ito_lt_sys::{TrackerPolicy, Transport};
-use ito_ports::network::{NetworkAction, NetworkDriver, NetworkInspection};
+use ito_ports::network::{NetworkAction, NetworkDriver, NetworkHold, NetworkInspection};
 
 impl<W: ManagedWrite> Libtorrent<W> {
     /// The managed metainfo path supports only the outgoing TCP switch
@@ -67,17 +67,27 @@ impl<W: ManagedWrite> NetworkDriver for Libtorrent<W> {
         self.mode.accepts(privacy)
     }
 
-    fn network_available(&self, binding: Binding) -> bool {
+    fn network_hold(&self, binding: Binding) -> Option<NetworkHold> {
         let mode = self.mode;
-        mode != Mode::Loopback
-            && self
-                .call(move |owner| {
-                    owner.allows_transport()
-                        && owner.lifetime.access(binding).is_ok_and(|live| {
-                            (!mode.tracked() || live.has_selection()) && live.can_open_transport()
-                        })
-                })
-                .unwrap_or(false)
+        self.call(move |owner| {
+            if owner.shutdown.fenced() {
+                return Some(NetworkHold::Shutdown);
+            }
+            if owner.control.blocks_payload() {
+                return Some(NetworkHold::Control);
+            }
+            let Ok(live) = owner.lifetime.access(binding) else {
+                return Some(NetworkHold::Unavailable);
+            };
+            if mode == Mode::Loopback {
+                return Some(NetworkHold::Unavailable);
+            }
+            if mode.tracked() && !live.has_selection() {
+                return Some(NetworkHold::Selection);
+            }
+            live.transport_hold()
+        })
+        .unwrap_or(Some(NetworkHold::Unavailable))
     }
 
     fn apply_network(&self, action: &NetworkAction) {

@@ -29,7 +29,7 @@ fn isolated_wan_unconfirmed_deletion_blocks_grants_without_trapping_pause_or_rem
             if pause {
                 let paused = t.motion(t.client.pause(3, id, t.task().control_version()), true);
                 let resumed = t.motion(t.client.resume(4, id, paused.control_version()), false);
-                assert!(!t.driver.network_available(t.binding));
+                assert!(t.driver.network_hold(t.binding).is_some());
                 assert!(matches!(
                     t.driver.inspect_network(&action),
                     NetworkInspection::Inconsistent

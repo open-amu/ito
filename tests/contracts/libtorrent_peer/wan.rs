@@ -109,14 +109,13 @@ fn configure<D>(
         let target = worker.prepare(&next, t.binding).expect("target");
         match worker.drive(&target, context).expect("physical readback") {
             NetworkProgress::Ready(actual) => {
-                assert_eq!(
-                    actual,
-                    if available {
-                        settings
-                    } else {
-                        NetworkSettings::CLOSED
-                    }
-                );
+                assert_eq!(actual, settings);
+                Some(())
+            }
+            NetworkProgress::Deferred(ito_ports::network::NetworkHold::Cooldown(delay))
+                if open && !available =>
+            {
+                assert!(!delay.is_zero() && delay <= std::time::Duration::from_secs(30));
                 Some(())
             }
             _ => None,

@@ -23,11 +23,11 @@ use ito_domain::{
     NetworkContext, NetworkDenial, NetworkLimits, NetworkSettings, SourcePrivacy,
 };
 use ito_ports::network::{
-    NetworkAction, NetworkDriver, NetworkInspection, NetworkPhase, NetworkSessionStore,
-    NetworkStage,
+    NetworkAction, NetworkDriver, NetworkHold, NetworkInspection, NetworkPhase,
+    NetworkSessionStore, NetworkStage,
 };
 use ito_runtime::{
-    NetworkProgress::{self, Pending, Prepared, Ready, Restricted},
+    NetworkProgress::{self, Deferred, Pending, Prepared, Ready, Restricted},
     NetworkSnapshot,
 };
 

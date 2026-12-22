@@ -87,6 +87,7 @@ pub(super) fn connected(action: &NetworkAction, peers: NetworkConnections) -> Ne
 }
 
 pub(super) struct Driver<'a> {
+    pub(super) hold: Cell<Option<ito_ports::network::NetworkHold>>,
     host: &'a Host,
     session: Session,
     inspect: Cell<fn(&NetworkAction) -> NetworkInspection>,
@@ -102,6 +103,7 @@ impl<'a> Driver<'a> {
             host,
             session: host.session,
             inspect: Cell::new(|action| NetworkInspection::Observed(observed(action))),
+            hold: Cell::new(None),
             on_send: None,
             sent: RefCell::default(),
             inspected: RefCell::default(),
@@ -145,6 +147,10 @@ impl DriverSession for Driver<'_> {
 impl NetworkDriver for Driver<'_> {
     fn network_capabilities(&self) -> Option<ito_domain::NetworkCapabilities> {
         Some(ito_domain::NetworkCapabilities::ALL)
+    }
+
+    fn network_hold(&self, _: Binding) -> Option<ito_ports::network::NetworkHold> {
+        self.hold.get()
     }
 
     fn apply_network(&self, action: &NetworkAction) {

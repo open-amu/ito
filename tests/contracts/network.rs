@@ -2,6 +2,8 @@
 
 #[path = "network/activation.rs"]
 mod activation;
+#[path = "network/availability.rs"]
+mod availability;
 #[path = "network/barrier.rs"]
 mod barrier;
 #[path = "network/budget.rs"]

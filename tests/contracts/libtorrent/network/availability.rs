@@ -9,13 +9,13 @@ use ito_ports::{
 };
 use std::fs;
 
-fn stable_closure(t: &Trial, policy: &NetworkSnapshot) -> NetworkAction {
+fn stable_closure(t: &Trial, policy: &NetworkSnapshot, reason: NetworkHold) -> NetworkAction {
     let worker = t.host.network().with_drivers(&t.driver);
     let turns = std::array::from_fn::<_, 5, _>(|_| {
         let target = worker.prepare(policy, t.binding).expect("same writer");
         worker.drive(&target, context()).expect("current authority")
     });
-    assert_eq!(turns, [Ready(CLOSED); 5]);
+    assert_eq!(turns, [Deferred(reason); 5]);
     let closed = committed(&t.host, t.binding);
     assert_eq!(
         closed.effective().denial(OutboundTcp),
@@ -42,11 +42,11 @@ fn a_shutdown_fence_stops_repeated_activation_and_releases_the_group_barrier() {
             .then_some(())
     });
     assert_eq!(before, t.snapshot());
-    let closed = stable_closure(&t, &policy);
+    let closed = stable_closure(&t, &policy, NetworkHold::Shutdown);
     assert_eq!(closed.sequence.get(), prepared.sequence.get() + 1);
     let active = verify(&t.host, &peer, binding, &policy, Ready(limits));
     assert_eq!(active.stage, NetworkStage::Activate(prepared.sequence));
-    assert_eq!(stable_closure(&t, &policy), closed);
+    assert_eq!(stable_closure(&t, &policy, NetworkHold::Shutdown), closed);
     peer.close().expect("close peer");
     t.driver.close().expect("close");
 }
@@ -79,15 +79,15 @@ fn a_late_native_pause_blocks_activation_until_the_real_writer_resumes() {
         .service
         .submit(t.client.resume(4, id, t.snapshot().control_version()))
         .expect("resume");
-    assert!(!t.driver.network_available(t.binding));
-    let while_waiting = stable_closure(&t, &policy);
+    assert!(t.driver.network_hold(t.binding).is_some());
+    let while_waiting = stable_closure(&t, &policy, NetworkHold::Control);
     wait(|| (t.driver.inspect_control(action, page).outcome == Outcome::Applied).then_some(()));
     assert!(t.settle().paused);
     assert_eq!(
         t.snapshot().writers().binding_paused(t.binding),
         Some(false)
     );
-    let closed = stable_closure(&t, &policy);
+    let closed = stable_closure(&t, &policy, NetworkHold::Control);
     assert_eq!(closed.sequence.get(), active.sequence.get() + 1);
     assert_eq!(closed, while_waiting);
     let report = t.driver.inspect_control(action, page);
@@ -126,7 +126,7 @@ fn a_failed_native_disk_can_still_settle_without_retrying_a_grant() {
     ));
     fs::remove_file(&alias).expect("restore link count");
     wait(|| (t.driver.pump(t.binding) == Err(DriverError::Native)).then_some(()));
-    let closed = stable_closure(&t, &policy);
+    let closed = stable_closure(&t, &policy, NetworkHold::Unavailable);
     assert_eq!(closed.sequence.get(), active.sequence.get() + 1);
     assert_eq!(t.snapshot(), task);
     t.driver.close().expect("close");

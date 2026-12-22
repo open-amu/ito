@@ -131,7 +131,7 @@ impl<'a> Grant<'a> {
                 .task(self.target.scope, binding.attempt.execution.task)?
                 .is_none()
             || !driver.accepts_network_source(self.action.context.privacy)
-            || !driver.network_available(binding)
+            || driver.network_hold(binding).is_some()
         {
             return Err(TrackerError::Cancelled.into());
         }

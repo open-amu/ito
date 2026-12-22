@@ -87,8 +87,8 @@ fn inherited_choice_and_two_observed_stages_are_required_before_disclosing_track
             t.driver.network_capabilities(),
             Some([OutboundTcp, HttpTracker, HttpsTracker, UdpTracker].into())
         );
-        assert!(!t.driver.network_available(t.binding));
-        step(&t, &policy, Ready(CLOSED));
+        assert!(t.driver.network_hold(t.binding).is_some());
+        step(&t, &policy, Deferred(NetworkHold::Selection));
         let key = t.confirm(&[file(1)]).latest_selection().expect("confirmed");
         let prepared = step(&t, &policy, Prepared(CLOSED));
         assert!(t.driver.tracker_identity(&prepared, key).is_err());
@@ -188,9 +188,9 @@ fn nonpublic_sources_stay_closed_and_only_unclassified_sources_may_become_public
 fn a_rejected_running_change_can_reauthorize_only_the_retained_choice() {
     let t = tracked(pieces::metadata());
     let policy = configure(&t.host, settings());
-    let closed = step(&t, &policy, Ready(CLOSED));
+    let closed = step(&t, &policy, Deferred(NetworkHold::Selection));
     for _ in 0..3 {
-        assert_eq!(step(&t, &policy, Ready(CLOSED)), closed);
+        assert_eq!(step(&t, &policy, Deferred(NetworkHold::Selection)), closed);
     }
     let first = t.choose(&[file(2)]);
     let task = t.accept(2, first.clone());
@@ -213,7 +213,7 @@ fn a_rejected_running_change_can_reauthorize_only_the_retained_choice() {
         Ok(Progress::PauseRequired)
     );
     assert_eq!(t.snapshot().confirmed_selection(), Some(first.key()));
-    assert!(t.driver.network_available(t.binding));
+    assert!(t.driver.network_hold(t.binding).is_none());
     step(&t, &policy, Prepared(CLOSED));
     let current = step(&t, &policy, Ready(settings()));
     assert_ne!(current.control_version, old.control_version);

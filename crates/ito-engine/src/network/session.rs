@@ -5,7 +5,9 @@ use crate::PlanError;
 use ito_domain::{Binding, NetworkContext, NetworkPolicy, NetworkSettings};
 use ito_ports::{
     delivery::DeliverySnapshot,
-    network::{NetworkAction, NetworkPhase, NetworkReadback, NetworkStatus, SessionPlan},
+    network::{
+        NetworkAction, NetworkHold, NetworkPhase, NetworkReadback, NetworkStatus, SessionPlan,
+    },
     store::History,
 };
 
@@ -20,6 +22,9 @@ pub enum NetworkProgress {
     /// The group verified its intersections. Schedule the second stage
     /// without delay, gathering fresh evidence for this same binding.
     Prepared(NetworkSettings),
+    /// Closure was observed for a locally blocked writer. Honor the hold's
+    /// wakeup advice even if no new policy or task event arrives.
+    Deferred(NetworkHold),
     /// This exact setting is covered by a completed profile-wide barrier.
     Ready(NetworkSettings),
 }
@@ -28,6 +33,7 @@ impl NetworkProgress {
     /// Maximum allowed by both the previous and requested settings until publication.
     pub fn settings(self) -> NetworkSettings {
         match self {
+            Self::Deferred(_) => NetworkSettings::CLOSED,
             Self::Pending(settings)
             | Self::Restricted(settings)
             | Self::Prepared(settings)

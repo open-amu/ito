@@ -39,6 +39,8 @@ impl<S: NetworkSessionStore, R: DriverResolver<Driver: NetworkDriver> + ?Sized> 
     /// an alert. Retry pending work with the same inputs for inspection only.
     /// A missing or uncertain commit never authorizes a send. On stale facts
     /// load current intent again. Preserve the claim if withdrawal is unproven.
+    /// On Deferred, schedule a fresh prepare at the hold's retry interval
+    /// or on the indicated owner change. A timer never grants a route.
     /// After a quota refusal wait for another binding to release its budget.
     pub fn drive(
         &self,
@@ -65,13 +67,10 @@ impl<S: NetworkSessionStore, R: DriverResolver<Driver: NetworkDriver> + ?Sized> 
         let mut turn = permit.binding_turn(binding)?;
         let _admission = self.scheduler.begin_admission()?;
         let _call = turn.permit().driver_turn(session.instance)?;
-        // Withdrawal never depends on the ability to open. For a possible
-        // grant, narrow the probe ceiling before reading the final authority.
-        // A local fence then converges on one confirmed closed assignment.
-        if !closed
-            && (!driver.accepts_network_source(context.privacy)
-                || !driver.network_available(binding))
-        {
+        // Withdraw unconditionally. Sample local holds only for possible grants.
+        let accepted = !closed && driver.accepts_network_source(context.privacy);
+        let hold = accepted.then(|| driver.network_hold(binding)).flatten();
+        if !closed && (!accepted || hold.is_some()) {
             context.probe = NetworkCapabilities::NONE;
         }
         let current = self.session(expected, binding)?;
@@ -109,13 +108,25 @@ impl<S: NetworkSessionStore, R: DriverResolver<Driver: NetworkDriver> + ?Sized> 
                 (action.clone(), turn)
             }
         };
-        self.reconcile(expected, driver, &action, turn)
+        let progress = self
+            .reconcile(expected, driver, &action, turn)
             .inspect_err(|_| {
                 // Local inhibition is never a receipt. Reentrant edits or
                 // mismatched observations cannot leave a physical route open.
                 driver.inhibit_network(binding);
             })?
-            .ok_or_else(|| StoreFailure::QuotaExceeded.into())
+            .ok_or(StoreFailure::QuotaExceeded)?;
+        // Scheduling advice cannot replace a missing proof of withdrawal.
+        if let Some(reason) = hold
+            && matches!(
+                progress,
+                NetworkProgress::Ready(NetworkSettings::CLOSED)
+                    | NetworkProgress::Restricted(NetworkSettings::CLOSED)
+            )
+        {
+            return Ok(NetworkProgress::Deferred(reason));
+        }
+        Ok(progress)
     }
 
     // None denotes an activation declined for lack of capacity. No send

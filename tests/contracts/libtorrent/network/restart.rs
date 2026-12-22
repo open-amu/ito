@@ -23,8 +23,8 @@ impl NetworkDriver for QueryOnly<'_> {
         self.driver.network_capabilities()
     }
 
-    fn network_available(&self, binding: Binding) -> bool {
-        self.driver.network_available(binding)
+    fn network_hold(&self, binding: Binding) -> Option<NetworkHold> {
+        self.driver.network_hold(binding)
     }
 
     fn apply_network(&self, _: &NetworkAction) {

@@ -82,11 +82,11 @@ fn isolated_wan_an_occupied_port_converges_on_a_stable_closed_assignment() {
         task,
         |d| d.with_listener(config).expect("pin"),
     );
-    assert!(t.driver.network_available(t.binding));
+    assert!(t.driver.network_hold(t.binding).is_none());
     configure(&t, true, [Listen].into(), false);
     drop(taken);
     for _ in 0..3 {
-        assert!(!t.driver.network_available(t.binding));
+        assert!(t.driver.network_hold(t.binding).is_some());
         inspect(&t, false, NetworkConnections::default());
     }
     t.driver.close().expect("close");

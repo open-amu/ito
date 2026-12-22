@@ -86,13 +86,12 @@ pub trait NetworkDriver: DriverSession {
         NetworkCapabilities::ALL
     }
 
-    /// Sample whether this binding can currently open a route. The runtime
-    /// holds the driver permit. No alert wait, connection or grant is allowed.
-    /// Drivers with a local pause, shutdown or failure fence must report false
-    /// until the owner is ready again. Recheck at application even after true.
-    /// A driver with no such gate may rely on its registration ceiling.
-    fn network_available(&self, _binding: Binding) -> bool {
-        true
+    /// Sample the reason to defer opening this binding under the driver
+    /// permit. Do not wait for alerts, connect or issue grants here. Only
+    /// drivers without local gates may rely on the default. Even after
+    /// None, recheck all gates at application time.
+    fn network_hold(&self, _binding: Binding) -> Option<super::NetworkHold> {
+        None
     }
 
     /// Install only [NetworkAction::settings]. Initial preparation must

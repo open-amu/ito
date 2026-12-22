@@ -6,6 +6,7 @@ use super::{
     TrackerPolicy, Transport,
 };
 use crate::backend::{ListenerConfig, listener::GatewayReceipt};
+use ito_ports::network::NetworkHold;
 use std::time::Instant;
 
 impl<W: ManagedWrite> Live<W> {
@@ -29,10 +30,18 @@ impl<W: ManagedWrite> Live<W> {
         Ok(())
     }
 
-    pub(super) fn can_open_transport(&mut self) -> bool {
-        !self.ingress.inhibited()
-            && self.cooldown.available(Instant::now())
-            && self.native.paused() == Ok(false)
+    pub(super) fn transport_hold(&mut self) -> Option<NetworkHold> {
+        if let Some(delay) = self.cooldown.remaining(Instant::now()) {
+            return Some(NetworkHold::Cooldown(delay));
+        }
+        if self.ingress.inhibited() {
+            return Some(NetworkHold::Unavailable);
+        }
+        match self.native.paused() {
+            Ok(false) => None,
+            Ok(true) => Some(NetworkHold::Control),
+            Err(_) => Some(NetworkHold::Unavailable),
+        }
     }
 
     pub(super) fn install(
@@ -58,7 +67,7 @@ impl<W: ManagedWrite> Live<W> {
                     .any(|c| settings.capabilities().contains(c)))
             && self.permits_policy(mode, &action)
             && self.route.permits(&action)
-            && self.can_open_transport()
+            && self.transport_hold().is_none()
             && self
                 .measure(mode)
                 .is_ok_and(|(actual, _)| self.route.matches(actual))
