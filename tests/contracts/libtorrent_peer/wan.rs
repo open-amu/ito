@@ -20,6 +20,10 @@ use tracker::Station;
 mod crash;
 #[path = "wan/discovery.rs"]
 mod discovery;
+#[path = "wan/gateway.rs"]
+mod gateway;
+#[path = "wan/inbound.rs"]
+mod inbound;
 #[path = "wan/interruption.rs"]
 mod interruption;
 #[path = "wan/peer.rs"]

@@ -64,7 +64,11 @@ impl<W: ManagedWrite> Libtorrent<W> {
         mut self,
         proxy: ito_ports::network::ProxyEndpoint,
     ) -> Result<Self, DriverError> {
-        if !self.mode.tracked() || self.discovery.is_some() || self.proxy.is_some() {
+        if !self.mode.tracked()
+            || self.listener.is_some()
+            || self.discovery.is_some()
+            || self.proxy.is_some()
+        {
             return Err(DriverError::Unauthorized);
         }
         self.proxy = Some(proxy);

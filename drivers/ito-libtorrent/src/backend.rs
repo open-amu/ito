@@ -6,6 +6,9 @@ mod control;
 mod delivery;
 mod discovery;
 mod error;
+mod listener;
+mod local;
+pub use listener::ListenerConfig;
 pub mod mapping;
 mod owner;
 mod peer;
@@ -63,6 +66,7 @@ pub struct Libtorrent<W: ManagedWrite> {
     session: Session,
     mode: delivery::Mode,
     discovery: Option<Arc<DiscoveryConfig>>,
+    listener: Option<ListenerConfig>,
     proxy: Option<ito_ports::network::ProxyEndpoint>,
     shutdown: Arc<shutdown::Fence>,
     sender: Option<SyncSender<Job<W>>>,
@@ -123,6 +127,7 @@ impl<W: ManagedWrite> Libtorrent<W> {
             session,
             mode,
             discovery: None,
+            listener: None,
             proxy: None,
             shutdown,
             sender: Some(sender),

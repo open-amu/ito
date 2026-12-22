@@ -5,7 +5,7 @@ use super::{
     DriverError, Result,
     attachment::Attachment,
     delivery::{Registration, reject},
-    transfer::Live,
+    transfer::{Live, Retirement},
 };
 use ito_domain::{Binding, BindingId, CreateAttempt, Download};
 use ito_ports::{delivery::CreateEvidence, files::ManagedWrite};
@@ -15,6 +15,7 @@ pub(super) struct Lifetime<W: ManagedWrite>(Stage<W>);
 enum Stage<W: ManagedWrite> {
     Registered(Registration),
     Bound(Binding, Attachment<W>),
+    Retiring(Binding, Retirement),
     Retired(CreateEvidence, Result<()>),
 }
 
@@ -26,7 +27,9 @@ impl<W: ManagedWrite> Lifetime<W> {
     pub(super) fn inventory(&self, attempt: CreateAttempt) -> CreateEvidence {
         let result = match self.0 {
             Stage::Registered(_) => return CreateEvidence::OutcomeUnknown(attempt),
-            Stage::Bound(binding, _) => CreateEvidence::Bound(binding),
+            Stage::Bound(binding, _) | Stage::Retiring(binding, _) => {
+                CreateEvidence::Bound(binding)
+            }
             Stage::Retired(evidence, _) => evidence,
         };
         if result.attempt() == attempt {
@@ -38,11 +41,15 @@ impl<W: ManagedWrite> Lifetime<W> {
 
     pub(super) fn unmanaged(&self, attempt: CreateAttempt) -> CreateEvidence {
         match self.0 {
-            Stage::Bound(binding, _) if binding.attempt == attempt => {
+            Stage::Bound(binding, _) | Stage::Retiring(binding, _)
+                if binding.attempt == attempt =>
+            {
                 CreateEvidence::Bound(binding)
             }
             Stage::Retired(result, _) if result.attempt() == attempt => result,
-            Stage::Registered(_) | Stage::Bound(..) | Stage::Retired(..) => reject(attempt),
+            Stage::Registered(_) | Stage::Bound(..) | Stage::Retiring(..) | Stage::Retired(..) => {
+                reject(attempt)
+            }
         }
     }
 
@@ -60,7 +67,7 @@ impl<W: ManagedWrite> Lifetime<W> {
         );
         let config = match previous {
             Stage::Registered(config) => config,
-            Stage::Bound(binding, _) => {
+            Stage::Bound(binding, _) | Stage::Retiring(binding, _) => {
                 self.0 = previous;
                 let _ = writer.close();
                 return if binding.attempt == attempt {
@@ -105,6 +112,25 @@ impl<W: ManagedWrite> Lifetime<W> {
         matches!(self.0, Stage::Bound(current, _) if current == binding)
     }
 
+    /// Poll only an existing listener or an outstanding deletion. Neither a
+    /// transient wait nor an inhibited route can terminate the owner before
+    /// it has answered a stop. Retirement reports any unconfirmed cleanup.
+    pub(super) fn service_listener(&mut self, closing: bool) -> bool {
+        let Stage::Bound(_, Attachment::Ready(live)) = &mut self.0 else {
+            return false;
+        };
+        if live.listener_active() {
+            if closing {
+                let _ = live.withdraw_transport();
+            } else {
+                // The listener checks its deadline and inhibits its route
+                // on failure. A pending deletion still needs another turn.
+                let _ = live.advance_listener();
+            }
+        }
+        live.listener_active()
+    }
+
     pub(super) fn access(&mut self, binding: Binding) -> Result<&mut Live<W>> {
         self.attachment(binding)?.ready()
     }
@@ -112,25 +138,33 @@ impl<W: ManagedWrite> Lifetime<W> {
     pub(super) fn attachment(&mut self, binding: Binding) -> Result<&mut Attachment<W>> {
         match &mut self.0 {
             Stage::Bound(current, live) if *current == binding => Ok(live),
-            Stage::Retired(CreateEvidence::Bound(current), _) if *current == binding => {
+            Stage::Retiring(current, _) | Stage::Retired(CreateEvidence::Bound(current), _)
+                if *current == binding =>
+            {
                 Err(DriverError::Closed)
             }
-            Stage::Bound(..) | Stage::Retired(..) | Stage::Registered(_) => {
+            Stage::Bound(..) | Stage::Retiring(..) | Stage::Retired(..) | Stage::Registered(_) => {
                 Err(DriverError::Unauthorized)
             }
         }
     }
 
     pub(super) fn stop(&mut self, binding: Binding) -> Result<usize> {
-        if !self.owns(binding) {
+        let evidence = CreateEvidence::Bound(binding);
+        if self.owns(binding) {
+            let retired = Stage::Retired(evidence, Err(DriverError::Native));
+            let Stage::Bound(_, live) = std::mem::replace(&mut self.0, retired) else {
+                return Err(DriverError::Closed);
+            };
+            self.0 = Stage::Retiring(binding, live.retire());
+        }
+        let Stage::Retiring(current, retirement) = &mut self.0 else {
+            return Err(DriverError::Unauthorized);
+        };
+        if *current != binding {
             return Err(DriverError::Unauthorized);
         }
-        let evidence = CreateEvidence::Bound(binding);
-        let retired = Stage::Retired(evidence, Err(DriverError::Native));
-        let Stage::Bound(_, live) = std::mem::replace(&mut self.0, retired) else {
-            return Err(DriverError::Closed);
-        };
-        let result = live.retire();
+        let result = retirement.poll().ok_or(DriverError::Pending)?;
         self.0 = Stage::Retired(evidence, result.map(|_| ()));
         result
     }
@@ -139,7 +173,8 @@ impl<W: ManagedWrite> Lifetime<W> {
         match self.0 {
             Stage::Registered(registration) => registration.close(),
             Stage::Retired(_, result) => result,
-            Stage::Bound(_, live) => live.retire().map(|_| ()),
+            Stage::Bound(_, live) => live.retire().finish().map(|_| ()),
+            Stage::Retiring(_, retirement) => retirement.finish().map(|_| ()),
         }
     }
 }

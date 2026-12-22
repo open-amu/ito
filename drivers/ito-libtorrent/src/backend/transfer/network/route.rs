@@ -65,6 +65,7 @@ impl Route {
         action.control_version == version
             && self.authorizes(action)
             && (caps.contains(ito_domain::NetworkCapability::HttpTracker)
+                || caps.contains(ito_domain::NetworkCapability::Listen)
                 || caps.contains(ito_domain::NetworkCapability::Dht)
                 || caps.contains(ito_domain::NetworkCapability::Pex)
                 || caps.contains(ito_domain::NetworkCapability::HttpsTracker)
@@ -77,7 +78,11 @@ impl Route {
             return None;
         };
         let caps = action.settings().capabilities();
-        (self.authorizes(action) && (caps.contains(Dht) || caps.contains(Pex))).then_some(caps)
+        (self.authorizes(action)
+            && (caps.contains(Dht)
+                || caps.contains(Pex)
+                || caps.contains(ito_domain::NetworkCapability::LocalDiscovery)))
+        .then_some(caps)
     }
 
     pub(super) fn authorizes(&self, expected: &NetworkAction) -> bool {
@@ -142,11 +147,15 @@ impl Route {
         NetworkInspection::Observed(NetworkReadback {
             action: action.as_ref().clone(),
             actual,
-            listening: false,
+            listening: actual
+                .capabilities()
+                .contains(ito_domain::NetworkCapability::Listen),
             dht_running: actual
                 .capabilities()
                 .contains(ito_domain::NetworkCapability::Dht),
-            port_mapping: false,
+            port_mapping: actual
+                .capabilities()
+                .contains(ito_domain::NetworkCapability::PortMapping),
             connections,
         })
     }

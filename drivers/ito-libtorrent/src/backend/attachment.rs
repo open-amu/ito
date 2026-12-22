@@ -1,7 +1,10 @@
 //! Discovery already owns the base group. Stopping it never waits for
 //! metainfo, and no payload route exists before a complete layout is known.
 
-use super::{DriverError, Result, delivery, transfer::Live};
+use super::{
+    DriverError, Result, delivery,
+    transfer::{Live, Retirement},
+};
 use crate::disk::ManagedDisk;
 use ito_domain::ManifestId;
 use ito_lt_sys::TorrentSession;
@@ -34,7 +37,7 @@ impl<W: ManagedWrite> Attachment<W> {
         match group.ready() {
             Ok(_) | Err(DriverError::Pending) => Ok(group),
             Err(error) => {
-                group.retire()?;
+                group.retire().finish()?;
                 Err(error)
             }
         }
@@ -98,7 +101,7 @@ impl<W: ManagedWrite> Attachment<W> {
         matches!(self, Self::Ready(live) if live.has_selection())
     }
 
-    pub(super) fn retire(self) -> Result<usize> {
+    pub(super) fn retire(self) -> Retirement {
         match self {
             Self::Discovery {
                 mut native, writer, ..
@@ -106,10 +109,10 @@ impl<W: ManagedWrite> Attachment<W> {
                 let count = writer.base_count();
                 let joined = native.close().map_err(DriverError::from);
                 let closed = writer.close().map_err(DriverError::Storage);
-                joined.and(closed).map(|_| count)
+                Retirement::complete(joined.and(closed).map(|_| count))
             }
             Self::Ready(live) => live.retire(),
-            Self::Failed(error) => Err(error),
+            Self::Failed(error) => Retirement::complete(Err(error)),
         }
     }
 }

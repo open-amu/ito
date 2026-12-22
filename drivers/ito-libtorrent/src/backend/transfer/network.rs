@@ -2,10 +2,14 @@
 //! native operations with control and always samples the actual session.
 
 mod discovery;
+mod ingress;
+mod install;
 mod measurement;
-pub(super) use discovery::Discovery;
 mod route;
 mod tracker;
+
+pub(super) use discovery::Discovery;
+pub(super) use ingress::Ingress;
 pub(super) use route::Route;
 
 use super::{Libtorrent, Live, ManagedWrite, Result};
@@ -30,6 +34,9 @@ impl<W: ManagedWrite> NetworkDriver for Libtorrent<W> {
             Mode::Trackers(privacy) if self.proxy.is_some() => {
                 Some(Self::proxy_capabilities(privacy))
             }
+            Mode::Trackers(privacy) if self.listener.is_some() => {
+                Some(self.inbound_capabilities(privacy))
+            }
             Mode::Trackers(ito_domain::SourcePrivacy::Private) => Some(Self::site_capabilities()),
             Mode::Trackers(_) if self.discovery.is_some() => Some(Self::discovery_capabilities()),
             Mode::Trackers(_) => Some(Self::tracker_capabilities()),
@@ -37,8 +44,21 @@ impl<W: ManagedWrite> NetworkDriver for Libtorrent<W> {
         }
     }
 
-    fn requires_proxy(&self) -> bool {
-        self.proxy.is_some()
+    fn route_ceiling(&self, settings: NetworkSettings) -> NetworkCapabilities {
+        use NetworkCapability::{Listen, LocalNetwork, Proxy};
+        let caps = settings.capabilities();
+        if self.proxy.is_some() && !caps.contains(Proxy) {
+            return NetworkCapabilities::NONE;
+        }
+        // Private peer admission uses the verified listener's subnet.
+        // Losing the socket cannot leave an unusable local-network grant.
+        if !caps.contains(Listen) {
+            return NetworkCapability::ALL
+                .into_iter()
+                .filter(|&c| c != LocalNetwork)
+                .collect();
+        }
+        NetworkCapabilities::ALL
     }
 
     fn accepts_network_source(&self, privacy: ito_domain::SourcePrivacy) -> bool {
@@ -66,10 +86,18 @@ impl<W: ManagedWrite> NetworkDriver for Libtorrent<W> {
         let action = action.clone();
         let discovery = self.discovery.clone();
         let proxy = self.proxy;
+        let listener = self.listener.clone();
         let _ = self.call(move |owner| {
             let can_open = owner.allows_transport();
             if let Some(live) = owner.transport(&action) {
-                live.install(action, can_open, mode, discovery.as_deref(), proxy);
+                live.install(
+                    action,
+                    can_open,
+                    mode,
+                    discovery.as_deref(),
+                    proxy,
+                    listener.as_ref(),
+                );
             }
         });
     }
@@ -85,7 +113,11 @@ impl<W: ManagedWrite> NetworkDriver for Libtorrent<W> {
             let Some(live) = owner.transport(&action) else {
                 return NetworkInspection::Pending;
             };
-            let actual = live.measure(mode);
+            let actual = match live.measure(mode) {
+                Ok(observation) => Some(observation),
+                Err(crate::DriverError::Pending) => return NetworkInspection::Pending,
+                Err(_) => None,
+            };
             let connections = actual
                 .map(|(_, connections)| connections)
                 .unwrap_or_default();
@@ -122,100 +154,5 @@ impl<W: ManagedWrite> Owner<W> {
             return None;
         }
         self.lifetime.access(action.binding).ok()
-    }
-}
-
-impl<W: ManagedWrite> Live<W> {
-    fn can_open_transport(&mut self) -> bool {
-        self.discovery.available() && self.native.paused() == Ok(false)
-    }
-
-    fn install(
-        &mut self,
-        action: NetworkAction,
-        can_open: bool,
-        mode: Mode,
-        discovery: Option<&crate::backend::DiscoveryConfig>,
-        proxy: Option<ito_ports::network::ProxyEndpoint>,
-    ) {
-        if !self.route.newer(action.sequence) {
-            return;
-        }
-        let settings = action.settings();
-        let grant = if settings == NetworkSettings::CLOSED {
-            Some(Transport::CLOSED)
-        } else if can_open
-            && (settings.capabilities().contains(NetworkCapability::Proxy) == proxy.is_some())
-            && (discovery.is_some()
-                || ![NetworkCapability::Dht, NetworkCapability::Pex]
-                    .into_iter()
-                    .any(|c| settings.capabilities().contains(c)))
-            && self.permits_policy(mode, &action)
-            && self.route.permits(&action)
-            && self.can_open_transport()
-            && self
-                .measure(mode)
-                .is_some_and(|(actual, _)| self.route.matches(actual))
-        {
-            settings.limits().and_then(|limits| {
-                Transport::outbound_tcp(limits.connections(), limits.download(), limits.upload())
-            })
-        } else {
-            None
-        };
-        // Consume the sequence even when native acceptance is uncertain.
-        self.route.fence(action.sequence);
-        self.proxy = proxy.filter(|_| settings != NetworkSettings::CLOSED);
-        if let Some(transport) = grant
-            && self.discovery.stop().is_ok()
-            && self
-                .configure(mode, transport, settings.capabilities())
-                .is_ok()
-            && self
-                .discovery
-                .activate(settings.capabilities(), discovery)
-                .is_ok()
-        {
-            self.route.install(action);
-        } else {
-            let _ = self.withdraw_transport();
-        }
-    }
-
-    pub(super) fn withdraw_transport(&mut self) -> Result<()> {
-        let stopped = self.discovery.stop();
-        self.proxy = None;
-        if self.route.inhibit() {
-            self.native.configure_transport(Transport::CLOSED)?;
-        }
-        stopped
-    }
-
-    fn configure(
-        &mut self,
-        mode: Mode,
-        transport: Transport,
-        capabilities: NetworkCapabilities,
-    ) -> Result<()> {
-        if mode.tracked() {
-            self.native.configure_trackers(
-                transport,
-                TrackerPolicy {
-                    listener: None,
-                    multicast: false,
-                    http: capabilities.contains(NetworkCapability::HttpTracker),
-                    udp: capabilities.contains(NetworkCapability::UdpTracker),
-                    https: capabilities.contains(NetworkCapability::HttpsTracker),
-                    dht: capabilities.contains(NetworkCapability::Dht),
-                    pex: capabilities.contains(NetworkCapability::Pex),
-                    proxy_port: self
-                        .proxy
-                        .and_then(|p| core::num::NonZeroU16::new(p.address().port())),
-                },
-            )?;
-        } else {
-            self.native.configure_transport(transport)?;
-        }
-        Ok(())
     }
 }

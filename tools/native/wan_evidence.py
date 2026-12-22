@@ -22,6 +22,21 @@ MAX_OUTPUT = 256 * 1024
 # Single-threaded libtest may print progress on the same line as a sample.
 LINE = re.compile(rb"(?:\.*|test [a-zA-Z0-9_:]+ \.\.\. )ITO_WAN phase=([a-z_]{1,16}) "
                   rb"bytes=([0-9]{1,20}) elapsed_us=([0-9]{1,20})")
+LINK = re.compile(rb"(?:\.*|test [a-zA-Z0-9_:]+ \.\.\. )ITO_LINK (tcp|utp|discovery)=passed")
+
+
+def links(data: bytes, plain: bool) -> dict[str, str]:
+    confirmed = {}
+    for line in data.splitlines():
+        if b"ITO_LINK" not in line:
+            continue
+        match = LINK.fullmatch(line)
+        require(plain and match is not None, "unexpected inbound evidence")
+        name = match[1].decode("ascii")
+        require(name not in confirmed, "duplicate inbound evidence")
+        confirmed[name] = "passed"
+    require(not plain or confirmed.keys() == {"tcp", "utp", "discovery"}, "missing inbound evidence")
+    return confirmed
 
 
 def samples(data: bytes, rows: list[dict]) -> None:
@@ -66,6 +81,7 @@ def collect(command: list[str], env: dict, evidence: dict) -> None:
     missing = expected - observed
     require(not missing, "missing WAN phases: " + ", ".join(sorted(missing)))
     require(observed == expected, "unexpected WAN phases for the current link")
+    evidence["inbound"] = links(result.stdout, evidence.get("mode") == "plain")
     evidence["drop_first_udp_connect"] = "udp_retry" in observed
     for row in rows:
         print("WAN", json.dumps(row, sort_keys=True), flush=True)

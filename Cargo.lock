@@ -601,6 +601,7 @@ dependencies = [
  "ito-domain",
  "ito-lt-sys",
  "ito-ports",
+ "rustix",
 ]
 
 [[package]]

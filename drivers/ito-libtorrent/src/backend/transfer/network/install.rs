@@ -1,0 +1,142 @@
+//! Each replacement first retires the old roster and auxiliary leases.
+//! A failed installation consumes its sequence but cannot retain a dial right.
+
+use super::{
+    Live, ManagedWrite, Mode, NetworkAction, NetworkCapability, NetworkSettings, Result,
+    TrackerPolicy, Transport,
+};
+use crate::backend::ListenerConfig;
+
+impl<W: ManagedWrite> Live<W> {
+    // Lease renewal and withdrawal must progress without UI polling.
+    pub(in crate::backend) fn listener_active(&self) -> bool {
+        self.ingress.active()
+    }
+
+    pub(in crate::backend) fn advance_listener(&mut self) -> Result<()> {
+        if self.ingress.due() {
+            let result = self
+                .native
+                .inspect_route()
+                .map_err(crate::DriverError::from)
+                .and_then(|proof| self.ingress.inspect(proof.policy.listener));
+            if matches!(result,Err(e) if e!=crate::DriverError::Pending) {
+                self.withdraw_transport()?;
+            }
+        }
+        Ok(())
+    }
+
+    pub(super) fn can_open_transport(&mut self) -> bool {
+        self.discovery.available() && self.native.paused() == Ok(false)
+    }
+
+    pub(super) fn install(
+        &mut self,
+        action: NetworkAction,
+        can_open: bool,
+        mode: Mode,
+        discovery: Option<&crate::backend::DiscoveryConfig>,
+        proxy: Option<ito_ports::network::ProxyEndpoint>,
+        listener: Option<&ListenerConfig>,
+    ) {
+        if !self.route.newer(action.sequence) {
+            return;
+        }
+        let settings = action.settings();
+        let grant = if settings == NetworkSettings::CLOSED {
+            Some(Transport::CLOSED)
+        } else if can_open
+            && (settings.capabilities().contains(NetworkCapability::Proxy) == proxy.is_some())
+            && (discovery.is_some()
+                || ![NetworkCapability::Dht, NetworkCapability::Pex]
+                    .into_iter()
+                    .any(|c| settings.capabilities().contains(c)))
+            && self.permits_policy(mode, &action)
+            && self.route.permits(&action)
+            && self.can_open_transport()
+            && self
+                .measure(mode)
+                .is_ok_and(|(actual, _)| self.route.matches(actual))
+        {
+            settings.limits().and_then(|limits| {
+                Transport::outbound_tcp(limits.connections(), limits.download(), limits.upload())
+            })
+        } else {
+            None
+        };
+        // Consume the sequence even when native acceptance is uncertain.
+        self.route.fence(action.sequence);
+        self.proxy = proxy.filter(|_| settings != NetworkSettings::CLOSED);
+        if let Some(transport) = grant
+            && self.discovery.stop().is_ok()
+            && self.ingress.revoke().is_ok()
+            && self.configure(mode, transport, &action, listener).is_ok()
+            && self
+                .discovery
+                .activate(settings.capabilities(), discovery)
+                .is_ok()
+        {
+            self.route.install(action);
+        } else {
+            let _ = self.withdraw_transport();
+        }
+    }
+
+    pub(in crate::backend) fn withdraw_transport(&mut self) -> Result<()> {
+        let stopped = self.discovery.stop().and(self.ingress.revoke());
+        self.proxy = None;
+        if self.route.inhibit() {
+            self.native.configure_transport(Transport::CLOSED)?;
+        }
+        stopped
+    }
+
+    fn configure(
+        &mut self,
+        mode: Mode,
+        transport: Transport,
+        action: &NetworkAction,
+        listener: Option<&ListenerConfig>,
+    ) -> Result<()> {
+        let capabilities = action.settings().capabilities();
+        if mode.tracked() {
+            let grant = super::ingress::policy(listener, action)?;
+            self.native.configure_trackers(
+                transport,
+                TrackerPolicy {
+                    listener: grant,
+                    multicast: capabilities.contains(NetworkCapability::LocalDiscovery),
+                    http: capabilities.contains(NetworkCapability::HttpTracker),
+                    udp: capabilities.contains(NetworkCapability::UdpTracker),
+                    https: capabilities.contains(NetworkCapability::HttpsTracker),
+                    dht: capabilities.contains(NetworkCapability::Dht),
+                    pex: capabilities.contains(NetworkCapability::Pex),
+                    proxy_port: self
+                        .proxy
+                        .and_then(|p| core::num::NonZeroU16::new(p.address().port())),
+                },
+            )?;
+            if let Some(grant) = grant {
+                let proof = self.native.inspect_route()?;
+                if proof.policy.listener != Some(grant) {
+                    return Err(crate::DriverError::Native);
+                }
+                let topic = if capabilities.contains(NetworkCapability::LocalDiscovery) {
+                    self.native.tracker_identity()?.info_hash
+                } else {
+                    [0; 20]
+                };
+                self.ingress.open(
+                    listener.ok_or(crate::DriverError::Unauthorized)?,
+                    grant,
+                    action,
+                    topic,
+                )?;
+            }
+        } else {
+            self.native.configure_transport(transport)?;
+        }
+        Ok(())
+    }
+}

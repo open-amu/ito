@@ -41,7 +41,7 @@ impl<W: ManagedWrite> TrackerDriver for Libtorrent<W> {
                 .map_err(|_| TrackerError::Unavailable)?;
             Ok(TrackerIdentity {
                 proxy: live.proxy,
-                port: None,
+                port: live.ingress.port(),
                 info_hash: identity.info_hash,
                 peer_id: identity.peer_id,
                 key: identity.key,
@@ -125,7 +125,7 @@ impl<W: ManagedWrite> Owner<W> {
         }
         if !live
             .measure(mode)
-            .is_some_and(|(settings, _)| settings == action.settings())
+            .is_ok_and(|(settings, _)| settings == action.settings())
         {
             let _ = live.withdraw_transport();
             return Err(TrackerError::Unavailable);
@@ -164,8 +164,14 @@ impl<W: ManagedWrite> Live<W> {
                 };
                 self.has_selection()
                     && mode.accepts(action.context.privacy)
-                    && caps.contains(NetworkCapability::OutboundTcp)
-                    && caps.intersect(supported) == caps
+                    && (caps.contains(NetworkCapability::OutboundTcp)
+                        || caps.contains(NetworkCapability::Listen))
+                    && NetworkCapability::ALL.into_iter().all(|feature| {
+                        !caps.contains(feature)
+                            || supported.contains(feature)
+                            || (caps.contains(NetworkCapability::Listen)
+                                && super::ingress::extension(feature))
+                    })
             }
         }
     }

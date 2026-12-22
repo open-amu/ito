@@ -1,6 +1,9 @@
 //! The real driver must not disclose an identity or install routes outside
 //! the approved binding, public metainfo, selected files and tracker policy.
 
+#[path = "trackers/registration.rs"]
+mod registration;
+
 use super::*;
 use ito_domain::{
     NetworkCapability::{HttpTracker, HttpsTracker, UdpTracker},
@@ -218,56 +221,5 @@ fn a_rejected_running_change_can_reauthorize_only_the_retained_choice() {
     assert!(t.driver.tracker_identity(&current, rejected).is_err());
     assert!(t.driver.tracker_identity(&current, first.key()).is_ok());
     assert_eq!(step(&t, &policy, Ready(settings())), current);
-    t.driver.close().expect("close");
-}
-
-#[test]
-fn withdrawing_proxy_authority_cannot_reopen_the_same_worker_directly() {
-    use ito_domain::NetworkCapability::Proxy;
-    use ito_ports::network::ProxyEndpoint;
-    let endpoint = ProxyEndpoint::new(19080).expect("loopback");
-    let t = Trial::registered(|host, task| {
-        wait(|| match register(host, task, &pieces::metadata()) {
-            Ok(driver) => Some(driver.with_proxy(endpoint).expect("pin")),
-            Err(DriverError::Pending) => None,
-            Err(error) => panic!("proxy registration failed {error:?}"),
-        })
-    });
-    let key = t.confirm(&[file(1)]).latest_selection().expect("confirmed");
-    let worker = t.host.network().with_drivers(&t.driver);
-    let grant = NetworkSettings::new(
-        [OutboundTcp, HttpTracker, Proxy].into(),
-        settings().limits().expect("limits"),
-    )
-    .expect("proxied");
-    let evidence = NetworkContext {
-        driver: NetworkCapabilities::ALL,
-        ..context()
-    };
-    let drive = |policy: &NetworkSnapshot| {
-        wait(|| {
-            let current = worker.prepare(policy, t.binding).expect("target");
-            let result = worker.drive(&current, evidence).expect("route");
-            (!matches!(result, Pending(_))).then_some(result)
-        })
-    };
-    let policy = configure(&t.host, grant);
-    assert_eq!(drive(&policy), Prepared(CLOSED));
-    assert_eq!(drive(&policy), Ready(grant));
-    let action = committed(&t.host, t.binding);
-    observed(&t.driver, &action, grant);
-    assert!(
-        t.driver
-            .tracker_identity(&action, key)
-            .expect("identity")
-            .proxy
-            == Some(endpoint)
-    );
-    let direct = configure(&t.host, settings());
-    for _ in 0..2 {
-        assert_eq!(drive(&direct), Ready(CLOSED));
-        observed(&t.driver, &committed(&t.host, t.binding), CLOSED);
-    }
-    assert!(t.driver.tracker_identity(&action, key).is_err());
     t.driver.close().expect("close");
 }

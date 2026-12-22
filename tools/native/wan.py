@@ -1,4 +1,4 @@
-"""Run just the native tracker contracts in an isolated Linux namespace."""
+"""Exercise the network contracts in a loopback-only Linux namespace."""
 
 import json
 import os
@@ -7,12 +7,13 @@ import subprocess
 import sys
 
 import dht_check
+import wan_lan
 import wan_tls
 from check import artifacts, capture, contract_artifacts, prepare, run
 from sources import ROOT, require
 from wan_calibration import NETEM, SEED, calibrate
 from wan_evidence import collect, environment, folder, record
-from wan_isolation import DHT_ADDRESS, docker_address, verify_target
+from wan_isolation import ADDRESS, DHT_ADDRESS, FIXTURES, IPV6_ADDRESSES, LAN_ADDRESSES, docker_address, verify_target
 
 
 # Only namespace setup needs privilege. Use positional arguments and drop
@@ -22,8 +23,15 @@ SETUP = rf"""
 [ "$(ip -o link show | wc -l)" -eq 1 ]
 [ -z "$(ip -4 route show table all)" ]
 ip link set lo up
-ip -4 addr add 11.0.0.1/32 scope host dev lo
-if [ "$4" = plain ]; then ip -4 addr add {DHT_ADDRESS}/32 scope host dev lo; fi
+ip -4 addr add {ADDRESS}/32 scope host dev lo
+if [ "$4" = plain ]; then
+    for addr in {DHT_ADDRESS} {" ".join(LAN_ADDRESSES)}; do
+        ip -4 addr add "$addr/32" scope host dev lo
+    done
+    for addr in {" ".join(IPV6_ADDRESSES)}; do
+        ip -6 addr add "$addr/128" dev lo nodad noprefixroute
+    done
+fi
 unset ITO_NETEM_SEED
 if [ "$4" = netem ]; then
     # Older iproute2 builds do not accept a seed. Never claim that an
@@ -42,7 +50,7 @@ exec setpriv --reuid="$uid" --regid="$gid" --clear-groups --no-new-privs "$@"
 """
 
 
-def binaries(release: bool) -> tuple[Path, Path, Path]:
+def binaries(release: bool) -> tuple[Path, Path, Path, Path]:
     """Select the exact test binary and native fixture produced by the plain job."""
     host = prepare(release, "")
     flags = ["--offline", "--locked", "--target", host, "--no-default-features",
@@ -53,24 +61,29 @@ def binaries(release: bool) -> tuple[Path, Path, Path]:
     messages = [json.loads(line) for line in report.splitlines()]
     _, build = artifacts(messages)
     discovery = dht_check.executable(messages, build)
+    lan = wan_lan.executable(flags, build)
     seed = (build / "probe/probe_seed").resolve(strict=True)
     report = capture("cargo", "test", *flags, "--no-run", "--manifest-path", "tests/Cargo.toml",
                      "--test", "libtorrent_peer")
     binary, _ = contract_artifacts([json.loads(line) for line in report.splitlines()],
                                    "libtorrent_peer")
-    return binary, seed, discovery
+    return binary, seed, discovery, lan
 
 
-def exercise(binary: Path, seed: Path, discovery: Path, shaped: bool, directory: Path) -> None:
+def exercise(binary: Path, seed: Path, discovery: Path, lan: Path, shaped: bool, directory: Path) -> None:
     mode = "netem" if shaped else "plain"
     with record(directory / f"{mode}.json", stage="isolation", mode=mode) as evidence:
-        verify_target()
+        targets = (ADDRESS,) if shaped else (ADDRESS, *IPV6_ADDRESSES)
+        for address in targets:
+            verify_target(address)
         if shaped:
             evidence["stage"] = "calibration"
             fixed = os.environ.get("ITO_NETEM_SEED") == str(SEED)
             link = evidence["calibration"] = {"netem": NETEM, "seed": SEED if fixed else None}
             calibrate(link)
         else:
+            evidence["stage"] = "lan"
+            evidence["isolated_lan"] = wan_lan.exercise(lan)
             evidence["stage"] = "dht"
             dht_check.exercise(discovery)
             evidence["isolated_dht"] = "passed"
@@ -85,6 +98,7 @@ def exercise(binary: Path, seed: Path, discovery: Path, shaped: bool, directory:
         # Under netem only TCP runs, so random loss cannot invalidate a BEP 15 deadline.
         env = os.environ.copy()
         env.pop("ITO_WAN_NETEM", None)
+        env.pop("ITO_ISOLATED_LAN", None)
         if shaped:
             env["ITO_WAN_NETEM"] = "1"
         env.update(ITO_LT_SEED=str(seed), ITO_ISOLATED_WAN="1")
@@ -92,43 +106,46 @@ def exercise(binary: Path, seed: Path, discovery: Path, shaped: bool, directory:
         collect([str(binary), "isolated_wan", "--test-threads=1", "--nocapture", "--quiet"],
                 env, evidence)
         evidence["stage"] = "postflight"
-        verify_target()
+        for address in targets:
+            verify_target(address)
 
 
 def check(release: bool, unshaped: bool) -> None:
     require(sys.platform == "linux", "isolated WAN requires Linux")
     os.environ.pop("ITO_ISOLATED_WAN", None)
+    os.environ.pop("ITO_ISOLATED_LAN", None)
     os.environ.pop("ITO_WAN_NETEM", None)
     directory = folder(release)
     print("WAN evidence:", directory.relative_to(ROOT), flush=True)
     with record(directory / "run.json", stage="preflight", **environment(release, unshaped)) as run_info:
         if unshaped:
-            docker_address()
-            docker_address(DHT_ADDRESS)
+            for address in FIXTURES:
+                docker_address(address)
         else:
             require(os.getuid() != 0, "start the shaped check as an unprivileged Linux user")
         run_info["stage"] = "build"
-        binary, seed, discovery = binaries(release)
+        binary, seed, discovery, lan = binaries(release)
         for mode in run_info["expected_modes"]:
             print(f"Isolated WAN: {mode}", flush=True)
             run_info["stage"] = mode
             if unshaped:
-                exercise(binary, seed, discovery, False, directory)
+                exercise(binary, seed, discovery, lan, False, directory)
             else:
                 try:
                     run("sudo", "-n", "--", "unshare", "--net", "--", "/bin/sh", "-eu", "-c", SETUP,
                         "wan", os.readlink("/proc/self/ns/net"), str(os.getuid()), str(os.getgid()),
                         mode, sys.executable, "-B", str(Path(__file__).resolve()), mode,
-                        str(binary), str(seed), str(discovery), str(directory))
+                        str(binary), str(seed), str(discovery), str(lan), str(directory))
                 except subprocess.CalledProcessError:
                     raise ValueError(f"isolated {mode} process failed") from None
             require((directory / f"{mode}.json").is_file(), "missing WAN evidence")
 
 
 if __name__ == "__main__":
-    require(len(sys.argv) == 6 and sys.argv[1] in ("plain", "netem"),
+    require(len(sys.argv) == 7 and sys.argv[1] in ("plain", "netem"),
             "run via ./tools/check.sh network wan")
     require(os.getuid() != 0, "run the fixture as the original unprivileged user")
-    destination = Path(sys.argv[5]).resolve(strict=True)
+    destination = Path(sys.argv[6]).resolve(strict=True)
     require(destination.parent.parent == ROOT / "target/ci/wan", "unexpected evidence path")
-    exercise(Path(sys.argv[2]), Path(sys.argv[3]), Path(sys.argv[4]), sys.argv[1] == "netem", destination)
+    exercise(Path(sys.argv[2]), Path(sys.argv[3]), Path(sys.argv[4]), Path(sys.argv[5]),
+             sys.argv[1] == "netem", destination)

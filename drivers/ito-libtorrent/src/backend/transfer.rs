@@ -7,11 +7,13 @@ mod ingest;
 mod network;
 mod observation;
 mod playback;
+mod retirement;
 mod selection;
 mod sharing;
 mod statistics;
 pub use ingest::PieceState;
 pub use observation::Observation;
+pub(super) use retirement::Retirement;
 pub(super) use selection::{Change, Step};
 
 use super::{DriverError, Libtorrent, Result, failure};
@@ -28,6 +30,7 @@ pub(super) struct Live<W: ManagedWrite> {
     reads: playback::Requests,
     sharing: sharing::Grant,
     route: network::Route,
+    ingress: network::Ingress,
     proxy: Option<ito_ports::network::ProxyEndpoint>,
     discovery: network::Discovery,
     restart: checkpoint::Restart,
@@ -45,6 +48,7 @@ impl<W: ManagedWrite> Live<W> {
             reads: playback::Requests::default(),
             sharing: sharing::Grant::default(),
             route: network::Route::default(),
+            ingress: network::Ingress::default(),
             proxy: None,
             discovery: network::Discovery::default(),
             restart: checkpoint::Restart::Fresh,
@@ -53,13 +57,6 @@ impl<W: ManagedWrite> Live<W> {
 
     pub(super) fn has_selection(&self) -> bool {
         self.installed.is_some()
-    }
-
-    pub(super) fn retire(mut self) -> Result<usize> {
-        let stopped = self.discovery.stop();
-        let joined = self.native.close().map_err(DriverError::from);
-        let closed = self.disk.close().map_err(DriverError::Storage);
-        stopped.and(joined).and(closed).map(|_| self.lifetimes)
     }
 
     pub(super) fn pause(&mut self, paused: bool) -> Result<()> {
@@ -98,6 +95,7 @@ impl<W: ManagedWrite> Live<W> {
     // Progress warrants another bounded turn after giving queued controls
     // a chance to run. Back off only if the native side produced no work.
     fn service_page(&mut self) -> Result<(TorrentLayout, bool)> {
+        self.advance_listener()?;
         let mut progress = false;
         let width = self.layout.piece_length();
         let total = self.layout.total_bytes();

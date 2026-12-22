@@ -26,6 +26,9 @@ FAULTS = [
     b"ITO_WAN phase=udp_retry bytes=0 elapsed_us=15000100",
 ]
 
+LINKS = [b"ITO_LINK tcp=passed", b"..ITO_LINK utp=passed",
+         b"test wan::local ... ITO_LINK discovery=passed"]
+
 
 class EvidenceTests(unittest.TestCase):
     def setUp(self):
@@ -113,6 +116,16 @@ class EvidenceTests(unittest.TestCase):
                 for value in ("11.0.0.1", "http://", "passkey", "peer_id"):
                     self.assertNotIn(value, contents + str(log.call_args_list))
 
+    def test_only_the_plain_link_attests_dual_stack_and_multicast_once(self):
+        for omitted in LINKS:
+            with self.assertRaisesRegex(ValueError, "missing inbound"):
+                evidence.links(b"\n".join(row for row in LINKS if row != omitted), True)
+        for extra in (*LINKS, b"ITO_LINK extra=passed", LINKS[0] + b" address=private"):
+            with self.assertRaisesRegex(ValueError, "inbound"):
+                evidence.links(b"\n".join([*LINKS, extra]), True)
+        with self.assertRaisesRegex(ValueError, "inbound"):
+            evidence.links(b"\n".join(LINKS), False)
+
     def test_missing_current_evidence_cannot_be_satisfied_by_the_previous_run(self):
         with (patch.object(wan, "ROOT", self.directory),
               patch.object(evidence, "ROOT", self.directory),
@@ -120,13 +133,14 @@ class EvidenceTests(unittest.TestCase):
               patch.object(wan, "docker_address"),
               patch.object(wan.dht_check, "exercise"),
               patch.object(wan.wan_tls, "exercise", return_value={"cases": 6}),
-              patch.object(wan, "binaries", return_value=(Path("contract"), Path("seed"), Path("dht"))),
+              patch.object(wan.wan_lan, "exercise", return_value={"local_discovery": "passed"}),
+              patch.object(wan, "binaries", return_value=(Path("contract"), Path("seed"), Path("dht"), Path("lan"))),
               patch.object(wan, "verify_target"),
               patch.object(wan, "capture", return_value="isolated_wan: test"),
               patch.object(subprocess, "run") as run,
               patch("builtins.print"),
               patch.dict(os.environ, ImageVersion="http://11.0.0.1")):
-            run.return_value = subprocess.CompletedProcess([], 0, b"\n".join(ROWS + FAULTS))
+            run.return_value = subprocess.CompletedProcess([], 0, b"\n".join(ROWS + FAULTS + LINKS))
             wan.check(False, True)
             run.return_value = subprocess.CompletedProcess([], 0, b"")
             with self.assertRaisesRegex(ValueError, "missing WAN phases"):
@@ -139,6 +153,7 @@ class EvidenceTests(unittest.TestCase):
             details = json.loads(mode.read_text())
             if details["status"] == "passed":
                 self.assertTrue(details["drop_first_udp_connect"])
+                self.assertEqual(details["inbound"], {"tcp": "passed", "utp": "passed", "discovery": "passed"})
             else:
                 self.assertNotIn("drop_first_udp_connect", details)
             metadata = json.loads(mode.with_name("run.json").read_text())

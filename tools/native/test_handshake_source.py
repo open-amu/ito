@@ -78,6 +78,19 @@ class HandshakeSourceTests(unittest.TestCase):
             with self.assertRaisesRegex(ValueError, "port filter"):
                 handshake_source.port_filter(source)
 
+    def test_archive_input_cannot_weaken_the_inbound_port_guard(self):
+        with tempfile.TemporaryDirectory() as root:
+            original = Path(root) / "peer_list.cpp"
+            original.write_bytes(FILTER)
+            output = Path(root) / handshake_source.PEER_LIST
+            with patch.object(handshake_source, "PEERS", original):
+                patched = handshake_source.port_filter(FILTER)
+                output.write_bytes(patched)
+                handshake_source.verify_copy(output)
+                output.write_bytes(patched.replace(b">= 1024", b">= 1"))
+                with self.assertRaisesRegex(ValueError, "protocol"):
+                    handshake_source.verify_copy(output)
+
     def test_the_only_extra_header_is_an_exact_copy_with_a_const_view(self):
         header = handshake_source.session_header(HEADER)
         self.assertIn(b"connection_map const& ito_connections() const", header)

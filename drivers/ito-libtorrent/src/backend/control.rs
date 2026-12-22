@@ -134,11 +134,7 @@ impl<W: ManagedWrite> ControlDriver for Libtorrent<W> {
                         // Always retire the native session, even if a candidate
                         // group cannot prove closure. Both proofs are required.
                         let pins = owner.control.cancel_pending();
-                        let state = match pins.and(owner.lifetime.stop(action.binding)) {
-                            Ok(total) => ActionState::Sealed(total),
-                            Err(error) => ActionState::Failed(error),
-                        };
-                        owner.control = Control::Sent(action, state);
+                        owner.schedule(Queued::Stop(action, pins));
                     } else {
                         return owner.schedule(Queued::Motion(action));
                     }

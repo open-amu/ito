@@ -174,9 +174,11 @@ pub trait NetworkDriver: DriverSession {
         true
     }
 
-    /// A proxy-only worker cannot implicitly convert a route into a direct one.
-    fn requires_proxy(&self) -> bool {
-        false
+    /// Registration-specific prerequisites after applying host policy.
+    /// This is a pure local lookup. Only reductions affect the final ceiling.
+    /// A proxy-only worker must refuse a direct fallback.
+    fn route_ceiling(&self, _settings: NetworkSettings) -> NetworkCapabilities {
+        NetworkCapabilities::ALL
     }
 
     /// Sample whether this binding can currently open a route. The runtime

@@ -54,16 +54,8 @@ impl<S: NetworkSessionStore, R: DriverResolver<Driver: NetworkDriver> + ?Sized> 
             .network_capabilities()
             .ok_or(WorkerError::DriverNotBuilt(session))?;
         context.driver = context.driver.intersect(ceiling);
-        if driver.requires_proxy()
-            && !expected
-                .policy
-                .evaluate(context)
-                .settings()
-                .capabilities()
-                .contains(ito_domain::NetworkCapability::Proxy)
-        {
-            context.probe = NetworkCapabilities::NONE;
-        }
+        let requested = expected.policy.evaluate(context).settings();
+        context.driver = context.driver.intersect(driver.route_ceiling(requested));
         let closed = expected.policy.evaluate(context).settings() == NetworkSettings::CLOSED;
         let mut permit = if closed {
             self.scheduler.urgent(TURN_BYTES)?

@@ -101,6 +101,13 @@ impl<W: ManagedWrite> Live<W> {
                 }
             }
         }
+        if caps.contains(NetworkCapability::LocalDiscovery) {
+            let topic = self.native.tracker_identity()?.info_hash;
+            let peers = self.ingress.discover(topic)?;
+            if !peers.is_empty() {
+                self.native.connect_peers(PeerOrigin::Multicast, &peers)?;
+            }
+        }
         if caps.contains(NetworkCapability::Pex) {
             let peers = self.native.poll_pex()?;
             self.accept_candidates(PeerOrigin::Pex, peers)?;
