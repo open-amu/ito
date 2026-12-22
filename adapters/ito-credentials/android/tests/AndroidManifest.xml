@@ -1,0 +1,7 @@
+<manifest xmlns:android="http://schemas.android.com/apk/res/android"
+          package="io.github.openamu.ito.storeprobe">
+    <uses-sdk android:minSdkVersion="24" android:targetSdkVersion="35" />
+    <application android:debuggable="true" android:allowBackup="false">
+        <activity android:name="io.github.openamu.ito.StoreProbe" android:exported="true" />
+    </application>
+</manifest>

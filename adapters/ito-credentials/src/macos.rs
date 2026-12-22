@@ -7,18 +7,10 @@ mod tests;
 use ito_ports::{sources::SourceError, store::ProfileId};
 use security_framework::os::macos::keychain::SecKeychain;
 
-use crate::{KeySlot, KeyStore, SecretKey};
-
-// Durable namespace. A new envelope version may still require old keys.
-const SERVICE: &str = "com.github.open-amu.ito.sources.v1";
-
-fn account(profile: ProfileId, slot: KeySlot) -> String {
-    let id = profile.get();
-    match slot {
-        KeySlot::Replay => format!("profile/{id}/replay"),
-        KeySlot::Encryption(version) => format!("profile/{id}/encryption/{}", version.get()),
-    }
-}
+use crate::{
+    KeySlot, KeyStore, SecretKey,
+    account::{SERVICE, account},
+};
 
 /// A macOS file keychain chosen and unlocked by the host. The host owns
 /// access control, interaction policy and the lifetime of every key version.

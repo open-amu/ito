@@ -8,6 +8,16 @@ publish.workspace = true
 [lints]
 workspace = true
 
+[features]
+system-store = [
+    "dep:core-foundation",
+    "dep:jni",
+    "dep:secret-service",
+    "dep:security-framework",
+    "dep:tempfile",
+    "dep:windows-dpapi",
+]
+
 [dependencies]
 ito-domain.workspace = true
 ito-ports.workspace = true
@@ -18,8 +28,26 @@ hmac.workspace = true
 sha2.workspace = true
 zeroize.workspace = true
 
+[target.'cfg(target_os = "android")'.dependencies]
+jni = { workspace = true, optional = true }
+
+[target.'cfg(target_os = "ios")'.dependencies]
+core-foundation = { workspace = true, optional = true }
+security-framework = { workspace = true, optional = true }
+
+[target.'cfg(target_os = "linux")'.dependencies]
+secret-service = { workspace = true, optional = true }
+
 [target.'cfg(target_os = "macos")'.dependencies]
 security-framework.workspace = true
 
 [target.'cfg(target_os = "macos")'.dev-dependencies]
 tempfile.workspace = true
+
+[target.'cfg(target_os = "windows")'.dependencies]
+tempfile = { workspace = true, optional = true }
+windows-dpapi = { workspace = true, optional = true }
+
+[[example]]
+name = "system_store_probe"
+required-features = ["system-store"]
