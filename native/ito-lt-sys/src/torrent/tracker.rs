@@ -4,13 +4,15 @@
 use super::{NativeError, Torrent, TorrentSession, TorrentSlot, Transport};
 use core::net::SocketAddrV4;
 
-/// Host-approved tracker protocols. Neither bit grants a dial by itself.
+/// Host-approved tracker protocols. No bit grants a dial by itself.
 #[derive(Clone, Copy, Default, PartialEq, Eq)]
 pub struct TrackerPolicy {
     /// Permit peers supplied by an HTTP tracker.
     pub http: bool,
     /// Permit peers supplied by a UDP tracker.
     pub udp: bool,
+    /// Permit peers from an authenticated HTTPS tracker.
+    pub https: bool,
 }
 
 /// Evidence for every endpoint in a single batch.
@@ -20,6 +22,8 @@ pub enum PeerOrigin {
     Http,
     /// An authorized UDP announce.
     Udp,
+    /// An authenticated HTTPS announce.
+    Https,
 }
 
 /// Count each physical connection once, including pending connects.
@@ -32,6 +36,8 @@ pub struct TrackerRoute {
     pub http: u32,
     /// Outgoing TCP connections from UDP announcements.
     pub udp: u32,
+    /// Outgoing TCP connections from HTTPS announcements.
+    pub https: u32,
 }
 
 /// Local wire identity and payload counters, never a diagnostic string.
@@ -68,7 +74,7 @@ pub fn tracker_peer_allowed(address: SocketAddrV4) -> bool {
 }
 
 impl TorrentSlot {
-    /// Reserve a listener-free worker. Loading accepts only public v1 or
+    /// Reserve a listener-free worker. Loading accepts only v1 or
     /// hybrid metainfo. No tracker or peer is contacted on registration.
     pub fn reserve_trackers(queue: usize) -> Result<Self, NativeError> {
         Torrent::open_trackers(queue).map(|worker| Self(Some(worker)))

@@ -23,7 +23,7 @@ char const* version()
 
 int main()
 {
-    if (ito_lt_abi_version() != 11) return 1;
+    if (ito_lt_abi_version() != 12) return 1;
     uint64_t handle = 123;
     auto const rejected = [&handle] {
         return ito_lt_library_version() == 0

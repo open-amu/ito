@@ -8,8 +8,8 @@ use ito_ports::network::NetworkConnections;
 
 impl<W: ManagedWrite> Live<W> {
     pub(super) fn measure(&mut self, mode: Mode) -> Option<(NetworkSettings, NetworkConnections)> {
-        use NetworkCapability::{HttpTracker, OutboundTcp, UdpTracker};
-        let actual = if mode == Mode::Trackers {
+        use NetworkCapability::{HttpTracker, HttpsTracker, OutboundTcp, UdpTracker};
+        let actual = if mode.tracked() {
             self.native.inspect_route().ok()?
         } else {
             ito_lt_sys::TrackerRoute {
@@ -17,6 +17,7 @@ impl<W: ManagedWrite> Live<W> {
                 policy: TrackerPolicy::default(),
                 http: 0,
                 udp: 0,
+                https: 0,
             }
         };
         let Some((connections, download, upload)) = actual.transport.limits() else {
@@ -26,6 +27,7 @@ impl<W: ManagedWrite> Live<W> {
             Some(OutboundTcp),
             actual.policy.http.then_some(HttpTracker),
             actual.policy.udp.then_some(UdpTracker),
+            actual.policy.https.then_some(HttpsTracker),
         ]
         .into_iter()
         .flatten()
@@ -34,7 +36,10 @@ impl<W: ManagedWrite> Live<W> {
             capabilities,
             NetworkLimits::new(connections, download, upload)?,
         )?;
-        let tcp_out = actual.http.checked_add(actual.udp)?;
+        let tcp_out = actual
+            .http
+            .checked_add(actual.udp)?
+            .checked_add(actual.https)?;
         Some((
             settings,
             NetworkConnections {
@@ -42,6 +47,7 @@ impl<W: ManagedWrite> Live<W> {
                 ipv4: tcp_out,
                 http_tracker: actual.http,
                 udp_tracker: actual.udp,
+                https_tracker: actual.https,
                 ..NetworkConnections::default()
             },
         ))

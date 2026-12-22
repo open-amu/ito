@@ -40,12 +40,12 @@ pub(super) fn reject(attempt: CreateAttempt) -> CreateEvidence {
 #[derive(Clone, Copy, Eq, PartialEq)]
 pub(super) enum Mode {
     Metainfo,
-    Trackers,
+    Trackers(ito_domain::SourcePrivacy),
     Loopback,
 }
 
 pub(super) enum Source {
-    TrackerMetainfo(Vec<u8>),
+    TrackerMetainfo(Vec<u8>, ito_domain::SourcePrivacy),
     ManagedMetainfo(Vec<u8>),
     LoopbackMagnet(String),
 }
@@ -75,7 +75,7 @@ impl Registration {
     pub(super) fn mode(&self) -> Mode {
         match self.source {
             Source::ManagedMetainfo(_) => Mode::Metainfo,
-            Source::TrackerMetainfo(_) => Mode::Trackers,
+            Source::TrackerMetainfo(_, privacy) => Mode::Trackers(privacy),
             Source::LoopbackMagnet(_) => Mode::Loopback,
         }
     }
@@ -97,7 +97,7 @@ impl Registration {
             return Err(DriverError::Unauthorized);
         };
         let loaded = match self.source {
-            Source::ManagedMetainfo(bytes) | Source::TrackerMetainfo(bytes) => {
+            Source::ManagedMetainfo(bytes) | Source::TrackerMetainfo(bytes, _) => {
                 self.slot.load(&bytes)
             }
             Source::LoopbackMagnet(uri) => self.slot.load_magnet(&uri),

@@ -37,7 +37,7 @@ public:
         } else {
             local = parse(data, length);
             if (!local || (network.tracked_transfer()
-                && (!local->info_hashes().has_v1() || local->priv()))) return ITO_LT_INVALID;
+                && !local->info_hashes().has_v1())) return ITO_LT_INVALID;
             metadata_ = local;
         }
         auto params = admission(std::move(local));

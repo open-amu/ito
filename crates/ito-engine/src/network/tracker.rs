@@ -1,4 +1,4 @@
-//! Public tracking requires a settled grant, not merely desired capabilities.
+//! Tracking requires a settled grant, not merely desired capabilities.
 
 use core::net::SocketAddrV4;
 use ito_domain::{
@@ -6,7 +6,7 @@ use ito_domain::{
 };
 use ito_ports::network::{NetworkAction, NetworkSessionSnapshot, TrackerProtocol};
 
-/// Restrict the first tracker profile to public metadata, enabled direct
+/// Require an authenticated site tracker for private metadata, direct
 /// IPv4 TCP and an applied selection. Re-evaluate after every external wait.
 pub fn tracker_selection(
     snapshot: &NetworkSessionSnapshot,
@@ -20,10 +20,15 @@ pub fn tracker_selection(
         TrackerProtocol::Https => Feature::HttpsTracker,
         TrackerProtocol::Udp => Feature::UdpTracker,
     };
+    let source_allowed = match action.context.privacy {
+        SourcePrivacy::Public => true,
+        SourcePrivacy::Private => protocol == TrackerProtocol::Https,
+        SourcePrivacy::Unknown | SourcePrivacy::DeclaredPublic => false,
+    };
     if snapshot.policy != action.policy
         || !snapshot.status.covers(action)
         || !action.permitted(&snapshot.facts)
-        || action.context.privacy != SourcePrivacy::Public
+        || !source_allowed
         || !caps.contains(Feature::OutboundTcp)
         || !caps.contains(tracker)
         || caps.contains(Feature::Proxy)

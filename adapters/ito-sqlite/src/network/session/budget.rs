@@ -3,7 +3,7 @@
 
 use crate::{Result, StoreError};
 use ito_domain::{
-    NetworkCapability::{HttpTracker, OutboundTcp, UdpTracker},
+    NetworkCapability::{HttpTracker, HttpsTracker, OutboundTcp, UdpTracker},
     NetworkLimits,
 };
 use ito_ports::network::{NetworkPhase, NetworkRecord, NetworkStage};
@@ -26,7 +26,9 @@ pub(super) fn check(db: &Connection, next: &NetworkRecord) -> Result<()> {
     }
     let physical = action.settings();
     let caps = physical.capabilities();
-    if !caps.contains(OutboundTcp) || !(caps.contains(HttpTracker) || caps.contains(UdpTracker)) {
+    if !caps.contains(OutboundTcp)
+        || !(caps.contains(HttpTracker) || caps.contains(HttpsTracker) || caps.contains(UdpTracker))
+    {
         return Ok(());
     }
     // The confirmed intersection on this binding is being replaced, not

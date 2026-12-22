@@ -13,7 +13,9 @@ mod session;
 mod torrent;
 
 pub use abi::{VersionError, check_abi};
-pub use admission::{validate_metainfo, validate_topics, validate_tracker_metainfo};
+pub use admission::{
+    validate_metainfo, validate_private_metainfo, validate_topics, validate_tracker_metainfo,
+};
 pub use alert::{AlertPage, NativeAlert};
 pub use bencode::{Bencode, BencodeError};
 pub use error::NativeError;

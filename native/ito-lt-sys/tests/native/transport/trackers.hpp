@@ -30,6 +30,20 @@ inline void roster_limits()
 
 inline void tracker_contract()
 {
+    auto site = metadata();
+    site.insert(site.size() - 2, "7:privatei1e");
+    uint64_t private_owner = 0;
+    verify(ito_lt_torrent_open_trackers(128, &private_owner) == ITO_LT_OK
+           && load(private_owner, site) == ITO_LT_OK, "site setup");
+    for (uint32_t mask : {1u, 2u, 3u, 5u, 6u, 7u, 8u, UINT32_MAX})
+        verify(ito_lt_torrent_tracker_route(private_owner, 4, 128, 256, mask) == ITO_LT_INVALID,
+               "private worker admitted non-site origin");
+    ito_lt_route site_route{};
+    verify(ito_lt_torrent_tracker_route(private_owner, 4, 128, 256, 4) == ITO_LT_OK
+           && ito_lt_torrent_inspect_route(private_owner, &site_route) == ITO_LT_OK
+           && site_route.protocols == 4 && !site_route.https && !site_route.candidates
+           && ito_lt_torrent_tracker_route(private_owner, 0, 0, 0, 0) == ITO_LT_OK
+           && ito_lt_torrent_close(private_owner) == ITO_LT_OK, "private withdrawal");
     auto const plain = open_session(128);
     verify(load(plain, metadata()) == ITO_LT_OK
            && ito_lt_torrent_tracker_route(plain, 4, 128, 256, 1) == ITO_LT_INVALID
@@ -40,7 +54,7 @@ inline void tracker_contract()
     ito_lt_identity id{};
     ito_lt_route actual{};
     verify(ito_lt_torrent_tracker_route(owner, 0, 0, 0, 1) == ITO_LT_INVALID
-           && ito_lt_torrent_tracker_route(owner, 4, 128, 256, 4) == ITO_LT_INVALID
+           && ito_lt_torrent_tracker_route(owner, 4, 128, 256, 8) == ITO_LT_INVALID
            && ito_lt_torrent_tracker_route(owner, 4, 128, 256, 1) == ITO_LT_OK
            && ito_lt_torrent_tracker_identity(owner, &id) != ITO_LT_OK,
            "invalid grant or disclosure before selection");

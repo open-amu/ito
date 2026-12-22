@@ -25,7 +25,8 @@ impl<W: ManagedWrite> NetworkDriver for Libtorrent<W> {
     fn network_capabilities(&self) -> Option<NetworkCapabilities> {
         match self.mode {
             Mode::Metainfo => Some(Self::transport_capabilities()),
-            Mode::Trackers => Some(Self::tracker_capabilities()),
+            Mode::Trackers(ito_domain::SourcePrivacy::Private) => Some(Self::site_capabilities()),
+            Mode::Trackers(_) => Some(Self::tracker_capabilities()),
             Mode::Loopback => None,
         }
     }
@@ -41,8 +42,7 @@ impl<W: ManagedWrite> NetworkDriver for Libtorrent<W> {
                 .call(move |owner| {
                     owner.allows_transport()
                         && owner.lifetime.access(binding).is_ok_and(|live| {
-                            (mode != Mode::Trackers || live.has_selection())
-                                && live.can_open_transport()
+                            (!mode.tracked() || live.has_selection()) && live.can_open_transport()
                         })
                 })
                 .unwrap_or(false)
@@ -165,12 +165,13 @@ impl<W: ManagedWrite> Live<W> {
         transport: Transport,
         capabilities: NetworkCapabilities,
     ) -> Result<()> {
-        if mode == Mode::Trackers {
+        if mode.tracked() {
             self.native.configure_trackers(
                 transport,
                 TrackerPolicy {
                     http: capabilities.contains(NetworkCapability::HttpTracker),
                     udp: capabilities.contains(NetworkCapability::UdpTracker),
+                    https: capabilities.contains(NetworkCapability::HttpsTracker),
                 },
             )?;
         } else {

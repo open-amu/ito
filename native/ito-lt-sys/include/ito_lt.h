@@ -133,8 +133,8 @@ uint32_t ito_lt_torrent_configure_transport(uint64_t session, uint32_t connectio
     uint32_t download, uint32_t upload) ITO_LT_NOEXCEPT;
 uint32_t ito_lt_torrent_inspect_transport(uint64_t session, ito_lt_transport* actual) ITO_LT_NOEXCEPT;
 
-/* Public metainfo only. Opting in admits no endpoints. Protocols is a bit
- * mask (HTTP = 1, UDP = 2) for grants, a single bit for a batch. The host
+/* Bound metainfo only. Private metadata requires HTTPS. Opting in admits no endpoints. Protocols is a bit
+ * mask (HTTP = 1, UDP = 2, HTTPS = 4) for grants, a single bit for a batch. The host
  * supplies numeric IPv4 in host order. Never retain caller-owned buffers. */
 typedef struct ito_lt_endpoint {
     uint32_t address;
@@ -145,6 +145,7 @@ typedef struct ito_lt_route {
     uint32_t protocols;
     uint32_t http;
     uint32_t udp;
+    uint32_t https;
     uint32_t candidates;
 } ito_lt_route;
 typedef struct ito_lt_identity {

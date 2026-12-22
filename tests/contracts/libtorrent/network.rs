@@ -9,6 +9,8 @@ mod availability;
 mod group;
 #[path = "network/interruption.rs"]
 mod interruption;
+#[path = "network/private.rs"]
+mod private;
 #[path = "network/restart.rs"]
 mod restart;
 #[path = "network/trackers.rs"]

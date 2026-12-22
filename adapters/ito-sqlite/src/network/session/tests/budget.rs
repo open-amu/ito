@@ -6,17 +6,27 @@ use crate::{
     Result, StoreError,
     network::{self, session::write},
 };
-use ito_domain::NetworkCapability::{HttpTracker, UdpTracker};
+use ito_domain::NetworkCapability::{HttpTracker, HttpsTracker, UdpTracker};
 use ito_ports::store::StoreFailure;
 use rusqlite::ErrorCode;
 
 #[test]
 fn an_individually_valid_activation_must_not_duplicate_a_profile_allocation() -> Result<()> {
+    for trackers in [
+        [OutboundTcp, HttpTracker, UdpTracker].into(),
+        [OutboundTcp, HttpsTracker].into(),
+    ] {
+        verify_allocation(trackers)?;
+    }
+    Ok(())
+}
+
+fn verify_allocation(trackers: ito_domain::NetworkCapabilities) -> Result<()> {
     let dir = tempfile::tempdir()?;
     let store = SqliteStore::open(&dir.path().join("tracker.db"), create(), FixedClock)?;
     let current = store.network_policy(store.history).expect("policy");
     let requested = NetworkSettings::new(
-        [OutboundTcp, HttpTracker, UdpTracker].into(),
+        trackers,
         NetworkLimits::new(64, 2048, 1024).expect("profile limits"),
     )
     .expect("settings");

@@ -2,6 +2,7 @@
 // pair and one approved origin. Audit queued connections on the I/O thread.
 #include "roster.hpp"
 #include "../../session/network.hpp"
+#include "../../session/public.hpp"
 #include <libtorrent/aux_/session_impl.hpp>
 #include <libtorrent/peer_connection.hpp>
 #include <libtorrent/torrent.hpp>
@@ -10,27 +11,14 @@
 namespace ito::native::torrent::tracker {
 bool eligible(ito_lt_endpoint peer)
 {
-    if (peer.port < 1024 || peer.port > UINT16_MAX) return false;
-    uint32_t const ip = peer.address;
-    if (ip == 0xc0000009 || ip == 0xc000000a) return true;
-    // Boundaries are checked against the domain routing table in contracts.
-    struct Prefix { uint32_t address; unsigned length; };
-    constexpr Prefix denied[] = {
-        {0x00000000, 8}, {0x0a000000, 8}, {0x64400000, 10}, {0x7f000000, 8},
-        {0xa9fe0000, 16}, {0xac100000, 12}, {0xc0000000, 24}, {0xc0000200, 24},
-        {0xc0586300, 24}, {0xc0a80000, 16}, {0xc6120000, 15}, {0xc6336400, 24},
-        {0xcb007100, 24}, {0xe0000000, 4}, {0xf0000000, 4}
-    };
-    for (auto const& prefix : denied)
-        if ((ip >> (32 - prefix.length)) == (prefix.address >> (32 - prefix.length))) return false;
-    return true;
+    return network::public_endpoint(peer.address, peer.port);
 }
 
 uint32_t Roster::append(uint32_t origin, ito_lt_endpoint const* peers, uint32_t count)
 {
     // Repeated announcements from either authorized source charge one slot.
     // A policy change always drops the entire roster before reassigning it.
-    if (!peers || !count || count > maximum || (origin != 1 && origin != 2)) return ITO_LT_INVALID;
+    if (!peers || !count || count > maximum || (origin != 1 && origin != 2 && origin != 4)) return ITO_LT_INVALID;
     auto replacement = entries_;
     for (uint32_t i = 0; i < count; ++i) {
         if (!eligible(peers[i])) return ITO_LT_INVALID;
@@ -93,10 +81,12 @@ void Roster::inspect(lt::session& backend, lt::torrent_handle const& handle,
             if (found == entries_.end() || !peer->is_outgoing()
                 || lt::aux::is_utp(peer->get_socket())) return false;
             if (found->second == 1) ++readback.http;
-            else ++readback.udp;
+            else if (found->second == 2) ++readback.udp;
+            else if (found->second == 4) ++readback.https;
+            else return false;
         }
         readback.candidates = static_cast<uint32_t>(entries_.size());
-        auto const total = readback.http + readback.udp;
+        auto const total = readback.http + readback.udp + readback.https;
         return total <= readback.transport.connections && total == uint32_t(session->num_connections());
     });
     auto result = inspect.get_future();

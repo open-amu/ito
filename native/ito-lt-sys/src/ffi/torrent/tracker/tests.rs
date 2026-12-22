@@ -4,7 +4,7 @@ use super::*;
 
 #[test]
 fn only_connections_backed_by_a_protocol_and_bounded_roster_count() {
-    for protocols in [0, 1, 2, 3, 4, u32::MAX] {
+    for protocols in [0, 1, 2, 3, 4, 7, 8, u32::MAX] {
         for candidates in [0, 1, 4, 128, 129, u32::MAX] {
             for (http, udp) in [(0, 0), (1, 0), (0, 1), (2, 2), (3, 2), (u32::MAX, 1)] {
                 let mut route = Route {
@@ -17,7 +17,7 @@ fn only_connections_backed_by_a_protocol_and_bounded_roster_count() {
                 if protocols != 0 {
                     route.transport = Actual::open_for_test();
                 }
-                let valid = protocols <= 3
+                let valid = protocols <= 7
                     && candidates <= 128
                     && (protocols != 0 || candidates == 0)
                     && (http == 0 || protocols & 1 != 0)

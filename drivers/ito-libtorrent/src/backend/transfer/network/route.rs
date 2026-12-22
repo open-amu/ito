@@ -65,6 +65,7 @@ impl Route {
         action.control_version == version
             && self.authorizes(action)
             && (caps.contains(ito_domain::NetworkCapability::HttpTracker)
+                || caps.contains(ito_domain::NetworkCapability::HttpsTracker)
                 || caps.contains(ito_domain::NetworkCapability::UdpTracker))
     }
 

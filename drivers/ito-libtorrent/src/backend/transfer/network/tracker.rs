@@ -20,34 +20,7 @@ use std::net::SocketAddrV4;
 #[cfg(test)]
 mod tests;
 
-impl<W: ManagedWrite> Libtorrent<W> {
-    /// Reserve a closed worker for authenticated public v1 or hybrid metainfo.
-    /// No peer is admitted until selection and route are independently observed.
-    pub fn with_trackers(
-        session: Session,
-        history: History,
-        download: Download,
-        manifest: ManifestId,
-        metadata: Vec<u8>,
-        queue_limit: usize,
-    ) -> Result<Self, DriverError> {
-        if !(1..=1024).contains(&queue_limit) || !ito_lt_sys::validate_tracker_metainfo(&metadata) {
-            return Err(DriverError::Invalid);
-        }
-        let slot = TorrentSlot::reserve_trackers(queue_limit)?;
-        Self::spawn(
-            session,
-            history,
-            Registration::new(download, manifest, Source::TrackerMetainfo(metadata), slot),
-        )
-    }
-
-    /// The host, not libtorrent, contacts the approved HTTP and UDP trackers.
-    pub fn tracker_capabilities() -> NetworkCapabilities {
-        use NetworkCapability::{HttpTracker, OutboundTcp, UdpTracker};
-        [OutboundTcp, HttpTracker, UdpTracker].into()
-    }
-}
+mod registration;
 
 impl<W: ManagedWrite> TrackerDriver for Libtorrent<W> {
     fn tracker_identity(
@@ -55,12 +28,13 @@ impl<W: ManagedWrite> TrackerDriver for Libtorrent<W> {
         action: &NetworkAction,
         selection: SelectionKey,
     ) -> Result<TrackerIdentity, TrackerError> {
-        if self.mode != Mode::Trackers {
+        if !self.mode.tracked() {
             return Err(TrackerError::Forbidden);
         }
+        let mode = self.mode;
         let action = action.clone();
         self.call(move |owner| {
-            let (live, _) = owner.authorized(&action, selection)?;
+            let (live, _) = owner.authorized(mode, &action, selection)?;
             let identity = live
                 .native
                 .tracker_identity()
@@ -89,10 +63,10 @@ impl<W: ManagedWrite> TrackerDriver for Libtorrent<W> {
         }
         let (feature, source) = match origin {
             TrackerProtocol::Http => (NetworkCapability::HttpTracker, PeerOrigin::Http),
-            TrackerProtocol::Https => return Err(TrackerError::Forbidden),
+            TrackerProtocol::Https => (NetworkCapability::HttpsTracker, PeerOrigin::Https),
             TrackerProtocol::Udp => (NetworkCapability::UdpTracker, PeerOrigin::Udp),
         };
-        if self.mode != Mode::Trackers || !action.settings().capabilities().contains(feature) {
+        if !self.mode.tracked() || !action.settings().capabilities().contains(feature) {
             return Err(TrackerError::Forbidden);
         }
         if peers.iter().any(|peer| {
@@ -101,10 +75,11 @@ impl<W: ManagedWrite> TrackerDriver for Libtorrent<W> {
         }) {
             return Err(TrackerError::Invalid);
         }
+        let mode = self.mode;
         let action = action.clone();
         let peers = peers.to_vec();
         self.call(move |owner| {
-            let (live, transferring) = owner.authorized(&action, selection)?;
+            let (live, transferring) = owner.authorized(mode, &action, selection)?;
             if !transferring {
                 return Err(TrackerError::Cancelled);
             }
@@ -124,6 +99,7 @@ impl<W: ManagedWrite> TrackerDriver for Libtorrent<W> {
 impl<W: ManagedWrite> Owner<W> {
     fn authorized(
         &mut self,
+        mode: Mode,
         action: &NetworkAction,
         selection: SelectionKey,
     ) -> Result<(&mut Live<W>, bool), TrackerError> {
@@ -131,11 +107,12 @@ impl<W: ManagedWrite> Owner<W> {
             return Err(TrackerError::Cancelled);
         }
         let live = self.transport(action).ok_or(TrackerError::Forbidden)?;
-        if !live.route.authorizes(action) || !live.permits_policy(Mode::Trackers, action) {
+        if !live.route.authorizes(action) || !live.permits_policy(mode, action) {
             return Err(TrackerError::Forbidden);
         }
         let caps = action.settings().capabilities();
         if !caps.contains(NetworkCapability::HttpTracker)
+            && !caps.contains(NetworkCapability::HttpsTracker)
             && !caps.contains(NetworkCapability::UdpTracker)
         {
             return Err(TrackerError::Forbidden);
@@ -145,7 +122,7 @@ impl<W: ManagedWrite> Owner<W> {
             return Err(TrackerError::Cancelled);
         }
         if !live
-            .measure(Mode::Trackers)
+            .measure(mode)
             .is_some_and(|(settings, _)| settings == action.settings())
         {
             let _ = live.withdraw_transport();
@@ -156,10 +133,14 @@ impl<W: ManagedWrite> Owner<W> {
 }
 
 impl Mode {
+    pub(in crate::backend) fn tracked(self) -> bool {
+        matches!(self, Self::Trackers(_))
+    }
+
     pub(super) fn accepts(self, privacy: SourcePrivacy) -> bool {
         match self {
             Self::Metainfo => true,
-            Self::Trackers => privacy == SourcePrivacy::Public,
+            Self::Trackers(registered) => privacy == registered,
             Self::Loopback => false,
         }
     }
@@ -171,11 +152,16 @@ impl<W: ManagedWrite> Live<W> {
         match mode {
             Mode::Loopback => false,
             Mode::Metainfo => caps == Libtorrent::<W>::transport_capabilities(),
-            Mode::Trackers => {
+            Mode::Trackers(privacy) => {
+                let supported = if privacy == SourcePrivacy::Private {
+                    Libtorrent::<W>::site_capabilities()
+                } else {
+                    Libtorrent::<W>::tracker_capabilities()
+                };
                 self.has_selection()
                     && mode.accepts(action.context.privacy)
                     && caps.contains(NetworkCapability::OutboundTcp)
-                    && caps.intersect(Libtorrent::<W>::tracker_capabilities()) == caps
+                    && caps.intersect(supported) == caps
             }
         }
     }

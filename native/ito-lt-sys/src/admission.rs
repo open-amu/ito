@@ -42,16 +42,21 @@ pub fn validate_topics(magnet: &str) -> bool {
 /// optional piece layers. Does not establish the validity of the layout
 /// or of any digest. Only native admission can do that.
 pub fn validate_metainfo(input: &[u8]) -> bool {
-    check_envelope(input, false)
+    check_envelope(input, None)
 }
 
 /// Require a public v1 or hybrid info dictionary for the managed tracker
 /// registration. The pinned native parser verifies it again at attachment.
 pub fn validate_tracker_metainfo(input: &[u8]) -> bool {
-    check_envelope(input, true)
+    check_envelope(input, Some(false))
 }
 
-fn check_envelope(input: &[u8], trackers: bool) -> bool {
+/// Only explicitly private v1 and hybrid metadata may use a site-only grant.
+pub fn validate_private_metainfo(input: &[u8]) -> bool {
+    check_envelope(input, Some(true))
+}
+
+fn check_envelope(input: &[u8], privacy: Option<bool>) -> bool {
     let Some(mut root) = Bencode::parse(input).ok().and_then(Bencode::dictionary) else {
         return false;
     };
@@ -63,10 +68,13 @@ fn check_envelope(input: &[u8], trackers: bool) -> bool {
     };
     // Routing keys in info cannot be stripped without changing the identity.
     let mut v1 = false;
+    let mut private = false;
     if fields.any(|(name, value)| match name {
-        b"private" if trackers => value.integer() != Some(0),
-        b"private" => !matches!(value.integer(), Some(0 | 1)),
-        b"pieces" if trackers => {
+        b"private" => {
+            private = value.integer() == Some(1);
+            !matches!(value.integer(), Some(0 | 1))
+        }
+        b"pieces" if privacy.is_some() => {
             v1 = value
                 .bytes()
                 .is_some_and(|hashes| !hashes.is_empty() && hashes.len().is_multiple_of(20));
@@ -79,7 +87,7 @@ fn check_envelope(input: &[u8], trackers: bool) -> bool {
     }) {
         return false;
     }
-    if trackers && !v1 {
+    if privacy.is_some_and(|required| required != private || !v1) {
         return false;
     }
     match root.next() {

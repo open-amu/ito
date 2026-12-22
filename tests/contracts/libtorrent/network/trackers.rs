@@ -3,7 +3,7 @@
 
 use super::*;
 use ito_domain::{
-    NetworkCapability::{HttpTracker, UdpTracker},
+    NetworkCapability::{HttpTracker, HttpsTracker, UdpTracker},
     SelectionKey,
 };
 use ito_ports::network::{TrackerDriver, TrackerError, TrackerProtocol};
@@ -82,7 +82,7 @@ fn inherited_choice_and_two_observed_stages_are_required_before_disclosing_track
         let policy = configure(&t.host, settings());
         assert_eq!(
             t.driver.network_capabilities(),
-            Some([OutboundTcp, HttpTracker, UdpTracker].into())
+            Some([OutboundTcp, HttpTracker, HttpsTracker, UdpTracker].into())
         );
         assert!(!t.driver.network_available(t.binding));
         step(&t, &policy, Ready(CLOSED));
