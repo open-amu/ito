@@ -5,8 +5,8 @@ use ito_ports::{
     acceptance::{Admission, Receipt, Request, Scope},
     files::{FileRoot, Target},
     sources::{
-        MAX_CIPHERTEXT_BYTES, MAX_SOURCE_BYTES, MAX_SOURCES, SealedEntry, SealedSources,
-        SourceBinding, SourceContext, SourceError, SourceList, SourceStore, SourceVault,
+        MAX_CIPHERTEXT_BYTES, MAX_SOURCE_BYTES, SealedEntry, SealedSources, SourceBinding,
+        SourceContext, SourceError, SourceList, SourceStore, SourceVault,
     },
     store::StoreFailure,
 };
@@ -68,15 +68,17 @@ impl<S: SourceStore, F: FileRoot> Sources<'_, S, F> {
         if sources.entries().is_empty() {
             return Err(SourceError::Invalid.into());
         }
-        // A conflicting replay can return a larger archive than the new input.
-        // Keep one full read or write plus the live input inside this permit.
+        // Charge the bounded input alongside its sealed representation.
+        // Replay reads only the ordered roles and the keyed tag.
         let extra = sources
             .entries()
             .len()
-            .checked_mul(MAX_SOURCE_BYTES + size_of::<ito_ports::sources::SourceEntry>())
-            .and_then(|input| {
-                input.checked_add(MAX_SOURCES * (MAX_CIPHERTEXT_BYTES + size_of::<SealedEntry>()))
-            })
+            .checked_mul(
+                MAX_SOURCE_BYTES
+                    + size_of::<ito_ports::sources::SourceEntry>()
+                    + MAX_CIPHERTEXT_BYTES
+                    + size_of::<SealedEntry>(),
+            )
             .ok_or(StoreFailure::OutOfRange)?;
         files.with_targets(request, targets, extra, |command, root| {
             let admission = files
@@ -125,21 +127,17 @@ impl<S: SourceStore, F: FileRoot> Sources<'_, S, F> {
         owner: SourceBinding,
         tag: &[u8; 32],
     ) -> Result<Receipt, SourceAdmissionError> {
-        let stored = self
-            .files
-            .store
-            .load_sources(scope, receipt.task)?
-            .ok_or(StoreFailure::Corrupt)?;
-        if stored.binding() != owner
-            || stored.tag() != tag
-            || stored
-                .entries()
-                .iter()
-                .map(|e| (e.kind(), e.tier()))
-                .ne(sources.entries().iter().map(|e| (e.kind(), e.tier())))
-        {
+        if receipt.task != owner.task {
             return Err(StoreFailure::RequestConflict.into());
         }
+        let roles: Vec<_> = sources
+            .entries()
+            .iter()
+            .map(|e| (e.kind(), e.tier()))
+            .collect();
+        self.files
+            .store
+            .verify_source_replay(scope, owner, tag, &roles)?;
         Ok(receipt)
     }
 }

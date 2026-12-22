@@ -93,3 +93,46 @@ fn a_kill_inside_the_keychain_allows_retry_and_a_kill_after_commit_preserves_eve
     root.close();
     reopened.close();
 }
+
+#[test]
+fn a_kill_after_release_preserves_the_receipt_without_any_recoverable_envelopes() {
+    let db = Database::temporary();
+    let host = db.create();
+    let client = host.client(1);
+    let request = client.create(10, 20, 30);
+    let path = db.path().canonicalize().expect("database");
+    fs::create_dir(path.with_extension("files")).expect("private root");
+    host.close();
+    let mut child = Peer::start("source-admission", &path);
+    let auth = format!(
+        "{} {}",
+        client.scope.authorization.get(),
+        client.window.serial
+    );
+    assert_eq!(child.request(&auth), "sealing");
+    assert_eq!(child.request("commit"), "committed");
+    assert_eq!(envelopes(&db).len(), 2);
+    assert_eq!(child.request("release"), "released");
+    child.crash();
+    let reopened = db.reopen();
+    let receipt = reopened
+        .service
+        .receipt(client.scope, request.command.id())
+        .expect("current grant")
+        .expect("retained replay");
+    assert!(reopened.snapshot(client.scope, receipt.task).is_released());
+    assert_eq!(
+        reopened.store.load_sources(client.scope, receipt.task),
+        Ok(None)
+    );
+    let shape: (usize, usize) = db
+        .reader()
+        .query_row(
+            "SELECT count(*),count(ciphertext) FROM network_sources",
+            [],
+            |r| Ok((r.get(0)?, r.get(1)?)),
+        )
+        .expect("roles without ciphertext");
+    assert_eq!(shape, (2, 0));
+    reopened.close();
+}

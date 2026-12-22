@@ -27,12 +27,13 @@ pub(crate) fn validate(db: &Connection) -> Result<()> {
 struct Header {
     binding: SourceBinding,
     count: usize,
+    retired: bool,
     tag: [u8; 32],
 }
 
 fn header(db: &Connection, task: TaskId) -> Result<Option<Header>> {
     let mut query = db.prepare_cached(
-        "SELECT profile_id,source_id,entry_count,tag,complete FROM network_source_inventory
+        "SELECT profile_id,source_id,entry_count,tag,complete,retired FROM network_source_inventory
          WHERE task_id=?1",
     )?;
     let mut rows = query.query([task.get()])?;
@@ -59,6 +60,7 @@ fn header(db: &Connection, task: TaskId) -> Result<Option<Header>> {
             source: SourceId::new(row.get("source_id")?).ok_or(StoreError::Corrupt)?,
         },
         count,
+        retired: row.get("retired")?,
         tag: tag.try_into().map_err(|_| StoreError::Corrupt)?,
     }))
 }
@@ -68,6 +70,13 @@ fn header(db: &Connection, task: TaskId) -> Result<Option<Header>> {
 pub(crate) fn check_mode(db: &Connection, task: TaskId, mode: SourceMode) -> Result<()> {
     if header(db, task)?.is_some() != matches!(mode, SourceMode::Sourced) {
         return Err(StoreError::RequestConflict);
+    }
+    Ok(())
+}
+
+pub(super) fn verify_retirement(db: &Connection, task: TaskId) -> Result<()> {
+    if header(db, task)?.is_some_and(|set| !set.retired) {
+        return Err(StoreError::Corrupt);
     }
     Ok(())
 }
@@ -86,6 +95,9 @@ pub(super) fn load(db: &Connection, task: TaskId) -> Result<Option<SealedSources
     let Some(header) = header(db, task)? else {
         return Ok(None);
     };
+    if header.retired {
+        return Ok(None);
+    }
     let mut query = db.prepare_cached(
         "SELECT ordinal,kind,tier,ciphertext FROM network_sources WHERE task_id=?1 ORDER BY ordinal",
     )?;
@@ -119,21 +131,36 @@ pub(crate) fn check_replay(
     let Some(proposed) = proposed else {
         return check_mode(db, task, SourceMode::Plain);
     };
-    let stored = header(db, task)?.ok_or(StoreError::RequestConflict)?;
-    if stored.binding != proposed.binding()
-        || &stored.tag != proposed.tag()
-        || stored.count != proposed.entries().len()
-    {
+    if proposed.binding().task != task {
+        return Err(StoreError::RequestConflict);
+    }
+    verify(
+        db,
+        proposed.binding(),
+        proposed.tag(),
+        proposed.entries().iter().map(|e| (e.kind(), e.tier())),
+    )
+}
+
+// Both a delayed commit and an early receipt use the same comparison,
+// even after the envelopes have been retired.
+pub(super) fn verify(
+    db: &Connection,
+    binding: SourceBinding,
+    tag: &[u8; 32],
+    roles: impl ExactSizeIterator<Item = (SourceKind, u16)>,
+) -> Result<()> {
+    let stored = header(db, binding.task)?.ok_or(StoreError::RequestConflict)?;
+    if stored.binding != binding || &stored.tag != tag || stored.count != roles.len() {
         return Err(StoreError::RequestConflict);
     }
     let mut query = db.prepare_cached(
         "SELECT kind,tier FROM network_sources WHERE task_id=?1 ORDER BY ordinal",
     )?;
-    let mut rows = query.query([task.get()])?;
-    for entry in proposed.entries() {
+    let mut rows = query.query([binding.task.get()])?;
+    for (expected, tier) in roles {
         let row = rows.next()?.ok_or(StoreError::Corrupt)?;
-        if kind(row.get_ref("kind")?)? != entry.kind() || row.get::<_, u16>("tier")? != entry.tier()
-        {
+        if kind(row.get_ref("kind")?)? != expected || row.get::<_, u16>("tier")? != tier {
             return Err(StoreError::RequestConflict);
         }
     }

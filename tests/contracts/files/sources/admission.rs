@@ -175,8 +175,17 @@ fn managed_dispatch_keeps_the_original_download_and_every_distinct_source_role()
     assert_eq!(bound.download(), command.download);
     assert_eq!(load(&host, client, receipt.task), sealed);
     remove(&host, client, receipt);
+    assert_eq!(files.release(receipt.task), Ok(false));
+    assert_eq!(load(&host, client, receipt.task), sealed);
     driver.stop();
     drained(&host, client, attempt);
     assert_eq!(files.release(receipt.task), Ok(true));
-    assert_eq!(load(&host, client, receipt.task), sealed);
+    assert_eq!(
+        host.store.load_sources(client.scope, receipt.task),
+        Ok(None)
+    );
+    assert_eq!(
+        files.sources(&vault).create(request, &targets(), &list),
+        Ok(receipt)
+    );
 }

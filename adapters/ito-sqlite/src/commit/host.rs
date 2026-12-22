@@ -106,6 +106,7 @@ pub(crate) fn release_with_files(
     crate::selection::check_claims(db, execution)?;
     write.record(db)?;
     let owner = task.execution();
+    crate::sources::retire(db, owner.task)?;
     if db.execute(
         "DELETE FROM claims WHERE execution_id=?1 AND task_id=?2 AND output_id=?3",
         [

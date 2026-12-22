@@ -135,6 +135,10 @@ fn cold_reads_reject_damaged_positions_and_owners_without_asking_for_a_key() -> 
             "UPDATE network_sources SET ordinal=6 WHERE ordinal=2",
         ),
         (
+            "protect_network_source_update",
+            "UPDATE network_sources SET ciphertext=NULL WHERE ordinal=1",
+        ),
+        (
             "protect_network_source_set_update",
             "UPDATE network_source_sets SET profile_id=99",
         ),

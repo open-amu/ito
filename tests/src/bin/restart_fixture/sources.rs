@@ -6,6 +6,7 @@ use ito_contracts::{
     sources::{Step, Vault},
 };
 use ito_fs::Root;
+use ito_ports::acceptance::EngineService;
 use ito_ports::sources::{SourceKind, SourceList, SourceStore};
 use std::{io, path::Path};
 
@@ -47,5 +48,21 @@ pub(super) fn run(path: &Path) {
         .expect("attachment");
     vault.verify(&stored, &list);
     send("committed");
-    assert!(io::stdin().lines().next().is_none());
+    if let Some(line) = io::stdin().lines().next() {
+        assert_eq!(line.expect("command"), "release");
+        host.service
+            .submit(client.remove(11, receipt.task, receipt.control_version))
+            .expect("remove");
+        assert_eq!(host.files(&root).release(receipt.task), Ok(true));
+        assert_eq!(
+            host.files(&root).sources(&vault).create(
+                client.create(10, 20, 30),
+                &managed::targets(),
+                &list
+            ),
+            Ok(receipt)
+        );
+        send("released");
+        assert!(io::stdin().lines().next().is_none());
+    }
 }

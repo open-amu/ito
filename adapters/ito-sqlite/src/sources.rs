@@ -78,6 +78,16 @@ pub(crate) fn insert(
     Ok(())
 }
 
+/// The release transaction has already retired the task. A suppressed
+/// write must roll back the claim, event and every other cleared envelope.
+pub(crate) fn retire(db: &Connection, task: TaskId) -> Result<()> {
+    db.execute(
+        "UPDATE network_sources SET ciphertext=NULL WHERE task_id=?1 AND ciphertext IS NOT NULL",
+        [task.get()],
+    )?;
+    read::verify_retirement(db, task)
+}
+
 impl SourceStore for SqliteStore {
     fn prepare_sourced_files(
         &self,
@@ -96,6 +106,23 @@ impl SourceStore for SqliteStore {
         sources: SealedSources,
     ) -> std::result::Result<Receipt, StoreFailure> {
         self.commit_managed_create(request, plan, manifest, Some(sources))
+    }
+
+    fn verify_source_replay(
+        &self,
+        scope: Scope,
+        binding: SourceBinding,
+        tag: &[u8; 32],
+        roles: &[(SourceKind, u16)],
+    ) -> std::result::Result<(), StoreFailure> {
+        self.read(|db| {
+            authority::check(db, scope)?;
+            if binding.profile != scope.profile || !authority::owns(db, scope, binding.task)? {
+                return Err(StoreError::Unauthorized);
+            }
+            read::verify(db, binding, tag, roles.iter().copied())
+        })
+        .map_err(Into::into)
     }
 
     fn load_sources(

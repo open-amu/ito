@@ -7,6 +7,8 @@ mod admission;
 mod authority;
 #[path = "sources/privacy.rs"]
 mod privacy;
+#[path = "sources/release.rs"]
+mod release;
 #[path = "sources/replay.rs"]
 mod replay;
 

@@ -118,7 +118,17 @@ pub trait SourceStore: FileStore {
         manifest: Manifest,
         sources: SealedSources,
     ) -> Result<Receipt, StoreFailure>;
-    /// Return only sealed data for an authorized task. No discovery grant.
+    /// Compare immutable replay evidence under current authority. A released
+    /// task retains only this evidence and no longer has any envelopes.
+    fn verify_source_replay(
+        &self,
+        scope: Scope,
+        binding: SourceBinding,
+        tag: &[u8; 32],
+        roles: &[(SourceKind, u16)],
+    ) -> Result<(), StoreFailure>;
+    /// Return sealed data for an authorized task with a live claim.
+    /// Released tasks return None. This port does not grant discovery.
     fn load_sources(
         &self,
         scope: Scope,
