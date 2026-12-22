@@ -6,7 +6,11 @@ Enforce both byte rates and total traffic, stop on completion or the first
 limit, verify the publisher digest, stop sharing and inspect resource closure.
 Return one JSON report on stdout and exit 0 even for a measured failure.
 Segments are [elapsed milliseconds, newly accepted payload bytes]. No URLs,
-identities or diagnostics cross the report boundary. See test_smoke.py.
+identities or diagnostics cross the report boundary. Use one discovery label
+for all tracker protocols tried. "connect_timeout" refers to the first TCP
+hop only. With SOCKS5 that hop ends at the proxy. A proxy's CONNECT failure
+or reply timeout cannot establish that the tracker itself timed out.
+See test_smoke.py.
 """
 
 import argparse
@@ -26,7 +30,10 @@ import time
 ROOT = Path(__file__).resolve().parents[2] / "target/network-smoke"
 MAX_REPORT = 8192
 MAX_SEGMENTS = 360
-DISCOVERY = ("none", "http_tracker", "https_tracker", "udp_tracker", "http_and_udp")
+DISCOVERY = (
+    "none", "http_tracker", "https_tracker", "udp_tracker",
+    "http_and_https", "http_and_udp", "https_and_udp", "http_https_and_udp",
+)
 STAGES = {
     "complete": (None,),
     "no_seed": ("discovery", "transfer"),

@@ -28,6 +28,18 @@ def report(**fields):
 
 
 class Measurements(unittest.TestCase):
+    def test_every_tracker_combination_has_one_stable_anonymous_label(self):
+        methods = (
+            "http_tracker", "https_tracker", "udp_tracker",
+            "http_and_https", "http_and_udp", "https_and_udp", "http_https_and_udp",
+        )
+        for method in methods:
+            with self.subTest(method=method):
+                self.assertEqual(report(discovery=method)["discovery"], method)
+        for invalid in ("udp_and_https", "https_and_https", "https,udp", ["https", "udp"]):
+            with self.subTest(invalid=invalid), self.assertRaises(ValueError):
+                report(discovery=invalid)
+
     def test_https_partial_download_preserves_the_method_and_verified_byte_count(self):
         data = report(discovery="https_tracker", first_piece_ms=6734,
                       segments=[[8024, 262144], [202160, 3932160]], peak_connections=1,
@@ -157,6 +169,14 @@ print({json.dumps(SUCCESS)!r})
         self.assertEqual(saved["budget"], BUDGET)
         self.assertEqual(saved["valid_bytes"], 6144)
         self.assertEqual(saved["segment_Bps"], [4096, 4096])
+
+    def test_https_and_udp_survive_the_complete_archive_path(self):
+        data = dict(SUCCESS, discovery="https_and_udp")
+        self.program(f"print({json.dumps(data)!r})")
+        self.assertEqual(self.run_cli(0), "complete")
+        saved, = self.records()
+        self.assertEqual(saved["discovery"], "https_and_udp")
+        self.assertEqual(saved["valid_bytes"], 6144)
 
     def test_weekly_runs_do_not_repeat_early_and_changes_can_trigger_a_manual_recheck(self):
         self.program(f"print({json.dumps(SUCCESS)!r})")
