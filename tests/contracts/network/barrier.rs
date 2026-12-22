@@ -23,6 +23,8 @@ fn origin(host: &Host, binding: Binding) -> NetworkAction {
         .expect("first action")
 }
 
+// Both bindings can widen a bare transport. A live source also consumes
+// the aggregate rates, so its competing activations are covered in budget.rs.
 #[test]
 fn widening_waits_for_both_bindings_and_a_restriction_is_visible_before_either_acknowledges() {
     let db = Database::temporary();
@@ -32,7 +34,7 @@ fn widening_waits_for_both_bindings_and_a_restriction_is_visible_before_either_a
     let totals = db.totals();
     let driver = Driver::new(&host);
     let worker = host.network().with_drivers(&driver);
-    let open = configure(&host, settings(4));
+    let open = configure(&host, tcp(4));
     let public = context(SourcePrivacy::Public);
     assert_eq!(
         driver::sample(&worker, &open, first, public),
@@ -54,23 +56,23 @@ fn widening_waits_for_both_bindings_and_a_restriction_is_visible_before_either_a
         assert_eq!(prior.stage, NetworkStage::Prepare(NetworkSettings::CLOSED));
         assert_eq!(
             driver::sample(&worker, &open, binding, public),
-            Ok(Ready(settings(4)))
+            Ok(Ready(tcp(4)))
         );
         let sends = driver.actions();
         let full = sends.last().expect("activated");
         assert_eq!(full.stage, NetworkStage::Activate(prior.sequence));
-        assert_eq!(full.settings(), settings(4));
+        assert_eq!(full.settings(), tcp(4));
     }
     let published = status(&host, first).published;
-    let wider = configure(&host, settings(8));
+    let wider = configure(&host, tcp(8));
     assert_eq!(
         driver::sample(&worker, &wider, first, public),
-        Ok(Restricted(settings(4)))
+        Ok(Restricted(tcp(4)))
     );
     let partial = status(&host, first);
     assert!(!partial.settled);
     assert_eq!(partial.published, published);
-    assert_eq!(driver.actions()[4].settings(), settings(4));
+    assert_eq!(driver.actions()[4].settings(), tcp(4));
     assert_eq!(
         partial.latest.expect("first proof").phase,
         NetworkPhase::Confirmed
@@ -79,25 +81,25 @@ fn widening_waits_for_both_bindings_and_a_restriction_is_visible_before_either_a
     driver.respond(|_| NetworkInspection::Pending);
     assert_eq!(
         driver::sample(&worker, &wider, second, public),
-        Ok(Pending(settings(4)))
+        Ok(Pending(tcp(4)))
     );
     let waiting = status(&host, second);
     assert!(!waiting.settled);
     assert_eq!(waiting.published, partial.published);
     let last = waiting.latest.expect("pending");
     assert_eq!(last.phase, NetworkPhase::Pending);
-    assert_eq!(last.overlap, settings(4));
+    assert_eq!(last.overlap, tcp(4));
     driver.respond(|action| NetworkInspection::Observed(observed(action)));
     assert_eq!(
         driver::sample(&worker, &wider, second, public),
-        Ok(Prepared(settings(4)))
+        Ok(Prepared(tcp(4)))
     );
     assert_eq!(status(&host, second).published, Some(last.action.sequence));
     assert_eq!(driver.actions().len(), 6);
     for binding in [second, first] {
         assert_eq!(
             driver::sample(&worker, &wider, binding, public),
-            Ok(Ready(settings(8)))
+            Ok(Ready(tcp(8)))
         );
         let settled = status(&host, binding);
         assert!(settled.settled);
@@ -200,19 +202,19 @@ fn interrupted_widening_never_becomes_the_floor_for_a_later_version() {
     let driver = Driver::new(&host);
     let worker = host.network().with_drivers(&driver);
     let public = context(SourcePrivacy::Public);
-    let baseline = configure(&host, settings(4));
+    let baseline = configure(&host, tcp(4));
     driver::open_pair(&worker, &baseline, first, second);
     let published = status(&host, first).published;
-    let wider = configure(&host, settings(8));
+    let wider = configure(&host, tcp(8));
     assert_eq!(
         driver::sample(&worker, &wider, first, public),
-        Ok(Restricted(settings(4)))
+        Ok(Restricted(tcp(4)))
     );
-    let newest = configure(&host, settings(12));
+    let newest = configure(&host, tcp(12));
     // Eight was requested but no writer was allowed to install it.
     assert_eq!(
         driver::sample(&worker, &newest, first, public),
-        Ok(Restricted(settings(4)))
+        Ok(Restricted(tcp(4)))
     );
     driver.respond(|_| NetworkInspection::Pending);
     // The second skipped a version. It cannot prove that no revocation intervened.
@@ -222,17 +224,17 @@ fn interrupted_widening_never_becomes_the_floor_for_a_later_version() {
     );
     assert_eq!(status(&host, second).published, published);
     driver.respond(|action| NetworkInspection::Observed(observed(action)));
-    assert_eq!(driver.actions()[4].settings(), settings(4));
-    assert_eq!(driver.actions()[5].settings(), settings(4));
+    assert_eq!(driver.actions()[4].settings(), tcp(4));
+    assert_eq!(driver.actions()[5].settings(), tcp(4));
     assert_eq!(driver.actions()[6].settings(), NetworkSettings::CLOSED);
     driver::prepare_closed(&worker, &newest, second, public);
     assert_eq!(
         driver::sample(&worker, &newest, second, public),
-        Ok(Ready(settings(12)))
+        Ok(Ready(tcp(12)))
     );
     assert_eq!(
         driver::sample(&worker, &newest, first, public),
-        Ok(Ready(settings(12)))
+        Ok(Ready(tcp(12)))
     );
     assert_eq!(driver.actions().len(), 9);
     host.close();

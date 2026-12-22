@@ -54,7 +54,7 @@ inline void tracker_contract()
     ito_lt_identity id{};
     ito_lt_route actual{};
     verify(ito_lt_torrent_tracker_route(owner, 0, 0, 0, 1) == ITO_LT_INVALID
-           && ito_lt_torrent_tracker_route(owner, 4, 128, 256, 8) == ITO_LT_INVALID
+           && ito_lt_torrent_tracker_route(owner, 4, 128, 256, 32) == ITO_LT_INVALID
            && ito_lt_torrent_tracker_route(owner, 4, 128, 256, 1) == ITO_LT_OK
            && ito_lt_torrent_tracker_identity(owner, &id) != ITO_LT_OK,
            "invalid grant or disclosure before selection");
@@ -90,5 +90,14 @@ inline void tracker_contract()
     verify(ito_lt_torrent_close(owner) == ITO_LT_OK
            && ito_lt_torrent_tracker_identity(owner, &id) == ITO_LT_STALE,
            "identity escaped registration");
+    // Validate the complete wire-level origin table before resolving a
+    // retired token. This reaches no socket or peer even for a valid bit.
+    ito_lt_endpoint const valid{0x0b000001, 8181};
+    for (uint32_t origin : {1u, 2u, 4u, 8u, 16u})
+        verify(ito_lt_torrent_connect_peers(owner, origin, &valid, 1) == ITO_LT_STALE,
+               "authorized origin dropped at ABI");
+    for (uint32_t origin : {0u, 3u, 9u, 17u, 32u, UINT32_MAX})
+        verify(ito_lt_torrent_connect_peers(owner, origin, &valid, 1) == ITO_LT_INVALID,
+               "invalid origin crossed ABI");
 }
 }

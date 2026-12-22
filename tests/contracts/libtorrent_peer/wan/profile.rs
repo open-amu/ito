@@ -55,11 +55,16 @@ pub(super) fn create(stations: &[&Station]) -> (Profile, ito_domain::TaskId) {
             .push(SourceKind::Tracker, 0, &station.url)
             .expect("station");
     }
-    let receipt = host
-        .files(&root)
-        .sources(&vault(&host))
-        .create(client.create(1, 2, 3), &targets(), &sources)
-        .expect("durable credentials");
+    let files = host.files(&root);
+    let request = client.create(1, 2, 3);
+    let receipt = if stations.is_empty() {
+        files.create(request, &targets()).expect("no tracker")
+    } else {
+        files
+            .sources(&vault(&host))
+            .create(request, &targets(), &sources)
+            .expect("durable credentials")
+    };
     host.close();
     (
         Profile {
@@ -76,6 +81,15 @@ pub(super) fn attach(
     path: &std::path::Path,
     id: ito_domain::TaskId,
 ) -> Trial<()> {
+    attach_with(database, path, id, |driver| driver)
+}
+
+pub(super) fn attach_with(
+    database: &std::path::Path,
+    path: &std::path::Path,
+    id: ito_domain::TaskId,
+    configure: impl FnOnce(Libtorrent<WriteHandle>) -> Libtorrent<WriteHandle>,
+) -> Trial<()> {
     let host = Host::attach(database);
     let root = Root::register(path, host.history.profile).expect("reopen root");
     let client = host.client(1);
@@ -86,7 +100,7 @@ pub(super) fn attach(
             .expect("manifest")
             .name(),
     );
-    let driver = driver(&host, host.session, &task);
+    let driver = configure(driver(&host, host.session, &task));
     host.delivery(&driver)
         .dispatch_files(id, &root)
         .expect("dispatch");

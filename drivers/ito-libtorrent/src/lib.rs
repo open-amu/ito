@@ -8,6 +8,8 @@ mod disk;
 pub mod sources;
 
 #[cfg(feature = "native")]
-pub use backend::{DriverError, Libtorrent, LoopbackPeer, LoopbackSwarm, Observation, PieceState};
+pub use backend::{
+    DiscoveryConfig, DriverError, Libtorrent, LoopbackPeer, LoopbackSwarm, Observation, PieceState,
+};
 #[cfg(feature = "native")]
 pub use ito_lt_sys::{DiskStats, SwarmStatus};

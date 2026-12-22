@@ -69,7 +69,7 @@ public:
 
     uint32_t load(uint8_t const* data, uint32_t length)
     {
-        return source_.add(*backend_, network_, disk_, false, data, length);
+        return source_.add(*backend_, network_, disk_, false, data, length, transport_.pex());
     }
 
     uint32_t magnet(uint8_t const* data, uint32_t length)
@@ -123,6 +123,7 @@ public:
     uint32_t configure_transport(ito_lt_transport request, uint32_t protocols = 0);
     uint32_t inspect_route(ito_lt_route& actual);
     uint32_t tracker_identity(ito_lt_identity& actual);
+    uint32_t poll_pex(ito_pex_page& output);
     uint32_t connect_peers(uint32_t origin, ito_lt_endpoint const* peers, uint32_t count);
     uint32_t inspect_transport(ito_lt_transport& actual);
     uint32_t reset();

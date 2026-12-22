@@ -5,6 +5,7 @@ import shlex
 from pathlib import Path
 
 import dht_source
+import handshake_source
 import peer_source
 import provenance
 from linkage import check_session_plugins, inspect
@@ -88,9 +89,11 @@ def audit(build: Path, sanitizer: str, messages: list[dict]) -> None:
     expected = {
         "cpp/discovery/api.cpp", "cpp/discovery/session.cpp", "cpp/discovery/operations.cpp",
         dht_source.GUARDED, dht_source.SOCKETS,
+        handshake_source.GENERATED,
         "cpp/abi.cpp", "cpp/session.cpp", "cpp/session/network.cpp",
         "cpp/torrent/api.cpp", "cpp/torrent/readback.cpp",
         "cpp/torrent/tracker.cpp", "cpp/torrent/tracker/api.cpp", "cpp/torrent/tracker/roster.cpp",
+        "cpp/torrent/tracker/pex.cpp", "cpp/torrent/tracker/pex_api.cpp",
         "cpp/torrent/swarm.cpp", "cpp/torrent/transport.cpp", "cpp/torrent/withdrawal.cpp",
         "tests/native/transport.cpp",
         "cpp/disk/disk.cpp", "cpp/disk/interface.cpp", "cpp/disk/jobs.cpp", "cpp/disk/transfer.cpp",
@@ -110,9 +113,13 @@ def audit(build: Path, sanitizer: str, messages: list[dict]) -> None:
     for entry in commands:
         path = Path(entry["file"]).resolve()
         require(path != peer_source.ORIGINAL, "unmarked peer disk reads")
+        require(path != handshake_source.ORIGINAL, "unguarded peer protocol")
         require(path not in dht_source.ORIGINALS.values(), "unguarded discovery implementation")
         if path.parent == build and path.name in dht_source.ORIGINALS:
             dht_source.verify_copy(path)
+            source = Path(path.name)
+        elif path == build / handshake_source.GENERATED:
+            handshake_source.verify_copy(path)
             source = Path(path.name)
         elif path == build / peer_source.GENERATED:
             peer_source.verify_copy(path, peer_source.ORIGINAL.read_bytes())

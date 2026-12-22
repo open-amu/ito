@@ -48,6 +48,7 @@ try {
         return ITO_LT_OK;
     }
     if (!source_.loaded()) return ITO_LT_INVALID;
+    if (transport_.pex()->enabled() != bool(transport_.protocols() & 16)) return ITO_LT_FAILED;
     if (transport_.protocols()) {
         ito_lt_identity identity{};
         if (!transport_.identify(*backend_, identity)) return ITO_LT_FAILED;
@@ -98,6 +99,7 @@ uint32_t Owner::connect_peers(uint32_t origin, ito_lt_endpoint const* peers, uin
     roster = std::move(next);
     ito_lt_route observed{};
     if (inspect_route(observed) != ITO_LT_OK) return ITO_LT_FAILED;
+    transport_.pex()->allow(peers, count);
     roster.connect(source_.handle());
     return ITO_LT_OK;
 }

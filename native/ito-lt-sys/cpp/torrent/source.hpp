@@ -27,7 +27,7 @@ public:
 
     uint32_t add(lt::session& backend, PeerTransport const& network, ManagedDisk const& disk,
                  bool magnet,
-                 uint8_t const* data, uint32_t length)
+                 uint8_t const* data, uint32_t length, std::shared_ptr<tracker::Pex> pex = {})
     {
         if (loaded() || network.loopback() != magnet) return ITO_LT_INVALID;
         std::shared_ptr<lt::torrent_info> local;
@@ -42,7 +42,12 @@ public:
         }
         auto params = admission(std::move(local));
         network.configure(params);
-        if (network.tracked_transfer()) params.extensions.emplace_back(tracker::handshake);
+        if (network.tracked_transfer()) {
+            if (!metadata_ || metadata_->priv()) pex.reset();
+            params.extensions.emplace_back([pex](lt::torrent_handle const&, lt::client_data_t) {
+                return std::make_shared<tracker::Handshake>(pex);
+            });
+        }
         if (magnet || network.tracked_transfer()) {
             params.extensions.emplace_back([budget = disk.budget()](lt::torrent_handle const&,
                                                                     lt::client_data_t) {

@@ -30,34 +30,55 @@ fn tracker(feature: ito_domain::NetworkCapability) -> NetworkContext {
 
 #[test]
 fn competing_tracker_origins_share_one_profile_and_only_a_proven_withdrawal_releases_capacity() {
+    competing_sources(HttpTracker, UdpTracker);
+}
+
+#[test]
+fn discovery_cannot_duplicate_the_profile_allocation() {
+    competing_sources(Dht, Pex);
+}
+
+fn competing_sources(
+    first_route: ito_domain::NetworkCapability,
+    second_route: ito_domain::NetworkCapability,
+) {
     let db = Database::temporary();
     let host = db.create();
     let first = bind(&host);
     let second = bind_task(&host, 2, 11, 21, 8);
     let totals = db.totals();
-    let policy = configure(&host, routes());
+    let policy = configure(
+        &host,
+        requested([OutboundTcp, first_route, second_route].into(), 8),
+    );
     let driver = Driver::new(&host);
     let worker = host.network().with_drivers(&driver);
-    let http = tracker(HttpTracker);
-    let udp = tracker(UdpTracker);
+    let source_a = tracker(first_route);
+    let source_b = tracker(second_route);
     let drive = |binding, context| sample(&worker, &policy, binding, context);
-    assert_eq!(drive(first, http), Ok(Restricted(NetworkSettings::CLOSED)));
-    driver::prepare_closed(&worker, &policy, second, udp);
     assert_eq!(
-        drive(first, http),
-        Ok(Ready(requested([OutboundTcp, HttpTracker].into(), 8)))
+        drive(first, source_a),
+        Ok(Restricted(NetworkSettings::CLOSED))
+    );
+    driver::prepare_closed(&worker, &policy, second, source_b);
+    assert_eq!(
+        drive(first, source_a),
+        Ok(Ready(requested([OutboundTcp, first_route].into(), 8)))
     );
     let published = status(&host, second);
     let sent = driver.actions();
-    assert_eq!(drive(second, udp), Err(StoreFailure::QuotaExceeded.into()));
+    assert_eq!(
+        drive(second, source_b),
+        Err(StoreFailure::QuotaExceeded.into())
+    );
     assert_eq!(status(&host, second), published);
     assert_eq!(driver.actions(), sent);
     assert!(driver.inhibitions().is_empty());
 
-    // The old HTTP connection still exists during the first withdrawal.
+    // The old peer connection still exists during the first withdrawal.
     let closed = NetworkContext {
         output_authorized: false,
-        ..http
+        ..source_a
     };
     driver.respond(|action| {
         let mut reply = observed(action);
@@ -74,12 +95,15 @@ fn competing_tracker_origins_share_one_profile_and_only_a_proven_withdrawal_rele
     driver.respond(|_| NetworkInspection::Pending);
     assert_eq!(drive(first, closed), Ok(Pending(NetworkSettings::CLOSED)));
     driver.respond(|action| NetworkInspection::Observed(observed(action)));
-    assert_eq!(drive(second, udp), Ok(Restricted(NetworkSettings::CLOSED)));
+    assert_eq!(
+        drive(second, source_b),
+        Ok(Restricted(NetworkSettings::CLOSED))
+    );
     assert_eq!(driver.actions().len(), sent.len() + 1);
     assert_eq!(drive(first, closed), Ok(Ready(NetworkSettings::CLOSED)));
     assert_eq!(
-        drive(second, udp),
-        Ok(Ready(requested([OutboundTcp, UdpTracker].into(), 8)))
+        drive(second, source_b),
+        Ok(Ready(requested([OutboundTcp, second_route].into(), 8)))
     );
     assert_eq!(driver.actions().len(), sent.len() + 2);
     assert_eq!(db.totals(), totals);

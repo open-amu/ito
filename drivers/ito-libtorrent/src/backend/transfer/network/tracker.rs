@@ -157,7 +157,7 @@ impl<W: ManagedWrite> Live<W> {
                 let supported = if privacy == SourcePrivacy::Private {
                     Libtorrent::<W>::site_capabilities()
                 } else {
-                    Libtorrent::<W>::tracker_capabilities()
+                    Libtorrent::<W>::discovery_capabilities()
                 };
                 self.has_selection()
                     && mode.accepts(action.context.privacy)

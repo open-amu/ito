@@ -65,8 +65,19 @@ impl Route {
         action.control_version == version
             && self.authorizes(action)
             && (caps.contains(ito_domain::NetworkCapability::HttpTracker)
+                || caps.contains(ito_domain::NetworkCapability::Dht)
+                || caps.contains(ito_domain::NetworkCapability::Pex)
                 || caps.contains(ito_domain::NetworkCapability::HttpsTracker)
                 || caps.contains(ito_domain::NetworkCapability::UdpTracker))
+    }
+
+    pub(super) fn discovery(&self) -> Option<ito_domain::NetworkCapabilities> {
+        use ito_domain::NetworkCapability::{Dht, Pex};
+        let Self::Installed { action, .. } = self else {
+            return None;
+        };
+        let caps = action.settings().capabilities();
+        (self.authorizes(action) && (caps.contains(Dht) || caps.contains(Pex))).then_some(caps)
     }
 
     pub(super) fn authorizes(&self, expected: &NetworkAction) -> bool {
@@ -132,7 +143,9 @@ impl Route {
             action: action.as_ref().clone(),
             actual,
             listening: false,
-            dht_running: false,
+            dht_running: actual
+                .capabilities()
+                .contains(ito_domain::NetworkCapability::Dht),
             port_mapping: false,
             connections,
         })

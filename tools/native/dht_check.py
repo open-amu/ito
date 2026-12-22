@@ -1,11 +1,11 @@
-"""Prove the production DHT sender against local UDP peers in a sealed namespace."""
+"""Prove DHT and receive-only PEX against peers in a sealed namespace."""
 
 from pathlib import Path
 import os
 import subprocess
 
 from check import archive
-from linkage import check_linkage, inspect
+from linkage import check_linkage, definitions, inspect
 from sources import require
 from wan_isolation import DHT_ADDRESS, verify_target
 
@@ -22,7 +22,14 @@ def executable(messages: list[dict], build: Path) -> Path:
     libraries = inspect("readelf", "--wide", "--program-headers", "--dynamic", str(path))
     symbols = inspect("nm", "-C", str(path))
     check_linkage("linux", libraries, symbols, discovery=True)
+    check_pex(symbols)
     return path
+
+
+def check_pex(symbols: str) -> None:
+    names = definitions(symbols)
+    require(names["ito_lt_torrent_poll_pex"] == names["ito_lt_torrent_connect_peers"] == 1,
+            "missing or duplicate PEX admission boundary")
 
 
 def exercise(binary: Path) -> None:
@@ -30,7 +37,9 @@ def exercise(binary: Path) -> None:
     env = dict(os.environ, ITO_ISOLATED_WAN="1")
     result = subprocess.run([str(binary)], env=env, timeout=45, umask=0o077,
                             stdout=subprocess.PIPE, stderr=subprocess.STDOUT)
-    require(result.returncode == 0 and result.stdout.count(b"PASS: isolated UDP bootstrap") == 1,
+    require(result.returncode == 0 and result.stdout.count(b"PASS: isolated UDP bootstrap") == 1
+            and result.stdout.count(b"PASS: isolated PEX negotiation and explicit admission") == 1,
             "controlled discovery failed")
     verify_target(DHT_ADDRESS)
     print("PASS: isolated DHT queries, listen port, filtering, revocation and loss", flush=True)
+    print("PASS: isolated PEX negotiation, explicit dial and revocation", flush=True)

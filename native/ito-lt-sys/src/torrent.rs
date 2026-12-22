@@ -3,6 +3,7 @@
 mod checkpoint;
 mod disk;
 mod layout;
+mod pex;
 mod playback;
 mod statistics;
 mod swarm;

@@ -18,12 +18,16 @@ uint32_t Roster::append(uint32_t origin, ito_lt_endpoint const* peers, uint32_t 
 {
     // Repeated announcements from either authorized source charge one slot.
     // A policy change always drops the entire roster before reassigning it.
-    if (!peers || !count || count > maximum || (origin != 1 && origin != 2 && origin != 4)) return ITO_LT_INVALID;
+    if (!peers || !count || count > maximum || (!origin || origin > 16 || (origin & (origin - 1)))) return ITO_LT_INVALID;
     auto replacement = entries_;
     for (uint32_t i = 0; i < count; ++i) {
         if (!eligible(peers[i])) return ITO_LT_INVALID;
         lt::tcp::endpoint const address(lt::address_v4(peers[i].address), uint16_t(peers[i].port));
-        replacement.emplace(address, origin);
+        // The policy replaces all candidates when narrowed. Within a
+        // grant prefer HTTPS, then HTTP, UDP, DHT and PEX deterministically.
+        auto const entry = replacement.emplace(address, origin).first;
+        auto rank = [](uint32_t bit) { return bit == 4 ? 0u : bit; };
+        if (rank(origin) < rank(entry->second)) entry->second = origin;
         if (replacement.size() > maximum) return ITO_LT_ROSTER_FULL;
     }
     entries_ = std::move(replacement);
@@ -83,10 +87,12 @@ void Roster::inspect(lt::session& backend, lt::torrent_handle const& handle,
             if (found->second == 1) ++readback.http;
             else if (found->second == 2) ++readback.udp;
             else if (found->second == 4) ++readback.https;
+            else if (found->second == 8) ++readback.dht;
+            else if (found->second == 16) ++readback.pex;
             else return false;
         }
         readback.candidates = static_cast<uint32_t>(entries_.size());
-        auto const total = readback.http + readback.udp + readback.https;
+        auto const total = readback.http + readback.udp + readback.https + readback.dht + readback.pex;
         return total <= readback.transport.connections && total == uint32_t(session->num_connections());
     });
     auto result = inspect.get_future();

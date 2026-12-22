@@ -1,7 +1,9 @@
 //! A transport grant belongs to one managed writer. The owner orders
 //! native operations with control and always samples the actual session.
 
+mod discovery;
 mod measurement;
+pub(super) use discovery::Discovery;
 mod route;
 mod tracker;
 pub(super) use route::Route;
@@ -26,6 +28,7 @@ impl<W: ManagedWrite> NetworkDriver for Libtorrent<W> {
         match self.mode {
             Mode::Metainfo => Some(Self::transport_capabilities()),
             Mode::Trackers(ito_domain::SourcePrivacy::Private) => Some(Self::site_capabilities()),
+            Mode::Trackers(_) if self.discovery.is_some() => Some(Self::discovery_capabilities()),
             Mode::Trackers(_) => Some(Self::tracker_capabilities()),
             Mode::Loopback => None,
         }
@@ -54,10 +57,11 @@ impl<W: ManagedWrite> NetworkDriver for Libtorrent<W> {
         }
         let mode = self.mode;
         let action = action.clone();
+        let discovery = self.discovery.clone();
         let _ = self.call(move |owner| {
             let can_open = owner.allows_transport();
             if let Some(live) = owner.transport(&action) {
-                live.install(action, can_open, mode);
+                live.install(action, can_open, mode, discovery.as_deref());
             }
         });
     }
@@ -115,10 +119,16 @@ impl<W: ManagedWrite> Owner<W> {
 
 impl<W: ManagedWrite> Live<W> {
     fn can_open_transport(&mut self) -> bool {
-        self.native.paused() == Ok(false)
+        self.discovery.available() && self.native.paused() == Ok(false)
     }
 
-    fn install(&mut self, action: NetworkAction, can_open: bool, mode: Mode) {
+    fn install(
+        &mut self,
+        action: NetworkAction,
+        can_open: bool,
+        mode: Mode,
+        discovery: Option<&crate::backend::DiscoveryConfig>,
+    ) {
         if !self.route.newer(action.sequence) {
             return;
         }
@@ -126,6 +136,10 @@ impl<W: ManagedWrite> Live<W> {
         let grant = if settings == NetworkSettings::CLOSED {
             Some(Transport::CLOSED)
         } else if can_open
+            && (discovery.is_some()
+                || ![NetworkCapability::Dht, NetworkCapability::Pex]
+                    .into_iter()
+                    .any(|c| settings.capabilities().contains(c)))
             && self.permits_policy(mode, &action)
             && self.route.permits(&action)
             && self.can_open_transport()
@@ -142,8 +156,13 @@ impl<W: ManagedWrite> Live<W> {
         // Consume the sequence even when native acceptance is uncertain.
         self.route.fence(action.sequence);
         if let Some(transport) = grant
+            && self.discovery.stop().is_ok()
             && self
                 .configure(mode, transport, settings.capabilities())
+                .is_ok()
+            && self
+                .discovery
+                .activate(settings.capabilities(), discovery)
                 .is_ok()
         {
             self.route.install(action);
@@ -153,10 +172,11 @@ impl<W: ManagedWrite> Live<W> {
     }
 
     pub(super) fn withdraw_transport(&mut self) -> Result<()> {
+        let stopped = self.discovery.stop();
         if self.route.inhibit() {
             self.native.configure_transport(Transport::CLOSED)?;
         }
-        Ok(())
+        stopped
     }
 
     fn configure(
@@ -172,6 +192,8 @@ impl<W: ManagedWrite> Live<W> {
                     http: capabilities.contains(NetworkCapability::HttpTracker),
                     udp: capabilities.contains(NetworkCapability::UdpTracker),
                     https: capabilities.contains(NetworkCapability::HttpsTracker),
+                    dht: capabilities.contains(NetworkCapability::Dht),
+                    pex: capabilities.contains(NetworkCapability::Pex),
                 },
             )?;
         } else {

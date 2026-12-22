@@ -3,7 +3,7 @@
 
 pub(super) const COUNT: usize = 16;
 pub(super) const SIZE: usize = 16 * 1024;
-pub(super) const HASH: &[u8; 20] =
+pub(crate) const HASH: &[u8; 20] =
     b"\xf9\xf4\xf9\x6a\x32\x38\x29\xe8\x14\x98\xcd\xfd\x4f\xd5\x09\x2a\x48\x46\x72\x5f";
 
 pub(crate) fn payload() -> Vec<u8> {

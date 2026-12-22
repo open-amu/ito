@@ -25,12 +25,14 @@ struct Route {
     http: u32,
     udp: u32,
     https: u32,
+    dht: u32,
+    pex: u32,
     candidates: u32,
 }
 
 const _: () = {
     assert!(size_of::<Endpoint>() == 8);
-    assert!(size_of::<Route>() == 32);
+    assert!(size_of::<Route>() == 40);
     assert!(size_of::<TrackerIdentity>() == 72);
 };
 
@@ -63,18 +65,24 @@ impl Route {
             http: self.protocols & 1 != 0,
             udp: self.protocols & 2 != 0,
             https: self.protocols & 4 != 0,
+            dht: self.protocols & 8 != 0,
+            pex: self.protocols & 16 != 0,
         };
-        if self.protocols > 7
+        if self.protocols > 31
             || (self.protocols != 0 && transport == Transport::CLOSED)
             || (self.protocols == 0 && self.candidates != 0)
             || (self.http > 0 && !policy.http)
             || (self.udp > 0 && !policy.udp)
             || (self.https > 0 && !policy.https)
+            || (self.dht > 0 && !policy.dht)
+            || (self.pex > 0 && !policy.pex)
             || self.candidates > MAX as u32
             || self
                 .http
                 .checked_add(self.udp)
                 .and_then(|n| n.checked_add(self.https))
+                .and_then(|n| n.checked_add(self.pex))
+                .and_then(|n| n.checked_add(self.dht))
                 .is_none_or(|total| {
                     total > self.candidates || total > transport.limits().unwrap_or_default().0
                 })
@@ -87,6 +95,8 @@ impl Route {
             http: self.http,
             udp: self.udp,
             https: self.https,
+            dht: self.dht,
+            pex: self.pex,
         })
     }
 }
@@ -109,8 +119,11 @@ impl Torrent {
         policy: TrackerPolicy,
     ) -> Result<(), NativeError> {
         let (count, download, upload) = transport.limits().unwrap_or_default();
-        let bits =
-            u32::from(policy.http) | (u32::from(policy.udp) << 1) | (u32::from(policy.https) << 2);
+        let bits = u32::from(policy.http)
+            | (u32::from(policy.udp) << 1)
+            | (u32::from(policy.https) << 2)
+            | (u32::from(policy.dht) << 3)
+            | (u32::from(policy.pex) << 4);
         // SAFETY: Only checked integers and the owned token cross by value.
         status(unsafe { ito_lt_torrent_tracker_route(self.0.get(), count, download, upload, bits) })
     }
@@ -159,6 +172,8 @@ impl Torrent {
             PeerOrigin::Http => 1,
             PeerOrigin::Udp => 2,
             PeerOrigin::Https => 4,
+            PeerOrigin::Dht => 8,
+            PeerOrigin::Pex => 16,
         };
         // SAFETY: Count is in bounds. The initialized slice remains live and
         // immutable until the native owner has copied every endpoint.

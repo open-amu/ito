@@ -10,6 +10,7 @@ from pathlib import Path
 import shlex
 
 import dht_source
+import handshake_source
 from peer_source import GENERATED
 from sources import BRIDGE, ROOT, require
 
@@ -91,7 +92,8 @@ def audit(build: Path, commands: list[dict], messages: list[dict]) -> None:
     sources = set()
     for entry in commands:
         source = Path(entry["file"]).resolve()
-        generated = source.parent == build and source.name in (GENERATED, *dht_source.ORIGINALS)
+        generated = source.parent == build and source.name in (
+            GENERATED, handshake_source.GENERATED, *dht_source.ORIGINALS)
         if generated or source.is_relative_to(ROOT / BRIDGE / "vendor/libtorrent"):
             objects = upstream
         elif source.is_relative_to(ROOT / BRIDGE / "cpp"):

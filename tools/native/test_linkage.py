@@ -65,6 +65,8 @@ class SessionPluginTests(unittest.TestCase):
             "libtorrent::read_session_params(libtorrent::bdecode_node const&, flags)",
             "libtorrent::create_smart_ban_plugin(libtorrent::torrent_handle const&, "
             "libtorrent::client_data_t)",
+            "libtorrent::create_ut_pex_plugin(libtorrent::torrent_handle const&, "
+            "libtorrent::client_data_t)",
         ):
             with self.subTest(call=call), self.assertRaisesRegex(ValueError, "plugin"):
                 check_session_plugins(self.BRIDGE + "   U " + call + "\n")

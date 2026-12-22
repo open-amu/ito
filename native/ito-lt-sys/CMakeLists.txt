@@ -48,6 +48,7 @@ set(invariant-checks ${checks} CACHE STRING "Check invariants in sanitized build
 add_subdirectory(vendor/libtorrent EXCLUDE_FROM_ALL)
 include(cmake/PeerRead.cmake)
 include(cmake/Discovery.cmake)
+include(cmake/Handshake.cmake)
 get_target_property(upstream_version torrent-rasterbar VERSION)
 if(NOT "v${upstream_version}" STREQUAL tag)
     message(FATAL_ERROR "libtorrent headers do not match sources.lock")
@@ -57,6 +58,7 @@ add_library(ito_lt STATIC cpp/abi.cpp cpp/session.cpp cpp/session/network.cpp
     cpp/torrent/api.cpp cpp/torrent/readback.cpp
     cpp/torrent/swarm.cpp cpp/torrent/transport.cpp cpp/torrent/withdrawal.cpp
     cpp/torrent/tracker.cpp cpp/torrent/tracker/api.cpp cpp/torrent/tracker/roster.cpp
+    cpp/torrent/tracker/pex.cpp cpp/torrent/tracker/pex_api.cpp
     cpp/disk/disk.cpp cpp/disk/interface.cpp cpp/disk/jobs.cpp cpp/disk/transfer.cpp
     cpp/disk/upload.cpp)
 # Cargo and standalone CMake builds use the same per-session contract.

@@ -4,6 +4,7 @@
 #include "transport/drift.hpp"
 #include "transport/withdrawal.hpp"
 #include "transport/trackers.hpp"
+#include "transport/pex.hpp"
 #include "../../cpp/torrent/owner.hpp"
 #include <cstddef>
 #include <iostream>
@@ -90,6 +91,9 @@ try {
     contract::torrent::reject_physical_drift();
     contract::torrent::tracker_contract();
     contract::torrent::roster_limits();
+    contract::torrent::exchange::grants();
+    contract::torrent::exchange::limits();
+    contract::torrent::exchange::abi();
     return 0;
 } catch (std::exception const& error) {
     std::cerr << error.what() << '\n';

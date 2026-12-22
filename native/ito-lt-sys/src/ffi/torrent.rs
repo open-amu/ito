@@ -1,6 +1,7 @@
 //! Length-checked calls on a separate registry class from diagnostics.
 
 mod checkpoint;
+mod pex;
 mod playback;
 mod statistics;
 mod swarm;

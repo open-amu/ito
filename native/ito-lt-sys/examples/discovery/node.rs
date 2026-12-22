@@ -7,7 +7,7 @@ use std::time::Duration;
 
 pub(super) struct Node(UdpSocket);
 
-fn field<'a>(dictionary: Bencode<'a>, key: &[u8]) -> Option<Bencode<'a>> {
+pub(super) fn field<'a>(dictionary: Bencode<'a>, key: &[u8]) -> Option<Bencode<'a>> {
     dictionary
         .dictionary()?
         .find_map(|(name, value)| (name == key).then_some(value))

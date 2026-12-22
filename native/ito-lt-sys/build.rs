@@ -53,6 +53,7 @@ fn main() -> Result<(), Box<dyn Error>> {
         "../../tools/native/sources.py",
         "../../tools/native/peer_source.py",
         "../../tools/native/dht_source.py",
+        "../../tools/native/handshake_source.py",
         "../../tools/native/boost.py",
         "../../target/native-src",
     ] {

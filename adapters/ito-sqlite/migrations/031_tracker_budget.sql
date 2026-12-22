@@ -1,4 +1,4 @@
--- Bit 0 is outbound TCP. Bits 4 through 6 are tracker protocols. Only
+-- Bit 0 is outbound TCP. Bits 4 through 8 are peer sources. Only
 -- a real transport with a route to candidates reserves this profile budget.
 -- Count a binding once, even if it is authorized for several transports. Missing
 -- or invalidated readbacks must never be mistaken for free capacity.
@@ -8,7 +8,7 @@ SELECT n.binding_id, n.network_version,
 FROM network_sessions n JOIN bindings b USING(binding_id)
 JOIN network_policy p USING(store_epoch)
 WHERE b.active=1 AND n.slot='latest'
-  AND (n.session_mask & 1)!=0 AND (n.session_mask & 112)!=0;
+  AND (n.session_mask & 1)!=0 AND (n.session_mask & 496)!=0;
 
 -- A policy restriction may be awaiting withdrawal at startup. Its old
 -- allocations remain fenced by the publication barrier until acknowledged.

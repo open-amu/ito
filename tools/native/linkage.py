@@ -74,6 +74,8 @@ def check_session_plugins(imports: str) -> None:
     """
     if "::create_smart_ban_plugin(" in imports or "::read_session_params(" in imports:
         raise ValueError("bridge can load the smart_ban plugin")
+    if "::create_ut_pex_plugin(" in imports:
+        raise ValueError("built-in PEX plugin bypasses the managed roster")
 
     # Default construction and the settings-only overload install smart_ban.
     # A copied or moved configuration keeps its existing explicit plugin list.

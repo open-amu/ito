@@ -4,6 +4,7 @@
 mod attachment;
 mod control;
 mod delivery;
+mod discovery;
 mod error;
 mod owner;
 mod peer;
@@ -35,6 +36,7 @@ pub use transfer::{Observation, PieceState};
 type Job<W> = Box<dyn FnOnce(&mut Owner<W>) + Send>;
 type Result<T> = std::result::Result<T, DriverError>;
 
+pub use discovery::DiscoveryConfig;
 pub use error::DriverError;
 use error::failure;
 
@@ -59,6 +61,7 @@ use error::failure;
 pub struct Libtorrent<W: ManagedWrite> {
     session: Session,
     mode: delivery::Mode,
+    discovery: Option<Arc<DiscoveryConfig>>,
     shutdown: Arc<shutdown::Fence>,
     sender: Option<SyncSender<Job<W>>>,
     worker: Option<JoinHandle<Result<()>>>,
@@ -117,6 +120,7 @@ impl<W: ManagedWrite> Libtorrent<W> {
         Ok(Self {
             session,
             mode,
+            discovery: None,
             shutdown,
             sender: Some(sender),
             worker: Some(worker),

@@ -3,6 +3,8 @@
 
 #[path = "discovery/node.rs"]
 mod node;
+#[path = "discovery/pex.rs"]
+mod pex;
 
 use ito_lt_sys::{
     DiscoverySession, MAX_DHT_BOOTSTRAP, MAX_DHT_PEERS, MAX_DHT_TOPICS, NativeError, NativeSession,
@@ -127,6 +129,10 @@ fn main() {
         transfer.post_stats().expect("unaffected worker");
     }
     budgets();
+    for enabled in [false, true] {
+        pex::exercise(enabled);
+    }
+    println!("PASS: isolated PEX negotiation and explicit admission");
     transfer.close().expect("close");
     println!(
         "PASS: isolated UDP bootstrap, query, candidate filtering, explicit port and revocation"

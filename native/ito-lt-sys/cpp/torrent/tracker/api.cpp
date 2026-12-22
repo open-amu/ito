@@ -50,7 +50,7 @@ extern "C" uint32_t ito_lt_tracker_peer_allowed(uint32_t address, uint32_t port)
 extern "C" uint32_t ito_lt_torrent_connect_peers(uint64_t session, uint32_t origin,
     ito_lt_endpoint const* peers, uint32_t count) noexcept
 try {
-    if (!ito::native::aligned(peers) || (origin != 1 && origin != 2)
+    if (!ito::native::aligned(peers) || !origin || origin > 16 || (origin & (origin - 1))
         || !count || count > tracker::maximum) return ITO_LT_INVALID;
     for (uint32_t i = 0; i < count; ++i)
         if (!tracker::eligible(peers[i])) return ITO_LT_INVALID;

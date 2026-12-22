@@ -73,6 +73,7 @@ def exercise(binary: Path, seed: Path, discovery: Path, shaped: bool, directory:
             evidence["stage"] = "dht"
             dht_check.exercise(discovery)
             evidence["isolated_dht"] = "passed"
+            evidence["isolated_pex"] = "passed"
         evidence["stage"] = "discovery"
         listing = capture(str(binary), "isolated_wan", "--list")
         count = sum(line.endswith(": test") for line in listing.splitlines())

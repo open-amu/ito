@@ -3,6 +3,7 @@
 #pragma once
 
 #include "tracker/roster.hpp"
+#include "tracker/pex.hpp"
 #include "peer_transport.hpp"
 #include <optional>
 #include <libtorrent/session.hpp>
@@ -13,6 +14,7 @@ class Transport {
     ito_lt_transport approved_{};
 
     tracker::Roster roster_;
+    std::shared_ptr<tracker::Pex> pex_ = std::make_shared<tracker::Pex>();
     std::string fingerprint_;
     uint32_t key_ = 0;
     uint32_t protocols_ = 0;
@@ -23,7 +25,12 @@ class Transport {
 public:
     void register_identity(lt::session& backend);
     uint32_t protocols() const { return protocols_; }
-    void protocols(uint32_t value) { protocols_ = value; }
+    void protocols(uint32_t value)
+    {
+        pex_->configure((value & 16) != 0);
+        protocols_ = value;
+    }
+    std::shared_ptr<tracker::Pex> const& pex() const { return pex_; }
     tracker::Roster& roster() { return roster_; }
     bool observe(lt::session& backend, lt::torrent_handle const& handle, ito_lt_route& result) const;
     bool identify(lt::session& backend, ito_lt_identity& actual) const;

@@ -5,6 +5,7 @@
 namespace ito::native::torrent {
 void Transport::withdraw(lt::session& backend) noexcept
 {
+    pex_->revoke();
     approved_ = {};
     roster_.clear();
     protocols_ = 0;
@@ -43,7 +44,7 @@ void Owner::fail()
 uint32_t Owner::configure_transport(ito_lt_transport request, uint32_t protocols)
 try {
     if (network_.loopback() || !Transport::valid(request)
-        || protocols > 7 || (protocols && (!network_.tracked_transfer() || !request.connections)))
+        || protocols > 31 || (protocols && (!network_.tracked_transfer() || !request.connections)))
         return ITO_LT_INVALID;
     // A retired worker cannot accept another grant. Its empty slot is
     // still usable for idempotent closure until the host releases it.

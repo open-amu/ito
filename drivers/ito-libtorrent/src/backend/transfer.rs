@@ -28,6 +28,7 @@ pub(super) struct Live<W: ManagedWrite> {
     reads: playback::Requests,
     sharing: sharing::Grant,
     route: network::Route,
+    discovery: network::Discovery,
     restart: checkpoint::Restart,
     lifetimes: usize,
 }
@@ -43,6 +44,7 @@ impl<W: ManagedWrite> Live<W> {
             reads: playback::Requests::default(),
             sharing: sharing::Grant::default(),
             route: network::Route::default(),
+            discovery: network::Discovery::default(),
             restart: checkpoint::Restart::Fresh,
         }
     }
@@ -52,9 +54,10 @@ impl<W: ManagedWrite> Live<W> {
     }
 
     pub(super) fn retire(mut self) -> Result<usize> {
+        let stopped = self.discovery.stop();
         let joined = self.native.close().map_err(DriverError::from);
         let closed = self.disk.close().map_err(DriverError::Storage);
-        joined.and(closed).map(|_| self.lifetimes)
+        stopped.and(joined).and(closed).map(|_| self.lifetimes)
     }
 
     pub(super) fn pause(&mut self, paused: bool) -> Result<()> {
@@ -125,7 +128,15 @@ impl<W: ManagedWrite> Live<W> {
             }
             progress = true;
         }
-        Ok((self.observe()?, progress))
+        let snapshot = self.observe()?;
+        if snapshot.transferring
+            && !snapshot.paused
+            && !snapshot.needs_recheck
+            && self.matches(&snapshot)
+        {
+            self.discover()?;
+        }
+        Ok((snapshot, progress))
     }
 
     fn observe(&mut self) -> Result<TorrentLayout> {

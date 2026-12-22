@@ -13,6 +13,10 @@ pub struct TrackerPolicy {
     pub udp: bool,
     /// Permit peers from an authenticated HTTPS tracker.
     pub https: bool,
+    /// Admit public peers from the separate discovery session.
+    pub dht: bool,
+    /// Admit public peers suggested by an authenticated connection.
+    pub pex: bool,
 }
 
 /// Evidence for every endpoint in a single batch.
@@ -24,6 +28,10 @@ pub enum PeerOrigin {
     Udp,
     /// An authenticated HTTPS announce.
     Https,
+    /// A public DHT result.
+    Dht,
+    /// A peer exchange from a previously admitted peer.
+    Pex,
 }
 
 /// Count each physical connection once, including pending connects.
@@ -38,6 +46,10 @@ pub struct TrackerRoute {
     pub udp: u32,
     /// Outgoing TCP connections from HTTPS announcements.
     pub https: u32,
+    /// Sockets attributed to a DHT lookup.
+    pub dht: u32,
+    /// Sockets attributed to peer exchange.
+    pub pex: u32,
 }
 
 /// Local wire identity and payload counters, never a diagnostic string.

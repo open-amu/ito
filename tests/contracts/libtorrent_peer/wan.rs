@@ -18,6 +18,8 @@ use tracker::Station;
 
 #[path = "wan/crash.rs"]
 mod crash;
+#[path = "wan/discovery.rs"]
+mod discovery;
 #[path = "wan/interruption.rs"]
 mod interruption;
 #[path = "wan/peer.rs"]
@@ -58,9 +60,12 @@ impl MonotonicClock for Clock {
 }
 
 fn policy<D>(t: &Trial<D>, open: bool) -> NetworkSnapshot {
+    apply(t, open, Libtorrent::<WriteHandle>::tracker_capabilities())
+}
+
+fn apply<D>(t: &Trial<D>, open: bool, caps: NetworkCapabilities) -> NetworkSnapshot {
     let worker = t.host.network().with_drivers(&t.driver);
     let all = NetworkCapabilities::ALL;
-    let caps = Libtorrent::<WriteHandle>::tracker_capabilities();
     let settings = if open {
         NetworkSettings::new(
             caps,
@@ -74,7 +79,7 @@ fn policy<D>(t: &Trial<D>, open: bool) -> NetworkSnapshot {
         build: all,
         user: all,
         source: all,
-        driver: caps,
+        driver: t.driver.network_capabilities().expect("admitted driver"),
         probe: all,
         privacy: SourcePrivacy::Public,
         output_authorized: true,

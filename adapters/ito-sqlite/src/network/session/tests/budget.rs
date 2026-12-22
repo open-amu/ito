@@ -15,6 +15,8 @@ fn an_individually_valid_activation_must_not_duplicate_a_profile_allocation() ->
     for trackers in [
         [OutboundTcp, HttpTracker, UdpTracker].into(),
         [OutboundTcp, HttpsTracker].into(),
+        [OutboundTcp, ito_domain::NetworkCapability::Dht].into(),
+        [OutboundTcp, ito_domain::NetworkCapability::Pex].into(),
     ] {
         verify_allocation(trackers)?;
     }

@@ -17,7 +17,7 @@ use std::{
     time::{Duration, Instant},
 };
 
-pub(super) use layout::{metainfo, payload};
+pub(super) use layout::{HASH, metainfo, payload};
 
 #[derive(Default)]
 struct State {

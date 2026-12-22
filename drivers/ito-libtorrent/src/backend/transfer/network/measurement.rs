@@ -8,7 +8,7 @@ use ito_ports::network::NetworkConnections;
 
 impl<W: ManagedWrite> Live<W> {
     pub(super) fn measure(&mut self, mode: Mode) -> Option<(NetworkSettings, NetworkConnections)> {
-        use NetworkCapability::{HttpTracker, HttpsTracker, OutboundTcp, UdpTracker};
+        use NetworkCapability::{Dht, HttpTracker, HttpsTracker, OutboundTcp, Pex, UdpTracker};
         let actual = if mode.tracked() {
             self.native.inspect_route().ok()?
         } else {
@@ -18,8 +18,13 @@ impl<W: ManagedWrite> Live<W> {
                 http: 0,
                 udp: 0,
                 https: 0,
+                dht: 0,
+                pex: 0,
             }
         };
+        if !self.discovery.matches(actual.policy.dht) {
+            return None;
+        }
         let Some((connections, download, upload)) = actual.transport.limits() else {
             return Some((NetworkSettings::CLOSED, NetworkConnections::default()));
         };
@@ -28,6 +33,8 @@ impl<W: ManagedWrite> Live<W> {
             actual.policy.http.then_some(HttpTracker),
             actual.policy.udp.then_some(UdpTracker),
             actual.policy.https.then_some(HttpsTracker),
+            actual.policy.dht.then_some(Dht),
+            actual.policy.pex.then_some(Pex),
         ]
         .into_iter()
         .flatten()
@@ -39,7 +46,9 @@ impl<W: ManagedWrite> Live<W> {
         let tcp_out = actual
             .http
             .checked_add(actual.udp)?
-            .checked_add(actual.https)?;
+            .checked_add(actual.https)?
+            .checked_add(actual.dht)?
+            .checked_add(actual.pex)?;
         Some((
             settings,
             NetworkConnections {
@@ -48,6 +57,8 @@ impl<W: ManagedWrite> Live<W> {
                 http_tracker: actual.http,
                 udp_tracker: actual.udp,
                 https_tracker: actual.https,
+                dht: actual.dht,
+                pex: actual.pex,
                 ..NetworkConnections::default()
             },
         ))
