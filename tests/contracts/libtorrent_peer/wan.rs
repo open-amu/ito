@@ -72,6 +72,15 @@ fn policy<D>(t: &Trial<D>, open: bool) -> NetworkSnapshot {
 }
 
 fn apply<D>(t: &Trial<D>, open: bool, caps: NetworkCapabilities) -> NetworkSnapshot {
+    configure(t, open, caps, open)
+}
+
+fn configure<D>(
+    t: &Trial<D>,
+    open: bool,
+    caps: NetworkCapabilities,
+    available: bool,
+) -> NetworkSnapshot {
     let worker = t.host.network().with_drivers(&t.driver);
     let all = NetworkCapabilities::ALL;
     let settings = if open {
@@ -100,7 +109,14 @@ fn apply<D>(t: &Trial<D>, open: bool, caps: NetworkCapabilities) -> NetworkSnaps
         let target = worker.prepare(&next, t.binding).expect("target");
         match worker.drive(&target, context).expect("physical readback") {
             NetworkProgress::Ready(actual) => {
-                assert_eq!(actual, settings);
+                assert_eq!(
+                    actual,
+                    if available {
+                        settings
+                    } else {
+                        NetworkSettings::CLOSED
+                    }
+                );
                 Some(())
             }
             _ => None,

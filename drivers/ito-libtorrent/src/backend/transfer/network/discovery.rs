@@ -14,7 +14,6 @@ use std::{
 pub(in crate::backend::transfer) struct Discovery {
     worker: Option<DiscoverySession>,
     next: Option<Instant>,
-    retry: Option<Instant>,
 }
 
 impl Discovery {
@@ -25,18 +24,10 @@ impl Discovery {
     ) -> Result<()> {
         if caps.contains(NetworkCapability::Dht) {
             let config = config.ok_or(DriverError::Unauthorized)?;
-            self.worker = Some(config.open().inspect_err(|_| self.backoff())?);
+            self.worker = Some(config.open()?);
         }
         self.next = None;
         Ok(())
-    }
-
-    fn backoff(&mut self) {
-        self.retry = Instant::now().checked_add(Duration::from_secs(30));
-    }
-
-    pub(super) fn available(&self) -> bool {
-        self.retry.is_none_or(|after| Instant::now() >= after)
     }
 
     pub(in crate::backend::transfer) fn stop(&mut self) -> Result<()> {
@@ -73,7 +64,7 @@ impl<W: ManagedWrite> Live<W> {
             if error == DriverError::Pending {
                 return Ok(());
             }
-            self.discovery.backoff();
+            self.cooldown.start(now);
             // Never continue with partial observations or stale candidates.
             self.withdraw_transport()?;
             return Ok(());

@@ -63,3 +63,32 @@ fn isolated_wan_the_handshake_is_counted_and_closed_before_another_grant() {
     t.driver.close().expect("close");
     eprintln!("ITO_LINK slow_handshake=passed");
 }
+
+#[test]
+fn isolated_wan_an_occupied_port_converges_on_a_stable_closed_assignment() {
+    if !isolated() || std::env::var_os("ITO_WAN_NETEM").is_some() {
+        return;
+    }
+    let ip = Ipv4Addr::new(11, 0, 0, 1);
+    let index = std::fs::read_to_string("/sys/class/net/lo/ifindex").expect("lo index");
+    let taken = TcpListener::bind((ip, 0)).expect("reserve conflicting port");
+    let port = taken.local_addr().expect("listener address").port();
+    let config =
+        ListenerConfig::new(ip, index.trim().parse().expect("index"), port).expect("listener");
+    let (storage, task) = profile::create(&[]);
+    let t = profile::attach_with(
+        &storage.database.path(),
+        storage._workspace.path(),
+        task,
+        |d| d.with_listener(config).expect("pin"),
+    );
+    assert!(t.driver.network_available(t.binding));
+    configure(&t, true, [Listen].into(), false);
+    drop(taken);
+    for _ in 0..3 {
+        assert!(!t.driver.network_available(t.binding));
+        inspect(&t, false, NetworkConnections::default());
+    }
+    t.driver.close().expect("close");
+    eprintln!("ITO_LINK listener_backoff=passed");
+}

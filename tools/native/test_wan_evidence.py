@@ -31,7 +31,8 @@ LINKS = [b"ITO_LINK tcp=passed", b"..ITO_LINK utp=passed",
 CONTRACTS = [b"ITO_LINK dht_download=passed", b"ITO_LINK slow_handshake=passed",
              b"ITO_LINK socks5=passed", b"ITO_LINK mapping_stop=passed",
              b"ITO_LINK mapping_renew=passed", b"ITO_LINK mapping_close=passed",
-             b"ITO_LINK mapping_pause=passed", b"ITO_LINK mapping_flush=passed"]
+             b"ITO_LINK mapping_pause=passed", b"ITO_LINK mapping_flush=passed",
+             b"ITO_LINK listener_backoff=passed"]
 
 
 class EvidenceTests(unittest.TestCase):
@@ -103,10 +104,10 @@ class EvidenceTests(unittest.TestCase):
             result = subprocess.CompletedProcess([], 0, data)
             with (self.subTest(omitted=omitted), patch.object(subprocess, "run", return_value=result),
                   patch("builtins.print"), self.assertRaisesRegex(ValueError, "missing link")):
-                evidence.collect(["fixture"], {}, {"mode": "plain", "listed_tests": 14})
+                evidence.collect(["fixture"], {}, {"mode": "plain", "listed_tests": 15})
 
     def test_every_listed_test_needs_evidence_from_the_current_namespace(self):
-        for mode, output, count in (("netem", ROWS, 1), ("plain", ROWS + FAULTS + LINKS + CONTRACTS, 14)):
+        for mode, output, count in (("netem", ROWS, 1), ("plain", ROWS + FAULTS + LINKS + CONTRACTS, 15)):
             result = subprocess.CompletedProcess([], 0, b"\n".join(output))
             with patch.object(subprocess, "run", return_value=result):
                 for listed in (None, count - 1, count + 1):
@@ -159,7 +160,7 @@ class EvidenceTests(unittest.TestCase):
               patch.object(wan.wan_lan, "exercise", return_value={"local_discovery": "passed"}),
               patch.object(wan, "binaries", return_value=(Path("contract"), Path("dht"), Path("lan"))),
               patch.object(wan, "verify_target"),
-              patch.object(wan, "capture", return_value="isolated_wan: test\n" * 14),
+              patch.object(wan, "capture", return_value="isolated_wan: test\n" * 15),
               patch.object(subprocess, "run") as run,
               patch("builtins.print"),
               patch.dict(os.environ, ImageVersion="http://11.0.0.1")):
@@ -177,7 +178,7 @@ class EvidenceTests(unittest.TestCase):
             if details["status"] == "passed":
                 self.assertTrue(details["drop_first_udp_connect"])
                 self.assertEqual(details["inbound"], {"tcp": "passed", "utp": "passed", "discovery": "passed"})
-                self.assertEqual(details["verified_tests"], 14)
+                self.assertEqual(details["verified_tests"], 15)
                 self.assertEqual(details["contracts"], {name: "passed" for name in evidence.CONTRACTS})
             else:
                 self.assertNotIn("drop_first_udp_connect", details)

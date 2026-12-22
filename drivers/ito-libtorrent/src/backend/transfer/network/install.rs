@@ -6,6 +6,7 @@ use super::{
     TrackerPolicy, Transport,
 };
 use crate::backend::{ListenerConfig, listener::GatewayReceipt};
+use std::time::Instant;
 
 impl<W: ManagedWrite> Live<W> {
     // Lease renewal and withdrawal must progress without UI polling.
@@ -20,7 +21,8 @@ impl<W: ManagedWrite> Live<W> {
                 .inspect_route()
                 .map_err(crate::DriverError::from)
                 .and_then(|proof| self.ingress.inspect(proof.policy.listener));
-            if matches!(result,Err(e) if e!=crate::DriverError::Pending) {
+            if matches!(result, Err(error) if error != crate::DriverError::Pending) {
+                self.cooldown.start(Instant::now());
                 self.withdraw_transport()?;
             }
         }
@@ -28,7 +30,9 @@ impl<W: ManagedWrite> Live<W> {
     }
 
     pub(super) fn can_open_transport(&mut self) -> bool {
-        !self.ingress.inhibited() && self.discovery.available() && self.native.paused() == Ok(false)
+        !self.ingress.inhibited()
+            && self.cooldown.available(Instant::now())
+            && self.native.paused() == Ok(false)
     }
 
     pub(super) fn install(
@@ -79,6 +83,11 @@ impl<W: ManagedWrite> Live<W> {
         {
             self.route.install(action);
         } else {
+            // Only back off a locally attempted opening. Never delay
+            // withdrawal, or penalize a stale or unauthorized action.
+            if grant.is_some() && settings != NetworkSettings::CLOSED {
+                self.cooldown.start(Instant::now());
+            }
             let _ = self.withdraw_transport();
         }
     }

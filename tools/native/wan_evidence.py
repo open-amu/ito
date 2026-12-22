@@ -25,7 +25,7 @@ LINE = re.compile(rb"(?:\.*|test [a-zA-Z0-9_:]+ \.\.\. )ITO_WAN phase=([a-z_]{1,
 INBOUND = frozenset({"tcp", "utp", "discovery"})
 CONTRACTS = frozenset({"dht_download", "slow_handshake", "socks5",
                        "mapping_stop", "mapping_renew", "mapping_close",
-                       "mapping_pause", "mapping_flush"})
+                       "mapping_pause", "mapping_flush", "listener_backoff"})
 LINK = re.compile(rb"(?:\.*|test [a-zA-Z0-9_:]+ \.\.\. )ITO_LINK ([a-z0-9_]{1,24})=passed")
 
 
