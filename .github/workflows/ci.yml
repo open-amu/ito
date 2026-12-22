@@ -91,11 +91,11 @@ jobs:
     steps:
       - uses: actions/checkout@v4
       - uses: ./.github/actions/prepare-native
-      # CMake always builds the bridge as Release, so Debug, Release and
-      # the network job compile identical objects and share one cache.
+      # The plain builds can reuse objects but publish separate archives.
       - uses: ./.github/actions/native-cache
         with:
           family: ${{ (matrix.mode == 'address' || matrix.mode == 'undefined') && matrix.mode || 'plain' }}
+          lane: ${{ matrix.mode }}
       - name: Verify the offline native build, C ABI and linked libraries
         env:
           MODE: ${{ matrix.mode }}
@@ -142,6 +142,7 @@ jobs:
       - uses: ./.github/actions/native-cache
         with:
           family: plain
+          lane: network
       - name: Verify isolated discovery and loopback transfers
         run: |
           ./tools/check.sh network discovery
@@ -247,6 +248,7 @@ jobs:
         if: ${{ !cancelled() && needs.plan.outputs.native == 'true' }}
         with:
           family: plain
+          lane: ${{ needs.plan.outputs.macos_release == 'true' && 'full' || 'debug' }}
       - name: Verify native Debug
         id: debug
         if: ${{ !cancelled() && needs.plan.outputs.native == 'true' }}

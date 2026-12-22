@@ -110,6 +110,17 @@ class LayoutTests(unittest.TestCase):
         for job in ("network", "macos"):
             self.assertIn("family: plain\n", section(job))
 
+    def test_each_native_build_saves_its_own_objects(self):
+        lanes = {
+            "native": "${{ matrix.mode }}",
+            "network": "network",
+            "macos": "${{ needs.plan.outputs.macos_release == 'true' && 'full' || 'debug' }}",
+        }
+        for job, lane in lanes.items():
+            with self.subTest(job=job):
+                step = section(job).split("uses: ./.github/actions/native-cache\n")[1].split("\n      - ")[0]
+                self.assertIn(f"\n          lane: {lane}\n", step + "\n")
+
 
 class PlanTests(unittest.TestCase):
     def run_plan(self, event: str, draft: str, base: str = "", diff: str = "",
