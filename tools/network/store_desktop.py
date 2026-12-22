@@ -9,16 +9,31 @@ import tempfile
 import time
 
 
+def await_provision(child, marker):
+    """The probe must still be parked when we observe its complete receipt."""
+    deadline = time.monotonic() + 30
+    while time.monotonic() < deadline:
+        try:
+            data = marker.read_bytes()
+        except FileNotFoundError:
+            data = b""
+        if child.poll() is not None:
+            raise RuntimeError("provisioner exited before forced termination")
+        if data == b"1":
+            return
+        if data:
+            raise RuntimeError("invalid provisioning receipt")
+        # Creation and writing the byte are separate filesystem operations.
+        time.sleep(0.05)
+    raise RuntimeError("isolated vault did not acknowledge provisioning")
+
+
 def exercise(binary, root, env):
     env["ITO_TEST_PROFILE"] = str(secrets.randbits(62) + 2)
     env["ITO_ISOLATED_STORE_TEST"] = "provision"
     with subprocess.Popen([binary], cwd=root, env=env) as child:
         try:
-            deadline = time.monotonic() + 30
-            while not (root / "ready").exists():
-                if child.poll() is not None or time.monotonic() > deadline:
-                    raise RuntimeError("isolated vault did not acknowledge provisioning")
-                time.sleep(0.05)
+            await_provision(child, root / "ready")
         finally:
             child.kill()
         if child.wait(timeout=10) == 0:
