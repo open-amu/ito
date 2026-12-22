@@ -1,13 +1,31 @@
 """The audit must inspect this build's output and its precise native feature set."""
 
+import json
 import tempfile
 import unittest
 from pathlib import Path
+from unittest.mock import patch
 
-from check import artifacts, contract_artifacts
+from check import artifacts, check_contracts, contract_artifacts
 
 
 class ArtifactTests(unittest.TestCase):
+    def test_native_contracts_must_register_each_distinct_executable_and_run_it(self):
+        disk, torrent, transport = [
+            {"name": f"managed_{name}_contract",
+             "command": [str(self.build / f"tests/native/ito_lt_{name}")]}
+            for name in ("disk", "torrent", "transport")
+        ]
+        with patch("check.capture") as listing:
+            listing.return_value = json.dumps({"tests": [disk, torrent, transport]})
+            check_contracts(self.build)
+            disabled = dict(transport, properties=[{"name": "DISABLED", "value": True}])
+            for extra in ([], [transport, transport], [dict(transport, command=disk["command"])],
+                          [disabled], [dict(transport, command=[])]):
+                listing.return_value = json.dumps({"tests": [disk, torrent, *extra]})
+                with self.subTest(extra=extra), self.assertRaisesRegex(ValueError, "transport"):
+                    check_contracts(self.build)
+
     def setUp(self):
         tmp = tempfile.TemporaryDirectory()
         self.addCleanup(tmp.cleanup)
@@ -28,12 +46,20 @@ class ArtifactTests(unittest.TestCase):
         }
 
     def test_unrelated_build_scripts_cannot_replace_the_probes_link_directory(self):
-        unrelated = dict(self.script, package_id="unrelated", linked_paths=["native=/other"])
+        unrelated = dict(self.script, package_id="unrelated", linked_libs=["static=sqlite3"],
+                         linked_paths=["native=/other"])
         self.assertEqual(artifacts([unrelated, self.probe, self.script]), (self.exe, self.build))
         for messages in ([unrelated, self.probe], [self.probe, self.script, self.script],
                          [self.probe, self.probe, self.script], [self.script]):
             with self.assertRaises(ValueError):
                 artifacts(messages)
+
+    def test_libtorrent_and_the_bridge_have_only_one_static_link_owner(self):
+        for link in ("static=ito_lt", "torrent-rasterbar", "static=torrent-rasterbar",
+                     "static:+bundle=torrent-rasterbar", "dylib=torrent-rasterbar"):
+            other = dict(self.script, package_id="extra", linked_libs=[link])
+            with self.subTest(link=link), self.assertRaisesRegex(ValueError, "owner"):
+                artifacts([self.probe, self.script, other])
 
     def test_only_the_managed_binary_and_its_bridge_can_prove_the_contract_build(self):
         binary = dict(self.probe, package_id="contracts",

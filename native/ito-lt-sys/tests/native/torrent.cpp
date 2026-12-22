@@ -197,7 +197,7 @@ int main()
 try {
     using namespace contract::torrent;
     using contract::verify;
-    verify(ito_lt_abi_version() == 9 && ito_lt_library_version() == 20016, "native handshake");
+    verify(ito_lt_abi_version() == 10 && ito_lt_library_version() == 20016, "native handshake");
     validate_inputs();
     controlled_peers_cannot_expand_the_network();
     a_busy_udp_port_cannot_change_the_approved_tcp_listener();

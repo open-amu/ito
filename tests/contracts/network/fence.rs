@@ -46,6 +46,10 @@ impl DriverSession for FencedDriver {
 }
 
 impl NetworkDriver for FencedDriver {
+    fn network_capabilities(&self) -> Option<ito_domain::NetworkCapabilities> {
+        Some(ito_domain::NetworkCapabilities::ALL)
+    }
+
     fn apply_network(&self, action: &NetworkAction) {
         let mut sent = self.sent.borrow_mut();
         if let Some(previous) = sent.last() {

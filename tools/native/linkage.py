@@ -1,10 +1,7 @@
-"""Check the native programs' direct dependencies and static definitions.
-
-Inspect the executable without running it. A successful link alone cannot tell
-whether the probe used a host installation or pulled in the pinned archive.
-"""
+"""Inspect direct dependencies and static function definitions without running a binary."""
 
 import argparse
+from collections import Counter
 import os
 import re
 import subprocess
@@ -67,9 +64,9 @@ def linux_libraries(output: str) -> list[str]:
     return names
 
 
-def definitions(symbols: str) -> set[str]:
+def definitions(symbols: str) -> Counter:
     """Only accept functions defined in the image, including local text symbols."""
-    return set(re.findall(r"^[0-9a-fA-F]+ [Tt] (.+)$", symbols, flags=re.MULTILINE))
+    return Counter(re.findall(r"^[0-9a-fA-F]+ [Tt] (.+)$", symbols, flags=re.MULTILINE))
 
 
 def check_session_plugins(imports: str) -> None:
@@ -140,13 +137,20 @@ def check_linkage(platform: str, libraries: str, symbols: str,
         raise ValueError("missing static ABI bridge")
     if "libtorrent::version()" not in functions:
         raise ValueError("missing static libtorrent version")
+    # Constructors have ABI aliases. Check only the two non-overloaded
+    # entry points used by the runtime version handshake.
+    if functions[bridge] != 1 or functions["libtorrent::version()"] != 1:
+        raise ValueError("duplicate static bridge or libtorrent implementation")
+    if any(name.startswith("libtorrent::dht::dht_tracker::") for name in functions):
+        raise ValueError("DHT implementation in the managed image")
     if managed or managed_peer:
         methods = {"close", "inspect", "select", "pause", "paused", "have", "poll",
                    "complete", "reset", "recheck", "request_read", "poll_read", "cancel_read"}
         methods.update({"open_loopback", "open_swarm", "swarm", "set_upload",
                         "load_magnet", "start",
                         "capture", "restart_piece", "restart_ready"} if managed_peer
-                       else {"open", "load", "piece", "post_stats"})
+                       else {"open", "load", "piece", "post_stats",
+                             "configure_transport", "inspect_transport"})
         api = {prefix + "ito_lt_torrent_" + method for method in methods}
     if benchmark:
         # Release linking drops unused controls. Require the managed swarm

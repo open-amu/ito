@@ -46,8 +46,13 @@ impl<S: NetworkSessionStore, R: DriverResolver<Driver: NetworkDriver> + ?Sized> 
     ) -> Result<NetworkProgress, WorkerError> {
         let binding = target.binding();
         let expected = &target.expected;
-        let context = target.constrain(context);
+        let mut context = target.constrain(context);
         let session = binding.attempt.execution.session;
+        let driver = resolve(self.drivers, session)?;
+        let ceiling = driver
+            .network_capabilities()
+            .ok_or(WorkerError::DriverNotBuilt(session))?;
+        context.driver = context.driver.intersect(ceiling);
         let closed = expected.policy.evaluate(context).settings() == NetworkSettings::CLOSED;
         let mut permit = if closed {
             self.scheduler.urgent(TURN_BYTES)?
@@ -62,7 +67,6 @@ impl<S: NetworkSessionStore, R: DriverResolver<Driver: NetworkDriver> + ?Sized> 
             return Err(StoreFailure::StalePlan.into());
         }
         let NetworkSessionSnapshot { facts, status, .. } = current;
-        let driver = resolve(self.drivers, session)?;
         if facts.recovery_required && !closed {
             return Err(WorkerError::RecoveryRequired);
         }

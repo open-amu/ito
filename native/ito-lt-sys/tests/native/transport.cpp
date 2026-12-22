@@ -1,0 +1,91 @@
+// The transport ABI controls a switch and two finite budgets only. Every
+// route stays blocked before load, during activation and after withdrawal.
+#include "torrent/fixture.hpp"
+#include "transport/drift.hpp"
+#include "../../cpp/torrent/owner.hpp"
+#include <cstddef>
+#include <iostream>
+
+namespace contract::torrent {
+static_assert(sizeof(ito_lt_transport) == 12 && offsetof(ito_lt_transport, upload) == 8);
+
+void observed(uint64_t owner, ito_lt_transport expected)
+{
+    ito_lt_transport actual{51, 52, 53};
+    verify(ito_lt_torrent_inspect_transport(owner, &actual) == ITO_LT_OK
+           && actual.connections == expected.connections && actual.download == expected.download
+           && actual.upload == expected.upload, "wrong transport observation");
+}
+
+void invalid_grants(uint64_t owner)
+{
+    alignas(ito_lt_transport) unsigned char storage[sizeof(ito_lt_transport) + 1]{};
+    auto* unaligned = reinterpret_cast<ito_lt_transport*>(storage + 1);
+    verify(ito_lt_torrent_inspect_transport(owner, unaligned) == ITO_LT_INVALID
+           && ito_lt_torrent_inspect_transport(owner, nullptr) == ITO_LT_INVALID,
+           "invalid transport output");
+    for (auto count : {0u, 17u, UINT32_MAX})
+        verify(ito_lt_torrent_configure_transport(owner, count, 7, 11) == ITO_LT_INVALID,
+               "invalid connection count");
+    for (auto rate : {0u, uint32_t(INT32_MAX), uint32_t(INT32_MAX) + 1, UINT32_MAX})
+        verify(ito_lt_torrent_configure_transport(owner, 1, rate, 1) == ITO_LT_INVALID
+               && ito_lt_torrent_configure_transport(owner, 1, 1, rate) == ITO_LT_INVALID,
+               "invalid rate accepted");
+    verify(ito_lt_torrent_configure_transport(owner, 1, 0, 0) == ITO_LT_INVALID
+           && ito_lt_torrent_configure_transport(owner, 0, 1, 0) == ITO_LT_INVALID
+           && ito_lt_torrent_configure_transport(owner, 0, 0, 1) == ITO_LT_INVALID,
+           "invalid closure accepted");
+}
+
+void exact_transport()
+{
+    auto const owner = open_session(128);
+    ito_lt_transport actual{91, 92, 93};
+    verify(ito_lt_torrent_inspect_transport(owner, &actual) == ITO_LT_INVALID
+           && actual.connections == 91 && actual.download == 92 && actual.upload == 93
+           && ito_lt_torrent_configure_transport(owner, 1, 1, 1) == ITO_LT_INVALID,
+           "unloaded owner accepted transport");
+    verify(load(owner, metadata()) == ITO_LT_OK, "transport load failed");
+    observed(owner, {});
+    for (auto request : {ito_lt_transport{1, 1, 1}, ito_lt_transport{16, INT32_MAX-1, INT32_MAX-1},
+                          ito_lt_transport{4, 2048, 1024}, ito_lt_transport{}}) {
+        verify(ito_lt_torrent_configure_transport(owner, request.connections, request.download,
+            request.upload) == ITO_LT_OK, "valid assignment failed");
+        invalid_grants(owner);
+        observed(owner, request);
+    }
+    verify(ito_lt_torrent_close(owner) == ITO_LT_OK, "transport close failed");
+    verify(ito_lt_torrent_inspect_transport(owner, &actual) == ITO_LT_STALE
+           && actual.connections == 91 && actual.download == 92 && actual.upload == 93
+           && ito_lt_torrent_configure_transport(owner, 0, 0, 0) == ITO_LT_STALE,
+           "retired transport remained reachable");
+}
+
+void failure_preserves_withdrawal()
+{
+    using ito::native::torrent::Owner;
+    Owner owner(128);
+    auto const bytes = metadata();
+    verify(owner.load(reinterpret_cast<uint8_t const*>(bytes.data()), uint32_t(bytes.size())) == ITO_LT_OK,
+           "failed owner load");
+    verify(owner.configure_transport({3, 17, 31}) == ITO_LT_OK, "initial assignment");
+    verify(owner.call([](Owner&) { return ITO_LT_FAILED; }) == ITO_LT_FAILED, "fault injection");
+    ito_lt_transport actual{13, 7, 1};
+    verify(owner.inspect_transport(actual) == ITO_LT_OK
+           && !actual.connections && !actual.download && !actual.upload,
+           "operation failure left an outbound switch enabled");
+    verify(owner.configure_transport({3, 17, 31}) == ITO_LT_FAILED
+           && owner.configure_transport({}) == ITO_LT_OK, "failed owner lost withdrawal");
+}
+}
+
+int main()
+try {
+    contract::torrent::exact_transport();
+    contract::torrent::failure_preserves_withdrawal();
+    contract::torrent::reject_physical_drift();
+    return 0;
+} catch (std::exception const& error) {
+    std::cerr << error.what() << '\n';
+    return 1;
+}

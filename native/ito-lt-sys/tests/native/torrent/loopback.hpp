@@ -45,6 +45,16 @@ inline void a_single_outbound_tcp_peer_is_the_only_network_capability()
     }
 }
 
+inline void reject_managed_transport(uint64_t owner)
+{
+    ito_lt_transport actual{13, 17, 3};
+    verify(ito_lt_torrent_inspect_transport(owner, &actual) == ITO_LT_INVALID
+           && actual.connections == 13 && actual.download == 17 && actual.upload == 3
+           && ito_lt_torrent_configure_transport(owner, 0, 0, 0) == ITO_LT_INVALID
+           && ito_lt_torrent_configure_transport(owner, 1, 1, 1) == ITO_LT_INVALID,
+           "a controlled loopback owner accepted general transport");
+}
+
 inline uint32_t admit(uint64_t owner, std::string const& uri)
 {
     return ito_lt_torrent_load_magnet(owner, reinterpret_cast<uint8_t const*>(uri.data()),

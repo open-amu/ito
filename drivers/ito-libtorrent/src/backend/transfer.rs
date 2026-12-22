@@ -4,6 +4,7 @@
 mod checkpoint;
 mod gate;
 mod ingest;
+mod network;
 mod observation;
 mod playback;
 mod selection;
@@ -25,6 +26,7 @@ pub(super) struct Live<W: ManagedWrite> {
     installed: Option<Selection>,
     reads: playback::Requests,
     sharing: sharing::Grant,
+    route: network::Route,
     restart: checkpoint::Restart,
     lifetimes: usize,
 }
@@ -39,6 +41,7 @@ impl<W: ManagedWrite> Live<W> {
             installed: None,
             reads: playback::Requests::default(),
             sharing: sharing::Grant::default(),
+            route: network::Route::default(),
             restart: checkpoint::Restart::Fresh,
         }
     }
@@ -55,6 +58,7 @@ impl<W: ManagedWrite> Live<W> {
 
     pub(super) fn pause(&mut self, paused: bool) -> Result<()> {
         if paused {
+            self.withdraw_transport()?;
             self.revoke_sharing()?;
         }
         self.cancel_reads()?;

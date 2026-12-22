@@ -36,12 +36,19 @@ def contract_artifacts(messages: list[dict], name: str, *, kind: str = "test") -
 
 
 def archive(messages: list[dict], package_id: str) -> Path:
-    builds = [item for item in messages if item["reason"] == "build-script-executed"
-              and item["package_id"] == package_id]
+    scripts = [item for item in messages if item["reason"] == "build-script-executed"]
+    builds = [item for item in scripts if item["package_id"] == package_id]
     require(len(builds) == 1, "missing native build script output")
     build = builds[0]
     require([link for link in build["linked_libs"] if link.startswith("static=")]
             == ["static=ito_lt", "static=torrent-rasterbar"], "unexpected static libraries")
+    for script in scripts:
+        for link in script["linked_libs"]:
+            # Cargo accepts [KIND[:MODIFIERS]=]NAME[:RENAME].
+            name = link.rsplit("=", 1)[-1].partition(":")[0]
+            if name in {"ito_lt", "torrent-rasterbar"}:
+                require(script is build and link in ("static=ito_lt", "static=torrent-rasterbar"),
+                        "unexpected native link owner or linkage")
     paths = build["linked_paths"]
     require(len(paths) == 1 and paths[0].startswith("native="), "unexpected native search paths")
     lib = Path(paths[0].removeprefix("native=")).resolve(strict=True)
@@ -56,6 +63,19 @@ def capture(*args: str) -> str:
 
 def run(*args: str) -> None:
     subprocess.run(args, check=True)
+
+
+def check_contracts(build: Path) -> None:
+    """A successful empty or partially registered native suite is not evidence."""
+    listing = json.loads(capture("ctest", "--test-dir", str(build), "--show-only=json-v1"))
+    for component in ("disk", "torrent", "transport"):
+        name = f"managed_{component}_contract"
+        tests = [test for test in listing["tests"] if test["name"] == name]
+        require(len(tests) == 1 and tests[0].get("command") and
+                Path(tests[0]["command"][0]).resolve() == build / f"tests/native/ito_lt_{component}"
+                and not any(prop["name"] == "DISABLED" and prop["value"]
+                            for prop in tests[0].get("properties", [])),
+                f"missing or disabled {name}")
 
 
 def prepare(release: bool, sanitizer: str) -> str:
@@ -101,8 +121,9 @@ def check(release: bool, sanitizer: str) -> None:
         run("cargo", "clippy", *contracts, "--", "-D", "warnings")
     report = capture("cargo", "build", *options, "--example", "abi",
                      "--message-format=json-render-diagnostics")
-    probe, build = artifacts([json.loads(line) for line in report.splitlines()])
-    audit_compilation(build, sanitizer)
+    messages = [json.loads(line) for line in report.splitlines()]
+    probe, build = artifacts(messages)
+    audit_compilation(build, sanitizer, messages)
     run("cmake", "--build", str(build), "--target", "ito_lt_checks",
         "--parallel", os.environ["CARGO_BUILD_JOBS"])
     audit = [sys.executable, "-B", "tools/native/linkage.py"]
@@ -113,6 +134,7 @@ def check(release: bool, sanitizer: str) -> None:
     for executable in ("probe_seed", "probe_client", "probe_address"):
         run(*audit, "--peer", str(build / "probe" / executable))
     run(str(probe))
+    check_contracts(build)
     run("ctest", "--test-dir", str(build), "--output-on-failure", "--no-tests=error",
         "--parallel", "3")
     report = capture("cargo", "test", *contracts, "--no-run",
@@ -121,8 +143,9 @@ def check(release: bool, sanitizer: str) -> None:
     executable, linked = contract_artifacts(messages, "libtorrent")
     peer, peer_build = contract_artifacts(messages, "libtorrent_peer")
     require(executable != peer and linked == peer_build, "expected two contracts and one bridge")
-    if linked != build:
-        audit_compilation(linked, sanitizer)
+    # Cargo may bundle a different rlib even when both workspaces point
+    # at the same CMake output. Check both consumers independently.
+    audit_compilation(linked, sanitizer, messages)
     run(*audit, "--managed", str(executable))
     run(*audit, "--managed-peer", str(peer))
     os.environ["ITO_LT_SEED"] = str((build / "probe/probe_seed").resolve(strict=True))

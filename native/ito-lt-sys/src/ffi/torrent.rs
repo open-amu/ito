@@ -4,6 +4,7 @@ mod checkpoint;
 mod playback;
 mod swarm;
 mod transfer;
+mod transport;
 
 use super::{MAX_QUEUE, NativeError, NonZeroU64, check_abi, limit, status};
 

@@ -28,17 +28,24 @@ bool matches(lt::aux::listen_socket_t const& socket, unsigned short port)
 }
 }
 
-void verify_idle(lt::session& backend, unsigned short loopback_port)
+static void verify_resources(lt::session& backend, unsigned short loopback_port, bool loaded)
 {
-    if (backend.is_dht_running() || !backend.get_torrents().empty() || backend.ssl_listen_port()
+    if (backend.is_dht_running() || backend.ssl_listen_port()
         || backend.is_listening() != (loopback_port != 0) || backend.listen_port() != loopback_port)
         throw std::runtime_error("unexpected network activity");
 
     // The public session API omits pending peers and mapper ownership.
     // Keep this version-specific read on the network thread. No borrowed
-    // socket or connection object survives the synchronous startup fence.
-    std::packaged_task<bool()> inspect([session = backend.native_handle(), loopback_port] {
-        if (!session || session->num_connections()) return false;
+    // socket or connection object survives the synchronous inspection fence.
+    std::packaged_task<bool()> inspect([session = backend.native_handle(), loopback_port, loaded] {
+        if (!session || session->num_connections() || session->num_torrents() != int(loaded)) return false;
+        if (loaded) {
+            // The pinned port_filter has no export method. Check every port,
+            // including interior exceptions, without yielding the worker.
+            auto const& ports = session->get_port_filter();
+            for (uint32_t port = 0; port <= UINT16_MAX; ++port)
+                if (ports.access(static_cast<uint16_t>(port)) != lt::port_filter::blocked) return false;
+        }
         unsigned count = 0;
         bool valid = true;
         session->for_each_listen_socket([&](lt::aux::listen_socket_handle const& listener) {
@@ -51,5 +58,15 @@ void verify_idle(lt::session& backend, unsigned short loopback_port)
     auto result = inspect.get_future();
     lt::post(backend.get_context(), [task = std::move(inspect)]() mutable { task(); });
     if (!result.get()) throw std::runtime_error("unverified session sockets");
+}
+
+void verify_idle(lt::session& backend, unsigned short loopback_port)
+{
+    verify_resources(backend, loopback_port, false);
+}
+
+void verify_empty_transport(lt::session& backend)
+{
+    verify_resources(backend, 0, true);
 }
 }

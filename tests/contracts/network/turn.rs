@@ -69,6 +69,10 @@ impl DriverSession for DuringInspection<'_> {
 }
 
 impl NetworkDriver for DuringInspection<'_> {
+    fn network_capabilities(&self) -> Option<ito_domain::NetworkCapabilities> {
+        Some(ito_domain::NetworkCapabilities::ALL)
+    }
+
     fn apply_network(&self, _: &NetworkAction) {
         panic!("the initial observation already consumed this send")
     }

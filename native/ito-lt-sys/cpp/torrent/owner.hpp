@@ -7,6 +7,7 @@
 #include "source.hpp"
 #include "recheck.hpp"
 #include "restart.hpp"
+#include "transport.hpp"
 
 namespace ito::native::torrent {
 
@@ -14,6 +15,7 @@ class Owner {
     // Keep the rendezvous alive until libtorrent has joined its worker.
     ManagedDisk disk_;
     Loopback network_;
+    Transport transport_;
     lt::session backend_;
     Source source_;
     Observations observations_;
@@ -34,6 +36,7 @@ class Owner {
 
     bool readback(Priorities& actual);
     void revoke();
+    void fail();
 
 public:
     explicit Owner(uint32_t limit, uint16_t port = 0)
@@ -42,24 +45,22 @@ public:
         : network_(std::move(network)), backend_(network_.settings(disk_, limit))
     {
         network_.activate(backend_);
+        if (!network_.enabled()) Transport::initialize(backend_);
     }
     ~Owner() { disk_.cancel(); }
 
     template <class Operation>
     uint32_t call(Operation operation)
     {
-        if (failed_ || disk_.failed()) return ITO_LT_FAILED;
+        if (!failed_ && disk_.failed()) fail();
+        if (failed_) return ITO_LT_FAILED;
         try {
             auto const result = operation(*this);
-            if (result == ITO_LT_FAILED) {
-                disk_.upload().revoke();
-                failed_ = true;
-            }
+            if (result == ITO_LT_FAILED) fail();
             return result;
         } catch (...) {
             // A mutator may already have reached the network thread.
-            disk_.upload().revoke();
-            failed_ = true;
+            fail();
             return ITO_LT_FAILED;
         }
     }
@@ -141,6 +142,8 @@ public:
         return ITO_LT_OK;
     }
 
+    uint32_t configure_transport(ito_lt_transport request);
+    uint32_t inspect_transport(ito_lt_transport& actual);
     uint32_t reset();
     uint32_t swarm(ito_lt_swarm& observation);
     uint32_t set_upload(bool enabled);

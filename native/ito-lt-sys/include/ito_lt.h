@@ -118,6 +118,20 @@ typedef struct ito_lt_snapshot {
  * except for the slot counts of inspect and select. */
 uint32_t ito_lt_torrent_open(uint32_t queue_limit, uint64_t* session) ITO_LT_NOEXCEPT;
 uint32_t ito_lt_torrent_load(uint64_t session, uint8_t const* meta, uint32_t length) ITO_LT_NOEXCEPT;
+/* Loaded, non-loopback owners only. TCP may be enabled with a finite
+ * envelope, but this interface never admits an address, port or peer.
+ * All zeroes revoke transport. Otherwise use 1..16 connections and
+ * 1..INT32_MAX-1 bytes/s in each direction. Readback checks both the
+ * applied limits and the absence of resources. Errors leave actual intact. */
+typedef struct ito_lt_transport {
+    uint32_t connections;
+    uint32_t download;
+    uint32_t upload;
+} ito_lt_transport;
+uint32_t ito_lt_torrent_configure_transport(uint64_t session, uint32_t connections,
+    uint32_t download, uint32_t upload) ITO_LT_NOEXCEPT;
+uint32_t ito_lt_torrent_inspect_transport(uint64_t session, ito_lt_transport* actual) ITO_LT_NOEXCEPT;
+
 /* Only outgoing TCP to 127.0.0.1:port. Magnet queries accept one hex btih,
  * one btmh (1220 + hex) or both. Inspect returns BUSY until metadata arrives.
  * Start grants payload only for the observed selection. A pause retains

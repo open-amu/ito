@@ -118,6 +118,10 @@ impl Trial {
             task.download(),
             ManifestId::new(71).expect("layout"),
         );
+        assert_eq!(
+            ito_ports::network::NetworkDriver::network_capabilities(&driver),
+            None
+        );
         let attempt = host
             .delivery(&driver)
             .dispatch_files(receipt.task, &root)

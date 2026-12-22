@@ -31,6 +31,10 @@ impl DriverSession for Inspector {
 }
 
 impl NetworkDriver for Inspector {
+    fn network_capabilities(&self) -> Option<ito_domain::NetworkCapabilities> {
+        Some(ito_domain::NetworkCapabilities::ALL)
+    }
+
     fn apply_network(&self, _: &NetworkAction) {
         panic!("a killed sender has already consumed the only send right")
     }

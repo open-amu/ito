@@ -52,6 +52,10 @@ impl DriverSession for HeldSender {
 }
 
 impl NetworkDriver for HeldSender {
+    fn network_capabilities(&self) -> Option<ito_domain::NetworkCapabilities> {
+        Some(ito_domain::NetworkCapabilities::ALL)
+    }
+
     fn apply_network(&self, action: &NetworkAction) {
         match action.stage {
             NetworkStage::Prepare(settings) => {

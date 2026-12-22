@@ -143,6 +143,10 @@ impl DriverSession for Driver<'_> {
 }
 
 impl NetworkDriver for Driver<'_> {
+    fn network_capabilities(&self) -> Option<ito_domain::NetworkCapabilities> {
+        Some(ito_domain::NetworkCapabilities::ALL)
+    }
+
     fn apply_network(&self, action: &NetworkAction) {
         assert_eq!(action.binding.attempt.execution.session, self.session);
         assert_eq!(action.history, self.host.history);

@@ -107,6 +107,7 @@ inline void peer_admission_and_observations_are_bounded()
                && ito_lt_torrent_set_upload(session, 1) == ITO_LT_BUSY
                && ito_lt_torrent_set_upload(session, 0) == ITO_LT_OK
                && ito_lt_torrent_set_upload(session, 0) == ITO_LT_OK, "unexpected upload rights");
+        reject_managed_transport(session);
         verify(ito_lt_torrent_swarm(session, &observed) == ITO_LT_OK
                && observed.download_limit == limit && observed.upload_limit == up
                && !observed.upload_enabled && !observed.eligible && !observed.uploaded_bytes

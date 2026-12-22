@@ -28,6 +28,7 @@ inline void an_unavailable_v2_piece_layer_leaves_no_pending_verification()
     uint64_t session = 0;
     verify(ito_lt_torrent_open_loopback(64, peer.listen_port(), &session) == ITO_LT_OK
            && admit(session, lt::make_magnet_uri(identity)) == ITO_LT_OK, "magnet rejected");
+    reject_managed_transport(session);
     Block bytes{};
     auto wait = [&] {
         for (;;) {

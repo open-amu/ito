@@ -3,7 +3,7 @@
 
 use super::NetworkAction;
 use crate::session::DriverSession;
-use ito_domain::{Binding, NetworkCapability, NetworkSettings};
+use ito_domain::{Binding, NetworkCapabilities, NetworkCapability, NetworkSettings};
 
 /// Physical connections, including in-flight attempts. The fixed counters
 /// carry no endpoint, source credentials or unbounded peer list.
@@ -163,6 +163,11 @@ impl From<Option<NetworkReadback>> for NetworkInspection {
 /// One authenticated adapter. The host owns the driver. Applying an action
 /// consumes the caller's only send right. No call waits for an alert.
 pub trait NetworkDriver: DriverSession {
+    /// Immutable registration ceiling. This is a local lookup like
+    /// [DriverSession::session], with no native call or queue access.
+    /// None means the instance cannot serve managed network actions.
+    fn network_capabilities(&self) -> Option<NetworkCapabilities>;
+
     /// Install only [NetworkAction::settings]. Initial preparation must
     /// never use the final policy ceiling to open a route.
     /// Compare sequence numbers within the same history and binding only.

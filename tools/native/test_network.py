@@ -69,7 +69,7 @@ class NetworkTests(unittest.TestCase):
                     self.assertIn("--offline", cargo.call_args.args)
                     self.assertIn("--locked", cargo.call_args.args)
                     self.assertIn("--no-run", cargo.call_args.args)
-                    audit.assert_called_once_with(build, "")
+                    audit.assert_called_once_with(build, "", [{}])
                     self.assertEqual(os.environ["ITO_LT_BENCH"], str(binary))
                     self.assertEqual(os.environ["ITO_LT_SEED"], str(fixture))
                     self.assertEqual(os.environ["ITO_LT_BUILD"], str(build))

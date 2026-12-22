@@ -77,6 +77,22 @@ class SessionPluginTests(unittest.TestCase):
 
 
 class LinkageTests(unittest.TestCase):
+    def test_an_extra_implementation_cannot_hide_behind_a_matching_static_symbol_set(self):
+        for platform, runtime, symbols in (
+            ("darwin", macos(), MAC_SYMBOLS), ("linux", linux(), ELF_SYMBOLS),
+        ):
+            for duplicate in symbols.splitlines()[:2]:
+                with self.subTest(platform=platform, symbol=duplicate), self.assertRaisesRegex(
+                        ValueError, "duplicate"):
+                    check_linkage(platform, runtime, symbols + duplicate + "\n")
+
+    def test_an_embedded_discovery_engine_is_rejected_in_the_managed_image(self):
+        dht = "0000000000125500 T libtorrent::dht::dht_tracker::send_packet(...)\n"
+        with self.assertRaisesRegex(ValueError, "DHT"):
+            check_linkage("linux", linux(), ELF_SYMBOLS + dht)
+        session = "0000000000125020 t libtorrent::session::session()\n"
+        check_linkage("linux", linux(), session + dht, peer=True)
+
     def test_managed_contract_requires_every_disk_and_control_symbol(self):
         for platform, libraries, symbols, prefix in (
             ("darwin", macos(), MAC_SYMBOLS, "_"), ("linux", linux(), ELF_SYMBOLS, "")
@@ -86,7 +102,8 @@ class LinkageTests(unittest.TestCase):
             exports = [f"0000000001234567 T {prefix}ito_lt_torrent_{name}\n" for name in (
                 "open", "load", "close", "inspect", "select", "pause", "piece", "have",
                 "poll", "complete", "post_stats", "paused", "reset", "recheck",
-                "request_read", "poll_read", "cancel_read")]
+                "request_read", "poll_read", "cancel_read", "configure_transport",
+                "inspect_transport")]
             image = symbols + "".join(exports)
             check_linkage(platform, libraries, image, managed=True)
             for export in exports:

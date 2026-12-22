@@ -53,6 +53,9 @@ inline bool isolated(sp const& actual)
         && actual.get_int(sp::proxy_type) == sp::none && actual.get_str(sp::proxy_hostname).empty();
 }
 
+// A loaded transport admits no peer, pending connection, listener or port.
+void verify_empty_transport(lt::session& backend);
+
 // Only called during startup, before admitting any torrent or peer.
 void verify_idle(lt::session& backend, unsigned short loopback_port);
 

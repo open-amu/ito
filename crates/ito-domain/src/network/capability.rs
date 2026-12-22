@@ -121,7 +121,9 @@ impl NetworkCapabilities {
         self.0 & feature.mask() != 0
     }
 
-    pub(super) fn intersect(self, other: Self) -> Self {
+    /// Retain only capabilities independently supported by both sources.
+    #[must_use]
+    pub fn intersect(self, other: Self) -> Self {
         Self(self.0 & other.0)
     }
 }

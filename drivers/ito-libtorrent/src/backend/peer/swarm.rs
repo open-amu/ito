@@ -135,7 +135,7 @@ impl<W: ManagedWrite> Libtorrent<W> {
         Self::spawn(
             session,
             history,
-            Registration::new(download, manifest, Source::Magnet(magnet), slot),
+            Registration::new(download, manifest, Source::LoopbackMagnet(magnet), slot),
         )
     }
 

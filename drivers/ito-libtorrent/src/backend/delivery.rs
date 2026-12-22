@@ -38,8 +38,8 @@ pub(super) fn reject(attempt: CreateAttempt) -> CreateEvidence {
 }
 
 pub(super) enum Source {
-    Metainfo(Vec<u8>),
-    Magnet(String),
+    ManagedMetainfo(Vec<u8>),
+    LoopbackMagnet(String),
 }
 
 pub(super) struct Registration {
@@ -64,6 +64,13 @@ impl Registration {
         }
     }
 
+    pub(super) fn managed_transport(&self) -> bool {
+        match self.source {
+            Source::ManagedMetainfo(_) => true,
+            Source::LoopbackMagnet(_) => false,
+        }
+    }
+
     pub(super) fn close(self) -> Result<()> {
         Ok(self.slot.close()?)
     }
@@ -81,8 +88,8 @@ impl Registration {
             return Err(DriverError::Unauthorized);
         };
         let loaded = match self.source {
-            Source::Metainfo(bytes) => self.slot.load(&bytes),
-            Source::Magnet(uri) => self.slot.load_magnet(&uri),
+            Source::ManagedMetainfo(bytes) => self.slot.load(&bytes),
+            Source::LoopbackMagnet(uri) => self.slot.load_magnet(&uri),
         };
         let native = match loaded {
             Ok(native) => native,

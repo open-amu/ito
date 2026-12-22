@@ -33,11 +33,11 @@ def measure(name: str, source_quota: Optional[str] = None) -> None:
     run("cargo", "clippy", *options, "--release", "--", "-D", "warnings")
     report = capture("cargo", "bench", *options, "--no-run",
                      "--message-format=json-render-diagnostics")
-    binary, build = contract_artifacts(
-        [json.loads(line) for line in report.splitlines()], target, kind="bench")
+    messages = [json.loads(line) for line in report.splitlines()]
+    binary, build = contract_artifacts(messages, target, kind="bench")
     run("cmake", "--build", str(build), "--target", peer.name, "--parallel",
         os.environ["CARGO_BUILD_JOBS"])
-    audit(build, "")
+    audit(build, "", messages)
     fixture = (build / peer).resolve(strict=True)
     linkage = [sys.executable, "-B", "tools/native/linkage.py"]
     run(*linkage, "--peer", str(fixture))

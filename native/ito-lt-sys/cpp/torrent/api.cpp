@@ -1,8 +1,7 @@
 // Reject invalid output ranges before reserving a live generation. No
 // caller-owned buffer is retained by the session or its disk worker.
-#include "owner.hpp"
+#include "registry.hpp"
 #include "../session/outputs.hpp"
-#include "../session/slots.hpp"
 
 namespace {
 using ito::native::aligned;
@@ -10,11 +9,7 @@ using ito::native::disjoint;
 using ito::native::sized_output;
 using ito::native::torrent::Owner;
 
-auto& torrents()
-{
-    static ito::native::Slots<Owner, ito::native::SessionKind::torrent> registry;
-    return registry;
-}
+using ito::native::torrent::torrents;
 
 template <class Operation>
 uint32_t call(uint64_t handle, Operation operation) noexcept

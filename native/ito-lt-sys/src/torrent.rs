@@ -5,15 +5,16 @@ mod disk;
 mod layout;
 mod playback;
 mod swarm;
-pub use disk::DiskRequest;
-pub use layout::{Ingest, Priorities, TorrentFile, TorrentLayout};
-pub use playback::{MAX_READ_BYTES, MAX_READ_REQUESTS};
-pub use swarm::SwarmStatus;
-
+mod transport;
 use crate::{
     NativeError,
     ffi::torrent::{BLOCK, File, MAX_FILES, Torrent},
 };
+pub use disk::DiskRequest;
+pub use layout::{Ingest, Priorities, TorrentFile, TorrentLayout};
+pub use playback::{MAX_READ_BYTES, MAX_READ_REQUESTS};
+pub use swarm::SwarmStatus;
+pub use transport::Transport;
 
 /// Only [Self::service] can satisfy disk requests. Close and Drop cancel
 /// remaining requests and synchronously join the worker.
@@ -33,7 +34,6 @@ pub struct TorrentSession {
 }
 
 /// One of eight workers, reserved before dispatch authorization.
-/// Only explicit network reservations can contact local peers after load.
 /// Explicit close or Drop synchronously releases an unused reservation.
 ///
 /// ```

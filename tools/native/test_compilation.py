@@ -1,10 +1,11 @@
 """A sanitizer runtime in the binary alone cannot prove the library was instrumented."""
 
 import shlex
+import tempfile
 import unittest
 from pathlib import Path
 
-from compilation import check_flags
+from compilation import check_flags, public_abi
 
 BOOST = Path("/tmp/include path").resolve()
 FLAGS = (
@@ -18,6 +19,33 @@ ASSERTIONS = "-DTORRENT_USE_ASSERTS=1 -DTORRENT_USE_INVARIANT_CHECKS=1"
 
 
 class CompileTests(unittest.TestCase):
+    def test_public_definitions_are_shared_even_when_upstream_has_private_options(self):
+        flags = FLAGS + f" -I{shlex.quote(str(BOOST))} -DBOOST_ASIO_NO_DEPRECATED -std=c++17"
+        upstream = flags + (" -DTORRENT_BUILDING_LIBRARY -DBOOST_EXCEPTION_DISABLE"
+                            " -DBOOST_ASIO_HAS_STD_CHRONO -D_FILE_OFFSET_BITS=64")
+        expected = public_abi(upstream, BOOST)
+        self.assertEqual(public_abi(flags + " -DITO_LT_SESSION_CONNECTIONS=16", BOOST), expected)
+        for change in ("-DTORRENT_ASIO_DEBUGGING", "-DBOOST_ALL_NO_LIB",
+                       "-D_GLIBCXX_USE_CXX11_ABI=0"):
+            with self.subTest(change=change):
+                self.assertNotEqual(public_abi(flags + " " + change, BOOST), expected)
+        for change in ("-DTORRENT_ABI_VERSION=2", "-UTORRENT_NO_DEPRECATE",
+                       "-DTORRENT_USE_I2P=1", "-include other.hpp", "@overrides"):
+            with self.subTest(change=change), self.assertRaises(ValueError):
+                public_abi(flags + " " + change, BOOST)
+
+    def test_the_pinned_headers_cannot_be_shadowed_by_an_earlier_installation(self):
+        with tempfile.TemporaryDirectory() as folder:
+            root = Path(folder).resolve()
+            pinned = root / "pinned headers"
+            external = root / "different headers"
+            (external / "libtorrent").mkdir(parents=True)
+            command = shlex.join(["c++", "-I", str(pinned)])
+            public_abi(command, pinned)
+            for change in ("", command, "-I" + shlex.quote(str(external))):
+                with self.subTest(change=change), self.assertRaisesRegex(ValueError, "headers"):
+                    public_abi((change + " " + command) if change else "c++", pinned)
+
     def test_only_the_standalone_discovery_build_compiles_dht(self):
         discovery = FLAGS.replace("-DTORRENT_DISABLE_DHT ", "")
         check_flags(discovery, BOOST, "", cpp=True, discovery=True)
