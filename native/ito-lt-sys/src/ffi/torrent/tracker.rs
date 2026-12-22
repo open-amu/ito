@@ -1,11 +1,14 @@
 //! The ABI copies numeric addresses in host order, never platform socket
 //! structures. Invalid outputs cannot release the host's publication barrier.
 
+mod listener;
 use super::{
     MAX_QUEUE, NativeError, NonZeroU64, Torrent, check_abi, limit, status, transport::Actual,
 };
+use crate::TransferCounts;
 use crate::{PeerAdmission, PeerOrigin, TrackerIdentity, TrackerPolicy, TrackerRoute, Transport};
 use core::net::SocketAddrV4;
+use listener::Listener;
 
 const MAX: usize = 128;
 const ROSTER_FULL: u32 = 6;
@@ -29,11 +32,13 @@ struct Route {
     pex: u32,
     candidates: u32,
     proxy_port: u32,
+    listener: Listener,
+    counts: TransferCounts,
 }
 
 const _: () = {
     assert!(size_of::<Endpoint>() == 8);
-    assert!(size_of::<Route>() == 44);
+    assert!(size_of::<Route>() == 104);
     assert!(size_of::<TrackerIdentity>() == 72);
 };
 
@@ -56,6 +61,14 @@ unsafe extern "C" {
         protocols: u32,
         port: u32,
     ) -> u32;
+    fn ito_lt_torrent_listen_route(
+        session: u64,
+        connections: u32,
+        download: u32,
+        upload: u32,
+        protocols: u32,
+        listener: Listener,
+    ) -> u32;
     fn ito_lt_torrent_inspect_route(session: u64, route: *mut Route) -> u32;
     fn ito_lt_torrent_tracker_identity(session: u64, identity: *mut TrackerIdentity) -> u32;
     fn ito_lt_torrent_connect_peers(
@@ -76,6 +89,8 @@ impl Route {
             https: self.protocols & 4 != 0,
             dht: self.protocols & 8 != 0,
             pex: self.protocols & 16 != 0,
+            listener: self.listener.decode(self.protocols)?,
+            multicast: self.protocols & 32 != 0,
             proxy_port: core::num::NonZeroU16::new(
                 u16::try_from(self.proxy_port).map_err(|_| NativeError::Protocol)?,
             ),
@@ -87,7 +102,7 @@ impl Route {
         {
             return Err(NativeError::Protocol);
         }
-        if self.protocols > 31
+        if self.protocols > 127
             || (self.protocols != 0 && transport == Transport::CLOSED)
             || (self.protocols == 0 && self.candidates != 0)
             || (self.http > 0 && !policy.http)
@@ -102,8 +117,14 @@ impl Route {
                 .and_then(|n| n.checked_add(self.https))
                 .and_then(|n| n.checked_add(self.pex))
                 .and_then(|n| n.checked_add(self.dht))
+                .and_then(|n| n.checked_add(self.counts.multicast))
                 .is_none_or(|total| {
-                    total > self.candidates || total > transport.limits().unwrap_or_default().0
+                    total > self.candidates
+                        || !self.validate_counts(
+                            policy,
+                            total,
+                            transport.limits().unwrap_or_default().0,
+                        )
                 })
         {
             return Err(NativeError::Protocol);
@@ -116,6 +137,7 @@ impl Route {
             https: self.https,
             dht: self.dht,
             pex: self.pex,
+            counts: self.counts,
         })
     }
 }
@@ -142,7 +164,18 @@ impl Torrent {
             | (u32::from(policy.udp) << 1)
             | (u32::from(policy.https) << 2)
             | (u32::from(policy.dht) << 3)
-            | (u32::from(policy.pex) << 4);
+            | (u32::from(policy.pex) << 4)
+            | (u32::from(policy.multicast) << 5);
+        if let Some(listener) = policy.listener {
+            if policy.proxy_port.is_some() {
+                return Err(NativeError::Invalid);
+            }
+            let grant = Listener::encode(listener)?;
+            // SAFETY: Fixed-width values are copied into the synchronous call.
+            return status(unsafe {
+                ito_lt_torrent_listen_route(self.0.get(), count, download, upload, bits, grant)
+            });
+        }
         // SAFETY: Only checked integers and the owned token cross by value.
         status(unsafe {
             match policy.proxy_port {
@@ -205,6 +238,7 @@ impl Torrent {
             PeerOrigin::Https => 4,
             PeerOrigin::Dht => 8,
             PeerOrigin::Pex => 16,
+            PeerOrigin::Multicast => 32,
         };
         // SAFETY: Count is in bounds. The initialized slice remains live and
         // immutable until the native owner has copied every endpoint.

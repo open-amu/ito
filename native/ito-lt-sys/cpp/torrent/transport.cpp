@@ -2,6 +2,7 @@
 // account for each physical peer and every exception to closed filters.
 #include "registry.hpp"
 #include "tracker/proxy.hpp"
+#include "tracker/listener/interface.hpp"
 #include "../session/outputs.hpp"
 #include <libtorrent/torrent_status.hpp>
 
@@ -20,7 +21,7 @@ lt::ip_filter classes()
     return filter;
 }
 
-sp envelope(ito_lt_transport request, uint16_t proxy = 0)
+sp envelope(ito_lt_transport request, uint16_t proxy = 0, ito_lt_listener listener = {})
 {
     // Zero would ask the backend for automatic or unlimited budgets.
     // The disabled switch has no peers and uses positive minimum settings.
@@ -28,7 +29,8 @@ sp envelope(ito_lt_transport request, uint16_t proxy = 0)
     ReceiveLimits::apply(settings);
     tracker::proxy::configure(settings, proxy);
     bool const enabled = request.connections != 0;
-    settings.set_bool(sp::enable_outgoing_tcp, enabled);
+    tracker::binding(listener).configure(settings);
+    settings.set_bool(sp::enable_outgoing_tcp, enabled && (!listener.port || (listener.flags & 2)));
     settings.set_int(sp::connections_limit, enabled ? static_cast<int>(request.connections) : 1);
     settings.set_int(sp::upload_rate_limit, enabled ? static_cast<int>(request.upload) : 1);
     settings.set_int(sp::download_rate_limit, enabled ? static_cast<int>(request.download) : 1);
@@ -100,12 +102,14 @@ ito_lt_transport Transport::read(lt::session& backend, lt::torrent_handle const&
                                   bool opening, ito_lt_route* result) const
 {
     auto const actual = backend.get_settings();
-    bool const enabled = actual.get_bool(sp::enable_outgoing_tcp);
+    auto const ingress = roster_.listener();
+    auto const listener = tracker::binding(ingress);
+    bool const enabled = actual.get_bool(sp::enable_outgoing_tcp) || listener.port;
     int const count = actual.get_int(sp::connections_limit);
     auto const channel = backend.get_peer_class(global);
-    if (!network::isolated(actual, proxy_port_ != 0) || !tracker::proxy::matches(actual, proxy_port_)
-        || actual.get_bool(sp::enable_incoming_tcp)
-        || !actual.get_str(sp::listen_interfaces).empty() || !actual.get_str(sp::outgoing_interfaces).empty()
+    if (!network::isolated(actual, proxy_port_ != 0, listener.utp) || !tracker::proxy::matches(actual, proxy_port_)
+        || !listener.matches(actual) || !tracker::listener::assigned(backend, ingress)
+        || (listener.port && actual.get_bool(sp::enable_outgoing_tcp) != bool(ingress.flags & 2)) || !actual.get_str(sp::outgoing_interfaces).empty()
         || actual.get_int(sp::in_enc_policy) != sp::pe_disabled || actual.get_int(sp::out_enc_policy) != sp::pe_disabled
         || actual.get_int(sp::connections_slack) || actual.get_int(sp::max_peer_recv_buffer_size) != ReceiveLimits::bytes
         || count < 1 || count > ReceiveLimits::connections || channel.connection_limit_factor != 100
@@ -113,14 +117,14 @@ ito_lt_transport Transport::read(lt::session& backend, lt::torrent_handle const&
         || channel.download_limit != actual.get_int(sp::download_rate_limit) || channel.download_limit < 1
         || backend.get_peer_class_filter().export_filter() != classes().export_filter()
         || !(backend.get_peer_class_type_filter() == lt::peer_class_type_filter{})
-        || !isolated(handle, opening || enabled, !roster_.empty(), protocols_ != 0))
+        || !isolated(handle, opening || enabled, !roster_.empty(), protocols_ != 0 || listener.port))
         throw std::runtime_error("unverified transport");
     if (roster_.empty()) {
         if (backend.get_ip_filter().export_filter() != network::closed_filter().export_filter())
             throw std::runtime_error("unexpected address grant");
         network::verify_empty_transport(backend);
     } else {
-        if (!enabled || !protocols_) throw std::runtime_error("stale tracker roster");
+        if (!enabled || (!protocols_ && !listener.port)) throw std::runtime_error("stale tracker roster");
         ito_lt_route observation{};
         observation.transport.connections = uint32_t(count);
         roster_.inspect(backend, handle, observation, proxy_port_);
@@ -136,13 +140,19 @@ ito_lt_transport Transport::read(lt::session& backend, lt::torrent_handle const&
 }
 
 uint32_t Transport::configure(lt::session& backend, lt::torrent_handle const& handle,
-                              ito_lt_transport request, uint16_t proxy) noexcept
+                              ito_lt_transport request, uint16_t proxy, ito_lt_listener listener) noexcept
 try {
     if (!valid(request)) return ITO_LT_INVALID;
     if (request.connections) {
         if (!equal(read(backend, handle, true), approved_)) throw std::runtime_error("transport changed");
         proxy_port_ = proxy;
-        backend.apply_settings(envelope(request, proxy));
+        if (!tracker::listener::assigned(backend, listener)) throw std::runtime_error("unbound interface");
+        roster_.listen(listener);
+        backend.apply_settings(envelope(request, proxy, listener));
+        if (listener.port) {
+            tracker::binding(listener).verify(backend);
+            roster_.install(backend);
+        }
     } else {
         proxy_port_ = 0;
         initialize(backend);

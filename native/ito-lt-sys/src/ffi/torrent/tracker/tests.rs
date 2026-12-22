@@ -36,3 +36,55 @@ fn only_connections_backed_by_a_protocol_and_bounded_roster_count() {
         .is_err()
     );
 }
+
+fn listening() -> Route {
+    Route {
+        transport: Actual::open_for_test(),
+        protocols: 64 | 32,
+        listener: Listener::encode(crate::ListenerPolicy {
+            endpoint: "192.168.253.1:1024".parse().expect("address"),
+            interface: core::num::NonZeroU32::MIN,
+            prefix: Some(24),
+            ipv6: Some("2001:4860::1".parse().expect("address")),
+            utp: true,
+            outbound_tcp: true,
+        })
+        .expect("listener"),
+        candidates: 1,
+        counts: TransferCounts {
+            inbound: 3,
+            utp_in: 1,
+            utp_out: 1,
+            ipv6: 2,
+            local: 2,
+            multicast: 1,
+        },
+        ..Route::default()
+    }
+}
+
+#[test]
+fn the_handshake_counts_toward_every_limit_before_it_names_a_torrent() {
+    assert!(listening().decode().is_ok());
+    let changes: [fn(&mut Route); 14] = [
+        |r| r.counts.inbound += 1,
+        |r| r.counts.inbound = u32::MAX,
+        |r| r.counts.ipv6 += 1,
+        |r| r.counts.local += 1,
+        |r| r.counts.utp_in = 4,
+        |r| r.counts.utp_out = 2,
+        |r| r.counts.multicast = 2,
+        |r| r.protocols = 64,
+        |r| r.proxy_port = 1080,
+        |r| r.listener = Listener::default(),
+        |r| r.candidates = 0,
+        |r| r.protocols = 32,
+        |r| r.protocols = 128,
+        |r| r.protocols = 0,
+    ];
+    for (case, change) in changes.into_iter().enumerate() {
+        let mut raw = listening();
+        change(&mut raw);
+        assert!(raw.decode().is_err(), "invalid connection proof {case}");
+    }
+}

@@ -20,6 +20,7 @@ impl<W: ManagedWrite> Live<W> {
                 https: 0,
                 dht: 0,
                 pex: 0,
+                counts: Default::default(),
             }
         };
         if actual.policy.proxy_port.map(|p| p.get()) != self.proxy.map(|p| p.address().port())

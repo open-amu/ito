@@ -13,7 +13,7 @@ pub(super) struct Actual {
 }
 
 impl Actual {
-    pub(super) fn decode(self) -> Result<Transport, NativeError> {
+    pub(super) fn decode(&self) -> Result<Transport, NativeError> {
         if (self.connections, self.download, self.upload) == (0, 0, 0) {
             return Ok(Transport::CLOSED);
         }

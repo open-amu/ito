@@ -1,8 +1,43 @@
-//! Public tracker sessions have no built-in tracker client, discovery or
-//! listener. A transport policy and a separate candidate list are mandatory.
+//! Managed sessions have no built-in tracker client. A bounded transport
+//! policy and explicit authorization for each listener or peer are mandatory.
 
 use super::{NativeError, Torrent, TorrentSession, TorrentSlot, Transport};
 use core::net::SocketAddrV4;
+
+/// An exact listener. Zero addresses and fallback ports are rejected.
+#[derive(Clone, Copy, PartialEq, Eq)]
+pub struct ListenerPolicy {
+    /// IPv4 listener and common TCP/UDP port.
+    pub endpoint: SocketAddrV4,
+    /// Both addresses must be assigned to this interface.
+    pub interface: core::num::NonZeroU32,
+    /// Optional second address on the same port.
+    pub ipv6: Option<core::net::Ipv6Addr>,
+    /// Private subnet of endpoint, excluding self, network and broadcast.
+    pub prefix: Option<u8>,
+    /// Whether to accept and originate uTP.
+    pub utp: bool,
+    /// Whether to initiate TCP connections.
+    pub outbound_tcp: bool,
+}
+
+/// Additional dimensions of the physical connection count.
+#[derive(Clone, Copy, Default)]
+#[repr(C)]
+pub struct TransferCounts {
+    /// All inbound connections.
+    pub inbound: u32,
+    /// uTP connections from a peer.
+    pub utp_in: u32,
+    /// uTP connections to admitted peers.
+    pub utp_out: u32,
+    /// All IPv6 connections.
+    pub ipv6: u32,
+    /// All private connections.
+    pub local: u32,
+    /// Outgoing connections to peers found by multicast.
+    pub multicast: u32,
+}
 
 /// Host-approved tracker protocols. No bit grants a dial by itself.
 #[derive(Clone, Copy, Default, PartialEq, Eq)]
@@ -17,6 +52,10 @@ pub struct TrackerPolicy {
     pub dht: bool,
     /// Admit public peers suggested by an authenticated connection.
     pub pex: bool,
+    /// Local peers may be introduced only within the bound private subnet.
+    pub multicast: bool,
+    /// Absent unless a specific listener was granted.
+    pub listener: Option<ListenerPolicy>,
     /// Explicit loopback SOCKS5 first hop. None means direct.
     pub proxy_port: Option<core::num::NonZeroU16>,
 }
@@ -34,6 +73,8 @@ pub enum PeerOrigin {
     Dht,
     /// A peer exchange from a previously admitted peer.
     Pex,
+    /// A validated local discovery announcement.
+    Multicast,
 }
 
 /// Count each physical connection once, including pending connects.
@@ -42,16 +83,18 @@ pub struct TrackerRoute {
     pub transport: Transport,
     /// Protocols admitted to the native roster.
     pub policy: TrackerPolicy,
-    /// Outgoing TCP connections from HTTP announcements.
+    /// Outgoing connections from HTTP announcements.
     pub http: u32,
-    /// Outgoing TCP connections from UDP announcements.
+    /// Outgoing connections from UDP announcements.
     pub udp: u32,
-    /// Outgoing TCP connections from HTTPS announcements.
+    /// Outgoing connections from HTTPS announcements.
     pub https: u32,
     /// Sockets attributed to a DHT lookup.
     pub dht: u32,
     /// Sockets attributed to peer exchange.
     pub pex: u32,
+    /// Listener and transport dimensions.
+    pub counts: TransferCounts,
 }
 
 /// Local wire identity and payload counters, never a diagnostic string.

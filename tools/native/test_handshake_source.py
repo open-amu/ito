@@ -1,11 +1,13 @@
 """The managed roster must be the only source of outgoing peer endpoints."""
 
 from pathlib import Path
+import shlex
 import tempfile
 import unittest
 from unittest.mock import patch
 
 import handshake_source
+from compilation import public_abi
 from dht_check import check_pex
 
 
@@ -14,6 +16,16 @@ void bt_peer_connection::on_holepunch() { }
 m["ut_holepunch"] = holepunch_msg;
 m_holepunch_id = std::uint8_t(m.dict_find_int_value("ut_holepunch", 0));
 on_holepunch();
+""" + handshake_source.RETRY
+
+FILTER = b"""
+void peer_list::apply_port_filter(port_filter const& filter
+if ((filter.access((*i)->port) & port_filter::blocked) == 0)
+"""
+
+HEADER = b"""
+int num_connections() const override { return int(m_connections.size()); }
+connection_map m_connections;
 """
 
 
@@ -48,3 +60,67 @@ class HandshakeSourceTests(unittest.TestCase):
                 output.write_bytes(output.read_bytes() + b"on_holepunch();")
                 with self.assertRaisesRegex(ValueError, "protocol"):
                     handshake_source.verify_copy(output)
+
+    def test_the_remote_listen_port_cannot_mark_an_inbound_endpoint_connectable(self):
+        patched = handshake_source.restricted(PINNED)
+        for site in (b'root.dict_find_int_value("p")', b"update_peer_port", b"received_listen_port"):
+            self.assertNotIn(site, patched)
+            for source in (PINNED.replace(site, b"changed"), PINNED + site):
+                with self.assertRaisesRegex(ValueError, "retry endpoint"):
+                    handshake_source.restricted(source)
+
+    def test_only_unprivileged_connected_inbound_sources_without_retry_rights_survive(self):
+        patched = handshake_source.port_filter(FILTER)
+        self.assertEqual(patched.count(b"filter.access((*i)->port) & port_filter::blocked"), 1)
+        self.assertIn(b"(*i)->port >= 1024 && incoming && !incoming->is_outgoing()", patched)
+        self.assertIn(b"&& !(*i)->connectable", patched)
+        for source in (FILTER * 2, FILTER.replace(b"blocked", b"other"), b""):
+            with self.assertRaisesRegex(ValueError, "port filter"):
+                handshake_source.port_filter(source)
+
+    def test_the_only_extra_header_is_an_exact_copy_with_a_const_view(self):
+        header = handshake_source.session_header(HEADER)
+        self.assertIn(b"connection_map const& ito_connections() const", header)
+        self.assertIn(b"TORRENT_ASSERT(is_single_thread())", header)
+        for source in (HEADER * 2, HEADER.replace(b"m_connections;", b"another;"), header):
+            with self.assertRaisesRegex(ValueError, "connection map"):
+                handshake_source.session_header(source)
+        with tempfile.TemporaryDirectory() as root:
+            build = Path(root).resolve()
+            original = build / "header"
+            original.write_bytes(HEADER)
+            overlay = build / handshake_source.OVERLAY
+            output = overlay / handshake_source.HEADER
+            output.parent.mkdir(parents=True)
+            with patch.object(handshake_source, "SESSION", original):
+                output.write_bytes(header)
+                self.assertEqual(handshake_source.verify_overlay(build), overlay)
+                output.write_bytes(HEADER)
+                with self.assertRaisesRegex(ValueError, "connection view"):
+                    handshake_source.verify_overlay(build)
+                output.unlink()
+                original.write_bytes(header)
+                output.symlink_to(original)
+                with self.assertRaisesRegex(ValueError, "connection view"):
+                    handshake_source.verify_overlay(build)
+                (overlay / "libtorrent" / "version.hpp").touch()
+                with self.assertRaisesRegex(ValueError, "contents"):
+                    handshake_source.verify_overlay(build)
+
+    def test_all_cpp_targets_must_use_the_same_header_before_vendor_includes(self):
+        with tempfile.TemporaryDirectory() as root:
+            root = Path(root).resolve()
+            headers = root / "upstream"
+            overlay = root / "session view"
+            external = root / "wrong"
+            (external / "libtorrent").mkdir(parents=True)
+
+            def verify(*paths):
+                command = shlex.join(["c++", *(f"-I{p}" for p in paths)])
+                public_abi(command, headers, overlay)
+
+            verify(overlay, headers)
+            for paths in ((headers,), (overlay,), (headers, overlay), (overlay, overlay, headers),
+                          (external, overlay, headers), (overlay, headers, external)):
+                with self.assertRaisesRegex(ValueError, "headers"):
+                    verify(*paths)

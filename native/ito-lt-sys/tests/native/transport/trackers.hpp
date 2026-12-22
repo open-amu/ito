@@ -6,8 +6,36 @@
 #include "../../../cpp/torrent/tracker/roster.hpp"
 
 namespace contract::torrent {
+inline void ingress_limits()
+{
+    using namespace ito::native::torrent::tracker;
+    ito_lt_listener g{0xc0a8fd01, 1024, 3, 0, 1, {0x20,1,0x48,0x60,0,1,0,0,0,0,0,0,0,0,0,1}};
+    auto const global = incoming_filter(g);
+    for (auto ip : {"127.0.0.1","10.0.0.1","192.168.253.2","100.64.0.1","::1",
+                    "2002:202::1","64:ff9b::1","3fff::1","2001:db8::1","fe80::1"})
+        verify(global.access(lt::make_address(ip)) != 0, "non-global address admitted");
+    for (auto ip : {"192.0.0.9","11.0.0.1","2001:1::3","2001:4860::1"})
+        verify(global.access(lt::make_address(ip)) == 0, "global address excluded");
+    verify(!valid(g, 96), "local discovery without subnet");
+    g.prefix = 24;
+    verify(valid(g, 96), "authorized subnet");
+    auto const lan = incoming_filter(g);
+    for (auto ip : {0xc0a8fd00u,0xc0a8fd01u,0xc0a8fdffu,0xc0a8fc01u})
+        verify(!local_peer(g,{ip,1024}) && lan.access(lt::address_v4(ip)), "escaped subnet");
+    verify(local_peer(g,{0xc0a8fdfe,1024}) && !lan.access(lt::address_v4(0xc0a8fdfe)),
+           "last local host");
+    g.prefix = 31;
+    verify(!valid(g,96), "empty subnet");
+    g.prefix = 15;
+    verify(!valid(g,96), "subnet includes global addresses");
+    g.prefix = 24;
+    g.interface_index = 0;
+    verify(!valid(g,96), "unspecified interface");
+}
+
 inline void roster_limits()
 {
+    ingress_limits();
     using namespace ito::native::torrent::tracker;
     Roster roster;
     ito_lt_endpoint entries[maximum]{};
@@ -96,7 +124,12 @@ inline void tracker_contract()
     for (uint32_t origin : {1u, 2u, 4u, 8u, 16u})
         verify(ito_lt_torrent_connect_peers(owner, origin, &valid, 1) == ITO_LT_STALE,
                "authorized origin dropped at ABI");
-    for (uint32_t origin : {0u, 3u, 9u, 17u, 32u, UINT32_MAX})
+    ito_lt_endpoint const local{0xc0a8fd02u, 4000};
+    verify(ito_lt_torrent_connect_peers(owner, 32, &local, 1) == ITO_LT_STALE,
+           "local multicast origin was not recognized");
+    verify(ito_lt_torrent_connect_peers(owner, 1, &local, 1) == ITO_LT_INVALID,
+           "public candidate escaped its address class");
+    for (uint32_t origin : {0u, 3u, 9u, 17u, 32u, 64u, UINT32_MAX})
         verify(ito_lt_torrent_connect_peers(owner, origin, &valid, 1) == ITO_LT_INVALID,
                "invalid origin crossed ABI");
 }

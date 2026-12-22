@@ -93,7 +93,7 @@ def audit(build: Path, commands: list[dict], messages: list[dict]) -> None:
     for entry in commands:
         source = Path(entry["file"]).resolve()
         generated = source.parent == build and source.name in (
-            GENERATED, handshake_source.GENERATED, *dht_source.ORIGINALS)
+            GENERATED, handshake_source.GENERATED, handshake_source.PEER_LIST, *dht_source.ORIGINALS)
         if generated or source.is_relative_to(ROOT / BRIDGE / "vendor/libtorrent"):
             objects = upstream
         elif source.is_relative_to(ROOT / BRIDGE / "cpp"):

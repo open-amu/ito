@@ -43,10 +43,11 @@ inline lt::ip_filter closed_filter()
 }
 
 // These restrictions also apply to the explicit loopback fixture.
-inline bool isolated(sp const& actual, bool proxy = false)
+inline bool isolated(sp const& actual, bool proxy = false, bool utp = false)
 {
     for (auto key : disabled)
-        if (actual.get_bool(key)) return false;
+        if (actual.get_bool(key) != (utp && (key == sp::enable_incoming_utp
+                || key == sp::enable_outgoing_utp))) return false;
     for (auto key : required)
         if (!actual.get_bool(key)) return false;
     return actual.get_str(sp::dht_bootstrap_nodes).empty()

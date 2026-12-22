@@ -120,7 +120,7 @@ public:
         return ITO_LT_OK;
     }
 
-    uint32_t configure_transport(ito_lt_transport request, uint32_t protocols = 0, uint16_t proxy = 0);
+    uint32_t configure_transport(ito_lt_transport request, uint32_t protocols = 0, uint16_t proxy = 0, ito_lt_listener listener = {});
     uint32_t inspect_route(ito_lt_route& actual);
     uint32_t tracker_identity(ito_lt_identity& actual);
     uint32_t poll_pex(ito_pex_page& output);

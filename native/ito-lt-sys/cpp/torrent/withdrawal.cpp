@@ -1,16 +1,32 @@
 // A failed close is not a receipt. Retry with all routes disabled, then
 // join the session if the native controls cannot establish isolation.
 #include "owner.hpp"
+#include <libtorrent/peer_connection.hpp>
 
 namespace ito::native::torrent {
 void Transport::withdraw(lt::session& backend) noexcept
 {
+    bool const listening = roster_.listener().port != 0;
     pex_->revoke();
     approved_ = {};
     roster_.clear();
     protocols_ = 0;
     proxy_port_ = 0;
-    try { initialize(backend); }
+    try {
+        initialize(backend);
+        if (!listening) return;
+        // A socket accepted before the listener closed may still be
+        // waiting for its handshake, with no torrent to disconnect it.
+        std::packaged_task<void()> close([session = backend.native_handle()] {
+            if (!session) return;
+            auto const peers = session->ito_connections();
+            for (auto const& peer : peers)
+                peer->disconnect(lt::error_code{}, lt::operation_t::unknown);
+        });
+        auto done = close.get_future();
+        lt::post(backend.get_context(), [task = std::move(close)]() mutable { task(); });
+        done.get();
+    }
     catch (...) { /* The caller verifies physical closure independently. */ }
 }
 
@@ -42,19 +58,20 @@ void Owner::fail()
     else transport_.withdraw_or_retire(backend_, disk_, network_, source_.handle());
 }
 
-uint32_t Owner::configure_transport(ito_lt_transport request, uint32_t protocols, uint16_t proxy)
+uint32_t Owner::configure_transport(ito_lt_transport request, uint32_t protocols, uint16_t proxy, ito_lt_listener listener)
 try {
+    if (!tracker::valid(listener, protocols) || (proxy && listener.port)) return ITO_LT_INVALID;
     if (proxy && (proxy < 1024 || !request.connections || !network_.tracked_transfer()
                   || (protocols & ~5u))) return ITO_LT_INVALID;
     if (network_.loopback() || !Transport::valid(request)
-        || protocols > 31 || (protocols && (!network_.tracked_transfer() || !request.connections)))
+        || protocols > 127 || (protocols && (!network_.tracked_transfer() || !request.connections)))
         return ITO_LT_INVALID;
     // A retired worker cannot accept another grant. Its empty slot is
     // still usable for idempotent closure until the host releases it.
     if (!backend_) return request.connections ? ITO_LT_FAILED : ITO_LT_OK;
     if (!source_.loaded()) return ITO_LT_INVALID;
     // Private swarms admit only site peers from authenticated announces.
-    if (protocols && (!source_.known() || (source_.metadata().priv() && protocols != 4)))
+    if (protocols && (!source_.known() || (source_.metadata().priv() && (protocols & ~68u) != 0)))
         return ITO_LT_INVALID;
     if (request.connections && (failed_ || disk_.failed())) {
         fail();
@@ -73,7 +90,7 @@ try {
             return ITO_LT_FAILED;
         }
     }
-    auto const result = transport_.configure(*backend_, handle, request, proxy);
+    auto const result = transport_.configure(*backend_, handle, request, proxy, listener);
     if (result == ITO_LT_OK) transport_.protocols(protocols);
     else transport_.withdraw_or_retire(backend_, disk_, network_, handle);
     return result;

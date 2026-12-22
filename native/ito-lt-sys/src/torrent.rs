@@ -19,7 +19,8 @@ pub use playback::{MAX_READ_BYTES, MAX_READ_REQUESTS};
 pub use statistics::DiskStats;
 pub use swarm::SwarmStatus;
 pub use tracker::{
-    PeerAdmission, PeerOrigin, TrackerIdentity, TrackerPolicy, TrackerRoute, tracker_peer_allowed,
+    ListenerPolicy, PeerAdmission, PeerOrigin, TrackerIdentity, TrackerPolicy, TrackerRoute,
+    TransferCounts, tracker_peer_allowed,
 };
 pub use transport::Transport;
 

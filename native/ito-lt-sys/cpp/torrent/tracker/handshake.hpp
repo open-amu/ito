@@ -31,7 +31,9 @@ class Handshake final : public lt::torrent_plugin {
         bool on_extension_handshake(lt::bdecode_node const& data) override
         {
             auto const port = data.dict_find_int_value("p");
-            if (port && port != peer_.remote().port()) {
+            // BEP 10 p is a listener, unrelated to an inbound source port.
+            // The pinned protocol never installs it as a retry endpoint.
+            if (peer_.is_outgoing() && port && port != peer_.remote().port()) {
                 peer_.disconnect(lt::errors::invalid_message, lt::operation_t::bittorrent);
                 return true;
             }

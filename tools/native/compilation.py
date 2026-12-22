@@ -3,6 +3,7 @@
 import json
 import shlex
 from pathlib import Path
+from typing import Optional
 
 import dht_source
 import handshake_source
@@ -26,7 +27,7 @@ FORBIDDEN = {
 CHECKS = {"TORRENT_USE_ASSERTS", "TORRENT_USE_INVARIANT_CHECKS"}
 
 
-def public_abi(command: str, headers: Path) -> tuple[str, ...]:
+def public_abi(command: str, headers: Path, overlay: Optional[Path] = None) -> tuple[str, ...]:
     """The pinned library publishes its own headers and ABI definitions.
 
     CMake propagates its PUBLIC options to every C++ consumer. Exclude only
@@ -37,8 +38,11 @@ def public_abi(command: str, headers: Path) -> tuple[str, ...]:
     for index, flag in enumerate(flags):
         if flag.startswith("-I"):
             includes.append(Path(flag[2:] or flags[index + 1]).resolve())
-    require(includes.count(headers) == 1 and
-            not any((root / "libtorrent").exists() for root in includes if root != headers)
+    # The single audited session header must come before the vendor tree.
+    # No other include root may replace any part of libtorrent's definition.
+    ordered = [overlay, headers] if overlay else [headers]
+    require([root for root in includes if root in ordered] == ordered
+            and not any((root / "libtorrent").exists() for root in includes if root not in ordered)
             and not any(arg.startswith(("-include", "-imacros", "-iquote", "@")) for arg in flags),
             "missing or shadowed pinned libtorrent headers")
     private = {"-DTORRENT_BUILDING_LIBRARY", "-DBOOST_EXCEPTION_DISABLE",
@@ -89,7 +93,7 @@ def audit(build: Path, sanitizer: str, messages: list[dict]) -> None:
     expected = {
         "cpp/discovery/api.cpp", "cpp/discovery/session.cpp", "cpp/discovery/operations.cpp",
         dht_source.GUARDED, dht_source.SOCKETS,
-        handshake_source.GENERATED,
+        handshake_source.GENERATED, handshake_source.PEER_LIST,
         "cpp/abi.cpp", "cpp/session.cpp", "cpp/session/network.cpp",
         "cpp/torrent/api.cpp", "cpp/torrent/readback.cpp",
         "cpp/torrent/tracker.cpp", "cpp/torrent/tracker/api.cpp", "cpp/torrent/tracker/roster.cpp",
@@ -109,16 +113,18 @@ def audit(build: Path, sanitizer: str, messages: list[dict]) -> None:
     }
     boost = (CACHE / load()["boost"]["directory"]).resolve()
     headers = (ROOT / BRIDGE / "vendor/libtorrent/include").resolve(strict=True)
+    overlay = handshake_source.verify_overlay(build)
     interfaces = set()
     for entry in commands:
         path = Path(entry["file"]).resolve()
         require(path != peer_source.ORIGINAL, "unmarked peer disk reads")
-        require(path != handshake_source.ORIGINAL, "unguarded peer protocol")
+        require(path not in (handshake_source.ORIGINAL, handshake_source.PEERS),
+                "unguarded peer protocol")
         require(path not in dht_source.ORIGINALS.values(), "unguarded discovery implementation")
         if path.parent == build and path.name in dht_source.ORIGINALS:
             dht_source.verify_copy(path)
             source = Path(path.name)
-        elif path == build / handshake_source.GENERATED:
+        elif path.parent == build and path.name in (handshake_source.GENERATED, handshake_source.PEER_LIST):
             handshake_source.verify_copy(path)
             source = Path(path.name)
         elif path == build / peer_source.GENERATED:
@@ -128,7 +134,7 @@ def audit(build: Path, sanitizer: str, messages: list[dict]) -> None:
             source = path.relative_to(ROOT / BRIDGE)
         expected.discard(source.as_posix())
         if source.suffix == ".cpp":
-            interfaces.add(public_abi(entry["command"], headers))
+            interfaces.add(public_abi(entry["command"], headers, overlay))
         check_flags(entry["command"], boost, sanitizer, cpp=source.suffix == ".cpp",
                     owned=source.parts[0] in {"cpp", "probe", "tests"})
     require(not expected, "missing native compilation units")

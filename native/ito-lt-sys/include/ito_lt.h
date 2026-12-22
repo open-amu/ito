@@ -140,6 +140,14 @@ typedef struct ito_lt_endpoint {
     uint32_t address;
     uint32_t port;
 } ito_lt_endpoint;
+// Explicit IPv4 and optional IPv6 listener on one unprivileged port.
+// flags: bit 0 enables uTP, bit 1 permits outbound TCP. A zero prefix
+// denies all private peers. Addresses are not inferred from the host.
+typedef struct ito_lt_listener {
+    uint32_t address, port, flags, prefix, interface_index;
+    uint8_t ipv6[16];
+} ito_lt_listener;
+
 typedef struct ito_lt_route {
     ito_lt_transport transport;
     uint32_t protocols;
@@ -150,6 +158,8 @@ typedef struct ito_lt_route {
     uint32_t pex;
     uint32_t candidates;
     uint32_t proxy_port;
+    ito_lt_listener listener;
+    uint32_t inbound, utp_in, utp_out, ipv6, local, multicast;
 } ito_lt_route;
 typedef struct ito_lt_identity {
     uint64_t downloaded;
@@ -166,6 +176,8 @@ uint32_t ito_lt_torrent_tracker_route(uint64_t session, uint32_t connections,
 /* SOCKS5 is fixed to a host-provisioned local service. No UDP or DNS. */
 uint32_t ito_lt_torrent_proxy_route(uint64_t session, uint32_t connections,
     uint32_t download, uint32_t upload, uint32_t protocols, uint32_t port) ITO_LT_NOEXCEPT;
+uint32_t ito_lt_torrent_listen_route(uint64_t session, uint32_t count, uint32_t download,
+    uint32_t upload, uint32_t protocols, ito_lt_listener listener) ITO_LT_NOEXCEPT;
 uint32_t ito_lt_torrent_inspect_route(uint64_t session, ito_lt_route* actual) ITO_LT_NOEXCEPT;
 uint32_t ito_lt_torrent_tracker_identity(uint64_t session, ito_lt_identity* actual) ITO_LT_NOEXCEPT;
 uint32_t ito_lt_torrent_connect_peers(uint64_t session, uint32_t origin,

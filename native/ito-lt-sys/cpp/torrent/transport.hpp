@@ -41,7 +41,7 @@ public:
     void withdraw_or_retire(std::optional<lt::session>& backend, ManagedDisk& disk,
                             PeerTransport& peers, lt::torrent_handle const& handle) noexcept;
     uint32_t configure(lt::session& backend, lt::torrent_handle const& handle,
-                       ito_lt_transport request, uint16_t proxy = 0) noexcept;
+                       ito_lt_transport request, uint16_t proxy = 0, ito_lt_listener listener = {}) noexcept;
     uint32_t inspect(lt::session& backend, lt::torrent_handle const& handle,
                      ito_lt_transport& actual) const noexcept;
 };

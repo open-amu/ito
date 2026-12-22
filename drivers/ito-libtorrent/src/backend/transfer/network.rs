@@ -201,6 +201,8 @@ impl<W: ManagedWrite> Live<W> {
             self.native.configure_trackers(
                 transport,
                 TrackerPolicy {
+                    listener: None,
+                    multicast: false,
                     http: capabilities.contains(NetworkCapability::HttpTracker),
                     udp: capabilities.contains(NetworkCapability::UdpTracker),
                     https: capabilities.contains(NetworkCapability::HttpsTracker),
