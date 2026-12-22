@@ -97,22 +97,27 @@ fn wrong_transactions_cannot_satisfy_either_half_of_the_exchange() {
 }
 
 #[test]
-fn reply_checks_lengths_interval_and_raw_count_before_offering_public_peers() {
+fn reply_checks_lengths_and_preserves_long_intervals_before_offering_public_peers() {
     let mut response = vec![0; 12];
-    for (seconds, expected) in [(1u32, 30), (30, 30), (90, 90), (86400, 86400)] {
+    for (seconds, expected) in [
+        (1u32, 30),
+        (30, 30),
+        (90, 90),
+        (86400, 86400),
+        (86401, 86401),
+        (u32::MAX, u32::MAX),
+    ] {
         response[..4].copy_from_slice(&seconds.to_be_bytes());
         assert_eq!(
             wire::reply(&response, 2).expect("heartbeat").interval,
             expected
         );
     }
-    for (seconds, error) in [
-        (0u32, TrackerError::Malformed),
-        (86401, TrackerError::Limit),
-    ] {
-        response[..4].copy_from_slice(&seconds.to_be_bytes());
-        assert_eq!(wire::reply(&response, 2).err(), Some(error));
-    }
+    response[..4].fill(0);
+    assert_eq!(
+        wire::reply(&response, 2).err(),
+        Some(TrackerError::Malformed)
+    );
     response[..4].copy_from_slice(&60u32.to_be_bytes());
     for n in 0..12 {
         assert_eq!(
@@ -130,5 +135,34 @@ fn reply_checks_lengths_interval_and_raw_count_before_offering_public_peers() {
         Some(TrackerError::Malformed)
     );
     response.extend([0; 5]);
-    assert_eq!(wire::reply(&response, 2).err(), Some(TrackerError::Limit));
+    assert_eq!(wire::reply(&response, 2).expect("surplus").peers, peers);
+}
+
+#[test]
+fn a_large_datagram_retains_only_requested_peers_and_accounts_for_the_rest() {
+    let request = wire::announce(&sample(Udp), "", 7).expect("request");
+    let mut response = vec![0; 20];
+    response[..8].copy_from_slice(&request[8..16]);
+    response[8..12].copy_from_slice(&172800u32.to_be_bytes());
+    // The first 128 peers are ineligible. A viable address still fits in
+    // the requested candidate budget, even at the end of a full packet.
+    let payload_limit = 65535 - 20 - 8;
+    let records = (payload_limit - 20) / 6;
+    response.extend([127, 0, 0, 1, 4, 0].repeat(records - 2));
+    response.extend([8, 8, 8, 8, 4, 0, 1, 1, 1, 1, 4, 0]);
+    assert_eq!(wire::matches(&request, &response), Ok(true));
+    let reply = wire::reply(&response[8..], 1).expect("complete records");
+    assert_eq!(reply.interval, 172800);
+    assert_eq!(
+        reply.peers,
+        [SocketAddrV4::new(Ipv4Addr::new(8, 8, 8, 8), 1024)]
+    );
+    response.resize(payload_limit, 0);
+    assert_eq!(wire::matches(&request, &response), Ok(true));
+    assert_eq!(
+        wire::reply(&response[8..], 1).err(),
+        Some(TrackerError::Malformed)
+    );
+    response.push(0);
+    assert_eq!(wire::matches(&request, &response), Err(TrackerError::Limit));
 }

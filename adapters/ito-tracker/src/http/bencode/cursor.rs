@@ -24,6 +24,14 @@ impl<'a> Cursor<'a> {
         self.data.starts_with(b"l")
     }
 
+    pub(super) fn is_integer(&self) -> bool {
+        self.data.starts_with(b"i")
+    }
+
+    pub(super) fn is_bytes(&self) -> bool {
+        self.data.first().is_some_and(u8::is_ascii_digit)
+    }
+
     pub(super) fn done(&self) -> bool {
         self.data.is_empty()
     }
@@ -64,7 +72,9 @@ impl<'a> Cursor<'a> {
         Ok(data)
     }
 
-    pub(super) fn integer(&mut self) -> Result<i64> {
+    // Bencode integers have no fixed width. Validate their syntax before
+    // each field applies its own range. Negative values have no unsigned form.
+    pub(super) fn unsigned_digits(&mut self) -> Result<Option<&'a str>> {
         self.take()?;
         self.data = self
             .data
@@ -74,14 +84,11 @@ impl<'a> Cursor<'a> {
         if negative {
             self.data = &self.data[1..];
         }
-        let magnitude: i64 = self
-            .digits(b'e')?
-            .parse()
-            .map_err(|_| TrackerError::Malformed)?;
-        if negative && magnitude == 0 {
+        let digits = self.digits(b'e')?;
+        if negative && digits == "0" {
             return Err(TrackerError::Malformed);
         }
-        Ok(if negative { -magnitude } else { magnitude })
+        Ok((!negative).then_some(digits))
     }
 
     fn container(
@@ -133,7 +140,7 @@ impl<'a> Cursor<'a> {
         match self.data.first() {
             Some(b'd') => self.dictionary(depth, |_, value| value.skip(next)),
             Some(b'l') => self.list(depth, |value| value.skip(next)),
-            Some(b'i') => self.integer().map(drop),
+            Some(b'i') => self.unsigned_digits().map(drop),
             _ => self.bytes().map(drop),
         }
     }

@@ -7,7 +7,8 @@ use alloc::vec::Vec;
 use core::{net::SocketAddrV4, num::NonZeroU16};
 use ito_domain::SelectionKey;
 
-/// Count raw records before address filtering or deduplication.
+/// Maximum candidates requested or delivered per announce. The client
+/// must charge the entire wire reply to its own parsing and size limits.
 pub const MAX_TRACKER_PEERS: usize = 128;
 
 /// Each transport requires its own permission and source evidence.
@@ -62,9 +63,10 @@ pub struct Announce {
 
 /// Ephemeral observations. Every candidate still needs a fresh grant.
 pub struct TrackerReply {
-    /// Minimum delay before another routine update in seconds.
+    /// Requested interval in seconds, subject to the scheduler's bounds.
     pub interval: u32,
-    /// Bounded returned IPv4 addresses. Never logged or persisted.
+    /// At most num_want distinct approved IPv4 endpoints in wire order.
+    /// Never logged or persisted.
     pub peers: Vec<SocketAddrV4>,
 }
 

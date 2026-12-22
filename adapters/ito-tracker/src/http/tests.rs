@@ -2,7 +2,7 @@
 //! The parser must not rely on TCP segmentation or treat binary IDs as text.
 
 use super::*;
-use crate::{MAX_TRACKER_PEERS, tests::sample};
+use crate::tests::sample;
 use ito_ports::network::{
     TrackerEvent,
     TrackerProtocol::{Http, Https},
@@ -154,7 +154,7 @@ fn malformed_bencode_and_duplicate_keys_do_not_expose_a_partial_reply() {
         "d8:intervali1e5:peers0:ex",
         "d8:intervali10e5:peers0:5:peers0:e",
         "d8:intervali15e5:peers0:1:zi-0ee",
-        "d8:intervali80e5:peersld2:ip7:8.8.8.84:porti65536eeee",
+        "d8:intervali80e5:peersld2:ip7:8.8.8.84:porti065536eeee",
         "d8:intervali12e5:peers99999999999999999999999999:e",
     ] {
         assert_eq!(
@@ -169,21 +169,11 @@ fn malformed_bencode_and_duplicate_keys_do_not_expose_a_partial_reply() {
 }
 
 #[test]
-fn even_hidden_extensions_and_filtered_peers_consume_their_full_budgets() {
+fn hidden_extensions_consume_their_full_budgets() {
     for extra in 0..=1 {
-        let count = MAX_TRACKER_PEERS + extra;
         let nested = format!("{}{}", "l".repeat(15 + extra), "e".repeat(15 + extra));
         let many = format!("l{}e", "0:".repeat(4087 + extra)); // 6 root tokens + key + list pair
         for text in [
-            format!(
-                "d8:intervali60e5:peers{}:{}e",
-                6 * count,
-                "000000".repeat(count)
-            ),
-            format!(
-                "d8:intervali60e5:peersl{}ee",
-                "d2:ip9:127.0.0.14:porti80ee".repeat(count)
-            ),
             format!("d8:intervali60e5:peers0:1:z{nested}e"),
             format!("d8:intervali60e5:peers0:1:z{many}e"),
         ] {

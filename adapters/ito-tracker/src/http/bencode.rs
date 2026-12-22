@@ -2,6 +2,8 @@
 //! vary dictionary order. Duplicate keys never override a previous field.
 
 mod cursor;
+#[cfg(test)]
+mod tests;
 
 use super::{MAX_BODY, Result, TrackerError, TrackerReply};
 use crate::peers::Peers;
@@ -45,11 +47,10 @@ pub(super) fn parse(data: &[u8], want: u16) -> Result<TrackerReply> {
 }
 
 fn seconds(value: &mut Cursor<'_>) -> Result<u32> {
-    let n = value.integer()?;
-    if n < 0 {
-        return Err(TrackerError::Malformed);
-    }
-    u32::try_from(n).map_err(|_| TrackerError::Limit)
+    let digits = value.unsigned_digits()?.ok_or(TrackerError::Malformed)?;
+    // Even an interval wider than the port must reach the scheduler's
+    // longest normal delay instead of the much shorter failure backoff.
+    Ok(digits.parse().unwrap_or(u32::MAX))
 }
 
 fn peer(entry: &mut Cursor<'_>, peers: &mut Peers) -> Result<()> {
@@ -57,17 +58,22 @@ fn peer(entry: &mut Cursor<'_>, peers: &mut Peers) -> Result<()> {
     let mut port = None;
     entry.dictionary(3, |key, value| {
         match key {
-            b"ip" => ip = Some(value.bytes()?),
-            b"port" => port = Some(value.integer()?),
+            b"ip" if value.is_bytes() => {
+                ip = str::from_utf8(value.bytes()?)
+                    .ok()
+                    .and_then(|text| text.parse().ok());
+            }
+            b"port" if value.is_integer() => {
+                port = value
+                    .unsigned_digits()?
+                    .and_then(|digits| digits.parse().ok());
+            }
             _ => value.skip(4)?,
         }
         Ok(())
     })?;
-    let address = ip.ok_or(TrackerError::Malformed)?;
-    let address = str::from_utf8(address)
-        .ok()
-        .and_then(|text| text.parse().ok());
-    let port =
-        u16::try_from(port.ok_or(TrackerError::Malformed)?).map_err(|_| TrackerError::Malformed)?;
-    peers.offer(address, port)
+    if let (Some(ip), Some(port)) = (ip, port) {
+        peers.offer(ip, port);
+    }
+    Ok(())
 }

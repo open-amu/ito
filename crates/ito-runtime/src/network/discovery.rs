@@ -120,9 +120,9 @@ impl<S: NetworkSessionStore + MetadataStore, R: DriverResolver<Driver: TrackerDr
         if reply.interval == 0 {
             return Err(TrackerError::Malformed.into());
         }
-        if reply.interval > 86_400 || reply.peers.len() > MAX_TRACKER_PEERS {
-            return Err(TrackerError::Limit.into());
-        }
+        // Even a client that ignores num_want cannot increase the work
+        // handed to the driver or turn success into an early retry.
+        reply.peers.truncate(usize::from(request.num_want));
         let after = attempt.success(request.event, identity.left, reply.interval);
         if stop {
             reply.peers.clear();

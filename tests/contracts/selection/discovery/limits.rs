@@ -82,12 +82,12 @@ fn transient_failures_back_off_and_multiple_workers_cannot_double_announce() {
 }
 
 #[test]
-fn enforce_peer_and_interval_limits_before_deduplication_and_do_not_count_spare_capacity() {
+fn invalid_intervals_are_rejected_and_surplus_records_do_not_discard_a_valid_reply() {
     for (count, interval, error) in [
         (128, 86400, None),
-        (129, 86400, Some(TrackerError::Limit)),
+        (129, 86400, None),
         (1, 0, Some(TrackerError::Malformed)),
-        (1, 86401, Some(TrackerError::Limit)),
+        (1, 86401, None),
     ] {
         let t = Trial::new();
         let policy = setup(&t, SourcePrivacy::Public);
@@ -165,4 +165,54 @@ fn physical_drift_while_waiting_closes_the_live_route_before_delivering_candidat
         NetworkPhase::Unverified
     );
     assert!(!status.settled);
+}
+
+#[test]
+fn long_station_intervals_defer_workers_until_the_host_ceiling_without_failure_backoff() {
+    for (interval, seconds) in [
+        (1, 30),
+        (86_400, 86_400),
+        (172_800, 86_400),
+        (u32::MAX, 86_400),
+    ] {
+        let t = Trial::new();
+        let policy = setup(&t, SourcePrivacy::Public);
+        let send = |time| {
+            t.host.network().with_drivers(&t.driver).announce(
+                &policy,
+                target(&t),
+                &ClientFn(|_: &Announce, _: &dyn Fn() -> bool| {
+                    Ok(TrackerReply {
+                        interval,
+                        ..reply()
+                    })
+                }),
+                &Clock(time),
+                false,
+            )
+        };
+        let after = Duration::from_secs(seconds);
+        assert_eq!(
+            send(0),
+            Ok(AnnounceProgress::Sent {
+                event: TrackerEvent::Started,
+                offered: 1,
+                after
+            })
+        );
+        assert_eq!(
+            send(seconds - 1),
+            Ok(AnnounceProgress::Deferred(Duration::from_secs(1)))
+        );
+        assert_eq!(t.driver.peers.get(), 1);
+        assert_eq!(
+            send(seconds),
+            Ok(AnnounceProgress::Sent {
+                event: TrackerEvent::Update,
+                offered: 1,
+                after
+            })
+        );
+        assert_eq!(t.driver.peers.get(), 2);
+    }
 }

@@ -34,7 +34,7 @@ pub(super) fn announce(
     let socket = UdpSocket::bind((Ipv4Addr::UNSPECIFIED, 0)).map_err(failure)?;
     socket.connect(address).map_err(failure)?;
     verify_peer(address, socket.peer_addr().map_err(failure)?)?;
-    let mut buffer = [0; wire::MAX_REPLY + 1];
+    let mut buffer = vec![0; wire::MAX_REPLY + 1];
     let id = exchange(&socket, deadline, &wire::connect(connect), &mut buffer)?;
     if id.len() != 8 {
         return Err(TrackerError::Malformed);

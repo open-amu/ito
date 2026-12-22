@@ -108,6 +108,9 @@ impl Attempt<'_> {
         if event == TrackerEvent::Started {
             self.previous.incomplete = Some(left != 0);
         }
+        // A slot cannot expire before its next request. Cap retention here
+        // so an excessive interval neither pins a slot indefinitely nor
+        // puts a successful announce on the short failure schedule.
         let seconds = interval.clamp(30, 86_400);
         self.result = Some((event, seconds));
         Duration::from_secs(seconds.into())

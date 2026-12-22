@@ -2,10 +2,12 @@
 //! non-default routes. Never silently truncate or omit a credential.
 
 use super::{Announce, Result, TrackerError, TrackerReply};
-use crate::{MAX_TRACKER_PEERS, peers::Peers};
+use crate::peers::Peers;
 use ito_ports::network::TrackerEvent;
 
-pub(super) const MAX_REPLY: usize = 20 + MAX_TRACKER_PEERS * 6;
+// A tracker can ignore numwant. Inspect a complete IPv4 datagram before
+// truncating the candidate list. Exclude the minimum IP and UDP headers.
+pub(super) const MAX_REPLY: usize = 65_535 - 20 - 8;
 const MAX_PACKET: usize = 1200;
 
 pub(super) fn connect(transaction: u32) -> [u8; 16] {
