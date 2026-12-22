@@ -12,6 +12,10 @@
     "ito-ports",
     "ito-engine"
   ],
+  "ito-credentials": [
+    "ito-domain",
+    "ito-ports"
+  ],
   "ito-sqlite": [
     "ito-domain",
     "ito-ports"
@@ -50,6 +54,7 @@
     "ito-domain",
     "ito-ports",
     "ito-runtime",
+    "ito-credentials",
     "ito-sqlite",
     "ito-fs",
     "ito-libtorrent",
@@ -62,6 +67,7 @@
     "ito-domain",
     "ito-ports",
     "ito-runtime",
+    "ito-credentials",
     "ito-sqlite",
     "ito-fs",
     "ito-libtorrent",

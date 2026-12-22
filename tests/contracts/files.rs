@@ -4,6 +4,8 @@
 
 #[path = "files/admission.rs"]
 mod admission;
+#[path = "files/credentials.rs"]
+mod credentials;
 #[path = "files/dispatch.rs"]
 mod dispatch;
 #[path = "files/displaced.rs"]
