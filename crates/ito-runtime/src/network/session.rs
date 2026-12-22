@@ -14,7 +14,7 @@ use ito_engine::{
 use ito_ports::{
     network::{
         NetworkAction, NetworkDriver, NetworkInspection, NetworkPhase, NetworkReadback,
-        NetworkSessionSnapshot, NetworkSessionStore, NetworkStatus, SessionPlan,
+        NetworkSessionSnapshot, NetworkSessionStore, NetworkStage, NetworkStatus, SessionPlan,
     },
     session::DriverResolver,
     store::StoreFailure,
@@ -39,6 +39,7 @@ impl<S: NetworkSessionStore, R: DriverResolver<Driver: NetworkDriver> + ?Sized> 
     /// an alert. Retry pending work with the same inputs for inspection only.
     /// A missing or uncertain commit never authorizes a send. On stale facts
     /// load current intent again. Preserve the claim if withdrawal is unproven.
+    /// After a quota refusal wait for another binding to release its budget.
     pub fn drive(
         &self,
         target: &NetworkTarget,
@@ -108,16 +109,19 @@ impl<S: NetworkSessionStore, R: DriverResolver<Driver: NetworkDriver> + ?Sized> 
                 // Local inhibition is never a receipt. Reentrant edits or
                 // mismatched observations cannot leave a physical route open.
                 driver.inhibit_network(binding);
-            })
+            })?
+            .ok_or_else(|| StoreFailure::QuotaExceeded.into())
     }
 
+    // None denotes an activation declined for lack of capacity. No send
+    // right was issued, so the verified preparation remains in force.
     fn reconcile(
         &self,
         expected: &NetworkSnapshot,
         driver: &R::Driver,
         action: &NetworkAction,
         turn: Turn,
-    ) -> Result<NetworkProgress, WorkerError> {
+    ) -> Result<Option<NetworkProgress>, WorkerError> {
         if matches!(turn, Turn::Issue) {
             self.send(expected, driver, action)?;
         }
@@ -139,19 +143,26 @@ impl<S: NetworkSessionStore, R: DriverResolver<Driver: NetworkDriver> + ?Sized> 
                 | NetworkInspection::Fenced(_),
                 Turn::Issue | Turn::Inspect | Turn::VerifyPreparation,
             ) => {
-                return report(action, &status, &reply);
+                return report(action, &status, &reply).map(Some);
             }
         }
         .map_err(PlanError::from)?;
-        self.store.commit_session(&plan)?;
         let fresh = &plan.next().action;
+        match self.store.commit_session(&plan) {
+            Err(StoreFailure::QuotaExceeded)
+                if matches!(fresh.stage, NetworkStage::Activate(_)) =>
+            {
+                return Ok(None);
+            }
+            result => result?,
+        }
         self.send(expected, driver, fresh)?;
         if matches!(reply, NetworkInspection::Fenced(_)) {
             self.current(expected, fresh)?;
-            return Ok(NetworkProgress::Pending(NetworkSettings::CLOSED));
+            return Ok(Some(NetworkProgress::Pending(NetworkSettings::CLOSED)));
         }
         let (snapshot, reply) = self.inspect(expected, driver, fresh, Check::Activating)?;
-        report(fresh, &snapshot.status, &reply)
+        report(fresh, &snapshot.status, &reply).map(Some)
     }
 
     fn send(
@@ -169,19 +180,5 @@ impl<S: NetworkSessionStore, R: DriverResolver<Driver: NetworkDriver> + ?Sized> 
         self.check_activation(&snapshot, action)?;
         driver.apply_network(action);
         Ok(())
-    }
-
-    fn current(
-        &self,
-        expected: &NetworkSnapshot,
-        action: &NetworkAction,
-    ) -> Result<NetworkSessionSnapshot, WorkerError> {
-        let current = self.session(expected, action.binding)?;
-        if !action.permitted(&current.facts)
-            || current.status.latest.as_ref().map(|row| &row.action) != Some(action)
-        {
-            return Err(StoreFailure::StalePlan.into());
-        }
-        Ok(current)
     }
 }

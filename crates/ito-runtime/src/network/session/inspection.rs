@@ -22,6 +22,20 @@ pub(super) enum Check {
 }
 
 impl<S: NetworkSessionStore, R: DriverResolver<Driver: NetworkDriver> + ?Sized> Network<'_, S, R> {
+    pub(super) fn current(
+        &self,
+        expected: &NetworkSnapshot,
+        action: &NetworkAction,
+    ) -> Result<NetworkSessionSnapshot, WorkerError> {
+        let current = self.session(expected, action.binding)?;
+        if !action.permitted(&current.facts)
+            || current.status.latest.as_ref().map(|row| &row.action) != Some(action)
+        {
+            return Err(StoreFailure::StalePlan.into());
+        }
+        Ok(current)
+    }
+
     // The transaction already checked every participant. Ordinary changes
     // delay publication and future grants. Only an explicit loss of proof
     // can interrupt this activation before it crosses the publication mark.

@@ -151,6 +151,9 @@ pub trait NetworkSessionStore: NetworkStore + DeliveryStore {
 
     /// Commit issuance once or record one matching observation. On an unknown
     /// outcome, reload. An existing action always goes to inspection first.
+    /// Reserve the aggregate profile capacity in the activation transaction.
+    /// `QuotaExceeded` leaves the preparation intact and issues no send right.
+    /// The caller can withdraw another binding and retry after confirmation.
     fn commit_session(&self, plan: &SessionPlan) -> Result<(), StoreFailure>;
 }
 

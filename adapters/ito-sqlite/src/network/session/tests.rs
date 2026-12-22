@@ -2,6 +2,7 @@
 //! policy transactions and to prove that the two coordination paths agree.
 
 mod activation;
+mod budget;
 mod eligibility;
 mod history;
 mod inspection;

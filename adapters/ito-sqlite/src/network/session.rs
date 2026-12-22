@@ -1,6 +1,7 @@
 //! Issue one binding-scoped absolute assignment or confirm its readback.
 //! No storage operation communicates with the driver or grants a retry.
 
+mod budget;
 mod codec;
 mod frontier;
 mod read;
@@ -25,7 +26,8 @@ pub(super) fn validate(db: &Connection, policy: &NetworkPolicy) -> Result<()> {
     let (profile, epoch) = authority::identity(db)?;
     let history = History { profile, epoch };
     let status = frontier::current(db, history)?;
-    read::validate(db, history, policy, status.published)
+    read::validate(db, history, policy, status.published)?;
+    budget::validate(db)
 }
 
 fn snapshot(db: &Connection, history: History, binding: Binding) -> Result<NetworkSessionSnapshot> {
@@ -67,6 +69,7 @@ fn commit(db: &Connection, history: History, plan: &SessionPlan) -> Result<()> {
         return Err(StoreError::StalePlan);
     }
 
+    budget::check(db, next)?;
     write::apply(db, status.latest.is_none(), next)?;
     let after = frontier::load(db, history, binding)?;
     if after.latest.as_ref() != Some(next) || record::load(db)? != policy {

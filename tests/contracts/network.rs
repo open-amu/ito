@@ -4,6 +4,8 @@
 mod activation;
 #[path = "network/barrier.rs"]
 mod barrier;
+#[path = "network/budget.rs"]
+mod budget;
 #[path = "network/commit_race.rs"]
 mod commit_race;
 #[path = "network/connections.rs"]
