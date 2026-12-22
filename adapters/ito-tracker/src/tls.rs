@@ -1,0 +1,72 @@
+//! One TLS connection per request. The trust decision uses the original
+//! hostname even when DNS was supplied by the host and the IP is pinned.
+
+use crate::{Client, Result, TrackerError};
+use rustls::{ClientConfig, ClientConnection, client::Resumption, pki_types::ServerName};
+use rustls_platform_verifier::BuilderVerifierExt;
+use std::{
+    io::{Read, Write},
+    sync::Arc,
+};
+
+#[cfg(test)]
+mod tests;
+
+impl Client {
+    /// Enable HTTPS with platform trust policy. No user-provided verifier.
+    #[cfg(not(target_os = "android"))]
+    pub fn with_platform_tls(self) -> Result<Self> {
+        self.enable_tls()
+    }
+
+    /// Initialize the verifier with the application's context and class loader.
+    /// The host must package the matching platform verifier Android library.
+    #[cfg(target_os = "android")]
+    pub fn with_platform_tls(
+        self,
+        env: &mut jni::Env<'_>,
+        context: jni::objects::JObject<'_>,
+    ) -> Result<Self> {
+        rustls_platform_verifier::android::init_with_env(env, context)
+            .map_err(|_| TrackerError::Unavailable)?;
+        self.enable_tls()
+    }
+
+    fn enable_tls(mut self) -> Result<Self> {
+        let provider = provider();
+        let mut config = ClientConfig::builder_with_provider(provider)
+            .with_safe_default_protocol_versions()
+            .map_err(|_| TrackerError::Unavailable)?
+            .with_platform_verifier()
+            .map_err(|_| TrackerError::Unavailable)?
+            .with_no_client_auth();
+        config.resumption = Resumption::disabled();
+        config.alpn_protocols = vec![b"http/1.1".to_vec()];
+        self.tls = Some(Arc::new(config));
+        Ok(self)
+    }
+}
+
+#[expect(
+    deprecated,
+    reason = "Pin ring across all hosts. No post-quantum capability is advertised."
+)]
+fn provider() -> Arc<rustls::crypto::CryptoProvider> {
+    Arc::new(rustls::crypto::ring::default_provider())
+}
+
+pub(super) fn connect(
+    config: Arc<ClientConfig>,
+    host: &str,
+    wire: &mut (impl Read + Write),
+) -> Result<ClientConnection> {
+    let name = ServerName::try_from(host.to_owned()).map_err(|_| TrackerError::Invalid)?;
+    let mut conn = ClientConnection::new(config, name).map_err(|_| TrackerError::Unavailable)?;
+    while conn.is_handshaking() {
+        conn.complete_io(wire).map_err(|error| match error.kind() {
+            std::io::ErrorKind::InvalidData => TrackerError::Forbidden,
+            _ => crate::deadline::failure(error),
+        })?;
+    }
+    Ok(conn)
+}

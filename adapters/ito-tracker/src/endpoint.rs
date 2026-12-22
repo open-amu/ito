@@ -21,7 +21,7 @@ pub trait Resolver: Send + Sync {
 pub(super) struct Endpoint<'a> {
     pub(super) authority: &'a str,
     pub(super) target: &'a str,
-    host: &'a str,
+    pub(super) host: &'a str,
     port: u16,
 }
 
@@ -36,6 +36,7 @@ impl<'a> Endpoint<'a> {
         let (scheme, rest) = url.split_once("://").ok_or(TrackerError::Invalid)?;
         let name = match protocol {
             TrackerProtocol::Http => "http",
+            TrackerProtocol::Https => "https",
             TrackerProtocol::Udp => "udp",
         };
         if !scheme.eq_ignore_ascii_case(name) {
@@ -48,9 +49,15 @@ impl<'a> Endpoint<'a> {
         let (host, port) = match authority.split_once(':') {
             Some((host, raw)) => (host, raw.parse().map_err(|_| TrackerError::Invalid)?),
             None if protocol == TrackerProtocol::Http => (authority, 80),
+            None if protocol == TrackerProtocol::Https => (authority, 443),
             None => return Err(TrackerError::Invalid),
         };
-        if port < 1024 && !(port == 80 && protocol == TrackerProtocol::Http) {
+        if port < 1024
+            && !matches!(
+                (port, protocol),
+                (80, TrackerProtocol::Http) | (443, TrackerProtocol::Https)
+            )
+        {
             return Err(TrackerError::Forbidden);
         }
         if let Some((_, query)) = target.split_once('?') {

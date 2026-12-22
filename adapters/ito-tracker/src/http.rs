@@ -25,37 +25,32 @@ pub(super) fn announce(
     address: SocketAddrV4,
     request: &Announce,
     deadline: &Deadline<'_>,
+    tls: Option<std::sync::Arc<rustls::ClientConfig>>,
 ) -> Result<TrackerReply> {
     let bytes = request::encode(origin, request)?;
     let timeout = deadline.remaining()?.min(Duration::from_secs(3));
-    let mut socket = TcpStream::connect_timeout(&address.into(), timeout).map_err(failure)?;
+    let socket = TcpStream::connect_timeout(&address.into(), timeout).map_err(failure)?;
     verify_peer(address, socket.peer_addr().map_err(failure)?)?;
-    let mut pending = bytes.as_bytes();
-    while !pending.is_empty() {
-        socket
-            .set_write_timeout(Some(deadline.remaining()?.min(SLICE)))
-            .map_err(failure)?;
-        match socket.write(pending) {
-            Ok(0) => return Err(TrackerError::Unavailable),
-            Ok(n) => pending = &pending[n..],
-            Err(error) if retryable(&error) => continue,
-            Err(error) => return Err(failure(error)),
-        }
-    }
-    let mut reader = BufReader::new(Receiver { socket, deadline });
-    let body = framing::read(&mut reader)?;
+    let mut wire = Channel { socket, deadline };
+    let body = if let Some(config) = tls {
+        let mut conn = crate::tls::connect(config, origin.host, &mut wire)?;
+        deadline.remaining()?;
+        exchange(rustls::Stream::new(&mut conn, &mut wire), bytes.as_bytes())?
+    } else {
+        exchange(wire, bytes.as_bytes())?
+    };
     deadline.remaining()?;
     bencode::parse(&body, request.num_want)
 }
 
 // BufReader may satisfy many small header and body reads from a single
 // chunk. Only actual socket reads need a fresh timeout and grant check.
-struct Receiver<'a> {
+struct Channel<'a> {
     socket: TcpStream,
     deadline: &'a Deadline<'a>,
 }
 
-impl Read for Receiver<'_> {
+impl Read for Channel<'_> {
     fn read(&mut self, data: &mut [u8]) -> io::Result<usize> {
         loop {
             let left = self
@@ -69,4 +64,30 @@ impl Read for Receiver<'_> {
             }
         }
     }
+}
+
+impl Write for Channel<'_> {
+    fn write(&mut self, data: &[u8]) -> io::Result<usize> {
+        loop {
+            let left = self
+                .deadline
+                .remaining()
+                .map_err(|_| io::ErrorKind::TimedOut)?;
+            self.socket.set_write_timeout(Some(left.min(SLICE)))?;
+            match self.socket.write(data) {
+                Err(error) if retryable(&error) => continue,
+                result => return result,
+            }
+        }
+    }
+
+    fn flush(&mut self) -> io::Result<()> {
+        self.socket.flush()
+    }
+}
+
+fn exchange(mut wire: impl Read + Write, request: &[u8]) -> Result<Vec<u8>> {
+    wire.write_all(request).map_err(failure)?;
+    wire.flush().map_err(failure)?;
+    framing::read(&mut BufReader::new(wire))
 }

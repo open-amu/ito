@@ -7,6 +7,7 @@ mod http;
 mod peers;
 #[cfg(test)]
 mod tests;
+mod tls;
 mod udp;
 
 use std::{
@@ -44,6 +45,7 @@ const MAX_TIMEOUT: Duration = Duration::from_secs(45);
 /// let _ = client.timeout;
 /// ```
 pub struct Client {
+    tls: Option<Arc<rustls::ClientConfig>>,
     timeout: Duration,
     resolver: Option<Arc<dyn Resolver>>,
     active: AtomicUsize,
@@ -60,6 +62,7 @@ impl Client {
             return Err(TrackerError::Limit);
         }
         Ok(Self {
+            tls: None,
             timeout,
             resolver: None,
             active: AtomicUsize::new(0),
@@ -93,10 +96,16 @@ impl Client {
         let _slot = Slot::acquire(&self.active)?;
         let origin = Endpoint::parse(endpoint, request.protocol)?;
         deadline.remaining()?;
+        let tls = match request.protocol {
+            TrackerProtocol::Https => Some(self.tls.clone().ok_or(TrackerError::Forbidden)?),
+            TrackerProtocol::Http | TrackerProtocol::Udp => None,
+        };
         let address = origin.resolve(self.resolver.as_deref())?;
         deadline.remaining()?;
         let reply = match request.protocol {
-            TrackerProtocol::Http => http::announce(&origin, address, request, &deadline),
+            TrackerProtocol::Http | TrackerProtocol::Https => {
+                http::announce(&origin, address, request, &deadline, tls)
+            }
             TrackerProtocol::Udp => udp::announce(&origin, address, request, &deadline),
         };
         deadline.remaining()?;

@@ -17,6 +17,7 @@ pub fn tracker_selection(
     let caps = action.settings().capabilities();
     let tracker = match protocol {
         TrackerProtocol::Http => Feature::HttpTracker,
+        TrackerProtocol::Https => Feature::HttpsTracker,
         TrackerProtocol::Udp => Feature::UdpTracker,
     };
     if snapshot.policy != action.policy

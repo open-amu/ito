@@ -12,3 +12,11 @@ workspace = true
 ito-domain.workspace = true
 ito-ports.workspace = true
 getrandom.workspace = true
+rustls.workspace = true
+rustls-platform-verifier.workspace = true
+
+[target.'cfg(target_os = "android")'.dependencies]
+jni.workspace = true
+
+[dev-dependencies]
+rcgen.workspace = true

@@ -89,6 +89,7 @@ impl<W: ManagedWrite> TrackerDriver for Libtorrent<W> {
         }
         let (feature, source) = match origin {
             TrackerProtocol::Http => (NetworkCapability::HttpTracker, PeerOrigin::Http),
+            TrackerProtocol::Https => return Err(TrackerError::Forbidden),
             TrackerProtocol::Udp => (NetworkCapability::UdpTracker, PeerOrigin::Udp),
         };
         if self.mode != Mode::Trackers || !action.settings().capabilities().contains(feature) {

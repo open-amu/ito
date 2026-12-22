@@ -15,6 +15,8 @@ pub const MAX_TRACKER_PEERS: usize = 128;
 pub enum TrackerProtocol {
     /// Direct HTTP announce.
     Http,
+    /// HTTPS authenticated against the original endpoint.
+    Https,
     /// Direct UDP announce.
     Udp,
 }

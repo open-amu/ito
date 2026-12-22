@@ -38,6 +38,10 @@ chacha20poly1305 = { version = "0.10.1", default-features = false, features = ["
 hmac = "0.12.1"
 zeroize = "1.9.2"
 security-framework = "3.7.0"
+rustls = { version = "0.23.49", default-features = false, features = ["std", "ring", "tls12"] }
+rustls-platform-verifier = "0.7.1"
+rcgen = { version = "0.14.12", default-features = false, features = ["ring"] }
+jni = { version = "0.22.4", default-features = false }
 rustix = { version = "1.1.6", features = ["fs", "process"] }
 unicode-normalization = "0.1"
 
