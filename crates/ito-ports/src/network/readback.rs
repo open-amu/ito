@@ -174,6 +174,11 @@ pub trait NetworkDriver: DriverSession {
         true
     }
 
+    /// A proxy-only worker cannot implicitly convert a route into a direct one.
+    fn requires_proxy(&self) -> bool {
+        false
+    }
+
     /// Sample whether this binding can currently open a route. The runtime
     /// holds the driver permit. No alert wait, connection or grant is allowed.
     /// Drivers with a local pause, shutdown or failure fence must report false

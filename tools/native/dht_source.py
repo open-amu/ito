@@ -1,4 +1,4 @@
-"""Guard every KRPC send and honor the TCP listener setting in the pinned build tree."""
+"""Guard KRPC sends and exclude implicit TCP or proxy UDP listeners in the build tree."""
 
 from pathlib import Path
 import sys
@@ -32,9 +32,34 @@ def filtered(source: bytes) -> bytes:
             .replace(signature, signature + gate))
 
 
+# In the pinned session_impl a proxy forces a wildcard UDP listener even
+# when listen_interfaces is empty. A proxy session must reach the ordinary
+# listener reconciliation with an empty endpoint set so stale sockets close.
+PROXY_LISTENER = b"""\t\t// if we don't proxy peer connections, don't apply the special logic for
+\t\t// proxies
+\t\tif (m_settings.get_int(settings_pack::proxy_type) != settings_pack::none
+\t\t\t&& m_settings.get_bool(settings_pack::proxy_peer_connections))
+\t\t{
+\t\t\t// we will be able to accept incoming connections over UDP. so use
+\t\t\t// one of the ports the user specified to use a consistent port
+\t\t\t// across sessions. If the user did not specify any ports, pick one
+\t\t\t// at random
+\t\t\tint const port = m_listen_interfaces.empty()
+\t\t\t\t? int(random(63000) + 2000)
+\t\t\t\t: m_listen_interfaces.front().port;
+\t\t\tlisten_endpoint_t ep(address_v4::any(), port, {}
+\t\t\t\t, transport::plaintext, listen_socket_t::proxy);
+\t\t\teps.emplace_back(ep);
+\t\t}
+\t\telse"""
+
+
 def listeners(source: bytes) -> bytes:
     site = b"interface_to_endpoints(iface, listen_socket_t::accept_incoming, ifs, eps);"
     require(source.count(site) == 1, "unexpected TCP listener setup")
+    require(source.count(PROXY_LISTENER) == 1, "unexpected proxy UDP listener setup")
+    source = source.replace(PROXY_LISTENER,
+                            b"\t\tif (m_settings.get_int(settings_pack::proxy_type) == settings_pack::none)")
     return source.replace(site, b"""interface_to_endpoints(iface,
                     m_settings.get_bool(settings_pack::enable_incoming_tcp)
                         ? listen_socket_t::accept_incoming : listen_socket_flags_t{}, ifs, eps);""")

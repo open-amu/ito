@@ -18,6 +18,7 @@ class Transport {
     std::string fingerprint_;
     uint32_t key_ = 0;
     uint32_t protocols_ = 0;
+    uint16_t proxy_port_ = 0;
 
     ito_lt_transport read(lt::session& backend, lt::torrent_handle const& handle,
                                  bool opening = false, ito_lt_route* result = nullptr) const;
@@ -40,7 +41,7 @@ public:
     void withdraw_or_retire(std::optional<lt::session>& backend, ManagedDisk& disk,
                             PeerTransport& peers, lt::torrent_handle const& handle) noexcept;
     uint32_t configure(lt::session& backend, lt::torrent_handle const& handle,
-                       ito_lt_transport request) noexcept;
+                       ito_lt_transport request, uint16_t proxy = 0) noexcept;
     uint32_t inspect(lt::session& backend, lt::torrent_handle const& handle,
                      ito_lt_transport& actual) const noexcept;
 };

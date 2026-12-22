@@ -26,6 +26,10 @@ mod interruption;
 mod peer;
 #[path = "wan/profile.rs"]
 mod profile;
+#[path = "wan/proxy.rs"]
+mod proxy;
+#[path = "wan/tls.rs"]
+mod tls;
 #[path = "wan/tracker.rs"]
 mod tracker;
 

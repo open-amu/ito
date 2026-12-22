@@ -58,6 +58,27 @@ impl<W: ManagedWrite> Libtorrent<W> {
         )
     }
 
+    /// Pin both tracker and peer traffic to one dedicated SOCKS5 service.
+    /// No listener, DHT, UDP or direct fallback may share this instance.
+    pub fn with_proxy(
+        mut self,
+        proxy: ito_ports::network::ProxyEndpoint,
+    ) -> Result<Self, DriverError> {
+        if !self.mode.tracked() || self.discovery.is_some() || self.proxy.is_some() {
+            return Err(DriverError::Unauthorized);
+        }
+        self.proxy = Some(proxy);
+        Ok(self)
+    }
+    pub(in crate::backend) fn proxy_capabilities(privacy: SourcePrivacy) -> NetworkCapabilities {
+        use NetworkCapability::{HttpTracker, HttpsTracker, OutboundTcp, Proxy};
+        if privacy == SourcePrivacy::Private {
+            [OutboundTcp, HttpsTracker, Proxy].into()
+        } else {
+            [OutboundTcp, HttpTracker, HttpsTracker, Proxy].into()
+        }
+    }
+
     /// Only the site HTTPS tracker may introduce private peers.
     pub fn site_capabilities() -> NetworkCapabilities {
         [

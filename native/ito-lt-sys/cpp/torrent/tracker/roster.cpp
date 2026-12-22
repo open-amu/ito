@@ -1,6 +1,7 @@
 // No socket can enter the count without matching its exact authorized
 // pair and one approved origin. Audit queued connections on the I/O thread.
 #include "roster.hpp"
+#include "proxy.hpp"
 #include "../../session/network.hpp"
 #include "../../session/public.hpp"
 #include <libtorrent/aux_/session_impl.hpp>
@@ -64,7 +65,7 @@ void Roster::connect(lt::torrent_handle const& handle) const
 }
 
 void Roster::inspect(lt::session& backend, lt::torrent_handle const& handle,
-                     ito_lt_route& readback) const
+                     ito_lt_route& readback, uint16_t proxy_port) const
 {
     if (backend.is_dht_running() || backend.ssl_listen_port()
         || backend.is_listening() || backend.listen_port()
@@ -80,10 +81,10 @@ void Roster::inspect(lt::session& backend, lt::torrent_handle const& handle,
         bool listener = false;
         session->for_each_listen_socket([&](auto const&) { listener = true; });
         if (listener) return false;
-        for (auto const* peer : *torrent) {
+        for (auto* peer : *torrent) {
             auto const found = entries_.find(peer->remote());
             if (found == entries_.end() || !peer->is_outgoing()
-                || lt::aux::is_utp(peer->get_socket())) return false;
+                || !proxy::matches(*peer, proxy_port)) return false;
             if (found->second == 1) ++readback.http;
             else if (found->second == 2) ++readback.udp;
             else if (found->second == 4) ++readback.https;

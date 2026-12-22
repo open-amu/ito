@@ -7,6 +7,7 @@ import subprocess
 import sys
 
 import dht_check
+import wan_tls
 from check import artifacts, capture, contract_artifacts, prepare, run
 from sources import ROOT, require
 from wan_calibration import NETEM, SEED, calibrate
@@ -74,6 +75,8 @@ def exercise(binary: Path, seed: Path, discovery: Path, shaped: bool, directory:
             dht_check.exercise(discovery)
             evidence["isolated_dht"] = "passed"
             evidence["isolated_pex"] = "passed"
+            evidence["stage"] = "https"
+            evidence["isolated_https"] = wan_tls.exercise(binary)
         evidence["stage"] = "discovery"
         listing = capture(str(binary), "isolated_wan", "--list")
         count = sum(line.endswith(": test") for line in listing.splitlines())

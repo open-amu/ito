@@ -149,6 +149,7 @@ typedef struct ito_lt_route {
     uint32_t dht;
     uint32_t pex;
     uint32_t candidates;
+    uint32_t proxy_port;
 } ito_lt_route;
 typedef struct ito_lt_identity {
     uint64_t downloaded;
@@ -162,6 +163,9 @@ typedef struct ito_lt_identity {
 uint32_t ito_lt_torrent_open_trackers(uint32_t queue_limit, uint64_t* session) ITO_LT_NOEXCEPT;
 uint32_t ito_lt_torrent_tracker_route(uint64_t session, uint32_t connections,
     uint32_t download, uint32_t upload, uint32_t protocols) ITO_LT_NOEXCEPT;
+/* SOCKS5 is fixed to a host-provisioned local service. No UDP or DNS. */
+uint32_t ito_lt_torrent_proxy_route(uint64_t session, uint32_t connections,
+    uint32_t download, uint32_t upload, uint32_t protocols, uint32_t port) ITO_LT_NOEXCEPT;
 uint32_t ito_lt_torrent_inspect_route(uint64_t session, ito_lt_route* actual) ITO_LT_NOEXCEPT;
 uint32_t ito_lt_torrent_tracker_identity(uint64_t session, ito_lt_identity* actual) ITO_LT_NOEXCEPT;
 uint32_t ito_lt_torrent_connect_peers(uint64_t session, uint32_t origin,

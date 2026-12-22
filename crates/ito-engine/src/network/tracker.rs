@@ -6,7 +6,7 @@ use ito_domain::{
 };
 use ito_ports::network::{NetworkAction, NetworkSessionSnapshot, TrackerProtocol};
 
-/// Require an authenticated site tracker for private metadata, direct
+/// Require an authenticated site tracker for private metadata, authorized
 /// IPv4 TCP and an applied selection. Re-evaluate after every external wait.
 pub fn tracker_selection(
     snapshot: &NetworkSessionSnapshot,
@@ -31,7 +31,7 @@ pub fn tracker_selection(
         || !source_allowed
         || !caps.contains(Feature::OutboundTcp)
         || !caps.contains(tracker)
-        || caps.contains(Feature::Proxy)
+        || (caps.contains(Feature::Proxy) && protocol == TrackerProtocol::Udp)
     {
         return None;
     }

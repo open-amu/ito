@@ -20,7 +20,7 @@ inline void a_retired_slot_can_only_confirm_closure_or_be_released()
         return live.call([](Owner&) { return ITO_LT_FAILED; });
     }) == ITO_LT_FAILED, "missing injected failure");
 
-    ito_lt_route route{{4, 5, 6}, 31, 1, 1, 1, 1, 1, 5};
+    ito_lt_route route{{4, 5, 6}, 31, 1, 1, 1, 1, 1, 5, 1080};
     ito_lt_identity identity{};
     ito_lt_snapshot snapshot{};
     ito_lt_file file{};

@@ -1,0 +1,106 @@
+"""An isolated HTTPS tracker checks the bytes crossing the TLS boundary."""
+
+import os
+from pathlib import Path
+import re
+import select
+import socket
+import ssl
+import subprocess
+import tempfile
+
+from sources import ROOT, require
+from wan_certificates import issue
+from wan_isolation import ADDRESS, verify_target
+
+
+TEST = "wan::tls::platform_trust_binds_the_sealed_announce_to_its_origin"
+CERTIFICATE_FAILURES = ("wrong_host", "expired", "unknown_ca")
+CASES = ("trusted", *CERTIFICATE_FAILURES, "redirect", "downgrade")
+ORIGIN = "tracker.invalid"
+
+
+def answer(peer: ssl.SSLSocket, port: int, sink: int, case: str) -> None:
+    """Only the selected credential may reach this origin."""
+    data = bytearray()
+    while b"\r\n\r\n" not in data:
+        chunk = peer.recv(2048)
+        require(chunk and len(data) + len(chunk) <= 8192, "incomplete or oversized TLS announce")
+        data.extend(chunk)
+    match = re.match(rb"GET /announce\?passkey=synthetic%2Fsealed&fixture=([0-9]{1,5})&info_hash=", data)
+    require(match is not None and data.count(b"passkey=") == 1 and b"unrelated" not in data,
+            "incorrect credential or request target at TLS origin")
+    require(f"\r\nHost: {ORIGIN}:{port}\r\n".encode() in data, "TLS authority changed")
+    require(b"&event=started HTTP/1.1\r\n" in data, "missing TLS start event")
+    if case == "trusted":
+        seed = int(match[1])
+        require(1024 <= seed <= 65535, "unexpected isolated seed port")
+        candidate = socket.inet_aton(ADDRESS) + seed.to_bytes(2, "big")
+        body = b"d8:intervali30e5:peers6:" + candidate + b"e"
+        status = "200 OK"
+    else:
+        scheme = "http" if case == "downgrade" else "https"
+        status = f"307 Temporary Redirect\r\nLocation: {scheme}://other.invalid:{sink}/announce"
+        body = b""
+    headers = f"HTTP/1.1 {status}\r\nContent-Length: {len(body)}\r\nConnection: close\r\n\r\n"
+    peer.sendall(headers.encode() + body)
+
+
+def serve(root: Path, origin: socket.socket, sink: socket.socket, case: str) -> None:
+    """Certificate failures must terminate the connection before HTTP."""
+    leaf = case if case in ("wrong_host", "expired") else "valid"
+    context = ssl.SSLContext(ssl.PROTOCOL_TLS_SERVER)
+    context.load_cert_chain(root / f"{leaf}.pem", root / "leaf.key")
+    context.set_alpn_protocols(["http/1.1"])
+    names = []
+    context.sni_callback = lambda _sock, name, _server: names.append(name)
+    origin.settimeout(12)
+    client, _ = origin.accept()
+    with client:
+        client.settimeout(6)
+        with context.wrap_socket(client, server_side=True, do_handshake_on_connect=False) as wire:
+            try:
+                wire.do_handshake()
+            except ssl.SSLError:
+                require(case in CERTIFICATE_FAILURES, "unexpected TLS handshake failure")
+            else:
+                require(case not in CERTIFICATE_FAILURES, "unauthorized TLS handshake completed")
+                require(wire.selected_alpn_protocol() == "http/1.1", "unexpected TLS protocol")
+                answer(wire, origin.getsockname()[1], sink.getsockname()[1], case)
+    require(names == [ORIGIN], "missing or unexpected TLS server name")
+
+
+def check(binary: Path, root: Path, case: str) -> None:
+    """Scope the temporary CA to one child, avoiding platform verifier caches."""
+    ca = "unrelated" if case == "unknown_ca" else "issuer"
+    with socket.create_server((ADDRESS, 0)) as origin, socket.create_server((ADDRESS, 0)) as sink:
+        env = os.environ.copy()
+        for key in ("SSL_CERT_DIR", "SSLKEYLOGFILE", "ITO_WAN_NETEM"):
+            env.pop(key, None)
+        env.update(ITO_ISOLATED_WAN="1", ITO_WAN_TLS_CASE=case,
+                   ITO_WAN_TLS_PORT=str(origin.getsockname()[1]), SSL_CERT_FILE=str(root / f"{ca}.pem"))
+        with subprocess.Popen([str(binary), "--exact", TEST, "--quiet"], cwd=ROOT / "tests",
+                              env=env, umask=0o077, stdin=subprocess.DEVNULL,
+                              stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL) as client:
+            try:
+                serve(root, origin, sink, case)
+                require(client.wait(timeout=75) == 0, f"isolated HTTPS check failed ({case})")
+            finally:
+                if client.poll() is None:
+                    client.kill()
+                    client.wait()
+        # Even an attempted second TCP connection is a failure. Do not
+        # wait for an HTTP request that might follow the redirect.
+        require(not select.select([origin, sink], [], [], 0)[0], "HTTPS retried or crossed origins")
+
+
+def exercise(binary: Path) -> dict:
+    """No host network, DNS, system root installation or archived credentials."""
+    verify_target()
+    with tempfile.TemporaryDirectory(prefix="ito-tls-") as folder:
+        root = Path(folder).resolve()
+        issue(root)
+        for case in CASES:
+            check(binary, root, case)
+    verify_target()
+    return {case: "passed" for case in CASES}

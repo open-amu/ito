@@ -4,7 +4,7 @@
 
 _Static_assert(sizeof(ito_lt_identity) == 72 && offsetof(ito_lt_identity, peer_id) == 44,
                "tracker identity layout");
-_Static_assert(sizeof(ito_lt_endpoint) == 8 && sizeof(ito_lt_route) == 40, "tracker route layout");
+_Static_assert(sizeof(ito_lt_endpoint) == 8 && sizeof(ito_lt_route) == 44, "tracker route layout");
 _Static_assert(sizeof(ito_lt_alert) == 24, "alert size");
 _Static_assert(offsetof(ito_lt_alert, sequence) == 0, "sequence offset");
 _Static_assert(offsetof(ito_lt_alert, payload_bytes) == 8, "payload offset");
@@ -20,7 +20,7 @@ _Static_assert(offsetof(ito_lt_snapshot, needs_recheck) == 48, "read health offs
 
 int main(void)
 {
-    if (ito_lt_abi_version() != 13) return 1;
+    if (ito_lt_abi_version() != 14) return 1;
     if (ito_lt_library_version() != 20016) return 2;
     uint64_t session = 0;
     if (ito_lt_session_open(64, &session) != ITO_LT_OK || !session) return 3;

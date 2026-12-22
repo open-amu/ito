@@ -28,11 +28,12 @@ struct Route {
     dht: u32,
     pex: u32,
     candidates: u32,
+    proxy_port: u32,
 }
 
 const _: () = {
     assert!(size_of::<Endpoint>() == 8);
-    assert!(size_of::<Route>() == 40);
+    assert!(size_of::<Route>() == 44);
     assert!(size_of::<TrackerIdentity>() == 72);
 };
 
@@ -46,6 +47,14 @@ unsafe extern "C" {
         download: u32,
         upload: u32,
         protocols: u32,
+    ) -> u32;
+    fn ito_lt_torrent_proxy_route(
+        session: u64,
+        connections: u32,
+        download: u32,
+        upload: u32,
+        protocols: u32,
+        port: u32,
     ) -> u32;
     fn ito_lt_torrent_inspect_route(session: u64, route: *mut Route) -> u32;
     fn ito_lt_torrent_tracker_identity(session: u64, identity: *mut TrackerIdentity) -> u32;
@@ -67,7 +76,17 @@ impl Route {
             https: self.protocols & 4 != 0,
             dht: self.protocols & 8 != 0,
             pex: self.protocols & 16 != 0,
+            proxy_port: core::num::NonZeroU16::new(
+                u16::try_from(self.proxy_port).map_err(|_| NativeError::Protocol)?,
+            ),
         };
+        if policy.proxy_port.is_some()
+            && (self.proxy_port < 1024
+                || self.protocols & !5 != 0
+                || transport == Transport::CLOSED)
+        {
+            return Err(NativeError::Protocol);
+        }
         if self.protocols > 31
             || (self.protocols != 0 && transport == Transport::CLOSED)
             || (self.protocols == 0 && self.candidates != 0)
@@ -125,7 +144,19 @@ impl Torrent {
             | (u32::from(policy.dht) << 3)
             | (u32::from(policy.pex) << 4);
         // SAFETY: Only checked integers and the owned token cross by value.
-        status(unsafe { ito_lt_torrent_tracker_route(self.0.get(), count, download, upload, bits) })
+        status(unsafe {
+            match policy.proxy_port {
+                None => ito_lt_torrent_tracker_route(self.0.get(), count, download, upload, bits),
+                Some(port) => ito_lt_torrent_proxy_route(
+                    self.0.get(),
+                    count,
+                    download,
+                    upload,
+                    bits,
+                    port.get().into(),
+                ),
+            }
+        })
     }
 
     pub(crate) fn inspect_route(&mut self) -> Result<TrackerRoute, NativeError> {

@@ -119,6 +119,7 @@ class EvidenceTests(unittest.TestCase):
               patch.object(wan.sys, "platform", "linux"),
               patch.object(wan, "docker_address"),
               patch.object(wan.dht_check, "exercise"),
+              patch.object(wan.wan_tls, "exercise", return_value={"cases": 6}),
               patch.object(wan, "binaries", return_value=(Path("contract"), Path("seed"), Path("dht"))),
               patch.object(wan, "verify_target"),
               patch.object(wan, "capture", return_value="isolated_wan: test"),

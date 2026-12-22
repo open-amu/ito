@@ -22,7 +22,9 @@ impl<W: ManagedWrite> Live<W> {
                 pex: 0,
             }
         };
-        if !self.discovery.matches(actual.policy.dht) {
+        if actual.policy.proxy_port.map(|p| p.get()) != self.proxy.map(|p| p.address().port())
+            || !self.discovery.matches(actual.policy.dht)
+        {
             return None;
         }
         let Some((connections, download, upload)) = actual.transport.limits() else {
@@ -30,6 +32,7 @@ impl<W: ManagedWrite> Live<W> {
         };
         let capabilities = [
             Some(OutboundTcp),
+            actual.policy.proxy_port.map(|_| NetworkCapability::Proxy),
             actual.policy.http.then_some(HttpTracker),
             actual.policy.udp.then_some(UdpTracker),
             actual.policy.https.then_some(HttpsTracker),

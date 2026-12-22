@@ -9,6 +9,7 @@ void Transport::withdraw(lt::session& backend) noexcept
     approved_ = {};
     roster_.clear();
     protocols_ = 0;
+    proxy_port_ = 0;
     try { initialize(backend); }
     catch (...) { /* The caller verifies physical closure independently. */ }
 }
@@ -41,8 +42,10 @@ void Owner::fail()
     else transport_.withdraw_or_retire(backend_, disk_, network_, source_.handle());
 }
 
-uint32_t Owner::configure_transport(ito_lt_transport request, uint32_t protocols)
+uint32_t Owner::configure_transport(ito_lt_transport request, uint32_t protocols, uint16_t proxy)
 try {
+    if (proxy && (proxy < 1024 || !request.connections || !network_.tracked_transfer()
+                  || (protocols & ~5u))) return ITO_LT_INVALID;
     if (network_.loopback() || !Transport::valid(request)
         || protocols > 31 || (protocols && (!network_.tracked_transfer() || !request.connections)))
         return ITO_LT_INVALID;
@@ -70,7 +73,7 @@ try {
             return ITO_LT_FAILED;
         }
     }
-    auto const result = transport_.configure(*backend_, handle, request);
+    auto const result = transport_.configure(*backend_, handle, request, proxy);
     if (result == ITO_LT_OK) transport_.protocols(protocols);
     else transport_.withdraw_or_retire(backend_, disk_, network_, handle);
     return result;

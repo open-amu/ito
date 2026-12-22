@@ -5,6 +5,7 @@
 #include "transport/withdrawal.hpp"
 #include "transport/trackers.hpp"
 #include "transport/pex.hpp"
+#include "transport/proxy.hpp"
 #include "../../cpp/torrent/owner.hpp"
 #include <cstddef>
 #include <iostream>
@@ -94,6 +95,7 @@ try {
     contract::torrent::exchange::grants();
     contract::torrent::exchange::limits();
     contract::torrent::exchange::abi();
+    contract::proxy_test::tcp_only();
     return 0;
 } catch (std::exception const& error) {
     std::cerr << error.what() << '\n';

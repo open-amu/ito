@@ -17,6 +17,8 @@ pub struct TrackerPolicy {
     pub dht: bool,
     /// Admit public peers suggested by an authenticated connection.
     pub pex: bool,
+    /// Explicit loopback SOCKS5 first hop. None means direct.
+    pub proxy_port: Option<core::num::NonZeroU16>,
 }
 
 /// Evidence for every endpoint in a single batch.

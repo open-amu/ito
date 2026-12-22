@@ -23,6 +23,6 @@ public:
     void install(lt::session& backend) const;
     void connect(lt::torrent_handle const& handle) const;
     void inspect(lt::session& backend, lt::torrent_handle const& handle,
-                 ito_lt_route& readback) const;
+                 ito_lt_route& readback, uint16_t proxy_port = 0) const;
 };
 }

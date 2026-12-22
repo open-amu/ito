@@ -27,11 +27,18 @@ impl<W: ManagedWrite> NetworkDriver for Libtorrent<W> {
     fn network_capabilities(&self) -> Option<NetworkCapabilities> {
         match self.mode {
             Mode::Metainfo => Some(Self::transport_capabilities()),
+            Mode::Trackers(privacy) if self.proxy.is_some() => {
+                Some(Self::proxy_capabilities(privacy))
+            }
             Mode::Trackers(ito_domain::SourcePrivacy::Private) => Some(Self::site_capabilities()),
             Mode::Trackers(_) if self.discovery.is_some() => Some(Self::discovery_capabilities()),
             Mode::Trackers(_) => Some(Self::tracker_capabilities()),
             Mode::Loopback => None,
         }
+    }
+
+    fn requires_proxy(&self) -> bool {
+        self.proxy.is_some()
     }
 
     fn accepts_network_source(&self, privacy: ito_domain::SourcePrivacy) -> bool {
@@ -58,10 +65,11 @@ impl<W: ManagedWrite> NetworkDriver for Libtorrent<W> {
         let mode = self.mode;
         let action = action.clone();
         let discovery = self.discovery.clone();
+        let proxy = self.proxy;
         let _ = self.call(move |owner| {
             let can_open = owner.allows_transport();
             if let Some(live) = owner.transport(&action) {
-                live.install(action, can_open, mode, discovery.as_deref());
+                live.install(action, can_open, mode, discovery.as_deref(), proxy);
             }
         });
     }
@@ -128,6 +136,7 @@ impl<W: ManagedWrite> Live<W> {
         can_open: bool,
         mode: Mode,
         discovery: Option<&crate::backend::DiscoveryConfig>,
+        proxy: Option<ito_ports::network::ProxyEndpoint>,
     ) {
         if !self.route.newer(action.sequence) {
             return;
@@ -136,6 +145,7 @@ impl<W: ManagedWrite> Live<W> {
         let grant = if settings == NetworkSettings::CLOSED {
             Some(Transport::CLOSED)
         } else if can_open
+            && (settings.capabilities().contains(NetworkCapability::Proxy) == proxy.is_some())
             && (discovery.is_some()
                 || ![NetworkCapability::Dht, NetworkCapability::Pex]
                     .into_iter()
@@ -155,6 +165,7 @@ impl<W: ManagedWrite> Live<W> {
         };
         // Consume the sequence even when native acceptance is uncertain.
         self.route.fence(action.sequence);
+        self.proxy = proxy.filter(|_| settings != NetworkSettings::CLOSED);
         if let Some(transport) = grant
             && self.discovery.stop().is_ok()
             && self
@@ -173,6 +184,7 @@ impl<W: ManagedWrite> Live<W> {
 
     pub(super) fn withdraw_transport(&mut self) -> Result<()> {
         let stopped = self.discovery.stop();
+        self.proxy = None;
         if self.route.inhibit() {
             self.native.configure_transport(Transport::CLOSED)?;
         }
@@ -194,6 +206,9 @@ impl<W: ManagedWrite> Live<W> {
                     https: capabilities.contains(NetworkCapability::HttpsTracker),
                     dht: capabilities.contains(NetworkCapability::Dht),
                     pex: capabilities.contains(NetworkCapability::Pex),
+                    proxy_port: self
+                        .proxy
+                        .and_then(|p| core::num::NonZeroU16::new(p.address().port())),
                 },
             )?;
         } else {

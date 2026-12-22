@@ -43,14 +43,15 @@ inline lt::ip_filter closed_filter()
 }
 
 // These restrictions also apply to the explicit loopback fixture.
-inline bool isolated(sp const& actual)
+inline bool isolated(sp const& actual, bool proxy = false)
 {
     for (auto key : disabled)
         if (actual.get_bool(key)) return false;
     for (auto key : required)
         if (!actual.get_bool(key)) return false;
     return actual.get_str(sp::dht_bootstrap_nodes).empty()
-        && actual.get_int(sp::proxy_type) == sp::none && actual.get_str(sp::proxy_hostname).empty();
+        && actual.get_int(sp::proxy_type) == (proxy ? sp::socks5 : sp::none)
+        && actual.get_str(sp::proxy_hostname) == (proxy ? "127.0.0.1" : "");
 }
 
 // A loaded transport admits no peer, pending connection, listener or port.

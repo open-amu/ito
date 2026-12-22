@@ -28,10 +28,20 @@ class DiscoveryAuditTests(unittest.TestCase):
         for drift in (TRACKER * 2, TRACKER + b"m_send_fun(", TRACKER.replace(b"s, addr", b"x, addr")):
             with self.assertRaisesRegex(ValueError, "KRPC"):
                 dht_source.filtered(drift)
-        self.assertIn(b"enable_incoming_tcp", dht_source.listeners(SITE))
+        self.assertIn(b"enable_incoming_tcp", dht_source.listeners(dht_source.PROXY_LISTENER + SITE))
         for drift in (b"", SITE * 2):
             with self.assertRaisesRegex(ValueError, "TCP"):
                 dht_source.listeners(drift)
+
+    def test_tcp_only_proxies_never_receive_an_implicit_wildcard_udp_listener(self):
+        block = dht_source.PROXY_LISTENER
+        patched = dht_source.listeners(block + SITE)
+        self.assertNotIn(b"address_v4::any()", patched)
+        self.assertIn(b"proxy_type) == settings_pack::none", patched)
+        self.assertIn(b"enable_incoming_tcp", patched)
+        for change in (b"", block * 2, block.replace(b"eps.emplace_back", b"other.emplace_back")):
+            with self.assertRaisesRegex(ValueError, "proxy UDP"):
+                dht_source.listeners(change + SITE)
 
     def test_build_tree_must_contain_the_exact_guarded_regular_file(self):
         with tempfile.TemporaryDirectory() as root:

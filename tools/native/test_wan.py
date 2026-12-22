@@ -26,6 +26,9 @@ class WanTests(unittest.TestCase):
         patcher = patch.object(wan.dht_check, "exercise")
         self.addCleanup(patcher.stop)
         self.discovery = patcher.start()
+        tls = patch.object(wan.wan_tls, "exercise", return_value={"cases": 6})
+        self.addCleanup(tls.stop)
+        self.tls = tls.start()
 
     def test_only_loopback_and_the_kernel_reject_route_are_allowed(self):
         for table in ("", NO_DEFAULT + LOCAL + NO_DEFAULT):

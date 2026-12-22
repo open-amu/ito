@@ -56,7 +56,10 @@ impl<W: ManagedWrite> Libtorrent<W> {
     /// Opt a verified public tracker worker into additional discovery.
     /// This cannot be used on private or loopback registrations.
     pub fn with_discovery(mut self, config: DiscoveryConfig) -> Result<Self> {
-        if !matches!(self.mode, Mode::Trackers(SourcePrivacy::Public)) || self.discovery.is_some() {
+        if !matches!(self.mode, Mode::Trackers(SourcePrivacy::Public))
+            || self.discovery.is_some()
+            || self.proxy.is_some()
+        {
             return Err(DriverError::Unauthorized);
         }
         self.discovery = Some(Arc::new(config));

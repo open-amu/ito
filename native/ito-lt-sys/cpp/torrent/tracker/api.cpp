@@ -24,6 +24,17 @@ try {
     return ITO_LT_FAILED;
 }
 
+extern "C" uint32_t ito_lt_torrent_proxy_route(uint64_t session, uint32_t count,
+    uint32_t download, uint32_t upload, uint32_t protocols, uint32_t port) noexcept
+try {
+    if (port < 1024 || port > UINT16_MAX) return ITO_LT_INVALID;
+    return torrents().call(session, [&](Owner& owner) {
+        return owner.configure_transport({count, download, upload}, protocols, uint16_t(port));
+    });
+} catch (...) {
+    return ITO_LT_FAILED;
+}
+
 extern "C" uint32_t ito_lt_torrent_inspect_route(uint64_t session, ito_lt_route* actual) noexcept
 try {
     if (!ito::native::aligned(actual)) return ITO_LT_INVALID;

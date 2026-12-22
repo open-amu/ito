@@ -40,7 +40,7 @@ impl<W: ManagedWrite> TrackerDriver for Libtorrent<W> {
                 .tracker_identity()
                 .map_err(|_| TrackerError::Unavailable)?;
             Ok(TrackerIdentity {
-                proxy: None,
+                proxy: live.proxy,
                 info_hash: identity.info_hash,
                 peer_id: identity.peer_id,
                 key: identity.key,
@@ -154,7 +154,9 @@ impl<W: ManagedWrite> Live<W> {
             Mode::Loopback => false,
             Mode::Metainfo => caps == Libtorrent::<W>::transport_capabilities(),
             Mode::Trackers(privacy) => {
-                let supported = if privacy == SourcePrivacy::Private {
+                let supported = if caps.contains(NetworkCapability::Proxy) {
+                    Libtorrent::<W>::proxy_capabilities(privacy)
+                } else if privacy == SourcePrivacy::Private {
                     Libtorrent::<W>::site_capabilities()
                 } else {
                     Libtorrent::<W>::discovery_capabilities()

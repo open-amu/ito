@@ -28,6 +28,7 @@ pub(super) struct Live<W: ManagedWrite> {
     reads: playback::Requests,
     sharing: sharing::Grant,
     route: network::Route,
+    proxy: Option<ito_ports::network::ProxyEndpoint>,
     discovery: network::Discovery,
     restart: checkpoint::Restart,
     lifetimes: usize,
@@ -44,6 +45,7 @@ impl<W: ManagedWrite> Live<W> {
             reads: playback::Requests::default(),
             sharing: sharing::Grant::default(),
             route: network::Route::default(),
+            proxy: None,
             discovery: network::Discovery::default(),
             restart: checkpoint::Restart::Fresh,
         }
