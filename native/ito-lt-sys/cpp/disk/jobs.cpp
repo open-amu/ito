@@ -54,7 +54,7 @@ bool Jobs::submit(lt::storage_index_t storage, Job job)
             throttle = observer && pressure_->blocked();
             try {
                 if (throttle) throttle = pressure_->subscribe(observer, JobBudget::writes);
-                enqueue(std::move(job));
+                enqueue(std::move(job), throttle);
                 if (transfer) pressure_->accepted();
             } catch (...) {
                 if (!upload) state_->finish(kind, false);
@@ -76,7 +76,7 @@ bool Jobs::submit(lt::storage_index_t storage, Job job)
 }
 
 // Called with the admission gate held.
-void Jobs::enqueue(Job job)
+void Jobs::enqueue(Job job, bool throttle)
 {
     // Move past at most 32 trailing uploads. Neither normal I/O
     // nor uploads can pass an earlier clear or flush fence.
@@ -84,7 +84,8 @@ void Jobs::enqueue(Job job)
     if (foreground(job.kind)) {
         while (at != queue_.begin() && (at - 1)->kind == Work::upload) --at;
     }
-    queue_.insert(at, std::move(job));
+    auto const queued = queue_.insert(at, std::move(job));
+    queued->admitted = state_->statistics().admit(throttle);
 }
 
 void Jobs::abort(bool wait)
@@ -131,6 +132,7 @@ void Jobs::serve_foreground()
 
 void Jobs::perform(Job job)
 {
+    state_->statistics().start(job.admitted);
     lt::storage_error error;
     try {
         if (state_->cancelled()) error = failure(ECANCELED, job.kind);
@@ -143,7 +145,10 @@ void Jobs::perform(Job job)
     lt::post(context_, [state = state_, error, kind = job.kind,
                         done = std::move(job.complete), pressure = pressure_] {
         done(error);
-        if (download(kind)) pressure->completed(state->cancelled() || state->failed());
+        if (download(kind)) {
+            pressure->completed(state->cancelled() || state->failed());
+            if (!pressure->blocked()) state->statistics().drained();
+        }
         if (kind != Work::upload) state->finish(kind, !error && kind == Work::clear);
     });
 }

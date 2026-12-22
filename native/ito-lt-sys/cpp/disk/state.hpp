@@ -6,6 +6,7 @@
 #include "exchange.hpp"
 #include "layout.hpp"
 #include "read_proof.hpp"
+#include "statistics.hpp"
 #include "upload.hpp"
 #include <atomic>
 #include <memory>
@@ -23,6 +24,7 @@ class State {
     Exchange exchange_;
     ReadProof proof_;
     Upload upload_;
+    Statistics statistics_;
 public:
     bool claim()
     {
@@ -107,6 +109,7 @@ public:
         failed_ = true;
         exchange_.cancel();
     }
+    Statistics& statistics() { return statistics_; }
     Upload& upload() { return upload_; }
     bool idle() const { return pending_ == 0 && !upload_.status().pending; }
     bool failed() const { return failed_; }

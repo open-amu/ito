@@ -117,6 +117,10 @@ jobs:
           ./tools/check.sh network capacity
           ./tools/check.sh network throughput
 
+      - name: Measure playback during download and authorized sharing
+        if: matrix.mode == 'release' && runner.os == 'Linux'
+        run: ./tools/check.sh network playback --rounds 2
+
       - name: Verify foreground disk service under upload pressure
         if: matrix.mode == 'release'
         run: ./tools/check.sh network contention

@@ -253,6 +253,24 @@ uint32_t ito_lt_torrent_complete(uint64_t session, uint64_t ticket, uint32_t suc
                                  uint8_t const* data, uint32_t length) ITO_LT_NOEXCEPT;
 uint32_t ito_lt_torrent_post_stats(uint64_t session) ITO_LT_NOEXCEPT;
 
+/* First read enables cumulative disk diagnostics for this session only.
+ * Counts saturate. Queue depth excludes execution and callback delivery.
+ * Byte counts are issued host requests, not proof of successful storage. */
+typedef struct ito_lt_disk_stats {
+    uint64_t queued;
+    uint64_t queue_peak;
+    uint64_t jobs;
+    uint64_t queue_ns;
+    uint64_t throttles;
+    uint64_t throttled_ns;
+    uint64_t upload_hits;
+    uint64_t upload_misses;
+    uint64_t write_bytes;
+    uint64_t read_bytes;
+    uint64_t upload_bytes;
+} ito_lt_disk_stats;
+uint32_t ito_lt_torrent_disk_stats(uint64_t session, ito_lt_disk_stats* stats) ITO_LT_NOEXCEPT;
+
 #ifdef __cplusplus
 }
 #endif

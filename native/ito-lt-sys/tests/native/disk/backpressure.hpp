@@ -21,6 +21,7 @@ inline void the_ninth_queued_write_throttles_and_wakes_exactly_once()
     };
 
     Fixture f;
+    verify(f.host.statistics().jobs == 0, "diagnostics included earlier work");
     auto observer = std::make_shared<Observer>();
     bool held = false;
     f.disk->async_release_files(f.storage, [&] { held = true; });
@@ -33,6 +34,10 @@ inline void the_ninth_queued_write_throttles_and_wakes_exactly_once()
             });
         verify(throttled == (i == 8), "incorrect backpressure threshold");
     }
+    auto const blocked = f.host.statistics();
+    verify(blocked.queued == 9 && blocked.queue_peak == 9 && blocked.jobs == 1
+           && blocked.throttles == 1 && blocked.write_bytes == 0,
+           "statistics changed or missed work before the flush");
     verify(!held && !observer->completed && !observer->wakes && !f.network.poll_one(),
            "observer ran while the host was blocked");
     verify(f.host.complete(ticket, 1, nullptr, 0) == ITO_LT_OK, "release failed");
@@ -52,6 +57,12 @@ inline void the_ninth_queued_write_throttles_and_wakes_exactly_once()
     f.next();
     verify(observer->completed == 10 && observer->wakes == 1 && f.host.idle()
            && !f.host.failed() && !f.network.poll_one(), "write pressure did not clear");
+    auto const drained = f.host.statistics();
+    verify(!drained.queued && drained.queue_peak == 9 && drained.jobs == 11
+           && drained.throttles == 1 && drained.throttled_ns >= blocked.throttled_ns
+           && f.host.statistics().throttled_ns == drained.throttled_ns
+           && drained.write_bytes == 90 && !drained.read_bytes && !drained.upload_bytes,
+           "bad totals or throttle interval remained open");
 }
 
 // One receive may deliver several more blocks after the first throttle.

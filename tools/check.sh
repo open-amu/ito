@@ -19,7 +19,7 @@ if [ "${1-}" = network ]; then
 fi
 if [ "$#" -ne 0 ]; then
     echo 'usage: ./tools/check.sh [native [--release] [--sanitizer address|undefined]]' >&2
-    echo '       ./tools/check.sh network {discovery [--sanitizer address|undefined],capacity,contention,throughput [--source-quota uncapped|upload-only|bidirectional]}' >&2
+    echo '       ./tools/check.sh network {discovery [--sanitizer address|undefined],capacity,contention,playback [--rounds 1..100],throughput [--source-quota uncapped|upload-only|bidirectional]}' >&2
     echo '       ./tools/check.sh platform TARGET [--exercise]' >&2
     echo '       ./tools/check.sh network wan [--release] [--unshaped]' >&2
     exit 2

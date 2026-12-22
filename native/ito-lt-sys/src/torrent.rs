@@ -4,6 +4,7 @@ mod checkpoint;
 mod disk;
 mod layout;
 mod playback;
+mod statistics;
 mod swarm;
 mod tracker;
 mod transport;
@@ -14,6 +15,7 @@ use crate::{
 pub use disk::DiskRequest;
 pub use layout::{Ingest, Priorities, TorrentFile, TorrentLayout};
 pub use playback::{MAX_READ_BYTES, MAX_READ_REQUESTS};
+pub use statistics::DiskStats;
 pub use swarm::SwarmStatus;
 pub use tracker::{
     PeerAdmission, PeerOrigin, TrackerIdentity, TrackerPolicy, TrackerRoute, tracker_peer_allowed,

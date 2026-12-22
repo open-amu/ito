@@ -18,6 +18,8 @@ class NetworkTests(unittest.TestCase):
             for args in ([], ["public"], ["discovery", "extra"], ["../capacity"],
                          ["discovery", "--sanitizer", "other"], ["throughput", "host"],
                          ["capacity", "--source-quota", "uncapped"],
+                         ["playback", "--source-quota", "uncapped"],
+                         ["playback", "--rounds", "0"], ["playback", "--rounds", "101"],
                          ["throughput", "--source-quota", "unbounded"],
                          ["throughput", "--source", "uncapped"]):
                 result = subprocess.run([ROOT / "tools/check.sh", "network", *args],

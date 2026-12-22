@@ -211,3 +211,12 @@ extern "C" uint32_t ito_lt_torrent_set_upload(uint64_t session, uint32_t enabled
     if (enabled > 1) return ITO_LT_INVALID;
     return call(session, [&](Owner& current) { return current.set_upload(enabled != 0); });
 }
+
+extern "C" uint32_t ito_lt_torrent_disk_stats(uint64_t session, ito_lt_disk_stats* output) noexcept
+{
+    if (!aligned(output)) return ITO_LT_INVALID;
+    return call(session, [&](Owner& current) {
+        *output = current.disk_stats();
+        return ITO_LT_OK;
+    });
+}

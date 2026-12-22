@@ -27,12 +27,15 @@ fn admitting_a_hash_alone_keeps_upload_closed() {
     let mut session = slot
         .load_magnet(&format!("magnet:?xt=urn:btih:{}", "a".repeat(40)))
         .expect("admit topic");
+    let counters = session.disk_stats().expect("enable queue diagnostics");
+    assert_eq!(session.disk_stats(), Ok(counters));
     let status = session.swarm().expect("observe limits");
     assert_eq!((status.download_limit, status.upload_limit), (12345, 1234));
     assert!(!status.upload_enabled && !status.eligible);
     assert_eq!(session.set_upload(true), Err(NativeError::Busy));
     session.set_upload(false).expect("no-op");
     session.close().expect("retire");
+    assert_eq!(session.disk_stats(), Err(NativeError::Stale));
     assert_eq!(session.swarm(), Err(NativeError::Stale));
     assert_eq!(session.set_upload(true), Err(NativeError::Stale));
 }

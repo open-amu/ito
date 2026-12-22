@@ -17,11 +17,12 @@ from sources import BRIDGE, ROOT
 # addresses, build directories or executable paths cross the check entry.
 PEERS = {
     "capacity": Path("probe/probe_seed"),
+    "playback": Path("probe/throughput/probe_throughput"),
     "throughput": Path("probe/throughput/probe_throughput"),
 }
 
 
-def measure(name: str, source_quota: Optional[str] = None) -> None:
+def measure(name: str, source_quota: Optional[str] = None, *, rounds: Optional[int] = None) -> None:
     peer = PEERS[name]
     directory = ROOT / "bench/network" / name
     run(sys.executable, "-B", "-m", "unittest", "discover", "-s", str(directory))
@@ -45,7 +46,8 @@ def measure(name: str, source_quota: Optional[str] = None) -> None:
     os.environ.update(ITO_LT_BUILD=str(build), ITO_LT_BENCH=str(binary),
                       ITO_LT_SEED=str(fixture))
     quota = ["--source-quota", source_quota] if source_quota else []
-    run(sys.executable, "-B", str(directory / "check.py"), *quota)
+    samples = ["--rounds", str(rounds)] if rounds else []
+    run(sys.executable, "-B", str(directory / "check.py"), *quota, *samples)
 
 
 def check() -> None:
@@ -60,6 +62,8 @@ def check() -> None:
                           help="Only in a disposable Docker --network none --cap-add NET_ADMIN")
     for name in PEERS:
         probe = probes.add_parser(name, allow_abbrev=False)
+        if name == "playback":
+            probe.add_argument("--rounds", type=int, choices=range(1, 101), metavar="1..100")
         if name == "throughput":
             probe.add_argument("--source-quota", default="uncapped",
                                choices=("uncapped", "upload-only", "bidirectional"),
@@ -68,6 +72,8 @@ def check() -> None:
     if args.experiment == "wan":
         import wan
         wan.check(args.release, args.unshaped)
+    elif args.experiment == "playback":
+        measure("playback", rounds=args.rounds)
     elif args.experiment == "contention":
         import contention
         contention.check()

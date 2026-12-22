@@ -21,7 +21,7 @@ pub use bencode::{Bencode, BencodeError};
 pub use error::NativeError;
 pub use session::NativeSession;
 pub use torrent::{
-    DiskRequest, Ingest, MAX_READ_BYTES, MAX_READ_REQUESTS, PeerAdmission, PeerOrigin, Priorities,
-    SwarmStatus, TorrentFile, TorrentLayout, TorrentSession, TorrentSlot, TrackerIdentity,
-    TrackerPolicy, TrackerRoute, Transport, tracker_peer_allowed,
+    DiskRequest, DiskStats, Ingest, MAX_READ_BYTES, MAX_READ_REQUESTS, PeerAdmission, PeerOrigin,
+    Priorities, SwarmStatus, TorrentFile, TorrentLayout, TorrentSession, TorrentSlot,
+    TrackerIdentity, TrackerPolicy, TrackerRoute, Transport, tracker_peer_allowed,
 };

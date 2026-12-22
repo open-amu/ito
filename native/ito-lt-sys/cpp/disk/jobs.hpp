@@ -18,6 +18,7 @@ struct Job {
     Transfer transfer;
     Complete complete;
     std::shared_ptr<lt::disk_observer> observer;
+    Statistics::Time admitted{};
 };
 
 class Jobs {
@@ -32,7 +33,7 @@ class Jobs {
     bool aborting_ = false;
     std::thread worker_;
 
-    void enqueue(Job job);
+    void enqueue(Job job, bool throttle);
     void run();
     void perform(Job job);
 public:

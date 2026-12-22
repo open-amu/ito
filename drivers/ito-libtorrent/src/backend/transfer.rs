@@ -9,6 +9,7 @@ mod observation;
 mod playback;
 mod selection;
 mod sharing;
+mod statistics;
 pub use ingest::PieceState;
 pub use observation::Observation;
 pub(super) use selection::{Change, Step};

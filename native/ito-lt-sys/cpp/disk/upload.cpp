@@ -42,6 +42,7 @@ public:
             || request_.start > size - request_.length) return false;
         auto cached = state_->upload().lookup(grant_, piece);
         if (!cached) return false;
+        state_->statistics().upload(!cached->verified.empty());
         if (cached->verified.empty() && !fill(host, layout, jobs, cached, size)) return false;
         bytes_ = std::make_unique<char[]>(request_.length);
         std::memcpy(bytes_.get(), cached->verified.data() + request_.start, request_.length);

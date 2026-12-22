@@ -2,6 +2,7 @@
 
 mod checkpoint;
 mod playback;
+mod statistics;
 mod swarm;
 mod tracker;
 mod transfer;

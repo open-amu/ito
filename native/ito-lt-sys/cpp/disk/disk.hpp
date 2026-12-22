@@ -28,6 +28,7 @@ public:
     bool checked() const;
     bool reset();
     uint64_t clear_epoch() const;
+    ito_lt_disk_stats statistics() const;
 
     // Exactly one outstanding ticket per session. Only a successful poll
     // returning a nonzero ticket transfers responsibility for its reply.

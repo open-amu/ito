@@ -139,7 +139,7 @@ try {
     require(seed ? argc == 4 : (role == "bare" || role == "sink") && argc == 5);
     auto const limits = seed ? source_limits(argv[3]) : Limits{rate, rate};
     int const width = std::stoi(argv[2]);
-    require(width == mib || width == 4 * mib);
+    require(width == 16384 || width == mib || width == 4 * mib);
     lt::session session(settings(seed));
     lt::ip_filter classes;
     auto const local = lt::make_address("127.0.0.1");
