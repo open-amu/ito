@@ -100,6 +100,17 @@ pub trait SourceVault {
     /// Authenticated encryption with fresh nonces and versioned envelopes.
     /// Authenticate the complete context and envelope format.
     fn seal(&self, context: SourceContext, value: &str) -> Result<Vec<u8>, SourceError>;
+
+    /// Protect one admission. Providers may acquire a key once and hold it
+    /// only for this call. All slots must use the supplied owner and tag.
+    fn seal_sources(
+        &self,
+        binding: SourceBinding,
+        list: &SourceList,
+        tag: [u8; 32],
+    ) -> Result<SealedSources, SourceError> {
+        list.seal_with(binding, tag, |context, value| self.seal(context, value))
+    }
 }
 
 /// File-backed creation with an immutable attachment in the same transaction.

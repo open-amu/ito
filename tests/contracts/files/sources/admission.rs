@@ -189,3 +189,56 @@ fn managed_dispatch_keeps_the_original_download_and_every_distinct_source_role()
         Ok(receipt)
     );
 }
+
+#[test]
+fn a_vault_cannot_substitute_the_owner_tag_or_ordered_roles_before_container_creation() {
+    use ito_ports::sources::{SourceContext, SourceVault};
+    enum Fault {
+        Owner,
+        Tag,
+        Order,
+        Missing,
+    }
+    impl SourceVault for Fault {
+        fn tag(&self, _: SourceBinding, _: &SourceList) -> Result<[u8; 32], SourceError> {
+            Ok([1; 32])
+        }
+        fn seal(&self, _: SourceContext, _: &str) -> Result<Vec<u8>, SourceError> {
+            panic!("the batched provider owns the key")
+        }
+        fn seal_sources(
+            &self,
+            mut owner: SourceBinding,
+            _: &SourceList,
+            mut tag: [u8; 32],
+        ) -> Result<SealedSources, SourceError> {
+            let mut list = sources();
+            match self {
+                Self::Owner => owner.source = SourceId::new(77).expect("another source"),
+                Self::Tag => tag[0] ^= 1,
+                Self::Order => {
+                    list = trackers(PRIMARY, FALLBACK, 0);
+                    list.push(SourceKind::WebSeed, 0, "https://seed.invalid/")
+                        .expect("seed");
+                }
+                Self::Missing => list = trackers(PRIMARY, FALLBACK, 1),
+            }
+            list.seal_with(owner, tag, |_, _| Ok(vec![1]))
+        }
+    }
+    let (db, host, client, dir, root) = setup();
+    let directories = || fs::read_dir(dir.path()).expect("root").count();
+    let before = directories();
+    for fault in [Fault::Owner, Fault::Tag, Fault::Order, Fault::Missing] {
+        assert_eq!(
+            host.files(&root).sources(&fault).create(
+                client.create(1, 2, 3),
+                &targets(),
+                &sources()
+            ),
+            Err(SourceAdmissionError::Sources(SourceError::ProtectionFailed))
+        );
+        none_committed(&db, &host, client);
+        assert_eq!(directories(), before);
+    }
+}

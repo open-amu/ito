@@ -1,7 +1,10 @@
 //! Structural checks apply equally to new envelopes and cold reads.
 //! The vault alone authenticates the ciphertext and its context.
 
-use super::{MAX_CIPHERTEXT_BYTES, MAX_SOURCES, SourceBinding, SourceContext, SourceKind};
+use super::{
+    MAX_CIPHERTEXT_BYTES, MAX_SOURCES, SourceBinding, SourceContext, SourceError, SourceKind,
+    SourceList,
+};
 use alloc::{boxed::Box, vec::Vec};
 
 /// A ciphertext and its non-secret dispatch metadata.
@@ -117,5 +120,39 @@ impl SealedSources {
             tier: entry.tier,
             tag: self.tag,
         })
+    }
+}
+
+impl SourceList {
+    /// Produce the exact ordered contexts expected on cold reads. A partial
+    /// set is never returned, even when a provider fails on the final item.
+    pub fn seal_with(
+        &self,
+        binding: SourceBinding,
+        tag: [u8; 32],
+        mut protect: impl FnMut(SourceContext, &str) -> Result<Vec<u8>, SourceError>,
+    ) -> Result<SealedSources, SourceError> {
+        let count = u16::try_from(self.entries().len()).map_err(|_| SourceError::Limit)?;
+        let mut entries = Vec::with_capacity(usize::from(count));
+        for (ordinal, input) in (1..=count).zip(self.entries()) {
+            let kind = input.kind();
+            let tier = input.tier();
+            let context = SourceContext {
+                binding,
+                count,
+                ordinal,
+                kind,
+                tier,
+                tag,
+            };
+            let ciphertext = protect(context, input.value())?;
+            if ciphertext.len() > MAX_CIPHERTEXT_BYTES {
+                return Err(SourceError::Limit);
+            }
+            let entry =
+                SealedEntry::new(kind, tier, ciphertext).ok_or(SourceError::ProtectionFailed)?;
+            entries.push(entry);
+        }
+        SealedSources::new(binding, tag, entries).ok_or(SourceError::ProtectionFailed)
     }
 }

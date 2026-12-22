@@ -5,8 +5,8 @@ use ito_ports::{
     acceptance::{Admission, Receipt, Request, Scope},
     files::{FileRoot, Target},
     sources::{
-        MAX_CIPHERTEXT_BYTES, MAX_SOURCE_BYTES, SealedEntry, SealedSources, SourceBinding,
-        SourceContext, SourceError, SourceList, SourceStore, SourceVault,
+        MAX_CIPHERTEXT_BYTES, MAX_SOURCE_BYTES, SealedEntry, SourceBinding, SourceError,
+        SourceList, SourceStore, SourceVault,
     },
     store::StoreFailure,
 };
@@ -95,7 +95,19 @@ impl<S: SourceStore, F: FileRoot> Sources<'_, S, F> {
                 return self.replay(request.scope, receipt, sources, owner, &tag);
             }
             let plan = files.plan(command, admission)?;
-            let sealed = seal(binding(plan.next().execution().task), sources, vault)?;
+            let owner = binding(plan.next().execution().task);
+            let tag = vault.tag(owner, sources)?;
+            let sealed = vault.seal_sources(owner, sources, tag)?;
+            if sealed.binding() != owner
+                || sealed.tag() != &tag
+                || !sealed
+                    .entries()
+                    .iter()
+                    .map(|e| (e.kind(), e.tier()))
+                    .eq(sources.entries().iter().map(|e| (e.kind(), e.tier())))
+            {
+                return Err(SourceError::ProtectionFailed.into());
+            }
 
             // A keychain prompt can outlive the grant or a competing create.
             // Resolve both before allocating any directory. Commit still
@@ -104,8 +116,6 @@ impl<S: SourceStore, F: FileRoot> Sources<'_, S, F> {
                 .store
                 .prepare_sourced_files(request, root, targets.to_vec())?;
             if let Admission::Replay(receipt) = current {
-                let owner = sealed.binding();
-                let tag = *sealed.tag();
                 drop(sealed);
                 return self.replay(request.scope, receipt, sources, owner, &tag);
             }
@@ -140,34 +150,4 @@ impl<S: SourceStore, F: FileRoot> Sources<'_, S, F> {
             .verify_source_replay(scope, owner, tag, &roles)?;
         Ok(receipt)
     }
-}
-
-fn seal(
-    binding: SourceBinding,
-    sources: &SourceList,
-    vault: &dyn SourceVault,
-) -> Result<SealedSources, SourceError> {
-    let count = u16::try_from(sources.entries().len()).map_err(|_| SourceError::Limit)?;
-    let tag = vault.tag(binding, sources)?;
-    let mut entries = Vec::with_capacity(usize::from(count));
-    for (ordinal, input) in (1..=count).zip(sources.entries()) {
-        let kind = input.kind();
-        let tier = input.tier();
-        let context = SourceContext {
-            binding,
-            count,
-            ordinal,
-            kind,
-            tier,
-            tag,
-        };
-        let ciphertext = vault.seal(context, input.value())?;
-        if ciphertext.len() > MAX_CIPHERTEXT_BYTES {
-            return Err(SourceError::Limit);
-        }
-        let entry =
-            SealedEntry::new(kind, tier, ciphertext).ok_or(SourceError::ProtectionFailed)?;
-        entries.push(entry);
-    }
-    SealedSources::new(binding, tag, entries).ok_or(SourceError::ProtectionFailed)
 }
