@@ -1,4 +1,4 @@
-"""Skip native builds only when the complete tree diff cannot change their inputs."""
+"""Skip CI work only when the complete tree diff cannot change its inputs."""
 
 import argparse
 from pathlib import PurePosixPath
@@ -17,18 +17,34 @@ def affects_native(path: str) -> bool:
             or path.startswith("tools/native/") or path == "tools/check.sh")
 
 
-def changed(base: str) -> bool:
+def affects_platform(path: str) -> bool:
+    """Inputs of the per-target TLS and system store archives and their fixtures."""
+    # The adapters depend only on these workspace crates and the shared limits.
+    return (path.startswith(("adapters/ito-tracker/", "adapters/ito-credentials/",
+                             "crates/ito-domain/", "crates/ito-ports/", "limits/",
+                             "tools/network/platforms.py", "tools/network/store_",
+                             ".cargo/", ".github/"))
+            or path in {"Cargo.toml", "Cargo.lock", "rust-toolchain.toml", "tools/check.sh"})
+
+
+SCOPES = {"native": affects_native, "platform": affects_platform}
+
+
+def changed(base: str, scope: str = "native") -> bool:
+    affects = SCOPES[scope]
     # Include both names of a move and the gitlink itself, even if the
     # submodule has never been initialized on this runner.
     result = subprocess.check_output([
         "git", "diff", "--no-renames", "--ignore-submodules=none", "--name-only",
         "-z", base, "HEAD", "--",
     ])
-    return any(affects_native(name.decode("utf-8", "surrogateescape"))
+    return any(affects(name.decode("utf-8", "surrogateescape"))
                for name in result.split(b"\0") if name)
 
 
 if __name__ == "__main__":
     parser = argparse.ArgumentParser(description=__doc__)
+    parser.add_argument("--scope", choices=sorted(SCOPES), default="native")
     parser.add_argument("base")
-    print("true" if changed(parser.parse_args().base) else "false")
+    args = parser.parse_args()
+    print("true" if changed(args.base, args.scope) else "false")

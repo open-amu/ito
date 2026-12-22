@@ -4,7 +4,7 @@ import subprocess
 import unittest
 from unittest.mock import patch
 
-from changes import affects_native, changed
+from changes import affects_native, affects_platform, changed
 
 
 class SelectionTests(unittest.TestCase):
@@ -26,6 +26,34 @@ class SelectionTests(unittest.TestCase):
         for path in ("tools/native-old/check.py", "tests/contracts/control.rs",
                      "docs/native.md", "tests/contracts/libtorrent_notes.rs"):
             self.assertFalse(affects_native(path))
+
+    def test_every_platform_archive_input_triggers_the_target_checks(self):
+        for path in ("adapters/ito-tracker/src/tls.rs", "adapters/ito-credentials/src/windows.rs",
+                     "adapters/ito-credentials/examples/system_store/probe.rs",
+                     "crates/ito-ports/src/sources.rs", "crates/ito-domain/src/network/settings.rs",
+                     "limits/bt_session_connections.inc", "tools/network/platforms.py",
+                     "tools/network/store_android.py", "tools/check.sh",
+                     ".github/workflows/ci.yml", ".cargo/config.toml",
+                     "Cargo.toml", "Cargo.lock", "rust-toolchain.toml"):
+            with self.subTest(path=path):
+                self.assertTrue(affects_platform(path))
+
+    def test_engine_only_changes_do_not_rebuild_target_archives(self):
+        for path in ("native/ito-lt-sys/cpp/abi.cpp", "drivers/ito-libtorrent/src/lib.rs",
+                     "crates/ito-engine/src/network/tracker.rs", "adapters/ito-fs/src/lib.rs",
+                     "adapters/ito-tracker-old/src/lib.rs", "drivers/ito-libtorrent/Cargo.toml",
+                     "tools/network/smoke.py", "tools/native/check.py"):
+            with self.subTest(path=path):
+                self.assertFalse(affects_platform(path))
+
+    def test_each_scope_reads_the_same_complete_diff(self):
+        diff = b"tools/network/smoke.py\0adapters/ito-credentials/src/lib.rs\0"
+        with patch("changes.subprocess.check_output", return_value=diff):
+            self.assertTrue(changed("base", "platform"))
+            self.assertTrue(changed("base", "native"))
+        with patch("changes.subprocess.check_output", return_value=b"tools/network/smoke.py\0"):
+            self.assertFalse(changed("base", "platform"))
+            self.assertFalse(changed("base", "native"))
 
     def test_gitlinks_and_deletions_are_checked_even_after_many_unrelated_changes(self):
         diff = b"docs/unrelated\0" * 1000 + b"native/old name\nfile\0docs/new name\0"
