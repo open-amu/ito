@@ -1,0 +1,142 @@
+//! The host selects an authenticated slot, never an arbitrary URL or peer.
+//! Authorization is checked on both sides of each external wait.
+
+mod grant;
+
+use super::{Network, NetworkSnapshot};
+use crate::{WorkerError, routing::resolve, scheduler::Due};
+use grant::Grant;
+use ito_domain::Binding;
+use ito_engine::network::tracker_peer;
+use ito_ports::{
+    acceptance::Scope,
+    clock::MonotonicClock,
+    network::{
+        Announce, MAX_TRACKER_PEERS, NetworkSessionStore, TrackerClient, TrackerDriver,
+        TrackerError, TrackerEvent, TrackerProtocol,
+    },
+    session::DriverResolver,
+    sources::{MAX_CIPHERTEXT_BYTES, MAX_SOURCES, MetadataStore},
+};
+use std::{num::NonZeroU16, time::Duration};
+
+// One sealed batch, one staged slot, bounded HTTP/UDP buffers and candidates.
+const QUERY_BYTES: usize = MAX_SOURCES * MAX_CIPHERTEXT_BYTES + 256 * 1024;
+
+/// Slot numbers start at one, independently in each authenticated batch.
+#[derive(Clone, Copy, Debug, Eq, PartialEq)]
+pub enum TrackerSlot {
+    /// First-occurrence order at acceptance.
+    Initial(NonZeroU16),
+    /// Later verified outer metainfo.
+    Metadata(NonZeroU16),
+}
+
+/// A proposal only. Scope, live route, privacy and slot must all match.
+#[derive(Clone, Copy, Debug, Eq, PartialEq)]
+pub struct TrackerTarget {
+    /// Authenticated host authorization.
+    pub scope: Scope,
+    /// Exact active writer.
+    pub binding: Binding,
+    /// Which sealed endpoint to use.
+    pub slot: TrackerSlot,
+    /// No scheme change or fallback is allowed.
+    pub protocol: TrackerProtocol,
+}
+
+/// No plaintext, peer addresses or remote diagnostics leave this call.
+#[derive(Clone, Copy, Debug, Eq, PartialEq)]
+pub enum AnnounceProgress {
+    /// Wait at least this long before the next regular announcement.
+    Deferred(Duration),
+    /// A bounded response was processed under current authority.
+    Sent {
+        /// Wire event selected from this session's history.
+        event: TrackerEvent,
+        /// Distinct permitted candidates offered, not established connections.
+        offered: usize,
+        /// Minimum delay before a routine update.
+        after: Duration,
+    },
+}
+
+impl<S: NetworkSessionStore + MetadataStore, R: DriverResolver<Driver: TrackerDriver> + ?Sized>
+    Network<'_, S, R>
+{
+    /// Run one bounded operation on a host worker. Pass stop only for a
+    /// best-effort final notice *before* withdrawal. Never delay revocation
+    /// waiting for this result. No operation retries on a different route.
+    pub fn announce(
+        &self,
+        expected: &NetworkSnapshot,
+        target: TrackerTarget,
+        client: &dyn TrackerClient,
+        clock: &dyn MonotonicClock,
+        stop: bool,
+    ) -> Result<AnnounceProgress, WorkerError> {
+        let mut permit = self.scheduler.ordinary(QUERY_BYTES)?;
+        let _admission = self.scheduler.begin_admission()?;
+        let binding = target.binding;
+        let grant = Grant::capture(self, expected, target)?;
+        let (batch, ordinal) = grant.load(self.store)?;
+        let mut attempt = match self.scheduler.tracker(clock, binding, target.slot, stop)? {
+            Due::Wait(delay) => return Ok(AnnounceProgress::Deferred(delay)),
+            Due::Send(ticket) => ticket,
+        };
+        let driver = resolve(self.drivers, binding.attempt.execution.session)?;
+        let identity = grant.with_driver(self, driver, &mut permit, || {
+            driver.tracker_identity(&grant.action, grant.selection)
+        })?;
+        let event = attempt.event(identity.left, stop, identity.key);
+        let request = Announce {
+            protocol: target.protocol,
+            event,
+            info_hash: identity.info_hash,
+            peer_id: identity.peer_id,
+            key: identity.key,
+            uploaded: identity.uploaded,
+            downloaded: identity.downloaded,
+            left: identity.left,
+            num_want: u16::try_from(MAX_TRACKER_PEERS).expect("protocol limit"),
+        };
+        let mut reply = client.announce(batch.sources(), ordinal, &request, &|| {
+            let session = binding.attempt.execution.session;
+            let Ok(_call) = permit.driver_turn(session.instance) else {
+                return false;
+            };
+            permit.check_open().is_ok() && grant.current(self, driver).is_ok()
+        })?;
+        if reply.interval == 0 {
+            return Err(TrackerError::Malformed.into());
+        }
+        if reply.interval > 86_400 || reply.peers.len() > MAX_TRACKER_PEERS {
+            return Err(TrackerError::Limit.into());
+        }
+        let after = attempt.success(event, identity.left, reply.interval);
+        if stop {
+            reply.peers.clear();
+        }
+        reply.peers.retain(tracker_peer);
+        reply.peers.sort_unstable();
+        reply.peers.dedup();
+        grant.with_driver(self, driver, &mut permit, || {
+            if !reply.peers.is_empty() {
+                driver.connect_peers(
+                    &grant.action,
+                    grant.selection,
+                    target.protocol,
+                    &reply.peers,
+                )?;
+            }
+            Ok(())
+        })?;
+        let _call = permit.driver_turn(binding.attempt.execution.session.instance)?;
+        grant.current(self, driver)?;
+        Ok(AnnounceProgress::Sent {
+            event,
+            offered: reply.peers.len(),
+            after,
+        })
+    }
+}

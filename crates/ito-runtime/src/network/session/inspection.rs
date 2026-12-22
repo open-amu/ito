@@ -105,6 +105,21 @@ impl<S: NetworkSessionStore, R: DriverResolver<Driver: NetworkDriver> + ?Sized> 
             | NetworkInspection::Fenced(_) => Ok((snapshot, reply)),
         }
     }
+
+    pub(in crate::network) fn verify_route(
+        &self,
+        expected: &NetworkSnapshot,
+        driver: &R::Driver,
+        action: &NetworkAction,
+    ) -> Result<(), WorkerError> {
+        let (snapshot, reply) = self.inspect(expected, driver, action, Check::Existing)?;
+        if !snapshot.status.covers(action)
+            || !matches!(reply, NetworkInspection::Observed(ref observed) if observed.matches(action))
+        {
+            return Err(StoreFailure::StalePlan.into());
+        }
+        Ok(())
+    }
 }
 
 pub(super) fn report(

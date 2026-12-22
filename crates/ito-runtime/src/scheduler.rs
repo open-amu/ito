@@ -9,9 +9,11 @@ mod limits;
 mod permit;
 mod playback;
 mod shutdown;
+mod tracker;
 pub use playback::PLAYBACK_BYTES;
 pub(crate) use playback::{Registration, Reservation};
 pub(crate) use shutdown::ShutdownBudget;
+pub(crate) use tracker::Due;
 
 #[cfg(test)]
 mod tests;
@@ -51,6 +53,7 @@ struct Shared {
     retiring: AtomicBool,
     media: Mutex<playback::Media>,
     cadence: Mutex<cadence::Cadence>,
+    trackers: Mutex<tracker::Schedule>,
 }
 
 impl Scheduler {

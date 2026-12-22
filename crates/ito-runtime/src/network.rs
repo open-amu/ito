@@ -1,6 +1,8 @@
 //! Read and replace host intent without borrowing user authority. A caller
 //! must resolve an ambiguous commit by loading the profile again.
 
+mod discovery;
+pub use discovery::{AnnounceProgress, TrackerSlot, TrackerTarget};
 mod session;
 mod target;
 pub use target::NetworkTarget;

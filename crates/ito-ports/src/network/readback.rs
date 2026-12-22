@@ -168,6 +168,12 @@ pub trait NetworkDriver: DriverSession {
     /// None means the instance cannot serve managed network actions.
     fn network_capabilities(&self) -> Option<NetworkCapabilities>;
 
+    /// Restrict an opt-in registration to the source classes it can serve.
+    /// A mismatch narrows the probe ceiling without changing the static build.
+    fn accepts_network_source(&self, _privacy: ito_domain::SourcePrivacy) -> bool {
+        true
+    }
+
     /// Sample whether this binding can currently open a route. The runtime
     /// holds the driver permit. No alert wait, connection or grant is allowed.
     /// Drivers with a local pause, shutdown or failure fence must report false

@@ -9,6 +9,8 @@ use ito_ports::{control::Action, store::StoreFailure};
 /// Stable outcomes for host scheduling and diagnostics.
 #[derive(Clone, Debug, Eq, PartialEq)]
 pub enum WorkerError {
+    /// A bounded discovery failure. Contains no endpoint or backend diagnostic.
+    Tracker(ito_ports::network::TrackerError),
     /// The original backend session is unavailable. Never reroute automatically.
     DriverNotBuilt(Session),
     /// No checkpoint matches this history and selection. Keep ownership,
@@ -73,6 +75,12 @@ pub enum WorkerError {
     },
 }
 
+impl From<ito_ports::network::TrackerError> for WorkerError {
+    fn from(value: ito_ports::network::TrackerError) -> Self {
+        Self::Tracker(value)
+    }
+}
+
 impl From<StoreFailure> for WorkerError {
     fn from(value: StoreFailure) -> Self {
         match value {
@@ -93,6 +101,7 @@ impl From<PlanError> for WorkerError {
 impl fmt::Display for WorkerError {
     fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
         match self {
+            Self::Tracker(error) => write!(f, "tracker operation failed ({error:?})"),
             Self::DriverNotBuilt(_) => f.write_str("original driver session unavailable"),
             Self::CheckpointMissing(_) => {
                 f.write_str("no checkpoint for the current selection and history")
@@ -126,7 +135,8 @@ impl Error for WorkerError {
             Self::PayloadPinUnavailable { .. } => Some(&StoreFailure::Unavailable),
             Self::Planning(error) => Some(error),
             Self::Storage(error) | Self::RetryInspection { cause: error, .. } => Some(error),
-            Self::DriverNotBuilt(_)
+            Self::Tracker(_)
+            | Self::DriverNotBuilt(_)
             | Self::CheckpointMissing(_)
             | Self::CheckpointRecheckRequired(_)
             | Self::IncompatibleCheckpoint(_)

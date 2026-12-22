@@ -23,7 +23,9 @@ mod files;
 mod network;
 pub mod playback;
 pub use ito_engine::network::NetworkProgress;
-pub use network::{Network, NetworkSnapshot, NetworkTarget};
+pub use network::{
+    AnnounceProgress, Network, NetworkSnapshot, NetworkTarget, TrackerSlot, TrackerTarget,
+};
 pub use playback::Playback;
 mod recovery;
 mod routing;

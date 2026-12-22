@@ -1,0 +1,41 @@
+//! Public tracking requires a settled grant, not merely desired capabilities.
+
+use core::net::SocketAddrV4;
+use ito_domain::{
+    AddressScope, NetworkCapability as Feature, SelectionKey, SelectionStatus, SourcePrivacy,
+};
+use ito_ports::network::{NetworkAction, NetworkSessionSnapshot, TrackerProtocol};
+
+/// Restrict the first tracker profile to public metadata, enabled direct
+/// IPv4 TCP and an applied selection. Re-evaluate after every external wait.
+pub fn tracker_selection(
+    snapshot: &NetworkSessionSnapshot,
+    action: &NetworkAction,
+    protocol: TrackerProtocol,
+) -> Option<SelectionKey> {
+    let task = &snapshot.facts.task;
+    let caps = action.settings().capabilities();
+    let tracker = match protocol {
+        TrackerProtocol::Http => Feature::HttpTracker,
+        TrackerProtocol::Udp => Feature::UdpTracker,
+    };
+    if snapshot.policy != action.policy
+        || !snapshot.status.covers(action)
+        || !action.permitted(&snapshot.facts)
+        || action.context.privacy != SourcePrivacy::Public
+        || !caps.contains(Feature::OutboundTcp)
+        || !caps.contains(tracker)
+        || caps.contains(Feature::Proxy)
+    {
+        return None;
+    }
+    match task.selection()? {
+        SelectionStatus::Confirmed(selection) => Some(selection),
+        SelectionStatus::Pending(_) => None,
+    }
+}
+
+/// The public tracker profile never grants local, reserved or system ports.
+pub fn tracker_peer(peer: &SocketAddrV4) -> bool {
+    peer.port() >= 1024 && AddressScope::classify((*peer.ip()).into()) == AddressScope::Global
+}

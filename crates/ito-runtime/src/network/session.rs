@@ -66,7 +66,10 @@ impl<S: NetworkSessionStore, R: DriverResolver<Driver: NetworkDriver> + ?Sized> 
         // Withdrawal never depends on the ability to open. For a possible
         // grant, narrow the probe ceiling before reading the final authority.
         // A local fence then converges on one confirmed closed assignment.
-        if !closed && !driver.network_available(binding) {
+        if !closed
+            && (!driver.accepts_network_source(context.privacy)
+                || !driver.network_available(binding))
+        {
             context.probe = NetworkCapabilities::NONE;
         }
         let current = self.session(expected, binding)?;

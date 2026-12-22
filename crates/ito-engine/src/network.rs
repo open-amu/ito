@@ -2,7 +2,9 @@
 //! requires the exact writer, output ownership and the live task intent.
 
 mod session;
+mod tracker;
 pub use session::{NetworkProgress, plan_session, progress};
+pub use tracker::{tracker_peer, tracker_selection};
 
 #[cfg(test)]
 mod tests;
