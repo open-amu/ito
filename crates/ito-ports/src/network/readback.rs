@@ -144,6 +144,9 @@ impl NetworkReadback {
 pub enum NetworkInspection {
     /// No conclusive answer. Only inspect this same action again.
     Pending,
+    /// The driver reached the session but its physical invariants failed.
+    /// Withdraw even a pending overlap and inhibit the local route.
+    Inconsistent,
     /// Actual measurements for one identified action.
     Observed(NetworkReadback),
     /// The driver has closed this route and permanently rejected this

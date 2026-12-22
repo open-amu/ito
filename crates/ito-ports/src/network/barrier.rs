@@ -101,7 +101,9 @@ impl NetworkRecord {
         match reply {
             NetworkInspection::Pending => self.phase == NetworkPhase::Confirmed,
             NetworkInspection::Observed(value) if value.matches(&self.action) => false,
-            NetworkInspection::Observed(_) | NetworkInspection::Fenced(_) => self.has_proof(),
+            NetworkInspection::Inconsistent
+            | NetworkInspection::Observed(_)
+            | NetworkInspection::Fenced(_) => self.has_proof(),
         }
     }
 

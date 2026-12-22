@@ -79,6 +79,7 @@ impl<S: NetworkSessionStore, R: DriverResolver<Driver: NetworkDriver> + ?Sized> 
             snapshot = current()?;
         }
         match &reply {
+            NetworkInspection::Inconsistent => Err(WorkerError::UnmatchedReply),
             NetworkInspection::Observed(value) if !value.matches(action) => {
                 Err(WorkerError::UnmatchedReply)
             }
@@ -99,6 +100,7 @@ pub(super) fn report(
 ) -> Result<NetworkProgress, WorkerError> {
     let observed = match reply {
         NetworkInspection::Pending | NetworkInspection::Fenced(_) => None,
+        NetworkInspection::Inconsistent => return Err(WorkerError::UnmatchedReply),
         NetworkInspection::Observed(value) => Some(value),
     };
     progress(action, status, observed).ok_or(StoreFailure::StalePlan.into())

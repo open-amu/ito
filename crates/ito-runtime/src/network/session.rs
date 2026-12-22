@@ -124,6 +124,7 @@ impl<S: NetworkSessionStore, R: DriverResolver<Driver: NetworkDriver> + ?Sized> 
             }
             (
                 NetworkInspection::Pending
+                | NetworkInspection::Inconsistent
                 | NetworkInspection::Observed(_)
                 | NetworkInspection::Fenced(_),
                 Turn::Issue | Turn::Inspect | Turn::VerifyPreparation,

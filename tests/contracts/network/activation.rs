@@ -92,3 +92,39 @@ fn an_unobserved_activation_holds_back_the_next_writer_without_resending() {
     assert_eq!(driver.actions().len(), 4);
     host.close();
 }
+
+#[test]
+fn an_inconsistent_native_measurement_withdraws_the_entire_pending_overlap() {
+    let db = Database::temporary();
+    let host = db.create();
+    let binding = bind(&host);
+    let driver = Driver::new(&host);
+    let worker = host.network().with_drivers(&driver);
+    let public = context(SourcePrivacy::Public);
+    let first = configure(&host, tcp(8));
+    driver::prepare_closed(&worker, &first, binding, public);
+    assert_eq!(sample(&worker, &first, binding, public), Ok(Ready(tcp(8))));
+    let reduced = configure(&host, tcp(4));
+    driver.respond(|_| NetworkInspection::Pending);
+    assert_eq!(
+        sample(&worker, &reduced, binding, public),
+        Ok(Pending(tcp(4)))
+    );
+    driver.respond(|_| NetworkInspection::Inconsistent);
+    assert_eq!(
+        sample(&worker, &reduced, binding, public),
+        Err(WorkerError::UnmatchedReply)
+    );
+    let status = host
+        .store
+        .network_status(host.history, binding)
+        .expect("revoked");
+    assert_eq!(status.published_settings(), NetworkSettings::CLOSED);
+    assert_eq!(
+        status.latest.expect("proof").phase,
+        NetworkPhase::Unverified
+    );
+    assert_eq!(driver.inhibitions(), [binding]);
+    assert_eq!(driver.actions().len(), 3);
+    host.close();
+}
