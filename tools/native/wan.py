@@ -1,0 +1,121 @@
+"""Run just the native tracker contracts in an isolated Linux namespace."""
+
+import json
+import os
+from pathlib import Path
+import subprocess
+import sys
+
+from check import artifacts, capture, contract_artifacts, prepare, run
+from sources import ROOT, require
+from wan_calibration import NETEM, SEED, calibrate
+from wan_evidence import collect, environment, folder, record
+from wan_isolation import docker_address, verify_target
+
+
+# Only namespace setup needs privilege. Use positional arguments and drop
+# privilege before loading any project code, including the calibration.
+SETUP = rf"""
+[ "$(readlink /proc/self/ns/net)" != "$1" ]
+[ "$(ip -o link show | wc -l)" -eq 1 ]
+[ -z "$(ip -4 route show table all)" ]
+ip link set lo up
+ip -4 addr add 11.0.0.1/32 scope host dev lo
+unset ITO_NETEM_SEED
+if [ "$4" = netem ]; then
+    # Older iproute2 builds do not accept a seed. Never claim that an
+    # unverified RNG sequence can be replayed on that toolchain.
+    if ! tc qdisc add dev lo root netem {NETEM} seed {SEED} 2>/dev/null; then
+        tc qdisc add dev lo root netem {NETEM}
+    elif tc -d qdisc show dev lo | grep -qw 'seed {SEED}'; then
+        export ITO_NETEM_SEED={SEED}
+    fi
+    tc qdisc show dev lo
+fi
+uid=$2
+gid=$3
+shift 4
+exec setpriv --reuid="$uid" --regid="$gid" --clear-groups --no-new-privs "$@"
+"""
+
+
+def binaries(release: bool) -> tuple[Path, Path]:
+    """Select the exact test binary and native fixture produced by the plain job."""
+    host = prepare(release, "")
+    flags = ["--offline", "--locked", "--target", host, "--no-default-features",
+             "--features", "native", "--message-format=json-render-diagnostics"]
+    if release:
+        flags.append("--release")
+    report = capture("cargo", "build", *flags, "-p", "ito-lt-sys", "--example", "abi")
+    _, build = artifacts([json.loads(line) for line in report.splitlines()])
+    seed = (build / "probe/probe_seed").resolve(strict=True)
+    report = capture("cargo", "test", *flags, "--no-run", "--manifest-path", "tests/Cargo.toml",
+                     "--test", "libtorrent_peer")
+    binary, _ = contract_artifacts([json.loads(line) for line in report.splitlines()],
+                                   "libtorrent_peer")
+    return binary, seed
+
+
+def exercise(binary: Path, seed: Path, shaped: bool, directory: Path) -> None:
+    mode = "netem" if shaped else "plain"
+    with record(directory / f"{mode}.json", stage="isolation", mode=mode) as evidence:
+        verify_target()
+        if shaped:
+            evidence["stage"] = "calibration"
+            fixed = os.environ.get("ITO_NETEM_SEED") == str(SEED)
+            link = evidence["calibration"] = {"netem": NETEM, "seed": SEED if fixed else None}
+            calibrate(link)
+        evidence["stage"] = "discovery"
+        listing = capture(str(binary), "isolated_wan", "--list")
+        count = sum(line.endswith(": test") for line in listing.splitlines())
+        require(count > 0, "no isolated tracker contracts in libtorrent_peer")
+        # A separate plain run covers loss of the initial UDP connect packet.
+        # Under netem only TCP runs, so random loss cannot invalidate a BEP 15 deadline.
+        env = os.environ.copy()
+        env.pop("ITO_WAN_NETEM", None)
+        if shaped:
+            env["ITO_WAN_NETEM"] = "1"
+        env.update(ITO_LT_SEED=str(seed), ITO_ISOLATED_WAN="1")
+        evidence.update(stage="contract", listed_tests=count)
+        collect([str(binary), "isolated_wan", "--test-threads=1", "--nocapture", "--quiet"],
+                env, evidence)
+        evidence["stage"] = "postflight"
+        verify_target()
+
+
+def check(release: bool, unshaped: bool) -> None:
+    require(sys.platform == "linux", "isolated WAN requires Linux")
+    os.environ.pop("ITO_ISOLATED_WAN", None)
+    os.environ.pop("ITO_WAN_NETEM", None)
+    directory = folder(release)
+    print("WAN evidence:", directory.relative_to(ROOT), flush=True)
+    with record(directory / "run.json", stage="preflight", **environment(release, unshaped)) as run_info:
+        if unshaped:
+            docker_address()
+        else:
+            require(os.getuid() != 0, "start the shaped check as an unprivileged Linux user")
+        run_info["stage"] = "build"
+        binary, seed = binaries(release)
+        for mode in run_info["expected_modes"]:
+            print(f"Isolated WAN: {mode}", flush=True)
+            run_info["stage"] = mode
+            if unshaped:
+                exercise(binary, seed, False, directory)
+            else:
+                try:
+                    run("sudo", "-n", "--", "unshare", "--net", "--", "/bin/sh", "-eu", "-c", SETUP,
+                        "wan", os.readlink("/proc/self/ns/net"), str(os.getuid()), str(os.getgid()),
+                        mode, sys.executable, "-B", str(Path(__file__).resolve()), mode,
+                        str(binary), str(seed), str(directory))
+                except subprocess.CalledProcessError:
+                    raise ValueError(f"isolated {mode} process failed") from None
+            require((directory / f"{mode}.json").is_file(), "missing WAN evidence")
+
+
+if __name__ == "__main__":
+    require(len(sys.argv) == 5 and sys.argv[1] in ("plain", "netem"),
+            "run via ./tools/check.sh network wan")
+    require(os.getuid() != 0, "run the fixture as the original unprivileged user")
+    destination = Path(sys.argv[4]).resolve(strict=True)
+    require(destination.parent.parent == ROOT / "target/ci/wan", "unexpected evidence path")
+    exercise(Path(sys.argv[2]), Path(sys.argv[3]), sys.argv[1] == "netem", destination)

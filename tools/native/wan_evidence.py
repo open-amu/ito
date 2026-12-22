@@ -1,0 +1,111 @@
+"""Keep only bounded, typed observations. Never archive Rust or tracker output."""
+
+from contextlib import contextmanager
+from datetime import datetime, timezone
+import json
+import os
+from pathlib import Path
+import platform
+import re
+import subprocess
+import tempfile
+import time
+
+from sources import ROOT, require
+
+
+PHASES = frozenset({"download", "upload", "recheck", "first_piece", "revoke"})
+INTERRUPTIONS = frozenset({"http_cancel", "udp_retry"})
+TIMINGS = INTERRUPTIONS | {"revoke"}
+MAX_SAMPLES = 256
+MAX_OUTPUT = 256 * 1024
+# Single-threaded libtest may print progress on the same line as a sample.
+LINE = re.compile(rb"(?:\.*|test [a-zA-Z0-9_:]+ \.\.\. )ITO_WAN phase=([a-z_]{1,16}) "
+                  rb"bytes=([0-9]{1,20}) elapsed_us=([0-9]{1,20})")
+
+
+def samples(data: bytes, rows: list[dict]) -> None:
+    require(len(data) <= MAX_OUTPUT, "excessive WAN contract output")
+    for line in data.splitlines():
+        if b"ITO_WAN" not in line:
+            continue
+        match = LINE.fullmatch(line)
+        require(match is not None, "invalid WAN measurement syntax")
+        phase = match[1].decode("ascii")
+        count, elapsed = int(match[2]), int(match[3])
+        require(phase in PHASES | INTERRUPTIONS and len(rows) < MAX_SAMPLES, "unexpected WAN measurement")
+        require(count < 2**64 and 0 < elapsed < 2**64 and ((count == 0) == (phase in TIMINGS)),
+                "invalid WAN byte or time measurement")
+        if phase == "udp_retry":
+            require(elapsed >= 15_000_000, "early UDP retransmission")
+        item = {"phase": phase, "bytes": count, "elapsed_us": elapsed}
+        if phase in ("download", "upload"):
+            # Diagnostic only. Neither rehashing nor time to first piece
+            # contributes to the measured transfer rate.
+            item["mib_per_s"] = round(count * 1_000_000 / elapsed / (1024 * 1024), 6)
+        rows.append(item)
+
+
+def collect(command: list[str], env: dict, evidence: dict) -> None:
+    """Only successful tests with every phase can attest a transfer."""
+    rows = evidence["samples"] = []
+    try:
+        result = subprocess.run(command, cwd=ROOT / "tests", env=env, timeout=180,
+                                umask=0o077, stdout=subprocess.PIPE, stderr=subprocess.STDOUT)
+    except subprocess.TimeoutExpired as error:
+        evidence["stage"] = "timeout"
+        data = error.output or b""
+        samples(data[:data.rfind(b"\n") + 1], rows)
+        raise ValueError("isolated WAN contract exceeded 180 seconds") from None
+    evidence["exit_code"] = result.returncode
+    samples(result.stdout, rows)
+    require(result.returncode == 0, "isolated WAN contract failed")
+    evidence["stage"] = "measurements"
+    observed = {row["phase"] for row in rows}
+    expected = PHASES | INTERRUPTIONS if evidence.get("mode") == "plain" else PHASES
+    missing = expected - observed
+    require(not missing, "missing WAN phases: " + ", ".join(sorted(missing)))
+    require(observed == expected, "unexpected WAN phases for the current link")
+    evidence["drop_first_udp_connect"] = "udp_retry" in observed
+    for row in rows:
+        print("WAN", json.dumps(row, sort_keys=True), flush=True)
+
+
+def folder(release: bool) -> Path:
+    profile = ROOT / "target/ci/wan" / ("release" if release else "debug")
+    profile.mkdir(mode=0o700, parents=True, exist_ok=True)
+    # Never let a previous run supply a missing phase or a missing mode.
+    return Path(tempfile.mkdtemp(dir=profile, prefix="run-"))
+
+
+def environment(release: bool, unshaped: bool) -> dict:
+    image = os.environ.get("ImageVersion", "")
+    machine = platform.machine()
+    kernel = re.match(r"[0-9]+\.[0-9]+\.[0-9]+", platform.release())
+    command = "./tools/check.sh network wan" + (" --release" if release else "")
+    return {
+        "command": command + (" --unshaped" if unshaped else ""),
+        "profile": "release" if release else "debug",
+        "topology": "docker-none" if unshaped else "linux-netns-loopback",
+        "expected_modes": ["plain"] if unshaped else ["plain", "netem"],
+        "runner_image": image if re.fullmatch(r"[0-9]{8}\.[0-9]{1,5}\.[0-9]{1,5}", image) else None,
+        "machine": machine if machine in ("aarch64", "x86_64") else None,
+        "linux": kernel[0] if kernel else None,
+    }
+
+
+@contextmanager
+def record(path: Path, **fields):
+    """Publish a new file even on failure, without exception text or raw logs."""
+    start = time.monotonic_ns()
+    entry = {"schema": 1, "utc": datetime.now(timezone.utc).isoformat(),
+             "status": "failed", **fields}
+    try:
+        yield entry
+        entry.update(status="passed", stage="complete")
+    finally:
+        entry["duration_us"] = (time.monotonic_ns() - start) // 1000
+        with tempfile.NamedTemporaryFile(dir=path.parent, mode="w", delete=False) as output:
+            json.dump(entry, output, allow_nan=False, sort_keys=True, indent=2)
+            output.write("\n")
+        os.replace(output.name, path)

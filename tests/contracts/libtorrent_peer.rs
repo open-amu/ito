@@ -13,6 +13,11 @@ mod slots;
 mod swarm;
 #[path = "libtorrent_peer/transfer.rs"]
 mod transfer;
+// The isolated runner needs Linux network namespaces. Keep platform keychain
+// linkage out of the portable peer contract binary.
+#[cfg(target_os = "linux")]
+#[path = "libtorrent_peer/wan.rs"]
+mod wan;
 
 use ito_contracts::{Client, Database, Host, selection::verify_selection};
 use ito_domain::{Binding, Desired, ManifestId, RequestId, Selection, Task};

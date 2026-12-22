@@ -13,6 +13,7 @@ autotests = false
 native = ["dep:ito-libtorrent"]
 
 [dependencies]
+ito-tracker = { path = "../adapters/ito-tracker" }
 ito-credentials = { path = "../adapters/ito-credentials" }
 ito-libtorrent = { path = "../drivers/ito-libtorrent", default-features = false, features = ["native"], optional = true }
 ito-domain = { path = "../crates/ito-domain" }

@@ -89,6 +89,25 @@ jobs:
             *) exit 2 ;;
           esac
 
+      - name: Verify tracker contracts with no external route and calibrated netem
+        if: matrix.mode == 'debug' || matrix.mode == 'release'
+        id: wan
+        run: |
+          if [ "${{ matrix.mode }}" = release ]; then
+            ./tools/check.sh network wan --release
+          else
+            ./tools/check.sh network wan
+          fi
+
+      - name: Retain isolated network measurements including failed trials
+        if: always() && (steps.wan.outcome == 'success' || steps.wan.outcome == 'failure')
+        uses: actions/upload-artifact@v4
+        with:
+          name: isolated-wan-${{ matrix.mode }}-${{ github.run_attempt }}
+          path: target/ci/wan/${{ matrix.mode }}/run-*/*.json
+          if-no-files-found: error
+          retention-days: 14
+
       # Only assertions about isolation, resource ownership and transferred
       # bytes gate CI. Keep the rates in the job log for diagnosis.
       - name: Verify isolated discovery and loopback transfers

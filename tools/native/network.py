@@ -53,6 +53,10 @@ def check() -> None:
     probes = parser.add_subparsers(dest="experiment", required=True)
     discovery = probes.add_parser("discovery", allow_abbrev=False)
     discovery.add_argument("--sanitizer", choices=("address", "undefined"))
+    isolated = probes.add_parser("wan", allow_abbrev=False)
+    isolated.add_argument("--release", action="store_true")
+    isolated.add_argument("--unshaped", action="store_true",
+                          help="Only in a disposable Docker --network none --cap-add NET_ADMIN")
     for name in PEERS:
         probe = probes.add_parser(name, allow_abbrev=False)
         if name == "throughput":
@@ -60,7 +64,10 @@ def check() -> None:
                                choices=("uncapped", "upload-only", "bidirectional"),
                                help="Additional rate limits on the synthetic source only")
     args = parser.parse_args()
-    if args.experiment == "discovery":
+    if args.experiment == "wan":
+        import wan
+        wan.check(args.release, args.unshaped)
+    elif args.experiment == "discovery":
         # The DHT-on probe runs in its own process beside the DHT-off control.
         options = ["--sanitizer", args.sanitizer] if args.sanitizer else []
         run(sys.executable, "-B", str(ROOT / BRIDGE / "probe/discovery/check.py"), *options)

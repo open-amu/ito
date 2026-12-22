@@ -1,0 +1,145 @@
+"""The CI artifact is a typed per-run report, never a copy of subprocess output."""
+
+import json
+import os
+from pathlib import Path
+import subprocess
+import tempfile
+import unittest
+from unittest.mock import patch
+
+import wan
+import wan_evidence as evidence
+
+
+ROWS = [
+    b"ITO_WAN phase=first_piece bytes=16384 elapsed_us=100",
+    b"ITO_WAN phase=recheck bytes=65536 elapsed_us=20",
+    b"ITO_WAN phase=download bytes=196608 elapsed_us=187500",
+    b"ITO_WAN phase=upload bytes=262144 elapsed_us=250000",
+    b"ITO_WAN phase=revoke bytes=0 elapsed_us=123",
+]
+
+
+FAULTS = [
+    b"ITO_WAN phase=http_cancel bytes=0 elapsed_us=100",
+    b"ITO_WAN phase=udp_retry bytes=0 elapsed_us=15000100",
+]
+
+
+class EvidenceTests(unittest.TestCase):
+    def setUp(self):
+        temporary = tempfile.TemporaryDirectory()
+        self.addCleanup(temporary.cleanup)
+        self.directory = Path(temporary.name)
+
+    def test_harness_progress_may_share_lines_but_values_are_strictly_typed(self):
+        rows = []
+        data = b"test wan::sample ... " + b"\n...".join(ROWS) + b"\n" + ROWS[-1]
+        evidence.samples(data, rows)
+        self.assertEqual({row["phase"] for row in rows}, evidence.PHASES)
+        self.assertEqual(len(rows), 6)
+        for row in rows:
+            if row["phase"] in ("download", "upload"):
+                self.assertEqual(row["mib_per_s"], 1.0)
+            else:
+                self.assertNotIn("mib_per_s", row)
+
+    def test_syntax_overflow_and_count_limits_fail_instead_of_truncating(self):
+        for invalid in [
+            b"ITO_WAN phase=udp_retry bytes=0 elapsed_us=14999999",
+            b"ITO_WAN phase=http_cancel bytes=3 elapsed_us=100",
+            b"ITO_WAN phase=unknown bytes=1 elapsed_us=2",
+            b"ITO_WAN phase=download bytes=-1 elapsed_us=2",
+            b"ITO_WAN phase=download bytes=1 elapsed_us=0",
+            b"ITO_WAN phase=revoke bytes=18446744073709551616 elapsed_us=1",
+            b"ITO_WAN phase=upload bytes=1 elapsed_us=18446744073709551616",
+            ROWS[0] + b" token=unexpected",
+            b"data=" + ROWS[0],
+            *[b"ITO_WAN phase=" + p.encode() + b" bytes=0 elapsed_us=1"
+              for p in evidence.PHASES - {"revoke"}],
+        ]:
+            with self.subTest(line=invalid), self.assertRaises(ValueError):
+                evidence.samples(invalid, [])
+        evidence.samples(b"x" * evidence.MAX_OUTPUT, [])
+        with self.assertRaises(ValueError):
+            evidence.samples(b"x" * (evidence.MAX_OUTPUT + 1), [])
+        rows = []
+        evidence.samples(b"\n".join([ROWS[0]] * evidence.MAX_SAMPLES), rows)
+        with self.assertRaises(ValueError):
+            evidence.samples(ROWS[0], rows)
+
+    def test_each_phase_is_required_even_on_a_zero_exit_status(self):
+        for omitted in ROWS:
+            data = b"\n".join(line for line in ROWS if line != omitted)
+            result = subprocess.CompletedProcess([], 0, data)
+            with (self.subTest(omitted=omitted), patch.object(subprocess, "run", return_value=result),
+                  self.assertRaisesRegex(ValueError, "missing WAN phases")):
+                evidence.collect(["fixture"], {}, {})
+
+    def test_plain_link_requires_actual_fault_observations_even_when_all_transfers_pass(self):
+        for omit in FAULTS:
+            data = b"\n".join([*ROWS, *(row for row in FAULTS if row != omit)])
+            result = subprocess.CompletedProcess([], 0, data)
+            with (self.subTest(omit=omit), patch.object(subprocess, "run", return_value=result),
+                  self.assertRaisesRegex(ValueError, "missing WAN phases")):
+                evidence.collect(["fixture"], {}, {"mode": "plain"})
+        with patch.object(subprocess, "run", return_value=subprocess.CompletedProcess(
+                [], 0, b"\n".join(ROWS))), patch("builtins.print"):
+            evidence.collect(["fixture"], {}, {"mode": "netem"})
+
+    def test_success_failure_and_timeout_keep_only_whitelisted_rows(self):
+        raw = b"\n".join([b"tracker http://11.0.0.1/passkey?peer_id=test", *ROWS])
+        for status in ("success", "failed", "timeout"):
+            with (self.subTest(status=status),
+                  patch.object(subprocess, "run") as run,
+                  patch("builtins.print") as log):
+                if status == "timeout":
+                    run.side_effect = subprocess.TimeoutExpired([], 180, output=raw + b"\nITO_WAN")
+                else:
+                    run.return_value = subprocess.CompletedProcess([], int(status == "failed"), raw)
+                path = self.directory / f"{status}.json"
+                try:
+                    with evidence.record(path, stage="contract") as report:
+                        evidence.collect(["fixture"], {}, report)
+                except ValueError:
+                    self.assertNotEqual(status, "success")
+                contents = path.read_text()
+                report = json.loads(contents)
+                self.assertEqual(report["status"], "passed" if status == "success" else "failed")
+                self.assertEqual(len(report["samples"]), 5)
+                self.assertEqual(run.call_args.kwargs["umask"], 0o077)
+                self.assertIs(run.call_args.kwargs["stderr"], subprocess.STDOUT)
+                for value in ("11.0.0.1", "http://", "passkey", "peer_id"):
+                    self.assertNotIn(value, contents + str(log.call_args_list))
+
+    def test_missing_current_evidence_cannot_be_satisfied_by_the_previous_run(self):
+        with (patch.object(wan, "ROOT", self.directory),
+              patch.object(evidence, "ROOT", self.directory),
+              patch.object(wan.sys, "platform", "linux"),
+              patch.object(wan, "docker_address"),
+              patch.object(wan, "binaries", return_value=(Path("contract"), Path("seed"))),
+              patch.object(wan, "verify_target"),
+              patch.object(wan, "capture", return_value="isolated_wan: test"),
+              patch.object(subprocess, "run") as run,
+              patch("builtins.print"),
+              patch.dict(os.environ, ImageVersion="http://11.0.0.1")):
+            run.return_value = subprocess.CompletedProcess([], 0, b"\n".join(ROWS + FAULTS))
+            wan.check(False, True)
+            run.return_value = subprocess.CompletedProcess([], 0, b"")
+            with self.assertRaisesRegex(ValueError, "missing WAN phases"):
+                wan.check(False, True)
+        modes = list(self.directory.glob("target/ci/wan/debug/run-*/plain.json"))
+        self.assertEqual(len(modes), 2)
+        self.assertEqual({json.loads(path.read_text())["status"] for path in modes},
+                         {"passed", "failed"})
+        for mode in modes:
+            details = json.loads(mode.read_text())
+            if details["status"] == "passed":
+                self.assertTrue(details["drop_first_udp_connect"])
+            else:
+                self.assertNotIn("drop_first_udp_connect", details)
+            metadata = json.loads(mode.with_name("run.json").read_text())
+            self.assertEqual(metadata["status"], json.loads(mode.read_text())["status"])
+            self.assertIsNone(metadata["runner_image"])
+            self.assertEqual(metadata["command"], "./tools/check.sh network wan --unshaped")
