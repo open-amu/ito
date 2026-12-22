@@ -119,9 +119,11 @@ pub struct TrackerIdentity {
 /// A roster is bounded across all batches for a single policy.
 #[derive(PartialEq, Eq)]
 pub enum PeerAdmission {
-    /// The entire batch was accepted. This does not prove a connection.
+    /// The batch was processed. Live connections are protected, so the
+    /// retained subset may be smaller. This does not prove a connection.
     Accepted,
-    /// Nothing was changed. A fresh grant is required to reset the pool.
+    /// No slot could be reclaimed. Keep the current grant and wait for
+    /// the next scheduled discovery.
     Full,
 }
 
@@ -158,7 +160,8 @@ impl TorrentSession {
         self.handle()?.tracker_identity()
     }
 
-    /// Install one authorized batch of 1..=128 endpoints atomically.
+    /// Validate all 1..=128 endpoints before rotating the oldest idle
+    /// candidates. Live connections and in-flight handshakes take priority.
     pub fn connect_peers(
         &mut self,
         origin: PeerOrigin,

@@ -180,6 +180,8 @@ uint32_t ito_lt_torrent_listen_route(uint64_t session, uint32_t count, uint32_t 
     uint32_t upload, uint32_t protocols, ito_lt_listener listener) ITO_LT_NOEXCEPT;
 uint32_t ito_lt_torrent_inspect_route(uint64_t session, ito_lt_route* actual) ITO_LT_NOEXCEPT;
 uint32_t ito_lt_torrent_tracker_identity(uint64_t session, ito_lt_identity* actual) ITO_LT_NOEXCEPT;
+/* Validate the entire page. OK may retain only a prefix of its new
+ * endpoints if active connections cannot be evicted. */
 uint32_t ito_lt_torrent_connect_peers(uint64_t session, uint32_t origin,
     ito_lt_endpoint const* peers, uint32_t count) ITO_LT_NOEXCEPT;
 uint32_t ito_lt_tracker_peer_allowed(uint32_t address, uint32_t port) ITO_LT_NOEXCEPT;

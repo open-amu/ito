@@ -13,6 +13,8 @@ PEER_LIST = "ito_peer_list.cpp"
 OVERLAY = "ito_session_headers"
 HEADER = Path("libtorrent/aux_/session_impl.hpp")
 SESSION = UPSTREAM / "include" / HEADER
+TORRENT_HEADER = Path("libtorrent/torrent.hpp")
+TORRENT = UPSTREAM / "include" / TORRENT_HEADER
 
 RETRY = b"""\t\t// there is supposed to be a remote listen port
 \t\tint const listen_port = int(root.dict_find_int_value("p"));
@@ -70,6 +72,18 @@ def session_header(source: bytes) -> bytes:
             }""")
 
 
+def torrent_header(source: bytes) -> bytes:
+    # clear_peers disconnects even active transfers. Declare a single
+    # non-virtual operation implemented by the bridge on the network thread.
+    clear = b"void clear_peers();"
+    require(all(source.count(site) == 1 for site in (
+        clear, b"std::unique_ptr<peer_list> m_peer_list;", b"torrent_state get_peer_list_state();",
+        b"void peers_erased(std::vector<torrent_peer*> const& peers);",
+        b"void update_want_peers();")) and b"ito_forget_peer" not in source,
+        "unexpected torrent retry interface")
+    return source.replace(clear, clear + b"\n\t\tbool ito_forget_peer(tcp::endpoint const& peer);")
+
+
 def verify_copy(output: Path) -> None:
     if output.name == GENERATED:
         expected = restricted(ORIGINAL.read_bytes())
@@ -82,16 +96,20 @@ def verify_copy(output: Path) -> None:
 
 
 def verify_overlay(build: Path) -> Path:
-    """Require exactly one generated file and no symlinks or extra headers."""
+    """Require both generated files and no symlinks or extra headers."""
     root = build / OVERLAY
-    path = root
-    for part in HEADER.parts:
-        require(not path.is_symlink() and path.is_dir() and list(path.iterdir()) == [path / part],
+    for path, names in ((root, {"libtorrent"}), (root / "libtorrent", {"aux_", "torrent.hpp"}),
+                        (root / HEADER.parent, {"session_impl.hpp"})):
+        require(not path.is_symlink() and path.is_dir() and {p.name for p in path.iterdir()} == names,
                 "unexpected session overlay contents")
-        path /= part
+    path = root / HEADER
     require(not path.is_symlink() and path.is_file()
             and path.read_bytes() == session_header(SESSION.read_bytes()),
             "modified session connection view")
+    path = root / TORRENT_HEADER
+    require(not path.is_symlink() and path.is_file()
+            and path.read_bytes() == torrent_header(TORRENT.read_bytes()),
+            "modified torrent retry interface")
     return root
 
 
@@ -112,6 +130,7 @@ def generate(build: Path) -> None:
         require(not directory.is_symlink(), "unexpected session overlay link")
         directory.mkdir(exist_ok=True)
     write(root / HEADER, session_header(SESSION.read_bytes()))
+    write(root / TORRENT_HEADER, torrent_header(TORRENT.read_bytes()))
     verify_overlay(build)
 
 

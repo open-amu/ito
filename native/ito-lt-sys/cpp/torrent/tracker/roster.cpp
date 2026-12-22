@@ -15,23 +15,47 @@ bool eligible(ito_lt_endpoint peer)
     return network::public_endpoint(peer.address, peer.port);
 }
 
-uint32_t Roster::append(uint32_t origin, ito_lt_endpoint const* peers, uint32_t count)
+uint32_t Roster::origin(Endpoint const& endpoint) const
 {
-    // Repeated announcements from either authorized source charge one slot.
-    // A policy change always drops the entire roster before reassigning it.
-    if (!peers || !count || count > maximum || (!origin || origin > 32 || (origin & (origin - 1)))) return ITO_LT_INVALID;
-    auto replacement = entries_;
+    for (auto const& entry : entries_)
+        if (entry.peer == endpoint) return entry.origin;
+    return 0;
+}
+
+uint32_t Roster::append(uint32_t source, ito_lt_endpoint const* peers, uint32_t count,
+                        std::set<Endpoint> const& live)
+{
+    if (!peers || !count || count > maximum || !source || source > 32 || (source & (source - 1)))
+        return ITO_LT_INVALID;
+    std::set<Endpoint> batch;
+    std::vector<Endpoint> incoming;
     for (uint32_t i = 0; i < count; ++i) {
-        if (origin == 32 ? !local_peer(listener_, peers[i]) : !eligible(peers[i])) return ITO_LT_INVALID;
-        lt::tcp::endpoint const address(lt::address_v4(peers[i].address), uint16_t(peers[i].port));
-        // The policy replaces all candidates when narrowed. Within a
-        // grant prefer HTTPS, then HTTP, UDP, DHT and PEX deterministically.
-        auto const entry = replacement.emplace(address, origin).first;
-        auto rank = [](uint32_t bit) { return bit == 4 ? 0u : bit; };
-        if (rank(origin) < rank(entry->second)) entry->second = origin;
-        if (replacement.size() > maximum) return ITO_LT_ROSTER_FULL;
+        if (source == 32 ? !local_peer(listener_, peers[i]) : !eligible(peers[i])) return ITO_LT_INVALID;
+        Endpoint const peer(lt::address_v4(peers[i].address), uint16_t(peers[i].port));
+        if (batch.insert(peer).second && !origin(peer)) incoming.push_back(peer);
     }
-    entries_ = std::move(replacement);
+
+    // Only evict old, disconnected candidates. A repeated dead subset
+    // must not starve the new tail of a full response. Retained peers keep
+    // their strongest origin in this grant (HTTPS, HTTP, UDP, DHT, PEX).
+    auto const rank = [](uint32_t bit) { return bit == 4 ? 0u : bit; };
+    auto needed = incoming.size() + entries_.size();
+    std::vector<Entry> retained;
+    retained.reserve(std::min<std::size_t>(needed, maximum));
+    for (auto const& entry : entries_) {
+        if (needed > maximum && !live.count(entry.peer)) {
+            --needed;
+            continue;
+        }
+        auto const promote = batch.count(entry.peer) && rank(source) < rank(entry.origin);
+        retained.push_back({entry.peer, promote ? source : entry.origin});
+    }
+    if (retained.size() == maximum && incoming.size() == batch.size()) return ITO_LT_ROSTER_FULL;
+    for (auto const& peer : incoming) {
+        if (retained.size() == maximum) break;
+        retained.push_back({peer, source});
+    }
+    entries_.swap(retained);
     return ITO_LT_OK;
 }
 
@@ -39,7 +63,7 @@ lt::ip_filter Roster::addresses() const
 {
     auto result = incoming_filter(listener_);
     for (auto const& entry : entries_)
-        result.add_rule(entry.first.address(), entry.first.address(), 0);
+        result.add_rule(entry.peer.address(), entry.peer.address(), 0);
     return result;
 }
 
@@ -47,7 +71,7 @@ lt::port_filter Roster::ports() const
 {
     lt::port_filter result;
     result.add_rule(0, UINT16_MAX, lt::port_filter::blocked);
-    for (auto const& entry : entries_) result.add_rule(entry.first.port(), entry.first.port(), 0);
+    for (auto const& entry : entries_) result.add_rule(entry.peer.port(), entry.peer.port(), 0);
     return result;
 }
 
@@ -61,7 +85,7 @@ void Roster::connect(lt::torrent_handle const& handle) const
 {
     // This is the only admission site. No tracker URL or opaque peer
     // exchange data reaches libtorrent. Never generate an address cross product.
-    for (auto const& entry : entries_) handle.connect_peer(entry.first, {}, {});
+    for (auto const& entry : entries_) handle.connect_peer(entry.peer, {}, {});
 }
 
 void Roster::inspect(lt::session& backend, lt::torrent_handle const& handle,
@@ -100,14 +124,13 @@ void Roster::inspect(lt::session& backend, lt::torrent_handle const& handle,
                 continue;
             }
             if (utp) ++readback.utp_out;
-            auto const found = entries_.find(peer->remote());
-            if (found == entries_.end()) return false;
-            if (found->second == 1) ++readback.http;
-            else if (found->second == 2) ++readback.udp;
-            else if (found->second == 4) ++readback.https;
-            else if (found->second == 8) ++readback.dht;
-            else if (found->second == 16) ++readback.pex;
-            else if (found->second == 32) ++readback.multicast;
+            auto const source = origin(peer->remote());
+            if (source == 1) ++readback.http;
+            else if (source == 2) ++readback.udp;
+            else if (source == 4) ++readback.https;
+            else if (source == 8) ++readback.dht;
+            else if (source == 16) ++readback.pex;
+            else if (source == 32) ++readback.multicast;
             else return false;
         }
         readback.candidates = static_cast<uint32_t>(entries_.size());

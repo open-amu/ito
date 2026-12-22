@@ -47,8 +47,9 @@ bool decode(lt::span<char const> frame, lt::string_view& added)
 void Pex::configure(bool enabled)
 {
     std::lock_guard lock(mutex_);
-    active_ = enabled ? std::make_shared<Grant>() : nullptr;
+    active_ = enabled;
     sources_.clear();
+    cooldown_.clear();
     pending_ = {};
 }
 
@@ -60,20 +61,20 @@ void Pex::revoke() noexcept
 bool Pex::enabled() const
 {
     std::lock_guard lock(mutex_);
-    return bool(active_);
+    return active_;
 }
 
-void Pex::allow(ito_lt_endpoint const* peers, uint32_t count)
+void Pex::replace(lt::span<Endpoint const> peers)
 {
     std::lock_guard lock(mutex_);
     if (!active_) return;
-    if (!peers || !count || count > maximum) throw std::logic_error("invalid PEX source count");
-    auto next = sources_;
-    for (uint32_t i = 0; i < count; ++i) {
-        auto const peer = peers[i];
-        if (!eligible(peer)) throw std::logic_error("invalid PEX source");
-        next.try_emplace(Endpoint(lt::address_v4(peer.address), uint16_t(peer.port)));
-        if (next.size() > maximum) throw std::logic_error("unbounded PEX sources");
+    if (peers.size() > maximum) throw std::logic_error("unbounded PEX sources");
+    std::map<Endpoint, Ticket> next;
+    for (auto const& peer : peers) {
+        if (!peer.address().is_v4() || !network::public_endpoint(peer.address().to_v4().to_uint(), peer.port()))
+            throw std::logic_error("invalid PEX source");
+        auto const retained = sources_.find(peer);
+        next.emplace(peer, retained == sources_.end() ? std::make_shared<Grant>() : retained->second);
     }
     sources_.swap(next);
 }
@@ -86,17 +87,22 @@ bool Pex::authorized(Endpoint const& peer) const
 Pex::Ticket Pex::ticket(Endpoint const& peer) const
 {
     std::lock_guard lock(mutex_);
-    return sources_.count(peer) ? active_ : nullptr;
+    auto const source = sources_.find(peer);
+    return source != sources_.end() ? source->second : nullptr;
 }
 
 bool Pex::receive(Ticket const& grant, Endpoint const& from, lt::span<char const> frame,
                   Clock::time_point now)
 {
     std::lock_guard lock(mutex_);
-    if (!grant || grant != active_) return false;
     auto const sender = sources_.find(from);
-    if (sender == sources_.end() || now < sender->second) return false;
-    sender->second = now + std::chrono::minutes(1);
+    if (!grant || sender == sources_.end() || grant != sender->second) return false;
+    for (auto it = cooldown_.begin(); it != cooldown_.end();) {
+        if (now >= it->second) it = cooldown_.erase(it);
+        else ++it;
+    }
+    if (cooldown_.size() == maximum
+        || !cooldown_.emplace(from, now + std::chrono::minutes(1)).second) return false;
     lt::string_view added;
     if (!decode(frame, added)) return false;
     auto next = pending_;

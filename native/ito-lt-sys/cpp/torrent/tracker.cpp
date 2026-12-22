@@ -92,14 +92,10 @@ uint32_t Owner::connect_peers(uint32_t origin, ito_lt_endpoint const* peers, uin
     auto const allowed = tracker_identity(identity);
     if (allowed != ITO_LT_OK) return allowed;
     auto& roster = transport_.roster();
-    auto next = roster;
-    auto const merged = next.append(origin, peers, count);
+    auto const merged = roster.update(*backend_, source_.handle(), *transport_.pex(), origin, peers, count);
     if (merged != ITO_LT_OK) return merged;
-    next.install(*backend_);
-    roster = std::move(next);
     ito_lt_route observed{};
     if (inspect_route(observed) != ITO_LT_OK) return ITO_LT_FAILED;
-    transport_.pex()->allow(peers, count);
     roster.connect(source_.handle());
     return ITO_LT_OK;
 }

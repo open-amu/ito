@@ -23,7 +23,7 @@ public:
 
     void configure(bool enabled);
     void revoke() noexcept;
-    void allow(ito_lt_endpoint const* peers, uint32_t count);
+    void replace(lt::span<Endpoint const> peers);
     bool enabled() const;
     bool authorized(Endpoint const& peer) const;
     Ticket ticket(Endpoint const& peer) const;
@@ -33,8 +33,11 @@ public:
 
 private:
     mutable std::mutex mutex_;
-    Ticket active_;
-    std::map<Endpoint, Clock::time_point> sources_;
+    bool active_ = false;
+    std::map<Endpoint, Ticket> sources_;
+    // At most one roster of endpoints may publish per minute. Keep
+    // the cooldown even across eviction. Revocation clears both tables.
+    std::map<Endpoint, Clock::time_point> cooldown_;
     ito_pex_page pending_{};
 };
 }

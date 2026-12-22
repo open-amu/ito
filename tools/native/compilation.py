@@ -97,7 +97,7 @@ def audit(build: Path, sanitizer: str, messages: list[dict]) -> None:
         "cpp/abi.cpp", "cpp/session.cpp", "cpp/session/network.cpp",
         "cpp/torrent/api.cpp", "cpp/torrent/readback.cpp",
         "cpp/torrent/tracker.cpp", "cpp/torrent/tracker/api.cpp", "cpp/torrent/tracker/roster.cpp",
-        "cpp/torrent/tracker/pex.cpp", "cpp/torrent/tracker/pex_api.cpp",
+        "cpp/torrent/tracker/rotation.cpp", "cpp/torrent/tracker/pex.cpp", "cpp/torrent/tracker/pex_api.cpp",
         "cpp/torrent/swarm.cpp", "cpp/torrent/transport.cpp", "cpp/torrent/withdrawal.cpp",
         "tests/native/transport.cpp",
         "cpp/disk/disk.cpp", "cpp/disk/interface.cpp", "cpp/disk/jobs.cpp", "cpp/disk/transfer.cpp",

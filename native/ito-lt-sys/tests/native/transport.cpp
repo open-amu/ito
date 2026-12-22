@@ -4,6 +4,7 @@
 #include "transport/drift.hpp"
 #include "transport/withdrawal.hpp"
 #include "transport/trackers.hpp"
+#include "transport/rotation.hpp"
 #include "transport/pex.hpp"
 #include "transport/proxy.hpp"
 #include "transport/listener.hpp"
@@ -93,8 +94,11 @@ try {
     contract::torrent::reject_physical_drift();
     contract::torrent::tracker_contract();
     contract::torrent::roster_limits();
+    contract::torrent::rotation::only_idle_entries_rotate_and_a_large_offer_retains_a_prefix();
+    contract::torrent::rotation::evicted_pair_leaves_the_retry_cache_even_when_both_filters_still_match();
     contract::torrent::exchange::grants();
     contract::torrent::exchange::limits();
+    contract::torrent::exchange::rotating_publishers_cannot_reset_the_one_minute_budget();
     contract::torrent::exchange::abi();
     contract::proxy_test::tcp_only();
     contract::listener_test::run();

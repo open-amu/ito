@@ -4,16 +4,25 @@
 
 #include "ingress.hpp"
 #include <libtorrent/session.hpp>
-#include <map>
+#include <set>
+#include <vector>
 
 namespace ito::native::torrent::tracker {
 constexpr uint32_t maximum = 128;
 
 bool eligible(ito_lt_endpoint peer);
+class Pex;
 
 class Roster {
+    using Endpoint = lt::tcp::endpoint;
+    struct Entry {
+        Endpoint peer;
+        uint32_t origin;
+    };
     ito_lt_listener listener_{};
-    std::map<lt::tcp::endpoint, uint32_t> entries_;
+    // One grant owns at most 128 entries, in admission order. Withdrawal
+    // clears even dormant retries. Repeat offers cannot move an entry ahead.
+    std::vector<Entry> entries_;
     lt::ip_filter addresses() const;
     lt::port_filter ports() const;
 
@@ -22,7 +31,11 @@ public:
     void clear() { entries_.clear(); listener_ = {}; }
     void listen(ito_lt_listener grant) { listener_ = grant; }
     ito_lt_listener listener() const { return listener_; }
-    uint32_t append(uint32_t origin, ito_lt_endpoint const* peers, uint32_t count);
+    uint32_t origin(Endpoint const& endpoint) const;
+    uint32_t append(uint32_t source, ito_lt_endpoint const* peers, uint32_t count,
+                    std::set<Endpoint> const& live = {});
+    uint32_t update(lt::session& backend, lt::torrent_handle const& handle, Pex& pex,
+                    uint32_t source, ito_lt_endpoint const* peers, uint32_t count);
     void install(lt::session& backend) const;
     void connect(lt::torrent_handle const& handle) const;
     void inspect(lt::session& backend, lt::torrent_handle const& handle,

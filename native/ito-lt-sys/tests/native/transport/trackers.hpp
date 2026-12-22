@@ -47,7 +47,7 @@ inline void roster_limits()
     verify(roster.append(1, entries, maximum) == ITO_LT_OK
            && roster.append(2, entries, maximum) == ITO_LT_OK, "roster boundary or duplicate");
     entries[0].address = 0x0c000001;
-    verify(roster.append(2, entries, 1) == ITO_LT_ROSTER_FULL, "pool overflow");
+    verify(roster.append(2, entries, 1) == ITO_LT_OK, "full roster refused a new inactive replacement");
     roster.clear();
     verify(roster.empty() && roster.append(2, entries, 1) == ITO_LT_OK, "stale grant");
     for (auto port : {0u, 1u, 1023u, 65536u, UINT32_MAX})
