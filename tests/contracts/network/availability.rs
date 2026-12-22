@@ -47,4 +47,35 @@ fn a_cooldown_rearms_the_host_without_reissuing_the_same_closure() {
     assert_eq!(sample(&worker, &denied, binding, public), Ok(Ready(closed)));
     assert_eq!(NetworkHold::Selection.retry_after(), None);
     assert_eq!(NetworkHold::Shutdown.retry_after(), None);
+    for hold in [NetworkHold::Control, NetworkHold::Unavailable] {
+        assert_eq!(hold.retry_after(), Some(Duration::from_secs(30)));
+    }
+}
+
+#[test]
+fn failed_listener_cleanup_disables_timers_but_cannot_prove_withdrawal() {
+    let db = Database::temporary();
+    let host = db.create();
+    let binding = bind(&host);
+    let driver = Driver::new(&host);
+    let worker = host.network().with_drivers(&driver);
+    let policy = configure(&host, tcp(4));
+    let turn = || sample(&worker, &policy, binding, context(SourcePrivacy::Public));
+    let hold = NetworkHold::ListenerCleanupFailed;
+    driver.hold.set(Some(hold));
+    assert_eq!(hold.retry_after(), None);
+
+    driver.respond(|_| NetworkInspection::Pending);
+    assert_eq!(turn(), Ok(Pending(NetworkSettings::CLOSED)));
+    driver.respond(|a| NetworkInspection::Observed(driver::observed(a)));
+    for _ in 0..2 {
+        assert_eq!(turn(), Ok(Deferred(hold)));
+    }
+    assert_eq!(driver.actions().len(), 1);
+    assert_eq!(driver.actions()[0].settings(), NetworkSettings::CLOSED);
+
+    driver.respond(|_| NetworkInspection::Inconsistent);
+    assert_eq!(turn(), Err(WorkerError::UnmatchedReply));
+    assert_eq!(driver.inhibitions(), [binding]);
+    assert_eq!(driver.actions().len(), 1);
 }

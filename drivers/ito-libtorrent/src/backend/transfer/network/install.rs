@@ -31,11 +31,13 @@ impl<W: ManagedWrite> Live<W> {
     }
 
     pub(super) fn transport_hold(&mut self) -> Option<NetworkHold> {
+        // A failed renewal can start a cooldown and leave cleanup unconfirmed.
+        // Expiry cannot reopen a listener whose retirement is irreversible.
+        if self.ingress.inhibited() {
+            return Some(NetworkHold::ListenerCleanupFailed);
+        }
         if let Some(delay) = self.cooldown.remaining(Instant::now()) {
             return Some(NetworkHold::Cooldown(delay));
-        }
-        if self.ingress.inhibited() {
-            return Some(NetworkHold::Unavailable);
         }
         match self.native.paused() {
             Ok(false) => None,

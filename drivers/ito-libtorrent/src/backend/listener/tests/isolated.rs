@@ -146,6 +146,7 @@ fn isolated_lan_mapping_is_confirmed_before_announcement_and_deleted_after_a_top
 
     assert_eq!(owner.discover([43; 20]), Err(DriverError::Unauthorized));
     assert!(!owner.is_closed());
+    assert!(!owner.inhibited());
     assert_eq!(
         owner.activate(
             &cfg,
@@ -162,6 +163,7 @@ fn isolated_lan_mapping_is_confirmed_before_announcement_and_deleted_after_a_top
     for (protocol, internal) in [(2, tcp.port()), (1, udp)] {
         assignment(&router, protocol, internal, 0, || {
             assert_eq!(owner.revoke(Instant::now()), Err(DriverError::Pending));
+            assert!(!owner.inhibited());
         });
     }
     until(|| match owner.revoke(Instant::now()) {
@@ -170,6 +172,7 @@ fn isolated_lan_mapping_is_confirmed_before_announcement_and_deleted_after_a_top
         _ => panic!("unconfirmed cleanup"),
     });
     assert!(owner.is_closed());
+    assert!(!owner.inhibited());
     assert_eq!(owner.revoke(Instant::now()), Ok(()));
     println!("ITO_LAN mapping=passed");
 }

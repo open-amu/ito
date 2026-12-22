@@ -15,6 +15,10 @@ pub enum NetworkHold {
     Control,
     /// This owner is retiring. Only a replacement can open a new route.
     Shutdown,
+    /// Local listener cleanup failed or the gateway did not confirm deletion.
+    /// Retire this binding. Before reusing its port, verify any old mapping
+    /// was removed or wait for its lease to expire.
+    ListenerCleanupFailed,
     /// No reliable owner observation. Inspect driver health before retrying.
     Unavailable,
 }
@@ -26,7 +30,7 @@ impl NetworkHold {
         match self {
             Self::Cooldown(remaining) => Some(remaining),
             Self::Control | Self::Unavailable => Some(Duration::from_secs(30)),
-            Self::Selection | Self::Shutdown => None,
+            Self::Selection | Self::Shutdown | Self::ListenerCleanupFailed => None,
         }
     }
 }

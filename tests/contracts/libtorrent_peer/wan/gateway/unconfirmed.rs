@@ -2,7 +2,10 @@
 //! nor allow the host to publish a clean shutdown.
 
 use super::*;
-use ito_ports::{checkpoint::CheckpointDriver, shutdown::ShutdownDriver, store::StoreFailure};
+use ito_ports::{
+    checkpoint::CheckpointDriver, network::NetworkHold, shutdown::ShutdownDriver,
+    store::StoreFailure,
+};
 
 #[test]
 fn isolated_wan_unconfirmed_deletion_blocks_grants_without_trapping_pause_or_removal() {
@@ -29,7 +32,9 @@ fn isolated_wan_unconfirmed_deletion_blocks_grants_without_trapping_pause_or_rem
             if pause {
                 let paused = t.motion(t.client.pause(3, id, t.task().control_version()), true);
                 let resumed = t.motion(t.client.resume(4, id, paused.control_version()), false);
-                assert!(t.driver.network_hold(t.binding).is_some());
+                let hold = t.driver.network_hold(t.binding).expect("hold");
+                assert_eq!(hold.retry_after(), None);
+                assert_eq!(hold, NetworkHold::ListenerCleanupFailed);
                 assert!(matches!(
                     t.driver.inspect_network(&action),
                     NetworkInspection::Inconsistent
@@ -38,6 +43,7 @@ fn isolated_wan_unconfirmed_deletion_blocks_grants_without_trapping_pause_or_rem
                     t.driver.start_transfer(&resumed),
                     Err(DriverError::Unauthorized)
                 );
+                assert_eq!(t.driver.network_hold(t.binding), Some(hold));
             }
             let remove = t.client.remove(99, id, t.task().control_version());
             t.host.service.submit(remove).expect("remove");
