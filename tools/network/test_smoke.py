@@ -28,6 +28,21 @@ def report(**fields):
 
 
 class Measurements(unittest.TestCase):
+    def test_https_partial_download_preserves_the_method_and_verified_byte_count(self):
+        data = report(discovery="https_tracker", first_piece_ms=6734,
+                      segments=[[8024, 262144], [202160, 3932160]], peak_connections=1,
+                      traffic_bytes=4601957, exit_reason="time_limit", failure_stage="transfer",
+                      digest_verified=False)
+        self.assertEqual((data["discovery"], data["valid_bytes"]), ("https_tracker", 4194304))
+        self.assertFalse(data["digest_verified"])
+
+    def test_tracker_connection_timeout_and_failed_reply_are_discovery_only(self):
+        for reason in ("connect_timeout", "response_failed"):
+            outcome = dict(EMPTY, discovery="https_tracker", exit_reason=reason)
+            self.assertEqual(report(**outcome)["exit_reason"], reason)
+            with self.assertRaises(ValueError):
+                report(**dict(outcome, failure_stage="transfer"))
+
     def test_first_delivery_and_rates_are_derived_only_from_accepted_segments(self):
         for method in smoke.DISCOVERY[1:]:
             data = report(discovery=method, first_piece_ms=100, segments=[[100, 0], [250, 4000], [327, 1000]])

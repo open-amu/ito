@@ -26,11 +26,13 @@ import time
 ROOT = Path(__file__).resolve().parents[2] / "target/network-smoke"
 MAX_REPORT = 8192
 MAX_SEGMENTS = 360
-DISCOVERY = ("none", "http_tracker", "udp_tracker", "http_and_udp")
+DISCOVERY = ("none", "http_tracker", "https_tracker", "udp_tracker", "http_and_udp")
 STAGES = {
     "complete": (None,),
     "no_seed": ("discovery", "transfer"),
     "unreachable": ("discovery", "transfer"),
+    "connect_timeout": ("discovery",),
+    "response_failed": ("discovery",),
     "rate_limited": ("discovery", "transfer"),
     "policy_denied": ("authorization", "discovery", "transfer"),
     "time_limit": ("discovery", "transfer", "verification"),
