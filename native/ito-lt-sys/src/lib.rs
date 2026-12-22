@@ -7,6 +7,7 @@ mod abi;
 mod admission;
 mod alert;
 mod bencode;
+mod discovery;
 mod error;
 mod ffi;
 mod session;
@@ -18,6 +19,10 @@ pub use admission::{
 };
 pub use alert::{AlertPage, NativeAlert};
 pub use bencode::{Bencode, BencodeError};
+pub use discovery::{
+    DiscoveryReply, DiscoverySession, DiscoveryStatus, MAX_DHT_BOOTSTRAP, MAX_DHT_PEERS,
+    MAX_DHT_TOPICS,
+};
 pub use error::NativeError;
 pub use session::NativeSession;
 pub use torrent::{

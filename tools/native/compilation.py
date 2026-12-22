@@ -4,13 +4,14 @@ import json
 import shlex
 from pathlib import Path
 
+import dht_source
 import peer_source
 import provenance
 from linkage import check_session_plugins, inspect
 from sources import BRIDGE, CACHE, ROOT, load, require
 
 REQUIRED = {
-    "-DTORRENT_NO_DEPRECATE", "-DTORRENT_DISABLE_DHT",
+    "-DTORRENT_NO_DEPRECATE",
     "-DTORRENT_DISABLE_MUTABLE_TORRENTS",
     "-DTORRENT_USE_I2P=0", "-fexceptions",
 }
@@ -53,7 +54,7 @@ def public_abi(command: str, headers: Path) -> tuple[str, ...]:
 
 
 def check_flags(command: str, boost: Path, sanitizer: str, *, cpp: bool,
-                owned: bool = False, discovery: bool = False) -> None:
+                owned: bool = False) -> None:
     flags = shlex.split(command)
     require(("-Werror" in flags) == owned, "warnings-as-errors must be scoped to Ito targets")
     if owned:
@@ -70,15 +71,13 @@ def check_flags(command: str, boost: Path, sanitizer: str, *, cpp: bool,
                       and flag[2:].split("=", 1)[0] in CHECKS]
         expected_checks = [f"-D{name}=1" for name in CHECKS] if sanitizer else []
         require(sorted(configured) == sorted(expected_checks), "incorrect upstream checks")
-        # Only the stand-alone discovery experiment may build DHT. Check
-        # every definition and undefinition, including later overrides.
-        dht = [arg for arg in flags if arg[:2] in {"-D", "-U"}
-               and arg[2:].split("=", 1)[0] == "TORRENT_DISABLE_DHT"]
-        require(not {"-D", "-U"}.intersection(flags) and
-                dht == ([] if discovery else ["-DTORRENT_DISABLE_DHT"]),
+        # Discovery and transfer share one DHT-capable ABI. A definition
+        # with value zero still disables declarations under #ifndef.
+        require(not {"-D", "-U"}.intersection(flags)
+                and not any(arg[:2] in {"-D", "-U"} and arg[2:].split("=", 1)[0]
+                            == "TORRENT_DISABLE_DHT" for arg in flags),
                 "unexpected DHT configuration")
-        required = REQUIRED - {"-DTORRENT_DISABLE_DHT"} if discovery else REQUIRED
-        require(required.issubset(flags) and not FORBIDDEN.intersection(
+        require(REQUIRED.issubset(flags) and not FORBIDDEN.intersection(
             flag.split("=", 1)[0] for flag in flags), "unexpected libtorrent features")
         includes = [Path(arg).resolve() for key, arg in zip(flags, flags[1:]) if key == "-isystem"]
         require(boost in includes, "missing pinned Boost include directory")
@@ -87,6 +86,8 @@ def check_flags(command: str, boost: Path, sanitizer: str, *, cpp: bool,
 def audit(build: Path, sanitizer: str, messages: list[dict]) -> None:
     commands = json.loads((build / "compile_commands.json").read_text(encoding="utf-8"))
     expected = {
+        "cpp/discovery/api.cpp", "cpp/discovery/session.cpp", "cpp/discovery/operations.cpp",
+        dht_source.GUARDED, dht_source.SOCKETS,
         "cpp/abi.cpp", "cpp/session.cpp", "cpp/session/network.cpp",
         "cpp/torrent/api.cpp", "cpp/torrent/readback.cpp",
         "cpp/torrent/tracker.cpp", "cpp/torrent/tracker/api.cpp", "cpp/torrent/tracker/roster.cpp",
@@ -109,7 +110,11 @@ def audit(build: Path, sanitizer: str, messages: list[dict]) -> None:
     for entry in commands:
         path = Path(entry["file"]).resolve()
         require(path != peer_source.ORIGINAL, "unmarked peer disk reads")
-        if path == build / peer_source.GENERATED:
+        require(path not in dht_source.ORIGINALS.values(), "unguarded discovery implementation")
+        if path.parent == build and path.name in dht_source.ORIGINALS:
+            dht_source.verify_copy(path)
+            source = Path(path.name)
+        elif path == build / peer_source.GENERATED:
             peer_source.verify_copy(path, peer_source.ORIGINAL.read_bytes())
             source = Path(peer_source.GENERATED)
         else:

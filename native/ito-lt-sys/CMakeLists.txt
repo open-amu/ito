@@ -19,14 +19,14 @@ set(ITO_BOOST_ROOT "${CMAKE_CURRENT_SOURCE_DIR}/../../target/native-src/${ITO_BO
 foreach(package IN ITEMS OpenSSL GnuTLS LibGcrypt)
     set(CMAKE_DISABLE_FIND_PACKAGE_${package} ON)
 endforeach()
-foreach(feature IN ITEMS BUILD_SHARED_LIBS static_runtime deprecated-functions dht i2p
+foreach(feature IN ITEMS BUILD_SHARED_LIBS static_runtime deprecated-functions i2p
         gnutls mutable-torrents python-bindings
         python-egg-info python-install-system-dir build_tests build_examples build_tools)
     set(${feature} OFF CACHE BOOL "Ito native configuration" FORCE)
 endforeach()
 # Logging affects the C++ interface. Sessions choose diagnostic categories via
 # alert_mask, so collecting extra evidence never requires a different binary.
-foreach(feature IN ITEMS exceptions extensions streaming logging encryption)
+foreach(feature IN ITEMS exceptions extensions streaming logging encryption dht)
     set(${feature} ON CACHE BOOL "Ito native configuration" FORCE)
 endforeach()
 
@@ -47,11 +47,13 @@ set(invariant-checks ${checks} CACHE STRING "Check invariants in sanitized build
 
 add_subdirectory(vendor/libtorrent EXCLUDE_FROM_ALL)
 include(cmake/PeerRead.cmake)
+include(cmake/Discovery.cmake)
 get_target_property(upstream_version torrent-rasterbar VERSION)
 if(NOT "v${upstream_version}" STREQUAL tag)
     message(FATAL_ERROR "libtorrent headers do not match sources.lock")
 endif()
 add_library(ito_lt STATIC cpp/abi.cpp cpp/session.cpp cpp/session/network.cpp
+    cpp/discovery/api.cpp cpp/discovery/session.cpp cpp/discovery/operations.cpp
     cpp/torrent/api.cpp cpp/torrent/readback.cpp
     cpp/torrent/swarm.cpp cpp/torrent/transport.cpp cpp/torrent/withdrawal.cpp
     cpp/torrent/tracker.cpp cpp/torrent/tracker/api.cpp cpp/torrent/tracker/roster.cpp

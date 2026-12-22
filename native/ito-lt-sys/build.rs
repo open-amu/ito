@@ -52,6 +52,7 @@ fn main() -> Result<(), Box<dyn Error>> {
         "../../tools/native/verify.py",
         "../../tools/native/sources.py",
         "../../tools/native/peer_source.py",
+        "../../tools/native/dht_source.py",
         "../../tools/native/boost.py",
         "../../target/native-src",
     ] {

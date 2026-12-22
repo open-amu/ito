@@ -25,3 +25,7 @@ dbg_macro = "deny"
 todo = "deny"
 unimplemented = "deny"
 unwrap_used = "deny"
+
+[[example]]
+name = "discovery"
+required-features = ["native"]

@@ -89,7 +89,7 @@ def check_session_plugins(imports: str) -> None:
 def check_linkage(platform: str, libraries: str, symbols: str,
                   sanitizer: Optional[str] = None, *, peer: bool = False,
                   managed: bool = False, managed_peer: bool = False,
-                  benchmark: bool = False, disk: bool = False) -> set[str]:
+                  benchmark: bool = False, disk: bool = False, discovery: bool = False) -> set[str]:
     """Return the verified direct dependencies, or fail on a mismatched build."""
     functions = definitions(symbols)
     if platform == "darwin":
@@ -138,8 +138,15 @@ def check_linkage(platform: str, libraries: str, symbols: str,
     # Count the two version symbols, avoiding constructor aliases.
     if functions[bridge] != 1 or functions["libtorrent::version()"] != 1:
         raise ValueError("duplicate static bridge or libtorrent implementation")
-    if any(name.startswith("libtorrent::dht::dht_tracker::") for name in functions):
-        raise ValueError("DHT implementation in the managed image")
+    # Do not count compiler-generated cold fragments as separate senders.
+    senders = sum(count for name, count in functions.items()
+                  if name.startswith("libtorrent::dht::dht_tracker::send_packet(")
+                  and name.endswith(")"))
+    if session and senders != 1:
+        raise ValueError("expected one DHT sender in the shared libtorrent implementation")
+    if discovery:
+        api = {prefix + "ito_lt_dht_" + method for method in
+               ("open", "close", "inspect", "query", "poll")}
     if disk:
         for method in ("Jobs::submit", "Interface::upload"):
             if not any(name.startswith(f"ito::native::disk::{method}(") for name in functions):

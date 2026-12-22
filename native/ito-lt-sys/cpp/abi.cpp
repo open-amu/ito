@@ -4,7 +4,7 @@
 #include <cstddef>
 
 static_assert(TORRENT_ABI_VERSION == 3, "unexpected libtorrent ABI");
-#if defined(TORRENT_DISABLE_ENCRYPTION) || !defined(TORRENT_DISABLE_DHT) \
+#if defined(TORRENT_DISABLE_ENCRYPTION) || defined(TORRENT_DISABLE_DHT) \
     || defined(TORRENT_DISABLE_LOGGING) \
     || defined(TORRENT_USE_OPENSSL) || defined(TORRENT_USE_GNUTLS) \
     || defined(TORRENT_USE_LIBCRYPTO) || defined(TORRENT_USE_LIBGCRYPT)

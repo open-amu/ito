@@ -23,6 +23,9 @@ class WanTests(unittest.TestCase):
         temporary = tempfile.TemporaryDirectory()
         self.addCleanup(temporary.cleanup)
         self.directory = Path(temporary.name)
+        patcher = patch.object(wan.dht_check, "exercise")
+        self.addCleanup(patcher.stop)
+        self.discovery = patcher.start()
 
     def test_only_loopback_and_the_kernel_reject_route_are_allowed(self):
         for table in ("", NO_DEFAULT + LOCAL + NO_DEFAULT):
@@ -57,7 +60,7 @@ class WanTests(unittest.TestCase):
               patch.object(wan_isolation.socket, "if_nametoindex") as index):
             wan_isolation.docker_address()
         preflight.assert_called_once()
-        verify.assert_called_once()
+        verify.assert_called_once_with("11.0.0.1")
         socket.return_value.__enter__.return_value.bind.assert_called_once_with(("11.0.0.1", 0))
         index.assert_not_called()
 
@@ -66,14 +69,14 @@ class WanTests(unittest.TestCase):
               patch.object(wan, "capture") as listing,
               patch.object(wan.subprocess, "run") as run,
               self.assertRaises(ValueError)):
-            wan.exercise(Path("test"), Path("seed"), False, self.directory)
+            wan.exercise(Path("test"), Path("seed"), Path("dht"), False, self.directory)
         listing.assert_not_called()
         run.assert_not_called()
         with (patch.object(wan, "verify_target"),
               patch.object(wan, "capture", return_value="0 tests, 0 benchmarks"),
               patch.object(wan.subprocess, "run") as run,
               self.assertRaises(ValueError)):
-            wan.exercise(Path("test"), Path("seed"), False, self.directory)
+            wan.exercise(Path("test"), Path("seed"), Path("dht"), False, self.directory)
         run.assert_not_called()
 
     def test_the_test_process_sees_only_the_current_modes_flags_and_fixture(self):
@@ -84,7 +87,7 @@ class WanTests(unittest.TestCase):
                   patch.object(wan, "calibrate") as probe,
                   patch.object(wan, "capture", return_value="tracker::isolated_wan: test") as listing,
                   patch.object(wan, "collect") as run):
-                wan.exercise(Path("test"), Path("seed"), shaped, self.directory)
+                wan.exercise(Path("test"), Path("seed"), Path("dht"), shaped, self.directory)
                 listing.assert_called_once_with("test", "isolated_wan", "--list")
                 self.assertEqual(run.call_args.args[0][0:2], ["test", "isolated_wan"])
                 env = run.call_args.args[1]
@@ -124,9 +127,10 @@ class WanTests(unittest.TestCase):
             for release in (True, False):
                 with (patch.object(wan, "prepare", return_value="host") as prepare,
                       patch.object(wan, "capture", return_value="{}") as cargo,
+                      patch.object(wan.dht_check, "executable", return_value=build / "dht"),
                       patch.object(wan, "contract_artifacts", return_value=(build / "peer", build)),
                       patch.object(wan, "artifacts", return_value=(build / "abi", build))):
-                    self.assertEqual(wan.binaries(release), (build / "peer", seed.resolve()))
+                    self.assertEqual(wan.binaries(release), (build / "peer", seed.resolve(), build / "dht"))
                     prepare.assert_called_once_with(release, "")
                     for command in cargo.call_args_list:
                         self.assertEqual("--release" in command.args, release)

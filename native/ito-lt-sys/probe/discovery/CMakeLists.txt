@@ -1,5 +1,5 @@
-# Deliberately independent. DHT changes the libtorrent ABI and cannot be
-# linked with the E4 archive, its consumers or the managed bridge.
+# The unguarded control and the loopback-only guards are separate
+# experiments. Never link them into a managed session.
 cmake_minimum_required(VERSION 3.20)
 project(ito_discovery LANGUAGES C CXX)
 set(CMAKE_CXX_STANDARD 17)

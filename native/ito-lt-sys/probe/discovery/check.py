@@ -37,7 +37,7 @@ def audit(build: Path, sanitizer: str) -> None:
         source = Path(entry["file"]).resolve()
         flags = shlex.split(entry["command"])
         owned = source == HERE / "discovery.cpp"
-        check_flags(entry["command"], boost, sanitizer, cpp=True, owned=owned, discovery=True)
+        check_flags(entry["command"], boost, sanitizer, cpp=True, owned=owned)
         target = Path(flags[flags.index("-o") + 1]).parts
         name = target[target.index("CMakeFiles") + 1].removesuffix(".dir")
         if name != "torrent-rasterbar":

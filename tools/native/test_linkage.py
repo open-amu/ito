@@ -12,6 +12,7 @@ MAC_SYMBOLS = """0000000100005000 T _ito_lt_abi_version
 0000000100005040 T _ito_lt_session_post_stats
 0000000100005050 T _ito_lt_session_poll
 0000000100005060 T _ito_lt_session_close
+0000000000125500 T libtorrent::dht::dht_tracker::send_packet(...)
 """
 ELF_SYMBOLS = """0000000000125000 t ito_lt_abi_version
 0000000000125010 T libtorrent::version()
@@ -20,6 +21,7 @@ ELF_SYMBOLS = """0000000000125000 t ito_lt_abi_version
 0000000000125040 T ito_lt_session_post_stats
 0000000000125050 T ito_lt_session_poll
 0000000000125060 T ito_lt_session_close
+0000000000125500 T libtorrent::dht::dht_tracker::send_packet(...)
 """
 
 
@@ -86,12 +88,14 @@ class LinkageTests(unittest.TestCase):
                         ValueError, "duplicate"):
                     check_linkage(platform, runtime, symbols + duplicate + "\n")
 
-    def test_an_embedded_discovery_engine_is_rejected_in_the_managed_image(self):
-        dht = "0000000000125500 T libtorrent::dht::dht_tracker::send_packet(...)\n"
-        with self.assertRaisesRegex(ValueError, "DHT"):
-            check_linkage("linux", linux(), ELF_SYMBOLS + dht)
+    def test_every_managed_session_image_has_exactly_one_dht_sender(self):
+        sender = "0000000000125500 T libtorrent::dht::dht_tracker::send_packet(...)\n"
+        for image in (ELF_SYMBOLS + sender, ELF_SYMBOLS.replace(sender, "")):
+            with self.assertRaisesRegex(ValueError, "DHT"):
+                check_linkage("linux", linux(), image)
+        check_linkage("linux", linux(), ELF_SYMBOLS + sender.replace(")", ") [clone .cold]"))
         session = "0000000000125020 t libtorrent::session::session()\n"
-        check_linkage("linux", linux(), session + dht, peer=True)
+        check_linkage("linux", linux(), session + sender, peer=True)
 
     def test_managed_contract_requires_every_disk_and_control_symbol(self):
         for platform, libraries, symbols, prefix in (

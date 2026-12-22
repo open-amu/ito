@@ -20,9 +20,9 @@ constexpr uint64_t next_generation(uint64_t previous) noexcept
     return previous == (UINT64_MAX >> slot_bits) ? 0 : previous + 1;
 }
 
-// Separate tables must never accept one another's handles. Allocate odd
-// generations to stats sessions and even generations to managed torrents.
-enum class SessionKind { stats, torrent };
+// Each table draws from a disjoint residue class so even a currently
+// live token cannot be replayed across session roles.
+enum class SessionKind : uint64_t { stats = 1, torrent = 2, discovery = 0 };
 
 // The bridge owns one table per kind. No queue of competing users accumulates:
 // callers retry BUSY, while one closer can wait for one admitted operation.
@@ -48,13 +48,13 @@ class Slots {
 
 public:
     template <class... Args>
-    uint32_t open(uint32_t limit, uint64_t& handle, Args&&... args)
+    uint32_t open(uint32_t argument, uint64_t& handle, Args&&... args)
     {
         std::unique_lock lock(mutex_);
         for (std::size_t index = 0; index < slots_.size(); ++index) {
             auto& slot = slots_[index];
             auto generation = next_generation(slot.generation);
-            if (generation && (generation % 2 == 0) != (Kind == SessionKind::torrent))
+            while (generation && generation % 3 != static_cast<uint64_t>(Kind))
                 generation = next_generation(generation);
             if (slot.phase != Phase::free || generation == 0) continue;
 
@@ -62,7 +62,7 @@ public:
             lock.unlock();
             std::unique_ptr<Session> owner;
             try {
-                owner = std::make_unique<Session>(limit, std::forward<Args>(args)...);
+                owner = std::make_unique<Session>(argument, std::forward<Args>(args)...);
             } catch (...) {
                 lock.lock();
                 slot.phase = Phase::free;
