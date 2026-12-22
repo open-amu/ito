@@ -7,10 +7,7 @@ use core::fmt;
 
 impl SourceKind {
     pub(super) fn accepts(self, tier: u16) -> bool {
-        match self {
-            Self::Tracker => usize::from(tier) < MAX_SOURCES,
-            Self::WebSeed | Self::HttpSeed | Self::ExplicitPeer => tier == 0,
-        }
+        endpoint::v1::tier(self, tier)
     }
 }
 
@@ -108,7 +105,7 @@ impl SourceList {
         let supplied = self.supplied.checked_add(1).ok_or(SourceError::Limit)?;
         let Some(value) = core::str::from_utf8(value)
             .ok()
-            .filter(|url| endpoint::valid(kind, url))
+            .filter(|url| kind.accepts_endpoint(url))
         else {
             if !optional {
                 return Err(SourceError::Invalid);

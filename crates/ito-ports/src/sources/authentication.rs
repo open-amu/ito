@@ -38,7 +38,7 @@ impl SourceContext {
         feed(&self.tag);
     }
 
-    /// Reproduce the segment of the admission tag for one decoded slot.
+    /// Reproduce a v1 tag segment with the immutable v1 source grammar.
     /// Call once per context in ordinal order. Slot one includes the header.
     pub fn authenticate_value(
         self,
@@ -49,8 +49,8 @@ impl SourceContext {
             return Err(SourceError::Limit);
         }
         if !(1..=self.count).contains(&self.ordinal)
-            || !self.kind.accepts(self.tier)
-            || !endpoint::valid(self.kind, value)
+            || !endpoint::v1::tier(self.kind, self.tier)
+            || !endpoint::v1::valid(self.kind, value)
         {
             return Err(SourceError::Invalid);
         }

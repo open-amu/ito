@@ -37,12 +37,12 @@ impl core::fmt::Debug for SealedEntry {
 impl SealedEntry {
     /// Accept only representable, nonempty envelopes.
     pub fn new(kind: SourceKind, tier: u16, ciphertext: Vec<u8>) -> Option<Self> {
-        (kind.accepts(tier) && (1..=MAX_CIPHERTEXT_BYTES).contains(&ciphertext.len())).then(|| {
-            Self {
-                kind,
-                tier,
-                ciphertext: ciphertext.into_boxed_slice(),
-            }
+        (super::endpoint::v1::tier(kind, tier)
+            && (1..=MAX_CIPHERTEXT_BYTES).contains(&ciphertext.len()))
+        .then(|| Self {
+            kind,
+            tier,
+            ciphertext: ciphertext.into_boxed_slice(),
         })
     }
 
