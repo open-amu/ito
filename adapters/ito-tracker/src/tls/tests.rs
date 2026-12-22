@@ -86,6 +86,26 @@ fn no_announce_after_hostname_chain_or_time_failure() {
     }
 }
 
+// The fixture trust store above accepts this leaf. The real platform
+// verifier must independently reject it without releasing an announce.
+#[cfg(not(target_os = "android"))]
+#[test]
+fn platform_refuses_an_untrusted_tracker_before_announce() {
+    let (_, mut peer) = fixture(true, false);
+    let client = Client::new(Duration::from_secs(3))
+        .expect("client")
+        .with_platform_tls()
+        .expect("platform verifier");
+    let config = client.tls.expect("enabled");
+    assert_eq!(
+        connect(config, HOST, &mut peer).err(),
+        Some(TrackerError::Forbidden)
+    );
+    assert_eq!(peer.0.server_name(), Some(HOST));
+    let mut output = [0; 1];
+    assert!(!matches!(peer.0.reader().read(&mut output), Ok(n) if n > 0));
+}
+
 #[test]
 fn platform_tls_is_explicit_and_never_falls_back_to_plaintext() {
     let client = Client::new(Duration::from_secs(3)).expect("client");

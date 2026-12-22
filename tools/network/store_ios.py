@@ -64,7 +64,7 @@ def exercise(device, identifier):
             simulator("terminate", device, identifier)
 
 
-def check(binary):
+def check(binary, exercise_trust):
     with tempfile.TemporaryDirectory(prefix="ito-store-") as directory:
         device = create()
         try:
@@ -72,6 +72,7 @@ def check(binary):
             simulator("bootstatus", device, timeout=240)
             identifier = install(binary, device, Path(directory))
             exercise(device, identifier)
+            exercise_trust(lambda *args: simulator("spawn", device, *args))
         finally:
             try:
                 simulator("shutdown", device)

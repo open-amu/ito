@@ -57,7 +57,30 @@ def configure_android():
     os.environ["CARGO_TARGET_AARCH64_LINUX_ANDROID_LINKER"] = os.environ["CC_aarch64_linux_android"]
 
 
+TRUST_TEST = "tls::tests::platform_refuses_an_untrusted_tracker_before_announce"
+
+
+def exercise_trust(target, simulator=None):
+    """Use the actual system verifier with an in-memory, untrusted tracker."""
+    raw = subprocess.check_output(
+        ["cargo", "test", "--locked", "--release", "--target", target, "-p", "ito-tracker",
+         "--lib", "--no-run", "--message-format=json-render-diagnostics"], text=True)
+    messages = [json.loads(line) for line in raw.splitlines()]
+    binary, = [Path(item["executable"]) for item in messages if item.get("executable")
+               and item["target"]["name"] == "ito_tracker"]
+    command = [str(binary.resolve(strict=True)), "--exact", TRUST_TEST, "--test-threads=1"]
+    if simulator is not None:
+        output = simulator(*command)
+    else:
+        output = subprocess.check_output(command, timeout=90, text=True)
+    if f"test {TRUST_TEST} ... ok" not in output.splitlines():
+        raise RuntimeError("platform TLS verification was not exercised")
+    print("PASS: untrusted platform TLS peer received no tracker announce", flush=True)
+
+
 def run_fixture(target):
+    if target in ("aarch64-apple-darwin", "x86_64-pc-windows-msvc", "x86_64-unknown-linux-gnu"):
+        exercise_trust(target)
     if target == "aarch64-apple-darwin":
         subprocess.run(["cargo", "test", "-p", "ito-credentials", "--locked", "--release",
                         "--target", target, "--features", "system-store", "macos::tests::"], check=True)
@@ -84,13 +107,16 @@ def run_fixture(target):
     messages = [json.loads(line) for line in built.splitlines()]
     binary, = [Path(item["executable"]) for item in messages if item.get("executable")
                and item["target"]["name"] == "system_store_probe"]
-    fixture.check(binary)
+    if target == "aarch64-apple-ios-sim":
+        fixture.check(binary, lambda spawn: exercise_trust(target, spawn))
+    else:
+        fixture.check(binary)
 
 
 def check():
     parser = argparse.ArgumentParser(description=__doc__, allow_abbrev=False)
     parser.add_argument("target", choices=TARGETS)
-    parser.add_argument("--exercise", action="store_true", help="Opt in to disposable system store tests")
+    parser.add_argument("--exercise", action="store_true", help="Run isolated platform tests")
     options = parser.parse_args()
     target = options.target
     if sys.platform != TARGETS[target]:
