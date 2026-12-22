@@ -43,7 +43,9 @@ class PlatformTrustTests(unittest.TestCase):
         binary = str(Path(__file__).resolve())
         self.artifact = json.dumps({"executable": binary, "target": {"name": "ito_tracker"}})
         self.success = f"test {platforms.TRUST_TEST} ... ok"
-        self.arguments = (binary, "--exact", platforms.TRUST_TEST, "--test-threads=1")
+        self.control = f"test {platforms.TRUST_CONTROL} ... ok"
+        self.arguments = (binary, "--exact", platforms.TRUST_TEST, "--test-threads=1", "--color=never")
+        self.desktop = [*self.arguments[:3], platforms.TRUST_CONTROL, *self.arguments[3:]]
 
     def test_the_simulator_executes_its_own_artifact(self):
         spawn = Mock(return_value=self.success)
@@ -54,8 +56,19 @@ class PlatformTrustTests(unittest.TestCase):
         spawn.assert_called_once_with(*self.arguments)
 
     def test_a_missing_or_ignored_test_cannot_attest_a_desktop_run(self):
-        for result in ("running 0 tests", self.success.replace("ok", "ignored"), "another test ... ok"):
+        for result in ("running 0 tests", self.success, self.control, "another test ... ok",
+                       self.success + "\n" + self.control.replace("ok", "ignored"),
+                       "\n".join((self.control, self.success, self.control))):
             with (self.subTest(result=result), self.assertRaisesRegex(RuntimeError, "not exercised"),
                   patch.object(subprocess, "check_output", side_effect=[self.artifact, result]) as run):
                 platforms.exercise_trust("x86_64-pc-windows-msvc")
-            self.assertEqual(run.call_args.args[0], list(self.arguments))
+            self.assertEqual(run.call_args.args[0], self.desktop)
+
+    def test_all_desktop_verifiers_require_both_controls_in_either_output_order(self):
+        for target in ("x86_64-pc-windows-msvc", "x86_64-unknown-linux-gnu", "aarch64-apple-darwin"):
+            result = self.control + "\r\n" + self.success + "\r\n"
+            with (self.subTest(target=target), patch("builtins.print") as log,
+                  patch.object(subprocess, "check_output", side_effect=[self.artifact, result]) as run):
+                platforms.exercise_trust(target)
+                self.assertEqual(run.call_args.args[0], self.desktop)
+                self.assertEqual(log.call_count, 2)

@@ -7,6 +7,9 @@ use rcgen::{CertificateParams, KeyPair, date_time_ymd};
 use rustls::{RootCertStore, ServerConfig, ServerConnection};
 use std::{io, time::Duration};
 
+#[cfg(any(target_os = "windows", target_os = "macos", target_os = "linux"))]
+mod platform;
+
 const HOST: &str = "tracker.invalid";
 
 struct Peer(ServerConnection);
@@ -44,6 +47,10 @@ fn fixture(trust: bool, expired: bool) -> (Arc<ClientConfig>, Peer) {
         .expect("versions")
         .with_root_certificates(roots)
         .with_no_client_auth();
+    (Arc::new(client), peer(&cert, &key))
+}
+
+fn peer(cert: &rcgen::Certificate, key: &KeyPair) -> Peer {
     let server = ServerConfig::builder_with_provider(provider())
         .with_safe_default_protocol_versions()
         .expect("versions")
@@ -53,10 +60,7 @@ fn fixture(trust: bool, expired: bool) -> (Arc<ClientConfig>, Peer) {
             rustls::pki_types::PrivatePkcs8KeyDer::from(key.serialize_der()).into(),
         )
         .expect("config");
-    (
-        Arc::new(client),
-        Peer(ServerConnection::new(Arc::new(server)).expect("peer")),
-    )
+    Peer(ServerConnection::new(Arc::new(server)).expect("peer"))
 }
 
 #[test]

@@ -60,24 +60,37 @@ def configure_android():
 
 
 TRUST_TEST = "tls::tests::platform_refuses_an_untrusted_tracker_before_announce"
+TRUST_CONTROL = "tls::tests::platform::only_a_current_certificate_for_the_tracker_receives_the_request"
 
 
-def exercise_trust(target, simulator=None):
-    """Use the actual system verifier with an in-memory, untrusted tracker."""
+def exercise_tests(target, package, required, *, features=(), simulator=None):
+    """Run the target's own test binary and require a receipt for each selected case."""
     raw = subprocess.check_output(
-        ["cargo", "test", "--locked", "--release", "--target", target, "-p", "ito-tracker",
-         "--lib", "--no-run", "--message-format=json-render-diagnostics"], text=True)
+        ["cargo", "test", "--locked", "--release", "--target", target, "-p", package,
+         *features, "--lib", "--no-run", "--message-format=json-render-diagnostics"], encoding="utf-8")
     messages = [json.loads(line) for line in raw.splitlines()]
     binary, = [Path(item["executable"]) for item in messages if item.get("executable")
-               and item["target"]["name"] == "ito_tracker"]
-    command = [str(binary.resolve(strict=True)), "--exact", TRUST_TEST, "--test-threads=1"]
+               and item["target"]["name"] == package.replace("-", "_")]
+    command = [str(binary.resolve(strict=True)), "--exact", *required, "--test-threads=1", "--color=never"]
     if simulator is not None:
         output = simulator(*command)
     else:
-        output = subprocess.check_output(command, timeout=90, text=True)
-    if f"test {TRUST_TEST} ... ok" not in output.splitlines():
-        raise RuntimeError("platform TLS verification was not exercised")
+        output = subprocess.check_output(command, timeout=90, encoding="utf-8")
+    lines = output.splitlines()
+    for name in required:
+        if lines.count(f"test {name} ... ok") != 1:
+            raise RuntimeError(f"required case was not exercised exactly once: {name}")
+
+
+def exercise_trust(target, simulator=None):
+    """Only desktop builds include the temporary CA and its matching trusted leaf."""
+    desktop = target != "aarch64-apple-ios-sim"
+    required = (TRUST_TEST, TRUST_CONTROL) if desktop else (TRUST_TEST,)
+    exercise_tests(target, "ito-tracker", required, simulator=simulator)
     print("PASS: untrusted platform TLS peer received no tracker announce", flush=True)
+    if desktop:
+        print("PASS: platform TLS accepted the valid tracker and rejected name, expiry and trust mismatches",
+              flush=True)
 
 
 def run_fixture(target):
@@ -105,7 +118,7 @@ def run_fixture(target):
     built = subprocess.check_output(
         ["cargo", "rustc", "--locked", "--release", "--target", target, "-p", "ito-credentials",
          "--features", "system-store", "--example", "system_store_probe",
-         "--message-format=json-render-diagnostics", *extra], text=True)
+         "--message-format=json-render-diagnostics", *extra], encoding="utf-8")
     messages = [json.loads(line) for line in built.splitlines()]
     binary, = [Path(item["executable"]) for item in messages if item.get("executable")
                and item["target"]["name"] == "system_store_probe"]
@@ -132,7 +145,7 @@ def check():
         configure_android()
     subprocess.run(cargo("clippy", target, "--", "-D", "warnings"), check=True)
     messages = subprocess.check_output(cargo("build", target, "--message-format=json-render-diagnostics"),
-                                       text=True)
+                                       encoding="utf-8")
     sizes = archive_sizes(messages, target)
     print(json.dumps({"target": target, "release_rlib_bytes": sizes}, sort_keys=True), flush=True)
     if "GITHUB_STEP_SUMMARY" in os.environ:
