@@ -89,7 +89,17 @@ impl<S: NetworkSessionStore + MetadataStore, R: DriverResolver<Driver: TrackerDr
             driver.tracker_identity(&grant.action, grant.selection)
         })?;
         let event = attempt.event(identity.left, stop, identity.key);
+        if identity.proxy.is_some()
+            != grant
+                .action
+                .settings()
+                .capabilities()
+                .contains(ito_domain::NetworkCapability::Proxy)
+        {
+            return Err(TrackerError::Forbidden.into());
+        }
         let request = Announce {
+            proxy: identity.proxy,
             protocol: target.protocol,
             event,
             info_hash: identity.info_hash,

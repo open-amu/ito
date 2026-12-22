@@ -1,4 +1,4 @@
-//! Direct, outbound-only tracker requests. Credentials stay local to this
+//! Outbound-only tracker requests. Credentials stay local to this
 //! call and no candidate, error message or endpoint is logged or cached.
 
 mod deadline;
@@ -19,7 +19,7 @@ use std::{
 };
 
 use ito_ports::network::{
-    Announce, MAX_TRACKER_PEERS, TrackerError, TrackerProtocol, TrackerReply,
+    Announce, MAX_TRACKER_PEERS, ProxyEndpoint, TrackerError, TrackerProtocol, TrackerReply,
 };
 
 use deadline::Deadline;
@@ -48,6 +48,7 @@ pub struct Client {
     tls: Option<Arc<rustls::ClientConfig>>,
     timeout: Duration,
     resolver: Option<Arc<dyn Resolver>>,
+    proxy: Option<ProxyEndpoint>,
     active: AtomicUsize,
 }
 
@@ -65,6 +66,7 @@ impl Client {
             tls: None,
             timeout,
             resolver: None,
+            proxy: None,
             active: AtomicUsize::new(0),
         })
     }
@@ -72,6 +74,15 @@ impl Client {
     /// Enable hostnames using only the supplied trusted, nonblocking cache.
     pub fn with_resolver(mut self, resolver: Arc<dyn Resolver>) -> Self {
         self.resolver = Some(resolver);
+        self
+    }
+
+    /// Pin this client to the same trusted, local SOCKS5 forwarder as the
+    /// peer session. Direct requests, other proxies and UDP are rejected.
+    /// Only the optional host cache resolves names. Forwarder failure ends
+    /// the attempt without disclosing the original destination to system DNS.
+    pub fn with_proxy(mut self, proxy: ProxyEndpoint) -> Self {
+        self.proxy = Some(proxy);
         self
     }
 
@@ -87,6 +98,11 @@ impl Client {
     ) -> Result<TrackerReply> {
         let deadline = Deadline::new(self.timeout, current)?;
         deadline.remaining()?;
+        if request.proxy != self.proxy
+            || (self.proxy.is_some() && request.protocol == TrackerProtocol::Udp)
+        {
+            return Err(TrackerError::Forbidden);
+        }
         if request.num_want == 0 || request.info_hash == [0; 20] || request.peer_id == [0; 20] {
             return Err(TrackerError::Invalid);
         }

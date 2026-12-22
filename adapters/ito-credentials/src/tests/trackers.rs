@@ -8,6 +8,7 @@ use std::time::Duration;
 
 fn request() -> Announce {
     Announce {
+        proxy: None,
         protocol: TrackerProtocol::Http,
         info_hash: [1; 20],
         peer_id: [2; 20],

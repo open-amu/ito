@@ -2,11 +2,13 @@
 //! evidence of an applied setting, a connection grant or a completed revocation.
 
 mod barrier;
+mod proxy;
 mod readback;
 mod session;
 mod stage;
 mod tracker;
 
+pub use proxy::ProxyEndpoint;
 pub use tracker::{
     Announce, MAX_TRACKER_PEERS, TrackerClient, TrackerDriver, TrackerError, TrackerEvent,
     TrackerIdentity, TrackerProtocol, TrackerReply, TrackerSources,

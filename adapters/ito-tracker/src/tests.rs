@@ -14,6 +14,7 @@ use std::{
 
 pub(super) fn sample(protocol: TrackerProtocol) -> Announce {
     Announce {
+        proxy: None,
         protocol,
         info_hash: [0xa5; 20],
         peer_id: [0x2f; 20],
@@ -27,6 +28,19 @@ pub(super) fn sample(protocol: TrackerProtocol) -> Announce {
 }
 
 struct Answers(Vec<Ipv4Addr>);
+
+#[test]
+fn a_proxy_bound_request_cannot_reach_an_unconfigured_transport_or_its_cache() {
+    let mut input = sample(Http);
+    input.proxy = ito_ports::network::ProxyEndpoint::new(1080);
+    let client = Client::new(Duration::from_secs(2)).expect("direct client");
+    assert_eq!(
+        client
+            .announce("http://tracker.invalid/", &input, &|| true)
+            .err(),
+        Some(TrackerError::Forbidden)
+    );
+}
 
 impl Resolver for Answers {
     fn lookup(&self, host: &str, answers: &mut [Ipv4Addr; MAX_DNS_ANSWERS]) -> Result<usize> {

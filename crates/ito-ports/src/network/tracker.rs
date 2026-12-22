@@ -36,6 +36,8 @@ pub enum TrackerEvent {
 
 /// Transient wire identity and counters, intentionally not printable.
 pub struct Announce {
+    /// Verified first hop for both tracker and peer traffic. None requires a direct transport.
+    pub proxy: Option<super::ProxyEndpoint>,
     /// Must match the decrypted tracker scheme.
     pub protocol: TrackerProtocol,
     /// Wire hash for this transfer.
@@ -89,6 +91,8 @@ pub enum TrackerError {
 
 /// Reported by the owner of the exact registered torrent. Not printable.
 pub struct TrackerIdentity {
+    /// Verified first hop for both tracker and peer traffic. None requires a direct transport.
+    pub proxy: Option<super::ProxyEndpoint>,
     /// The actual torrent wire identity.
     pub info_hash: [u8; 20],
     /// Must agree with the handshake on this session.

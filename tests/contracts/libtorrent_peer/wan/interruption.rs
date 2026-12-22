@@ -14,6 +14,7 @@ use std::{
 
 fn request(protocol: TrackerProtocol) -> Announce {
     Announce {
+        proxy: None,
         protocol,
         info_hash: [0x11; 20],
         peer_id: [0x22; 20],

@@ -32,6 +32,7 @@ impl TrackerDriver for Driver {
     ) -> Result<TrackerIdentity, TrackerError> {
         assert_eq!(selection, choice(&[file(7)]).key());
         Ok(TrackerIdentity {
+            proxy: None,
             info_hash: [1; 20],
             peer_id: [2; 20],
             key: 5,

@@ -40,6 +40,7 @@ impl<W: ManagedWrite> TrackerDriver for Libtorrent<W> {
                 .tracker_identity()
                 .map_err(|_| TrackerError::Unavailable)?;
             Ok(TrackerIdentity {
+                proxy: None,
                 info_hash: identity.info_hash,
                 peer_id: identity.peer_id,
                 key: identity.key,

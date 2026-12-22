@@ -3,6 +3,7 @@
 
 mod bencode;
 mod framing;
+mod proxy;
 mod request;
 #[cfg(test)]
 mod tests;
@@ -29,9 +30,15 @@ pub(super) fn announce(
 ) -> Result<TrackerReply> {
     let bytes = request::encode(origin, request)?;
     let timeout = deadline.remaining()?.min(Duration::from_secs(3));
-    let socket = TcpStream::connect_timeout(&address.into(), timeout).map_err(failure)?;
-    verify_peer(address, socket.peer_addr().map_err(failure)?)?;
+    let hop = request.proxy.map_or(address, |endpoint| endpoint.address());
+    let socket = TcpStream::connect_timeout(&hop.into(), timeout).map_err(failure)?;
+    let actual = socket.peer_addr().map_err(failure)?;
     let mut wire = Channel { socket, deadline };
+    match request.proxy {
+        None => verify_peer(address, actual)?,
+        Some(endpoint) => proxy::connect(&mut wire, actual, endpoint, address)?,
+    }
+    deadline.remaining()?;
     let body = if let Some(config) = tls {
         let mut conn = crate::tls::connect(config, origin.host, &mut wire)?;
         deadline.remaining()?;
