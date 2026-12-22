@@ -17,8 +17,14 @@ bool matches(lt::aux::listen_socket_t const& socket, unsigned short port)
     auto const local = lt::make_address("127.0.0.1");
     lt::error_code ec;
     if (socket.sock->local_endpoint(ec) != lt::tcp::endpoint(local, port) || ec) return false;
-    return !socket.udp_sock
-        || (socket.udp_sock->sock.local_endpoint(ec) == lt::udp::endpoint(local, port) && !ec);
+    if (!socket.udp_sock) return true;
+
+    // The OS selects the TCP port independently of UDP. The pinned
+    // backend can bind its companion socket on another port when the
+    // first choice is busy, even with both uTP directions disabled.
+    auto const udp = socket.udp_sock->sock.local_endpoint(ec);
+    return !ec && udp.address() == local && udp.port() != 0
+        && udp.port() == socket.udp_sock->sock.local_port();
 }
 }
 

@@ -67,9 +67,11 @@ inline void only_exact_topics_can_authorize_metadata()
            && admit(session, uri) == ITO_LT_INVALID && ito_lt_torrent_start(session) == ITO_LT_INVALID
            && ito_lt_torrent_close(session) == ITO_LT_OK, "offline session gained network rights");
     verify(ito_lt_torrent_open_loopback(1024, 65535, &session) == ITO_LT_OK, "max port denied");
-    verify(ito_lt_torrent_load_magnet(session, nullptr, 1) == ITO_LT_INVALID
-           && ito_lt_torrent_paused(session, nullptr) == ITO_LT_INVALID
-           && ito_lt_torrent_start(session) == ITO_LT_INVALID, "empty session armed");
+    verify(ito_lt_torrent_load_magnet(session, nullptr, 1) == ITO_LT_INVALID,
+           "accepted a null magnet");
+    verify(ito_lt_torrent_paused(session, nullptr) == ITO_LT_INVALID,
+           "accepted a null pause output");
+    verify(ito_lt_torrent_start(session) == ITO_LT_INVALID, "started an empty outbound session");
     std::string const max_uri = uri + std::string(ITO_LT_MAX_MAGNET - uri.size(), '0');
     for (std::string const& invalid : std::vector<std::string>{
              "", "magnet:?", "magnet:?" + v1.substr(1), uri.substr(0, uri.size() - 1),

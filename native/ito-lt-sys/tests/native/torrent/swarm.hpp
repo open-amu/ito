@@ -98,10 +98,10 @@ inline void peer_admission_and_observations_are_bounded()
     uint32_t constexpr max = INT32_MAX - 1;
     for (auto limit : {1u, max}) {
         auto const up = limit == 1 ? max : 1;
-        verify(open(ITO_LT_MAX_SEEDS, limit, up) == ITO_LT_OK
-               && ito_lt_torrent_swarm(session, nullptr) == ITO_LT_INVALID
-               && ito_lt_torrent_swarm(session, &observed) == ITO_LT_INVALID
-               && ito_lt_torrent_set_upload(session, 1) == ITO_LT_INVALID, "empty session armed");
+        verify(open(ITO_LT_MAX_SEEDS, limit, up) == ITO_LT_OK, "failed to open bounded swarm");
+        verify(ito_lt_torrent_swarm(session, nullptr) == ITO_LT_INVALID, "null swarm output");
+        verify(ito_lt_torrent_swarm(session, &observed) == ITO_LT_INVALID, "observed an empty swarm");
+        verify(ito_lt_torrent_set_upload(session, 1) == ITO_LT_INVALID, "armed an empty swarm");
         verify(admit(session, "magnet:?xt=urn:btih:" + std::string(40, '4')) == ITO_LT_OK
                && ito_lt_torrent_set_upload(session, 2) == ITO_LT_INVALID
                && ito_lt_torrent_set_upload(session, 1) == ITO_LT_BUSY
