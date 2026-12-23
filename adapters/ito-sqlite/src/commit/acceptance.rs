@@ -5,12 +5,16 @@ use ito_ports::{
     acceptance::{Admission, Command, Receipt, Request},
     clock::Clock,
     files::{FileIdentity, Manifest, Payload, SelectionInput, Target},
+    sources::SealedSources,
     store::{CommitPlan, Write, WriteAuthority},
 };
 use rusqlite::Connection;
 
 use super::{CheckedWrite, admission, event, receipt};
-use crate::{Result, StoreError, files, selection};
+use crate::{
+    Result, StoreError, files, selection,
+    sources::{self, SourceMode},
+};
 
 pub(crate) fn prepare_create(
     db: &Connection,
@@ -18,6 +22,7 @@ pub(crate) fn prepare_create(
     request: Request,
     root: Option<FileIdentity>,
     targets: &[Target],
+    mode: SourceMode,
 ) -> Result<Admission> {
     if !matches!(request.command, Command::Create(_)) {
         return Err(StoreError::InvalidPlan);
@@ -25,6 +30,7 @@ pub(crate) fn prepare_create(
     let admission = admission::prepare(db, clock, request)?;
     if let Admission::Replay(receipt) = admission {
         files::check_replay(db, receipt.task, root, targets.iter())?;
+        sources::check_mode(db, receipt.task, mode)?;
     }
     Ok(admission)
 }
@@ -45,8 +51,13 @@ pub(crate) fn prepare_selection(
     Ok(admission)
 }
 
+pub(crate) struct ManagedFiles<'a> {
+    pub(crate) manifest: &'a Manifest,
+    pub(crate) sources: Option<&'a SealedSources>,
+}
+
 enum Input<'a> {
-    Create(Option<&'a Manifest>),
+    Create(Option<ManagedFiles<'a>>),
     Selection(&'a SelectionInput, &'a [Payload]),
     Intent,
 }
@@ -56,11 +67,11 @@ pub(crate) fn accept_with_files(
     clock: &dyn Clock,
     request: Request,
     plan: &CommitPlan,
-    manifest: Option<&Manifest>,
+    files: Option<ManagedFiles<'_>>,
 ) -> Result<Receipt> {
     let input = match request.command {
-        Command::Create(_) => Input::Create(manifest),
-        Command::Pause(_) | Command::Resume(_) | Command::Remove(_) if manifest.is_none() => {
+        Command::Create(_) => Input::Create(files),
+        Command::Pause(_) | Command::Resume(_) | Command::Remove(_) if files.is_none() => {
             Input::Intent
         }
         _ => return Err(StoreError::InvalidPlan),
@@ -92,16 +103,16 @@ fn commit(
     let expires = match admission::check(db, clock, request)? {
         admission::Decision::Replay(receipt) => {
             match input {
-                Input::Create(manifest) => {
-                    let targets = manifest
-                        .into_iter()
-                        .flat_map(|group| group.artifacts.iter().map(|file| &file.target));
+                Input::Create(group) => {
+                    let manifest = group.as_ref().map(|files| files.manifest);
+                    let artifacts = manifest.map_or(&[][..], |group| group.artifacts.as_slice());
                     files::check_replay(
                         db,
                         receipt.task,
                         manifest.map(|group| group.root),
-                        targets,
+                        artifacts.iter().map(|file| &file.target),
                     )?;
+                    sources::check_replay(db, receipt.task, group.and_then(|files| files.sources))?;
                 }
                 Input::Selection(attached, _) => selection::check_replay(db, receipt, attached)?,
                 Input::Intent => {}
@@ -120,7 +131,12 @@ fn commit(
     let seq = write.apply(db)?;
     let receipt = receipt::save(db, request, plan.next(), seq, expires)?;
     match input {
-        Input::Create(Some(group)) => files::insert(db, plan.next().execution().id, group)?,
+        Input::Create(Some(group)) => {
+            if let Some(set) = group.sources {
+                sources::insert(db, request.scope.profile, plan.next(), set)?;
+            }
+            files::insert(db, plan.next().execution().id, group.manifest)?;
+        }
         Input::Selection(input, payloads) => {
             selection::persist(db, request.scope.history(), plan, input, payloads, receipt)?
         }

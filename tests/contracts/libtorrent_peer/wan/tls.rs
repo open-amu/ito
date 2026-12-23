@@ -1,0 +1,145 @@
+//! A sealed HTTPS tracker is the sole discovery source. Certificate and
+//! redirect failures must reach neither a second origin nor the peer.
+
+use super::*;
+use ito_domain::NetworkCapability::{HttpsTracker, OutboundTcp};
+use ito_ports::{
+    network::TrackerProtocol,
+    sources::{SourceKind, SourceList},
+};
+use ito_runtime::WorkerError;
+use ito_tracker::{MAX_DNS_ANSWERS, Resolver};
+use std::sync::{
+    Arc,
+    atomic::{AtomicUsize, Ordering},
+};
+
+#[derive(Default)]
+struct Dns(AtomicUsize);
+
+impl Resolver for Dns {
+    fn lookup(
+        &self,
+        host: &str,
+        answers: &mut [Ipv4Addr; MAX_DNS_ANSWERS],
+    ) -> Result<usize, TrackerError> {
+        self.0.fetch_add(1, Ordering::Relaxed);
+        if !matches!(host, "tracker.invalid" | "other.invalid") {
+            return Err(TrackerError::Unavailable);
+        }
+        answers[0] = Ipv4Addr::new(11, 0, 0, 1);
+        Ok(1)
+    }
+}
+
+fn enroll(port: u16, seed: &Peer) -> (Profile, ito_domain::TaskId) {
+    let storage = Profile {
+        database: Database::temporary(),
+        _workspace: tempfile::tempdir().expect("isolated files"),
+        _slot: slots::Slot::acquire(),
+    };
+    let host = storage.database.create();
+    let root = Root::register(storage._workspace.path(), host.history.profile).expect("root");
+    let mut sources = SourceList::new();
+    let endpoint = format!(
+        "https://tracker.invalid:{port}/announce?passkey=synthetic%2Fsealed&fixture={}",
+        seed.port()
+    );
+    sources
+        .push(SourceKind::Tracker, 0, &endpoint)
+        .expect("primary");
+    let fallback = format!("https://other.invalid:{port}/announce?passkey=unrelated");
+    sources
+        .push(SourceKind::Tracker, 1, &fallback)
+        .expect("independent credential");
+    let receipt = host
+        .files(&root)
+        .sources(&profile::vault(&host))
+        .create(host.client(1).create(1, 2, 3), &targets(), &sources)
+        .expect("durable admission");
+    host.close();
+    (storage, receipt.task)
+}
+
+fn verify_download(trial: &Trial<()>, seed: &Peer) {
+    transfer::wait_for_pieces(trial, 0..16);
+    assert_eq!(seed.bytes(), 262144);
+    let location = &layout::payloads(&trial.directory, 1)[0];
+    assert_eq!(
+        std::fs::read(location).expect("selected file"),
+        peer::payload()
+    );
+    let action = trial
+        .host
+        .store
+        .network_status(trial.host.history, trial.binding)
+        .expect("network status")
+        .latest
+        .expect("published")
+        .action;
+    let selection = trial.task().confirmed_selection().expect("selection");
+    let identity = trial
+        .driver
+        .tracker_identity(&action, selection)
+        .expect("identity");
+    assert!(seed.peer_id() == Some(identity.peer_id));
+}
+
+// The Linux harness supplies a single temporary CA to this process alone.
+// The normal peer suite runs without a trust override or any new listeners.
+#[test]
+fn platform_trust_binds_the_sealed_announce_to_its_origin() {
+    let Some(case) = std::env::var_os("ITO_WAN_TLS_CASE") else {
+        return;
+    };
+    assert!(isolated());
+    assert!(std::env::var_os("SSL_CERT_FILE").is_some());
+    let port = std::env::var("ITO_WAN_TLS_PORT")
+        .expect("isolated origin")
+        .parse()
+        .expect("origin port");
+    let seed = Peer::seed();
+    let (storage, task) = enroll(port, &seed);
+    let trial = profile::attach(&storage.database.path(), storage._workspace.path(), task);
+    let dns = Arc::new(Dns::default());
+    let client = ito_tracker::Client::new(Duration::from_secs(8))
+        .expect("timeout")
+        .with_resolver(dns.clone())
+        .with_platform_tls()
+        .expect("platform trust");
+    let worker = trial.host.network().with_drivers(&trial.driver);
+    let vault = profile::vault(&trial.host);
+    let target = TrackerTarget {
+        scope: trial.client.scope,
+        binding: trial.binding,
+        protocol: TrackerProtocol::Https,
+        slot: TrackerSlot::Initial(NonZeroU16::MIN),
+    };
+    let announce =
+        |policy| worker.announce(policy, target, &vault.trackers(&client), &Clock, false);
+    let forbidden = Err(WorkerError::Tracker(TrackerError::Forbidden));
+    let closed = apply(&trial, true, [OutboundTcp].into());
+    assert_eq!(announce(&closed), forbidden);
+    assert_eq!(dns.0.load(Ordering::Relaxed), 0);
+    let policy = apply(&trial, true, [OutboundTcp, HttpsTracker].into());
+    trial.driver.start_transfer(&trial.task()).expect("start");
+    let reply = announce(&policy);
+    if case == "trusted" {
+        assert!(matches!(
+            reply,
+            Ok(AnnounceProgress::Sent { offered: 1, .. })
+        ));
+        verify_download(&trial, &seed);
+    } else {
+        assert_eq!(reply, forbidden);
+        assert!(seed.peer_id().is_none());
+        assert_eq!(seed.bytes(), 0);
+    }
+    let withdrawn = apply(&trial, false, Default::default());
+    assert_eq!(announce(&withdrawn), forbidden);
+    assert_eq!(dns.0.load(Ordering::Relaxed), 1);
+    trial.driver.close().expect("close");
+    if case == "trusted" {
+        seed.finish();
+    }
+}

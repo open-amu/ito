@@ -194,6 +194,15 @@ pub(super) fn check_complete_files(directory: &Path) -> u64 {
     (A + B + C) as u64
 }
 
+pub(super) fn check_interior_piece(directory: &Path) {
+    // The independent v1 receiver requests only index 4. Ignore allocation
+    // beyond this range and verify exactly what the sender authorized.
+    let offset = 4 * PIECE - A;
+    let payload = fs::read(directory.join("incoming/ito/b.bin")).expect("interior payload");
+    let range = offset..offset + PIECE;
+    assert_eq!(&payload[range.clone()], &middle_bytes()[range]);
+}
+
 pub(super) fn check_receiver(directory: &Path) {
     let root = directory.join("incoming/ito");
     for (index, (name, length)) in [("a.bin", A), ("b.bin", B), ("c.bin", C)]

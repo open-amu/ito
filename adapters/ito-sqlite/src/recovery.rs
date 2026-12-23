@@ -12,12 +12,14 @@ use ito_ports::{
 };
 use rusqlite::{Connection, OptionalExtension, params};
 
-use crate::{Result, SqliteStore, StoreError, authority, commit, control, projection};
+use crate::{Result, SqliteStore, StoreError, authority, commit, control, network, projection};
 
+// SQLite maps every nonzero integer to true. Reject damaged barrier flags
+// before converting the row to a permission for dispatch or network changes.
 pub(crate) fn can_dispatch(db: &Connection) -> Result<bool> {
     db.query_row(
         "SELECT verified FROM recovery_barrier JOIN store_meta USING(store_epoch)
-         WHERE recovery_barrier.singleton=1",
+         WHERE recovery_barrier.singleton=1 AND verified IN (0,1)",
         [],
         |row| row.get(0),
     )
@@ -29,6 +31,7 @@ pub(crate) fn restart(db: &Connection) -> Result<()> {
     can_dispatch(db)?;
     projection::recover_inventory(db)?;
     control::recover(db)?;
+    network::restart(db)?;
     let mut pending = db.prepare(
         "SELECT x.task_id, o.effect_id FROM outbox o JOIN executions x USING(execution_id)
          WHERE o.kind='create' AND o.state='dispatching' AND o.effect_id>?1

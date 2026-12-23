@@ -11,7 +11,7 @@ use rusqlite::{Connection, params};
 
 use crate::{Result, SqliteStore, StoreError};
 
-fn identity(db: &Connection) -> Result<(ProfileId, StoreEpoch)> {
+pub(crate) fn identity(db: &Connection) -> Result<(ProfileId, StoreEpoch)> {
     let (profile, epoch): (u64, u64) = db.query_row(
         "SELECT profile_id, store_epoch FROM store_meta WHERE singleton = 1",
         [],

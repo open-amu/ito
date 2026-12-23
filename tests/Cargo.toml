@@ -13,6 +13,8 @@ autotests = false
 native = ["dep:ito-libtorrent"]
 
 [dependencies]
+ito-tracker = { path = "../adapters/ito-tracker" }
+ito-credentials = { path = "../adapters/ito-credentials" }
 ito-libtorrent = { path = "../drivers/ito-libtorrent", default-features = false, features = ["native"], optional = true }
 ito-domain = { path = "../crates/ito-domain" }
 ito-engine = { path = "../crates/ito-engine" }
@@ -69,6 +71,14 @@ path = "contracts/intent.rs"
 [[test]]
 name = "projection"
 path = "contracts/projection.rs"
+
+[[test]]
+name = "network"
+path = "contracts/network.rs"
+
+[[test]]
+name = "network_restart"
+path = "faults/network.rs"
 
 [[test]]
 name = "recovery"
@@ -130,6 +140,24 @@ path = "platform/survivor.rs"
 [[bench]]
 name = "file_io"
 path = "../bench/file_io.rs"
+harness = false
+
+[[bench]]
+name = "network_capacity"
+path = "../bench/network/capacity/main.rs"
+required-features = ["native"]
+harness = false
+
+[[bench]]
+name = "network_throughput"
+path = "../bench/network/throughput/main.rs"
+required-features = ["native"]
+harness = false
+
+[[bench]]
+name = "network_playback"
+path = "../bench/network/playback/main.rs"
+required-features = ["native"]
 harness = false
 
 [lints.rust]

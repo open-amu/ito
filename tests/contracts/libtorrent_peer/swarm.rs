@@ -3,6 +3,8 @@
 
 #[path = "swarm/authority.rs"]
 mod authority;
+#[path = "swarm/burst.rs"]
+mod burst;
 #[path = "swarm/contention.rs"]
 mod contention;
 #[path = "swarm/damage.rs"]

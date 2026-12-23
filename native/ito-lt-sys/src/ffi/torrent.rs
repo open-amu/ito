@@ -1,9 +1,13 @@
 //! Length-checked calls on a separate registry class from diagnostics.
 
 mod checkpoint;
+mod pex;
 mod playback;
+mod statistics;
 mod swarm;
+mod tracker;
 mod transfer;
+mod transport;
 
 use super::{MAX_QUEUE, NativeError, NonZeroU64, check_abi, limit, status};
 
@@ -92,6 +96,9 @@ impl Torrent {
 
     pub(crate) fn load(&mut self, meta: &[u8]) -> Result<(), NativeError> {
         let length = limit(meta.len(), 4 << 20)?;
+        if !crate::validate_metainfo(meta) {
+            return Err(NativeError::Invalid);
+        }
         // SAFETY: Length exactly describes the initialized bytes for this call.
         status(unsafe { ito_lt_torrent_load(self.0.get(), meta.as_ptr(), length) })
     }

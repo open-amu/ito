@@ -36,12 +36,9 @@ impl CreateDriver for BlockedCall {
     }
 }
 
-pub(super) fn run(path: &Path, managed: bool) {
-    let host = Host::attach(path);
-    let mut lines = io::stdin().lines();
-    let auth = lines.next().expect("command pipe").expect("dispatch");
+pub(super) fn client(host: &Host, auth: &str) -> Client {
     let (grant, serial) = auth.split_once(' ').expect("grant and window");
-    let client = Client {
+    Client {
         scope: Scope {
             profile: host.history.profile,
             epoch: host.history.epoch,
@@ -53,7 +50,14 @@ pub(super) fn run(path: &Path, managed: bool) {
             history: host.history,
             serial: serial.parse().expect("window"),
         },
-    };
+    }
+}
+
+pub(super) fn run(path: &Path, managed: bool) {
+    let host = Host::attach(path);
+    let mut lines = io::stdin().lines();
+    let auth = lines.next().expect("command pipe").expect("dispatch");
+    let client = client(&host, &auth);
     let create = client.create(10, 20, 30);
     #[cfg(any(target_os = "linux", target_os = "macos"))]
     let root = managed.then(|| {

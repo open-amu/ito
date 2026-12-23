@@ -26,16 +26,19 @@
 
 extern crate alloc;
 
+mod address;
 mod error;
 mod execution;
 mod id;
 mod manifest;
+mod network;
 mod range;
 mod selection;
 mod sharing;
 mod task;
 mod version;
 
+pub use address::{AddressRule, AddressScope};
 pub use error::DomainError;
 pub use execution::{Binding, CreateAttempt, Execution, Session};
 pub use id::{
@@ -43,6 +46,11 @@ pub use id::{
     InstanceId, ManifestId, OutputId, RejectionCode, RequestId, SourceId, TaskId,
 };
 pub use manifest::{FileManifest, FileSpan, LayoutEntry};
+pub use network::{
+    EffectiveNetwork, NetworkCapabilities, NetworkCapability, NetworkConditions, NetworkContext,
+    NetworkDenial, NetworkLimits, NetworkPolicy, NetworkSettings, NetworkVersion, PeerOrigin,
+    SourcePrivacy,
+};
 pub use range::{ByteRange, PieceMap, PieceSlice};
 pub use selection::{Completion, ConfirmedSelection, Selection, SelectionKey, SelectionVersion};
 pub use sharing::{

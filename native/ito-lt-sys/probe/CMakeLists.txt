@@ -10,6 +10,11 @@ target_link_libraries(probe_disk_tests PRIVATE probe_disk)
 add_test(NAME disk_contract COMMAND probe_disk_tests)
 set_tests_properties(disk_contract PROPERTIES TIMEOUT 30)
 
+add_executable(probe_address fixture/address.cpp)
+target_link_libraries(probe_address PRIVATE torrent-rasterbar)
+target_include_directories(probe_address PRIVATE ../include)
+add_dependencies(ito_lt_checks probe_address)
+
 add_executable(probe_scale fixture/scale.cpp)
 target_link_libraries(probe_scale PRIVATE torrent-rasterbar)
 add_test(NAME metadata_scale COMMAND probe_scale)
@@ -19,7 +24,7 @@ add_dependencies(ito_lt_checks probe_scale probe_disk_tests)
 
 add_library(probe_fixture STATIC fixture/layout.cpp fixture/network.cpp)
 target_link_libraries(probe_fixture PUBLIC torrent-rasterbar)
-add_executable(probe_seed fixture/seed.cpp)
+add_executable(probe_seed fixture/seed.cpp throughput/sample.cpp)
 target_link_libraries(probe_seed PRIVATE probe_fixture)
 add_executable(probe_client client/main.cpp client/alerts.cpp client/session.cpp
                client/selection.cpp client/pieces.cpp client/stop.cpp)
@@ -42,3 +47,15 @@ add_dependencies(ito_lt_checks probe_segment)
 add_test(NAME segmented_contract COMMAND python3 -B "${CMAKE_CURRENT_SOURCE_DIR}/segment.py"
          $<TARGET_FILE:probe_segment>)
 set_tests_properties(segmented_contract PROPERTIES TIMEOUT 180)
+
+# Built explicitly by the opt-in network check, outside the contract suite.
+add_subdirectory(throughput EXCLUDE_FROM_ALL)
+
+# Same disk and work queue as the production driver, without session or peer I/O.
+add_executable(probe_contention EXCLUDE_FROM_ALL contention/main.cpp)
+target_include_directories(probe_contention PRIVATE ../tests/native)
+target_link_libraries(probe_contention PRIVATE ito_lt torrent-rasterbar)
+add_dependencies(ito_lt_checks probe_contention)
+# Exercise the bridge handshake and ordinary schedules before the full benchmark.
+add_test(NAME disk_contention_contract COMMAND probe_contention 1 0)
+set_tests_properties(disk_contention_contract PROPERTIES TIMEOUT 120)

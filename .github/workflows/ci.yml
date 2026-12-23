@@ -1,93 +1,101 @@
-name: Engine checks
+name: CI
 
+# One workflow and one required check, `CI result`. Linux runs the full
+# native matrix, and a single macOS allocation covers every Apple target.
 on:
   push:
     branches: [main]
   pull_request:
+    types: [opened, synchronize, reopened, ready_for_review]
+  workflow_dispatch:
 
 permissions:
   contents: read
 
+# A newer push to the same pull request cancels its older run, including
+# the macOS allocation. A shared group would also drop pending runs, so
+# each push to main and each manual run gets its own group.
+concurrency:
+  group: ci-${{ github.event_name == 'pull_request' && format('pr-{0}', github.event.pull_request.number) || github.run_id }}
+  cancel-in-progress: true
+
 jobs:
-  core:
-    strategy:
-      matrix:
-        os: [ubuntu-latest, macos-latest]
-    runs-on: ${{ matrix.os }}
+  plan:
+    name: Plan
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    outputs:
+      native: ${{ steps.scope.outputs.native }}
+      platform: ${{ steps.scope.outputs.platform }}
+      macos: ${{ steps.scope.outputs.macos }}
+      macos_release: ${{ steps.scope.outputs.macos_release }}
     steps:
       - uses: actions/checkout@v4
-      # Check the SQL itself even if a change also replaces its checksum.
-      - name: Reject changes to existing SQLite migrations
-        if: github.event_name == 'pull_request' || !github.event.created
+      - name: Compare the proposed tree with the base including submodule pins
+        id: scope
         env:
           BASE_SHA: ${{ github.event.pull_request.base.sha || github.event.before }}
+          EVENT: ${{ github.event_name }}
+          DRAFT: ${{ github.event.pull_request.draft }}
         run: |
-          git fetch --no-tags --depth=1 origin "$BASE_SHA"
-          git diff --exit-code --no-renames --diff-filter=MDT "$BASE_SHA" HEAD -- adapters/ito-sqlite/migrations/
-      - name: Install the pinned Rust toolchain
-        run: rustup toolchain install
-      - name: Check architecture, build, tests and documentation
-        run: ./tools/check.sh
+          native=true
+          platform=true
+          if [ -n "$BASE_SHA" ] && [ "$BASE_SHA" != 0000000000000000000000000000000000000000 ] &&
+              git fetch --no-tags --depth=1 origin "$BASE_SHA"; then
+            native=$(python3 -B tools/native/changes.py "$BASE_SHA")
+            platform=$(python3 -B tools/native/changes.py --scope platform "$BASE_SHA")
+          fi
+          # Drafts iterate on Linux and Windows. Marking the pull request
+          # ready runs everything again, including macOS.
+          macos=true
+          if [ "$EVENT" = pull_request ] && [ "$DRAFT" = true ]; then
+            macos=false
+          fi
+          # Pull requests build the macOS bridge in Debug only. Main and
+          # manual runs add Release. Linux runs every mode each time.
+          macos_release=false
+          if [ "$EVENT" != pull_request ]; then
+            macos_release=true
+          fi
+          {
+            echo "native=$native"
+            echo "platform=$platform"
+            echo "macos=$macos"
+            echo "macos_release=$macos_release"
+          } | tee -a "$GITHUB_OUTPUT"
+
+  core:
+    name: Core (Linux)
+    runs-on: ubuntu-latest
+    timeout-minutes: 30
+    steps:
+      - uses: actions/checkout@v4
+      - uses: ./.github/actions/check-core
       - name: Verify file ownership after Linux loop device changes
-        if: runner.os == 'Linux'
         run: |
           sudo -n apt-get update -qq
           sudo -n apt-get install -y --no-install-recommends xfsprogs e2fsprogs btrfs-progs util-linux
           cargo build --locked --manifest-path tests/Cargo.toml --bin remount_probe
           ./tools/ci/remount.sh tests/target/debug/remount_probe
-      # Reproduction commits may ignore a failing test until the fix lands.
-      - name: Reject ignored tests on the proposed merge or main
-        run: python3 -B tools/style/check_ignored.py
-
-  native_changes:
-    runs-on: ubuntu-latest
-    outputs:
-      required: ${{ steps.changes.outputs.required }}
-    steps:
-      - uses: actions/checkout@v4
-      - name: Compare the proposed tree with the base including submodule pins
-        id: changes
-        env:
-          BASE_SHA: ${{ github.event.pull_request.base.sha || github.event.before }}
-        run: |
-          required=true
-          if [ -n "$BASE_SHA" ] && [ "$BASE_SHA" != "0000000000000000000000000000000000000000" ]; then
-            if git fetch --no-tags --depth=1 origin "$BASE_SHA"; then
-              required=$(python3 -B tools/native/changes.py "$BASE_SHA")
-            fi
-          fi
-          echo "required=$required" >> "$GITHUB_OUTPUT"
 
   native:
-    needs: native_changes
-    if: needs.native_changes.outputs.required == 'true'
-    name: Native ABI (${{ matrix.os }}, ${{ matrix.mode }})
-    runs-on: ${{ matrix.os }}
-    timeout-minutes: 60
+    name: Native (Linux, ${{ matrix.mode }})
+    needs: plan
+    if: needs.plan.outputs.native == 'true'
+    runs-on: ubuntu-latest
+    timeout-minutes: 45
     strategy:
       fail-fast: false
       matrix:
-        os: [ubuntu-latest, macos-latest]
-        mode: [debug, release]
-        include:
-          - os: ubuntu-latest
-            mode: address
-          - os: ubuntu-latest
-            mode: undefined
+        mode: [debug, release, address, undefined]
     steps:
       - uses: actions/checkout@v4
-      - name: Install the pinned Rust toolchain and resolve the locked workspace
-        run: |
-          rustup toolchain install
-          cargo fetch --locked
-          cargo fetch --locked --manifest-path tests/Cargo.toml
-      - name: Cache only the checksummed Boost distribution
-        uses: actions/cache@v4
+      - uses: ./.github/actions/prepare-native
+      # The plain builds can reuse objects but publish separate archives.
+      - uses: ./.github/actions/native-cache
         with:
-          path: target/native-src/*.tar.bz2
-          key: boost-source-${{ runner.os }}-${{ hashFiles('native/ito-lt-sys/sources.lock') }}
-      - name: Prepare the exact Git revisions and Boost headers
-        run: python3 -B tools/native/fetch.py
+          family: ${{ (matrix.mode == 'address' || matrix.mode == 'undefined') && matrix.mode || 'plain' }}
+          lane: ${{ matrix.mode }}
       - name: Verify the offline native build, C ABI and linked libraries
         env:
           MODE: ${{ matrix.mode }}
@@ -98,21 +106,172 @@ jobs:
             address|undefined) ./tools/check.sh native --sanitizer "$MODE" ;;
             *) exit 2 ;;
           esac
+      - name: Verify tracker contracts with no external route and calibrated netem
+        if: matrix.mode == 'debug' || matrix.mode == 'release'
+        id: wan
+        run: |
+          if [ "${{ matrix.mode }}" = release ]; then
+            ./tools/check.sh network wan --release
+          else
+            ./tools/check.sh network wan
+          fi
+      - name: Retain isolated network measurements including failed trials
+        if: always() && (steps.wan.outcome == 'success' || steps.wan.outcome == 'failure')
+        uses: actions/upload-artifact@v4
+        with:
+          name: isolated-wan-${{ matrix.mode }}-${{ github.run_attempt }}
+          path: target/ci/wan/${{ matrix.mode }}/run-*/*.json
+          if-no-files-found: error
+          retention-days: 14
+      - name: Report native object reuse
+        if: always()
+        run: ccache --show-stats
 
-  # One stable check for branch protection, even when the matrix is omitted.
-  native_result:
-    name: Native checks
-    needs: [native_changes, native]
+  # Split from the Release lane so the experiments run in parallel with
+  # the ABI checks. Only assertions about isolation, resource ownership
+  # and transferred bytes gate CI. Rates stay in the log for diagnosis.
+  network:
+    name: Network experiments (Linux, release)
+    needs: plan
+    if: needs.plan.outputs.native == 'true'
+    runs-on: ubuntu-latest
+    timeout-minutes: 45
+    steps:
+      - uses: actions/checkout@v4
+      - uses: ./.github/actions/prepare-native
+      - uses: ./.github/actions/native-cache
+        with:
+          family: plain
+          lane: network
+      - name: Verify isolated discovery and loopback transfers
+        run: |
+          ./tools/check.sh network discovery
+          ./tools/check.sh network capacity
+          ./tools/check.sh network throughput
+      - name: Measure playback during download and authorized sharing
+        run: ./tools/check.sh network playback --rounds 2
+      - name: Verify foreground disk service under upload pressure
+        run: ./tools/check.sh network contention
+      - name: Retain disk queue measurements
+        uses: actions/upload-artifact@v4
+        with:
+          name: disk-contention-${{ github.run_attempt }}
+          path: target/ci/contention/run-*/*
+          if-no-files-found: error
+          retention-days: 14
+      - name: Report native object reuse
+        if: always()
+        run: ccache --show-stats
+
+  platforms:
+    name: Platform ${{ matrix.target }} (release)
+    needs: plan
+    if: needs.plan.outputs.platform == 'true'
+    runs-on: ${{ matrix.runner }}
+    timeout-minutes: 35
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - target: x86_64-unknown-linux-gnu
+            runner: ubuntu-24.04
+          - target: aarch64-linux-android
+            runner: ubuntu-24.04
+          - target: x86_64-pc-windows-msvc
+            runner: windows-2025
+    steps:
+      - uses: actions/checkout@v4
+      - name: Install the pinned Rust tools and standard library
+        shell: bash
+        run: |
+          rustup toolchain install
+          rustup target add "${{ matrix.target }}"
+      - name: Install an ephemeral Secret Service
+        if: matrix.target == 'x86_64-unknown-linux-gnu'
+        run: |
+          sudo -n apt-get update -qq
+          sudo -n apt-get install -y --no-install-recommends dbus-daemon gnome-keyring libglib2.0-bin
+      - name: Prepare the Android NDK and a disposable emulator
+        if: matrix.target == 'aarch64-linux-android'
+        run: |
+          # The hosted SDK includes the command-line tools outside PATH.
+          "$ANDROID_HOME/cmdline-tools/latest/bin/sdkmanager" --sdk_root="$ANDROID_HOME" \
+            'ndk;27.2.12479018' 'platforms;android-35' 'build-tools;35.0.0' \
+            'emulator' 'system-images;android-35;google_apis;x86_64'
+          echo "ANDROID_NDK_HOME=$ANDROID_HOME/ndk/27.2.12479018" >> "$GITHUB_ENV"
+          sudo -n setfacl -m "u:$USER:rw" /dev/kvm
+      - name: Build target archives and verify disposable stores
+        shell: bash
+        run: ./tools/check.sh platform "${{ matrix.target }}" --exercise
+
+  # Hosted macOS capacity is scarce, so this is the only Apple allocation.
+  # Every section runs even after an earlier failure, and each outcome is
+  # exported so the gate can tell a skipped section from a passing one.
+  macos:
+    name: macOS and iOS
+    needs: plan
+    if: needs.plan.outputs.macos == 'true'
+    runs-on: macos-latest
+    timeout-minutes: 90
+    outputs:
+      darwin: ${{ steps.darwin.outcome }}
+      ios: ${{ steps.ios.outcome }}
+      simulator: ${{ steps.simulator.outcome }}
+      core: ${{ steps.core.outcome }}
+      debug: ${{ steps.debug.outcome }}
+      release: ${{ steps.release.outcome }}
+    steps:
+      - uses: actions/checkout@v4
+      - name: Install the pinned Rust tools and Apple standard libraries
+        run: |
+          rustup toolchain install
+          rustup target add aarch64-apple-darwin aarch64-apple-ios aarch64-apple-ios-sim
+      - name: Platform TLS and keychain (aarch64-apple-darwin)
+        id: darwin
+        if: ${{ !cancelled() && needs.plan.outputs.platform == 'true' }}
+        run: ./tools/check.sh platform aarch64-apple-darwin --exercise
+      - name: Device release archives (aarch64-apple-ios)
+        id: ios
+        if: ${{ !cancelled() && needs.plan.outputs.platform == 'true' }}
+        run: ./tools/check.sh platform aarch64-apple-ios
+      - name: Simulator keychain and platform TLS (aarch64-apple-ios-sim)
+        id: simulator
+        if: ${{ !cancelled() && needs.plan.outputs.platform == 'true' }}
+        run: ./tools/check.sh platform aarch64-apple-ios-sim --exercise
+      - name: Core checks
+        id: core
+        if: ${{ !cancelled() }}
+        uses: ./.github/actions/check-core
+      - uses: ./.github/actions/prepare-native
+        if: ${{ !cancelled() && needs.plan.outputs.native == 'true' }}
+      - uses: ./.github/actions/native-cache
+        if: ${{ !cancelled() && needs.plan.outputs.native == 'true' }}
+        with:
+          family: plain
+          lane: ${{ needs.plan.outputs.macos_release == 'true' && 'full' || 'debug' }}
+      - name: Verify native Debug
+        id: debug
+        if: ${{ !cancelled() && needs.plan.outputs.native == 'true' }}
+        run: ./tools/check.sh native
+      - name: Verify native Release
+        id: release
+        if: ${{ !cancelled() && needs.plan.outputs.native == 'true' && needs.plan.outputs.macos_release == 'true' }}
+        run: ./tools/check.sh native --release
+      - name: Report native object reuse
+        if: ${{ !cancelled() && needs.plan.outputs.native == 'true' }}
+        run: ccache --show-stats
+
+  result:
+    name: CI result
+    needs: [plan, core, native, network, platforms, macos]
     if: always()
     runs-on: ubuntu-latest
+    timeout-minutes: 5
     steps:
-      - name: Require the matrix exactly when native inputs changed
+      - uses: actions/checkout@v4
+        with:
+          sparse-checkout: tools/native
+      - name: Require every planned job and macOS section
         env:
-          DETECTION: ${{ needs.native_changes.result }}
-          REQUIRED: ${{ needs.native_changes.outputs.required }}
-          MATRIX: ${{ needs.native.result }}
-        run: |
-          case "$DETECTION/$REQUIRED/$MATRIX" in
-            success/true/success|success/false/skipped) exit 0 ;;
-            *) exit 1 ;;
-          esac
+          NEEDS: ${{ toJSON(needs) }}
+        run: python3 -B tools/native/gate.py

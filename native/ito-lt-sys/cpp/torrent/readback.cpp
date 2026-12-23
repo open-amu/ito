@@ -6,7 +6,7 @@ namespace ito::native::torrent {
 bool Owner::readback(Priorities& actual)
 {
     Notices seen;
-    if (!observations_.capture(backend_, source_.handle(), disk_, seen)) return false;
+    if (!observations_.capture(*backend_, source_.handle(), disk_, seen)) return false;
     auto const fault = disk_.upload().status().suspect;
     if (fault >= 0 && source_.known())
         observations_.reads().invalidate(lt::piece_index_t{fault}, source_.metadata().num_pieces());
@@ -110,7 +110,7 @@ uint32_t Owner::piece(Ingress ingress, uint32_t index, uint8_t const* data, uint
     auto const piece = lt::piece_index_t{static_cast<int>(index)};
     switch (ingress) {
     case Ingress::offline:
-        if (network_.enabled()) return ITO_LT_INVALID;
+        if (network_.loopback() || network_.tracked_transfer()) return ITO_LT_INVALID;
         break;
     case Ingress::retained:
         if (!recheck_.accepts(piece)) return ITO_LT_INVALID;
@@ -136,6 +136,38 @@ uint32_t Owner::piece(Ingress ingress, uint32_t index, uint8_t const* data, uint
     case Ingress::offline: restart_.finish(); break;
     case Ingress::retained: recheck_.consume(piece); break;
     case Ingress::restart: restart_.consume(index); break;
+    }
+    return result;
+}
+
+uint32_t Owner::start()
+{
+    if (!source_.loaded() || (!network_.loopback() && !transport_.protocols()))
+        return ITO_LT_INVALID;
+    if (!ready() || !motion_.running() || !selection_.confirmed()
+        || observations_.diagnostics_pending()) return ITO_LT_BUSY;
+    restart_.finish();
+    network_.start(source_.handle());
+    return ITO_LT_OK;
+}
+
+uint32_t Owner::pause(bool paused)
+{
+    if (!source_.loaded()) return ITO_LT_INVALID;
+    if (observations_.incomplete() || (source_.known() && !ready())) return ITO_LT_BUSY;
+    bool const resume = motion_.paused() && !paused;
+    if (resume && (ingest_.pending() || selection_.pending())) return ITO_LT_BUSY;
+    if (paused && network_.tracked_transfer() && transport_.protocols()) {
+        auto const result = configure_transport({});
+        if (result != ITO_LT_OK) return result;
+    }
+    if (paused) disk_.upload().revoke();
+    auto const result = motion_.request(source_.handle(), paused);
+    if (paused && result == ITO_LT_OK) observations_.reads().cancel(source_.handle());
+    if (resume && result == ITO_LT_OK) {
+        restart_.finish();
+        recheck_.finish();
+        network_.resume(source_.handle());
     }
     return result;
 }

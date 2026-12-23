@@ -1,0 +1,60 @@
+//! A selected entry must not leave the vault before all slots authenticate.
+
+use super::*;
+use ito_ports::network::{
+    Announce, TrackerClient, TrackerError, TrackerEvent, TrackerProtocol, TrackerSources,
+};
+use std::time::Duration;
+
+fn request() -> Announce {
+    Announce {
+        port: None,
+        proxy: None,
+        families: ito_ports::network::PeerFamilies::Ipv4,
+        protocol: TrackerProtocol::Http,
+        info_hash: [1; 20],
+        peer_id: [2; 20],
+        key: 17,
+        downloaded: 0,
+        left: 1,
+        uploaded: 0,
+        event: TrackerEvent::Started,
+        num_want: 1,
+    }
+}
+
+#[test]
+fn only_a_verified_tracker_can_reach_the_client_and_unlock_may_lose_authority() {
+    let keys = Keys::default();
+    let vault = Vault::new(&keys, OWNER.profile, VERSION);
+    let client = ito_tracker::Client::new(Duration::from_secs(1)).expect("bounded");
+    let route = vault.trackers(&client);
+    let mut list = input();
+    list.push(SourceKind::WebSeed, 0, "http://example.invalid/files/")
+        .expect("source");
+    let batch = attach(&vault, &list);
+    let send = |n, guard: &dyn Fn() -> bool| {
+        route
+            .announce(TrackerSources::Initial(&batch), n, &request(), guard)
+            .err()
+    };
+    let before = keys.lookups.get();
+    assert_eq!(send(1, &|| false), Some(TrackerError::Cancelled));
+    assert_eq!(keys.lookups.get(), before);
+    assert_eq!(
+        send(1, &|| keys.lookups.get() == before),
+        Some(TrackerError::Cancelled)
+    );
+    assert_eq!(keys.lookups.get(), before + 2);
+    for n in [0, 2, 3] {
+        assert_eq!(send(n, &|| true), Some(TrackerError::Invalid));
+    }
+    let foreign = Vault::new(&keys, ProfileId::new(1).expect("profile"), VERSION);
+    assert_eq!(
+        foreign
+            .trackers(&client)
+            .announce(TrackerSources::Initial(&batch), 1, &request(), &|| true)
+            .err(),
+        Some(TrackerError::Forbidden)
+    );
+}

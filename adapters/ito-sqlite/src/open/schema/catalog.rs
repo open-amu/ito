@@ -1,6 +1,9 @@
 //! One append-only entry per SQLite user_version. Preflight replays the
 //! installed prefix, while upgrades apply the remaining suffix in order.
 
+mod apply;
+
+pub(super) use apply::{reference, upgrade, validate};
 use rusqlite::{Connection, Transaction};
 
 use super::{OpenMode, hooks};
@@ -123,60 +126,26 @@ const SCHEMA: &[Migration] = &[
         after: None,
         validate: Some(crate::checkpoint::validate_sharing),
     },
+    Migration {
+        schema_version: 11,
+        scripts: &[
+            include_str!("../../../migrations/026_network.sql"),
+            include_str!("../../../migrations/027_network_sessions.sql"),
+            include_str!("../../../migrations/028_network_session_guards.sql"),
+            include_str!("../../../migrations/029_network_sources.sql"),
+            include_str!("../../../migrations/030_metadata_sources.sql"),
+            include_str!("../../../migrations/031_tracker_budget.sql"),
+        ],
+        before: None,
+        after: Some(|db, _| crate::network::validate(db)),
+        validate: Some(crate::network::validate),
+    },
 ];
 
 pub(in crate::open) const CURRENT: i32 = SCHEMA[SCHEMA.len() - 1].schema_version;
 
 fn split(schema_version: i32) -> (&'static [Migration], &'static [Migration]) {
     SCHEMA.split_at(SCHEMA.partition_point(|step| step.schema_version <= schema_version))
-}
-
-impl Migration {
-    fn apply_sql(&self, db: &Connection) -> Result<()> {
-        for script in self.scripts {
-            db.execute_batch(script)?;
-        }
-        Ok(())
-    }
-}
-
-pub(super) fn reference(schema_version: i32) -> Result<Connection> {
-    let (installed, _) = split(schema_version);
-    let db = Connection::open_in_memory()?;
-    for step in installed {
-        step.apply_sql(&db)?;
-    }
-    Ok(db)
-}
-
-pub(super) fn validate(db: &Connection, schema_version: i32) -> Result<()> {
-    let (installed, pending) = split(schema_version);
-    for step in installed {
-        if let Some(check) = step.validate {
-            check(db)?;
-        }
-    }
-    if let Some(check) = pending.first().and_then(|next| next.before) {
-        check(db)?;
-    }
-    Ok(())
-}
-
-pub(super) fn upgrade(db: &Transaction<'_>, mode: OpenMode, schema_version: i32) -> Result<()> {
-    let (_, pending) = split(schema_version);
-    for step in pending {
-        if let Some(check) = step.before {
-            check(db)?;
-        }
-        step.apply_sql(db)?;
-        if let Some(initialize) = step.after {
-            initialize(db, mode)?;
-        }
-    }
-    if !pending.is_empty() {
-        db.pragma_update(None, "user_version", CURRENT)?;
-    }
-    Ok(())
 }
 
 #[cfg(test)]

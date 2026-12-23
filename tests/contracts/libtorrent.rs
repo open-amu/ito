@@ -1,6 +1,8 @@
-//! The real offline worker must pass the same host contract as the fake.
-//! Tests supply deterministic pieces without trackers, sockets or sleeps.
+//! The managed worker must obey host contracts even without live peers.
+//! Tests supply deterministic pieces and grant no endpoint access.
 
+#[path = "libtorrent/address.rs"]
+mod address;
 #[path = "libtorrent/admission.rs"]
 mod admission;
 #[path = "libtorrent/checkpoint.rs"]
@@ -9,18 +11,22 @@ mod checkpoint;
 mod control;
 #[path = "libtorrent/formats.rs"]
 mod formats;
+#[path = "libtorrent/network.rs"]
+mod network;
 #[path = "libtorrent/pieces.rs"]
 mod pieces;
 #[path = "libtorrent/playback.rs"]
 mod playback;
 #[path = "libtorrent/reselection.rs"]
 mod reselection;
+#[path = "libtorrent/sources.rs"]
+mod sources;
 #[path = "libtorrent/stop.rs"]
 mod stop;
 
 use ito_contracts::{Client, Database, Host, selection::verify_selection};
 use ito_domain::{
-    Binding, Download, FileId, FileManifest, LayoutEntry, ManifestId, RequestId, Selection, Task,
+    Binding, FileId, FileManifest, LayoutEntry, ManifestId, RequestId, Selection, Task, TaskId,
 };
 use ito_fs::{Root, WriteHandle};
 use ito_libtorrent::{DriverError, Libtorrent, Observation, PieceState};
@@ -47,18 +53,13 @@ fn wait<T>(mut step: impl FnMut() -> Option<T>) -> T {
     }
 }
 
-fn register(
-    host: &Host,
-    download: Download,
-    metadata: &[u8],
-    queue: usize,
-) -> Libtorrent<WriteHandle> {
+fn register(host: &Host, task: &Task, metadata: &[u8], queue: usize) -> Libtorrent<WriteHandle> {
     // A test binary may run more tests than the eight instance slots.
     wait(|| {
         match Libtorrent::new(
-            host.session,
+            task.execution().session,
             host.history,
-            download,
+            task.download(),
             ManifestId::new(71).expect("layout"),
             metadata.to_vec(),
             queue,
@@ -68,6 +69,41 @@ fn register(
             Err(error) => panic!("registration failed: {error:?}"),
         }
     })
+}
+
+fn targets() -> [Target; 2] {
+    [
+        Target {
+            path: "edge".into(),
+            kind: FileKind::Boundary,
+        },
+        Target {
+            path: "checkpoint".into(),
+            kind: FileKind::Control,
+        },
+    ]
+}
+
+fn dispatch(
+    host: &Host,
+    driver: &Libtorrent<WriteHandle>,
+    root: &Root,
+    client: Client,
+    id: TaskId,
+) -> (Binding, FileManifest) {
+    let attempt = host
+        .delivery(driver)
+        .dispatch_files(id, root)
+        .expect("dispatch");
+    let task = host.snapshot(client.scope, id);
+    let binding = task.writers().bindings().next().expect("verified lifetime");
+    assert_eq!(binding.attempt, attempt);
+    let manifest = wait(|| {
+        let state = driver.pump(binding).expect("initial disk check");
+        assert_eq!(state.network_bytes, 0);
+        (state.checked && state.idle).then_some(state.manifest)
+    });
+    (binding, manifest)
 }
 
 struct Trial {
@@ -83,39 +119,22 @@ struct Trial {
 
 impl Trial {
     fn new(metadata: Vec<u8>, queue: usize) -> Self {
+        Self::registered(|host, task| register(host, task, &metadata, queue))
+    }
+
+    fn registered(register: impl FnOnce(&Host, &Task) -> Libtorrent<WriteHandle>) -> Self {
         let db = Database::temporary();
         let host = db.create();
         let client = host.client(1);
         let dir = tempfile::tempdir().expect("test directory");
         let root = Root::register(dir.path(), host.history.profile).expect("root");
-        let targets = [
-            Target {
-                path: "edge".into(),
-                kind: FileKind::Boundary,
-            },
-            Target {
-                path: "checkpoint".into(),
-                kind: FileKind::Control,
-            },
-        ];
         let first = host
             .files(&root)
-            .create(client.create(1, 2, 3), &targets)
+            .create(client.create(1, 2, 3), &targets())
             .expect("base claims");
-        let download = host.snapshot(client.scope, first.task).download();
-        let driver = register(&host, download, &metadata, queue);
-        let attempt = host
-            .delivery(&driver)
-            .dispatch_files(first.task, &root)
-            .expect("dispatch");
         let task = host.snapshot(client.scope, first.task);
-        let binding = task.writers().bindings().next().expect("verified lifetime");
-        assert_eq!(binding.attempt, attempt);
-        let manifest = wait(|| {
-            let state = driver.pump(binding).expect("initial disk check");
-            assert_eq!(state.network_bytes, 0);
-            (state.checked && state.idle).then_some(state.manifest)
-        });
+        let driver = register(&host, &task);
+        let (binding, manifest) = dispatch(&host, &driver, &root, client, first.task);
         Self {
             driver,
             binding,

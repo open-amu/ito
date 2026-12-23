@@ -48,9 +48,12 @@ fn main() -> Result<(), Box<dyn Error>> {
         "sources.lock",
         "vendor/libtorrent",
         "../../.gitmodules",
+        "../../limits/bt_session_connections.inc",
         "../../tools/native/verify.py",
         "../../tools/native/sources.py",
         "../../tools/native/peer_source.py",
+        "../../tools/native/dht_source.py",
+        "../../tools/native/handshake_source.py",
         "../../tools/native/boost.py",
         "../../target/native-src",
     ] {

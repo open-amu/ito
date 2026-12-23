@@ -17,19 +17,19 @@ target_link_libraries(ito_lt_incompatible PRIVATE ito_lt torrent-rasterbar)
 add_executable(ito_lt_sessions EXCLUDE_FROM_ALL session.cpp)
 target_link_libraries(ito_lt_sessions PRIVATE ito_lt torrent-rasterbar)
 
-foreach(component IN ITEMS disk torrent)
+foreach(component IN ITEMS disk torrent transport)
     add_executable(ito_lt_${component} EXCLUDE_FROM_ALL ${component}.cpp)
     target_link_libraries(ito_lt_${component} PRIVATE ito_lt torrent-rasterbar)
     add_test(NAME managed_${component}_contract COMMAND ito_lt_${component})
     set_tests_properties(managed_${component}_contract PROPERTIES TIMEOUT 60)
 endforeach()
 
-foreach(test IN ITEMS ito_lt_archive ito_lt_incompatible ito_lt_sessions ito_lt_disk ito_lt_torrent)
+foreach(test IN ITEMS ito_lt_archive ito_lt_incompatible ito_lt_sessions ito_lt_disk ito_lt_torrent ito_lt_transport)
     target_compile_options(${test} PRIVATE -Wall -Wextra -Wpedantic -Werror)
 endforeach()
 
 add_custom_target(ito_lt_checks DEPENDS ito_lt_archive ito_lt_incompatible ito_lt_sessions
-    ito_lt_disk ito_lt_torrent)
+    ito_lt_disk ito_lt_torrent ito_lt_transport)
 add_test(NAME session_contract COMMAND ito_lt_sessions)
 set_tests_properties(session_contract PROPERTIES TIMEOUT 60)
 add_test(NAME c_consumer COMMAND ito_lt_archive)

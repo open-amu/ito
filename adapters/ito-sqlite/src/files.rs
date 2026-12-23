@@ -2,6 +2,7 @@
 //! set of physical claims can authorize dispatch, reading or transfer.
 
 mod manifest;
+mod replay;
 
 use ito_domain::{ExecutionId, TaskId};
 use ito_ports::{
@@ -9,12 +10,14 @@ use ito_ports::{
     files::{
         DrainLease, FileIdentity, FileRoot, FileStore, MAX_TARGETS, Manifest, Target, WriteLease,
     },
+    sources::SealedSources,
     store::{CommitPlan, History, StoreFailure},
 };
 use rusqlite::{Connection, OptionalExtension};
 
-use crate::{SqliteStore, StoreError, authority, commit, projection};
+use crate::{SqliteStore, StoreError, authority, commit, projection, sources::SourceMode};
 pub(crate) use manifest::{check_count, check_held, insert, load};
+pub(crate) use replay::check_replay;
 
 pub(crate) fn managed(db: &Connection, execution: ExecutionId) -> crate::Result<bool> {
     Ok(db.query_row(
@@ -24,36 +27,13 @@ pub(crate) fn managed(db: &Connection, execution: ExecutionId) -> crate::Result<
     )?)
 }
 
-pub(crate) fn check_replay<'a>(
-    db: &Connection,
-    task: TaskId,
-    root: Option<FileIdentity>,
-    targets: impl Iterator<Item = &'a Target>,
-) -> crate::Result<()> {
-    let current = projection::task(db, task)?.ok_or(StoreError::Corrupt)?;
-    let stored = manifest::load(db, current.execution().id)?;
-    match (stored, root) {
-        (None, None) => Ok(()),
-        (Some(manifest), Some(root))
-            if manifest.root == root
-                && manifest
-                    .artifacts
-                    .iter()
-                    .map(|file| &file.target)
-                    .eq(targets) =>
-        {
-            Ok(())
-        }
-        _ => Err(StoreError::RequestConflict),
-    }
-}
-
-impl FileStore for SqliteStore {
-    fn prepare_files(
+impl SqliteStore {
+    pub(crate) fn prepare_managed_create(
         &self,
         request: Request,
         root: FileIdentity,
         targets: Vec<Target>,
+        mode: SourceMode,
     ) -> Result<Admission, StoreFailure> {
         if !matches!(request.command, Command::Create(_)) {
             return Err(StoreFailure::InvalidPlan);
@@ -67,16 +47,17 @@ impl FileStore for SqliteStore {
         let clock = self.clock.clone();
         self.writer
             .transact(move |db| {
-                commit::prepare_create(db, clock.as_ref(), request, Some(root), &targets)
+                commit::prepare_create(db, clock.as_ref(), request, Some(root), &targets, mode)
             })
             .map_err(Into::into)
     }
 
-    fn commit_files(
+    pub(crate) fn commit_managed_create(
         &self,
         request: Request,
         plan: CommitPlan,
         manifest: Manifest,
+        sources: Option<SealedSources>,
     ) -> Result<Receipt, StoreFailure> {
         if !matches!(request.command, Command::Create(_)) {
             return Err(StoreFailure::InvalidPlan);
@@ -85,9 +66,33 @@ impl FileStore for SqliteStore {
         let clock = self.clock.clone();
         self.writer
             .transact(move |db| {
-                commit::accept_with_files(db, clock.as_ref(), request, &plan, Some(&manifest))
+                let files = commit::ManagedFiles {
+                    manifest: &manifest,
+                    sources: sources.as_ref(),
+                };
+                commit::accept_with_files(db, clock.as_ref(), request, &plan, Some(files))
             })
             .map_err(Into::into)
+    }
+}
+
+impl FileStore for SqliteStore {
+    fn prepare_files(
+        &self,
+        request: Request,
+        root: FileIdentity,
+        targets: Vec<Target>,
+    ) -> Result<Admission, StoreFailure> {
+        self.prepare_managed_create(request, root, targets, SourceMode::Plain)
+    }
+
+    fn commit_files(
+        &self,
+        request: Request,
+        plan: CommitPlan,
+        manifest: Manifest,
+    ) -> Result<Receipt, StoreFailure> {
+        self.commit_managed_create(request, plan, manifest, None)
     }
 
     fn target_count(&self, history: History, task: TaskId) -> Result<usize, StoreFailure> {

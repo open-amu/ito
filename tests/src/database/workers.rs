@@ -2,12 +2,17 @@
 //! A fixture never needs to own a driver that calls back into the fixture.
 
 use ito_ports::{control::ControlDriver, delivery::CreateDriver, session::DriverResolver};
-use ito_runtime::{Controls, Delivery, Recovery};
+use ito_runtime::{Controls, Delivery, Network, Recovery};
 use ito_sqlite::SqliteStore;
 
 use super::Host;
 
 impl Host {
+    /// Inspect profile policy and assess bindings without starting a session.
+    pub fn network(&self) -> Network<'_, SqliteStore> {
+        Network::new(self.store.as_ref(), self.history, &self.scheduler)
+    }
+
     /// Use the original session for both create delivery and inventory.
     pub fn delivery<'a, R>(&'a self, drivers: &'a R) -> Delivery<'a, SqliteStore, R>
     where

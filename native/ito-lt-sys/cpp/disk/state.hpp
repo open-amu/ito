@@ -2,9 +2,11 @@
 // Queue admission publishes it to the worker. It outlives every callback.
 #pragma once
 
+#include "budget.hpp"
 #include "exchange.hpp"
 #include "layout.hpp"
 #include "read_proof.hpp"
+#include "statistics.hpp"
 #include "upload.hpp"
 #include <atomic>
 #include <memory>
@@ -18,9 +20,11 @@ class State {
     std::atomic<bool> failed_{false};
     std::atomic<unsigned> pending_{0};
     std::atomic<uint64_t> cleared_{0};
+    JobBudget budget_;
     Exchange exchange_;
     ReadProof proof_;
     Upload upload_;
+    Statistics statistics_;
 public:
     bool claim()
     {
@@ -78,17 +82,18 @@ public:
         exchange_.cancel();
     }
 
-    bool begin(unsigned limit)
+    JobBudget const& budget() const { return budget_; }
+
+    bool begin(Work kind)
     {
-        // Only the network thread admits jobs. A completion can only reduce
-        // the count. Include posted callbacks in the queue budget.
-        if (pending_ >= limit) return false;
+        if (!budget_.take(kind)) return false;
         ++pending_;
         return true;
     }
 
-    void finish(bool cleared)
+    void finish(Work kind, bool cleared)
     {
+        budget_.release(kind);
         // Only successful CLEAR transfers can advance this counter. Tickets
         // cannot wrap, so neither can the subset of acknowledged clears.
         if (cleared) ++cleared_;
@@ -104,6 +109,7 @@ public:
         failed_ = true;
         exchange_.cancel();
     }
+    Statistics& statistics() { return statistics_; }
     Upload& upload() { return upload_; }
     bool idle() const { return pending_ == 0 && !upload_.status().pending; }
     bool failed() const { return failed_; }

@@ -127,18 +127,38 @@ class CargoArchitectureTests(unittest.TestCase):
             ("ito-volume-sys", "ito-fs"),
             ("ito-volume-sys", "ito-domain"),
         ]:
-            with self.subTest(source=source, target=target), tempfile.TemporaryDirectory() as tmp:
-                root = Path(tmp)
-                (root / "Cargo.toml").write_text(
-                    '[workspace]\nresolver = "3"\nmembers = ["ito-*"]\n', encoding="utf-8")
-                write_crate(root, target, "")
-                write_crate(root, source,
-                            f'[dependencies]\n{target} = {{ path = "../{target}" }}')
-                result = check_workspace(root)
-                if source == "ito-fs":
-                    self.assertEqual(result.returncode, 0, result.stderr)
-                else:
-                    self.assert_rejected(result, f"{source} -> {target}: forbidden dependency")
+            self.check_edge(source, target, allowed=source == "ito-fs")
+
+    def test_only_hosts_can_compose_the_vault_with_storage_and_transports(self):
+        for source in ["itod", "ito-ffi"]:
+            self.check_edge(source, "ito-credentials", allowed=True)
+        self.check_edge("ito-credentials", "ito-ports", allowed=True)
+        for peer in ["ito-sqlite", "ito-fs", "ito-runtime", "ito-libtorrent", "ito-lt-sys"]:
+            self.check_edge(peer, "ito-credentials", allowed=False)
+            self.check_edge("ito-credentials", peer, allowed=False)
+
+    def test_tracker_transport_stays_outside_the_engine_and_transfer_driver(self):
+        for host in ["itod", "ito-ffi"]:
+            self.check_edge(host, "ito-tracker", allowed=True)
+        for peer in ["ito-sqlite", "ito-fs", "ito-runtime", "ito-libtorrent", "ito-lt-sys"]:
+            self.check_edge(peer, "ito-tracker", allowed=False)
+            self.check_edge("ito-tracker", peer, allowed=False)
+        self.check_edge("ito-tracker", "ito-credentials", allowed=False)
+        self.check_edge("ito-credentials", "ito-tracker", allowed=True)
+
+    def check_edge(self, source, target, *, allowed):
+        with self.subTest(source=source, target=target), tempfile.TemporaryDirectory() as tmp:
+            root = Path(tmp)
+            (root / "Cargo.toml").write_text(
+                '[workspace]\nresolver = "3"\nmembers = ["ito-*"]\n', encoding="utf-8")
+            write_crate(root, target, "")
+            write_crate(root, source,
+                        f'[dependencies]\n{target} = {{ path = "../{target}" }}')
+            result = check_workspace(root)
+            if allowed:
+                self.assertEqual(result.returncode, 0, result.stderr)
+            else:
+                self.assert_rejected(result, f"{source} -> {target}: forbidden dependency")
 
     def test_dev_dependency_can_enable_features_on_the_same_package(self):
         with workspace(domain=(

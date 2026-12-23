@@ -4,7 +4,7 @@
 #include <cstddef>
 
 static_assert(TORRENT_ABI_VERSION == 3, "unexpected libtorrent ABI");
-#if defined(TORRENT_DISABLE_ENCRYPTION) || !defined(TORRENT_DISABLE_DHT) \
+#if defined(TORRENT_DISABLE_ENCRYPTION) || defined(TORRENT_DISABLE_DHT) \
     || defined(TORRENT_DISABLE_LOGGING) \
     || defined(TORRENT_USE_OPENSSL) || defined(TORRENT_USE_GNUTLS) \
     || defined(TORRENT_USE_LIBCRYPTO) || defined(TORRENT_USE_LIBGCRYPT)
@@ -13,7 +13,7 @@ static_assert(TORRENT_ABI_VERSION == 3, "unexpected libtorrent ABI");
 
 extern "C" uint32_t ito_lt_abi_version(void) noexcept
 {
-    return 9;
+    return ITO_LT_ABI_VERSION;
 }
 
 extern "C" uint32_t ito_lt_library_version(void) noexcept

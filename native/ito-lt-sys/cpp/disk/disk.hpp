@@ -7,7 +7,7 @@
 #include <memory>
 
 namespace ito::native {
-namespace disk { class State; class ReadProof; class Upload; }
+namespace disk { class State; class JobBudget; class ReadProof; class Upload; }
 
 class ManagedDisk {
     std::shared_ptr<disk::State> state_;
@@ -20,6 +20,7 @@ public:
     void configure(lt::session_params&);
     void cancel() noexcept;
     bool idle() const;
+    std::shared_ptr<disk::JobBudget const> budget() const;
     disk::Upload& upload() const;
     disk::ReadProof const& proof() const;
     bool detached() const;
@@ -27,6 +28,7 @@ public:
     bool checked() const;
     bool reset();
     uint64_t clear_epoch() const;
+    ito_lt_disk_stats statistics() const;
 
     // Exactly one outstanding ticket per session. Only a successful poll
     // returning a nonzero ticket transfers responsibility for its reply.

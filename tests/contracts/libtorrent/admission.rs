@@ -46,8 +46,8 @@ fn slot_and_selection_limits_are_independent_and_the_overflow_rejection_is_repla
         .create(client.create(1, 2, 3), &[target])
         .expect("file")
         .task;
-    let download = host.snapshot(client.scope, id).download();
-    let driver = register(&host, download, &metadata(MAX_SLOTS + 1), 64);
+    let task = host.snapshot(client.scope, id);
+    let driver = register(&host, &task, &metadata(MAX_SLOTS + 1), 64);
     let attempt = host
         .delivery(&driver)
         .dispatch_files(id, &root)

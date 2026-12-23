@@ -77,6 +77,11 @@ void ManagedDisk::configure(lt::session_params& params)
 
 disk::ReadProof const& ManagedDisk::proof() const { return state_->proof(); }
 disk::Upload& ManagedDisk::upload() const { return state_->upload(); }
+std::shared_ptr<disk::JobBudget const> ManagedDisk::budget() const
+{
+    return {state_, &state_->budget()};
+}
+ito_lt_disk_stats ManagedDisk::statistics() const { return state_->statistics().snapshot(); }
 bool ManagedDisk::idle() const { return state_->idle(); }
 bool ManagedDisk::detached() const { return state_->detached(); }
 bool ManagedDisk::failed() const { return state_->failed(); }
@@ -88,7 +93,9 @@ void ManagedDisk::cancel() noexcept { state_->cancel(); }
 uint32_t ManagedDisk::poll(ito_lt_request& request, uint8_t* data)
 {
     if (state_->failed()) return ITO_LT_FAILED;
-    return state_->exchange().poll(request, data);
+    auto const result = state_->exchange().poll(request, data);
+    if (result == ITO_LT_OK && request.ticket) state_->statistics().ticket(request);
+    return result;
 }
 
 uint32_t ManagedDisk::complete(uint64_t ticket, uint32_t success, uint8_t const* data, uint32_t length)

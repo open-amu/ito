@@ -4,6 +4,8 @@ members = [
     "crates/ito-ports",
     "crates/ito-engine",
     "crates/ito-runtime",
+    "adapters/ito-credentials",
+    "adapters/ito-tracker",
     "adapters/ito-sqlite",
     "adapters/ito-fs",
     "adapters/ito-volume-sys",
@@ -21,6 +23,7 @@ license = "Apache-2.0"
 publish = false
 
 [workspace.dependencies]
+ito-tracker = { path = "adapters/ito-tracker" }
 ito-lt-sys = { path = "native/ito-lt-sys", default-features = false }
 ito-domain = { path = "crates/ito-domain" }
 ito-ports = { path = "crates/ito-ports" }
@@ -31,6 +34,17 @@ rusqlite = { version = "0.44", features = ["bundled", "backup", "fallible_uint",
 tempfile = "3"
 sha2 = { version = "0.10.9", default-features = false }
 getrandom = "0.4.4"
+chacha20poly1305 = { version = "0.10.1", default-features = false, features = ["alloc"] }
+hmac = "0.12.1"
+zeroize = "1.9.2"
+security-framework = "3.7.0"
+core-foundation = "0.10.1"
+secret-service = { version = "6.0.0", features = ["crypto-rust"] }
+windows-dpapi = "0.2.0"
+rustls = { version = "0.23.49", default-features = false, features = ["std", "ring", "tls12"] }
+rustls-platform-verifier = "0.7.1"
+rcgen = { version = "0.14.12", default-features = false, features = ["ring"] }
+jni = { version = "0.22.4", default-features = false }
 rustix = { version = "1.1.6", features = ["fs", "process"] }
 unicode-normalization = "0.1"
 

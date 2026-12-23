@@ -19,7 +19,7 @@ use ito_ports::{
 };
 use rusqlite::Connection;
 
-pub(crate) use layout::{encode as encode_layout, slot_count};
+pub(crate) use layout::{decode as decode_layout, encode as encode_layout, slot_count};
 pub(crate) use persist::persist;
 pub(crate) use projection::{confirm, invalidate, rebuild, reject};
 pub(crate) use read::{check_replay, files, span};
@@ -39,6 +39,9 @@ fn check_owner(
     }
     if task.desired() == Desired::Removed {
         return Err(StoreError::StalePlan);
+    }
+    if task.latest_selection().is_none() {
+        crate::sources::check_layout(db, task.execution().task, input.choice().manifest())?;
     }
     // The first rejection can leave no effective priorities. The original
     // layout remains authoritative, but those files can be requested again.

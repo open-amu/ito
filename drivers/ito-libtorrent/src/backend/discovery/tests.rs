@@ -1,0 +1,95 @@
+//! A family, bootstrap list and listener must agree before opening a DHT socket.
+
+use super::*;
+use ito_domain::NetworkCapability::{Dht, Pex};
+use std::{
+    net::{Ipv4Addr, Ipv6Addr},
+    num::NonZeroU32,
+};
+
+const V4: Ipv4Addr = Ipv4Addr::new(11, 0, 0, 1);
+const V6: Ipv6Addr = Ipv6Addr::new(0x2001, 0x4860, 1, 0, 0, 0, 0, 1);
+
+#[test]
+fn peer_exchange_alone_has_no_dht_or_interface_requirement() {
+    let config = DiscoveryConfig::peer_exchange();
+    assert!(config.capabilities().contains(Pex));
+    assert!(!config.capabilities().contains(Dht));
+    assert!(!config.supports(None, false));
+    assert!(matches!(
+        config.open(None, false),
+        Err(DriverError::Unauthorized)
+    ));
+}
+
+#[test]
+fn dual_stack_bootstrap_counts_both_families_and_rejects_incomplete_grants() {
+    let v6 = SocketAddr::new(V6.into(), 6881);
+    let peers: Vec<_> = (1024..1040)
+        .map(|port| SocketAddr::new(V4.into(), port))
+        .collect();
+    let v4 = |count| DiscoveryConfig::new(V4.into(), &peers[..count]);
+    assert!(v4(0).is_err());
+    assert!(v4(16).expect("full").with_family(V6.into(), &[v6]).is_err());
+    assert!(
+        v4(1)
+            .expect("valid")
+            .with_family(V4.into(), &peers)
+            .is_err()
+    );
+    assert!(DiscoveryConfig::new(V6.into(), &peers).is_err());
+    assert!(DiscoveryConfig::new(V4.into(), &[v6]).is_err());
+    assert!(DiscoveryConfig::new(V6.into(), &[v6, v6]).is_err());
+    let dual = v4(15)
+        .expect("IPv4")
+        .with_family(V6.into(), &[v6])
+        .expect("dual");
+    let listener = ListenerConfig::new(V4, NonZeroU32::MIN, 5821)
+        .expect("base")
+        .with_ipv6(V6)
+        .expect("dual");
+    assert_eq!(dual.enabled(Some(&listener), true).count(), 2);
+    assert_eq!(dual.enabled(Some(&listener), false).count(), 1);
+    let only = ListenerConfig::new_ipv6(V6, NonZeroU32::MIN, 5821).expect("IPv6");
+    assert_eq!(dual.enabled(Some(&only), true).count(), 1);
+    assert!(!dual.supports(Some(&only), false));
+    let other = ListenerConfig::new_ipv6(
+        "2001:4860:1::2".parse().expect("other"),
+        NonZeroU32::MIN,
+        5821,
+    )
+    .expect("other");
+    assert!(!dual.supports(Some(&other), true));
+    let six = DiscoveryConfig::new(V6.into(), &[v6]).expect("single");
+    assert!(!six.supports(None, true));
+    assert!(six.supports(Some(&listener), true));
+}
+
+#[test]
+fn local_nat_binding_never_makes_a_private_bootstrap_eligible() {
+    let public = SocketAddr::new(V4.into(), 6881);
+    for local in ["10.0.0.1", "172.16.0.1", "172.31.255.1", "192.168.1.1"] {
+        let local = local.parse().expect("local interface");
+        assert!(DiscoveryConfig::new(local, &[public]).is_ok());
+        let private = SocketAddr::new(local, 6881);
+        assert!(DiscoveryConfig::new(local, &[private]).is_err());
+        assert!(DiscoveryConfig::new(V4.into(), &[public, private]).is_err());
+    }
+    for invalid in [
+        "0.0.0.0",
+        "127.0.0.1",
+        "100.64.0.1",
+        "169.254.1.1",
+        "192.0.2.1",
+        "::ffff:10.0.0.1",
+        "fc00::1",
+    ] {
+        let local: IpAddr = invalid.parse().expect("invalid interface");
+        let node = if local.is_ipv4() {
+            public
+        } else {
+            SocketAddr::new(V6.into(), 6881)
+        };
+        assert!(DiscoveryConfig::new(local, &[node]).is_err());
+    }
+}

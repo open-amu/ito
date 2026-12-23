@@ -1,0 +1,97 @@
+"""Guard both KRPC directions and exclude implicit TCP or proxy UDP listeners."""
+
+from pathlib import Path
+import sys
+
+from sources import BRIDGE, ROOT, require
+
+SOURCE = ROOT / BRIDGE / "vendor/libtorrent/src"
+TRACKER = SOURCE / "kademlia/dht_tracker.cpp"
+LISTENER = SOURCE / "session_impl.cpp"
+GUARDED = "ito_dht_tracker.cpp"
+SOCKETS = "ito_session_impl.cpp"
+ORIGINALS = {GUARDED: TRACKER, SOCKETS: LISTENER}
+
+
+def filtered(source: bytes) -> bytes:
+    header = b'#include "libtorrent/kademlia/dht_tracker.hpp"'
+    signature = (b"bool dht_tracker::send_packet(aux::listen_socket_handle const& s, "
+                 b"entry& e, udp::endpoint const& addr)\n\t{")
+    incoming = (b"bool dht_tracker::incoming_packet(aux::listen_socket_handle const& s\n"
+                b"\t\t, udp::endpoint const& ep, span<char const> const buf)\n\t{")
+    callbacks = (b"m_send_fun(n->first, addr, m_send_buf, ec, {});",
+                 b"m_send_fun(s, addr, m_send_buf, ec, {});")
+    require(source.count(header) == source.count(signature) == source.count(incoming) == 1 and
+            source.count(b"m_send_fun") == 3 and
+            all(source.count(site) == 1 and site in source.split(signature)[1] for site in callbacks),
+            "unexpected KRPC interception sites")
+    # The pinned UDP dispatcher does not apply the session filter to DHT.
+    # Consume rejected datagrams here so they cannot reach another protocol.
+    receive = b"""
+        if (!::ito::native::discovery::allowed(m_log, s, ep)) {
+            m_counters.inc_stats_counter(counters::dht_messages_in_dropped);
+            return true;
+        }"""
+    gate = b"""
+        if (!::ito::native::discovery::allowed(m_log, s, addr)) {
+            m_counters.inc_stats_counter(counters::dht_messages_out_dropped);
+            return false;
+        }"""
+    return (source.replace(header, header + b'\n#include "ito_dht_guard.hpp"')
+            .replace(incoming, incoming + receive)
+            .replace(signature, signature + gate))
+
+
+# In the pinned session_impl a proxy forces a wildcard UDP listener even
+# when listen_interfaces is empty. A proxy session must reach the ordinary
+# listener reconciliation with an empty endpoint set so stale sockets close.
+PROXY_LISTENER = b"""\t\t// if we don't proxy peer connections, don't apply the special logic for
+\t\t// proxies
+\t\tif (m_settings.get_int(settings_pack::proxy_type) != settings_pack::none
+\t\t\t&& m_settings.get_bool(settings_pack::proxy_peer_connections))
+\t\t{
+\t\t\t// we will be able to accept incoming connections over UDP. so use
+\t\t\t// one of the ports the user specified to use a consistent port
+\t\t\t// across sessions. If the user did not specify any ports, pick one
+\t\t\t// at random
+\t\t\tint const port = m_listen_interfaces.empty()
+\t\t\t\t? int(random(63000) + 2000)
+\t\t\t\t: m_listen_interfaces.front().port;
+\t\t\tlisten_endpoint_t ep(address_v4::any(), port, {}
+\t\t\t\t, transport::plaintext, listen_socket_t::proxy);
+\t\t\teps.emplace_back(ep);
+\t\t}
+\t\telse"""
+
+
+def listeners(source: bytes) -> bytes:
+    site = b"interface_to_endpoints(iface, listen_socket_t::accept_incoming, ifs, eps);"
+    require(source.count(site) == 1, "unexpected TCP listener setup")
+    require(source.count(PROXY_LISTENER) == 1, "unexpected proxy UDP listener setup")
+    source = source.replace(PROXY_LISTENER,
+                            b"\t\tif (m_settings.get_int(settings_pack::proxy_type) == settings_pack::none)")
+    return source.replace(site, b"""interface_to_endpoints(iface,
+                    m_settings.get_bool(settings_pack::enable_incoming_tcp)
+                        ? listen_socket_t::accept_incoming : listen_socket_flags_t{}, ifs, eps);""")
+
+
+def expected(name: str) -> bytes:
+    transform = {GUARDED: filtered, SOCKETS: listeners}[name]
+    return transform(ORIGINALS[name].read_bytes())
+
+
+def verify_copy(path: Path) -> None:
+    require(not path.is_symlink() and path.read_bytes() == expected(path.name),
+            "modified discovery adapter")
+
+
+if __name__ == "__main__":
+    for name in ORIGINALS:
+        target = Path(sys.argv[1]) / name
+        require(not target.is_symlink(), "unexpected discovery output link")
+        body = expected(name)
+        if not target.exists() or target.read_bytes() != body:
+            temporary = target.with_suffix(".new")
+            with temporary.open("xb") as stream:
+                stream.write(body)
+            temporary.replace(target)

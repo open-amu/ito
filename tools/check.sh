@@ -2,22 +2,35 @@
 # One entry point for local development and CI. Run from any directory.
 set -eu
 # Resolve symlink chains on both macOS and Linux without requiring readlink -f.
-script=$(python3 -I -c 'import os, sys; print(os.path.realpath(sys.argv[1]))' "$0")
+script=$(python3 -I -c 'import pathlib, sys; print(pathlib.Path(sys.argv[1]).resolve().as_posix())' "$0")
 cd "$(dirname "$script")/.."
 
 if [ "${1-}" = native ]; then
     shift
     exec python3 -B tools/native/check.py "$@"
 fi
+if [ "${1-}" = platform ]; then
+    shift
+    exec python3 -B tools/network/platforms.py "$@"
+fi
+if [ "${1-}" = network ]; then
+    shift
+    exec python3 -B tools/native/network.py "$@"
+fi
 if [ "$#" -ne 0 ]; then
     echo 'usage: ./tools/check.sh [native [--release] [--sanitizer address|undefined]]' >&2
+    echo '       ./tools/check.sh network {discovery [--sanitizer address|undefined],capacity,contention,playback [--rounds 1..100],throughput [--source-quota uncapped|upload-only|bidirectional]}' >&2
+    echo '       ./tools/check.sh platform TARGET [--exercise]' >&2
+    echo '       ./tools/check.sh network wan [--release] [--unshaped]' >&2
     exit 2
 fi
 
 python3 -B tools/style/check_style.py
 python3 -B tools/style/test_style.py
 python3 -B -m unittest discover -s tools/native
+python3 -B -m unittest discover -s tools/network
 
+python3 -B tools/formats/check_sources.py
 python3 -B tools/migrations/check_migrations.py
 python3 -B tools/migrations/test_migrations.py
 

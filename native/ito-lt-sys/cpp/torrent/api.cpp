@@ -1,8 +1,7 @@
 // Reject invalid output ranges before reserving a live generation. No
 // caller-owned buffer is retained by the session or its disk worker.
-#include "owner.hpp"
+#include "registry.hpp"
 #include "../session/outputs.hpp"
-#include "../session/slots.hpp"
 
 namespace {
 using ito::native::aligned;
@@ -10,11 +9,7 @@ using ito::native::disjoint;
 using ito::native::sized_output;
 using ito::native::torrent::Owner;
 
-auto& torrents()
-{
-    static ito::native::Slots<Owner, ito::native::SessionKind::torrent> registry;
-    return registry;
-}
+using ito::native::torrent::torrents;
 
 template <class Operation>
 uint32_t call(uint64_t handle, Operation operation) noexcept
@@ -199,7 +194,7 @@ try {
     if (!seeds.front() || std::adjacent_find(seeds.begin(), seeds.end()) != seeds.end())
         return ITO_LT_INVALID;
     if (!ito_lt_library_version()) return ITO_LT_FAILED;
-    return torrents().open(queue_limit, *session, ito::native::torrent::Loopback(
+    return torrents().open(queue_limit, *session, ito::native::torrent::PeerTransport(
         std::move(seeds), static_cast<int>(download_limit), static_cast<int>(upload_limit)));
 } catch (...) {
     return ITO_LT_FAILED;
@@ -215,4 +210,13 @@ extern "C" uint32_t ito_lt_torrent_set_upload(uint64_t session, uint32_t enabled
 {
     if (enabled > 1) return ITO_LT_INVALID;
     return call(session, [&](Owner& current) { return current.set_upload(enabled != 0); });
+}
+
+extern "C" uint32_t ito_lt_torrent_disk_stats(uint64_t session, ito_lt_disk_stats* output) noexcept
+{
+    if (!aligned(output)) return ITO_LT_INVALID;
+    return call(session, [&](Owner& current) {
+        *output = current.disk_stats();
+        return ITO_LT_OK;
+    });
 }

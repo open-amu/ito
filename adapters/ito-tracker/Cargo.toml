@@ -1,0 +1,23 @@
+[package]
+name = "ito-tracker"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+publish.workspace = true
+
+[lints]
+workspace = true
+
+[dependencies]
+ito-domain.workspace = true
+ito-ports.workspace = true
+getrandom.workspace = true
+rustix = { workspace = true, features = ["event", "net"] }
+rustls.workspace = true
+rustls-platform-verifier.workspace = true
+
+[target.'cfg(target_os = "android")'.dependencies]
+jni.workspace = true
+
+[dev-dependencies]
+rcgen.workspace = true

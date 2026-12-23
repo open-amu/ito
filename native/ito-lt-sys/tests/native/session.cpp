@@ -2,6 +2,7 @@
 // output validation, before using the native worker fence in focused tests.
 #include "ito_lt.h"
 #include "session/alerts.hpp"
+#include "session/discovery.hpp"
 #include "session/slots.hpp"
 #include <array>
 #include <chrono>
@@ -36,6 +37,7 @@ void validate_outputs()
                "invalid queue accepted");
     verify(ito_lt_session_open(1, nullptr) == ITO_LT_INVALID, "missing handle accepted");
     verify(ito_lt_session_open(1, &handle) == ITO_LT_OK && handle, "minimum queue rejected");
+    contract::discovery_contract(handle);
     std::array<ito_lt_alert, ITO_LT_MAX_PAGE> records{};
     ito_lt_batch batch{5, 6, 7};
     auto* const data = records.data();
@@ -121,11 +123,13 @@ void request_limit()
 
 int main()
 try {
-    verify(ito_lt_abi_version() == 9 && ito_lt_library_version() == 20016, "native handshake");
+    verify(ito_lt_abi_version() == ITO_LT_ABI_VERSION && ito_lt_library_version() == 20016,
+           "native handshake");
     validate_outputs();
     reuse();
     request_limit();
     contract::offline_policy();
+    contract::closed_start_rejects_drift();
     contract::owned_pages();
     contract::lost_alerts();
     contract::failed_operation();

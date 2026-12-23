@@ -5,8 +5,14 @@ mod checkpoint;
 mod commands;
 mod creation;
 mod host;
+mod metadata;
+mod network;
 mod selection;
+mod session;
 mod sharing;
+
+pub use metadata::MetadataGuard;
+pub use session::SessionGuard;
 
 use ito_domain::{BindingId, CreateAttempt, Creation, Task};
 
@@ -16,7 +22,9 @@ pub use authority::WriteAuthority;
 
 /// A checked transition paired with the exact snapshot used to compute it.
 ///
-/// Storage must recheck both the snapshot and the claim in the write transaction.
+/// Task plans (the default) must recheck the task and output claim together.
+/// Profile plans use a different projection and authority type. They can never
+/// enter a task transaction or manufacture an output claim.
 /// Request uniqueness, scope and authorization also belong to that transaction.
 /// Discard a stale plan and load fresh facts. Never apply it unconditionally.
 ///
@@ -38,14 +46,17 @@ pub use authority::WriteAuthority;
 /// ```
 #[derive(Clone, Debug, Eq, PartialEq)]
 #[must_use = "a proposed change has no effect until committed"]
-pub struct CommitPlan {
-    expected: Option<Task>,
-    next: Task,
-    write: Write,
+pub struct CommitPlan<Projection = Task, Effect = Write> {
+    expected: Option<Projection>,
+    next: Projection,
+    write: Effect,
 }
 
-impl CommitPlan {
-    fn update(current: &Task, next: Task, write: Write) -> Self {
+impl<Projection, Effect> CommitPlan<Projection, Effect> {
+    fn update(current: &Projection, next: Projection, write: Effect) -> Self
+    where
+        Projection: Clone,
+    {
         Self {
             expected: Some(current.clone()),
             next,
@@ -54,20 +65,22 @@ impl CommitPlan {
     }
 
     /// Required prior snapshot, or absence for an initial create.
-    pub fn expected(&self) -> Option<&Task> {
+    pub fn expected(&self) -> Option<&Projection> {
         self.expected.as_ref()
     }
 
-    /// Task and delivery facts to store if all preconditions still hold.
-    pub fn next(&self) -> &Task {
+    /// Complete projection to store if all preconditions still hold.
+    pub fn next(&self) -> &Projection {
         &self.next
     }
 
     /// Required atomic writes accompanying the projection.
-    pub fn write(&self) -> &Write {
+    pub fn write(&self) -> &Effect {
         &self.write
     }
+}
 
+impl CommitPlan {
     /// Ensure these binding lifetimes have a stop in the same transaction.
     /// An existing or completed stop must not be queued again.
     pub fn stop_targets(&self) -> impl Iterator<Item = BindingId> + '_ {

@@ -4,8 +4,15 @@
 mod backend;
 #[cfg(any(feature = "native", test))]
 mod disk;
+#[cfg(feature = "native")]
+pub mod sources;
 
 #[cfg(feature = "native")]
-pub use backend::{DriverError, Libtorrent, LoopbackPeer, LoopbackSwarm, Observation, PieceState};
+pub use backend::mapping;
 #[cfg(feature = "native")]
-pub use ito_lt_sys::SwarmStatus;
+pub use backend::{
+    DiscoveryConfig, DriverError, Libtorrent, ListenerConfig, LoopbackPeer, LoopbackSwarm,
+    Observation, PieceState,
+};
+#[cfg(feature = "native")]
+pub use ito_lt_sys::{DiskStats, SwarmStatus};

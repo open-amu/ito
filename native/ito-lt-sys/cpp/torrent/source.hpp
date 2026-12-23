@@ -3,8 +3,9 @@
 // before any layout or peer payload can be exposed.
 #pragma once
 
-#include "loopback.hpp"
+#include "peer_transport.hpp"
 #include "policy.hpp"
+#include "tracker/handshake.hpp"
 
 namespace ito::native::torrent {
 
@@ -24,21 +25,35 @@ public:
         return known() && index < static_cast<uint32_t>(metadata_->num_pieces());
     }
 
-    uint32_t add(lt::session& backend, Loopback const& network, bool magnet,
-                 uint8_t const* data, uint32_t length)
+    uint32_t add(lt::session& backend, PeerTransport const& network, ManagedDisk const& disk,
+                 bool magnet,
+                 uint8_t const* data, uint32_t length, std::shared_ptr<tracker::Pex> pex = {})
     {
-        if (loaded() || network.enabled() != magnet) return ITO_LT_INVALID;
+        if (loaded() || network.loopback() != magnet) return ITO_LT_INVALID;
         std::shared_ptr<lt::torrent_info> local;
         if (magnet) {
             requested_ = topics(data, length);
             if (!requested_.has_v1() && !requested_.has_v2()) return ITO_LT_INVALID;
         } else {
             local = parse(data, length);
-            if (!local) return ITO_LT_INVALID;
+            if (!local || (network.tracked_transfer()
+                && !local->info_hashes().has_v1())) return ITO_LT_INVALID;
             metadata_ = local;
         }
         auto params = admission(std::move(local));
         network.configure(params);
+        if (network.tracked_transfer()) {
+            if (!metadata_ || metadata_->priv()) pex.reset();
+            params.extensions.emplace_back([pex](lt::torrent_handle const&, lt::client_data_t) {
+                return std::make_shared<tracker::Handshake>(pex);
+            });
+        }
+        if (magnet || network.tracked_transfer()) {
+            params.extensions.emplace_back([budget = disk.budget()](lt::torrent_handle const&,
+                                                                    lt::client_data_t) {
+                return std::make_shared<ReceiveGate>(budget);
+            });
+        }
         if (magnet) {
             params.info_hashes = requested_;
             params.extensions.push_back(lt::create_ut_metadata_plugin);

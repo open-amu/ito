@@ -14,7 +14,7 @@ use rusqlite::{Connection, Row};
 use super::{decode, evidence, history, number};
 use crate::{Result, StoreError};
 
-fn execution(row: &Row<'_>) -> Result<Execution> {
+pub(crate) fn execution(row: &Row<'_>) -> Result<Execution> {
     Ok(Execution {
         task: decode(row.get("task_id")?, TaskId::new)?,
         id: decode(row.get("execution_id")?, ExecutionId::new)?,

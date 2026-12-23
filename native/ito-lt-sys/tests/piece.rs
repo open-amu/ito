@@ -15,11 +15,12 @@ fn metadata() -> Vec<u8> {
     bytes.extend([
         73, 57, 57, 110, 126, 114, 26, 69, 220, 13, 21, 40, 206, 51, 100, 131, 163, 119, 78, 161,
     ]);
-    bytes.extend(b"e1:z");
-    let filler = MAX - bytes.len() - 9;
+    // An opaque extension of info counts against the same byte budget.
+    bytes.extend(b"1:z");
+    let filler = MAX - bytes.len() - 10;
     bytes.extend(format!("{filler}:").bytes());
-    bytes.resize(MAX - 1, b'0');
-    bytes.push(b'e');
+    bytes.resize(MAX - 2, b'0');
+    bytes.extend(b"ee");
     bytes
 }
 

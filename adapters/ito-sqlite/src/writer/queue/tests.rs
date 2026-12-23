@@ -1,6 +1,8 @@
 //! Saturate without racing the worker. The oldest ordinary job must run
 //! after at most four urgent jobs and accepted work must survive sealing.
 
+mod network;
+
 use std::{sync::mpsc, time::Instant};
 
 use super::{Consumer, Queue};

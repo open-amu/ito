@@ -7,9 +7,10 @@ publish.workspace = true
 
 [features]
 default = []
-native = ["dep:ito-lt-sys", "ito-lt-sys/native"]
+native = ["dep:ito-lt-sys", "ito-lt-sys/native","dep:rustix"]
 
 [dependencies]
+rustix = { workspace = true, optional = true, features = ["net"] }
 ito-domain.workspace = true
 ito-ports.workspace = true
 ito-lt-sys = { workspace = true, optional = true }

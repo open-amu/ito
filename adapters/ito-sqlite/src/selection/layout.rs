@@ -33,7 +33,7 @@ pub(crate) fn slot_count(length: usize) -> Result<usize> {
     Ok(body / 16)
 }
 
-pub(super) fn decode(manifest_id: ManifestId, encoded: &[u8]) -> Result<FileManifest> {
+pub(crate) fn decode(manifest_id: ManifestId, encoded: &[u8]) -> Result<FileManifest> {
     let slots = slot_count(encoded.len())?;
     let (width, body) = encoded.split_at(8);
     let mut entries = Vec::with_capacity(slots);

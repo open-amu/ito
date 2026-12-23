@@ -31,6 +31,9 @@ impl Torrent {
 
     pub(crate) fn load_magnet(&mut self, magnet: &[u8]) -> Result<(), NativeError> {
         let n = limit(magnet.len(), 4096)?;
+        if !core::str::from_utf8(magnet).is_ok_and(crate::validate_topics) {
+            return Err(NativeError::Invalid);
+        }
         // SAFETY: Pass exactly the initialized bytes, with no implicit terminator.
         status(unsafe { ito_lt_torrent_load_magnet(self.0.get(), magnet.as_ptr(), n) })
     }

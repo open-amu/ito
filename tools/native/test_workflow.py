@@ -1,0 +1,241 @@
+"""Exercise the CI layout and its planning script without a hosted runner."""
+
+import ast
+import os
+from pathlib import Path
+import re
+import stat
+import subprocess
+import tempfile
+import textwrap
+import unittest
+
+from gate import JOBS, MACOS_SECTIONS, SCOPES
+
+ROOT = Path(__file__).resolve().parents[2]
+WORKFLOWS = ROOT / ".github/workflows"
+WORKFLOW = WORKFLOWS / "ci.yml"
+
+
+def text() -> str:
+    return WORKFLOW.read_text(encoding="utf-8")
+
+
+def job_names() -> list[str]:
+    return re.findall(r"^  ([a-z_]+):\n", text().split("\njobs:\n", 1)[1], re.MULTILINE)
+
+
+def section(job: str) -> str:
+    jobs = "\n" + text().split("\njobs:\n", 1)[1]
+    body = jobs.split(f"\n  {job}:\n", 1)[1]
+    return re.split(r"\n  [a-z_]+:\n", body, maxsplit=1)[0]
+
+
+def steps(job: str) -> list[str]:
+    body = section(job).split("\n    steps:\n", 1)[1]
+    return re.split(r"^      - ", body, flags=re.MULTILINE)[1:]
+
+
+def plan_script() -> str:
+    return textwrap.dedent(section("plan").split("run: |\n", 1)[1])
+
+
+def targets() -> set[str]:
+    source = (ROOT / "tools/network/platforms.py").read_text(encoding="utf-8")
+    for node in ast.parse(source).body:
+        if isinstance(node, ast.Assign) and any(
+                isinstance(name, ast.Name) and name.id == "TARGETS" for name in node.targets):
+            return set(ast.literal_eval(node.value))
+    raise AssertionError("missing TARGETS")
+
+
+class LayoutTests(unittest.TestCase):
+    def required_step(self, job, marker, *, condition=None):
+        """Check the guard and command on the same step, ignoring comments and other jobs."""
+        self.assertNotRegex(section(job), r"(?m)^ +(?:- )?continue-on-error:")
+        matches = [step for step in steps(job) if marker in (line.strip() for line in step.splitlines())]
+        self.assertEqual(len(matches), 1, f"expected one {job} step containing {marker}")
+        guards = re.findall(r"(?m)^(?:        )?if: (.+)$", matches[0])
+        self.assertEqual(guards, [condition] if condition else [])
+        return matches[0]
+
+    def assert_invocation(self, step, mode, *expected):
+        """Record the selected arguments and ensure the job propagates a failed check."""
+        script = textwrap.dedent(step.split("\n        run: |\n", 1)[1])
+        script = script.replace("${{ matrix.mode }}", mode)
+        with tempfile.TemporaryDirectory() as directory:
+            probe = Path(directory) / "tools/check.sh"
+            probe.parent.mkdir()
+            probe.write_text('#!/bin/sh\nprintf "%s\\n" "$@"\nexit "$CHECK_EXIT"\n', encoding="utf-8")
+            probe.chmod(probe.stat().st_mode | stat.S_IXUSR)
+            for status in (0, 1):
+                with self.subTest(mode=mode, status=status):
+                    env = {"MODE": mode, "PATH": os.environ["PATH"], "CHECK_EXIT": str(status)}
+                    result = subprocess.run(["bash", "--noprofile", "--norc", "-eo", "pipefail", "-c", script],
+                                            cwd=directory, env=env, text=True, capture_output=True)
+                    self.assertEqual(result.stdout.splitlines(), list(expected))
+                    self.assertEqual(result.returncode, status, result.stderr)
+
+    def test_one_workflow_reports_one_check(self):
+        self.assertEqual(sorted(path.name for path in WORKFLOWS.iterdir()), ["ci.yml"])
+
+    def test_marking_a_draft_ready_replans_the_apple_checks(self):
+        trigger = text().split("\non:\n", 1)[1].split("\n\n", 1)[0]
+        events = re.search(r"(?m)^  pull_request:\n    types: \[([^\]]+)\]$", trigger)
+        self.assertIsNotNone(events)
+        self.assertCountEqual([event.strip() for event in events[1].split(",")],
+                              ["opened", "synchronize", "reopened", "ready_for_review"])
+        plan = self.required_step("plan", "id: scope")
+        self.assertIn("\n          EVENT: ${{ github.event_name }}\n", plan)
+        self.assertIn("\n          DRAFT: ${{ github.event.pull_request.draft }}\n", plan)
+
+    def test_every_native_matrix_entry_runs_its_own_mode(self):
+        commands = {
+            "debug": (),
+            "release": ("--release",),
+            "address": ("--sanitizer", "address"),
+            "undefined": ("--sanitizer", "undefined"),
+        }
+        matrix = section("native").split("\n      matrix:\n", 1)[1].split("\n    steps:", 1)[0]
+        modes = re.fullmatch(r"        mode: \[([^\]]+)\]", matrix)
+        self.assertIsNotNone(modes, "expected a single mode axis without exclusions")
+        self.assertCountEqual([mode.strip() for mode in modes[1].split(",")], commands.keys())
+        step = self.required_step("native", "MODE: ${{ matrix.mode }}")
+        for mode, flags in commands.items():
+            self.assert_invocation(step, mode, "native", *flags)
+
+    def test_wan_uses_both_plain_builds_and_matches_their_profiles(self):
+        step = self.required_step("native", "id: wan",
+                                  condition="matrix.mode == 'debug' || matrix.mode == 'release'")
+        self.assert_invocation(step, "debug", "network", "wan")
+        self.assert_invocation(step, "release", "network", "wan", "--release")
+
+    def test_one_macos_allocation_covers_every_apple_result(self):
+        workflow = text()
+        self.assertEqual(workflow.count("runs-on: macos-"), 1)
+        self.assertNotIn("runner: macos", workflow)
+        mac = section("macos")
+        self.assertIn("runs-on: macos-", mac)
+        for command in ("./tools/check.sh platform aarch64-apple-darwin --exercise\n",
+                        "./tools/check.sh platform aarch64-apple-ios\n",
+                        "./tools/check.sh platform aarch64-apple-ios-sim --exercise\n",
+                        "./tools/check.sh native\n", "./tools/check.sh native --release\n"):
+            self.assertIn(f"run: {command}", mac)
+        for action in ("check-core", "prepare-native", "native-cache"):
+            self.assertIn(f"uses: ./.github/actions/{action}\n", mac)
+        for name in MACOS_SECTIONS:
+            self.assertIn(f"      {name}: ${{{{ steps.{name}.outcome }}}}\n", mac)
+            self.assertEqual(mac.count(f"id: {name}\n"), 1)
+        # A failure must not hide the remaining sections of the one allocation.
+        # Skip only the checkout and the toolchain installation.
+        checks = steps("macos")[2:]
+        self.assertTrue(checks)
+        for step in checks:
+            self.assertIn("if: ${{ !cancelled()", step)
+
+    def test_every_platform_target_is_exercised(self):
+        self.required_step("platforms", 'run: ./tools/check.sh platform "${{ matrix.target }}" --exercise')
+        linux = re.findall(r"- target: (\S+)\n", section("platforms"))
+        apple = re.findall(r"run: \./tools/check\.sh platform (\S+)", section("macos"))
+        self.assertEqual(len(linux + apple), len(set(linux + apple)))
+        self.assertEqual(set(linux + apple), targets())
+
+    def test_every_job_reports_to_the_gate(self):
+        names = job_names()
+        self.assertEqual(len(names), len(set(names)))
+        needs = re.search(r"\n    needs: \[([^\]]*)\]\n", section("result")).group(1)
+        listed = [name.strip() for name in needs.split(",")]
+        self.assertEqual(sorted(listed), sorted(set(names) - {"result"}))
+        self.assertEqual(sorted(listed), sorted(["plan", *JOBS]))
+
+    def test_the_gate_always_reads_every_result(self):
+        gate = section("result")
+        self.assertIn("    name: CI result\n", gate)
+        self.assertIn("    if: always()\n", gate)
+        step = self.required_step("result", "run: python3 -B tools/native/gate.py")
+        self.assertIn("NEEDS: ${{ toJSON(needs) }}\n", step)
+
+    def test_plan_outputs_are_the_gate_scopes(self):
+        outputs = section("plan").split("\n    outputs:\n", 1)[1].split("\n    steps:\n", 1)[0]
+        found = re.findall(r"^      ([a-z_]+): \$\{\{ steps\.scope\.outputs\.([a-z_]+) \}\}$",
+                           outputs, re.MULTILINE)
+        self.assertEqual([name for name, _ in found], list(SCOPES))
+        self.assertTrue(all(name == source for name, source in found))
+
+    def test_only_pull_requests_share_a_cancellable_group(self):
+        workflow = text()
+        self.assertIn("format('pr-{0}', github.event.pull_request.number) || github.run_id", workflow)
+        self.assertIn("  cancel-in-progress: true\n", workflow)
+
+    def test_sanitizer_objects_never_share_the_plain_cache(self):
+        self.assertIn("family: ${{ (matrix.mode == 'address' || matrix.mode == 'undefined') "
+                      "&& matrix.mode || 'plain' }}", section("native"))
+        for job in ("network", "macos"):
+            self.assertIn("family: plain\n", section(job))
+
+    def test_each_native_build_saves_its_own_objects(self):
+        lanes = {
+            "native": "${{ matrix.mode }}",
+            "network": "network",
+            "macos": "${{ needs.plan.outputs.macos_release == 'true' && 'full' || 'debug' }}",
+        }
+        for job, lane in lanes.items():
+            with self.subTest(job=job):
+                cache, = [step for step in steps(job) if step.startswith("uses: ./.github/actions/native-cache\n")]
+                self.assertIn(f"\n          lane: {lane}\n", cache)
+
+
+class PlanTests(unittest.TestCase):
+    def run_plan(self, event: str, draft: str, base: str = "", diff: str = "",
+                 fetch: int = 0) -> dict[str, str]:
+        with tempfile.TemporaryDirectory() as directory:
+            folder = Path(directory)
+            git = folder / "git"
+            git.write_text(textwrap.dedent("""\
+                #!/bin/sh
+                case "$1" in
+                  fetch) exit "$FAKE_FETCH" ;;
+                  diff) printf '%s\\000' "$FAKE_DIFF" ;;
+                  *) exit 1 ;;
+                esac
+                """), encoding="utf-8")
+            git.chmod(git.stat().st_mode | stat.S_IXUSR)
+            output = folder / "output"
+            env = {"PATH": f"{folder}{os.pathsep}{os.environ['PATH']}", "BASE_SHA": base,
+                   "EVENT": event, "DRAFT": draft, "GITHUB_OUTPUT": str(output),
+                   "FAKE_DIFF": diff, "FAKE_FETCH": str(fetch)}
+            subprocess.run(["bash", "--noprofile", "--norc", "-eo", "pipefail", "-c", plan_script()],
+                           cwd=ROOT, env=env, check=True, capture_output=True)
+            return dict(line.split("=", 1) for line in output.read_text().splitlines())
+
+    def test_drafts_skip_macos_and_pull_requests_skip_macos_release(self):
+        cases = {
+            ("pull_request", "true"): ("false", "false"),
+            ("pull_request", "false"): ("true", "false"),
+            ("push", ""): ("true", "true"),
+            ("workflow_dispatch", ""): ("true", "true"),
+        }
+        for (event, draft), (macos, release) in cases.items():
+            with self.subTest(event=event, draft=draft):
+                plan = self.run_plan(event, draft)
+                self.assertEqual(plan, {"native": "true", "platform": "true",
+                                        "macos": macos, "macos_release": release})
+
+    def test_scopes_follow_the_complete_diff(self):
+        base = "1" * 40
+        for path, native, platform in (("tools/network/smoke.py", "false", "false"),
+                                       ("native/ito-lt-sys/cpp/abi.cpp", "true", "false"),
+                                       ("adapters/ito-credentials/src/lib.rs", "true", "true")):
+            with self.subTest(path=path):
+                plan = self.run_plan("pull_request", "false", base, path)
+                self.assertEqual((plan["native"], plan["platform"]), (native, platform))
+
+    def test_an_unavailable_base_runs_everything(self):
+        for base, fetch in (("", 0), ("0" * 40, 0), ("1" * 40, 1)):
+            with self.subTest(base=base, fetch=fetch):
+                plan = self.run_plan("pull_request", "false", base, "tools/network/smoke.py", fetch)
+                self.assertEqual((plan["native"], plan["platform"]), ("true", "true"))
+
+
+if __name__ == "__main__":
+    unittest.main()

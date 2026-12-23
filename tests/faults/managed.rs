@@ -4,6 +4,8 @@
 
 #[path = "restart/peer.rs"]
 mod peer;
+#[path = "managed/sources.rs"]
+mod sources;
 
 use std::{
     fs,

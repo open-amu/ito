@@ -4,12 +4,16 @@
 mod checkpoint;
 mod gate;
 mod ingest;
+mod network;
 mod observation;
 mod playback;
+mod retirement;
 mod selection;
 mod sharing;
+mod statistics;
 pub use ingest::PieceState;
 pub use observation::Observation;
+pub(super) use retirement::{Retirement, Sealed};
 pub(super) use selection::{Change, Step};
 
 use super::{DriverError, Libtorrent, Result, failure};
@@ -25,6 +29,11 @@ pub(super) struct Live<W: ManagedWrite> {
     installed: Option<Selection>,
     reads: playback::Requests,
     sharing: sharing::Grant,
+    route: network::Route,
+    cooldown: network::Cooldown,
+    ingress: network::Ingress,
+    proxy: Option<ito_ports::network::ProxyEndpoint>,
+    discovery: network::Discovery,
     restart: checkpoint::Restart,
     lifetimes: usize,
 }
@@ -39,6 +48,11 @@ impl<W: ManagedWrite> Live<W> {
             installed: None,
             reads: playback::Requests::default(),
             sharing: sharing::Grant::default(),
+            route: network::Route::default(),
+            cooldown: network::Cooldown::default(),
+            ingress: network::Ingress::default(),
+            proxy: None,
+            discovery: network::Discovery::default(),
             restart: checkpoint::Restart::Fresh,
         }
     }
@@ -47,14 +61,11 @@ impl<W: ManagedWrite> Live<W> {
         self.installed.is_some()
     }
 
-    pub(super) fn retire(mut self) -> Result<usize> {
-        let joined = self.native.close().map_err(DriverError::from);
-        let closed = self.disk.close().map_err(DriverError::Storage);
-        joined.and(closed).map(|_| self.lifetimes)
-    }
-
     pub(super) fn pause(&mut self, paused: bool) -> Result<()> {
         if paused {
+            // An unconfirmed gateway deletion bars another route. The
+            // local pause still needs every native and discovery fence.
+            self.withdraw_local()?;
             self.revoke_sharing()?;
         }
         self.cancel_reads()?;
@@ -88,6 +99,7 @@ impl<W: ManagedWrite> Live<W> {
     // Progress warrants another bounded turn after giving queued controls
     // a chance to run. Back off only if the native side produced no work.
     fn service_page(&mut self) -> Result<(TorrentLayout, bool)> {
+        self.advance_listener()?;
         let mut progress = false;
         let width = self.layout.piece_length();
         let total = self.layout.total_bytes();
@@ -120,7 +132,15 @@ impl<W: ManagedWrite> Live<W> {
             }
             progress = true;
         }
-        Ok((self.observe()?, progress))
+        let snapshot = self.observe()?;
+        if snapshot.transferring
+            && !snapshot.paused
+            && !snapshot.needs_recheck
+            && self.matches(&snapshot)
+        {
+            self.discover()?;
+        }
+        Ok((snapshot, progress))
     }
 
     fn observe(&mut self) -> Result<TorrentLayout> {

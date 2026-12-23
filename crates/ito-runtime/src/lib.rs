@@ -20,7 +20,12 @@ mod clock;
 mod control;
 mod delivery;
 mod files;
+mod network;
 pub mod playback;
+pub use ito_engine::network::NetworkProgress;
+pub use network::{
+    AnnounceProgress, Network, NetworkSnapshot, NetworkTarget, TrackerSlot, TrackerTarget,
+};
 pub use playback::Playback;
 mod recovery;
 mod routing;
@@ -34,7 +39,7 @@ mod worker_error;
 pub use clock::{ElapsedClock, SystemClock};
 pub use control::Controls;
 pub use delivery::Delivery;
-pub use files::{Files, ReadLease};
+pub use files::{Files, ReadLease, SourceAdmissionError, Sources};
 pub use recovery::{Recovered, Recovery, RecoveryState};
 pub use service::Service;
 pub use service_error::ServiceError;

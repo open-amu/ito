@@ -11,7 +11,12 @@ impl<W: ManagedWrite> Libtorrent<W> {
     /// Serialize the latest host snapshot with user intent changes. Repeating
     /// this call for an already open gate does not make a second connection.
     pub fn start_transfer(&self, task: &Task) -> Result<()> {
-        self.admit(task, |live, transferring| {
+        let tracked = self.mode.tracked();
+        let version = task.control_version();
+        self.admit(task, move |live, transferring| {
+            if tracked && !live.route.may_start(version) {
+                return Err(DriverError::Unauthorized);
+            }
             if !transferring {
                 live.native.start_transfer()?;
             }

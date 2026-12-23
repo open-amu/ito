@@ -8,7 +8,10 @@ links = "ito_lt"
 
 [features]
 default = []
-native = []
+native = ["dep:libc"]
+
+[target.'cfg(any(target_os = "linux", target_os = "android"))'.dependencies]
+libc = { workspace = true, optional = true }
 
 [[example]]
 name = "abi"
@@ -25,3 +28,7 @@ dbg_macro = "deny"
 todo = "deny"
 unimplemented = "deny"
 unwrap_used = "deny"
+
+[[example]]
+name = "discovery"
+required-features = ["native"]

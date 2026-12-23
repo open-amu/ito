@@ -17,12 +17,13 @@ use super::{ActionState, Control, DriverError, Owner};
 pub(in crate::backend) enum Queued<P> {
     Motion(Action),
     Selection(Action, Box<Change<P>>),
+    Stop(Action, Result<()>),
 }
 
 impl<P: ManagedPayload> Queued<P> {
     pub(super) fn action(&self) -> Action {
         match self {
-            Self::Motion(action) | Self::Selection(action, ..) => *action,
+            Self::Motion(action) | Self::Selection(action, ..) | Self::Stop(action, _) => *action,
         }
     }
 
@@ -30,6 +31,7 @@ impl<P: ManagedPayload> Queued<P> {
         match self {
             Self::Motion(_) => Ok(()),
             Self::Selection(_, change) => change.cancel(),
+            Self::Stop(_, pins) => pins,
         }
     }
 }
@@ -71,11 +73,17 @@ impl<P: ManagedPayload> Control<P> {
 impl<W: ManagedWrite> Owner<W> {
     pub(in crate::backend) fn run(mut self, receiver: Receiver<Job<W>>) -> Result<()> {
         loop {
-            let delay = if matches!(self.control, Control::Waiting(_)) {
+            let mut delay = if matches!(self.control, Control::Waiting(_)) {
                 self.advance().1
             } else {
                 None
             };
+            // An otherwise idle transfer still owns a renewable gateway
+            // lease. Wake only its existing owner and preserve faster work.
+            if self.lifetime.service_listener(self.shutdown.fenced()) {
+                let tick = Duration::from_millis(100);
+                delay = Some(delay.map_or(tick, |other| other.min(tick)));
+            }
             let job = if let Some(delay) = delay {
                 match receiver.recv_timeout(delay) {
                     Ok(job) => job,
@@ -105,6 +113,17 @@ impl<W: ManagedWrite> Owner<W> {
         };
         let action = command.action();
         let result = match &mut command {
+            Queued::Stop(_, pins) => match self.lifetime.stop_writes(action.binding) {
+                Err(DriverError::Pending) => Ok(Step::Wait),
+                result => {
+                    let receipt = match pins.and(result) {
+                        Ok(total) => ActionState::Sealed(total),
+                        Err(error) => ActionState::Failed(error),
+                    };
+                    self.control = Control::Sent(action, receipt);
+                    return (Outcome::Unknown, None);
+                }
+            },
             Queued::Motion(action) => {
                 let result = self
                     .lifetime

@@ -1,0 +1,57 @@
+name: native-cache
+description: Reuse C and C++ objects compiled by earlier runs with the same flags
+inputs:
+  family:
+    description: Objects compiled with identical flags, such as plain, address or undefined
+    required: true
+  lane:
+    description: Build that owns this cache entry within its compiler family
+    required: true
+runs:
+  using: composite
+  steps:
+    # CMake reads the launcher variables at configuration. The compilation
+    # database omits the launcher, so the native audits see the same commands.
+    - name: Install ccache and route CMake compilers through it
+      shell: bash
+      run: |
+        if [ "$RUNNER_OS" = macOS ]; then
+          HOMEBREW_NO_AUTO_UPDATE=1 HOMEBREW_NO_INSTALL_CLEANUP=1 brew install ccache
+        else
+          sudo -n apt-get update -qq
+          sudo -n apt-get install -y --no-install-recommends ccache
+        fi
+        {
+          echo "CCACHE_DIR=$RUNNER_TEMP/ccache"
+          echo "CCACHE_MAXSIZE=500M"
+          echo "CMAKE_C_COMPILER_LAUNCHER=ccache"
+          echo "CMAKE_CXX_COMPILER_LAUNCHER=ccache"
+        } >> "$GITHUB_ENV"
+    # Parallel jobs cannot append to the same immutable archive. Prefer
+    # this build's previous objects, then compatible builds on this host.
+    - name: Scope the cache to the host, compiler flags and build
+      id: scope
+      shell: bash
+      env:
+        FAMILY: ${{ inputs.family }}
+        LANE: ${{ inputs.lane }}
+      run: |
+        family="native-objects-v2-$RUNNER_OS-$RUNNER_ARCH-${FAMILY:?}-"
+        image="${family}${ImageOS:-unknown}-${ImageVersion:-unknown}-"
+        {
+          echo "family=$family"
+          echo "image=$image"
+          echo "lane=${image}${LANE:?}-"
+        } >> "$GITHUB_OUTPUT"
+    - name: Restore objects from earlier runs
+      uses: actions/cache@v4
+      with:
+        path: ${{ runner.temp }}/ccache
+        key: ${{ steps.scope.outputs.lane }}${{ hashFiles('native/ito-lt-sys/build.rs', 'native/ito-lt-sys/CMakeLists.txt', 'native/ito-lt-sys/cmake/**', 'native/ito-lt-sys/cpp/**', 'native/ito-lt-sys/include/**', 'native/ito-lt-sys/probe/**', 'native/ito-lt-sys/tests/native/**', 'native/ito-lt-sys/sources.lock', 'limits/**', 'tools/native/*.py') }}
+        restore-keys: |
+          ${{ steps.scope.outputs.lane }}
+          ${{ steps.scope.outputs.image }}
+          ${{ steps.scope.outputs.family }}
+    - name: Count only compiler calls in this job
+      shell: bash
+      run: ccache --zero-stats

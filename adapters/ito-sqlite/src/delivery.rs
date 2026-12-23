@@ -1,6 +1,7 @@
 //! Host-only persistence for delivery facts. There is no driver invocation here.
 
 mod worker;
+pub(crate) use worker::snapshot;
 
 use ito_domain::CreateAttempt;
 use ito_ports::store::{CommitPlan, History};

@@ -12,6 +12,7 @@ MAC_SYMBOLS = """0000000100005000 T _ito_lt_abi_version
 0000000100005040 T _ito_lt_session_post_stats
 0000000100005050 T _ito_lt_session_poll
 0000000100005060 T _ito_lt_session_close
+0000000000125500 T libtorrent::dht::dht_tracker::send_packet(...)
 """
 ELF_SYMBOLS = """0000000000125000 t ito_lt_abi_version
 0000000000125010 T libtorrent::version()
@@ -20,6 +21,7 @@ ELF_SYMBOLS = """0000000000125000 t ito_lt_abi_version
 0000000000125040 T ito_lt_session_post_stats
 0000000000125050 T ito_lt_session_poll
 0000000000125060 T ito_lt_session_close
+0000000000125500 T libtorrent::dht::dht_tracker::send_packet(...)
 """
 
 
@@ -63,6 +65,8 @@ class SessionPluginTests(unittest.TestCase):
             "libtorrent::read_session_params(libtorrent::bdecode_node const&, flags)",
             "libtorrent::create_smart_ban_plugin(libtorrent::torrent_handle const&, "
             "libtorrent::client_data_t)",
+            "libtorrent::create_ut_pex_plugin(libtorrent::torrent_handle const&, "
+            "libtorrent::client_data_t)",
         ):
             with self.subTest(call=call), self.assertRaisesRegex(ValueError, "plugin"):
                 check_session_plugins(self.BRIDGE + "   U " + call + "\n")
@@ -77,6 +81,24 @@ class SessionPluginTests(unittest.TestCase):
 
 
 class LinkageTests(unittest.TestCase):
+    def test_an_extra_implementation_cannot_hide_behind_a_matching_static_symbol_set(self):
+        for platform, runtime, symbols in (
+            ("darwin", macos(), MAC_SYMBOLS), ("linux", linux(), ELF_SYMBOLS),
+        ):
+            for duplicate in symbols.splitlines()[:2]:
+                with self.subTest(platform=platform, symbol=duplicate), self.assertRaisesRegex(
+                        ValueError, "duplicate"):
+                    check_linkage(platform, runtime, symbols + duplicate + "\n")
+
+    def test_every_managed_session_image_has_exactly_one_dht_sender(self):
+        sender = "0000000000125500 T libtorrent::dht::dht_tracker::send_packet(...)\n"
+        for image in (ELF_SYMBOLS + sender, ELF_SYMBOLS.replace(sender, "")):
+            with self.assertRaisesRegex(ValueError, "DHT"):
+                check_linkage("linux", linux(), image)
+        check_linkage("linux", linux(), ELF_SYMBOLS + sender.replace(")", ") [clone .cold]"))
+        session = "0000000000125020 t libtorrent::session::session()\n"
+        check_linkage("linux", linux(), session + sender, peer=True)
+
     def test_managed_contract_requires_every_disk_and_control_symbol(self):
         for platform, libraries, symbols, prefix in (
             ("darwin", macos(), MAC_SYMBOLS, "_"), ("linux", linux(), ELF_SYMBOLS, "")
@@ -86,7 +108,9 @@ class LinkageTests(unittest.TestCase):
             exports = [f"0000000001234567 T {prefix}ito_lt_torrent_{name}\n" for name in (
                 "open", "load", "close", "inspect", "select", "pause", "piece", "have",
                 "poll", "complete", "post_stats", "paused", "reset", "recheck",
-                "request_read", "poll_read", "cancel_read")]
+                "request_read", "poll_read", "cancel_read", "configure_transport",
+                "inspect_transport", "open_trackers", "tracker_route", "inspect_route",
+                "tracker_identity", "connect_peers")]
             image = symbols + "".join(exports)
             check_linkage(platform, libraries, image, managed=True)
             for export in exports:
@@ -101,6 +125,11 @@ class LinkageTests(unittest.TestCase):
                         "capture", "restart_piece", "restart_ready")]
             peer = image + "".join(ingress)
             check_linkage(platform, libraries, peer, managed_peer=True)
+            check_linkage(platform, libraries, peer, benchmark=True)
+            with self.assertRaises(ValueError):
+                check_linkage(platform, libraries, image, benchmark=True)
+            with self.assertRaises(ValueError):
+                check_linkage(platform, libraries, peer.replace("torrent_poll", ""), benchmark=True)
             for export in ingress:
                 with self.assertRaises(ValueError):
                     check_linkage(platform, libraries, peer.replace(export, ""), managed_peer=True)

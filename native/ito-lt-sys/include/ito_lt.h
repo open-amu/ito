@@ -10,7 +10,8 @@ extern "C" {
 #define ITO_LT_NOEXCEPT
 #endif
 
-/* Check this before any other entry point. */
+/* Compare the linked bridge with this header before any other entry point. */
+enum { ITO_LT_ABI_VERSION = 16 };
 uint32_t ito_lt_abi_version(void) ITO_LT_NOEXCEPT;
 
 /* The linked libtorrent version in MMmmtt form, or zero on inconsistency. */
@@ -22,7 +23,8 @@ enum {
     ITO_LT_STALE = 2,
     ITO_LT_BUSY = 3,
     ITO_LT_FAILED = 4,
-    ITO_LT_PIECE_RECHECK_REQUIRED = 5
+    ITO_LT_PIECE_RECHECK_REQUIRED = 5,
+    ITO_LT_ROSTER_FULL = 6
 };
 
 enum { ITO_LT_STATS = 1, ITO_LT_DROPPED = 2 };
@@ -118,6 +120,75 @@ typedef struct ito_lt_snapshot {
  * except for the slot counts of inspect and select. */
 uint32_t ito_lt_torrent_open(uint32_t queue_limit, uint64_t* session) ITO_LT_NOEXCEPT;
 uint32_t ito_lt_torrent_load(uint64_t session, uint8_t const* meta, uint32_t length) ITO_LT_NOEXCEPT;
+/* Loaded, non-loopback owners only. TCP may be enabled with a finite
+ * envelope, but this interface never admits an address, port or peer.
+ * All zeroes revoke transport. Otherwise use 1..16 connections and
+ * 1..INT32_MAX-1 bytes/s in each direction. Readback checks both the
+ * applied limits and the absence of resources. Errors leave actual intact. */
+typedef struct ito_lt_transport {
+    uint32_t connections;
+    uint32_t download;
+    uint32_t upload;
+} ito_lt_transport;
+uint32_t ito_lt_torrent_configure_transport(uint64_t session, uint32_t connections,
+    uint32_t download, uint32_t upload) ITO_LT_NOEXCEPT;
+uint32_t ito_lt_torrent_inspect_transport(uint64_t session, ito_lt_transport* actual) ITO_LT_NOEXCEPT;
+
+/* Bound metainfo only. Private metadata requires HTTPS. Opting in admits no endpoints. Protocols is a bit
+ * mask (HTTP = 1, UDP = 2, HTTPS = 4, DHT = 8, PEX = 16) for grants, a single bit for a batch. The host
+ * supplies family 4 or 6, then 4 or 16 bytes in network order (unused
+ * tail zero), and a host-order port. Never retain caller-owned buffers. */
+typedef struct ito_lt_endpoint {
+    uint32_t family;
+    uint8_t address[16];
+    uint32_t port;
+} ito_lt_endpoint;
+// IPv4, IPv6 or both, same port. A zero address means the family is absent.
+// flags: bit 0 enables uTP, bit 1 permits outbound TCP. A zero prefix
+// denies all private peers. Addresses are not inferred from the host.
+typedef struct ito_lt_listener {
+    uint32_t address, port, flags, prefix, interface_index;
+    uint8_t ipv6[16];
+} ito_lt_listener;
+
+typedef struct ito_lt_route {
+    ito_lt_transport transport;
+    uint32_t protocols;
+    uint32_t http;
+    uint32_t udp;
+    uint32_t https;
+    uint32_t dht;
+    uint32_t pex;
+    uint32_t candidates;
+    uint32_t proxy_port;
+    ito_lt_listener listener;
+    uint32_t inbound, utp_in, utp_out, ipv6, local, multicast;
+} ito_lt_route;
+typedef struct ito_lt_identity {
+    uint64_t downloaded;
+    uint64_t uploaded;
+    uint64_t left;
+    uint8_t info_hash[20];
+    uint8_t peer_id[20];
+    uint32_t key;
+    uint32_t reserved;
+} ito_lt_identity;
+uint32_t ito_lt_torrent_open_trackers(uint32_t queue_limit, uint64_t* session) ITO_LT_NOEXCEPT;
+uint32_t ito_lt_torrent_tracker_route(uint64_t session, uint32_t connections,
+    uint32_t download, uint32_t upload, uint32_t protocols) ITO_LT_NOEXCEPT;
+/* SOCKS5 is fixed to a host-provisioned local service. No UDP or DNS. */
+uint32_t ito_lt_torrent_proxy_route(uint64_t session, uint32_t connections,
+    uint32_t download, uint32_t upload, uint32_t protocols, uint32_t port) ITO_LT_NOEXCEPT;
+uint32_t ito_lt_torrent_listen_route(uint64_t session, uint32_t count, uint32_t download,
+    uint32_t upload, uint32_t protocols, ito_lt_listener listener) ITO_LT_NOEXCEPT;
+uint32_t ito_lt_torrent_inspect_route(uint64_t session, ito_lt_route* actual) ITO_LT_NOEXCEPT;
+uint32_t ito_lt_torrent_tracker_identity(uint64_t session, ito_lt_identity* actual) ITO_LT_NOEXCEPT;
+/* Validate the entire page. OK may retain only a prefix of its new
+ * endpoints if active connections cannot be evicted. */
+uint32_t ito_lt_torrent_connect_peers(uint64_t session, uint32_t origin,
+    ito_lt_endpoint const* peers, uint32_t count) ITO_LT_NOEXCEPT;
+uint32_t ito_lt_tracker_peer_allowed(ito_lt_endpoint peer) ITO_LT_NOEXCEPT;
+
 /* Only outgoing TCP to 127.0.0.1:port. Magnet queries accept one hex btih,
  * one btmh (1220 + hex) or both. Inspect returns BUSY until metadata arrives.
  * Start grants payload only for the observed selection. A pause retains
@@ -204,6 +275,24 @@ uint32_t ito_lt_torrent_poll(uint64_t session, ito_lt_request* request, uint8_t*
 uint32_t ito_lt_torrent_complete(uint64_t session, uint64_t ticket, uint32_t success,
                                  uint8_t const* data, uint32_t length) ITO_LT_NOEXCEPT;
 uint32_t ito_lt_torrent_post_stats(uint64_t session) ITO_LT_NOEXCEPT;
+
+/* First read enables cumulative disk diagnostics for this session only.
+ * Counts saturate. Queue depth excludes execution and callback delivery.
+ * Byte counts are issued host requests, not proof of successful storage. */
+typedef struct ito_lt_disk_stats {
+    uint64_t queued;
+    uint64_t queue_peak;
+    uint64_t jobs;
+    uint64_t queue_ns;
+    uint64_t throttles;
+    uint64_t throttled_ns;
+    uint64_t upload_hits;
+    uint64_t upload_misses;
+    uint64_t write_bytes;
+    uint64_t read_bytes;
+    uint64_t upload_bytes;
+} ito_lt_disk_stats;
+uint32_t ito_lt_torrent_disk_stats(uint64_t session, ito_lt_disk_stats* stats) ITO_LT_NOEXCEPT;
 
 #ifdef __cplusplus
 }

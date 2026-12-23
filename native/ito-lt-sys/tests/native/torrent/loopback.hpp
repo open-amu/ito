@@ -3,7 +3,8 @@
 #pragma once
 
 #include "../session/check.hpp"
-#include "../../../cpp/torrent/loopback.hpp"
+#include "../session/network.hpp"
+#include "../../../cpp/torrent/peer_transport.hpp"
 #include "../../../cpp/torrent/policy.hpp"
 
 namespace contract::torrent {
@@ -12,10 +13,19 @@ inline void a_single_outbound_tcp_peer_is_the_only_network_capability()
     using sp = lt::settings_pack;
     auto const download = ito::native::torrent::admission(nullptr);
     verify(!download.extensions.empty(), "missing outbound payload guard at admission");
-    ito::native::ManagedDisk disk;
     for (uint16_t port : {0, 1, 65535}) {
-        auto settings = ito::native::torrent::Loopback(port).settings(disk, 8);
-        auto const& policy = settings.settings;
+        ito::native::ManagedDisk disk;
+        ito::native::torrent::PeerTransport network(port);
+        auto settings = network.settings(disk, 8);
+        verify_closed_settings(settings.settings, settings.ip_filter);
+        lt::session backend(std::move(settings));
+        network.activate(backend);
+        auto const policy = backend.get_settings();
+        auto const filter = backend.get_ip_filter();
+        verify(!backend.is_listening() && !backend.listen_port() && !backend.is_dht_running(),
+               "outbound route gained listener");
+        if (port) verify(ito::native::torrent::ReceiveLimits::matches(policy),
+                         "single peer escaped receive limits");
         verify(policy.get_int(sp::allowed_fast_set_size) == 0, "offered fast upload slots");
         verify(policy.get_str(sp::listen_interfaces).empty()
                && policy.get_str(sp::dht_bootstrap_nodes).empty(), "unexpected listener");
@@ -28,11 +38,21 @@ inline void a_single_outbound_tcp_peer_is_the_only_network_capability()
                              && !policy.get_bool(sp::close_redundant_connections))),
                "outgoing TCP policy");
         for (auto address : {"0.0.0.0", "127.0.0.2", "255.255.255.255", "::", "::1", "::ffff:127.0.0.1"})
-            verify(settings.ip_filter.access(lt::make_address(address)) == lt::ip_filter::blocked,
+            verify(filter.access(lt::make_address(address)) == lt::ip_filter::blocked,
                    "unexpected peer allowed");
-        verify(bool(settings.ip_filter.access(lt::make_address("127.0.0.1"))) == !port,
+        verify(bool(filter.access(lt::make_address("127.0.0.1"))) == !port,
                "loopback policy");
     }
+}
+
+inline void reject_managed_transport(uint64_t owner)
+{
+    ito_lt_transport actual{13, 17, 3};
+    verify(ito_lt_torrent_inspect_transport(owner, &actual) == ITO_LT_INVALID
+           && actual.connections == 13 && actual.download == 17 && actual.upload == 3
+           && ito_lt_torrent_configure_transport(owner, 0, 0, 0) == ITO_LT_INVALID
+           && ito_lt_torrent_configure_transport(owner, 1, 1, 1) == ITO_LT_INVALID,
+           "a controlled loopback owner accepted general transport");
 }
 
 inline uint32_t admit(uint64_t owner, std::string const& uri)
@@ -57,9 +77,11 @@ inline void only_exact_topics_can_authorize_metadata()
            && admit(session, uri) == ITO_LT_INVALID && ito_lt_torrent_start(session) == ITO_LT_INVALID
            && ito_lt_torrent_close(session) == ITO_LT_OK, "offline session gained network rights");
     verify(ito_lt_torrent_open_loopback(1024, 65535, &session) == ITO_LT_OK, "max port denied");
-    verify(ito_lt_torrent_load_magnet(session, nullptr, 1) == ITO_LT_INVALID
-           && ito_lt_torrent_paused(session, nullptr) == ITO_LT_INVALID
-           && ito_lt_torrent_start(session) == ITO_LT_INVALID, "empty session armed");
+    verify(ito_lt_torrent_load_magnet(session, nullptr, 1) == ITO_LT_INVALID,
+           "accepted a null magnet");
+    verify(ito_lt_torrent_paused(session, nullptr) == ITO_LT_INVALID,
+           "accepted a null pause output");
+    verify(ito_lt_torrent_start(session) == ITO_LT_INVALID, "started an empty outbound session");
     std::string const max_uri = uri + std::string(ITO_LT_MAX_MAGNET - uri.size(), '0');
     for (std::string const& invalid : std::vector<std::string>{
              "", "magnet:?", "magnet:?" + v1.substr(1), uri.substr(0, uri.size() - 1),

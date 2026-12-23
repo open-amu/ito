@@ -4,7 +4,12 @@
 mod attachment;
 mod control;
 mod delivery;
+mod discovery;
 mod error;
+mod listener;
+mod local;
+pub use listener::ListenerConfig;
+pub mod mapping;
 mod owner;
 mod peer;
 mod shutdown;
@@ -35,6 +40,7 @@ pub use transfer::{Observation, PieceState};
 type Job<W> = Box<dyn FnOnce(&mut Owner<W>) + Send>;
 type Result<T> = std::result::Result<T, DriverError>;
 
+pub use discovery::DiscoveryConfig;
 pub use error::DriverError;
 use error::failure;
 
@@ -58,13 +64,18 @@ use error::failure;
 /// ```
 pub struct Libtorrent<W: ManagedWrite> {
     session: Session,
+    mode: delivery::Mode,
+    discovery: Option<Arc<DiscoveryConfig>>,
+    listener: Option<ListenerConfig>,
+    proxy: Option<ito_ports::network::ProxyEndpoint>,
     shutdown: Arc<shutdown::Fence>,
     sender: Option<SyncSender<Job<W>>>,
     worker: Option<JoinHandle<Result<()>>>,
 }
 
 impl<W: ManagedWrite> Libtorrent<W> {
-    /// Bind host-authenticated metainfo to immutable source and layout IDs.
+    /// Bind host-authenticated, routing-free metainfo to immutable source and layout IDs.
+    /// Use [crate::sources::Metainfo::extract] before registering an external file.
     /// Use a fresh epoch per registration. Limit metadata to 4 MiB and the
     /// alert threshold to 1..=1024. No torrent is added until managed dispatch.
     pub fn new(
@@ -75,7 +86,7 @@ impl<W: ManagedWrite> Libtorrent<W> {
         metadata: Vec<u8>,
         queue_limit: usize,
     ) -> Result<Self> {
-        if !(1..=1024).contains(&queue_limit) || !(1..=4 << 20).contains(&metadata.len()) {
+        if !(1..=1024).contains(&queue_limit) || !ito_lt_sys::validate_metainfo(&metadata) {
             return Err(DriverError::Invalid);
         }
         let slot = TorrentSlot::reserve(queue_limit)?;
@@ -85,7 +96,7 @@ impl<W: ManagedWrite> Libtorrent<W> {
             delivery::Registration::new(
                 download,
                 manifest,
-                delivery::Source::Metainfo(metadata),
+                delivery::Source::ManagedMetainfo(metadata),
                 slot,
             ),
         )
@@ -96,6 +107,7 @@ impl<W: ManagedWrite> Libtorrent<W> {
         history: History,
         registration: delivery::Registration,
     ) -> Result<Self> {
+        let mode = registration.mode();
         let (sender, receiver) = sync_channel::<Job<W>>(0);
         let shutdown = Arc::new(shutdown::Fence::new(history));
         let fence = Arc::clone(&shutdown);
@@ -113,6 +125,10 @@ impl<W: ManagedWrite> Libtorrent<W> {
             .map_err(|_| DriverError::Closed)?;
         Ok(Self {
             session,
+            mode,
+            discovery: None,
+            listener: None,
+            proxy: None,
             shutdown,
             sender: Some(sender),
             worker: Some(worker),

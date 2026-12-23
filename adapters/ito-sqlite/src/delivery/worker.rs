@@ -5,7 +5,7 @@ use ito_ports::{
     delivery::{CreateEvidence, DeliverySnapshot, DeliveryStore},
     store::{CommitPlan, History, StoreFailure, Write, WriteAuthority},
 };
-use rusqlite::params;
+use rusqlite::{Connection, params};
 
 use crate::{InventoryTicket, SqliteStore, authority, commit, projection, recovery};
 
@@ -23,6 +23,25 @@ fn next_attempt(task: &Task, history: History) -> Option<Attempt> {
     (next >> 32 <= epoch).then(|| Attempt::new(next)).flatten()
 }
 
+// Recheck the same task, ownership and recovery facts inside the writer
+// transaction without re-entering the store or opening another reader.
+pub(crate) fn snapshot(
+    db: &Connection,
+    history: History,
+    task: TaskId,
+) -> crate::Result<Option<DeliverySnapshot>> {
+    authority::check_history(db, history)?;
+    let Some(task) = projection::task(db, task)? else {
+        return Ok(None);
+    };
+    Ok(Some(DeliverySnapshot {
+        claim: projection::claim(db, task.download().output)?,
+        next: next_attempt(&task, history),
+        recovery_required: !recovery::can_dispatch(db)?,
+        task,
+    }))
+}
+
 impl DeliveryStore for SqliteStore {
     type Ticket = InventoryTicket;
 
@@ -31,19 +50,8 @@ impl DeliveryStore for SqliteStore {
         history: History,
         task: TaskId,
     ) -> Result<Option<DeliverySnapshot>, StoreFailure> {
-        self.read(|db| {
-            authority::check_history(db, history)?;
-            let Some(task) = projection::task(db, task)? else {
-                return Ok(None);
-            };
-            Ok(Some(DeliverySnapshot {
-                claim: projection::claim(db, task.download().output)?,
-                next: next_attempt(&task, history),
-                recovery_required: !recovery::can_dispatch(db)?,
-                task,
-            }))
-        })
-        .map_err(Into::into)
+        self.read(|db| snapshot(db, history, task))
+            .map_err(Into::into)
     }
 
     fn persist(

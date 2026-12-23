@@ -22,6 +22,7 @@ inline void playback_and_writes_preempt_a_full_queue_of_maximum_piece_uploads()
     verify(f.host.upload().enable({metadata, {true, false}}), "missing upload authorization");
 
     unsigned served = 0;
+    verify(!f.host.statistics().upload_hits, "new upload cache was not empty");
     auto request = [&](int offset) {
         f.disk->async_read(f.storage, {first, offset, block}, [&, offset](auto buffer, auto error) {
             verify(!error && buffer && buffer.size() == block
@@ -72,5 +73,9 @@ inline void playback_and_writes_preempt_a_full_queue_of_maximum_piece_uploads()
     request(size - block);
     f.next();
     verify(served == ITO_LT_UPLOAD_JOBS + 1 && f.host.idle(), "missed final block");
+    auto const observed = f.host.statistics();
+    verify(observed.upload_misses == 1 && observed.upload_hits == ITO_LT_UPLOAD_JOBS
+           && observed.upload_bytes == size && observed.read_bytes == 2 && observed.write_bytes == 1,
+           "upload reuse was counted as physical host IO");
 }
 }

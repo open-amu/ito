@@ -2,6 +2,11 @@
 #include "ito_lt.h"
 #include <stddef.h>
 
+_Static_assert(sizeof(ito_lt_identity) == 72 && offsetof(ito_lt_identity, peer_id) == 44,
+               "tracker identity layout");
+_Static_assert(sizeof(ito_lt_endpoint) == 24 && offsetof(ito_lt_endpoint, address) == 4
+               && offsetof(ito_lt_endpoint, port) == 20, "numeric endpoint layout");
+_Static_assert(sizeof(ito_lt_route) == 104 && sizeof(ito_lt_listener) == 36, "tracker route layout");
 _Static_assert(sizeof(ito_lt_alert) == 24, "alert size");
 _Static_assert(offsetof(ito_lt_alert, sequence) == 0, "sequence offset");
 _Static_assert(offsetof(ito_lt_alert, payload_bytes) == 8, "payload offset");
@@ -17,7 +22,7 @@ _Static_assert(offsetof(ito_lt_snapshot, needs_recheck) == 48, "read health offs
 
 int main(void)
 {
-    if (ito_lt_abi_version() != 9) return 1;
+    if (ito_lt_abi_version() != ITO_LT_ABI_VERSION) return 1;
     if (ito_lt_library_version() != 20016) return 2;
     uint64_t session = 0;
     if (ito_lt_session_open(64, &session) != ITO_LT_OK || !session) return 3;

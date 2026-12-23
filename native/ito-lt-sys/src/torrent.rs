@@ -3,17 +3,26 @@
 mod checkpoint;
 mod disk;
 mod layout;
+mod pex;
 mod playback;
+mod statistics;
 mod swarm;
-pub use disk::DiskRequest;
-pub use layout::{Ingest, Priorities, TorrentFile, TorrentLayout};
-pub use playback::{MAX_READ_BYTES, MAX_READ_REQUESTS};
-pub use swarm::SwarmStatus;
-
+mod tracker;
+mod transport;
 use crate::{
     NativeError,
     ffi::torrent::{BLOCK, File, MAX_FILES, Torrent},
 };
+pub use disk::DiskRequest;
+pub use layout::{Ingest, Priorities, TorrentFile, TorrentLayout};
+pub use playback::{MAX_READ_BYTES, MAX_READ_REQUESTS};
+pub use statistics::DiskStats;
+pub use swarm::SwarmStatus;
+pub use tracker::{
+    ListenerPolicy, PeerAdmission, PeerOrigin, TrackerIdentity, TrackerPolicy, TrackerRoute,
+    TransferCounts, tracker_peer_allowed,
+};
+pub use transport::Transport;
 
 /// Only [Self::service] can satisfy disk requests. Close and Drop cancel
 /// remaining requests and synchronously join the worker.
@@ -33,7 +42,6 @@ pub struct TorrentSession {
 }
 
 /// One of eight workers, reserved before dispatch authorization.
-/// Only explicit network reservations can contact local peers after load.
 /// Explicit close or Drop synchronously releases an unused reservation.
 ///
 /// ```
@@ -51,21 +59,6 @@ impl TorrentSlot {
     /// wait for an existing owner to retire before registering another.
     pub fn reserve(queue_limit: usize) -> Result<Self, NativeError> {
         Ok(Self(Some(Torrent::reserve(queue_limit)?)))
-    }
-
-    /// Restrict discovery and payloads to a single 127.0.0.1 TCP port.
-    /// Registration makes no connection. Use [Self::load_magnet] after dispatch.
-    pub fn reserve_loopback(
-        queue_limit: usize,
-        port: core::num::NonZeroU16,
-    ) -> Result<Self, NativeError> {
-        Ok(Self(Some(Torrent::loopback(queue_limit, port)?)))
-    }
-
-    /// Bind one hash-only magnet (at most 4096 bytes). Until metainfo
-    /// arrives [TorrentSession::inspect] returns [NativeError::Busy].
-    pub fn load_magnet(self, magnet: &str) -> Result<TorrentSession, NativeError> {
-        self.attach(|handle| handle.load_magnet(magnet.as_bytes()))
     }
 
     /// Consume this reservation to load exactly one authorized torrent.

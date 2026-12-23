@@ -19,14 +19,14 @@ set(ITO_BOOST_ROOT "${CMAKE_CURRENT_SOURCE_DIR}/../../target/native-src/${ITO_BO
 foreach(package IN ITEMS OpenSSL GnuTLS LibGcrypt)
     set(CMAKE_DISABLE_FIND_PACKAGE_${package} ON)
 endforeach()
-foreach(feature IN ITEMS BUILD_SHARED_LIBS static_runtime deprecated-functions dht i2p
+foreach(feature IN ITEMS BUILD_SHARED_LIBS static_runtime deprecated-functions i2p
         gnutls mutable-torrents python-bindings
         python-egg-info python-install-system-dir build_tests build_examples build_tools)
     set(${feature} OFF CACHE BOOL "Ito native configuration" FORCE)
 endforeach()
 # Logging affects the C++ interface. Sessions choose diagnostic categories via
 # alert_mask, so collecting extra evidence never requires a different binary.
-foreach(feature IN ITEMS exceptions extensions streaming logging encryption)
+foreach(feature IN ITEMS exceptions extensions streaming logging encryption dht)
     set(${feature} ON CACHE BOOL "Ito native configuration" FORCE)
 endforeach()
 
@@ -47,14 +47,29 @@ set(invariant-checks ${checks} CACHE STRING "Check invariants in sanitized build
 
 add_subdirectory(vendor/libtorrent EXCLUDE_FROM_ALL)
 include(cmake/PeerRead.cmake)
+include(cmake/Discovery.cmake)
+include(cmake/Handshake.cmake)
 get_target_property(upstream_version torrent-rasterbar VERSION)
 if(NOT "v${upstream_version}" STREQUAL tag)
     message(FATAL_ERROR "libtorrent headers do not match sources.lock")
 endif()
-add_library(ito_lt STATIC cpp/abi.cpp cpp/session.cpp cpp/torrent/api.cpp cpp/torrent/readback.cpp
-    cpp/torrent/swarm.cpp
+add_library(ito_lt STATIC cpp/abi.cpp cpp/session.cpp cpp/session/network.cpp
+    cpp/discovery/api.cpp cpp/discovery/session.cpp cpp/discovery/operations.cpp
+    cpp/torrent/api.cpp cpp/torrent/readback.cpp
+    cpp/torrent/swarm.cpp cpp/torrent/transport.cpp cpp/torrent/withdrawal.cpp
+    cpp/torrent/tracker.cpp cpp/torrent/tracker/api.cpp cpp/torrent/tracker/roster.cpp
+    cpp/torrent/tracker/rotation.cpp cpp/torrent/tracker/pex.cpp cpp/torrent/tracker/pex_api.cpp
     cpp/disk/disk.cpp cpp/disk/interface.cpp cpp/disk/jobs.cpp cpp/disk/transfer.cpp
     cpp/disk/upload.cpp)
+# Cargo and standalone CMake builds use the same per-session contract.
+set(peer_ceiling "${CMAKE_CURRENT_SOURCE_DIR}/../../limits/bt_session_connections.inc")
+set_property(DIRECTORY APPEND PROPERTY CMAKE_CONFIGURE_DEPENDS "${peer_ceiling}")
+file(READ "${peer_ceiling}" peer_count)
+string(STRIP "${peer_count}" peer_count)
+if(NOT peer_count MATCHES "^[1-9][0-9]*$")
+    message(FATAL_ERROR "Invalid BT session connection ceiling")
+endif()
+target_compile_definitions(ito_lt PUBLIC ITO_LT_SESSION_CONNECTIONS=${peer_count})
 target_compile_options(ito_lt PRIVATE -Wall -Wextra -Wpedantic -Werror)
 target_include_directories(ito_lt PUBLIC include)
 target_link_libraries(ito_lt PRIVATE torrent-rasterbar)

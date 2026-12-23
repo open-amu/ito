@@ -13,6 +13,7 @@ mod control;
 mod delivery;
 mod error;
 mod files;
+mod network;
 mod open;
 mod playback;
 mod projection;
@@ -21,6 +22,7 @@ mod reader;
 mod recovery;
 mod selection;
 mod shutdown;
+mod sources;
 mod watch;
 mod writer;
 

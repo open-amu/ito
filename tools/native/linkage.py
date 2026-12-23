@@ -1,10 +1,7 @@
-"""Check the native programs' direct dependencies and static definitions.
-
-Inspect the executable without running it. A successful link alone cannot tell
-whether the probe used a host installation or pulled in the pinned archive.
-"""
+"""Inspect direct dependencies and static function definitions without running a binary."""
 
 import argparse
+from collections import Counter
 import os
 import re
 import subprocess
@@ -25,8 +22,7 @@ LINUX = {
     "libc.so.6", "libgcc_s.so.1", "libstdc++.so.6", "libm.so.6",
     "libpthread.so.0", "libdl.so.2", "librt.so.1",
 }
-# Some glibc links include the interpreter itself in DT_NEEDED. Verify
-# its exact PT_INTERP path before allowing the corresponding bare SONAME.
+# Permit a DT_NEEDED loader only after checking its exact PT_INTERP path.
 SYSTEM_INTERPRETERS = {
     "/lib64/ld-linux-x86-64.so.2",
     "/lib/ld-linux-aarch64.so.1",
@@ -67,9 +63,9 @@ def linux_libraries(output: str) -> list[str]:
     return names
 
 
-def definitions(symbols: str) -> set[str]:
+def definitions(symbols: str) -> Counter:
     """Only accept functions defined in the image, including local text symbols."""
-    return set(re.findall(r"^[0-9a-fA-F]+ [Tt] (.+)$", symbols, flags=re.MULTILINE))
+    return Counter(re.findall(r"^[0-9a-fA-F]+ [Tt] (.+)$", symbols, flags=re.MULTILINE))
 
 
 def check_session_plugins(imports: str) -> None:
@@ -78,6 +74,8 @@ def check_session_plugins(imports: str) -> None:
     """
     if "::create_smart_ban_plugin(" in imports or "::read_session_params(" in imports:
         raise ValueError("bridge can load the smart_ban plugin")
+    if "::create_ut_pex_plugin(" in imports:
+        raise ValueError("built-in PEX plugin bypasses the managed roster")
 
     # Default construction and the settings-only overload install smart_ban.
     # A copied or moved configuration keeps its existing explicit plugin list.
@@ -92,7 +90,8 @@ def check_session_plugins(imports: str) -> None:
 
 def check_linkage(platform: str, libraries: str, symbols: str,
                   sanitizer: Optional[str] = None, *, peer: bool = False,
-                  managed: bool = False, managed_peer: bool = False) -> set[str]:
+                  managed: bool = False, managed_peer: bool = False,
+                  benchmark: bool = False, disk: bool = False, discovery: bool = False) -> set[str]:
     """Return the verified direct dependencies, or fail on a mismatched build."""
     functions = definitions(symbols)
     if platform == "darwin":
@@ -110,7 +109,6 @@ def check_linkage(platform: str, libraries: str, symbols: str,
     else:
         raise ValueError("unsupported native target")
 
-    # GCC normally links a dynamic runtime. Clang can embed the same runtime.
     for mode, (library, marker) in SANITIZERS.items():
         runtimes = {name for name in dependencies if re.fullmatch(library, name)}
         if mode == sanitizer:
@@ -139,13 +137,36 @@ def check_linkage(platform: str, libraries: str, symbols: str,
         raise ValueError("missing static ABI bridge")
     if "libtorrent::version()" not in functions:
         raise ValueError("missing static libtorrent version")
+    # Count the two version symbols, avoiding constructor aliases.
+    if functions[bridge] != 1 or functions["libtorrent::version()"] != 1:
+        raise ValueError("duplicate static bridge or libtorrent implementation")
+    # Do not count compiler-generated cold fragments as separate senders.
+    senders = sum(count for name, count in functions.items()
+                  if name.startswith("libtorrent::dht::dht_tracker::send_packet(")
+                  and name.endswith(")"))
+    if session and senders != 1:
+        raise ValueError("expected one DHT sender in the shared libtorrent implementation")
+    if discovery:
+        api = {prefix + "ito_lt_dht_" + method for method in
+               ("open", "close", "inspect", "query", "poll")}
+    if disk:
+        for method in ("Jobs::submit", "Interface::upload"):
+            if not any(name.startswith(f"ito::native::disk::{method}(") for name in functions):
+                raise ValueError("missing managed disk implementation")
+        return dependencies
     if managed or managed_peer:
         methods = {"close", "inspect", "select", "pause", "paused", "have", "poll",
                    "complete", "reset", "recheck", "request_read", "poll_read", "cancel_read"}
         methods.update({"open_loopback", "open_swarm", "swarm", "set_upload",
                         "load_magnet", "start",
                         "capture", "restart_piece", "restart_ready"} if managed_peer
-                       else {"open", "load", "piece", "post_stats"})
+                       else {"open", "load", "piece", "post_stats",
+                             "configure_transport", "inspect_transport", "open_trackers",
+                             "tracker_route", "inspect_route", "tracker_identity", "connect_peers"})
+        api = {prefix + "ito_lt_torrent_" + method for method in methods}
+    if benchmark:
+        # Release linking drops unused controls.
+        methods = ("open_swarm", "load_magnet", "start", "inspect", "poll", "complete", "close")
         api = {prefix + "ito_lt_torrent_" + method for method in methods}
     if not session or not api.issubset(functions):
         raise ValueError("missing static session bridge")
@@ -165,6 +186,8 @@ def main() -> None:
     role.add_argument("--peer", action="store_true")
     role.add_argument("--managed", action="store_true")
     role.add_argument("--managed-peer", action="store_true")
+    role.add_argument("--disk", action="store_true")
+    role.add_argument("--benchmark", action="store_true")
     args = parser.parse_args()
     binary = str(args.binary.resolve(strict=True))
     if sys.platform == "darwin":
@@ -175,7 +198,7 @@ def main() -> None:
         raise ValueError("unsupported native target")
     dependencies = check_linkage(sys.platform, libraries, inspect("nm", "-C", binary),
                                  args.sanitizer, peer=args.peer, managed=args.managed,
-                                 managed_peer=args.managed_peer)
+                                 managed_peer=args.managed_peer, benchmark=args.benchmark, disk=args.disk)
     print(f"PASS: {args.binary.name} static symbols with " + ", ".join(sorted(dependencies)))
 
 

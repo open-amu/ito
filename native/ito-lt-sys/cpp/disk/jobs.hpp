@@ -1,10 +1,10 @@
-// The interface owns one bounded queue and one worker. Budget one maximum-sized
-// piece, its hash, eight playback reads and four fences. Uploads
-// carry a separate permit for each of 32 blocks. Abort revokes the outstanding
+// One worker drains the bounded queue. Upload buffers carry separate
+// permits through network delivery. Abort revokes the outstanding
 // ticket, returns all completions to the network thread and joins on close.
 #pragma once
 
 #include "state.hpp"
+#include "pressure.hpp"
 #include <libtorrent/disk_interface.hpp>
 #include <libtorrent/io_context.hpp>
 #include <deque>
@@ -13,12 +13,12 @@
 namespace ito::native::disk {
 using Complete = std::function<void(lt::storage_error const&)>;
 using Transfer = std::function<bool(Exchange&, Layout const&)>;
-enum class Work { read, write, clear, flush, upload };
 struct Job {
     Work kind;
     Transfer transfer;
     Complete complete;
     std::shared_ptr<lt::disk_observer> observer;
+    Statistics::Time admitted{};
 };
 
 class Jobs {
@@ -28,10 +28,12 @@ class Jobs {
     std::mutex gate_;
     std::condition_variable ready_;
     std::deque<Job> queue_;
-    unsigned queued_uploads_ = 0;
+    // Posted callbacks can outlive Jobs. Waiters never own the connection.
+    std::shared_ptr<DownloadPressure> pressure_ = std::make_shared<DownloadPressure>();
     bool aborting_ = false;
     std::thread worker_;
 
+    void enqueue(Job job, bool throttle);
     void run();
     void perform(Job job);
 public:

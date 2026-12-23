@@ -1,0 +1,195 @@
+//! Reopen the physical roots and database before claiming a fresh instance.
+//! Only the trait implementation holding synthetic keys is simulated.
+
+use super::{peer, tracker::Station, *};
+use ito_credentials::{KeySlot, KeyStore, KeyVersion, SecretKey, Vault};
+use ito_domain::{FileId, InstanceEpoch, Session};
+use ito_ports::{
+    sources::{SourceError, SourceKind, SourceList},
+    store::ProfileId,
+};
+
+struct Keys;
+impl KeyStore for Keys {
+    fn load(&self, _: ProfileId, slot: KeySlot) -> Result<SecretKey, SourceError> {
+        Ok(SecretKey::new(match slot {
+            KeySlot::Replay => [1; 32],
+            KeySlot::Encryption(_) => [2; 32],
+        }))
+    }
+    fn insert(&self, _: ProfileId, _: KeySlot, _: &SecretKey) -> Result<(), SourceError> {
+        panic!("no provisioning")
+    }
+}
+
+pub(super) fn vault(host: &Host) -> Vault<'static> {
+    Vault::new(
+        &Keys,
+        host.history.profile,
+        KeyVersion::new(1).expect("key"),
+    )
+}
+
+fn driver(host: &Host, session: Session, task: &Task) -> Libtorrent<WriteHandle> {
+    Libtorrent::with_trackers(
+        session,
+        host.history,
+        task.download(),
+        ManifestId::new(71).expect("manifest"),
+        peer::metainfo(),
+        64,
+    )
+    .expect("public registration")
+}
+
+pub(super) fn create(stations: &[&Station]) -> (Profile, ito_domain::TaskId) {
+    let slot = slots::Slot::acquire();
+    let database = Database::temporary();
+    let host = database.create();
+    let client = host.client(1);
+    let workspace = tempfile::tempdir().expect("root");
+    let root = Root::register(workspace.path(), host.history.profile).expect("managed");
+    let mut sources = SourceList::new();
+    for station in stations {
+        sources
+            .push(SourceKind::Tracker, 0, &station.url)
+            .expect("station");
+    }
+    let files = host.files(&root);
+    let request = client.create(1, 2, 3);
+    let receipt = if stations.is_empty() {
+        files.create(request, &targets()).expect("no tracker")
+    } else {
+        files
+            .sources(&vault(&host))
+            .create(request, &targets(), &sources)
+            .expect("durable credentials")
+    };
+    host.close();
+    (
+        Profile {
+            database,
+            _workspace: workspace,
+            _slot: slot,
+        },
+        receipt.task,
+    )
+}
+
+pub(super) fn attach(
+    database: &std::path::Path,
+    path: &std::path::Path,
+    id: ito_domain::TaskId,
+) -> Trial<()> {
+    attach_with(database, path, id, |driver| driver)
+}
+
+pub(super) fn attach_with(
+    database: &std::path::Path,
+    path: &std::path::Path,
+    id: ito_domain::TaskId,
+    configure: impl FnOnce(Libtorrent<WriteHandle>) -> Libtorrent<WriteHandle>,
+) -> Trial<()> {
+    let host = Host::attach(database);
+    let root = Root::register(path, host.history.profile).expect("reopen root");
+    let client = host.client(1);
+    let task = host.snapshot(client.scope, id);
+    let directory = path.join(
+        host.store
+            .manifest(host.history, id)
+            .expect("manifest")
+            .name(),
+    );
+    let driver = configure(driver(&host, host.session, &task));
+    host.delivery(&driver)
+        .dispatch_files(id, &root)
+        .expect("dispatch");
+    let task = host.snapshot(client.scope, id);
+    let binding = task.writers().bindings().next().expect("bound");
+    let trial = Trial {
+        driver,
+        binding,
+        client,
+        host,
+        root,
+        directory,
+        storage: (),
+    };
+    let manifest = poll("metadata", || {
+        let observation = trial.driver.pump(binding).expect("pump");
+        assert_eq!(observation.network_bytes, 0);
+        (observation.checked && observation.idle).then_some(observation.manifest)
+    });
+    let choice = Selection::new(
+        &manifest,
+        manifest.manifest_id(),
+        &[FileId::new(1).expect("file")],
+    )
+    .expect("all");
+    trial.select(choice);
+    trial
+}
+
+pub(super) fn restart(storage: Profile, id: ito_domain::TaskId) -> Trial {
+    let host = storage.database.reopen();
+    let client = host.client(1);
+    let paused = host.snapshot(client.scope, id);
+    let original = paused.execution();
+    let previous = paused.writers().bindings().next().expect("old writer");
+    let directory = storage._workspace.path().join(
+        host.store
+            .manifest(host.history, id)
+            .expect("layout")
+            .name(),
+    );
+    let root = Root::register(storage._workspace.path(), host.history.profile).expect("reopen");
+    let client = host.client(1);
+    let session = Session {
+        instance: original.session.instance,
+        epoch: InstanceEpoch::new(original.session.epoch.get() + 1).expect("epoch"),
+    };
+    let driver = driver(&host, session, &paused);
+    host.checkpoints(&driver)
+        .restart(original.task, session, &root)
+        .expect("new session");
+    let rebound = host.snapshot(client.scope, original.task);
+    let binding = rebound.writers().bindings().next().expect("new writer");
+    assert_ne!(binding, previous);
+    let trial = Trial {
+        binding,
+        driver,
+        host,
+        client,
+        storage,
+        root,
+        directory,
+    };
+    poll("metadata after restart", || {
+        let status = trial.driver.pump(binding).expect("metadata");
+        (status.checked && status.idle).then_some(())
+    });
+    assert_eq!(trial.drive(), Progress::Applied);
+    assert_eq!(
+        trial
+            .host
+            .controls(&trial.driver)
+            .drive_selection(binding, &trial.root),
+        Ok(Progress::Uncertain)
+    );
+    assert_eq!(trial.drive(), Progress::Applied);
+    let mut worker = trial.host.checkpoints(&trial.driver);
+    let started = Instant::now();
+    poll("recheck earlier four pieces", || {
+        worker.recheck(binding).expect("recheck").then_some(())
+    });
+    assert_eq!(
+        worker.recheck_progress().expect("report").checked_bytes,
+        4 * 16384
+    );
+    measure("recheck", 4 * 16384, started);
+    trial.motion(
+        client.resume(4, original.task, trial.task().control_version()),
+        false,
+    );
+    trial
+}

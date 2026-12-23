@@ -5,8 +5,13 @@ mod engine;
 #[cfg(any(target_os = "linux", target_os = "macos"))]
 #[path = "restart_fixture/managed.rs"]
 mod managed;
+#[path = "restart_fixture/network.rs"]
+mod network;
 #[path = "restart_fixture/output.rs"]
 mod output;
+#[cfg(any(target_os = "linux", target_os = "macos"))]
+#[path = "restart_fixture/sources.rs"]
+mod sources;
 #[path = "restart_fixture/stop_pages.rs"]
 mod stop_pages;
 #[path = "restart_fixture/writer.rs"]
@@ -25,6 +30,19 @@ fn main() {
     #[cfg(any(target_os = "linux", target_os = "macos"))]
     if role == "managed-writer" {
         return managed::run(&path);
+    }
+    #[cfg(any(target_os = "linux", target_os = "macos"))]
+    if role == "source-admission" {
+        return sources::run(&path);
+    }
+    if role == "network" {
+        return network::run(&path);
+    }
+    if role == "network-apply" {
+        return network::apply(&path, network::Hold::Preparation);
+    }
+    if role == "network-activate" {
+        return network::apply(&path, network::Hold::Activation);
     }
     if role == "stop-pages" {
         return stop_pages::run(&path);

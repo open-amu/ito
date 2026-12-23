@@ -91,7 +91,7 @@ impl LoopbackSwarm {
     }
 
     fn check_topic(&self, magnet: &str) -> Result<()> {
-        if !(1..=4096).contains(&magnet.len()) {
+        if !ito_lt_sys::validate_topics(magnet) {
             return Err(DriverError::Invalid);
         }
         let Some(topic) = self.topic else {
@@ -135,7 +135,7 @@ impl<W: ManagedWrite> Libtorrent<W> {
         Self::spawn(
             session,
             history,
-            Registration::new(download, manifest, Source::Magnet(magnet), slot),
+            Registration::new(download, manifest, Source::LoopbackMagnet(magnet), slot),
         )
     }
 

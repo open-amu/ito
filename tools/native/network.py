@@ -1,0 +1,92 @@
+"""Run a controlled loopback experiment with the exact bridge linked by Cargo."""
+
+import argparse
+import json
+import os
+from pathlib import Path
+import subprocess
+import sys
+from typing import Optional
+
+from check import capture, contract_artifacts, prepare, run
+from compilation import audit
+from sources import BRIDGE, ROOT
+
+
+# Keep the process fixture and its native target paired. No user-supplied
+# addresses, build directories or executable paths cross the check entry.
+PEERS = {
+    "capacity": Path("probe/probe_seed"),
+    "playback": Path("probe/throughput/probe_throughput"),
+    "throughput": Path("probe/throughput/probe_throughput"),
+}
+
+
+def measure(name: str, source_quota: Optional[str] = None, *, rounds: Optional[int] = None) -> None:
+    peer = PEERS[name]
+    directory = ROOT / "bench/network" / name
+    run(sys.executable, "-B", "-m", "unittest", "discover", "-s", str(directory))
+    host = prepare(release=True, sanitizer="")
+    target = "network_" + name
+    options = ["--locked", "--offline", "--manifest-path", "tests/Cargo.toml",
+               "--target", host, "--no-default-features", "--features", "native",
+               "--bench", target]
+    run("cargo", "clippy", *options, "--release", "--", "-D", "warnings")
+    report = capture("cargo", "bench", *options, "--no-run",
+                     "--message-format=json-render-diagnostics")
+    messages = [json.loads(line) for line in report.splitlines()]
+    binary, build = contract_artifacts(messages, target, kind="bench")
+    run("cmake", "--build", str(build), "--target", peer.name, "--parallel",
+        os.environ["CARGO_BUILD_JOBS"])
+    audit(build, "", messages)
+    fixture = (build / peer).resolve(strict=True)
+    linkage = [sys.executable, "-B", "tools/native/linkage.py"]
+    run(*linkage, "--peer", str(fixture))
+    run(*linkage, "--benchmark", str(binary))
+    os.environ.update(ITO_LT_BUILD=str(build), ITO_LT_BENCH=str(binary),
+                      ITO_LT_SEED=str(fixture))
+    quota = ["--source-quota", source_quota] if source_quota else []
+    samples = ["--rounds", str(rounds)] if rounds else []
+    run(sys.executable, "-B", str(directory / "check.py"), *quota, *samples)
+
+
+def check() -> None:
+    parser = argparse.ArgumentParser(description=__doc__, allow_abbrev=False)
+    probes = parser.add_subparsers(dest="experiment", required=True)
+    discovery = probes.add_parser("discovery", allow_abbrev=False)
+    discovery.add_argument("--sanitizer", choices=("address", "undefined"))
+    probes.add_parser("contention", allow_abbrev=False)
+    isolated = probes.add_parser("wan", allow_abbrev=False)
+    isolated.add_argument("--release", action="store_true")
+    isolated.add_argument("--unshaped", action="store_true",
+                          help="Only in a disposable Docker --network none --cap-add NET_ADMIN")
+    for name in PEERS:
+        probe = probes.add_parser(name, allow_abbrev=False)
+        if name == "playback":
+            probe.add_argument("--rounds", type=int, choices=range(1, 101), metavar="1..100")
+        if name == "throughput":
+            probe.add_argument("--source-quota", default="uncapped",
+                               choices=("uncapped", "upload-only", "bidirectional"),
+                               help="Additional rate limits on the synthetic source only")
+    args = parser.parse_args()
+    if args.experiment == "wan":
+        import wan
+        wan.check(args.release, args.unshaped)
+    elif args.experiment == "playback":
+        measure("playback", rounds=args.rounds)
+    elif args.experiment == "contention":
+        import contention
+        contention.check()
+    elif args.experiment == "discovery":
+        # The DHT-on probe runs in its own process beside the DHT-off control.
+        options = ["--sanitizer", args.sanitizer] if args.sanitizer else []
+        run(sys.executable, "-B", str(ROOT / BRIDGE / "probe/discovery/check.py"), *options)
+    else:
+        measure(args.experiment, getattr(args, "source_quota", None))
+
+
+if __name__ == "__main__":
+    try:
+        check()
+    except (OSError, ValueError, subprocess.CalledProcessError) as error:
+        sys.exit(f"FAIL: {error}")
