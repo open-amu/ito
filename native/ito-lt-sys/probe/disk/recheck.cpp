@@ -1,6 +1,7 @@
 // v1 covers the entire piece. v2 authenticates only the non-padding prefix
 // and its digest must belong to the file root committed by the info dictionary.
 #include "recheck.hpp"
+#include "../../cpp/disk/leaf.hpp"
 #include <libtorrent/aux_/merkle.hpp>
 #include <libtorrent/hasher.hpp>
 #include <algorithm>
@@ -20,7 +21,8 @@ bool matches_v2(lt::torrent_info const& trusted, lt::piece_index_t piece,
         || !std::all_of(data.begin() + length, data.end(), [](char c) { return c == 0; }))
         return false;
 
-    auto const digest = lt::hasher256(data.data(), length).final();
+    lt::sha256_hash digest;
+    if (!ito::native::disk::v2_leaf(data.data(), length, digest)) return false;
     int const count = files.file_num_pieces(file);
     if (count == 1) return digest == files.root(file);
 
