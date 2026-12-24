@@ -5,7 +5,7 @@ use super::{Endpoint, Plan, Trial, arrival, controls, measurements, playback};
 use std::{
     sync::atomic::{AtomicBool, Ordering},
     thread,
-    time::Instant,
+    time::{Duration, Instant},
 };
 
 struct Stop<'a>(&'a AtomicBool);
@@ -16,14 +16,48 @@ impl Drop for Stop<'_> {
     }
 }
 
-fn drive(trial: &Trial, stop: &AtomicBool) -> u64 {
-    let mut turns = 0;
+#[derive(Default)]
+struct Service {
+    turns: u64,
+    notifications: u64,
+    timeouts: u64,
+    elapsed: Duration,
+    peak: Duration,
+}
+
+fn drive(trial: &Trial, stop: &AtomicBool, waiting: bool) -> Service {
+    let mut service = Service::default();
+    let mut waiter = waiting.then(|| {
+        trial
+            .driver
+            .transfer_waiter(trial.binding)
+            .expect("single host")
+    });
     while !stop.load(Ordering::Acquire) {
+        // First inspect after registration. Every later inspection follows
+        // exactly one completed wait. Cancellation belongs to the join.
+        if service.turns > 0
+            && let Some(waiter) = &mut waiter
+        {
+            let start = Instant::now();
+            let notified = waiter.wait(Duration::from_millis(25)).expect("host wait");
+            let elapsed = start.elapsed();
+            if stop.load(Ordering::Acquire) {
+                break;
+            }
+            if notified {
+                service.notifications += 1;
+            } else {
+                service.timeouts += 1;
+            }
+            service.elapsed += elapsed;
+            service.peak = service.peak.max(elapsed);
+        }
         let observed = trial.driver.pump(trial.binding).expect("host pump");
         assert!(observed.checked && !observed.needs_recheck && observed.loss_epoch == 0);
-        turns += 1;
+        service.turns += 1;
     }
-    turns
+    service
 }
 
 pub(super) fn snapshot(trial: &Trial) {
@@ -45,7 +79,7 @@ pub(super) fn run(
     let stop = AtomicBool::new(false);
     let start = Instant::now();
     thread::scope(|scope| {
-        let host = pump.then(|| scope.spawn(|| drive(trial, &stop)));
+        let host = pump.then(|| scope.spawn(|| drive(trial, &stop, plan.waiting)));
         let guard = Stop(&stop);
         let reads = plan.playback.then(|| {
             scope.spawn(|| playback::run(trial, selection.expect("duplex"), start, plan.seconds))
@@ -61,8 +95,10 @@ pub(super) fn run(
                 _ => panic!("unknown measurement request"),
             }
         }
+        let stopping = Instant::now();
         drop(guard);
-        let turns = host.map_or(0, |join| join.join().expect("host"));
+        let service = host.map_or_else(Service::default, |join| join.join().expect("host"));
+        let join_ns = stopping.elapsed().as_nanos();
         let final_state = trial.driver.swarm(trial.binding).expect("end");
         assert_eq!(final_state.upload_enabled, plan.duplex);
         assert_eq!(final_state.encrypted_peers, 0);
@@ -76,6 +112,17 @@ pub(super) fn run(
             arrival::save("controls.dat", rows);
             stop_ns = peer.stop(&trial.host, trial.client, 300_000, &trial.root);
         }
-        println!("finished {turns} {stop_ns}");
+        if plan.waiting {
+            println!(
+                "finished {} {stop_ns} {} {} {} {} {join_ns}",
+                service.turns,
+                service.notifications,
+                service.timeouts,
+                service.elapsed.as_nanos(),
+                service.peak.as_nanos()
+            );
+        } else {
+            println!("finished {} {stop_ns}", service.turns);
+        }
     });
 }

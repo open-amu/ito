@@ -49,7 +49,7 @@ class Profiles(unittest.TestCase):
                     fixtures=fixtures, checkpoint=checkpoint, reap=reap)
 
     def test_mixed_preserves_samples_before_rejecting_nonoverlapping_directions(self):
-        for host, pump in (("owner", False), ("pump", True)):
+        for host, pump in (("owner", False), ("pump", True), ("wait", True)):
             record = separate_directions()
             self.assertTrue(record["valid"])
             with (self.subTest(host=host), patch.object(sys, "platform", "linux"),
@@ -59,7 +59,8 @@ class Profiles(unittest.TestCase):
                 with self.assertRaises(ValueError):
                     mixed.run("duplex", host)
                 transfer.assert_called_once_with(
-                    Path("candidate"), "duplex", pump, profile="mixed", seconds=4,
+                    Path("candidate"), "duplex", pump,
+                    profile="mixed-wait" if host == "wait" else "mixed", seconds=4,
                     piece_bytes=MIB, length=GIB, rate=16 * MIB, checkpoint=None, reap=None)
                 rejected = json.loads(output.getvalue())
                 self.assertTrue(rejected["diagnostic_only"])
@@ -68,3 +69,28 @@ class Profiles(unittest.TestCase):
                 self.assertFalse(rejected["valid"])
                 self.assertFalse(rejected["summary"]["valid"])
                 self.assertNotIn("playback", rejected)
+
+    def test_wait_evidence_matches_each_extra_turn_and_cannot_replace_an_ordinary_reply(self):
+        raw = "6 0 3 2 90 20 103".split()
+        self.assertEqual(check.finished(raw, True, True),
+                         dict(host_turns=6, stop_ns=0, notifications=3, timeouts=2,
+                              wait_ns=90, peak_wait_ns=20, host_join_ns=103))
+        for fields, pump, wait in (
+            (raw, True, False), (raw, False, True), (raw[:2], True, True),
+            ("6 0 0 5 90 20 103".split(), True, True),
+            ("7 0 3 2 90 20 103".split(), True, True),
+            ("6 0 3 2 101 20 103".split(), True, True),
+            ("6 0 3 2 19 20 103".split(), True, True),
+        ):
+            with self.assertRaises(ValueError):
+                check.finished(fields, pump, wait)
+
+    def test_wait_only_accepts_the_bounded_mixed_profile_before_launch(self):
+        valid = dict(binary=Path("candidate"), workload="duplex", pump=True, profile="mixed-wait",
+                     seconds=4, piece_bytes=MIB, length=GIB, rate=16 * MIB)
+        with patch.object(check, "participant") as launch:
+            for change in (dict(workload="control"), dict(pump=False), dict(seconds=5),
+                           dict(piece_bytes=4 * MIB), dict(length=64 * GIB), dict(rate=MIB)):
+                with self.assertRaises(ValueError):
+                    check.transfer(**dict(valid, **change))
+            launch.assert_not_called()

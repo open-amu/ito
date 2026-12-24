@@ -27,7 +27,21 @@ def drain(child, role):
     rusage.wait(child)
 
 
-def drive(stack, peer, readback, meter, seconds, pump, checkpoint, *, locate_reads=False):
+def finished(fields, pump, wait):
+    """Only a waiting host reports hints, deadlines and the final join."""
+    turns, stop_ns, *stats = counters(fields, 7 if wait else 2)
+    check((turns > 0) == pump)
+    facts = dict(host_turns=turns, stop_ns=stop_ns)
+    if wait:
+        notified, timed_out, total_ns, peak_ns, join_ns = stats
+        check(notified > 0 and turns == 1 + notified + timed_out)
+        check(0 < peak_ns <= total_ns <= (turns - 1) * peak_ns)
+        facts.update(notifications=notified, timeouts=timed_out, wait_ns=total_ns,
+                     peak_wait_ns=peak_ns, host_join_ns=join_ns)
+    return facts
+
+
+def drive(stack, peer, readback, meter, seconds, pump, checkpoint, *, locate_reads=False, wait=False):
     """Include the sink handshake in the warmup. Never slow the independent offer clocks."""
     serving = None
 
@@ -47,7 +61,7 @@ def drive(stack, peer, readback, meter, seconds, pump, checkpoint, *, locate_rea
     # The candidate starts its offer clock after go and before active.
     # Keep both bounds, without assuming matching process clock origins.
     first = time.monotonic_ns() - timeline.started if locate_reads else None
-    peer.send("go" if pump else "hold")
+    peer.send("wait" if wait else "go" if pump else "hold")
     check(not peer.expect("active"))
     timing = dict(start_bounds_ns=[first, time.monotonic_ns() - timeline.started]) if locate_reads else {}
 
@@ -68,10 +82,9 @@ def drive(stack, peer, readback, meter, seconds, pump, checkpoint, *, locate_rea
             time.sleep(delay / SECOND)
         capture()
     peer.send("finish")
-    turns, stop_ns = counters(peer.expect("finished"), 2)
-    check((turns > 0) == pump)
+    facts = finished(peer.expect("finished"), pump, wait)
     received = timeline.samples[-1]["meter_bytes"]
-    return dict(timeline=timeline.samples, host_turns=turns, stop_ns=stop_ns, meter_bytes=received, **timing)
+    return dict(timeline=timeline.samples, meter_bytes=received, **facts, **timing)
 
 
 def assess(result, workload):
@@ -118,6 +131,10 @@ def execute(binary: Path, workload: str, pump: bool, *, smoke: bool = False,
 def transfer(binary, workload, pump, *, profile, seconds, piece_bytes, length, rate,
              fixtures=None, checkpoint=None, reap=None):
     """All profiles use the same observation clock, participants and shutdown sequence."""
+    waiting = profile == "mixed-wait"
+    if waiting:
+        check(pump is True and workload in ("playback", "duplex"))
+        check((seconds, piece_bytes, length, rate) == (4, MIB, GIB, 16 * MIB))
     warmup = {75: 15, 660: 60}.get(seconds, 0)
     native = Path(os.environ["ITO_LT_SEED"]).resolve(strict=True)
     checkpoint = checkpoint or (lambda *_: True)
@@ -141,8 +158,8 @@ def transfer(binary, workload, pump, *, profile, seconds, piece_bytes, length, r
         if workload != "download":
             command = [native, "window", "meter", *args, topic, str(seconds), listener]
             meter = participant(root / "receiver", command, "receiver", seconds, None, reap)
-        measured = drive(stack, peer, readback, meter, seconds, pump, checkpoint,
-                         locate_reads=profile == "mixed" and workload == "playback")
+        measured = drive(stack, peer, readback, meter, seconds, pump, checkpoint, wait=waiting,
+                         locate_reads=profile in ("mixed", "mixed-wait") and workload == "playback")
         result = dict(mode=MODES.index(workload), warmup=warmup, pump=pump, smoke=profile == "smoke",
                       seconds=seconds, sampling_protocol=protocol, source_count=1, piece_bytes=piece_bytes,
                       length=length, rate_bytes=rate,
