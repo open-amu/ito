@@ -35,7 +35,8 @@ def probe(binary, kind, mount, metadata):
 def run(root, *, images_only=False):
     """The diagnostic subset on the host disk never substitutes for the prepared APFS volume."""
     subprocess.run(["cargo", "build", "--locked", "--manifest-path", "tests/Cargo.toml",
-                    "--bin", "remount_probe"], cwd=root, check=True)
+                    "--bin", "remount_probe"], cwd=root, check=True,
+                   env=dict(os.environ, CARGO_TARGET_DIR=str(root / "tests/target")))
     binary = root / "tests/target/debug/remount_probe"
     if not images_only:
         if not os.path.ismount(VOLUME) or VOLUME.is_symlink():

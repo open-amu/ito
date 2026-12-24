@@ -134,6 +134,24 @@ class LinkageTests(unittest.TestCase):
                 with self.assertRaises(ValueError):
                     check_linkage(platform, libraries, peer.replace(export, ""), managed_peer=True)
 
+    def test_offline_controls_need_the_piece_path_instead_of_a_swarm_constructor(self):
+        for platform, libraries, symbols, prefix in (
+            ("darwin", macos(), MAC_SYMBOLS, "_"), ("linux", linux(), ELF_SYMBOLS, "")
+        ):
+            methods = ("open", "load", "piece", "select", "pause", "paused", "inspect",
+                       "poll", "complete", "reset", "recheck", "close")
+            exports = [f"0000000001234567 T {prefix}ito_lt_torrent_{method}\n" for method in methods]
+            image = symbols + "".join(exports)
+            check_linkage(platform, libraries, image, offline_benchmark=True)
+            for export in exports:
+                with self.subTest(symbol=export), self.assertRaises(ValueError):
+                    check_linkage(platform, libraries, image.replace(export, ""),
+                                  offline_benchmark=True)
+            with self.assertRaises(ValueError):
+                check_linkage(platform, libraries, image, benchmark=True)
+            with self.assertRaisesRegex(ValueError, "ambiguous"):
+                check_linkage(platform, libraries, image, offline_benchmark=True, benchmark=True)
+
     def test_macos_accepts_the_two_frameworks_required_by_the_ip_notifier(self):
         names = macos(
             "/usr/lib/libc++.1.dylib",

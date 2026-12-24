@@ -11,10 +11,10 @@ import tempfile
 import time
 from pathlib import Path
 
-from sample import LENGTH, MIB, metainfo
-
-sys.path.insert(0, str(Path(__file__).resolve().parents[1] / "capacity"))
-from resources import open_handles
+if not __package__:
+    sys.path.insert(0, str(Path(__file__).resolve().parents[3]))
+from bench.network.capacity.resources import open_handles
+from bench.network.recheck.sample import LENGTH, MIB, metainfo
 
 
 def report(lines, counts, interrupt):
@@ -91,6 +91,14 @@ def collect(args, directory):
                     pass
 
 
+def execute(args):
+    with tempfile.TemporaryDirectory(prefix="ito-recheck-") as scratch:
+        result = collect(args, Path(scratch).resolve())
+    if not args.interrupt:
+        result["retained_bytes"] = LENGTH * args.retained_percent // 100
+    return result
+
+
 def main():
     parser = argparse.ArgumentParser(description=__doc__, allow_abbrev=False)
     parser.add_argument("--binary", type=Path, required=True)
@@ -101,10 +109,7 @@ def main():
     args = parser.parse_args()
     if args.interrupt and args.retained_percent == 0:
         parser.error("interruption evidence requires retained data")
-    with tempfile.TemporaryDirectory(prefix="ito-recheck-") as scratch:
-        result = collect(args, Path(scratch).resolve())
-    if not args.interrupt:
-        result["retained_bytes"] = LENGTH * args.retained_percent // 100
+    result = execute(args)
     print(json.dumps(dict(result, piece_bytes=args.piece_bytes, advance=args.advance,
                           retained_percent=args.retained_percent)))
 

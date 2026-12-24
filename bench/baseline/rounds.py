@@ -24,14 +24,14 @@ def order(paths, number):
 def _recover(inspect, now, delay):
     deadline = now() + 600
     while now() < deadline:
-        delay(min(10, deadline - now()))
+        delay(max(0, min(10, deadline - now())))
         if inspect("recovery"):
             return
     raise Invalid("environment")
 
 
 def collect(paths, launch, inspect, save, decide, *, initial=MIN_ROUNDS,
-            now=time.monotonic, delay=time.sleep):
+            validate=None, now=time.monotonic, delay=time.sleep):
     """Run the comparison in order, appending replacements to the group tail."""
     if initial not in (1, MIN_ROUNDS):
         raise ValueError("invalid number of rounds")
@@ -46,12 +46,14 @@ def collect(paths, launch, inspect, save, decide, *, initial=MIN_ROUNDS,
         row = {}
         reason = None
         if inspect("before"):
-            for path in order(paths, number):
-                try:
+            try:
+                for path in order(paths, number):
                     row[path] = launch(path)
-                except TrialFailure as failure:
-                    reason = str(failure)
-                    break
+                # Some gates depend on a window shared by all participants.
+                if validate is not None:
+                    validate(row)
+            except TrialFailure as failure:
+                reason = str(failure)
         else:
             reason = "environment"
         if not inspect("after"):
@@ -69,7 +71,7 @@ def collect(paths, launch, inspect, save, decide, *, initial=MIN_ROUNDS,
         valid[number] = row
         if not pending:
             summary = decide([valid[key] for key in range(1, target + 1)])
-            if not summary.get("extend"):
+            if not (summary.get("extend") or summary.get("decision") == "extend"):
                 return summary
             if target + 2 > MAX_ROUNDS:
                 raise Invalid("round_limit")

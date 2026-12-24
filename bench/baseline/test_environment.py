@@ -32,6 +32,12 @@ def check(planned=10240, **changes):
 
 
 class HostChecks(unittest.TestCase):
+    def test_only_the_same_data_volume_alias_counts_as_the_requested_mount(self):
+        key = "mdutil -s " + ROOT
+        value = "/System/Volumes/Data" + OBSERVATIONS[key]
+        self.assertTrue(check(**{key: value})["valid"])
+        self.assertFalse(check(**{key: value.replace("ItoBench", "Other")})["valid"])
+
     def test_exact_space_and_load_bounds_pass_and_nested_work_is_not_charged(self):
         sample = check()
         self.assertTrue(sample["valid"])

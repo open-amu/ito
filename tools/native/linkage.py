@@ -91,8 +91,11 @@ def check_session_plugins(imports: str) -> None:
 def check_linkage(platform: str, libraries: str, symbols: str,
                   sanitizer: Optional[str] = None, *, peer: bool = False,
                   managed: bool = False, managed_peer: bool = False,
-                  benchmark: bool = False, disk: bool = False, discovery: bool = False) -> set[str]:
+                  benchmark: bool = False, disk: bool = False, discovery: bool = False,
+                  offline_benchmark: bool = False) -> set[str]:
     """Return the verified direct dependencies, or fail on a mismatched build."""
+    if offline_benchmark and any((peer, managed, managed_peer, benchmark, disk, discovery)):
+        raise ValueError("ambiguous offline benchmark role")
     functions = definitions(symbols)
     if platform == "darwin":
         dependencies = macos_libraries(libraries)
@@ -164,6 +167,12 @@ def check_linkage(platform: str, libraries: str, symbols: str,
                              "configure_transport", "inspect_transport", "open_trackers",
                              "tracker_route", "inspect_route", "tracker_identity", "connect_peers"})
         api = {prefix + "ito_lt_torrent_" + method for method in methods}
+    if offline_benchmark:
+        # Control and reselection supply their own metainfo and payload.
+        # Release linking drops the unused swarm constructor and transfer entry.
+        methods = ("open", "load", "piece", "select", "pause", "paused", "inspect",
+                   "poll", "complete", "reset", "recheck", "close")
+        api = {prefix + "ito_lt_torrent_" + method for method in methods}
     if benchmark:
         # Release linking drops unused controls.
         methods = ("open_swarm", "load_magnet", "start", "inspect", "poll", "complete", "close")
@@ -188,6 +197,7 @@ def main() -> None:
     role.add_argument("--managed-peer", action="store_true")
     role.add_argument("--disk", action="store_true")
     role.add_argument("--benchmark", action="store_true")
+    role.add_argument("--offline-benchmark", action="store_true")
     args = parser.parse_args()
     binary = str(args.binary.resolve(strict=True))
     if sys.platform == "darwin":
@@ -198,7 +208,8 @@ def main() -> None:
         raise ValueError("unsupported native target")
     dependencies = check_linkage(sys.platform, libraries, inspect("nm", "-C", binary),
                                  args.sanitizer, peer=args.peer, managed=args.managed,
-                                 managed_peer=args.managed_peer, benchmark=args.benchmark, disk=args.disk)
+                                 managed_peer=args.managed_peer, benchmark=args.benchmark,
+                                 offline_benchmark=args.offline_benchmark, disk=args.disk)
     print(f"PASS: {args.binary.name} static symbols with " + ", ".join(sorted(dependencies)))
 
 

@@ -52,3 +52,14 @@ class RoundGroups(unittest.TestCase):
         self.assertEqual(elapsed[0], 600)
         self.assertEqual(samples[0]["observations"], {"B": 1, "A": 1})
         self.assertEqual(samples[0]["result"], "environment")
+
+    def test_failed_shared_window_replaces_the_whole_pair_and_preserves_the_observations(self):
+        samples = []
+        def validate(row):
+            if not samples:
+                raise TrialFailure("sampling")
+        result = collect("AB", lambda path: path, lambda _: True, samples.append,
+                         lambda rows: {"complete": len(rows)}, initial=1, validate=validate)
+        self.assertEqual(result, {"complete": 1})
+        self.assertEqual([s["result"] for s in samples], ["sampling", "valid"])
+        self.assertEqual([list(s["observations"]) for s in samples], [["B", "A"]] * 2)

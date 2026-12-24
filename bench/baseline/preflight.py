@@ -36,7 +36,7 @@ def volume(info, containers):
     return {"filesystem": "apfs", "case_sensitive": False, "quota_bytes": quota}
 
 
-def machine(read=capture):
+def machine(read=capture, *, diagnostic=False):
     if sys.platform != "darwin" or os.getuid() == 0:
         raise ValueError("unprivileged macos host required")
     model = read("sysctl", "-n", "hw.model")
@@ -50,12 +50,18 @@ def machine(read=capture):
     info = plistlib.loads(read("diskutil", "info", "-plist", str(VOLUME)).encode())
     containers = plistlib.loads(read("diskutil", "apfs", "list", "-plist",
                                      info["APFSContainerReference"]).encode())
-    read("sudo", "-n", "-l", "/usr/sbin/purge")
+    try:
+        read("sudo", "-n", "-l", "/usr/sbin/purge")
+        authorized = True
+    except subprocess.CalledProcessError:
+        if not diagnostic:
+            raise ValueError("cold cache authorization missing") from None
+        authorized = False
     return {"model": model, "chip": chip, "ram": ram, "volume": volume(info, containers),
             "system": read("sw_vers", "-productVersion"), "build": read("sw_vers", "-buildVersion"),
             "updates": parse.updates(read("defaults", "read",
                                           "/Library/Preferences/com.apple.SoftwareUpdate")),
-            "purge_authorized": True}
+            "purge_authorized": authorized}
 
 
 def inspect(pid, caffeinate_pid, planned, read=capture):
@@ -71,7 +77,7 @@ def inspect(pid, caffeinate_pid, planned, read=capture):
             "thermal": parse.thermal(read("pmset", "-g", "therm")),
             "awake": parse.assertions(read("pmset", "-g", "assertions"), caffeinate_pid),
             "updates": settings["AutomaticDownload"] == settings["AutomaticallyInstallMacOSUpdates"] == 0,
-            "indexing": len(index) == 2 and index[0] == root + ":" and
+            "indexing": len(index) == 2 and index[0] in (root + ":", "/System/Volumes/Data" + root + ":") and
                         index[1].strip() in ("Indexing disabled.", "Indexing and searching disabled."),
             "backup": parse.backup(read("tmutil", "status"), read("tmutil", "isexcluded", root),
                                    read("tmutil", "listlocalsnapshots", root)),

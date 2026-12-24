@@ -21,7 +21,7 @@ def device(data):
     if (volume.keys() != {"filesystem", "case_sensitive", "quota_bytes"}
             or volume["filesystem"] != "apfs" or volume["case_sensitive"] is not False
             or type(volume["quota_bytes"]) is not int or type(data["ram"]) is not int
-            or data["purge_authorized"] is not True):
+            or type(data["purge_authorized"]) is not bool):
         raise ValueError("invalid test device")
     flags = data["updates"]
     if (flags.keys() != {"AutomaticDownload", "AutomaticallyInstallMacOSUpdates",

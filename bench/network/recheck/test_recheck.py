@@ -7,7 +7,7 @@ import unittest
 from unittest.mock import patch
 
 from check import report, records
-from resources import open_handles
+from bench.network.capacity.resources import open_handles
 from sample import MIB, metainfo
 
 
@@ -72,7 +72,7 @@ class Evidence(unittest.TestCase):
                         list(records(child))
 
     def test_darwin_observer_counts_only_numeric_fds_in_the_requested_process(self):
-        with patch.object(sys, "platform", "darwin"), patch("resources.subprocess.check_output") as lsof:
+        with patch.object(sys, "platform", "darwin"), patch("bench.network.capacity.resources.subprocess.check_output") as lsof:
             lsof.return_value = b"p501\nfcwd\nftxt\nf0\nf1\nf2\nf10\n"
             self.assertEqual(open_handles(501), 4)
             with self.assertRaises(ValueError):

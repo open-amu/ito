@@ -29,3 +29,14 @@ class Mounts(unittest.TestCase):
             self.assertEqual([args[1] for args in calls], ["create", "attach", "detach"])
             self.assertEqual(calls[1][3:5], ["-owners", "on"])
             self.assertFalse(list(Path(parent).iterdir()))
+
+    def test_a_failed_detach_leaves_the_mount_and_backing_file_intact(self):
+        with tempfile.TemporaryDirectory() as parent, patch("subprocess.run") as run:
+            run.side_effect = [None, None, OSError("busy")]
+            with patch("os.path.ismount", return_value=True), self.assertRaisesRegex(OSError, "busy"):
+                with image(parent, "full") as mount:
+                    disk = mount.parent / "fixture.sparseimage"
+                    disk.touch()
+                    (mount / "occupied").touch()
+            self.assertTrue(disk.is_file())
+            self.assertTrue((mount / "occupied").is_file())

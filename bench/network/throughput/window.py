@@ -28,7 +28,7 @@ def payload(directory, managed):
 
 def measure(*, native: Path, managed: Path, fixtures: Path, root: Path, mode: str,
             piece_bytes: int, peers: int, direction: str, cache: str, length: int, seconds: int,
-            checkpoint, prepare_cache, reap, pump: bool = True, source_ports=None) -> dict:
+            checkpoint, prepare_cache, reap, pump: bool = True, source_ports=None, until=None) -> dict:
     """Use seconds including warmup. The caller owns admission, cache checks and wait4.
 
     checkpoint(pid, second) receives -1 before setup and -2 after retirement.
@@ -72,7 +72,7 @@ def measure(*, native: Path, managed: Path, fixtures: Path, root: Path, mode: st
                             piece_bytes=piece_bytes, seed_passes=0)
             timeline = Timeline(peer, checkpoint, is_managed)
             if direction == "download":
-                timeline.download(seconds, pump)
+                timeline.download(seconds, pump, until)
                 # A full dataset before the deadline measures an idle tail.
                 check(timeline.samples[-1]["accepted_bytes"] < length)
             else:

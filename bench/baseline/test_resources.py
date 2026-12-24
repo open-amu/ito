@@ -3,9 +3,9 @@
 from pathlib import Path
 from types import SimpleNamespace
 import unittest
-from unittest.mock import Mock
+from unittest.mock import Mock, patch
 
-from bench.baseline import cache
+from bench.baseline import cache, rusage
 from bench.baseline.rusage import Counters, Meter, delta
 
 
@@ -47,3 +47,20 @@ class Resources(unittest.TestCase):
             meter.reap(SimpleNamespace(pid=1), "candidate")
         with self.assertRaises(ValueError):
             delta(Counters(1, 2, 3, 4), Counters(5, 1, 4, 5))
+
+    def test_detaching_a_disk_image_neither_reverses_nor_inflates_ssd_write_totals(self):
+        def driver(name, identity, written):
+            return {"IOClass": "IOBlockStorageDriver", "IORegistryEntryID": identity,
+                    "Statistics": {"Bytes (Write)": written},
+                    "IORegistryEntryChildren": [{"BSD Name": name, "Whole": True}]}
+
+        internal = driver("disk0", 1, 90)
+        image = driver("disk9", 2, 100)
+        cases = [[image, internal], [driver("disk0", 1, 91)], [image], [internal, internal],
+                 [driver("disk0", 3, 95)], [driver("disk0", 1, -1)]]
+        with patch.object(rusage, "_physical_source", return_value=("disk0", 1)), \
+                patch.object(rusage, "_drivers", side_effect=cases):
+            self.assertEqual((rusage.device_written(), rusage.device_written()), (90, 91))
+            for _ in range(4):
+                with self.assertRaises(ValueError):
+                    rusage.device_written()

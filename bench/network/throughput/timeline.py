@@ -42,14 +42,14 @@ class Timeline:
         self.overhead = 0
         return keep is not False
 
-    def download(self, seconds, pump):
+    def download(self, seconds, pump, until=None):
         check(self.capture())
         self.peer.send("go" if pump else "hold")
         for _ in range(seconds):
             delay = self.remaining_ns
             if delay > 0:
                 time.sleep(delay / SECOND)
-            if not self.capture():
+            if not self.capture() or (until and not until(self.samples)):
                 break
 
     def upload(self, next_receiver, length, seconds, cold):

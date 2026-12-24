@@ -2,6 +2,7 @@
 
 import ctypes as c
 from dataclasses import dataclass
+from functools import lru_cache
 import os
 import plistlib
 import subprocess
@@ -39,14 +40,49 @@ def sample(pid):
     return Counters(cpu_ns, info.written, info.logical, info.footprint)
 
 
-def device_written():
-    raw = subprocess.check_output(["ioreg", "-a", "-r", "-c", "IOBlockStorageDriver"],
-                                  stderr=subprocess.DEVNULL, timeout=10)
-    counters = [item["Statistics"]["Bytes (Write)"] for item in plistlib.loads(raw)
-                if item.get("IOClass") == "IOBlockStorageDriver"]
-    if not counters or any(type(value) is not int or value < 0 for value in counters):
+def _inventory(*args):
+    data = subprocess.check_output(args, stderr=subprocess.DEVNULL, timeout=10)
+    return plistlib.loads(data)
+
+
+def _driver(disk, inventory):
+    drivers = [driver for driver in inventory if driver.get("IOClass") == "IOBlockStorageDriver"
+               and any(media.get("BSD Name") == disk and media.get("Whole") is True
+                       for media in driver.get("IORegistryEntryChildren", []))]
+    if len(drivers) != 1:
+        raise ValueError("missing or ambiguous storage counter")
+    driver = drivers[0]
+    key = driver.get("IORegistryEntryID")
+    count = driver.get("Statistics", {}).get("Bytes (Write)")
+    if type(key) is not int or type(count) is not int or count < 0:
         raise ValueError("missing write counters")
-    return sum(counters)
+    return key, count
+
+
+def _drivers():
+    return _inventory("ioreg", "-a", "-l", "-r", "-c", "IOBlockStorageDriver", "-d", "2")
+
+
+@lru_cache(maxsize=1)
+def _physical_source():
+    from bench.baseline.preflight import VOLUME
+    stores = _inventory("diskutil", "info", "-plist", str(VOLUME))["APFSPhysicalStores"]
+    if len(stores) != 1:
+        raise ValueError("single internal store required")
+    info = _inventory("diskutil", "info", "-plist", stores[0]["APFSPhysicalStore"])
+    if not info["Internal"]:
+        raise ValueError("not the internal drive")
+    disk = info["ParentWholeDisk"]
+    return disk, _driver(disk, _drivers())[0]
+
+
+def device_written():
+    """Charge the physical SSD once. A detached fault image must not reduce the total."""
+    disk, identity = _physical_source()
+    key, written = _driver(disk, _drivers())
+    if key != identity:
+        raise ValueError("storage counter changed")
+    return written
 
 
 def delta(start, stop):
