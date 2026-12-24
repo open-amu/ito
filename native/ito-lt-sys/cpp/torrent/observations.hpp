@@ -39,6 +39,7 @@ public:
     }
 
     bool capture(lt::session& backend, lt::torrent_handle const& handle,
+                 std::shared_ptr<lt::torrent_info const> const& metadata,
                  ManagedDisk const& disk, Notices& seen)
     {
         // This synchronous inventory fences prior stats and control posts.
@@ -62,7 +63,7 @@ public:
             if (item->handle != handle || lt::alert_cast<lt::file_error_alert>(alert)
                 || lt::alert_cast<lt::torrent_error_alert>(alert)) return false;
             if (auto const* reply = lt::alert_cast<lt::read_piece_alert>(alert)) {
-                auto const metadata = handle.torrent_file();
+                // Only admitted metadata can back a read, including for magnets.
                 if (!metadata || !reads_.receive(*reply, *metadata, disk.proof())) return false;
             }
             if (auto const* reply = lt::alert_cast<lt::file_prio_alert>(alert)) {

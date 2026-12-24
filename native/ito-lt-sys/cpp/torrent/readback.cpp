@@ -6,7 +6,8 @@ namespace ito::native::torrent {
 bool Owner::readback(Priorities& actual)
 {
     Notices seen;
-    if (!observations_.capture(*backend_, source_.handle(), disk_, seen)) return false;
+    if (!observations_.capture(*backend_, source_.handle(), source_.share_metadata(), disk_, seen))
+        return false;
     auto const fault = disk_.upload().status().suspect;
     if (fault >= 0 && source_.known())
         observations_.reads().invalidate(lt::piece_index_t{fault}, source_.metadata().num_pieces());
