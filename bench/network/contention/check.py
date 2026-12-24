@@ -27,7 +27,7 @@ def drain(child, role):
     rusage.wait(child)
 
 
-def drive(stack, peer, readback, meter, seconds, pump, checkpoint):
+def drive(stack, peer, readback, meter, seconds, pump, checkpoint, *, locate_reads=False):
     """Include the sink handshake in the warmup. Never slow the independent offer clocks."""
     serving = None
 
@@ -44,8 +44,12 @@ def drive(stack, peer, readback, meter, seconds, pump, checkpoint):
 
     timeline = Timeline(readback, checkpoint, True)
     capture()
+    # The candidate starts its offer clock after go and before active.
+    # Keep both bounds, without assuming matching process clock origins.
+    first = time.monotonic_ns() - timeline.started if locate_reads else None
     peer.send("go" if pump else "hold")
     check(not peer.expect("active"))
+    timing = dict(start_bounds_ns=[first, time.monotonic_ns() - timeline.started]) if locate_reads else {}
 
     def cadence():
         if timeline.remaining_ns <= 0 and len(timeline.samples) <= seconds:
@@ -67,7 +71,7 @@ def drive(stack, peer, readback, meter, seconds, pump, checkpoint):
     turns, stop_ns = counters(peer.expect("finished"), 2)
     check((turns > 0) == pump)
     received = timeline.samples[-1]["meter_bytes"]
-    return dict(timeline=timeline.samples, host_turns=turns, stop_ns=stop_ns, meter_bytes=received)
+    return dict(timeline=timeline.samples, host_turns=turns, stop_ns=stop_ns, meter_bytes=received, **timing)
 
 
 def assess(result, workload):
@@ -104,9 +108,17 @@ def execute(binary: Path, workload: str, pump: bool, *, smoke: bool = False,
     check(workload in MODES and type(pump) is bool and type(smoke) is bool)
     check(1 <= seconds <= 660 and piece_bytes in (MIB, 4 * MIB))
     seconds = 5 if smoke else seconds
-    warmup = {75: 15, 660: 60}.get(seconds, 0)
     length = 256 * MIB if smoke else 64 * GIB
     rate = (16 if smoke else 512) * MIB
+    return transfer(binary, workload, pump, profile="smoke" if smoke else "full",
+                    seconds=seconds, piece_bytes=piece_bytes, length=length, rate=rate,
+                    fixtures=fixtures, checkpoint=checkpoint, reap=reap)
+
+
+def transfer(binary, workload, pump, *, profile, seconds, piece_bytes, length, rate,
+             fixtures=None, checkpoint=None, reap=None):
+    """All profiles use the same observation clock, participants and shutdown sequence."""
+    warmup = {75: 15, 660: 60}.get(seconds, 0)
     native = Path(os.environ["ITO_LT_SEED"]).resolve(strict=True)
     checkpoint = checkpoint or (lambda *_: True)
     reap = reap or drain
@@ -119,7 +131,7 @@ def execute(binary: Path, workload: str, pump: bool, *, smoke: bool = False,
                                                 None, reap))
         port, topic = seed.source()
         command = [binary.resolve(strict=True), workload, str(seconds), str(piece_bytes),
-                   "smoke" if smoke else "full", port, topic]
+                   profile, port, topic]
         folder = root / "candidate"
         peer = stack.enter_context(participant(folder, command, "candidate", seconds,
                                                checkpoint, reap))
@@ -129,9 +141,10 @@ def execute(binary: Path, workload: str, pump: bool, *, smoke: bool = False,
         if workload != "download":
             command = [native, "window", "meter", *args, topic, str(seconds), listener]
             meter = participant(root / "receiver", command, "receiver", seconds, None, reap)
-        measured = drive(stack, peer, readback, meter, seconds, pump, checkpoint)
-        result = dict(mode=MODES.index(workload), warmup=warmup, pump=pump, smoke=smoke, seconds=seconds,
-                      sampling_protocol=protocol, source_count=1, piece_bytes=piece_bytes,
+        measured = drive(stack, peer, readback, meter, seconds, pump, checkpoint,
+                         locate_reads=profile == "mixed" and workload == "playback")
+        result = dict(mode=MODES.index(workload), warmup=warmup, pump=pump, smoke=profile == "smoke",
+                      seconds=seconds, sampling_protocol=protocol, source_count=1, piece_bytes=piece_bytes,
                       length=length, rate_bytes=rate,
                       plaintext_peers=1, duplex=workload != "download", **measured)
         if workload in ("playback", "control"):

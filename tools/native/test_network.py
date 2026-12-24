@@ -33,6 +33,9 @@ class NetworkTests(unittest.TestCase):
                          ["playback", "--seeding", "managed"],
                          ["capacity", "--pressure", "owner"],
                          ["contention", "--upload-hits", "--verification"],
+                         ["mixed"], ["mixed", "playback"], ["mixed", "control", "owner"],
+                         ["mixed", "download", "pump"], ["mixed", "playback", "external"],
+                         ["mixed", "duplex", "pump", "--rounds", "2"],
                          ["throughput", "--upload-hits"], ["contention", "--verify"],
                          ["throughput", "--verification"],
                          ["throughput", "--pressure", "pump", "--source-quota", "uncapped"],
@@ -63,6 +66,18 @@ class NetworkTests(unittest.TestCase):
                 peers.assert_not_called()
                 disk.assert_called_once_with(verification="--verification" in options,
                                              upload_hits="--upload-hits" in options)
+
+    def test_mixed_builds_the_contention_host_and_the_throughput_peer_once(self):
+        for workload in ("duplex", "playback"):
+            for service in ("owner", "pump"):
+                with (self.subTest(workload=workload, service=service),
+                      patch.object(sys, "argv", ["network", "mixed", workload, service]),
+                      patch.object(network, "build_benchmark") as build,
+                      patch.object(network, "run") as run):
+                    network.check()
+                    build.assert_called_once_with("contention", Path("probe/throughput/probe_throughput"))
+                    run.assert_called_once_with(sys.executable, "-B", "-m",
+                                                "bench.network.contention.mixed", workload, service)
 
     def test_only_throughput_selects_a_source_quota(self):
         for mode in (None, "uncapped", "upload-only", "bidirectional"):

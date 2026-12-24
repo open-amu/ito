@@ -22,10 +22,7 @@ PEERS = {
 }
 
 
-def measure(name: str, source_quota: Optional[str] = None, *, rounds: Optional[int] = None,
-            pressure: Optional[str] = None, reuse_slots: bool = False,
-            seeding: Optional[str] = None) -> None:
-    peer = PEERS[name]
+def build_benchmark(name: str, peer: Path) -> Path:
     directory = ROOT / "bench/network" / name
     run(sys.executable, "-B", "-m", "unittest", "discover", "-s", str(directory))
     host = prepare(release=True, sanitizer="")
@@ -49,6 +46,13 @@ def measure(name: str, source_quota: Optional[str] = None, *, rounds: Optional[i
         run(str(binary), "verify-reuse")
     os.environ.update(ITO_LT_BUILD=str(build), ITO_LT_BENCH=str(binary),
                       ITO_LT_SEED=str(fixture))
+    return directory
+
+
+def measure(name: str, source_quota: Optional[str] = None, *, rounds: Optional[int] = None,
+            pressure: Optional[str] = None, reuse_slots: bool = False,
+            seeding: Optional[str] = None) -> None:
+    directory = build_benchmark(name, PEERS[name])
     if seeding:
         run(sys.executable, "-B", str(directory / "seeding.py"), seeding)
         return
@@ -66,6 +70,10 @@ def check() -> None:
     probes = parser.add_subparsers(dest="experiment", required=True)
     discovery = probes.add_parser("discovery", allow_abbrev=False)
     discovery.add_argument("--sanitizer", choices=("address", "undefined"))
+    mixed = probes.add_parser("mixed", allow_abbrev=False,
+                              help="Measure simultaneous download and upload with a short write window")
+    mixed.add_argument("workload", choices=("duplex", "playback"))
+    mixed.add_argument("service", choices=("owner", "pump"))
     disk = probes.add_parser("contention", allow_abbrev=False)
     experiment = disk.add_mutually_exclusive_group()
     experiment.add_argument("--upload-hits", action="store_true",
@@ -97,6 +105,9 @@ def check() -> None:
     if args.experiment == "wan":
         import wan
         wan.check(args.release, args.unshaped)
+    elif args.experiment == "mixed":
+        build_benchmark("contention", PEERS["throughput"])
+        run(sys.executable, "-B", "-m", "bench.network.contention.mixed", args.workload, args.service)
     elif args.experiment == "playback":
         measure("playback", rounds=args.rounds)
     elif args.experiment == "throughput" and args.seeding:
