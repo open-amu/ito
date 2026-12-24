@@ -39,22 +39,26 @@ impl Plan {
         let mode = args.next().expect("mode");
         let seconds = args.next().expect("duration").parse().expect("seconds");
         let width = args.next().expect("width").parse().expect("piece size");
-        let smoke = match args.next().as_deref() {
-            Some("smoke") => true,
-            Some("full") => false,
-            _ => panic!("invalid calibration"),
-        };
         assert!(matches!(
             mode.as_str(),
             "download" | "duplex" | "playback" | "control"
         ));
         assert!([MIB, MIB * 4].contains(&width) && (1..=660).contains(&seconds));
-        assert!(!smoke || seconds == 5);
+        let (length, rate) = match args.next().as_deref() {
+            Some("full") => (64 << 30, 512 * MIB),
+            Some("smoke") if seconds == 5 => (256 << 20, 16 * MIB),
+            // Spread piece choices over a wide file without transferring it all.
+            Some("mixed") if seconds == 4 && width == MIB => {
+                assert!(matches!(mode.as_str(), "duplex" | "playback"));
+                (1 << 30, 16 * MIB)
+            }
+            _ => panic!("invalid calibration"),
+        };
         Self {
             seconds,
             width,
-            length: if smoke { 256 << 20 } else { 64 << 30 },
-            rate: if smoke { 16 * MIB } else { 512 * MIB },
+            length,
+            rate,
             duplex: mode != "download",
             playback: mode == "playback" || mode == "control",
             controls: mode == "control",
