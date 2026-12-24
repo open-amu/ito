@@ -173,7 +173,7 @@ public:
 
     uint32_t poll_read(uint64_t request, uint8_t* bytes, uint32_t capacity, uint32_t& length)
     {
-        return observations_.reads().poll(request, bytes, capacity, length);
+        return observations_.reads().poll(request, bytes, capacity, length, disk_.upload());
     }
 
     uint32_t post()

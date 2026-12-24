@@ -38,6 +38,7 @@ impl TorrentSession {
     /// The caller owns the complete logical piece and must clip it to its
     /// authorized range. Pause, priority changes, loss and cancellation
     /// return [NativeError::Stale] for an old ID. Close drops all results.
+    /// A later upload fault can revoke a previously verified reply.
     /// [NativeError::PieceRecheckRequired] consumes this ID. Pause and
     /// reset before recovering that piece. Other pieces remain usable.
     pub fn poll_read(&mut self, request: u64) -> Result<Option<Vec<u8>>, NativeError> {

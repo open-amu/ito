@@ -31,9 +31,9 @@ pub(super) struct Live<W: ManagedWrite> {
     // session first, which releases the watcher before Drop joins it.
     watch: Watch,
     turns: Option<Box<statistics::Accumulator>>,
-    // The next pump or playback poll reports an earlier drain failure.
+    // The next pump or playback turn reports an earlier drain failure.
     deferred: Option<DriverError>,
-    // Only the owner shares this snapshot. Polls can reuse its file vector
+    // Only the owner shares this snapshot. Reads can reuse its file vector
     // after native collection confirms the last inspection still applies.
     authority: Option<Rc<TorrentLayout>>,
     disk: ManagedDisk<W>,

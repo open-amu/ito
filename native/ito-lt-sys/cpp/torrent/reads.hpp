@@ -3,6 +3,7 @@
 #pragma once
 
 #include "read_health.hpp"
+#include "../disk/upload.hpp"
 #include "ito_lt.h"
 #include <libtorrent/alert_types.hpp>
 #include <libtorrent/torrent_info.hpp>
@@ -180,15 +181,20 @@ public:
         }), slots_.end());
     }
 
-    uint32_t poll(uint64_t request, uint8_t* bytes, uint32_t capacity, uint32_t& length)
+    uint32_t poll(uint64_t request, uint8_t* bytes, uint32_t capacity, uint32_t& length,
+                  disk::Upload const& upload)
     {
         for (auto it = slots_.begin(); it != slots_.end(); ++it) {
             if (it->request != request || draining(*it)) continue;
-            if (std::holds_alternative<Failed>(it->phase)) {
+            auto const* ready = std::get_if<Available>(&it->phase);
+            // A verified buffer can outlive an upload fault. Check again
+            // on the copy even if the earlier length probe succeeded.
+            if (std::holds_alternative<Failed>(it->phase)
+                || (ready && (health_.suspect(it->piece)
+                    || upload.status().suspect == static_cast<int>(it->piece)))) {
                 slots_.erase(it);
                 return ITO_LT_PIECE_RECHECK_REQUIRED;
             }
-            auto const* ready = std::get_if<Available>(&it->phase);
             if (!bytes) {
                 length = ready ? it->length : 0;
                 return ITO_LT_OK;

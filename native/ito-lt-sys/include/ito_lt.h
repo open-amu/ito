@@ -274,6 +274,7 @@ uint32_t ito_lt_torrent_cancel_read(uint64_t session, uint64_t request) ITO_LT_N
 /* Query with NULL,0 for the exact logical piece length, zero if pending.
  * Copy once with exactly that capacity. A successful copy writes every byte,
  * zeroing any synthetic padding, and consumes the result.
+ * A local verification or upload fault can revoke even a probed reply.
  * PIECE_RECHECK_REQUIRED consumes one failed read without writing outputs.
  * Pause and reset the picker before restoring possession of that piece.
  * STALE means cancelled, revoked or already consumed. The caller must clip

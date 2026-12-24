@@ -37,7 +37,7 @@ fn receive(t: &Trial, read: PieceRequest) -> Vec<u8> {
 }
 
 #[test]
-fn polling_a_held_piece_collects_each_time_with_at_most_one_extra_inspection() {
+fn a_held_piece_reuses_the_last_inspection_for_submission_and_collects_each_poll() {
     let t = Trial::new(pieces::metadata(), 64);
     let task = t.confirm(&[file(2)]);
     let read = request(&t, task.confirmed_selection().expect("installed"), 1, 0);
@@ -52,8 +52,8 @@ fn polling_a_held_piece_collects_each_time_with_at_most_one_extra_inspection() {
     let before = stats();
     t.driver.request_piece(read, 0).expect("held piece");
     let issued = stats();
-    assert_eq!(issued.inspections - before.inspections, 1);
-    assert_eq!(issued.collections, before.collections);
+    assert_eq!(issued.inspections, before.inspections);
+    assert_eq!(issued.collections - before.collections, 1);
 
     let mut polls = 0;
     let bytes = wait(|| {
@@ -189,11 +189,20 @@ fn an_update_cannot_change_piece_identity_or_cancel_the_next_read_of_the_same_pi
     // Cancel it before the next pump, then reacquire the same piece.
     let interrupted = request(&t, key, 3, 0);
     let retry = request(&t, key, 4, 0);
+    t.settle();
+    let drains = || {
+        t.driver
+            .disk_stats(t.binding)
+            .expect("read counters")
+            .playback_drains
+    };
+    let before = drains();
     issue(&t, interrupted);
     t.driver
         .cancel_piece(interrupted)
         .expect("abandon in-flight read");
     issue(&t, retry);
+    assert_eq!(drains() - before, 1);
     assert_eq!(
         t.driver.poll_piece(interrupted),
         Err(StoreFailure::StalePlan)

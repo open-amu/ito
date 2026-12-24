@@ -12,11 +12,6 @@ use ito_ports::{
 pub(super) use requests::Requests;
 use std::rc::Rc;
 
-enum ReadTurn {
-    Request,
-    Poll,
-}
-
 impl<W: ManagedWrite> Live<W> {
     pub(super) fn cancel_reads(&mut self) -> super::Result<()> {
         self.reads.cancel_all(&mut self.native)?;
@@ -38,22 +33,14 @@ impl<W: ManagedWrite> Live<W> {
 impl<W: ManagedWrite> Owner<W> {
     // Only this worker can change the route between authorization and
     // collection. It never waits here for a piece or a future alert.
-    fn playback(
-        &mut self,
-        request: PieceRequest,
-        turn: ReadTurn,
-    ) -> Result<(&mut Live<W>, usize), StoreFailure> {
+    fn playback(&mut self, request: PieceRequest) -> Result<(&mut Live<W>, usize), StoreFailure> {
         let live = self.lifetime.access(request.binding).map_err(failure)?;
         if self.shutdown.fenced() || self.control.blocks_payload() {
             return Err(StoreFailure::StalePlan);
         }
-        // New work always inspects. Reconcile notices taken by a poll
-        // before looking at any reply, within this same owner job.
-        let cached = match turn {
-            ReadTurn::Request => None,
-            ReadTurn::Poll => live.collect_turn().map_err(failure)?,
-        };
-        let snapshot = match cached {
+        // Reconcile any notices in this same owner job before submitting
+        // work or delivering bytes against the installed selection.
+        let snapshot = match live.collect_turn().map_err(failure)? {
             Some(snapshot) => snapshot,
             None => live.pump().map_err(failure)?,
         };
@@ -75,15 +62,21 @@ impl<W: ManagedWrite> PlaybackDriver for Libtorrent<W> {
     fn request_piece(&self, request: PieceRequest, deadline_ms: u32) -> Result<(), StoreFailure> {
         i32::try_from(deadline_ms).map_err(|_| StoreFailure::OutOfRange)?;
         self.call(move |owner| {
-            let (live, _) = owner.playback(request, ReadTurn::Request)?;
-            live.reads.submit(&mut live.native, request, deadline_ms)
+            let (live, _) = owner.playback(request)?;
+            let result = live.reads.submit(&mut live.native, request, deadline_ms);
+            if matches!(result, Err(StoreFailure::Busy)) {
+                // A cancelled read may still reserve this piece or its
+                // budget. Only a fence can release it before a retry.
+                live.authority = None;
+            }
+            result
         })
         .map_err(failure)?
     }
 
     fn poll_piece(&self, request: PieceRequest) -> Result<Option<Vec<u8>>, StoreFailure> {
         self.call(move |owner| {
-            let (live, length) = owner.playback(request, ReadTurn::Poll)?;
+            let (live, length) = owner.playback(request)?;
             live.reads.poll(&mut live.native, request, length)
         })
         .map_err(failure)?

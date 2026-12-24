@@ -235,6 +235,7 @@ try {
     a_collected_pause_notice_still_completes_the_flush_fence();
     only_an_independent_survey_can_restore_a_lost_readback();
     damaged_bytes_and_upload_faults_revoke_readback_before_delivery();
+    an_upload_fault_can_withdraw_a_verified_reply_until_the_copy();
     cancelled_replies_hold_their_slot_until_a_fenced_drain();
     a_fence_retires_only_replied_reads_while_an_upload_is_pending();
     cancelled_disk_work_cannot_complete_a_replacement_read();

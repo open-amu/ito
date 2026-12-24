@@ -1,5 +1,5 @@
 //! Native disk tickets are serviced between owner jobs as well as within a
-//! host pump or playback poll. A drain never observes the session, so its
+//! host pump or playback turn. A drain never observes the session, so its
 //! first failure waits for the next observation or collection.
 
 use super::{DriverError, Live, ManagedWrite, Result};

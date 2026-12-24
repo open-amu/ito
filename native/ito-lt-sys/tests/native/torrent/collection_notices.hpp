@@ -94,6 +94,34 @@ inline void only_an_independent_survey_can_restore_a_lost_readback()
     }
 }
 
+inline void an_upload_fault_can_withdraw_a_verified_reply_until_the_copy()
+{
+    for (bool probed : {false, true}) {
+        Collecting test;
+        auto const session = test.session;
+        test.finish(test.request());
+        verify(test.collect(), "verified response was not collected");
+        uint32_t length = 91;
+        if (probed) {
+            verify(ito_lt_torrent_poll_read(session, 1, nullptr, 0, &length) == ITO_LT_OK
+                   && length == 3, "length probe did not retain the reply");
+            length = 91;
+        }
+        CollectionProbe::upload_fault(session);
+        std::array<uint8_t, 3> output{};
+        auto const original = output;
+        // No observation can run between the Rust length probe and copy.
+        auto const result = ito_lt_torrent_poll_read(session, 1, probed ? output.data() : nullptr,
+                                                     probed ? 3 : 0, &length);
+        verify(result == ITO_LT_PIECE_RECHECK_REQUIRED && length == 91 && output == original
+               && ito_lt_torrent_poll_read(session, 1, nullptr, 0, &length) == ITO_LT_STALE,
+               "upload damage exposed a previously verified reply");
+        verify(!test.collect() && test.wait().needs_recheck && !test.have(),
+               "consuming a rejected reply erased the upload fault");
+        test.close();
+    }
+}
+
 inline void damaged_bytes_and_upload_faults_revoke_readback_before_delivery()
 {
     for (bool upload : {false, true}) {

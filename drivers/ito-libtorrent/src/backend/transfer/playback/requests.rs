@@ -94,7 +94,7 @@ impl Requests {
             Err(error) => return Err(failure(error)),
         };
         self.active.swap_remove(index);
-        if bytes.len() != length || !native.have(request.index).map_err(failure)? {
+        if bytes.len() != length {
             return Err(StoreFailure::Unavailable);
         }
         Ok(Some(bytes))
