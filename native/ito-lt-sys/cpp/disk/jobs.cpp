@@ -177,6 +177,10 @@ void Jobs::perform(std::vector<Job> batch)
     }
     if (kind != Work::upload && error && error.ec != boost::asio::error::operation_aborted) state_->fail();
     for (auto& job : batch) {
+        if (job.preview) {
+            lt::post(context_, [state = state_, error] { state->upload().settle_preview(!error); });
+            continue;
+        }
         lt::post(context_, [state = state_, error, kind, done = std::move(job.complete), pressure = pressure_] {
             // An upload buffer owns its own permit until release. Retire
             // the worker job before a rejection can report an idle disk.

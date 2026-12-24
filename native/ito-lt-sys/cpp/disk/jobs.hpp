@@ -34,6 +34,7 @@ struct Job {
     std::shared_ptr<lt::disk_observer> observer;
     Statistics::Time admitted{};
     std::shared_ptr<Span> span{};
+    bool preview = false;
 };
 
 class Jobs {
@@ -61,6 +62,8 @@ public:
     ~Jobs();
     bool submit(lt::storage_index_t, Job);
     bool copy_upload(lt::storage_index_t, Upload::Permission const&, lt::peer_request const&, char*);
+    std::weak_ptr<Upload::Preview const> preload(lt::storage_index_t, Upload::Permission const&,
+                                                std::vector<lt::peer_request> const&);
     // Only the worker filling an upload cache can yield, after each host read.
     void serve_foreground();
     void abort(bool wait);

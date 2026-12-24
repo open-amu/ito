@@ -113,8 +113,10 @@ public:
     }
     Statistics& statistics() { return statistics_; }
     Upload& upload() { return upload_; }
-    bool worker_idle() const { return pending_ == 0; }
-    bool idle() const { return worker_idle() && !upload_.status().pending; }
+    // An optional preview holds one upload permit until its network
+    // completion. No other job may bypass this counter, even after dequeue.
+    bool no_ordinary_jobs() const { return pending_ == 0; }
+    bool idle() const { return no_ordinary_jobs() && !upload_.status().pending; }
     bool failed() const { return failed_; }
     bool cancelled() const { return cancelled_; }
     bool checked() const { return phase_ == Phase::checked && !cancelled_; }

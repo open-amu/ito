@@ -130,6 +130,10 @@ void ManagedDisk::configure(lt::session_params& params)
 
 disk::ReadProof const& ManagedDisk::proof() const { return state_->proof(); }
 disk::Upload& ManagedDisk::upload() const { return state_->upload(); }
+std::shared_ptr<disk::Upload> ManagedDisk::upload_gate() const
+{
+    return {state_, &state_->upload()};
+}
 std::shared_ptr<disk::JobBudget const> ManagedDisk::budget() const
 {
     return {state_, &state_->budget()};

@@ -3,11 +3,8 @@
 // including one racing a later grant for the same selected files.
 #pragma once
 
-#include "ito_lt.h"
-#include <libtorrent/torrent_info.hpp>
+#include "upload_preview.hpp"
 #include <libtorrent/peer_request.hpp>
-#include <algorithm>
-#include <array>
 #include <cstring>
 #include <mutex>
 #include <memory>
@@ -16,26 +13,10 @@
 namespace ito::native::disk {
 class Upload {
 public:
-    struct Grant {
-        std::shared_ptr<lt::torrent_info const> metadata;
-        std::vector<bool> selected;
-
-        bool covers(lt::piece_index_t piece) const
-        {
-            auto const index = static_cast<unsigned>(static_cast<int>(piece));
-            return index < selected.size() && selected[index];
-        }
-    };
-
-    // The worker alone fills the bytes. A peer receives a private block,
-    // so handing it off cannot pin an evicted piece.
-    struct Piece {
-        explicit Piece(lt::piece_index_t index) : index(index) {}
-        lt::piece_index_t const index;
-        std::vector<char> verified;
-    };
-
+    using Grant = UploadGrant;
+    using Piece = UploadCache::Piece;
     using Permission = std::shared_ptr<Grant const>;
+    using Preview = UploadPreview;
     struct Status {
         bool enabled;
         unsigned pending;
@@ -47,38 +28,17 @@ public:
 private:
     mutable std::mutex gate_;
     Permission permission_;
-    // Per grant, most recent first, holes at the end. The single worker
-    // reserves a slot before allocating the fill, including for a short
-    // last piece. Revocation drops all slots and interrupts a partial fill.
-    static constexpr int budget = 16 * 1024 * 1024;
-    static constexpr int max_slots = 16;
-    static_assert(budget / ITO_LT_MAX_PIECE >= 4);
-    std::array<std::shared_ptr<Piece>, max_slots> recent_{};
+    UploadCache cache_;
+    std::shared_ptr<Preview> preview_;
     unsigned pending_ = 0;
     uint64_t rejected_ = 0;
     int suspect_ = -1;
     bool disconnect_ = false;
 
-    auto locate(lt::piece_index_t index)
-    {
-        return std::find_if(recent_.begin(), recent_.end(),
-            [index](auto const& entry) { return entry && entry->index == index; });
-    }
-
-    // Both the network shortcut and the worker update recency under gate_.
-    // Moving handles preserves the identity checked after each host read.
-    Piece* touch(lt::piece_index_t index)
-    {
-        auto const at = locate(index);
-        if (at == recent_.end()) return nullptr;
-        if (at != recent_.begin()) std::rotate(recent_.begin(), at, at + 1);
-        return recent_.front().get();
-    }
-
     void drop_grant()
     {
         permission_.reset();
-        recent_ = {};
+        cache_.clear();
     }
 
 public:
@@ -86,6 +46,21 @@ public:
     {
         std::lock_guard lock(gate_);
         return {bool(permission_), pending_, rejected_, suspect_, permission_};
+    }
+
+    // A newly attached peer removes the single-connection guarantee.
+    // It cannot inherit another peer's work, even with the same grant.
+    Permission connected()
+    {
+        std::lock_guard lock(gate_);
+        if (preview_) preview_->cancelled = true;
+        return permission_;
+    }
+
+    void cancel_preview(std::weak_ptr<Preview const> const& hint)
+    {
+        std::lock_guard lock(gate_);
+        if (preview_ && preview_ == hint.lock()) preview_->cancelled = true;
     }
 
     bool enable(Grant grant)
@@ -138,53 +113,81 @@ public:
         return held && held == permission_;
     }
 
-    // Jobs validates the range and holds the admission gate with no
-    // outstanding worker jobs. Never hand a whole piece to the network.
+    // Jobs excludes all ordinary operations through completion. A preview
+    // may fill another slot but cannot change verified bytes in this one.
     bool copy(Permission const& held, lt::peer_request const& request, char* bytes)
     {
         std::lock_guard lock(gate_);
         if (!held || held != permission_) return false;
-        auto const* piece = touch(request.piece);
+        if (preview_ && preview_->blocks(request.piece)) return false;
+        auto const* piece = cache_.touch(request.piece);
         if (!piece || piece->verified.empty()) return false;
         std::memcpy(bytes, piece->verified.data() + request.start, request.length);
         return true;
     }
 
-    std::shared_ptr<Piece> lookup(Permission const& held, lt::piece_index_t index)
+    // The worker has already validated the slice. Withdrawal and copying
+    // compete under the same lock, just like an ordinary direct hit.
+    std::shared_ptr<Piece> lookup(Permission const& held, lt::peer_request const& request, char* bytes)
     {
         std::lock_guard lock(gate_);
         if (!held || held != permission_) return {};
-        if (!touch(index)) {
-            // Reserve a full slot even for a short tail. Only this prefix
-            // can contain data until the entire grant is withdrawn.
-            int const slots = std::min(max_slots, budget / held->metadata->piece_length());
-            auto const last = recent_.begin() + slots - 1;
-            *last = std::make_shared<Piece>(index);
-            std::rotate(recent_.begin(), last, last + 1);
-        }
-        return recent_.front();
+        if (preview_) preview_->before_demand(cache_, request.piece);
+        auto piece = cache_.reserve(request.piece, held->metadata->piece_length());
+        if (!piece->verified.empty())
+            std::memcpy(bytes, piece->verified.data() + request.start, request.length);
+        return piece;
     }
 
-    // A foreground write to the piece being read also invalidates an
-    // unfinished fill. Never interpret that interruption as media damage.
+    // Reserve one of the existing upload permits, never an additional
+    // buffer. A speculative refusal is not a rejected network request.
+    std::shared_ptr<Preview const> preview(Permission const& held, Layout const& layout,
+                                           std::vector<lt::peer_request> const& queue)
+    {
+        std::lock_guard lock(gate_);
+        if (!held || held != permission_ || preview_ || pending_ >= ITO_LT_UPLOAD_JOBS - 2)
+            return {};
+        preview_ = Preview::reserve(cache_, held, layout, queue);
+        if (preview_) ++pending_;
+        return preview_;
+    }
+
+    void settle_preview(bool success)
+    {
+        std::lock_guard lock(gate_);
+        preview_->settle(cache_, success && preview_->held == permission_);
+        preview_.reset();
+        --pending_;
+    }
+
     void invalidate(lt::piece_index_t index)
     {
         std::lock_guard lock(gate_);
-        auto const at = locate(index);
-        if (at == recent_.end()) return;
-        at->reset();
-        std::rotate(at, at + 1, recent_.end());
+        cache_.invalidate(index);
     }
 
-    bool current(std::shared_ptr<Piece> const& piece) const
+    bool current(std::shared_ptr<Piece> const& piece, Preview const* hint = nullptr) const
     {
         std::lock_guard lock(gate_);
-        return piece && std::find(recent_.begin(), recent_.end(), piece) != recent_.end();
+        return (!hint || (hint == preview_.get() && !hint->cancelled)) && cache_.current(piece);
     }
 
-    void fault(lt::piece_index_t piece)
+    bool publish(Permission const& held, std::shared_ptr<Piece> const& piece,
+                 std::vector<char> data, Preview const* hint)
     {
         std::lock_guard lock(gate_);
+        if (!held || held != permission_ || !cache_.current(piece)
+            || (hint && (hint != preview_.get() || hint->cancelled))) return false;
+        piece->verified = std::move(data);
+        return true;
+    }
+
+    void fault(lt::piece_index_t piece, Preview const* hint = nullptr)
+    {
+        std::lock_guard lock(gate_);
+        // Shutdown revokes before cancelling the host wait. A false reply
+        // from that retired preview cannot diagnose the underlying media.
+        if (hint && (hint != preview_.get() || hint->held != permission_)) return;
         drop_grant();
         disconnect_ = true;
         if (suspect_ < 0) suspect_ = static_cast<int>(piece);

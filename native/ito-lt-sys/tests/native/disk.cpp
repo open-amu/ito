@@ -15,6 +15,8 @@
 #include "disk/upload_capacity.hpp"
 #include "disk/upload_hit.hpp"
 #include "disk/upload_priority.hpp"
+#include "disk/preload_failure.hpp"
+#include "disk/preload_order.hpp"
 #include "disk/wait.hpp"
 #include <cstddef>
 #include <iostream>
@@ -98,6 +100,17 @@ void denied_host_reads_never_return_a_buffer()
 int main() try
 {
     using namespace contract::disk;
+    no_hint_bypasses_authority_geometry_or_pending_ordinary_work();
+    a_preview_uses_one_permit_and_never_counts_as_a_peer_request();
+    another_verified_piece_skips_only_the_preview_and_never_a_flush();
+    a_cancelled_or_revoked_preview_cannot_seed_a_later_demand();
+    a_foreground_write_or_clear_makes_the_preview_unusable();
+    failed_or_corrupt_preview_reads_revoke_without_delivering_data();
+    abort_joins_the_worker_and_retires_one_unanswered_preview();
+    the_upload_gate_outlives_the_owner_but_its_grant_does_not();
+    cancellation_or_a_second_connection_before_demand_forces_a_new_fill();
+    a_private_copy_survives_hint_cancellation_but_never_revocation();
+    a_retired_read_cannot_fault_or_cancel_a_new_grant();
     posted_and_held_upload_hits_skip_the_worker_but_keep_their_permits();
     revocation_rejects_a_posted_upload_hit_before_handoff();
     a_cached_upload_waits_for_the_earlier_flush_and_its_callback();

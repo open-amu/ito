@@ -5,6 +5,7 @@
 
 #include "peer_transport.hpp"
 #include "policy.hpp"
+#include "preload.hpp"
 #include "tracker/handshake.hpp"
 
 namespace ito::native::torrent {
@@ -46,6 +47,12 @@ public:
             if (!metadata_ || metadata_->priv()) pex.reset();
             params.extensions.emplace_back([pex](lt::torrent_handle const&, lt::client_data_t) {
                 return std::make_shared<tracker::Handshake>(pex);
+            });
+        }
+        if (network.supports_upload()) {
+            params.extensions.emplace_back([gate = disk.upload_gate()](lt::torrent_handle const&,
+                                                                        lt::client_data_t) {
+                return std::make_shared<Preload>(gate);
             });
         }
         if (magnet || network.tracked_transfer()) {

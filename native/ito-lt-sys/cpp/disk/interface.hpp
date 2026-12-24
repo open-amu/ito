@@ -50,6 +50,12 @@ class Interface final : public lt::disk_interface {
     void settings_updated() override {}
 
 public:
+    std::weak_ptr<Upload::Preview const> preload(lt::storage_index_t storage,
+        Upload::Permission const& held, std::vector<lt::peer_request> const& requests)
+    {
+        return jobs_.preload(storage, held, requests);
+    }
+
     Interface(lt::io_context& context, std::shared_ptr<State> state)
         : context_(context), state_(std::move(state)), jobs_(context, state_) {}
 };

@@ -39,6 +39,7 @@ public:
     bool tracked_transfer() const { return trackers_; }
     bool loopback() const { return !seeds_.empty(); }
     bool swarm() const { return mode_ != loopback::Mode::metadata; }
+    bool supports_upload() const { return swarm() || tracked_transfer(); }
     bool plaintext() const { return mode_ == loopback::Mode::plaintext; }
     uint64_t uploaded() const { return sent_ + uploading_; }
 
