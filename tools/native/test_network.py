@@ -23,6 +23,14 @@ class NetworkTests(unittest.TestCase):
                          ["throughput", "--source-quota", "unbounded"],
                          ["throughput", "--pressure", "bare"],
                          ["throughput", "--reuse-slots"],
+                         ["throughput", "--seeding"],
+                         ["throughput", "--seeding", "hot"],
+                         ["throughput", "--seed", "paired"],
+                         ["throughput", "--seeding", "paired", "--reuse-slots"],
+                         ["throughput", "--seeding", "bare", "--pressure", "owner"],
+                         ["throughput", "--seeding", "managed", "--source-quota", "uncapped"],
+                         ["capacity", "--seeding", "paired"],
+                         ["playback", "--seeding", "managed"],
                          ["capacity", "--pressure", "owner"],
                          ["contention", "--verify"], ["throughput", "--verification"],
                          ["throughput", "--pressure", "pump", "--source-quota", "uncapped"],
@@ -74,6 +82,14 @@ class NetworkTests(unittest.TestCase):
                 network.check()
                 measure.assert_called_once_with("throughput", pressure=mode, reuse_slots=True)
 
+    def test_seeding_selects_only_the_requested_senders_without_a_source_quota(self):
+        for mode in ("paired", "bare", "managed"):
+            with (self.subTest(mode=mode),
+                  patch.object(sys, "argv", ["network", "throughput", "--seeding", mode]),
+                  patch.object(network, "measure") as measure):
+                network.check()
+                measure.assert_called_once_with("throughput", seeding=mode)
+
     def test_measurement_uses_the_audited_archives_and_isolated_executables(self):
         with tempfile.TemporaryDirectory() as directory:
             build = Path(directory).resolve()
@@ -113,8 +129,19 @@ class NetworkTests(unittest.TestCase):
                     self.assertEqual(script.args[2:], (str(ROOT / "bench/network" / name / "check.py"),
                                                        *options))
                     if name == "throughput":
+                        setup = run.call_args_list[:-1]
                         run.reset_mock()
                         network.measure(name, pressure="owner")
                         self.assertEqual(run.call_args.args[2:],
                                          ("-m", "bench.network.throughput.pressure", "owner"))
                         self.assertFalse(any("check.py" in str(c.args) for c in run.call_args_list))
+                        seeding = ROOT / "bench/network/throughput/seeding.py"
+                        for mode in ("paired", "bare", "managed"):
+                            with self.subTest(seeding=mode):
+                                run.reset_mock()
+                                audit.reset_mock()
+                                network.measure(name, seeding=mode)
+                                audit.assert_called_once_with(build, "", [{}])
+                                self.assertEqual(run.call_args_list[:-1], setup)
+                                self.assertEqual(run.call_args.args,
+                                                 (sys.executable, "-B", str(seeding), mode))
