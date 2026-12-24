@@ -265,6 +265,10 @@ fn an_unresponsive_peer_cannot_prevent_pause_resume_or_removal_before_metadata()
         256,
     );
     let pending = || assert_eq!(trial.driver.pump(trial.binding), Err(DriverError::Pending));
+    assert!(matches!(
+        trial.driver.transfer_waiter(trial.binding),
+        Err(DriverError::Pending)
+    ));
     pending();
     let task = trial.task();
     let task_id = task.execution().task;

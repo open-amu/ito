@@ -138,6 +138,7 @@ impl<P: ManagedPayload> Change<P> {
             Err(error) => return Err(error.into()),
             Ok(()) => {}
         }
+        live.progress.notify();
         if live.installed.take().is_some() {
             live.restart.retire();
         }

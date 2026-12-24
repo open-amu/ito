@@ -12,11 +12,13 @@ mod selection;
 mod sharing;
 mod statistics;
 mod tickets;
+mod waiter;
 pub use ingest::PieceState;
 pub use observation::Observation;
 pub(super) use retirement::{Retirement, Sealed};
 pub(super) use selection::{Change, Step};
 pub use statistics::{OwnerTurns, TransferSnapshot};
+pub use waiter::TransferWaiter;
 
 use super::{DriverError, Libtorrent, Result, failure, signal::Watch};
 use crate::disk::ManagedDisk;
@@ -26,6 +28,8 @@ use ito_ports::files::ManagedWrite;
 use std::rc::Rc;
 
 pub(super) struct Live<W: ManagedWrite> {
+    // Release the host before any potentially blocking native destructor.
+    progress: waiter::Progress,
     native: TorrentSession,
     // Fields drop in order: a transfer dropped without retiring closes its
     // session first, which releases the watcher before Drop joins it.
@@ -53,6 +57,7 @@ pub(super) struct Live<W: ManagedWrite> {
 impl<W: ManagedWrite> Live<W> {
     pub(super) fn new(native: TorrentSession, disk: ManagedDisk<W>, layout: FileManifest) -> Self {
         Self {
+            progress: waiter::Progress::default(),
             native,
             watch: Watch::Unstarted,
             turns: None,
@@ -90,6 +95,7 @@ impl<W: ManagedWrite> Live<W> {
             return Err(DriverError::Pending);
         }
         self.native.pause(paused)?;
+        self.progress.notify();
         if !paused {
             self.restart.retire();
         }

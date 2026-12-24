@@ -58,6 +58,11 @@ impl<W: ManagedWrite> Libtorrent<W> {
 
     /// Schedule one diagnostic sample. Pump after at most 64 posts.
     pub fn post_stats(&self, binding: Binding) -> Result<()> {
-        self.call(move |owner| Ok(owner.lifetime.access(binding)?.native.post_stats()?))?
+        self.call(move |owner| {
+            let live = owner.lifetime.access(binding)?;
+            live.native.post_stats()?;
+            live.progress.notify();
+            Ok(())
+        })?
     }
 }
