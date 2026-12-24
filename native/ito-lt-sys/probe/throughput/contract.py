@@ -38,6 +38,19 @@ def participant(command, role, directory, *args):
                 process.kill()
 
 
+def check_only_complete_memory_receivers_report_arrivals(executable, root):
+    result = subprocess.run([executable, "receiver-check"], cwd=root, stdout=subprocess.PIPE, text=True)
+    check(result.returncode == 0 and not list(root.iterdir()))
+    lines = result.stdout.splitlines()
+    check(len(lines) == 1)
+    fields = lines[0].split()
+    check(len(fields) == 16 and fields[0] == "arrival")
+    blocks, elapsed, changes, between, median, tail, longest, *windows = map(int, fields[1:])
+    check(blocks == 4096 and changes == 63 and 0 <= between <= elapsed)
+    check(0 <= median <= tail <= longest <= elapsed)
+    check(min(windows) >= 0 and sum(windows) == elapsed)
+
+
 def check_layout(executable, root, width, count):
     def command(role, *args):
         return [executable, "window", role, str(width), str(SIZE), *args]
@@ -76,6 +89,9 @@ def check_layout(executable, root, width, count):
 
 
 if __name__ == "__main__":
+    executable = Path(sys.argv[1]).resolve()
+    with tempfile.TemporaryDirectory() as directory:
+        check_only_complete_memory_receivers_report_arrivals(executable, Path(directory))
     for width, sources in ((1 << 20, 1), (4 << 20, 4)):
         with tempfile.TemporaryDirectory() as directory:
-            check_layout(Path(sys.argv[1]).resolve(), Path(directory), width, sources)
+            check_layout(executable, Path(directory), width, sources)

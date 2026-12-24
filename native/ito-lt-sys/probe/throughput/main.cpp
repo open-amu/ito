@@ -1,7 +1,9 @@
 // A single encrypted connection delivers metadata first. Both receiver
-// clocks start on the payload grant and stop on verified possession.
+// clocks start on the payload grant. The memory receiver verifies after timing.
 #include "../fixture/network.hpp"
 #include "limits.hpp"
+#include "receiver.hpp"
+#include <libtorrent/disabled_disk_io.hpp>
 #include "window.hpp"
 #include "sample.hpp"
 #include <libtorrent/add_torrent_params.hpp>
@@ -26,7 +28,7 @@ void require(bool test)
     if (!test) throw std::runtime_error("throughput peer contract failed");
 }
 
-lt::session_params settings(bool seed)
+lt::session_params settings(bool seed, bool candidate)
 {
     using sp = lt::settings_pack;
     auto params = probe::loopback(seed ? probe::Role::seed : probe::Role::client);
@@ -43,7 +45,7 @@ lt::session_params settings(bool seed)
     cfg.set_int(sp::max_peer_recv_buffer_size, receive_buffer);
     cfg.set_int(sp::max_allowed_in_request_queue, 32);
     cfg.set_int(sp::send_buffer_watermark, 32768);
-    cfg.set_int(sp::send_buffer_low_watermark, 16384);
+    cfg.set_int(sp::send_buffer_low_watermark, initial_window(candidate));
     cfg.set_int(sp::alert_mask, lt::alert_category::error
         | lt::alert_category::status | lt::alert_category::storage);
     return params;
@@ -134,15 +136,24 @@ void receive(lt::session& session, lt::torrent_handle const& handle, int width, 
 
 int main(int argc, char* argv[])
 try {
+    if (argc == 2 && std::string_view(argv[1]) == "receiver-check") return receiver_check();
     if (argc >= 2 && std::string_view(argv[1]) == "window") return window::run(argc, argv);
     require((argc == 4 || argc == 5) && std::filesystem::is_empty("."));
     std::string_view role{argv[1]};
     bool const seed = role == "source";
-    require(seed ? argc == 4 : (role == "bare" || role == "sink") && argc == 5);
+    require(seed ? argc == 4 : (role == "bare" || role == "sink" || role == "memory") && argc == 5);
     auto const limits = seed ? source_limits(argv[3]) : Limits{rate, rate};
     int const width = std::stoi(argv[2]);
     require(width == 16384 || width == mib || width == 4 * mib);
-    lt::session session(settings(seed));
+    auto options = settings(seed, role == "bare");
+    std::shared_ptr<Receiver> capture;
+    if (role == "memory") {
+        require(width == mib);
+        capture = std::make_shared<Receiver>();
+        options.disk_io_constructor = lt::disabled_disk_io_constructor;
+        options.settings.set_bool(lt::settings_pack::disable_hash_checks, true);
+    }
+    lt::session session(std::move(options));
     lt::ip_filter classes;
     auto const local = lt::make_address("127.0.0.1");
     classes.add_rule(local, local, 1u << static_cast<unsigned>(lt::session::global_peer_class_id));
@@ -150,6 +161,7 @@ try {
     lt::add_torrent_params params;
     params.save_path = std::filesystem::current_path().string();
     params.extensions.push_back(lt::create_ut_metadata_plugin);
+    if (capture) params.extensions.push_back([capture](auto const&, auto) { return capture; });
     params.flags = lt::torrent_flags::duplicate_is_error | lt::torrent_flags::apply_ip_filter
         | lt::torrent_flags::disable_pex | lt::torrent_flags::disable_dht
         | lt::torrent_flags::disable_lsd | lt::torrent_flags::override_trackers
@@ -165,7 +177,7 @@ try {
         params.flags |= lt::torrent_flags::upload_mode;
     }
     auto const handle = session.add_torrent(params);
-    verify(session, handle, limits);
+    verify(session, handle, limits, role == "bare");
     if (seed) {
         until(session, handle, [&](auto const& s) { return s.is_seeding && session.listen_port(); });
         lt::add_torrent_params identity;
@@ -173,7 +185,11 @@ try {
         std::cout << "source " << session.listen_port() << " " << lt::make_magnet_uri(identity)
                   << std::endl;
     } else receive(session, handle, width, std::stoi(argv[3]));
-    if (role != "sink") report(session, handle, seed, limits);
+    if (capture) {
+        std::string command;
+        require(std::getline(std::cin, command) && command == "verify");
+        capture->report(*handle.torrent_file());
+    } else if (role != "sink") report(session, handle, seed, limits);
     return 0;
 } catch (std::exception const&) {
     std::cerr << "throughput peer failed\n";

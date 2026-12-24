@@ -23,7 +23,8 @@ PEERS = {
 
 
 def measure(name: str, source_quota: Optional[str] = None, *, rounds: Optional[int] = None,
-            pressure: Optional[str] = None, reuse_slots: bool = False) -> None:
+            pressure: Optional[str] = None, reuse_slots: bool = False,
+            seeding: Optional[str] = None) -> None:
     peer = PEERS[name]
     directory = ROOT / "bench/network" / name
     run(sys.executable, "-B", "-m", "unittest", "discover", "-s", str(directory))
@@ -48,6 +49,9 @@ def measure(name: str, source_quota: Optional[str] = None, *, rounds: Optional[i
         run(str(binary), "verify-reuse")
     os.environ.update(ITO_LT_BUILD=str(build), ITO_LT_BENCH=str(binary),
                       ITO_LT_SEED=str(fixture))
+    if seeding:
+        run(sys.executable, "-B", str(directory / "seeding.py"), seeding)
+        return
     if pressure:
         storage = ["--reuse-slots"] if reuse_slots else []
         run(sys.executable, "-B", "-m", "bench.network.throughput.pressure", pressure, *storage)
@@ -78,6 +82,8 @@ def check() -> None:
             trial.add_argument("--source-quota", default="uncapped",
                                choices=("uncapped", "upload-only", "bidirectional"),
                                help="Additional rate limits on the synthetic source only")
+            trial.add_argument("--seeding", choices=("paired", "bare", "managed"),
+                               help="Encrypted hot and cold seed diagnostics on macOS")
             trial.add_argument("--pressure", choices=("owner", "pump"),
                                help="One six-second four-source download diagnostic (8 GiB fixture)")
             probe.add_argument("--reuse-slots", action="store_true",
@@ -90,6 +96,8 @@ def check() -> None:
         wan.check(args.release, args.unshaped)
     elif args.experiment == "playback":
         measure("playback", rounds=args.rounds)
+    elif args.experiment == "throughput" and args.seeding:
+        measure("throughput", seeding=args.seeding)
     elif args.experiment == "throughput" and args.pressure:
         measure("throughput", pressure=args.pressure, reuse_slots=args.reuse_slots)
     elif args.experiment == "contention":

@@ -98,7 +98,12 @@ impl Trial {
     fn serve(&self, hold: bool) {
         // The receiver has already fetched metadata. Exclude its start-up
         // from the count of pump calls needed for a full upload.
-        assert_eq!(command(), "serve");
+        let action = command();
+        if action == "passes" {
+            assert!(!hold);
+            return self.seed_passes();
+        }
+        assert_eq!(action, "serve");
         if hold {
             let served = poll("upload without pump", || {
                 let status = self.driver.swarm(self.binding).expect("readback");
@@ -122,5 +127,53 @@ impl Trial {
         });
         assert_eq!(command(), "finish");
         println!("sent {LENGTH} {turns}");
+    }
+
+    // Each fresh receiver is authorized by the existing continuous grant.
+    // Wait on the pipe between passes so an idle candidate cannot busy-poll.
+    fn seed_passes(&self) {
+        let mut sent = 0u64;
+        let mut before = self.driver.disk_stats(self.binding).expect("statistics");
+        println!("waiting");
+        loop {
+            let request = command();
+            if request == "finish" {
+                let status = self.driver.swarm(self.binding).expect("final counter");
+                assert!(!status.upload_fault && status.upload_enabled);
+                assert!(sent > 0 && status.upload_pending == 0 && status.uploaded_bytes == sent);
+                println!("sent {sent}");
+                return;
+            }
+            assert!(sent < 32 * LENGTH && request == "serve");
+            sent = sent.checked_add(LENGTH).expect("total");
+            let mut turns = 0u64;
+            poll("serving a fresh receiver", || {
+                turns = turns.checked_add(1).expect("pump count");
+                self.driver.pump(self.binding).expect("disk");
+                let status = self.driver.swarm(self.binding).expect("upload");
+                assert!(!status.upload_fault && status.upload_enabled);
+                assert!(status.uploaded_bytes <= sent);
+                (status.uploaded_bytes == sent && status.upload_pending == 0).then_some(())
+            });
+            let after = self.driver.disk_stats(self.binding).expect("statistics");
+            println!(
+                "pass {sent} {turns} {} {} {} {} {}",
+                after.jobs.checked_sub(before.jobs).expect("jobs"),
+                after.queue_ns.checked_sub(before.queue_ns).expect("queue"),
+                after
+                    .upload_hits
+                    .checked_sub(before.upload_hits)
+                    .expect("hits"),
+                after
+                    .upload_misses
+                    .checked_sub(before.upload_misses)
+                    .expect("misses"),
+                after
+                    .upload_bytes
+                    .checked_sub(before.upload_bytes)
+                    .expect("bytes"),
+            );
+            before = after;
+        }
     }
 }

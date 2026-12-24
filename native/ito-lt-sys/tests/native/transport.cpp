@@ -93,6 +93,7 @@ try {
     contract::torrent::failure_preserves_withdrawal();
     contract::torrent::an_unprovable_withdrawal_retires_the_session();
     contract::torrent::a_retired_slot_can_only_confirm_closure_or_be_released();
+    contract::torrent::tracker_identity_rejects_send_limit_drift();
     contract::torrent::reject_physical_drift();
     contract::torrent::tracker_contract();
     contract::torrent::roster_limits();

@@ -13,7 +13,8 @@ import time
 class _Usage(c.Structure):
     # sys/resource.h rusage_info_v4. Skip the UUID and all unrelated counters.
     _fields_ = [("_identity", c.c_uint8 * 16), ("user", c.c_uint64),
-                ("system", c.c_uint64), ("_through_read", c.c_uint64 * 15),
+                ("system", c.c_uint64), ("_before_read", c.c_uint64 * 14),
+                ("read", c.c_uint64),
                 ("written", c.c_uint64), ("_qos", c.c_uint64 * 9),
                 ("logical", c.c_uint64), ("footprint", c.c_uint64),
                 ("_tail", c.c_uint64 * 6)]
@@ -25,6 +26,7 @@ class Counters:
     disk_bytes: int
     logical_bytes: int
     footprint: int
+    read_bytes: int = 0
 
 
 def sample(pid):
@@ -37,7 +39,7 @@ def sample(pid):
             or lib.proc_pid_rusage(pid, 4, c.byref(info)) != 0):
         raise OSError("process counters unavailable")
     cpu_ns = (info.user + info.system) * timebase[0] // timebase[1]
-    return Counters(cpu_ns, info.written, info.logical, info.footprint)
+    return Counters(cpu_ns, info.written, info.logical, info.footprint, info.read)
 
 
 def _inventory(*args):
