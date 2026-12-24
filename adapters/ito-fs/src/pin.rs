@@ -150,7 +150,9 @@ impl<K: Copy + Into<Member>> Pin<K> {
         self.store_at(offset, bytes)?;
         #[cfg(target_os = "macos")]
         self.writeback
-            .written(offset, || ito_volume_sys::request_writeback(&self.file))
+            .written(offset, bytes.len(), || {
+                ito_volume_sys::request_writeback(&self.file)
+            })
             .inspect_err(|_| self.audit = None)?;
         Ok(())
     }

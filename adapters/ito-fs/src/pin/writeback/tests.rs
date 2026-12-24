@@ -1,6 +1,6 @@
 //! A push can only follow a complete batch of dispersed payload writes.
 
-use super::{LOCAL, Member, StoreFailure, Writeback, io};
+use super::{LOCAL, Member, SMALL, StoreFailure, Writeback, io};
 use ito_ports::files::FileId;
 
 fn selected() -> Writeback {
@@ -13,7 +13,9 @@ fn unexpected() -> io::Result<()> {
 
 fn accumulate(batch: &mut Writeback, offsets: &[u64]) {
     for &offset in offsets {
-        batch.written(offset, unexpected).expect("accumulate");
+        batch
+            .written(offset, 1 << 20, unexpected)
+            .expect("accumulate");
     }
 }
 
@@ -24,7 +26,7 @@ fn separated_offsets_trigger_once_on_the_fourth_write_and_reset_the_batch() {
     for offsets in [[LOCAL, 0, 8], [0, LOCAL, 8]] {
         accumulate(&mut batch, &offsets);
         batch
-            .written(16, || {
+            .written(16, 1 << 20, || {
                 requests += 1;
                 Ok(())
             })
@@ -40,7 +42,7 @@ fn a_local_working_set_can_wrap_without_pushing_until_a_distant_write_arrives() 
         accumulate(&mut batch, &[LOCAL, 1]);
     }
     assert_eq!(
-        batch.written(0, || Err(io::ErrorKind::StorageFull.into())),
+        batch.written(0, 1 << 20, || Err(io::ErrorKind::StorageFull.into())),
         Err(StoreFailure::OutcomeUnknown)
     );
 }
@@ -49,11 +51,11 @@ fn a_local_working_set_can_wrap_without_pushing_until_a_distant_write_arrives() 
 fn sequential_writes_request_nothing_until_the_first_span_crossing() {
     let mut batch = selected();
     for offset in (0..LOCAL).step_by(1 << 20) {
-        batch.written(offset, unexpected).expect("local");
+        batch.written(offset, 1 << 20, unexpected).expect("local");
     }
     let mut called = false;
     batch
-        .written(LOCAL, || {
+        .written(LOCAL, 1 << 20, || {
             called = true;
             Ok(())
         })
@@ -78,7 +80,7 @@ fn base_files_and_unsupported_pins_stay_disabled_across_fences() {
     accumulate(&mut unavailable, &[LOCAL, 1, 0]);
     let mut attempted = false;
     unavailable
-        .written(0, || {
+        .written(0, 1 << 20, || {
             attempted = true;
             Err(io::ErrorKind::Unsupported.into())
         })
@@ -88,4 +90,33 @@ fn base_files_and_unsupported_pins_stay_disabled_across_fences() {
         batch.synced();
         accumulate(&mut batch, &[0, LOCAL, 0, LOCAL, 0]);
     }
+}
+
+#[test]
+fn only_batches_of_small_scattered_writes_can_push_on_the_third_write() {
+    let mut batch = selected();
+    for large in 0..3 {
+        for (index, offset) in [0, LOCAL, 1].into_iter().enumerate() {
+            let size = if index == large { SMALL + 1 } else { SMALL };
+            batch.written(offset, size, unexpected).expect("mixed");
+        }
+        let mut pushed = false;
+        batch
+            .written(LOCAL, SMALL, || {
+                pushed = true;
+                Ok(())
+            })
+            .expect("fourth");
+        assert!(pushed);
+    }
+    for offset in [LOCAL, 1, 2] {
+        batch.written(offset, SMALL, unexpected).expect("local");
+    }
+    batch.synced();
+    batch.written(0, 1, unexpected).expect("first");
+    batch.written(LOCAL, SMALL, unexpected).expect("second");
+    assert_eq!(
+        batch.written(0, SMALL, || Err(io::ErrorKind::StorageFull.into())),
+        Err(StoreFailure::OutcomeUnknown)
+    );
 }

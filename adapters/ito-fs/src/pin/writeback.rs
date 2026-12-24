@@ -7,9 +7,11 @@ use std::io;
 #[cfg(test)]
 mod tests;
 
-// Four is a minimum, not a limit on bytes flushed. Even a sequential
+// Small scattered writes trade a shorter batch for lower tail latency.
+// Neither minimum bounds the bytes flushed. Even a sequential
 // stream eventually crosses the span threshold. Preserve coalescing on
 // short files and repeated writes confined to the same 128 MiB.
+const SMALL: usize = 16 << 10;
 const BATCH: u8 = 4;
 const LOCAL: u64 = 128 << 20;
 
@@ -21,7 +23,12 @@ pub(super) struct Writeback(State);
 enum State {
     Disabled,
     Clean,
-    Pending { low: u64, high: u64, remaining: u8 },
+    Pending {
+        low: u64,
+        high: u64,
+        count: u8,
+        largest: usize,
+    },
 }
 
 impl Writeback {
@@ -42,24 +49,33 @@ impl Writeback {
     pub(super) fn written(
         &mut self,
         offset: u64,
+        length: usize,
         request: impl FnOnce() -> io::Result<()>,
     ) -> Result<()> {
-        let (low, high, remaining) = match self.0 {
+        let (low, high, count, largest) = match self.0 {
             State::Disabled => return Ok(()),
-            State::Clean => (offset, offset, BATCH),
+            State::Clean => (offset, offset, 0, length),
             State::Pending {
                 low,
                 high,
-                remaining,
-            } => (low.min(offset), high.max(offset), remaining),
+                count,
+                largest,
+            } => (
+                low.min(offset),
+                high.max(offset),
+                count,
+                largest.max(length),
+            ),
         };
         // A local working set can saturate the counter without pushing.
-        let remaining = remaining.saturating_sub(1);
-        if remaining != 0 || high - low < LOCAL {
+        let count = count.saturating_add(1);
+        let minimum = if largest <= SMALL { 3 } else { BATCH };
+        if count < minimum || high - low < LOCAL {
             self.0 = State::Pending {
                 low,
                 high,
-                remaining,
+                count,
+                largest,
             };
             return Ok(());
         }
