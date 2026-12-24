@@ -7,14 +7,14 @@ from pathlib import Path
 from types import SimpleNamespace
 import tempfile
 
-from bench.baseline import calibration, rusage
+from bench.baseline import cache, calibration, rusage
 from bench.baseline.calibration import measure, rates
 from bench.baseline.rounds import TrialFailure
 from bench.baseline.stats import latency
 
 RESOURCES = {"cpu_ns", "disk_bytes", "logical_bytes", "footprint", "rss", "source_cpu_ns"}
-WINDOW = {"accepted", "duration_ns", "goodput", "sample_fraction", "cpu_per_gib",
-          "write_amplification", "resident_pages", "total_pages"}
+WINDOW = cache.FIELDS | {"accepted", "duration_ns", "goodput", "sample_fraction",
+                         "cpu_per_gib", "write_amplification"}
 RECHECK = {"handles_before", "handles_active", "handles_after", "recheck_ns", "remove_to_stop_ns",
            "remove_to_close_ns", "retained_percent", "piece_bytes", "retained_bytes", "recovered"}
 

@@ -6,6 +6,11 @@ import os
 import stat
 import subprocess
 import sys
+import time
+
+
+COLD_SETTLE_SECONDS = 5
+FIELDS = frozenset({"resident_pages", "total_pages", "post_purge_pages", "cold_settle_ns"})
 
 
 def resident_pages(path):
@@ -34,7 +39,17 @@ def resident_pages(path):
         os.close(fd)
 
 
-def prepare(path, mode, *, measure=resident_pages, invoke=subprocess.run):
+def _sample(path, mode, measure):
+    count, pages = measure(path)
+    if not 0 <= count <= pages or pages < 1:
+        raise ValueError("invalid page counts")
+    if (count if mode == "cold" else pages - count) * 100 > pages:
+        raise ValueError("cache target missed")
+    return count, pages
+
+
+def prepare(path, mode, *, measure=resident_pages, invoke=subprocess.run, delay=time.sleep,
+            now=time.monotonic_ns):
     """Purge only for the cold group. A failed check invalidates the whole pair."""
     if mode == "cold":
         invoke(["sudo", "-n", "/usr/sbin/purge"], check=True, timeout=60,
@@ -45,9 +60,20 @@ def prepare(path, mode, *, measure=resident_pages, invoke=subprocess.run):
                 pass
     else:
         raise ValueError("unknown cache mode")
-    count, pages = measure(path)
-    if not 0 <= count <= pages or pages < 1:
-        raise ValueError("invalid page counts")
-    if (count if mode == "cold" else pages - count) * 100 > pages:
-        raise ValueError("cache target missed")
-    return {"resident_pages": count, "total_pages": pages}
+    count, pages = _sample(path, mode, measure)
+    evidence = {"total_pages": pages}
+    if mode == "cold":
+        # Keep the system-wide purge tail outside the timed work. Never
+        # choose an interval from the participant's speed or defer its exit gate.
+        evidence["post_purge_pages"] = count
+        start = now()
+        delay(COLD_SETTLE_SECONDS)
+        elapsed = now() - start
+        if elapsed < COLD_SETTLE_SECONDS * 1_000_000_000:
+            raise ValueError("incomplete cold cache preparation")
+        evidence["cold_settle_ns"] = elapsed
+        count, current = _sample(path, mode, measure)
+        if current != pages:
+            raise ValueError("cache sample changed")
+    evidence["resident_pages"] = count
+    return evidence
