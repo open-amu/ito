@@ -36,18 +36,28 @@ def image(parent, kind):
     disk = work / "fixture.sparseimage"
     mount = work / "mount"
     mount.mkdir()
+    underlying = mount.lstat()
+    attached = None
     try:
         subprocess.run(["hdiutil", "create", "-quiet", "-size", size, "-fs", filesystem,
                         "-type", "SPARSE", "-volname", "ItoCase", disk], check=True)
         subprocess.run(["hdiutil", "attach", "-quiet", "-owners", "on", "-nobrowse",
                         "-mountpoint", mount, disk], check=True)
-        if not os.path.ismount(mount):
+        if mount.is_symlink() or not os.path.ismount(mount):
             raise ValueError("image not mounted")
+        attached = mount.lstat()
         yield mount
     finally:
-        if os.path.ismount(mount):
+        # Never detach a replacement volume or dispose of evidence when
+        # ownership of the mount is uncertain.
+        mounted = os.path.ismount(mount)
+        if attached is not None:
+            if not mounted or not os.path.samestat(attached, mount.lstat()):
+                raise ValueError("image mount changed")
             subprocess.run(["hdiutil", "detach", "-quiet", mount], check=True)
-        if os.path.ismount(mount):
+        elif mounted:
+            raise ValueError("unverified image attachment")
+        if os.path.ismount(mount) or not os.path.samestat(underlying, mount.lstat()):
             raise ValueError("image still mounted")
         disk.unlink(missing_ok=True)
         if mount.exists():

@@ -3,6 +3,7 @@
 from contextlib import contextmanager
 import errno
 import os
+import stat
 
 from bench.baseline.volumes import info, verify
 
@@ -39,26 +40,87 @@ def fill(write):
     raise ValueError("missing disk exhaustion")
 
 
+class PreparedImage:
+    """One verified directory descriptor, one participant and one fill barrier."""
+
+    def __init__(self, mount, root):
+        self._mount = mount
+        self._root = root
+        self._identity = os.fstat(root)
+        self._claimed = False
+        self._injected = False
+        # Bracket the sole diskutil call with local identity checks. The
+        # path given to Rust must still name this root when injection begins.
+        self._verify_root()
+        self._properties = info(mount)
+        self.verify()
+
+    def _verify_root(self):
+        if self._root is None or not os.path.ismount(self._mount):
+            raise ValueError("missing disposable mount")
+        current = self._mount.lstat()
+        if (not stat.S_ISDIR(current.st_mode)
+                or not os.path.samestat(current, self._identity)
+                or not os.path.samestat(os.fstat(self._root), self._identity)
+                or current.st_dev == self._mount.parent.stat().st_dev):
+            raise ValueError("unexpected storage device")
+
+    def verify(self):
+        self._verify_root()
+        stats = os.fstatvfs(self._root)
+        check_target(self._properties, stats.f_frsize * stats.f_blocks)
+
+    def claim(self):
+        if self._claimed:
+            raise ValueError("image already claimed")
+        self._claimed = True
+        self.verify()
+
+    def path(self):
+        if not self._claimed:
+            raise ValueError("unclaimed image")
+        self.verify()
+        return self._mount
+
+    def begin_fill(self):
+        if not self._claimed or self._injected:
+            raise ValueError("unexpected fill barrier")
+        self._injected = True
+        self.verify()
+        return self._root
+
+    def close(self):
+        root, self._root = self._root, None
+        if root is not None:
+            os.close(root)
+
+
 @contextmanager
-def pressure(mount):
-    if not os.path.ismount(mount) or mount.is_symlink():
-        raise ValueError("missing disposable mount")
-    device = mount.stat().st_dev
+def pin(mount):
     root = os.open(mount, os.O_DIRECTORY | os.O_NOFOLLOW)
     try:
-        stats = os.fstatvfs(root)
-        if os.fstat(root).st_dev != device or device == mount.parent.stat().st_dev:
-            raise ValueError("unexpected storage device")
-        check_target(info(mount), stats.f_frsize * stats.f_blocks)
-        flags = os.O_CREAT | os.O_EXCL | os.O_WRONLY | os.O_NOFOLLOW
-        handle = os.open("pressure", flags, 0o600, dir_fd=root)
-        try:
-            yield fill(lambda data: os.write(handle, data))
-        finally:
-            try:
-                os.ftruncate(handle, 0)
-            finally:
-                os.close(handle)
-                os.unlink("pressure", dir_fd=root)
-    finally:
+        prepared = PreparedImage(mount, root)
+    except BaseException:
         os.close(root)
+        raise
+    try:
+        yield prepared
+    finally:
+        prepared.close()
+
+
+@contextmanager
+def pressure(prepared):
+    if type(prepared) is not PreparedImage:
+        raise ValueError("missing prepared image")
+    root = prepared.begin_fill()
+    flags = os.O_CREAT | os.O_EXCL | os.O_WRONLY | os.O_NOFOLLOW
+    handle = os.open("pressure", flags, 0o600, dir_fd=root)
+    try:
+        yield fill(lambda data: os.write(handle, data))
+    finally:
+        try:
+            os.ftruncate(handle, 0)
+        finally:
+            os.close(handle)
+            os.unlink("pressure", dir_fd=root)

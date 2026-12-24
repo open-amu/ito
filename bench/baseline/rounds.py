@@ -1,6 +1,7 @@
 """A failed path invalidates its entire group. Only complete pairs enter statistics."""
 
 from collections import deque
+from contextlib import nullcontext
 import time
 
 from bench.baseline.stats import MAX_ROUNDS, MIN_ROUNDS
@@ -31,7 +32,7 @@ def _recover(inspect, now, delay):
 
 
 def collect(paths, launch, inspect, save, decide, *, initial=MIN_ROUNDS,
-            validate=None, now=time.monotonic, delay=time.sleep):
+            validate=None, prepare=None, now=time.monotonic, delay=time.sleep):
     """Run the comparison in order, appending replacements to the group tail."""
     if initial not in (1, MIN_ROUNDS):
         raise ValueError("invalid number of rounds")
@@ -45,19 +46,24 @@ def collect(paths, launch, inspect, save, decide, *, initial=MIN_ROUNDS,
         sequence += 1
         row = {}
         reason = None
-        if inspect("before"):
-            try:
-                for path in order(paths, number):
-                    row[path] = launch(path)
-                # Some gates depend on a window shared by all participants.
-                if validate is not None:
-                    validate(row)
-            except TrialFailure as failure:
-                reason = str(failure)
-        else:
-            reason = "environment"
-        if not inspect("after"):
-            reason = "environment"
+        # Fixtures belong to this attempt only. Never include mount operations
+        # in the host load check, or reuse a failed attempt's storage.
+        with (prepare() if prepare else nullcontext(launch)) as run:
+            if prepare and not inspect("setup"):
+                _recover(inspect, now, delay)
+            if inspect("before"):
+                try:
+                    for path in order(paths, number):
+                        row[path] = run(path)
+                    # Some gates depend on a window shared by all participants.
+                    if validate is not None:
+                        validate(row)
+                except TrialFailure as failure:
+                    reason = str(failure)
+            else:
+                reason = "environment"
+            if not inspect("after"):
+                reason = "environment"
         save({"round": number, "sequence": sequence, "observations": row,
               "result": reason or "valid"})
         if reason:

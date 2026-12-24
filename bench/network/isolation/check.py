@@ -1,6 +1,6 @@
 """Inject one fault only after the host has acknowledged active transfer."""
 
-from contextlib import ExitStack, nullcontext
+from contextlib import ExitStack, contextmanager, nullcontext
 import os
 from pathlib import Path
 import re
@@ -10,7 +10,7 @@ import tempfile
 from bench.baseline.volumes import image
 from bench.network.child import peer
 from bench.network.playback.layout import LENGTH, MIB, source
-from .pressure import LIMIT, pressure
+from .pressure import LIMIT, PreparedImage, pin, pressure
 
 
 HEALTHY = ("healthy_bytes", "accepted_ns", "stopped_ns", "receipts")
@@ -78,15 +78,28 @@ def interrupt(worker):
         raise ValueError("missing seed termination")
 
 
-def execute(binary: Path, mode: str, *, smoke: bool = False, image_parent=None):
+@contextmanager
+def prepared_image(parent):
+    """Mount and attest before the round. Release the pin before detaching."""
+    with image(parent, "full") as mount, pin(mount) as prepared:
+        yield prepared
+
+
+def execute(binary: Path, mode: str, *, smoke: bool = False, image_parent=None, prepared=None):
     """Keep image mounts outside the participant directory subject to recursive cleanup."""
     if mode not in CASES or type(smoke) is not bool:
         raise ValueError("invalid isolation scenario")
-    volume = image(image_parent or Path.cwd(), "full") if mode == "disk" else nullcontext()
+    if prepared is not None and (mode != "disk" or image_parent is not None
+                                 or type(prepared) is not PreparedImage):
+        raise ValueError("invalid prepared image")
+    volume = (prepared_image(image_parent or Path.cwd())
+              if mode == "disk" and prepared is None else nullcontext(prepared))
     result = {}
     # Detach only after the host exits. A failed detach must leave its image
     # in place, never recurse through a live mount during cleanup.
-    with volume as mount, ExitStack() as stack:
+    with volume as target, ExitStack() as stack:
+        if target is not None:
+            target.claim()
         parent = Path(stack.enter_context(tempfile.TemporaryDirectory(dir=Path.cwd())))
         healthy, port, topic = seed(stack, parent / "source")
         args = [binary, mode, "smoke" if smoke else "full", port, topic]
@@ -95,13 +108,13 @@ def execute(binary: Path, mode: str, *, smoke: bool = False, image_parent=None):
             if other == port or topic != expected:
                 raise ValueError("inconsistent seed pair")
             args.append(other)
-        if mount is not None:
-            args.append(mount)
+        if target is not None:
+            args.append(target.path())
         client = stack.enter_context(peer(parent / "client", *args))
         if mode == "disk":
             if client.read() != "fill":
                 raise ValueError("missing acknowledged command")
-            with pressure(mount) as count:
+            with pressure(target) as count:
                 result["filler_bytes"] = count
                 client.send()
                 if client.read() != "free":

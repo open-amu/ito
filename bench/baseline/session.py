@@ -1,5 +1,6 @@
 """Run one named workload on matched executables, only after both paths have built."""
 
+from contextlib import contextmanager, ExitStack
 import os
 import subprocess
 
@@ -7,7 +8,7 @@ from bench.baseline import assessment, cache, participants, preflight, report, r
 
 CHECK_FIELDS = {"valid", "probe_failed", "power", "thermal", "awake", "updates", "backup",
                 "indexing", "background", "space", "external_cpu", "external_processes",
-                "available_bytes", "before", "after", "recovery"}
+                "available_bytes", "setup", "before", "after", "recovery"}
 RAW = {"observations", "sequence", "round", "result", "bare", "managed", "reference",
        "ceiling", "chunk", "window"}
 
@@ -18,7 +19,7 @@ def _scope(group, participant):
     return "window" if group.chunk else "managed"
 
 
-def launch(program, group, participant, directory, fixtures):
+def launch(program, group, participant, directory, fixtures, *, prepared=None):
     mode = _scope(group, participant)
     if group.bench == "throughput":
         if participant == "ceiling":
@@ -35,7 +36,7 @@ def launch(program, group, participant, directory, fixtures):
         return data, FIELDS | participants.RESOURCES
     if group.bench == "playback":
         return participants.playback(program, group, mode, directory, cache.prepare)
-    return participants.single(program, group)
+    return participants.single(program, group, prepared=prepared)
 
 
 def run(group, programs, destination, fixtures, limit, guard_pid, peak, *, host=preflight.VOLUME):
@@ -51,11 +52,11 @@ def run(group, programs, destination, fixtures, limit, guard_pid, peak, *, host=
                           CHECK_FIELDS | {group.name})
         return result["valid"] or group.smoke
 
-    def trial(participant):
+    def trial(participant, **resources):
         program = programs[-1] if participant == "reference" else programs[0]
         try:
             with participants.workspace(host) as directory:
-                data, names = launch(program, group, participant, directory, fixtures)
+                data, names = launch(program, group, participant, directory, fixtures, **resources)
                 report.numeric(data, names)
                 fields.update(names)
                 return data
@@ -67,6 +68,16 @@ def run(group, programs, destination, fixtures, limit, guard_pid, peak, *, host=
     def save(row):
         destination.write("samples.jsonl", {group.name: row}, fields | {group.name})
 
+    @contextmanager
+    def prepare_disk():
+        from bench.network.isolation.check import prepared_image
+        limit.check(rusage.device_written(), reserve=cost * len(paths))
+        with ExitStack() as stack:
+            images = {path: stack.enter_context(prepared_image(host)) for path in paths}
+            yield lambda path: trial(path, prepared=images[path])
+        limit.check(rusage.device_written())
+
+    prepare = prepare_disk if group.bench == "isolation" and group.mode == "disk" else None
     ceiling = None
     if group.bench == "throughput" and group.name != "calibration":
         result = rounds.collect(("ceiling",), trial, check, save,
@@ -78,4 +89,4 @@ def run(group, programs, destination, fixtures, limit, guard_pid, peak, *, host=
             assessment.calibration_result([row])
     return rounds.collect(paths, trial, check, save,
                           lambda rows: assessment.assess(group, rows, ceiling),
-                          initial=1 if single else 5, validate=validate)
+                          initial=1 if single else 5, validate=validate, prepare=prepare)

@@ -115,7 +115,7 @@ def recheck(program, group):
     return result, RECHECK | {"goodput"}
 
 
-def single(program, group):
+def single(program, group, *, prepared=None):
     if group.bench == "recheck":
         return recheck(program, group)
     if group.bench == "control":
@@ -128,6 +128,8 @@ def single(program, group):
                        group.hours, smoke=group.smoke), FIELDS
     if group.bench == "isolation":
         from bench.network.isolation.check import FIELDS, execute
+        if group.mode == "disk" and prepared is None:
+            raise ValueError("missing prepared disk")
         return execute(program.get("network_isolation"), group.mode, smoke=group.smoke,
-                       image_parent=Path.cwd().parent), FIELDS
+                       prepared=prepared), FIELDS
     raise ValueError("unknown workload")
