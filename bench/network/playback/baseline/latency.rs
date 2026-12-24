@@ -112,6 +112,16 @@ pub(super) fn measure(
         if let Some(live) = stream.as_deref_mut() {
             live.prepare(trial, &mut reads, &mut reader, &[]);
         }
+        // Fence the previous reply's buffer rotation before staging the
+        // cancellation. Otherwise the new request may still be waiting
+        // for a buffer and cancelling it would race no disk read.
+        assert!(
+            trial
+                .driver
+                .have(trial.binding, (base / width) as u32)
+                .expect("held cancellation target")
+        );
+        let drains = samples.previous.playback_drains;
         fence.submitted.set(false);
         fence.withheld.set(true);
         let old = reads
@@ -129,6 +139,7 @@ pub(super) fn measure(
         while !replacement.consume(&mut reads, new, 0, BLOCK) {}
         stale(&mut reads, old);
         samples.record([replacement]);
+        assert_eq!(samples.previous.playback_drains - drains, 1);
         if cycle + 1 == rounds {
             release = revoke(trial, task, &mut reads, new);
         }
