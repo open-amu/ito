@@ -56,3 +56,18 @@ def sample(pid: int) -> Resources:
     if values.threads < 1 or values.rss_kib < 1:
         raise ValueError("invalid process counters")
     return values
+
+
+def open_handles(pid: int) -> int:
+    """Count numeric file descriptors, excluding cwd and mapped images."""
+    if sys.platform == "linux":
+        return len(list((Path("/proc") / str(pid) / "fd").iterdir()))
+    if sys.platform != "darwin":
+        raise ValueError("unsupported observer")
+    rows = subprocess.check_output(
+        ["/usr/sbin/lsof", "-nP", "-p", str(pid), "-Ff"],
+        timeout=10, env=dict(os.environ, LC_ALL="C"),
+    ).splitlines()
+    if not rows or rows[0] != b"p" + str(pid).encode():
+        raise ValueError("missing process descriptor listing")
+    return sum(row.startswith(b"f") and row[1:].isdigit() for row in rows[1:])
