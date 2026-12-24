@@ -3,7 +3,7 @@
 // authorizes comparison. A stored digest alone proves no possession.
 #pragma once
 
-#include "ito_lt.h"
+#include "playback.hpp"
 #include <libtorrent/hasher.hpp>
 #include <libtorrent/units.hpp>
 #include <algorithm>
@@ -40,14 +40,16 @@ public:
         (*page)[index % 256] = proof;
     }
 
-    bool matches(lt::piece_index_t piece, char const* data, int size) const
+    bool matches(lt::piece_index_t piece, char const* data, int size, PlaybackStats* stats = nullptr) const
     {
         lt::hasher256 hash;
         for (int offset = 0; offset < size; offset += ITO_LT_BLOCK) {
             int const length = std::min<int>(ITO_LT_BLOCK, size - offset);
+            if (stats) stats->leaf();
             auto const leaf = lt::hasher256(data + offset, length).final();
             hash.update(leaf.data(), leaf.size());
         }
+        if (stats) stats->proof();
         auto const proof = hash.final();
         auto const index = static_cast<unsigned>(static_cast<int>(piece));
         std::lock_guard lock(gate_);

@@ -30,6 +30,18 @@ pub struct DiskStats {
     pub read_bytes: u64,
     /// Peer upload bytes requested from the host before verification.
     pub upload_bytes: u64,
+    /// Host read requests, including verification reads but excluding uploads.
+    pub read_requests: u64,
+    /// Playback SHA-1 attempts, including digest mismatches.
+    pub v1_hashes: u64,
+    /// Playback SHA-256 leaf attempts, including partial final leaves.
+    pub v2_leaf_hashes: u64,
+    /// Playback SHA-256 digests of leaf lists.
+    pub v2_proof_hashes: u64,
+    /// Cancelled, issued reads retired by a late reply or a disk fence.
+    pub playback_drains: u64,
+    /// Sum of cancellation-to-retirement intervals of those reads.
+    pub playback_drain_ns: u64,
 }
 
 impl TorrentSession {

@@ -15,7 +15,7 @@ namespace ito::native::torrent {
 class Reads {
     struct Waiting { int deadline; };
     struct Reading {};
-    struct Draining {};
+    struct Draining { disk::PlaybackStats::Time start; };
     struct Failed {};
     struct Available { boost::shared_array<char> bytes; uint32_t size; };
     struct Slot {
@@ -28,6 +28,7 @@ class Reads {
     // At most eight reservations totalling 8 MiB, including retired I/O.
     // Only the session owner mutates them or consumes an owned alert buffer.
     ReadHealth health_;
+    disk::PlaybackStats stats_;
     std::vector<Slot> slots_;
     uint64_t latest_ = 0;
     bool borrowed_ = false;
@@ -46,6 +47,7 @@ class Reads {
     }
 
 public:
+    ito_lt_disk_stats snapshot(ito_lt_disk_stats stats) { return stats_.snapshot(stats); }
     ReadHealth const& health() const { return health_; }
     void reset_health() { health_ = {}; }
     void invalidate(lt::piece_index_t piece, int count)
@@ -111,7 +113,7 @@ public:
                 continue;
             }
             if (std::holds_alternative<Waiting>(it->phase)) restore(handle, it->piece);
-            if (std::holds_alternative<Reading>(it->phase)) it->phase = Draining{};
+            if (std::holds_alternative<Reading>(it->phase)) it->phase = Draining{stats_.retire()};
             if (draining(*it)) ++it;
             else it = slots_.erase(it);
         }
@@ -129,12 +131,13 @@ public:
         for (auto it = slots_.begin(); it != slots_.end(); ++it) {
             auto& slot = *it;
             if (slot.piece != reply.piece) continue;
-            if (draining(slot)) {
+            if (auto const* retired = std::get_if<Draining>(&slot.phase)) {
+                stats_.drained(retired->start);
                 slots_.erase(it);
                 return true;
             }
             if (!std::holds_alternative<Reading>(slot.phase)) return false;
-            if (!health_.verify(reply, slot.length, metadata, proof)) {
+            if (!health_.verify(reply, slot.length, metadata, proof, stats_.active())) {
                 slot.phase = Failed{};
                 return true;
             }
@@ -160,7 +163,11 @@ public:
     // callbacks BEFORE the pop. No earlier alert can still arrive.
     void drained()
     {
-        slots_.erase(std::remove_if(slots_.begin(), slots_.end(), draining), slots_.end());
+        slots_.erase(std::remove_if(slots_.begin(), slots_.end(), [&](Slot const& slot) {
+            auto const* retired = std::get_if<Draining>(&slot.phase);
+            if (retired) stats_.drained(retired->start);
+            return retired != nullptr;
+        }), slots_.end());
     }
 
     uint32_t poll(uint64_t request, uint8_t* bytes, uint32_t capacity, uint32_t& length)

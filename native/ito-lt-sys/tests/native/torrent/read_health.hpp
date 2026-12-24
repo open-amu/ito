@@ -36,6 +36,8 @@ inline void failed_read_is_consumed_without_overwriting_caller_memory()
     Paused test(true);
     auto const session = test.session;
     verify(ito_lt_torrent_pause(session, 0) == ITO_LT_OK && !test.wait().paused, "resume");
+    ito_lt_disk_stats stats{};
+    verify(ito_lt_torrent_disk_stats(session, &stats) == ITO_LT_OK, "enable diagnostics");
     test.host.disk[1] ^= 1;
     verify(ito_lt_torrent_request_read(session, 1, 0, 0) == ITO_LT_OK, "submit read");
     auto const observed = test.wait();
@@ -58,6 +60,9 @@ inline void failed_read_is_consumed_without_overwriting_caller_memory()
            && ito_lt_torrent_pause(session, 1) == ITO_LT_OK && test.wait().paused
            && test.host.reads == reads && !test.have(), "cancel restored suspect content");
     verify(test.wait().needs_recheck == 1, "pause cleared evidence");
+    verify(ito_lt_torrent_disk_stats(session, &stats) == ITO_LT_OK
+           && stats.read_requests == 1 && stats.v1_hashes == 1 && !stats.playback_drains,
+           "a mismatch must count once and cancelling a known failure must not drain");
     test.reset();
     verify(!test.wait().needs_recheck && !test.have() && test.recheck() == ITO_LT_INVALID,
            "suspect piece remained in the old picker's recheck set");

@@ -11,7 +11,7 @@ extern "C" {
 #endif
 
 /* Compare the linked bridge with this header before any other entry point. */
-enum { ITO_LT_ABI_VERSION = 17 };
+enum { ITO_LT_ABI_VERSION = 18 };
 uint32_t ito_lt_abi_version(void) ITO_LT_NOEXCEPT;
 
 /* The linked libtorrent version in MMmmtt form, or zero on inconsistency. */
@@ -294,6 +294,12 @@ typedef struct ito_lt_disk_stats {
     uint64_t write_bytes;
     uint64_t read_bytes;
     uint64_t upload_bytes;
+    uint64_t read_requests;
+    uint64_t v1_hashes;
+    uint64_t v2_leaf_hashes;
+    uint64_t v2_proof_hashes;
+    uint64_t playback_drains;
+    uint64_t playback_drain_ns;
 } ito_lt_disk_stats;
 uint32_t ito_lt_torrent_disk_stats(uint64_t session, ito_lt_disk_stats* stats) ITO_LT_NOEXCEPT;
 

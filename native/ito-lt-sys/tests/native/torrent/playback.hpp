@@ -25,6 +25,9 @@ inline void cancelled_disk_work_cannot_complete_a_replacement_read()
            && poll(0) == ITO_LT_INVALID && poll(1) == ITO_LT_STALE && length == 71,
            "invalid read consumed a request or wrote output");
 
+    ito_lt_disk_stats stats{};
+    verify(ito_lt_torrent_disk_stats(current, &stats) == ITO_LT_OK
+           && stats.read_requests == 0 && stats.v1_hashes == 0, "late start charged previous work");
     verify(request(1, INT32_MAX) == ITO_LT_OK && request(1, 0) == ITO_LT_OK
            && poll(1) == ITO_LT_OK && !length, "deadline did not stay pending");
     Block scratch{};
@@ -46,6 +49,9 @@ inline void cancelled_disk_work_cannot_complete_a_replacement_read()
            && ito_lt_torrent_cancel_read(current, 1) == ITO_LT_OK
            && poll(1) == ITO_LT_STALE && request(2, 1) == ITO_LT_BUSY,
            "new reader aliased retired I/O");
+    verify(ito_lt_torrent_disk_stats(current, &stats) == ITO_LT_OK
+           && stats.read_requests == 1 && stats.playback_drains == 0 && stats.v1_hashes == 0,
+           "pending read counted as drained or verified");
     test.host.complete(current, held, scratch);
     while (request(2, 1) == ITO_LT_BUSY) {
         verify(std::chrono::steady_clock::now() < until, "retired read never drained");
@@ -63,6 +69,10 @@ inline void cancelled_disk_work_cannot_complete_a_replacement_read()
     verify(request(2, 5) == ITO_LT_OK && test.wait().checked
            && test.host.reads == 3, "duplicate read after completion");
 
+    verify(ito_lt_torrent_disk_stats(current, &stats) == ITO_LT_OK
+           && stats.read_requests == 2 && stats.playback_drains == 1 && stats.playback_drain_ns > 0
+           && stats.v1_hashes == 1 && !stats.v2_leaf_hashes && !stats.v2_proof_hashes,
+           "discarded read was verified or repeated cleanup double-counted retirement");
     std::array<uint8_t, 4> out{1, 2, 3, 4};
     length = 77;
     verify(poll(2, nullptr, 3) == ITO_LT_INVALID && poll(2, out.data(), 0) == ITO_LT_INVALID

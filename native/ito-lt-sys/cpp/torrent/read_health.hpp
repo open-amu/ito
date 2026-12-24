@@ -15,12 +15,13 @@ class ReadHealth {
     std::vector<bool> suspect_;
 
     static bool matches(lt::read_piece_alert const& reply, uint32_t capacity,
-                        lt::torrent_info const& metadata, disk::ReadProof const& proof)
+                        lt::torrent_info const& metadata, disk::ReadProof const& proof,
+                        disk::PlaybackStats* stats)
     {
         if (reply.error || !reply.buffer || reply.size <= 0
             || reply.size != metadata.piece_size_for_req(reply.piece)
             || static_cast<uint32_t>(reply.size) > capacity) return false;
-        return disk::verified(metadata, proof, reply.piece, reply.buffer.get(), reply.size);
+        return disk::verified(metadata, proof, reply.piece, reply.buffer.get(), reply.size, stats);
     }
 
 public:
@@ -46,9 +47,10 @@ public:
     // Only called after the owner has matched an outstanding slot for the
     // same torrent and piece. A mismatched identity is a protocol failure.
     bool verify(lt::read_piece_alert const& reply, uint32_t capacity,
-                lt::torrent_info const& metadata, disk::ReadProof const& proof)
+                lt::torrent_info const& metadata, disk::ReadProof const& proof,
+                disk::PlaybackStats* stats = nullptr)
     {
-        if (matches(reply, capacity, metadata, proof)) return true;
+        if (matches(reply, capacity, metadata, proof, stats)) return true;
         invalidate(reply.piece, metadata.num_pieces());
         return false;
     }

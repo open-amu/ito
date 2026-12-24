@@ -1,6 +1,7 @@
 //! Drive a real encrypted loopback transfer, then read through SQLite,
 //! reader pins, range planning and the native piece-verification path.
 
+mod baseline;
 mod playback;
 mod pump;
 #[path = "../session.rs"]
@@ -15,7 +16,11 @@ const UP: u32 = 4 * MIB;
 
 fn main() {
     let mut args = std::env::args().skip(1);
-    let width: u32 = args.next().expect("piece").parse().expect("piece length");
+    let kind = args.next().expect("experiment or piece length");
+    if kind == "baseline" {
+        return baseline::run(args);
+    }
+    let width: u32 = kind.parse().expect("piece length");
     assert!([16384, MIB, MIB * 4].contains(&width));
     let port = args.next().expect("source").parse().expect("port");
     let magnet = args.next().expect("magnet");

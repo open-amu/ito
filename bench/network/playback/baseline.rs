@@ -1,0 +1,133 @@
+//! Compare local reads only once every selected piece is held. Keep the
+//! process parked on both sides of the interval for independent CPU samples.
+
+mod latency;
+mod sequential;
+mod tickets;
+
+use super::{
+    DOWN, UP,
+    session::{LENGTH, MIB, Trial, poll},
+};
+use ito_contracts::Database;
+use ito_domain::Task;
+use ito_libtorrent::DiskStats;
+use ito_ports::control::Progress;
+use std::time::Instant;
+use tickets::Ticket;
+
+fn signal(stage: &str) {
+    println!("{stage}");
+    let mut command = String::new();
+    std::io::stdin()
+        .read_line(&mut command)
+        .expect("supervisor");
+    assert_eq!(command, "go\n");
+}
+
+fn download(trial: &Trial, task: &Task) {
+    trial.driver.start_transfer(task).expect("transfer");
+    let status = trial.driver.swarm(trial.binding).expect("encrypted swarm");
+    assert_eq!(status.encrypted_peers, 1);
+    assert_eq!((status.download_limit, status.upload_limit), (DOWN, UP));
+    assert!(!status.upload_enabled);
+    poll("download", || {
+        let sample = trial.driver.pump(trial.binding).expect("progress");
+        assert!(!sample.needs_recheck && sample.network_bytes <= LENGTH);
+        if !sample.checked || !sample.idle || sample.network_bytes != LENGTH {
+            return None;
+        }
+        trial
+            .host
+            .checkpoints(&trial.driver)
+            .completion(trial.binding)
+            .expect("piece inventory")
+            .all_verified()
+            .then_some(())
+    });
+    signal("verified");
+}
+
+fn stats(trial: &Trial) -> DiskStats {
+    trial
+        .driver
+        .disk_stats(trial.binding)
+        .expect("read counters")
+}
+
+enum Work {
+    Latency(u32),
+    Sequential { chunk: usize, window: usize },
+}
+
+impl Work {
+    fn parse(mode: &str, chunk: usize, rounds: u32) -> Self {
+        assert!([64, 128, 256].map(|k| k << 10).contains(&chunk));
+        match mode {
+            "managed" if (1..=1000).contains(&rounds) => Self::Latency(rounds),
+            "chunk" if rounds == 1 => Self::Sequential {
+                chunk,
+                window: chunk,
+            },
+            "window" if rounds == 1 => Self::Sequential {
+                chunk,
+                window: 8 << 20,
+            },
+            _ => panic!("invalid baseline scenario"),
+        }
+    }
+}
+
+pub(super) fn run(mut args: impl Iterator<Item = String>) {
+    let width: u32 = args.next().expect("piece").parse().expect("width");
+    assert!([16384, MIB, MIB * 4].contains(&width));
+    let port = args.next().expect("source").parse().expect("port");
+    let magnet = args.next().expect("topic");
+    let mode = args.next().expect("pattern");
+    let chunk = args.next().expect("chunk").parse().expect("bytes");
+    let rounds = args.next().expect("rounds").parse().expect("count");
+    assert!(args.next().is_none());
+    let work = Work::parse(&mode, chunk, rounds);
+
+    let database = Database::temporary();
+    let trial = Trial::open(database.create(), port, magnet, DOWN, UP);
+    let selected = trial.select(width);
+    download(&trial, &selected);
+
+    // No pump thread masks waits behind speculative background calls.
+    let before = stats(&trial);
+    let mut samples = Vec::<Ticket>::new();
+    let start = Instant::now();
+    let release = match work {
+        Work::Latency(rounds) => latency::measure(&trial, &selected, width, rounds, &mut samples),
+        Work::Sequential { chunk, window } => {
+            sequential::measure(&trial, &selected, chunk, window, &mut samples)
+        }
+    };
+    let elapsed = start.elapsed().as_nanos();
+    let after = stats(&trial);
+    assert_eq!(
+        (before.upload_bytes, before.write_bytes),
+        (after.upload_bytes, after.write_bytes)
+    );
+    assert_eq!(trial.host.scheduler.playback_bytes(), Ok(0));
+    signal("measured");
+    for sample in samples {
+        sample.report();
+    }
+    println!(
+        "managed {elapsed} {release} {} {} {} {} {} {} {}",
+        after.read_requests - before.read_requests,
+        after.read_bytes - before.read_bytes,
+        after.v1_hashes - before.v1_hashes,
+        after.v2_leaf_hashes - before.v2_leaf_hashes,
+        after.v2_proof_hashes - before.v2_proof_hashes,
+        after.playback_drains - before.playback_drains,
+        after.playback_drain_ns - before.playback_drain_ns
+    );
+    assert_eq!(trial.control(), Progress::Applied);
+    trial.close(4);
+    assert_eq!(database.totals().claims, 0);
+    drop(database);
+    signal("closed");
+}

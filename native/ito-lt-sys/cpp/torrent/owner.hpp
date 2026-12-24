@@ -173,7 +173,7 @@ public:
         return observations_.post(*backend_);
     }
 
-    ito_lt_disk_stats disk_stats() const { return disk_.statistics(); }
+    ito_lt_disk_stats disk_stats() { return observations_.reads().snapshot(disk_.statistics()); }
     uint32_t poll(ito_lt_request& request, uint8_t* data) { return disk_.poll(request, data); }
     uint32_t complete(uint64_t ticket, uint32_t success, uint8_t const* data, uint32_t length)
     {

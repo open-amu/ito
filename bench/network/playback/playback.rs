@@ -42,8 +42,7 @@ impl Pattern {
     }
 }
 
-fn check(bytes: &[u8], offset: i64) {
-    assert_eq!(bytes.len(), CHUNK as usize);
+pub(super) fn check(bytes: &[u8], offset: i64) {
     for (i, byte) in bytes.iter().enumerate() {
         let pos = offset + i as i64;
         assert_eq!(

@@ -87,7 +87,10 @@ public:
         std::lock_guard lock(gate_);
         switch (request.kind) {
         case ITO_LT_WRITE: add(counts_.write_bytes, request.length); break;
-        case ITO_LT_READ: add(counts_.read_bytes, request.length); break;
+        case ITO_LT_READ:
+            add(counts_.read_requests);
+            add(counts_.read_bytes, request.length);
+            break;
         case ITO_LT_UPLOAD_READ: add(counts_.upload_bytes, request.length); break;
         }
     }

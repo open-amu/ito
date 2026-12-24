@@ -43,9 +43,24 @@ impl Trial {
     }
 
     pub(super) fn with_swarm(host: Host, magnet: String, swarm: LoopbackSwarm) -> Self {
-        let path = std::env::current_dir().expect("workspace");
+        Self::with_swarm_at(
+            host,
+            magnet,
+            swarm,
+            &std::env::current_dir().expect("workspace"),
+        )
+    }
+
+    // Separate bindings may be active concurrently. Never change process-wide
+    // working directories to choose a different managed root.
+    pub(super) fn with_swarm_at(
+        host: Host,
+        magnet: String,
+        swarm: LoopbackSwarm,
+        path: &std::path::Path,
+    ) -> Self {
         assert!(path.read_dir().expect("private directory").next().is_none());
-        let root = Root::register(&path, host.history.profile).expect("register");
+        let root = Root::register(path, host.history.profile).expect("register");
         let client = host.client(1);
         let receipt = host
             .files(&root)

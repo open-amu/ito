@@ -28,7 +28,7 @@ fn a_read_waits_for_hash_acceptance_and_returns_the_exact_short_final_piece() {
 
 #[test]
 fn v2_and_hybrid_reads_return_the_complete_logical_piece_with_verified_zero_padding() {
-    for format in [formats::Format::V2, formats::Format::Hybrid] {
+    for (format, sha1) in [(formats::Format::V2, 0), (formats::Format::Hybrid, 1)] {
         let t = formats::trial(format);
         let task = t.confirm(&[file(1)]);
         let read = request(&t, task.confirmed_selection().expect("choice"), 1, 0);
@@ -36,8 +36,16 @@ fn v2_and_hybrid_reads_return_the_complete_logical_piece_with_verified_zero_padd
             .submit_piece(&task, 0, formats::first_piece())
             .expect("two leaves");
         assert_eq!(t.settle().piece, PieceState::Idle);
+        let before = t.driver.disk_stats(t.binding).expect("enable counters");
+        assert_eq!(before.v2_leaf_hashes, 0);
         issue(&t, read);
         assert_eq!(receive(&t, read), formats::first_piece());
+        let after = t.driver.disk_stats(t.binding).expect("read counters");
+        assert_eq!(after.v1_hashes, sha1);
+        assert_eq!(after.v2_leaf_hashes, 2);
+        assert_eq!(after.v2_proof_hashes, 1);
+        assert_eq!(after.read_requests, 2);
+        assert_eq!(t.driver.disk_stats(t.binding), Ok(after));
         assert_eq!(t.snapshot(), task);
         t.driver.close().expect("retire");
     }
