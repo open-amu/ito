@@ -58,7 +58,10 @@ pub(super) fn measure(width: u32, port: u16, magnet: String) {
     let progress = trial.driver.pump(trial.binding).expect("network progress");
     assert!(!progress.needs_recheck && progress.checked);
     assert!((4 * u64::from(width)..=LENGTH).contains(&progress.network_bytes));
-    assert_eq!(after.upload_bytes, 0);
+    // The last pump can service uploads after the measured readbacks.
+    let final_stats = stats(&trial);
+    assert!(final_stats.inspections > after.inspections);
+    assert_eq!(final_stats.upload_bytes, 0);
     assert_eq!(trial.host.scheduler.playback_bytes(), Ok(0));
     signal("measured");
     println!("stream {} {held}", progress.network_bytes);
