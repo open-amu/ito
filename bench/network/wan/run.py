@@ -16,7 +16,11 @@ def add_parser(commands):
     parser.add_argument("--image", required=True, help="immutable Linux image ID, 64 lowercase hex digits")
     parser.add_argument("--revision", required=True, help="commit verified during the offline guest build")
     parser.add_argument("--scenario", choices=SCENARIOS, default="netem")
-    parser.add_argument("--piece-mib", type=int, choices=(1, 4), default=1)
+    length = parser.add_mutually_exclusive_group()
+    length.add_argument("--piece-mib", type=int, choices=(1, 4), default=1)
+    length.add_argument("--piece-kib", type=int, choices=(16,), help="B04 only")
+    parser.add_argument("--playback", nargs="?", const="v1", default="", choices=("v1", "v2", "hybrid"),
+                        help="B04 live playback from one source, instead of the B01 transfer window")
     parser.add_argument("--peers", type=int, choices=(1, 4), default=1)
     parser.add_argument("--series", required=True)
     parser.add_argument("--archive", type=Path)
@@ -27,7 +31,13 @@ def add_parser(commands):
 def command(args):
     tokens = ["./tools/check.sh", "baseline", "wan", "--image", args.image,
               "--revision", args.revision, "--scenario", args.scenario,
-              "--piece-mib", str(args.piece_mib), "--peers", str(args.peers), "--series", args.series]
+              "--peers", str(args.peers), "--series", args.series]
+    if args.playback:
+        tokens.extend(["--playback", args.playback])
+    if args.piece_kib:
+        tokens.extend(["--piece-kib", str(args.piece_kib)])
+    else:
+        tokens.extend(["--piece-mib", str(args.piece_mib)])
     if args.dedicated:
         tokens.append("--dedicated")
     if args.smoke:
@@ -43,8 +53,9 @@ def execute(args):
         require(args.archive.is_dir())
         require(not args.archive.resolve().is_relative_to(host.ROOT))
     image = docker.digest("sha256:" + args.image)
-    request = Request(args.revision, args.scenario, "managed", args.piece_mib * MIB,
-                      args.peers, args.smoke).validate()
+    width = args.piece_kib * 1024 if args.piece_kib else args.piece_mib * MIB
+    request = Request(args.revision, args.scenario, "managed", width,
+                      args.peers, args.smoke, args.playback).validate()
     with series.exclusive(host.SERIES):
         record = provenance.inspect(image, request.revision)
         state = host.Session(request, args.series, record, command(args), development=not args.dedicated)

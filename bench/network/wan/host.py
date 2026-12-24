@@ -16,6 +16,12 @@ def planned(request):
     """Cover setup, calibration and whole rounds repeated after invalidation."""
     # An unshaped full dataset might finish before 660 seconds. Restrict that
     # link to short diagnostics and the disabled-disk source calibration.
+    if request.playback:
+        # Fixed 64 MiB media at both ends, plus a second full copy of each
+        # for SQLite, staging and VM filesystem overhead.
+        one = 4 * request.length
+        maximum = 1 if request.smoke else stats.MAX_ROUNDS
+        return (maximum + 2) * 2 * one, one
     limit = request.link.forward_mbit
     require(limit > 0 or request.smoke)
     peak = limit * 125_000 if limit else request.length // request.seconds + 1
@@ -32,6 +38,8 @@ class Session:
         require(report.SAFE.fullmatch(name))
         self.request = request
         self.group = f"wan-{request.scenario}-{request.piece_bytes // MIB}m-{request.peers}"
+        if request.playback:
+            self.group = f"wan-play-{request.scenario}-{request.playback}-{request.piece_bytes}"
         device = preflight.machine(diagnostic=request.smoke)
         total, self.reserve = planned(request)
         prior, _, _ = series.previous(SERIES / "linux-vm" / name, device, record["tools"])

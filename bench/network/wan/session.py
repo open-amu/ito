@@ -60,6 +60,13 @@ def collect(clients, guard):
 
         return rounds.collect(paths, clients.measure, inspect, write, decide, initial=count)
 
+    if state.request.playback:
+        # Link calibration runs before every stream. B01-specific disabled
+        # disk controls would measure an unrelated data set and workload.
+        smoke = state.request.smoke
+        return run(state.group, ["bare", "managed"], lambda rows: summary.playback(rows, smoke),
+                   1 if smoke else stats.MIN_ROUNDS)
+
     # A failed control invalidates the entire calibration attempt.
     controls = run(state.group + "-link", clients.controls(), lambda groups: groups[0], 1)
 

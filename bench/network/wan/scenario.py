@@ -37,6 +37,7 @@ class Request(NamedTuple):
     piece_bytes: int
     peers: int
     smoke: bool
+    playback: str = ""
 
     def validate(self):
         require(re.fullmatch("[0-9a-f]{40}", self.revision))
@@ -44,7 +45,11 @@ class Request(NamedTuple):
         require(self.mode in ("bare", "managed", "ceiling", "restart"))
         require(type(self.peers) is int and self.peers in (1, 4))
         require(type(self.piece_bytes) is int)
-        if self.mode == "restart":
+        require(self.playback in ("", "v1", "v2", "hybrid"))
+        if self.playback:
+            require(self.mode in ("bare", "managed") and self.peers == 1)
+            require(self.scenario != "plain" and self.piece_bytes in (16384, MIB, 4 * MIB))
+        elif self.mode == "restart":
             require(self.scenario == "netem" and self.peers == 1 and self.piece_bytes == 16384)
         else:
             require(self.piece_bytes in (MIB, 4 * MIB))
@@ -56,6 +61,8 @@ class Request(NamedTuple):
 
     @property
     def length(self):
+        if self.playback:
+            return 64 * MIB
         # The disabled-disk receiver can exhaust 8 GiB even in ten seconds.
         if self.scenario == "plain" and self.mode == "ceiling":
             return 64 * GIB
@@ -72,10 +79,11 @@ class Request(NamedTuple):
     def arguments(self):
         self.validate()
         return [self.revision, self.scenario, self.mode, str(self.piece_bytes),
-                str(self.peers), str(int(self.smoke))]
+                str(self.peers), str(int(self.smoke)), self.playback or "off"]
 
 
 def parse(arguments):
-    revision, scenario, mode, piece, peers, smoke = arguments
-    require(smoke in ("0", "1"))
-    return Request(revision, scenario, mode, int(piece), int(peers), smoke == "1").validate()
+    revision, scenario, mode, piece, peers, smoke, playback = arguments
+    require(smoke in ("0", "1") and playback)
+    return Request(revision, scenario, mode, int(piece), int(peers), smoke == "1",
+                   "" if playback == "off" else playback).validate()

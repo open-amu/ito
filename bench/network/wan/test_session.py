@@ -32,7 +32,7 @@ def build():
                 packages=[dict(name="ito", version="1.0", license="Apache-2.0")])
 
 
-def participant(image, revision, scenario, mode, width, peers, smoke, **kwargs):
+def participant(image, revision, scenario, mode, width, peers, smoke, playback="", **kwargs):
     return dict(binary_digest=provenance.binary_digests(build()), smoke=int(smoke),
                 goodput_bytes_per_second=100 if mode == "ceiling" else 70, accepted_bytes=GIB, cpu_ns=10**9,
                 source_cpu_ns=10**9, disk_writes=2*GIB, logical_writes=GIB, peak_rss_bytes=MIB)

@@ -19,7 +19,8 @@ from bench.network.wan.linux import Window
 from bench.network.wan.scenario import MIB, parse, require
 from bench.network.wan.setup import REVERSE_PROBE
 from bench.network.wan.validation import derive, link
-from bench.network.wan.bundle import verify
+from bench.network.wan.bundle import PROGRAMS, verify
+from bench.network.wan.playback import sample as playback_sample
 from wan_calibration import latencies, loss, throughput
 from wan_evidence import collect
 from wan_isolation import ADDRESS, verify_target
@@ -91,10 +92,13 @@ def main(request, seed):
                   seed=seed, delay_us=request.link.delay_ms * 1000,
                   jitter_us=request.link.jitter_ms * 1000,
                   binary_digest=[list(bytes.fromhex(inventory[name]))
-                                 for name in ("probe_throughput", "network_throughput", "libtorrent_peer")])
+                                 for name in PROGRAMS])
     result.update(calibration(request))
     link(result, request)
-    result.update(restart() if request.mode == "restart" else throughput_sample(request))
+    if request.playback:
+        result.update(playback_sample(ROOT, request, configure))
+    else:
+        result.update(restart() if request.mode == "restart" else throughput_sample(request))
     verify_target()
     derive(result, request)
     print(json.dumps(result, separators=(",", ":")))

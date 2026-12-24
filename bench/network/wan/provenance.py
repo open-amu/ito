@@ -31,6 +31,7 @@ def validate(build, revision):
     require(build["commit"] == revision and re.fullmatch("[a-f0-9]{40}", revision))
     require(build["tools"].keys() == {"rustc", "cargo", "gcc", "cmake", "iproute2"})
     require(all(build.values()) and build["cmake"].get("CMAKE_BUILD_TYPE") == "Release")
+    require(build["programs"].keys() == set(bundle.PROGRAMS))
     redaction.inventory(build)
     return build
 
@@ -43,6 +44,7 @@ def inventory(root, revision, cache, programs):
     tools["iproute2"] = ip[1]
     config = manifest.settings(cache.read_text(), required=manifest.LINUX_CONFIG)
     roles = {"probe_throughput": "peer", "network_throughput": "benchmark",
+             "probe_playback": "peer", "network_playback": "benchmark",
              "libtorrent_peer": "managed_peer"}
     entries = {key: product(path, roles[key]) for key, path in programs.items()}
     build = dict(commit=revision, clean=True, profile="release", features=["native"],

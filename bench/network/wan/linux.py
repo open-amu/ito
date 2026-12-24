@@ -22,20 +22,29 @@ class Window:
         self.peak = 0
         self.total = self.exiting = 0
 
+    def identify(self, pid):
+        children = Path(f"/proc/self/task/{os.getpid()}/children").read_text()
+        self.sources = set(map(int, children.split())) - {pid}
+        require(len(self.sources) == self.request.peers)
+
+    def snapshot(self, pid):
+        data = (Path("/proc") / str(pid) / "io").read_text()
+        io = dict(row.split(": ") for row in data.splitlines())
+        # wchar counts logical write syscalls, including pipes. Do not
+        # interpret it as device traffic or combine with macOS results.
+        self.points.append((cpu(pid), sum(cpu(source) for source in self.sources),
+                            int(io["wchar"]), int(io["write_bytes"])))
+
+    def exiting_cpu(self, pid):
+        self.exiting = cpu(pid)
+
     def observe(self, pid, second):
         if second == -1:
-            children = Path(f"/proc/self/task/{os.getpid()}/children").read_text()
-            self.sources = set(map(int, children.split())) - {pid}
-            require(len(self.sources) == self.request.peers)
+            self.identify(pid)
         if second == -2:
-            self.exiting = cpu(pid)
+            self.exiting_cpu(pid)
         if second in (self.request.warmup, self.request.seconds):
-            data = (Path("/proc") / str(pid) / "io").read_text()
-            io = dict(row.split(": ") for row in data.splitlines())
-            # wchar counts logical write syscalls, including pipes. Do not
-            # interpret it as device traffic or combine with macOS results.
-            self.points.append((cpu(pid), sum(cpu(source) for source in self.sources),
-                                int(io["wchar"]), int(io["write_bytes"])))
+            self.snapshot(pid)
         return True
 
     def reap(self, child, role):

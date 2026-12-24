@@ -80,6 +80,7 @@ pub(super) fn measure(
     width: u32,
     rounds: u32,
     samples: &mut Vec<Ticket>,
+    mut stream: Option<&mut super::stream::Stream>,
 ) -> u128 {
     let fence = Fence {
         driver: &trial.driver,
@@ -91,8 +92,11 @@ pub(super) fn measure(
     for cycle in 0..rounds {
         let base = (cycle as usize * 7 % (LENGTH as usize / width - 4)) * width;
         let mut reads = group(trial, task, &fence);
-        let reader = reads.open(file()).expect("first reader");
+        let mut reader = reads.open(file()).expect("first reader");
         for (pattern, offset) in [(0, base), (1, base + 3 * width)] {
+            if let Some(live) = stream.as_deref_mut() {
+                live.prepare(trial, &mut reads, &mut reader, &[(offset / width) as u32]);
+            }
             let mut sample = Ticket::new(pattern, offset, BLOCK, Instant::now());
             let ticket = reads
                 .seek(reader, offset as i64, BLOCK as i64, deadline())
@@ -100,8 +104,14 @@ pub(super) fn measure(
             while !sample.consume(&mut reads, ticket, 0, BLOCK) {}
             samples.push(sample);
         }
+        if let Some(live) = stream.as_deref_mut() {
+            live.prepare(trial, &mut reads, &mut reader, &[1, 2]);
+        }
         dual(&mut reads, reader, base + width, base + 2 * width, samples);
 
+        if let Some(live) = stream.as_deref_mut() {
+            live.prepare(trial, &mut reads, &mut reader, &[]);
+        }
         fence.submitted.set(false);
         fence.withheld.set(true);
         let old = reads

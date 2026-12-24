@@ -42,16 +42,19 @@ def artifacts():
         messages = [json.loads(line) for line in report.splitlines()]
         binary, build = contract_artifacts(messages, name, kind=kind)
         if kind == "bench":
-            run("cmake", "--build", str(build), "--target", "probe_throughput",
+            run("cmake", "--build", str(build), "--target", name.replace("network_", "probe_"),
                 "--parallel", os.environ["CARGO_BUILD_JOBS"])
         audit(build, "", messages)
         return binary, build
 
     bench, build = build_target("bench", "network_throughput")
+    playback, comparison = build_target("bench", "network_playback")
     peer, other = build_target("test", "libtorrent_peer", "--release")
-    require(other == build)
+    require(other == comparison == build)
     source = (build / "probe/throughput/probe_throughput").resolve(strict=True)
-    programs = dict(probe_throughput=source, network_throughput=bench, libtorrent_peer=peer)
+    reference = (build / "probe/playback/probe_playback").resolve(strict=True)
+    programs = dict(probe_throughput=source, network_throughput=bench, libtorrent_peer=peer,
+                    probe_playback=reference, network_playback=playback)
     return programs, build / "CMakeCache.txt"
 
 

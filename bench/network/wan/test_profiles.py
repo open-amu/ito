@@ -9,7 +9,7 @@ from unittest.mock import patch
 sys.path.insert(0, str(Path(__file__).resolve().parents[3]))
 
 from bench.network.throughput.channel import COUNTERS
-from bench.network.wan import check, validation
+from bench.network.wan import bundle, check, validation
 from bench.network.wan.scenario import GIB, MIB, Request, SCENARIOS, parse
 
 IMAGE = "sha256:" + "ba" * 32
@@ -24,7 +24,7 @@ def scenario(name="netem", mode="managed", smoke=True):
 def reply(request):
     profile = request.link
     evidence = dict(vm=1, smoke=int(request.smoke), kernel=[6, 1, 0],
-                    binary_digest=[[1] * 32 for _ in range(3)], seed=0,
+                    binary_digest=[[1] * 32 for _ in bundle.PROGRAMS], seed=0,
                     rtt_us=[2000 * profile.delay_ms] * 32, rate_kbps=profile.forward_mbit * 1000,
                     reverse_rate_kbps=2000 if request.scenario == "asymmetric" else 0,
                     delay_us=profile.delay_ms * 1000, jitter_us=profile.jitter_ms * 1000,

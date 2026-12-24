@@ -5,7 +5,7 @@ import tempfile
 import unittest
 
 from bench.network.playback.baseline import FIELDS, trial
-from bench.network.playback.evidence import collect, record
+from bench.network.playback.evidence import collect, record, stream_record
 from bench.network.playback.layout import LENGTH, META, MIB, source, verify
 
 
@@ -28,6 +28,16 @@ class PlaybackBaseline(unittest.TestCase):
                             "source 1 " + topic + "&tr=bad", "source 1 " + topic[:-1]):
                 with self.subTest(invalid=invalid), self.assertRaises(ValueError):
                     source(invalid, protocol)
+
+    def test_live_stream_requires_a_missing_first_piece_but_keeps_later_prefetch(self):
+        for width in (16384, MIB, 4 * MIB):
+            for bound in (4 * width, LENGTH):
+                for mask in range(0, 16, 2):
+                    self.assertEqual(stream_record(f"stream {bound} {mask}", width), (bound, mask))
+            for value in (f"{4 * width - 1} 0", f"{LENGTH + 1} 0", f"{LENGTH} 1",
+                          f"{LENGTH} 16", f"{LENGTH} 0 hidden"):
+                with self.assertRaises(ValueError):
+                    stream_record("stream " + value, width)
 
     def test_all_nine_torrent_layouts_have_independent_digests(self):
         self.assertEqual(len(set(META.values())), 9)

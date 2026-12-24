@@ -8,11 +8,14 @@ import stat
 from .scenario import GIB, MIB, require
 from ..throughput.fixtures import digest
 
-PROGRAMS = ("probe_throughput", "network_throughput", "libtorrent_peer")
+PROGRAMS = ("probe_throughput", "network_throughput", "libtorrent_peer",
+            "probe_playback", "network_playback")
 MODULES = {
     "tools/native": ("sources", "wan_isolation", "wan_calibration", "wan_evidence"),
+    "bench/network": ("child",),
+    "bench/network/playback": ("evidence", "layout"),
     "bench/network/throughput": ("channel", "fixtures", "timeline", "window"),
-    "bench/network/wan": ("bundle", "guest", "linux", "scenario", "setup", "validation"),
+    "bench/network/wan": ("bundle", "guest", "linux", "playback", "scenario", "setup", "validation"),
 }
 SCRIPTS = {f"{directory}/{item}.py" for directory, modules in MODULES.items() for item in modules}
 FIXTURES = [(width * MIB, length * GIB) for width in (1, 4) for length in (8, 64)]

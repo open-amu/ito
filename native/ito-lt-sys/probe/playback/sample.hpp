@@ -26,5 +26,6 @@ inline char expected(int offset)
 std::shared_ptr<lt::torrent_info> fixture(int width, std::string_view protocol);
 void signal(std::string_view stage);
 void inspect(lt::alert const* event);
-void measure(lt::session&, lt::torrent_handle const&, int width, int rounds);
+class Stream;
+void measure(lt::session&, lt::torrent_handle const&, int width, int rounds, Stream* = nullptr);
 }

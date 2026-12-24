@@ -16,9 +16,9 @@ def unique(items):
     return values
 
 
-def execute(image, revision, scenario, mode, piece_bytes, peers, smoke=False):
+def execute(image, revision, scenario, mode, piece_bytes, peers, smoke=False, playback=""):
     """Full windows are 60 + 600 s. Diagnostics carry smoke=1 and cannot be promoted."""
-    request = Request(revision, scenario, mode, piece_bytes, peers, smoke).validate()
+    request = Request(revision, scenario, mode, piece_bytes, peers, smoke, playback).validate()
     docker.digest(image)
     raw = docker.capture(image, request)
     try:

@@ -1,6 +1,6 @@
 """Only paired shaped windows enter WAN comparisons. No speed threshold applies."""
 
-from bench.baseline import aggregates
+from bench.baseline import aggregates, stats
 from bench.baseline.assessment import SUMMARY
 from bench.baseline.session import CHECK_FIELDS as CHECKS
 
@@ -13,6 +13,8 @@ FIELDS = check.FIELDS | SUMMARY | {
     "round", "sequence", "observations", "bare", "managed", "plain", "ceiling", "restart",
     "source_cpu_per_gib", "logical_amplification", "network_fraction",
     "plain_bytes_per_second", "ceiling_bytes_per_second",
+    "percentiles", "p50", "p95", "p95_ratios", "prefetched_seeks", "starts", "seeks",
+    "tickets", "tails", "completed", "cancelled", "offered",
 }
 
 
@@ -57,3 +59,35 @@ def summarize(groups, controls, smoke):
     elif any(result["decision"] == "extend" for result in comparisons.values()):
         decision = "extend"
     return dict(result, baseline=comparisons, network_fraction=native / ceiling, decision=decision)
+
+
+def playback(groups, smoke):
+    """Each pair starts two fresh transfers. Pool raw ticket latencies for p95,
+    and keep paired ratios of individual trials separate from pooled ranks.
+    """
+    paths = {"bare": {}, "managed": {}}
+    ranks = {}
+    for pair in groups:
+        require(pair.keys() == paths.keys())
+        for name, point in pair.items():
+            require(point["smoke"] == int(smoke))
+            for key in ("first_ns", "seek_ns", "stall_ns", "peak_rss_bytes"):
+                paths[name].setdefault(key, []).append(point[key])
+    for name in paths:
+        rows = [pair[name] for pair in groups]
+        ranks[name] = {
+            key: stats.latency(v for row in rows for v in row[key + "_ns"])
+            for key in ("starts", "seeks", "tickets", "tails")
+        }
+        ranks[name].update(prefetched_seeks=sum(bool(row["held_mask"] & 8) for row in rows),
+                           completed=5 * len(rows), cancelled=len(rows), offered=6 * len(rows))
+    result = dict(paths=aggregates.distributions(paths), samples=len(groups), percentiles=ranks)
+    if smoke:
+        require(len(groups) == 1)
+        return dict(result, decision="diagnostic")
+    ratios = {key: ranks["managed"][key]["p95"] / ranks["bare"][key]["p95"]
+              for key in ("starts", "seeks", "tickets", "tails")}
+    baseline = {key: aggregates.compare(paths, "bare", "managed", key, "wan")
+                for key in paths["bare"]}
+    extend = any(value["decision"] == "extend" for value in baseline.values())
+    return dict(result, p95_ratios=ratios, baseline=baseline, decision="extend" if extend else "observed")

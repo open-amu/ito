@@ -1,6 +1,6 @@
 // Mirror the live reader sequence with libtorrent's own deadlines and
 // read_piece. A cancelled alert has no request ID, so drain it before reuse.
-#include "sample.hpp"
+#include "stream.hpp"
 #include <libtorrent/alert_types.hpp>
 #include <libtorrent/session.hpp>
 #include <iostream>
@@ -17,18 +17,21 @@ struct Ticket {
     int64_t delay = 0;
 };
 
-void issue(lt::torrent_handle const& handle, lt::piece_index_t piece)
+void issue(lt::torrent_handle const& handle, lt::piece_index_t piece, Stream* stream = nullptr)
 {
-    require(handle.have_piece(piece));
+    bool const local = handle.have_piece(piece);
+    require(local || stream);
     handle.set_piece_deadline(piece, 20000);
-    handle.read_piece(piece);
+    if (local) handle.read_piece(piece);
+    else stream->wait(piece);
 }
 
 void collect(lt::session& session, lt::torrent_handle const& handle,
-             int width, Ticket& first, Ticket* second = nullptr)
+             int width, Ticket& first, Ticket* second = nullptr, Stream* stream = nullptr)
 {
     while (!first.delay || (second && !second->delay)) {
         require(Clock::now() < first.start + 20s);
+        if (stream) stream->advance(handle);
         std::vector<lt::alert*> alerts;
         session.pop_alerts(&alerts);
         for (auto const* event : alerts) {
@@ -50,7 +53,7 @@ void collect(lt::session& session, lt::torrent_handle const& handle,
 }
 }
 
-void measure(lt::session& session, lt::torrent_handle const& handle, int width, int rounds)
+void measure(lt::session& session, lt::torrent_handle const& handle, int width, int rounds, Stream* stream)
 {
     std::vector<Ticket> results;
     results.reserve(5 * rounds);
@@ -59,16 +62,21 @@ void measure(lt::session& session, lt::torrent_handle const& handle, int width, 
         int const anchor = cycle * 7 % (length / width - 4);
         for (int pattern : {0, 1}) {
             int const piece = anchor + 3 * pattern;
+            if (stream) stream->observe(handle, piece);
             Ticket ticket{pattern, piece * width, Clock::now()};
-            issue(handle, lt::piece_index_t{piece});
-            collect(session, handle, width, ticket);
+            issue(handle, lt::piece_index_t{piece}, stream);
+            collect(session, handle, width, ticket, nullptr, stream);
             results.push_back(ticket);
+        }
+        if (stream) {
+            stream->observe(handle, anchor + 1);
+            stream->observe(handle, anchor + 2);
         }
         Ticket first{2, (anchor + 1) * width, Clock::now()};
         Ticket second{3, (anchor + 2) * width, first.start};
-        issue(handle, lt::piece_index_t{anchor + 1});
-        issue(handle, lt::piece_index_t{anchor + 2});
-        collect(session, handle, width, first, &second);
+        issue(handle, lt::piece_index_t{anchor + 1}, stream);
+        issue(handle, lt::piece_index_t{anchor + 2}, stream);
+        collect(session, handle, width, first, &second, stream);
         results.push_back(first);
         results.push_back(second);
 
@@ -84,6 +92,7 @@ void measure(lt::session& session, lt::torrent_handle const& handle, int width, 
     }
     auto const elapsed = std::chrono::duration_cast<std::chrono::nanoseconds>(Clock::now() - measured);
     signal("measured");
+    if (stream) stream->report(handle, width);
     for (auto const& result : results)
         std::cout << "ticket " << result.pattern << " " << result.delay << " "
                   << result.delay << " " << result.delay << " " << block << "\n";

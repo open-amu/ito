@@ -2,6 +2,8 @@
 
 import statistics
 
+from . import playback
+from .bundle import PROGRAMS
 from .scenario import require
 from ..throughput.channel import COUNTERS
 
@@ -15,7 +17,7 @@ POINT = {"second", "elapsed_ns", "accepted_bytes", "write_lag_bytes", "upload_by
          "connected", "sample_ns"}
 FAULT = {"first_piece": 16384, "recheck": 65536, "upload": 262144, "download": 196608, "revoke": 0}
 RESTART = {phase + suffix for phase in FAULT for suffix in ("_bytes", "_us")}
-FIELDS = LINK | DOWNLOAD | SUMMARY | POINT | RESTART | set(COUNTERS) | {"batches"}
+FIELDS = LINK | playback.FIELDS | DOWNLOAD | SUMMARY | POINT | RESTART | set(COUNTERS) | {"batches"}
 
 
 def numeric(value):
@@ -30,7 +32,7 @@ def link(data, request):
     require(data["vm"] == 1 and data["smoke"] == int(request.smoke))
     require(data["seed"] in (0, 104729))
     array(data["kernel"], 3)
-    require(len(data["binary_digest"]) == 3)
+    require(len(data["binary_digest"]) == len(PROGRAMS))
     for digest in data["binary_digest"]:
         array(digest, 32)
         require(max(digest) < 256)
@@ -58,6 +60,10 @@ def link(data, request):
 def derive(data, request):
     """The VM records differences, not a pass/fail threshold."""
     require(isinstance(data, dict))
+    if request.playback:
+        require(all(numeric(data[key]) for key in LINK - {"kernel", "binary_digest", "rtt_us"}))
+        link(data, request)
+        return playback.validate(data, request, LINK, numeric, array)
     restart = request.mode == "restart"
     require(set(data) == LINK | (RESTART if restart else DOWNLOAD))
     arrays = {"kernel", "binary_digest", "rtt_us", "timeline"}

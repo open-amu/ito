@@ -19,6 +19,17 @@ def record(line, tag, count):
     return list(map(int, fields[1:]))
 
 
+def stream_record(line, width):
+    """The first four requested pieces are 0, 3, 1 and 2. A cached start
+    invalidates a live trial. Prefetch on subsequent reads is evidence.
+    """
+    received, held = record(line, "stream", 2)
+    if (width not in (16384, MIB, 4 * MIB) or not 4 * width <= received <= LENGTH
+            or held >= 16 or held & 1):
+        raise ValueError("invalid live inventory")
+    return received, held
+
+
 def playback_counts(counts, protocol, width, window, rounds):
     v1, leaves, proofs = (counts[name] for name in COUNTERS[4:7])
     if not counts["release_ns"] or not counts["read_requests"]:

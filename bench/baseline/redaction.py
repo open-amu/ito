@@ -33,7 +33,11 @@ def device(data):
 def inventory(build):
     linux = build["tools"].keys() == {"rustc", "cargo", "gcc", "cmake", "iproute2"}
     if linux:
-        if build["programs"].keys() != {"probe_throughput", "network_throughput", "libtorrent_peer"}:
+        # Existing B01-only archives remain readable. New guest images also
+        # pin both live playback participants as an indivisible pair.
+        download = {"probe_throughput", "network_throughput", "libtorrent_peer"}
+        playback = {"probe_playback", "network_playback"}
+        if build["programs"].keys() not in (download, download | playback):
             raise ValueError("unexpected WAN suite")
     elif build["tools"].keys() != {"rustc", "cargo", "clang", "cmake", "xcode"}:
         raise ValueError("unexpected toolchain")

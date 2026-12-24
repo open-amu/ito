@@ -1,8 +1,9 @@
-//! Compare local reads only once every selected piece is held. Keep the
-//! process parked on both sides of the interval for independent CPU samples.
+//! Keep both ends of each measured interval observable. Local trials wait
+//! for full verification, while WAN trials start before the first piece.
 
 mod latency;
 mod sequential;
+mod stream;
 mod tickets;
 
 use super::{
@@ -25,12 +26,16 @@ fn signal(stage: &str) {
     assert_eq!(command, "go\n");
 }
 
-fn download(trial: &Trial, task: &Task) {
+fn grant(trial: &Trial, task: &Task) {
     trial.driver.start_transfer(task).expect("transfer");
     let status = trial.driver.swarm(trial.binding).expect("encrypted swarm");
     assert_eq!(status.encrypted_peers, 1);
     assert_eq!((status.download_limit, status.upload_limit), (DOWN, UP));
     assert!(!status.upload_enabled);
+}
+
+fn download(trial: &Trial, task: &Task) {
+    grant(trial, task);
     poll("download", || {
         let sample = trial.driver.pump(trial.binding).expect("progress");
         assert!(!sample.needs_recheck && sample.network_bytes <= LENGTH);
@@ -84,6 +89,10 @@ pub(super) fn run(mut args: impl Iterator<Item = String>) {
     let port = args.next().expect("source").parse().expect("port");
     let magnet = args.next().expect("topic");
     let mode = args.next().expect("pattern");
+    if mode == "stream" {
+        assert!(args.next().is_none());
+        return stream::measure(width, port, magnet);
+    }
     let chunk = args.next().expect("chunk").parse().expect("bytes");
     let rounds = args.next().expect("rounds").parse().expect("count");
     assert!(args.next().is_none());
@@ -99,7 +108,9 @@ pub(super) fn run(mut args: impl Iterator<Item = String>) {
     let mut samples = Vec::<Ticket>::new();
     let start = Instant::now();
     let release = match work {
-        Work::Latency(rounds) => latency::measure(&trial, &selected, width, rounds, &mut samples),
+        Work::Latency(rounds) => {
+            latency::measure(&trial, &selected, width, rounds, &mut samples, None)
+        }
         Work::Sequential { chunk, window } => {
             sequential::measure(&trial, &selected, chunk, window, &mut samples)
         }
@@ -112,6 +123,15 @@ pub(super) fn run(mut args: impl Iterator<Item = String>) {
     );
     assert_eq!(trial.host.scheduler.playback_bytes(), Ok(0));
     signal("measured");
+    report(samples, elapsed, release, before, after);
+    assert_eq!(trial.control(), Progress::Applied);
+    trial.close(4);
+    assert_eq!(database.totals().claims, 0);
+    drop(database);
+    signal("closed");
+}
+
+fn report(samples: Vec<Ticket>, elapsed: u128, release: u128, before: DiskStats, after: DiskStats) {
     for sample in samples {
         sample.report();
     }
@@ -125,9 +145,4 @@ pub(super) fn run(mut args: impl Iterator<Item = String>) {
         after.playback_drains - before.playback_drains,
         after.playback_drain_ns - before.playback_drain_ns
     );
-    assert_eq!(trial.control(), Progress::Applied);
-    trial.close(4);
-    assert_eq!(database.totals().claims, 0);
-    drop(database);
-    signal("closed");
 }
