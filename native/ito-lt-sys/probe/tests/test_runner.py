@@ -20,16 +20,19 @@ import run
 
 
 class RunnerTests(unittest.TestCase):
-    def install_peer(self, directory: Path) -> Path:
-        # Use the production launch path even when source permissions are read-only.
-        peer = directory / "probe peer"
+    def install_peer(self) -> Path:
+        # CTest runs from the executable build tree. The fixture data in
+        # TMPDIR may be on a deliberately noexec test mount.
+        binaries = tempfile.TemporaryDirectory(dir=Path.cwd())
+        self.addCleanup(binaries.cleanup)
+        peer = Path(binaries.name) / "probe peer"
         peer.write_bytes((HERE / "peer.py").read_bytes())
         peer.chmod(0o700)
         return peer
 
     def invoke(self, scenario: str, kind: str = "hybrid") -> subprocess.CompletedProcess:
         with tempfile.TemporaryDirectory() as tmp:
-            peer = self.install_peer(Path(tmp))
+            peer = self.install_peer()
             return subprocess.run(
                 [sys.executable, "-B", str(HERE.parent / "run.py"), peer, peer, kind],
                 env={**os.environ, "ITO_PROBE_TEST_FAULT": scenario}, cwd=tmp,
@@ -60,7 +63,7 @@ class RunnerTests(unittest.TestCase):
             work = root / "managed_restart"
             torrent = root / "seed.torrent"
             torrent.write_bytes(b"fixture")
-            peer = self.install_peer(root)
+            peer = self.install_peer()
             killed = []
             stop = subprocess.Popen.kill
             pin = run.pin

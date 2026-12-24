@@ -76,7 +76,7 @@ jobs:
           sudo -n apt-get update -qq
           sudo -n apt-get install -y --no-install-recommends xfsprogs e2fsprogs btrfs-progs util-linux
           cargo build --locked --manifest-path tests/Cargo.toml --bin remount_probe
-          ./tools/ci/remount.sh tests/target/debug/remount_probe
+          ./tools/ci/remount.sh tests/target/debug/remount_probe core
 
   native:
     name: Native (Linux, ${{ matrix.mode }})
@@ -106,6 +106,13 @@ jobs:
             address|undefined) ./tools/check.sh native --sanitizer "$MODE" ;;
             *) exit 2 ;;
           esac
+      - name: Replay native contracts on XFS, ext4 and Btrfs
+        if: matrix.mode == 'debug'
+        run: |
+          sudo -n apt-get update -qq
+          sudo -n apt-get install -y --no-install-recommends xfsprogs e2fsprogs btrfs-progs util-linux
+          cargo build --locked --manifest-path tests/Cargo.toml --bin remount_probe
+          ./tools/ci/remount.sh tests/target/debug/remount_probe native
       - name: Verify tracker contracts with no external route and calibrated netem
         if: matrix.mode == 'debug' || matrix.mode == 'release'
         id: wan

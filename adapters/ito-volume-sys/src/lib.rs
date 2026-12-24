@@ -49,7 +49,8 @@ impl VolumeId {
 
 /// Query a borrowed directory synchronously. Reject registration if the
 /// filesystem cannot report a persistent identity. Never substitute a
-/// mount number or a device-derived statfs identifier.
+/// mount number or a device-derived statfs identifier. On macOS require
+/// local APFS or journaled HFS+ with ownership enabled before sealing a root.
 pub fn volume_id(file: &File) -> io::Result<VolumeId> {
     if !file.metadata()?.is_dir() {
         return Err(io::ErrorKind::NotADirectory.into());

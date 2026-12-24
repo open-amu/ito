@@ -5,6 +5,10 @@ set -eu
 script=$(python3 -I -c 'import pathlib, sys; print(pathlib.Path(sys.argv[1]).resolve().as_posix())' "$0")
 cd "$(dirname "$script")/.."
 
+if [ "${1-}" = baseline ]; then
+    shift
+    exec python3 -B -m bench.baseline.run "$@"
+fi
 if [ "${1-}" = native ]; then
     shift
     exec python3 -B tools/native/check.py "$@"
@@ -20,6 +24,7 @@ fi
 if [ "$#" -ne 0 ]; then
     echo 'usage: ./tools/check.sh [native [--release] [--sanitizer address|undefined]]' >&2
     echo '       ./tools/check.sh network {discovery [--sanitizer address|undefined],capacity,contention,playback [--rounds 1..100],throughput [--source-quota uncapped|upload-only|bidirectional]}' >&2
+    echo '       ./tools/check.sh baseline files [--images-only]' >&2
     echo '       ./tools/check.sh platform TARGET [--exercise]' >&2
     echo '       ./tools/check.sh network wan [--release] [--unshaped]' >&2
     exit 2

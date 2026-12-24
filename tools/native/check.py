@@ -101,7 +101,13 @@ def prepare(release: bool, sanitizer: str) -> str:
     return host
 
 
-def check(release: bool, sanitizer: str) -> None:
+def rust_suites(options, driver, contracts, mounted_data):
+    """The normal pass runs doctests. Replay only compiled targets on a noexec mount."""
+    selection = ["--lib", "--tests"] if mounted_data else []
+    return [*options, *selection], [*driver, *selection], contracts
+
+
+def check(release: bool, sanitizer: str, *, mounted_data=False) -> None:
     host = prepare(release, sanitizer)
     common = ["--locked", "--offline", "--target", host, "--no-default-features",
               "--features", "native"]
@@ -150,7 +156,7 @@ def check(release: bool, sanitizer: str) -> None:
     run(*audit, "--managed-peer", str(peer))
     os.environ["ITO_LT_SEED"] = str((build / "probe/probe_seed").resolve(strict=True))
     os.environ["ITO_LT_ADDRESS"] = str((build / "probe/probe_address").resolve(strict=True))
-    for suite in (options, driver, contracts):
+    for suite in rust_suites(options, driver, contracts, mounted_data):
         run("cargo", "test", *suite)
         ignored = capture("cargo", "test", *suite, "--", "--ignored", "--list")
         require(not any(line.endswith(": test") for line in ignored.splitlines()),
@@ -161,8 +167,10 @@ if __name__ == "__main__":
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("--release", action="store_true")
     parser.add_argument("--sanitizer", choices=["address", "undefined"], default="")
+    parser.add_argument("--mounted-data", action="store_true",
+                        help="replay compiled suites with a noexec data directory")
     args = parser.parse_args()
     try:
-        check(args.release, args.sanitizer)
+        check(args.release, args.sanitizer, mounted_data=args.mounted_data)
     except (OSError, ValueError, subprocess.CalledProcessError) as error:
         sys.exit(f"FAIL: {error}")

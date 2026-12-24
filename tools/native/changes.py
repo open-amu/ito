@@ -14,7 +14,7 @@ def affects_native(path: str) -> bool:
                         "tests/faults/checkpoint.rs"}
             or source.name in {"Cargo.toml", "Cargo.lock", "rust-toolchain.toml",
                                ".gitmodules", ".gitattributes"}
-            or path.startswith("tools/native/") or path == "tools/check.sh")
+            or path.startswith("tools/native/") or path in {"tools/check.sh", "tools/ci/remount.sh"})
 
 
 def affects_platform(path: str) -> bool:

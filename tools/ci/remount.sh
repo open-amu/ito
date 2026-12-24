@@ -3,11 +3,15 @@
 # the caller and keeps its original manifest outside the mounted volume.
 set -eu
 
-if [ "$#" -ne 1 ] || [ ! -f "$1" ] || [ ! -x "$1" ]; then
-    echo "Usage: $0 /path/to/remount_probe" >&2
+if [ "$#" -ne 2 ] || [ ! -f "$1" ] || [ ! -x "$1" ]; then
+    echo "Usage: $0 /path/to/remount_probe core|native" >&2
     exit 2
 fi
 probe=$1
+case "$2" in
+    core|native) lane=$2 ;;
+    *) exit 2 ;;
+esac
 owner=$(id -u)
 group=$(id -g)
 
@@ -69,7 +73,7 @@ mkdir "$volume"
 for fs in xfs ext4 btrfs; do
     image=$work/$fs.img
     manifest=$work/$fs.manifest
-    truncate -s 512M "$image"
+    truncate -s 2G "$image"
     case "$fs" in
         xfs) mkfs.xfs -q "$image" ;;
         ext4) mkfs.ext4 -q -F "$image" ;;
@@ -101,6 +105,17 @@ for fs in xfs ext4 btrfs; do
         exit 1
     fi
     "$probe" again "$root" "$manifest" "$uuid"
+    # Use a private sibling, never the sealed tree that is compared below.
+    # Run compiled tests here without writing executables to the noexec mount.
+    scratch=$volume/contracts
+    admin install -d -m 0700 -o "$owner" -g "$group" "$scratch"
+    if [ "$lane" = core ]; then
+        TMPDIR="$scratch" cargo test --locked --workspace --lib --tests
+        TMPDIR="$scratch" cargo test --locked --workspace --manifest-path tests/Cargo.toml --lib --tests
+    else
+        TMPDIR="$scratch" ./tools/check.sh native --mounted-data
+    fi
+
     if [ "$fs" = btrfs ]; then
         # A snapshot copies tokens, object numbers and the filesystem UUID,
         # but it must never inherit the registered subvolume's authority.

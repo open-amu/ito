@@ -21,6 +21,7 @@ impl Reply {
 }
 
 pub(super) fn uuid(file: &File) -> io::Result<[u8; 16]> {
+    require_ownership(file)?;
     let mut request = libc::attrlist {
         bitmapcount: libc::ATTR_BIT_MAP_COUNT,
         reserved: 0,
@@ -54,4 +55,33 @@ pub(super) fn uuid(file: &File) -> io::Result<[u8; 16]> {
         return Err(io::Error::last_os_error());
     }
     reply.decode()
+}
+
+// FAT drivers can synthesize both a UUID and AppleDouble xattrs.
+// Neither proves that the mounted volume enforces private ownership.
+fn check_mount(name: &[u8], flags: u32) -> io::Result<()> {
+    let local = flags & libc::MNT_LOCAL as u32 != 0;
+    let owners = flags & libc::MNT_IGNORE_OWNERSHIP as u32 == 0;
+    let supported = name == b"apfs" || (name == b"hfs" && flags & libc::MNT_JOURNALED as u32 != 0);
+    if !local || !owners || !supported {
+        return Err(io::ErrorKind::Unsupported.into());
+    }
+    Ok(())
+}
+
+fn require_ownership(file: &File) -> io::Result<()> {
+    let mut output = std::mem::MaybeUninit::<libc::statfs>::uninit();
+    // SAFETY: The directory descriptor stays live. fstatfs initializes one
+    // caller-owned statfs on success without keeping a pointer to it.
+    #[expect(unsafe_code, reason = "Darwin mount flags require fstatfs")]
+    let mount = unsafe {
+        if libc::fstatfs(file.as_raw_fd(), output.as_mut_ptr()) != 0 {
+            return Err(io::Error::last_os_error());
+        }
+        output.assume_init()
+    };
+    let name = mount.f_fstypename.map(|byte| byte as u8);
+    let kind =
+        std::ffi::CStr::from_bytes_until_nul(&name).map_err(|_| io::ErrorKind::InvalidData)?;
+    check_mount(kind.to_bytes(), mount.f_flags)
 }

@@ -6,7 +6,7 @@ import unittest
 from pathlib import Path
 from unittest.mock import patch
 
-from check import artifacts, check_contracts, contract_artifacts
+from check import artifacts, check_contracts, contract_artifacts, rust_suites
 
 
 class ArtifactTests(unittest.TestCase):
@@ -113,3 +113,13 @@ class ArtifactTests(unittest.TestCase):
 
 if __name__ == "__main__":
     unittest.main()
+
+
+class MountedData(unittest.TestCase):
+    def test_only_the_second_pass_excludes_rustdocs_executables_on_noexec_mounts(self):
+        bridge, driver = ["-p", "ito-lt-sys"], ["-p", "ito-libtorrent"]
+        targets = ["--test", "libtorrent", "--test", "libtorrent_peer"]
+        self.assertEqual(rust_suites(bridge, driver, targets, False), (bridge, driver, targets))
+        compiled = ["--lib", "--tests"]
+        self.assertEqual(rust_suites(bridge, driver, targets, True),
+                         (bridge + compiled, driver + compiled, targets))
