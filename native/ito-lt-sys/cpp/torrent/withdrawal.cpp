@@ -53,6 +53,7 @@ void Transport::withdraw_or_retire(std::optional<lt::session>& backend, ManagedD
 
 void Owner::fail()
 {
+    current_ = false;
     failed_ = true;
     if (network_.loopback()) disk_.upload().revoke();
     else transport_.withdraw_or_retire(backend_, disk_, network_, source_.handle());

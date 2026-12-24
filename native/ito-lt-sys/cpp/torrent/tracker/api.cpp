@@ -16,52 +16,42 @@ try {
 
 extern "C" uint32_t ito_lt_torrent_tracker_route(uint64_t session, uint32_t count,
     uint32_t download, uint32_t upload, uint32_t protocols) noexcept
-try {
-    return torrents().call(session, [&](Owner& owner) {
+{
+    return call(session, Entry::configure_transport, [&](Owner& owner) {
         return owner.configure_transport({count, download, upload}, protocols);
     });
-} catch (...) {
-    return ITO_LT_FAILED;
 }
 
 extern "C" uint32_t ito_lt_torrent_proxy_route(uint64_t session, uint32_t count,
     uint32_t download, uint32_t upload, uint32_t protocols, uint32_t port) noexcept
-try {
-    if (port < 1024 || port > UINT16_MAX) return ITO_LT_INVALID;
-    return torrents().call(session, [&](Owner& owner) {
+{
+    return call(session, Entry::configure_transport, [&](Owner& owner) {
         return owner.configure_transport({count, download, upload}, protocols, uint16_t(port));
-    });
-} catch (...) {
-    return ITO_LT_FAILED;
+    }, port >= 1024 && port <= UINT16_MAX);
 }
 
 extern "C" uint32_t ito_lt_torrent_listen_route(uint64_t session, uint32_t count,
     uint32_t download, uint32_t upload, uint32_t protocols, ito_lt_listener listener) noexcept
-try {
-    if (!listener.port || !count || protocols > 63) return ITO_LT_INVALID;
-    return torrents().call(session, [&](Owner& owner) {
+{
+    return call(session, Entry::configure_transport, [&](Owner& owner) {
         return owner.configure_transport({count, download, upload}, protocols | 64u, 0, listener);
-    });
-} catch (...) {
-    return ITO_LT_FAILED;
+    }, listener.port && count && protocols <= 63);
 }
 
 extern "C" uint32_t ito_lt_torrent_inspect_route(uint64_t session, ito_lt_route* actual) noexcept
-try {
+{
     if (!ito::native::aligned(actual)) return ITO_LT_INVALID;
-    return torrents().call(session, [&](Owner& owner) { return owner.inspect_route(*actual); });
-} catch (...) {
-    return ITO_LT_FAILED;
+    return call(session, Entry::inspect_route, [&](Owner& owner) {
+        return owner.inspect_route(*actual);
+    });
 }
 
 extern "C" uint32_t ito_lt_torrent_tracker_identity(uint64_t session, ito_lt_identity* actual) noexcept
-try {
+{
     if (!ito::native::aligned(actual)) return ITO_LT_INVALID;
-    return torrents().call(session, [&](Owner& owner) {
-        return owner.call([&](Owner& live) { return live.tracker_identity(*actual); });
+    return call(session, Entry::tracker_identity, [&](Owner& owner) {
+        return owner.tracker_identity(*actual);
     });
-} catch (...) {
-    return ITO_LT_FAILED;
 }
 
 extern "C" uint32_t ito_lt_tracker_peer_allowed(ito_lt_endpoint peer) noexcept
@@ -74,14 +64,16 @@ try {
 extern "C" uint32_t ito_lt_torrent_connect_peers(uint64_t session, uint32_t origin,
     ito_lt_endpoint const* peers, uint32_t count) noexcept
 try {
-    if (!ito::native::aligned(peers) || !origin || origin > 32 || (origin & (origin - 1))
-        || !count || count > tracker::maximum) return ITO_LT_INVALID;
-    for (uint32_t i = 0; i < count; ++i)
-        if (!tracker::eligible_from(origin, peers[i]))
-            return ITO_LT_INVALID;
-    return torrents().call(session, [&](Owner& owner) {
-        return owner.call([&](Owner& live) { return live.connect_peers(origin, peers, count); });
-    });
+    auto const valid = [&] {
+        if (!ito::native::aligned(peers) || !origin || origin > 32 || (origin & (origin - 1))
+            || !count || count > tracker::maximum) return false;
+        for (uint32_t i = 0; i < count; ++i)
+            if (!tracker::eligible_from(origin, peers[i])) return false;
+        return true;
+    };
+    return call(session, Entry::connect_peers, [&](Owner& owner) {
+        return owner.connect_peers(origin, peers, count);
+    }, valid());
 } catch (...) {
     return ITO_LT_FAILED;
 }

@@ -192,20 +192,19 @@ bool Transport::observe(lt::session& backend, lt::torrent_handle const& handle,
 
 extern "C" uint32_t ito_lt_torrent_configure_transport(uint64_t session, uint32_t connections,
     uint32_t download, uint32_t upload) noexcept
-try {
+{
     using namespace ito::native::torrent;
     ito_lt_transport const request{connections, download, upload};
-    if (!Transport::valid(request)) return ITO_LT_INVALID;
-    return torrents().call(session, [&](Owner& owner) { return owner.configure_transport(request); });
-} catch (...) {
-    return ITO_LT_FAILED;
+    return call(session, Entry::configure_transport, [&](Owner& owner) {
+        return owner.configure_transport(request);
+    }, Transport::valid(request));
 }
 
 extern "C" uint32_t ito_lt_torrent_inspect_transport(uint64_t session, ito_lt_transport* actual) noexcept
-try {
+{
     using namespace ito::native::torrent;
     if (!ito::native::aligned(actual)) return ITO_LT_INVALID;
-    return torrents().call(session, [&](Owner& owner) { return owner.inspect_transport(*actual); });
-} catch (...) {
-    return ITO_LT_FAILED;
+    return call(session, Entry::inspect_transport, [&](Owner& owner) {
+        return owner.inspect_transport(*actual);
+    });
 }

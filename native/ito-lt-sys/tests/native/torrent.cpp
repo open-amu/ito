@@ -2,6 +2,8 @@
 // actual lost priority notification without relying on thread scheduling.
 #include "torrent/checkpoint.hpp"
 #include "torrent/checkpoint_peer.hpp"
+#include "torrent/collection_authority.hpp"
+#include "torrent/collection_notices.hpp"
 #include "torrent/envelope.hpp"
 #include "torrent/playback.hpp"
 #include "torrent/read_health.hpp"
@@ -225,6 +227,16 @@ try {
     only_exact_topics_can_authorize_metadata();
     loss_requires_survey();
     failed_piece_requires_a_completed_clear();
+    collection_rejects_bad_outputs_unloaded_and_retired_sessions();
+    collection_delivers_verified_bytes_without_an_inspection();
+    even_rejected_mutations_invalidate_the_previous_readback();
+    neutral_queries_preserve_readback_and_only_a_fence_releases_statistics();
+    split_priority_notifications_are_rejected_like_a_single_batch();
+    a_collected_pause_notice_still_completes_the_flush_fence();
+    only_an_independent_survey_can_restore_a_lost_readback();
+    damaged_bytes_and_upload_faults_revoke_readback_before_delivery();
+    cancelled_replies_hold_their_slot_until_a_fenced_drain();
+    a_fence_retires_only_replied_reads_while_an_upload_is_pending();
     cancelled_disk_work_cannot_complete_a_replacement_read();
     malformed_reads_cannot_reuse_earlier_possession();
     failed_read_is_consumed_without_overwriting_caller_memory();

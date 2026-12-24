@@ -7,6 +7,7 @@
 #include "reads.hpp"
 #include "source.hpp"
 #include <libtorrent/torrent_status.hpp>
+#include <utility>
 
 namespace ito::native::torrent {
 
@@ -21,9 +22,14 @@ class Observations {
     uint64_t reconciled_ = 0;
     unsigned stats_ = 0;
     Reads reads_;
+    // A collection can consume a notice but cannot reconcile it. Retain
+    // just these flags until the next fenced pop on the same owner.
+    Notices carried_;
 
+public:
     enum class Batch { replies, changed, failed };
 
+private:
     Batch pop(lt::session& backend, Source const& source, ManagedDisk const& disk, Notices& seen)
     {
         std::vector<lt::alert*> borrowed;
@@ -78,6 +84,18 @@ public:
         return ITO_LT_OK;
     }
 
+    Batch collect(lt::session& backend, Source const& source, ManagedDisk const& disk)
+    {
+        bool const settled = disk.idle();
+        auto const batch = pop(backend, source, disk, carried_);
+        if (batch != Batch::replies) return batch;
+        // A deadline may still be queued. Only a fence can prove loss
+        // or advance cold reads that need a synchronous picker query.
+        if ((settled && reads_.awaiting_reply()) || reads_.needs_advance()
+            || health().needs_recheck()) return Batch::changed;
+        return Batch::replies;
+    }
+
     bool capture(lt::session& backend, Source const& source,
                  ManagedDisk const& disk, Notices& seen)
     {
@@ -85,6 +103,7 @@ public:
         // The reply count is bounded even when some replies have been lost.
         auto const current = backend.get_torrents();
         if (current.size() != 1 || current.front() != source.handle()) return false;
+        seen = std::exchange(carried_, {});
         bool const settled = disk.idle();
         if (pop(backend, source, disk, seen) == Batch::failed) return false;
         stats_ = 0;
@@ -96,7 +115,7 @@ public:
             ++loss_epoch_;
             reads_.cancel(source.handle());
         }
-        if (settled) reads_.drained();
+        reads_.drained(settled);
         return true;
     }
 };

@@ -5,6 +5,8 @@
 namespace ito::native::torrent {
 bool Owner::readback(Priorities& actual)
 {
+    current_ = false;
+    observations_.reads().statistics().inspected();
     Notices seen;
     if (!observations_.capture(*backend_, source_, disk_, seen)) return false;
     auto const fault = disk_.upload().status().suspect;
@@ -46,7 +48,25 @@ bool Owner::readback(Priorities& actual)
         observations_.verified();
         network_.verified(source_.handle(), motion_.running());
     }
+    current_ = source_.known() && ready() && motion_.running() && selection_.confirmed()
+        && !selection_.pending() && !ingest_.pending() && !recheck_.clearing()
+        && !observations_.health().needs_recheck();
     return true;
+}
+
+uint32_t Owner::collect(uint32_t& current)
+{
+    if (!source_.loaded()) return ITO_LT_INVALID;
+    observations_.reads().statistics().collected();
+    if (current_) {
+        auto const batch = observations_.collect(*backend_, source_, disk_);
+        if (batch == Observations::Batch::failed || disk_.failed() || disk_.detached())
+            return ITO_LT_FAILED;
+        if (batch == Observations::Batch::changed || !disk_.checked()
+            || disk_.upload().status().suspect >= 0) current_ = false;
+    }
+    current = current_;
+    return ITO_LT_OK;
 }
 
 uint32_t Owner::reset()

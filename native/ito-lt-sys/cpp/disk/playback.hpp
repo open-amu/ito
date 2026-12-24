@@ -15,6 +15,8 @@ class PlaybackStats {
     uint64_t proofs_ = 0;
     uint64_t drains_ = 0;
     uint64_t delay_ = 0;
+    uint64_t inspections_ = 0;
+    uint64_t collections_ = 0;
 
     static void add(uint64_t& count, uint64_t delta = 1)
     {
@@ -27,6 +29,8 @@ public:
     void v1() { add(v1_); }
     void leaf() { add(leaves_); }
     void proof() { add(proofs_); }
+    void inspected() { if (enabled_) add(inspections_); }
+    void collected() { if (enabled_) add(collections_); }
     PlaybackStats* active() { return enabled_ ? this : nullptr; }
 
     Time retire() const { return enabled_ ? Clock::now() : Time{}; }
@@ -47,6 +51,8 @@ public:
         stats.v2_proof_hashes = proofs_;
         stats.playback_drains = drains_;
         stats.playback_drain_ns = delay_;
+        stats.inspections = inspections_;
+        stats.collections = collections_;
         return stats;
     }
 };

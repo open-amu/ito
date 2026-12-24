@@ -1,5 +1,5 @@
 // libtorrent labels read replies by piece only. Keep each slot exclusive
-// until the old reply arrives or a disk and alert fence proves it cannot.
+// until a disk and alert fence rules out a late reply.
 #pragma once
 
 #include "read_health.hpp"
@@ -15,7 +15,10 @@ namespace ito::native::torrent {
 class Reads {
     struct Waiting { int deadline; };
     struct Reading {};
-    struct Draining { disk::PlaybackStats::Time start; };
+    struct Draining {
+        disk::PlaybackStats::Time start;
+        bool replied = false;
+    };
     struct Failed {};
     struct Available { boost::shared_array<char> bytes; uint32_t size; };
     struct Slot {
@@ -47,7 +50,7 @@ class Reads {
     }
 
 public:
-    ito_lt_disk_stats snapshot(ito_lt_disk_stats stats) { return stats_.snapshot(stats); }
+    disk::PlaybackStats& statistics() { return stats_; }
     ReadHealth const& health() const { return health_; }
     void reset_health() { health_ = {}; }
     void invalidate(lt::piece_index_t piece, int count)
@@ -128,12 +131,11 @@ public:
                  disk::ReadProof const& proof)
     {
         borrowed_ = true;
-        for (auto it = slots_.begin(); it != slots_.end(); ++it) {
-            auto& slot = *it;
+        for (auto& slot : slots_) {
             if (slot.piece != reply.piece) continue;
-            if (auto const* retired = std::get_if<Draining>(&slot.phase)) {
-                stats_.drained(retired->start);
-                slots_.erase(it);
+            if (auto* retired = std::get_if<Draining>(&slot.phase)) {
+                if (retired->replied) return false;
+                retired->replied = true;
                 return true;
             }
             if (!std::holds_alternative<Reading>(slot.phase)) return false;
@@ -152,6 +154,12 @@ public:
         return awaiting_reply() || std::any_of(slots_.begin(), slots_.end(), draining);
     }
 
+    bool needs_advance() const
+    {
+        return !borrowed_ && std::any_of(slots_.begin(), slots_.end(),
+            [](Slot const& slot) { return std::holds_alternative<Waiting>(slot.phase); });
+    }
+
     bool awaiting_reply() const
     {
         return std::any_of(slots_.begin(), slots_.end(), [](Slot const& slot) {
@@ -159,14 +167,16 @@ public:
         });
     }
 
-    // Call only after fencing deadlines and observing no outstanding
-    // callbacks BEFORE the pop. No earlier alert can still arrive.
-    void drained()
+    // Only a fence retires slots. A matching reply suffices even when
+    // unrelated uploads keep the disk busy. Without it we need the
+    // stronger proof that no callbacks were outstanding before the pop.
+    void drained(bool settled)
     {
         slots_.erase(std::remove_if(slots_.begin(), slots_.end(), [&](Slot const& slot) {
             auto const* retired = std::get_if<Draining>(&slot.phase);
-            if (retired) stats_.drained(retired->start);
-            return retired != nullptr;
+            if (!retired || (!retired->replied && !settled)) return false;
+            stats_.drained(retired->start);
+            return true;
         }), slots_.end());
     }
 

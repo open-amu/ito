@@ -12,6 +12,7 @@
 namespace ito::native::torrent {
 
 class Owner {
+    friend struct CollectionProbe;
     // Keep the rendezvous alive until libtorrent has joined its worker.
     ManagedDisk disk_;
     PeerTransport network_;
@@ -26,6 +27,7 @@ class Owner {
     Ingest ingest_;
     Motion motion_;
     bool checked_ = false;
+    bool current_ = false;
     bool failed_ = false;
 
     bool ready() const { return checked_ && !observations_.incomplete(); }
@@ -50,6 +52,9 @@ public:
         if (!network_.loopback()) Transport::initialize(*backend_);
     }
     ~Owner() { disk_.cancel(); }
+
+    void invalidate_readback() { current_ = false; }
+    uint32_t collect(uint32_t& current);
 
     template <class Operation>
     uint32_t call(Operation operation)
@@ -83,7 +88,11 @@ public:
         Priorities actual;
         if (!readback(actual)) return ITO_LT_FAILED;
         if (!source_.known()) return ITO_LT_BUSY;
-        if (actual.size() > capacity) return ITO_LT_INVALID;
+        if (actual.size() > capacity) {
+            // The readback succeeded but its layout never reached the caller.
+            current_ = false;
+            return ITO_LT_INVALID;
+        }
         auto const& layout = source_.metadata().files();
         if (ready() && motion_.running() && selection_.confirmed())
             observations_.reads().advance(source_.handle());
@@ -173,7 +182,10 @@ public:
         return observations_.post(*backend_);
     }
 
-    ito_lt_disk_stats disk_stats() { return observations_.reads().snapshot(disk_.statistics()); }
+    ito_lt_disk_stats disk_stats()
+    {
+        return observations_.reads().statistics().snapshot(disk_.statistics());
+    }
     uint32_t poll(ito_lt_request& request, uint8_t* data) { return disk_.poll(request, data); }
     // Copies a member the owner never reassigns, so any thread may call it.
     std::shared_ptr<disk::Exchange> exchange() const { return disk_.exchange(); }
