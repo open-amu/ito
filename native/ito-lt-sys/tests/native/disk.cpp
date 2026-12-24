@@ -12,6 +12,7 @@
 #include "disk/layout.hpp"
 #include "disk/upload.hpp"
 #include "disk/upload_cache.hpp"
+#include "disk/upload_hit.hpp"
 #include "disk/upload_priority.hpp"
 #include "disk/wait.hpp"
 #include <cstddef>
@@ -96,6 +97,12 @@ void denied_host_reads_never_return_a_buffer()
 int main() try
 {
     using namespace contract::disk;
+    posted_and_held_upload_hits_skip_the_worker_but_keep_their_permits();
+    revocation_rejects_a_posted_upload_hit_before_handoff();
+    a_cached_upload_waits_for_the_earlier_flush_and_its_callback();
+    a_queued_mutation_prevents_a_hit_on_the_previous_verified_bytes();
+    a_reentrant_upload_cannot_skip_an_unfinished_disk_callback();
+    a_verified_piece_cannot_authorize_another_storage_or_an_invalid_range();
     only_the_current_grant_can_reuse_an_unmodified_piece();
     changing_piece_evicts_the_only_upload_cache_entry();
     a_write_interrupts_partial_verification_without_faulting_the_piece();
