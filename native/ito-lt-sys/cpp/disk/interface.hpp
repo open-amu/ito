@@ -3,6 +3,7 @@
 #pragma once
 
 #include "jobs.hpp"
+#include "hash_buffers.hpp"
 #include <libtorrent/download_priority.hpp>
 
 namespace ito::native::disk {
@@ -20,6 +21,7 @@ class Interface final : public lt::disk_interface {
 
     lt::io_context& context_;
     std::shared_ptr<State> state_;
+    HashBuffers hashes_;
     Jobs jobs_;
 
     lt::storage_holder new_torrent(lt::storage_params const&, std::shared_ptr<void> const&) override;

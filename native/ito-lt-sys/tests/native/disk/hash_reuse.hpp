@@ -13,19 +13,22 @@
 namespace contract::disk {
 inline void alternating_full_and_short_hashes_use_only_the_current_reply()
 {
-    constexpr int width = ITO_LT_MAX_TRANSFER;
+    constexpr int chunk = ITO_LT_MAX_TRANSFER;
+    constexpr int width = 4 * chunk;
+    constexpr int tail = chunk + 9;
     lt::file_storage layout;
-    layout.add_file("payload", width + 9);
+    layout.add_file("payload", width + tail);
     layout.set_piece_length(width);
     layout.set_num_pieces(2);
     std::vector<lt::sha256_hash> leaves;
     Fixture f(layout);
     unsigned calls = 0;
     auto const check = [&](lt::piece_index_t piece, char fill, bool v1) {
-        int const size = piece == first ? width : 9;
+        int const size = piece == first ? width : tail;
         std::string const bytes(size, fill);
         leaves.resize((size + block - 1) / block);
-        auto const flags = v1 ? lt::disk_interface::v1_hash : lt::disk_job_flags_t{};
+        auto const flags = v1 ? (lt::disk_interface::v1_hash | lt::disk_interface::flush_piece)
+                              : lt::disk_job_flags_t{};
         auto const expected = v1 ? lt::hasher(bytes.data(), size).final() : lt::sha1_hash{};
         auto const before = calls;
         f.disk->async_hash(f.storage, piece, leaves, flags,
@@ -33,7 +36,13 @@ inline void alternating_full_and_short_hashes_use_only_the_current_reply()
                 verify(!error && actual == piece && digest == expected, "hash reused a prior reply");
                 ++calls;
             });
-        f.supply(piece == first ? 0 : width, bytes);
+        for (int at = 0; at < size; at += chunk)
+            f.supply((piece == first ? 0 : width) + at, bytes.substr(at, chunk));
+        if (v1) {
+            auto const ticket = f.take(ITO_LT_FLUSH, 0, 0);
+            verify(!f.network.poll_one() && calls == before, "hash overtook its flush");
+            verify(f.host.complete(ticket, 1, nullptr, 0) == ITO_LT_OK, "flush rejected");
+        }
         f.next();
         verify(calls == before + 1 && f.host.idle() && !f.host.failed(), "hash did not retire once");
         verify(f.host.proof().matches(piece, bytes.data(), size), "wrong v2 proof after reuse");

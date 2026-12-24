@@ -134,6 +134,7 @@ int main() try
     a_short_final_block_joins_its_neighbours();
     a_failed_transfer_fails_every_member_and_never_merges_a_malformed_job();
     a_waiter_sees_each_request_once_and_cancellation_releases_it();
+    a_failed_consumer_retires_the_published_ticket_before_returning();
     a_session_cannot_acquire_two_storage_owners();
     only_fresh_unlinked_storage_can_enter_the_checked_phase();
     a_reset_authorizes_exactly_one_empty_picker();
