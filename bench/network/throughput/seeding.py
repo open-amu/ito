@@ -83,7 +83,11 @@ class Sender:
             require(int(sent) == expected, "wrong bare counter")
             return {}
         sent, turns, jobs, wait, hits, misses, read = map(int, self.peer.expect("pass", 7))
-        require(sent == expected and turns and jobs >= hits + misses == LENGTH // 16384
+        # A verified slice may skip the worker. Every miss still requires a job.
+        # Only the preceding pass's last piece can survive into the next.
+        minimum = LENGTH // MIB - int(self.passes > 0)
+        require(sent == expected and turns and jobs >= misses >= minimum
+                and hits + misses == LENGTH // 16384
                 and read == MIB * misses, "inconsistent upload accounting")
         return dict(turns=turns, jobs=jobs, queue_ns=wait, hits=hits, misses=misses,
                     upload_read_bytes=read)
@@ -113,7 +117,7 @@ class Sender:
         # Page residency alone cannot show whether a sender satisfied the
         # transfer from its own buffers. Require independent I/O evidence.
         require(read * 100 >= 99 * LENGTH if condition == "cold" else read * 100 <= LENGTH,
-                "read counters disagree with seed cache target")
+                f"{condition} pass {self.passes + 1} read {read} bytes outside seed cache target")
         self.passes += 1
         return dict(diagnostic_only=True, age_ns=age, mode=self.mode, condition=condition, cache=cache,
                     cpu_ns=end.cpu_ns - start.cpu_ns, disk_read=read,

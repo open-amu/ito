@@ -32,7 +32,9 @@ class NetworkTests(unittest.TestCase):
                          ["capacity", "--seeding", "paired"],
                          ["playback", "--seeding", "managed"],
                          ["capacity", "--pressure", "owner"],
-                         ["contention", "--verify"], ["throughput", "--verification"],
+                         ["contention", "--upload-hits", "--verification"],
+                         ["throughput", "--upload-hits"], ["contention", "--verify"],
+                         ["throughput", "--verification"],
                          ["throughput", "--pressure", "pump", "--source-quota", "uncapped"],
                          ["throughput", "--source", "uncapped"]):
                 result = subprocess.run([ROOT / "tools/check.sh", "network", *args],
@@ -51,15 +53,16 @@ class NetworkTests(unittest.TestCase):
                 script = ROOT / BRIDGE / "probe/discovery/check.py"
                 run.assert_called_once_with(sys.executable, "-B", str(script), *options)
 
-    def test_verification_only_runs_as_an_explicit_in_memory_disk_diagnostic(self):
-        for options in ([], ["--verification"]):
+    def test_contention_runs_only_the_requested_in_memory_disk_diagnostic(self):
+        for options in ([], ["--verification"], ["--upload-hits"]):
             with (self.subTest(options=options),
                   patch.object(sys, "argv", ["network", "contention", *options]),
                   patch.object(network, "measure") as peers,
                   patch("contention.check") as disk):
                 network.check()
                 peers.assert_not_called()
-                disk.assert_called_once_with(verification=bool(options))
+                disk.assert_called_once_with(verification="--verification" in options,
+                                             upload_hits="--upload-hits" in options)
 
     def test_only_throughput_selects_a_source_quota(self):
         for mode in (None, "uncapped", "upload-only", "bidirectional"):

@@ -45,7 +45,12 @@ class Accounting(unittest.TestCase):
                 peer.expect.assert_called_once_with("sent", 1)
             invalid = [(0, LENGTH), (0, 2 * LENGTH + 1)]
             if managed:
-                invalid.extend([(1, 0), (2, BLOCKS - 1), (4, BLOCKS), (5, PIECES - 1), (6, LENGTH - 1)])
+                peer.expect.return_value[2] = str(PIECES)
+                self.assertEqual(sender.report(), dict(work, jobs=PIECES))
+                peer.expect.return_value = list(map(str, [2 * LENGTH, 7, 0, 0, BLOCKS, 0, 0]))
+                with self.assertRaises(ProtocolError):
+                    sender.report()
+                invalid.extend([(1, 0), (2, PIECES - 1), (4, BLOCKS), (5, PIECES - 1), (6, LENGTH - 1)])
             for index, value in invalid:
                 peer.expect.return_value = list(map(str, report))
                 peer.expect.return_value[index] = str(value)

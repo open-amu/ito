@@ -67,8 +67,11 @@ def check() -> None:
     discovery = probes.add_parser("discovery", allow_abbrev=False)
     discovery.add_argument("--sanitizer", choices=("address", "undefined"))
     disk = probes.add_parser("contention", allow_abbrev=False)
-    disk.add_argument("--verification", action="store_true",
-                      help="Measure piece verification against in-memory host replies")
+    experiment = disk.add_mutually_exclusive_group()
+    experiment.add_argument("--upload-hits", action="store_true",
+                            help="Measure repeated reads of verified upload blocks in memory")
+    experiment.add_argument("--verification", action="store_true",
+                            help="Measure piece verification against in-memory host replies")
     isolated = probes.add_parser("wan", allow_abbrev=False)
     isolated.add_argument("--release", action="store_true")
     isolated.add_argument("--unshaped", action="store_true",
@@ -102,7 +105,7 @@ def check() -> None:
         measure("throughput", pressure=args.pressure, reuse_slots=args.reuse_slots)
     elif args.experiment == "contention":
         import contention
-        contention.check(verification=args.verification)
+        contention.check(verification=args.verification, upload_hits=args.upload_hits)
     elif args.experiment == "discovery":
         # The DHT-on probe runs in its own process beside the DHT-off control.
         options = ["--sanitizer", args.sanitizer] if args.sanitizer else []
