@@ -2,13 +2,11 @@
 // until a disk and alert fence rules out a late reply.
 #pragma once
 
-#include "read_health.hpp"
-#include "../disk/upload.hpp"
+#include "read_reply.hpp"
 #include "ito_lt.h"
 #include <libtorrent/alert_types.hpp>
 #include <libtorrent/torrent_info.hpp>
 #include <algorithm>
-#include <cstring>
 #include <variant>
 #include <vector>
 
@@ -20,13 +18,11 @@ class Reads {
         disk::PlaybackStats::Time start;
         bool replied = false;
     };
-    struct Failed {};
-    struct Available { boost::shared_array<char> bytes; uint32_t size; };
     struct Slot {
         uint64_t request;
         lt::piece_index_t piece;
         uint32_t length;
-        std::variant<Waiting, Reading, Draining, Failed, Available> phase;
+        std::variant<Waiting, Reading, Draining, ReadReply> phase;
     };
 
     // At most eight reservations totalling 8 MiB, including retired I/O.
@@ -83,7 +79,7 @@ public:
         if (health_.suspect(piece)) {
             // A fresh request gets its own terminal result. Never issue
             // more I/O against a piece the old picker still claims to own.
-            slots_.push_back({request, piece, length, Failed{}});
+            slots_.push_back({request, piece, length, ReadReply::failed()});
             latest_ = request;
             return ITO_LT_OK;
         }
@@ -140,11 +136,7 @@ public:
                 return true;
             }
             if (!std::holds_alternative<Reading>(slot.phase)) return false;
-            if (!health_.verify(reply, slot.length, metadata, proof, stats_.active())) {
-                slot.phase = Failed{};
-                return true;
-            }
-            slot.phase = Available{reply.buffer, static_cast<uint32_t>(reply.size)};
+            slot.phase = ReadReply::verify(reply, slot.length, metadata, proof, health_, stats_.active());
             return true;
         }
         return false;
@@ -186,27 +178,16 @@ public:
     {
         for (auto it = slots_.begin(); it != slots_.end(); ++it) {
             if (it->request != request || draining(*it)) continue;
-            auto const* ready = std::get_if<Available>(&it->phase);
-            // A verified buffer can outlive an upload fault. Check again
-            // on the copy even if the earlier length probe succeeded.
-            if (std::holds_alternative<Failed>(it->phase)
-                || (ready && (health_.suspect(it->piece)
-                    || upload.status().suspect == static_cast<int>(it->piece)))) {
-                slots_.erase(it);
-                return ITO_LT_PIECE_RECHECK_REQUIRED;
-            }
-            if (!bytes) {
-                length = ready ? it->length : 0;
+            auto const* reply = std::get_if<ReadReply>(&it->phase);
+            if (!reply) {
+                if (bytes) return ITO_LT_BUSY;
+                length = 0;
                 return ITO_LT_OK;
             }
-            if (!ready) return ITO_LT_BUSY;
-            if (it->length != capacity) return ITO_LT_INVALID;
-            std::memcpy(bytes, ready->bytes.get(), ready->size);
-            // Only v2-only pieces can omit their synthetic padding.
-            std::fill(bytes + ready->size, bytes + capacity, 0);
-            length = capacity;
-            slots_.erase(it);
-            return ITO_LT_OK;
+            auto const status = reply->poll(it->piece, it->length, health_, upload, bytes, capacity, length);
+            if (status == ITO_LT_PIECE_RECHECK_REQUIRED || (status == ITO_LT_OK && bytes))
+                slots_.erase(it);
+            return status;
         }
         return ITO_LT_STALE;
     }

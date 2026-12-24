@@ -1,6 +1,6 @@
 // Copy numeric endpoints and produce complete snapshots before returning.
 // A failed owner still accepts withdrawal and physical inspection.
-#include "../registry.hpp"
+#include "../entry.hpp"
 #include "../../session/outputs.hpp"
 
 using namespace ito::native::torrent;
@@ -12,6 +12,23 @@ try {
     return torrents().open(limit, *session, PeerTransport::tracked());
 } catch (...) {
     return ITO_LT_FAILED;
+}
+
+extern "C" uint32_t ito_lt_torrent_configure_transport(uint64_t session, uint32_t connections,
+    uint32_t download, uint32_t upload) noexcept
+{
+    ito_lt_transport const request{connections, download, upload};
+    return call(session, Entry::configure_transport, [&](Owner& owner) {
+        return owner.configure_transport(request);
+    }, Transport::valid(request));
+}
+
+extern "C" uint32_t ito_lt_torrent_inspect_transport(uint64_t session, ito_lt_transport* actual) noexcept
+{
+    if (!ito::native::aligned(actual)) return ITO_LT_INVALID;
+    return call(session, Entry::inspect_transport, [&](Owner& owner) {
+        return owner.inspect_transport(*actual);
+    });
 }
 
 extern "C" uint32_t ito_lt_torrent_tracker_route(uint64_t session, uint32_t count,

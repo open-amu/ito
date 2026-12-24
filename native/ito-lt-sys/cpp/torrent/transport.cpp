@@ -1,9 +1,8 @@
 // A finite TCP envelope grants no route. An independent roster must
 // account for each physical peer and every exception to closed filters.
-#include "registry.hpp"
+#include "transport.hpp"
 #include "tracker/proxy.hpp"
 #include "tracker/listener/interface.hpp"
-#include "../session/outputs.hpp"
 #include <libtorrent/torrent_status.hpp>
 
 namespace ito::native::torrent {
@@ -188,23 +187,4 @@ bool Transport::observe(lt::session& backend, lt::torrent_handle const& handle,
     result = observed;
     return true;
 }
-}
-
-extern "C" uint32_t ito_lt_torrent_configure_transport(uint64_t session, uint32_t connections,
-    uint32_t download, uint32_t upload) noexcept
-{
-    using namespace ito::native::torrent;
-    ito_lt_transport const request{connections, download, upload};
-    return call(session, Entry::configure_transport, [&](Owner& owner) {
-        return owner.configure_transport(request);
-    }, Transport::valid(request));
-}
-
-extern "C" uint32_t ito_lt_torrent_inspect_transport(uint64_t session, ito_lt_transport* actual) noexcept
-{
-    using namespace ito::native::torrent;
-    if (!ito::native::aligned(actual)) return ITO_LT_INVALID;
-    return call(session, Entry::inspect_transport, [&](Owner& owner) {
-        return owner.inspect_transport(*actual);
-    });
 }

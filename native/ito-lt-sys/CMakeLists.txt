@@ -55,7 +55,7 @@ if(NOT "v${upstream_version}" STREQUAL tag)
 endif()
 add_library(ito_lt STATIC cpp/abi.cpp cpp/session.cpp cpp/session/network.cpp
     cpp/discovery/api.cpp cpp/discovery/session.cpp cpp/discovery/operations.cpp
-    cpp/torrent/api.cpp cpp/torrent/readback.cpp
+    cpp/torrent/api.cpp cpp/torrent/io_api.cpp cpp/torrent/readback.cpp
     cpp/torrent/swarm.cpp cpp/torrent/transport.cpp cpp/torrent/withdrawal.cpp
     cpp/torrent/tracker.cpp cpp/torrent/tracker/api.cpp cpp/torrent/tracker/roster.cpp
     cpp/torrent/tracker/rotation.cpp cpp/torrent/tracker/pex.cpp cpp/torrent/tracker/pex_api.cpp

@@ -1,6 +1,6 @@
 // A page is consumed only after checking the running transfer, source
 // identity and physical network state. PEX cannot bypass roster admission.
-#include "../registry.hpp"
+#include "../entry.hpp"
 #include "../../session/outputs.hpp"
 
 namespace ito::native::torrent {

@@ -12,6 +12,8 @@
 namespace ito::native::torrent {
 
 class Owner {
+    // Only the native contract fixture injects asynchronous changes
+    // between collection and delivery without a public mutation hook.
     friend struct CollectionProbe;
     // Keep the rendezvous alive until libtorrent has joined its worker.
     ManagedDisk disk_;
