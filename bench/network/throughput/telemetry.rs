@@ -4,8 +4,17 @@
 mod measurements;
 
 use super::Trial;
+use ito_ports::files::ManagedWrite;
 
-pub(super) fn sample(trial: &Trial) {
+pub(super) fn snapshot<W: ManagedWrite>(trial: &Trial<W>) {
+    let observed = trial
+        .driver
+        .transfer_snapshot(trial.binding)
+        .expect("transfer observation");
+    measurements::snapshot(observed);
+}
+
+pub(super) fn sample<W: ManagedWrite>(trial: &Trial<W>) {
     let status = trial.driver.swarm(trial.binding).expect("observe");
     assert!(status.encrypted_peers == 0 && !status.upload_fault);
     println!(
@@ -14,7 +23,7 @@ pub(super) fn sample(trial: &Trial) {
     );
 }
 
-pub(super) fn counters(trial: &Trial) {
+pub(super) fn counters<W: ManagedWrite>(trial: &Trial<W>) {
     let disk = trial
         .driver
         .disk_stats(trial.binding)

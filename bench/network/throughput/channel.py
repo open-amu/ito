@@ -71,6 +71,37 @@ class Channel:
         return dict(zip(COUNTERS, fields), batches=fields[len(COUNTERS):])
 
 
+class Snapshot:
+    """One pipe round trip per Timeline.capture, including the initial observation.
+
+    The timeline consumes sample and stats in order. Only the latter portion
+    of the current reply lives across its resource checkpoint.
+    """
+
+    def __init__(self, peer):
+        self.peer = peer
+        self.child = peer.child
+        self.pending = None
+
+    def send(self, command):
+        check(self.pending is None and command in ("go", "hold"))
+        self.peer.send(command)
+
+    def sample(self):
+        check(self.pending is None)
+        self.peer.send("snapshot")
+        end = 4 + len(COUNTERS)
+        values = counters(self.peer.expect("snapshot"), end + 65)
+        check(values[2] == 0)
+        self.pending = dict(zip(COUNTERS, values[4:end]), batches=values[end:])
+        return values[:4]
+
+    def stats(self):
+        check(self.pending is not None)
+        current, self.pending = self.pending, None
+        return current
+
+
 @contextmanager
 def participant(directory, command, role, seconds, checkpoint, reap):
     """The caller owns normal reaping. A pipe or assertion failure kills the child."""

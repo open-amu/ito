@@ -117,6 +117,14 @@ void drive(lt::session& session, lt::torrent_handle const& handle, Trial const& 
             if (trial.source()) ensure(inspect(session, handle).total_payload_download == 0);
             return;
         }
+        if (command == "sent" && trial.source()) {
+            auto const status = inspect(session, handle);
+            ensure(status.total_payload_download == 0);
+            auto const limits = verify(session, handle, trial.caps());
+            std::cout << "sent " << status.total_payload_upload << " " << status.total_payload_download
+                      << " " << limits.upload << " " << limits.download << std::endl;
+            continue;
+        }
         ensure(!trial.source());
         if (command == "go" && !running) {
             running = true;

@@ -21,6 +21,10 @@ class NetworkTests(unittest.TestCase):
                          ["playback", "--source-quota", "uncapped"],
                          ["playback", "--rounds", "0"], ["playback", "--rounds", "101"],
                          ["throughput", "--source-quota", "unbounded"],
+                         ["throughput", "--pressure", "bare"],
+                         ["throughput", "--reuse-slots"],
+                         ["capacity", "--pressure", "owner"],
+                         ["throughput", "--pressure", "pump", "--source-quota", "uncapped"],
                          ["throughput", "--source", "uncapped"]):
                 result = subprocess.run([ROOT / "tools/check.sh", "network", *args],
                                         cwd=directory, capture_output=True, timeout=5)
@@ -46,6 +50,18 @@ class NetworkTests(unittest.TestCase):
                   patch.object(network, "measure") as measure):
                 network.check()
                 measure.assert_called_once_with("throughput", mode or "uncapped")
+
+    def test_pressure_runs_one_requested_host_mode_without_the_encrypted_suite(self):
+        for mode in ("owner", "pump"):
+            with (self.subTest(mode=mode),
+                  patch.object(sys, "argv", ["network", "throughput", "--pressure", mode]),
+                  patch.object(network, "measure") as measure):
+                network.check()
+                measure.assert_called_once_with("throughput", pressure=mode, reuse_slots=False)
+                measure.reset_mock()
+                sys.argv.append("--reuse-slots")
+                network.check()
+                measure.assert_called_once_with("throughput", pressure=mode, reuse_slots=True)
 
     def test_measurement_uses_the_audited_archives_and_isolated_executables(self):
         with tempfile.TemporaryDirectory() as directory:
@@ -75,9 +91,19 @@ class NetworkTests(unittest.TestCase):
                     self.assertEqual(os.environ["ITO_LT_BENCH"], str(binary))
                     self.assertEqual(os.environ["ITO_LT_SEED"], str(fixture))
                     self.assertEqual(os.environ["ITO_LT_BUILD"], str(build))
-                    peer, measured, script = run.call_args_list[-3:]
+                    if name == "throughput":
+                        peer, measured, verification, script = run.call_args_list[-4:]
+                        self.assertEqual(verification.args, (str(binary), "verify-reuse"))
+                    else:
+                        peer, measured, script = run.call_args_list[-3:]
                     self.assertEqual(peer.args[-2:], ("--peer", str(fixture)))
                     self.assertEqual(measured.args[-2:], ("--benchmark", str(binary)))
                     options = ("--source-quota", quota) if quota else ()
                     self.assertEqual(script.args[2:], (str(ROOT / "bench/network" / name / "check.py"),
                                                        *options))
+                    if name == "throughput":
+                        run.reset_mock()
+                        network.measure(name, pressure="owner")
+                        self.assertEqual(run.call_args.args[2:],
+                                         ("-m", "bench.network.throughput.pressure", "owner"))
+                        self.assertFalse(any("check.py" in str(c.args) for c in run.call_args_list))

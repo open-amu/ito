@@ -1,6 +1,6 @@
 //! Shared wire order for disk counters and owner-turn histograms.
 
-use ito_libtorrent::{DiskStats, OwnerTurns};
+use ito_libtorrent::{DiskStats, OwnerTurns, TransferSnapshot};
 
 pub(super) fn encode(disk: &DiskStats, turns: &OwnerTurns) -> String {
     let fields = [
@@ -26,4 +26,16 @@ pub(super) fn encode(disk: &DiskStats, turns: &OwnerTurns) -> String {
         .map(u64::to_string)
         .collect();
     raw.join(" ")
+}
+
+pub(super) fn snapshot(observed: TransferSnapshot) {
+    let status = observed.swarm;
+    assert!(status.encrypted_peers == 0 && !status.upload_fault);
+    println!(
+        "snapshot {} {} 0 {} {}",
+        status.accepted_bytes,
+        status.uploaded_bytes,
+        status.plaintext_peers,
+        encode(&observed.disk, &observed.turns)
+    );
 }

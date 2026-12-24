@@ -31,15 +31,7 @@ pub(super) fn snapshot(trial: &Trial) {
         .driver
         .transfer_snapshot(trial.binding)
         .expect("transfer observation");
-    let status = observed.swarm;
-    assert!(status.encrypted_peers == 0 && !status.upload_fault);
-    println!(
-        "snapshot {} {} 0 {} {}",
-        status.accepted_bytes,
-        status.uploaded_bytes,
-        status.plaintext_peers,
-        measurements::encode(&observed.disk, &observed.turns)
-    );
+    measurements::snapshot(observed);
 }
 
 pub(super) fn run(
