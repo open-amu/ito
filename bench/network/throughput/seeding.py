@@ -76,8 +76,9 @@ class Sender:
             return {}
         sent, turns, jobs, wait, hits, misses, read = map(int, self.peer.expect("pass", 7))
         # A verified slice may skip the worker. Every miss still requires a job.
-        # The sender can retain only its last piece between waves.
-        minimum = LENGTH // MIB - (1 if self.passes else 0)
+        # Every wave covers all pieces. Only the previous wave can leave
+        # verified 1 MiB pieces in the sender's 16 MiB upload cache.
+        minimum = LENGTH // MIB - (16 if self.passes else 0)
         require(sent == expected and turns and jobs >= misses >= minimum
                 and hits + misses == copies * LENGTH // 16384
                 and read == MIB * misses, "inconsistent upload accounting")

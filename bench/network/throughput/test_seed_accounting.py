@@ -21,8 +21,8 @@ WORK = [7, BLOCKS, 12345, BLOCKS - PIECES, PIECES, LENGTH]
 
 
 class Accounting(unittest.TestCase):
-    def test_only_a_later_wave_may_reuse_the_last_piece_across_all_receivers(self):
-        for prior, missing, valid in ((0, 63, False), (0, 64, True), (1, 63, True), (1, 62, False)):
+    def test_only_a_later_wave_may_reuse_up_to_sixteen_pieces_across_all_receivers(self):
+        for prior, missing, valid in ((0, 63, False), (0, 64, True), (1, 48, True), (1, 47, False)):
             peer = Mock()
             sender = seeding.Sender(peer, "managed", PAYLOAD, 0, [])
             sender.passes = prior

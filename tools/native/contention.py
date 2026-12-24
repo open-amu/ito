@@ -35,7 +35,7 @@ def requests(mode, size):
         return 0, 0
     if mode == "revoke_flush32":
         return 1, 1
-    total = size // min(size, TRANSFER) * (32 if mode in STRESS else 1)
+    total = size // min(size, TRANSFER) * (2 if mode in STRESS else 1)
     ahead = total if mode in ("tail32", "flush32", "AB_flush32") else 1
     return total, ahead
 

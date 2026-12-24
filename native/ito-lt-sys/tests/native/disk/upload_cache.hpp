@@ -51,26 +51,115 @@ inline void only_the_current_grant_can_reuse_an_unmodified_piece()
     verify(gate.status().suspect == 1 && !f.host.failed(), "failed read lost suspicion");
 }
 
-inline void changing_piece_evicts_the_only_upload_cache_entry()
-{
-    auto files = sized(block, 2);
-    Fixture f(files);
-    lt::create_torrent torrent(files, block, lt::create_torrent::v1_only);
-    std::string a(block, 'a'), b(block, 'b');
-    torrent.set_hash(first, lt::hasher(a.data(), block).final());
-    torrent.set_hash(last, lt::hasher(b.data(), block).final());
-    auto metadata = std::make_shared<lt::torrent_info>(torrent.generate_buf(), lt::from_span);
-    verify(f.host.upload().enable({metadata, {true, true}}), "missing upload authorization");
-    for (auto piece : {first, last, first}) {
-        auto const& expected = piece == first ? a : b;
-        f.disk->async_read(f.storage, {piece, 3, 2}, [&](auto buffer, auto error) {
-            verify(!error && buffer && std::string(buffer.data(), buffer.size()) == expected.substr(3, 2),
-                   "wrong piece in upload cache");
-        }, lt::disk_interface::force_copy);
-        f.supply(piece == first ? 0 : block, expected, ITO_LT_UPLOAD_READ);
-        f.next();
+// A held flush forces a worker lookup without relying on thread scheduling.
+struct UploadWindow {
+    enum class Path { fill, direct, queued };
+    static constexpr int slots = 16;
+    lt::file_storage files = sized(block, slots + 1);
+    Fixture f{files};
+    Grant authorization;
+
+    static std::string bytes(int index) { return std::string(block, static_cast<char>('a' + index)); }
+
+    UploadWindow()
+    {
+        lt::create_torrent torrent(files, block, lt::create_torrent::v1_only);
+        for (int i = 0; i <= slots; ++i)
+            torrent.set_hash(lt::piece_index_t{i}, lt::hasher(bytes(i).data(), block).final());
+        auto metadata = std::make_shared<lt::torrent_info>(torrent.generate_buf(), lt::from_span);
+        authorization = {metadata, std::vector<bool>(slots + 1, true)};
+        verify(f.host.upload().enable(authorization), "missing upload authorization");
+        for (int i = 0; i < slots; ++i) read(i, Path::fill);
     }
-    verify(f.host.idle(), "eviction retained an upload");
+
+    void read(int index, Path path)
+    {
+        auto const before = f.host.statistics();
+        bool flushed = false;
+        uint64_t ticket = 0;
+        if (path == Path::queued) {
+            f.disk->async_release_files(f.storage, [&] { flushed = true; });
+            ticket = f.take(ITO_LT_FLUSH, 0, 0);
+        }
+        bool delivered = false;
+        f.disk->async_read(f.storage, {lt::piece_index_t{index}, 3, 2}, [&](auto buffer, auto error) {
+            verify(!delivered && !error && buffer && buffer.size() == 2
+                   && buffer.data()[0] == 'a' + index && buffer.data()[1] == 'a' + index,
+                   "wrong piece in upload cache");
+            verify(flushed == (path == Path::queued), "upload passed a flush callback");
+            buffer.data()[0] = 'x';
+            delivered = true;
+        }, lt::disk_interface::force_copy);
+        auto const posted = f.host.statistics();
+        verify(!delivered && f.host.upload().status().pending == 1, "missing upload permit");
+        verify(posted.upload_hits == before.upload_hits + (path == Path::direct),
+               "resident upload did not follow the expected direct path");
+        if (path == Path::fill) f.supply(index * block, bytes(index), ITO_LT_UPLOAD_READ);
+        if (path == Path::queued) {
+            verify(posted.queued == 1 && !f.network.poll_one(), "upload skipped a held flush");
+            verify(f.host.complete(ticket, 1, nullptr, 0) == ITO_LT_OK, "flush failed");
+            f.next();
+        }
+        f.next();
+        auto const after = f.host.statistics();
+        bool const fill = path == Path::fill;
+        verify(delivered && f.host.idle() && !f.host.failed() && !after.queued
+               && after.upload_misses == before.upload_misses + fill
+               && after.upload_hits == before.upload_hits + !fill
+               && after.upload_bytes == before.upload_bytes + (fill ? block : 0)
+               && after.jobs == before.jobs + (path == Path::queued ? 2 : int(fill)),
+               "upload cache lost a callback or charged the wrong work");
+    }
+};
+
+inline void direct_and_queued_hits_protect_the_touched_piece_from_eviction()
+{
+    using Path = UploadWindow::Path;
+    for (auto hit : {Path::direct, Path::queued}) {
+        UploadWindow cache;
+        cache.read(0, hit);
+        cache.read(UploadWindow::slots, Path::fill);
+        for (int index = 0; index <= UploadWindow::slots; ++index)
+            if (index != 1) cache.read(index, Path::direct);
+        cache.read(1, Path::fill);
+    }
+}
+
+inline void writes_and_clears_only_invalidate_the_affected_upload_piece()
+{
+    for (bool clear : {false, true}) {
+        UploadWindow cache;
+        auto& f = cache.f;
+        lt::piece_index_t const changed{1};
+        if (clear) {
+            f.disk->async_clear_piece(f.storage, changed, [changed](auto piece) {
+                verify(piece == changed, "clear changed index");
+            });
+            f.acknowledge(ITO_LT_CLEAR, block, block);
+        } else {
+            f.disk->async_write(f.storage, {changed, 0, 1}, "b", {},
+                [](auto error) { verify(!error, "write failed"); });
+            f.acknowledge(ITO_LT_WRITE, block, 1);
+        }
+        f.next();
+        verify(f.host.clear_epoch() == clear && f.host.statistics().write_bytes == !clear,
+               "mutation did not finish exactly once");
+        // Refilling the hole must preserve even the least recently used neighbour.
+        cache.read(1, UploadWindow::Path::fill);
+        for (int index = 0; index < UploadWindow::slots; ++index)
+            if (index != 1) cache.read(index, UploadWindow::Path::direct);
+    }
+}
+
+inline void a_new_upload_grant_must_refill_every_previous_slot()
+{
+    // Test each slot first so a refill cannot evict a stale entry and mask a leak.
+    for (int index = 0; index < UploadWindow::slots; ++index) {
+        UploadWindow cache;
+        auto& gate = cache.f.host.upload();
+        verify(gate.revoke() && gate.enable(cache.authorization), "replacement grant failed");
+        cache.read(index, UploadWindow::Path::fill);
+    }
 }
 
 inline void a_write_interrupts_partial_verification_without_faulting_the_piece()

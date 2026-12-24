@@ -106,7 +106,7 @@ public:
         int expected = data_.size / data_.fill;
         if (!scenario_.uploads() || scenario_.pattern == Pattern::warm) expected = 0;
         else if (scenario_.pattern == Pattern::revoke) expected = 1;
-        else if (scenario_.alternate()) expected *= scenario_.uploads();
+        else if (scenario_.alternate()) expected *= 2; // A and B each fill once.
         verify(issued_ == expected, "unexpected upload cache behavior");
         bool const whole = scenario_.fence() || scenario_.pattern == Pattern::tail;
         verify(issued_before_ == (whole ? expected : int(ticket_ != 0)), "upload overtook playback");

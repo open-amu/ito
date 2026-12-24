@@ -100,7 +100,7 @@ class Exchange(unittest.TestCase):
             self.output.assert_not_called()
 
     def test_cold_reads_track_confirmed_fills_and_hot_reads_keep_the_payload_ceiling(self):
-        for mode, misses in (("managed", 63), ("managed", 65), ("bare", None)):
+        for mode, misses in (("managed", 48), ("managed", 63), ("managed", 65), ("bare", None)):
             expected = misses * MIB if misses else LENGTH
             cold = (99 * expected + 99) // 100
             hot = LENGTH // 100
@@ -132,8 +132,8 @@ class Exchange(unittest.TestCase):
         self.receiver()
         self.sender.passes = 1
         self.events.peer.expect.return_value = list(map(str, [
-            2 * LENGTH, 7, 64, 123, BLOCKS - 64, 64, 63 * MIB]))
-        self.events.usage.side_effect = [Mock(cpu_ns=1, read_bytes=0), Mock(cpu_ns=2, read_bytes=63 * MIB)]
+            2 * LENGTH, 7, 49, 123, BLOCKS - 49, 49, 48 * MIB]))
+        self.events.usage.side_effect = [Mock(cpu_ns=1, read_bytes=0), Mock(cpu_ns=2, read_bytes=48 * MIB)]
         with self.assertRaises(ProtocolError):
             self.sender.sample("cold")
         self.assertEqual(self.sender.passes, 1)
