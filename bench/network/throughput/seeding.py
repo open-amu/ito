@@ -75,15 +75,18 @@ class Sender:
             require(int(sent) == expected, "wrong bare counter")
             return {}
         sent, turns, jobs, wait, hits, misses, read = map(int, self.peer.expect("pass", 7))
-        # A verified slice may skip the worker. Every miss still requires a job.
+        # The immutable fixture has only whole 1 MiB pieces. Tickets account
+        # for all fills, but only peer reads count as demand hits or misses.
+        fills, partial = divmod(read, MIB)
         # Every wave covers all pieces. Only the previous wave can leave
         # verified 1 MiB pieces in the sender's 16 MiB upload cache.
         minimum = LENGTH // MIB - (16 if self.passes else 0)
-        require(sent == expected and turns and jobs >= misses >= minimum
-                and hits + misses == copies * LENGTH // 16384
-                and read == MIB * misses, "inconsistent upload accounting")
+        blocks = copies * LENGTH // 16384
+        require(sent == expected and turns and jobs >= fills >= minimum and not partial
+                and hits + misses == blocks and misses <= fills <= blocks,
+                "inconsistent upload accounting")
         return dict(turns=turns, jobs=jobs, queue_ns=wait, hits=hits, misses=misses,
-                    upload_read_bytes=read)
+                    upload_read_bytes=read, upload_fills=fills, preload_reads=fills - misses)
 
     def sample(self, condition):
         cache = residency.prepare(self.path, condition)
