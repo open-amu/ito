@@ -65,11 +65,11 @@ class Attempts(unittest.TestCase):
                                 lambda valid: {"valid": valid}, prepare=fixture, initial=1,
                                 now=lambda: now[0], delay=delay)
         cycle = ["mount", "setup", "before", "after", "detach"]
-        self.assertEqual(events, (cycle + ["recovery"]) * 2 + cycle)
+        self.assertEqual(events, (cycle + ["recovery"] * 3) * 2 + cycle)
         self.assertEqual(builds, [(2, "B"), (2, "A"), (3, "B"), (3, "A")])
         self.assertEqual([r["result"] for r in rows], ["environment", "environment", "valid"])
         self.assertEqual(result["valid"], [{"A": 1, "B": 1}])
-        self.assertEqual(now[0], 20)
+        self.assertEqual(now[0], 60)
 
     def test_real_session_assigns_each_path_its_own_mount_outside_the_workspace(self):
         events, delivered = [], []

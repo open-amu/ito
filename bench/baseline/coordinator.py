@@ -78,10 +78,7 @@ def execute(root, args):
         budget.Budget(0, planned, prior)
         if not args.smoke:
             with series.awake() as pid:
-                check = preflight.inspect(os.getpid(), pid, max(group.peak(peak) for group in groups))
-                if not check["valid"]:
-                    reasons = [k for k, v in check.items() if v is False and k != "valid"]
-                    raise ValueError("reference gates failed " + ", ".join(reasons))
+                preflight.admit(os.getpid(), pid, max(group.peak(peak) for group in groups))
         with programs.builds(root, commits, groups) as (builds, binaries):
             programs.prepare_inputs(binaries[0], groups, base / "fixtures")
             series.reserve_week(base, len(groups) == len(plans.groups.GROUPS), not args.dedicated)

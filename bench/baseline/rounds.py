@@ -22,11 +22,14 @@ def order(paths, number):
     return paths[offset:] + paths[:offset]
 
 
-def _recover(inspect, now, delay):
+def recover(inspect, now=time.monotonic, delay=time.sleep):
+    """Require sustained recovery without changing the deadline or either round gate."""
     deadline = now() + 600
+    consecutive = 0
     while now() < deadline:
         delay(max(0, min(10, deadline - now())))
-        if inspect("recovery"):
+        consecutive = consecutive + 1 if inspect("recovery") else 0
+        if consecutive == 3 and now() <= deadline:
             return
     raise Invalid("environment")
 
@@ -50,7 +53,7 @@ def collect(paths, launch, inspect, save, decide, *, initial=MIN_ROUNDS,
         # in the host load check, or reuse a failed attempt's storage.
         with (prepare() if prepare else nullcontext(launch)) as run:
             if prepare and not inspect("setup"):
-                _recover(inspect, now, delay)
+                recover(inspect, now, delay)
             if inspect("before"):
                 try:
                     for path in order(paths, number):
@@ -71,7 +74,7 @@ def collect(paths, launch, inspect, save, decide, *, initial=MIN_ROUNDS,
             if failures > 2:
                 raise Invalid("invalid_rounds")
             if reason == "environment":
-                _recover(inspect, now, delay)
+                recover(inspect, now, delay)
             pending.append(number)
             continue
         valid[number] = row

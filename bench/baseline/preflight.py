@@ -7,9 +7,38 @@ import re
 import subprocess
 import sys
 
-from bench.baseline import environment as parse
+from bench.baseline import environment as parse, rounds
 
 VOLUME = Path("/Volumes/ItoBench")
+GATES = {"power", "thermal", "awake", "updates", "indexing", "backup", "background", "space"}
+
+
+class NotReady(ValueError):
+    """Only fixed gate names can be displayed outside the measurement process."""
+
+
+def failures(state):
+    if state.get("probe_failed"):
+        return {"probe_failed"}
+    failed = {name for name in GATES if state.get(name) is False}
+    if not state.get("valid") and not failed:
+        return {"probe_failed"}
+    return failed
+
+
+def admit(pid, guard, planned):
+    """Only a busy machine can wait before building. Check all gates on every poll."""
+    def ready(_phase):
+        failed = failures(inspect(pid, guard, planned))
+        if not failed:
+            return True
+        if failed != {"background"}:
+            raise NotReady(", ".join(sorted(failed)))
+        return False
+
+    if not ready("preflight"):
+        print("Waiting for background CPU before building", flush=True)
+        rounds.recover(ready)
 
 
 def capture(*args):

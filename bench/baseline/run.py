@@ -42,9 +42,7 @@ def readiness():
     device = preflight.machine(diagnostic=True)
     with series.awake() as guard:
         state = preflight.inspect(os.getpid(), guard, groups.CALIBRATION.peak())
-    failed = {name for name, value in state.items() if value is False and name != "valid"}
-    if state.get("probe_failed"):
-        failed.add("probe_failed")
+    failed = preflight.failures(state)
     if not device["purge_authorized"]:
         failed.add("cold_cache")
     return sorted(failed)
@@ -80,7 +78,7 @@ def main():
 if __name__ == "__main__":
     try:
         main()
-    except (rounds.Invalid, budget.Exhausted) as error:
+    except (rounds.Invalid, budget.Exhausted, preflight.NotReady) as error:
         sys.exit("FAIL: " + str(error))
     except (OSError, ValueError, subprocess.SubprocessError):
         sys.exit("FAIL: reference checks did not complete")
