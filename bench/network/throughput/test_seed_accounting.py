@@ -38,6 +38,21 @@ class Accounting(unittest.TestCase):
                 self.assertEqual(sender.passes, prior)
                 peer.expect.assert_called_once_with("pass", 7)
 
+    def test_previews_cost_host_reads_and_jobs_but_cannot_replace_a_peer_block(self):
+        peer = Mock()
+        sender = seeding.Sender(peer, "managed", PAYLOAD, 0, [])
+        row = [LENGTH, 7, PIECES, 123, BLOCKS - 1, 1, LENGTH]
+        peer.expect.return_value = row
+        work = sender.report()
+        self.assertEqual((work["hits"], work["misses"]), (BLOCKS - 1, 1))
+        self.assertEqual((work["upload_fills"], work["preload_reads"]), (PIECES, PIECES - 1))
+        for index, value in ((2, PIECES - 1), (4, BLOCKS), (5, 2),
+                             (6, LENGTH - MIB), (6, LENGTH - 1), (6, LENGTH + MIB)):
+            peer.expect.return_value = row.copy()
+            peer.expect.return_value[index] = value
+            with self.subTest(index=index, value=value), self.assertRaises(ProtocolError):
+                sender.report()
+
     def test_eight_bare_receivers_must_all_appear_in_the_cumulative_counter(self):
         peer = Mock()
         sender = seeding.Sender(peer, "bare", PAYLOAD, 0, [])
@@ -69,7 +84,7 @@ class Accounting(unittest.TestCase):
             report = [2 * LENGTH, *(WORK if managed else [])]
             peer.expect.return_value = list(map(str, report))
             work = dict(turns=7, jobs=BLOCKS, queue_ns=12345, hits=BLOCKS - PIECES,
-                        misses=PIECES, upload_read_bytes=LENGTH)
+                        misses=PIECES, upload_read_bytes=LENGTH, upload_fills=PIECES, preload_reads=0)
             self.assertEqual(sender.report(), work if managed else {})
             if managed:
                 peer.send.assert_not_called()
