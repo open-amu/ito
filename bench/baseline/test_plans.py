@@ -40,6 +40,26 @@ class Acceptance(unittest.TestCase):
         self.assertEqual(selected, [group])
         self.assertEqual(planned, 15 * 75 * budget.RATE_LIMIT)
 
+    def test_cold_diagnostics_require_explicit_purge_and_replay_only_for_cold_groups(self):
+        top = parser()
+        base = ["session", "--series", "short", "--group", "seed-1m-1-hot"]
+        cold = ["--group", "seed-1m-1-cold", "--group", "play-v1-4096k-cold"]
+        for flags in (["--smoke", *cold], ["--allow-purge", *cold], ["--smoke", "--allow-purge"]):
+            with self.subTest(flags=flags), self.assertRaises(ValueError):
+                plans.select(top.parse_args(base + flags))
+        args = top.parse_args(base + cold + ["--smoke", "--allow-purge"])
+        selected = plans.select(args)
+        self.assertEqual(len(selected), 3)
+        for group in selected:
+            self.assertTrue(group.smoke)
+            self.assertEqual(group.seconds, 3)
+            command = plans.command(args, group, ["a" * 40])
+            self.assertEqual("--allow-purge" in command, group.cache == "cold")
+            self.assertEqual(plans.select(top.parse_args(command[2:])), [group])
+            self.assertEqual(assessment.assess(group, [{}])["decision"], "diagnostic")
+        unchanged = plans.select(top.parse_args(base + cold))
+        self.assertTrue(all(not group.smoke and group.seconds == 75 for group in unchanged))
+
     def test_paired_threshold_at_exact_limit_consumes_fifteen_complete_rounds(self):
         group = groups.GROUPS["download-1m-1"]
         def launch(path):

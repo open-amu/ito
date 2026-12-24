@@ -58,7 +58,8 @@ def collect(clients, guard):
             state.output.write("checks.jsonl", {name: {when: checks}}, summary.CHECKS | {name})
             return checks["valid"] or state.request.smoke
 
-        return rounds.collect(paths, clients.measure, inspect, write, decide, initial=count)
+        return rounds.collect(paths, clients.measure, inspect, write, decide, initial=count,
+                              diagnostic=state.request.smoke)
 
     if state.request.playback:
         # Link calibration runs before every stream. B01-specific disabled

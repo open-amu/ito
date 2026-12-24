@@ -29,9 +29,17 @@ def _run(args, root, directory, host, builds, programs_, groups, commits, limit,
         with series.awake() as guard, series.watch_writes(limit):
             for group in groups:
                 print(f"Measuring {group.name}", flush=True)
-                summary["groups"][group.name] = session.run(
-                    group, programs_, destination, root / "target/baseline/fixtures",
-                    limit, guard, peak)
+                try:
+                    outcome = session.run(
+                        group, programs_, destination, root / "target/baseline/fixtures",
+                        limit, guard, peak)
+                except rounds.DiagnosticFailure:
+                    if not group.smoke:
+                        raise
+                    # A smoke batch shares its build, not its verdict. Keep
+                    # the failed row and continue with the next workload.
+                    outcome = {"decision": "unavailable", "samples": 0}
+                summary["groups"][group.name] = outcome
                 destination.write("summary.json", summary, fields)
             diagnostic = args.smoke or all(item["decision"] == "diagnostic"
                                            for item in summary["groups"].values())
@@ -68,7 +76,10 @@ def execute(root, args):
     selected = plans.select(args)
     commits = revisions(args, root)
     base = root / "target/baseline"
-    host = preflight.machine(diagnostic=args.smoke)
+    # Cold diagnostics still evict the system file cache. Check the same
+    # scoped authorization before building or launching any participant.
+    needs_purge = any(group.cache == "cold" for group in selected)
+    host = preflight.machine(diagnostic=args.smoke and not needs_purge)
     with series.exclusive(base):
         prior, calibration, highest = series.previous(base / "macos" / args.series, host,
                                                       manifest.toolchain(root))
@@ -81,6 +92,11 @@ def execute(root, args):
                 preflight.admit(os.getpid(), pid, max(group.peak(peak) for group in groups))
         with programs.builds(root, commits, groups) as (builds, binaries):
             programs.prepare_inputs(binaries[0], groups, base / "fixtures")
+            # Compilation and fixture generation can leave the machine busy.
+            # Admission never substitutes for the before/after measurements.
+            if not args.smoke or needs_purge:
+                with series.awake() as pid:
+                    preflight.admit(os.getpid(), pid, max(group.peak(peak) for group in groups))
             series.reserve_week(base, len(groups) == len(plans.groups.GROUPS), not args.dedicated)
             limit = budget.Budget(rusage.device_written(), planned, prior)
             directory = report.private_destination(base, "macos", args.series, commits[0])

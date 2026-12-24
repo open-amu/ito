@@ -81,7 +81,7 @@ def run(group, programs, destination, fixtures, limit, guard_pid, peak, *, host=
     ceiling = None
     if group.bench == "throughput" and group.name != "calibration":
         result = rounds.collect(("ceiling",), trial, check, save,
-                                lambda rows: rows[0]["ceiling"], initial=1)
+                                lambda rows: rows[0]["ceiling"], initial=1, diagnostic=group.smoke)
         ceiling = result["goodput"]
     single = len(paths) == 1 or group.name == "calibration" or group.smoke
     def validate(row):
@@ -94,4 +94,5 @@ def run(group, programs, destination, fixtures, limit, guard_pid, peak, *, host=
                 raise rounds.TrialFailure("sampling")
     return rounds.collect(paths, trial, check, save,
                           lambda rows: assessment.assess(group, rows, ceiling),
-                          initial=1 if single else 5, validate=validate, prepare=prepare)
+                          initial=1 if single else 5, validate=validate, prepare=prepare,
+                          diagnostic=group.smoke)

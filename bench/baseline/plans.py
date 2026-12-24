@@ -10,12 +10,15 @@ def select(args):
         return [groups.CALIBRATION]
     if len(set(args.group)) != len(args.group):
         raise ValueError("duplicate group")
+    cold = any(groups.GROUPS[name].cache == "cold" for name in args.group)
+    if args.allow_purge and not (args.smoke and cold):
+        raise ValueError("--allow-purge only applies to cold diagnostics")
+    if args.smoke and cold and not args.allow_purge:
+        raise ValueError("cold diagnostics require --allow-purge")
     selected = []
     for name in args.group:
         group = groups.GROUPS[name]
         if args.smoke:
-            if group.cache == "cold":
-                raise ValueError("cold groups require real sampling")
             group = replace(group, smoke=True, seconds=3, warmup=0)
         if args.dedicated:
             group = replace(group, hours=24)
@@ -52,6 +55,8 @@ def command(args, group, commits):
         command += ["--group", group.name]
         if args.smoke:
             command.append("--smoke")
+            if group.cache == "cold":
+                command.append("--allow-purge")
         if len(commits) > 1:
             command += ["--compare", commits[1]]
     return command

@@ -31,7 +31,9 @@ def parser():
             command.add_argument("--group", action="append", choices=groups.GROUPS, required=True,
                                  metavar="NAME", help="repeat to run several groups with one build")
             command.add_argument("--compare", help="baseline full commit hash")
-            command.add_argument("--smoke", action="store_true", help="diagnostics only, no cold cache")
+            command.add_argument("--smoke", action="store_true", help="one short diagnostic per group")
+            command.add_argument("--allow-purge", action="store_true",
+                                 help="allow system cache eviction for cold diagnostic groups")
         else:
             command.set_defaults(smoke=False, compare=None)
     return top

@@ -11,6 +11,10 @@ class Invalid(Exception):
     """The session must stay diagnostic even if earlier groups succeeded."""
 
 
+class DiagnosticFailure(Invalid):
+    """A single diagnostic attempt failed and its observations were archived."""
+
+
 class TrialFailure(Exception):
     """Only a fixed reason code may reach the session log."""
 
@@ -35,9 +39,9 @@ def recover(inspect, now=time.monotonic, delay=time.sleep):
 
 
 def collect(paths, launch, inspect, save, decide, *, initial=MIN_ROUNDS,
-            validate=None, prepare=None, now=time.monotonic, delay=time.sleep):
+            validate=None, prepare=None, diagnostic=False, now=time.monotonic, delay=time.sleep):
     """Run the comparison in order, appending replacements to the group tail."""
-    if initial not in (1, MIN_ROUNDS):
+    if initial not in (1, MIN_ROUNDS) or diagnostic and initial != 1:
         raise ValueError("invalid number of rounds")
     target = initial
     pending = deque(range(1, target + 1))
@@ -70,6 +74,8 @@ def collect(paths, launch, inspect, save, decide, *, initial=MIN_ROUNDS,
         save({"round": number, "sequence": sequence, "observations": row,
               "result": reason or "valid"})
         if reason:
+            if diagnostic:
+                raise DiagnosticFailure("invalid_rounds")
             failures += 1
             if failures > 2:
                 raise Invalid("invalid_rounds")
@@ -82,6 +88,8 @@ def collect(paths, launch, inspect, save, decide, *, initial=MIN_ROUNDS,
             summary = decide([valid[key] for key in range(1, target + 1)])
             if not (summary.get("extend") or summary.get("decision") == "extend"):
                 return summary
+            if diagnostic:
+                raise ValueError("a diagnostic cannot extend its window")
             if target + 2 > MAX_ROUNDS:
                 raise Invalid("round_limit")
             pending.extend((target + 1, target + 2))
