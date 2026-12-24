@@ -6,6 +6,7 @@ use super::{
     StoreFailure, failure,
 };
 use ito_lt_sys::TorrentLayout;
+use std::rc::Rc;
 
 #[derive(Clone, Copy, PartialEq, Eq)]
 pub(super) enum Mode {
@@ -53,7 +54,7 @@ impl<W: ManagedWrite> Live<W> {
     pub(super) fn inspect_selection(
         &mut self,
         paused: bool,
-    ) -> Result<TorrentLayout, StoreFailure> {
+    ) -> Result<Rc<TorrentLayout>, StoreFailure> {
         let snapshot = self.pump().map_err(failure)?;
         if !snapshot.checked {
             return Err(StoreFailure::Busy);
@@ -77,6 +78,8 @@ impl<W: ManagedWrite> Live<W> {
         if mode != Mode::Observe {
             self.disk.flush()?;
         }
+        // Capture can replace the native readback even on a busy result.
+        self.authority = None;
         let verified = self
             .native
             .capture()

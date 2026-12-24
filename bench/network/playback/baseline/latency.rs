@@ -1,7 +1,7 @@
 //! Match the native reference's first, distant, concurrent and cancelled
 //! reads. Hold the poll after real submission to race a same-piece seek.
 
-use super::{LENGTH, Task, Ticket, Trial, tickets::*};
+use super::{LENGTH, Samples, Task, Ticket, Trial, tickets::*};
 use ito_domain::Session;
 use ito_fs::WriteHandle;
 use ito_libtorrent::Libtorrent;
@@ -53,7 +53,7 @@ fn dual(
     reader: ReaderId,
     left: usize,
     right: usize,
-    samples: &mut Vec<Ticket>,
+    samples: &mut Samples<'_>,
 ) {
     let second = reads.open(file()).expect("second reader");
     let start = Instant::now();
@@ -70,7 +70,7 @@ fn dual(
         first = first || a.consume(reads, one, 0, BLOCK);
         last = last || b.consume(reads, two, 0, BLOCK);
     }
-    samples.extend([a, b]);
+    samples.record([a, b]);
     reads.close_reader(second).expect("retire second reader");
 }
 
@@ -79,7 +79,7 @@ pub(super) fn measure(
     task: &Task,
     width: u32,
     rounds: u32,
-    samples: &mut Vec<Ticket>,
+    samples: &mut Samples<'_>,
     mut stream: Option<&mut super::stream::Stream>,
 ) -> u128 {
     let fence = Fence {
@@ -102,7 +102,7 @@ pub(super) fn measure(
                 .seek(reader, offset as i64, BLOCK as i64, deadline())
                 .expect("play");
             while !sample.consume(&mut reads, ticket, 0, BLOCK) {}
-            samples.push(sample);
+            samples.record([sample]);
         }
         if let Some(live) = stream.as_deref_mut() {
             live.prepare(trial, &mut reads, &mut reader, &[1, 2]);
@@ -128,7 +128,7 @@ pub(super) fn measure(
         stale(&mut reads, old);
         while !replacement.consume(&mut reads, new, 0, BLOCK) {}
         stale(&mut reads, old);
-        samples.push(replacement);
+        samples.record([replacement]);
         if cycle + 1 == rounds {
             release = revoke(trial, task, &mut reads, new);
         }

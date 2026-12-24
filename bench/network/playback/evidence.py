@@ -9,6 +9,8 @@ COUNTERS = (
     "elapsed_ns", "release_ns", "read_requests", "read_bytes", "v1_hashes",
     "v2_leaf_hashes", "v2_proof_hashes", "drains", "drain_ns",
 )
+READBACK = ("inspections", "collections")
+INTERVALS = ("window_inspections", "window_collections")
 
 
 def record(line, tag, count):
@@ -62,7 +64,20 @@ def playback_counts(counts, protocol, width, window, rounds):
         raise ValueError("missing hash evidence")
 
 
-def collect(read, width, protocol, mode, chunk, rounds):
+def readback_counts(counts, width, window, rounds):
+    """Concurrent tickets share one interval. A replacement includes the cancelled request."""
+    intervals = LENGTH // window if window else 4 * rounds
+    for key, series in zip(READBACK, INTERVALS):
+        values = counts[series]
+        if len(values) != intervals or sum(values) != counts[key]:
+            raise ValueError("incomplete playback readback counts")
+    for index, value in enumerate(counts["window_collections"]):
+        pieces = max(1, window // width) if window else (2 if index % 4 == 2 else 1)
+        if value < pieces:
+            raise ValueError("missing playback collection")
+
+
+def collect(read, width, protocol, mode, chunk, rounds, *, legacy=False):
     """Reject a missing ticket, duplicate cycle, partial borrow or missing cleanup."""
     window = {"chunk": chunk, "window": 8 * MIB}.get(mode)
     size = window or 4096
@@ -89,8 +104,22 @@ def collect(read, width, protocol, mode, chunk, rounds):
         [elapsed] = record(read(), "bare", 1)
         result = {"elapsed_ns": elapsed}
     else:
-        result = dict(zip(COUNTERS, record(read(), "managed", len(COUNTERS))))
+        # A historical build cannot supply readback counts. Never infer
+        # a legacy run from malformed rows after the initial handshake.
+        fields = COUNTERS if legacy else COUNTERS + READBACK
+        result = {}
+        if not legacy:
+            result = {key: [] for key in INTERVALS}
+            for index in range(count if window else 4 * rounds):
+                serial, *values = record(read(), "readback", 1 + len(INTERVALS))
+                if serial != index:
+                    raise ValueError("out-of-order playback readback")
+                for key, value in zip(INTERVALS, values):
+                    result[key].append(value)
+        result.update(zip(fields, record(read(), "managed", len(fields))))
         playback_counts(result, protocol, width, window, rounds)
+        if not legacy:
+            readback_counts(result, width, window, rounds)
         result["bytes_after_revoke"] = 0
     if result["elapsed_ns"] < max(stall, max(tails)) or read() != "closed":
         raise ValueError("incomplete playback evidence")

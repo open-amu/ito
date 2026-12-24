@@ -108,7 +108,7 @@ class LinkageTests(unittest.TestCase):
             exports = [f"0000000001234567 T {prefix}ito_lt_torrent_{name}\n" for name in (
                 "open", "load", "close", "inspect", "select", "pause", "piece", "have",
                 "poll", "complete", "post_stats", "paused", "reset", "recheck",
-                "request_read", "poll_read", "cancel_read", "configure_transport",
+                "request_read", "poll_read", "cancel_read", "collect", "configure_transport",
                 "inspect_transport", "open_trackers", "tracker_route", "inspect_route",
                 "tracker_identity", "connect_peers")]
             image = symbols + "".join(exports)

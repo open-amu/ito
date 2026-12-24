@@ -35,7 +35,8 @@ def evidence(job):
         data.update(v1_hashes=0 if job.playback == "v2" else 5, v2_proof_hashes=proofs,
                     v2_leaf_hashes=proofs * (width // 16384), drains=1, drain_ns=1,
                     release_ns=1, read_bytes=6 * width, read_requests=6 * width // 16384,
-                    bytes_after_revoke=0)
+                    inspections=6, collections=7, window_inspections=[1, 1, 2, 2],
+                    window_collections=[1, 1, 3, 2], bytes_after_revoke=0)
     return data
 
 
@@ -61,6 +62,7 @@ class Playback(unittest.TestCase):
                 self.assertEqual(result["held_mask"], 0)
                 self.assertTrue(set(data) <= playback.FIELDS | validation.LINK)
                 self.assertEqual("drains" in result, mode == "managed")
+                self.assertEqual("window_collections" in result, mode == "managed")
 
     def test_wrong_bytes_stale_windows_and_full_download_substitutions_are_rejected(self):
         for key, bad in (("held_mask", 1), ("held_mask", 16), ("drains", 0), ("media_digest", [0] * 32),
@@ -69,6 +71,8 @@ class Playback(unittest.TestCase):
                          ("network_bytes", 3 * MIB), ("sent_bytes", 65 * MIB), ("sent_bytes", 3 * MIB),
                          ("elapsed_ns", 119), ("tails_ns", [1] * 5), ("seek_ns", 15), ("stall_ns", 150),
                          ("first_ns", True), ("tickets_ns", [0] * 5), ("read_requests", 1),
+                         ("inspections", 5), ("collections", 6), ("window_inspections", [1]*6),
+                         ("window_collections", [1, 2, 1, 3]), ("window_inspections", [True, 1, 2, 2]),
                          ("v1_hashes", 0), ("release_ns", 0), ("binary_digest", [[1] * 32] * 3)):
             with self.subTest(key=key), self.assertRaises(ValueError):
                 observe(JOB, json.dumps(dict(evidence(JOB), **{key: bad})).encode())

@@ -8,7 +8,7 @@ from process import LENGTH, require
 
 PATTERNS = ("Cold", "Same", "Cross", "Resident")
 SAMPLE = ("ns", "polls", "pending", "jobs", "queue_ns", "read_bytes", "upload_bytes",
-          "hits", "misses", "sent")
+          "hits", "misses", "sent", "inspections", "collections")
 EVENTS = {
     "download": ("ns", "turns", "overlap", "pending_peak", "written", "read", "queued_peak",
                  "jobs", "queue_ns", "throttles", "throttled_ns"),
@@ -66,6 +66,10 @@ class Evidence:
         pieces = {"Cross": 2, "Resident": 0}.get(pattern, 1)
         require(row["read_bytes"] == pieces * self.width and row["ns"] and row["polls"],
                 "wrong authenticated read size or delay")
+        # The host pump may inspect even during a resident borrow. Only
+        # actual piece requests can cause collections.
+        require(row["collections"] >= pieces if pieces else row["collections"] == 0,
+                "wrong playback collection count")
         require(row["pending"] <= 32 and (row["pending"] > 0) == self.sharing,
                 "no in-flight upload at measurement")
         require(self.last_sent <= row["sent"] and
@@ -117,7 +121,8 @@ class Evidence:
             report = dict(pattern=pattern, seek=seek, n=len(rows), verified_bytes=len(rows) * 4096,
                           in_flight=sum(r["pending"] > 0 for r in rows),
                           peak_pending=max(r["pending"] for r in rows))
-            for key in ("jobs", "queue_ns", "read_bytes", "upload_bytes", "hits", "misses"):
+            for key in ("jobs", "queue_ns", "read_bytes", "upload_bytes", "hits", "misses",
+                        "inspections", "collections"):
                 report[key] = sum(r[key] for r in rows)
             for percentile in (50, 95, 99):
                 report[f"p{percentile}_ns"] = quantile([r["ns"] for r in rows], percentile)

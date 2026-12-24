@@ -37,6 +37,86 @@ fn receive(t: &Trial, read: PieceRequest) -> Vec<u8> {
 }
 
 #[test]
+fn polling_a_held_piece_collects_each_time_with_at_most_one_extra_inspection() {
+    let t = Trial::new(pieces::metadata(), 64);
+    let task = t.confirm(&[file(2)]);
+    let read = request(&t, task.confirmed_selection().expect("installed"), 1, 0);
+    t.driver
+        .submit_piece(&task, 0, pieces::first())
+        .expect("first");
+    assert_eq!(t.settle().piece, PieceState::Idle);
+    // Drain the one-time statistics header before counting ordinary replies.
+    t.driver.post_stats(t.binding).expect("first sample");
+    t.settle();
+    let stats = || t.driver.disk_stats(t.binding).expect("read counters");
+    let before = stats();
+    t.driver.request_piece(read, 0).expect("held piece");
+    let issued = stats();
+    assert_eq!(issued.inspections - before.inspections, 1);
+    assert_eq!(issued.collections, before.collections);
+
+    let mut polls = 0;
+    let bytes = wait(|| {
+        polls += 1;
+        t.driver.poll_piece(read).expect("verified alert")
+    });
+    assert_eq!(bytes, pieces::first());
+    let after = stats();
+    assert_eq!(after.collections - issued.collections, polls);
+    assert!(after.inspections - issued.inspections <= 1);
+    assert_eq!(after.v1_hashes - issued.v1_hashes, 1);
+    assert_eq!(t.snapshot(), task);
+    t.driver.close().expect("retire");
+}
+
+#[test]
+fn a_poll_reconciles_dropped_alerts_before_reusing_the_selection() {
+    let t = Trial::new(pieces::metadata(), 1);
+    let task = t.confirm(&[file(2)]);
+    let read = request(&t, task.confirmed_selection().expect("installed"), 1, 0);
+    let prior = t.settle().loss_epoch;
+    issue(&t, read);
+    for _ in 0..64 {
+        t.driver.post_stats(t.binding).expect("fill tiny queue");
+    }
+    // Synchronize the posts without consuming any of their alerts.
+    assert_eq!(t.driver.have(t.binding, 0), Ok(false));
+    let stats = || t.driver.disk_stats(t.binding).expect("read counters");
+    let before = stats();
+    assert_eq!(t.driver.poll_piece(read), Err(StoreFailure::Unavailable));
+    let after = stats();
+    assert_eq!(after.collections - before.collections, 1);
+    assert_eq!(after.inspections - before.inspections, 1);
+    assert!(t.settle().loss_epoch > prior);
+    assert_eq!(t.driver.poll_piece(read), Err(StoreFailure::Unavailable));
+    assert_eq!(t.snapshot(), task);
+    t.driver.close().expect("retire");
+}
+
+#[test]
+fn a_pause_query_cannot_hide_a_lost_read_from_the_next_poll() {
+    use ito_ports::network::{NetworkDriver, NetworkHold};
+
+    let t = Trial::new(pieces::metadata(), 1);
+    let task = t.confirm(&[file(2)]);
+    let read = request(&t, task.confirmed_selection().expect("installed"), 1, 0);
+    let prior = t.settle().loss_epoch;
+    issue(&t, read);
+    for _ in 0..64 {
+        t.driver.post_stats(t.binding).expect("fill tiny queue");
+    }
+    assert_eq!(
+        t.driver.network_hold(t.binding),
+        Some(NetworkHold::Unavailable)
+    );
+    assert_eq!(t.driver.poll_piece(read), Err(StoreFailure::Unavailable));
+    assert!(t.settle().loss_epoch > prior);
+    assert_eq!(t.driver.poll_piece(read), Err(StoreFailure::Unavailable));
+    assert_eq!(t.snapshot(), task);
+    t.driver.close().expect("retire");
+}
+
+#[test]
 fn only_the_original_binding_and_confirmed_selection_can_request_an_intersecting_piece() {
     let t = Trial::new(pieces::metadata(), 64);
     let choice = t.choose(&[file(1)]);

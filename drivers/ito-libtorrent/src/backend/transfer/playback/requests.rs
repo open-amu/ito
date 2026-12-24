@@ -1,7 +1,7 @@
 //! Native requests use only a number. Retain the complete host identity
 //! until the corresponding alert is consumed, cancelled or lost.
 
-use ito_lt_sys::{MAX_READ_REQUESTS, NativeError, TorrentSession};
+use ito_lt_sys::{MAX_READ_REQUESTS, NativeError, TorrentLayout, TorrentSession};
 use ito_ports::{
     playback::{PieceRequest, ReadId},
     store::StoreFailure,
@@ -13,13 +13,18 @@ use ito_ports::{
 #[derive(Default)]
 pub(in crate::backend::transfer) struct Requests {
     latest: Option<ReadId>,
+    loss_epoch: u64,
     active: Vec<PieceRequest>,
     lost: Vec<PieceRequest>,
 }
 
 impl Requests {
-    pub(in crate::backend::transfer) fn invalidate(&mut self) {
-        if !self.active.is_empty() {
+    pub(in crate::backend::transfer) fn observe(&mut self, snapshot: &TorrentLayout) {
+        // A pause query or a checkpoint can consume a gap and cancel
+        // reads before the next inspection already sees a healthy picker.
+        let lost = self.loss_epoch != snapshot.loss_epoch;
+        self.loss_epoch = snapshot.loss_epoch;
+        if (lost || !snapshot.checked) && !self.active.is_empty() {
             self.lost = std::mem::take(&mut self.active);
         }
     }

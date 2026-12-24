@@ -1,7 +1,7 @@
 //! Both strategies consume identical chunks. Borrowing a larger window
 //! still polls the same ticket before handing each subrange to the caller.
 
-use super::{LENGTH, Task, Ticket, Trial, tickets::*};
+use super::{LENGTH, Samples, Task, Ticket, Trial, tickets::*};
 use std::time::Instant;
 
 const SPAN: usize = 8 << 20;
@@ -11,7 +11,7 @@ pub(super) fn measure(
     task: &Task,
     chunk: usize,
     window: usize,
-    samples: &mut Vec<Ticket>,
+    samples: &mut Samples<'_>,
 ) -> u128 {
     assert!(SPAN.is_multiple_of(window) && window.is_multiple_of(chunk));
     let mut release = 0;
@@ -28,7 +28,7 @@ pub(super) fn measure(
             for cut in (0..window).step_by(chunk) {
                 while !sample.consume(&mut reads, request, cut, chunk) {}
             }
-            samples.push(sample);
+            samples.record([sample]);
             if offset + window == LENGTH as usize {
                 release = revoke(trial, task, &mut reads, request);
             }

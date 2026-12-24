@@ -23,7 +23,7 @@ use crate::disk::ManagedDisk;
 use ito_domain::{Binding, FileManifest, Selection, SelectionKey};
 use ito_lt_sys::{Priorities, TorrentLayout, TorrentSession};
 use ito_ports::files::ManagedWrite;
-use tickets::PAGE;
+use std::rc::Rc;
 
 pub(super) struct Live<W: ManagedWrite> {
     native: TorrentSession,
@@ -31,8 +31,11 @@ pub(super) struct Live<W: ManagedWrite> {
     // session first, which releases the watcher before Drop joins it.
     watch: Watch,
     turns: Option<Box<statistics::Accumulator>>,
-    // A drain between host pumps reports its failure on the next pump.
+    // The next pump or playback poll reports an earlier drain failure.
     deferred: Option<DriverError>,
+    // Only the owner shares this snapshot. Polls can reuse its file vector
+    // after native collection confirms the last inspection still applies.
+    authority: Option<Rc<TorrentLayout>>,
     disk: ManagedDisk<W>,
     layout: FileManifest,
     installed: Option<Selection>,
@@ -54,6 +57,7 @@ impl<W: ManagedWrite> Live<W> {
             watch: Watch::Unstarted,
             turns: None,
             deferred: None,
+            authority: None,
             lifetimes: disk.base_count(),
             disk,
             layout,
@@ -97,6 +101,12 @@ impl<W: ManagedWrite> Live<W> {
         if !snapshot.checked || (!snapshot.idle && !snapshot.transferring) {
             return Err(DriverError::Pending);
         }
+        self.read_pause()
+    }
+
+    fn read_pause(&mut self) -> Result<bool> {
+        // This readback can become current without returning its priorities.
+        self.authority = None;
         Ok(self.native.paused()?)
     }
 
@@ -104,43 +114,33 @@ impl<W: ManagedWrite> Live<W> {
         self.installed.as_ref().is_some_and(|s| s.key() == key) && self.matches(snapshot)
     }
 
-    pub(super) fn pump(&mut self) -> Result<TorrentLayout> {
+    pub(super) fn pump(&mut self) -> Result<Rc<TorrentLayout>> {
         self.service_page().map(|(snapshot, _)| snapshot)
     }
 
     // Progress warrants another bounded turn after giving queued controls
     // a chance to run. Back off only if the native side produced no work.
-    fn service_page(&mut self) -> Result<(TorrentLayout, bool)> {
-        if let Some(error) = self.deferred.take() {
-            return Err(error);
-        }
+    fn service_page(&mut self) -> Result<(Rc<TorrentLayout>, bool)> {
+        self.authority = None;
+        self.report_deferred()?;
         self.advance_listener()?;
-        let started = self.turns.as_ref().map(|_| std::time::Instant::now());
-        let mut batch = 0;
-        while batch < PAGE && self.service_ticket()? {
-            batch += 1;
-        }
-        let snapshot = self.observe()?;
-        if snapshot.transferring
-            && !snapshot.paused
-            && !snapshot.needs_recheck
-            && self.matches(&snapshot)
-        {
-            self.discover()?;
-        }
-        if let (Some(turns), Some(started)) = (&mut self.turns, started) {
-            turns.observe(started, std::time::Instant::now(), batch);
-        }
-        Ok((snapshot, batch > 0))
+        self.service_tickets(|live| {
+            let snapshot = live.observe()?;
+            if snapshot.transferring
+                && !snapshot.paused
+                && !snapshot.needs_recheck
+                && live.matches(&snapshot)
+            {
+                live.discover()?;
+            }
+            Ok(snapshot)
+        })
     }
 
-    fn observe(&mut self) -> Result<TorrentLayout> {
-        let snapshot = self.native.inspect()?;
-        if !snapshot.checked {
-            // A background pump can observe and then reconcile a gap
-            // before the next playback poll. Never resurrect those reads.
-            self.reads.invalidate();
-        }
+    fn observe(&mut self) -> Result<Rc<TorrentLayout>> {
+        let snapshot = Rc::new(self.native.inspect()?);
+        self.reads.observe(&snapshot);
+        self.authority = Some(Rc::clone(&snapshot));
         Ok(snapshot)
     }
 

@@ -50,7 +50,8 @@ fn download(trial: &Trial, task: &Task) {
             .all_verified()
             .then_some(())
     });
-    signal("verified");
+    // Announce the evidence format before a historical comparison starts.
+    signal("verified 2");
 }
 
 fn stats(trial: &Trial) -> DiskStats {
@@ -58,6 +59,37 @@ fn stats(trial: &Trial) -> DiskStats {
         .driver
         .disk_stats(trial.binding)
         .expect("read counters")
+}
+
+// Sample only after a complete interval. Both readers in a concurrent
+// pair share the counters, and a same-piece seek includes its cancellation.
+// A stats call during Waiting would change the scheduling being measured.
+struct Samples<'a> {
+    trial: &'a Trial,
+    previous: DiskStats,
+    tickets: Vec<Ticket>,
+    readbacks: Vec<(u64, u64)>,
+}
+
+impl<'a> Samples<'a> {
+    fn new(trial: &'a Trial, previous: DiskStats) -> Self {
+        Self {
+            trial,
+            previous,
+            tickets: Vec::new(),
+            readbacks: Vec::new(),
+        }
+    }
+
+    fn record<const N: usize>(&mut self, tickets: [Ticket; N]) {
+        let current = stats(self.trial);
+        self.readbacks.push((
+            current.inspections - self.previous.inspections,
+            current.collections - self.previous.collections,
+        ));
+        self.previous = current;
+        self.tickets.extend(tickets);
+    }
 }
 
 enum Work {
@@ -105,7 +137,7 @@ pub(super) fn run(mut args: impl Iterator<Item = String>) {
 
     // No pump thread masks waits behind speculative background calls.
     let before = stats(&trial);
-    let mut samples = Vec::<Ticket>::new();
+    let mut samples = Samples::new(&trial, before);
     let start = Instant::now();
     let release = match work {
         Work::Latency(rounds) => {
@@ -131,18 +163,23 @@ pub(super) fn run(mut args: impl Iterator<Item = String>) {
     signal("closed");
 }
 
-fn report(samples: Vec<Ticket>, elapsed: u128, release: u128, before: DiskStats, after: DiskStats) {
-    for sample in samples {
+fn report(samples: Samples<'_>, elapsed: u128, release: u128, before: DiskStats, after: DiskStats) {
+    for sample in samples.tickets {
         sample.report();
     }
+    for (index, (inspections, collections)) in samples.readbacks.into_iter().enumerate() {
+        println!("readback {index} {inspections} {collections}");
+    }
     println!(
-        "managed {elapsed} {release} {} {} {} {} {} {} {}",
+        "managed {elapsed} {release} {} {} {} {} {} {} {} {} {}",
         after.read_requests - before.read_requests,
         after.read_bytes - before.read_bytes,
         after.v1_hashes - before.v1_hashes,
         after.v2_leaf_hashes - before.v2_leaf_hashes,
         after.v2_proof_hashes - before.v2_proof_hashes,
         after.playback_drains - before.playback_drains,
-        after.playback_drain_ns - before.playback_drain_ns
+        after.playback_drain_ns - before.playback_drain_ns,
+        after.inspections - before.inspections,
+        after.collections - before.collections
     );
 }
