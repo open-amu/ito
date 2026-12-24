@@ -8,10 +8,22 @@ links = "ito_lt"
 
 [features]
 default = []
-native = ["dep:libc"]
+native = ["dep:libc", "dep:sha2-v2"]
+leaf-fixture = ["dep:sha2-v2"]
 
 [target.'cfg(any(target_os = "linux", target_os = "android"))'.dependencies]
 libc = { workspace = true, optional = true }
+
+[target.'cfg(target_os = "linux")'.dependencies]
+sha2-v2 = { workspace = true, optional = true }
+
+# Standalone C++ consumers build only the leaf. Normal native builds use
+# the same module in ito-lt-sys without compiling another static library.
+[[example]]
+name = "v2_leaf"
+path = "src/leaf.rs"
+crate-type = ["staticlib"]
+required-features = ["leaf-fixture"]
 
 [[example]]
 name = "abi"

@@ -206,7 +206,12 @@ def main() -> None:
         libraries = inspect("readelf", "--wide", "--program-headers", "--dynamic", binary)
     else:
         raise ValueError("unsupported native target")
-    dependencies = check_linkage(sys.platform, libraries, inspect("nm", "-C", binary),
+    symbols = inspect("nm", "-C", binary)
+    if sys.platform == "linux":
+        import v2_leaf
+        required = args.managed or args.managed_peer or args.disk or args.benchmark or args.binary.name == "probe_client"
+        v2_leaf.check_image(symbols, inspect("nm", "-D", binary), required)
+    dependencies = check_linkage(sys.platform, libraries, symbols,
                                  args.sanitizer, peer=args.peer, managed=args.managed,
                                  managed_peer=args.managed_peer, benchmark=args.benchmark,
                                  offline_benchmark=args.offline_benchmark, disk=args.disk)

@@ -4,6 +4,7 @@
 #pragma once
 
 #include "exchange.hpp"
+#include "leaf.hpp"
 #include <libtorrent/hasher.hpp>
 #include <algorithm>
 #include <functional>
@@ -52,12 +53,16 @@ public:
         char* current = first_.reserve(std::min(size, chunk));
         if (!host.read(base, std::min(size, chunk), current)) return false;
         int start = 0;
+        bool valid = true;
         auto const consume = [&] {
             if (start < v1_size) v1->update(current, std::min(chunk, v1_size - start));
             int const end = std::min(start + chunk, v2_size);
             for (int offset = start; offset < end; offset += block) {
                 int const n = std::min(block, end - offset);
-                leaves[offset / block] = lt::hasher256(current + (offset - start), n).final();
+                if (!v2_leaf(current + (offset - start), n, leaves[offset / block])) {
+                    valid = false;
+                    return;
+                }
             }
         };
         if (size > chunk) {
@@ -66,13 +71,15 @@ public:
             // hash only the previously acknowledged bytes on this worker.
             std::function<void()> const previous = std::cref(consume);
             for (int at = chunk; at < size; at += chunk) {
-                if (!host.read_ahead(base + at, std::min(chunk, size - at), next, previous))
+                // Even on digest failure, first settle the outstanding host borrow.
+                if (!host.read_ahead(base + at, std::min(chunk, size - at), next, previous) || !valid)
                     return false;
                 std::swap(current, next);
                 start = at;
             }
         }
         consume();
+        if (!valid) return false;
         if (v1) digest = v1->final();
         return true;
     }

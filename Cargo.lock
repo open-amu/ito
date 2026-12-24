@@ -609,6 +609,7 @@ name = "ito-lt-sys"
 version = "0.1.0"
 dependencies = [
  "libc",
+ "sha2 0.11.3",
 ]
 
 [[package]]

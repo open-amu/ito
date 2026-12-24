@@ -1,6 +1,7 @@
 // The network thread copies write buffers before returning. Read buffers move
 // to a libtorrent holder. Hashes are computed from the actual persisted slices.
 #include "interface.hpp"
+#include "../../cpp/disk/leaf.hpp"
 #include <libtorrent/hasher.hpp>
 #include <algorithm>
 #include <array>
@@ -82,7 +83,8 @@ void Interface::async_hash(lt::storage_index_t storage, lt::piece_index_t piece,
                 if (offset < v1_size) hash.update(bytes.data(), std::min(block, v1_size - offset));
                 if (offset < v2_size) {
                     int const n = std::min(block, v2_size - offset);
-                    v2[offset / block] = lt::hasher256(bytes.data(), n).final();
+                    if (!ito::native::disk::v2_leaf(bytes.data(), n, v2[offset / block]))
+                        throw std::runtime_error("v2 leaf failed");
                     ++delta.v2_hashes;
                 }
             }
@@ -110,7 +112,8 @@ void Interface::async_hash2(lt::storage_index_t storage, lt::piece_index_t piece
             int const length = std::min(block, layout.piece_size2(piece) - offset);
             std::array<char, block> bytes;
             files.read(layout, {piece, offset, length}, bytes.data());
-            *digest = lt::hasher256(bytes.data(), length).final();
+            if (!ito::native::disk::v2_leaf(bytes.data(), length, *digest))
+                throw std::runtime_error("v2 leaf failed");
             ++delta.v2_hashes;
         },
         [digest, piece, handler = std::move(handler)](lt::storage_error const& error) {

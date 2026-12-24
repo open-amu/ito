@@ -1,6 +1,7 @@
 // Read and hash share the host's verified read path. v1 covers the full
 // piece including padding, v2 covers only the file's remaining payload.
 #include "interface.hpp"
+#include "leaf.hpp"
 #include <libtorrent/hasher.hpp>
 #include <libtorrent/peer_request.hpp>
 #include <algorithm>
@@ -121,8 +122,7 @@ void Interface::async_hash2(lt::storage_index_t storage, lt::piece_index_t piece
             int const length = std::min(block, layout.piece_size2(piece) - offset);
             std::array<char, block> bytes;
             if (!host.read(layout.start(piece) + offset, length, bytes.data())) return false;
-            *digest = lt::hasher256(bytes.data(), length).final();
-            return true;
+            return v2_leaf(bytes.data(), length, *digest);
         },
         [digest, piece, handler = std::move(handler)](lt::storage_error const& error) {
             handler(piece, *digest, error);

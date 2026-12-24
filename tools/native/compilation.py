@@ -2,6 +2,7 @@
 
 import json
 import shlex
+import sys
 from pathlib import Path
 from typing import Optional
 
@@ -9,6 +10,7 @@ import dht_source
 import handshake_source
 import peer_source
 import provenance
+import v2_leaf
 from linkage import check_session_plugins, inspect
 from sources import BRIDGE, CACHE, ROOT, load, require
 
@@ -140,5 +142,11 @@ def audit(build: Path, sanitizer: str, messages: list[dict]) -> None:
     require(not expected, "missing native compilation units")
     require(len(interfaces) == 1, "inconsistent public libtorrent ABI")
     provenance.audit(build, commands, messages)
-    check_session_plugins(inspect("nm", "-u", "-C", str(build / "lib/libito_lt.a")))
+    imports = inspect("nm", "-u", "-C", str(build / "lib/libito_lt.a"))
+    check_session_plugins(imports)
+    if sys.platform == "linux":
+        v2_leaf.check_dependency(messages)
+        require(any(line.split() == ["U", v2_leaf.SYMBOL] for line in imports.splitlines()),
+                "native disk does not import the private leaf")
+        v2_leaf.archive_owner(provenance.bridge_bundle(messages), "ito_lt_sys")
     print(f"PASS: verified {len(commands)} native compile commands")

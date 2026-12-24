@@ -10,6 +10,7 @@ mod bencode;
 mod discovery;
 mod error;
 mod ffi;
+mod leaf;
 #[cfg(any(target_os = "linux", target_os = "android"))]
 mod multicast;
 mod session;
