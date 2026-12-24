@@ -1,4 +1,4 @@
-//! Identify the volume behind an open directory without resolving its path again.
+//! Query the registered volume or request Darwin writeback using borrowed descriptors.
 #![cfg(any(target_os = "linux", target_os = "macos"))]
 
 #[cfg(target_os = "macos")]
@@ -9,6 +9,17 @@ mod linux;
 mod tests;
 
 use std::{fs::File, io, num::NonZeroU64};
+
+/// Ask Darwin to start writing dirty data on this open file. The call can
+/// take time and success does not promise completion or durability. Keep
+/// the normal sync and close operations. No handle is retained.
+///
+/// On Unsupported, keep buffered writes. Treat other errors as uncertain
+/// file state and reconcile before retrying the affected write.
+#[cfg(target_os = "macos")]
+pub fn request_writeback(file: &File) -> io::Result<()> {
+    darwin::writeback::request(file)
+}
 
 /// The on-disk filesystem UUID and, for Btrfs, the inode namespace.
 /// A copied volume can share a UUID. Check the root's ownership seal too.

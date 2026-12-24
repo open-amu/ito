@@ -16,6 +16,15 @@ def parser():
     top = argparse.ArgumentParser(description=__doc__, allow_abbrev=False)
     commands = top.add_subparsers(required=True, dest="command")
     wan.add_parser(commands)
+    commands.add_parser("managed-writeback", allow_abbrev=False,
+                        help="time one 192 MiB managed write and readback diagnostic")
+    probe = commands.add_parser("writeback", allow_abbrev=False,
+                                help="one disposable APFS diagnostic, up to 144 MiB of writes")
+    probe.add_argument("layout", choices=("spread", "paired", "dense"))
+    interval = probe.add_mutually_exclusive_group()
+    for option in ("--push", "--sync"):
+        interval.add_argument(option, type=int, choices=(4, 8, 16, 64, 256, 1024), default=0,
+                              help="request writeback after this many writes")
     volumes = commands.add_parser("files", allow_abbrev=False)
     volumes.add_argument("--images-only", action="store_true",
                          help="only check registration in disposable local images")
@@ -66,6 +75,16 @@ def main():
         return
     if args.command == "wan":
         return wan.execute(args)
+    if args.command == "writeback":
+        from bench.baseline import writeback
+        return writeback.run(args.layout, args.push or args.sync, bool(args.sync))
+    if args.command == "managed-writeback":
+        from bench.baseline import writeback
+        writeback.workspace()
+        subprocess.run(["cargo", "bench", "--offline", "--locked", "--manifest-path",
+                        "tests/Cargo.toml", "--bench", "file_io", "--", "writeback"],
+                       check=True, cwd=ROOT)
+        return
     if args.command == "files":
         files.run(ROOT, images_only=args.images_only)
         return

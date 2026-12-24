@@ -1,6 +1,9 @@
 //! A pinned descriptor is the only I/O destination. A path audit detects
 //! drift but cannot make a namespace lookup atomic with the next syscall.
 
+#[cfg(target_os = "macos")]
+mod writeback;
+
 use std::{
     fs::File,
     io::{self, Read, Write},
@@ -37,6 +40,8 @@ pub(super) struct Pin<K = usize> {
     artifact: Artifact,
     member: K,
     audit: Option<(Instant, usize)>,
+    #[cfg(target_os = "macos")]
+    writeback: writeback::Writeback,
 }
 
 impl<K: Copy + Into<Member>> Pin<K> {
@@ -54,6 +59,8 @@ impl<K: Copy + Into<Member>> Pin<K> {
             artifact: artifact.clone(),
             member,
             audit: None,
+            #[cfg(target_os = "macos")]
+            writeback: writeback::Writeback::new(member.into()),
         })
     }
 
@@ -140,7 +147,14 @@ impl<K: Copy + Into<Member>> Pin<K> {
         bytes: &[u8],
     ) -> Result<()> {
         self.before_at(container, offset, bytes.len())?;
-        self.store_at(offset, bytes)
+        self.store_at(offset, bytes)?;
+        #[cfg(target_os = "macos")]
+        self.writeback
+            .written(offset, bytes.len(), || {
+                ito_volume_sys::request_writeback(&self.file)
+            })
+            .inspect_err(|_| self.audit = None)?;
+        Ok(())
     }
 
     fn store_at(&mut self, offset: u64, bytes: &[u8]) -> Result<()> {
@@ -158,10 +172,15 @@ impl<K: Copy + Into<Member>> Pin<K> {
 
     pub(super) fn flush(&mut self, container: &Container) -> Result<()> {
         self.audit = None;
-        self.file
+        let sync = self
+            .file
             .sync_all()
-            .map_err(|_| StoreFailure::OutcomeUnknown)
-            .and(self.verify(container))
+            .map_err(|_| StoreFailure::OutcomeUnknown);
+        #[cfg(target_os = "macos")]
+        if sync.is_ok() {
+            self.writeback.synced();
+        }
+        sync.and(self.verify(container))
     }
 }
 

@@ -1,5 +1,8 @@
 //! Compare descriptor I/O on an ordinary file and a managed payload.
-//! Timings exclude preparation, opening, final sync and runtime authorization.
+//! The writeback diagnostic also reports the final close separately.
+
+#[path = "file_io/writeback.rs"]
+mod writeback;
 
 use std::{
     fs::{self, File},
@@ -33,6 +36,9 @@ fn measure(label: &str, mut operation: impl FnMut()) {
 }
 
 fn main() {
+    if std::env::args().nth(1).as_deref() == Some("writeback") {
+        return writeback::run();
+    }
     let temporary = tempfile::tempdir().expect("temporary directory");
     let path = temporary.path().join("a/b/c/d/e/f/g/h/i/j/k/l/m/n/o");
     fs::create_dir_all(&path).expect("deep path");

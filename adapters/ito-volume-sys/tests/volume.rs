@@ -24,3 +24,31 @@ fn a_regular_file_cannot_stand_in_for_a_root() -> io::Result<()> {
     assert!(file.metadata()?.is_file());
     Ok(())
 }
+
+#[cfg(target_os = "macos")]
+#[test]
+fn requesting_writeback_preserves_the_cursor_and_bytes_and_allows_sync() -> io::Result<()> {
+    use std::io::{Seek, SeekFrom, Write};
+    use std::os::unix::fs::{FileExt, OpenOptionsExt};
+
+    const BYTES: &[u8] = b"payload";
+    let path = std::env::temp_dir().join(format!("ito-writeback-{}", std::process::id()));
+    let mut file = File::options()
+        .create_new(true)
+        .read(true)
+        .write(true)
+        .mode(0o600)
+        .open(&path)?;
+    // Unlink before any assertions so the last close always reclaims the file.
+    std::fs::remove_file(path)?;
+    file.write_all(BYTES)?;
+    file.seek(SeekFrom::Start(2))?;
+
+    ito_volume_sys::request_writeback(&file)?;
+    assert_eq!(file.stream_position()?, 2);
+    assert_eq!(file.metadata()?.len(), BYTES.len() as u64);
+    let mut actual = [0; BYTES.len()];
+    file.read_exact_at(&mut actual, 0)?;
+    assert_eq!(actual.as_slice(), BYTES);
+    file.sync_all()
+}
