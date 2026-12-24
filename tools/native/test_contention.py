@@ -45,9 +45,16 @@ class ContentionTests(unittest.TestCase):
         self.assertEqual(large["warm32"], (0, 0))
         self.assertEqual(large["write_flush32"], (4, 1))
         self.assertEqual(large["flush32"], (4, 4))
-        self.assertEqual(large["AB32"], (128, 1))
-        self.assertEqual(large["AB_flush32"], (128, 128))
+        self.assertEqual(large["AB32"], (8, 1))
+        self.assertEqual(large["AB_flush32"], (8, 8))
         self.assertEqual(large["revoke_flush32"], (1, 1))
+
+    def test_refilling_each_alternating_request_is_rejected_even_with_a_flush(self):
+        rows = records()
+        trial = next(row for row in rows if row[1] == 4 << 20 and row[3] == "AB_flush32")
+        trial[-3:-1] = [128, 128]
+        with self.assertRaises(ValueError):
+            report(rows)
 
     def test_missing_duplicate_inconsistent_or_non_finite_samples_are_rejected(self):
         rows = records()

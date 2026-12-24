@@ -12,6 +12,7 @@
 #include "disk/layout.hpp"
 #include "disk/upload.hpp"
 #include "disk/upload_cache.hpp"
+#include "disk/upload_capacity.hpp"
 #include "disk/upload_hit.hpp"
 #include "disk/upload_priority.hpp"
 #include "disk/wait.hpp"
@@ -104,7 +105,10 @@ int main() try
     a_reentrant_upload_cannot_skip_an_unfinished_disk_callback();
     a_verified_piece_cannot_authorize_another_storage_or_an_invalid_range();
     only_the_current_grant_can_reuse_an_unmodified_piece();
-    changing_piece_evicts_the_only_upload_cache_entry();
+    upload_reservations_obey_the_byte_limit_before_allocating_payloads();
+    direct_and_queued_hits_protect_the_touched_piece_from_eviction();
+    writes_and_clears_only_invalidate_the_affected_upload_piece();
+    a_new_upload_grant_must_refill_every_previous_slot();
     a_write_interrupts_partial_verification_without_faulting_the_piece();
     playback_and_writes_preempt_a_full_queue_of_maximum_piece_uploads();
     upload_buffers_count_until_the_peer_releases_them();
