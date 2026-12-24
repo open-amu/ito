@@ -24,6 +24,7 @@ class NetworkTests(unittest.TestCase):
                          ["throughput", "--pressure", "bare"],
                          ["throughput", "--reuse-slots"],
                          ["capacity", "--pressure", "owner"],
+                         ["contention", "--verify"], ["throughput", "--verification"],
                          ["throughput", "--pressure", "pump", "--source-quota", "uncapped"],
                          ["throughput", "--source", "uncapped"]):
                 result = subprocess.run([ROOT / "tools/check.sh", "network", *args],
@@ -41,6 +42,16 @@ class NetworkTests(unittest.TestCase):
                 managed.assert_not_called()
                 script = ROOT / BRIDGE / "probe/discovery/check.py"
                 run.assert_called_once_with(sys.executable, "-B", str(script), *options)
+
+    def test_verification_only_runs_as_an_explicit_in_memory_disk_diagnostic(self):
+        for options in ([], ["--verification"]):
+            with (self.subTest(options=options),
+                  patch.object(sys, "argv", ["network", "contention", *options]),
+                  patch.object(network, "measure") as peers,
+                  patch("contention.check") as disk):
+                network.check()
+                peers.assert_not_called()
+                disk.assert_called_once_with(verification=bool(options))
 
     def test_only_throughput_selects_a_source_quota(self):
         for mode in (None, "uncapped", "upload-only", "bidirectional"):

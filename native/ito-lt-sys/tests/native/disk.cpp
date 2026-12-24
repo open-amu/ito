@@ -1,6 +1,7 @@
 // Exercise the production disk implementation with no file handles, paths
 // or network peers. The host controls every reply and cancellation point.
 #include "disk/hash.hpp"
+#include "disk/hash_reuse.hpp"
 #include "disk/lifecycle.hpp"
 #include "disk/flush.hpp"
 #include "disk/admission.hpp"
@@ -111,6 +112,8 @@ int main() try
     v2_only_and_hash2_read_the_unpadded_file_range();
     v1_final_piece_has_no_implicit_tail();
     a_maximum_piece_hashes_in_whole_transfers();
+    alternating_full_and_short_hashes_use_only_the_current_reply();
+    an_interrupted_second_read_retires_once_without_a_proof_or_flush();
     missing_hash_slots_and_out_of_bounds_reads_never_reach_the_host();
     pause_flushes_and_preserves_the_storage_for_later_clears();
     overlapping_releases_and_stops_wait_for_prior_writes_and_clears();

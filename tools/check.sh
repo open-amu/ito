@@ -23,7 +23,7 @@ if [ "${1-}" = network ]; then
 fi
 if [ "$#" -ne 0 ]; then
     echo 'usage: ./tools/check.sh [native [--release] [--sanitizer address|undefined]]' >&2
-    echo '       ./tools/check.sh network {discovery [--sanitizer address|undefined],capacity,contention,playback [--rounds 1..100]}' >&2
+    echo '       ./tools/check.sh network {discovery [--sanitizer address|undefined],capacity,contention [--verification],playback [--rounds 1..100]}' >&2
     echo '       ./tools/check.sh network throughput [--source-quota uncapped|upload-only|bidirectional | --pressure owner|pump [--reuse-slots]]' >&2
     echo '       ./tools/check.sh baseline {preflight,groups,files [--images-only],calibrate,session,wan}' >&2
     echo '       ./tools/check.sh platform TARGET [--exercise]' >&2

@@ -84,7 +84,7 @@ def summarize(data, normal, stress):
     return summary
 
 
-def check():
+def check(*, verification=False):
     host = prepare(release=True, sanitizer="")
     report = capture("cargo", "build", "--locked", "--offline", "--target", host, "--release",
                      "--no-default-features", "--features", "native", "-p", "ito-lt-sys",
@@ -96,6 +96,13 @@ def check():
     audit(build, "", messages)
     probe = (build / "probe/probe_contention").resolve(strict=True)
     run(sys.executable, "-B", "tools/native/linkage.py", "--disk", str(probe))
+
+    if verification:
+        try:
+            subprocess.run([str(probe), "verify", "256"], check=True, timeout=120)
+        except subprocess.TimeoutExpired:
+            raise ValueError("piece verification timed out") from None
+        return
 
     normal, stress = 100, 5
     parent = ROOT / "target/ci/contention"
