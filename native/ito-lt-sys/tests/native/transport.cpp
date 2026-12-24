@@ -45,6 +45,19 @@ void invalid_grants(uint64_t owner)
            "invalid closure accepted");
 }
 
+void only_swarm_and_tracker_routes_can_support_upload_without_granting_it()
+{
+    using ito::native::torrent::PeerTransport;
+    using ito::native::torrent::loopback::Mode;
+    verify(!PeerTransport(0).supports_upload() && !PeerTransport(1234).supports_upload(),
+           "metadata or offline transport supports sharing");
+    for (auto const& route : {PeerTransport::tracked(), PeerTransport({1234}, 64, 64),
+                              PeerTransport({1234}, 64, 64, Mode::plaintext)}) {
+        verify(route.supports_upload() && !route.granted() && !route.open() && !route.uploaded(),
+               "supported transport already granted payload");
+    }
+}
+
 void exact_transport()
 {
     auto const owner = open_session(128);
@@ -89,6 +102,7 @@ void failure_preserves_withdrawal()
 
 int main()
 try {
+    contract::torrent::only_swarm_and_tracker_routes_can_support_upload_without_granting_it();
     contract::torrent::exact_transport();
     contract::torrent::failure_preserves_withdrawal();
     contract::torrent::an_unprovable_withdrawal_retires_the_session();

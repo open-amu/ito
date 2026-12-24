@@ -22,6 +22,7 @@ public:
     bool idle() const;
     std::shared_ptr<disk::JobBudget const> budget() const;
     disk::Upload& upload() const;
+    std::shared_ptr<disk::Upload> upload_gate() const;
     disk::ReadProof const& proof() const;
     bool detached() const;
     bool failed() const;

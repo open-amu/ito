@@ -25,7 +25,9 @@ inline void upload_reservations_obey_the_byte_limit_before_allocating_payloads()
             lt::piece_index_t const piece{index};
             auto const permission = gate.acquire(piece);
             verify(bool(permission), "missing upload permit");
-            auto entry = gate.lookup(permission, piece);
+            char byte = '?';
+            auto entry = gate.lookup(permission, {piece, 0, 1}, &byte);
+            verify(byte == '?', "empty reservation supplied a byte");
             gate.release();
             verify(entry && entry->index == piece && entry->verified.empty()
                    && gate.current(entry) && !gate.status().pending, "wrong reservation");

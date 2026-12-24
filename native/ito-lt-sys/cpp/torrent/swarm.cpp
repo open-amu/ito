@@ -1,4 +1,4 @@
-// Only a confirmed selection on the controlled loopback network can
+// Only a confirmed selection on an approved peer transport can
 // authorize sharing. No grant survives a pause, loss or failed read.
 #include "owner.hpp"
 #include <libtorrent/peer_info.hpp>
@@ -28,7 +28,7 @@ void Owner::revoke()
 
 uint32_t Owner::set_upload(bool enabled)
 {
-    if ((!network_.swarm() && !network_.tracked_transfer()) || !source_.loaded()) return ITO_LT_INVALID;
+    if (!network_.supports_upload() || !source_.loaded()) return ITO_LT_INVALID;
     if (!enabled) {
         revoke();
         return ITO_LT_OK;
@@ -46,7 +46,7 @@ uint32_t Owner::set_upload(bool enabled)
 
 uint32_t Owner::swarm(ito_lt_swarm& observation)
 {
-    if ((!network_.swarm() && !network_.tracked_transfer()) || !source_.loaded()) return ITO_LT_INVALID;
+    if (!network_.supports_upload() || !source_.loaded()) return ITO_LT_INVALID;
     // A host may poll this counter before the next picker inspection.
     // Fence queued sends as soon as the disk has invalidated its grant.
     if (disk_.upload().status().suspect >= 0) revoke();
