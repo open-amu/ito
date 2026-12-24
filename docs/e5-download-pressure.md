@@ -22,7 +22,7 @@
 
 ## 回压来自哪一步
 
-[原生工作线程](../native/ito-lt-sys/cpp/disk/jobs.cpp)串行处理合并写入和验片。每次通过[单个交换槽](../native/ito-lt-sys/cpp/disk/disk.cpp)提交请求，等待[属主处理](../drivers/ito-libtorrent/src/backend/transfer/tickets.rs)。验片要通过同一条路径从文件读回整片，然后进行哈希。网络侧在收到[完成回调](../native/ito-lt-sys/cpp/disk/pressure.hpp)后归还名额。`throttled_ns` 是有回压的墙钟时间，`queue_ns` 累加并发作业的排队时间，二者都不能和工作线程耗时相加。
+[原生工作线程](../native/ito-lt-sys/cpp/disk/jobs.cpp)串行处理合并写入和验片。每次通过[单个交换槽](../native/ito-lt-sys/cpp/disk/disk.cpp)提交请求，等待[属主处理](../drivers/ito-libtorrent/src/backend/transfer/tickets.rs)。验片要通过同一条路径从文件读回整片。后续[验片工作线程对照](e5-piece-verification.md)保留同一队列和单张票据，对大于一次传输的分片重叠相邻两段的回读与计算。网络侧在收到[完成回调](../native/ito-lt-sys/cpp/disk/pressure.hpp)后归还名额。`throttled_ns` 是有回压的墙钟时间，`queue_ns` 累加并发作业的排队时间，二者都不能和工作线程耗时相加。
 
 ### 分段计时
 

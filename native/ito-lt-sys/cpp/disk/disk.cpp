@@ -9,7 +9,7 @@
 
 namespace ito::native::disk {
 bool Exchange::submit(uint32_t kind, uint64_t offset, uint32_t length,
-                      lt::span<Segment const> segments)
+                      lt::span<Segment const> segments, std::function<void()> const* consume)
 {
     uint64_t total = 0;
     for (auto const& segment : segments) {
@@ -23,10 +23,22 @@ bool Exchange::submit(uint32_t kind, uint64_t offset, uint32_t length,
     segments_ = segments;
     phase_ = Phase::ready;
     published_.notify_all();
+    bool consumed = true;
+    if (consume) {
+        lock.unlock();
+        try {
+            (*consume)();
+        } catch (...) {
+            // A published ticket still borrows the worker's segments.
+            // Retire it even if consuming the previous buffer failed.
+            consumed = false;
+        }
+        lock.lock();
+    }
     replied_.wait(lock, [&] { return phase_ != Phase::ready && phase_ != Phase::delivered; });
     segments_ = {};
     if (phase_ == Phase::cancelled) return false;
-    bool const ok = phase_ == Phase::succeeded;
+    bool const ok = consumed && phase_ == Phase::succeeded;
     phase_ = Phase::idle;
     return ok;
 }

@@ -2,6 +2,7 @@
 // file. Rotate the ordinary cases on each pass to avoid fixed order effects.
 #include "ito_lt.h"
 #include "sample.hpp"
+#include "verify.hpp"
 #include <libtorrent/version.hpp>
 #include <algorithm>
 #include <charconv>
@@ -51,6 +52,10 @@ try {
         throw std::runtime_error("native ABI version mismatch");
     if (ito_lt_library_version() != LIBTORRENT_VERSION_NUM)
         throw std::runtime_error("libtorrent version mismatch");
+    if (argc == 3 && std::string_view(argv[1]) == "verify") {
+        contention::verify_pieces(rounds(argv[2], 1, 10000));
+        return 0;
+    }
     if (argc > 3) throw std::invalid_argument("expected [rounds [pressure rounds]]");
     int const repeat = argc > 1 ? rounds(argv[1], 1, 10000) : 100;
     int const pressure = argc > 2 ? rounds(argv[2], 0, repeat) : std::min(5, repeat);

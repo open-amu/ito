@@ -59,4 +59,6 @@ add_dependencies(ito_lt_checks probe_contention)
 # Exercise the bridge handshake and ordinary schedules before the full benchmark.
 add_test(NAME disk_contention_contract COMMAND probe_contention 1 0)
 set_tests_properties(disk_contention_contract PROPERTIES TIMEOUT 120)
+add_test(NAME disk_verification_contract COMMAND probe_contention verify 1)
+set_tests_properties(disk_verification_contract PROPERTIES TIMEOUT 30)
 add_subdirectory(playback EXCLUDE_FROM_ALL)
