@@ -27,7 +27,9 @@ mod tests {
 
     #[test]
     fn invalid_outputs_and_stale_generations_never_publish_counters() {
-        assert_eq!(size_of::<DiskStats>(), 17 * size_of::<u64>());
+        assert_eq!(size_of::<DiskStats>(), 19 * size_of::<u64>());
+        assert_eq!(core::mem::offset_of!(DiskStats, inspections), 136);
+        assert_eq!(core::mem::offset_of!(DiskStats, collections), 144);
         let mut output = DiskStats {
             queued: 7,
             ..DiskStats::default()

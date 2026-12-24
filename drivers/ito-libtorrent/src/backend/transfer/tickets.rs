@@ -1,6 +1,6 @@
 //! Native disk tickets are serviced between owner jobs as well as within a
-//! host pump. A drain never observes the session, so its first failure
-//! waits for the next pump to report it.
+//! host pump or playback turn. A drain never observes the session, so its
+//! first failure waits for the next observation or collection.
 
 use super::{DriverError, Live, ManagedWrite, Result};
 use crate::backend::signal::DiskSignal;
@@ -8,17 +8,17 @@ use ito_lt_sys::DiskRequest;
 use std::{sync::Arc, time::Instant};
 
 // Tickets per turn before queued controls get a chance to run.
-pub(super) const PAGE: usize = 64;
+const PAGE: usize = 64;
 
 impl<W: ManagedWrite> Live<W> {
     /// Start offering this transfer's disk requests to the owner, once.
     /// True on the call that started it, so the owner drains at once. The
-    /// next pump reports a failed start, and pumps alone then advance it.
+    /// next host turn reports a failed start and services later requests.
     pub(in crate::backend) fn watch(&mut self, signal: &Arc<DiskSignal>) -> bool {
         match self.watch.start(&self.native, signal) {
             Ok(started) => started,
             Err(error) => {
-                // Keep the first failure. A later pump reports it once.
+                // Keep the first failure. A later turn reports it once.
                 if self.deferred.is_none() {
                     self.deferred = Some(error);
                 }
@@ -29,7 +29,7 @@ impl<W: ManagedWrite> Live<W> {
 
     /// Service published disk tickets between owner jobs without observing
     /// the session, exactly as the ticket loop of a host pump would. The
-    /// first failure stops draining until the next pump returns it. True if
+    /// first failure stops draining until the next host turn reports it. True if
     /// the page filled, so more tickets may be waiting.
     pub(in crate::backend) fn drain(&mut self) -> bool {
         if self.deferred.is_some() {
@@ -56,8 +56,30 @@ impl<W: ManagedWrite> Live<W> {
         batch == PAGE
     }
 
+    pub(super) fn report_deferred(&mut self) -> Result<()> {
+        self.deferred.take().map_or(Ok(()), Err)
+    }
+
+    // Charge both kinds of host turn for the tickets and the observation
+    // that follows. A fallback starts another bounded page.
+    pub(super) fn service_tickets<T>(
+        &mut self,
+        finish: impl FnOnce(&mut Self) -> Result<T>,
+    ) -> Result<(T, bool)> {
+        let started = self.turns.as_ref().map(|_| Instant::now());
+        let mut batch = 0;
+        while batch < PAGE && self.service_ticket()? {
+            batch += 1;
+        }
+        let result = finish(self)?;
+        if let (Some(turns), Some(started)) = (&mut self.turns, started) {
+            turns.observe(started, Instant::now(), batch);
+        }
+        Ok((result, batch > 0))
+    }
+
     // Service one ticket. False means none was waiting.
-    pub(super) fn service_ticket(&mut self) -> Result<bool> {
+    fn service_ticket(&mut self) -> Result<bool> {
         let width = self.layout.piece_length();
         let total = self.layout.total_bytes();
         let disk = &mut self.disk;

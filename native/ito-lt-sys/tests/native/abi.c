@@ -2,9 +2,11 @@
 #include "ito_lt.h"
 #include <stddef.h>
 
-_Static_assert(sizeof(ito_lt_disk_stats) == 136
+_Static_assert(sizeof(ito_lt_disk_stats) == 152
                && offsetof(ito_lt_disk_stats, read_requests) == 88
-               && offsetof(ito_lt_disk_stats, playback_drain_ns) == 128, "disk statistics layout");
+               && offsetof(ito_lt_disk_stats, playback_drain_ns) == 128
+               && offsetof(ito_lt_disk_stats, inspections) == 136
+               && offsetof(ito_lt_disk_stats, collections) == 144, "disk statistics layout");
 
 _Static_assert(sizeof(ito_lt_identity) == 72 && offsetof(ito_lt_identity, peer_id) == 44,
                "tracker identity layout");

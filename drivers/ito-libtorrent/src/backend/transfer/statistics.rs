@@ -29,8 +29,9 @@ pub struct TransferSnapshot {
 }
 
 /// Per-binding diagnostics after the first owner or transfer snapshot.
-/// Counts completed host service pages and the owner's disk drains between
-/// jobs that serviced a request. Durations are monotonic wall time,
+/// Counts completed host service pages, including playback collections,
+/// and disk drains between jobs that serviced a request. A collection that
+/// requires a full inspection uses two pages. Durations are monotonic wall time,
 /// including synchronous disk waits, and saturate at u64::MAX nanoseconds.
 #[derive(Clone, Debug, Eq, PartialEq)]
 pub struct OwnerTurns {

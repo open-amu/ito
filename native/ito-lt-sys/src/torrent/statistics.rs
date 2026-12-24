@@ -38,10 +38,14 @@ pub struct DiskStats {
     pub v2_leaf_hashes: u64,
     /// Playback SHA-256 digests of leaf lists.
     pub v2_proof_hashes: u64,
-    /// Cancelled, issued reads retired by a late reply or a disk fence.
+    /// Cancelled, issued reads retired after a disk and alert fence.
     pub playback_drains: u64,
     /// Sum of cancellation-to-retirement intervals of those reads.
     pub playback_drain_ns: u64,
+    /// Complete session readbacks, including pause and checkpoint queries.
+    pub inspections: u64,
+    /// Unfenced collections, including those requiring a new inspection.
+    pub collections: u64,
 }
 
 impl TorrentSession {

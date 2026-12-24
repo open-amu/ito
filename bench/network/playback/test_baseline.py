@@ -10,7 +10,11 @@ from bench.network.playback.layout import LENGTH, META, MIB, source, verify
 
 
 def playback(terminal):
-    return [*(f"ticket {step} 10 10 10 4096" for step in range(5)), terminal, "closed"]
+    rows = [f"ticket {step} 10 10 10 4096" for step in range(5)]
+    if terminal.startswith("managed "):
+        rows.extend(["readback 0 1 2", "readback 1 1 3", "readback 2 2 2", "readback 3 3 1"])
+        terminal += " 7 8"
+    return [*rows, terminal, "closed"]
 
 
 def collect_rows(rows, width=MIB, protocol="v1", mode="managed", chunk=65536):
@@ -63,6 +67,7 @@ class PlaybackBaseline(unittest.TestCase):
         self.assertEqual(data["tickets_ns"], [10] * 5)
         self.assertNotIn("v1_hashes", data)
         self.assertNotIn("release_ns", data)
+        self.assertNotIn("collections", data)
         self.assertLessEqual(data.keys(), FIELDS)
 
     def test_release_and_same_piece_retirement_are_observed_separately(self):
@@ -72,6 +77,30 @@ class PlaybackBaseline(unittest.TestCase):
         self.assertEqual((data["v1_hashes"], data["read_requests"]), (5, 384))
         self.assertEqual((data["starts_ns"], data["seeks_ns"]), ([10], [10]))
         self.assertLessEqual(data.keys(), FIELDS)
+
+    def test_concurrent_tickets_count_one_readback_interval_and_keep_both_collections(self):
+        rows = playback(f"managed 60 7 6 {6*MIB} 5 0 0 1 3")
+        data = collect_rows(rows)
+        self.assertEqual((data["inspections"], data["collections"]), (7, 8))
+        self.assertEqual(data["window_inspections"], [1, 1, 2, 3])
+        self.assertEqual(data["window_collections"], [2, 3, 2, 1])
+        with self.assertRaises(ValueError):
+            collect_rows(rows[:5] + [rows[6], rows[5]] + rows[7:])
+        for index, bad in ((5, "readback 0 2 2"), (6, "readback 1 1 1"),
+                           (8, "readback 3"), (9, rows[9][:-4])):
+            with self.subTest(index=index), self.assertRaises(ValueError):
+                collect_rows(rows[:index] + [bad] + rows[index+1:])
+        rows[6:8] = ["readback 1 1 4", "readback 2 2 1"]
+        with self.assertRaises(ValueError):
+            collect_rows(rows)
+
+    def test_an_old_binary_can_only_omit_readbacks_when_announced_before_playback(self):
+        rows = playback("bare 40")[:5] + [f"managed 60 7 6 {6*MIB} 5 0 0 1 3", "closed"]
+        data = collect(iter(rows).__next__, MIB, "v1", "managed", 65536, 1, legacy=True)
+        self.assertNotIn("window_inspections", data)
+        self.assertNotIn("collections", data)
+        with self.assertRaises(ValueError):
+            collect_rows(rows)
 
     def test_merged_reads_carry_whole_blocks_of_at_most_one_mebibyte(self):
         data = collect_rows(playback(f"managed 60 7 6 {6*MIB} 5 0 0 1 3"))
@@ -86,25 +115,25 @@ class PlaybackBaseline(unittest.TestCase):
                 collect_rows(playback(f"managed 60 7 384 {6*MIB} " + end))
 
     def test_one_borrowed_window_counts_as_one_ticket_but_hashes_all_its_pieces(self):
-        rows = ["ticket 5 10 14 12 8388608"] * 8
-        data = collect_rows(rows + [f"managed 130 7 4096 {LENGTH} 16 4096 16 0 0", "closed"],
+        rows = ["ticket 5 10 14 12 8388608"] * 8 + [f"readback {i} 2 3" for i in range(8)]
+        data = collect_rows(rows + [f"managed 130 7 4096 {LENGTH} 16 4096 16 0 0 16 24", "closed"],
                             4 * MIB, "hybrid", "window")
         self.assertEqual(data["sample_bytes"], LENGTH)
         self.assertEqual(data["tails_ns"], [14] * 8)
         self.assertEqual(data["v2_leaf_hashes"], 4096)
         self.assertNotIn("seeks_ns", data)
         with self.assertRaises(ValueError):
-            collect_rows(rows + [f"managed 130 7 4096 {LENGTH} 16 4095 16 0 0", "closed"],
+            collect_rows(rows + [f"managed 130 7 4096 {LENGTH} 16 4095 16 0 0 16 24", "closed"],
                          4 * MIB, "hybrid", "window")
 
     def test_repeated_small_seeks_charge_the_observed_read_amplification(self):
-        rows = ["ticket 5 1 1 1 262144"] * 256
-        data = collect_rows(rows + [f"managed 300 2 65536 {LENGTH*16} 0 65536 256 0 0", "closed"],
+        rows = ["ticket 5 1 1 1 262144"] * 256 + [f"readback {i} 1 3" for i in range(256)]
+        data = collect_rows(rows + [f"managed 300 2 65536 {LENGTH*16} 0 65536 256 0 0 256 768", "closed"],
                             4 * MIB, "v2", "chunk", 262144)
         self.assertEqual(data["read_bytes"], 16 * LENGTH)
         self.assertEqual(data["v2_proof_hashes"], 256)
         with self.assertRaises(ValueError):
-            collect_rows(rows + [f"managed 300 2 4096 {LENGTH} 0 4096 16 0 0", "closed"],
+            collect_rows(rows + [f"managed 300 2 4096 {LENGTH} 0 4096 16 0 0 256 768", "closed"],
                          4 * MIB, "v2", "chunk", 262144)
 
     def test_partial_or_reordered_replies_never_become_diagnostics(self):

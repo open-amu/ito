@@ -9,6 +9,16 @@ pub const MAX_READ_REQUESTS: usize = 8;
 pub const MAX_READ_BYTES: usize = 8 << 20;
 
 impl TorrentSession {
+    /// Collect read replies without a session fence. A true result only
+    /// preserves playback authority from the last complete readback. On
+    /// false, call [Self::inspect] before using any cached authorization.
+    /// Discard cached layouts across pause queries and checkpoint capture,
+    /// which can also replace the readback. Keep servicing disk work. Only
+    /// a full readback can reconcile loss and release cancelled in-flight reads.
+    pub fn collect(&mut self) -> Result<bool, NativeError> {
+        self.handle()?.collect()
+    }
+
     /// Set the remaining deadline (0 through i32::MAX milliseconds) on a
     /// selected piece. New requests use increasing nonzero IDs. The same ID
     /// and piece update one request. On [NativeError::Busy] keep servicing
@@ -23,11 +33,12 @@ impl TorrentSession {
         self.handle()?.request_read(request, index, deadline_ms)
     }
 
-    /// Consume the matching successful read alert once. Call [Self::inspect]
-    /// to collect alerts and [Self::service] for disk progress until ready.
+    /// Consume the matching successful read alert once. Use [Self::collect]
+    /// or [Self::inspect] for alerts and [Self::service] for disk progress.
     /// The caller owns the complete logical piece and must clip it to its
     /// authorized range. Pause, priority changes, loss and cancellation
     /// return [NativeError::Stale] for an old ID. Close drops all results.
+    /// A later upload fault can revoke a previously verified reply.
     /// [NativeError::PieceRecheckRequired] consumes this ID. Pause and
     /// reset before recovering that piece. Other pieces remain usable.
     pub fn poll_read(&mut self, request: u64) -> Result<Option<Vec<u8>>, NativeError> {

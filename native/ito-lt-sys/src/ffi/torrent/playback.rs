@@ -1,11 +1,12 @@
 //! Probe a completed piece before allocating. No pointer outlives a call,
 //! and only copying the exact logical piece consumes the native result.
 
-use super::{MAX_PIECE, NativeError, Torrent, piece_status, status};
+use super::{MAX_PIECE, NativeError, Torrent, flag, piece_status, status};
 
 // SAFETY: All declarations match ito_lt.h. The bridge retains no Rust
 // memory, catches exceptions and returns only integer status codes.
 unsafe extern "C" {
+    fn ito_lt_torrent_collect(session: u64, current: *mut u32) -> u32;
     fn ito_lt_torrent_request_read(session: u64, request: u64, piece: u32, deadline_ms: u32)
     -> u32;
     fn ito_lt_torrent_cancel_read(session: u64, request: u64) -> u32;
@@ -19,6 +20,13 @@ unsafe extern "C" {
 }
 
 impl Torrent {
+    pub(crate) fn collect(&mut self) -> Result<bool, NativeError> {
+        let mut current = u32::MAX;
+        // SAFETY: Only this call can write the aligned local flag.
+        status(unsafe { ito_lt_torrent_collect(self.0.get(), &mut current) })?;
+        flag(current)
+    }
+
     pub(crate) fn request_read(
         &mut self,
         request: u64,

@@ -5,7 +5,9 @@
 #include "../session/offline.hpp"
 #include "../disk/disk.hpp"
 #include "reads.hpp"
+#include "source.hpp"
 #include <libtorrent/torrent_status.hpp>
+#include <utility>
 
 namespace ito::native::torrent {
 
@@ -20,6 +22,50 @@ class Observations {
     uint64_t reconciled_ = 0;
     unsigned stats_ = 0;
     Reads reads_;
+    // A collection can consume a notice but cannot reconcile it. Retain
+    // just these flags until the next fenced pop on the same owner.
+    Notices carried_;
+
+public:
+    enum class Batch { replies, changed, failed };
+
+private:
+    Batch pop(lt::session& backend, Source const& source, ManagedDisk const& disk, Notices& seen)
+    {
+        std::vector<lt::alert*> borrowed;
+        backend.pop_alerts(&borrowed);
+        if (borrowed.empty()) return Batch::replies;
+        reads_.rotated();
+        auto batch = Batch::replies;
+        for (auto const* alert : borrowed) {
+            if (lt::alert_cast<lt::session_stats_alert>(alert)) continue;
+            auto const* reply = lt::alert_cast<lt::read_piece_alert>(alert);
+            if (!reply) batch = Batch::changed;
+            if (lt::alert_cast<lt::alerts_dropped_alert>(alert)) {
+                seen.loss = true;
+                continue;
+            }
+            if (lt::alert_cast<lt::session_error_alert>(alert)
+                || lt::alert_cast<lt::listen_failed_alert>(alert)) return Batch::failed;
+            auto const* item = dynamic_cast<lt::torrent_alert const*>(alert);
+            if (!item) continue;
+            if (item->handle != source.handle() || lt::alert_cast<lt::file_error_alert>(alert)
+                || lt::alert_cast<lt::torrent_error_alert>(alert)) return Batch::failed;
+            if (reply) {
+                auto const metadata = source.share_metadata();
+                // Only admitted metadata can back a read, including for magnets.
+                if (!metadata || !reads_.receive(*reply, *metadata, disk.proof())) return Batch::failed;
+            } else if (auto const* priority = lt::alert_cast<lt::file_prio_alert>(alert)) {
+                if (priority->error || seen.priority) return Batch::failed;
+                seen.priority = true;
+            }
+            if (lt::alert_cast<lt::torrent_paused_alert>(alert)) seen.paused = true;
+        }
+        // A single stats reply ensures the next pop rotates the alert
+        // allocator even if the torrent has no further activity.
+        if (reads_.borrowed()) backend.post_session_stats();
+        return batch;
+    }
 
 public:
     Reads& reads() { return reads_; }
@@ -38,51 +84,38 @@ public:
         return ITO_LT_OK;
     }
 
-    bool capture(lt::session& backend, lt::torrent_handle const& handle,
+    Batch collect(lt::session& backend, Source const& source, ManagedDisk const& disk)
+    {
+        bool const settled = disk.idle();
+        auto const batch = pop(backend, source, disk, carried_);
+        if (batch != Batch::replies) return batch;
+        // A deadline may still be queued. Only a fence can prove loss
+        // or advance cold reads that need a synchronous picker query.
+        if ((settled && reads_.awaiting_reply()) || reads_.needs_advance()
+            || health().needs_recheck()) return Batch::changed;
+        return Batch::replies;
+    }
+
+    bool capture(lt::session& backend, Source const& source,
                  ManagedDisk const& disk, Notices& seen)
     {
         // This synchronous inventory fences prior stats and control posts.
         // The reply count is bounded even when some replies have been lost.
         auto const current = backend.get_torrents();
-        if (current.size() != 1 || current.front() != handle) return false;
-        std::vector<lt::alert*> borrowed;
+        if (current.size() != 1 || current.front() != source.handle()) return false;
+        seen = std::exchange(carried_, {});
         bool const settled = disk.idle();
-        backend.pop_alerts(&borrowed);
-        if (!borrowed.empty()) reads_.rotated();
+        if (pop(backend, source, disk, seen) == Batch::failed) return false;
         stats_ = 0;
-        for (auto const* alert : borrowed) {
-            if (lt::alert_cast<lt::alerts_dropped_alert>(alert)) {
-                seen.loss = true;
-                continue;
-            }
-            if (lt::alert_cast<lt::session_error_alert>(alert)
-                || lt::alert_cast<lt::listen_failed_alert>(alert)) return false;
-            auto const* item = dynamic_cast<lt::torrent_alert const*>(alert);
-            if (!item) continue;
-            if (item->handle != handle || lt::alert_cast<lt::file_error_alert>(alert)
-                || lt::alert_cast<lt::torrent_error_alert>(alert)) return false;
-            if (auto const* reply = lt::alert_cast<lt::read_piece_alert>(alert)) {
-                auto const metadata = handle.torrent_file();
-                if (!metadata || !reads_.receive(*reply, *metadata, disk.proof())) return false;
-            }
-            if (auto const* reply = lt::alert_cast<lt::file_prio_alert>(alert)) {
-                if (reply->error || seen.priority) return false;
-                seen.priority = true;
-            }
-            if (lt::alert_cast<lt::torrent_paused_alert>(alert)) seen.paused = true;
-        }
         // Even the loss notice can be dropped. With no callbacks left
         // at the fence a missing read result cannot arrive in a later pop.
         if (settled && reads_.awaiting_reply()) seen.loss = true;
         if (seen.loss) {
             if (loss_epoch_ == UINT64_MAX) return false;
             ++loss_epoch_;
-            reads_.cancel(handle);
+            reads_.cancel(source.handle());
         }
-        if (settled) reads_.drained();
-        // A single stats reply ensures the next pop rotates the alert
-        // allocator even if the torrent has no further activity.
-        if (reads_.borrowed()) backend.post_session_stats();
+        reads_.drained(settled);
         return true;
     }
 };

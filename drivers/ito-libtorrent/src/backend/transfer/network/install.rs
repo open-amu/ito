@@ -39,7 +39,7 @@ impl<W: ManagedWrite> Live<W> {
         if let Some(delay) = self.cooldown.remaining(Instant::now()) {
             return Some(NetworkHold::Cooldown(delay));
         }
-        match self.native.paused() {
+        match self.read_pause() {
             Ok(false) => None,
             Ok(true) => Some(NetworkHold::Control),
             Err(_) => Some(NetworkHold::Unavailable),

@@ -122,7 +122,7 @@ fn pair(transfer: &mut Transfer<'_>, task: &Task, width: i64, cycle: u32, patter
         {
             let tag = if cycle > 0 { "sample" } else { "control" };
             println!(
-                "{tag} {cycle} {pattern:?} {} {elapsed} {polls} {} {} {} {} {} {} {} {}",
+                "{tag} {cycle} {pattern:?} {} {elapsed} {polls} {} {} {} {} {} {} {} {} {} {}",
                 u8::from(seek),
                 offered.upload_pending,
                 after.jobs - before.jobs,
@@ -131,7 +131,9 @@ fn pair(transfer: &mut Transfer<'_>, task: &Task, width: i64, cycle: u32, patter
                 after.upload_bytes - before.upload_bytes,
                 after.upload_hits - before.upload_hits,
                 after.upload_misses - before.upload_misses,
-                offered.uploaded_bytes
+                offered.uploaded_bytes,
+                after.inspections - before.inspections,
+                after.collections - before.collections
             );
         }
     }

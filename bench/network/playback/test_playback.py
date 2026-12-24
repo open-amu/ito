@@ -15,7 +15,7 @@ def receiving():
 
 def sample(iteration=0, mode="Cold", seek=0, pending=1, width=MIB):
     return list(map(str, [iteration, mode, seek, 9 + iteration, 1, pending,
-                          3, 20, width, 1, 0, 0, 1]))
+                          3, 20, width, 1, 0, 0, 1, 7, width // MIB]))
 
 
 class PlaybackEvidence(unittest.TestCase):
@@ -46,6 +46,17 @@ class PlaybackEvidence(unittest.TestCase):
                 run.event("control", sample(mode=mode, width=expected + 1))
             run.event("control", sample(mode=mode, width=expected))
 
+    def test_readback_counts_cover_each_piece_without_charging_resident_borrows(self):
+        for pattern, pieces, bad in (("Cold", 1, 0), ("Cross", 2, 1), ("Resident", 0, 1)):
+            with self.subTest(pattern=pattern):
+                fields = sample(mode=pattern, width=pieces * MIB)
+                row = receiving().event("control", fields)
+                self.assertEqual((row["inspections"], row["collections"]), (7, pieces))
+                with self.assertRaises(ProtocolError):
+                    receiving().event("control", fields[:-2])
+                with self.assertRaises(ProtocolError):
+                    receiving().event("control", [*fields[:-1], str(bad)])
+
     def test_missing_and_duplicate_samples_are_rejected_before_reporting(self):
         run = receiving()
         with self.assertRaises(ProtocolError):
@@ -73,4 +84,6 @@ class PlaybackEvidence(unittest.TestCase):
         reports = list(run.summaries())
         self.assertEqual(len(reports), 8)
         for report in reports:
+            self.assertEqual(report["inspections"], 7)
+            self.assertEqual(report["collections"], report["read_bytes"] // MIB)
             self.assertEqual((report["n"], report["p95_ns"], report["p99_ns"]), (1, 10, 10))

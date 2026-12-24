@@ -4,7 +4,8 @@ from pathlib import Path
 import shutil
 
 from ..child import peer
-from ..playback.evidence import COUNTERS, collect, playback_counts, record, stream_record
+from ..playback.evidence import (COUNTERS, INTERVALS, READBACK, collect, playback_counts,
+                                 readback_counts, record, stream_record)
 from ..playback.layout import LENGTH, MEDIA, META, source, verify
 from .linux import Window
 from .scenario import require
@@ -16,7 +17,7 @@ SHARED = ARRAYS | {
     "cpu_ns", "source_cpu_ns", "logical_writes", "disk_writes", "total_cpu_ns",
     "exiting_cpu_ns", "peak_rss_bytes", "media_digest", "metainfo_digest",
 }
-MANAGED = (set(COUNTERS) - {"elapsed_ns"}) | {"bytes_after_revoke"}
+MANAGED = (set(COUNTERS + READBACK + INTERVALS) - {"elapsed_ns"}) | {"bytes_after_revoke"}
 FIELDS = SHARED | MANAGED
 
 
@@ -64,6 +65,10 @@ def validate(data, request, link, numeric, array):
     managed = request.mode == "managed"
     require(data.keys() == link | (FIELDS if managed else SHARED))
     arrays = ARRAYS | {"media_digest", "metainfo_digest"}
+    if managed:
+        arrays.update(INTERVALS)
+        for name in INTERVALS:
+            array(data[name], 4)
     require(all(numeric(value) for key, value in data.items() if key not in arrays | link))
     for name in ARRAYS:
         array(data[name], 5 if name in ("tickets_ns", "tails_ns") else 1)
@@ -85,4 +90,5 @@ def validate(data, request, link, numeric, array):
     if managed:
         require(data["bytes_after_revoke"] == 0)
         playback_counts(data, request.playback, width, None, 1)
+        readback_counts(data, width, None, 1)
     return data

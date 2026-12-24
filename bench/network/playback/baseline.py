@@ -4,11 +4,11 @@ import os
 from pathlib import Path
 
 from bench.network.child import peer
-from .evidence import COUNTERS, collect
+from .evidence import COUNTERS, INTERVALS, READBACK, collect
 from .layout import LENGTH, MEDIA, META, source, verify
 
 
-FIELDS = frozenset((*COUNTERS, "tickets_ns", "tails_ns", "first_ns", "stall_ns",
+FIELDS = frozenset((*COUNTERS, *INTERVALS, *READBACK, "tickets_ns", "tails_ns", "first_ns", "stall_ns",
                     "sample_bytes", "wrong_bytes", "stale_wakeups", "starts_ns",
                     "seeks_ns", "seek_ns", "bytes_after_revoke"))
 
@@ -32,7 +32,8 @@ def trial(directory: Path, width: int, protocol: str, mode: str,
             args = [os.environ["ITO_LT_BENCH"], "baseline", str(width), port,
                     topic, mode, str(chunk), str(rounds)]
         with peer(reader, *args) as client:
-            if client.read() != "verified":
+            header = client.read()
+            if header != "verified" and (mode == "bare" or header != "verified 2"):
                 raise ValueError("incomplete download")
             seed.send("finish")
             if seed.read() != f"sent {LENGTH}":
@@ -49,7 +50,8 @@ def trial(directory: Path, width: int, protocol: str, mode: str,
                 raise ValueError("incomplete playback interval")
             observe(client.child.pid)
             client.send()
-            result = collect(client.read, width, protocol, mode, chunk, rounds)
+            result = collect(client.read, width, protocol, mode, chunk, rounds,
+                             legacy=header == "verified")
             observe(client.child.pid)
             client.send()
             client.finish(reap, "candidate")

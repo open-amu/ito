@@ -95,7 +95,7 @@ def audit(build: Path, sanitizer: str, messages: list[dict]) -> None:
         dht_source.GUARDED, dht_source.SOCKETS,
         handshake_source.GENERATED, handshake_source.PEER_LIST,
         "cpp/abi.cpp", "cpp/session.cpp", "cpp/session/network.cpp",
-        "cpp/torrent/api.cpp", "cpp/torrent/readback.cpp",
+        "cpp/torrent/api.cpp", "cpp/torrent/io_api.cpp", "cpp/torrent/readback.cpp",
         "cpp/torrent/tracker.cpp", "cpp/torrent/tracker/api.cpp", "cpp/torrent/tracker/roster.cpp",
         "cpp/torrent/tracker/rotation.cpp", "cpp/torrent/tracker/pex.cpp", "cpp/torrent/tracker/pex_api.cpp",
         "cpp/torrent/swarm.cpp", "cpp/torrent/transport.cpp", "cpp/torrent/withdrawal.cpp",

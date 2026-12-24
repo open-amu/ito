@@ -11,7 +11,7 @@ extern "C" {
 #endif
 
 /* Compare the linked bridge with this header before any other entry point. */
-enum { ITO_LT_ABI_VERSION = 19 };
+enum { ITO_LT_ABI_VERSION = 20 };
 uint32_t ito_lt_abi_version(void) ITO_LT_NOEXCEPT;
 
 /* The linked libtorrent version in MMmmtt form, or zero on inconsistency. */
@@ -258,6 +258,12 @@ uint32_t ito_lt_torrent_pause(uint64_t session, uint32_t paused) ITO_LT_NOEXCEPT
 uint32_t ito_lt_torrent_piece(uint64_t session, uint32_t piece, uint8_t const* data,
                               uint32_t length) ITO_LT_NOEXCEPT;
 uint32_t ito_lt_torrent_have(uint64_t session, uint32_t piece, uint32_t* have) ITO_LT_NOEXCEPT;
+/* Collect read replies without a session fence. A 1 preserves only the
+ * last complete readback's playback authority. On 0, inspect again before
+ * trusting checked, paused or priorities. This call never grants authority.
+ * Discard cached layouts across paused and capture, which can also read
+ * back the session. INVALID before loading. Errors leave output untouched. */
+uint32_t ito_lt_torrent_collect(uint64_t session, uint32_t* current) ITO_LT_NOEXCEPT;
 /* Each new request must increase from one or higher. Updating a live
  * request changes only its deadline (0..INT32_MAX ms). BUSY consumes no
  * ID. Keep inspecting and servicing disk tickets. A lost batch, pause or
@@ -268,6 +274,7 @@ uint32_t ito_lt_torrent_cancel_read(uint64_t session, uint64_t request) ITO_LT_N
 /* Query with NULL,0 for the exact logical piece length, zero if pending.
  * Copy once with exactly that capacity. A successful copy writes every byte,
  * zeroing any synthetic padding, and consumes the result.
+ * A local verification or upload fault can revoke even a probed reply.
  * PIECE_RECHECK_REQUIRED consumes one failed read without writing outputs.
  * Pause and reset the picker before restoring possession of that piece.
  * STALE means cancelled, revoked or already consumed. The caller must clip
@@ -316,6 +323,8 @@ typedef struct ito_lt_disk_stats {
     uint64_t v2_proof_hashes;
     uint64_t playback_drains;
     uint64_t playback_drain_ns;
+    uint64_t inspections;
+    uint64_t collections;
 } ito_lt_disk_stats;
 uint32_t ito_lt_torrent_disk_stats(uint64_t session, ito_lt_disk_stats* stats) ITO_LT_NOEXCEPT;
 

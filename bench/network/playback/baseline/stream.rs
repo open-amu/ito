@@ -2,7 +2,7 @@
 //! distinguish picker prefetches from waits without changing priorities.
 
 use super::tickets::{Group, file};
-use super::{Database, LENGTH, Progress, Trial, grant, latency, report, signal, stats};
+use super::{Database, LENGTH, Progress, Samples, Trial, grant, latency, report, signal, stats};
 use ito_ports::playback::PlaybackDriver;
 use ito_runtime::playback::ReaderId;
 use std::time::{Duration, Instant};
@@ -39,11 +39,12 @@ pub(super) fn measure(width: u32, port: u16, magnet: String) {
     let database = Database::temporary();
     let trial = Trial::open(database.create(), port, magnet, super::DOWN, super::UP);
     let task = trial.select(width);
-    let before = stats(&trial);
-    assert_eq!(before.write_bytes, 0);
+    assert_eq!(stats(&trial).write_bytes, 0);
     signal("selected");
     grant(&trial, &task);
-    let mut samples = Vec::new();
+    // Exclude the grant and final host pump from playback readback counts.
+    let before = stats(&trial);
+    let mut samples = Samples::new(&trial, before);
     let started = Instant::now();
     let mut stream = Stream {
         opened: started,
@@ -53,11 +54,14 @@ pub(super) fn measure(width: u32, port: u16, magnet: String) {
     let held = stream.held;
     let elapsed = started.elapsed().as_nanos();
     assert_eq!(held & 1, 0, "first frame was cached");
+    let after = stats(&trial);
     let progress = trial.driver.pump(trial.binding).expect("network progress");
     assert!(!progress.needs_recheck && progress.checked);
     assert!((4 * u64::from(width)..=LENGTH).contains(&progress.network_bytes));
-    let after = stats(&trial);
-    assert_eq!(after.upload_bytes, 0);
+    // The last pump can service uploads after the measured readbacks.
+    let final_stats = stats(&trial);
+    assert!(final_stats.inspections > after.inspections);
+    assert_eq!(final_stats.upload_bytes, 0);
     assert_eq!(trial.host.scheduler.playback_bytes(), Ok(0));
     signal("measured");
     println!("stream {} {held}", progress.network_bytes);

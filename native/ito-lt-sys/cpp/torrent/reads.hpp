@@ -1,13 +1,12 @@
 // libtorrent labels read replies by piece only. Keep each slot exclusive
-// until the old reply arrives or a disk and alert fence proves it cannot.
+// until a disk and alert fence rules out a late reply.
 #pragma once
 
-#include "read_health.hpp"
+#include "read_reply.hpp"
 #include "ito_lt.h"
 #include <libtorrent/alert_types.hpp>
 #include <libtorrent/torrent_info.hpp>
 #include <algorithm>
-#include <cstring>
 #include <variant>
 #include <vector>
 
@@ -15,14 +14,15 @@ namespace ito::native::torrent {
 class Reads {
     struct Waiting { int deadline; };
     struct Reading {};
-    struct Draining { disk::PlaybackStats::Time start; };
-    struct Failed {};
-    struct Available { boost::shared_array<char> bytes; uint32_t size; };
+    struct Draining {
+        disk::PlaybackStats::Time start;
+        bool replied = false;
+    };
     struct Slot {
         uint64_t request;
         lt::piece_index_t piece;
         uint32_t length;
-        std::variant<Waiting, Reading, Draining, Failed, Available> phase;
+        std::variant<Waiting, Reading, Draining, ReadReply> phase;
     };
 
     // At most eight reservations totalling 8 MiB, including retired I/O.
@@ -47,7 +47,7 @@ class Reads {
     }
 
 public:
-    ito_lt_disk_stats snapshot(ito_lt_disk_stats stats) { return stats_.snapshot(stats); }
+    disk::PlaybackStats& statistics() { return stats_; }
     ReadHealth const& health() const { return health_; }
     void reset_health() { health_ = {}; }
     void invalidate(lt::piece_index_t piece, int count)
@@ -79,7 +79,7 @@ public:
         if (health_.suspect(piece)) {
             // A fresh request gets its own terminal result. Never issue
             // more I/O against a piece the old picker still claims to own.
-            slots_.push_back({request, piece, length, Failed{}});
+            slots_.push_back({request, piece, length, ReadReply::failed()});
             latest_ = request;
             return ITO_LT_OK;
         }
@@ -128,20 +128,15 @@ public:
                  disk::ReadProof const& proof)
     {
         borrowed_ = true;
-        for (auto it = slots_.begin(); it != slots_.end(); ++it) {
-            auto& slot = *it;
+        for (auto& slot : slots_) {
             if (slot.piece != reply.piece) continue;
-            if (auto const* retired = std::get_if<Draining>(&slot.phase)) {
-                stats_.drained(retired->start);
-                slots_.erase(it);
+            if (auto* retired = std::get_if<Draining>(&slot.phase)) {
+                if (retired->replied) return false;
+                retired->replied = true;
                 return true;
             }
             if (!std::holds_alternative<Reading>(slot.phase)) return false;
-            if (!health_.verify(reply, slot.length, metadata, proof, stats_.active())) {
-                slot.phase = Failed{};
-                return true;
-            }
-            slot.phase = Available{reply.buffer, static_cast<uint32_t>(reply.size)};
+            slot.phase = ReadReply::verify(reply, slot.length, metadata, proof, health_, stats_.active());
             return true;
         }
         return false;
@@ -152,6 +147,12 @@ public:
         return awaiting_reply() || std::any_of(slots_.begin(), slots_.end(), draining);
     }
 
+    bool needs_advance() const
+    {
+        return !borrowed_ && std::any_of(slots_.begin(), slots_.end(),
+            [](Slot const& slot) { return std::holds_alternative<Waiting>(slot.phase); });
+    }
+
     bool awaiting_reply() const
     {
         return std::any_of(slots_.begin(), slots_.end(), [](Slot const& slot) {
@@ -159,38 +160,34 @@ public:
         });
     }
 
-    // Call only after fencing deadlines and observing no outstanding
-    // callbacks BEFORE the pop. No earlier alert can still arrive.
-    void drained()
+    // Only a fence retires slots. A matching reply suffices even when
+    // unrelated uploads keep the disk busy. Without it we need the
+    // stronger proof that no callbacks were outstanding before the pop.
+    void drained(bool settled)
     {
         slots_.erase(std::remove_if(slots_.begin(), slots_.end(), [&](Slot const& slot) {
             auto const* retired = std::get_if<Draining>(&slot.phase);
-            if (retired) stats_.drained(retired->start);
-            return retired != nullptr;
+            if (!retired || (!retired->replied && !settled)) return false;
+            stats_.drained(retired->start);
+            return true;
         }), slots_.end());
     }
 
-    uint32_t poll(uint64_t request, uint8_t* bytes, uint32_t capacity, uint32_t& length)
+    uint32_t poll(uint64_t request, uint8_t* bytes, uint32_t capacity, uint32_t& length,
+                  disk::Upload const& upload)
     {
         for (auto it = slots_.begin(); it != slots_.end(); ++it) {
             if (it->request != request || draining(*it)) continue;
-            if (std::holds_alternative<Failed>(it->phase)) {
-                slots_.erase(it);
-                return ITO_LT_PIECE_RECHECK_REQUIRED;
-            }
-            auto const* ready = std::get_if<Available>(&it->phase);
-            if (!bytes) {
-                length = ready ? it->length : 0;
+            auto const* reply = std::get_if<ReadReply>(&it->phase);
+            if (!reply) {
+                if (bytes) return ITO_LT_BUSY;
+                length = 0;
                 return ITO_LT_OK;
             }
-            if (!ready) return ITO_LT_BUSY;
-            if (it->length != capacity) return ITO_LT_INVALID;
-            std::memcpy(bytes, ready->bytes.get(), ready->size);
-            // Only v2-only pieces can omit their synthetic padding.
-            std::fill(bytes + ready->size, bytes + capacity, 0);
-            length = capacity;
-            slots_.erase(it);
-            return ITO_LT_OK;
+            auto const status = reply->poll(it->piece, it->length, health_, upload, bytes, capacity, length);
+            if (status == ITO_LT_PIECE_RECHECK_REQUIRED || (status == ITO_LT_OK && bytes))
+                slots_.erase(it);
+            return status;
         }
         return ITO_LT_STALE;
     }
