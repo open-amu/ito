@@ -3,6 +3,7 @@
 
 #[path = "../session.rs"]
 mod session;
+mod telemetry;
 mod transfer;
 mod window;
 

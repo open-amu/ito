@@ -63,6 +63,15 @@ impl Database {
         }
     }
 
+    /// Keep the fixture and every SQLite sidecar on the specified test
+    /// volume without changing the process-wide temporary directory.
+    pub fn temporary_in(volume: &Path) -> Self {
+        Self {
+            directory: tempfile::tempdir_in(volume).expect("isolated test volume"),
+            clock: TestClock::initial(),
+        }
+    }
+
     /// File used by the host, independent readers and fault injection.
     pub fn path(&self) -> PathBuf {
         self.directory.path().join("ito.db")

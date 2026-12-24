@@ -2,7 +2,10 @@
 //! stdin and sends at most one pending command. A final exit or EOF joins
 //! the reader. Only the owner opens payload access or performs file I/O.
 
-use super::{MIB, RATE, Trial, poll};
+use super::{
+    MIB, RATE, Trial, poll,
+    telemetry::{counters, sample},
+};
 use ito_contracts::Database;
 use ito_domain::{SharingGoal, SharingPolicy};
 use ito_libtorrent::LoopbackSwarm;
@@ -124,15 +127,6 @@ fn next(commands: &Receiver<String>, trial: &Trial, pump: bool, deadline: Instan
     }
 }
 
-fn sample(trial: &Trial) {
-    let status = trial.driver.swarm(trial.binding).expect("observe");
-    assert!(status.encrypted_peers == 0 && !status.upload_fault);
-    println!(
-        "sample {} {} 0 {}",
-        status.accepted_bytes, status.uploaded_bytes, status.plaintext_peers
-    );
-}
-
 fn authorize(trial: &Trial) {
     let worker = trial.host.checkpoints(&trial.driver);
     assert!(
@@ -149,38 +143,4 @@ fn authorize(trial: &Trial) {
         (reply != SharingReply::Pending).then_some(reply)
     });
     assert_eq!(reply, SharingReply::Active);
-}
-
-fn counters(trial: &Trial) {
-    let disk = trial
-        .driver
-        .disk_stats(trial.binding)
-        .expect("disk telemetry");
-    let turns = trial
-        .driver
-        .owner_turns(trial.binding)
-        .expect("owner telemetry");
-    let fields = [
-        disk.queued,
-        disk.queue_peak,
-        disk.jobs,
-        disk.queue_ns,
-        disk.throttles,
-        disk.throttled_ns,
-        disk.upload_hits,
-        disk.upload_misses,
-        disk.write_bytes,
-        disk.read_bytes,
-        disk.upload_bytes,
-        turns.interval_ns,
-        turns.peak_interval_ns,
-        turns.service_ns,
-        turns.peak_service_ns,
-    ];
-    let raw: Vec<_> = fields
-        .iter()
-        .chain(turns.batches.iter())
-        .map(u64::to_string)
-        .collect();
-    println!("stats {}", raw.join(" "));
 }

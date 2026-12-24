@@ -8,6 +8,7 @@ import subprocess
 import tempfile
 
 FORMATS = {"case": ("Case-sensitive APFS", "apfs", "64g"),
+           "full": ("APFS", "apfs", "128m"),
            "journaled": ("Journaled HFS+", "hfs", "8g"),
            "exfat": ("ExFAT", "exfat", "1g"), "fat32": ("MS-DOS FAT32", "msdos", "1g")}
 
@@ -20,7 +21,7 @@ def info(mount):
 def verify(kind, properties):
     if properties["FilesystemType"] != FORMATS[kind][1]:
         raise ValueError("unexpected image filesystem")
-    if kind in ("case", "journaled") and not properties["GlobalPermissionsEnabled"]:
+    if kind in ("case", "journaled", "full") and not properties["GlobalPermissionsEnabled"]:
         raise ValueError("volume ignores ownership")
     if kind == "case" and "case-sensitive" not in properties["FilesystemName"].lower():
         raise ValueError("case sensitivity not confirmed")
