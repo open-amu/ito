@@ -93,7 +93,7 @@ def check() -> None:
             trial.add_argument("--source-quota", default="uncapped",
                                choices=("uncapped", "upload-only", "bidirectional"),
                                help="Additional rate limits on the synthetic source only")
-            trial.add_argument("--seeding", choices=("paired", "bare", "managed"),
+            trial.add_argument("--seeding", choices=("paired", "bare", "managed", "receivers"),
                                help="Encrypted hot and cold seed diagnostics on macOS")
             trial.add_argument("--pressure", choices=("owner", "pump"),
                                help="One six-second four-source download diagnostic (8 GiB fixture)")

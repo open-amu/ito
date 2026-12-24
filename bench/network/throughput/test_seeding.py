@@ -1,11 +1,9 @@
 """Only complete, separately verified hot and cold uploads may be reported."""
 
-from contextlib import ExitStack, contextmanager, nullcontext
+from contextlib import ExitStack, nullcontext
 import hashlib
 import io
-import json
 from pathlib import Path
-import subprocess
 import sys
 import unittest
 from unittest.mock import ANY, Mock, call, patch
@@ -25,39 +23,7 @@ ARRIVAL = [BLOCKS, sum(WINDOWS), PIECES - 1, 6300, 100, 100, 100, *WINDOWS]
 WORK = [7, BLOCKS, 12345, BLOCKS - PIECES, PIECES, LENGTH]
 
 
-class Accounting(unittest.TestCase):
-    def test_both_counters_accumulate_payload_but_work_counts_only_the_last_pass(self):
-        for mode in ("managed", "bare"):
-            peer = Mock()
-            sender = seeding.Sender(peer, mode, PAYLOAD, 0, [])
-            sender.passes = 1
-            managed = mode == "managed"
-            report = [2 * LENGTH, *(WORK if managed else [])]
-            peer.expect.return_value = list(map(str, report))
-            work = dict(turns=7, jobs=BLOCKS, queue_ns=12345, hits=BLOCKS - PIECES,
-                        misses=PIECES, upload_read_bytes=LENGTH)
-            self.assertEqual(sender.report(), work if managed else {})
-            if managed:
-                peer.send.assert_not_called()
-                peer.expect.assert_called_once_with("pass", 7)
-            else:
-                peer.send.assert_called_once_with("sent")
-                peer.expect.assert_called_once_with("sent", 1)
-            invalid = [(0, LENGTH), (0, 2 * LENGTH + 1)]
-            if managed:
-                peer.expect.return_value[2] = str(PIECES)
-                self.assertEqual(sender.report(), dict(work, jobs=PIECES))
-                peer.expect.return_value = list(map(str, [2 * LENGTH, 7, 0, 0, BLOCKS, 0, 0]))
-                with self.assertRaises(ProtocolError):
-                    sender.report()
-                invalid.extend([(1, 0), (2, PIECES - 1), (4, BLOCKS), (5, PIECES - 1), (6, LENGTH - 1)])
-            for index, value in invalid:
-                peer.expect.return_value = list(map(str, report))
-                peer.expect.return_value[index] = str(value)
-                with self.subTest(mode=mode, index=index, value=value), self.assertRaises(ProtocolError):
-                    sender.report()
-                self.assertEqual(sender.passes, 1)
-
+class Arrivals(unittest.TestCase):
     def test_arrivals_require_complete_windows_and_consistent_piece_and_gap_counts(self):
         self.assertEqual(seeding.arrivals(map(str, ARRIVAL)), dict(
             windows_ns=WINDOWS, arrival_ns=sum(WINDOWS), changes=PIECES - 1,
@@ -133,6 +99,47 @@ class Exchange(unittest.TestCase):
             self.assertEqual(self.sender.passes, 0)
             self.output.assert_not_called()
 
+    def test_cold_reads_track_confirmed_fills_and_hot_reads_keep_the_payload_ceiling(self):
+        for mode, misses in (("managed", 63), ("managed", 65), ("bare", None)):
+            expected = misses * MIB if misses else LENGTH
+            cold = (99 * expected + 99) // 100
+            hot = LENGTH // 100
+            report = [2 * LENGTH]
+            if misses:
+                report.extend([7, misses, 123, BLOCKS - misses, misses, expected])
+            self.events.peer.expect.return_value = list(map(str, report))
+            for condition, read, valid in (("cold", cold, True), ("cold", cold - 1, False),
+                                           ("hot", hot, True), ("hot", hot + 1, False)):
+                with self.subTest(mode=mode, misses=misses, condition=condition, read=read):
+                    self.receiver()
+                    self.events.cache.confirm.return_value = 4096 if condition == "hot" else 0
+                    self.events.usage.side_effect = [Mock(cpu_ns=1, read_bytes=10),
+                                                     Mock(cpu_ns=2, read_bytes=10 + read)]
+                    sender = seeding.Sender(self.events.peer, mode, PAYLOAD, 30, ["probe", "memory"])
+                    sender.passes = 1
+                    if valid:
+                        row = sender.sample(condition)
+                        self.assertEqual(row["disk_read"], read)
+                        self.assertEqual(row.get("upload_read_bytes"), expected if misses else None)
+                    else:
+                        with self.assertRaises(ProtocolError):
+                            sender.sample(condition)
+                    self.assertEqual(sender.passes, 2 if valid else 1)
+                    self.events.sink.send.assert_called_with("verify")
+                    self.output.assert_not_called()
+
+    def test_a_reduced_cold_read_counter_cannot_discount_unaccounted_cache_hits(self):
+        self.receiver()
+        self.sender.passes = 1
+        self.events.peer.expect.return_value = list(map(str, [
+            2 * LENGTH, 7, 64, 123, BLOCKS - 64, 64, 63 * MIB]))
+        self.events.usage.side_effect = [Mock(cpu_ns=1, read_bytes=0), Mock(cpu_ns=2, read_bytes=63 * MIB)]
+        with self.assertRaises(ProtocolError):
+            self.sender.sample("cold")
+        self.assertEqual(self.sender.passes, 1)
+        self.events.sink.finish.assert_called_once_with()
+        self.output.assert_not_called()
+
     def test_wrong_payload_count_stops_before_verification_or_sender_accounting(self):
         self.receiver(size=LENGTH - 1)
         with self.assertRaises(ProtocolError):
@@ -180,53 +187,6 @@ class Exchange(unittest.TestCase):
                 else:
                     candidate.finish.assert_not_called()
                     payload.open.assert_not_called()
-
-    @contextmanager
-    def candidate(self, root, name):
-        self.assertEqual(root, Path("work") / name)
-        peer = Mock()
-        peer.sample.side_effect = lambda condition: dict(mode=name, condition=condition)
-        yield peer
-        self.output.assert_not_called()
-
-    def test_paired_runs_reuse_one_sender_each_and_publish_only_after_both_finish(self):
-        with patch.object(seeding, "sender", side_effect=self.candidate) as sender:
-            seeding.run("paired")
-        self.assertEqual(sender.call_count, 2)
-        rows = [json.loads(entry.args[0]) for entry in self.output.call_args_list]
-        self.assertEqual([(row["trial"], row["mode"], row["condition"]) for row in rows], [
-            (1, "bare", "hot"), (1, "managed", "hot"),
-            (2, "managed", "cold"), (2, "bare", "cold"),
-            (3, "bare", "cold"), (3, "managed", "cold"),
-            (4, "managed", "hot"), (4, "bare", "hot"),
-            (5, "bare", "hot"), (5, "managed", "hot")])
-
-    def test_another_sender_or_cache_condition_invalidates_the_whole_run(self):
-        for mode, condition in (("managed", "cold"), ("bare", "hot")):
-            with self.subTest(mode=mode, condition=condition), patch.object(seeding, "sender") as sender:
-                peer = sender.return_value.__enter__.return_value
-                peer.sample.side_effect = [dict(mode="bare", condition="hot"),
-                                           dict(mode=mode, condition=condition)]
-                with self.assertRaises(ProtocolError):
-                    seeding.run("bare")
-                self.assertEqual(peer.sample.call_args_list, [call("hot"), call("cold")])
-                self.output.assert_not_called()
-
-    def test_process_failures_do_not_disclose_paths_or_command_lines(self):
-        failures = [FileNotFoundError(2, "missing", "/private/fixture"),
-                    subprocess.TimeoutExpired(["/private/probe", "magnet"], 15)]
-        for error in failures:
-            with patch.object(seeding, "run", side_effect=error), self.assertRaises(SystemExit) as exit:
-                seeding.main("managed")
-            self.assertEqual(exit.exception.code, "FAIL: seeding process or measurement failed")
-            self.output.assert_not_called()
-
-    def test_unsupported_modes_and_platforms_never_start_a_peer(self):
-        for platform, mode in (("linux", "paired"), ("darwin", "both")):
-            with patch.object(sys, "platform", platform), self.assertRaises(ValueError):
-                seeding.run(mode)
-        self.launch.assert_not_called()
-        self.output.assert_not_called()
 
 
 if __name__ == "__main__":

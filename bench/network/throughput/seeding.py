@@ -16,15 +16,16 @@ from peer import Peer, ProtocolError, require
 sys.path.insert(0, str(Path(__file__).resolve().parents[3]))
 from bench.baseline import rusage
 from bench.network.throughput import residency
+from receivers import FANOUT, arrivals, compare
 
 
 @contextmanager
-def sender(root, mode):
+def sender(root, mode, *, group=False):
     """Keep a single already-verified sender blocked on its pipe between passes."""
     root.mkdir()
     native = Path(os.environ["ITO_LT_SEED"]).resolve(strict=True)
     managed = mode == "managed"
-    command = [os.environ["ITO_LT_BENCH"]] if managed else [native, "bare"]
+    command = [os.environ["ITO_LT_BENCH"]] if managed else [native, "group" if group else "bare"]
     with Peer(root / "source", native, "source", str(MIB), "uncapped") as source:
         port, magnet = source.expect("source", 2)
         launched = time.monotonic_ns()
@@ -56,16 +57,6 @@ def sender(root, mode):
                 require(digest.hexdigest() == FIXTURE, "wrong seed data")
 
 
-def arrivals(raw):
-    blocks, elapsed, changes, between, median, tail, longest, *windows = map(int, raw)
-    require(blocks == LENGTH // 16384 and LENGTH // MIB - 1 <= changes < blocks
-            and elapsed > 0 and len(windows) == 8 and sum(windows) == elapsed
-            and 0 <= between <= elapsed and 0 <= median <= tail <= longest <= elapsed,
-            "invalid receiver intervals")
-    return dict(windows_ns=windows, arrival_ns=elapsed, changes=changes, between_ns=between,
-                gap_p50_ns=median, gap_p95_ns=tail, gap_max_ns=longest)
-
-
 class Sender:
     def __init__(self, peer, mode, path, launched, sink):
         self.launched = launched
@@ -75,8 +66,9 @@ class Sender:
         self.sink = sink
         self.passes = 0
 
-    def report(self):
-        expected = (self.passes + 1) * LENGTH
+    def report(self, copies=1):
+        require(copies in FANOUT, "invalid receiver count")
+        expected = (self.passes + copies) * LENGTH
         if self.mode == "bare":
             self.peer.send("sent")
             [sent] = self.peer.expect("sent", 1)
@@ -84,10 +76,10 @@ class Sender:
             return {}
         sent, turns, jobs, wait, hits, misses, read = map(int, self.peer.expect("pass", 7))
         # A verified slice may skip the worker. Every miss still requires a job.
-        # Only the preceding pass's last piece can survive into the next.
-        minimum = LENGTH // MIB - int(self.passes > 0)
+        # The sender can retain only its last piece between waves.
+        minimum = LENGTH // MIB - (1 if self.passes else 0)
         require(sent == expected and turns and jobs >= misses >= minimum
-                and hits + misses == LENGTH // 16384
+                and hits + misses == copies * LENGTH // 16384
                 and read == MIB * misses, "inconsistent upload accounting")
         return dict(turns=turns, jobs=jobs, queue_ns=wait, hits=hits, misses=misses,
                     upload_read_bytes=read)
@@ -114,9 +106,11 @@ class Sender:
         work = self.report()
         read = end.read_bytes - start.read_bytes
         require(end.cpu_ns >= start.cpu_ns and read >= 0, "counter regressed")
-        # Page residency alone cannot show whether a sender satisfied the
-        # transfer from its own buffers. Require independent I/O evidence.
-        require(read * 100 >= 99 * LENGTH if condition == "cold" else read * 100 <= LENGTH,
+        # Evicting file pages leaves verified pieces in the managed sender.
+        # Require cold I/O for its measured whole-piece fills. Bare has no
+        # fill counter and the hot ceiling stays fixed even on repeated fills.
+        expected = work["upload_read_bytes"] if self.mode == "managed" else LENGTH
+        require(read * 100 >= 99 * expected if condition == "cold" else read * 100 <= LENGTH,
                 f"{condition} pass {self.passes + 1} read {read} bytes outside seed cache target")
         self.passes += 1
         return dict(diagnostic_only=True, age_ns=age, mode=self.mode, condition=condition, cache=cache,
@@ -144,6 +138,16 @@ def run(mode):
 
 def main(mode):
     try:
+        if mode == "receivers":
+            if sys.platform != "darwin":
+                raise ValueError("macOS seed diagnostics only")
+            with tempfile.TemporaryDirectory(prefix="ito-groups-") as directory, ExitStack() as stack:
+                peers = [stack.enter_context(sender(Path(directory) / name, name, group=True))
+                         for name in ("bare", "managed")]
+                rows = compare(peers)
+            for row in rows:
+                print(json.dumps(row), flush=True)
+            return
         run(mode)
     except ProtocolError as error:
         sys.exit(f"FAIL: {error}")

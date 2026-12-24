@@ -141,11 +141,19 @@ impl Trial {
                 let status = self.driver.swarm(self.binding).expect("final counter");
                 assert!(!status.upload_fault && status.upload_enabled);
                 assert!(sent > 0 && status.upload_pending == 0 && status.uploaded_bytes == sent);
+                assert_eq!(status.upload_rejected, 0);
                 println!("sent {sent}");
                 return;
             }
-            assert!(sent < 32 * LENGTH && request == "serve");
-            sent = sent.checked_add(LENGTH).expect("total");
+            let copies = match request.as_str() {
+                "serve" => 1,
+                "serve-2" => 2,
+                "serve-4" => 4,
+                "serve-8" => 8,
+                _ => panic!("unexpected receiver count"),
+            };
+            sent = sent.checked_add(copies * LENGTH).expect("total");
+            assert!(sent <= 32 * LENGTH);
             let mut turns = 0u64;
             poll("serving a fresh receiver", || {
                 turns = turns.checked_add(1).expect("pump count");

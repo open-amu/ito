@@ -141,11 +141,13 @@ try {
     require((argc == 4 || argc == 5) && std::filesystem::is_empty("."));
     std::string_view role{argv[1]};
     bool const seed = role == "source";
-    require(seed ? argc == 4 : (role == "bare" || role == "sink" || role == "memory") && argc == 5);
+    bool const bare = role == "bare" || role == "group";
+    require(seed ? argc == 4 : (bare || role == "sink" || role == "memory") && argc == 5);
     auto const limits = seed ? source_limits(argv[3]) : Limits{rate, rate};
     int const width = std::stoi(argv[2]);
     require(width == 16384 || width == mib || width == 4 * mib);
-    auto options = settings(seed, role == "bare");
+    auto options = settings(seed, bare);
+    if (role == "group") options.settings.set_bool(lt::settings_pack::allow_multiple_connections_per_ip, true);
     std::shared_ptr<Receiver> capture;
     if (role == "memory") {
         require(width == mib);
@@ -177,7 +179,7 @@ try {
         params.flags |= lt::torrent_flags::upload_mode;
     }
     auto const handle = session.add_torrent(params);
-    verify(session, handle, limits, role == "bare");
+    verify(session, handle, limits, bare);
     if (seed) {
         until(session, handle, [&](auto const& s) { return s.is_seeding && session.listen_port(); });
         lt::add_torrent_params identity;

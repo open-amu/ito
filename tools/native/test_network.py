@@ -101,7 +101,7 @@ class NetworkTests(unittest.TestCase):
                 measure.assert_called_once_with("throughput", pressure=mode, reuse_slots=True)
 
     def test_seeding_selects_only_the_requested_senders_without_a_source_quota(self):
-        for mode in ("paired", "bare", "managed"):
+        for mode in ("paired", "bare", "managed", "receivers"):
             with (self.subTest(mode=mode),
                   patch.object(sys, "argv", ["network", "throughput", "--seeding", mode]),
                   patch.object(network, "measure") as measure):
@@ -154,7 +154,7 @@ class NetworkTests(unittest.TestCase):
                                          ("-m", "bench.network.throughput.pressure", "owner"))
                         self.assertFalse(any("check.py" in str(c.args) for c in run.call_args_list))
                         seeding = ROOT / "bench/network/throughput/seeding.py"
-                        for mode in ("paired", "bare", "managed"):
+                        for mode in ("paired", "bare", "managed", "receivers"):
                             with self.subTest(seeding=mode):
                                 run.reset_mock()
                                 audit.reset_mock()
