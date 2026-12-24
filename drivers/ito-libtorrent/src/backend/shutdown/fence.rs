@@ -1,6 +1,9 @@
 //! One-way gate shared by the host and owner. The host never waits for a
 //! native operation. No lock is held across a native or descriptor call.
 
+#[cfg(test)]
+mod tests;
+
 use ito_domain::Binding;
 use ito_ports::store::{History, StoreFailure};
 use std::sync::{Mutex, OnceLock, TryLockError};
@@ -21,6 +24,10 @@ pub(in crate::backend) struct Fence {
     history: History,
     binding: OnceLock<Binding>,
     phase: Mutex<Phase>,
+    // Published under the phase lock. A reader polling without waiting
+    // must never revert an observed halt, or hide a later terminal error.
+    paused: OnceLock<()>,
+    failure: OnceLock<StoreFailure>,
 }
 
 impl Fence {
@@ -29,6 +36,8 @@ impl Fence {
             history,
             binding: OnceLock::new(),
             phase: Mutex::new(Phase::Open),
+            paused: OnceLock::new(),
+            failure: OnceLock::new(),
         }
     }
 
@@ -49,19 +58,18 @@ impl Fence {
 
     /// Return true only after the owner has observed the native fence.
     pub(super) fn signal(&self) -> Result<bool, StoreFailure> {
-        let mut phase = match self.phase.try_lock() {
-            Ok(phase) => phase,
-            Err(TryLockError::WouldBlock) => return Ok(false),
-            Err(TryLockError::Poisoned(_)) => return Err(StoreFailure::Closed),
-        };
-        match *phase {
-            Phase::Open => {
-                *phase = Phase::Requested;
-                Ok(false)
+        match self.phase.try_lock() {
+            Ok(mut phase) => {
+                if matches!(*phase, Phase::Open) {
+                    *phase = Phase::Requested;
+                }
             }
-            Phase::Requested | Phase::Pausing => Ok(false),
-            Phase::Paused | Phase::Flushed | Phase::Closing | Phase::Closed => Ok(true),
-            Phase::Failed(error) => Err(error),
+            Err(TryLockError::WouldBlock) => {}
+            Err(TryLockError::Poisoned(_)) => return Err(StoreFailure::Closed),
+        }
+        match self.failure.get() {
+            Some(&error) => Err(error),
+            None => Ok(self.paused.get().is_some()),
         }
     }
 
@@ -89,6 +97,15 @@ impl Fence {
 
     pub(super) fn publish(&self, phase: Phase) {
         if let Ok(mut current) = self.phase.lock() {
+            match phase {
+                Phase::Paused | Phase::Flushed | Phase::Closing | Phase::Closed => {
+                    let _ = self.paused.set(());
+                }
+                Phase::Failed(error) => {
+                    let _ = self.failure.set(error);
+                }
+                Phase::Open | Phase::Requested | Phase::Pausing => {}
+            }
             *current = phase;
         }
     }

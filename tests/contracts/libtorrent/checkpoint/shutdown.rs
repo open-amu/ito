@@ -21,6 +21,24 @@ fn close(t: &Trial) -> Result<StoppedWriter, StoreFailure> {
     })
 }
 
+fn replay_concurrently(t: &Trial, receipt: StoppedWriter) {
+    let driver = &t.driver;
+    let StoppedWriter { history, binding } = receipt;
+    let start = std::sync::Barrier::new(2);
+    std::thread::scope(|scope| {
+        scope.spawn(|| {
+            start.wait();
+            for _ in 0..128 {
+                assert_eq!(driver.close_writer(history, binding), Ok(receipt));
+            }
+        });
+        start.wait();
+        for _ in 0..128 {
+            assert_eq!(driver.pause_for_shutdown(history, binding), Ok(true));
+        }
+    });
+}
+
 fn assert_foreign_rejected(t: &Trial) {
     let history = t.host.history;
     let binding = t.binding;
@@ -114,6 +132,7 @@ fn a_replayable_receipt_requires_the_original_binding_final_flush_and_closed_han
     assert_eq!(close(&t), Ok(receipt));
     assert_eq!(t.driver.pause_for_shutdown(history, binding), Ok(true));
     assert_eq!(pending(), Ok(receipt));
+    replay_concurrently(&t, receipt);
     assert_foreign_rejected(&t);
     assert_eq!(t.driver.pump(binding), Err(DriverError::Closed));
     assert_eq!(t.driver.poll_piece(read), Err(StoreFailure::Closed));

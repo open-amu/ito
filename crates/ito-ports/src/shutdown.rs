@@ -26,6 +26,9 @@ pub struct StoppedWriter {
 /// restart transfer or alter the task's desired state.
 pub trait ShutdownDriver: CheckpointDriver {
     /// Signal a temporary halt once. False means the fence is still pending.
+    /// Once acknowledged, later polls for this binding must report the halt
+    /// even during concurrent closure and receipt replay. A terminal failure
+    /// takes precedence over an earlier acknowledgement.
     fn pause_for_shutdown(&self, history: History, binding: Binding) -> Result<bool, StoreFailure>;
 
     /// Retire the session and all its handles after a successful flush.
