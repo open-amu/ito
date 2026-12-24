@@ -1,6 +1,7 @@
 // Exercise the managed upload queue without opening any socket or payload
 // file. Rotate the ordinary cases on each pass to avoid fixed order effects.
 #include "ito_lt.h"
+#include "hits.hpp"
 #include "sample.hpp"
 #include "verify.hpp"
 #include <libtorrent/version.hpp>
@@ -52,6 +53,10 @@ try {
         throw std::runtime_error("native ABI version mismatch");
     if (ito_lt_library_version() != LIBTORRENT_VERSION_NUM)
         throw std::runtime_error("libtorrent version mismatch");
+    if (argc == 2 && std::string_view(argv[1]) == "hits") {
+        contention::measure_hits();
+        return 0;
+    }
     if (argc == 3 && std::string_view(argv[1]) == "verify") {
         contention::verify_pieces(rounds(argv[2], 1, 10000));
         return 0;

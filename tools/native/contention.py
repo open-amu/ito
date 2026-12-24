@@ -84,7 +84,7 @@ def summarize(data, normal, stress):
     return summary
 
 
-def check(*, verification=False):
+def check(*, verification=False, upload_hits=False):
     host = prepare(release=True, sanitizer="")
     report = capture("cargo", "build", "--locked", "--offline", "--target", host, "--release",
                      "--no-default-features", "--features", "native", "-p", "ito-lt-sys",
@@ -97,11 +97,12 @@ def check(*, verification=False):
     probe = (build / "probe/probe_contention").resolve(strict=True)
     run(sys.executable, "-B", "tools/native/linkage.py", "--disk", str(probe))
 
-    if verification:
+    if verification or upload_hits:
+        args = ["hits"] if upload_hits else ["verify", "256"]
         try:
-            subprocess.run([str(probe), "verify", "256"], check=True, timeout=120)
+            subprocess.run([str(probe), *args], check=True, timeout=120)
         except subprocess.TimeoutExpired:
-            raise ValueError("piece verification timed out") from None
+            raise ValueError("in-memory disk experiment timed out") from None
         return
 
     normal, stress = 100, 5

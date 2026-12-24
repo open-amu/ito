@@ -5,6 +5,7 @@
 #include <libtorrent/peer_request.hpp>
 #include <boost/asio/error.hpp>
 #include <cstring>
+#include <new>
 
 namespace ito::native::disk {
 namespace {
@@ -17,35 +18,39 @@ class Block final : public lt::buffer_allocator_interface {
     std::shared_ptr<State> state_;
     Upload::Permission grant_;
     lt::peer_request request_;
-    std::unique_ptr<char[]> bytes_;
+    // Both paths fill exactly request_.length bytes before handoff.
+    char bytes_[ITO_LT_BLOCK];
 
 public:
-    Block(std::shared_ptr<State> state, lt::peer_request request)
-        : state_(std::move(state)), grant_(state_->upload().acquire(request.piece)), request_(request)
+    Block(std::shared_ptr<State> state, Upload::Permission grant, lt::peer_request request) noexcept
+        : state_(std::move(state)), grant_(std::move(grant)), request_(request)
     {}
 
-    ~Block() { if (grant_) state_->upload().release(); }
+    Block(Block const&) = delete;
+    Block& operator=(Block const&) = delete;
+    ~Block() { state_->upload().release(); }
     void free_disk_buffer(char*) override { delete this; }
     bool allowed() const { return state_->upload().valid(grant_); }
     lt::disk_buffer_holder handoff()
     {
-        return {*this, bytes_.get(), request_.length};
+        return {*this, bytes_, request_.length};
+    }
+
+    bool cached(Jobs& jobs, lt::storage_index_t storage)
+    {
+        return jobs.copy_upload(storage, grant_, request_, bytes_);
     }
 
     bool verify(Exchange& host, Layout const& layout, Jobs& jobs)
     {
-        if (!allowed()) return false;
+        if (!allowed() || !layout.contains(request_)) return false;
         auto const piece = request_.piece;
-        if (piece < lt::piece_index_t{} || piece >= layout.end_piece()) return false;
         int const size = layout.piece_size(piece);
-        if (request_.start < 0 || request_.length <= 0 || request_.length > ITO_LT_BLOCK
-            || request_.start > size - request_.length) return false;
         auto cached = state_->upload().lookup(grant_, piece);
         if (!cached) return false;
         state_->statistics().upload(!cached->verified.empty());
         if (cached->verified.empty() && !fill(host, layout, jobs, cached, size)) return false;
-        bytes_ = std::make_unique<char[]>(request_.length);
-        std::memcpy(bytes_.get(), cached->verified.data() + request_.start, request_.length);
+        std::memcpy(bytes_, cached->verified.data() + request_.start, request_.length);
         return true;
     }
 
@@ -77,26 +82,52 @@ private:
 };
 }
 
+bool Jobs::copy_upload(lt::storage_index_t storage, Upload::Permission const& grant,
+                       lt::peer_request const& request, char* bytes)
+{
+    // A dequeued write, clear or flush may still be in flight. Wait for
+    // the last job's network completion before trusting a verified slice.
+    std::lock_guard lock(gate_);
+    return !aborting_ && state_->worker_idle() && state_->attached(storage)
+        && state_->checked() && state_->layout().contains(request)
+        && state_->upload().copy(grant, request, bytes);
+}
+
 void Interface::upload(lt::storage_index_t storage, lt::peer_request const& request, Read handler)
 {
-    auto block = std::make_unique<Block>(state_, request);
     // libtorrent explicitly permits immediate completion. Backpressure
     // never posts another job, consumes a playback slot or fails the session.
-    if (!block->allowed()) return handler({}, rejected());
+    auto grant = state_->upload().acquire(request.piece);
+    if (!grant) return handler({}, rejected());
+    std::unique_ptr<Block> block(new (std::nothrow) Block(state_, std::move(grant), request));
+    if (!block) {
+        state_->upload().release();
+        return handler({}, rejected());
+    }
+    auto complete = [handler = std::move(handler)](std::unique_ptr<Block>& pending, bool success) {
+        if (!success || !pending->allowed()) {
+            // Release before reporting rejection even if the worker
+            // still owns the transfer closure after posting the result.
+            pending.reset();
+            return handler({}, rejected());
+        }
+        handler(pending.release()->handoff(), {});
+    };
+    if (block->cached(jobs_, storage)) {
+        state_->statistics().upload(true);
+        // Keep the same asynchronous handoff and revocation check.
+        lt::post(context_, [block = std::move(block), complete = std::move(complete)]() mutable {
+            complete(block, true);
+        });
+        return;
+    }
     auto pending = std::make_shared<std::unique_ptr<Block>>(std::move(block));
     jobs_.submit(storage, {Work::upload,
         [pending, &jobs = jobs_](Exchange& host, Layout const& layout) {
             return (*pending)->verify(host, layout, jobs);
         },
-        [pending, handler = std::move(handler)](lt::storage_error const& error) {
-            if (error || !(*pending)->allowed()) {
-                // The worker may still own the transfer closure after
-                // posting this completion. Release the block explicitly
-                // before the network thread observes the rejection.
-                pending->reset();
-                return handler({}, rejected());
-            }
-            handler(pending->release()->handoff(), {});
+        [pending, complete = std::move(complete)](lt::storage_error const& error) {
+            complete(*pending, !error);
         }, {}});
 }
 }

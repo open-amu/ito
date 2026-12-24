@@ -5,6 +5,8 @@
 
 #include "ito_lt.h"
 #include <libtorrent/torrent_info.hpp>
+#include <libtorrent/peer_request.hpp>
+#include <cstring>
 #include <mutex>
 #include <memory>
 #include <vector>
@@ -23,7 +25,7 @@ public:
         }
     };
 
-    // The worker alone fills and reads the bytes. Every block handed to
+    // The worker alone fills the bytes. Every block handed to
     // a peer gets its own copy, so a replacement never retains two pieces.
     struct Piece {
         explicit Piece(lt::piece_index_t index) : index(index) {}
@@ -104,6 +106,17 @@ public:
     {
         std::lock_guard lock(gate_);
         return held && held == permission_;
+    }
+
+    // Jobs validates the range and holds the admission gate with no
+    // outstanding worker jobs. Never hand a whole piece to the network.
+    bool copy(Permission const& held, lt::peer_request const& request, char* bytes) const
+    {
+        std::lock_guard lock(gate_);
+        if (!held || held != permission_ || !recent_ || recent_->index != request.piece
+            || recent_->verified.empty()) return false;
+        std::memcpy(bytes, recent_->verified.data() + request.start, request.length);
+        return true;
     }
 
     std::shared_ptr<Piece> lookup(Permission const& held, lt::piece_index_t index)

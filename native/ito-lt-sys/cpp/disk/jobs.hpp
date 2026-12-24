@@ -60,6 +60,7 @@ public:
     Jobs(lt::io_context&, std::shared_ptr<State>);
     ~Jobs();
     bool submit(lt::storage_index_t, Job);
+    bool copy_upload(lt::storage_index_t, Upload::Permission const&, lt::peer_request const&, char*);
     // Only the worker filling an upload cache can yield, after each host read.
     void serve_foreground();
     void abort(bool wait);

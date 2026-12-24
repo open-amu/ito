@@ -18,6 +18,42 @@ struct Buffer final : lt::buffer_allocator_interface {
 };
 }
 
+// Validate every member before the first host request. A merged range is
+// one request, so a failure cannot expose bytes from a later member. The
+// host copies straight from or into each member's own buffer.
+bool Jobs::transfer(std::vector<Job>& batch)
+{
+    auto& host = state_->exchange();
+    auto const& layout = state_->layout();
+    auto const& first = batch.front();
+    if (!first.span) return first.transfer(host, layout);
+    auto const& start = first.span->request;
+    int64_t total = 0;
+    bool flush = false;
+    segments_.clear();
+    for (auto& job : batch) {
+        auto& span = *job.span;
+        auto const& request = span.request;
+        if (job.kind != first.kind || !layout.contains(request) || request.piece != start.piece
+            || request.start != start.start + total) return false;
+        if (job.kind == Work::write
+            && (request.start % ITO_LT_BLOCK != 0 || span.bytes.size() != static_cast<size_t>(request.length)))
+            return false;
+        if (job.kind == Work::read && !span.target) return false;
+        total += request.length;
+        flush = flush || span.flush;
+        auto* bytes = job.kind == Work::write ? span.bytes.data() : span.target;
+        segments_.push_back({bytes, static_cast<uint32_t>(request.length)});
+    }
+    if (total > ITO_LT_MAX_TRANSFER) return false;
+    auto const offset = layout.start(start.piece) + start.start;
+    if (first.kind == Work::write) {
+        state_->upload().invalidate(start.piece);
+        return host.write(offset, segments_) && (!flush || host.flush());
+    }
+    return host.read(offset, segments_);
+}
+
 void Interface::async_read(lt::storage_index_t storage, lt::peer_request const& request,
                            Read handler, lt::disk_job_flags_t flags)
 {

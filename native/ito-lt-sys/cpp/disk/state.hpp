@@ -86,14 +86,16 @@ public:
 
     bool begin(Work kind)
     {
-        if (!budget_.take(kind)) return false;
+        // Uploads already own a buffer permit. Count the worker job
+        // separately so handing the buffer to a peer cannot block reuse.
+        if (kind != Work::upload && !budget_.take(kind)) return false;
         ++pending_;
         return true;
     }
 
     void finish(Work kind, bool cleared)
     {
-        budget_.release(kind);
+        if (kind != Work::upload) budget_.release(kind);
         // Only successful CLEAR transfers can advance this counter. Tickets
         // cannot wrap, so neither can the subset of acknowledged clears.
         if (cleared) ++cleared_;
@@ -111,7 +113,8 @@ public:
     }
     Statistics& statistics() { return statistics_; }
     Upload& upload() { return upload_; }
-    bool idle() const { return pending_ == 0 && !upload_.status().pending; }
+    bool worker_idle() const { return pending_ == 0; }
+    bool idle() const { return worker_idle() && !upload_.status().pending; }
     bool failed() const { return failed_; }
     bool cancelled() const { return cancelled_; }
     bool checked() const { return phase_ == Phase::checked && !cancelled_; }
