@@ -29,6 +29,11 @@ python3 -B tools/style/check_style.py
 python3 -B tools/style/test_style.py
 python3 -B -m unittest discover -s tools/native
 python3 -B -m unittest discover -s tools/network
+python3 -B -m unittest discover -s bench/baseline
+# Each fixture has its own check.py. Isolate import caches between suites.
+for suite in bench/network/*/; do
+    python3 -B -m unittest discover -s "$suite"
+done
 
 python3 -B tools/formats/check_sources.py
 python3 -B tools/migrations/check_migrations.py

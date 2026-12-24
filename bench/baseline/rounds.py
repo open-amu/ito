@@ -1,0 +1,77 @@
+"""A failed path invalidates its entire group. Only complete pairs enter statistics."""
+
+from collections import deque
+import time
+
+from bench.baseline.stats import MAX_ROUNDS, MIN_ROUNDS
+
+
+class Invalid(Exception):
+    """The session must stay diagnostic even if earlier groups succeeded."""
+
+
+class TrialFailure(Exception):
+    """Only a fixed reason code may reach the session log."""
+
+
+def order(paths, number):
+    if not 1 <= len(paths) <= 3 or len(set(paths)) != len(paths) or number < 1:
+        raise ValueError("invalid comparison")
+    offset = number % 2 if len(paths) == 2 else (number - 1) % len(paths)
+    return paths[offset:] + paths[:offset]
+
+
+def _recover(inspect, now, delay):
+    deadline = now() + 600
+    while now() < deadline:
+        delay(min(10, deadline - now()))
+        if inspect("recovery"):
+            return
+    raise Invalid("environment")
+
+
+def collect(paths, launch, inspect, save, decide, *, initial=MIN_ROUNDS,
+            now=time.monotonic, delay=time.sleep):
+    """Run the comparison in order, appending replacements to the group tail."""
+    if initial not in (1, MIN_ROUNDS):
+        raise ValueError("invalid number of rounds")
+    target = initial
+    pending = deque(range(1, target + 1))
+    valid = {}
+    failures = 0
+    sequence = 0
+    while pending:
+        number = pending.popleft()
+        sequence += 1
+        row = {}
+        reason = None
+        if inspect("before"):
+            for path in order(paths, number):
+                try:
+                    row[path] = launch(path)
+                except TrialFailure as failure:
+                    reason = str(failure)
+                    break
+        else:
+            reason = "environment"
+        if not inspect("after"):
+            reason = "environment"
+        save({"round": number, "sequence": sequence, "observations": row,
+              "result": reason or "valid"})
+        if reason:
+            failures += 1
+            if failures > 2:
+                raise Invalid("invalid_rounds")
+            if reason == "environment":
+                _recover(inspect, now, delay)
+            pending.append(number)
+            continue
+        valid[number] = row
+        if not pending:
+            summary = decide([valid[key] for key in range(1, target + 1)])
+            if not summary.get("extend"):
+                return summary
+            if target + 2 > MAX_ROUNDS:
+                raise Invalid("round_limit")
+            pending.extend((target + 1, target + 2))
+            target += 2
