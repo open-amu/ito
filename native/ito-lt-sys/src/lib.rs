@@ -30,7 +30,7 @@ pub use error::NativeError;
 pub use multicast::{restrict_multicast_v4, verify_multicast_v4};
 pub use session::NativeSession;
 pub use torrent::{
-    DiskRequest, DiskStats, Ingest, ListenerPolicy, MAX_READ_BYTES, MAX_READ_REQUESTS,
+    DiskRequest, DiskStats, DiskWaiter, Ingest, ListenerPolicy, MAX_READ_BYTES, MAX_READ_REQUESTS,
     PeerAdmission, PeerOrigin, Priorities, SwarmStatus, TorrentFile, TorrentLayout, TorrentSession,
     TorrentSlot, TrackerIdentity, TrackerPolicy, TrackerRoute, TransferCounts, Transport,
     tracker_peer_allowed,

@@ -105,6 +105,20 @@ public:
         return result;
     }
 
+    // Copy a handle the session never reassigns, without exclusive use, so
+    // an operation in progress neither delays it nor sees BUSY. The copy runs
+    // under the registry lock and must not block. Close then destroys the
+    // session only after this returns.
+    template <class Copy>
+    uint32_t share(uint64_t handle, Copy copy)
+    {
+        std::lock_guard lock(mutex_);
+        auto const& slot = slots_[handle % slots_.size()];
+        if (!slot.live(handle)) return ITO_LT_STALE;
+        copy(std::as_const(*slot.owner));
+        return ITO_LT_OK;
+    }
+
     uint32_t close(uint64_t handle)
     {
         std::unique_lock lock(mutex_);

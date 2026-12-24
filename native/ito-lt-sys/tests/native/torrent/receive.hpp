@@ -26,7 +26,7 @@ inline lt::session_params settings(ito::native::ManagedDisk& disk)
 struct Receiver {
     ito::native::ManagedDisk disk;
     lt::session backend{settings(disk)};
-    Block bytes{};
+    Transfer bytes = transfer();
     unsigned writes = 0;
     unsigned reads = 0;
     unsigned connections = 0;

@@ -44,7 +44,9 @@ fn v2_and_hybrid_reads_return_the_complete_logical_piece_with_verified_zero_padd
         assert_eq!(after.v1_hashes, sha1);
         assert_eq!(after.v2_leaf_hashes, 2);
         assert_eq!(after.v2_proof_hashes, 1);
-        assert_eq!(after.read_requests, 2);
+        // Both blocks share one request unless the worker took the first
+        // before libtorrent queued the second.
+        assert!((1..=2).contains(&after.read_requests));
         assert_eq!(t.driver.disk_stats(t.binding), Ok(after));
         assert_eq!(t.snapshot(), task);
         t.driver.close().expect("retire");

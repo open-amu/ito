@@ -29,7 +29,8 @@ inline void an_unavailable_v2_piece_layer_leaves_no_pending_verification()
     verify(ito_lt_torrent_open_loopback(64, peer.listen_port(), &session) == ITO_LT_OK
            && admit(session, lt::make_magnet_uri(identity)) == ITO_LT_OK, "magnet rejected");
     reject_managed_transport(session);
-    Block bytes{};
+    auto bytes = transfer();
+    Block piece{};
     auto wait = [&] {
         for (;;) {
             verify(steady_clock::now() < deadline, "missing proof stalled a paused writer");
@@ -54,9 +55,9 @@ inline void an_unavailable_v2_piece_layer_leaves_no_pending_verification()
            && ito_lt_torrent_pause(session, 1) == ITO_LT_OK && wait().paused, "premature proof");
     uint8_t enabled = 1;
     verify(ito_lt_torrent_select(session, &enabled, 1) == ITO_LT_OK && wait().priorities == 2
-           && ito_lt_torrent_restart_piece(session, 0, bytes.data(), bytes.size()) == ITO_LT_OK
+           && ito_lt_torrent_restart_piece(session, 0, piece.data(), piece.size()) == ITO_LT_OK
            && wait().ingest == 2
-           && ito_lt_torrent_restart_piece(session, 0, bytes.data(), bytes.size()) == ITO_LT_INVALID,
+           && ito_lt_torrent_restart_piece(session, 0, piece.data(), piece.size()) == ITO_LT_INVALID,
            "missing proof must consume one candidate");
     uint8_t captured[]{1, 1};
     uint32_t count = 0;

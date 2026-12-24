@@ -6,8 +6,8 @@ use super::{
 };
 
 impl<W: ManagedWrite> ManagedDisk<W> {
-    /// Hash and peer requests may read a subrange of a block. A later error
-    /// must not expose bytes already read from another member of the piece.
+    /// A request may read part of a block or several blocks of one piece.
+    /// A later error must not expose bytes already read from another member.
     pub(crate) fn read(&mut self, offset: u64, bytes: &mut [u8]) -> Result<()> {
         self.read_exact(offset, bytes)
             .inspect_err(|_| bytes.fill(0))

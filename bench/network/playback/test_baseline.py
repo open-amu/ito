@@ -73,6 +73,13 @@ class PlaybackBaseline(unittest.TestCase):
         self.assertEqual((data["starts_ns"], data["seeks_ns"]), ([10], [10]))
         self.assertLessEqual(data.keys(), FIELDS)
 
+    def test_merged_reads_carry_whole_blocks_of_at_most_one_mebibyte(self):
+        data = collect_rows(playback(f"managed 60 7 6 {6*MIB} 5 0 0 1 3"))
+        self.assertEqual((data["read_requests"], data["read_bytes"]), (6, 6 * MIB))
+        for counts in (f"5 {6*MIB}", f"385 {6*MIB}", f"6 {6*MIB - 4096}"):
+            with self.subTest(counts=counts), self.assertRaises(ValueError):
+                collect_rows(playback(f"managed 60 7 {counts} 5 0 0 1 3"))
+
     def test_missing_counts_and_wrong_hash_family_invalidate_the_whole_run(self):
         for end in ("0 0 0 1 3", "5 5 5 1 3", "5 0 0 0 0", "5 0 0 1 0", "6 0 0 1 3"):
             with self.subTest(counters=end), self.assertRaises(ValueError):

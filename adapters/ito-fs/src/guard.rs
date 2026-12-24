@@ -14,7 +14,7 @@ use rustix::fs::OFlags;
 use crate::{
     Result,
     manifest::validate,
-    object::{check_identity, create_file, identity, lock_error, open_file, sync},
+    object::{Object, check_identity, create_file, identity, lock_error, open_file, sync},
     root::Anchor,
     stamp::Stamp,
 };
@@ -47,7 +47,9 @@ pub(super) fn create(root: &File, manifest: &Manifest) -> Result<()> {
 }
 
 pub(super) struct Guard {
-    lock: File,
+    // Held only for its lock. Its identity is read once.
+    _lock: File,
+    object: Object,
     name: String,
     anchor: Arc<Anchor>,
 }
@@ -87,7 +89,12 @@ impl Guard {
         {
             return Err(StoreFailure::Unauthorized);
         }
-        let guard = Self { lock, name, anchor };
+        let guard = Self {
+            object: identity(&lock)?,
+            _lock: lock,
+            name,
+            anchor,
+        };
         guard.check()?;
         Ok(guard)
     }
@@ -95,7 +102,7 @@ impl Guard {
     pub(super) fn check(&self) -> Result<&File> {
         let root = self.anchor.verified_root()?;
         let current = open_file(root, &self.name, OFlags::RDONLY)?;
-        check_identity(&current, identity(&self.lock)?)?;
+        check_identity(&current, self.object)?;
         Ok(root)
     }
 }

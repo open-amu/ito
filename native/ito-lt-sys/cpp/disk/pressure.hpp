@@ -3,6 +3,7 @@
 // Keep one weak subscription per peer until that entire burst has drained.
 #pragma once
 
+#include "ito_lt.h"
 #include <libtorrent/disk_observer.hpp>
 #include <algorithm>
 #include <memory>
@@ -14,9 +15,14 @@ class DownloadPressure {
     unsigned pending_ = 0;
     std::vector<Observer> waiting_;
 public:
+    // Let one merged host write fill up before throttling, the same 1 MiB
+    // that libtorrent queues per peer by default. A lower mark caps every
+    // merged write below the transfer size.
+    static constexpr unsigned watermark = ITO_LT_MAX_TRANSFER / ITO_LT_BLOCK;
+
     // Count writes and hashes through callback delivery. Uploads, playback
     // reads and administrative barriers cannot hold a peer here.
-    bool blocked() const { return pending_ >= 8 || !waiting_.empty(); }
+    bool blocked() const { return pending_ >= watermark || !waiting_.empty(); }
 
     bool subscribe(Observer const& peer, unsigned limit)
     {

@@ -119,3 +119,49 @@ fn a_failed_last_cancellation_retires_the_ticket_and_retries_before_reusing_that
     assert!(matches!(playback.poll(new), Ok(RangeStatus::Waiting(_))));
     assert!(driver.requests.borrow()[1].0.read_id > request.read_id);
 }
+
+#[test]
+fn a_poll_that_only_collects_rechecks_after_the_reply_and_still_discards_it_on_pause() {
+    let t = Trial::new();
+    let driver = Pieces::new(&t, choice(&[file(7)]));
+    let task = t.snapshot();
+    let mut playback = driver.playback();
+    let reader = playback.open(file(7)).expect("reader");
+    let ticket = playback.seek(reader, 0, 4, deadline()).expect("window");
+    assert!(matches!(playback.poll(ticket), Ok(RangeStatus::Waiting(_))));
+    driver.reply(driver.requests.borrow()[0].0, b"abcd");
+    t.host
+        .service
+        .submit(
+            t.client
+                .pause(3, task.execution().task, task.control_version()),
+        )
+        .expect("pause");
+    assert_eq!(playback.poll(ticket), Err(StoreFailure::StalePlan.into()));
+    // The turn issued nothing, so it collected the reply before its only recheck.
+    assert!(driver.replies.borrow().is_empty());
+    assert!(driver.cancellations.borrow().is_empty());
+    assert_eq!(driver.requests.borrow().len(), 1);
+    assert_eq!(playback.poll(ticket), Err(StoreFailure::StalePlan.into()));
+    assert_eq!(t.host.scheduler.playback_bytes(), Ok(0));
+}
+
+#[test]
+fn a_paused_lease_never_starts_native_work() {
+    let t = Trial::new();
+    let driver = Pieces::new(&t, choice(&[file(7)]));
+    let task = t.snapshot();
+    let mut playback = driver.playback();
+    let reader = playback.open(file(7)).expect("reader");
+    let ticket = playback.seek(reader, 0, 4, deadline()).expect("window");
+    t.host
+        .service
+        .submit(
+            t.client
+                .pause(3, task.execution().task, task.control_version()),
+        )
+        .expect("pause");
+    assert_eq!(playback.poll(ticket), Err(StoreFailure::StalePlan.into()));
+    assert!(driver.requests.borrow().is_empty());
+    assert_eq!(t.host.scheduler.playback_bytes(), Ok(0));
+}

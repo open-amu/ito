@@ -11,7 +11,7 @@ extern "C" {
 #endif
 
 /* Compare the linked bridge with this header before any other entry point. */
-enum { ITO_LT_ABI_VERSION = 18 };
+enum { ITO_LT_ABI_VERSION = 19 };
 uint32_t ito_lt_abi_version(void) ITO_LT_NOEXCEPT;
 
 /* The linked libtorrent version in MMmmtt form, or zero on inconsistency. */
@@ -78,6 +78,7 @@ enum {
     ITO_LT_MAX_MAGNET = 4096,
     ITO_LT_MAX_FILES = 8192,
     ITO_LT_BLOCK = 16384,
+    ITO_LT_MAX_TRANSFER = 1048576,
     ITO_LT_MAX_PIECE = 4194304,
     ITO_LT_MAX_PIECES = 1048576,
     ITO_LT_MAX_READ_REQUESTS = 8,
@@ -265,7 +266,8 @@ uint32_t ito_lt_torrent_request_read(uint64_t session, uint64_t request, uint32_
                                      uint32_t deadline_ms) ITO_LT_NOEXCEPT;
 uint32_t ito_lt_torrent_cancel_read(uint64_t session, uint64_t request) ITO_LT_NOEXCEPT;
 /* Query with NULL,0 for the exact logical piece length, zero if pending.
- * Copy once with exactly that capacity. A successful copy consumes the result.
+ * Copy once with exactly that capacity. A successful copy writes every byte,
+ * zeroing any synthetic padding, and consumes the result.
  * PIECE_RECHECK_REQUIRED consumes one failed read without writing outputs.
  * Pause and reset the picker before restoring possession of that piece.
  * STALE means cancelled, revoked or already consumed. The caller must clip
@@ -273,11 +275,25 @@ uint32_t ito_lt_torrent_cancel_read(uint64_t session, uint64_t request) ITO_LT_N
 uint32_t ito_lt_torrent_poll_read(uint64_t session, uint64_t request, uint8_t* bytes,
                                   uint32_t capacity, uint32_t* length) ITO_LT_NOEXCEPT;
 
+/* The capacity is exactly ITO_LT_MAX_TRANSFER. A read or write spans
+ * contiguous bytes within one piece, and a write starts on a block.
+ * Adjacent queued blocks may share one request, and an upload read fills
+ * a piece in requests of up to the capacity, so a length is not a block
+ * count. */
 uint32_t ito_lt_torrent_poll(uint64_t session, ito_lt_request* request, uint8_t* data,
                              uint32_t capacity) ITO_LT_NOEXCEPT;
 uint32_t ito_lt_torrent_complete(uint64_t session, uint64_t ticket, uint32_t success,
                                  uint8_t const* data, uint32_t length) ITO_LT_NOEXCEPT;
 uint32_t ito_lt_torrent_post_stats(uint64_t session) ITO_LT_NOEXCEPT;
+/* Block for at most timeout_us until an undelivered request has a ticket
+ * greater than after, then store that ticket. Otherwise store zero. Tickets
+ * only grow, so passing the last stored ticket misses no request, even one
+ * published before the call. Delivery still requires poll. Any thread may
+ * wait: the call is never serialized with, and never blocks, the session's
+ * other calls. STALE once the session closes, which releases a blocked wait.
+ * INVALID for a null ticket. */
+uint32_t ito_lt_torrent_wait_disk(uint64_t session, uint64_t after, uint32_t timeout_us,
+                                  uint64_t* ticket) ITO_LT_NOEXCEPT;
 
 /* First read enables cumulative disk diagnostics for this session only.
  * Counts saturate. Queue depth excludes execution and callback delivery.

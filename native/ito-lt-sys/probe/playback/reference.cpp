@@ -1,6 +1,8 @@
 // Mirror the live reader sequence with libtorrent's own deadlines and
 // read_piece. A cancelled alert has no request ID, so drain it before reuse.
+// Every reply is re-hashed before timing ends, as Ito does before exposure.
 #include "stream.hpp"
+#include "verify.hpp"
 #include <libtorrent/alert_types.hpp>
 #include <libtorrent/session.hpp>
 #include <iostream>
@@ -26,7 +28,7 @@ void issue(lt::torrent_handle const& handle, lt::piece_index_t piece, Stream* st
     else stream->wait(piece);
 }
 
-void collect(lt::session& session, lt::torrent_handle const& handle,
+void collect(lt::session& session, lt::torrent_handle const& handle, Verifier& verifier,
              int width, Ticket& first, Ticket* second = nullptr, Stream* stream = nullptr)
 {
     while (!first.delay || (second && !second->delay)) {
@@ -42,6 +44,7 @@ void collect(lt::session& session, lt::torrent_handle const& handle,
             auto const index = static_cast<int>(reply->piece);
             auto* ticket = first.offset / width == index ? &first : second;
             require(ticket && !ticket->delay && ticket->offset / width == index);
+            require(verifier.matches(reply->piece, reply->buffer.get(), reply->size));
             ticket->delay = std::chrono::duration_cast<std::chrono::nanoseconds>(
                 Clock::now() - ticket->start).count();
             if (ticket->pattern < 0) continue;
@@ -57,6 +60,7 @@ void measure(lt::session& session, lt::torrent_handle const& handle, int width, 
 {
     std::vector<Ticket> results;
     results.reserve(5 * rounds);
+    Verifier verifier(handle);
     auto const measured = Clock::now();
     for (int cycle = 0; cycle < rounds; ++cycle) {
         int const anchor = cycle * 7 % (length / width - 4);
@@ -65,7 +69,7 @@ void measure(lt::session& session, lt::torrent_handle const& handle, int width, 
             if (stream) stream->observe(handle, piece);
             Ticket ticket{pattern, piece * width, Clock::now()};
             issue(handle, lt::piece_index_t{piece}, stream);
-            collect(session, handle, width, ticket, nullptr, stream);
+            collect(session, handle, verifier, width, ticket, nullptr, stream);
             results.push_back(ticket);
         }
         if (stream) {
@@ -76,7 +80,7 @@ void measure(lt::session& session, lt::torrent_handle const& handle, int width, 
         Ticket second{3, (anchor + 2) * width, first.start};
         issue(handle, lt::piece_index_t{anchor + 1}, stream);
         issue(handle, lt::piece_index_t{anchor + 2}, stream);
-        collect(session, handle, width, first, &second, stream);
+        collect(session, handle, verifier, width, first, &second, stream);
         results.push_back(first);
         results.push_back(second);
 
@@ -85,9 +89,9 @@ void measure(lt::session& session, lt::torrent_handle const& handle, int width, 
         Ticket replacement{4, anchor * width + block, Clock::now()};
         handle.reset_piece_deadline(retired);
         Ticket discarded{-1, anchor * width, replacement.start};
-        collect(session, handle, width, discarded);
+        collect(session, handle, verifier, width, discarded);
         issue(handle, retired);
-        collect(session, handle, width, replacement);
+        collect(session, handle, verifier, width, replacement);
         results.push_back(replacement);
     }
     auto const elapsed = std::chrono::duration_cast<std::chrono::nanoseconds>(Clock::now() - measured);

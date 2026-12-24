@@ -7,7 +7,7 @@
 #include <memory>
 
 namespace ito::native {
-namespace disk { class State; class JobBudget; class ReadProof; class Upload; }
+namespace disk { class State; class Exchange; class JobBudget; class ReadProof; class Upload; }
 
 class ManagedDisk {
     std::shared_ptr<disk::State> state_;
@@ -32,7 +32,11 @@ public:
 
     // Exactly one outstanding ticket per session. Only a successful poll
     // returning a nonzero ticket transfers responsibility for its reply.
+    // The data buffer holds ITO_LT_MAX_TRANSFER bytes.
     uint32_t poll(ito_lt_request&, uint8_t* data);
+    // A host waiter's share of the rendezvous. It may outlive the session,
+    // and cancel() releases its wait.
+    std::shared_ptr<disk::Exchange> exchange() const;
     uint32_t complete(uint64_t ticket, uint32_t success, uint8_t const* data, uint32_t length);
 };
 }

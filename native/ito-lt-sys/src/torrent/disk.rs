@@ -3,27 +3,30 @@
 
 use crate::{
     NativeError,
-    ffi::torrent::{BLOCK, MAX_PIECE, Request, Torrent},
+    ffi::torrent::{MAX_PIECE, MAX_TRANSFER, Request, Torrent},
 };
 
 /// Temporary logical disk operation. No native pointers or paths are exposed.
 pub enum DiskRequest<'a> {
-    /// Fill the entire buffer from previously written bytes.
+    /// Fill the entire buffer from previously written bytes. The range
+    /// lies within one piece and may span several blocks.
     Read {
         /// Byte offset in the logical torrent.
         offset: u64,
         /// Initially zeroed. A short read must fail.
         bytes: &'a mut [u8],
     },
-    /// An outbound peer read. Failure closes the native upload gate and
-    /// marks the piece suspect. It must not fail an unrelated control.
+    /// An outbound peer read that fills part of one piece, possibly several
+    /// blocks. Failure closes the native upload gate and marks the piece
+    /// suspect. It must not fail an unrelated control.
     UploadRead {
         /// Byte offset within the torrent.
         offset: u64,
         /// Initially zeroed. A short read must fail.
         bytes: &'a mut [u8],
     },
-    /// Replace a block. A partial write must invalidate coverage.
+    /// Replace whole blocks from a block boundary within one piece. Only
+    /// the last block may be short. A partial write must invalidate coverage.
     Write {
         /// Byte offset in the logical torrent.
         offset: u64,
@@ -78,7 +81,7 @@ pub(super) fn service<E>(
     };
     let n = length as usize;
     let request = match kind {
-        1 | 2 | 5 if (1..=BLOCK).contains(&n) => {
+        1 | 2 | 5 if (1..=MAX_TRANSFER).contains(&n) => {
             let bytes = block.get_mut(..n).ok_or(NativeError::Protocol)?;
             if kind == 2 {
                 DiskRequest::Write { offset, bytes }

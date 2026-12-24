@@ -61,17 +61,17 @@ pub(super) fn middle<D>(trial: &Trial<D>, format: Format) -> Selection {
 
 pub(super) fn wait_for_pieces<D>(trial: &Trial<D>, expected: Range<u32>) -> Observation {
     let label = format!("verified pieces {expected:?}");
+    // The owner verifies pieces between host calls. Observe only after the
+    // inventory is complete, so the returned totals cover every piece.
     poll(&label, || {
+        let held = expected.clone().all(|index| {
+            trial
+                .driver
+                .have(trial.binding, index)
+                .expect("piece inventory")
+        });
         let observed = trial.driver.pump(trial.binding).expect("transfer");
-        if !observed.checked
-            || !observed.idle
-            || !expected.clone().all(|index| {
-                trial
-                    .driver
-                    .have(trial.binding, index)
-                    .expect("piece inventory")
-            })
-        {
+        if !held || !observed.checked || !observed.idle {
             return None;
         }
         for index in 0..observed.manifest.piece_count() as u32 {

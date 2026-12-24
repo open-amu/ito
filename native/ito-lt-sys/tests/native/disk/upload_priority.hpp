@@ -32,7 +32,8 @@ inline void playback_and_writes_preempt_a_full_queue_of_maximum_piece_uploads()
         }, lt::disk_interface::force_copy);
     };
     request(0);
-    auto ticket = f.take(ITO_LT_UPLOAD_READ, 0, block);
+    constexpr int fill = ITO_LT_MAX_TRANSFER;
+    auto ticket = f.take(ITO_LT_UPLOAD_READ, 0, fill);
     for (int i = 1; i < ITO_LT_UPLOAD_JOBS; ++i) request(i * block);
     struct Observer final : lt::disk_observer {
         void on_disk() override { verify(false, "unthrottled write woke observer"); }
@@ -55,17 +56,17 @@ inline void playback_and_writes_preempt_a_full_queue_of_maximum_piece_uploads()
     f.disk->async_read(f.storage, {last, 0, 1}, [&](auto buffer, auto error) {
         verify(flushed && !error && buffer && buffer.data()[0] == 'w', "read passed flush");
     });
-    verify(f.host.complete(ticket, 1, reinterpret_cast<uint8_t const*>(content.data()), block)
+    verify(f.host.complete(ticket, 1, reinterpret_cast<uint8_t const*>(content.data()), fill)
            == ITO_LT_OK, "upload read rejected");
     f.supply(size, "p");
     f.next();
     f.acknowledge(ITO_LT_WRITE, size, 1);
     f.next();
 
-    // Exactly one 4 MiB pass for all 32 requests, then a cache hit at the
-    // final block. An extra host read would arrive before the flush.
-    for (int at = block; at < size; at += block)
-        f.supply(at, content.substr(at, block), ITO_LT_UPLOAD_READ);
+    // Exactly one 4 MiB pass, in four host reads, for all 32 requests, then
+    // a cache hit at the final block. An extra read would precede the flush.
+    for (int at = fill; at < size; at += fill)
+        f.supply(at, content.substr(at, fill), ITO_LT_UPLOAD_READ);
     f.acknowledge(ITO_LT_FLUSH);
     for (int i = 0; i <= ITO_LT_UPLOAD_JOBS; ++i) f.next();
     f.supply(size, "w");

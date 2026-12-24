@@ -14,8 +14,8 @@ use crate::{
     guard::Guard,
     manifest::{Parents, resolve},
     object::{
-        check_identity, check_private, create_file, directory, entry_exists, identity, lock_error,
-        open_file, sync,
+        Object, check_identity, check_private, create_file, directory, entry_exists, identity,
+        lock_error, open_file, sync,
     },
     root::Anchor,
     stamp::{self, Stamp},
@@ -23,6 +23,8 @@ use crate::{
 
 pub(super) struct Container {
     directory: File,
+    // The pinned directory keeps this identity until it is closed.
+    object: Object,
     name: String,
     stamp: Stamp,
     total: usize,
@@ -76,6 +78,7 @@ impl Container {
             Access::Read => {}
         }
         Ok(Self {
+            object: identity(&directory)?,
             directory,
             name,
             stamp,
@@ -86,7 +89,7 @@ impl Container {
 
     pub(super) fn check(&self) -> Result<()> {
         let current = directory(self.guard.check()?, self.name.as_ref())?;
-        check_identity(&current, identity(&self.directory)?)?;
+        check_identity(&current, self.object)?;
         self.stamp.verify(&current)
     }
 
@@ -109,7 +112,7 @@ impl Container {
     pub(super) fn check_same(&self, other: &Self) -> Result<()> {
         self.check()?;
         other.check()?;
-        check_identity(&other.directory, identity(&self.directory)?)
+        check_identity(&other.directory, self.object)
     }
 
     pub(super) fn prepare_payloads(

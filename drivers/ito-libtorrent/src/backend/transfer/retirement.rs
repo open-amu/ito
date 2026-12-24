@@ -34,6 +34,8 @@ impl<W: ManagedWrite> Live<W> {
         let stopped = self.discovery.stop();
         let cleanup = self.ingress.retire();
         let joined = self.native.close().map_err(DriverError::from);
+        // Closing released the watcher's wait, so this join is immediate.
+        self.watch.stop();
         let closed = self.disk.close().map_err(DriverError::Storage);
         let result = stopped.and(joined).and(closed).map(|_| self.lifetimes);
         let cleanup = match cleanup {

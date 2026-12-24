@@ -3,6 +3,7 @@
 use super::{create_mode, existing_mode};
 use crate::open::{reader, writer};
 use crate::{Result, StoreError};
+use rusqlite::StatementStatus;
 
 #[test]
 fn each_writer_verifies_durability_and_records_the_actual_sqlite_build() -> Result<()> {
@@ -72,5 +73,24 @@ fn a_second_filename_cannot_select_an_independent_wal() -> Result<()> {
         writer(&alias, existing_mode()),
         Err(StoreError::Configuration)
     ));
+    Ok(())
+}
+
+#[test]
+fn both_connections_keep_a_filtered_join_plan_when_binding_one() -> Result<()> {
+    let dir = tempfile::tempdir()?;
+    let path = dir.path().join("state.db");
+    let write = writer(&path, create_mode())?;
+    let read = reader(&path)?;
+    for db in [&write, &read] {
+        let mut query = db.prepare(
+            "SELECT count(*) FROM sqlite_schema a JOIN sqlite_schema b USING(name)
+             WHERE a.rootpage=?1",
+        )?;
+        for _ in 0..2 {
+            query.query_row([1], |row| row.get::<_, i64>(0))?;
+        }
+        assert_eq!(query.get_status(StatementStatus::RePrepare), 0);
+    }
     Ok(())
 }

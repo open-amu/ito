@@ -87,6 +87,17 @@ impl<S: PlaybackStore, F: PayloadRoot, R: DriverResolver<Driver: PlaybackDriver>
         Ok(reader_id)
     }
 
+    // An open, unexpired lease only permits native work. Delivery and a
+    // new window also need the store's current decision.
+    pub(super) fn leased(&self, reader_id: ReaderId) -> Result<Option<PlaybackGrant>, WorkerError> {
+        let reader = self
+            .readers
+            .get(&reader_id)
+            .ok_or(StoreFailure::StalePlan)?;
+        reader.permit.check_open()?;
+        Ok((Instant::now() < reader.expires).then_some(reader.grant))
+    }
+
     pub(super) fn authorized(&self, reader_id: ReaderId) -> Result<PlaybackGrant, WorkerError> {
         let reader = self
             .readers

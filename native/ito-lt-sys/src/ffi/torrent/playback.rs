@@ -46,10 +46,11 @@ impl Torrent {
         if length as usize > MAX_PIECE {
             return Err(NativeError::Protocol);
         }
-        let mut bytes = vec![0; length as usize];
+        // A piece is copied whole, so zeroing it first only costs a pass.
+        let mut bytes = Vec::<u8>::with_capacity(length as usize);
         let mut copied = 0;
         // SAFETY: The allocation outlives the copy, is disjoint from
-        // copied and has exactly length initialized, writable bytes.
+        // copied and has room for exactly length writable bytes.
         piece_status(unsafe {
             ito_lt_torrent_poll_read(
                 self.0.get(),
@@ -62,6 +63,9 @@ impl Torrent {
         if copied != length {
             return Err(NativeError::Protocol);
         }
+        // SAFETY: A successful poll writes all capacity bytes, the logical
+        // piece and any synthetic padding, and reports that length.
+        unsafe { bytes.set_len(length as usize) };
         Ok(Some(bytes))
     }
 }

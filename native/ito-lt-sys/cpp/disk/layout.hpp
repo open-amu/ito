@@ -4,6 +4,7 @@
 
 #include "ito_lt.h"
 #include <libtorrent/file_storage.hpp>
+#include <libtorrent/peer_request.hpp>
 #include <algorithm>
 #include <memory>
 #include <vector>
@@ -45,6 +46,18 @@ public:
     }
 
     lt::piece_index_t end_piece() const { return end_piece_; }
+
+    bool contains(lt::piece_index_t piece) const
+    {
+        return piece >= lt::piece_index_t{} && piece < end_piece_;
+    }
+
+    // An ordinary request covers one block or less inside a single piece.
+    bool contains(lt::peer_request const& request) const
+    {
+        return contains(request.piece) && request.length > 0 && request.length <= ITO_LT_BLOCK
+            && request.start >= 0 && request.start <= piece_size(request.piece) - request.length;
+    }
     int num_files() const { return static_cast<int>(files_.size()); }
     bool padding(lt::file_index_t file) const { return files_[static_cast<int>(file)].padding; }
 

@@ -8,11 +8,14 @@ mod swarm;
 mod tracker;
 mod transfer;
 mod transport;
+mod wait;
 
 use super::{MAX_QUEUE, NativeError, NonZeroU64, check_abi, limit, status};
 
 pub(crate) const MAX_FILES: usize = 8192;
 pub(crate) const BLOCK: usize = 16384;
+/// One host request spans at most this many contiguous bytes of a piece.
+pub(crate) const MAX_TRANSFER: usize = 1 << 20;
 pub(crate) const MAX_PIECE: usize = 4 << 20;
 
 #[repr(C)]
@@ -81,6 +84,7 @@ unsafe extern "C" {
 }
 
 pub(crate) struct Torrent(NonZeroU64);
+pub(crate) use wait::DiskWait;
 
 impl Torrent {
     pub(crate) fn reserve(queue: usize) -> Result<Self, NativeError> {
@@ -147,7 +151,7 @@ impl Torrent {
     }
 
     pub(crate) fn poll(&mut self, data: &mut [u8]) -> Result<Request, NativeError> {
-        let n = limit(data.len(), BLOCK)?;
+        let n = limit(data.len(), MAX_TRANSFER)?;
         let mut request = Request::default();
         // SAFETY: The scratch buffer is writable for n bytes and disjoint from request.
         status(unsafe { ito_lt_torrent_poll(self.0.get(), &mut request, data.as_mut_ptr(), n) })?;

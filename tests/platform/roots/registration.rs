@@ -119,6 +119,30 @@ fn moving_an_ancestor_or_replacing_the_owner_invalidates_live_handles() {
 }
 
 #[test]
+fn an_ancestor_replaced_by_a_link_to_itself_invalidates_live_handles() {
+    let parent = tempdir().expect("parent");
+    let intermediate = parent.path().join("intermediate");
+    let path = intermediate.join("root");
+    fs::create_dir_all(&path).expect("nested workspace");
+    let root = Root::register(&path, profile(1)).expect("register");
+    let manifest = root.prepare(&[payload("item")]).expect("prepare");
+    let mut writer = root.write_handle(&manifest).expect("writer");
+    let moved = parent.path().join("moved");
+    fs::rename(&intermediate, &moved).expect("move ancestor");
+    symlink(&moved, &intermediate).expect("link back");
+    assert!(path.join(manifest.name()).join("item").exists());
+    assert_eq!(root.identity(), Err(StoreFailure::Unauthorized));
+    assert_eq!(
+        writer.write_all(0, b"never"),
+        Err(StoreFailure::Unauthorized)
+    );
+    assert_eq!(
+        fs::read(path.join(manifest.name()).join("item")).expect("untouched"),
+        b""
+    );
+}
+
+#[test]
 fn a_copied_seal_cannot_authorize_a_different_root_or_an_external_writer() {
     let (temp, root) = registered();
     let other = tempdir().expect("unowned");

@@ -13,6 +13,7 @@ pub mod mapping;
 mod owner;
 mod peer;
 mod shutdown;
+mod signal;
 mod transfer;
 
 use ito_domain::{Download, ManifestId, Session};
@@ -33,6 +34,7 @@ struct Owner<W: ManagedWrite> {
     lifetime: Lifetime<W>,
     control: control::Control<W::Payload>,
     shutdown: Arc<shutdown::Fence>,
+    disk: Arc<signal::DiskSignal>,
 }
 pub use peer::{LoopbackPeer, LoopbackSwarm};
 pub use transfer::{Observation, OwnerTurns, PieceState, TransferSnapshot};
@@ -47,7 +49,9 @@ use error::failure;
 /// A single authenticated instance epoch serves one managed execution.
 /// Calls rendezvous with a private worker without queueing other jobs or
 /// waiting for alerts. At most one granted command waits for readiness.
-/// The host pumps transfers and inspects pending actions. Closing cancels
+/// The owner services disk requests as the native worker publishes them.
+/// The host pumps to observe transfers, advance discovery and inspect
+/// pending actions, not to move payload. Closing cancels
 /// any unsent command, drops its pins and retires one of eight slots.
 /// Close explicitly to observe flush errors. Drop joins as a fallback.
 /// A closed instance epoch must never be reused.
@@ -69,7 +73,7 @@ pub struct Libtorrent<W: ManagedWrite> {
     listener: Option<ListenerConfig>,
     proxy: Option<ito_ports::network::ProxyEndpoint>,
     shutdown: Arc<shutdown::Fence>,
-    sender: Option<SyncSender<Job<W>>>,
+    sender: Option<Arc<SyncSender<Job<W>>>>,
     worker: Option<JoinHandle<Result<()>>>,
 }
 
@@ -109,6 +113,8 @@ impl<W: ManagedWrite> Libtorrent<W> {
     ) -> Result<Self> {
         let mode = registration.mode();
         let (sender, receiver) = sync_channel::<Job<W>>(0);
+        let sender = Arc::new(sender);
+        let disk = signal::DiskSignal::new(&sender);
         let shutdown = Arc::new(shutdown::Fence::new(history));
         let fence = Arc::clone(&shutdown);
         let worker = thread::Builder::new()
@@ -119,6 +125,7 @@ impl<W: ManagedWrite> Libtorrent<W> {
                     shutdown: fence,
                     lifetime: Lifetime::new(registration),
                     control: control::Control::Idle,
+                    disk,
                 }
                 .run(receiver)
             })

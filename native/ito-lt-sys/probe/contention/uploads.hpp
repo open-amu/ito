@@ -42,8 +42,8 @@ class Uploads {
     void prime()
     {
         send(0, 0);
-        for (int offset = 0; offset < data_.size; offset += block)
-            data_.reply(f_, f_.take(ITO_LT_UPLOAD_READ, offset, block), offset);
+        for (int offset = 0; offset < data_.size; offset += data_.fill)
+            data_.reply(f_, f_.take(ITO_LT_UPLOAD_READ, offset, data_.fill), offset, data_.fill);
         f_.next();
         verify(completed_ == 1 && f_.host.idle(), "cache not primed");
         completed_ = 0;
@@ -51,12 +51,12 @@ class Uploads {
 
     void hold(int piece)
     {
-        int const lead = scenario_.pattern == Pattern::tail ? data_.blocks - 1 : 0;
+        int const lead = scenario_.pattern == Pattern::tail ? data_.size / data_.fill - 1 : 0;
         for (int i = 0; i <= lead; ++i) {
-            offset_ = piece * data_.size + i * block;
-            ticket_ = f_.take(ITO_LT_UPLOAD_READ, offset_, block);
+            offset_ = piece * data_.size + i * data_.fill;
+            ticket_ = f_.take(ITO_LT_UPLOAD_READ, offset_, data_.fill);
             ++issued_;
-            if (i != lead) data_.reply(f_, ticket_, offset_);
+            if (i != lead) data_.reply(f_, ticket_, offset_, data_.fill);
         }
     }
 
@@ -85,7 +85,7 @@ public:
 
     void release()
     {
-        if (ticket_) data_.reply(f_, ticket_, offset_);
+        if (ticket_) data_.reply(f_, ticket_, offset_, data_.fill);
     }
 
     void started_playback()
@@ -103,7 +103,7 @@ public:
     void check() const
     {
         verify(done() && f_.host.upload().status().pending == 0, "leaked upload credit");
-        int expected = data_.blocks;
+        int expected = data_.size / data_.fill;
         if (!scenario_.uploads() || scenario_.pattern == Pattern::warm) expected = 0;
         else if (scenario_.pattern == Pattern::revoke) expected = 1;
         else if (scenario_.alternate()) expected *= scenario_.uploads();

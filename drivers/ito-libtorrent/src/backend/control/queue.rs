@@ -73,6 +73,7 @@ impl<P: ManagedPayload> Control<P> {
 impl<W: ManagedWrite> Owner<W> {
     pub(in crate::backend) fn run(mut self, receiver: Receiver<Job<W>>) -> Result<()> {
         loop {
+            let busy = self.service_disk();
             let mut delay = if matches!(self.control, Control::Waiting(_)) {
                 self.advance().1
             } else {
@@ -83,6 +84,10 @@ impl<W: ManagedWrite> Owner<W> {
             if self.lifetime.service_listener(self.shutdown.fenced()) {
                 let tick = Duration::from_millis(100);
                 delay = Some(delay.map_or(tick, |other| other.min(tick)));
+            }
+            // A request published since the drain is served before waiting.
+            if busy || self.disk.raised() {
+                delay = Some(Duration::ZERO);
             }
             let job = if let Some(delay) = delay {
                 match receiver.recv_timeout(delay) {
@@ -97,6 +102,19 @@ impl<W: ManagedWrite> Owner<W> {
             job(&mut self);
         }
         self.control.cancel_pending().and(self.lifetime.close())
+    }
+
+    // Start the bound transfer's watcher once, then drain the tickets it
+    // reported. Between jobs this equals a host pump of disk tickets only.
+    // True if a full page suggests more tickets are waiting.
+    fn service_disk(&mut self) -> bool {
+        // Consume first, so a signal outliving its transfer cannot spin.
+        let raised = self.disk.take();
+        let Some(live) = self.lifetime.ready() else {
+            return false;
+        };
+        let started = live.watch(&self.disk);
+        (raised || started) && live.drain()
     }
 
     pub(super) fn schedule(&mut self, command: Queued<W::Payload>) -> Outcome {

@@ -2,6 +2,7 @@
 // until every accepted job, including a cancelled job, has posted a result.
 #include "jobs.hpp"
 #include <boost/asio/error.hpp>
+#include <algorithm>
 #include <cerrno>
 
 namespace ito::native::disk {
@@ -99,16 +100,49 @@ void Jobs::abort(bool wait)
     if (wait && worker_.joinable()) worker_.join();
 }
 
+// Called with the admission gate held and a nonempty queue. Merge only the
+// queue's head, so no job passes an earlier fence, clear or other kind. A
+// malformed member is never merged, so it fails alone as before.
+std::vector<Job> Jobs::take()
+{
+    std::vector<Job> batch;
+    batch.push_back(std::move(queue_.front()));
+    queue_.pop_front();
+    auto const kind = batch.front().kind;
+    auto const whole = [kind](Span const& span) {
+        auto const& request = span.request;
+        return request.length > 0 && request.start >= 0
+            && (kind != Work::write || (request.start % ITO_LT_BLOCK == 0
+                                        && span.bytes.size() == static_cast<size_t>(request.length)));
+    };
+    if (!batch.front().span || !whole(*batch.front().span)) return batch;
+    int64_t total = batch.front().span->request.length;
+    while (!queue_.empty()) {
+        auto const& next = queue_.front();
+        if (next.kind != kind || !next.span || !whole(*next.span)) break;
+        auto const& last = batch.back().span->request;
+        auto const& request = next.span->request;
+        if (request.piece != last.piece || request.start != int64_t{last.start} + last.length
+            || total + request.length > ITO_LT_MAX_TRANSFER) break;
+        // A write request starts on a block. End the batch at a short block
+        // or a piece flush, so a merged write keeps both properties.
+        if (kind == Work::write && (last.length != ITO_LT_BLOCK || batch.back().span->flush)) break;
+        total += request.length;
+        batch.push_back(std::move(queue_.front()));
+        queue_.pop_front();
+    }
+    return batch;
+}
+
 void Jobs::run()
 {
     for (;;) {
         std::unique_lock lock(gate_);
         ready_.wait(lock, [&] { return aborting_ || !queue_.empty(); });
         if (queue_.empty()) break;
-        auto job = std::move(queue_.front());
-        queue_.pop_front();
+        auto batch = take();
         lock.unlock();
-        perform(std::move(job));
+        perform(std::move(batch));
     }
     guard_.reset();
 }
@@ -121,35 +155,72 @@ void Jobs::serve_foreground()
     // Bound this turn even if the owner keeps submitting new work.
     auto remaining = queue_.size();
     while (remaining && foreground(queue_.front().kind)) {
-        --remaining;
-        auto job = std::move(queue_.front());
-        queue_.pop_front();
+        auto batch = take();
+        remaining -= std::min(remaining, batch.size());
         lock.unlock();
-        perform(std::move(job));
+        perform(std::move(batch));
         lock.lock();
     }
 }
 
-void Jobs::perform(Job job)
+// Validate every member before the first host request. A merged range is
+// one request, so a failure cannot expose bytes from a later member. The
+// host copies straight from or into each member's own buffer.
+bool Jobs::transfer(std::vector<Job>& batch)
 {
-    state_->statistics().start(job.admitted);
+    auto& host = state_->exchange();
+    auto const& layout = state_->layout();
+    auto const& first = batch.front();
+    if (!first.span) return first.transfer(host, layout);
+    auto const& start = first.span->request;
+    int64_t total = 0;
+    bool flush = false;
+    segments_.clear();
+    for (auto& job : batch) {
+        auto& span = *job.span;
+        auto const& request = span.request;
+        if (job.kind != first.kind || !layout.contains(request) || request.piece != start.piece
+            || request.start != start.start + total) return false;
+        if (job.kind == Work::write
+            && (request.start % ITO_LT_BLOCK != 0 || span.bytes.size() != static_cast<size_t>(request.length)))
+            return false;
+        if (job.kind == Work::read && !span.target) return false;
+        total += request.length;
+        flush = flush || span.flush;
+        auto* bytes = job.kind == Work::write ? span.bytes.data() : span.target;
+        segments_.push_back({bytes, static_cast<uint32_t>(request.length)});
+    }
+    if (total > ITO_LT_MAX_TRANSFER) return false;
+    auto const offset = layout.start(start.piece) + start.start;
+    if (first.kind == Work::write) {
+        state_->upload().invalidate(start.piece);
+        return host.write(offset, segments_) && (!flush || host.flush());
+    }
+    return host.read(offset, segments_);
+}
+
+void Jobs::perform(std::vector<Job> batch)
+{
+    auto const kind = batch.front().kind;
+    for (auto const& job : batch) state_->statistics().start(job.admitted);
     lt::storage_error error;
     try {
-        if (state_->cancelled()) error = failure(ECANCELED, job.kind);
-        else if (state_->failed() || !job.transfer(state_->exchange(), state_->layout()))
-            error = failure(state_->cancelled() ? ECANCELED : EIO, job.kind);
+        if (state_->cancelled()) error = failure(ECANCELED, kind);
+        else if (state_->failed() || !transfer(batch))
+            error = failure(state_->cancelled() ? ECANCELED : EIO, kind);
     } catch (...) {
-        error = failure(EIO, job.kind);
+        error = failure(EIO, kind);
     }
-    if (job.kind != Work::upload && error && error.ec != boost::asio::error::operation_aborted) state_->fail();
-    lt::post(context_, [state = state_, error, kind = job.kind,
-                        done = std::move(job.complete), pressure = pressure_] {
-        done(error);
-        if (download(kind)) {
-            pressure->completed(state->cancelled() || state->failed());
-            if (!pressure->blocked()) state->statistics().drained();
-        }
-        if (kind != Work::upload) state->finish(kind, !error && kind == Work::clear);
-    });
+    if (kind != Work::upload && error && error.ec != boost::asio::error::operation_aborted) state_->fail();
+    for (auto& job : batch) {
+        lt::post(context_, [state = state_, error, kind, done = std::move(job.complete), pressure = pressure_] {
+            done(error);
+            if (download(kind)) {
+                pressure->completed(state->cancelled() || state->failed());
+                if (!pressure->blocked()) state->statistics().drained();
+            }
+            if (kind != Work::upload) state->finish(kind, !error && kind == Work::clear);
+        });
+    }
 }
 }

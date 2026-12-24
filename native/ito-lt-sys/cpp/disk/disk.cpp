@@ -1,5 +1,6 @@
-// Copy bytes at both sides of the rendezvous. A bad reply consumes nothing,
-// so the original holder can still finish or explicitly cancel the request.
+// Copy bytes once, between the host's buffer and the worker's segments. A
+// bad reply consumes nothing, so the original holder can still finish or
+// explicitly cancel the request.
 #include "disk.hpp"
 #include "interface.hpp"
 #include <libtorrent/session_params.hpp>
@@ -8,20 +9,51 @@
 
 namespace ito::native::disk {
 bool Exchange::submit(uint32_t kind, uint64_t offset, uint32_t length,
-                      char const* source, char* target)
+                      lt::span<Segment const> segments)
 {
-    if ((source || target) && (length == 0 || length > bytes_.size())) return false;
+    uint64_t total = 0;
+    for (auto const& segment : segments) {
+        if (!segment.bytes || !segment.length) return false;
+        total += segment.length;
+    }
+    if (!segments.empty() && (total != length || length > ITO_LT_MAX_TRANSFER)) return false;
     std::unique_lock lock(gate_);
     if (phase_ != Phase::idle || request_.ticket == UINT64_MAX) return false;
     request_ = {request_.ticket + 1, offset, kind, length};
-    if (source) std::memcpy(bytes_.data(), source, length);
+    segments_ = segments;
     phase_ = Phase::ready;
+    published_.notify_all();
     replied_.wait(lock, [&] { return phase_ != Phase::ready && phase_ != Phase::delivered; });
+    segments_ = {};
     if (phase_ == Phase::cancelled) return false;
     bool const ok = phase_ == Phase::succeeded;
-    if (ok && target) std::memcpy(target, bytes_.data(), length);
     phase_ = Phase::idle;
     return ok;
+}
+
+bool Exchange::read(uint64_t offset, lt::span<Segment const> targets, bool upload)
+{
+    uint32_t length = 0;
+    for (auto const& target : targets) length += target.length;
+    return !targets.empty()
+        && submit(upload ? ITO_LT_UPLOAD_READ : ITO_LT_READ, offset, length, targets);
+}
+
+bool Exchange::write(uint64_t offset, lt::span<Segment const> sources)
+{
+    uint32_t length = 0;
+    for (auto const& source : sources) length += source.length;
+    return !sources.empty() && submit(ITO_LT_WRITE, offset, length, sources);
+}
+
+uint32_t Exchange::wait(uint64_t after, std::chrono::microseconds timeout, uint64_t& ticket)
+{
+    std::unique_lock lock(gate_);
+    auto const waiting = [&] { return phase_ == Phase::ready && request_.ticket > after; };
+    published_.wait_for(lock, timeout, [&] { return phase_ == Phase::cancelled || waiting(); });
+    if (phase_ == Phase::cancelled) return ITO_LT_STALE;
+    ticket = waiting() ? request_.ticket : 0;
+    return ITO_LT_OK;
 }
 
 uint32_t Exchange::poll(ito_lt_request& request, uint8_t* data)
@@ -33,7 +65,12 @@ uint32_t Exchange::poll(ito_lt_request& request, uint8_t* data)
         request = {};
         return ITO_LT_OK;
     }
-    if (request_.kind == ITO_LT_WRITE) std::memcpy(data, bytes_.data(), request_.length);
+    if (request_.kind == ITO_LT_WRITE) {
+        for (auto const& source : segments_) {
+            std::memcpy(data, source.bytes, source.length);
+            data += source.length;
+        }
+    }
     request = request_;
     phase_ = Phase::delivered;
     return ITO_LT_OK;
@@ -47,7 +84,10 @@ uint32_t Exchange::complete(uint64_t ticket, uint32_t success, uint8_t const* da
     bool const peer = request_.kind == ITO_LT_UPLOAD_READ;
     uint32_t const expected = success && (peer || request_.kind == ITO_LT_READ) ? request_.length : 0;
     if (success > 1 || length != expected || (length && !data)) return ITO_LT_INVALID;
-    if (length) std::memcpy(bytes_.data(), data, length);
+    for (auto const& target : length ? segments_ : lt::span<Segment const>{}) {
+        std::memcpy(target.bytes, data, target.length);
+        data += target.length;
+    }
     upload = peer;
     phase_ = success ? Phase::succeeded : Phase::failed;
     replied_.notify_one();
@@ -59,6 +99,7 @@ void Exchange::cancel() noexcept
     std::lock_guard lock(gate_);
     phase_ = Phase::cancelled;
     replied_.notify_one();
+    published_.notify_all();
 }
 }
 
@@ -82,6 +123,10 @@ std::shared_ptr<disk::JobBudget const> ManagedDisk::budget() const
     return {state_, &state_->budget()};
 }
 ito_lt_disk_stats ManagedDisk::statistics() const { return state_->statistics().snapshot(); }
+std::shared_ptr<disk::Exchange> ManagedDisk::exchange() const
+{
+    return {state_, &state_->exchange()};
+}
 bool ManagedDisk::idle() const { return state_->idle(); }
 bool ManagedDisk::detached() const { return state_->detached(); }
 bool ManagedDisk::failed() const { return state_->failed(); }

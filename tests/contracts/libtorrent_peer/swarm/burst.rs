@@ -42,7 +42,7 @@ fn verify(directory: &Path) {
 }
 
 #[test]
-fn eight_encrypted_sources_finish_after_the_host_withholds_disk_service() {
+fn eight_encrypted_sources_finish_without_a_host_pump() {
     let (mut seeds, ports, magnet) = Seed::burst();
     let swarm = LoopbackSwarm::new(&ports, RATE, RATE).expect("eight distinct listeners");
     let trial = Trial::attach(|session, history, download, manifest| {
@@ -68,28 +68,25 @@ fn eight_encrypted_sources_finish_after_the_host_withholds_disk_service() {
     assert_eq!(initial.accepted_bytes, 0);
     assert_eq!(initial.plaintext_peers, 0);
     assert_eq!(initial.encrypted_peers, 8);
-    trial.driver.start_transfer(&task).expect("payload grant");
-    // No pump or sleep until every sender has put payload on the wire.
-    poll("eight active senders", || {
-        let sent = seeds.uploads();
-        sent.iter().all(|&n| n >= 16 * 1024).then_some(())
-    });
-    let before = trial.driver.owner_turns(trial.binding).expect("accounting");
+    trial.driver.owner_turns(trial.binding).expect("accounting");
     let mut other = trial.binding;
     other.id = BindingId::new(other.id.get() + 1).expect("foreign binding");
     assert_eq!(
         trial.driver.transfer_snapshot(other),
         Err(DriverError::Unauthorized)
     );
-    let pending = snapshot();
-    assert_eq!(pending.turns, before);
-    assert_eq!(trial.driver.owner_turns(trial.binding), Ok(before));
-    assert_eq!(pending.swarm.accepted_bytes, 0);
-    assert_eq!(pending.disk.write_bytes, 0);
-    layout::check_empty(&trial.directory, 1);
-    for index in 0..16 {
-        assert_eq!(trial.driver.have(trial.binding, index), Ok(false));
-    }
+    trial.driver.start_transfer(&task).expect("payload grant");
+    // The owner serves each disk request as the native worker publishes it.
+    // Possession queries and snapshots never pump.
+    poll("sixteen verified pieces without a pump", || {
+        (0..16)
+            .all(|index| trial.driver.have(trial.binding, index) == Ok(true))
+            .then_some(())
+    });
+    let unpumped = snapshot();
+    assert_eq!(unpumped.swarm.accepted_bytes, LENGTH);
+    assert_eq!(unpumped.disk.write_bytes, LENGTH);
+    assert!(unpumped.turns.batches[1..].iter().sum::<u64>() > 0);
     let complete = wait_for_pieces(&trial, 0..16);
     assert_eq!(complete.network_bytes, LENGTH);
     let finished = snapshot();

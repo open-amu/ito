@@ -15,7 +15,7 @@ use crate::{
     Drain, PayloadGuard, PayloadHandle, Reader, Result, WriteHandle,
     container::Container,
     manifest,
-    object::{check_private, identity},
+    object::{Object, check_identity, check_private, identity},
     stamp,
 };
 use lineage::Lineage;
@@ -54,10 +54,14 @@ impl Root {
     pub fn close(self) {}
 }
 
+// A pinned descriptor keeps its identity, so the root's and the seal's
+// are read once. The seal stays open to keep its inode from being reused.
 pub(super) struct Anchor {
     lineage: Lineage,
     profile: ProfileId,
-    seal: File,
+    root: Object,
+    _seal: File,
+    sealed: Object,
     token: FileIdentity,
 }
 
@@ -68,13 +72,16 @@ impl Anchor {
 
     fn open(lineage: Lineage, profile: ProfileId) -> Result<Arc<Self>> {
         let root = lineage.verified_root()?;
-        check_private(root, identity(root)?.device)?;
+        let object = identity(root)?;
+        check_private(root, object.device)?;
         let token = stamp::root_token(root)?;
-        let seal = owner::verify(root, profile, token)?;
+        let seal = owner::verify(root, object, profile, token)?;
         Ok(Arc::new(Self {
+            root: object,
+            sealed: identity(&seal)?,
             lineage,
             profile,
-            seal,
+            _seal: seal,
             token,
         }))
     }
@@ -85,8 +92,9 @@ impl Anchor {
 
     pub(super) fn verified_root(&self) -> Result<&File> {
         let root = self.lineage.verified_root()?;
-        check_private(root, identity(root)?.device)?;
-        owner::recheck(root, self.profile, &self.seal, self.token)?;
+        check_private(root, self.root.device)?;
+        let seal = owner::verify(root, self.root, self.profile, self.token)?;
+        check_identity(&seal, self.sealed)?;
         Ok(root)
     }
 }

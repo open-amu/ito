@@ -1,6 +1,7 @@
 // Reject invalid output ranges before reserving a live generation. No
 // caller-owned buffer is retained by the session or its disk worker.
 #include "registry.hpp"
+#include "../disk/exchange.hpp"
 #include "../session/outputs.hpp"
 
 namespace {
@@ -167,15 +168,31 @@ extern "C" uint32_t ito_lt_torrent_poll_read(uint64_t session, uint64_t request,
 extern "C" uint32_t ito_lt_torrent_poll(uint64_t session, ito_lt_request* request,
                                         uint8_t* data, uint32_t capacity) noexcept
 {
-    if (capacity != ITO_LT_BLOCK || !disjoint(request, data, capacity)) return ITO_LT_INVALID;
+    if (capacity != ITO_LT_MAX_TRANSFER || !disjoint(request, data, capacity)) return ITO_LT_INVALID;
     return call(session, [&](Owner& current) { return current.poll(*request, data); });
 }
 
 extern "C" uint32_t ito_lt_torrent_complete(uint64_t session, uint64_t ticket, uint32_t success,
                                             uint8_t const* data, uint32_t length) noexcept
 {
-    if (success > 1 || length > ITO_LT_BLOCK || (length && !data)) return ITO_LT_INVALID;
+    if (success > 1 || length > ITO_LT_MAX_TRANSFER || (length && !data)) return ITO_LT_INVALID;
     return call(session, [&](Owner& current) { return current.complete(ticket, success, data, length); });
+}
+
+// Never serialized with the session's operations, and never behind the
+// failed-owner gate: poll reports a failure. Closing cancels the disk, which
+// releases a blocked wait with STALE.
+extern "C" uint32_t ito_lt_torrent_wait_disk(uint64_t session, uint64_t after, uint32_t timeout_us,
+                                             uint64_t* ticket) noexcept
+try {
+    if (!ticket) return ITO_LT_INVALID;
+    *ticket = 0;
+    std::shared_ptr<ito::native::disk::Exchange> exchange;
+    auto const status = torrents().share(session, [&](Owner const& current) { exchange = current.exchange(); });
+    if (status != ITO_LT_OK) return status;
+    return exchange->wait(after, std::chrono::microseconds{timeout_us}, *ticket);
+} catch (...) {
+    return ITO_LT_FAILED;
 }
 
 extern "C" uint32_t ito_lt_torrent_post_stats(uint64_t session) noexcept

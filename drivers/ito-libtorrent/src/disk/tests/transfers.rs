@@ -167,3 +167,91 @@ fn thousands_of_adjacent_unselected_slots_use_one_boundary_transfer_per_block() 
     );
     disk.close().expect("release");
 }
+
+#[test]
+fn merged_blocks_of_one_piece_are_written_and_read_in_single_requests() {
+    let mut disk = installed(4 * BLOCK, &[payload(1, 8 * BLOCK)], &[1]);
+    let bytes: Vec<u8> = (0..3 * SIZE).map(|n| (n / SIZE) as u8 + 1).collect();
+    disk.write(BLOCK, &bytes).expect("three blocks");
+    assert_eq!(
+        disk.writer.writes,
+        [(File::Payload(1), BLOCK, bytes.clone())]
+    );
+    let mut readback = vec![0; 3 * SIZE];
+    disk.read(BLOCK, &mut readback)
+        .expect("three covered blocks");
+    assert_eq!(readback, bytes);
+    assert_eq!(disk.writer.reads, [(File::Payload(1), BLOCK, 3 * SIZE)]);
+    denied(&mut disk, 0, 2 * SIZE, StoreFailure::Unavailable);
+    denied(&mut disk, 3 * BLOCK, 2 * SIZE, StoreFailure::OutOfRange);
+    let crossing = vec![1; 2 * SIZE];
+    assert_eq!(
+        disk.write(3 * BLOCK, &crossing),
+        Err(StoreFailure::OutOfRange)
+    );
+    assert_eq!(disk.writer.writes.len(), 1);
+    disk.close().expect("release");
+}
+
+#[test]
+fn a_merged_write_validates_every_block_before_touching_a_file() {
+    let mut disk = installed(
+        2 * BLOCK,
+        &[payload(1, BLOCK + 4), padding(BLOCK - 4)],
+        &[1],
+    );
+    let mut bytes = vec![3; 2 * SIZE];
+    bytes[SIZE + 4..].fill(0);
+    bytes[2 * SIZE - 1] = 1;
+    assert_eq!(disk.write(0, &bytes), Err(StoreFailure::InvalidPlan));
+    assert_eq!(
+        disk.write(0, &bytes[..SIZE + 3]),
+        Err(StoreFailure::OutOfRange)
+    );
+    assert!(disk.writer.writes.is_empty());
+    assert!(!disk.has_data());
+    disk.write(0, &bytes[..SIZE + 4]).expect("omitted padding");
+    disk.close().expect("release");
+}
+
+#[test]
+fn a_failed_block_keeps_only_the_blocks_written_before_it() {
+    let mut disk = installed(2 * BLOCK, &[payload(1, BLOCK), payload(2, BLOCK)], &[1, 2]);
+    disk.writer.fail_write = Some(File::Payload(2));
+    let bytes = vec![9; 2 * SIZE];
+    assert_eq!(disk.write(0, &bytes), Err(StoreFailure::OutcomeUnknown));
+    let mut first = vec![0; SIZE];
+    disk.read(0, &mut first).expect("complete first block");
+    assert_eq!(first, bytes[..SIZE]);
+    denied(&mut disk, BLOCK, SIZE, StoreFailure::Unavailable);
+    denied(&mut disk, 0, 2 * SIZE, StoreFailure::Unavailable);
+    disk.close().expect("release");
+}
+
+#[test]
+fn a_block_shared_by_two_files_is_covered_only_after_both_shares_are_written() {
+    let entries = [payload(1, BLOCK + 4), payload(2, 3 * BLOCK - 4)];
+    let mut disk = installed(4 * BLOCK, &entries, &[1, 2]);
+    disk.writer.fail_write = Some(File::Payload(2));
+    let bytes: Vec<u8> = (0..3 * SIZE).map(|n| (n % 251) as u8).collect();
+    assert_eq!(disk.write(0, &bytes), Err(StoreFailure::OutcomeUnknown));
+    assert_eq!(
+        disk.writer.writes[0],
+        (File::Payload(1), 0, bytes[..SIZE + 4].to_vec())
+    );
+    let mut first = vec![0; SIZE];
+    disk.read(0, &mut first).expect("written by one file");
+    assert_eq!(first, bytes[..SIZE]);
+    denied(&mut disk, BLOCK, SIZE, StoreFailure::Unavailable);
+    disk.writer.fail_write = None;
+    disk.write(0, &bytes).expect("retry");
+    assert_eq!(disk.writer.writes.len(), 4);
+    assert_eq!(
+        disk.writer.writes[3],
+        (File::Payload(2), 0, bytes[SIZE + 4..].to_vec())
+    );
+    let mut all = vec![0; 3 * SIZE];
+    disk.read(0, &mut all).expect("both shares written");
+    assert_eq!(all, bytes);
+    disk.close().expect("release");
+}

@@ -8,14 +8,15 @@
 
 namespace contract::disk {
 
-inline void the_ninth_queued_write_throttles_and_wakes_exactly_once()
+inline void the_write_after_one_full_transfer_throttles_and_wakes_exactly_once()
 {
+    constexpr unsigned mark = ito::native::disk::DownloadPressure::watermark;
     struct Observer final : lt::disk_observer {
         unsigned wakes = 0;
         unsigned completed = 0;
         void on_disk() override
         {
-            verify(completed == 9 && !wakes, "early or duplicate disk wake");
+            verify(completed == mark + 1 && !wakes, "early or duplicate disk wake");
             ++wakes;
         }
     };
@@ -26,42 +27,42 @@ inline void the_ninth_queued_write_throttles_and_wakes_exactly_once()
     bool held = false;
     f.disk->async_release_files(f.storage, [&] { held = true; });
     auto const ticket = f.take(ITO_LT_FLUSH, 0, 0);
-    for (unsigned i = 0; i < 9; ++i) {
+    for (unsigned i = 0; i <= mark; ++i) {
         auto const throttled = f.disk->async_write(f.storage, {last, 0, 9}, "last-nine", observer,
             [&, i](auto const& error) {
                 verify(!error && held && observer->completed == i, "write callback reordered");
                 ++observer->completed;
             });
-        verify(throttled == (i == 8), "incorrect backpressure threshold");
+        verify(throttled == (i == mark), "incorrect backpressure threshold");
     }
     auto const blocked = f.host.statistics();
-    verify(blocked.queued == 9 && blocked.queue_peak == 9 && blocked.jobs == 1
+    verify(blocked.queued == mark + 1 && blocked.queue_peak == mark + 1 && blocked.jobs == 1
            && blocked.throttles == 1 && blocked.write_bytes == 0,
            "statistics changed or missed work before the flush");
     verify(!held && !observer->completed && !observer->wakes && !f.network.poll_one(),
            "observer ran while the host was blocked");
     verify(f.host.complete(ticket, 1, nullptr, 0) == ITO_LT_OK, "release failed");
     f.next();
-    for (unsigned i = 0; i < 9; ++i) {
+    for (unsigned i = 0; i <= mark; ++i) {
         f.acknowledge(ITO_LT_WRITE, 2 * block, 9);
         f.next();
-        verify(observer->completed == i + 1 && observer->wakes == unsigned(i == 8),
+        verify(observer->completed == i + 1 && observer->wakes == unsigned(i == mark),
                "missing callback or incorrect wake count");
     }
     verify(!f.disk->async_write(f.storage, {last, 0, 9}, "last-nine", observer,
         [&](auto const& error) {
-            verify(!error && observer->completed == 9, "post-wake write failed");
+            verify(!error && observer->completed == mark + 1, "post-wake write failed");
             ++observer->completed;
         }), "idle queue remained throttled");
     f.acknowledge(ITO_LT_WRITE, 2 * block, 9);
     f.next();
-    verify(observer->completed == 10 && observer->wakes == 1 && f.host.idle()
+    verify(observer->completed == mark + 2 && observer->wakes == 1 && f.host.idle()
            && !f.host.failed() && !f.network.poll_one(), "write pressure did not clear");
     auto const drained = f.host.statistics();
-    verify(!drained.queued && drained.queue_peak == 9 && drained.jobs == 11
+    verify(!drained.queued && drained.queue_peak == mark + 1 && drained.jobs == mark + 3
            && drained.throttles == 1 && drained.throttled_ns >= blocked.throttled_ns
            && f.host.statistics().throttled_ns == drained.throttled_ns
-           && drained.write_bytes == 90 && !drained.read_bytes && !drained.upload_bytes,
+           && drained.write_bytes == 9 * (mark + 2) && !drained.read_bytes && !drained.upload_bytes,
            "bad totals or throttle interval remained open");
 }
 
@@ -73,24 +74,26 @@ inline void a_burst_wakes_each_peer_once_after_the_last_hash_even_with_playback_
         unsigned wakes = 0;
         void on_disk() override { ++wakes; }
     };
+    constexpr unsigned mark = ito::native::disk::DownloadPressure::watermark;
+    constexpr unsigned writes = mark + 12;
     Fixture f;
     auto a = std::make_shared<Peer>();
     auto b = std::make_shared<Peer>();
     unsigned completed = 0;
     f.disk->async_release_files(f.storage, [] {});
     auto const ticket = f.take(ITO_LT_FLUSH, 0, 0);
-    for (unsigned i = 0; i < 20; ++i) {
+    for (unsigned i = 0; i < writes; ++i) {
         bool const held = f.disk->async_write(f.storage, {last, 0, 9}, "last-nine",
             i % 2 ? a : b, [&](auto const& error) {
                 verify(!error, "write failed under pressure");
                 ++completed;
             });
-        verify(held == (i >= 8), "incorrect throttle");
+        verify(held == (i >= mark), "incorrect throttle");
     }
     bool hashed = false;
     f.disk->async_hash(f.storage, last, {}, lt::disk_interface::v1_hash,
         [&](auto, auto const&, auto const& error) {
-            verify(!error && completed == 20, "hash failed under pressure");
+            verify(!error && completed == writes, "hash failed under pressure");
             hashed = true;
         });
     f.disk->async_read(f.storage, {last, 0, 1}, [&](auto, auto const& error) {
@@ -98,7 +101,7 @@ inline void a_burst_wakes_each_peer_once_after_the_last_hash_even_with_playback_
     });
     verify(f.host.complete(ticket, 1, nullptr, 0) == ITO_LT_OK, "release failed");
     f.next();
-    for (unsigned i = 0; i < 20; ++i) {
+    for (unsigned i = 0; i < writes; ++i) {
         f.acknowledge(ITO_LT_WRITE, 2 * block, 9);
         f.next();
         verify(!a->wakes && !b->wakes, "peer resumed before write and hash backlog drained");
@@ -120,10 +123,11 @@ inline void throttle_subscriptions_do_not_retain_peers_or_wake_a_retired_session
         void on_disk() override { ++wakes; }
     };
     DownloadPressure pressure;
+    constexpr unsigned mark = DownloadPressure::watermark;
     auto peer = std::make_shared<Peer>();
     auto next = std::make_shared<Peer>();
     std::weak_ptr<Peer> held = peer;
-    for (unsigned i = 0; i < 8; ++i) {
+    for (unsigned i = 0; i < mark; ++i) {
         verify(!pressure.blocked(), "premature throttle");
         pressure.accepted();
     }
@@ -132,7 +136,7 @@ inline void throttle_subscriptions_do_not_retain_peers_or_wake_a_retired_session
            && !pressure.subscribe(next, 1), "peer budget or deduplication");
     peer.reset();
     verify(held.expired() && pressure.subscribe(next, 1), "dead peer kept a slot");
-    for (unsigned i = 0; i < 8; ++i) {
+    for (unsigned i = 0; i < mark; ++i) {
         verify(pressure.blocked(), "forgot waiter at partial drain");
         pressure.completed(true);
     }

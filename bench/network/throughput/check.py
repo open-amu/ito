@@ -85,8 +85,8 @@ def sample(width: int, mode: str, root: Path, quota: str) -> dict:
                 require(16384 <= int(sent) <= LENGTH, "invalid sender progress")
                 peer.send("check")
                 [verified] = peer.expect("held", 1)
-                require(int(verified) == 0, "owner progressed without a pump")
-                require(managed_payload(root).stat().st_size == 0, "write without a pump")
+                require(int(verified) == LENGTH // width, "owner stalled without a pump")
+                require(managed_payload(root).stat().st_size == LENGTH, "payload incomplete without a pump")
                 record.update(offered_bytes=int(sent), verified_without_pump=int(verified))
                 peer.send("pump")
 
@@ -104,9 +104,9 @@ def sample(width: int, mode: str, root: Path, quota: str) -> dict:
                     peer.send("serve")
                 sink.send("go")
                 if hold:
-                    [pending] = peer.expect("queued", 1)
-                    require(0 < int(pending) <= 32, "no pending upload")
-                    record.update(queued_without_pump=int(pending))
+                    [served] = peer.expect("served", 1)
+                    require(int(served) == LENGTH, "upload stalled without a pump")
+                    record.update(served_without_pump=int(served))
                     peer.send("pump")
                 upload = timings("seed", sink.expect("received", 4))
                 sink.finish()

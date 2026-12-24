@@ -4,13 +4,19 @@
 
 #include "../session/check.hpp"
 #include "ito_lt.h"
+#include <algorithm>
 #include <array>
 #include <chrono>
 #include <string>
 #include <thread>
+#include <vector>
 
 namespace contract::torrent {
 using Block = std::array<uint8_t, ITO_LT_BLOCK>;
+using Transfer = std::vector<uint8_t>;
+
+// A poll buffer holds exactly one merged request.
+inline Transfer transfer() { return Transfer(ITO_LT_MAX_TRANSFER); }
 
 inline uint64_t open_session(uint32_t limit)
 {
@@ -41,13 +47,13 @@ struct Host {
     unsigned clears = 0;
     unsigned flushes = 0;
 
-    void complete(uint64_t current, ito_lt_request request, Block const& scratch)
+    void complete(uint64_t current, ito_lt_request request, Transfer const& scratch)
     {
         bool const read = request.kind == ITO_LT_READ;
         verify(!request.offset && request.length == (request.kind == ITO_LT_FLUSH ? 0u : 3u),
                "wrong disk mapping");
         if (request.kind == ITO_LT_WRITE) {
-            disk = scratch;
+            std::copy_n(scratch.begin(), disk.size(), disk.begin());
             ++writes;
         } else if (read) {
             verify(writes > clears, "read of unwritten data");
@@ -70,7 +76,7 @@ struct Host {
 
 inline ito_lt_snapshot inspect(uint64_t current, ito_lt_file& slot, Host* host = nullptr)
 {
-    Block scratch{};
+    auto scratch = transfer();
     ito_lt_request request{};
     verify(ito_lt_torrent_poll(current, &request, scratch.data(), scratch.size()) == ITO_LT_OK,
            "disk poll failed");

@@ -7,6 +7,7 @@ use std::time::{Duration, Instant};
 
 const MAX: usize = 4 << 20;
 const BLOCK: usize = 1 << 14;
+const TRANSFER: usize = 1 << 20;
 
 fn metadata() -> Vec<u8> {
     let mut bytes =
@@ -28,6 +29,7 @@ fn metadata() -> Vec<u8> {
 struct Disk {
     written: usize,
     read: usize,
+    reads: usize,
 }
 
 impl Disk {
@@ -38,9 +40,11 @@ impl Disk {
             let job = owner
                 .service(|op| {
                     match op {
+                        // Queued neighbours may share one request.
                         DiskRequest::Write { offset, bytes } => {
                             assert_eq!(offset, self.written as u64);
-                            assert_eq!(bytes, &[b'x'; BLOCK]);
+                            assert!(bytes.len() % BLOCK == 0 && bytes.len() <= TRANSFER);
+                            assert!(bytes.iter().all(|&byte| byte == b'x'));
                             self.written += bytes.len();
                         }
                         DiskRequest::UploadRead { .. } => {
@@ -48,8 +52,9 @@ impl Disk {
                         }
                         DiskRequest::Read { offset, bytes } => {
                             assert_eq!(offset, self.read as u64);
-                            assert_eq!(bytes.len(), BLOCK);
+                            assert_eq!(bytes.len(), TRANSFER);
                             self.read += bytes.len();
+                            self.reads += 1;
                             assert!(self.read <= self.written);
                             bytes.fill(b'x');
                         }
@@ -91,6 +96,8 @@ fn the_largest_piece_and_metadata_fit_and_one_more_byte_is_never_sent() {
     piece.fill(0);
     assert_eq!(disk.settle(&mut owner).ingest, Ingest::Idle);
     assert_eq!((disk.written, disk.read), (MAX, MAX));
+    // Verification reads the piece back in whole transfers.
+    assert_eq!(disk.reads, MAX / TRANSFER);
     assert_eq!(owner.have(0), Ok(true));
     owner.close().expect("join");
     assert_eq!(owner.close(), Err(NativeError::Stale));

@@ -2,12 +2,10 @@
 //! cancelled native ID remains fenced even if its cleanup needs another turn.
 
 mod flight;
+mod turn;
 
-use super::{
-    Playback, RangeStatus, ReadTicket, next_read_id,
-    window::{Invalidation, Window},
-};
-use crate::{WorkerError, routing::resolve};
+use super::{Playback, ReadTicket, next_read_id, window::Invalidation};
+use crate::WorkerError;
 use flight::Flight;
 use ito_ports::{
     files::PayloadRoot,
@@ -70,17 +68,30 @@ impl<S: PlaybackStore, F: PayloadRoot, R: DriverResolver<Driver: PlaybackDriver>
         Ok(())
     }
 
+    // A stale lease must not start native work. Recheck the store once,
+    // before this turn's first request or deadline change.
     fn issue(
         &mut self,
         driver: &R::Driver,
         ticket: ReadTicket,
         grant: PlaybackGrant,
     ) -> Result<(), WorkerError> {
+        let mut fresh = false;
+        let mut admit = |this: &Self| -> Result<(), WorkerError> {
+            if !fresh {
+                this.authorized(ticket.reader)?;
+                fresh = true;
+            }
+            Ok(())
+        };
         for i in 0..self.flights.len() {
             let index = self.flights[i].request.index;
             if self.flights[i].active()
                 && let Some(deadline) = self.earliest(index)
             {
+                if self.flights[i].moved(deadline) {
+                    admit(self)?;
+                }
                 self.flights[i].update(driver, deadline)?;
                 if !self.flights[i].active() {
                     self.invalidate(Invalidation::Lost(ticket, index))?;
@@ -101,6 +112,7 @@ impl<S: PlaybackStore, F: PayloadRoot, R: DriverResolver<Driver: PlaybackDriver>
                 continue;
             }
             let deadline = self.earliest(index).ok_or(StoreFailure::StalePlan)?;
+            admit(self)?;
             let request = PieceRequest {
                 binding: grant.binding,
                 selection: grant.selection,
@@ -156,42 +168,5 @@ impl<S: PlaybackStore, F: PayloadRoot, R: DriverResolver<Driver: PlaybackDriver>
             }
         }
         Ok(())
-    }
-
-    fn advance(&mut self, ticket: ReadTicket) -> Result<(), WorkerError> {
-        self.refresh_pending()?;
-        let grant = self.authorized(ticket.reader)?;
-        if self.current(ticket)?.missing().next().is_some() {
-            let session = grant.binding.attempt.execution.session;
-            let _permit = self.scheduler.dispatch(session.instance)?;
-            let driver = resolve(self.drivers, session)?;
-            self.issue(driver, ticket, grant)?;
-            self.collect(driver, ticket)?;
-            self.refresh_pending()?;
-            self.authorized(ticket.reader)?;
-        }
-        Ok(())
-    }
-
-    /// Start or service one bounded batch. Missing slices never authorize a
-    /// prefix. Poll again on Waiting. Seek with a fresh deadline on TimedOut.
-    /// A lost read invalidates only this ticket. Seek again on the same
-    /// lease. A damaged piece invalidates all intervals containing it and
-    /// needs rechecking. Authority and protocol failures close the group.
-    pub fn poll(&mut self, ticket: ReadTicket) -> Result<RangeStatus<'_>, WorkerError> {
-        self.current(ticket)?;
-        if let Err(error) = self.advance(ticket) {
-            if error == WorkerError::Storage(StoreFailure::RequestExpired) {
-                let _ = self.close_reader(ticket.reader);
-            } else if error != WorkerError::Storage(StoreFailure::Busy) {
-                let _ = self.clear();
-            }
-            return Err(error);
-        }
-        let reader = self
-            .readers
-            .get_mut(&ticket.reader)
-            .ok_or(StoreFailure::StalePlan)?;
-        Ok(Window::report(&mut reader.window)?)
     }
 }

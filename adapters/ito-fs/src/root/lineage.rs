@@ -8,18 +8,21 @@ use std::{
 };
 
 use ito_ports::store::StoreFailure;
+use rustix::fs::{AtFlags, Stat, fstat, statat};
 
 use super::owner;
 use crate::{
     Result,
-    object::{directory, entry_exists, identity, lock_error},
+    object::{directory, entry_exists, failure, lock_error},
 };
 
 const MAX_DIRECTORIES: usize = 128;
 
 pub(super) struct Lineage {
     // Names are interpreted only relative to the corresponding pinned parent.
-    path: Vec<(File, OsString)>,
+    // Each also keeps the status of the directory it named when pinned. A
+    // descriptor keeps its device and inode, so only the lookup can change.
+    path: Vec<(File, OsString, Stat)>,
     root: File,
 }
 
@@ -41,13 +44,14 @@ impl Lineage {
                 return Err(StoreFailure::OutOfRange);
             }
             let child = directory(&parent, name)?;
+            let pinned = fstat(&child).map_err(failure)?;
             if names.peek().is_some() {
                 child.try_lock_shared().map_err(lock_error)?;
                 if entry_exists(&child, owner::MARKER)? {
                     return Err(StoreFailure::Unauthorized);
                 }
             }
-            chain.push((parent, name.to_owned()));
+            chain.push((parent, name.to_owned(), pinned));
             parent = child;
         }
         if chain.is_empty() {
@@ -72,16 +76,12 @@ impl Lineage {
         }
     }
 
+    // Each name must still resolve to its pinned directory without following
+    // a link. A link, a replacement or a moved ancestor names another object.
     pub(super) fn verified_root(&self) -> Result<&File> {
-        let children = self
-            .path
-            .iter()
-            .skip(1)
-            .map(|(file, _)| file)
-            .chain([&self.root]);
-        for ((parent, name), child) in self.path.iter().zip(children) {
-            let current = directory(parent, name)?;
-            if identity(&current)? != identity(child)? {
+        for (parent, name, pinned) in &self.path {
+            let current = statat(parent, name, AtFlags::SYMLINK_NOFOLLOW).map_err(failure)?;
+            if (current.st_dev, current.st_ino) != (pinned.st_dev, pinned.st_ino) {
                 return Err(StoreFailure::Unauthorized);
             }
         }

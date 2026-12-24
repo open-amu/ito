@@ -26,9 +26,10 @@ inline void eight_full_peer_buffers_can_finish_four_maximum_pieces_during_playba
     Fixture f(sized(width, playback / width + pieces));
 
     // Keep two 4 MiB playback reads pending. The host holds their first
-    // block so no disk admission can race a completed callback.
+    // request so no disk admission can race a completed callback.
     int played = 0;
     std::string const frame(block, 'p');
+    std::string const frames(playback, 'p');
     for (int at = 0; at < playback; at += block) {
         f.disk->async_read(f.storage, {lt::piece_index_t{at / width}, at % width, block},
             [&, at](auto bytes, auto const& error) {
@@ -37,7 +38,7 @@ inline void eight_full_peer_buffers_can_finish_four_maximum_pieces_during_playba
                 played += block;
             });
     }
-    auto const held = f.take(ITO_LT_READ, 0, block);
+    auto const [held, prefix] = f.take_prefix(ITO_LT_READ, 0, width);
     int verified = 0;
     for (int index = 0; index < pieces; ++index) {
         lt::piece_index_t const piece{playback / width + index};
@@ -69,25 +70,18 @@ inline void eight_full_peer_buffers_can_finish_four_maximum_pieces_during_playba
     });
     verify(!f.host.failed() && !f.network.poll_one(), "admission bypassed held playback");
 
-    verify(f.host.complete(held, 1, reinterpret_cast<uint8_t const*>(frame.data()), block)
+    verify(f.host.complete(held, 1, reinterpret_cast<uint8_t const*>(frames.data()), prefix)
            == ITO_LT_OK, "held playback ticket was revoked");
-    f.next();
-    for (int at = block; at < playback; at += block) {
-        f.supply(at, frame);
-        f.next();
-    }
+    // Neighbouring blocks share transfers, never a piece: a request past
+    // the limit given here fails. Each read still completes on its own.
+    f.supply_all(prefix, frames.substr(prefix, width - prefix));
+    f.supply_all(width, frames.substr(width));
+    for (int at = 0; at < playback; at += block) f.next();
     for (int index = 0; index < pieces; ++index) {
         int const start = playback + index * width;
-        std::string stored;
-        stored.reserve(width);
-        for (int at = 0; at < width; at += block) {
-            auto const ticket = f.take(ITO_LT_WRITE, start + at, block);
-            stored.append(reinterpret_cast<char const*>(f.data.data()), block);
-            verify(f.host.complete(ticket, 1, nullptr, 0) == ITO_LT_OK, "peer write rejected");
-            f.next();
-        }
-        for (int at = 0; at < width; at += block)
-            f.supply(start + at, stored.substr(at, block));
+        auto const stored = f.store_all(start, width);
+        for (int at = 0; at < width; at += block) f.next();
+        verify(f.supply_all(start, stored) == width / ITO_LT_MAX_TRANSFER, "hash read not chunked");
         f.acknowledge(ITO_LT_FLUSH);
         for (auto const& source : sources) verify(!source->wakes, "bridge woke peer before drain");
         f.next();

@@ -79,18 +79,19 @@ class Sample {
             flushed_ = true;
             break;
         case ITO_LT_READ:
-            verify(request.length == block && request.offset == uint64_t(issued_) * block,
-                   "unexpected playback read");
+            // Queued neighbours in one piece may share a request.
+            verify(request.length && request.length <= ITO_LT_MAX_TRANSFER && request.length % block == 0
+                   && request.offset == uint64_t(issued_) * block, "unexpected playback read");
             if (!issued_) {
                 first_ticket_ = Clock::now();
                 uploads_.started_playback();
             }
-            ++issued_;
-            return data_.reply(f_, request.ticket, request.offset);
+            issued_ += static_cast<int>(request.length / block);
+            return data_.reply(f_, request.ticket, request.offset, request.length);
         case ITO_LT_UPLOAD_READ:
-            verify(request.length == block, "upload block length");
+            verify(request.length == uint32_t(data_.fill), "upload fill length");
             uploads_.issued();
-            return data_.reply(f_, request.ticket, request.offset);
+            return data_.reply(f_, request.ticket, request.offset, request.length);
         default:
             throw std::runtime_error("unexpected disk operation");
         }

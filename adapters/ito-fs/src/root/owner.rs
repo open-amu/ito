@@ -15,7 +15,7 @@ use rustix::fs::{Dir, OFlags};
 
 use crate::{
     Result,
-    object::{check_identity, create_file, entry_exists, failure, identity, open_file, sync},
+    object::{Object, create_file, entry_exists, failure, identity, open_file, sync},
     stamp,
 };
 
@@ -35,7 +35,13 @@ pub(super) fn register(root: &File, profile: ProfileId) -> Result<()> {
     let volume = volume_id(root)?;
     let mut seal = create_file(root, MARKER)?;
     stamp::mark_root(root)?;
-    let bytes = content(root, &seal, profile, stamp::root_token(root)?, volume)?;
+    let bytes = content(
+        identity(root)?,
+        &seal,
+        profile,
+        stamp::root_token(root)?,
+        volume,
+    )?;
     seal.write_all(&bytes)
         .map_err(|_| StoreFailure::OutcomeUnknown)?;
     sync(&seal)?;
@@ -47,13 +53,12 @@ fn volume_id(root: &File) -> Result<VolumeId> {
 }
 
 fn content(
-    root: &File,
+    root: Object,
     seal: &File,
     profile: ProfileId,
     token: FileIdentity,
     volume: VolumeId,
 ) -> Result<Vec<u8>> {
-    let object = identity(root)?;
     let mut bytes = b"ito-root-v1".to_vec();
     bytes.extend(profile.get().to_be_bytes());
     bytes.extend(volume.uuid());
@@ -61,17 +66,24 @@ fn content(
         bytes.extend(tree.get().to_be_bytes());
     }
     bytes.extend(token.get().to_be_bytes());
-    bytes.extend(object.inode.to_be_bytes());
+    bytes.extend(root.inode.to_be_bytes());
     bytes.extend(identity(seal)?.inode.to_be_bytes());
     Ok(bytes)
 }
 
-pub(super) fn verify(root: &File, profile: ProfileId, token: FileIdentity) -> Result<File> {
+// The mount is re-identified every time: its UUID and its ownership flags
+// are properties of the mount, not of the pinned descriptor.
+pub(super) fn verify(
+    root: &File,
+    object: Object,
+    profile: ProfileId,
+    token: FileIdentity,
+) -> Result<File> {
     let mut seal = open_file(root, MARKER, OFlags::RDONLY)?;
     if stamp::root_token(root)? != token {
         return Err(StoreFailure::Unauthorized);
     }
-    let expected = content(root, &seal, profile, token, volume_id(root)?)?;
+    let expected = content(object, &seal, profile, token, volume_id(root)?)?;
     let mut actual = vec![0; expected.len()];
     seal.read_exact(&mut actual)
         .map_err(|_| StoreFailure::Unauthorized)?;
@@ -83,13 +95,4 @@ pub(super) fn verify(root: &File, profile: ProfileId, token: FileIdentity) -> Re
         return Err(StoreFailure::Unauthorized);
     }
     Ok(seal)
-}
-
-pub(super) fn recheck(
-    root: &File,
-    profile: ProfileId,
-    pinned: &File,
-    token: FileIdentity,
-) -> Result<()> {
-    check_identity(&verify(root, profile, token)?, identity(pinned)?)
 }

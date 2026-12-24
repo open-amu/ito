@@ -53,15 +53,30 @@ impl Coverage {
         None
     }
 
-    pub(super) fn begin(&mut self, offset: u64) -> Pending<'_> {
-        let (page, index, bit) = position(offset / BLOCK);
+    /// Revoke these blocks before the first byte of them changes. Even a
+    /// failed write leaves their page allocated as evidence.
+    pub(super) fn revoke(&mut self, blocks: Range<u64>) {
+        for block in blocks {
+            let (word, bit) = self.word(block);
+            *word &= !bit;
+        }
+    }
+
+    /// Only call once every byte of these blocks has been transferred.
+    pub(super) fn grant(&mut self, blocks: Range<u64>) {
+        for block in blocks {
+            let (word, bit) = self.word(block);
+            *word |= bit;
+        }
+    }
+
+    fn word(&mut self, block: u64) -> (&mut u64, u64) {
+        let (page, index, bit) = position(block);
         let words = self
             .pages
             .entry(page)
             .or_insert_with(|| Box::new([0; WORDS]));
-        let word = &mut words[index];
-        *word &= !bit;
-        Pending { word, bit }
+        (&mut words[index], bit)
     }
 
     pub(super) fn includes(&self, bytes: Range<u64>) -> bool {
@@ -71,18 +86,5 @@ impl Coverage {
                 .get(&page)
                 .is_some_and(|words| words[index] & bit != 0)
         })
-    }
-}
-
-/// Dropping this guard on any error leaves the entire block unreadable.
-#[must_use]
-pub(super) struct Pending<'a> {
-    word: &'a mut u64,
-    bit: u64,
-}
-
-impl Pending<'_> {
-    pub(super) fn complete(self) {
-        *self.word |= self.bit;
     }
 }

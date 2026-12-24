@@ -6,6 +6,7 @@
 #include <libtorrent/create_torrent.hpp>
 #include <libtorrent/hasher.hpp>
 #include <libtorrent/torrent_info.hpp>
+#include <algorithm>
 #include <string>
 
 namespace contention {
@@ -62,15 +63,19 @@ constexpr Scenario stress[] = {
 struct Payload {
     int const size;
     int const blocks;
+    // One host read of a cold upload fill.
+    int const fill;
     lt::file_storage files;
     std::string bytes;
     std::shared_ptr<lt::torrent_info const> metadata;
 
     explicit Payload(int width)
-        : size(width), blocks(width / block), files(contract::disk::sized(width, 2)),
+        : size(width), blocks(width / block), fill(std::min(width, int(ITO_LT_MAX_TRANSFER))),
+          files(contract::disk::sized(width, 2)),
           bytes(2 * width, '\0')
     {
-        verify(size % block == 0 && 2 * size <= ITO_LT_MAX_READ_BYTES, "playback budget");
+        verify(size % block == 0 && size % fill == 0 && 2 * size <= ITO_LT_MAX_READ_BYTES,
+               "playback budget");
         lt::create_torrent torrent(files, size, lt::create_torrent::v1_only);
         torrent.set_creation_date(0);
         for (int i = 0; i < 2 * blocks; ++i) {
@@ -83,11 +88,12 @@ struct Payload {
         metadata = std::make_shared<lt::torrent_info>(encoded, lt::from_span);
     }
 
-    void reply(Fixture& f, uint64_t ticket, uint64_t offset) const
+    void reply(Fixture& f, uint64_t ticket, uint64_t offset, uint32_t length = block) const
     {
-        verify(offset <= bytes.size() - block && offset % block == 0, "read offset");
+        verify(length && length <= bytes.size() && offset <= bytes.size() - length && offset % block == 0,
+               "read offset");
         auto const* data = reinterpret_cast<uint8_t const*>(bytes.data() + offset);
-        verify(f.host.complete(ticket, 1, data, block) == ITO_LT_OK, "read reply");
+        verify(f.host.complete(ticket, 1, data, length) == ITO_LT_OK, "read reply");
     }
 };
 }

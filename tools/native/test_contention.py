@@ -16,7 +16,7 @@ def records():
         blocks = size // 16384
         for pieces in (1, 2):
             for name in contention.NORMAL + contention.STRESS:
-                total, ahead = contention.requests(name, blocks)
+                total, ahead = contention.requests(name, size)
                 rows.append([blocks, size, pieces, name, 0, 1, 2, 3, 4, pieces * blocks,
                              total, ahead, 0])
     return rows
@@ -41,12 +41,12 @@ class ContentionTests(unittest.TestCase):
         self.assertEqual(len(summary), 72)
         large = {row["case"]: (row["upload_reads"], row["upload_reads_before_play"])
                  for row in summary if row["piece_bytes"] == 4 << 20 and row["play_pieces"] == 2}
-        self.assertEqual(large["cold32"], (256, 1))
+        self.assertEqual(large["cold32"], (4, 1))
         self.assertEqual(large["warm32"], (0, 0))
-        self.assertEqual(large["write_flush32"], (256, 1))
-        self.assertEqual(large["flush32"], (256, 256))
-        self.assertEqual(large["AB32"], (8192, 1))
-        self.assertEqual(large["AB_flush32"], (8192, 8192))
+        self.assertEqual(large["write_flush32"], (4, 1))
+        self.assertEqual(large["flush32"], (4, 4))
+        self.assertEqual(large["AB32"], (128, 1))
+        self.assertEqual(large["AB_flush32"], (128, 128))
         self.assertEqual(large["revoke_flush32"], (1, 1))
 
     def test_missing_duplicate_inconsistent_or_non_finite_samples_are_rejected(self):

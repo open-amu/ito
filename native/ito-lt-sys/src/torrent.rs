@@ -9,9 +9,10 @@ mod statistics;
 mod swarm;
 mod tracker;
 mod transport;
+mod waiter;
 use crate::{
     NativeError,
-    ffi::torrent::{BLOCK, File, MAX_FILES, Torrent},
+    ffi::torrent::{File, MAX_FILES, MAX_TRANSFER, Torrent},
 };
 pub use disk::DiskRequest;
 pub use layout::{Ingest, Priorities, TorrentFile, TorrentLayout};
@@ -23,9 +24,11 @@ pub use tracker::{
     TransferCounts, tracker_peer_allowed,
 };
 pub use transport::Transport;
+pub use waiter::DiskWaiter;
 
 /// Only [Self::service] can satisfy disk requests. Close and Drop cancel
-/// remaining requests and synchronously join the worker.
+/// remaining requests and synchronously join the worker. Another thread
+/// can learn when a request is waiting, see [Self::disk_waiter].
 ///
 /// ```
 /// use ito_lt_sys::TorrentSession;
@@ -79,7 +82,7 @@ impl TorrentSlot {
         Ok(TorrentSession {
             live: Some(handle),
             files: vec![File::default(); MAX_FILES],
-            block: vec![0; BLOCK],
+            block: vec![0; MAX_TRANSFER],
         })
     }
 

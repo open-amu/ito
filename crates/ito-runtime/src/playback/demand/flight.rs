@@ -38,14 +38,17 @@ impl Flight {
         matches!(self.phase, Phase::Active(_))
     }
 
+    // Only an active flight with a new deadline calls the driver again.
+    pub(super) fn moved(&self, deadline: Instant) -> bool {
+        matches!(self.phase, Phase::Active(previous) if previous != deadline)
+    }
+
     pub(super) fn update(
         &mut self,
         driver: &(impl PlaybackDriver + ?Sized),
         deadline: Instant,
     ) -> Result<(), StoreFailure> {
-        if let Phase::Active(previous) = self.phase
-            && previous != deadline
-        {
+        if self.moved(deadline) {
             match driver.request_piece(self.request, remaining(deadline)) {
                 Ok(()) => self.phase = Phase::Active(deadline),
                 Err(StoreFailure::Busy) => {}

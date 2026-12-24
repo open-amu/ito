@@ -70,10 +70,12 @@ impl Routes {
         })
     }
 
+    /// Any nonempty range inside one piece. The native bridge merges
+    /// adjacent block reads, so a request is not limited to one block.
     pub(super) fn request(&self, offset: u64, count: usize) -> Result<Transfer<'_>> {
         let length = u64::try_from(count).map_err(|_| StoreFailure::OutOfRange)?;
         let end = offset.checked_add(length).ok_or(StoreFailure::OutOfRange)?;
-        if !(1..=BLOCK).contains(&length)
+        if !(1..=self.piece_length).contains(&length)
             || end > self.total
             || (end - 1) / self.piece_length != offset / self.piece_length
         {

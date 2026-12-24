@@ -131,6 +131,16 @@ impl<W: ManagedWrite> Lifetime<W> {
         live.listener_active()
     }
 
+    /// The bound transfer, if its layout is known.
+    pub(super) fn ready(&mut self) -> Option<&mut Live<W>> {
+        match &mut self.0 {
+            Stage::Bound(_, Attachment::Ready(live)) => Some(&mut **live),
+            Stage::Registered(_) | Stage::Bound(..) | Stage::Retiring(..) | Stage::Retired(..) => {
+                None
+            }
+        }
+    }
+
     pub(super) fn access(&mut self, binding: Binding) -> Result<&mut Live<W>> {
         self.attachment(binding)?.ready()
     }

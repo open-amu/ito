@@ -16,7 +16,8 @@ from compilation import audit
 from sources import ROOT, require
 
 BLOCK = 16 * 1024
-WIDTHS = (BLOCK, 1 << 20, 4 << 20)
+TRANSFER = 1 << 20
+WIDTHS = (BLOCK, TRANSFER, 4 << 20)
 NORMAL = ("off", "authorized_idle", "cold32", "warm32", "tail32", "flush32",
           "A_to_B", "regrant_A", "revoke_flush32", "write_flush32")
 STRESS = ("AB32", "AB_flush32")
@@ -25,13 +26,16 @@ COLUMNS = ("blocks_per_piece", "piece_bytes", "play_pieces", "case", "iteration"
            *TIMING, "play_io", "upload_io", "upload_io_before_play", "upload_callbacks_before_play")
 
 
-def requests(mode, blocks):
-    """Expected total upload reads and reads serviced ahead of playback."""
+def requests(mode, size):
+    """Expected total upload reads and reads serviced ahead of playback.
+
+    A cold fill reads its piece in host requests of up to one transfer.
+    """
     if mode in ("off", "authorized_idle", "warm32"):
         return 0, 0
     if mode == "revoke_flush32":
         return 1, 1
-    total = blocks * (32 if mode in STRESS else 1)
+    total = size // min(size, TRANSFER) * (32 if mode in STRESS else 1)
     ahead = total if mode in ("tail32", "flush32", "AB_flush32") else 1
     return total, ahead
 
@@ -61,7 +65,7 @@ def summarize(data, normal, stress):
         require(int(row["blocks_per_piece"]) == blocks and int(row["play_io"]) == pieces * blocks,
                 "unexpected playback volume")
         actual = int(row["upload_io"]), int(row["upload_io_before_play"])
-        require(actual == requests(mode, blocks), "unexpected upload volume or fence order")
+        require(actual == requests(mode, size), "unexpected upload volume or fence order")
         require(0 <= int(row["upload_callbacks_before_play"]) <= 32, "excess upload callbacks")
         timing = {field: float(row[field]) for field in TIMING}
         require(timing["last_callback_us"] >= timing["first_callback_us"] >= timing["enqueue_us"],
@@ -72,7 +76,7 @@ def summarize(data, normal, stress):
     for (width, pieces, mode), trials in required.items():
         group = groups[width, pieces, mode]
         require(len(group) == trials, "missing disk trial")
-        total, ahead = requests(mode, width // BLOCK)
+        total, ahead = requests(mode, width)
         summary.append(dict(piece_bytes=width, play_pieces=pieces, case=mode, trials=trials,
                             upload_reads=total, upload_reads_before_play=ahead,
                             **{field: quantiles([r[field] for r in group.values()])

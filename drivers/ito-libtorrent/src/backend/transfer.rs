@@ -11,21 +11,28 @@ mod retirement;
 mod selection;
 mod sharing;
 mod statistics;
+mod tickets;
 pub use ingest::PieceState;
 pub use observation::Observation;
 pub(super) use retirement::{Retirement, Sealed};
 pub(super) use selection::{Change, Step};
 pub use statistics::{OwnerTurns, TransferSnapshot};
 
-use super::{DriverError, Libtorrent, Result, failure};
+use super::{DriverError, Libtorrent, Result, failure, signal::Watch};
 use crate::disk::ManagedDisk;
 use ito_domain::{Binding, FileManifest, Selection, SelectionKey};
-use ito_lt_sys::{DiskRequest, Priorities, TorrentLayout, TorrentSession};
+use ito_lt_sys::{Priorities, TorrentLayout, TorrentSession};
 use ito_ports::files::ManagedWrite;
+use tickets::PAGE;
 
 pub(super) struct Live<W: ManagedWrite> {
     native: TorrentSession,
+    // Fields drop in order: a transfer dropped without retiring closes its
+    // session first, which releases the watcher before Drop joins it.
+    watch: Watch,
     turns: Option<Box<statistics::Accumulator>>,
+    // A drain between host pumps reports its failure on the next pump.
+    deferred: Option<DriverError>,
     disk: ManagedDisk<W>,
     layout: FileManifest,
     installed: Option<Selection>,
@@ -44,7 +51,9 @@ impl<W: ManagedWrite> Live<W> {
     pub(super) fn new(native: TorrentSession, disk: ManagedDisk<W>, layout: FileManifest) -> Self {
         Self {
             native,
+            watch: Watch::Unstarted,
             turns: None,
+            deferred: None,
             lifetimes: disk.base_count(),
             disk,
             layout,
@@ -102,38 +111,13 @@ impl<W: ManagedWrite> Live<W> {
     // Progress warrants another bounded turn after giving queued controls
     // a chance to run. Back off only if the native side produced no work.
     fn service_page(&mut self) -> Result<(TorrentLayout, bool)> {
+        if let Some(error) = self.deferred.take() {
+            return Err(error);
+        }
         self.advance_listener()?;
         let started = self.turns.as_ref().map(|_| std::time::Instant::now());
         let mut batch = 0;
-        let width = self.layout.piece_length();
-        let total = self.layout.total_bytes();
-        let disk = &mut self.disk;
-        for _ in 0..64 {
-            let mut peer_read = false;
-            let operation = self.native.service(|request| match request {
-                DiskRequest::UploadRead { offset, bytes } => {
-                    peer_read = true;
-                    disk.read(offset, bytes)
-                }
-                DiskRequest::Read { offset, bytes } => disk.read(offset, bytes),
-                DiskRequest::Write { offset, bytes } => disk.write(offset, bytes),
-                DiskRequest::Clear { offset, length } => {
-                    if !offset.is_multiple_of(width)
-                        || total.checked_sub(offset).map(|n| n.min(width)) != Some(length.into())
-                    {
-                        return Err(ito_ports::store::StoreFailure::OutOfRange);
-                    }
-                    disk.clear(offset / width)
-                }
-                DiskRequest::Flush => disk.flush(),
-            })?;
-            let Some(result) = operation else { break };
-            // Native completion has already rejected this block. Its own
-            // worker revokes the grant and flags the piece for recheck.
-            // A failed upload cannot turn a racing pause into an unknown.
-            if !peer_read {
-                result.map_err(DriverError::Storage)?;
-            }
+        while batch < PAGE && self.service_ticket()? {
             batch += 1;
         }
         let snapshot = self.observe()?;

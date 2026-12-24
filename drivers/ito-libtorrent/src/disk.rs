@@ -113,29 +113,49 @@ impl<W: ManagedWrite> ManagedDisk<W> {
         self.writer.detach_payloads()
     }
 
+    /// Write whole blocks of one piece, starting on a block boundary. Only
+    /// the last block may be short. Every block is validated before the
+    /// first file changes, then each file receives its whole share in one
+    /// call. A failure leaves the blocks it touched uncovered and keeps
+    /// coverage only for blocks written in full before it.
     pub(crate) fn write(&mut self, offset: u64, bytes: &[u8]) -> Result<()> {
-        let routes = self
-            .mapping
-            .writable(offset / self.manifest.piece_length())?;
-        let transfer = routes.block(offset, bytes)?;
-        let pending = self.coverage.begin(offset);
-        for slice in transfer.slices() {
+        let width = self.manifest.piece_length();
+        let routes = self.mapping.writable(offset / width)?;
+        let length = u64::try_from(bytes.len()).map_err(|_| StoreFailure::OutOfRange)?;
+        let end = offset.checked_add(length).ok_or(StoreFailure::OutOfRange)?;
+        if bytes.is_empty() || (end - 1) / width != offset / width {
+            return Err(StoreFailure::OutOfRange);
+        }
+        let blocks = bytes
+            .chunks(BLOCK as usize)
+            .zip((offset..).step_by(BLOCK as usize));
+        for (chunk, at) in blocks {
+            routes.block(at, chunk)?;
+        }
+        let mut written = offset / BLOCK;
+        for slice in routes.request(offset, bytes.len())?.slices() {
+            let touched = slice.absolute.end.div_ceil(BLOCK);
+            self.coverage.revoke(written..touched);
+            let source = &bytes[slice.buffer];
             match slice.destination {
                 Destination::Padding => {}
                 Destination::Payload(file_id) => {
                     self.writer
-                        .write_payload_at(file_id, slice.offset, &bytes[slice.buffer])?;
+                        .write_payload_at(file_id, slice.offset, source)?;
                 }
                 Destination::Boundary => {
-                    self.writer.write_boundary_at(
-                        self.boundary_index,
-                        slice.offset,
-                        &bytes[slice.buffer],
-                    )?;
+                    self.writer
+                        .write_boundary_at(self.boundary_index, slice.offset, source)?;
                 }
             }
+            // A block shared with the next file waits for that file too.
+            let complete = match slice.absolute.end {
+                last if last == end => touched,
+                last => last / BLOCK,
+            };
+            self.coverage.grant(written..complete);
+            written = complete;
         }
-        pending.complete();
         Ok(())
     }
 

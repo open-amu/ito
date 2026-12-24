@@ -25,7 +25,7 @@ inline void a_retired_slot_can_only_confirm_closure_or_be_released()
     ito_lt_snapshot snapshot{};
     ito_lt_file file{};
     ito_lt_request request{};
-    Block buffer{};
+    auto buffer = transfer();
     uint32_t length = 17;
     for (unsigned i = 0; i < 2; ++i) {
         verify(ito_lt_torrent_tracker_route(owner, 4, 50000, 50000, 3) == ITO_LT_FAILED

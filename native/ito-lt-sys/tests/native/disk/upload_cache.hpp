@@ -87,13 +87,14 @@ inline void a_write_interrupts_partial_verification_without_faulting_the_piece()
     f.disk->async_read(f.storage, {first, 0, 1}, [&](auto buffer, auto error) {
         verify(written && !buffer && error, "interrupted fill survived a write");
     }, lt::disk_interface::force_copy);
-    auto const ticket = f.take(ITO_LT_UPLOAD_READ, 0, block);
+    // One host read fills the piece. The write still runs before hashing.
+    auto const ticket = f.take(ITO_LT_UPLOAD_READ, 0, 2 * block);
     f.disk->async_write(f.storage, {first, 0, 1}, "a", {}, [&](auto error) {
         verify(!error, "preempting write failed");
         written = true;
     });
-    std::string stale(block, 'x');
-    verify(f.host.complete(ticket, 1, reinterpret_cast<uint8_t const*>(stale.data()), block)
+    std::string stale(2 * block, 'x');
+    verify(f.host.complete(ticket, 1, reinterpret_cast<uint8_t const*>(stale.data()), 2 * block)
            == ITO_LT_OK, "upload read rejected");
     f.acknowledge(ITO_LT_WRITE, 0, 1);
     f.next();
@@ -103,8 +104,7 @@ inline void a_write_interrupts_partial_verification_without_faulting_the_piece()
     f.disk->async_read(f.storage, {first, 0, 1}, [](auto buffer, auto error) {
         verify(buffer && !error && buffer.data()[0] == 'a', "retry reused a discarded prefix");
     }, lt::disk_interface::force_copy);
-    f.supply(0, data.substr(0, block), ITO_LT_UPLOAD_READ);
-    f.supply(block, data.substr(block), ITO_LT_UPLOAD_READ);
+    f.supply(0, data, ITO_LT_UPLOAD_READ);
     f.next();
 }
 }

@@ -1,10 +1,13 @@
-//! The optional control run withholds pump calls until the remote sender
-//! reports payload and again until an incoming upload actually holds a permit.
+//! The optional control run never pumps until its owner alone has verified
+//! every piece, and again until it alone has served the complete upload.
 
 use super::{LENGTH, MIB, RATE, Trial, poll};
 use ito_domain::{SharingGoal, SharingPolicy, Task};
 use ito_ports::sharing::SharingReply;
-use std::time::Instant;
+use std::time::{Duration, Instant};
+
+// Leave the owner to its disk while waiting without a pump.
+const PATIENCE: Duration = Duration::from_millis(1);
 
 fn command() -> String {
     let mut line = String::new();
@@ -29,13 +32,17 @@ impl Trial {
         self.driver.start_transfer(task).expect("grant");
         if hold {
             assert_eq!(command(), "check");
-            let verified = (0..count)
-                .filter(|&piece| {
-                    self.driver
-                        .have(self.binding, piece)
-                        .expect("possession without pump")
-                })
-                .count();
+            let verified = poll("download without pump", || {
+                let verified = (0..count)
+                    .filter(|&piece| {
+                        self.driver
+                            .have(self.binding, piece)
+                            .expect("possession without pump")
+                    })
+                    .count();
+                std::thread::sleep(PATIENCE);
+                (verified == count as usize).then_some(verified)
+            });
             println!("held {verified}");
             assert_eq!(command(), "pump");
         }
@@ -93,13 +100,15 @@ impl Trial {
         // from the count of pump calls needed for a full upload.
         assert_eq!(command(), "serve");
         if hold {
-            let pending = poll("queued upload", || {
+            let served = poll("upload without pump", || {
                 let status = self.driver.swarm(self.binding).expect("readback");
                 assert!(!status.upload_fault && status.upload_enabled);
-                assert_eq!(status.uploaded_bytes, 0);
-                (status.upload_pending > 0).then_some(status.upload_pending)
+                assert!(status.uploaded_bytes <= LENGTH);
+                std::thread::sleep(PATIENCE);
+                (status.uploaded_bytes == LENGTH && status.upload_pending == 0)
+                    .then_some(status.uploaded_bytes)
             });
-            println!("queued {pending}");
+            println!("served {served}");
             assert_eq!(command(), "pump");
         }
         let mut turns = 0u64;

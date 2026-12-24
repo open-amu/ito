@@ -50,20 +50,23 @@ public:
     }
 
 private:
+    // Foreground work runs after every host read, the last one included,
+    // so a write that raced any read interrupts the fill before hashing.
     bool fill(Exchange& host, Layout const& layout, Jobs& jobs,
               std::shared_ptr<Upload::Piece> const& cached, int size)
     {
         auto const piece = cached->index;
         std::vector<char> data(size);
-        for (int offset = 0; offset < size; offset += ITO_LT_BLOCK) {
-            if (offset) jobs.serve_foreground();
+        for (int offset = 0; offset < size; offset += ITO_LT_MAX_TRANSFER) {
             if (!state_->upload().current(cached)) return false;
-            int const count = std::min<int>(ITO_LT_BLOCK, size - offset);
+            int const count = std::min<int>(ITO_LT_MAX_TRANSFER, size - offset);
             if (!host.read(layout.start(piece) + offset, count, data.data() + offset, true)) {
                 state_->upload().fault(piece);
                 return false;
             }
+            jobs.serve_foreground();
         }
+        if (!state_->upload().current(cached)) return false;
         if (!verified(*grant_->metadata, state_->proof(), piece, data.data(), size)) {
             state_->upload().fault(piece);
             return false;

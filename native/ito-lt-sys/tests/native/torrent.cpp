@@ -90,9 +90,10 @@ void validate_inputs()
 void validate_disk_outputs()
 {
     auto const current = open_session(64);
-    Block data{};
+    auto data = transfer();
     ito_lt_request request{41, 42, 43, 44};
-    for (auto length : {0u, 16383u, 16385u, UINT32_MAX})
+    for (auto length : {0u, uint32_t{ITO_LT_BLOCK}, ITO_LT_MAX_TRANSFER - 1u, ITO_LT_MAX_TRANSFER + 1u,
+                        UINT32_MAX})
         verify(ito_lt_torrent_poll(current, &request, data.data(), length) == ITO_LT_INVALID,
                "invalid disk capacity accepted");
     verify(ito_lt_torrent_poll(current, nullptr, data.data(), data.size()) == ITO_LT_INVALID
@@ -108,7 +109,14 @@ void validate_disk_outputs()
            && ito_lt_torrent_complete(current, 1, 2, nullptr, 0) == ITO_LT_INVALID
            && ito_lt_torrent_complete(current, 1, 1, nullptr, 0) == ITO_LT_STALE,
            "invented disk reply accepted");
+    uint64_t ticket = 45;
+    verify(ito_lt_torrent_wait_disk(current, 0, 0, nullptr) == ITO_LT_INVALID
+           && ito_lt_torrent_wait_disk(current, 0, 0, &ticket) == ITO_LT_OK && !ticket,
+           "disk wait invented work");
     verify(ito_lt_torrent_close(current) == ITO_LT_OK, "empty shutdown failed");
+    ticket = 46;
+    verify(ito_lt_torrent_wait_disk(current, 0, 0, &ticket) == ITO_LT_STALE && !ticket,
+           "closed session accepted a disk wait");
 }
 
 void failed_piece_requires_a_completed_clear()

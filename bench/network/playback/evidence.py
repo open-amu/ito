@@ -34,7 +34,9 @@ def playback_counts(counts, protocol, width, window, rounds):
     v1, leaves, proofs = (counts[name] for name in COUNTERS[4:7])
     if not counts["release_ns"] or not counts["read_requests"]:
         raise ValueError("missing playback evidence")
-    if counts["read_bytes"] != counts["read_requests"] * 16384:
+    # One disk round trip carries whole blocks of a single piece, at most 1 MiB.
+    requests, size = counts["read_requests"], counts["read_bytes"]
+    if size % 16384 or not requests * 16384 <= size <= requests * MIB:
         raise ValueError("unexpected playback read size")
     if bool(counts["drains"]) != bool(counts["drain_ns"]):
         raise ValueError("missing drain duration")

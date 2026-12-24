@@ -30,7 +30,7 @@ inline void cancelled_disk_work_cannot_complete_a_replacement_read()
            && stats.read_requests == 0 && stats.v1_hashes == 0, "late start charged previous work");
     verify(request(1, INT32_MAX) == ITO_LT_OK && request(1, 0) == ITO_LT_OK
            && poll(1) == ITO_LT_OK && !length, "deadline did not stay pending");
-    Block scratch{};
+    auto scratch = transfer();
     ito_lt_request held{};
     auto const until = std::chrono::steady_clock::now() + std::chrono::seconds(5);
     while (!held.ticket) {
