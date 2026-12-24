@@ -14,7 +14,7 @@
 
 ### 四种源下载
 
-[默认吞吐检查](../bench/network/throughput/check.py)的 `--source-quota uncapped` 只移除单个种源的限额。这里改用已有的[窗口探针](../bench/network/throughput/window.py#L29)。固定 v1、明文 TCP、1 MiB 分片、64 GiB 位置生成样本、4 个不限速种源。独立计量接收端跳过磁盘和校验，只量供给，预热 2 秒后采样 8 秒，得到 2,619.31 MiB/s。裸驱动和 Ito 都启用验片，计划预热 3 秒后采样 8 秒，按[采样成本上限](../bench/baseline/calibration.py#L19)剔除开销超过 1% 的窗口。每个采样点均核对四条连接和被测端上传为零。连接数不能证明每个源都在传数据。
+[默认吞吐检查](../bench/network/throughput/check.py)的 `--source-quota uncapped` 只移除单个种源的限额。这里改用已有的[窗口探针](../bench/network/throughput/window.py#L41)。固定 v1、明文 TCP、1 MiB 分片、64 GiB 位置生成样本、4 个不限速种源。独立计量接收端跳过磁盘和校验，只量供给，预热 2 秒后采样 8 秒，得到 2,619.31 MiB/s。裸驱动和 Ito 都启用验片，计划预热 3 秒后采样 8 秒，按[采样成本上限](../bench/baseline/calibration.py#L19)剔除开销超过 1% 的窗口。每个采样点均核对四条连接和被测端上传为零。连接数不能证明每个源都在传数据。
 
 用进程计数器和 `wait4` 校验总 CPU。预热时只对 Ito 子进程采集 1 秒调用栈，按栈入口识别[原生磁盘工作线程](../native/ito-lt-sys/cpp/disk/jobs.hpp#L39)、[属主](../drivers/ito-libtorrent/src/backend.rs#L120)、libtorrent 会话网络线程和[磁盘通知线程](../drivers/ito-libtorrent/src/backend/signal.rs#L121)。窗口两端按线程号读取用户与内核时间增量，百分比以单核为 100%。第一次把提交磁盘作业的网络栈也识别成磁盘工作线程，已作废该次试验并按线程入口重新核对。
 
@@ -27,7 +27,7 @@
 | 1,024 MiB/s | 持续 `pump`，第 2 轮 | 602.88 | 2.21 | 22.01% | 80.58% | 22.46% | 1.17% |
 | 1,024 MiB/s | 仅属主推进，第 2 轮 | 667.75 | 1.75 | 23.70% | 74.73% | 14.24% | 1.37% |
 
-[受管环回授权](../drivers/ito-libtorrent/src/backend/peer/swarm.rs#L44)、[原生入口](../native/ito-lt-sys/cpp/torrent/api.cpp#L139)与[回读](../native/ito-lt-sys/cpp/torrent/swarm.cpp#L72)均要求有限的正数限速。额外试验仅在临时副本中修改[受管窗口](../bench/network/throughput/window.rs#L28)和[裸驱动窗口](../native/ito-lt-sys/probe/throughput/window.hpp#L19)，两端同时改限速并核对回读。正式工具保留原设置。
+[受管环回授权](../drivers/ito-libtorrent/src/backend/peer/swarm.rs#L44)、[原生入口](../native/ito-lt-sys/cpp/torrent/api.cpp#L139)与[回读](../native/ito-lt-sys/cpp/torrent/swarm.cpp#L72)均要求有限的正数限速。额外试验仅在临时副本中修改[受管窗口](../bench/network/throughput/window.rs#L38)和[裸驱动窗口](../native/ito-lt-sys/probe/throughput/window.hpp#L19)，两端同时改限速并核对回读。正式工具保留原设置。
 
 **为什么排除最高有限值**　接口允许的最高有限值为 2,147,483,646 B/s。两轮裸驱动和一轮仅属主推进的 Ito 在前 4 秒均未验收整片，8 秒窗口内均只验收 10 MiB，均速约 1.25 MiB/s。另有四轮 Ito 因采样超标作废。固定版本 libtorrent 每次更新把[额度余额](https://github.com/arvidn/libtorrent/blob/0a49da5d07a961b8f3e423a3a2ca83517ad8b37d/src/bandwidth_limit.cpp#L71-L86)封顶到 2,147,483,647，立即分配要求[扣减后至少保留一秒额度](https://github.com/arvidn/libtorrent/blob/0a49da5d07a961b8f3e423a3a2ca83517ad8b37d/include/libtorrent/aux_/bandwidth_limit.hpp#L71-L81)。在这一档，更新到满额后仅有 1 字节可立即分配，正常块需要[排队](https://github.com/arvidn/libtorrent/blob/0a49da5d07a961b8f3e423a3a2ca83517ad8b37d/src/bandwidth_manager.cpp#L115-L127)。[额度更新](https://github.com/arvidn/libtorrent/blob/0a49da5d07a961b8f3e423a3a2ca83517ad8b37d/src/session_impl.cpp#L3477-L3483)默认间隔为 [500 毫秒](https://github.com/arvidn/libtorrent/blob/0a49da5d07a961b8f3e423a3a2ca83517ad8b37d/src/settings_pack.cpp#L328)。未逐次跟踪队列，无法量化它和磁盘停顿各自的占比。1,024 MiB/s 档给立即分配留下约 1 GiB 的空间。
 
@@ -35,7 +35,7 @@
 
 1,024 MiB/s 档第一轮依次测仅属主推进、裸驱动、持续 `pump`，第二轮顺序相反。按[回压和作业计数](../native/ito-lt-sys/cpp/disk/statistics.hpp#L41)取窗口增量，约 8 秒中回压持续 7.91–8.00 秒。仅属主推进时每个作业平均排队 2.26–2.28 毫秒，持续 `pump` 时约 2.54 毫秒。后者属主和网络线程占用都更高，吞吐低约 9%–10%。各轮线程 CPU 增量之和与进程计数相差均小于 0.1%。
 
-**下载优化顺序**　先把四种源窗口接入开发机诊断入口，记录逐源发送量、实际限速、验收进度和回压。用相同数据和初始文件状态复核裸驱动降速。现有窗口表明默认限速会压低 Ito 吞吐，尚未测出无限速上限。磁盘工作线程占用约四分之一核，可能在等属主。先分开计量属主处理、写入、验片回读、哈希和等待回复，再决定是否拆分哈希线程。
+**下载优化顺序**　[后续分段计时和低写入复测](e5-download-pressure.md)已把四种源窗口接入开发机诊断入口。先处理持续写入新位置的成本和空推进延迟，暂缓拆分哈希线程。仍需用相同数据和初始文件状态复核裸驱动降速，现有窗口尚未测出无限速上限。
 
 ### 做种
 

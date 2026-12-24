@@ -22,7 +22,8 @@ PEERS = {
 }
 
 
-def measure(name: str, source_quota: Optional[str] = None, *, rounds: Optional[int] = None) -> None:
+def measure(name: str, source_quota: Optional[str] = None, *, rounds: Optional[int] = None,
+            pressure: Optional[str] = None, reuse_slots: bool = False) -> None:
     peer = PEERS[name]
     directory = ROOT / "bench/network" / name
     run(sys.executable, "-B", "-m", "unittest", "discover", "-s", str(directory))
@@ -43,8 +44,14 @@ def measure(name: str, source_quota: Optional[str] = None, *, rounds: Optional[i
     linkage = [sys.executable, "-B", "tools/native/linkage.py"]
     run(*linkage, "--peer", str(fixture))
     run(*linkage, "--benchmark", str(binary))
+    if name == "throughput":
+        run(str(binary), "verify-reuse")
     os.environ.update(ITO_LT_BUILD=str(build), ITO_LT_BENCH=str(binary),
                       ITO_LT_SEED=str(fixture))
+    if pressure:
+        storage = ["--reuse-slots"] if reuse_slots else []
+        run(sys.executable, "-B", "-m", "bench.network.throughput.pressure", pressure, *storage)
+        return
     quota = ["--source-quota", source_quota] if source_quota else []
     samples = ["--rounds", str(rounds)] if rounds else []
     run(sys.executable, "-B", str(directory / "check.py"), *quota, *samples)
@@ -65,15 +72,24 @@ def check() -> None:
         if name == "playback":
             probe.add_argument("--rounds", type=int, choices=range(1, 101), metavar="1..100")
         if name == "throughput":
-            probe.add_argument("--source-quota", default="uncapped",
+            trial = probe.add_mutually_exclusive_group()
+            trial.add_argument("--source-quota", default="uncapped",
                                choices=("uncapped", "upload-only", "bidirectional"),
                                help="Additional rate limits on the synthetic source only")
+            trial.add_argument("--pressure", choices=("owner", "pump"),
+                               help="One six-second four-source download diagnostic (8 GiB fixture)")
+            probe.add_argument("--reuse-slots", action="store_true",
+                               help="With --pressure only, overwrite disposable slots after readback")
     args = parser.parse_args()
+    if args.experiment == "throughput" and args.reuse_slots and not args.pressure:
+        parser.error("--reuse-slots requires --pressure")
     if args.experiment == "wan":
         import wan
         wan.check(args.release, args.unshaped)
     elif args.experiment == "playback":
         measure("playback", rounds=args.rounds)
+    elif args.experiment == "throughput" and args.pressure:
+        measure("throughput", pressure=args.pressure, reuse_slots=args.reuse_slots)
     elif args.experiment == "contention":
         import contention
         contention.check()

@@ -2,13 +2,13 @@
 //! managed file group, selection barrier and terminal claim release.
 
 use ito_contracts::{Client, Host, selection::verify_selection};
-use ito_domain::{Binding, FileId, ManifestId, RequestId, Selection, Task};
-use ito_fs::{Root, WriteHandle};
+use ito_domain::{Binding, CreateAttempt, FileId, ManifestId, RequestId, Selection, Task, TaskId};
+use ito_fs::{PayloadHandle, Root, WriteHandle};
 use ito_libtorrent::{DriverError, Libtorrent, LoopbackSwarm};
 use ito_ports::{
     acceptance::{Command, EngineService, Request, Select},
     control::Progress,
-    files::{FileKind, SelectionInput, Target},
+    files::{FileKind, ManagedWrite, SelectionInput, Target},
 };
 use std::time::{Duration, Instant};
 
@@ -28,8 +28,8 @@ pub(super) fn poll<T>(operation: &str, mut next: impl FnMut() -> Option<T>) -> T
     }
 }
 
-pub(super) struct Trial {
-    pub(super) driver: Libtorrent<WriteHandle>,
+pub(super) struct Trial<W: ManagedWrite = WriteHandle> {
+    pub(super) driver: Libtorrent<W>,
     pub(super) binding: Binding,
     pub(super) root: Root,
     pub(super) client: Client,
@@ -58,6 +58,22 @@ impl Trial {
         magnet: String,
         swarm: LoopbackSwarm,
         path: &std::path::Path,
+    ) -> Self {
+        Self::dispatch(host, magnet, swarm, path, |host, driver, task, root| {
+            host.delivery(driver)
+                .dispatch_files(task, root)
+                .expect("dispatch")
+        })
+    }
+}
+
+impl<W: ManagedWrite<Payload = PayloadHandle>> Trial<W> {
+    pub(super) fn dispatch(
+        host: Host,
+        magnet: String,
+        swarm: LoopbackSwarm,
+        path: &std::path::Path,
+        dispatch: impl FnOnce(&Host, &Libtorrent<W>, TaskId, &Root) -> CreateAttempt,
     ) -> Self {
         assert!(path.read_dir().expect("private directory").next().is_none());
         let root = Root::register(path, host.history.profile).expect("register");
@@ -89,10 +105,7 @@ impl Trial {
             256,
         )
         .expect("prepare");
-        let attempt = host
-            .delivery(&driver)
-            .dispatch_files(receipt.task, &root)
-            .expect("dispatch");
+        let attempt = dispatch(&host, &driver, receipt.task, &root);
         let current = host.snapshot(client.scope, receipt.task);
         let binding = current.writers().bindings().next().expect("writer");
         assert_eq!(binding.attempt, attempt);
