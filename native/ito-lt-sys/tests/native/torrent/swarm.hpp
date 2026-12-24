@@ -7,8 +7,9 @@
 #include <array>
 
 namespace contract::torrent {
-static_assert(sizeof(ito_lt_swarm) == 56 && offsetof(ito_lt_swarm, eligible) == 32
-              && offsetof(ito_lt_swarm, upload_limit) == 48);
+static_assert(sizeof(ito_lt_swarm) == 64 && offsetof(ito_lt_swarm, eligible) == 32
+              && offsetof(ito_lt_swarm, upload_limit) == 48
+              && offsetof(ito_lt_swarm, accepted_bytes) == 56);
 
 inline void controlled_peers_cannot_expand_the_network()
 {
@@ -65,6 +66,14 @@ inline void controlled_peers_cannot_expand_the_network()
     for (auto address : {"0.0.0.0", "127.0.0.2", "255.255.255.255", "::", "::1", "::ffff:127.0.0.1"})
         verify(filter.access(lt::make_address(address)) == lt::ip_filter::blocked,
                "unexpected peer allowed");
+    namespace loopback = ito::native::torrent::loopback;
+    auto plain = policy;
+    loopback::configure(plain, loopback::Mode::plaintext);
+    verify(plain.get_int(sp::in_enc_policy) == sp::pe_disabled
+           && plain.get_int(sp::out_enc_policy) == sp::pe_disabled
+           && loopback::limits(plain, loopback::Mode::plaintext)
+           && !loopback::limits(plain, loopback::Mode::encrypted)
+           && !loopback::limits(policy, loopback::Mode::plaintext), "mode drift accepted");
     auto const local = lt::make_address("127.0.0.1");
     verify(backend.get_peer_class_filter().access(local) == 1u, "privileged local peer");
     auto const ports = network.permitted_ports();
@@ -77,22 +86,25 @@ inline void peer_admission_and_observations_are_bounded()
     uint64_t session = 777;
     uint16_t const ports[ITO_LT_MAX_SEEDS + 1]{1, 2, 3, 4, 5, 6, 7, 65535, 8};
     auto open = [&](uint32_t n, uint32_t down, uint32_t up) {
-        return ito_lt_torrent_open_swarm(1024, ports, n, down, up, &session);
+        return ito_lt_torrent_open_swarm(1024, ports, n, down, up, 0, &session);
     };
     uint16_t const invalid[]{1, 1, 0};
-    verify(open(0, 1, 1) == ITO_LT_INVALID && open(ITO_LT_MAX_SEEDS + 1, 1, 1) == ITO_LT_INVALID
-           && ito_lt_torrent_open_swarm(0, ports, 1, 1, 1, &session) == ITO_LT_INVALID
-           && ito_lt_torrent_open_swarm(1025, ports, 1, 1, 1, &session) == ITO_LT_INVALID
-           && ito_lt_torrent_open_swarm(1, ports, 1, 1, 1, nullptr) == ITO_LT_INVALID
-           && ito_lt_torrent_open_swarm(1, nullptr, 1, 1, 1, &session) == ITO_LT_INVALID
-           && ito_lt_torrent_open_swarm(1, invalid, 2, 1, 1, &session) == ITO_LT_INVALID
-           && ito_lt_torrent_open_swarm(1, invalid + 1, 2, 1, 1, &session) == ITO_LT_INVALID
-           && ito_lt_torrent_open_swarm(1, reinterpret_cast<uint16_t*>(&session), 1, 1, 1,
+    verify(ito_lt_torrent_open_swarm(1, ports, 1, 1, 1, 2, &session) == ITO_LT_INVALID
+           && open(0, 1, 1) == ITO_LT_INVALID && open(ITO_LT_MAX_SEEDS + 1, 1, 1) == ITO_LT_INVALID
+           && ito_lt_torrent_open_swarm(0, ports, 1, 1, 1, 0, &session) == ITO_LT_INVALID
+           && ito_lt_torrent_open_swarm(1025, ports, 1, 1, 1, 0, &session) == ITO_LT_INVALID
+           && ito_lt_torrent_open_swarm(1, ports, 1, 1, 1, 0, nullptr) == ITO_LT_INVALID
+           && ito_lt_torrent_open_swarm(1, nullptr, 1, 1, 1, 0, &session) == ITO_LT_INVALID
+           && ito_lt_torrent_open_swarm(1, invalid, 2, 1, 1, 0, &session) == ITO_LT_INVALID
+           && ito_lt_torrent_open_swarm(1, invalid + 1, 2, 1, 1, 0, &session) == ITO_LT_INVALID
+           && ito_lt_torrent_open_swarm(1, reinterpret_cast<uint16_t*>(&session), 1, 1, 1, 0,
                                          &session) == ITO_LT_INVALID, "bad swarm accepted");
     for (auto bound : {0u, uint32_t(INT32_MAX), UINT32_MAX})
         verify(open(1, bound, 1) == ITO_LT_INVALID && open(1, 1, bound) == ITO_LT_INVALID,
                "unlimited rate");
     verify(session == 777, "failed admission touched output");
+    verify(ito_lt_torrent_open_swarm(8, ports, 4, 1, 1, 1, &session) == ITO_LT_OK
+           && ito_lt_torrent_close(session) == ITO_LT_OK, "plain loopback opt-in failed");
 
     ito_lt_swarm observed{};
     uint32_t constexpr max = INT32_MAX - 1;

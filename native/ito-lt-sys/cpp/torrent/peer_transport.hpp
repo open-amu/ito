@@ -18,6 +18,7 @@ class PeerTransport {
     std::vector<uint16_t> seeds_;
     int download_limit_ = 0;
     int upload_limit_ = 0;
+    loopback::Mode mode_ = loopback::Mode::metadata;
     bool trackers_ = false;
     uint64_t sent_ = 0;
     uint64_t uploading_ = 0;
@@ -26,8 +27,9 @@ class PeerTransport {
 
 public:
     explicit PeerTransport(uint16_t port) { if (port) seeds_.push_back(port); }
-    PeerTransport(std::vector<uint16_t> seeds, int down, int up)
-        : seeds_(std::move(seeds)), download_limit_(down), upload_limit_(up) {}
+    PeerTransport(std::vector<uint16_t> seeds, int down, int up,
+                  loopback::Mode mode = loopback::Mode::encrypted)
+        : seeds_(std::move(seeds)), download_limit_(down), upload_limit_(up), mode_(mode) {}
     static PeerTransport tracked()
     {
         PeerTransport mode(0);
@@ -36,7 +38,8 @@ public:
     }
     bool tracked_transfer() const { return trackers_; }
     bool loopback() const { return !seeds_.empty(); }
-    bool swarm() const { return upload_limit_ != 0; }
+    bool swarm() const { return mode_ != loopback::Mode::metadata; }
+    bool plaintext() const { return mode_ == loopback::Mode::plaintext; }
     uint64_t uploaded() const { return sent_ + uploading_; }
 
     void configure(lt::add_torrent_params& params) const
@@ -64,7 +67,7 @@ public:
         auto params = offline_settings(limit);
         params.settings.set_int(sp::allowed_fast_set_size, 0);
         params.settings.set_int(sp::alert_mask, cat::error | cat::storage | cat::status);
-        if (loopback()) loopback::configure(params.settings, swarm());
+        if (loopback()) loopback::configure(params.settings, mode_);
         disk.configure(params);
         return params;
     }
@@ -82,13 +85,13 @@ public:
         // Even test sessions start closed. Do not install a route until
         // the actual startup policy and the receive budget agree.
         network::verify_closed(backend);
-        if (loopback()) loopback::activate(backend, permitted_ports(), swarm());
+        if (loopback()) loopback::activate(backend, permitted_ports(), mode_);
     }
 
     void connect(lt::torrent_handle const& handle) const
     {
-        auto const flags = swarm() && handle.info_hashes().has_v2()
-            ? lt::pex_encryption | lt::pex_lt_v2 : lt::pex_encryption;
+        auto flags = plaintext() ? lt::pex_flags_t{} : lt::pex_encryption;
+        if (swarm() && handle.info_hashes().has_v2()) flags |= lt::pex_lt_v2;
         for (auto port : seeds_) handle.connect_peer({lt::make_address("127.0.0.1"), port}, {}, flags);
     }
 

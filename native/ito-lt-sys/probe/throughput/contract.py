@@ -1,0 +1,81 @@
+"""A short, untimed boundary fixture verifies each route and the seed's digest."""
+
+import hashlib
+import subprocess
+import sys
+import tempfile
+from contextlib import ExitStack, contextmanager
+from pathlib import Path
+
+SIZE = (1 << 24) + 17
+HASH = "5f18594a2e21a00e63ea6c3c2023f648f97664cb74ec803c1a3b3f8d1d7668d7"
+
+
+def check(condition):
+    if not condition:
+        raise ValueError("unexpected transfer result")
+
+
+def observe(process):
+    reply = process.stdout.readline(256)
+    check(reply.endswith("\n"))
+    return reply.strip().split()
+
+
+@contextmanager
+def participant(command, role, directory, *args):
+    directory.mkdir()
+    with subprocess.Popen(command(role, *args), cwd=directory, stdin=subprocess.PIPE,
+                          stdout=subprocess.PIPE, text=True) as process:
+        try:
+            yield process
+            print("retire", file=process.stdin, flush=True)
+            check(observe(process) == ["retired"])
+            print("exit", file=process.stdin, flush=True)
+            check(process.wait(timeout=10) == 0)
+        finally:
+            if process.poll() is None:
+                process.kill()
+
+
+def check_layout(executable, root, width, count):
+    def command(role, *args):
+        return [executable, "window", role, str(width), str(SIZE), *args]
+
+    metainfo = root / "sample.torrent"
+    check(subprocess.check_output(command("fixture", metainfo), text=True).strip() == HASH)
+    with ExitStack() as sources:
+        ports, topics = [], set()
+        for index in range(count):
+            directory = root / f"source{index}"
+            peer = sources.enter_context(participant(command, "source", directory, metainfo, "1"))
+            label, port, topic = observe(peer)
+            check(label == "source" and not list(directory.iterdir()))
+            ports.append(port)
+            topics.add(topic)
+        check(len(set(ports)) == count and len(topics) == 1)
+        magnet = topics.pop()
+        for role in ("bare", "ceiling", "meter", "verify"):
+            directory = root / role
+            with participant(command, role, directory, magnet, "1", *ports) as peer:
+                label, _, connected = observe(peer)
+                check(label == "ready" and int(connected) == count)
+                print("sample", file=peer.stdin, flush=True)
+                check(observe(peer) == ["sample", "0", "0", "0", str(count)])
+                print("go\ncomplete", file=peer.stdin, flush=True)
+                label, received, uploaded, _, _ = observe(peer)
+                # A raw wire meter includes duplicate endgame transfers.
+                check(label == "sample" and uploaded == "0")
+                check(int(received) >= SIZE if role == "ceiling" else int(received) == SIZE)
+            if role in ("bare", "verify"):
+                check(hashlib.sha256((directory / "sample.bin").read_bytes()).hexdigest() == HASH)
+            else:
+                check(not list(directory.iterdir()))
+    for index in range(count):
+        check(not list((root / f"source{index}").iterdir()))
+
+
+if __name__ == "__main__":
+    for width, sources in ((1 << 20, 1), (4 << 20, 4)):
+        with tempfile.TemporaryDirectory() as directory:
+            check_layout(Path(sys.argv[1]).resolve(), Path(directory), width, sources)

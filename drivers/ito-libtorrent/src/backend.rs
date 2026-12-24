@@ -35,7 +35,7 @@ struct Owner<W: ManagedWrite> {
     shutdown: Arc<shutdown::Fence>,
 }
 pub use peer::{LoopbackPeer, LoopbackSwarm};
-pub use transfer::{Observation, PieceState};
+pub use transfer::{Observation, OwnerTurns, PieceState};
 
 type Job<W> = Box<dyn FnOnce(&mut Owner<W>) + Send>;
 type Result<T> = std::result::Result<T, DriverError>;

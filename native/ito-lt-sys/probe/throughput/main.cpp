@@ -2,6 +2,7 @@
 // clocks start on the payload grant and stop on verified possession.
 #include "../fixture/network.hpp"
 #include "limits.hpp"
+#include "window.hpp"
 #include "sample.hpp"
 #include <libtorrent/add_torrent_params.hpp>
 #include <libtorrent/alert_types.hpp>
@@ -133,6 +134,7 @@ void receive(lt::session& session, lt::torrent_handle const& handle, int width, 
 
 int main(int argc, char* argv[])
 try {
+    if (argc >= 2 && std::string_view(argv[1]) == "window") return window::run(argc, argv);
     require((argc == 4 || argc == 5) && std::filesystem::is_empty("."));
     std::string_view role{argv[1]};
     bool const seed = role == "source";

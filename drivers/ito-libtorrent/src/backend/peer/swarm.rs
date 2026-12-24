@@ -17,7 +17,7 @@ use std::num::NonZeroU16;
 
 const MAX_PEERS: usize = 8;
 
-/// A one-registration permit for encrypted TCP on 127.0.0.1. Inbound
+/// A one-registration permit for TCP (encrypted by default) on 127.0.0.1. Inbound
 /// listeners bind an ephemeral local port. Neither direction can discover
 /// public peers. Closing the driver releases the listener and all connections.
 ///
@@ -33,6 +33,7 @@ const MAX_PEERS: usize = 8;
 pub struct LoopbackSwarm {
     ports: Vec<NonZeroU16>,
     topic: Option<[u8; 20]>,
+    plaintext: bool,
     download_limit: u32,
     upload_limit: u32,
 }
@@ -59,8 +60,19 @@ impl LoopbackSwarm {
         Ok(Self {
             ports: accepted,
             topic: None,
+            plaintext: false,
             download_limit,
             upload_limit,
+        })
+    }
+
+    /// Explicitly permit plaintext on the isolated loopback transport for
+    /// comparison with a plaintext reference client. The seed allowlist
+    /// and rate limits are identical to [Self::new]. No I/O occurs here.
+    pub fn plaintext(ports: &[u16], download_limit: u32, upload_limit: u32) -> Result<Self> {
+        Ok(Self {
+            plaintext: true,
+            ..Self::new(ports, download_limit, upload_limit)?
         })
     }
 
@@ -114,7 +126,7 @@ impl LoopbackSwarm {
 }
 
 impl<W: ManagedWrite> Libtorrent<W> {
-    /// Reserve a loopback-only encrypted session. Discovery, download and
+    /// Reserve a loopback-only session. Discovery, download and
     /// upload have separate grants. The URI may specify hashes only.
     pub fn from_swarm(
         session: Session,
@@ -126,7 +138,12 @@ impl<W: ManagedWrite> Libtorrent<W> {
         queue_limit: usize,
     ) -> Result<Self> {
         swarm.check_topic(&magnet)?;
-        let slot = TorrentSlot::reserve_swarm(
+        let reserve = if swarm.plaintext {
+            TorrentSlot::reserve_plaintext_swarm
+        } else {
+            TorrentSlot::reserve_swarm
+        };
+        let slot = reserve(
             queue_limit,
             &swarm.ports,
             swarm.download_limit,

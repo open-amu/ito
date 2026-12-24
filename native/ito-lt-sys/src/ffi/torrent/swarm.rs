@@ -21,6 +21,8 @@ struct Swarm {
     upload_fault: u32,
     download_limit: u32,
     upload_limit: u32,
+    plaintext_peers: u32,
+    accepted_bytes: u64,
 }
 
 // SAFETY: Signatures and layout match ito_lt.h. No exceptions cross the ABI.
@@ -31,6 +33,7 @@ unsafe extern "C" {
         count: u32,
         download_limit: u32,
         upload_limit: u32,
+        plaintext: u32,
         session: *mut u64,
     ) -> u32;
     fn ito_lt_torrent_swarm(session: u64, observation: *mut Swarm) -> u32;
@@ -43,6 +46,7 @@ impl Torrent {
         ports: &[NonZeroU16],
         download_limit: u32,
         upload_limit: u32,
+        plaintext: bool,
     ) -> Result<Self, NativeError> {
         check_abi()?;
         let queue = limit(queue, MAX_QUEUE)?;
@@ -61,6 +65,7 @@ impl Torrent {
                 count,
                 download_limit,
                 upload_limit,
+                u32::from(plaintext),
                 &mut handle,
             )
         })?;
@@ -83,7 +88,12 @@ impl Torrent {
 }
 
 fn decode(raw: Swarm) -> Result<SwarmStatus, NativeError> {
-    if raw.incoming_peers > raw.encrypted_peers
+    let connected = raw
+        .encrypted_peers
+        .checked_add(raw.plaintext_peers)
+        .ok_or(NativeError::Protocol)?;
+    if raw.incoming_peers > connected
+        || (raw.encrypted_peers > 0 && raw.plaintext_peers > 0)
         || raw.upload_pending > 32
         || !(1..i32::MAX as u32).contains(&raw.download_limit)
         || !(1..i32::MAX as u32).contains(&raw.upload_limit)
@@ -96,6 +106,8 @@ fn decode(raw: Swarm) -> Result<SwarmStatus, NativeError> {
         listen_port: u16::try_from(raw.listen_port).map_err(|_| NativeError::Protocol)?,
         encrypted_peers: raw.encrypted_peers,
         incoming_peers: raw.incoming_peers,
+        plaintext_peers: raw.plaintext_peers,
+        accepted_bytes: raw.accepted_bytes,
         upload_enabled: flag(raw.upload_enabled)?,
         eligible: flag(raw.eligible)?,
         uploaded_bytes: raw.uploaded_bytes,

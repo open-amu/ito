@@ -184,18 +184,21 @@ extern "C" uint32_t ito_lt_torrent_post_stats(uint64_t session) noexcept
 }
 
 extern "C" uint32_t ito_lt_torrent_open_swarm(uint32_t queue_limit, uint16_t const* ports,
-    uint32_t count, uint32_t download_limit, uint32_t upload_limit, uint64_t* session) noexcept
+    uint32_t count, uint32_t download_limit, uint32_t upload_limit, uint32_t plaintext,
+    uint64_t* session) noexcept
 try {
     if (!queue_limit || queue_limit > ITO_LT_MAX_QUEUE || !count || count > ITO_LT_MAX_SEEDS
         || !disjoint(session, ports, count) || !download_limit || download_limit >= INT32_MAX
-        || !upload_limit || upload_limit >= INT32_MAX) return ITO_LT_INVALID;
+        || !upload_limit || upload_limit >= INT32_MAX || plaintext > 1) return ITO_LT_INVALID;
     std::vector<uint16_t> seeds(ports, ports + count);
     std::sort(seeds.begin(), seeds.end());
     if (!seeds.front() || std::adjacent_find(seeds.begin(), seeds.end()) != seeds.end())
         return ITO_LT_INVALID;
     if (!ito_lt_library_version()) return ITO_LT_FAILED;
     return torrents().open(queue_limit, *session, ito::native::torrent::PeerTransport(
-        std::move(seeds), static_cast<int>(download_limit), static_cast<int>(upload_limit)));
+        std::move(seeds), static_cast<int>(download_limit), static_cast<int>(upload_limit),
+        plaintext ? ito::native::torrent::loopback::Mode::plaintext
+                  : ito::native::torrent::loopback::Mode::encrypted));
 } catch (...) {
     return ITO_LT_FAILED;
 }

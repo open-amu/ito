@@ -12,7 +12,7 @@ pub use backend::mapping;
 #[cfg(feature = "native")]
 pub use backend::{
     DiscoveryConfig, DriverError, Libtorrent, ListenerConfig, LoopbackPeer, LoopbackSwarm,
-    Observation, PieceState,
+    Observation, OwnerTurns, PieceState,
 };
 #[cfg(feature = "native")]
 pub use ito_lt_sys::{DiskStats, SwarmStatus};

@@ -38,6 +38,11 @@ pub(super) struct Trial {
 
 impl Trial {
     pub(super) fn open(host: Host, port: u16, magnet: String, download: u32, upload: u32) -> Self {
+        let swarm = LoopbackSwarm::new(&[port], download, upload).expect("host limit");
+        Self::with_swarm(host, magnet, swarm)
+    }
+
+    pub(super) fn with_swarm(host: Host, magnet: String, swarm: LoopbackSwarm) -> Self {
         let path = std::env::current_dir().expect("workspace");
         assert!(path.read_dir().expect("private directory").next().is_none());
         let root = Root::register(&path, host.history.profile).expect("register");
@@ -65,7 +70,7 @@ impl Trial {
             task.download(),
             ManifestId::new(71).expect("manifest"),
             magnet,
-            LoopbackSwarm::new(&[port], download, upload).expect("host limit"),
+            swarm,
             256,
         )
         .expect("prepare");
@@ -103,6 +108,10 @@ impl Trial {
     }
 
     pub(super) fn select(&self, width: u32) -> Task {
+        self.select_bytes(width, LENGTH)
+    }
+
+    pub(super) fn select_bytes(&self, width: u32, bytes: u64) -> Task {
         let layout = poll("metadata", || {
             let sample = match self.driver.pump(self.binding) {
                 Err(DriverError::Pending) => return None,
@@ -112,7 +121,7 @@ impl Trial {
             assert!(!sample.transferring);
             (sample.checked && sample.idle).then_some(sample.manifest)
         });
-        assert_eq!((layout.slot_count(), layout.total_bytes()), (1, LENGTH));
+        assert_eq!((layout.slot_count(), layout.total_bytes()), (1, bytes));
         assert_eq!(layout.piece_length(), u64::from(width));
         let choice = Selection::new(
             &layout,

@@ -5,9 +5,10 @@ use core::mem::{offset_of, size_of};
 
 #[test]
 fn swarm_layout_follows_the_public_c_record() {
-    assert_eq!(size_of::<Swarm>(), 56);
+    assert_eq!(size_of::<Swarm>(), 64);
     assert_eq!(offset_of!(Swarm, eligible), 32);
     assert_eq!(offset_of!(Swarm, upload_limit), 48);
+    assert_eq!(offset_of!(Swarm, accepted_bytes), 56);
 }
 
 #[test]
@@ -25,7 +26,22 @@ fn impossible_or_unbounded_observations_are_protocol_errors() {
     };
     let status = decode(accepted()).expect("valid bounded observation");
     assert!(status.eligible && status.upload_enabled);
+    let plaintext = Swarm {
+        plaintext_peers: 1,
+        encrypted_peers: 0,
+        accepted_bytes: 37,
+        ..accepted()
+    };
+    assert_eq!(decode(plaintext).expect("plain swarm").accepted_bytes, 37);
     for invalid in [
+        Swarm {
+            plaintext_peers: 1,
+            ..accepted()
+        },
+        Swarm {
+            plaintext_peers: u32::MAX,
+            ..accepted()
+        },
         Swarm {
             incoming_peers: 2,
             ..accepted()

@@ -11,7 +11,7 @@ extern "C" {
 #endif
 
 /* Compare the linked bridge with this header before any other entry point. */
-enum { ITO_LT_ABI_VERSION = 16 };
+enum { ITO_LT_ABI_VERSION = 17 };
 uint32_t ito_lt_abi_version(void) ITO_LT_NOEXCEPT;
 
 /* The linked libtorrent version in MMmmtt form, or zero on inconsistency. */
@@ -197,7 +197,8 @@ uint32_t ito_lt_torrent_open_loopback(uint32_t queue_limit, uint32_t port,
                                       uint64_t* session) ITO_LT_NOEXCEPT;
 /* A controlled swarm is exclusively IPv4 loopback. Grant 1..8 distinct
  * seed ports and nonzero per-torrent limits in bytes per second. Neither
- * tracker URLs nor incoming connections confer upload authorization. */
+ * tracker URLs nor incoming connections confer upload authorization.
+ * Encrypted by default. plaintext=1 explicitly opts into local measurements. */
 enum { ITO_LT_MAX_SEEDS = 8, ITO_LT_UPLOAD_JOBS = 32 };
 typedef struct ito_lt_swarm {
     uint64_t uploaded_bytes;
@@ -211,9 +212,11 @@ typedef struct ito_lt_swarm {
     uint32_t upload_fault;
     uint32_t download_limit;
     uint32_t upload_limit;
+    uint32_t plaintext_peers;
+    uint64_t accepted_bytes;
 } ito_lt_swarm;
 uint32_t ito_lt_torrent_open_swarm(uint32_t queue_limit, uint16_t const* ports, uint32_t count,
-    uint32_t download_limit, uint32_t upload_limit, uint64_t* session) ITO_LT_NOEXCEPT;
+    uint32_t download_limit, uint32_t upload_limit, uint32_t plaintext, uint64_t* session) ITO_LT_NOEXCEPT;
 uint32_t ito_lt_torrent_swarm(uint64_t session, ito_lt_swarm* observation) ITO_LT_NOEXCEPT;
 uint32_t ito_lt_torrent_set_upload(uint64_t session, uint32_t enabled) ITO_LT_NOEXCEPT;
 uint32_t ito_lt_torrent_load_magnet(uint64_t session, uint8_t const* magnet,

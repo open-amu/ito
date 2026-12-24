@@ -10,9 +10,14 @@ use core::num::NonZeroU16;
 pub struct SwarmStatus {
     /// Local TCP port. Zero until the listener is ready.
     pub listen_port: u16,
-    /// Connected peers reporting encrypted payload after the handshake.
+    /// Peers reporting RC4 or an encrypted handshake.
     pub encrypted_peers: u32,
-    /// Subset of encrypted peers that initiated the connection.
+    /// Connected peers without encryption after completing the handshake.
+    pub plaintext_peers: u32,
+    /// Possession bitmap weighted by piece size, excluding suspect pieces.
+    /// This measurement does not authorize reads or imply persistence.
+    pub accepted_bytes: u64,
+    /// Subset of connected peers that initiated the connection.
     pub incoming_peers: u32,
     /// Current authorization for verified, selected pieces.
     pub upload_enabled: bool,
@@ -55,7 +60,20 @@ impl TorrentSlot {
         download_limit: u32,
         upload_limit: u32,
     ) -> Result<Self, NativeError> {
-        Torrent::open_swarm(queue_limit, ports, download_limit, upload_limit)
+        Torrent::open_swarm(queue_limit, ports, download_limit, upload_limit, false)
+            .map(|torrent| Self(Some(torrent)))
+    }
+
+    /// Use plaintext TCP on the same isolated loopback route as
+    /// [Self::reserve_swarm]. Only for explicitly authorized local comparisons.
+    /// Close or drop the slot to cancel and release the listener.
+    pub fn reserve_plaintext_swarm(
+        queue_limit: usize,
+        ports: &[NonZeroU16],
+        download_limit: u32,
+        upload_limit: u32,
+    ) -> Result<Self, NativeError> {
+        Torrent::open_swarm(queue_limit, ports, download_limit, upload_limit, true)
             .map(|torrent| Self(Some(torrent)))
     }
 }

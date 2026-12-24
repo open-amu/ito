@@ -8,11 +8,14 @@
 namespace ito::native::torrent::loopback {
 using sp = lt::settings_pack;
 
-inline void configure(sp& settings, bool swarm)
+enum class Mode { metadata, encrypted, plaintext };
+
+inline void configure(sp& settings, Mode mode)
 {
     ReceiveLimits::apply(settings);
     // Metadata peers are never allowed to expand the allowlist.
-    auto const policy = swarm ? sp::pe_forced : sp::pe_disabled;
+    bool const swarm = mode != Mode::metadata;
+    auto const policy = mode == Mode::encrypted ? sp::pe_forced : sp::pe_disabled;
     settings.set_int(sp::in_enc_policy, policy);
     settings.set_int(sp::out_enc_policy, policy);
     if (swarm) {
@@ -30,9 +33,10 @@ inline void configure(sp& settings, bool swarm)
     settings.set_int(sp::min_reconnect_time, 1);
 }
 
-inline bool limits(sp const& actual, bool swarm)
+inline bool limits(sp const& actual, Mode mode)
 {
-    auto const policy = swarm ? sp::pe_forced : sp::pe_disabled;
+    bool const swarm = mode != Mode::metadata;
+    auto const policy = mode == Mode::encrypted ? sp::pe_forced : sp::pe_disabled;
     return ReceiveLimits::matches(actual) && !actual.get_int(sp::allowed_fast_set_size)
         && actual.get_int(sp::in_enc_policy) == policy
         && actual.get_int(sp::out_enc_policy) == policy
@@ -44,9 +48,10 @@ inline bool limits(sp const& actual, bool swarm)
             && actual.get_int(sp::send_buffer_low_watermark) == ITO_LT_BLOCK));
 }
 
-inline void activate(lt::session& backend, lt::port_filter const& ports, bool swarm)
+inline void activate(lt::session& backend, lt::port_filter const& ports, Mode mode)
 {
-    if (!limits(backend.get_settings(), swarm)) throw std::runtime_error("unverified peer limits");
+    bool const swarm = mode != Mode::metadata;
+    if (!limits(backend.get_settings(), mode)) throw std::runtime_error("unverified peer limits");
 
     // Apply the ordinary connection factor even on loopback.
     lt::ip_filter classes;
@@ -71,7 +76,7 @@ inline void activate(lt::session& backend, lt::port_filter const& ports, bool sw
     backend.apply_settings(std::move(route));
     auto const port = backend.listen_port();
     auto const actual = backend.get_settings();
-    if (!network::isolated(actual) || !limits(actual, swarm)
+    if (!network::isolated(actual) || !limits(actual, mode)
         || actual.get_bool(sp::enable_incoming_tcp) != swarm
         || !actual.get_bool(sp::enable_outgoing_tcp)
         || actual.get_str(sp::listen_interfaces) != listener

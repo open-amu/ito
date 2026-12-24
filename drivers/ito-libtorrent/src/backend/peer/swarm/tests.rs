@@ -81,3 +81,16 @@ fn only_complete_bounded_compact_loopback_responses_reach_the_port_filter() {
         assert!(response(bytes).is_err());
     }
 }
+
+#[test]
+fn only_explicit_local_measurement_permissions_use_plaintext() {
+    assert!(!LoopbackSwarm::new(&[1], 1, 1).expect("encrypted").plaintext);
+    assert!(
+        LoopbackSwarm::plaintext(&[1], 1, 1)
+            .expect("plain")
+            .plaintext
+    );
+    assert!(LoopbackSwarm::plaintext(&[1, 1], 1, 1).is_err());
+    assert!(LoopbackSwarm::plaintext(&[1], 0, 1).is_err());
+    assert!(LoopbackSwarm::plaintext(&[1], 1, 0).is_err());
+}

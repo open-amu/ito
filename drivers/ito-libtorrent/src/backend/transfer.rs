@@ -15,6 +15,7 @@ pub use ingest::PieceState;
 pub use observation::Observation;
 pub(super) use retirement::{Retirement, Sealed};
 pub(super) use selection::{Change, Step};
+pub use statistics::OwnerTurns;
 
 use super::{DriverError, Libtorrent, Result, failure};
 use crate::disk::ManagedDisk;
@@ -24,6 +25,7 @@ use ito_ports::files::ManagedWrite;
 
 pub(super) struct Live<W: ManagedWrite> {
     native: TorrentSession,
+    turns: Option<Box<statistics::Accumulator>>,
     disk: ManagedDisk<W>,
     layout: FileManifest,
     installed: Option<Selection>,
@@ -42,6 +44,7 @@ impl<W: ManagedWrite> Live<W> {
     pub(super) fn new(native: TorrentSession, disk: ManagedDisk<W>, layout: FileManifest) -> Self {
         Self {
             native,
+            turns: None,
             lifetimes: disk.base_count(),
             disk,
             layout,
@@ -100,7 +103,8 @@ impl<W: ManagedWrite> Live<W> {
     // a chance to run. Back off only if the native side produced no work.
     fn service_page(&mut self) -> Result<(TorrentLayout, bool)> {
         self.advance_listener()?;
-        let mut progress = false;
+        let started = self.turns.as_ref().map(|_| std::time::Instant::now());
+        let mut batch = 0;
         let width = self.layout.piece_length();
         let total = self.layout.total_bytes();
         let disk = &mut self.disk;
@@ -130,7 +134,7 @@ impl<W: ManagedWrite> Live<W> {
             if !peer_read {
                 result.map_err(DriverError::Storage)?;
             }
-            progress = true;
+            batch += 1;
         }
         let snapshot = self.observe()?;
         if snapshot.transferring
@@ -140,7 +144,10 @@ impl<W: ManagedWrite> Live<W> {
         {
             self.discover()?;
         }
-        Ok((snapshot, progress))
+        if let (Some(turns), Some(started)) = (&mut self.turns, started) {
+            turns.observe(started, std::time::Instant::now(), batch);
+        }
+        Ok((snapshot, batch > 0))
     }
 
     fn observe(&mut self) -> Result<TorrentLayout> {

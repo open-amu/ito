@@ -51,17 +51,23 @@ uint32_t Owner::swarm(ito_lt_swarm& observation)
     // Fence queued sends as soon as the disk has invalidated its grant.
     if (disk_.upload().status().suspect >= 0) revoke();
     auto const& handle = source_.handle();
-    auto const status = handle.status(lt::torrent_handle::query_pieces);
+    auto status = handle.status(lt::torrent_handle::query_pieces);
     if (!network_.observe(status)) return ITO_LT_FAILED;
     std::vector<lt::peer_info> peers;
     handle.get_peer_info(peers);
     uint32_t encrypted = 0;
     uint32_t incoming = 0;
+    uint32_t plaintext = 0;
     for (auto const& peer : peers) {
-        if (!(peer.flags & lt::peer_info::rc4_encrypted)) continue;
-        ++encrypted;
+        using info = lt::peer_info;
+        if (peer.flags & (info::connecting | info::handshake)) continue;
+        if (peer.flags & (info::rc4_encrypted | info::plaintext_encrypted)) ++encrypted;
+        else ++plaintext;
         if (!(peer.flags & lt::peer_info::local_connection)) ++incoming;
     }
+    // Count only completed handshakes. A plain transport has neither RC4
+    // payloads nor the obfuscated handshake of plaintext_encrypted.
+    if (network_.swarm() && (network_.plaintext() ? encrypted : plaintext)) return ITO_LT_FAILED;
     auto const limits = backend_->get_peer_class(lt::session::global_peer_class_id);
     int const down = network_.tracked_transfer() ? limits.download_limit : handle.download_limit();
     int const up = network_.tracked_transfer() ? limits.upload_limit : handle.upload_limit();
@@ -76,9 +82,17 @@ uint32_t Owner::swarm(ito_lt_swarm& observation)
             break;
         }
     }
+    uint64_t accepted = 0;
+    if (source_.known() && status.pieces.size() == source_.metadata().num_pieces()) {
+        auto const& metadata = source_.metadata();
+        observations_.health().filter(status.pieces);
+        auto const last = metadata.last_piece();
+        accepted = static_cast<uint64_t>(status.pieces.count()) * metadata.piece_length();
+        if (status.pieces[last]) accepted -= metadata.piece_length() - metadata.piece_size(last);
+    }
     observation = {network_.uploaded(), grant.rejected, backend_->listen_port(), encrypted,
                    incoming, grant.enabled, eligible, grant.pending, grant.suspect >= 0,
-                   static_cast<uint32_t>(down), static_cast<uint32_t>(up)};
+                   static_cast<uint32_t>(down), static_cast<uint32_t>(up), plaintext, accepted};
     return ITO_LT_OK;
 }
 }

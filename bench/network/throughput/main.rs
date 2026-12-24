@@ -1,9 +1,10 @@
-//! One real encrypted writer per process. The supervisor owns the private
+//! One explicitly authorized loopback writer per process. The supervisor owns the private
 //! directory, the deadlines on both pipes and the final byte comparison.
 
 #[path = "../session.rs"]
 mod session;
 mod transfer;
+mod window;
 
 use ito_contracts::Database;
 use session::{LENGTH, MIB, Trial, poll};
@@ -12,7 +13,11 @@ const RATE: u32 = 512 * MIB;
 
 fn main() {
     let mut args = std::env::args().skip(1);
-    let width: u32 = args.next().expect("piece").parse().expect("piece size");
+    let first = args.next().expect("mode or piece length");
+    if first == "window" {
+        return window::run(args);
+    }
+    let width: u32 = first.parse().expect("piece size");
     assert!([MIB, MIB * 4].contains(&width));
     let port = args.next().expect("source").parse().expect("port");
     let magnet = args.next().expect("magnet");
