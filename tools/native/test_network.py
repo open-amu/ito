@@ -69,7 +69,7 @@ class NetworkTests(unittest.TestCase):
 
     def test_mixed_builds_the_contention_host_and_the_throughput_peer_once(self):
         for workload in ("duplex", "playback"):
-            for service in ("owner", "pump"):
+            for service in ("owner", "pump", "wait"):
                 with (self.subTest(workload=workload, service=service),
                       patch.object(sys, "argv", ["network", "mixed", workload, service]),
                       patch.object(network, "build_benchmark") as build,

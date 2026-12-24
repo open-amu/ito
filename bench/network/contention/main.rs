@@ -32,6 +32,7 @@ struct Plan {
     duplex: bool,
     playback: bool,
     controls: bool,
+    waiting: bool,
 }
 
 impl Plan {
@@ -44,11 +45,12 @@ impl Plan {
             "download" | "duplex" | "playback" | "control"
         ));
         assert!([MIB, MIB * 4].contains(&width) && (1..=660).contains(&seconds));
-        let (length, rate) = match args.next().as_deref() {
+        let profile = args.next();
+        let (length, rate) = match profile.as_deref() {
             Some("full") => (64 << 30, 512 * MIB),
             Some("smoke") if seconds == 5 => (256 << 20, 16 * MIB),
             // Spread piece choices over a wide file without transferring it all.
-            Some("mixed") if seconds == 4 && width == MIB => {
+            Some("mixed" | "mixed-wait") if seconds == 4 && width == MIB => {
                 assert!(matches!(mode.as_str(), "duplex" | "playback"));
                 (1 << 30, 16 * MIB)
             }
@@ -62,6 +64,7 @@ impl Plan {
             duplex: mode != "download",
             playback: mode == "playback" || mode == "control",
             controls: mode == "control",
+            waiting: profile.as_deref() == Some("mixed-wait"),
         }
     }
 }
@@ -116,9 +119,9 @@ fn main() {
     // The initial sample enables owner accounting before any transfer.
     assert_eq!(command(), "snapshot");
     window::snapshot(&trial);
-    let pump = match command().as_str() {
-        "go" => true,
-        "hold" => false,
+    let pump = match (command().as_str(), plan.waiting) {
+        ("go", false) | ("wait", true) => true,
+        ("hold", false) => false,
         _ => panic!("unknown service mode"),
     };
     trial.driver.start_transfer(&task).expect("transfer");

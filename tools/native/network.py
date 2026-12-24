@@ -73,7 +73,7 @@ def check() -> None:
     mixed = probes.add_parser("mixed", allow_abbrev=False,
                               help="Measure simultaneous download and upload with a short write window")
     mixed.add_argument("workload", choices=("duplex", "playback"))
-    mixed.add_argument("service", choices=("owner", "pump"))
+    mixed.add_argument("service", choices=("owner", "pump", "wait"))
     disk = probes.add_parser("contention", allow_abbrev=False)
     experiment = disk.add_mutually_exclusive_group()
     experiment.add_argument("--upload-hits", action="store_true",

@@ -68,8 +68,10 @@ def run(workload, service):
     # The source generates bytes in memory. Neither the logical length nor
     # the nominal rate times duration measures actual device writes.
     meter = rusage.Meter() if sys.platform == "darwin" else None
-    record = transfer(Path(os.environ["ITO_LT_BENCH"]), workload, service == "pump",
-                      profile="mixed", seconds=SECONDS, piece_bytes=MIB, length=GIB,
+    check(service in ("owner", "pump", "wait"))
+    profile = "mixed-wait" if service == "wait" else "mixed"
+    record = transfer(Path(os.environ["ITO_LT_BENCH"]), workload, service != "owner",
+                      profile=profile, seconds=SECONDS, piece_bytes=MIB, length=GIB,
                       rate=RATE, checkpoint=meter.observe if meter else None,
                       reap=meter.reap if meter else None)
     record.update(diagnostic_only=True, workload=workload, host=service)
@@ -89,7 +91,7 @@ def run(workload, service):
 if __name__ == "__main__":
     parser = argparse.ArgumentParser(description=__doc__, allow_abbrev=False)
     parser.add_argument("workload", choices=("duplex", "playback"))
-    parser.add_argument("service", choices=("owner", "pump"))
+    parser.add_argument("service", choices=("owner", "pump", "wait"))
     args = parser.parse_args()
     try:
         run(args.workload, args.service)
