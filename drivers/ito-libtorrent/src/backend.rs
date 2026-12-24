@@ -37,7 +37,7 @@ struct Owner<W: ManagedWrite> {
     disk: Arc<signal::DiskSignal>,
 }
 pub use peer::{LoopbackPeer, LoopbackSwarm};
-pub use transfer::{Observation, OwnerTurns, PieceState, TransferSnapshot};
+pub use transfer::{Observation, OwnerTurns, PieceState, TransferSnapshot, TransferWaiter};
 
 type Job<W> = Box<dyn FnOnce(&mut Owner<W>) + Send>;
 type Result<T> = std::result::Result<T, DriverError>;
@@ -51,7 +51,8 @@ use error::failure;
 /// waiting for alerts. At most one granted command waits for readiness.
 /// The owner services disk requests as the native worker publishes them.
 /// The host pumps to observe transfers, advance discovery and inspect
-/// pending actions, not to move payload. Closing cancels
+/// pending actions. [TransferWaiter] can pace these observations without
+/// blocking the owner or moving payload. Closing cancels
 /// any unsent command, drops its pins and retires one of eight slots.
 /// Close explicitly to observe flush errors. Drop joins as a fallback.
 /// A closed instance epoch must never be reused.

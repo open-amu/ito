@@ -114,11 +114,18 @@ fn a_failed_native_disk_can_still_settle_without_retrying_a_grant() {
         .store
         .manifest(t.host.history, task.execution().task)
         .expect("base");
+    let mut host = t.driver.transfer_waiter(t.binding).expect("host");
+    assert!(t.driver.pump(t.binding).expect("initial").idle);
     let alias = t.dir.path().join("unexpected-link");
     fs::hard_link(t.dir.path().join(group.name()).join("edge"), &alias).expect("invalidate pin");
     t.driver
         .submit_piece(&task, 0, pieces::first())
         .expect("submit");
+    wait(|| {
+        host.wait(std::time::Duration::MAX)
+            .expect("live")
+            .then_some(())
+    });
     let failure = wait(|| t.driver.pump(t.binding).err());
     assert!(matches!(
         failure,

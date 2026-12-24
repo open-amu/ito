@@ -5,6 +5,8 @@
 mod playback;
 #[path = "transfer/reselection.rs"]
 mod reselection;
+#[path = "transfer/waiter.rs"]
+mod waiter;
 
 use super::{
     DriverError, LoopbackPeer, Observation, Selection, Task, Trial,

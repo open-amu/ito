@@ -19,6 +19,7 @@ impl<W: ManagedWrite> Libtorrent<W> {
             }
             if !transferring {
                 live.native.start_transfer()?;
+                live.progress.notify();
             }
             Ok(())
         })

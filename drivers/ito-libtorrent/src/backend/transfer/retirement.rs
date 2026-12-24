@@ -31,6 +31,7 @@ impl Sealed {
 
 impl<W: ManagedWrite> Live<W> {
     pub(in crate::backend) fn retire(mut self) -> Retirement {
+        self.progress.close();
         let stopped = self.discovery.stop();
         let cleanup = self.ingress.retire();
         let joined = self.native.close().map_err(DriverError::from);
