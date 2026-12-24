@@ -2,7 +2,7 @@
 
 import re
 
-from bench.baseline.manifest import CONFIG
+from bench.baseline.manifest import CONFIG, LINUX_CONFIG
 
 HASH = r"[a-f0-9]{64}"
 
@@ -31,10 +31,15 @@ def device(data):
 
 
 def inventory(build):
+    linux = build["tools"].keys() == {"rustc", "cargo", "gcc", "cmake", "iproute2"}
+    if linux:
+        if build["programs"].keys() != {"probe_throughput", "network_throughput", "libtorrent_peer"}:
+            raise ValueError("unexpected WAN suite")
+    elif build["tools"].keys() != {"rustc", "cargo", "clang", "cmake", "xcode"}:
+        raise ValueError("unexpected toolchain")
     if (build["profile"] != "release" or build["features"] != ["native"]
-            or build["cmake"].keys() != CONFIG
-            or build["native_licenses"].keys() != {"boost", "libtorrent", "try_signal"}
-            or build["tools"].keys() != {"rustc", "cargo", "clang", "cmake", "xcode"}):
+            or build["cmake"].keys() != (LINUX_CONFIG if linux else CONFIG)
+            or build["native_licenses"].keys() != {"boost", "libtorrent", "try_signal"}):
         raise ValueError("unexpected build settings")
     for value in build["cmake"].values():
         match(r"[- \w.+;]*", value)
@@ -53,7 +58,8 @@ def inventory(build):
         match(r"[\w.+-]+", item["version"])
         match(r"[\w \-+()./]+", item["license"])
     for name, program in build["programs"].items():
-        match(r"(network|probe)_[a-z_]+", name)
+        if not linux:
+            match(r"(network|probe)_[a-z_]+", name)
         if (program.keys() != {"libraries", "provenance", "sha256"} or
                 program["provenance"] is not True or not program["libraries"]):
             raise ValueError("unverified program")

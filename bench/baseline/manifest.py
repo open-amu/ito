@@ -27,12 +27,15 @@ def digest(path):
     return checksum.hexdigest()
 
 
-def settings(cache):
+LINUX_CONFIG = CONFIG - {"CMAKE_OSX_ARCHITECTURES", "CMAKE_OSX_DEPLOYMENT_TARGET"}
+
+
+def settings(cache, *, required=CONFIG):
     """Do not copy CMake paths, arbitrary definitions or environment settings."""
     options = {}
     for line in cache.splitlines():
         key, _, entry = line.partition(":")
-        if key not in CONFIG:
+        if key not in required:
             continue
         kind, _, value = entry.partition("=")
         if kind not in ("BOOL", "STRING") or not re.fullmatch(r"[- \w.+;]*", value, re.ASCII):
@@ -40,7 +43,7 @@ def settings(cache):
         if key in options:
             raise ValueError("ambiguous cmake option")
         options[key] = value
-    if options.keys() != CONFIG or options["CMAKE_BUILD_TYPE"] != "Release":
+    if options.keys() != required or options["CMAKE_BUILD_TYPE"] != "Release":
         raise ValueError("missing release settings")
     return options
 

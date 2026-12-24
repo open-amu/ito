@@ -7,6 +7,7 @@ import subprocess
 import sys
 
 from bench.baseline import budget, coordinator, files, groups, preflight, rounds, series
+from bench.network.wan import run as wan
 
 ROOT = Path(__file__).resolve().parents[2]
 
@@ -14,6 +15,7 @@ ROOT = Path(__file__).resolve().parents[2]
 def parser():
     top = argparse.ArgumentParser(description=__doc__, allow_abbrev=False)
     commands = top.add_subparsers(required=True, dest="command")
+    wan.add_parser(commands)
     volumes = commands.add_parser("files", allow_abbrev=False)
     volumes.add_argument("--images-only", action="store_true",
                          help="only check registration in disposable local images")
@@ -62,6 +64,8 @@ def main():
             sys.exit("FAIL: " + ", ".join(failed))
         print("PASS: calibration gates")
         return
+    if args.command == "wan":
+        return wan.execute(args)
     if args.command == "files":
         files.run(ROOT, images_only=args.images_only)
         return
