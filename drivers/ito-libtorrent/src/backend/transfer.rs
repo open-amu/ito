@@ -15,7 +15,7 @@ pub use ingest::PieceState;
 pub use observation::Observation;
 pub(super) use retirement::{Retirement, Sealed};
 pub(super) use selection::{Change, Step};
-pub use statistics::OwnerTurns;
+pub use statistics::{OwnerTurns, TransferSnapshot};
 
 use super::{DriverError, Libtorrent, Result, failure};
 use crate::disk::ManagedDisk;

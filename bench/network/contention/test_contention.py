@@ -6,7 +6,6 @@ import tempfile
 import unittest
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[3]))
-from bench.baseline.rounds import TrialFailure
 from bench.network.contention.arrivals import collect, distribution
 from bench.network.contention.check import FIELDS, assess, execute
 
@@ -45,11 +44,9 @@ class Readback(unittest.TestCase):
         values["timeline"][1]["sample_ns"] = 1
         self.assertTrue(assess(values, "control")["sampling_ok"])
         values["timeline"][1]["sample_ns"] = 2
-        with self.assertRaisesRegex(TrialFailure, "^sampling$"):
-            assess(values, "control")
-        smoke = assess(values, "control", smoke=True)
-        self.assertFalse(smoke["sampling_ok"])
-        self.assertFalse(smoke["valid"])
+        observed = assess(values, "control")
+        self.assertFalse(observed["sampling_ok"])
+        self.assertFalse(observed["valid"])
 
     def test_unoffered_modes_may_not_upload(self):
         with self.assertRaises(ValueError):

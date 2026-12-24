@@ -8,17 +8,17 @@ import time
 from typing import Optional
 
 from bench.baseline import rusage
-from bench.baseline.rounds import TrialFailure
 from bench.network.throughput.channel import counters, participant
 from bench.network.throughput.fixtures import GIB, MIB, check, prepare_fixture
 from bench.network.throughput.timeline import SECOND, Timeline
 from bench.network.throughput.window import FIELDS as WINDOW_FIELDS
-from . import arrivals
+from . import arrivals, snapshot
 
 MODES = ("download", "duplex", "playback", "control")
 FIELDS = WINDOW_FIELDS | arrivals.FIELDS | frozenset({
     "mode", "pump", "smoke", "seconds", "warmup", "owner_busy_ns", "window_ns", "rate_bytes", "duplex", "playback", "controls",
-    "meter_bytes", "host_turns", "stop_ns", "download_progress", "upload_progress",
+    "sampling_protocol", "meter_bytes", "meter_sample_ns", "host_turns", "stop_ns",
+    "download_progress", "upload_progress",
     "playback_progress", "control_progress", "valid", "sampling_ok", "owner_progress",
 })
 
@@ -27,7 +27,7 @@ def drain(child, role):
     rusage.wait(child)
 
 
-def drive(stack, peer, meter, seconds, pump, checkpoint):
+def drive(stack, peer, readback, meter, seconds, pump, checkpoint):
     """Include the sink handshake in the warmup. Never slow the independent offer clocks."""
     serving = None
 
@@ -38,9 +38,11 @@ def drive(stack, peer, meter, seconds, pump, checkpoint):
         previous = timeline.samples[-2]["meter_bytes"] if len(timeline.samples) > 1 else 0
         check(previous <= received)
         timeline.samples[-1]["meter_bytes"] = received
-        timeline.samples[-1]["sample_ns"] += time.monotonic_ns() - begin
+        meter_ns = time.monotonic_ns() - begin
+        timeline.samples[-1]["meter_sample_ns"] = meter_ns
+        timeline.samples[-1]["sample_ns"] += meter_ns
 
-    timeline = Timeline(peer, checkpoint, True)
+    timeline = Timeline(readback, checkpoint, True)
     capture()
     peer.send("go" if pump else "hold")
     check(not peer.expect("active"))
@@ -68,7 +70,7 @@ def drive(stack, peer, meter, seconds, pump, checkpoint):
     return dict(timeline=timeline.samples, host_turns=turns, stop_ns=stop_ns, meter_bytes=received)
 
 
-def assess(result, workload, *, smoke=False):
+def assess(result, workload):
     """Zero progress is evidence of starvation, never a valid speed comparison."""
     rows = result["timeline"]
     check(rows[0]["accepted_bytes"] == rows[0]["upload_bytes"] == rows[0]["meter_bytes"] == 0)
@@ -82,10 +84,6 @@ def assess(result, workload, *, smoke=False):
     busy = last["service_ns"] - first["service_ns"]
     check(busy >= 0 and window_ns > 0)
     sampled = sum(row["sample_ns"] for row in rows[warmup:]) * 100 <= window_ns
-    if not sampled and not smoke:
-        # Only the round supervisor may schedule a replacement. A stalled
-        # transfer alone is a real observation and remains diagnostic.
-        raise TrialFailure("sampling")
     owner = sum(last["batches"][1:]) > sum(first["batches"][1:])
     download = last["accepted_bytes"] > first["accepted_bytes"]
     upload = last["upload_bytes"] > first["upload_bytes"] and result["meter_bytes"] > first["meter_bytes"]
@@ -125,20 +123,21 @@ def execute(binary: Path, workload: str, pump: bool, *, smoke: bool = False,
         folder = root / "candidate"
         peer = stack.enter_context(participant(folder, command, "candidate", seconds,
                                                checkpoint, reap))
-        listener = peer.ready(1)
-        check(listener not in ("0", port))
+        listener, protocol, readback = snapshot.negotiate(peer)
+        check(listener != port)
         meter = None
         if workload != "download":
             command = [native, "window", "meter", *args, topic, str(seconds), listener]
             meter = participant(root / "receiver", command, "receiver", seconds, None, reap)
-        measured = drive(stack, peer, meter, seconds, pump, checkpoint)
+        measured = drive(stack, peer, readback, meter, seconds, pump, checkpoint)
         result = dict(mode=MODES.index(workload), warmup=warmup, pump=pump, smoke=smoke, seconds=seconds,
-                      source_count=1, piece_bytes=piece_bytes, length=length, rate_bytes=rate,
+                      sampling_protocol=protocol, source_count=1, piece_bytes=piece_bytes,
+                      length=length, rate_bytes=rate,
                       plaintext_peers=1, duplex=workload != "download", **measured)
         if workload in ("playback", "control"):
             result["playback"] = arrivals.collect(folder / "reads.dat", seconds, False, warmup)
         if workload == "control":
             result["controls"] = arrivals.collect(folder / "controls.dat", seconds, True, warmup)
             check(result["stop_ns"] > 0)
-        result.update(assess(result, workload, smoke=smoke))
+        result.update(assess(result, workload))
     return result

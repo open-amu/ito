@@ -1,7 +1,7 @@
 //! The pipe reader never drives the disk. The explicit pump worker is
 //! absent in owner-only mode. Ordinary playback still services its own calls.
 
-use super::{Endpoint, Plan, Trial, arrival, controls, playback, telemetry};
+use super::{Endpoint, Plan, Trial, arrival, controls, measurements, playback};
 use std::{
     sync::atomic::{AtomicBool, Ordering},
     thread,
@@ -26,6 +26,22 @@ fn drive(trial: &Trial, stop: &AtomicBool) -> u64 {
     turns
 }
 
+pub(super) fn snapshot(trial: &Trial) {
+    let observed = trial
+        .driver
+        .transfer_snapshot(trial.binding)
+        .expect("transfer observation");
+    let status = observed.swarm;
+    assert!(status.encrypted_peers == 0 && !status.upload_fault);
+    println!(
+        "snapshot {} {} 0 {} {}",
+        status.accepted_bytes,
+        status.uploaded_bytes,
+        status.plaintext_peers,
+        measurements::encode(&observed.disk, &observed.turns)
+    );
+}
+
 pub(super) fn run(
     trial: &Trial,
     plan: &Plan,
@@ -48,8 +64,7 @@ pub(super) fn run(
         println!("active");
         loop {
             match command().as_str() {
-                "sample" => telemetry::sample(trial),
-                "stats" => telemetry::counters(trial),
+                "snapshot" => snapshot(trial),
                 "finish" => break,
                 _ => panic!("unknown measurement request"),
             }

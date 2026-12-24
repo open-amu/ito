@@ -94,6 +94,12 @@ def assess(group, rows, ceiling=None):
         return calibration_result(rows)
     paths = aggregates.columns(group, rows)
     summary = {"samples": len(rows), "paths": aggregates.distributions(paths)}
+    if group.bench == "contention":
+        # Version one could queue multiple owner jobs per sample. Preserve
+        # both distributions without attributing that difference to a build.
+        protocols = {trial.get("sampling_protocol", 1) for row in rows for trial in row.values()}
+        if len(protocols) != 1:
+            return {**summary, "decision": "diagnostic"}
     baseline = _baseline(group, paths)
     acceptance = _acceptance(group, rows, baseline)
     if group.bench == "throughput":

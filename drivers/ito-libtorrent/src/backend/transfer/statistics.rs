@@ -1,8 +1,9 @@
 //! A sample belongs to a single live binding. Readback does not pump,
-//! change authorization or consume a pending native disk request.
+//! grant upload authority or consume a pending native disk request.
 
 use super::{Binding, Libtorrent, ManagedWrite, Result};
-use ito_lt_sys::DiskStats;
+use ito_lt_sys::{DiskStats, SwarmStatus};
+use std::time::Instant;
 
 impl<W: ManagedWrite> Libtorrent<W> {
     /// Enable cumulative disk counters on first use. Sampling work already in
@@ -16,9 +17,18 @@ impl<W: ManagedWrite> Libtorrent<W> {
     }
 }
 
-use std::time::Instant;
+/// One observation of a live transfer from a single owner job.
+#[derive(Clone, Debug, Eq, PartialEq)]
+pub struct TransferSnapshot {
+    /// Network and possession counters for this transfer.
+    pub swarm: SwarmStatus,
+    /// Cumulative native queue and host I/O counters.
+    pub disk: DiskStats,
+    /// Completed service turns on this binding.
+    pub turns: OwnerTurns,
+}
 
-/// Per-binding owner diagnostics after the first [Libtorrent::owner_turns].
+/// Per-binding diagnostics after the first owner or transfer snapshot.
 /// Counts only completed service pages. Durations are monotonic wall time,
 /// including synchronous disk waits, and saturate at u64::MAX nanoseconds.
 #[derive(Clone, Debug, Eq, PartialEq)]
@@ -54,6 +64,12 @@ impl Accumulator {
         }
     }
 
+    fn snapshot(slot: &mut Option<Box<Self>>) -> OwnerTurns {
+        slot.get_or_insert_with(|| Box::new(Self::new()))
+            .turns
+            .clone()
+    }
+
     pub(super) fn observe(&mut self, start: Instant, end: Instant, batch: usize) {
         let nanos =
             |a, b| u64::try_from(Instant::duration_since(&a, b).as_nanos()).unwrap_or(u64::MAX);
@@ -77,10 +93,21 @@ impl<W: ManagedWrite> Libtorrent<W> {
     pub fn owner_turns(&self, binding: Binding) -> Result<OwnerTurns> {
         self.call(move |owner| {
             let live = owner.lifetime.access(binding)?;
-            let clock = live
-                .turns
-                .get_or_insert_with(|| Box::new(Accumulator::new()));
-            Ok(clock.turns.clone())
+            Ok(Accumulator::snapshot(&mut live.turns))
+        })?
+    }
+
+    /// Read one live swarm and its cumulative diagnostics in a single owner
+    /// job. The first read enables accounting. No disk request is serviced
+    /// and no other owner job can intervene. Network threads remain active.
+    /// As with [Self::swarm], a suspect upload can revoke the existing grant.
+    pub fn transfer_snapshot(&self, binding: Binding) -> Result<TransferSnapshot> {
+        self.call(move |owner| {
+            let live = owner.lifetime.access(binding)?;
+            let swarm = live.swarm()?;
+            let disk = live.native.disk_stats()?;
+            let turns = Accumulator::snapshot(&mut live.turns);
+            Ok(TransferSnapshot { swarm, disk, turns })
         })?
     }
 }

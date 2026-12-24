@@ -3,7 +3,7 @@
 
 use super::{Libtorrent, LoopbackSwarm, Seed, Trial, poll};
 use crate::{DriverError, layout, transfer::wait_for_pieces};
-use ito_domain::{FileId, Selection};
+use ito_domain::{BindingId, FileId, Selection};
 use std::{fs::File, io::Read, path::Path};
 
 const WIDTH: u64 = 4 << 20;
@@ -58,18 +58,43 @@ fn eight_encrypted_sources_finish_after_the_host_withholds_disk_service() {
     assert_eq!(seeds.uploads(), [0; 8]);
     layout::check_empty(&trial.directory, 1);
 
+    let snapshot = || {
+        trial
+            .driver
+            .transfer_snapshot(trial.binding)
+            .expect("snapshot")
+    };
+    let initial = snapshot().swarm;
+    assert_eq!(initial.accepted_bytes, 0);
+    assert_eq!(initial.plaintext_peers, 0);
+    assert_eq!(initial.encrypted_peers, 8);
     trial.driver.start_transfer(&task).expect("payload grant");
     // No pump or sleep until every sender has put payload on the wire.
     poll("eight active senders", || {
         let sent = seeds.uploads();
         sent.iter().all(|&n| n >= 16 * 1024).then_some(())
     });
+    let before = trial.driver.owner_turns(trial.binding).expect("accounting");
+    let mut other = trial.binding;
+    other.id = BindingId::new(other.id.get() + 1).expect("foreign binding");
+    assert_eq!(
+        trial.driver.transfer_snapshot(other),
+        Err(DriverError::Unauthorized)
+    );
+    let pending = snapshot();
+    assert_eq!(pending.turns, before);
+    assert_eq!(trial.driver.owner_turns(trial.binding), Ok(before));
+    assert_eq!(pending.swarm.accepted_bytes, 0);
+    assert_eq!(pending.disk.write_bytes, 0);
     layout::check_empty(&trial.directory, 1);
     for index in 0..16 {
         assert_eq!(trial.driver.have(trial.binding, index), Ok(false));
     }
     let complete = wait_for_pieces(&trial, 0..16);
     assert_eq!(complete.network_bytes, LENGTH);
+    let finished = snapshot();
+    assert_eq!(finished.swarm.accepted_bytes, LENGTH);
+    assert_eq!(finished.disk.write_bytes, LENGTH);
     assert!(!complete.needs_recheck);
     poll("final sender counters", || {
         let sent = seeds.uploads();

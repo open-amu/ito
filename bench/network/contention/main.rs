@@ -6,14 +6,14 @@ mod controls;
 #[path = "../control/endpoint.rs"]
 #[allow(dead_code)]
 mod endpoint;
+#[path = "../measurements.rs"]
+mod measurements;
 #[path = "../control/native.rs"]
 mod native;
 mod playback;
 #[path = "../session.rs"]
 #[allow(dead_code)]
 mod session;
-#[path = "../throughput/telemetry.rs"]
-mod telemetry;
 mod window;
 
 use endpoint::Endpoint;
@@ -104,14 +104,14 @@ fn main() {
         assert!(!status.upload_enabled && status.accepted_bytes == 0);
         (status.plaintext_peers == 1).then_some(status)
     });
-    println!("ready {} 1", initial.listen_port);
+    // Version two returns one combined reply per observation. Never probe
+    // an older process with an unsupported command after timing has begun.
+    println!("ready {} 1 2", initial.listen_port);
     let mut lines = std::io::stdin().lock().lines();
     let mut command = || lines.next().expect("supervisor").expect("command");
     // The initial sample enables owner accounting before any transfer.
-    assert_eq!(command(), "sample");
-    telemetry::sample(&trial);
-    assert_eq!(command(), "stats");
-    telemetry::counters(&trial);
+    assert_eq!(command(), "snapshot");
+    window::snapshot(&trial);
     let pump = match command().as_str() {
         "go" => true,
         "hold" => false,

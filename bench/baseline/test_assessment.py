@@ -134,6 +134,16 @@ class Comparisons(unittest.TestCase):
         self.assertIn("playback_p95_ns", metrics)
         self.assertNotIn("playback_p99_ns", metrics)
 
+    def test_different_contention_probes_keep_distributions_without_a_speed_claim(self):
+        trial = dict(valid=True, rss=100)
+        rows = [dict(reference=trial, managed=dict(trial, rss=200, sampling_protocol=2))] * 5
+        result = assess("load-1m-playback-owner", rows)
+        self.assertEqual(result["decision"], "diagnostic")
+        self.assertNotIn("ratios", result)
+        self.assertEqual(result["paths"]["managed"]["rss"]["median"], 200)
+        trial["sampling_protocol"] = 2
+        self.assertEqual(assess("load-1m-playback-owner", rows)["decision"], "regression")
+
     def test_diagnostics_never_self_promote_and_incomplete_pairs_are_rejected(self):
         group = groups.GROUPS["download-4m-1"]
         smoke = assessment.assess(replace(group, smoke=True), [{}])

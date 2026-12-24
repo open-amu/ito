@@ -87,6 +87,11 @@ def run(group, programs, destination, fixtures, limit, guard_pid, peak, *, host=
     def validate(row):
         if group.name == "calibration":
             assessment.calibration_result([row])
+        if group.bench == "contention" and not group.smoke:
+            # Retain the entire timeline, including the expensive sample.
+            # Lack of traffic is diagnostic and never earns a replacement.
+            if not all(trial["sampling_ok"] for trial in row.values()):
+                raise rounds.TrialFailure("sampling")
     return rounds.collect(paths, trial, check, save,
                           lambda rows: assessment.assess(group, rows, ceiling),
                           initial=1 if single else 5, validate=validate, prepare=prepare)
