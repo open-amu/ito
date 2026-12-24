@@ -11,6 +11,21 @@ use rusqlite::Connection;
 
 use crate::{Result, StoreError, writer::ProfileLock};
 
+// Reuse only the compiled statement, and only on the read-only connection.
+// A writer can change its authorizer's decision after a WAL commit. SQLite
+// checks that decision at prepare time, so each writer readback must prepare
+// these history and recovery guards again.
+pub(super) fn guard_row<T>(
+    db: &Connection,
+    sql: &str,
+    read: impl FnOnce(&rusqlite::Row<'_>) -> rusqlite::Result<T>,
+) -> rusqlite::Result<T> {
+    if db.is_readonly(rusqlite::MAIN_DB)? {
+        return db.prepare_cached(sql)?.query_row([], read);
+    }
+    db.query_row(sql, [], read)
+}
+
 /// The store owns one reader for its entire lifetime. Reads and backups
 /// wait for exclusive use without queuing any work in the store. Closing
 /// cancels waiters and drains the active operation before releasing ownership.

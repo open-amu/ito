@@ -17,10 +17,10 @@ use crate::{Result, SqliteStore, StoreError, authority, commit, control, network
 // SQLite maps every nonzero integer to true. Reject damaged barrier flags
 // before converting the row to a permission for dispatch or network changes.
 pub(crate) fn can_dispatch(db: &Connection) -> Result<bool> {
-    db.query_row(
+    crate::reader::guard_row(
+        db,
         "SELECT verified FROM recovery_barrier JOIN store_meta USING(store_epoch)
          WHERE recovery_barrier.singleton=1 AND verified IN (0,1)",
-        [],
         |row| row.get(0),
     )
     .optional()?

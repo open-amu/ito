@@ -12,9 +12,9 @@ use rusqlite::{Connection, params};
 use crate::{Result, SqliteStore, StoreError};
 
 pub(crate) fn identity(db: &Connection) -> Result<(ProfileId, StoreEpoch)> {
-    let (profile, epoch): (u64, u64) = db.query_row(
+    let (profile, epoch): (u64, u64) = crate::reader::guard_row(
+        db,
         "SELECT profile_id, store_epoch FROM store_meta WHERE singleton = 1",
-        [],
         |r| Ok((r.get(0)?, r.get(1)?)),
     )?;
     Ok((
