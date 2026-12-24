@@ -9,6 +9,37 @@
 #include <libtorrent/torrent_status.hpp>
 
 namespace contract::torrent {
+inline void tracker_identity_rejects_send_limit_drift()
+{
+    using namespace ito::native::torrent;
+    using sp = lt::settings_pack;
+    ito::native::ManagedDisk disk;
+    auto peers = PeerTransport::tracked();
+    lt::session backend(peers.settings(disk, 128));
+    peers.activate(backend);
+    Transport transport;
+    transport.register_identity(backend);
+    ito_lt_identity identity{};
+    auto const policy = backend.get_settings();
+    verify(transport.identify(backend, identity)
+           && policy.get_int(sp::send_buffer_low_watermark) == 2 * ITO_LT_BLOCK
+           && policy.get_int(sp::send_buffer_watermark) == 2 * ITO_LT_BLOCK
+           && policy.get_int(sp::max_allowed_in_request_queue) == ITO_LT_UPLOAD_JOBS,
+           "wrong initial tracker send window");
+    for (auto key : {sp::send_buffer_low_watermark, sp::send_buffer_watermark,
+                     sp::max_allowed_in_request_queue}) {
+        sp drift;
+        int const value = key == sp::send_buffer_low_watermark ? ITO_LT_BLOCK : policy.get_int(key) + 1;
+        drift.set_int(key, value);
+        backend.apply_settings(drift);
+        verify(!transport.identify(backend, identity) && backend.get_settings().get_int(key) == value,
+               "tracker send limit drift accepted or repaired");
+        drift.set_int(key, policy.get_int(key));
+        backend.apply_settings(drift);
+        verify(transport.identify(backend, identity), "restored send limits rejected");
+    }
+}
+
 inline void reject_physical_drift()
 {
     using sp = lt::settings_pack;

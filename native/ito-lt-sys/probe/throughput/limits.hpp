@@ -3,6 +3,7 @@
 #pragma once
 
 #include "sample.hpp"
+#include <libtorrent/disk_interface.hpp>
 #include <libtorrent/session.hpp>
 #include <libtorrent/torrent_handle.hpp>
 #include <stdexcept>
@@ -11,6 +12,10 @@
 namespace throughput {
 constexpr int connections = 16;
 constexpr int receive_buffer = 512 * 1024;
+
+// Keep the synthetic source and receiver fixed between revisions.
+// Mirror the candidate independently of the managed settings helper.
+inline int initial_window(bool candidate) { return candidate ? 32768 : 16384; }
 
 struct Limits {
     int upload;
@@ -33,7 +38,8 @@ inline int limit(int value)
     return value == -1 ? 0 : value;
 }
 
-inline Limits verify(lt::session& session, lt::torrent_handle const& handle, Limits expected)
+inline Limits verify(lt::session& session, lt::torrent_handle const& handle, Limits expected,
+                     bool candidate = false)
 {
     using sp = lt::settings_pack;
     auto const cfg = session.get_settings();
@@ -41,6 +47,9 @@ inline Limits verify(lt::session& session, lt::torrent_handle const& handle, Lim
     if (cfg.get_int(sp::connections_limit) != connections
         || cfg.get_int(sp::connections_slack) != 0
         || cfg.get_int(sp::max_peer_recv_buffer_size) != receive_buffer
+        || cfg.get_int(sp::max_allowed_in_request_queue) != 32
+        || cfg.get_int(sp::send_buffer_watermark) != 32768
+        || cfg.get_int(sp::send_buffer_low_watermark) != (candidate ? 2 : 1) * lt::default_block_size
         || cfg.get_int(sp::upload_rate_limit) != 0 || cfg.get_int(sp::download_rate_limit) != 0
         || actual.upload != expected.upload || actual.download != expected.download)
         throw std::runtime_error("inconsistent peer limits");

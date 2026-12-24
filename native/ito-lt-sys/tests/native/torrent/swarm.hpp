@@ -21,9 +21,12 @@ inline void controlled_peers_cannot_expand_the_network()
     lt::session backend(std::move(settings));
     verify_closed_settings(backend.get_settings(), backend.get_ip_filter());
     verify(!backend.is_listening() && !backend.listen_port(), "listener started without a grant");
-    for (auto key : {sp::connections_limit, sp::connections_slack, sp::max_peer_recv_buffer_size}) {
+    for (auto key : {sp::connections_limit, sp::connections_slack, sp::max_peer_recv_buffer_size,
+                     sp::send_buffer_low_watermark, sp::send_buffer_watermark,
+                     sp::max_allowed_in_request_queue}) {
+        int const original = backend.get_settings().get_int(key);
         lt::settings_pack drift;
-        drift.set_int(key, backend.get_settings().get_int(key) + 1);
+        drift.set_int(key, key == sp::send_buffer_low_watermark ? ITO_LT_BLOCK : original + 1);
         backend.apply_settings(drift);
         bool refused = false;
         try {
@@ -31,9 +34,9 @@ inline void controlled_peers_cannot_expand_the_network()
         } catch (std::runtime_error const&) {
             refused = true;
         }
-        verify(refused && !backend.is_listening(), "mismatched live receive limit accepted");
+        verify(refused && !backend.is_listening(), "mismatched live peer limit accepted");
         verify_closed_settings(backend.get_settings(), backend.get_ip_filter());
-        ito::native::torrent::ReceiveLimits::apply(drift);
+        drift.set_int(key, original);
         backend.apply_settings(drift);
     }
     network.activate(backend);
@@ -67,7 +70,13 @@ inline void controlled_peers_cannot_expand_the_network()
         verify(filter.access(lt::make_address(address)) == lt::ip_filter::blocked,
                "unexpected peer allowed");
     namespace loopback = ito::native::torrent::loopback;
+    verify(policy.get_int(sp::send_buffer_low_watermark) == 2 * ITO_LT_BLOCK
+           && policy.get_int(sp::send_buffer_watermark) == 2 * ITO_LT_BLOCK,
+           "wrong initial peer send window");
     auto plain = policy;
+    plain.set_int(sp::send_buffer_low_watermark, ITO_LT_BLOCK);
+    plain.set_int(sp::send_buffer_watermark, 3 * ITO_LT_BLOCK);
+    plain.set_int(sp::max_allowed_in_request_queue, 1);
     loopback::configure(plain, loopback::Mode::plaintext);
     verify(plain.get_int(sp::in_enc_policy) == sp::pe_disabled
            && plain.get_int(sp::out_enc_policy) == sp::pe_disabled

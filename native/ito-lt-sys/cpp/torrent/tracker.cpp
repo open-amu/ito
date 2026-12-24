@@ -1,6 +1,7 @@
 // The tracker client lives outside libtorrent. Only the wire identity,
 // counters and explicitly approved numeric endpoints cross this boundary.
 #include "owner.hpp"
+#include "send.hpp"
 #include <libtorrent/random.hpp>
 #include <libtorrent/string_util.hpp>
 #include <algorithm>
@@ -18,9 +19,7 @@ void Transport::register_identity(lt::session& backend)
     settings.set_str(lt::settings_pack::peer_fingerprint, fingerprint_);
     settings.set_bool(lt::settings_pack::allow_multiple_connections_per_ip, true);
     settings.set_bool(lt::settings_pack::close_redundant_connections, false);
-    settings.set_int(lt::settings_pack::max_allowed_in_request_queue, ITO_LT_UPLOAD_JOBS);
-    settings.set_int(lt::settings_pack::send_buffer_watermark, 2 * ITO_LT_BLOCK);
-    settings.set_int(lt::settings_pack::send_buffer_low_watermark, ITO_LT_BLOCK);
+    SendLimits::apply(settings);
     backend.apply_settings(settings);
 }
 
@@ -31,9 +30,7 @@ bool Transport::identify(lt::session& backend, ito_lt_identity& actual) const
     if (id != fingerprint_ || id.size() != sizeof(actual.peer_id)
         || settings.get_bool(lt::settings_pack::anonymous_mode)
         || settings.get_bool(lt::settings_pack::close_redundant_connections)
-        || settings.get_int(lt::settings_pack::max_allowed_in_request_queue) != ITO_LT_UPLOAD_JOBS
-        || settings.get_int(lt::settings_pack::send_buffer_watermark) != 2 * ITO_LT_BLOCK
-        || settings.get_int(lt::settings_pack::send_buffer_low_watermark) != ITO_LT_BLOCK
+        || !SendLimits::matches(settings)
         || !settings.get_bool(lt::settings_pack::allow_multiple_connections_per_ip)) return false;
     std::copy(id.begin(), id.end(), actual.peer_id);
     actual.key = key_;

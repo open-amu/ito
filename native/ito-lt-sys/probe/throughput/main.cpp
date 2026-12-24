@@ -28,7 +28,7 @@ void require(bool test)
     if (!test) throw std::runtime_error("throughput peer contract failed");
 }
 
-lt::session_params settings(bool seed)
+lt::session_params settings(bool seed, bool candidate)
 {
     using sp = lt::settings_pack;
     auto params = probe::loopback(seed ? probe::Role::seed : probe::Role::client);
@@ -45,7 +45,7 @@ lt::session_params settings(bool seed)
     cfg.set_int(sp::max_peer_recv_buffer_size, receive_buffer);
     cfg.set_int(sp::max_allowed_in_request_queue, 32);
     cfg.set_int(sp::send_buffer_watermark, 32768);
-    cfg.set_int(sp::send_buffer_low_watermark, 16384);
+    cfg.set_int(sp::send_buffer_low_watermark, initial_window(candidate));
     cfg.set_int(sp::alert_mask, lt::alert_category::error
         | lt::alert_category::status | lt::alert_category::storage);
     return params;
@@ -145,7 +145,7 @@ try {
     auto const limits = seed ? source_limits(argv[3]) : Limits{rate, rate};
     int const width = std::stoi(argv[2]);
     require(width == 16384 || width == mib || width == 4 * mib);
-    auto options = settings(seed);
+    auto options = settings(seed, role == "bare");
     std::shared_ptr<Receiver> capture;
     if (role == "memory") {
         require(width == mib);
@@ -177,7 +177,7 @@ try {
         params.flags |= lt::torrent_flags::upload_mode;
     }
     auto const handle = session.add_torrent(params);
-    verify(session, handle, limits);
+    verify(session, handle, limits, role == "bare");
     if (seed) {
         until(session, handle, [&](auto const& s) { return s.is_seeding && session.listen_port(); });
         lt::add_torrent_params identity;

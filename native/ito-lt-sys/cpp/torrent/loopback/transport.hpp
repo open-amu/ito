@@ -3,6 +3,7 @@
 #pragma once
 
 #include "../receive.hpp"
+#include "../send.hpp"
 #include "../../session/network.hpp"
 
 namespace ito::native::torrent::loopback {
@@ -21,9 +22,7 @@ inline void configure(sp& settings, Mode mode)
     if (swarm) {
         settings.set_int(sp::allowed_enc_level, sp::pe_rc4);
         settings.set_bool(sp::allow_multiple_connections_per_ip, true);
-        settings.set_int(sp::max_allowed_in_request_queue, ITO_LT_UPLOAD_JOBS);
-        settings.set_int(sp::send_buffer_watermark, 2 * ITO_LT_BLOCK);
-        settings.set_int(sp::send_buffer_low_watermark, ITO_LT_BLOCK);
+        SendLimits::apply(settings);
     }
     // The metadata peer still owes v2 piece proofs while the
     // payload gate is closed. Do not discard it as upload-only.
@@ -43,9 +42,7 @@ inline bool limits(sp const& actual, Mode mode)
         && actual.get_int(sp::max_metadata_size) == ITO_LT_MAX_META
         && actual.get_int(sp::max_piece_count) == ITO_LT_MAX_PIECES
         && (!swarm || (actual.get_int(sp::allowed_enc_level) == sp::pe_rc4
-            && actual.get_int(sp::max_allowed_in_request_queue) == ITO_LT_UPLOAD_JOBS
-            && actual.get_int(sp::send_buffer_watermark) == 2 * ITO_LT_BLOCK
-            && actual.get_int(sp::send_buffer_low_watermark) == ITO_LT_BLOCK));
+            && SendLimits::matches(actual)));
 }
 
 inline void activate(lt::session& backend, lt::port_filter const& ports, Mode mode)

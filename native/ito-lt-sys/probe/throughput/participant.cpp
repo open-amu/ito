@@ -30,7 +30,7 @@ lt::session_params settings(Trial const& trial, std::shared_ptr<lt::torrent_info
     cfg.set_int(sp::max_peer_recv_buffer_size, receive_buffer);
     cfg.set_int(sp::max_allowed_in_request_queue, 32);
     cfg.set_int(sp::send_buffer_watermark, 32768);
-    cfg.set_int(sp::send_buffer_low_watermark, 16384);
+    cfg.set_int(sp::send_buffer_low_watermark, initial_window(trial.role == Role::bare));
     cfg.set_int(sp::max_metadata_size, 4 * mib);
     cfg.set_int(sp::max_piece_count, 1 << 20);
     cfg.set_int(sp::alert_mask, lt::alert_category::error | lt::alert_category::status
@@ -70,7 +70,7 @@ void setup(Trial const& trial)
     classes.add_rule(local, local, 1u << static_cast<unsigned>(lt::session::global_peer_class_id));
     session.set_peer_class_filter(classes);
     auto const handle = session.add_torrent(params);
-    verify(session, handle, trial.caps());
+    verify(session, handle, trial.caps(), trial.role == Role::bare);
     auto const actual = session.get_settings();
     ensure(actual.get_int(sp::in_enc_policy) == sp::pe_disabled
            && actual.get_int(sp::out_enc_policy) == sp::pe_disabled
