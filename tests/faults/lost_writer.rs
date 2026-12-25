@@ -11,6 +11,8 @@ mod peer;
 mod reconnect;
 #[path = "lost_writer/refusal.rs"]
 mod refusal;
+#[path = "lost_writer/restore.rs"]
+mod restore;
 
 use super::*;
 use ito_contracts::{fake, managed};
