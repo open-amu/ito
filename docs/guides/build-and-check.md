@@ -1,0 +1,76 @@
+# 构建与检查
+
+本页讲怎样编译 Ito、提交前运行什么检查，以及测试放在哪里。
+
+## 只编译核心部分
+
+不需要 libtorrent。准备好 rustup、C 编译器和 Python 3.9 以上，然后：
+
+```sh
+rustup toolchain install
+./tools/check.sh
+```
+
+Rust 版本由 [rust-toolchain.toml](../../rust-toolchain.toml) 固定。这一条命令依次检查代码风格、工具自身的测试、数据库升级脚本、包之间的依赖、格式、Clippy、单元测试、文档和测试工程。任何一步失败都会停下。
+
+先运行一次 `cargo fetch --locked` 和 `cargo fetch --locked --manifest-path tests/Cargo.toml`，之后设置 `CARGO_NET_OFFLINE=true` 就可以断网运行。
+
+## 编译 libtorrent 部分
+
+另外需要 Git、curl、CMake 3.20 以上、Make 和 C++17 编译器。只能在 macOS 或 Linux 上为本机编译。
+
+```sh
+python3 -B tools/native/fetch.py
+./tools/check.sh native
+```
+
+第一条下载固定版本的 libtorrent 和 Boost，并核对摘要。下载一次后，编译不再需要网络，可以用 `fetch.py --offline` 确认齐全。第二条编译并运行原生测试和与本机对端的传输测试。
+
+| 命令 | 用途 |
+|---|---|
+| `./tools/check.sh native --release` | 发布版 |
+| `./tools/check.sh native --sanitizer address` | 检查内存错误，只支持 Linux |
+| `./tools/check.sh native --sanitizer undefined` | 检查未定义行为，只支持 Linux |
+| `python3 -B tools/native/verify.py` | 只核对来源，不改动任何东西 |
+
+编译前会核对子模块是否干净。有未提交的改动时会拒绝，不会替你覆盖。
+
+## 改了什么，跑什么
+
+| 改动 | 至少运行 |
+|---|---|
+| 核心包 | `cargo test -p <包名> --locked`，再跑 `tests/` 里对应的测试 |
+| 数据库 | `cargo test -p ito-sqlite --locked` 和 `python3 -B tools/migrations/check_migrations.py` |
+| 单个行为测试 | `cargo test --manifest-path tests/Cargo.toml --locked --test <名称>` |
+| 下载后端或 C++ 桥 | `./tools/check.sh native`，涉及内存时加地址检查 |
+| 联网 | 再加 `./tools/check.sh network wan`，只能在 Linux 上运行 |
+| 只改文档 | 不用编译 |
+
+合并前 `./tools/check.sh` 必须全部通过。它不包含 libtorrent 部分，改了那部分要另外运行。
+
+## 测试放在哪里
+
+| 位置 | 内容 |
+|---|---|
+| 各包 `src/` 里的 `tests` | 单个规则和函数 |
+| [tests/contracts](../../tests/contracts) | 从外部看到的行为，把各层装配起来测 |
+| [tests/faults](../../tests/faults) | 强行结束进程，再检查恢复结果 |
+| [tests/platform](../../tests/platform) | 真实文件系统 |
+| [native/ito-lt-sys/tests](../../native/ito-lt-sys/tests) | C++ 桥 |
+
+`tests/` 是独立的工程。新增顶层测试文件时，要在 [tests/Cargo.toml](../../tests/Cargo.toml) 里登记。
+
+隔离网络测试在没有外网的 Linux 网络空间里，用假的公网地址搭出完整的跟踪器、节点和网关，不会接触真实网络。磁盘重新挂载测试由 [tools/ci/remount.sh](../../tools/ci/remount.sh) 在 Linux 上运行，需要管理员权限。
+
+## 持续集成
+
+GitHub 上只有一个必须通过的结果：`CI result`。改动不涉及 libtorrent 或平台部分时，对应的任务会自动跳过。草稿 PR 不运行 macOS 任务。
+
+## 常见问题
+
+- **普通编译没有 libtorrent**：正常。不打开 `native` 功能时只编译外壳。
+- **`cargo clean` 之后要重新下载**：Boost 缓存在 `target/` 里，会一起删掉。没有另外保存的测量数据也在那里。
+- **换了编译器却没有重新编译**：设置 `CC`、`CXX` 会触发重新配置，但在原路径替换编译器不会，要清理对应目录。
+- **内存检查版和普通版**：使用不同的目录，不要混用产物。
+
+更多见[故障排查](troubleshooting.md)。编写代码要遵守的约定见[开发规范](development-rules.md)。

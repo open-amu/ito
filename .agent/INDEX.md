@@ -1,7 +1,8 @@
 # Agent index
 
 Start here. Find what you want to do, open that one page, follow its links. `.agent/` holds rules, code locations,
-steps and evidence in English. `docs/` explains Ito to people in Chinese and may be missing in a fresh clone.
+steps and evidence in English. `docs/` explains Ito to people in Chinese, starting at
+[docs/README.md](../docs/README.md).
 
 ## Before you start
 

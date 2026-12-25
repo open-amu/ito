@@ -21,9 +21,9 @@
   | `.agent/evidence/` | Verified results with commit, date and scope |
   | `.agent/decisions/` | Choices made and options rejected, with the reason |
 
-- **D6 must** `.agent/` is public and self-contained. Link only to tracked files. Name
-  `docs/` pages in plain text, because a fresh clone may not have them. Never
-  include local paths, accounts, keys, host names or raw logs. [review]
+- **D6 must** `.agent/` is public and self-contained. Link only to tracked files.
+  Never include local paths, accounts, keys, host names or raw logs. The same holds
+  for `docs/`. [review]
   Prevents: broken links in a clone, and private data in a public repository.
 - **D7 must** Update the affected map, evidence and decision pages in the same branch as
   the code. Working notes stay in `.agent/work/<branch>/`, which Git ignores, until

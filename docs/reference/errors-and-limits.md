@@ -1,0 +1,99 @@
+# 错误与限制
+
+本页前半部分解释错误的含义和该怎么做，后半部分列出全部上限。按现象查找见[故障排查](../guides/troubleshooting.md)。
+
+**对应代码**　[StoreFailure](../../crates/ito-ports/src/store.rs)、[WorkerError](../../crates/ito-runtime/src/worker_error.rs)、[ServiceError](../../crates/ito-runtime/src/service_error.rs)、[DriverError](../../drivers/ito-libtorrent/src/backend/error.rs)
+
+错误信息里没有文件路径、网址和数据库内容，可以放心写进日志。
+
+## 先判断属于哪一类
+
+| 类别 | 例子 | 做法 |
+|---|---|---|
+| 暂时的 | `Busy` | 等一会儿再试，每次多等一些 |
+| 情况变了 | `StalePlan`、`CursorExpired` | 重新读取，再决定 |
+| 不知道结果 | `OutcomeUnknown` | 用原来的请求重试，或先查询。不能当作失败 |
+| 超出能力 | `OutOfRange`、`QuotaExceeded` | 重试没用。缩小请求，或先释放占用 |
+| 不允许 | `Unauthorized` | 检查授权、目录或当前状态 |
+| 数据有问题 | `Corrupt`、`InvalidPlan` | 停下来，保留现场 |
+
+## 常见错误
+
+| 错误 | 含义 | 做法 |
+|---|---|---|
+| `WrongEpoch` | 数据库换过版本，例如从备份恢复过 | 重新取快照，不使用旧编号 |
+| `RequestExpired` | 请求窗口已过期，而且没有回执 | 重新读取状态，确认没做过再用新编号提交 |
+| `RequestConflict` | 同一个编号用在了不同内容上 | 宿主有错误，换新编号前先检查 |
+| `ClockRegression` | 系统时间倒退到窗口开始之前 | 等时间恢复，用原来的请求重试 |
+| `UnmatchedEvidence`、`UnmatchedBinding`、`UnmatchedReply` | 后端的答复对不上任何记录 | 查询原来的操作，不要重发 |
+| `RecoveryRequired` | 从备份恢复后还没核对 | 先完成 `verify_restore` |
+| `PieceRecheckRequired` | 读回后发现某一片不对 | 暂停，重新核对，再请求 |
+| `Full` | 磁盘满，事务已撤销 | 清理空间后重试 |
+| `Closed` | 正在关闭 | 不再提交 |
+| `Unavailable` | 没有写入就失败了 | 检查磁盘后重试 |
+
+执行阶段另外会遇到：
+
+| 错误 | 含义 | 做法 |
+|---|---|---|
+| `DriverNotBuilt` | 原来的下载后端不在 | 装回原后端，或证明它已退出。不会自动更换 |
+| `CheckpointMissing` | 没有当前选集的进度记录 | 让原写者再保存一次，否则停止自动恢复 |
+| `CheckpointRecheckRequired` | 还没有核对完 | 继续调用 `recheck` |
+| `IncompatibleCheckpoint` | 后端声明的格式前后不一致 | 保留占用，检查后端版本 |
+| `PayloadPinUnavailable` | 暂时打不开要写的文件 | 隔一会儿重试，不影响暂停和移除 |
+| `StopReportTooLarge`、`SelectionReportTooLarge` | 后端一次答复太大 | 缩小每页数量，查询原操作，不要重发 |
+| `RetryInspection` | 查询本身没能完成 | 用 `retry_inspection` 继续 |
+| `Planning` | 规则不允许这样做 | 看里面的原因，例如任务已移除、版本不一致 |
+
+下载后端的 `Pending` 表示还没有准备好或没有空位，`Native` 表示 libtorrent 出错，要换新会话。跟踪器的错误见[来源与凭据](../design/sources-and-credentials.md#宿主看到这些结果时)。
+
+## 上限
+
+### 任务与请求
+
+| 项目 | 上限 |
+|---|---|
+| 同时处理的消息 | 1,024 条、8 MiB，其中 64 条、512 KiB 留给紧急工作 |
+| 每个下载后端同时进行的调用 | 32 个 |
+| 每个用户预留的任务编号 | 默认 64 个，宿主可以修改 |
+| 每个用户占用的任务文件 | 默认不限，宿主可以设置 |
+| 快照 | 1 MiB，同时 4 份，30 秒内读完 |
+| 分段快照 | 每段 4,096 个任务 |
+| 订阅 | 16 个，每个积压 4 批或 1 MiB |
+
+### 文件与种子
+
+| 项目 | 上限 |
+|---|---|
+| 种子文件 | 4 MiB |
+| 磁力链接 | 64 KiB、256 个参数 |
+| 种子里的文件 | 8,192 个，含填充 |
+| 一次选中的文件，或任务的附属文件 | 256 个 |
+| 分片 | 1,048,576 片，每片 4 MiB |
+| 路径 | 1,024 字节、32 级，每级 255 字节 |
+| 保存目录的上级 | 128 级 |
+| 来源 | 128 个，每个 4,096 字节 |
+
+### 播放
+
+| 项目 | 上限 |
+|---|---|
+| 一次读取 | 8 MiB、1,024 片 |
+| 每个任务同时读取的分片 | 8 个 |
+| 整个配置的播放缓冲 | 64 MiB |
+
+### 联网与传输
+
+| 项目 | 上限 |
+|---|---|
+| 同时打开的下载会话 | 每个程序 8 个 |
+| 每个会话的连接 | 16 个 |
+| 每个会话的限速 | 1,431,655,764 字节/秒 |
+| DHT 引导节点 | 每次登记 16 个 |
+| 每次发现返回的地址 | 128 个 |
+| 跟踪器请求 | 同时 4 个，每个最长 45 秒，答复 64 KiB |
+| 跟踪器排期 | 2,048 项，间隔 30 秒到 24 小时 |
+| 一次磁盘请求 | 1 MiB |
+| 上传缓存 | 每个会话 16 MiB、16 片 |
+
+有些数字是宿主可以调低的默认值，见[运行与关闭](../design/running-and-shutdown.md)。

@@ -1,0 +1,93 @@
+# Windows 移植：测试与真机验收
+
+本页规定测试怎样改写、持续集成增加哪些通道，以及最后在真机上验收什么。总体安排见[Windows 移植](../windows-port.md)。
+
+## 测试
+
+- **改写**　测试工程在 `ito-fs` 有 Windows 后端后即可编译，以下部分要改写：
+  - `PermissionsExt` 改为 ACL 断言；
+  - `FileExt` 改为带偏移的读写；
+  - 强杀断言：`Child::kill` 在 Windows 上以退出码 1 终止进程，断言退出码为 1，并确认子进程没有写下正常退出的标记；
+  - 强杀后重启：按[锁](files-and-locks.md#锁)的规定，在截止时间内轮询锁的状态。
+  - 原生测试对端的 Python 运行器（`run.py`、`checkpoint.py`、`segments/session.py`、`tests/peer.py`）用 `fcntl.flock` 锁文件和目录，并断言 `-SIGKILL`。改为调用 `probe/` 下的可移植模块：
+    - Windows 上通过 `ctypes` 调用 `LockFileEx`，锁 2^62 处的单字节；
+    - 原来锁目录的地方，改锁目录内的固定锁文件；
+    - `Popen.kill` 在 Windows 上得到退出码 1，按 1 断言。
+- **Windows 平台测试**　放在 `tests/platform/windows/`（`cfg(windows)`），系统调用层面的用例放在 `ito-winfs-sys` 内。覆盖：
+  - 联接点、符号链接、卷挂载文件夹、云同步占位的拒绝；
+  - 短文件名碰撞；
+  - 命名流的创建、复制与丢弃；
+  - 目录级大小写敏感；
+  - ACL 继承、非私有目录、低完整性标签；
+  - 共享冲突映射为 `Busy`；
+  - 锁目录的私有性；
+  - 卷根、`subst` 与网络盘的拒绝；
+  - 2^62 锁对标准库整区间锁的冲突。
+- **需要特权的用例**　
+  - 创建符号链接需要开发者模式或管理员权限，构造确定的短名碰撞要用需要特权的 `SetFileShortNameW`。这些用例只在 CI 的管理员环境运行。
+  - 平台脚本逐条要求成功回执，没有回执就不能勾选对应项，不允许静默跳过。
+  - 普通用户的真机上用联接点覆盖重解析点拒绝，并在留档中注明符号链接与短名用例由 CI 覆盖。
+- **Linux 专用的契约**　依赖 Linux 网络命名空间的模拟广域网契约仍只在 Linux 运行。
+
+## CI
+
+- **新增通道**　
+
+  | 通道 | 运行内容 |
+  |---|---|
+  | `Core (Windows)` | 默认工作区与测试工程（不含原生驱动）的 clippy 和测试 |
+  | `Native (Windows, release)` | MSVC 原生构建、ctest、契约测试、受管文件平台测试与 PE 审计 |
+  | `Native (Windows, address)` | 只在 main 和手动触发时运行 |
+
+  现有的 Windows 平台任务（跟踪器与凭据）不变。
+- **入口**　Windows 不运行 `tools/check.sh`，改用新增的可移植入口 `tools/check.py`。`check.sh` 改为调用它的薄封装，两者的分派逻辑只写在一处。
+- **工具链**
+  - 用 `vswhere` 定位运行器上已安装的 VS，加载开发者环境，不引入第三方 Action；
+  - Ninja 用 VS 自带的版本；
+  - ccache 下载固定版本并核对 SHA-256；
+  - 缓存键包含 MSVC 工具集与 Windows SDK 版本。
+- **门禁**　[changes.py](../../../tools/native/changes.py) 增加 `windows` 范围：原生与平台范围的并集，再加 `adapters/ito-winfs-sys/`。[gate.py](../../../tools/native/gate.py) 的作业表加入以上通道，规则与现有作业相同：要求的必须成功，不要求的必须跳过。
+- **耗时预算**　PR 上的 Windows 作业不超过 macOS 作业的耗时。超出时先把测试工程拆到单独作业并行，不削减用例。
+
+## 完整宿主验收
+
+### 前置条件
+
+[Windows 移植](../windows-port.md)的实现项全部完成，即原生桥能在 MSVC 下构建并有等价的原生检查，受管文件、接口核对和本地发现的多播接口限制都有 Windows 实现和平台测试。
+
+### 验收项
+
+1. **发布包与系统信任**　在构建机复查最终 EXE、随包 DLL 的架构和依赖。在未安装开发工具的干净 Windows 桌面启动发布包。C 运行库为动态链接时，核对 VC++ 运行库的来源。使用受控 HTTPS 跟踪器与合成凭据，验证系统信任的正确域名能收到公告，证书不可信时收不到。分别记录企业根、组策略及代理环境的结果。强制代理中断时，引擎不得直连跟踪器。没有相应环境的场景保留待验。
+2. **代理模式下的证书获取**　rustls-platform-verifier 0.7.1 在 Windows 上对叶证书做联机吊销检查，每次构建证书链时，吊销信息的网络获取采用 [10 秒累计超时](https://learn.microsoft.com/en-us/windows/win32/api/wincrypt/nf-wincrypt-certgetcertificatechain)。完整握手耗时需另测。OCSP、CRL 和缺失中间证书的获取由 Windows 证书接口自行发起，不经过 Ito 的 SOCKS5 代理和地址检查。在专用测试机上使用系统信任且带吊销地址的证书，必要时安装测试 CA。在受控网关上记录代理以外的全部出站流量，完成一次经代理的 HTTPS 公告。若出现直连，须在开放前改变校验配置，或经评审登记为已知例外并写入隐私说明，不能按“代理中断不直连”判为通过。另测网关丢弃这些请求时的握手耗时，确认仍在跟踪器截止时间内。
+3. **首次监听**　准备另一台受控对端和隔离局域网。记录 Windows 版本、当前网络配置文件、防火墙状态和已有应用规则。保持防火墙开启，关闭公网发现和自动端口映射。每轮开始前在管理员会话中删除该程序的已有规则，并确认下方查询为空，再以普通用户启动。分两轮仅授权指定接口和端口，分别选择允许和拒绝。每轮记录提示、勾选的网络类型、生成的规则、宿主回读、系统端点及另一台机器发起的真实握手结果。规则按程序完整路径匹配，换安装路径会再次提示。组策略关闭通知或下发规则时记录规则来源。无提示时记录实际策略和结果，未观察到的交互保留待验。
+4. **允许、拒绝与撤权**　允许后，授权范围内的 TCP 和已启用的 uTP 应能握手。拒绝后，外部对端不得建立入站连接。防火墙可能保留已绑定的套接字，宿主不能仅凭绑定成功宣称外部可达。随后在应用中撤销监听授权，确认宿主回读已关闭、入站连接排空、对应 TCP 和 UDP 端口释放，退出后再核对一次。
+5. **端口独占**　监听期间，用同一用户和另一普通用户的进程分别尝试以 `SO_REUSEADDR` 绑定引擎的 TCP 监听、uTP 和 DHT 端口，均须失败。Windows 允许后来者抢占未设置 `SO_EXCLUSIVEADDRUSE` 的端口。上游 libtorrent 的监听和 UDP 套接字设置了该选项，但忽略设置失败，仍须在最终构建上实测。
+
+查询防火墙配置与该程序的规则：
+
+```powershell
+$exe = (Resolve-Path (Read-Host 'Listening executable')).Path
+Get-NetConnectionProfile | Select-Object InterfaceAlias, NetworkCategory
+Get-NetFirewallProfile | Select-Object Name, Enabled, DefaultInboundAction, AllowInboundRules, NotifyOnListen
+Get-NetFirewallApplicationFilter -Program $exe | Get-NetFirewallRule |
+    Select-Object DisplayName, Direction, Action, Profile, Enabled, PolicyStoreSourceType
+```
+
+在授权前、允许或拒绝后、撤权后及退出后分别取样。输入实际持有套接字的进程号，逐次对照授权的地址和端口。若有独立引擎进程，使用引擎进程号。每个端点须归属到 TCP 监听、uTP、DHT、本地发现或端口映射，出现无法归属的端点时判为失败。
+
+```powershell
+$itoPid = [int](Read-Host 'Engine process ID')
+Get-NetTCPConnection -State Listen | Where-Object OwningProcess -eq $itoPid
+Get-NetUDPEndpoint | Where-Object OwningProcess -eq $itoPid
+```
+
+**完成**　五项全部有结论，且最终包与防火墙证据齐全后，才算通过。第 2 项登记为例外时，注明例外和对应的隐私说明。
+
+### 补充验收
+
+除上面五项，另补三项：
+- **受控文件夹访问**　该功能默认关闭。开启后，未受信任的程序不能写入"文档""图片""音乐""桌面"等受保护目录。开启状态下在受保护目录内注册根并写入，应得到 `Unauthorized`，宿主须提示用户改选目录或允许该程序。
+- **双网卡本地发现**　在有两块网卡的真机上授权其中一块，另一块收到的多播必须被丢弃，并留档接口表与计数。
+- **智能应用控制**　在干净桌面上记录智能应用控制与 SmartScreen 的状态，以及未签名或已签名发布包的启动结果。
+
+全部通过后，加入 Windows 参考设备并测量性能基线。
