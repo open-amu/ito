@@ -16,6 +16,7 @@ class EntryTests(unittest.TestCase):
         for args, script in (
             (["native", "--mounted-data"], ["tools/native/check.py"]),
             (["platform", "x86_64-pc-windows-msvc", "--exercise"], ["tools/network/platforms.py"]),
+            (["windows-files", "admin"], ["tools/windows/contracts.py"]),
             (["windows-volume", "ReFS", r"D:\test volume"], ["tools/windows/volume.py"]),
             (["network", "wan", "--release"], ["tools/native/network.py"]),
             (["baseline", "session"], ["-m", "bench.baseline.run"]),
@@ -59,6 +60,7 @@ class EntryTests(unittest.TestCase):
             guard.assert_any_call(check.ROOT / "Cargo.toml", selection)
             guard.assert_any_call(check.ROOT / "tests/Cargo.toml", selection)
             run.assert_any_call(sys.executable, "-B", "tools/windows/test_volume.py")
+            run.assert_any_call(sys.executable, "-B", "tools/windows/test_contracts.py")
             for manifest in ([], ["--manifest-path", "tests/Cargo.toml"]):
                 run.assert_any_call("cargo", "test", *manifest, *selection, "--locked")
                 run.assert_any_call("cargo", "clippy", *manifest, *selection, "--locked",
@@ -68,6 +70,7 @@ class EntryTests(unittest.TestCase):
         with patch.object(check, "run") as run, patch.object(check, "architecture"):
             check.core(windows=False)
             run.assert_any_call(sys.executable, "-B", "tools/windows/test_volume.py")
+            run.assert_any_call(sys.executable, "-B", "tools/windows/test_contracts.py")
             for manifest in ([], ["--manifest-path", "tests/Cargo.toml"]):
                 run.assert_any_call("cargo", "test", *manifest, "--workspace", "--locked")
                 run.assert_any_call("cargo", "clippy", *manifest, "--workspace", "--locked",
