@@ -42,7 +42,8 @@ inline int receive(std::filesystem::path const& directory, std::string_view purp
     bool const neighbor = purpose == "blocked-next";
     bool const blocked = purpose == "blocked" || boundary || neighbor;
     bool const piece = purpose == "piece";
-    if (port <= 0 || port > 65535 || (!plain && !blocked && !piece && purpose != "receive"))
+    bool gated = purpose == "observed";
+    if (port <= 0 || port > 65535 || (!plain && !blocked && !piece && !gated && purpose != "receive"))
         throw std::invalid_argument("unexpected receiver parameters");
 
     auto const incoming = directory / "incoming";
@@ -55,6 +56,7 @@ inline int receive(std::filesystem::path const& directory, std::string_view purp
     params.flags &= ~(lt::torrent_flags::paused | lt::torrent_flags::auto_managed);
     params.flags |= lt::torrent_flags::disable_pex | lt::torrent_flags::disable_dht
         | lt::torrent_flags::disable_lsd;
+    if (gated) params.flags |= lt::torrent_flags::upload_mode;
     // The first interior piece may already be cached. The complementary
     // piece forces a separate read without revoking the upload grant.
     auto const interior = neighbor ? complementary : first;
@@ -107,6 +109,16 @@ inline int receive(std::filesystem::path const& directory, std::string_view purp
             if (plain || !(peer.flags & info::rc4_encrypted))
                 throw std::runtime_error("unexpected protocol");
             encrypted = true;
+        }
+        // An entire short upload can otherwise finish between two sender
+        // observations. Keep the picker closed until both see the handshake.
+        if (gated && encrypted) {
+            std::string response;
+            if (status.total_payload_download != 0 || !std::getline(std::cin, response)
+                || response != "observed")
+                throw std::runtime_error("missing incoming peer observation");
+            handle.unset_flags(lt::torrent_flags::upload_mode);
+            gated = false;
         }
         if (blocked && requested) {
             // Wait for the supervisor to observe the managed driver's
