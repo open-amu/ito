@@ -29,6 +29,9 @@ tempfile = "3"
 [target.'cfg(windows)'.dependencies]
 ito-winfs-sys = { path = "../adapters/ito-winfs-sys" }
 
+[target.'cfg(windows)'.dev-dependencies]
+ito-credentials = { path = "../adapters/ito-credentials", features = ["system-store"] }
+
 [target.'cfg(target_os = "macos")'.dev-dependencies]
 security-framework = "3.7.0"
 

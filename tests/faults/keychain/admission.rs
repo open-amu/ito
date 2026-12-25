@@ -5,7 +5,7 @@ use super::{
     rotation::{self, CURRENT, INITIAL, Only},
     *,
 };
-use ito_credentials::{Keychain, Vault};
+use ito_credentials::Vault;
 use ito_ports::{
     sources::{
         MetadataInput, MetadataStore, SourceError, SourceKind, SourceList, SourceStore, SourceVault,

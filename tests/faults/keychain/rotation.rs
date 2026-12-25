@@ -1,17 +1,20 @@
 //! A process can die on either side of the insert-only system call. Even an
 //! inserted key cannot be published until rotation returns to its caller.
 
-use super::process;
-use ito_credentials::{KeySlot, KeyStore, KeyVersion, Keychain, SecretKey, Vault};
+use super::{Keychain, process};
+use ito_credentials::{KeySlot, KeyStore, KeyVersion, SecretKey, Vault};
 use ito_ports::{sources::SourceError, store::ProfileId};
+#[cfg(target_os = "macos")]
 use security_framework::os::macos::keychain::{CreateOptions, SecKeychain};
 use std::path::Path;
 
+#[cfg(target_os = "macos")]
 const PASSWORD: &str = "fixture-only";
 pub(super) const INITIAL: KeyVersion = KeyVersion::new(1).expect("original");
 const INTERRUPTED: KeyVersion = KeyVersion::new(2).expect("in flight");
 pub(super) const CURRENT: KeyVersion = KeyVersion::new(3).expect("replacement");
 
+#[cfg(target_os = "macos")]
 pub(super) fn open(dir: &Path, create: bool) -> Keychain {
     let path = dir.join("synthetic.keychain");
     let chain = if create {
@@ -26,6 +29,31 @@ pub(super) fn open(dir: &Path, create: bool) -> Keychain {
         chain
     };
     Keychain::new(chain)
+}
+
+// Only this test's children share these DPAPI blobs. Pin the protected slot
+// directory for the entire stage, including the interrupted insert.
+#[cfg(windows)]
+pub(super) fn open(dir: &Path, create: bool) -> (std::fs::File, Keychain) {
+    use ito_winfs_sys::open::{Kind, child};
+    use std::os::windows::fs::OpenOptionsExt;
+
+    const FILE_FLAG_BACKUP_SEMANTICS: u32 = 0x0200_0000;
+    const FILE_FLAG_OPEN_REPARSE_POINT: u32 = 0x0020_0000;
+    let parent = std::fs::File::options()
+        .read(true)
+        .custom_flags(FILE_FLAG_BACKUP_SEMANTICS | FILE_FLAG_OPEN_REPARSE_POINT)
+        .open(dir)
+        .expect("test workspace");
+    let kind = if create {
+        Kind::CreateDirectory
+    } else {
+        Kind::Directory
+    };
+    let keys = child(&parent, "keys".as_ref(), kind).expect("isolated slots");
+    ito_winfs_sys::check_private_parent(&keys).expect("private inherited permissions");
+    let chain = Keychain::new(&dir.join("keys")).expect("test DPAPI directory");
+    (keys, chain)
 }
 
 struct Rotating<'a> {

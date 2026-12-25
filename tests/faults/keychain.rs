@@ -9,6 +9,11 @@ mod process;
 mod rotation;
 
 use super::*;
+use ito_contracts::crash;
+#[cfg(target_os = "macos")]
+use ito_credentials::Keychain;
+#[cfg(windows)]
+use ito_credentials::UserDataProtection as Keychain;
 use ito_libtorrent::sources::Metainfo;
 use ito_ports::sources::SourceList;
 
@@ -51,7 +56,7 @@ fn a_killed_rotation_preserves_the_initial_receipt_and_both_source_batches() {
     }
     let workspace = process::directory();
     let db = Database::temporary_in(workspace.path());
-    let dir = tempfile::tempdir_in(workspace.path()).expect("private files");
+    let dir = ManagedDir::new_in(workspace.path()).expect("private files");
     let host = db.create();
     let client = host.client(1);
     let request = client.create(1, 2, 3);
@@ -62,14 +67,14 @@ fn a_killed_rotation_preserves_the_initial_receipt_and_both_source_batches() {
         assert_eq!(db.totals(), ito_contracts::Totals::created(1));
         assert_eq!(counts(&db), (1, 1, 0, 0));
     }
-    let host = db.reopen();
+    let host = db.reopen_after_kill();
     let receipt = host
         .service
         .receipt(client.scope, request.command.id())
         .expect("authorized")
         .expect("original receipt");
     let task = host.snapshot(client.scope, receipt.task);
-    let root = Root::register(dir.path(), host.history.profile).expect("same root");
+    let root = crash::register_after_kill(dir.path(), host.history.profile);
     let driver = register(&host, &task, &metainfo().0, 64);
     let (binding, manifest) = dispatch(&host, &driver, &root, client, receipt.task);
     assert_eq!(manifest, layout());
@@ -87,8 +92,8 @@ fn a_killed_rotation_preserves_the_initial_receipt_and_both_source_batches() {
         assert!(!observed.transferring);
     }
 
-    let host = db.reopen();
-    let root = Root::register(dir.path(), host.history.profile).expect("registered");
+    let host = db.reopen_after_kill();
+    let root = crash::register_after_kill(dir.path(), host.history.profile);
     let trial = Trial {
         driver,
         binding,

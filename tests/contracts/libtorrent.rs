@@ -11,7 +11,7 @@ mod checkpoint;
 mod control;
 #[path = "libtorrent/formats.rs"]
 mod formats;
-#[cfg(target_os = "macos")]
+#[cfg(any(target_os = "macos", windows))]
 #[path = "../faults/keychain.rs"]
 mod keychain;
 #[path = "../faults/lost_writer.rs"]
@@ -46,8 +46,6 @@ use ito_ports::{
     files::{FileKind, SelectionInput, Target},
 };
 use std::time::{Duration, Instant};
-#[cfg(target_os = "macos")]
-use tempfile::TempDir;
 
 fn file(id: u64) -> FileId {
     FileId::new(id).expect("one-based slot")
