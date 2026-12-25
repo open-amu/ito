@@ -29,7 +29,8 @@ inline void each_job_class_has_its_own_last_credit()
     verify(!limits.take(Work::upload), "upload bypassed its own permits");
 }
 
-inline void a_direct_excess_write_cancels_without_clearing_or_retiring_the_disk()
+inline void a_direct_excess_write_cancels_without_clearing_or_retiring_the_disk(
+    void (*saturated)() = nullptr)
 {
     Fixture f;
     unsigned returned = 0;
@@ -47,6 +48,9 @@ inline void a_direct_excess_write_cancels_without_clearing_or_retiring_the_disk(
     });
     f.next();
     verify(cancelled && !f.host.failed() && !returned, "overflow poisoned pending writes");
+    // The first borrowed write still blocks the worker. No accepted job
+    // can finish between the rejection and the supervisor's kill.
+    if (saturated) saturated();
     verify(f.host.complete(ticket, 1, nullptr, 0) == ITO_LT_OK, "active ticket revoked");
     f.next();
     f.disk->async_write(f.storage, {last, 0, 9}, "last-nine", {}, success);

@@ -22,6 +22,7 @@
 #include <cstddef>
 #include <iostream>
 #include <limits>
+#include <string_view>
 
 namespace contract::disk {
 static_assert(sizeof(ito_lt_request) == 24 && offsetof(ito_lt_request, kind) == 16);
@@ -98,9 +99,27 @@ void denied_host_reads_never_return_a_buffer()
 }
 }
 
-int main() try
+int main(int argc, char* argv[]) try
 {
     using namespace contract::disk;
+    if (argc != 1) {
+        verify(argc == 2, "unexpected restart arguments");
+        auto const saturated = [] {
+            std::cout << "saturated" << std::endl;
+            std::cin.get();
+            throw std::runtime_error("supervisor released a saturated owner");
+        };
+        std::string_view const role = argv[1];
+        if (role == "writes") {
+            a_direct_excess_write_cancels_without_clearing_or_retiring_the_disk(saturated);
+        } else if (role == "uploads") {
+            upload_buffers_count_until_the_peer_releases_them(saturated);
+        } else if (role == "recover") {
+            a_direct_excess_write_cancels_without_clearing_or_retiring_the_disk();
+            upload_buffers_count_until_the_peer_releases_them();
+        } else throw std::runtime_error("unknown disk restart role");
+        return 0;
+    }
     no_hint_bypasses_authority_geometry_or_pending_ordinary_work();
     a_preview_uses_one_permit_and_never_counts_as_a_peer_request();
     another_verified_piece_skips_only_the_preview_and_never_a_flush();
