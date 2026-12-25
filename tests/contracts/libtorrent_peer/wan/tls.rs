@@ -85,6 +85,38 @@ fn verify_download(trial: &Trial<()>, seed: &Peer) {
     assert!(seed.peer_id() == Some(identity.peer_id));
 }
 
+pub(super) fn interrupt(cut: &cut::Cut, scenario: &str) -> ! {
+    let register = if scenario == "site" {
+        profile::site
+    } else {
+        profile::driver
+    };
+    let trial = cut.register(register, |driver| driver);
+    let dns = Arc::new(Dns::default());
+    let client = ito_tracker::Client::new(Duration::from_secs(8))
+        .expect("timeout")
+        .with_resolver(dns.clone())
+        .with_platform_tls()
+        .expect("platform trust");
+    let policy = apply(&trial, true, [OutboundTcp, HttpsTracker].into());
+    trial.driver.start_transfer(&trial.task()).expect("start");
+    let target = TrackerTarget {
+        scope: trial.client.scope,
+        binding: trial.binding,
+        protocol: TrackerProtocol::Https,
+        slot: TrackerSlot::Initial(NonZeroU16::MIN),
+    };
+    let vault = profile::vault(&trial.host);
+    let worker = trial.host.network().with_drivers(&trial.driver);
+    let reply = worker.announce(&policy, target, &vault.trackers(&client), &Clock, false);
+    assert!(matches!(
+        reply,
+        Ok(AnnounceProgress::Sent { offered: 0, .. })
+    ));
+    assert_eq!(dns.0.load(Ordering::Relaxed), 1);
+    cut.hold()
+}
+
 // The Linux harness supplies a single temporary CA to this process alone.
 // The normal peer suite runs without a trust override or any new listeners.
 #[test]
@@ -98,9 +130,24 @@ fn platform_trust_binds_the_sealed_announce_to_its_origin() {
         .expect("isolated origin")
         .parse()
         .expect("origin port");
-    let seed = Peer::seed();
+    let private = case == "private";
+    let seed = if private { Peer::site() } else { Peer::seed() };
     let (storage, task) = enroll(port, &seed);
-    let trial = profile::attach(&storage.database.path(), storage._workspace.path(), task);
+    let trial = if private || case == "trusted" || case == "wrong_host" {
+        // A valid announcement preceded the crash. Reuse the same sealed
+        // endpoint, including when it now presents the wrong certificate.
+        let route = if private { "site" } else { "https" };
+        cut::kill(&storage, task, route, port);
+        assert!(seed.peer_id().is_none());
+        let register = if private {
+            profile::site
+        } else {
+            profile::driver
+        };
+        profile::replace(&storage, task, register, |driver| driver, 0)
+    } else {
+        profile::attach(&storage.database.path(), storage._workspace.path(), task)
+    };
     let dns = Arc::new(Dns::default());
     let client = ito_tracker::Client::new(Duration::from_secs(8))
         .expect("timeout")
@@ -124,7 +171,20 @@ fn platform_trust_binds_the_sealed_announce_to_its_origin() {
     let policy = apply(&trial, true, [OutboundTcp, HttpsTracker].into());
     trial.driver.start_transfer(&trial.task()).expect("start");
     let reply = announce(&policy);
-    if case == "trusted" {
+    if private {
+        let grant = cut::action(&trial);
+        let selection = trial
+            .task()
+            .confirmed_selection()
+            .expect("private selection");
+        for scheme in [TrackerProtocol::Http, TrackerProtocol::Udp] {
+            assert_eq!(
+                trial.driver.connect_peers(&grant, selection, scheme, &[]),
+                Err(TrackerError::Forbidden)
+            );
+        }
+    }
+    if private || case == "trusted" {
         assert!(matches!(
             reply,
             Ok(AnnounceProgress::Sent { offered: 1, .. })
@@ -139,7 +199,7 @@ fn platform_trust_binds_the_sealed_announce_to_its_origin() {
     assert_eq!(announce(&withdrawn), forbidden);
     assert_eq!(dns.0.load(Ordering::Relaxed), 1);
     trial.driver.close().expect("close");
-    if case == "trusted" {
+    if private || case == "trusted" {
         seed.finish();
     }
 }
