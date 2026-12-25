@@ -84,3 +84,27 @@ fn a_poisoned_reader_keeps_ownership_until_close_despite_a_live_alias() -> Resul
     drop(next);
     Ok(())
 }
+
+#[cfg(windows)]
+#[test]
+fn windows_missing_profiles_never_lock_a_speculative_short_name() -> Result<()> {
+    let directory = crate::fixture::tempdir()?;
+    let path = directory.path().join("ORIGIN~1.DB");
+    let profile = ProfileId::new(1).expect("profile");
+    let epoch = StoreEpoch::new(2).expect("store epoch");
+    for mode in [
+        OpenMode::Existing { profile, epoch },
+        OpenMode::Restore {
+            profile,
+            previous: StoreEpoch::new(1).expect("previous epoch"),
+            epoch,
+        },
+    ] {
+        assert!(matches!(
+            SqliteStore::open(&path, mode, FixedClock),
+            Err(StoreError::Missing)
+        ));
+        assert_eq!(std::fs::read_dir(directory.path())?.count(), 0);
+    }
+    Ok(())
+}

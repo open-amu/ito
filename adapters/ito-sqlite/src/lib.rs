@@ -84,7 +84,10 @@ impl SqliteStore {
                 epoch: store_epoch,
             },
         };
+        #[cfg(not(windows))]
         let path = open::local_path(path)?;
+        #[cfg(windows)]
+        let (path, _pins) = open::profile_path(path, mode)?;
         let owner = writer::lock(&path)?;
         let mut db = writer::WriteConnection::new(open::writer(&path, mode)?)?;
         let clock: Arc<dyn Clock + Send + Sync> = Arc::new(clock);

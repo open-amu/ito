@@ -14,10 +14,11 @@ use ito_winfs_sys::{
 use super::{SIDECARS, check_names, storage_error};
 use crate::{Result, StoreError};
 
-/// None of these handles shares delete access. Release the chain only
-/// after the last connection or the final backup directory flush.
+/// The profile lock or publisher holds the parent and at most 128
+/// ancestors without delete sharing. Drop releases them on failure,
+/// after both connections close or after the backup directory flush.
 pub(crate) struct Directory {
-    pub(crate) parent: File,
+    pub(in crate::open) parent: File,
     _ancestors: Vec<File>,
 }
 
@@ -60,7 +61,7 @@ impl Directory {
 
     /// Refuse even an abandoned journal. This probe cannot reserve the
     /// name, so the later create or rename must still be exclusive.
-    pub(crate) fn check_vacant(&self, path: &Path) -> io::Result<()> {
+    pub(in crate::open) fn check_vacant(&self, path: &Path) -> io::Result<()> {
         let leaf = path.file_name().ok_or(io::ErrorKind::InvalidInput)?;
         for suffix in std::iter::once("").chain(SIDECARS) {
             let mut name = leaf.to_owned();

@@ -128,6 +128,8 @@ impl From<StoreError> for StoreFailure {
         use StoreError as E;
         match value {
             E::Database(e) if e.sqlite_error_code() == Some(ErrorCode::DiskFull) => Self::Full,
+            #[cfg(windows)]
+            E::Io(e) if ito_winfs_sys::classify(&e) == ito_winfs_sys::Failure::Full => Self::Full,
             E::Database(e)
                 if matches!(
                     e.sqlite_error_code(),

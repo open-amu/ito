@@ -48,3 +48,13 @@ fn mismatched_inputs_tell_the_host_which_operation_needs_attention() {
         assert_eq!(failure.to_string(), description);
     }
 }
+
+#[cfg(windows)]
+#[test]
+fn windows_disk_and_quota_exhaustion_reach_the_host_as_full() {
+    // ERROR_DISK_FULL, ERROR_HANDLE_DISK_FULL, ERROR_DISK_QUOTA_EXCEEDED.
+    for code in [112, 39, 1295] {
+        let error = StoreError::Io(io::Error::from_raw_os_error(code));
+        assert_eq!(StoreFailure::from(error), StoreFailure::Full);
+    }
+}

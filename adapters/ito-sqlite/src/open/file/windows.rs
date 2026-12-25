@@ -15,13 +15,13 @@ use ito_winfs_sys::{
     open::{self, Kind},
 };
 
-use crate::{Result, StoreError};
+use crate::{OpenMode, Result, StoreError};
 pub(crate) use directory::Directory;
 
 const SIDECARS: [&str; 3] = ["-wal", "-shm", "-journal"];
 const LOCK: &str = ".ito-lock";
 
-pub(crate) fn storage_error(error: io::Error) -> StoreError {
+pub(in crate::open) fn storage_error(error: io::Error) -> StoreError {
     match error.kind() {
         ErrorKind::NotFound => StoreError::Missing,
         ErrorKind::AlreadyExists => StoreError::AlreadyExists,
@@ -41,7 +41,7 @@ fn leaf(path: &Path) -> Result<&OsStr> {
     path.file_name().ok_or(StoreError::Configuration)
 }
 
-pub(crate) fn check_names(path: &Path) -> io::Result<()> {
+pub(in crate::open) fn check_names(path: &Path) -> io::Result<()> {
     check_path(path)?;
     // The profile lock has the longest suffix, including SQLite's journals.
     let mut longest = path.as_os_str().to_owned();
@@ -62,9 +62,30 @@ fn create(parent: &File, name: &OsStr) -> Result<File> {
     Ok(file)
 }
 
-/// Resolve the stored long name before deriving a lock or WAL name. Do
-/// not canonicalize the input first, as that would hide a junction.
+/// The synchronous opener owns one directory chain and at most one
+/// existing database handle until both connections open or it fails.
+pub(crate) struct Pins {
+    _directory: Directory,
+    _main: Option<File>,
+}
+
+/// A missing short name may resolve to a long name by the time the
+/// process acquires a lock. Only creation can lock a vacant name, and
+/// its exclusive reservation still has to win after locking.
+pub(crate) fn profile_path(path: &Path, mode: OpenMode) -> Result<(PathBuf, Pins)> {
+    let allow_missing = match mode {
+        OpenMode::Create { .. } => true,
+        OpenMode::Existing { .. } | OpenMode::Restore { .. } => false,
+    };
+    resolve(path, allow_missing)
+}
+
 pub(crate) fn local_path(path: &Path) -> Result<PathBuf> {
+    resolve(path, true).map(|(path, _)| path)
+}
+
+// Resolving the input through canonicalize would hide a junction.
+fn resolve(path: &Path, allow_missing: bool) -> Result<(PathBuf, Pins)> {
     let path = if path.is_absolute() {
         path.to_owned()
     } else {
@@ -75,7 +96,15 @@ pub(crate) fn local_path(path: &Path) -> Result<PathBuf> {
     };
     let directory = Directory::open(&path)?;
     let file = match existing(&directory.parent, leaf(&path)?, Kind::Read) {
-        Err(StoreError::Missing) => return Ok(path),
+        Err(StoreError::Missing) if allow_missing => {
+            return Ok((
+                path,
+                Pins {
+                    _directory: directory,
+                    _main: None,
+                },
+            ));
+        }
         result => result?,
     };
     let name = handles::normalized_name(&file).map_err(storage_error)?;
@@ -85,7 +114,13 @@ pub(crate) fn local_path(path: &Path) -> Result<PathBuf> {
     if handles::identity(&file)? != handles::identity(&other)? {
         return Err(StoreError::Configuration);
     }
-    Ok(resolved)
+    Ok((
+        resolved,
+        Pins {
+            _directory: directory,
+            _main: Some(file),
+        },
+    ))
 }
 
 /// The caller locks the entire returned file and owns the directory
@@ -110,8 +145,15 @@ pub(in crate::open) fn reserve(path: &Path) -> Result<()> {
     directory.check_vacant(path).map_err(storage_error)?;
     let flush = open::flush_handle(&directory.parent).map_err(storage_error)?;
     let file = create(&directory.parent, leaf(path)?)?;
-    file.sync_all()?;
-    flush_directory(&flush).map_err(|_| StoreError::OutcomeUnknown)
+    sync_reservation(&file, &flush)
+}
+
+fn sync_reservation(file: &File, flush: &File) -> Result<()> {
+    // Both failures happen after exclusive creation. Neither rolls the
+    // directory entry back, so a blind retry can collide with our file.
+    file.sync_all()
+        .and_then(|()| flush_directory(flush))
+        .map_err(|_| StoreError::OutcomeUnknown)
 }
 
 pub(super) fn pin(path: &Path) -> Result<(Directory, File)> {
@@ -128,3 +170,6 @@ pub(super) fn pin(path: &Path) -> Result<(Directory, File)> {
     }
     Ok((directory, file))
 }
+
+#[cfg(test)]
+mod tests;

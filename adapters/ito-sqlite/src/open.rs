@@ -15,7 +15,7 @@ use crate::{Result, StoreError};
 pub(crate) use backup::backup;
 pub(crate) use file::local_path;
 #[cfg(windows)]
-pub(crate) use file::windows::{Directory, profile_lock};
+pub(crate) use file::windows::{Directory, profile_lock, profile_path};
 #[cfg(test)]
 pub(crate) use schema::activate;
 
