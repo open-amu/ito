@@ -3,13 +3,13 @@
 #pragma once
 
 #include "ito_lt.h"
-#include <libtorrent/enum_net.hpp>
 #include <libtorrent/session.hpp>
+#if defined(_WIN32)
+#include "adapters.hpp"
+#else
+#include <libtorrent/enum_net.hpp>
 #include <array>
 #include <algorithm>
-#if defined(_WIN32)
-#include <netioapi.h>
-#else
 #include <net/if.h>
 #endif
 
@@ -17,6 +17,10 @@ namespace ito::native::torrent::tracker::listener {
 inline bool assigned(lt::session& session, ito_lt_listener const& grant)
 {
     if (!grant.port) return !grant.interface_index;
+#if defined(_WIN32)
+    (void)session;
+    return assigned_on_windows(grant);
+#else
     std::array<uint8_t,16> ipv6{};
     std::copy_n(grant.ipv6, ipv6.size(), ipv6.begin());
     bool v4 = !grant.address;
@@ -35,5 +39,6 @@ inline bool assigned(lt::session& session, ito_lt_listener const& grant)
         v6 = v6 || is6;
     }
     return v4 && v6;
+#endif
 }
 }

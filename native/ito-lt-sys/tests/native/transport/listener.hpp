@@ -5,6 +5,7 @@
 #include "../../../cpp/session/network.hpp"
 #include "../../../cpp/torrent/tracker/listener.hpp"
 #ifdef _WIN32
+#include "adapters.hpp"
 #include "../../../cpp/torrent/loopback/port.hpp"
 #endif
 
@@ -91,6 +92,9 @@ inline bool sockets(lt::session& backend, uint16_t port, Bindings expected)
 inline void run()
 {
     addresses();
+#ifdef _WIN32
+    adapter_assignments();
+#endif
     lt::io_context io;
     auto const local = lt::address_v4::loopback();
     auto const v6 = lt::address_v6::loopback();
