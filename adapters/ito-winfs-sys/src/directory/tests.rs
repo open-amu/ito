@@ -1,14 +1,18 @@
 //! Exercise the directory access mask independently of file data durability.
 
 use super::*;
-use std::{fs, os::windows::fs::OpenOptionsExt, path::Path};
+use std::{env, fs, os::windows::fs::OpenOptionsExt, path::Path};
 use windows_sys::Win32::{
     Foundation::{ERROR_INVALID_HANDLE, INVALID_HANDLE_VALUE},
     Storage::FileSystem::{
         FILE_ADD_FILE, FILE_ADD_SUBDIRECTORY, FILE_FLAG_BACKUP_SEMANTICS,
-        FILE_FLAG_OPEN_REPARSE_POINT, FILE_SHARE_READ, FILE_SHARE_WRITE, SYNCHRONIZE,
+        FILE_FLAG_OPEN_REPARSE_POINT, FILE_READ_ATTRIBUTES, FILE_SHARE_READ, FILE_SHARE_WRITE,
+        SYNCHRONIZE,
     },
 };
+
+mod token;
+mod volume;
 
 const FLUSH_ACCESS: u32 = FILE_ADD_FILE | FILE_ADD_SUBDIRECTORY | SYNCHRONIZE;
 
@@ -22,13 +26,38 @@ fn open(path: &Path, mask: u32) -> io::Result<File> {
 
 #[test]
 fn flush_after_creating_a_file_and_subdirectory() -> io::Result<()> {
-    let scratch = tempfile::tempdir()?;
+    let parent = env::var_os("ITO_FLUSH_PARENT");
+    let expected = env::var_os("ITO_FLUSH_VOLUME");
+    let (parent, expected) = match (parent, expected) {
+        (None, None) => return exercise(tempfile::tempdir()?, None),
+        (Some(path), Some(name)) => (path, name),
+        _ => return Err(io::ErrorKind::InvalidInput.into()),
+    };
+    token::require_ordinary_user()?;
+    let parent = Path::new(&parent);
+    let expected = expected.to_str().ok_or(io::ErrorKind::InvalidInput)?;
+    let root = open(parent, FILE_READ_ATTRIBUTES | SYNCHRONIZE)?;
+    volume::verify(&root, expected)?;
+    exercise(tempfile::tempdir_in(parent)?, Some(expected))
+}
+
+fn exercise(scratch: tempfile::TempDir, expected: Option<&str>) -> io::Result<()> {
     let file = File::create_new(scratch.path().join("payload"))?;
     file.sync_all()?;
+    drop(file);
     let directory = open(scratch.path(), FLUSH_ACCESS)?;
+    if let Some(name) = expected {
+        volume::verify(&directory, name)?;
+    }
     flush_directory(&directory)?;
     fs::create_dir(scratch.path().join("child"))?;
-    flush_directory(&directory)
+    flush_directory(&directory)?;
+    drop(directory);
+    scratch.close()?;
+    if let Some(name) = expected {
+        println!("ITO_DIRECTORY_FLUSH_OK {name}");
+    }
+    Ok(())
 }
 
 #[test]

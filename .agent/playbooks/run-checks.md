@@ -23,6 +23,12 @@ On Windows x64 use `python -X utf8 -B tools/check.py` with the pinned MSVC toolc
 The package list is in [check.py](../../tools/check.py). The full two-workspace check
 still needs Linux or macOS. Do not count a cfg-disabled adapter as a tested backend.
 
+For Windows directory durability run `python -X utf8 -B tools/check.py windows-volume NTFS DIRECTORY`
+and repeat with `ReFS` on that file system. Use a non-elevated session and an existing writable
+local drive directory on each volume. The [test](../../adapters/ito-winfs-sys/src/directory/tests.rs)
+creates a temporary subdirectory and removes it before reporting success. Require a separate
+`ITO_DIRECTORY_FLUSH_OK` receipt per file system. The default CI run cannot supply this evidence.
+
 ## Native prerequisites
 
 CMake 3.20 or newer, Python 3.9 or newer, a C++17 compiler, and the Rust toolchain from

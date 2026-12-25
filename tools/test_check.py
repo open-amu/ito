@@ -16,6 +16,7 @@ class EntryTests(unittest.TestCase):
         for args, script in (
             (["native", "--mounted-data"], ["tools/native/check.py"]),
             (["platform", "x86_64-pc-windows-msvc", "--exercise"], ["tools/network/platforms.py"]),
+            (["windows-volume", "ReFS", r"D:\test volume"], ["tools/windows/volume.py"]),
             (["network", "wan", "--release"], ["tools/native/network.py"]),
             (["baseline", "session"], ["-m", "bench.baseline.run"]),
         ):
@@ -57,6 +58,7 @@ class EntryTests(unittest.TestCase):
             with self.assertRaisesRegex(ValueError, "leftover"):
                 check.core(windows=True)
             guard.assert_called_once_with(check.ROOT / "Cargo.toml", selection)
+            run.assert_any_call(sys.executable, "-B", "tools/windows/test_volume.py")
             run.assert_any_call("cargo", "test", *selection, "--locked")
             run.assert_any_call("cargo", "clippy", *selection, "--locked",
                                 "--all-targets", "--", "-D", "warnings")
@@ -64,6 +66,7 @@ class EntryTests(unittest.TestCase):
     def test_unix_checks_both_locked_workspaces_and_each_tool_suite(self):
         with patch.object(check, "run") as run, patch.object(check, "architecture"):
             check.core(windows=False)
+            run.assert_any_call(sys.executable, "-B", "tools/windows/test_volume.py")
             for manifest in ([], ["--manifest-path", "tests/Cargo.toml"]):
                 run.assert_any_call("cargo", "test", *manifest, "--workspace", "--locked")
                 run.assert_any_call("cargo", "clippy", *manifest, "--workspace", "--locked",

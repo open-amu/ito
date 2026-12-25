@@ -22,7 +22,8 @@ confirmed, so the child cannot run cleanup. How to write one: [write-a-crash-tes
 
 | Path | Purpose |
 |---|---|
-| [check.py](../../tools/check.py) | Dispatches default checks and `native`, `platform`, `network`, `baseline`. [check.sh](../../tools/check.sh) is the Unix wrapper |
+| [check.py](../../tools/check.py) | Dispatches default checks and `native`, `platform`, `network`, `baseline`, `windows-volume`. [check.sh](../../tools/check.sh) is the Unix wrapper |
+| [volume.py](../../tools/windows/volume.py) | Requires one successful directory flush test and one matching ordinary-user receipt. [Negative tests](../../tools/windows/test_volume.py) run on both platforms |
 | [test_check.py](../../tools/test_check.py) | Entry, subprocess failures, arguments, MSVC selection and Unix workspace coverage |
 | [tools/style](../../tools/style) | Module headers, no `mod.rs`, file sizes, leftover ignored tests |
 | [tools/documents](../../tools/documents) | Links, anchors, indexes, stage numbers and page sizes of `docs/` and `.agent/` |

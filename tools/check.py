@@ -13,6 +13,7 @@ COMMANDS = {
     "native": ("tools/native/check.py",),
     "network": ("tools/native/network.py",),
     "platform": ("tools/network/platforms.py",),
+    "windows-volume": ("tools/windows/volume.py",),
 }
 WINDOWS_TARGET = "x86_64-pc-windows-msvc"
 WINDOWS_PACKAGES = (
@@ -64,6 +65,7 @@ def rust(selection, *, contracts=False):
 
 def core(*, windows):
     python("tools/test_check.py")
+    python("tools/windows/test_volume.py")
     python("tools/style/check_style.py")
     python("tools/documents/check_documents.py")
     python("tools/formats/check_sources.py")
