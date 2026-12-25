@@ -1,6 +1,9 @@
 //! Compare descriptor I/O on an ordinary file and a managed payload.
 //! The writeback diagnostic also reports the final close separately.
 
+#[cfg(windows)]
+#[path = "file_io/windows.rs"]
+mod windows;
 #[path = "file_io/writeback.rs"]
 mod writeback;
 
@@ -36,6 +39,10 @@ fn measure(label: &str, mut operation: impl FnMut()) {
 }
 
 fn main() {
+    #[cfg(windows)]
+    if std::env::args().nth(1).as_deref() == Some("windows-io") {
+        return windows::run();
+    }
     if std::env::args().nth(1).as_deref() == Some("writeback") {
         return writeback::run();
     }

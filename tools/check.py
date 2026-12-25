@@ -13,6 +13,7 @@ COMMANDS = {
     "native": ("tools/native/check.py",),
     "network": ("tools/native/network.py",),
     "platform": ("tools/network/platforms.py",),
+    "windows-io": ("-m", "bench.file_io.diagnostic"),
     "windows-files": ("tools/windows/contracts.py",),
     "windows-volume": ("tools/windows/volume.py",),
 }
@@ -66,6 +67,7 @@ def core(*, windows):
     python("tools/windows/test_volume.py")
     python("tools/windows/test_contracts.py")
     python("tools/windows/test_native_cache.py")
+    python("-m", "unittest", "discover", "-s", "bench/file_io")
     python("tools/style/check_style.py")
     python("tools/documents/check_documents.py")
     python("tools/formats/check_sources.py")

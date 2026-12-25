@@ -1,0 +1,50 @@
+"""Read whole-child CPU and process I/O for a single Windows diagnostic arm."""
+
+import ctypes as ct
+from ctypes import wintypes as w
+import json
+import subprocess
+
+from tools.windows.fixtures import api
+
+
+class IoCounters(ct.Structure):
+    _fields_ = [(name, ct.c_uint64) for name in (
+        "read_ops", "write_ops", "other_ops", "read_bytes", "write_bytes", "other_bytes")]
+
+
+def counters(handle):
+    """Process transfers include pipes and cached writes, irrespective of physical writeback."""
+    times = api("kernel32", "GetProcessTimes", w.BOOL, w.HANDLE, *([ct.POINTER(w.FILETIME)] * 4))
+    io = api("kernel32", "GetProcessIoCounters", w.BOOL, w.HANDLE, ct.POINTER(IoCounters))
+    creation, exit_time, kernel, user = [w.FILETIME() for _ in range(4)]
+    usage = IoCounters()
+    if not times(handle, creation, exit_time, kernel, user) or not io(handle, usage):
+        raise ct.WinError(ct.get_last_error())
+    ticks = sum((time.dwHighDateTime << 32) | time.dwLowDateTime for time in (kernel, user))
+    return {"cpu_100ns": ticks, "process_write_bytes": usage.write_bytes}
+
+
+def run(binary, directory, arm):
+    """Own one child and its query handle through exit. Kill and reap on timeout or interruption."""
+    query = api("kernel32", "OpenProcess", w.HANDLE, w.DWORD, w.BOOL, w.DWORD)
+    close = api("kernel32", "CloseHandle", w.BOOL, w.HANDLE)
+    with subprocess.Popen([binary, "windows-io"], cwd=directory,
+                          stdin=subprocess.PIPE, stdout=subprocess.PIPE) as child:
+        # The child blocks on stdin until its process object has been pinned.
+        try:
+            handle = query(0x1000, False, child.pid)  # PROCESS_QUERY_LIMITED_INFORMATION
+            if not handle:
+                raise ct.WinError(ct.get_last_error())
+            try:
+                output, _ = child.communicate((arm + "\n").encode("ascii"), timeout=120)
+                if child.returncode:
+                    raise ValueError("file diagnostic child failed")
+                return {**json.loads(output), **counters(handle)}
+            finally:
+                if not close(handle):
+                    raise ct.WinError(ct.get_last_error())
+        finally:
+            if child.poll() is None:
+                child.kill()
+                child.communicate()
