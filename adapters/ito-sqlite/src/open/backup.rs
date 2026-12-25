@@ -1,12 +1,16 @@
 //! Copy from a SQLite snapshot, never from the main database file alone.
 
+#[cfg(windows)]
+mod windows;
+
 use std::path::Path;
 
 use rusqlite::{
     Connection,
     backup::{Backup, StepResult},
 };
-use tempfile::NamedTempFile;
+#[cfg(windows)]
+use windows::publish;
 
 use super::{file, schema};
 use crate::{Result, StoreError};
@@ -33,10 +37,24 @@ pub(super) fn before_upgrade(db: &Connection, path: &Path, version: i32) -> Resu
 /// marker until an isolated restore has installed a fresh storage epoch.
 pub(crate) fn backup(db: &Connection, destination: &Path) -> Result<()> {
     let path = file::local_path(destination)?;
-    file::check_vacant(&path)?;
+    publish(db, &path)
+}
+
+#[cfg(not(windows))]
+fn publish(db: &Connection, path: &Path) -> Result<()> {
+    file::check_vacant(path)?;
     let parent = path.parent().ok_or(StoreError::Configuration)?;
-    let staging = NamedTempFile::new_in(parent)?;
-    let mut output = file::write_connection(staging.path())?;
+    let staging = tempfile::NamedTempFile::new_in(parent)?;
+    copy(db, staging.path())?;
+    staging.as_file().sync_all()?;
+    staging.persist_noclobber(path).map_err(|e| e.error)?;
+    #[cfg(unix)]
+    std::fs::File::open(parent)?.sync_all()?;
+    Ok(())
+}
+
+fn copy(db: &Connection, path: &Path) -> Result<()> {
+    let mut output = file::write_connection(path)?;
     {
         let copy = Backup::new(db, &mut output)?;
         match copy.step(-1)? {
@@ -53,9 +71,5 @@ pub(crate) fn backup(db: &Connection, destination: &Path) -> Result<()> {
         return Err(StoreError::Busy);
     }
     output.close().map_err(|(_, error)| error)?;
-    staging.as_file().sync_all()?;
-    staging.persist_noclobber(&path).map_err(|e| e.error)?;
-    #[cfg(unix)]
-    std::fs::File::open(parent)?.sync_all()?;
     Ok(())
 }

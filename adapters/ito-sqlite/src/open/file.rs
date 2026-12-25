@@ -7,9 +7,9 @@ pub(crate) use windows::local_path;
 #[cfg(windows)]
 pub(super) use windows::reserve;
 
+use std::path::Path;
 #[cfg(not(windows))]
-use std::{fs::OpenOptions, path::PathBuf};
-use std::{io::ErrorKind, path::Path};
+use std::{fs::OpenOptions, io::ErrorKind, path::PathBuf};
 
 use rusqlite::{Connection, OpenFlags, config::DbConfig};
 
@@ -32,6 +32,7 @@ pub(crate) fn local_path(path: &Path) -> Result<PathBuf> {
     Ok(parent.canonicalize()?.join(name))
 }
 
+#[cfg(not(windows))]
 pub(super) fn check_vacant(path: &Path) -> Result<()> {
     for suffix in ["", "-wal", "-shm", "-journal"] {
         let mut candidate = path.as_os_str().to_owned();

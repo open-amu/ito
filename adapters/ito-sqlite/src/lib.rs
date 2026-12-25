@@ -115,6 +115,9 @@ impl SqliteStore {
     /// Publish a consistent, isolated backup. Only restore mode may activate it.
     /// Wait for the shared reader. A started backup cannot be cancelled.
     /// An ordinary error leaves the connection available for another backup.
+    /// On Windows the destination directory must also be private. If its
+    /// flush fails after publication, [`StoreError::OutcomeUnknown`] leaves
+    /// the complete file in place. Inspect it before choosing a new name.
     pub fn backup(&self, destination: &Path) -> Result<()> {
         self.writer.check_open()?;
         self.reader.with(|db| open::backup(db, destination))

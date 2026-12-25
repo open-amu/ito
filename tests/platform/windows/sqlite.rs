@@ -1,6 +1,9 @@
 //! SQLite opens files by name on Windows. Reject aliases and untrusted
 //! directories before choosing a profile lock or touching a journal.
 
+#[path = "sqlite/backup.rs"]
+mod backup;
+
 use std::{fs, path::Path, process::Command};
 
 use ito_contracts::{ManagedDir, create_private_directory};

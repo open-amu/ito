@@ -69,7 +69,8 @@ pub enum StoreError {
     Io(io::Error),
     /// The commit outcome could not be established.
     Commit(rusqlite::Error),
-    /// The writer terminated while a submitted job was in flight.
+    /// The writer terminated during a job or a published name could not
+    /// be confirmed durable. Inspect the outcome before retrying.
     OutcomeUnknown,
 }
 
