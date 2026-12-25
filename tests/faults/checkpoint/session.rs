@@ -98,12 +98,12 @@ pub(super) fn reject_live_handoff(trial: &Trial<()>, launch: &Launch<'_>) {
 pub(super) fn start(launch: &Launch<'_>, role: Role) -> (Trial<()>, Option<Action>) {
     let host = Host::attach(launch.database);
     let root = Root::register(launch.directory, host.history.profile).expect("reopen root");
-    let client = host.client(1);
+    let client = role.client(&host);
     let old = host.snapshot(client.scope, launch.task);
     let previous_action = inherited::pending(&host, &old);
     let previous_grant = match role {
         Role::Reseed => Some(super::seeding::grant(&host, &old)),
-        Role::Seed | Role::Capture(_) | Role::Interrupt(_) | Role::Restart => {
+        Role::Closing | Role::Seed | Role::Capture(_) | Role::Interrupt(_) | Role::Restart => {
             super::sharing::prior(&host, &old)
         }
     };
@@ -114,12 +114,12 @@ pub(super) fn start(launch: &Launch<'_>, role: Role) -> (Trial<()>, Option<Actio
     let directory = launch.directory.join(group.name());
     let original = old.execution().session;
     let session = match role {
-        Role::Capture(_) | Role::Seed => original,
+        Role::Capture(_) | Role::Seed | Role::Closing => original,
         Role::Interrupt(_) | Role::Restart | Role::Reseed => successor(original),
     };
     let driver = peer(launch, &host, &old, session);
     let attempt = match role {
-        Role::Capture(_) | Role::Seed => host
+        Role::Capture(_) | Role::Seed | Role::Closing => host
             .delivery(&driver)
             .dispatch_files(launch.task, &root)
             .expect("first dispatch"),
