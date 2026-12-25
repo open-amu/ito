@@ -113,6 +113,9 @@ int main()
 try {
 #ifdef _WIN32
     if (argc == 2) return contract::inheritance::wait_for_parent(argv[1]);
+    if (argc == 5)
+        return contract::listener_test::exclusive::contender(argv[1], argv[2], argv[3], argv[4]);
+    if (argc != 1) return 1;
     contract::inheritance::parent_releases_ports_while_child_lives();
 #endif
     contract::torrent::startup::only_the_swarm_class_gets_one_initial_credit_before_connecting();
