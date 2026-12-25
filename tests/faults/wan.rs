@@ -95,6 +95,9 @@ pub(super) fn interrupt(scenario: &str, task_id: TaskId, marker: PathBuf) -> ! {
     };
     match scenario {
         "switch" | "pause" | "metered" | "battery" => switch::interrupt(&cut, scenario),
+        "tcp4" | "tcp6" | "utp4" | "utp6" | "local" | "utp_local" | "private6" => {
+            inbound::interrupt(&cut, scenario)
+        }
         "dht" => discovery::interrupt(&cut),
         "pex" => pex::interrupt(&cut),
         "ipv6" => tracker_ipv6::interrupt(&cut),

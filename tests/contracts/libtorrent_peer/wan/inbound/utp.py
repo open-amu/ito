@@ -1,8 +1,8 @@
-"""One deterministic BEP 29 initiator for an unshaped loopback link.
+"""One deterministic BEP 29 peer for an unshaped loopback link.
 
 The fixture uses small stop-and-wait writes and cumulative ACKs. There is
-no retransmission or fallback to TCP. Only the real downloader may be the
-receiver. The watchdog in seed.py bounds the entire transaction.
+no retransmission or fallback to TCP. The watchdog in seed.py bounds the
+entire transaction.
 """
 
 import struct
@@ -12,23 +12,30 @@ import time
 class Utp:
     HEADER = struct.Struct("!BBHIIIHH")
     DATA, STATE, SYN = 0x01, 0x21, 0x41
-    RECEIVE_ID = 901
 
-    def __init__(self, sock):
+    def __init__(self, sock, syn=None):
         self.sock = sock
         self.sequence = 1
         self.ack = 0
         self.delay = 0
         self.buffer = bytearray()
-        self._send(self.SYN)
-        assert self._receive(handshake=True) == 1
+        if syn is None:
+            self.receive_id, self.send_id = 901, 902
+            self._send(self.SYN)
+            assert self._receive(handshake=True) == 1
+        else:
+            kind, extension, self.send_id, stamp, _, _, self.ack, _ = self.HEADER.unpack(syn)
+            assert kind == self.SYN and not extension
+            self.receive_id = (self.send_id + 1) & 0xffff
+            self.delay = (self._micros() - stamp) & 0xffffffff
+            self._send(self.STATE)
 
     @staticmethod
     def _micros():
         return (time.monotonic_ns() // 1000) & 0xffffffff
 
     def _send(self, kind, data=b""):
-        connection = self.RECEIVE_ID + int(kind != self.SYN)
+        connection = self.receive_id if kind == self.SYN else self.send_id
         packet = self.HEADER.pack(kind, 0, connection, self._micros(),
                                   self.delay, 65536, self.sequence, self.ack) + data
         assert self.sock.send(packet) == len(packet)
@@ -38,7 +45,7 @@ class Utp:
     def _receive(self, handshake=False):
         packet = self.sock.recv(65535)
         kind, extension, connection, stamp, _, _, sequence, ack = self.HEADER.unpack_from(packet)
-        assert connection == self.RECEIVE_ID
+        assert connection == self.receive_id
         self.delay = (self._micros() - stamp) & 0xffffffff
         cursor = self.HEADER.size
         while extension:
