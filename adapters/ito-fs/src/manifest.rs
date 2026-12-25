@@ -9,6 +9,9 @@ use ito_ports::{
 };
 use unicode_normalization::UnicodeNormalization;
 
+#[cfg(test)]
+mod tests;
+
 use crate::{
     Result, guard,
     os::{
@@ -23,16 +26,36 @@ fn key(path: &str) -> String {
     path.nfd().flat_map(char::to_lowercase).nfd().collect()
 }
 
+// This stricter comparison applies only to new admissions. Persisted keys
+// and replayed manifests must keep their original spelling and validation.
+fn collision_key(path: &str) -> Result<String> {
+    for component in path.split('/') {
+        let stem = component.split('.').next().unwrap_or_default().trim_end();
+        if stem.eq_ignore_ascii_case("COM0") || stem.eq_ignore_ascii_case("LPT0") {
+            return Err(StoreFailure::Unauthorized);
+        }
+    }
+    Ok(path
+        .nfd()
+        .flat_map(char::to_uppercase)
+        .flat_map(char::to_lowercase)
+        .nfd()
+        .collect())
+}
+
 pub(super) fn preflight(targets: &[Target]) -> Result<Vec<String>> {
     if targets.len() > MAX_TARGETS {
         return Err(StoreFailure::OutOfRange);
     }
     let mut keys = Vec::with_capacity(targets.len());
+    let mut collisions = Vec::with_capacity(targets.len());
     for target in targets {
         target.check()?;
         keys.push(key(&target.path));
+        collisions.push(collision_key(&target.path)?);
     }
     check_keys(&keys)?;
+    check_keys(&collisions)?;
     Ok(keys)
 }
 
