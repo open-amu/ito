@@ -168,6 +168,8 @@ impl Drop for Issuer {
 }
 
 pub(super) fn intercept(db: &Path, directory: &Path, task: TaskId) -> (Issuer, String) {
+    // The first protocol frame proves the child has entered the new image.
+    let _starting = super::ISSUER_STARTS.read().expect("no immediate handoff");
     let mut child = Command::new(env::current_exe().expect("test executable"))
         .args(["--exact", TEST, "--nocapture"])
         .env(DATABASE, db)

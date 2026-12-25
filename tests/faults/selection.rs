@@ -26,6 +26,12 @@ use ito_ports::{
 };
 use ito_runtime::WorkerError;
 use rusqlite::params;
+use std::sync::RwLock;
+
+// A sibling starting a process can briefly retain the same open file
+// description until exec. Allow concurrent launches, but keep them out
+// of the final close and immediate exclusive handoff in these tests.
+static ISSUER_STARTS: RwLock<()> = RwLock::new(());
 
 fn file(number: u64) -> FileId {
     FileId::new(number).expect("file")
@@ -211,6 +217,7 @@ fn killing_the_issuer_after_select_allows_only_inspection_of_the_original_action
         reopened.controls(&driver).drive(binding),
         Ok(Progress::Idle)
     );
+    let _handoff = ISSUER_STARTS.write().expect("no issuer starting");
     driver.close();
     root.drain(&group).expect("all pins closed").close();
 }

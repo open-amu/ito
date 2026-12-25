@@ -98,6 +98,7 @@ fn killing_the_host_inside_an_interrupting_stop_preserves_only_the_stop_for_look
     );
     assert_eq!(host.files(&root).release(task), Ok(false));
     assert_eq!(root.drain(&group).err(), Some(StoreFailure::Busy));
+    let _handoff = ISSUER_STARTS.write().expect("no issuer starting");
     driver.close();
     let sealed = Report {
         action: stop,
