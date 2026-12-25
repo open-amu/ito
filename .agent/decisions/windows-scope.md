@@ -59,8 +59,7 @@ on-disk migration. Interface authorization and proxy policy remain separate chec
 
 Keep Windows loopback contracts serial across cases. Each case retains its own
 parallel readers, transfers and process barriers. Parallel cases interfered with
-one another and could stall on teardown. The maintainer deferred socket inheritance
-to the network branch. Keep the pinned Boost input and its headers unchanged here.
+one another and could stall on teardown. The cause of those stalls is unproven.
 
 Windows can reserve different ranges for TCP and UDP. A kernel-selected TCP
 port may be unavailable to libtorrent's UDP companion. For a test-only loopback
@@ -68,3 +67,21 @@ grant, [check a pair](../../native/ito-lt-sys/cpp/torrent/loopback/port.hpp)
 before starting the session. Close both temporary sockets and disable fallback.
 The port is available to other processes between the check and the final
 bind. A competing bind fails the session. Public listeners keep their own policy.
+
+**Listener ownership** (2026-12-25). Windows adapter GUIDs cannot serve as
+interface names for the Unix lookup. Require one unambiguous assignment on an
+active adapter. Conflicting family indices cannot be represented by ABI 20.
+Reject the grant instead of picking one family. Bound enumeration to three
+attempts with a 4 MiB request ceiling so a changing table cannot exhaust a worker.
+
+Keep BEP 14 port 6771 shared. Only a suggestion can be lost to a competing
+listener. Join by the granted [interface index](https://learn.microsoft.com/en-us/windows/win32/api/ws2ipdef/ns-ws2ipdef-ip_mreq)
+because a unicast address may move during setup. Check the destination and
+receiving index on each packet. TCP, uTP and DHT have exclusive owners. See the [network path](../map/network.md#windows-listeners).
+
+Any process launch with handle inheritance can outlive a session. Clearing
+inheritance after socket creation leaves a race with that launch. Set
+`WSA_FLAG_NO_HANDLE_INHERIT` at creation for all Windows Asio consumers and
+the local discovery receiver. Keep the pinned inputs intact. Rollback requires
+retiring listeners, closing the host and rebuilding the native consumers
+together. Older builds lack these Windows checks. No persistent data changes.

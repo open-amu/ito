@@ -41,6 +41,14 @@ python -X utf8 -B tools/check.py native --release --sanitizer address
 
 检查会运行 ABI 布局示例，核对桥、libtorrent 和测试对端的编译参数、静态库成员、函数来源及 DLL 依赖。地址检查使用动态运行库。两轮[本机验证](../../.agent/evidence/platforms.md#windows-native-bridge)均已通过。
 
+### 网络接口和端口
+
+监听授权中的地址必须同时属于一块已启用的网卡。IPv4 接口索引和非零的 IPv6 接口索引都要与授权相符。任一地址迁走、消失或归属不明确时，不能继续确认原来的授权。
+
+本地发现允许多个客户端共用 UDP 6771。接收端按授权索引加入多播组，每次核对时重新查找本机地址。只接收从该接口送到指定组的完整报文。其他接口、缺少接口信息或截断的报文都占用本轮 32 次读取中的一次。发现的对端仍要单独获得连接授权。
+
+TCP 监听、uTP 和 DHT 使用独占端口。子进程不会继承桥创建的套接字。回环测试的覆盖范围见[网络实测记录](../../.agent/evidence/windows-network.md)。
+
 ### 跟踪器与凭据
 
 2026-12-22，在一台 Windows 11 家庭版 25H2 x64 上，用普通用户、开着 Defender 实时保护，对两个提交（`633fc10` 和 `3c8a41c`）各跑了一遍。结果相同：
@@ -59,7 +67,7 @@ python -X utf8 -B tools/check.py native --release --sanitizer address
 
 ## 还不能做
 
-- 网络接口授权、多播接收范围和端口独占尚未完成验收。回环测试通过的能力仍限测试使用。
+- 双网卡多播隔离、发布包跨用户端口独占、防火墙交互和代理证书出站仍须[真机验收](../plans/windows-port/tests-and-acceptance.md#完整宿主验收)。
 - 尚未开放下载、播放、做种和监听。
 
 ## 重新检查

@@ -43,7 +43,7 @@
 - [x] 在已验证的 NTFS 上实现 [Windows 受管文件](../../adapters/ito-fs/src/os/windows.rs)，与 Linux 运行同一组文件契约。ReFS 仍按上面的独立条件验收。
 - [x] 在本地 NTFS 上补齐 [SQLite 的目录权限、链接检查和落盘](windows-port/identity-and-durability.md#sqlite)。
 - [x] 完成 [libtorrent 桥的 MSVC 构建和构建核对](windows-port/native-and-network.md#原生桥)，见[本机验证记录](../../.agent/evidence/platforms.md#windows-native-bridge)。
-- [ ] 完成网络接口核对、多播接口限制和端口独占。
+- [x] 完成[网络接口核对、多播接口限制、端口独占和套接字继承隔离](windows-port/native-and-network.md#驱动网络)。[本机验证](../../.agent/evidence/windows-network.md)与真机验收分别记录。
 - [ ] 代理模式下的证书检查改为只用本机缓存。
 - [ ] 测试工程在 Windows 上全部通过，补齐 Windows 专用测试。
 - [ ] 持续集成新增 Windows 原生通道。
@@ -66,6 +66,6 @@ Windows 默认工作区、非原生测试工程和原生桥共用[检查入口](
 | `ito-winfs-sys` | 已实现相对句柄打开、私有权限、身份、命名流、字节锁与刷新。[复测方法](../platforms/windows.md#重新检查)按文件系统分别验收 |
 | `ito-fs`、`ito-volume-sys` | [Windows 后端](../../adapters/ito-fs/src/os/windows.rs)只接纳本地 NTFS。[共享契约](../../tests/platform/roots.rs)和[平台测试](../../tests/platform/windows.rs)覆盖登记、读写、锁及记录。Linux 已验证新旧版本互读 |
 | libtorrent 桥 | [构建脚本](../../native/ito-lt-sys/build.rs)支持本机 x64 MSVC 和 Ninja，使用动态发布版 C 运行库。[原生检查](../platforms/windows.md#原生桥)在本地运行 |
-| 本地发现 | [套接字代码](../../drivers/ito-libtorrent/src/backend/local/sockets.rs)有 Windows 分支，还不能限定网络接口 |
+| 驱动网络 | [接口核对与本地发现](../platforms/windows.md#网络接口和端口)已限定授权接口。双网卡收包和最终发布包的跨用户端口独占待验 |
 | 构建核对工具 | 已能核对 [MSVC 编译参数](../../tools/native/msvc.py)、[COFF 归档](../../tools/native/coff.py)和 [PE 程序](../../tools/native/pe.py)的依赖与函数来源 |
 | 文件名检查 | [新目标](../../adapters/ito-fs/src/manifest.rs)已拒绝 `COM0` 和 `LPT0`，[既有回执](../../tests/contracts/files/legacy.rs)仍可重放 |

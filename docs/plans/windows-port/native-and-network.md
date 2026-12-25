@@ -71,7 +71,7 @@
   - ctest 在 `aux::udp_socket` 上读回该选项；
   - 契约测试在会话监听期间以 `SO_REUSEADDR` 抢绑三个端口，必须全部失败；
   - 最终构建由[完整宿主验收第 5 项](tests-and-acceptance.md#完整宿主验收)实测。
-- **子进程继承**　实测 Boost.Asio 创建的套接字能被 Rust 启动的子进程继承，对端可能要等子进程退出才观察到连接关闭。核对端口生命周期时，验证子进程仍存活时父进程能否独立释放套接字。见[平台实测记录](../../../.agent/evidence/platforms.md)。
+- **子进程继承**　Windows 构建使用[受检的 Boost.Asio 头文件副本](../../../tools/native/asio_source.py)，创建套接字时设置 `WSA_FLAG_NO_HANDLE_INHERIT`。核对编译器搜索顺序及实际依赖。[回归测试](../../../native/ito-lt-sys/tests/native/transport/inheritance.hpp)让子进程保持运行，检查父进程能重新绑定端口且对端已观察到连接关闭。
 - **测试**　报文的接口判断用合成 `IN_PKTINFO` 做单元测试。双网卡的实际丢弃效果在真机验证，见[验收](tests-and-acceptance.md#补充验收)。
 
 ## 代理与证书吊销

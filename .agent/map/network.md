@@ -9,6 +9,17 @@
 - Storage: [network/session.rs](../../adapters/ito-sqlite/src/network/session.rs), widening in [network/session/frontier.rs](../../adapters/ito-sqlite/src/network/session/frontier.rs)
 - Driver: [backend/transfer/network.rs](../../drivers/ito-libtorrent/src/backend/transfer/network.rs), listeners in [backend/listener.rs](../../drivers/ito-libtorrent/src/backend/listener.rs)
 
+## Windows listeners
+
+The [native check](../../native/ito-lt-sys/cpp/torrent/tracker/listener/adapters.hpp)
+requires all granted addresses on one active adapter at installation and readback.
+[Bound](../../drivers/ito-libtorrent/src/backend/listener/bound.rs) passes the same
+index to [local discovery](../../drivers/ito-libtorrent/src/backend/local.rs).
+The [receiver](../../native/ito-lt-sys/src/multicast_windows.rs) checks the address
+again before joining and at every verification. An ownership failure retires
+the grant. A rejected [datagram](../../native/ito-lt-sys/src/multicast_windows/packet.rs)
+spends one receive slot. Only an empty socket ends the round early without error.
+
 ## Owns
 
 One versioned policy per profile, closed by default. The effective capabilities of an
@@ -38,3 +49,6 @@ per-platform state is in [platforms](../evidence/platforms.md).
 - [network.rs](../../tests/contracts/network.rs) and `tests/contracts/network/`, [libtorrent/network.rs](../../tests/contracts/libtorrent/network.rs)
 - Isolated Linux network: [libtorrent_peer/wan.rs](../../tests/contracts/libtorrent_peer/wan.rs) through `./tools/check.sh network wan`
 - Crash: [network.rs](../../tests/faults/network.rs), [wan.rs](../../tests/faults/wan.rs)
+- Windows: [synthetic assignments](../../native/ito-lt-sys/tests/native/transport/adapters.hpp),
+  [shared group](../../drivers/ito-libtorrent/src/backend/local/sockets/windows.rs),
+  [exclusive endpoints](../../native/ito-lt-sys/tests/native/transport/exclusive.hpp)

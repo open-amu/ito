@@ -22,6 +22,13 @@ or [Unix descriptors](../../native/ito-lt-sys/probe/disk/posix.cpp) at build tim
 The [Windows loopback helper](../../native/ito-lt-sys/cpp/torrent/loopback/port.hpp)
 checks a TCP and UDP pair for each test listener. Keep public routes separate.
 
+On MSVC [FindBoost.cmake](../../native/ito-lt-sys/cmake/FindBoost.cmake) adds one
+[generated Asio header](../../tools/native/asio_source.py) ahead of pinned Boost.
+Check the [search order](../../tools/native/msvc.py) and the [actual Ninja dependencies](../../tools/native/windows_build.py)
+for libraries and tests. The [inheritance test](../../native/ito-lt-sys/tests/native/transport/inheritance.hpp)
+holds a child open across parent close, rebind and peer EOF. For adapter and
+membership ownership see [network](network.md#windows-listeners).
+
 ## Must not break
 
 - The ABI version (20 today) changes in `ito_lt.h` and [abi.rs](../../native/ito-lt-sys/src/abi.rs) together, with struct sizes checked on both sides. A mismatched build refuses to open.

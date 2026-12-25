@@ -55,6 +55,7 @@ steps and evidence in English. `docs/` explains Ito to people in Chinese, starti
 |---|---|
 | What works, and under which conditions | [capabilities](evidence/capabilities.md) |
 | What is open on each platform | [platforms](evidence/platforms.md) |
+| Windows adapter, multicast, port and child-process checks | [windows-network](evidence/windows-network.md) |
 | Playback speed | [playback-latency](evidence/playback-latency.md) |
 | Download speed, disk writeback | [download-and-writeback](evidence/download-and-writeback.md) |
 | Upload speed | [seeding](evidence/seeding.md) |

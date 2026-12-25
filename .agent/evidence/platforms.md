@@ -127,9 +127,9 @@ Parallel peer cases could stall. During a separate serial run, the seed
 reported error 10013 binding UDP to TCP-selected ports 50984 through 51009.
 Those ports fell inside a UDP exclusion. A controlled UDP conflict also
 produced 10048. Only the test loopback now preflights pairs. Separately,
-a Rust child inherited Boost.Asio TCP and UDP sockets. The remote endpoint
-observed closure after child exit. With inheritance cleared it observed
-closure while the child was still running. This remains a network task.
+a Rust child inherited Boost.Asio TCP and UDP sockets in this build.
+See [Windows network](windows-network.md) for the fix, regression evidence,
+adapter authorization and the scope of the port and multicast tests.
 
 ## Open before a feature may be enabled
 
@@ -141,7 +141,7 @@ closure while the child was still running. This remains a network task.
 - **Exit survey of the embedding app**, all platforms: recovery after both processes died needs one, see
   [exit-needs-independent-proof](../decisions/exit-needs-independent-proof.md).
 - **iOS key store**: behaviour while locked and after a forced restart needs a device.
-- **Windows engine**: network interfaces, multicast, port ownership, proxy certificates and full platform acceptance remain open. See
+- **Windows engine**: dual-adapter multicast, cross-user release checks, firewall interaction, proxy certificates and full platform acceptance remain open. See
   [windows-scope](../decisions/windows-scope.md).
 
 Commands: `./tools/check.sh platform TARGET [--exercise]`. For Android, `--exercise` creates an emulator and
