@@ -17,7 +17,7 @@ void check_fixture(lt::torrent_info const& info)
     unsigned payload = 0;
     for (auto index : files.file_range()) {
         if (files.pad_file_at(index)) continue;
-        require(payload < payloads.size() && files.file_path(index) == payloads[payload].path
+        require(payload < payloads.size() && fs::path(files.file_path(index)) == payloads[payload].path
                 && files.file_size(index) == payloads[payload].size, "unexpected fixture file");
         ++payload;
     }
@@ -84,8 +84,12 @@ void overflow(Trial& trial, std::vector<lt::download_priority_t> const& prioriti
     require(!state.failures && !state.writes, "write during alert loss");
     unsigned files = 0;
     for (auto const& item : fs::directory_iterator(trial.output)) {
-        ++files;
         auto const name = item.path().filename();
+#ifdef _WIN32
+        if (name == lock_name && !item.is_symlink() && item.is_regular_file() && !item.file_size())
+            continue;
+#endif
+        ++files;
         require((name == "payload.bin" || name == "boundary.bin") && !item.is_symlink()
                 && item.is_regular_file() && !item.file_size(), "unexpected object during alert loss");
     }
@@ -137,8 +141,14 @@ void Trial::select()
         if (mode == "dropped") return overflow(*this, priorities);
         if (mode == "managed") {
             // The single-process trial checks immunity to path replacement.
+#ifdef _WIN32
+            std::error_code moved;
+            fs::rename(output / "payload.bin", output / "pinned.bin", moved);
+            require(moved && !fs::exists(output / "pinned.bin"), "live pin was movable");
+#else
             fs::rename(output / "payload.bin", output / "pinned.bin");
             std::ofstream(output / "payload.bin", std::ios::binary) << "untouched";
+#endif
         }
     } else if (mode == "default") {
         for (auto index : files.file_range()) {

@@ -15,15 +15,25 @@ struct Written {
 
 class Descriptor {
 public:
-    explicit Descriptor(int fd);
-    explicit Descriptor(std::filesystem::path const& directory);
+    explicit Descriptor(std::filesystem::path const& directory, PinnedObject const* expected = nullptr);
+    Descriptor(Descriptor const& directory, char const* name, PinnedObject const* expected = nullptr);
     Descriptor(Descriptor const&) = delete;
     Descriptor& operator=(Descriptor const&) = delete;
     ~Descriptor();
-    int get() const { return fd_; }
+    PinnedObject identity(bool directory) const;
+    void read(char* data, std::int64_t offset, std::int64_t size) const;
+    void write(char const* data, std::int64_t offset, std::int64_t size) const;
+    bool flush() const;
     bool close();
 private:
-    int fd_;
+    Descriptor() = default;
+#ifdef _WIN32
+    std::filesystem::path path_;
+    void* handle_ = nullptr;
+    void* lock_ = nullptr;
+#else
+    int fd_ = -1;
+#endif
 };
 
 class Files {
@@ -46,6 +56,7 @@ private:
     lt::file_index_t selected_;
     // Reject sparse holes even if an out-of-order write extended the file.
     std::vector<int> coverage_;
+    bool closed_ = false;
     bool close_ok_ = false;
 };
 }

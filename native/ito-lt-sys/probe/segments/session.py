@@ -2,14 +2,13 @@
 
 from contextlib import ExitStack
 from dataclasses import dataclass
-import fcntl
 import os
 from pathlib import Path
-import signal
 from subprocess import PIPE, Popen
 from time import monotonic_ns
 
 from segments.ledger import PIECES, count_bits
+from supervisor import KILLED, custody as pin, exclusive, open_directory, proof_line
 
 BLOCK = 1 << 14
 
@@ -27,22 +26,8 @@ class Sample:
 
 def custody(stack: ExitStack, directory: Path):
     # Keep all three objects alive across the experiment, as in checkpoint.py.
-    pins = []
-    for path in [directory, directory / "payload.bin", directory / "boundary.bin"]:
-        fd = os.open(path, os.O_RDONLY | os.O_NOFOLLOW)
-        stack.callback(os.close, fd)
-        info = os.fstat(fd)
-        pins.extend([info.st_dev, info.st_ino])
-    return " ".join(str(value) for value in pins)
-
-
-def exclusive(fd):
-    try:
-        fcntl.flock(fd, fcntl.LOCK_EX | fcntl.LOCK_NB)
-    except BlockingIOError:
-        return False
-    fcntl.flock(fd, fcntl.LOCK_UN)
-    return True
+    _, _, objects = pin(stack, directory, ("payload.bin", "boundary.bin"))
+    return " ".join(map(proof_line, objects))
 
 
 def run(binary, root, pins, segment, *, kill=False, reject=False):
@@ -65,17 +50,19 @@ def run(binary, root, pins, segment, *, kill=False, reject=False):
                 return None
             assert line == ["READY", str(count_bits(segment)), str(len(repairs))], line
             ready = monotonic_ns()
-            fd = os.open(root, os.O_RDONLY)
+            fd = open_directory(root)
             try:
                 assert not exclusive(fd)
                 if kill:
+                    assert worker.poll() is None
                     worker.kill()
-                    assert worker.wait(timeout=10) == -signal.SIGKILL
+                    assert worker.wait(timeout=10) == KILLED
+                    assert not worker.stdout.read(1)
                 else:
                     print("CLOSE", file=worker.stdin, flush=True)
                     assert worker.stdout.readline().strip() == "CLOSED"
                     assert worker.wait(timeout=10) == 0
-                assert exclusive(fd)
+                assert exclusive(fd, after_kill=kill)
             finally:
                 os.close(fd)
             return Sample(repairs, ready - start, monotonic_ns() - ready)

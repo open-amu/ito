@@ -1,15 +1,13 @@
 """Run one isolated loopback swarm and export only structured observations.
 
 The seed lives until stdin EOF. A checkpoint message from a still-live client
-is the sole trigger for SIGKILL. Its replacement starts only after wait().
+is the sole trigger for forced termination. Its replacement starts only after wait().
 """
 
 import argparse
 import json
 import os
 import re
-import selectors
-import signal
 import subprocess
 import sys
 import tempfile
@@ -18,6 +16,11 @@ from contextlib import ExitStack, contextmanager
 from pathlib import Path
 
 from checkpoint import FAULTS, pin
+from supervisor import KILLED, exclusive, ready
+
+# On Windows a venv executable launches another process. The scripted
+# stand-ins must run in the exact process the supervisor will terminate.
+PYTHON = sys._base_executable if os.name == "nt" else sys.executable
 
 EVENTS = {
     "checked", "confirmed", "discarded", "dropped", "duplicate_rejected", "file_denied", "finished",
@@ -50,7 +53,9 @@ def require(condition, message: str) -> None:
 def launch(executable: Path, work: Path, *args, hold: bool = False):
     # Inherit stderr so sanitizer reports bypass both the JSON parser and the
     # protocol buffer. A pipe lets the seed and crash client wait for the host.
-    with subprocess.Popen([executable, *args], cwd=work, stdout=subprocess.PIPE,
+    # Windows has no shebang dispatch for the test peers.
+    command = [PYTHON, "-B", executable] if os.name == "nt" and executable.suffix == ".py" else [executable]
+    with subprocess.Popen([*command, *args], cwd=work, stdout=subprocess.PIPE,
                           stdin=subprocess.PIPE if hold else subprocess.DEVNULL) as child:
         try:
             yield child
@@ -62,11 +67,8 @@ def launch(executable: Path, work: Path, *args, hold: bool = False):
 
 def receive(child: subprocess.Popen, deadline: float) -> bytes:
     # A readiness event alone does not bound readline() on a partial record.
-    with selectors.DefaultSelector() as selector:
-        selector.register(child.stdout, selectors.EVENT_READ)
-        remaining = deadline - time.monotonic()
-        require(remaining > 0 and selector.select(remaining), "pipe timed out")
-        return os.read(child.stdout.fileno(), 4096)
+    require(ready(child.stdout, deadline), "pipe timed out")
+    return os.read(child.stdout.fileno(), 4096)
 
 
 def wait(child: subprocess.Popen, deadline: float, expected: int = 0) -> None:
@@ -82,6 +84,8 @@ def message(child: subprocess.Popen, deadline: float) -> bytes:
             wait(child, deadline)
             raise ProtocolError("missing or incomplete response")
         reply.extend(data)
+        if os.name == "nt" and reply.endswith(b"\r\n"):
+            del reply[-2]
         require(len(reply) <= MAX_MESSAGE, "oversized response")
         if b"\n" in data:
             require(reply.find(b"\n") == len(reply) - 1, "unexpected extra response")
@@ -143,8 +147,11 @@ def run_client(executable: Path, work: Path, mode: str, torrent: Path, port: str
                     writer.stdin.write(b"pinned\n")
                     writer.stdin.flush()
                 require(message(writer, deadline) == b"checkpoint", "missing checkpoint barrier")
+                require(writer.poll() is None, "writer exited before checkpoint kill")
                 writer.kill()
-                finish(writer, deadline, -signal.SIGKILL)
+                finish(writer, deadline, KILLED)
+            if mode in RECOVERY and os.name == "nt":
+                require(exclusive(snapshot.directory, after_kill=True), "writer lock still held")
             if mode in FAULTS:
                 snapshot.damage(mode)
         deadline = time.monotonic() + CLIENT_SECONDS

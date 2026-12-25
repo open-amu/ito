@@ -49,7 +49,7 @@ try {
         ? &managed : nullptr;
     lt::session session(client_settings(disk, mode != "default"));
     Trial trial{mode, directory, {lt::make_address("127.0.0.1"), port},
-        lt::torrent_info(argv[2]), lt::file_index_t{-1}, disk, session, {}, {}};
+        lt::torrent_info(fs::path(argv[2]).u8string()), lt::file_index_t{-1}, disk, session, {}, {}};
     check_fixture(trial.source);
     trial.start();
     trial.select();

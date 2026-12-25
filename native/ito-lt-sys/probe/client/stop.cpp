@@ -18,7 +18,12 @@ void contents(fs::path const& path, std::vector<char> const& expected)
 void inspect(Trial& trial)
 {
     bool const renamed = trial.mode == "default";
-    auto const target = trial.disk ? (trial.mode == "managed" ? "pinned.bin" : "payload.bin") : renamed ?
+#ifdef _WIN32
+    bool const replaced = false;
+#else
+    bool const replaced = trial.mode == "managed";
+#endif
+    auto const target = trial.disk ? (replaced ? "pinned.bin" : "payload.bin") : renamed ?
         "slot-" + std::to_string(static_cast<int>(trial.selected)) : "ito/b.bin";
     auto const part = part_name(trial.source);
     for (auto const& item : fs::recursive_directory_iterator(trial.output)) {
@@ -26,12 +31,15 @@ void inspect(Trial& trial)
         require(!item.is_symlink(), "link in experiment output");
         if (relative == "ito" && item.is_directory() && trial.mode == "restart") continue;
         require(item.is_regular_file(), "unexpected object");
+#ifdef _WIN32
+        if (trial.disk && relative == lock_name && !item.file_size()) continue;
+#endif
         if (relative == target) continue;
         if (relative == part && !trial.disk) {
             ++trial.parts;
             continue;
         }
-        require(trial.disk && (relative == "boundary.bin" || (trial.mode == "managed" && relative == "payload.bin")),
+        require(trial.disk && (relative == "boundary.bin" || (replaced && relative == "payload.bin")),
                 "unreserved file");
     }
     contents(trial.output / target, expected_bytes(selected_payload));
@@ -41,7 +49,7 @@ void inspect(Trial& trial)
         require(trial.parts == unsigned(shared_edges), "unexpected part file count");
         return;
     }
-    if (trial.mode == "managed") contents(trial.output / "payload.bin", {'u','n','t','o','u','c','h','e','d'});
+    if (replaced) contents(trial.output / "payload.bin", {'u','n','t','o','u','c','h','e','d'});
     auto const state = trial.disk->snapshot();
     // The selected v1 bytes cover parts of 33 blocks. The v2 layout
     // aligns both boundaries with padding and never persists those zeros.
@@ -79,6 +87,9 @@ void Trial::stop()
         require(bool(file), "checkpoint write failed");
         std::cout << "checkpoint" << std::endl;
         std::cin.get();
+#ifdef _WIN32
+        std::cout << "resumed" << std::endl;
+#endif
         throw Failure{"missing supervisor kill"};
     }
     session.remove_torrent(handle);

@@ -3,8 +3,29 @@
 
 import json
 import os
+import stat
 import sys
 from pathlib import Path
+
+if os.name == "nt":
+    sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
+    from windows_io import identity, open_directory, reaped
+
+
+def proof(output, payload, boundary):
+    if os.name == "nt":
+        directory = open_directory(output)
+        try:
+            return [identity(directory, directory=True), identity(payload), identity(boundary)]
+        finally:
+            os.close(directory)
+    return [(item.st_dev, item.st_ino) for item in
+            (output.stat(), os.fstat(payload), os.fstat(boundary))]
+
+
+def verify_pins(expected):
+    rows = [" ".join(map(str, item)) for item in expected]
+    assert Path("identities.txt").read_text().splitlines() == rows
 
 
 def seed(directory: Path, fault: str) -> None:
@@ -19,25 +40,33 @@ def seed(directory: Path, fault: str) -> None:
 
 def restart(mode: str, output: Path, fault: str) -> dict:
     assert (output / "piece").read_bytes() == b"partial"
-    try:
-        os.kill(int(Path("resume").read_text()), 0)
-    except ProcessLookupError:
-        pass
+    pid = int(Path("resume").read_text())
+    if os.name == "nt":
+        assert reaped(pid)
     else:
-        sys.exit("previous writer still present")
+        try:
+            os.kill(pid, 0)
+        except ProcessLookupError:
+            pass
+        else:
+            sys.exit("previous writer still present")
     if mode == "restart":
         assert not Path("identities.txt").exists()
         return {}
     payload = output / "payload.bin"
     boundary = output / "boundary.bin"
-    expected = [(path.stat().st_dev, path.stat().st_ino) for path in (output, payload, boundary)]
-    assert Path("identities.txt").read_text() == "".join(f"{d} {i}\n" for d, i in expected)
+    with payload.open("rb") as data, boundary.open("rb") as edge:
+        expected = proof(output, data.fileno(), edge.fileno())
+    verify_pins(expected)
     for descriptor in range(3, 128):
         try:
             item = os.fstat(descriptor)
+            if os.name == "nt":
+                assert identity(descriptor, directory=stat.S_ISDIR(item.st_mode)) not in expected
+            else:
+                assert (item.st_dev, item.st_ino) not in expected
         except OSError:
             continue
-        assert (item.st_dev, item.st_ino) not in expected
     for path, damaged in ((payload, "managed_corrupt"), (boundary, "managed_boundary")):
         data = path.read_bytes()
         assert data[1:] == b"bc" and (data[0] != ord("a")) == (mode == damaged)
@@ -60,12 +89,10 @@ def client(mode: str, torrent: Path, output: Path, port: str, fault: str) -> Non
 
     if mode == "managed_crash":
         with (output / "payload.bin").open("xb") as payload, (output / "boundary.bin").open("xb") as edge:
-            expected = (output.stat(), os.fstat(payload.fileno()), os.fstat(edge.fileno()))
+            expected = proof(output, payload.fileno(), edge.fileno())
             print("checkpoint" if fault == "skip_pin" else "pin", flush=True)
             assert sys.stdin.readline() == "pinned\n"
-            assert Path("identities.txt").read_text() == "".join(
-                f"{item.st_dev} {item.st_ino}\n" for item in expected
-            )
+            verify_pins(expected)
             if fault == "repeat_pin":
                 print("pin", flush=True)
                 sys.stdin.read()
@@ -75,7 +102,8 @@ def client(mode: str, torrent: Path, output: Path, port: str, fault: str) -> Non
     if mode in ("crash", "managed_crash"):
         print("PRIVATE" if fault == "checkpoint" else "checkpoint", flush=True)
         sys.stdin.read()
-        sys.exit("expected SIGKILL")
+        print("resumed", flush=True)
+        sys.exit("expected forced termination")
     if fault == "diagnostic":
         print("sanitizer diagnostic", file=sys.stderr)
         print("PRIVATE")

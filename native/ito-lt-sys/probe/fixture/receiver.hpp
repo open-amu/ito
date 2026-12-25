@@ -51,8 +51,8 @@ inline int receive(std::filesystem::path const& directory, std::string_view purp
         throw std::runtime_error("expected a fresh receiver");
     lt::session session(isolated(Role::client, !plain));
     lt::add_torrent_params params;
-    params.ti = std::make_shared<lt::torrent_info>((directory / "seed.torrent").string());
-    params.save_path = incoming.string();
+    params.ti = std::make_shared<lt::torrent_info>((directory / "seed.torrent").u8string());
+    params.save_path = incoming.u8string();
     params.flags &= ~(lt::torrent_flags::paused | lt::torrent_flags::auto_managed);
     params.flags |= lt::torrent_flags::disable_pex | lt::torrent_flags::disable_dht
         | lt::torrent_flags::disable_lsd;

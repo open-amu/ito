@@ -19,10 +19,10 @@ template <typename Address>
 Address last(Address const& first, unsigned length)
 {
     auto bytes = first.to_bytes();
-    unsigned const width = bytes.size() * 8;
+    auto const width = bytes.size() * 8;
     if (length > width) throw std::runtime_error("invalid prefix");
     for (unsigned bit = length; bit < width; ++bit) {
-        auto const mask = 0x80u >> (bit % 8);
+        auto const mask = static_cast<unsigned char>(0x80u >> (bit % 8));
         auto& octet = bytes[bit / 8];
         if (octet & mask) throw std::runtime_error("unaligned prefix");
         octet |= mask;

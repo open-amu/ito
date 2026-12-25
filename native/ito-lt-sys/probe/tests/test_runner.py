@@ -3,8 +3,6 @@
 import io
 import json
 import os
-import select
-import signal
 import subprocess
 import sys
 import tempfile
@@ -17,10 +15,13 @@ from unittest.mock import patch
 HERE = Path(__file__).resolve().parent
 sys.path.insert(0, str(HERE.parent))
 import run
+from supervisor import KILLED, ready
 
 
 class RunnerTests(unittest.TestCase):
     def install_peer(self) -> Path:
+        if os.name == "nt":
+            return HERE / "peer.py"
         # CTest runs from the executable build tree. The fixture data in
         # TMPDIR may be on a deliberately noexec test mount.
         binaries = tempfile.TemporaryDirectory(dir=Path.cwd())
@@ -87,16 +88,22 @@ class RunnerTests(unittest.TestCase):
                 with patch.dict(os.environ, ITO_PROBE_TEST_FAULT="normal"):
                     with redirect_stdout(io.StringIO()):
                         run.run_client(peer, work, "managed_restart", torrent, "16161", "v2")
-            self.assertEqual([p.returncode for p in killed], [-signal.SIGKILL])
+            self.assertEqual([p.returncode for p in killed], [KILLED])
 
     def test_a_prior_trial_cannot_redirect_a_recovery_directory(self):
         with tempfile.TemporaryDirectory() as tmp:
             root = Path(tmp).resolve()
             working = root / "managed_restart"
-            working.symlink_to(root, target_is_directory=True)
+            if os.name == "nt":
+                (root / "prior").mkdir()
+                subprocess.run(["cmd.exe", "/d", "/c", "mklink", "/j", "managed_restart", "prior"],
+                               cwd=root, check=True, capture_output=True)
+            else:
+                working.symlink_to(root, target_is_directory=True)
             with self.assertRaises(FileExistsError):
                 run.run_client(root / "unused", working, "managed_restart", root, "16161", "v1")
             self.assertFalse((root / "output").exists())
+            self.assertFalse((working / "output").exists())
 
     def test_recovery_requires_recheck_reuse_and_termination_evidence(self):
         valid = dict(mode="managed_restart", events=["rechecked", "read_verified"],
@@ -144,16 +151,16 @@ class RunnerTests(unittest.TestCase):
         program = "import sys; print('partial', end='', flush=True); sys.stdin.read()"
         with tempfile.TemporaryDirectory() as tmp:
             with self.assertRaisesRegex(run.ProtocolError, "timed out"):
-                with run.launch(Path(sys.executable), Path(tmp), "-c", program, hold=True) as child:
-                    self.assertTrue(select.select([child.stdout], [], [], 10)[0])
+                with run.launch(Path(run.PYTHON), Path(tmp), "-c", program, hold=True) as child:
+                    self.assertTrue(ready(child.stdout, time.monotonic() + 10))
                     run.message(child, time.monotonic() + 0.05)
-            self.assertEqual(child.returncode, -signal.SIGKILL)
+            self.assertEqual(child.returncode, KILLED)
 
     def test_the_record_limit_includes_the_terminator_and_extra_records_are_rejected(self):
         program = "import sys; print('x' * int(sys.argv[1]))"
         with tempfile.TemporaryDirectory() as tmp:
             def read(code, size):
-                with run.launch(Path(sys.executable), Path(tmp), "-c", code, str(size)) as child:
+                with run.launch(Path(run.PYTHON), Path(tmp), "-c", code, str(size)) as child:
                     deadline = time.monotonic() + 10
                     reply = run.message(child, deadline)
                     run.finish(child, deadline)

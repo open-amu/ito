@@ -47,7 +47,7 @@ void setup(Trial const& trial)
 {
     auto const local = lt::make_address("127.0.0.1");
     lt::add_torrent_params params;
-    params.save_path = std::filesystem::current_path().string();
+    params.save_path = std::filesystem::current_path().u8string();
     params.extensions.push_back(lt::create_ut_metadata_plugin);
     params.flags = lt::torrent_flags::duplicate_is_error | lt::torrent_flags::apply_ip_filter
         | lt::torrent_flags::disable_pex | lt::torrent_flags::disable_dht

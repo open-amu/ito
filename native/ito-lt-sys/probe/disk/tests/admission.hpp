@@ -84,10 +84,15 @@ inline void no_implicit_access()
     auto const root = test.workspace.root;
     auto const victim = root / "unmanaged";
     std::ofstream(victim) << "untouched";
+#ifdef _WIN32
+    // Ordinary Windows accounts cannot assume symlink privileges.
+    fs::create_hard_link(victim, root / "payload.bin");
+#else
     fs::create_symlink(victim, root / "payload.bin");
+#endif
     try {
         test.host.authorize(root, lt::file_index_t{1});
-        require(false, "followed preexisting symlink");
+        require(false, "followed preexisting link");
     } catch (std::system_error const&) {}
     require(!test.workspace.locked(), "failed authorization leaked a lock");
     require(fs::file_size(victim) == 9, "preexisting object modified");

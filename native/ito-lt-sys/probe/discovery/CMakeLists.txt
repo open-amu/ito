@@ -10,6 +10,7 @@ set(CMAKE_EXPORT_COMPILE_COMMANDS ON)
 set(CMAKE_FIND_PACKAGE_PREFER_CONFIG OFF)
 get_filename_component(bridge "../.." ABSOLUTE)
 list(PREPEND CMAKE_MODULE_PATH "${bridge}/cmake")
+include(BridgeOptions)
 file(READ "${bridge}/sources.lock" sources)
 string(JSON ITO_BOOST_DIRECTORY GET "${sources}" boost directory)
 string(JSON tag GET "${sources}" libtorrent tag)
@@ -27,7 +28,7 @@ foreach(feature IN ITEMS exceptions extensions streaming logging encryption dht)
     set(${feature} ON CACHE BOOL "Discovery configuration" FORCE)
 endforeach()
 set(checks off)
-if(ITO_SANITIZER)
+if(ITO_SANITIZER AND NOT MSVC)
     if(NOT CMAKE_SYSTEM_NAME STREQUAL "Linux" OR NOT CMAKE_CXX_COMPILER_ID STREQUAL "GNU"
        OR NOT ITO_SANITIZER MATCHES "^(address|undefined)$")
         message(FATAL_ERROR "Sanitizers require Linux GCC and address or undefined")
@@ -50,7 +51,7 @@ endif()
 
 # Keep the large archive identical for all three variants and exclude
 # both interchangeable objects. Each executable gets exactly one pair.
-execute_process(COMMAND python3 -B "${CMAKE_CURRENT_SOURCE_DIR}/egress.py" "${CMAKE_BINARY_DIR}"
+execute_process(COMMAND "${Python3_EXECUTABLE}" -B "${CMAKE_CURRENT_SOURCE_DIR}/egress.py" "${CMAKE_BINARY_DIR}"
                 COMMAND_ERROR_IS_FATAL ANY)
 set_source_files_properties("${upstream}/src/kademlia/dht_tracker.cpp" "${upstream}/src/session_impl.cpp"
     TARGET_DIRECTORY torrent-rasterbar PROPERTIES HEADER_FILE_ONLY ON)
@@ -74,7 +75,7 @@ add_custom_target(probe_discovery)
 function(variant name sender listener)
     add_executable(${name} discovery.cpp)
     target_include_directories(${name} PRIVATE "${bridge}/include")
-    target_compile_options(${name} PRIVATE -Wall -Wextra -Wpedantic -Werror)
+    ito_bridge_options(${name})
     target_link_libraries(${name} PRIVATE ${sender} ${listener} torrent-rasterbar)
     add_dependencies(probe_discovery ${name})
 endfunction()

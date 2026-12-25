@@ -25,8 +25,12 @@ Pins supervisor_pins()
 {
     std::ifstream proof("identities.txt");
     Pins pins{};
-    for (auto& pin : pins)
+    for (auto& pin : pins) {
         require(bool(proof >> pin.device >> pin.inode), "missing supervisor pin");
+#ifdef _WIN32
+        require(bool(proof >> pin.high), "incomplete file identity");
+#endif
+    }
     require((proof >> std::ws).eof(), "malformed supervisor pins");
     return pins;
 }
@@ -68,13 +72,13 @@ void Trial::start()
     namespace flag = lt::torrent_flags;
     auto const& files = source.files();
     for (auto index : files.file_range()) {
-        if (files.file_path(index) == payloads[selected_payload].path) selected = index;
+        if (fs::path(files.file_path(index)) == payloads[selected_payload].path) selected = index;
     }
     require(selected >= lt::file_index_t{}, "target not found");
     bool const recovering = mode == "restart" || managed_restart(mode);
     auto params = recovering ? resume(*this) : lt::parse_magnet_uri(lt::make_magnet_uri(source));
     require(recovering || !params.ti, "client already has metadata");
-    params.save_path = output.string();
+    params.save_path = output.u8string();
     params.extensions.push_back(lt::create_ut_metadata_plugin);
     params.flags &= ~(flag::paused | flag::auto_managed);
     params.flags |= flag::duplicate_is_error | flag::default_dont_download | flag::upload_mode

@@ -73,7 +73,7 @@ void receive(lt::session& session, int width, int port, std::string const& topic
     lt::add_torrent_params params;
     params.info_hashes = lt::parse_magnet_uri(topic).info_hashes;
     require(lt::make_magnet_uri(params) == topic);
-    params.save_path = std::filesystem::current_path().string();
+    params.save_path = std::filesystem::current_path().u8string();
     params.extensions.push_back(lt::create_ut_metadata_plugin);
     params.flags = lt::torrent_flags::duplicate_is_error | lt::torrent_flags::apply_ip_filter
         | lt::torrent_flags::disable_pex | lt::torrent_flags::disable_dht

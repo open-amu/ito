@@ -30,7 +30,7 @@ bool matches_v2(lt::torrent_info const& trusted, lt::piece_index_t piece,
     // root as load_torrent_file does before accepting any leaf from a layer.
     auto const layer = trusted.piece_layer(file);
     int const index = static_cast<int>(piece - files.piece_index_at_file(file));
-    constexpr int width = lt::sha256_hash::size();
+    constexpr auto width = lt::sha256_hash::size();
     if (index < 0 || index >= count || layer.size() != std::int64_t(count) * width)
         return false;
     std::vector<lt::sha256_hash> leaves;

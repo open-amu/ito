@@ -161,7 +161,7 @@ try {
     classes.add_rule(local, local, 1u << static_cast<unsigned>(lt::session::global_peer_class_id));
     session.set_peer_class_filter(classes);
     lt::add_torrent_params params;
-    params.save_path = std::filesystem::current_path().string();
+    params.save_path = std::filesystem::current_path().u8string();
     params.extensions.push_back(lt::create_ut_metadata_plugin);
     if (capture) params.extensions.push_back([capture](auto const&, auto) { return capture; });
     params.flags = lt::torrent_flags::duplicate_is_error | lt::torrent_flags::apply_ip_filter

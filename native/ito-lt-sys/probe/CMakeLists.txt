@@ -1,9 +1,12 @@
 # These targets consume the same native configuration as the bridge. No
 # experiment, fixture peer or test hook is linked into the Rust package.
-add_compile_options(-Wall -Wextra -Wpedantic -Werror)
-
 add_library(probe_disk STATIC disk/probe.cpp disk/files.cpp disk/jobs.cpp
             disk/interface.cpp disk/transfer.cpp disk/recheck.cpp disk/recovery.cpp)
+if(WIN32)
+    target_sources(probe_disk PRIVATE disk/windows.cpp)
+else()
+    target_sources(probe_disk PRIVATE disk/posix.cpp)
+endif()
 target_link_libraries(probe_disk PUBLIC torrent-rasterbar)
 add_executable(probe_disk_tests disk/tests/main.cpp)
 target_link_libraries(probe_disk_tests PRIVATE probe_disk)
@@ -32,19 +35,19 @@ target_link_libraries(probe_client PRIVATE probe_fixture probe_disk)
 add_dependencies(ito_lt_checks probe_seed probe_client)
 
 foreach(kind IN ITEMS v1 v2 hybrid)
-    add_test(NAME bt_${kind} COMMAND python3 -B "${CMAKE_CURRENT_SOURCE_DIR}/run.py"
+    add_test(NAME bt_${kind} COMMAND "${Python3_EXECUTABLE}" -B "${CMAKE_CURRENT_SOURCE_DIR}/run.py"
              $<TARGET_FILE:probe_seed> $<TARGET_FILE:probe_client> ${kind})
     set_tests_properties(bt_${kind} PROPERTIES TIMEOUT 825)
 endforeach()
 
-add_test(NAME process_contract COMMAND python3 -B -m unittest discover
+add_test(NAME process_contract COMMAND "${Python3_EXECUTABLE}" -B -m unittest discover
          -s "${CMAKE_CURRENT_SOURCE_DIR}/tests")
 set_tests_properties(process_contract PROPERTIES TIMEOUT 90)
 
 add_executable(probe_segment client/segment.cpp)
 target_link_libraries(probe_segment PRIVATE probe_disk)
 add_dependencies(ito_lt_checks probe_segment)
-add_test(NAME segmented_contract COMMAND python3 -B "${CMAKE_CURRENT_SOURCE_DIR}/segment.py"
+add_test(NAME segmented_contract COMMAND "${Python3_EXECUTABLE}" -B "${CMAKE_CURRENT_SOURCE_DIR}/segment.py"
          $<TARGET_FILE:probe_segment>)
 set_tests_properties(segmented_contract PROPERTIES TIMEOUT 180)
 
@@ -62,3 +65,8 @@ set_tests_properties(disk_contention_contract PROPERTIES TIMEOUT 120)
 add_test(NAME disk_verification_contract COMMAND probe_contention verify 1)
 set_tests_properties(disk_verification_contract PROPERTIES TIMEOUT 30)
 add_subdirectory(playback EXCLUDE_FROM_ALL)
+
+foreach(target IN ITEMS probe_disk probe_disk_tests probe_address probe_scale probe_fixture
+        probe_seed probe_client probe_segment probe_contention)
+    ito_bridge_options(${target})
+endforeach()

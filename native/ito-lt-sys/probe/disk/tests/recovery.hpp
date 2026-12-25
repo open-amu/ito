@@ -8,7 +8,9 @@
 #include <libtorrent/create_torrent.hpp>
 #include <libtorrent/hasher.hpp>
 #include <fstream>
+#ifndef _WIN32
 #include <sys/stat.h>
+#endif
 
 namespace probe::tests {
 struct Saved {
@@ -32,7 +34,13 @@ struct Saved {
     Saved()
     {
         auto const& root = workspace.root;
+#ifdef _WIN32
+        disk::Files files(root, lt::file_index_t{0});
+        pins = files.pins();
+        require(files.close(), "initial close failed");
+#endif
         std::ofstream(root / "payload.bin", std::ios::binary) << data << data;
+#ifndef _WIN32
         std::ofstream(root / "boundary.bin", std::ios::binary);
         int i = 0;
         for (auto const& path : {root, root / "payload.bin", root / "boundary.bin"}) {
@@ -40,6 +48,7 @@ struct Saved {
             require(::stat(path.c_str(), &info) == 0, "missing saved object");
             pins[i++] = {std::uint64_t(info.st_dev), std::uint64_t(info.st_ino)};
         }
+#endif
     }
 };
 
@@ -67,7 +76,11 @@ inline void changed_objects_cannot_inherit_coverage()
 {
     for (int index : {0, 1, 2}) {
         Saved saved;
+#ifdef _WIN32
+        ++saved.pins[index].high;
+#else
         ++saved.pins[index].inode;
+#endif
         try {
             disk::Files files(saved.workspace.root, lt::file_index_t{0}, saved.pins);
             require(false, "foreign object accepted");

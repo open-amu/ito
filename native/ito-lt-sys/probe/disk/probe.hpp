@@ -17,11 +17,20 @@ namespace disk { struct Session; }
 // The numbers alone have no meaning after it releases the descriptors.
 struct PinnedObject {
     std::uint64_t device, inode;
+#ifdef _WIN32
+    std::uint64_t high;
+#endif
     bool operator==(PinnedObject const& other) const
     {
+#ifdef _WIN32
+        if (high != other.high) return false;
+#endif
         return device == other.device && inode == other.inode;
     }
 };
+#ifdef _WIN32
+inline constexpr char lock_name[] = ".ito-probe-lock";
+#endif
 using Pins = std::array<PinnedObject, 3>;
 using Pieces = lt::typed_bitfield<lt::piece_index_t>;
 

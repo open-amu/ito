@@ -54,6 +54,9 @@ Segment parse(std::string_view input)
     for (auto& pin : segment.pins) {
         pin.device = number(input);
         pin.inode = number(input);
+#ifdef _WIN32
+        pin.high = number(input);
+#endif
     }
     require(input.size() == count, "wrong segment width");
     for (int index = 0; index < count; ++index) {
@@ -105,7 +108,7 @@ void repair(probe::disk::Files& files, lt::torrent_info const& trusted, lt::piec
 int main(int argc, char* argv[])
 try {
     require(argc == 2, "expected a private directory");
-    auto const segment = parse(line(6 * 21 + count));
+    auto const segment = parse(line(sizeof(probe::Pins) / sizeof(std::uint64_t) * 21 + count));
     auto const trusted = trusted_fixture();
     probe::disk::Files files(argv[1], lt::file_index_t{0}, segment.pins);
     auto const verified = files.recheck(trusted, segment.requested);

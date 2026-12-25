@@ -95,7 +95,7 @@ void check_manifest(Format format, int count)
         throw std::runtime_error("unexpected metadata shape");
     for (auto const file : files.file_range()) {
         if (files.pad_file_at(file) || files.file_size(file) != probe::piece_bytes
-            || files.file_path(file) != payload_path(static_cast<int>(file)))
+            || std::filesystem::path(files.file_path(file)) != payload_path(static_cast<int>(file)))
             throw std::runtime_error("file index changed");
     }
     auto const single = check_selection(info, false);
@@ -116,10 +116,10 @@ void check_untrusted_paths()
     files.at(3)["path"].list() = {"duplicate.bin"};
     auto const info = parse(torrent);
     auto const& parsed = info->files();
-    if (parsed.num_files() != 4 || parsed.file_path(lt::file_index_t{0}) != "scale/_/parent.bin"
-        || parsed.file_path(lt::file_index_t{1}) != "scale/absolute.bin"
-        || parsed.file_path(lt::file_index_t{2}) != "scale/duplicate.bin"
-        || parsed.file_path(lt::file_index_t{3}) != "scale/duplicate.1.bin")
+    auto path = [&](int slot) { return std::filesystem::path(parsed.file_path(lt::file_index_t{slot})); };
+    if (parsed.num_files() != 4 || path(0) != "scale/_/parent.bin"
+        || path(1) != "scale/absolute.bin" || path(2) != "scale/duplicate.bin"
+        || path(3) != "scale/duplicate.1.bin")
         throw std::runtime_error("unexpected path rewrite");
     std::cout << "format=v1 parent=underscore absolute=slash_removed duplicate=numbered\n";
 }

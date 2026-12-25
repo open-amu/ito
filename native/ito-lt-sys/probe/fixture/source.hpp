@@ -35,7 +35,7 @@ inline lt::torrent_handle load_seed(lt::session& session, std::filesystem::path 
         params.have_pieces.resize(params.ti->num_pieces(), false);
         for (auto piece : offered) params.have_pieces.set_bit(piece);
     }
-    params.save_path = directory.string();
+    params.save_path = directory.u8string();
     params.flags &= ~(lt::torrent_flags::paused | lt::torrent_flags::auto_managed);
     params.flags |= lt::torrent_flags::disable_pex | lt::torrent_flags::disable_dht
         | lt::torrent_flags::disable_lsd;

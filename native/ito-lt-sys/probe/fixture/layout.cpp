@@ -67,7 +67,7 @@ void make_fixture(std::filesystem::path const& directory, std::string_view forma
     }
     lt::create_torrent torrent(files, piece_bytes, flags);
     torrent.set_creation_date(0);
-    lt::set_piece_hashes(torrent, data.string());
+    lt::set_piece_hashes(torrent, data.u8string());
     write_bytes(directory / "seed.torrent", torrent.generate_buf());
 }
 

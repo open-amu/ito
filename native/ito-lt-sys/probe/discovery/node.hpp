@@ -4,7 +4,11 @@
 
 #include <libtorrent/bencode.hpp>
 #include <libtorrent/session.hpp>
+#ifdef _WIN32
+#include <winsock2.h>
+#else
 #include <poll.h>
+#endif
 #include <array>
 #include <stdexcept>
 
@@ -22,9 +26,14 @@ class Node {
 
     bool readable(int timeout)
     {
+#ifdef _WIN32
+        WSAPOLLFD fd{socket_.native_handle(), POLLRDNORM, 0};
+        int const count = ::WSAPoll(&fd, 1, timeout);
+#else
         pollfd fd{socket_.native_handle(), POLLIN, 0};
         int const count = ::poll(&fd, 1, timeout);
-        require(count >= 0 && (!count || fd.revents == POLLIN), "KRPC observer failed");
+#endif
+        require(count >= 0 && (!count || fd.revents == fd.events), "KRPC observer failed");
         return count != 0;
     }
 

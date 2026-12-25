@@ -1,7 +1,7 @@
 // Drive the public disk interface on one io_context, without any network calls.
 #pragma once
 
-#include "../probe.hpp"
+#include "../files.hpp"
 #include <libtorrent/disk_interface.hpp>
 #include <libtorrent/download_priority.hpp>
 #include <libtorrent/file_storage.hpp>
@@ -10,10 +10,14 @@
 #include <cerrno>
 #include <chrono>
 #include <cstdlib>
-#include <fcntl.h>
 #include <stdexcept>
+#ifdef _WIN32
+#include <random>
+#else
+#include <fcntl.h>
 #include <sys/file.h>
 #include <unistd.h>
+#endif
 
 namespace probe::tests {
 namespace fs = std::filesystem;
@@ -31,19 +35,40 @@ struct Workspace {
 
     Workspace()
     {
+#ifdef _WIN32
+        std::random_device random;
+        for (unsigned attempt = 0; attempt < 16; ++attempt) {
+            root = fs::temp_directory_path() / ("ito-disk-" + std::to_string(random()));
+            if (fs::create_directory(root)) return;
+        }
+        throw std::runtime_error("temporary directory unavailable");
+#else
         auto name = (fs::temp_directory_path() / "ito-disk-XXXXXX").string();
         require(::mkdtemp(name.data()) != nullptr, "temporary directory unavailable");
         root = name;
+#endif
     }
 
     bool locked() const
     {
+#ifdef _WIN32
+        try {
+            disk::Descriptor guard(root);
+            require(guard.close(), "lock probe failed");
+            return false;
+        } catch (std::system_error const& error) {
+            if (error.code() == std::errc::operation_would_block ||
+                error.code() == std::errc::resource_unavailable_try_again) return true;
+            throw;
+        }
+#else
         int const fd = ::open(root.c_str(), O_RDONLY | O_DIRECTORY | O_CLOEXEC);
         require(fd >= 0, "cannot inspect directory");
         int const result = ::flock(fd, LOCK_EX | LOCK_NB);
         int const code = errno;
         require(::close(fd) == 0 && (!result || code == EWOULDBLOCK), "lock probe failed");
         return result != 0;
+#endif
     }
 
     ~Workspace()

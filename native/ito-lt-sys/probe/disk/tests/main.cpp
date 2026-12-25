@@ -19,8 +19,14 @@ void only_authorized_slices()
     test.write(0, bytes, EACCES);
     require(fs::is_empty(root), "opened files before authorization");
     test.host.authorize(root, lt::file_index_t{1});
+#ifdef _WIN32
+    std::error_code moved;
+    fs::rename(root / "payload.bin", root / "pinned", moved);
+    require(moved && !fs::exists(root / "pinned"), "permitted replacement of a live pin");
+#else
     fs::rename(root / "payload.bin", root / "pinned");
     std::ofstream(root / "payload.bin") << "decoy";
+#endif
     test.choose(0, false);
     test.write(0, bytes, EACCES);
     test.choose(1, true);
@@ -40,9 +46,13 @@ void only_authorized_slices()
     test.next();
     test.read({first, 0, 1}, {});
     std::string file(block, '\0');
+#ifdef _WIN32
+    std::ifstream(root / "payload.bin", std::ios::binary).read(file.data(), block);
+#else
     std::ifstream(root / "pinned", std::ios::binary).read(file.data(), block);
-    require(file == bytes.substr(7) + bytes.substr(0, 7), "wrong payload offsets");
     require(fs::file_size(root / "payload.bin") == 5, "reopened replaced pathname");
+#endif
+    require(file == bytes.substr(7) + bytes.substr(0, 7), "wrong payload offsets");
     auto const facts = test.host.snapshot();
     require(facts.payload_bytes == block && facts.boundary_bytes == block && facts.writes == 2,
             "incorrect split of selected and boundary bytes");

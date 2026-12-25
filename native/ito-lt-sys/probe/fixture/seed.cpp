@@ -47,7 +47,7 @@ try {
     if (mode == "gated" || mode == "secure-a") offered.push_back(first_available);
     lt::session session(secure ? probe::isolated(probe::Role::seed, true)
                                : probe::loopback(probe::Role::seed));
-    auto const info = std::make_shared<lt::torrent_info>((directory / "seed.torrent").string());
+    auto const info = std::make_shared<lt::torrent_info>((directory / "seed.torrent").u8string());
     auto const handle = probe::load_seed(session, directory / "data", info, offered);
     auto const port = probe::ready_port(session, handle, offered);
     std::cout << port << std::endl;
