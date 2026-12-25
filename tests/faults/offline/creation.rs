@@ -3,8 +3,12 @@
 
 #[path = "creation/release.rs"]
 mod release;
+#[path = "creation/repeated.rs"]
+mod repeated;
 #[path = "creation/restart.rs"]
 mod restart;
+#[path = "creation/restored.rs"]
+mod restored;
 
 use super::*;
 use ito_domain::{Attempt, CreateAttempt, Creation};
