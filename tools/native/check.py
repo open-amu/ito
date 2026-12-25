@@ -8,6 +8,7 @@ import sys
 from pathlib import Path
 
 from compilation import audit as audit_compilation
+from missing_driver import driver_free_host
 from sources import ROOT, require
 from verify import verify
 
@@ -143,24 +144,25 @@ def check(release: bool, sanitizer: str, *, mounted_data=False) -> None:
     check_contracts(build)
     run("ctest", "--test-dir", str(build), "--output-on-failure", "--no-tests=error",
         "--parallel", "3")
-    report = capture("cargo", "test", *contracts, "--no-run",
-                     "--message-format=json-render-diagnostics")
-    messages = [json.loads(line) for line in report.splitlines()]
-    executable, linked = contract_artifacts(messages, "libtorrent")
-    peer, peer_build = contract_artifacts(messages, "libtorrent_peer")
-    require(executable != peer and linked == peer_build, "expected two contracts and one bridge")
-    # Cargo may bundle a different rlib even when both workspaces point
-    # at the same CMake output. Check both consumers independently.
-    audit_compilation(linked, sanitizer, messages)
-    run(*audit, "--managed", str(executable))
-    run(*audit, "--managed-peer", str(peer))
-    os.environ["ITO_LT_SEED"] = str((build / "probe/probe_seed").resolve(strict=True))
-    os.environ["ITO_LT_ADDRESS"] = str((build / "probe/probe_address").resolve(strict=True))
-    for suite in rust_suites(options, driver, contracts, mounted_data):
-        run("cargo", "test", *suite)
-        ignored = capture("cargo", "test", *suite, "--", "--ignored", "--list")
-        require(not any(line.endswith(": test") for line in ignored.splitlines()),
-                "ignored native Rust test")
+    with driver_free_host(host, release):
+        report = capture("cargo", "test", *contracts, "--no-run",
+                         "--message-format=json-render-diagnostics")
+        messages = [json.loads(line) for line in report.splitlines()]
+        executable, linked = contract_artifacts(messages, "libtorrent")
+        peer, peer_build = contract_artifacts(messages, "libtorrent_peer")
+        require(executable != peer and linked == peer_build, "expected two contracts and one bridge")
+        # Cargo may bundle a different rlib even when both workspaces point
+        # at the same CMake output. Check both consumers independently.
+        audit_compilation(linked, sanitizer, messages)
+        run(*audit, "--managed", str(executable))
+        run(*audit, "--managed-peer", str(peer))
+        os.environ["ITO_LT_SEED"] = str((build / "probe/probe_seed").resolve(strict=True))
+        os.environ["ITO_LT_ADDRESS"] = str((build / "probe/probe_address").resolve(strict=True))
+        for suite in rust_suites(options, driver, contracts, mounted_data):
+            run("cargo", "test", *suite)
+            ignored = capture("cargo", "test", *suite, "--", "--ignored", "--list")
+            require(not any(line.endswith(": test") for line in ignored.splitlines()),
+                    "ignored native Rust test")
 
 
 if __name__ == "__main__":

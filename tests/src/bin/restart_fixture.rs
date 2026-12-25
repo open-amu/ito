@@ -14,6 +14,9 @@ mod output;
 mod sources;
 #[path = "restart_fixture/stop_pages.rs"]
 mod stop_pages;
+#[cfg(all(not(feature = "native"), any(target_os = "linux", target_os = "macos")))]
+#[path = "restart_fixture/without_driver.rs"]
+mod without_driver;
 #[path = "restart_fixture/writer.rs"]
 mod writer;
 
@@ -35,6 +38,10 @@ fn main() {
     if role == "source-admission" {
         return sources::run(&path);
     }
+    #[cfg(all(not(feature = "native"), any(target_os = "linux", target_os = "macos")))]
+    if role == "without-driver" {
+        return without_driver::run(&path);
+    }
     if role == "network" {
         return network::run(&path);
     }
@@ -47,8 +54,8 @@ fn main() {
     if role == "stop-pages" {
         return stop_pages::run(&path);
     }
-    if role == "engine" || role == "managed-engine" {
-        engine::run(&path, role == "managed-engine");
+    if role == "engine" || role == "managed-engine" || role == "boundary-engine" {
+        engine::run(&path, &role);
     } else {
         assert_eq!(role, "writer");
         writer::run(&path);
