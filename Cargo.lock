@@ -675,6 +675,17 @@ dependencies = [
 ]
 
 [[package]]
+name = "ito-wintrust-sys"
+version = "0.1.0"
+dependencies = [
+ "log",
+ "rcgen",
+ "rustls",
+ "sha2 0.10.9",
+ "windows-sys 0.61.2",
+]
+
+[[package]]
 name = "jni"
 version = "0.22.5"
 source = "registry+https://github.com/rust-lang/crates.io-index"

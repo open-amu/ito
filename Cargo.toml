@@ -10,6 +10,7 @@ members = [
     "adapters/ito-fs",
     "adapters/ito-volume-sys",
     "adapters/ito-winfs-sys",
+    "adapters/ito-wintrust-sys",
     "native/ito-lt-sys",
     "drivers/ito-libtorrent",
 ]
@@ -31,7 +32,9 @@ ito-ports = { path = "crates/ito-ports" }
 ito-engine = { path = "crates/ito-engine" }
 ito-volume-sys = { path = "adapters/ito-volume-sys" }
 ito-winfs-sys = { path = "adapters/ito-winfs-sys" }
+ito-wintrust-sys = { path = "adapters/ito-wintrust-sys" }
 libc = "0.2"
+log = "0.4.35"
 rusqlite = { version = "0.44", features = ["bundled", "backup", "fallible_uint", "hooks"] }
 tempfile = "3"
 sha2 = { version = "0.10.9", default-features = false }
@@ -46,7 +49,7 @@ secret-service = { version = "6.0.0", features = ["crypto-rust"] }
 windows-dpapi = "0.2.0"
 windows-sys = "0.61.2"
 rustls = { version = "0.23.49", default-features = false, features = ["std", "ring", "tls12"] }
-rustls-platform-verifier = "0.7.1"
+rustls-platform-verifier = "=0.7.1"
 rcgen = { version = "0.14.12", default-features = false, features = ["ring"] }
 jni = { version = "0.22.4", default-features = false }
 rustix = { version = "1.1.6", features = ["fs", "process"] }

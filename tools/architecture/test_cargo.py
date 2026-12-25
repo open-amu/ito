@@ -147,6 +147,16 @@ class CargoArchitectureTests(unittest.TestCase):
             self.check_edge(peer, "ito-credentials", allowed=False)
             self.check_edge("ito-credentials", peer, allowed=False)
 
+    def test_only_tracker_can_use_the_windows_trust_bridge(self):
+        self.check_edge("ito-tracker", "ito-wintrust-sys", allowed=True)
+        self.check_edge("ito-wintrust-sys", "ito-tracker", allowed=False)
+        for peer in [
+            "ito-runtime", "ito-engine", "ito-credentials", "ito-libtorrent", "ito-lt-sys",
+            "ito-winfs-sys", "itod", "ito-ffi",
+        ]:
+            self.check_edge(peer, "ito-wintrust-sys", allowed=False)
+            self.check_edge("ito-wintrust-sys", peer, allowed=False)
+
     def test_tracker_transport_stays_outside_the_engine_and_transfer_driver(self):
         for host in ["itod", "ito-ffi"]:
             self.check_edge(host, "ito-tracker", allowed=True)
@@ -160,13 +170,14 @@ class CargoArchitectureTests(unittest.TestCase):
         with self.subTest(source=source, target=target), tempfile.TemporaryDirectory() as tmp:
             root = Path(tmp)
             (root / "Cargo.toml").write_text(
-                '[workspace]\nresolver = "3"\nmembers = ["ito-*"]\n', encoding="utf-8")
+                f'[workspace]\nresolver = "3"\nmembers = ["{source}", "{target}"]\n', encoding="utf-8")
             write_crate(root, target, "")
             write_crate(root, source,
                         f'[dependencies]\n{target} = {{ path = "../{target}" }}')
             result = check_workspace(root)
             if allowed:
                 self.assertEqual(result.returncode, 0, result.stderr)
+                self.assertIn("workspace (2 members, 1 internal declarations)", result.stdout)
             else:
                 self.assert_rejected(result, f"{source} -> {target}: forbidden dependency")
 

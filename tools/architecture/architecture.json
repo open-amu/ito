@@ -14,7 +14,8 @@
   ],
   "ito-tracker": [
     "ito-domain",
-    "ito-ports"
+    "ito-ports",
+    "ito-wintrust-sys"
   ],
   "ito-credentials": [
     "ito-domain",
@@ -34,6 +35,7 @@
   ],
   "ito-volume-sys": [],
   "ito-winfs-sys": [],
+  "ito-wintrust-sys": [],
   "ito-lt-sys": [],
   "ito-aria2-sys": [],
   "ito-libtorrent": [

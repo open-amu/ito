@@ -26,7 +26,7 @@ def affects_native(path: str) -> bool:
 def affects_platform(path: str) -> bool:
     """Inputs of the per-target TLS and system store archives and their fixtures."""
     # The adapters depend only on these workspace crates and the shared limits.
-    return (path.startswith(("adapters/ito-tracker/", "adapters/ito-credentials/",
+    return (path.startswith(("adapters/ito-tracker/", "adapters/ito-credentials/", "adapters/ito-wintrust-sys/",
                              "crates/ito-domain/", "crates/ito-ports/", "limits/",
                              "tools/network/platforms.py", "tools/network/store_",
                              ".cargo/", ".github/"))

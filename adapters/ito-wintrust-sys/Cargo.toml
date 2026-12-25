@@ -1,0 +1,29 @@
+[package]
+name = "ito-wintrust-sys"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+publish.workspace = true
+
+[build-dependencies]
+sha2.workspace = true
+
+[target.'cfg(windows)'.dependencies]
+log.workspace = true
+rustls.workspace = true
+windows-sys = { workspace = true, features = ["Win32_Foundation", "Win32_Security_Cryptography"] }
+
+[target.'cfg(windows)'.dev-dependencies]
+rcgen.workspace = true
+
+# Only the checked upstream Windows verifier may call Crypt32.
+[lints.rust]
+unsafe_code = "deny"
+missing_docs = "deny"
+unreachable_pub = "deny"
+
+[lints.clippy]
+dbg_macro = "deny"
+todo = "deny"
+unimplemented = "deny"
+unwrap_used = "deny"
