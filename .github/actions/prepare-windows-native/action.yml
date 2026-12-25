@@ -37,6 +37,8 @@ runs:
         path: ${{ runner.temp }}/ccache
         key: ${{ steps.scope.outputs.prefix }}${{ hashFiles('native/ito-lt-sys/build.rs', 'native/ito-lt-sys/build/**', 'native/ito-lt-sys/CMakeLists.txt', 'native/ito-lt-sys/cmake/**', 'native/ito-lt-sys/cpp/**', 'native/ito-lt-sys/include/**', 'native/ito-lt-sys/probe/**', 'native/ito-lt-sys/tests/native/**', 'native/ito-lt-sys/sources.lock', 'limits/**', 'tools/native/*.py', 'tools/windows/**') }}
         restore-keys: ${{ steps.scope.outputs.prefix }}
-    - name: Count only compiler calls in this job
+    - name: Disable Cargo downloads and reset compiler statistics
       shell: pwsh
-      run: '& $env:CMAKE_CXX_COMPILER_LAUNCHER --zero-stats'
+      run: |
+        'CARGO_NET_OFFLINE=true' >> $env:GITHUB_ENV
+        & $env:CMAKE_CXX_COMPILER_LAUNCHER --zero-stats

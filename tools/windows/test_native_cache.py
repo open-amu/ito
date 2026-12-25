@@ -15,6 +15,22 @@ ROOT = Path(__file__).resolve().parents[2]
 
 
 class NativeCacheTests(unittest.TestCase):
+    @patch.dict(os.environ, CMAKE_CXX_COMPILER_LAUNCHER="ccache.exe")
+    @patch("native_cache.subprocess.check_output")
+    def test_cold_and_warm_caches_pass_but_an_unused_launcher_fails(self, command):
+        for direct, preprocessed, misses in ((0, 0, 3), (4, 0, 0), (0, 1, 0), (0, 0, 0)):
+            command.return_value = (f"direct_cache_hit\t{direct}\npreprocessed_cache_hit\t{preprocessed}\n"
+                                    f"cache_miss\t{misses}\nfiles_in_cache\t1000\n")
+            with self.subTest(direct=direct, preprocessed=preprocessed, misses=misses):
+                with patch("sys.stdout", new_callable=io.StringIO) as output:
+                    if direct or preprocessed or misses:
+                        cache.report()
+                    else:
+                        with self.assertRaisesRegex(SystemExit, "No cacheable"):
+                            cache.report()
+                    self.assertIn(f"{direct + preprocessed} hits, {misses} misses", output.getvalue())
+                command.assert_called_with(["ccache.exe", "--print-stats"], encoding="utf-8")
+
     def test_modes_toolsets_and_sdks_never_share_a_restore_prefix(self):
         prefixes = []
         for mode in ("release", "address"):
@@ -87,6 +103,7 @@ class PreparationTests(unittest.TestCase):
         self.assertIn("path: target/native-src/*.tar.bz2\n", action)
         self.assertIn("python -X utf8 -B tools/native/fetch.py\n", action)
         self.assertIn("MODE: ${{ inputs.mode }}\n", action)
+        self.assertIn("CARGO_NET_OFFLINE=true", action)
         self.assertIn(". ./tools/windows/msvc.ps1\n        python -X utf8 -B tools/windows/native_cache.py $env:MODE\n",
                       action)
         restore = action.split("path: ${{ runner.temp }}/ccache\n", 1)[1].split("\n    - ", 1)[0]

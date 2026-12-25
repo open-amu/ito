@@ -277,9 +277,8 @@ jobs:
           . ./tools/windows/msvc.ps1
           python -X utf8 -B tools/check.py windows-files admin
       - name: Report MSVC object reuse
-        if: always() && env.CMAKE_CXX_COMPILER_LAUNCHER != ''
         shell: pwsh
-        run: '& $env:CMAKE_CXX_COMPILER_LAUNCHER --show-stats'
+        run: python -X utf8 -B tools/windows/native_cache.py report
 
   windows_address:
     name: Native (Windows, address)
@@ -307,9 +306,8 @@ jobs:
           . ./tools/windows/msvc.ps1
           python -X utf8 -B tools/check.py native --release --sanitizer address
       - name: Report MSVC object reuse
-        if: always() && env.CMAKE_CXX_COMPILER_LAUNCHER != ''
         shell: pwsh
-        run: '& $env:CMAKE_CXX_COMPILER_LAUNCHER --show-stats'
+        run: python -X utf8 -B tools/windows/native_cache.py report
 
   # Hosted macOS capacity is scarce, so this is the only Apple allocation.
   # Every section runs even after an earlier failure, and each outcome is

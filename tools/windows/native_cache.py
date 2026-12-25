@@ -6,6 +6,7 @@ import io
 import os
 from pathlib import Path
 import re
+import subprocess
 import tempfile
 import urllib.request
 import zipfile
@@ -46,10 +47,25 @@ def install(archive: bytes, root: Path) -> dict[str, str]:
     }
 
 
+def report():
+    """A fresh build may miss every lookup, but it must reach the launcher."""
+    launcher = os.environ["CMAKE_CXX_COMPILER_LAUNCHER"]
+    stats = subprocess.check_output([launcher, "--print-stats"], encoding="utf-8")
+    counters = dict(line.split() for line in stats.splitlines())
+    hits = int(counters["direct_cache_hit"]) + int(counters["preprocessed_cache_hit"])
+    misses = int(counters["cache_miss"])
+    print(f"MSVC object cache: {hits} hits, {misses} misses")
+    if hits + misses == 0:
+        raise SystemExit("No cacheable MSVC compilations reached ccache")
+
+
 def main():
     parser = argparse.ArgumentParser(description=__doc__)
-    parser.add_argument("mode", choices=("release", "address"))
-    key = prefix(parser.parse_args().mode)
+    parser.add_argument("mode", choices=("release", "address", "report"))
+    mode = parser.parse_args().mode
+    if mode == "report":
+        return report()
+    key = prefix(mode)
     with urllib.request.urlopen(URL, timeout=60) as response:
         environment = install(response.read(), Path(os.environ["RUNNER_TEMP"]))
     with open(os.environ["GITHUB_ENV"], "a", encoding="utf-8") as output:

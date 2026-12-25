@@ -165,6 +165,7 @@ class LayoutTests(unittest.TestCase):
                 checkout = self.required_step(job, "uses: actions/checkout@v4")
                 prepare = self.required_step(job, "uses: ./.github/actions/prepare-windows-native")
                 self.assertEqual(steps(job)[:2], [checkout, prepare])
+                self.required_step(job, "run: python -X utf8 -B tools/windows/native_cache.py report")
                 self.assertIn(f"\n        with:\n          mode: {mode}\n", prepare)
 
     def test_windows_native_outputs_match_their_independent_msvc_checks(self):
