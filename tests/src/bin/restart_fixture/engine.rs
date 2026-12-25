@@ -67,7 +67,7 @@ pub(super) fn run(path: &Path, role: &std::ffi::OsStr) {
     let first = if managed {
         #[cfg(any(target_os = "linux", target_os = "macos"))]
         {
-            let targets = if role == "boundary-engine" {
+            let targets = if role == "boundary-engine" || role == "historical-engine" {
                 ito_contracts::managed::boundary_targets()
             } else {
                 ito_contracts::managed::targets()
@@ -98,7 +98,20 @@ pub(super) fn run(path: &Path, role: &std::ffi::OsStr) {
         panic!("the writer response must stay in flight");
     });
 
-    // The controller sends remove only after the writer has locked both files.
+    if role == "historical-engine" {
+        // The parent returns the actual older binding, never the answer to
+        // the newer call that is still parked on its own pipe barrier.
+        let late = lines.next().expect("older answer").expect("binding");
+        let (key, id) = late.split_once(' ').expect("attempt and lifetime");
+        let old = fake::decode_attempt(key).expect("earlier delivery");
+        assert_eq!(old.execution.task, first.task);
+        let evidence = ito_contracts::writer(old, id.parse().expect("lifetime"));
+        let delivery = host.delivery(&ito_contracts::Offline);
+        assert_eq!(delivery.observe(evidence), Ok(true));
+        send("historical");
+    }
+
+    // The controller waits for the writer before issuing a conflicting command.
     // EOF on the dedicated parent pipe follows the host shutdown path.
     for line in lines {
         assert_eq!(line.expect("remove command"), "remove");
