@@ -7,7 +7,7 @@ use super::{
     process::{Cut, barrier},
     session::{reject_live_handoff, start},
 };
-use ito_domain::{Completion, Desired, Selection};
+use ito_domain::{Binding, Completion, Desired, Selection};
 use ito_ports::{
     checkpoint::{CheckpointDriver, CheckpointStore},
     control::{Action, Progress},
@@ -20,7 +20,7 @@ fn install(
     launch: &Launch<'_>,
     cut: Option<Cut>,
     previous: Option<Action>,
-) -> Selection {
+) -> (Selection, Binding) {
     let bound = trial.task();
     if matches!(cut, Some(Cut::Bound)) {
         inherited::interrupt(trial, Cut::Bound);
@@ -103,13 +103,13 @@ fn install(
             .restart_cursor(trial.host.history, trial.binding, &choice),
         Ok(0)
     );
-    choice
+    (choice, source.binding())
 }
 
 pub(super) fn restart(launch: Launch<'_>, cut: Option<Cut>) {
     let opened = Instant::now();
     let (trial, previous) = start(&launch, cut.map_or(Role::Restart, Role::Interrupt));
-    let choice = install(&trial, &launch, cut, previous);
+    let (choice, original) = install(&trial, &launch, cut, previous);
     let paused = trial.task();
     let mut worker = trial.host.checkpoints(&trial.driver);
     assert_eq!(
@@ -235,5 +235,5 @@ pub(super) fn restart(launch: Launch<'_>, cut: Option<Cut>) {
     );
     barrier(if recovered { "verified" } else { "missing" });
     drop(worker);
-    finish::complete(trial, &launch, &choice, recovered);
+    finish::complete(trial, &launch, &choice, recovered, original);
 }

@@ -9,6 +9,8 @@ mod finish;
 mod history;
 #[path = "checkpoint/inherited.rs"]
 mod inherited;
+#[path = "checkpoint/playback.rs"]
+mod playback;
 #[path = "checkpoint/process.rs"]
 mod process;
 #[path = "checkpoint/restart.rs"]
@@ -33,6 +35,7 @@ use std::{
     fs::OpenOptions,
     net::{Ipv4Addr, TcpListener},
     os::unix::fs::FileExt,
+    path::Path,
 };
 
 #[derive(Clone, Copy, Debug)]
@@ -40,6 +43,24 @@ enum Mutation {
     None,
     Corrupt,
     Truncate,
+    BeforeRead,
+}
+
+// Keep every file identity intact. The earlier checkpoint cannot certify
+// a changed byte, an empty hole or an unexpected EOF.
+fn damage(directory: &Path, mutation: Mutation) {
+    let payload = &layout::payloads(directory, 1)[0];
+    let file = OpenOptions::new()
+        .write(true)
+        .open(payload)
+        .expect("same inode");
+    let last = file.metadata().expect("stored piece").len() - 1;
+    match mutation {
+        Mutation::Corrupt | Mutation::BeforeRead => file.write_all_at(&[0], last).expect("tamper"),
+        Mutation::Truncate => file.set_len(last).expect("shorten"),
+        Mutation::None => unreachable!(),
+    }
+    file.sync_all().expect("persist external change");
 }
 
 fn interrupt(format: Format, origin: Origin, cuts: &[Cut], mutation: Mutation) {
@@ -97,8 +118,23 @@ fn exercise(format: Format, origin: Origin, cuts: &[Cut], mutation: Mutation, ne
     }
     match origin {
         Origin::Pause | Origin::Periodic | Origin::Sharing => {
-            first.expect("saved");
+            first.expect(if launch.drained { "saved" } else { "unclaimed" });
             exclusive();
+            if matches!(mutation, Mutation::BeforeRead) {
+                let detected = match origin {
+                    Origin::Periodic => "suspect",
+                    Origin::Sharing => "upload fault",
+                    Origin::Pause | Origin::Shutdown | Origin::SharingShutdown => {
+                        panic!("expected a running checkpoint")
+                    }
+                };
+                assert!(matches!(network, Network::Swarm) && cuts.is_empty());
+                format.check_partial_group(&directory, launch.source.initial());
+                damage(&directory, mutation);
+                first.proceed();
+                first.expect(detected);
+                exclusive();
+            }
             first.kill();
         }
         Origin::Shutdown | Origin::SharingShutdown => {
@@ -112,7 +148,9 @@ fn exercise(format: Format, origin: Origin, cuts: &[Cut], mutation: Mutation, ne
             first.finish();
         }
     }
-    format.check_partial_group(&directory, launch.source.initial());
+    if !matches!(mutation, Mutation::BeforeRead) {
+        format.check_partial_group(&directory, launch.source.initial());
+    }
     history::check(&database, origin, 1, false);
     // Only source B can serve the next host. Both original contributions
     // must be accounted for before the supervisor retires A.
@@ -136,26 +174,13 @@ fn exercise(format: Format, origin: Origin, cuts: &[Cut], mutation: Mutation, ne
         history::check(&database, origin, index as u64 + 2, false);
     }
 
-    // Preserve every file identity. A correct token and an old checkpoint
-    // cannot certify a changed byte, an empty hole or an unexpected EOF.
-    if !matches!(mutation, Mutation::None) {
-        let payload = &layout::payloads(&directory, 1)[0];
-        let file = OpenOptions::new()
-            .write(true)
-            .open(payload)
-            .expect("same inode");
-        let last = file.metadata().expect("stored piece").len() - 1;
-        match mutation {
-            Mutation::Corrupt => file.write_all_at(&[0], last).expect("tamper"),
-            Mutation::Truncate => file.set_len(last).expect("shorten"),
-            Mutation::None => unreachable!(),
-        }
-        file.sync_all().expect("persist external change");
+    if matches!(mutation, Mutation::Corrupt | Mutation::Truncate) {
+        damage(&directory, mutation);
     }
     let last = launch.spawn(Role::Restart);
     last.expect(match mutation {
         Mutation::None => "verified",
-        Mutation::Corrupt | Mutation::Truncate => "missing",
+        Mutation::Corrupt | Mutation::Truncate | Mutation::BeforeRead => "missing",
     });
     exclusive();
     let generation = cuts.len() as u64 + 2;
@@ -223,8 +248,34 @@ fn repeated_kills_during_recheck_keep_the_original_checkpoint_and_reject_changed
 }
 
 #[test]
-fn a_kill_after_a_running_checkpoint_preserves_run_through_recheck_and_completion() {
+fn a_kill_after_a_failed_playback_read_requires_rechecking_and_replacing_only_the_bad_piece() {
+    exercise(
+        Format::V2,
+        Origin::Periodic,
+        &[],
+        Mutation::BeforeRead,
+        Network::Swarm,
+    );
+}
+
+#[test]
+fn a_kill_after_an_upload_fault_preserves_the_meter_but_never_reopens_the_old_grant() {
+    exercise(
+        Format::V1,
+        Origin::Sharing,
+        &[],
+        Mutation::BeforeRead,
+        Network::Swarm,
+    );
+}
+
+#[test]
+fn a_kill_with_waiting_readers_and_an_unclaimed_reply_requires_new_playback_grants() {
     interrupt(Format::V1, Origin::Periodic, &[], Mutation::None);
+}
+
+#[test]
+fn a_kill_after_a_running_checkpoint_preserves_run_through_recheck_and_completion() {
     interrupt(
         Format::Hybrid,
         Origin::Periodic,

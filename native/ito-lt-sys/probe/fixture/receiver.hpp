@@ -33,12 +33,14 @@ inline lt::session_params isolated(Role role, bool encrypted)
     return params;
 }
 
-inline int receive(std::filesystem::path const& directory, std::string_view purpose, int port)
+inline int receive(std::filesystem::path const& directory, std::string_view purpose, int port,
+                   lt::piece_index_t first, lt::piece_index_t complementary)
 {
     using namespace std::chrono_literals;
     bool const plain = purpose == "clear";
     bool const boundary = purpose == "boundary";
-    bool const blocked = purpose == "blocked" || boundary;
+    bool const neighbor = purpose == "blocked-next";
+    bool const blocked = purpose == "blocked" || boundary || neighbor;
     bool const piece = purpose == "piece";
     if (port <= 0 || port > 65535 || (!plain && !blocked && !piece && purpose != "receive"))
         throw std::invalid_argument("unexpected receiver parameters");
@@ -53,7 +55,10 @@ inline int receive(std::filesystem::path const& directory, std::string_view purp
     params.flags &= ~(lt::torrent_flags::paused | lt::torrent_flags::auto_managed);
     params.flags |= lt::torrent_flags::disable_pex | lt::torrent_flags::disable_dht
         | lt::torrent_flags::disable_lsd;
-    lt::piece_index_t const target{boundary ? 0 : 4};
+    // The first interior piece may already be cached. The complementary
+    // piece forces a separate read without revoking the upload grant.
+    auto const interior = neighbor ? complementary : first;
+    auto const target = boundary ? lt::piece_index_t{0} : interior;
     if (piece || blocked) {
         params.piece_priorities.assign(params.ti->num_pieces(), lt::dont_download);
         params.piece_priorities[static_cast<int>(target)] = lt::default_priority;

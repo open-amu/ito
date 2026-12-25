@@ -15,6 +15,7 @@ pub(super) enum Request {
     Blocked,
     Boundary,
     Corrupt,
+    CorruptNeighbor,
     Interior,
     Complete,
 }
@@ -40,6 +41,7 @@ impl Receiver {
             .arg(match kind {
                 Request::Plaintext => "clear",
                 Request::Blocked | Request::Corrupt => "blocked",
+                Request::CorruptNeighbor => "blocked-next",
                 Request::Boundary => "boundary",
                 Request::Interior => "piece",
                 Request::Complete => "receive",
@@ -91,7 +93,7 @@ pub(super) fn request<D>(trial: &Trial<D>, kind: Request, expected: u64) {
         trial.driver.pump(trial.binding).expect("disk work");
         let now = snapshot();
         let denial = match kind {
-            Request::Corrupt => now.upload_fault,
+            Request::Corrupt | Request::CorruptNeighbor => now.upload_fault,
             Request::Blocked | Request::Boundary => now.upload_rejected > before.upload_rejected,
             Request::Plaintext | Request::Interior | Request::Complete => false,
         };
@@ -110,7 +112,7 @@ pub(super) fn request<D>(trial: &Trial<D>, kind: Request, expected: u64) {
             assert_eq!(result.trim(), "0");
             assert!(snapshot().upload_rejected > before.upload_rejected);
         }
-        Request::Corrupt => {
+        Request::Corrupt | Request::CorruptNeighbor => {
             assert_eq!(result.trim(), "0");
             let now = snapshot();
             assert!(now.upload_fault && !now.upload_enabled);
@@ -138,7 +140,7 @@ pub(super) fn request<D>(trial: &Trial<D>, kind: Request, expected: u64) {
         (now.upload_pending == 0 && now.uploaded_bytes == before.uploaded_bytes + expected)
             .then_some(now)
     });
-    let damaged = matches!(kind, Request::Corrupt);
+    let damaged = matches!(kind, Request::Corrupt | Request::CorruptNeighbor);
     assert_eq!(after.upload_fault, damaged);
     assert_eq!(after.upload_enabled, before.upload_enabled && !damaged);
 }
