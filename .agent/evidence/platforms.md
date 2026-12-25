@@ -83,6 +83,27 @@ controlled inputs. A real sync provider, mounted folder, mapped share, subst
 drive, privileged symbolic links and forced short names remain unverified.
 ReFS remains disabled pending ordinary-user directory flush and stream tests.
 
+## Windows SQLite
+
+2026-12-25, `d57e7d5`, Rust 1.99.1. Windows 11 x64 MSVC ran as an ordinary
+user with Defender real-time protection enabled. The default and release test
+directories were on two different local NTFS volumes.
+
+| Host | Checks |
+|---|---|
+| Windows | `python -X utf8 -B tools/check.py` passed 1,207 Rust tests across the default members and non-native contracts, Clippy, rustdoc and the ignored-test checks |
+| Windows, second volume | `cargo test --release --locked -p ito-sqlite` passed all 268 tests |
+| Fedora x86-64 under WSL, ext4 | `./tools/check.sh` passed 1,178 Rust tests and 565 Python tests |
+| Same Linux host | `./tools/check.sh native` passed 350 Rust and 18 CTest cases and the native build audit |
+
+The [platform contracts](../../tests/platform/windows/sqlite.rs) rejected untrusted
+access, including file-only inheritance, junctions and additional hard links.
+The adapter exercised WAL reads and writes, checkpoints and [forced process exit](../../adapters/ito-sqlite/src/open/tests/interruption.rs)
+during upgrade and restore. [Publication tests](../../adapters/ito-sqlite/src/open/backup/windows/tests.rs)
+preserved a competing file and retained a readable backup when the final flush
+failed. These checks establish process recovery and successful system calls.
+They do not establish power-loss survival, ReFS support or macOS performance.
+
 ## Open before a feature may be enabled
 
 - **First listen prompt**, macOS and Linux firewalls: not observed with a signed release package.
@@ -93,7 +114,7 @@ ReFS remains disabled pending ordinary-user directory flush and stream tests.
 - **Exit survey of the embedding app**, all platforms: recovery after both processes died needs one, see
   [exit-needs-independent-proof](../decisions/exit-needs-independent-proof.md).
 - **iOS key store**: behaviour while locked and after a forced restart needs a device.
-- **Windows engine**: Windows-specific SQLite guarantees and native support are still open. See
+- **Windows engine**: the native bridge, driver and full platform acceptance remain open. See
   [windows-scope](../decisions/windows-scope.md).
 
 Commands: `./tools/check.sh platform TARGET [--exercise]`. For Android, `--exercise` creates an emulator and

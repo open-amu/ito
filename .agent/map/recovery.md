@@ -22,8 +22,12 @@ whole profile, and a removed task gives up its claim once everything drained.
   One unexplained writer keeps every hold. A `None` survey means unknown.
 - Release keeps the tombstone, receipts and user files. `false` means nothing was released now.
 - A copied backup is isolated: it opens only in restore mode, and never by editing its version.
+- [Windows publication](../../adapters/ito-sqlite/src/open/backup/windows.rs) closes the
+  checked copy, syncs it and renames without replacement before flushing the pinned parent.
+  A failed final flush leaves the copy in place with an unknown durability outcome.
 
 ## Tests
 
 - [recovery.rs](../../tests/contracts/recovery.rs), [restore.rs](../../tests/contracts/restore.rs)
+- [Windows backup and restore](../../tests/platform/windows/sqlite/backup.rs), [failure boundaries](../../adapters/ito-sqlite/src/open/backup/windows/tests.rs)
 - Crash: [restart.rs](../../tests/faults/restart.rs), [lost_writer/restore.rs](../../tests/faults/lost_writer/restore.rs), [open/tests/interruption.rs](../../adapters/ito-sqlite/src/open/tests/interruption.rs)

@@ -5,6 +5,7 @@
 - [lib.rs](../../adapters/ito-sqlite/src/lib.rs) (`SqliteStore::open`, `backup`, `close`), [open.rs](../../adapters/ito-sqlite/src/open.rs) (`OpenMode`)
 - Commit path: [commit.rs](../../adapters/ito-sqlite/src/commit.rs) → [commit/checked.rs](../../adapters/ito-sqlite/src/commit/checked.rs) → [projection.rs](../../adapters/ito-sqlite/src/projection.rs) → [commit/event.rs](../../adapters/ito-sqlite/src/commit/event.rs)
 - Threads: [writer.rs](../../adapters/ito-sqlite/src/writer.rs), [writer/queue.rs](../../adapters/ito-sqlite/src/writer/queue.rs), [reader.rs](../../adapters/ito-sqlite/src/reader.rs)
+- Windows profile: [file checks](../../adapters/ito-sqlite/src/open/file/windows.rs), [directory chain](../../adapters/ito-sqlite/src/open/file/windows/directory.rs) and [profile lock](../../adapters/ito-sqlite/src/writer/profile.rs)
 - Schema: [open/schema/catalog.rs](../../adapters/ito-sqlite/src/open/schema/catalog.rs), [migrations/](../../adapters/ito-sqlite/migrations)
 
 ## Owns
@@ -19,6 +20,9 @@ projections, events, receipts and witnesses.
 - A lost `COMMIT` acknowledgement is resolved before another job can reuse its key. Only a witnessed rollback is a definite failure.
 - The writer generation is odd for the whole job. Playback reuse depends on that.
 - WAL with `synchronous=FULL`. An open recomputes structure and runs each `validate` hook.
+- On Windows, check the private parent and grants inherited by new files before locking.
+  Use one stored file name for the lock and journals. Keep the directory chain pinned
+  until both connections close. Refuse reparse points and multiple file links.
 - Startup creates nothing. A missing file is an error, and creation is an explicit mode.
 - Snapshots rebuild through legal transitions. Impossible facts are corruption.
 - Error text never contains SQL, paths or request values.
@@ -30,3 +34,4 @@ Steps for a new one: [change-the-database-format](../playbooks/change-the-databa
 
 - Unit tests next to each module, upgrades in `adapters/ito-sqlite/src/open/tests/upgrades/`
 - Contracts and crashes across crates: most of `tests/contracts/` and `tests/faults/`
+- [Windows permissions, links and lock lifetime](../../tests/platform/windows/sqlite.rs)

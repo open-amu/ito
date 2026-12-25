@@ -87,14 +87,14 @@
 
 ## SQLite
 
-- **私有性**　Unix 依靠 `0600`。SQLite 自己创建 `-wal` 与 `-shm`，权限继承所在目录，因此：
-  - Windows 上建库和打开前，按[私有性](files-and-locks.md#私有性)核对数据库所在目录，不满足时返回 `Configuration`；
-  - `reserve` 经 `ito-winfs-sys` 以受保护 DACL 独占创建主库文件。
-- **硬链接**　打开前以不跟随重解析点的方式检查 `NumberOfLinks == 1`。
+- **私有性**　Unix 沿用 `0600`。Windows 上 SQLite 自己创建的 `-wal` 与 `-shm` 会继承所在目录的权限。
+  - Windows 上[建库和打开前](../../../adapters/ito-sqlite/src/open/file/windows.rs)，按[私有性](files-and-locks.md#私有性)核对数据库所在目录，也检查仅供文件继承的写权限，不满足时返回 `Configuration`。
+  - `reserve` 经 `ito-winfs-sys` 以受保护 DACL 独占创建主库，随后刷新文件和父目录。创建后任一步刷新失败都返回 `OutcomeUnknown`。
+- **硬链接**　打开前以不跟随重解析点的方式检查主库、锁文件和已有旁文件的 `NumberOfLinks == 1`。用主库句柄取得长文件名，按长名重开并核对身份后再选锁。
 - **符号链接**　SQLite 只在 Unix VFS 的完整路径解析中报告符号链接，Windows VFS 忽略 `SQLITE_OPEN_NOFOLLOW`。因此 Ito 自行检查主库文件与所在目录不是重解析点。目录私有保证了检查与打开之间无法被替换。
-- **备份发布**　`tempfile` 在 Windows 上调用 `MoveFileExW` 时不带写穿标志。改由 `ito-winfs-sys` 发布：
-  1. 刷新临时文件；
-  2. 用 `MOVEFILE_WRITE_THROUGH` 改名，不带 `MOVEFILE_REPLACE_EXISTING`，保持"不覆盖"；
-  3. 按[读写与持久化](#读写与持久化)刷新目录。
+- **[备份发布](../../../adapters/ito-sqlite/src/open/backup/windows.rs)**　`tempfile` 在 Windows 上改名时不带写穿标志。`ito-winfs-sys` 按以下顺序发布。
+  1. 刷新临时文件。
+  2. 用 `MOVEFILE_WRITE_THROUGH` 改名，不带 `MOVEFILE_REPLACE_EXISTING`，保留已有的同名文件。
+  3. 按[读写与持久化](#读写与持久化)刷新目录。改名后刷新失败时，保留备份并返回 `OutcomeUnknown`。
 - **资料库锁**　语义不变，见[锁](files-and-locks.md#锁)最后一项。
-- **实时防护**　在 Defender 实时保护开启时运行 SQLite 适配器的测试，覆盖 WAL 读写、检查点、备份和强杀后重开。
+- **实时防护**　在 Defender 实时保护开启时运行 SQLite 适配器的测试，覆盖 WAL 读写、检查点、备份和强杀后重开。[本地 NTFS 实测](../../../.agent/evidence/platforms.md#windows-sqlite)不含掉电和 ReFS。

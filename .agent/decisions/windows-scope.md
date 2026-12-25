@@ -34,3 +34,16 @@ retaining those roots for a compatible build. Never convert their seals to Unix 
 The maintainer chose a common collision rule for new targets. Changing stored keys or
 rejecting existing receipts would break replay. Keep the old key construction and check
 the full original request before returning a matched receipt.
+
+**SQLite** (2026-12-25). The Windows VFS ignores `SQLITE_OPEN_NOFOLLOW` and creates
+its own journals. Resolving a path first would hide junctions. Pin each component
+and [check the private parent](../../adapters/ito-sqlite/src/open/file/windows/directory.rs),
+including grants inherited only by files. Use the stored long name to keep short
+aliases from selecting a second profile lock. Keep whole-file locking and the
+process owner check on both platforms.
+
+An ordinary no-clobber rename lacks write-through on Windows. The [backup publisher](../../adapters/ito-sqlite/src/open/backup/windows.rs)
+uses a protected staging file in the same directory. Only the staging name can be
+cleaned up on failure. After a successful rename a failed flush leaves the copy
+for inspection. Close all connections before rollback. The schema and backup
+marker are unchanged. Earlier Windows builds cannot enforce these checks.
