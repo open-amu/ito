@@ -1,6 +1,8 @@
 //! Kill a real offline writer with its base and selected files still pinned.
 //! Only a fresh registration and verification may expose retained bytes.
 
+#[path = "offline/interruption.rs"]
+mod interruption;
 #[path = "offline/pending.rs"]
 mod pending;
 #[path = "offline/writer.rs"]
@@ -30,7 +32,7 @@ const CASE: &str = "ITO_OFFLINE_CASE";
 
 fn sample(case: &str) -> (Vec<u8>, FileId, Vec<u8>) {
     match case {
-        "change" | "legacy" => (pieces::metadata(), file(2), pieces::first()),
+        "change" | "legacy" | "unanswered" => (pieces::metadata(), file(2), pieces::first()),
         "v2" | "hybrid" => {
             let layout = if case == "v2" {
                 formats::Format::V2
