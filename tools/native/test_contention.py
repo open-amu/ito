@@ -2,7 +2,12 @@
 
 import csv
 import io
+import os
+from pathlib import Path
+import sys
+import tempfile
 import unittest
+from unittest.mock import patch
 
 import contention
 from linkage import check_linkage
@@ -31,6 +36,27 @@ def report(rows):
 
 
 class ContentionTests(unittest.TestCase):
+    def test_disk_probe_audits_and_runs_only_the_host_executable_from_this_build(self):
+        for host, name in (("win32", "probe_contention.exe"), ("linux", "probe_contention")):
+            with self.subTest(host=host), tempfile.TemporaryDirectory() as folder:
+                build = Path(folder).resolve()
+                (build / "probe").mkdir()
+                probe = build / "probe" / name
+                probe.touch()
+                with patch.object(sys, "platform", host), patch.dict(os.environ, CARGO_BUILD_JOBS="1"), \
+                        patch.object(contention, "prepare", return_value=host), \
+                        patch.object(contention, "capture", return_value=""), \
+                        patch.object(contention, "artifacts", return_value=(None, build)), \
+                        patch.object(contention, "audit"), patch.object(contention, "run") as run, \
+                        patch.object(contention.subprocess, "run") as execute:
+                    contention.check(verification=True)
+                    run.assert_called_with(sys.executable, "-B", "tools/native/linkage.py", "--disk", str(probe))
+                    execute.assert_called_once_with([str(probe), "verify", "256"], check=True, timeout=120)
+                    probe.unlink()
+                    with self.assertRaises(FileNotFoundError):
+                        contention.check(verification=True)
+                    execute.assert_called_once()
+
     def test_quantiles_only_with_enough_observations(self):
         self.assertEqual(contention.quantiles([5, 7, 1, 3, 10]), {"p50": 5})
         self.assertEqual(contention.quantiles(range(100, 0, -1)),

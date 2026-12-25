@@ -11,7 +11,7 @@ import subprocess
 import sys
 import tempfile
 
-from check import artifacts, capture, prepare, run
+from check import artifacts, capture, executable_name, prepare, run
 from compilation import audit
 from sources import ROOT, require
 
@@ -94,7 +94,7 @@ def check(*, verification=False, upload_hits=False):
     run("cmake", "--build", str(build), "--target", "probe_contention",
         "--parallel", os.environ["CARGO_BUILD_JOBS"])
     audit(build, "", messages)
-    probe = (build / "probe/probe_contention").resolve(strict=True)
+    probe = (build / "probe" / executable_name("probe_contention")).resolve(strict=True)
     run(sys.executable, "-B", "tools/native/linkage.py", "--disk", str(probe))
 
     if verification or upload_hits:
