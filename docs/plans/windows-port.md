@@ -38,7 +38,8 @@
 - [x] 新建 `ito-winfs-sys`，登记依赖并检查调用范围。
 - [x] 在 NTFS 上验证普通用户可以刷新目录。
 - [ ] 在 ReFS 上完成同一项验证。若刷新被拒绝，按[阻断条件](windows-port/identity-and-durability.md#读写与持久化)另选落盘方案并评审。
-- [ ] 把 `ito-fs` 拆成平台无关部分和平台部分，macOS 上的行为和性能不变。
+- [x] 把 `ito-fs` 拆成平台无关部分和 [Unix 后端](../../adapters/ito-fs/src/os/unix.rs)，保留 Unix v1 磁盘格式。
+- [ ] 在同一台 macOS 真机核对拆分前后的行为，交错测量文件读写性能并保留样本与判定。
 - [ ] 实现 Windows 的受管文件，两个平台通过同一组测试。
 - [ ] 补齐 SQLite 的目录权限、链接检查和落盘。
 - [ ] 完成 libtorrent 桥的 MSVC 构建和构建核对。
@@ -63,7 +64,7 @@ Windows 与 Linux、macOS 运行同一组测试并全部通过，真机验收每
 | 跟踪器 TLS、凭据保存 | 已在 Windows 11 真机通过，见[平台支持](../platforms/windows.md) |
 | 核心各包和 SQLite | 五包在 Windows 11 x64 本机通过，SQLite 的平台专用保证仍待实现 |
 | `ito-winfs-sys` | 已有[目录刷新测试](../../adapters/ito-winfs-sys/src/directory/tests.rs)，[复测方法](../platforms/windows.md#重新检查)按文件系统分别验收 |
-| `ito-fs`、`ito-volume-sys` | 只支持 Linux 和 macOS |
+| `ito-fs`、`ito-volume-sys` | 已拆出 Unix 后端。Linux 已验证新旧版本互读，macOS 已做 arm64 交叉编译检查，真机对照待验。Windows 后端尚未启用 |
 | libtorrent 桥 | [构建脚本](../../native/ito-lt-sys/build.rs)拒绝其他系统，编译参数只有 GCC 和 Clang 写法 |
 | 本地发现 | [套接字代码](../../drivers/ito-libtorrent/src/backend/local/sockets.rs)有 Windows 分支，还不能限定网络接口 |
 | 构建核对工具 | 只认识 Linux 和 macOS 的程序格式 |

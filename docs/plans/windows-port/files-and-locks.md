@@ -21,11 +21,12 @@ Windows 系统调用按[开发规范](../../guides/development-rules.md)集中�
 
 Windows 后端实现与 Unix 后端相同的 `FileRoot`、`PayloadRoot` 契约，同一组契约测试在两个后端上运行。
 
-**拆分方式**　先把 `ito-fs` 拆成两层：
-- 平台无关部分：清单校验、戳记与封印内容、租约记录、审计节奏、句柄组装；
-- 平台后端：`src/os/unix.rs` 与 `src/os/windows.rs`，导出同名同签名的自由函数，用 `cfg` 选择。
+**拆分方式**　`ito-fs` 已拆成两层。
 
-拆分须保留 Unix 行为。按[引擎开发计划](../windows-port.md)在移植 PR 与拆分前提交间运行同场交错对照，保留受影响文件路径的原始样本与判定。
+- 共享层负责[清单校验](../../../adapters/ito-fs/src/manifest.rs)、[戳记](../../../adapters/ito-fs/src/stamp.rs)与[封印](../../../adapters/ito-fs/src/root/owner.rs)内容、[租约记录](../../../adapters/ito-fs/src/guard.rs)、[审计节奏](../../../adapters/ito-fs/src/pin.rs)和句柄组装。
+- [平台入口](../../../adapters/ito-fs/src/os.rs)用 `cfg` 选择[Unix 后端](../../../adapters/ito-fs/src/os/unix.rs)。Windows 后端在 `src/os/windows.rs` 实现同名同签名的自由函数，受[目录刷新条件](identity-and-durability.md#读写与持久化)约束。
+
+拆分须保留 Unix 行为。配额耗尽的[错误映射](identity-and-durability.md#错误映射)单独变更。按[性能测试](../../guides/performance-testing.md)在同一台 macOS 真机上交错运行拆分前的 `13464a4` 和移植分支，保留受影响文件路径的原始样本与判定。
 
 | 现有的 Unix 语义 | 用途 | Windows 规定 |
 |---|---|---|

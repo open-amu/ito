@@ -26,6 +26,26 @@ access, both flushes succeeded, one after creating and syncing a file and one af
 a subdirectory. Requesting ReFS on NTFS failed without a receipt. No ReFS volume was available.
 These results cover syscall success only. Power loss and recovery remain untested.
 
+## Managed file backend split
+
+On 2026-12-25 the Linux x86-64 ext4 tests under Fedora WSL compared `13464a4` and
+`89ab076` in both directions. One [probe](../../tests/src/bin/remount_probe.rs) process
+sealed a root, saved a manifest and wrote the first bytes. A process built from the other
+revision reopened the group, appended, read back and drained it. Both pairs preserved
+the original seal. This checked format compatibility on the same mount. The
+[record test](../../adapters/ito-fs/tests/v1_unix_records.rs) independently checked
+the root, lease and stamp bytes.
+
+On the same host and date, `0ea46cf` repeated both directions and passed
+`./tools/check.sh` (1,173 Rust and 565 Python tests), the ignored-test check and
+`./tools/check.sh native` (350 Rust and 18 CTest cases). All 20 `ito-fs` release
+tests passed. The quota test injected the Unix error code without filling a disk.
+
+For `aarch64-apple-darwin`, Rust 1.99.1 cross-built the release library and docs
+and checked all `ito-fs` targets with Clippy. The Linux tests exercised the Darwin
+batching rules using callbacks. Real macOS file operations and the interleaved
+performance comparison with `13464a4` remain open.
+
 ## Open before a feature may be enabled
 
 - **First listen prompt**, macOS and Linux firewalls: not observed with a signed release package.

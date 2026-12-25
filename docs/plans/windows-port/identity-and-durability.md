@@ -4,7 +4,7 @@
 
 ## 身份与戳记
 
-- **对象身份**　[`Object`](../../../adapters/ito-fs/src/object.rs) 的 `inode` 扩为 `u128`。Unix 后端零扩展，比较语义不变。
+- **对象身份**　[`Object`](../../../adapters/ito-fs/src/object.rs) 的 `inode` 已扩为 `u128`。Unix 后端将原有编号零扩展后比较，[写入 v1 记录](../../../adapters/ito-fs/tests/v1_unix_records.rs)时仍用 8 字节大端序，超出范围就拒绝。
 - **卷身份**　Windows 的 `VolumeId` 取 `FILE_ID_INFO.VolumeSerialNumber`：
   - 64 位序列号写入前 8 个字节，第 9 个字节表示文件系统（1 为 NTFS，2 为 ReFS），其余为 0，序列号为 0 时拒绝。
   - 不用卷对象 ID：它只有 NTFS 支持，而且可能从未设置。

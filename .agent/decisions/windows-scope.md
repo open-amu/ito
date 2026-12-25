@@ -12,7 +12,9 @@
 - Windows file system calls live in [ito-winfs-sys](../../adapters/ito-winfs-sys/src/lib.rs).
   A managed file backend needs directory flush evidence from an ordinary user on each supported
   file system. An elevated CI result cannot establish that a desktop process has the required access.
-  The planned `ito-fs` split uses a neutral part and `os/unix.rs`, `os/windows.rs` chosen with `cfg`.
+  [ito-fs](../../adapters/ito-fs/src/os.rs) selects the backend with `cfg`. Shared code owns the
+  record contents and audit schedule. Unix supplies its original eight-byte inode encoding so
+  existing seals, leases and stamps survive the move to 128-bit in-memory object numbers.
 - With a proxy, certificate checks use only cached data.
 
 **Why.** The same contract tests must pass on every platform. A platform trait would only pretend that both can
