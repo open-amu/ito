@@ -16,8 +16,8 @@ use crate::{
     Result,
     object::Object,
     os::{
-        OpenMode, append_inode, check_empty, create_file, entry_exists, identity, open_file,
-        sync_directory, sync_file,
+        OpenMode, ROOT_FORMAT, append_inode, check_empty, create_file, entry_exists, identity,
+        open_file, sync_directory, sync_file,
     },
     stamp,
 };
@@ -58,7 +58,7 @@ fn content(
     token: FileIdentity,
     volume: VolumeId,
 ) -> Result<Vec<u8>> {
-    let mut bytes = b"ito-root-v1".to_vec();
+    let mut bytes = ROOT_FORMAT.to_vec();
     bytes.extend(profile.get().to_be_bytes());
     bytes.extend(volume.uuid());
     if let Some(tree) = volume.subvolume() {

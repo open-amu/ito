@@ -10,22 +10,26 @@ use rustix::{
     process::geteuid,
 };
 
+mod attributes;
 mod lineage;
+pub(crate) use attributes::{check_stamp_support, create_stamp, read_stamp};
 pub(crate) use lineage::{Lineage, check_empty, open_lineage, registration, verified_root};
 
-use super::{LeaseMode, OpenMode};
+use super::{LeaseMode, OpenMode, StampKind};
 use crate::{Result, object::Object};
 
 #[cfg(test)]
 mod tests;
 
+pub(crate) const ROOT_FORMAT: &[u8] = b"ito-root-v1";
+pub(crate) const GROUP_FORMAT: &[u8] = b"ito-group-v1";
 pub(crate) const INODE_BYTES: usize = size_of::<u64>();
 
 const ANCHOR: OFlags = OFlags::CLOEXEC
     .union(OFlags::NOFOLLOW)
     .union(OFlags::NONBLOCK);
 
-pub(crate) fn failure(error: Errno) -> StoreFailure {
+fn failure(error: Errno) -> StoreFailure {
     match error {
         Errno::AGAIN | Errno::BUSY | Errno::MFILE | Errno::NFILE => StoreFailure::Busy,
         Errno::ACCESS

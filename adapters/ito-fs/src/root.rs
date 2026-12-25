@@ -40,7 +40,7 @@ impl Root {
         let registration = os::registration(&lineage)?;
         let root = os::verified_root(&lineage)?;
         check_private(root, identity(root)?.device())?;
-        stamp::check_support(root)?;
+        os::check_stamp_support(root)?;
         owner::register(root, profile)?;
         let anchor = Anchor::open(lineage, profile)?;
         Ok(Self {

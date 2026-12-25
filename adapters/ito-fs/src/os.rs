@@ -15,3 +15,8 @@ pub(crate) enum LeaseMode {
     Shared,
     Exclusive,
 }
+
+pub(crate) enum StampKind {
+    Root,
+    Artifact,
+}

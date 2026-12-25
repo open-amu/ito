@@ -3,43 +3,14 @@
 
 use std::fs::File;
 
+use crate::{
+    Result,
+    os::{INODE_BYTES, StampKind, append_inode, create_stamp, identity, read_stamp},
+};
 use ito_ports::{
     files::{Artifact, FileId, FileIdentity, FileKind},
     store::StoreFailure,
 };
-use rustix::{
-    fs::{XattrFlags, fgetxattr, fgetxattr_query, fsetxattr},
-    io::Errno,
-};
-
-use crate::{
-    Result,
-    os::{INODE_BYTES, append_inode, failure, identity},
-};
-
-#[cfg(test)]
-mod tests;
-
-const ATTRIBUTE: &str = "user.ito.artifact.v1";
-
-#[cfg(target_os = "linux")]
-const ABSENT: Errno = Errno::NODATA;
-#[cfg(target_os = "macos")]
-const ABSENT: Errno = Errno::NOATTR;
-
-pub(super) fn check_support(root: &File) -> Result<()> {
-    check_probe(fgetxattr_query(root, ATTRIBUTE))
-}
-
-fn check_probe(result: rustix::io::Result<usize>) -> Result<()> {
-    // Require positive evidence of an absent attribute before registering.
-    // A root bearing an artifact stamp is never eligible for adoption.
-    match result {
-        Err(ABSENT) => Ok(()),
-        Ok(_) => Err(StoreFailure::Unauthorized),
-        Err(error) => Err(failure(error)),
-    }
-}
 
 pub(super) fn issue() -> Result<FileIdentity> {
     let mut bytes = [0; 16];
@@ -47,25 +18,13 @@ pub(super) fn issue() -> Result<FileIdentity> {
     FileIdentity::new(u128::from_be_bytes(bytes)).ok_or(StoreFailure::Unavailable)
 }
 
-const ROOT: &str = "user.ito.root.v1";
-
 pub(super) fn mark_root(root: &File) -> Result<()> {
-    fsetxattr(
-        root,
-        ROOT,
-        &issue()?.get().to_be_bytes(),
-        XattrFlags::CREATE,
-    )
-    .map_err(failure)
+    create_stamp(root, StampKind::Root, &issue()?.get().to_be_bytes())
 }
 
 pub(super) fn root_token(root: &File) -> Result<FileIdentity> {
     let mut bytes = [0; 16];
-    let length =
-        fgetxattr(root, ROOT, bytes.as_mut_slice()).map_err(|_| StoreFailure::Unauthorized)?;
-    if length != bytes.len() {
-        return Err(StoreFailure::Unauthorized);
-    }
+    read_stamp(root, StampKind::Root, &mut bytes)?;
     FileIdentity::new(u128::from_be_bytes(bytes)).ok_or(StoreFailure::Unauthorized)
 }
 
@@ -117,16 +76,15 @@ impl Stamp {
     }
 
     pub(super) fn install(&self, file: &File) -> Result<()> {
-        fsetxattr(file, ATTRIBUTE, &self.bound(file)?, XattrFlags::CREATE).map_err(failure)?;
+        create_stamp(file, StampKind::Artifact, &self.bound(file)?)?;
         self.verify(file)
     }
 
     pub(super) fn verify(&self, file: &File) -> Result<()> {
         let expected = self.bound(file)?;
         let mut bytes = vec![0; expected.len()];
-        let length = fgetxattr(file, ATTRIBUTE, bytes.as_mut_slice())
-            .map_err(|_| StoreFailure::Unauthorized)?;
-        if length != bytes.len() || bytes != expected {
+        read_stamp(file, StampKind::Artifact, &mut bytes)?;
+        if bytes != expected {
             return Err(StoreFailure::Unauthorized);
         }
         Ok(())

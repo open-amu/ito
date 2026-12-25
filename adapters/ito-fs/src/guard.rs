@@ -15,8 +15,8 @@ use crate::{
     manifest::validate,
     object::Object,
     os::{
-        LeaseMode, OpenMode, append_inode, check_identity, create_file, identity, lock_lease,
-        lock_writer, open_file, sync_directory, sync_file,
+        GROUP_FORMAT, LeaseMode, OpenMode, append_inode, check_identity, create_file, identity,
+        lock_lease, lock_writer, open_file, sync_directory, sync_file,
     },
     root::Anchor,
     stamp::Stamp,
@@ -29,7 +29,7 @@ fn name(token: &str) -> String {
 // Paths cannot contain line breaks. Compare the entire ordered record,
 // including roles and spelling, without parsing externally supplied bytes.
 fn record(file: &File, manifest: &Manifest) -> Result<Vec<u8>> {
-    let mut bytes = b"ito-group-v1".to_vec();
+    let mut bytes = GROUP_FORMAT.to_vec();
     append_inode(&mut bytes, identity(file)?)?;
     bytes.extend(manifest.root.get().to_be_bytes());
     let token = manifest.name();

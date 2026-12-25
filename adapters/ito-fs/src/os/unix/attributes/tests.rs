@@ -1,4 +1,4 @@
-//! Lack of attribute support is distinct from a verified empty attribute set.
+//! Registration needs a confirmed missing attribute on the current platform.
 
 use ito_ports::store::StoreFailure;
 use rustix::io::Errno;
