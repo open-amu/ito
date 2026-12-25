@@ -37,9 +37,33 @@ fn all_torrent_layouts_use_the_same_piece_format_for_live_and_flushed_observatio
 fn seal(trial: &Trial, choice: &Selection, format: DriverFormat) -> Checkpoint {
     let mut actual = capture(trial, choice, true);
     actual.format = format.clone();
-    let stats = sample(trial.binding, actual.downloaded_bytes, 1, None).expect("counters");
-    let plan = plan_checkpoint(
+    save(
+        &trial.host,
         &trial.snapshot(),
+        trial.binding,
+        choice,
+        actual,
+    );
+    let saved = trial
+        .host
+        .store
+        .checkpoint(trial.host.history, &trial.snapshot())
+        .expect("read")
+        .expect("present");
+    assert_eq!(saved.format(), &format);
+    saved
+}
+
+pub(super) fn save(
+    host: &ito_contracts::Host,
+    task: &ito_domain::Task,
+    binding: ito_domain::Binding,
+    choice: &Selection,
+    actual: ito_ports::checkpoint::Capture,
+) {
+    let stats = sample(binding, actual.downloaded_bytes, 1, None).expect("counters");
+    let plan = plan_checkpoint(
+        task,
         choice.clone(),
         actual,
         ito_ports::checkpoint::MeterBaseline::Drained(stats),
@@ -47,15 +71,9 @@ fn seal(trial: &Trial, choice: &Selection, format: DriverFormat) -> Checkpoint {
     )
     .expect("first plan")
     .expect("new checkpoint");
-    let store = &trial.host.store;
-    let history = trial.host.history;
-    store.save_checkpoint(history, plan).expect("write");
-    let saved = store
-        .checkpoint(history, &trial.snapshot())
-        .expect("read")
-        .expect("present");
-    assert_eq!(saved.format(), &format);
-    saved
+    host.store
+        .save_checkpoint(host.history, plan)
+        .expect("write");
 }
 
 // Reacquire the same group with a new native session and a different alert
@@ -86,6 +104,17 @@ fn restart(mut trial: Trial, choice: &Selection) -> (Trial, Checkpoint) {
         }
     });
     assert_eq!(trial.driver.format(), &original);
+    handoff(trial, choice, session)
+}
+
+pub(super) fn handoff(
+    mut trial: Trial,
+    choice: &Selection,
+    session: ito_domain::Session,
+) -> (Trial, Checkpoint) {
+    let before = trial.snapshot();
+    let old = trial.binding;
+    let host = &trial.host;
     let attempt = host
         .checkpoints(&trial.driver)
         .restart(before.execution().task, session, &trial.root)
