@@ -44,6 +44,19 @@ distinguish ordinary-user checks, privileged CI fixtures and external storage.
 An ordinary directory can detect a broken fixture check, but cannot prove how a
 provider, remote device or mounted volume behaves.
 
+**Native CI** (2026-12-25). Use separate release and address jobs. A single
+[matrix result](https://docs.github.com/en/actions/reference/workflows-and-actions/contexts#needs-context)
+cannot tell the gate which mode ran. Require each file step separately on release.
+The [gate](../../tools/native/gate.py) derives the address requirement from the event
+and ref, independently of the job guard. The two jobs share no compiler cache key.
+
+Keep LF from checkout through submodule verification. Pinned changes match bytes.
+[CMake](https://cmake.org/cmake/help/latest/envvar/CMAKE_LANG_COMPILER_LAUNCHER.html)
+reads the compiler launcher on the first configuration. Reuse objects only,
+keep the executable and configuration outside the restored directory and require
+cache activity even on a cold build. The Ninja dependency audit still applies to
+[MSVC cache hits](https://github.com/ccache/ccache/blob/v4.14.4/src/ccache/compiler/msvc.cpp).
+
 **SQLite** (2026-12-25). The Windows VFS ignores `SQLITE_OPEN_NOFOLLOW` and creates
 its own journals. Resolving a path first would hide junctions. Pin each component
 and [check the private parent](../../adapters/ito-sqlite/src/open/file/windows/directory.rs),

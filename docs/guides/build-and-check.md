@@ -66,7 +66,7 @@ python3 -B tools/native/fetch.py
 
 ## 持续集成
 
-GitHub 上只有一个必须通过的结果：`CI result`。改动不涉及 libtorrent 或平台部分时，对应的任务会自动跳过。草稿 PR 不运行 macOS 任务。
+GitHub 上必须通过的结果只有 `CI result`。计划内的检查必须成功，范围外的作业必须明确跳过。草稿 PR 跳过 macOS，仍按改动范围运行 [Windows 原生检查](../platforms/windows.md#持续集成)。
 
 ## 常见问题
 

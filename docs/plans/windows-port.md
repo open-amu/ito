@@ -47,7 +47,8 @@
 - [x] 代理模式下的[证书检查](windows-port/native-and-network.md#代理与证书吊销)只用本机缓存。已完成[回环验证](../../.agent/evidence/windows-proxy-tls.md)，受控网关验收另列。
 - [x] Windows 核心和原生测试工程通过，补齐[专用测试及逐项回执](windows-port/tests-and-acceptance.md#测试)。[本地记录](../../.agent/evidence/windows-contracts.md)单列已实测范围。
 - [ ] 取得管理员 CI 的目录和文件符号链接、短名碰撞回执。真实卷挂载文件夹、云同步占位目录和映射网络盘需各自的外部夹具。
-- [ ] 持续集成新增 Windows 原生通道。
+- [x] [工作流](../../.github/workflows/ci.yml)新增 Windows 原生发布版、地址检查和分项门禁，见[本地核对](../../.agent/evidence/windows-ci.md)。
+- [ ] 取得两个原生作业的托管运行结果，并按[耗时预算](windows-port/tests-and-acceptance.md#ci)比较同一 PR 的 Windows 和 macOS 作业。
 - [ ] 真机验收，加入参考设备并测量基线。
 
 改动文件读写路径的 PR，要在同一台 macOS 机器上与改动前交错比较。

@@ -35,6 +35,12 @@ Keep the local and elevated CI groups separate. Run each external check only aga
 dedicated fixture of the requested kind. Require one named receipt per test.
 Compilation and an empty filtered run cannot establish coverage.
 
+For Windows native CI changes, run `python3 -B tools/windows/test_native_cache.py`
+and the full native tooling suite on Unix. Check the [two Windows jobs](../../.github/workflows/ci.yml)
+and the [gate](../../tools/native/gate.py) together. The Bash planner fixture needs
+its temporary Git first on PATH. Record [hosted results](../evidence/windows-ci.md)
+separately from local checks.
+
 ## Native prerequisites
 
 CMake 3.20 or newer, Python 3.9 or newer, a C++17 compiler, and the Rust toolchain from

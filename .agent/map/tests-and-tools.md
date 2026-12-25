@@ -44,5 +44,13 @@ and checks the default members and non-native test workspace, including style se
 ignored-test guard for both. Unix continues to run both workspaces.
 Check [gate.py](../../tools/native/gate.py) and [workflow tests](../../tools/native/test_workflow.py)
 when changing required jobs.
-[changes.py](../../tools/native/changes.py) skips native and platform jobs when a change cannot affect
-them. Files under `.agent/` and `docs/` never trigger those jobs. Drafts skip macOS.
+[changes.py](../../tools/native/changes.py) takes the union of native and platform changes
+plus Windows file fixtures for the MSVC jobs. Drafts skip macOS. The Windows
+release job requires separate native, local file and elevated file results.
+The address job also requires its native result on pushes to main and manual runs.
+[Gate tests](../../tools/native/test_gate.py) check the event, ref and expected outcomes.
+
+[Preparation](../../.github/actions/prepare-windows-native/action.yml) fetches locked inputs.
+Each build uses [VS Ninja](../../tools/windows/msvc.ps1) and a [verified launcher](../../tools/windows/native_cache.py).
+[Cache tests](../../tools/windows/test_native_cache.py) cover the archive, restore keys and
+actual use of the launcher. See [local results and hosted limits](../evidence/windows-ci.md).

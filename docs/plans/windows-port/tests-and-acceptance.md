@@ -35,22 +35,22 @@
 
 ## CI
 
-- **新增通道**　
+- **工作流**　[Windows 原生通道](../../../.github/workflows/ci.yml)已接入，托管结果和耗时仍待核对。
 
   | 通道 | 运行内容 |
   |---|---|
   | `Core (Windows)` | 默认工作区和测试工程（不含原生驱动）的格式、Clippy、测试及忽略项检查，另查默认工作区文档 |
   | `Native (Windows, release)` | MSVC 原生构建、ctest、契约测试、受管文件平台测试与 PE 审计 |
-  | `Native (Windows, address)` | 只在 main 和手动触发时运行 |
+  | `Native (Windows, address)` | 对同一原生范围做发布版地址检查，仅限推送到 `main` 和手动触发 |
 
-  现有的 Windows 平台任务（跟踪器与凭据）不变。
+  跟踪器与凭据仍由原有平台任务检查。发布版作业分开执行原生、[本地和管理员文件测试](../../platforms/windows.md#文件测试)。
 - **入口**　Windows 使用 [tools/check.py](../../../tools/check.py)，Unix 上的 `check.sh` 调用同一入口。
 - **工具链**
   - 用 `vswhere` 定位运行器上已安装的 VS，加载开发者环境，不引入第三方 Action；
   - Ninja 用 VS 自带的版本；
   - ccache 下载固定版本并核对 SHA-256；
   - 缓存键包含 MSVC 工具集与 Windows SDK 版本。
-- **门禁**　[changes.py](../../../tools/native/changes.py) 增加 `windows` 范围：原生与平台范围的并集，再加 `adapters/ito-winfs-sys/`。[gate.py](../../../tools/native/gate.py) 的作业表加入以上通道，规则与现有作业相同：要求的必须成功，不要求的必须跳过。
+- **门禁**　[Windows 范围](../../../tools/native/changes.py)包含原生、平台、`adapters/ito-winfs-sys/` 和文件测试的独立输入。[门禁](../../../tools/native/gate.py)要求计划内的作业及其必需步骤逐项成功，计划外作业明确跳过。
 - **耗时预算**　PR 上的 Windows 作业不超过 macOS 作业的耗时。超出时先把测试工程拆到单独作业并行，不削减用例。
 
 ## 完整宿主验收
