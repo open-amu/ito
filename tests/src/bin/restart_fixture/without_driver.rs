@@ -12,7 +12,7 @@ use ito_runtime::{Recovered, RecoveryState, WorkerError};
 use std::{io, num::NonZeroU16, path::Path};
 
 pub(super) fn run(path: &Path) {
-    let host = Host::attach(path);
+    let host = Host::attach_after_kill(path);
     let mut lines = io::stdin().lines();
     let auth = lines.next().expect("command").expect("authorization");
     let scope = super::engine::client(&host, &auth).scope;

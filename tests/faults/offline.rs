@@ -25,7 +25,7 @@ use ito_libtorrent::sources::Metainfo;
 use ito_ports::{checkpoint::CheckpointStore, sources::SourceStore};
 use std::{
     env,
-    io::{self, BufRead, BufReader, Read, Write},
+    io::{self, BufRead, BufReader, Write},
     num::NonZeroU64,
     path::Path,
     process::{Command as Process, Stdio},
@@ -69,8 +69,7 @@ fn extract(case: &str) -> (Vec<u8>, ito_ports::sources::SourceList) {
 fn barrier(id: u64) -> ! {
     println!("\nHELD {id}");
     io::stdout().flush().expect("publish");
-    io::stdin().read_exact(&mut [0]).expect("hold writer");
-    panic!("writer must not leave the barrier")
+    crash::hold_until_killed()
 }
 
 fn interrupt<T>(
@@ -104,7 +103,9 @@ fn supervise<T>(
     let (send, receive) = mpsc::sync_channel(1);
     let reader = thread::spawn(move || {
         let mut owner = None;
-        for line in BufReader::new(pipe).lines().map_while(Result::ok) {
+        let mut lines = BufReader::new(pipe).lines();
+        for line in lines.by_ref() {
+            let line = line.expect("read writer barrier");
             if line.starts_with("owner ") {
                 owner = Some(line);
                 continue;
@@ -114,6 +115,8 @@ fn supervise<T>(
                 break;
             }
         }
+        #[cfg(windows)]
+        crash::reject_normal_exit(lines);
     });
     let held = receive
         .recv_timeout(Duration::from_secs(60))
@@ -129,7 +132,7 @@ fn supervise<T>(
 
 fn recover(case: &str, lose_successor: bool) {
     let db = Database::temporary();
-    let dir = tempfile::tempdir().expect("root");
+    let dir = ManagedDir::new().expect("root");
     let host = db.create();
     let client = host.client(1);
     let root = Root::register(dir.path(), host.history.profile).expect("register");
@@ -153,9 +156,14 @@ fn recover(case: &str, lose_successor: bool) {
         (held.tasks, held.executions, held.claims),
         (1, executions, 1)
     );
-    let host = db.reopen();
+    let host = db.reopen_after_kill();
     let client = host.client(1);
-    let root = Root::register(dir.path(), host.history.profile).expect("same root");
+    let root = crash::register_after_kill(dir.path(), host.history.profile);
+    #[cfg(windows)]
+    crash::drain_after_kill(
+        &root,
+        &host.store.manifest(host.history, task).expect("group"),
+    );
     let paused = host.snapshot(client.scope, task);
     let binding = paused.writers().bindings().next().expect("old writer");
     assert_eq!(paused.writers().binding_paused(binding), Some(true));
@@ -276,11 +284,15 @@ fn recover(case: &str, lose_successor: bool) {
 #[test]
 fn a_killed_offline_writer_requires_fresh_selection_and_hashes() {
     if let Some(db) = env::var_os(DATABASE) {
-        let host = Host::attach(Path::new(&db));
         let path = PathBuf::from(env::var_os(ROOT).expect("root"));
         let task =
             TaskId::new(env::var(TASK).expect("task").parse().expect("number")).expect("task");
         let case = env::var(CASE).expect("case");
+        let host = if matches!(case.as_str(), "restart" | "inherit") {
+            Host::attach_after_kill(Path::new(&db))
+        } else {
+            Host::attach(Path::new(&db))
+        };
         if matches!(case.as_str(), "create" | "restart") {
             creation::hold(&host, &path, task, &case);
         }

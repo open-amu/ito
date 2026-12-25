@@ -40,7 +40,6 @@ use process::{Cut, Launch, Origin, Role};
 use std::{
     fs::OpenOptions,
     net::{Ipv4Addr, TcpListener},
-    os::unix::fs::FileExt,
     path::Path,
 };
 
@@ -62,7 +61,7 @@ fn damage(directory: &Path, mutation: Mutation) {
         .expect("same inode");
     let last = file.metadata().expect("stored piece").len() - 1;
     match mutation {
-        Mutation::Corrupt | Mutation::BeforeRead => file.write_all_at(&[0], last).expect("tamper"),
+        Mutation::Corrupt | Mutation::BeforeRead => crate::corrupt_byte(&file, last),
         Mutation::Truncate => file.set_len(last).expect("shorten"),
         Mutation::None => unreachable!(),
     }
@@ -83,7 +82,7 @@ fn exercise(format: Format, origin: Origin, cuts: &[Cut], mutation: Mutation, ne
     let host = database.create();
     let profile = host.history.profile;
     let client = host.client(1);
-    let workspace = tempfile::tempdir().expect("private root");
+    let workspace = ito_contracts::ManagedDir::new().expect("private root");
     let path = workspace.path().canonicalize().expect("root path");
     let root = Root::register(&path, profile).expect("register");
     let receipt = host
@@ -141,7 +140,7 @@ fn exercise(format: Format, origin: Origin, cuts: &[Cut], mutation: Mutation, ne
                 first.expect(detected);
                 exclusive();
             }
-            first.kill();
+            first.kill(&path, profile, &manifest);
         }
         Origin::Shutdown | Origin::SharingShutdown => {
             first.expect("closed");
@@ -175,7 +174,7 @@ fn exercise(format: Format, origin: Origin, cuts: &[Cut], mutation: Mutation, ne
         interrupted.expect("rechecking");
         exclusive();
         format.check_partial_group(&directory, launch.source.initial());
-        interrupted.kill();
+        interrupted.kill(&path, profile, &manifest);
         drop(silent);
         history::check(&database, origin, index as u64 + 2, false);
     }

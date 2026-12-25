@@ -32,7 +32,7 @@ fn a_missing_driver_preserves_the_lost_create_until_the_original_writer_is_found
     let scope = client.scope;
     let foreign = host.client(2).scope;
     let path = db.path().with_extension("files");
-    fs::create_dir(&path).expect("dedicated root");
+    ito_contracts::create_private_directory(&path).expect("dedicated root");
     let path = path.canonicalize().expect("physical root");
     let root = Root::register(&path, host.history.profile).expect("root");
     let mut view = Watch::new(host.store.as_ref())
@@ -100,8 +100,8 @@ fn a_missing_driver_preserves_the_lost_create_until_the_original_writer_is_found
     assert_eq!((before.claims, before.executions, before.events), (1, 1, 4));
     missing.crash();
 
-    let host = db.reopen();
-    let root = Root::register(&path, scope.profile).expect("same root");
+    let host = db.reopen_after_kill();
+    let root = ito_contracts::crash::register_after_kill(&path, scope.profile);
     let stalled = host.snapshot(scope, task);
     assert_eq!(host.service.task(scope, task), Ok(Some(stalled.clone())));
     assert_eq!(host.service.receipt(scope, first.request), Ok(Some(first)));

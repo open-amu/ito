@@ -96,7 +96,7 @@ fn revocation_survives_a_killed_host_and_the_lost_resume_is_recovered_by_its_ori
         .execute_batch("DROP TRIGGER fail_resume")
         .expect("restore writes");
     drop(injection);
-    t.host = t.db.reopen();
+    t.host = t.db.reopen_after_kill();
     let lost = t.db.totals();
     assert_eq!(
         (lost.claims, lost.events, lost.receipts),

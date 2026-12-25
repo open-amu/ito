@@ -110,15 +110,12 @@ impl Database {
 
     /// Restart a killed fixture after its exclusive profile lock is released.
     pub fn reopen_after_kill(&self) -> Host {
-        let mode = OpenMode::Existing {
-            profile: profile(),
-            epoch: epoch(),
-        };
-        crate::crash::retry_busy(
-            || Host::try_open(&self.path(), mode, self.clock.clone()),
-            |error| matches!(error, StoreError::Busy),
-        )
-        .expect("open database after forced exit")
+        self.reopen_after_kill_at(epoch())
+    }
+
+    /// Restart a killed host of an already activated backup.
+    pub fn reopen_after_kill_at(&self, epoch: StoreEpoch) -> Host {
+        Host::open_after_kill(&self.path(), epoch, self.clock.clone())
     }
 
     /// Restart an activated backup using its current storage epoch.
@@ -169,6 +166,23 @@ impl Host {
             },
             TestClock::initial(),
         )
+    }
+
+    /// Attach a replacement process after its predecessor was killed.
+    pub fn attach_after_kill(path: &Path) -> Self {
+        Self::open_after_kill(path, epoch(), TestClock::initial())
+    }
+
+    fn open_after_kill(path: &Path, epoch: StoreEpoch, clock: TestClock) -> Self {
+        let mode = OpenMode::Existing {
+            profile: profile(),
+            epoch,
+        };
+        crate::crash::retry_busy(
+            || Self::try_open(path, mode, clock.clone()),
+            |error| matches!(error, StoreError::Busy),
+        )
+        .expect("open database after forced exit")
     }
 
     fn open(path: &Path, mode: OpenMode, clock: TestClock) -> Self {

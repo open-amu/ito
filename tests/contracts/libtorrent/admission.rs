@@ -35,7 +35,7 @@ fn slot_and_selection_limits_are_independent_and_the_overflow_rejection_is_repla
     let db = Database::temporary();
     let host = db.create();
     let client = host.client(1);
-    let dir = tempfile::tempdir().expect("directory");
+    let dir = ManagedDir::new().expect("directory");
     let root = Root::register(dir.path(), host.history.profile).expect("root");
     let target = Target {
         path: "edge".into(),

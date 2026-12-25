@@ -8,6 +8,38 @@ use std::process::Child;
 #[cfg(windows)]
 pub const NORMAL_EXIT: &str = "ITO_FIXTURE_NORMAL_EXIT";
 
+/// Keep a native fixture at its final barrier. Signal even an unexpected
+/// EOF on Windows before unwinding could release the writer's locks.
+#[cfg(feature = "native")]
+pub fn hold_until_killed() -> ! {
+    use std::io::{self, Read};
+
+    let resumed = io::stdin().read_exact(&mut [0]);
+    #[cfg(windows)]
+    {
+        use std::io::Write;
+
+        println!("\n{NORMAL_EXIT}");
+        io::stdout()
+            .flush()
+            .expect("unexpected return from barrier");
+    }
+    resumed.expect("hold writer");
+    panic!("the supervisor must kill the blocked writer")
+}
+
+/// Drain the pipe after the barrier so a normal return cannot pass as a kill.
+#[cfg(all(windows, feature = "native"))]
+pub fn reject_normal_exit(lines: impl Iterator<Item = std::io::Result<String>>) {
+    for line in lines {
+        assert_ne!(
+            line.expect("read exit frame"),
+            NORMAL_EXIT,
+            "writer resumed"
+        );
+    }
+}
+
 /// Kill a live child at a pipe barrier and prove the termination status.
 /// Keep stdin outside Child because wait closes any pipe it owns first.
 pub fn kill_at_barrier(child: &mut Child) {
@@ -63,6 +95,16 @@ pub fn register_after_kill(
         |error| *error == ito_ports::store::StoreFailure::Busy,
     )
     .expect("recapture root after forced exit")
+}
+
+/// Verify exclusive access to a killed native writer's entire file group.
+#[cfg(feature = "native")]
+pub fn drain_after_kill(root: &ito_fs::Root, group: &ito_ports::files::Manifest) {
+    use ito_ports::{files::FileRoot, store::StoreFailure};
+
+    retry_busy(|| root.drain(group), |error| *error == StoreFailure::Busy)
+        .expect("group unlocked after forced exit")
+        .close();
 }
 
 /// Best effort on teardown, including after a failed assertion. This path

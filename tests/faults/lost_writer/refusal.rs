@@ -78,7 +78,7 @@ fn a_lost_native_refusal_keeps_the_claim_and_an_unrelated_reservation_across_a_k
     assert_eq!(reservations(&db), 1);
     child.crash();
 
-    let host = db.reopen();
+    let host = db.reopen_after_kill();
     let lost = host.snapshot(client.scope, task);
     assert_eq!(lost.creation(), Creation::Uncertain(attempt.number));
     assert_eq!(lost.desired(), Desired::Removed);

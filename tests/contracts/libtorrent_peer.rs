@@ -19,7 +19,7 @@ mod transfer;
 #[path = "libtorrent_peer/wan.rs"]
 mod wan;
 
-use ito_contracts::{Client, Database, Host, selection::verify_selection};
+use ito_contracts::{Client, Database, Host, ManagedDir, selection::verify_selection};
 use ito_domain::{Binding, Desired, ManifestId, RequestId, Selection, Task};
 use ito_fs::{Root, WriteHandle};
 use ito_libtorrent::{DriverError, Libtorrent, LoopbackPeer, Observation};
@@ -33,7 +33,19 @@ use std::{
     path::PathBuf,
     time::{Duration, Instant},
 };
-use tempfile::TempDir;
+
+fn corrupt_byte(file: &std::fs::File, offset: u64) {
+    #[cfg(unix)]
+    {
+        use std::os::unix::fs::FileExt;
+        file.write_all_at(&[0], offset).expect("external edit");
+    }
+    #[cfg(windows)]
+    {
+        use std::os::windows::fs::FileExt;
+        assert_eq!(file.seek_write(&[0], offset).expect("external edit"), 1);
+    }
+}
 
 fn poll<T>(label: &str, mut step: impl FnMut() -> Option<T>) -> T {
     let deadline = Instant::now() + Duration::from_secs(60);
@@ -50,7 +62,7 @@ fn poll<T>(label: &str, mut step: impl FnMut() -> Option<T>) -> T {
 // supervisor owns it so a child cannot delete the database or its files.
 struct Profile {
     database: Database,
-    _workspace: TempDir,
+    _workspace: ManagedDir,
     _slot: slots::Slot,
 }
 
@@ -105,7 +117,7 @@ impl Trial {
         let database = Database::temporary();
         let host = database.create();
         let client = host.client(1);
-        let workspace = tempfile::tempdir().expect("private root");
+        let workspace = ManagedDir::new().expect("private root");
         let root = Root::register(workspace.path(), host.history.profile).expect("register");
         let receipt = host
             .files(&root)

@@ -13,7 +13,7 @@ use ito_runtime::{Recovery, SystemClock, scheduler::Scheduler};
 use ito_sqlite::{OpenMode, SqliteStore};
 use std::{
     cell::Cell,
-    io::{self, BufRead, BufReader, Read, Write},
+    io::{self, BufRead, BufReader, Write},
     process::{Command, Stdio},
     sync::mpsc,
     thread,
@@ -30,8 +30,7 @@ impl RecoverySurvey for PendingSurvey {
     fn survey(&self, history: History) -> Option<ProfileInventory> {
         println!("\nSURVEY {} {}", history.profile.get(), history.epoch.get());
         io::stdout().flush().expect("survey request");
-        io::stdin().read_exact(&mut [0]).expect("wait for reply");
-        panic!("the supervisor must withhold the survey");
+        ito_contracts::crash::hold_until_killed()
     }
 }
 
@@ -95,12 +94,16 @@ fn interrupt(backup: &Database, history: History, owner: &Supervisor<'_>) -> Pro
     let stdout = child.stdout.take().expect("survey pipe");
     let (send, receive) = mpsc::sync_channel(1);
     let reader = thread::spawn(move || {
-        for line in BufReader::new(stdout).lines().map_while(Result::ok) {
+        let mut lines = BufReader::new(stdout).lines();
+        for line in lines.by_ref() {
+            let line = line.expect("read survey request");
             if line.starts_with("SURVEY ") {
                 let _ = send.send(line);
                 break;
             }
         }
+        #[cfg(windows)]
+        ito_contracts::crash::reject_normal_exit(lines);
     });
     let request = receive.recv_timeout(Duration::from_secs(60));
     // Read the real writer while the child is blocked in verify_restore.
@@ -166,7 +169,7 @@ fn an_interrupted_survey_cannot_thaw_an_inherited_writer() {
     let withheld = interrupt(&backup, history, &owner);
     assert_eq!(owner.calls.get(), 1);
 
-    let host = backup.reopen_at(history.epoch);
+    let host = backup.reopen_after_kill_at(history.epoch);
     assert!(!host.store.previously_clean());
     let watermark = || host.store.recovery_watermark(history).expect("barrier");
     assert_eq!(watermark(), Some(before.events));

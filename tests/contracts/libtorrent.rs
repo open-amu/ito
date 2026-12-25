@@ -32,7 +32,8 @@ mod sources;
 mod stop;
 
 use ito_contracts::{
-    Client, Database, Host, managed::boundary_targets as targets, selection::verify_selection,
+    Client, Database, Host, ManagedDir, managed::boundary_targets as targets,
+    selection::verify_selection,
 };
 use ito_domain::{
     Binding, FileId, FileManifest, LayoutEntry, ManifestId, RequestId, Selection, Task, TaskId,
@@ -45,6 +46,7 @@ use ito_ports::{
     files::{FileKind, SelectionInput, Target},
 };
 use std::time::{Duration, Instant};
+#[cfg(target_os = "macos")]
 use tempfile::TempDir;
 
 fn file(id: u64) -> FileId {
@@ -109,7 +111,7 @@ struct Trial {
     host: Host,
     client: Client,
     root: Root,
-    dir: TempDir,
+    dir: ManagedDir,
     db: Database,
 }
 
@@ -122,7 +124,7 @@ impl Trial {
         let db = Database::temporary();
         let host = db.create();
         let client = host.client(1);
-        let dir = tempfile::tempdir().expect("test directory");
+        let dir = ManagedDir::new().expect("test directory");
         let root = Root::register(dir.path(), host.history.profile).expect("root");
         let first = host
             .files(&root)

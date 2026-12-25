@@ -66,7 +66,7 @@ fn exercise(drained: bool) {
     let host = db.create();
     let profile = host.history.profile;
     let client = host.client(1);
-    let workspace = tempfile::tempdir().expect("private root");
+    let workspace = ito_contracts::ManagedDir::new().expect("private root");
     let path = workspace.path().canonicalize().expect("root");
     let root = Root::register(&path, profile).expect("register");
     let mut group = targets();
@@ -110,7 +110,7 @@ fn exercise(drained: bool) {
     first.expect(if drained { "flushed" } else { "sealed" });
     let before = db.totals();
     assert_eq!((before.tasks, before.executions, before.claims), (1, 1, 1));
-    first.kill();
+    first.kill(&path, profile, &manifest);
     assert_eq!(db.totals(), before);
     let clean: bool = db
         .reader()

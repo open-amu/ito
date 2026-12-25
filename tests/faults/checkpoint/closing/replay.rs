@@ -3,7 +3,6 @@
 
 use ito_contracts::{Database, Host};
 use ito_domain::Desired;
-use ito_fs::Root;
 use ito_ports::{
     acceptance::{EngineService, Scope},
     store::StoreFailure,
@@ -39,7 +38,7 @@ pub(super) fn resume(
     mut local: View,
     position: u64,
 ) {
-    let host = db.reopen();
+    let host = db.reopen_after_kill();
     assert!(!host.store.previously_clean());
     assert_eq!(host.scheduler.usage(), Ok(Capacity::default()));
     let scope = client.scope;
@@ -98,7 +97,7 @@ pub(super) fn resume(
     let removed = &local.rows()[0];
     assert_eq!(removed.desired, Desired::Removed);
     assert!(!removed.released);
-    let root = Root::register(path, host.history.profile).expect("reopen root");
+    let root = ito_contracts::crash::register_after_kill(path, host.history.profile);
     let files = host.files(&root);
     assert_eq!(files.release(removed.task), Ok(true));
     assert_eq!(files.release(removed.task), Ok(false));

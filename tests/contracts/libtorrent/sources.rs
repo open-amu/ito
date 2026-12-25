@@ -75,7 +75,7 @@ fn sealed_sources_survive_dispatch_while_original_v1_v2_and_hybrid_pieces_verify
         let db = Database::temporary();
         let host = db.create();
         let client = host.client(1);
-        let dir = tempfile::tempdir().expect("test directory");
+        let dir = ManagedDir::new().expect("test directory");
         let root = Root::register(dir.path(), host.history.profile).expect("root");
         let vault = Vault::default();
         let receipt = host

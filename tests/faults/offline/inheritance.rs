@@ -57,7 +57,12 @@ pub(super) fn pending(host: &Host, task: &Task, binding: Binding) -> NonZeroU64 
 }
 
 pub(super) fn hold(host: &Host, path: &Path, id: TaskId) -> ! {
-    let root = Root::register(path, host.history.profile).expect("same root");
+    let root = crash::register_after_kill(path, host.history.profile);
+    #[cfg(windows)]
+    crash::drain_after_kill(
+        &root,
+        &host.store.manifest(host.history, id).expect("group"),
+    );
     let client = host.client(1);
     let snapshot = || host.snapshot(client.scope, id);
     let initial = snapshot();

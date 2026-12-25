@@ -7,10 +7,7 @@ use ito_domain::DomainError;
 use ito_engine::PlanError;
 use ito_ports::delivery::DeliveryStore;
 use ito_runtime::WorkerError;
-use std::{
-    io::{self, Read},
-    process::{Child, Command, Stdio},
-};
+use std::process::{Child, Command, Stdio};
 
 pub(super) const DATABASE: &str = "ITO_COMPETING_WRITER_DATABASE";
 const ATTEMPT: &str = "ITO_COMPETING_WRITER_ATTEMPT";
@@ -30,8 +27,11 @@ pub(super) fn interrupt(db: &Database, later: CreateAttempt) -> Totals {
     let path = db.path().canonicalize().expect("database");
     let marker = path.with_extension("blocked");
     assert!(!marker.exists());
+    let mut command = Command::new(env::current_exe().expect("current contract"));
+    #[cfg(windows)]
+    command.stdout(Stdio::piped());
     let mut child = Contender(
-        Command::new(env::current_exe().expect("current contract"))
+        command
             .args(["--exact", TEST, "--nocapture"])
             .env(DATABASE, &path)
             .env(ATTEMPT, fake::key(later))
@@ -45,11 +45,18 @@ pub(super) fn interrupt(db: &Database, later: CreateAttempt) -> Totals {
     });
     let blocked = db.totals();
     crash::kill_at_barrier(&mut child.0);
+    #[cfg(windows)]
+    {
+        use std::io::{BufRead, BufReader};
+
+        let output = child.0.stdout.take().expect("exit pipe");
+        crash::reject_normal_exit(BufReader::new(output).lines());
+    }
     blocked
 }
 
 pub(super) fn hold(path: &Path) -> ! {
-    let host = Host::attach(path);
+    let host = Host::attach_after_kill(path);
     let history = host.history;
     let later = fake::decode_attempt(&env::var(ATTEMPT).expect("attempt")).expect("key");
     let task = later.execution.task;
@@ -90,6 +97,5 @@ pub(super) fn hold(path: &Path) -> ! {
     }
     assert_eq!(snapshot(), before);
     fs::File::create_new(path.with_extension("blocked")).expect("signal lock conflict");
-    io::stdin().read_exact(&mut [0]).expect("hold contender");
-    panic!("supervisor released the contender")
+    crash::hold_until_killed()
 }

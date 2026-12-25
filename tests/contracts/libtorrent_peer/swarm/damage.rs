@@ -14,7 +14,7 @@ use ito_domain::{SharingGoal, SharingPolicy};
 use ito_ports::{
     acceptance::EngineService, control::Progress, files::SelectionInput, sharing::SharingReply,
 };
-use std::{fs::OpenOptions, os::unix::fs::FileExt};
+use std::fs::OpenOptions;
 
 #[test]
 fn a_bad_upload_read_retires_the_grant_until_recheck_and_reauthorization() {
@@ -35,12 +35,12 @@ fn a_bad_upload_read_retires_the_grant_until_recheck_and_reauthorization() {
         .expect("slot")
         .offset();
     let payload = &layout::payloads(&trial.directory, 1)[0];
-    OpenOptions::new()
+    let file = OpenOptions::new()
         .write(true)
         .open(payload)
-        .expect("payload")
-        .write_all_at(&[0], u64::from(FIRST_AVAILABLE) * PIECE as u64 - offset)
-        .expect("external edit");
+        .expect("payload");
+    crate::corrupt_byte(&file, u64::from(FIRST_AVAILABLE) * PIECE as u64 - offset);
+    drop(file);
     request(&trial, Request::Corrupt, 0);
     assert!(driver.pump(binding).expect("health").needs_recheck);
     assert_eq!(driver.have(binding, FIRST_AVAILABLE), Ok(false));

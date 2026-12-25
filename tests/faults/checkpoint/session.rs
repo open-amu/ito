@@ -96,8 +96,19 @@ pub(super) fn reject_live_handoff(trial: &Trial<()>, launch: &Launch<'_>) {
 }
 
 pub(super) fn start(launch: &Launch<'_>, role: Role) -> (Trial<()>, Option<Action>) {
-    let host = Host::attach(launch.database);
-    let root = Root::register(launch.directory, host.history.profile).expect("reopen root");
+    let (host, root) = match role {
+        Role::Interrupt(_) | Role::Restart | Role::Reseed => {
+            let host = Host::attach_after_kill(launch.database);
+            let root =
+                ito_contracts::crash::register_after_kill(launch.directory, host.history.profile);
+            (host, root)
+        }
+        Role::Capture(_) | Role::Seed | Role::Closing | Role::Metadata => {
+            let host = Host::attach(launch.database);
+            let root = Root::register(launch.directory, host.history.profile).expect("reopen root");
+            (host, root)
+        }
+    };
     let client = role.client(&host);
     let old = host.snapshot(client.scope, launch.task);
     let previous_action = inherited::pending(&host, &old);

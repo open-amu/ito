@@ -59,7 +59,7 @@ pub(super) fn hold(
 
 struct Crash {
     db: Database,
-    dir: TempDir,
+    dir: ManagedDir,
     host: Host,
     client: Client,
     root: Root,
@@ -72,7 +72,7 @@ struct Crash {
 
 fn kill(case: &str) -> Crash {
     let db = Database::temporary();
-    let dir = tempfile::tempdir().expect("root");
+    let dir = ManagedDir::new().expect("root");
     let host = db.create();
     let client = host.client(1);
     let history = host.history;
@@ -97,9 +97,11 @@ fn kill(case: &str) -> Crash {
     assert_eq!(identity, Some(exit::identity(history, original)));
     let proof = exit::Exit::reaped(history, original);
     let number = number.expect("original group was exclusively held");
-    let host = db.reopen();
+    let host = db.reopen_after_kill();
     let client = host.client(1);
-    let root = Root::register(dir.path(), history.profile).expect("same root");
+    let root = crash::register_after_kill(dir.path(), history.profile);
+    #[cfg(windows)]
+    crash::drain_after_kill(&root, &group);
     let before = host.snapshot(client.scope, task);
     let binding = before.writers().bindings().next().expect("original");
     assert_eq!(binding.attempt.execution.session, original);

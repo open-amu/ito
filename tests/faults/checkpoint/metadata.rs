@@ -31,7 +31,7 @@ fn a_magnet_killed_before_metadata_can_release_without_any_checkpoint() {
     let host = db.create();
     let history = host.history;
     let original = host.session;
-    let workspace = tempfile::tempdir().expect("private root");
+    let workspace = ito_contracts::ManagedDir::new().expect("private root");
     let path = workspace.path().canonicalize().expect("directory");
     let root = Root::register(&path, history.profile).expect("register");
     let client = host.client(1);
@@ -58,10 +58,10 @@ fn a_magnet_killed_before_metadata_can_release_without_any_checkpoint() {
         WriteHandle::attach(&path, history.profile, &group),
         Err(StoreFailure::Busy)
     ));
-    child.kill();
+    child.kill(&path, history.profile, &group);
     let proof = Exit::reaped(history, original);
-    let host = db.reopen();
-    let root = Root::register(&path, history.profile).expect("same root");
+    let host = db.reopen_after_kill();
+    let root = ito_contracts::crash::register_after_kill(&path, history.profile);
     let client = host.client(1);
     let before = host.snapshot(client.scope, task_id);
     let binding = before.writers().bindings().next().expect("lost writer");

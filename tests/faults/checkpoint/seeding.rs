@@ -34,7 +34,7 @@ fn a_killed_seeder_must_recheck_every_piece_and_grant_uploads_again_before_servi
     let database = Database::temporary();
     let host = database.create();
     let profile = host.history.profile;
-    let workspace = tempfile::tempdir().expect("private root");
+    let workspace = ito_contracts::ManagedDir::new().expect("private root");
     let path = workspace.path().canonicalize().expect("root");
     let root = Root::register(&path, profile).expect("register");
     let task = host
@@ -60,7 +60,7 @@ fn a_killed_seeder_must_recheck_every_piece_and_grant_uploads_again_before_servi
         WriteHandle::attach(&path, profile, &manifest),
         Err(StoreFailure::Busy)
     ));
-    first.kill();
+    first.kill(&path, profile, &manifest);
     let total = layout::check_complete_files(&path.join(manifest.name()));
     assert_eq!(peers.uploaded(), total);
     assert_eq!(database.totals().claims, 1);

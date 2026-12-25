@@ -134,6 +134,11 @@ pub(super) fn worker() -> bool {
         Ok("metadata") => super::metadata::hold(&launch),
         _ => panic!("unknown host role"),
     }
+    #[cfg(windows)]
+    {
+        println!("\n{}", ito_contracts::crash::NORMAL_EXIT);
+        io::stdout().flush().expect("normal worker exit");
+    }
     true
 }
 
@@ -184,6 +189,11 @@ impl Launch<'_> {
             let mut reported = false;
             for line in BufReader::new(pipe).lines() {
                 let line = line.expect("host output");
+                #[cfg(windows)]
+                if line == ito_contracts::crash::NORMAL_EXIT {
+                    send.try_send(line).expect("final worker frame");
+                    continue;
+                }
                 if let Some(stage) = line.strip_prefix("CHECKPOINT ") {
                     send.try_send(stage.to_owned())
                         .expect("one outstanding barrier per host");
@@ -212,9 +222,27 @@ impl Worker {
         assert_eq!(message, stage);
     }
 
-    pub(super) fn kill(mut self) {
+    pub(super) fn kill(
+        mut self,
+        path: &Path,
+        profile: ito_ports::store::ProfileId,
+        group: &ito_ports::files::Manifest,
+    ) {
         ito_contracts::crash::kill_at_barrier(&mut self.child);
         self.join();
+        #[cfg(windows)]
+        {
+            assert_eq!(
+                self.messages.try_recv(),
+                Err(mpsc::TryRecvError::Disconnected),
+                "killed worker returned from its barrier"
+            );
+            let root = ito_contracts::crash::register_after_kill(path, profile);
+            ito_contracts::crash::drain_after_kill(&root, group);
+            root.close();
+        }
+        #[cfg(unix)]
+        let _ = (path, profile, group);
     }
 
     pub(super) fn proceed(&mut self) {
@@ -233,6 +261,11 @@ impl Worker {
         });
         assert!(status.success(), "restart exited with {status}");
         self.join();
+        #[cfg(windows)]
+        assert_eq!(
+            self.messages.try_recv().expect("normal exit frame"),
+            ito_contracts::crash::NORMAL_EXIT
+        );
     }
 
     fn join(&mut self) {

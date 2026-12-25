@@ -111,8 +111,8 @@ fn a_killed_selection_issuer_leaves_one_inspectable_change_and_no_old_read() {
     assert_eq!(report.outcome, Outcome::Unknown);
     assert_eq!(blocked, Err(StoreFailure::StalePlan));
     let action = report.action;
-    t.host = t.db.reopen();
-    t.root = Root::register(t.dir.path(), history.profile).expect("same root");
+    t.host = t.db.reopen_after_kill();
+    t.root = crash::register_after_kill(t.dir.path(), history.profile);
     assert_eq!(t.root.drain(&group).err(), Some(StoreFailure::Busy));
     assert_eq!(t.host.files(&t.root).select(request, input), Ok(receipt));
     let unresolved = t

@@ -24,7 +24,11 @@ use ito_runtime::WorkerError;
 
 pub(super) fn hold(host: &Host, path: &Path, task_id: TaskId, case: &str) -> ! {
     let history = host.history;
-    let root = Root::register(path, history.profile).expect("root");
+    let root = if case == "restart" {
+        crash::register_after_kill(path, history.profile)
+    } else {
+        Root::register(path, history.profile).expect("root")
+    };
     let client = host.client(1);
     let snapshot = || host.snapshot(client.scope, task_id);
     let task = snapshot();
@@ -43,6 +47,8 @@ pub(super) fn hold(host: &Host, path: &Path, task_id: TaskId, case: &str) -> ! {
         (driver, attempt, lease)
     } else {
         let (choice, base, files) = store.restart_group(history, &task).expect("group");
+        #[cfg(windows)]
+        crash::drain_after_kill(&root, &base);
         let (session, driver) =
             inheritance::successor(host, &task, choice.manifest_id(), &pieces::metadata());
         let saved = store
@@ -74,7 +80,7 @@ pub(super) fn hold(host: &Host, path: &Path, task_id: TaskId, case: &str) -> ! {
 
 struct Lost {
     db: Database,
-    dir: TempDir,
+    dir: ManagedDir,
     root: Root,
     host: Host,
     client: Client,
@@ -85,7 +91,7 @@ struct Lost {
 
 fn kill(case: &str) -> Lost {
     let db = Database::temporary();
-    let dir = tempfile::tempdir().expect("root");
+    let dir = ManagedDir::new().expect("root");
     let host = db.create();
     let history = host.history;
     let client = host.client(1);
@@ -108,7 +114,7 @@ fn kill(case: &str) -> Lost {
         )
         .then_some(number)
     });
-    let host = db.reopen();
+    let host = db.reopen_after_kill();
     let client = host.client(1);
     let task = host.snapshot(client.scope, task_id);
     let execution = task.execution();
@@ -123,8 +129,8 @@ fn kill(case: &str) -> Lost {
         attempt,
         id: BindingId::new(held.expect("exclusive writer").get()).expect("lost binding"),
     };
-    let root = Root::register(dir.path(), history.profile).expect("same root");
-    root.drain(&group).expect("lock released by exit").close();
+    let root = crash::register_after_kill(dir.path(), history.profile);
+    crash::drain_after_kill(&root, &group);
     let (_, driver) = inheritance::successor(
         &host,
         &task,

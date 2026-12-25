@@ -54,7 +54,7 @@ fn a_historical_native_writer_is_drained_after_host_death_without_releasing_the_
     let client = host.client(1);
     let scope = client.scope;
     let path = db.path().with_extension("files");
-    fs::create_dir(&path).expect("dedicated root");
+    ito_contracts::create_private_directory(&path).expect("dedicated root");
     let path = path.canonicalize().expect("physical root");
     let root = Root::register(&path, scope.profile).expect("root");
     let task = host
@@ -70,7 +70,7 @@ fn a_historical_native_writer_is_drained_after_host_death_without_releasing_the_
 
     let (first, earlier) = park("boundary-engine", &db, client, &initial, &group);
     first.crash();
-    let host = db.reopen();
+    let host = db.reopen_after_kill();
     let lost = host.snapshot(scope, task);
     assert_eq!(lost.creation(), Creation::Uncertain(earlier.number));
     // Inject a faulty inventory at the host boundary. Libtorrent itself
@@ -108,9 +108,9 @@ fn a_historical_native_writer_is_drained_after_host_death_without_releasing_the_
     // Registration for the same session cannot recover the first
     // process's live binding or acquire a second set of write handles.
     let blocked = contender::interrupt(&db, later);
-    let host = db.reopen();
+    let host = db.reopen_after_kill();
     assert_eq!(db.totals(), blocked);
-    let root = Root::register(&path, scope.profile).expect("same group");
+    let root = ito_contracts::crash::register_after_kill(&path, scope.profile);
     let frozen = host.snapshot(scope, task);
     assert!(frozen.is_frozen());
     assert_eq!(frozen.revision().get(), 8);

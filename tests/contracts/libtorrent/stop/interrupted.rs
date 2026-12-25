@@ -12,7 +12,7 @@ use ito_ports::{
 };
 use std::{
     env,
-    io::{self, BufRead, BufReader, Read, Write},
+    io::{self, BufRead, BufReader, Write},
     num::NonZeroU64,
     path::Path,
     process::{Command, Stdio},
@@ -70,8 +70,7 @@ fn consume(path: &Path) {
     );
     println!("\nCOMMITTED");
     io::stdout().flush().expect("barrier");
-    io::stdin().read_exact(&mut [0]).expect("hold writer");
-    panic!("host should be killed at the barrier");
+    ito_contracts::crash::hold_until_killed()
 }
 
 fn kill_consumer(database: &Path, report: Report, grant: Authorization) {
@@ -114,12 +113,16 @@ fn kill_consumer(database: &Path, report: Report, grant: Authorization) {
     let pipe = child.stdout.take().expect("output");
     let (send, receive) = mpsc::sync_channel(1);
     let reader = thread::spawn(move || {
-        for line in BufReader::new(pipe).lines().map_while(Result::ok) {
+        let mut lines = BufReader::new(pipe).lines();
+        for line in lines.by_ref() {
+            let line = line.expect("read commit barrier");
             if line == "COMMITTED" {
                 let _ = send.send(());
                 break;
             }
         }
+        #[cfg(windows)]
+        ito_contracts::crash::reject_normal_exit(lines);
     });
     let barrier = receive.recv_timeout(Duration::from_secs(60));
     if barrier.is_ok() {
@@ -214,7 +217,7 @@ fn a_killed_page_consumer_resumes_at_the_last_unseen_handle() {
     trial.host.close();
     // Keep the file owner alive while the next page consumer exits.
     kill_consumer(&trial.db.path(), page.clone(), request.scope.authorization);
-    trial.host = trial.db.reopen();
+    trial.host = trial.db.reopen_after_kill();
     // Replaying the exact request reconstructs the layout, members and held
     // claims without granting another selection or advancing the stop cursor.
     let before = trial.db.totals();
