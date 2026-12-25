@@ -17,6 +17,7 @@
 #include <cstddef>
 #include <iostream>
 #include <string>
+#include <string_view>
 #include <thread>
 
 namespace contract::torrent {
@@ -205,12 +206,20 @@ void loss_requires_survey()
 }
 }
 
-int main()
+int main(int argc, char* argv[])
 try {
     using namespace contract::torrent;
     using contract::verify;
     verify(ito_lt_abi_version() == ITO_LT_ABI_VERSION && ito_lt_library_version() == 20016,
            "native handshake");
+    if (argc != 1) {
+        verify(argc == 2, "unexpected restart arguments");
+        std::string_view const role = argv[1];
+        if (role == "capture") hold_a_checkpoint_for_the_next_build();
+        else if (role == "restart") only_the_compatible_build_can_rehash_the_candidate();
+        else throw std::runtime_error("unknown torrent restart role");
+        return 0;
+    }
     validate_inputs();
     controlled_peers_cannot_expand_the_network();
     a_busy_udp_port_cannot_change_the_approved_tcp_listener();

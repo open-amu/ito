@@ -32,5 +32,23 @@ def pressure(executable):
         subprocess.run([executable, "recover"], check=True, timeout=25)
 
 
+def checkpoint(compatible, incompatible):
+    record = interrupt(compatible, "capture")
+    previous, count, held, payload = record.split()
+    if not int(previous) or (count, held, payload) != (b"1", b"1", b"abc"):
+        raise RuntimeError("missing held piece or host bytes")
+    for executable, expected in ((incompatible, b"rejected"), (compatible, b"verified")):
+        result = subprocess.run(
+            [executable, "restart"], input=record, stdout=subprocess.PIPE, check=True, timeout=25
+        )
+        if result.stdout.strip() != expected:
+            raise RuntimeError("build did not consume the saved checkpoint")
+
+
 if __name__ == "__main__":
-    pressure(*sys.argv[1:])
+    if sys.argv[1] == "disk":
+        pressure(*sys.argv[2:])
+    elif sys.argv[1] == "torrent":
+        checkpoint(*sys.argv[2:])
+    else:
+        raise RuntimeError("unknown restart contract")
