@@ -22,6 +22,7 @@
 | Reference session, judged | `./tools/check.sh baseline preflight`, then `session` |
 | Emulated wide area network | `./tools/check.sh network wan --release` or `baseline wan` |
 
+A judged session needs a host that allows purging the disk cache, also for hot groups.
 The hot playback run needs a clean checkout. Local notes (`docs/`, `.agent/`, the root `README.md`
 and `AGENTS.md`) may differ from the commit.
 

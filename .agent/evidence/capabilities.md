@@ -11,7 +11,7 @@ process, for the listed scenario. It is a list of scenarios, not a pass rate.
 |---|---|
 | Covered in the listed scenario | 76 |
 | Shown at process level only: system key stores on macOS, on Linux and Windows, and on Android | 3 |
-| Deliberately closed: bare magnet on the public network with forced encryption or anonymity, and WebSeed payload with automatic port mapping | 2 |
+| Deliberately closed: bare magnets, forced encryption and anonymity on the public network, and WebSeed payload with automatic port mapping | 2 |
 | Waiting for a real device: iOS data protection key store | 1 |
 | Total | 82 |
 

@@ -23,5 +23,6 @@ State: 2026-12-25. "Engine" means managed files, native bridge and driver togeth
 - **iOS key store**: behaviour while locked and after a forced restart needs a device.
 - **Windows engine**: scope in [windows-scope](../decisions/windows-scope.md).
 
-Commands: `./tools/check.sh platform TARGET [--exercise]`. Code:
+Commands: `./tools/check.sh platform TARGET [--exercise]`. For Android, `--exercise` creates an emulator and
+runs only on a hosted CI runner. Code:
 [platforms.py](../../tools/network/platforms.py).
