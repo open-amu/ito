@@ -91,13 +91,16 @@ fn windows_missing_profiles_never_lock_a_speculative_short_name() -> Result<()> 
     let directory = crate::fixture::tempdir()?;
     let path = directory.path().join("ORIGIN~1.DB");
     let profile = ProfileId::new(1).expect("profile");
-    let epoch = StoreEpoch::new(2).expect("store epoch");
+    let store_epoch = StoreEpoch::new(2).expect("store epoch");
     for mode in [
-        OpenMode::Existing { profile, epoch },
+        OpenMode::Existing {
+            profile,
+            epoch: store_epoch,
+        },
         OpenMode::Restore {
             profile,
             previous: StoreEpoch::new(1).expect("previous epoch"),
-            epoch,
+            epoch: store_epoch,
         },
     ] {
         assert!(matches!(

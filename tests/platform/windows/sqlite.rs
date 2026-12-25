@@ -20,21 +20,21 @@ impl Clock for Fixed {
     }
 }
 
-fn epoch(number: u64) -> StoreEpoch {
+fn store_epoch(number: u64) -> StoreEpoch {
     StoreEpoch::new(number).expect("store epoch")
 }
 
 fn create() -> OpenMode {
     OpenMode::Create {
         profile: profile(),
-        epoch: epoch(1),
+        epoch: store_epoch(1),
     }
 }
 
 fn existing(number: u64) -> OpenMode {
     OpenMode::Existing {
         profile: profile(),
-        epoch: epoch(number),
+        epoch: store_epoch(number),
     }
 }
 
@@ -201,15 +201,21 @@ fn the_profile_holds_its_directory_and_lock_through_verbatim_reopen() {
 }
 
 #[test]
-fn a_generated_lock_name_over_the_path_limit_leaves_no_files() {
+fn a_generated_lock_may_reach_the_path_limit_but_never_exceed_it() {
     use std::os::windows::ffi::OsStrExt;
 
     let dir = ManagedDir::new().expect("private directory");
     let base = dir.path().as_os_str().encode_wide().count();
-    let path = dir.path().join("x".repeat(259 - base - 1));
+    let stem = "x".repeat(259 - base - 1 - ".ito-lock".len() - 2);
+    let too_long = dir.path().join(format!("{stem}🗂x"));
     assert!(matches!(
-        SqliteStore::open(&path, create(), Fixed),
+        SqliteStore::open(&too_long, create(), Fixed),
         Err(StoreError::OutOfRange)
     ));
     assert_eq!(fs::read_dir(dir.path()).expect("unchanged").count(), 0);
+    let path = dir.path().join(format!("{stem}🗂"));
+    let store = SqliteStore::open(&path, create(), Fixed).expect("259 UTF-16 units with lock");
+    store.close().expect("close");
+    let next = SqliteStore::open(&path, existing(1), Fixed).expect("reopen");
+    next.close().expect("close");
 }

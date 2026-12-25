@@ -45,8 +45,8 @@ fn a_published_backup_stands_alone_survives_a_collision_and_reopens_after_restor
 
     let restore = OpenMode::Restore {
         profile: profile(),
-        previous: epoch(1),
-        epoch: epoch(2),
+        previous: store_epoch(1),
+        epoch: store_epoch(2),
     };
     let restored = SqliteStore::open(&copy, restore, Fixed).expect("restore");
     restored.close().expect("close restore");
