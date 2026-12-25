@@ -23,14 +23,17 @@
   ],
   "ito-sqlite": [
     "ito-domain",
-    "ito-ports"
+    "ito-ports",
+    "ito-winfs-sys"
   ],
   "ito-fs": [
     "ito-domain",
     "ito-ports",
-    "ito-volume-sys"
+    "ito-volume-sys",
+    "ito-winfs-sys"
   ],
   "ito-volume-sys": [],
+  "ito-winfs-sys": [],
   "ito-lt-sys": [],
   "ito-aria2-sys": [],
   "ito-libtorrent": [

@@ -6,6 +6,7 @@
 - Runtime: [files.rs](../../crates/ito-runtime/src/files.rs) (`release`), [files/creation.rs](../../crates/ito-runtime/src/files/creation.rs) (`create`), [files/reader.rs](../../crates/ito-runtime/src/files/reader.rs) (`reader`)
 - Adapter: [root.rs](../../adapters/ito-fs/src/root.rs) (`Root::register`), [guard.rs](../../adapters/ito-fs/src/guard.rs) (`Drain`, `PayloadGuard`), [write_handle.rs](../../adapters/ito-fs/src/write_handle.rs), [pin.rs](../../adapters/ito-fs/src/pin.rs), [stamp.rs](../../adapters/ito-fs/src/stamp.rs)
 - Volume identity: [ito-volume-sys](../../adapters/ito-volume-sys/src/lib.rs)
+- Windows directory durability: [flush_directory](../../adapters/ito-winfs-sys/src/directory.rs) borrows the caller's pinned directory. Only the file and SQLite adapters may depend on this crate.
 - Storage: [files.rs](../../adapters/ito-sqlite/src/files.rs)
 
 ## Owns
@@ -33,3 +34,4 @@ FAT32 are refused. Windows has no implementation yet. See
 
 - [files.rs](../../tests/contracts/files.rs), [platform/roots.rs](../../tests/platform/roots.rs), [platform/survivor.rs](../../tests/platform/survivor.rs)
 - Crash: [managed.rs](../../tests/faults/managed.rs), [restart/groups.rs](../../tests/faults/restart/groups.rs)
+- Windows system calls: [directory tests](../../adapters/ito-winfs-sys/src/directory/tests.rs)

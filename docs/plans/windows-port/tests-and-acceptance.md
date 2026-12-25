@@ -35,7 +35,7 @@
 
   | 通道 | 运行内容 |
   |---|---|
-  | `Core (Windows)` | 已检查四个核心包和 SQLite。受管文件可用后扩至默认工作区与测试工程（不含原生驱动）的 Clippy 和测试 |
+  | `Core (Windows)` | 已检查四个核心包、SQLite 和 `ito-winfs-sys`。受管文件可用后扩至默认工作区与测试工程（不含原生驱动）的 Clippy 和测试 |
   | `Native (Windows, release)` | MSVC 原生构建、ctest、契约测试、受管文件平台测试与 PE 审计 |
   | `Native (Windows, address)` | 只在 main 和手动触发时运行 |
 

@@ -15,7 +15,9 @@ COMMANDS = {
     "platform": ("tools/network/platforms.py",),
 }
 WINDOWS_TARGET = "x86_64-pc-windows-msvc"
-WINDOWS_PACKAGES = ("ito-domain", "ito-ports", "ito-engine", "ito-runtime", "ito-sqlite")
+WINDOWS_PACKAGES = (
+    "ito-domain", "ito-ports", "ito-engine", "ito-runtime", "ito-sqlite", "ito-winfs-sys",
+)
 
 
 def run(*command, **options):

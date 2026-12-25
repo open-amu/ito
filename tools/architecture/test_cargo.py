@@ -129,6 +129,16 @@ class CargoArchitectureTests(unittest.TestCase):
         ]:
             self.check_edge(source, target, allowed=source == "ito-fs")
 
+    def test_only_filesystem_and_sqlite_adapters_may_use_the_windows_file_bridge(self):
+        for adapter in ["ito-fs", "ito-sqlite"]:
+            self.check_edge(adapter, "ito-winfs-sys", allowed=True)
+        for peer in [
+            "ito-runtime", "ito-engine", "ito-volume-sys", "ito-lt-sys",
+            "ito-libtorrent", "ito-aria2", "ito-gopeed",
+        ]:
+            self.check_edge(peer, "ito-winfs-sys", allowed=False)
+            self.check_edge("ito-winfs-sys", peer, allowed=False)
+
     def test_only_hosts_can_compose_the_vault_with_storage_and_transports(self):
         for source in ["itod", "ito-ffi"]:
             self.check_edge(source, "ito-credentials", allowed=True)

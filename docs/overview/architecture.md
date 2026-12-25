@@ -28,6 +28,7 @@ flowchart TD
 | | `ito-runtime` | 读事实、提交计划、调用后端、控制限额 | 重复写业务规则 |
 | `adapters/` | `ito-sqlite` | 保存一切记录 | 调用下载后端 |
 | | `ito-fs`、`ito-volume-sys` | 文件归属、锁、磁盘识别 | |
+| | `ito-winfs-sys` | Windows 目录刷新 | 处理网络接口 |
 | | `ito-tracker`、`ito-credentials` | 跟踪器请求、来源加密 | |
 | `drivers/` | `ito-libtorrent` | 把 libtorrent 变成符合接口的下载后端 | 决定输出路径、写任务表 |
 | `native/` | `ito-lt-sys` | C++ 桥，隔离 libtorrent 的类型和异常 | |
@@ -63,7 +64,7 @@ flowchart TD
 |---|---|
 | `tests/` | 独立的测试工程，把各层装配起来，含强杀进程的测试 |
 | `bench/` | 性能测量程序 |
-| `tools/` | 检查脚本，入口是 [check.sh](../../tools/check.sh) |
+| `tools/` | 检查脚本，入口是 [check.py](../../tools/check.py)，Unix 也可以用 [check.sh](../../tools/check.sh) |
 | `limits/` | Rust 和 C++ 共用的上限值 |
 | `.agent/` | 给编程助手看的英文资料：代码位置、规则、步骤和证据 |
 

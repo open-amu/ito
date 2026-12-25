@@ -9,6 +9,7 @@ members = [
     "adapters/ito-sqlite",
     "adapters/ito-fs",
     "adapters/ito-volume-sys",
+    "adapters/ito-winfs-sys",
     "native/ito-lt-sys",
     "drivers/ito-libtorrent",
 ]
@@ -29,6 +30,7 @@ ito-domain = { path = "crates/ito-domain" }
 ito-ports = { path = "crates/ito-ports" }
 ito-engine = { path = "crates/ito-engine" }
 ito-volume-sys = { path = "adapters/ito-volume-sys" }
+ito-winfs-sys = { path = "adapters/ito-winfs-sys" }
 libc = "0.2"
 rusqlite = { version = "0.44", features = ["bundled", "backup", "fallible_uint", "hooks"] }
 tempfile = "3"
@@ -42,6 +44,7 @@ security-framework = "3.7.0"
 core-foundation = "0.10.1"
 secret-service = { version = "6.0.0", features = ["crypto-rust"] }
 windows-dpapi = "0.2.0"
+windows-sys = "0.61.2"
 rustls = { version = "0.23.49", default-features = false, features = ["std", "ring", "tls12"] }
 rustls-platform-verifier = "0.7.1"
 rcgen = { version = "0.14.12", default-features = false, features = ["ring"] }

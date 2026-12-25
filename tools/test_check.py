@@ -49,7 +49,8 @@ class EntryTests(unittest.TestCase):
     def test_windows_tests_and_ignore_guard_cover_the_same_packages(self):
         host = "host: x86_64-pc-windows-msvc"
         selection = ["--target", host.split()[1], "-p", "ito-domain", "-p", "ito-ports",
-                     "-p", "ito-engine", "-p", "ito-runtime", "-p", "ito-sqlite"]
+                     "-p", "ito-engine", "-p", "ito-runtime", "-p", "ito-sqlite",
+                     "-p", "ito-winfs-sys"]
         with patch.object(check, "run") as run, patch.object(check, "architecture"), \
                 patch.object(subprocess, "check_output", return_value=host), \
                 patch.object(check, "ignored_tests", return_value=["leftover: test"]) as guard:
