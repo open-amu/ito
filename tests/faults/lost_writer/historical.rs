@@ -1,6 +1,9 @@
 //! A deliberately false absence proof retires a delayed handoff. When
 //! the real writer surfaces, stopping it must not settle its successor.
 
+#[path = "historical/contender.rs"]
+mod contender;
+
 use super::*;
 use ito_domain::{ControlEffect, NonExecution, NonExecutionProof};
 use ito_ports::{delivery::CreateDriver, files::Manifest};
@@ -43,6 +46,9 @@ fn park(
 
 #[test]
 fn a_historical_native_writer_is_drained_after_host_death_without_releasing_the_newer_attempt() {
+    if let Some(path) = env::var_os(contender::DATABASE) {
+        contender::hold(Path::new(&path));
+    }
     let db = Database::temporary();
     let host = db.create();
     let client = host.client(1);
@@ -99,7 +105,11 @@ fn a_historical_native_writer_is_drained_after_host_death_without_releasing_the_
     assert_eq!(db.stops(), [binding.id.get()]);
     second.crash();
 
+    // Registration for the same session cannot recover the first
+    // process's live binding or acquire a second set of write handles.
+    let blocked = contender::interrupt(&db, later);
     let host = db.reopen();
+    assert_eq!(db.totals(), blocked);
     let root = Root::register(&path, scope.profile).expect("same group");
     let frozen = host.snapshot(scope, task);
     assert!(frozen.is_frozen());
