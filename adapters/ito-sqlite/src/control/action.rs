@@ -108,9 +108,7 @@ pub(super) fn lookup(db: &Connection, action: Action) -> Result<Option<Delivery>
     let binding = action.binding;
     let owner = binding.attempt.execution;
     let (name, manifest_id, selection_version) = kind::encode(action.kind);
-    // A handoff retires the old writer's action keys. Even a delayed
-    // selection readback must stay inert after ownership moves.
-    // Invalid or over-wide values cannot name a persisted lifetime.
+    // Retire old actions on handoff or exit. Reject over-wide keys before lookup.
     if [
         action.id.get(),
         action.history.epoch.get(),
@@ -132,9 +130,11 @@ pub(super) fn lookup(db: &Connection, action: Action) -> Result<Option<Delivery>
     }
     Ok(db
         .query_row(
-            "SELECT a.state,a.stop_attempt,a.child_count,(a.superseded_epoch IS NOT NULL OR x.active=0)
+            "SELECT a.state,a.stop_attempt,a.child_count,(a.superseded_epoch IS NOT NULL OR x.active=0
+                 OR e.execution_id IS NOT NULL)
          FROM control_actions a JOIN bindings b USING(execution_id,binding_id)
          JOIN executions x USING(execution_id,instance_id,instance_epoch)
+         LEFT JOIN session_exits e USING(execution_id,binding_id)
          WHERE a.control_id=?1 AND a.issued_epoch=?2 AND a.kind=?3
            AND a.binding_id=?4 AND a.execution_id=?5 AND b.attempt=?6
            AND x.task_id=?7 AND x.generation=?8 AND x.instance_id=?9 AND x.instance_epoch=?10

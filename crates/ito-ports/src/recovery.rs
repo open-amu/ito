@@ -62,4 +62,13 @@ pub struct ProfileInventory {
 pub trait RecoverySurvey {
     /// Return None whenever completeness or exclusive ownership is in doubt.
     fn survey(&self, history: History) -> Option<ProfileInventory>;
+
+    /// Attest that the process owning this exact session has exited, no
+    /// helper or sender can survive it and the session will not be reused.
+    /// Supply an independent, fenced inventory covering that session too.
+    /// An empty registry, PID lookup or absent file lock cannot prove exit.
+    /// Return None without an independent process lifetime guarantee.
+    fn after_exit(&self, _history: History, _session: Session) -> Option<ProfileInventory> {
+        None
+    }
 }

@@ -53,4 +53,29 @@ impl CommitPlan {
             Write::Restart(attempt, checkpoint.serial()),
         ))
     }
+
+    /// Grant only the last confirmed choice of the witnessed predecessor.
+    /// The dedicated transaction verifies the same exit and both leases.
+    pub fn restart_after_exit(
+        task: &Task,
+        checkpoint: &Checkpoint,
+        attempt: CreateAttempt,
+        exit: &crate::checkpoint::SessionExit,
+    ) -> Result<Self, DomainError> {
+        if checkpoint.binding() != exit.binding()
+            || attempt.execution.session != exit.successor()
+            || task
+                .checkpoint_serial()
+                .is_none_or(|s| s.get() < checkpoint.serial().get())
+        {
+            return Err(DomainError::StaleSample);
+        }
+        let next =
+            task.restart_after_exit(checkpoint.binding(), checkpoint.selection().key(), attempt)?;
+        Ok(Self::update(
+            task,
+            next,
+            Write::Restart(attempt, checkpoint.serial()),
+        ))
+    }
 }

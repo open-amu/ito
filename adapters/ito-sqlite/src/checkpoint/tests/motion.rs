@@ -52,11 +52,11 @@ fn transfer(f: &Fixture, saved: &Checkpoint) -> Result<()> {
     let (new, plan) = f.plan(saved)?;
     let tx = f.db.unchecked_transaction()?;
     assert!(matches!(
-        restart::grant(&tx, f.history, &plan, &group.base, &[]),
+        restart::grant(&tx, f.history, &plan, &group.base, &[], None),
         Err(StoreError::InvalidPlan)
     ));
     assert_eq!(task, f.task()?);
-    restart::grant(&tx, f.history, &plan, &group.base, &group.payloads)?;
+    restart::grant(&tx, f.history, &plan, &group.base, &group.payloads, None)?;
     tx.commit()?;
     f.bind(new)?;
     assert_ne!(new, binding);
@@ -140,7 +140,7 @@ fn a_control_acquired_after_preflight_is_rechecked_in_the_handoff_transaction() 
         let tx = f.db.unchecked_transaction()?;
         tx.execute(control, [])?;
         assert!(matches!(
-            restart::grant(&tx, f.history, &plan, &group.base, &group.payloads),
+            restart::grant(&tx, f.history, &plan, &group.base, &group.payloads, None),
             Err(StoreError::StalePlan)
         ));
         assert_eq!(f.task()?, task);

@@ -58,6 +58,10 @@ pub(super) struct Registration {
 }
 
 impl Registration {
+    pub(super) fn matches(&self, download: Download, manifest: Option<ManifestId>) -> bool {
+        self.download == download && manifest.is_none_or(|key| key == self.manifest)
+    }
+
     pub(super) fn new(
         download: Download,
         manifest: ManifestId,

@@ -3,6 +3,7 @@
 
 mod baseline;
 mod columns;
+mod exit;
 mod origin;
 mod record;
 mod restart;

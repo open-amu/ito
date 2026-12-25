@@ -128,6 +128,19 @@ impl CheckpointStore for SqliteStore {
         lease: &WriteLease<F>,
         pins: &PayloadLease<F>,
     ) -> std::result::Result<(), StoreFailure> {
+        self.grant_restart(history, plan, lease, pins, None)
+    }
+}
+
+impl SqliteStore {
+    pub(super) fn grant_restart<F: PayloadRoot>(
+        &self,
+        history: History,
+        plan: CommitPlan,
+        lease: &WriteLease<F>,
+        pins: &PayloadLease<F>,
+        retirement: Option<ito_ports::checkpoint::SessionExit>,
+    ) -> std::result::Result<(), StoreFailure> {
         let (profile, base) = lease.verified();
         let (payload_profile, payload_base, payloads) = pins.verified();
         if profile != history.profile || payload_profile != profile || payload_base != base {
@@ -136,7 +149,9 @@ impl CheckpointStore for SqliteStore {
         let base = base.clone();
         let payloads = payloads.to_vec();
         self.writer
-            .transact(move |db| restart::grant(db, history, &plan, &base, &payloads))
+            .transact(move |db| {
+                restart::grant(db, history, &plan, &base, &payloads, retirement.as_ref())
+            })
             .map_err(Into::into)
     }
 }

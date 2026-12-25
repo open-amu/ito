@@ -1,6 +1,7 @@
 //! Only a verified writer can hand off. No earlier grant, pause,
 //! priority observation or verified byte is valid in a fresh session.
 
+mod exit;
 mod running;
 
 use super::{binding, bound, choice};

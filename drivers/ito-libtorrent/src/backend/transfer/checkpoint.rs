@@ -9,7 +9,7 @@ use super::{Binding, DriverError, Libtorrent, Live, ManagedWrite, Selection, fai
 use crate::backend::Owner;
 
 use ito_ports::{
-    checkpoint::{Capture, CheckpointDriver, DriverFormat, Recheck},
+    checkpoint::{Capture, CheckpointDriver, DriverFormat, Recheck, SessionRegistration},
     store::{History, StoreFailure},
 };
 pub(super) use restart::Restart;
@@ -36,6 +36,24 @@ impl<W: ManagedWrite> Libtorrent<W> {
             }
             Ok(live.native.restart_ready(index)?)
         })?
+    }
+}
+
+impl<W: ManagedWrite> SessionRegistration for Libtorrent<W> {
+    fn registered_for(
+        &self,
+        history: History,
+        download: ito_domain::Download,
+        manifest: Option<ito_domain::ManifestId>,
+    ) -> bool {
+        matches!(
+            self.call(move |owner| {
+                !owner.shutdown.fenced()
+                    && owner.history == history
+                    && owner.lifetime.registered_for(download, manifest)
+            }),
+            Ok(true)
+        )
     }
 }
 
