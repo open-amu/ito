@@ -16,7 +16,8 @@ use ito_ports::{files::Artifact, store::StoreFailure};
 use crate::{
     Result,
     container::{Access, Container, Member},
-    object::{Object, check_identity, identity, lock_error, verified_length},
+    object::Object,
+    os::{check_identity, identity, lock_error, verified_length},
 };
 
 const AUDIT_BYTES: usize = 4 * 1024 * 1024;

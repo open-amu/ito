@@ -15,7 +15,8 @@ use crate::{
     Drain, PayloadGuard, PayloadHandle, Reader, Result, WriteHandle,
     container::Container,
     manifest,
-    object::{Object, check_identity, check_private, identity},
+    object::Object,
+    os::{check_identity, check_private, identity},
     stamp,
 };
 use lineage::Lineage;
@@ -40,7 +41,7 @@ impl Root {
         let lineage = Lineage::open(path)?;
         let registration = lineage.registration()?;
         let root = lineage.verified_root()?;
-        check_private(root, identity(root)?.device)?;
+        check_private(root, identity(root)?.device())?;
         stamp::check_support(root)?;
         owner::register(root, profile)?;
         let anchor = Anchor::open(lineage, profile)?;
@@ -73,7 +74,7 @@ impl Anchor {
     fn open(lineage: Lineage, profile: ProfileId) -> Result<Arc<Self>> {
         let root = lineage.verified_root()?;
         let object = identity(root)?;
-        check_private(root, object.device)?;
+        check_private(root, object.device())?;
         let token = stamp::root_token(root)?;
         let seal = owner::verify(root, object, profile, token)?;
         Ok(Arc::new(Self {
@@ -92,7 +93,7 @@ impl Anchor {
 
     pub(super) fn verified_root(&self) -> Result<&File> {
         let root = self.lineage.verified_root()?;
-        check_private(root, self.root.device)?;
+        check_private(root, self.root.device())?;
         let seal = owner::verify(root, self.root, self.profile, self.token)?;
         check_identity(&seal, self.sealed)?;
         Ok(root)

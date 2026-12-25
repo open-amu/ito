@@ -13,7 +13,7 @@ use rustix::fs::{AtFlags, Stat, fstat, statat};
 use super::owner;
 use crate::{
     Result,
-    object::{directory, entry_exists, failure, lock_error},
+    os::{directory, entry_exists, failure, lock_error},
 };
 
 const MAX_DIRECTORIES: usize = 128;

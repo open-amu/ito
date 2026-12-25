@@ -9,12 +9,15 @@ use std::{
 };
 
 use ito_ports::{files::Manifest, store::StoreFailure};
-use rustix::fs::OFlags;
 
 use crate::{
     Result,
     manifest::validate,
-    object::{Object, check_identity, create_file, identity, lock_error, open_file, sync},
+    object::Object,
+    os::{
+        OpenMode, append_inode, check_identity, create_file, identity, lock_error, open_file,
+        sync_directory, sync_file,
+    },
     root::Anchor,
     stamp::Stamp,
 };
@@ -27,7 +30,7 @@ fn name(token: &str) -> String {
 // including roles and spelling, without parsing externally supplied bytes.
 fn record(file: &File, manifest: &Manifest) -> Result<Vec<u8>> {
     let mut bytes = b"ito-group-v1".to_vec();
-    bytes.extend(identity(file)?.inode.to_be_bytes());
+    append_inode(&mut bytes, identity(file)?)?;
     bytes.extend(manifest.root.get().to_be_bytes());
     let token = manifest.name();
     let total = manifest.artifacts.len();
@@ -42,8 +45,8 @@ pub(super) fn create(root: &File, manifest: &Manifest) -> Result<()> {
     let mut file = create_file(root, &name(&manifest.name()))?;
     file.write_all(&record(&file, manifest)?)
         .map_err(|_| StoreFailure::OutcomeUnknown)?;
-    sync(&file)?;
-    sync(root)
+    sync_file(&file)?;
+    sync_directory(root)
 }
 
 pub(super) struct Guard {
@@ -70,7 +73,7 @@ impl Guard {
             return Err(StoreFailure::Unauthorized);
         }
         let name = name(&manifest.name());
-        let mut lock = open_file(anchor.verified_root()?, &name, OFlags::RDONLY)?;
+        let mut lock = open_file(anchor.verified_root()?, &name, OpenMode::Read)?;
         match mode {
             Mode::Shared => lock.try_lock_shared(),
             Mode::Exclusive => lock.try_lock(),
@@ -101,7 +104,7 @@ impl Guard {
 
     pub(super) fn check(&self) -> Result<&File> {
         let root = self.anchor.verified_root()?;
-        let current = open_file(root, &self.name, OFlags::RDONLY)?;
+        let current = open_file(root, &self.name, OpenMode::Read)?;
         check_identity(&current, self.object)?;
         Ok(root)
     }

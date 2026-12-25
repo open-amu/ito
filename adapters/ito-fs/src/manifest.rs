@@ -1,7 +1,7 @@
 //! Validate the whole tree before allocating. Failed preparations never
 //! authorize an existing path or remove a partially created container.
 
-use std::{ffi::OsStr, fs::File};
+use std::fs::File;
 
 use ito_ports::{
     files::{Artifact, MAX_TARGETS, Manifest, Target, check_keys},
@@ -11,9 +11,9 @@ use unicode_normalization::UnicodeNormalization;
 
 use crate::{
     Result, guard,
-    object::{
+    os::{
         check_identity, check_private, create_directory, create_file, directory, entry_exists,
-        identity, sync,
+        identity, reopen_directory, sync_directory, sync_file,
     },
     root::Anchor,
     stamp::{self, Stamp},
@@ -55,9 +55,9 @@ pub(super) fn prepare(anchor: &Anchor, targets: &[Target]) -> Result<Manifest> {
     let name = format!("{:032x}", token.get());
     create_directory(root, &name)?;
     let container = directory(root, name.as_ref())?;
-    check_private(&container, identity(root)?.device)?;
+    check_private(&container, identity(root)?.device())?;
     Stamp::container(anchor.token(), &name).install(&container)?;
-    sync(&container)?;
+    sync_directory(&container)?;
     let mut artifacts = Vec::with_capacity(targets.len());
     for (index, (target, key)) in targets.iter().zip(keys).enumerate() {
         let (parent, leaf) = resolve(&container, target, Parents::Create)?;
@@ -68,8 +68,8 @@ pub(super) fn prepare(anchor: &Anchor, targets: &[Target]) -> Result<Manifest> {
             identity: stamp::issue()?,
         };
         Stamp::artifact(&name, targets.len(), index, &artifact).install(&file)?;
-        sync(&file)?;
-        sync(&parent)?;
+        sync_file(&file)?;
+        sync_directory(&parent)?;
         artifacts.push(artifact);
     }
     let manifest = Manifest {
@@ -97,8 +97,8 @@ pub(super) fn resolve<'a>(
     parents: Parents,
 ) -> Result<(File, &'a str)> {
     // Both preflight and validate reject dot components and embedded separators.
-    let device = identity(container)?.device;
-    let mut parent = directory(container, OsStr::new("."))?;
+    let device = identity(container)?.device();
+    let mut parent = reopen_directory(container)?;
     let mut names = target.path.split('/').peekable();
     while let Some(name) = names.next() {
         if names.peek().is_none() {

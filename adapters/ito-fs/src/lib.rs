@@ -23,6 +23,7 @@ mod container;
 mod guard;
 mod manifest;
 mod object;
+mod os;
 mod pin;
 mod reader;
 mod root;

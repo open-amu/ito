@@ -14,7 +14,7 @@ use rustix::{
 
 use crate::{
     Result,
-    object::{failure, identity},
+    os::{INODE_BYTES, append_inode, failure, identity},
 };
 
 #[cfg(test)]
@@ -110,7 +110,8 @@ impl Stamp {
     // A copied stamp must also belong to this object. The inode is an
     // additional rejection check, never a source of authority on its own.
     fn bound(&self, file: &File) -> Result<Vec<u8>> {
-        let mut bytes = identity(file)?.inode.to_be_bytes().to_vec();
+        let mut bytes = Vec::with_capacity(self.bytes().len() + INODE_BYTES);
+        append_inode(&mut bytes, identity(file)?)?;
         bytes.extend(self.bytes());
         Ok(bytes)
     }

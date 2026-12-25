@@ -7,15 +7,15 @@ use ito_ports::{
     files::{Artifact, FileId, FileKind, Manifest, Payload},
     store::StoreFailure,
 };
-use rustix::fs::OFlags;
 
 use crate::{
     Result,
     guard::Guard,
     manifest::{Parents, resolve},
-    object::{
-        Object, check_identity, check_private, create_file, directory, entry_exists, identity,
-        lock_error, open_file, sync,
+    object::Object,
+    os::{
+        OpenMode, check_identity, check_private, create_file, directory, entry_exists, identity,
+        lock_error, open_file, sync_directory, sync_file,
     },
     root::Anchor,
     stamp::{self, Stamp},
@@ -70,7 +70,7 @@ impl Container {
         let root = guard.check()?;
         let name = manifest.name();
         let directory = directory(root, name.as_ref())?;
-        check_private(&directory, identity(root)?.device)?;
+        check_private(&directory, identity(root)?.device())?;
         let stamp = Stamp::container(manifest.root, &name);
         stamp.verify(&directory)?;
         match access {
@@ -139,8 +139,8 @@ impl Container {
         let artifact = &payload.artifact;
         let file = create_file(&self.directory, &artifact.target.path)?;
         Stamp::payload(&self.name, payload.file_id, artifact).install(&file)?;
-        sync(&file)?;
-        sync(&self.directory)?;
+        sync_file(&file)?;
+        sync_directory(&self.directory)?;
         let current = self.lookup(Member::Payload(payload.file_id), artifact, Access::Read)?;
         check_identity(&current, identity(&file)?)
     }
@@ -151,15 +151,13 @@ impl Container {
         artifact: &Artifact,
         access: Access,
     ) -> Result<File> {
-        let flags = match access {
-            Access::Read => OFlags::RDONLY,
-            // Linux applies O_APPEND even to pwrite. A positional descriptor
-            // must never carry it, including while serving legacy appends.
-            Access::Write if member.supports_offsets(artifact.target.kind) => OFlags::RDWR,
-            Access::Write => OFlags::WRONLY | OFlags::APPEND,
+        let mode = match access {
+            Access::Read => OpenMode::Read,
+            Access::Write if member.supports_offsets(artifact.target.kind) => OpenMode::Positioned,
+            Access::Write => OpenMode::Append,
         };
         let (parent, leaf) = resolve(&self.directory, &artifact.target, Parents::Existing)?;
-        let file = match open_file(&parent, leaf, flags) {
+        let file = match open_file(&parent, leaf, mode) {
             // A missing reserved payload cannot be replaced or retried under
             // its old identity. Keep unrelated I/O errors retryable.
             Err(StoreFailure::Unavailable)

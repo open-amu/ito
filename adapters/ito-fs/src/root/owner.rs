@@ -11,11 +11,15 @@ use ito_ports::{
     store::{ProfileId, StoreFailure},
 };
 use ito_volume_sys::VolumeId;
-use rustix::fs::{Dir, OFlags};
+use rustix::fs::Dir;
 
 use crate::{
     Result,
-    object::{Object, create_file, entry_exists, failure, identity, open_file, sync},
+    object::Object,
+    os::{
+        OpenMode, append_inode, create_file, entry_exists, failure, identity, open_file,
+        sync_directory, sync_file,
+    },
     stamp,
 };
 
@@ -44,8 +48,8 @@ pub(super) fn register(root: &File, profile: ProfileId) -> Result<()> {
     )?;
     seal.write_all(&bytes)
         .map_err(|_| StoreFailure::OutcomeUnknown)?;
-    sync(&seal)?;
-    sync(root)
+    sync_file(&seal)?;
+    sync_directory(root)
 }
 
 fn volume_id(root: &File) -> Result<VolumeId> {
@@ -66,8 +70,8 @@ fn content(
         bytes.extend(tree.get().to_be_bytes());
     }
     bytes.extend(token.get().to_be_bytes());
-    bytes.extend(root.inode.to_be_bytes());
-    bytes.extend(identity(seal)?.inode.to_be_bytes());
+    append_inode(&mut bytes, root)?;
+    append_inode(&mut bytes, identity(seal)?)?;
     Ok(bytes)
 }
 
@@ -79,7 +83,7 @@ pub(super) fn verify(
     profile: ProfileId,
     token: FileIdentity,
 ) -> Result<File> {
-    let mut seal = open_file(root, MARKER, OFlags::RDONLY)?;
+    let mut seal = open_file(root, MARKER, OpenMode::Read)?;
     if stamp::root_token(root)? != token {
         return Err(StoreFailure::Unauthorized);
     }
