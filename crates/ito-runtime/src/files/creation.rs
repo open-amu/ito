@@ -48,7 +48,19 @@ impl<S: FileStore, F: FileRoot> Files<'_, S, F> {
         }
         let _permit = self.scheduler.request(&request, bytes)?;
         let _admission = self.scheduler.begin_admission()?;
-        self.root.check_targets(targets)?;
+        // A newer name policy can reject an already accepted group. Probe
+        // read-only before preparation can reserve identities. A hit still
+        // needs the normal root, ordered targets and source replay checks.
+        match self.root.check_targets(targets) {
+            Ok(()) => {}
+            Err(
+                StoreFailure::Unauthorized | StoreFailure::InvalidPlan | StoreFailure::OutOfRange,
+            ) if self
+                .store
+                .receipt(request.scope, command.request)?
+                .is_some() => {}
+            Err(error) => return Err(error.into()),
+        }
         accept(command, self.root.identity()?)
     }
 

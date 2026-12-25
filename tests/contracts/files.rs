@@ -14,6 +14,8 @@ mod displaced;
 mod identity;
 #[path = "files/leases.rs"]
 mod leases;
+#[path = "files/legacy.rs"]
+mod legacy;
 #[path = "files/sources.rs"]
 mod sources;
 
