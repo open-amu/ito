@@ -7,6 +7,44 @@ use ito_libtorrent::{DiscoveryConfig, ListenerConfig};
 use ito_ports::network::NetworkConnections;
 use std::net::{Ipv4Addr, UdpSocket};
 
+fn enroll(driver: Libtorrent<WriteHandle>, port: u16) -> Libtorrent<WriteHandle> {
+    let local = Ipv4Addr::new(192, 168, 253, 1);
+    let index = std::fs::read_to_string("/sys/class/net/lo/ifindex").expect("isolated link");
+    let listener = ListenerConfig::new(local, index.trim().parse().expect("index"), port)
+        .expect("private IPv4")
+        .with_ipv6(peer::LOCAL6)
+        .expect("global IPv6");
+    driver
+        .with_discovery(DiscoveryConfig::peer_exchange())
+        .expect("PEX")
+        .with_listener(listener)
+        .expect("dual listener")
+}
+
+pub(super) fn interrupt(cut: &cut::Cut) -> ! {
+    let trial = cut.attach(|driver| enroll(driver, cut.port()));
+    let policy = apply(
+        &trial,
+        true,
+        [OutboundTcp, HttpTracker, Pex, Listen, Ipv6].into(),
+    );
+    let grant = cut::action(&trial);
+    trial.driver.start_transfer(&trial.task()).expect("start");
+    announce(
+        &trial,
+        &policy,
+        ito_ports::network::TrackerProtocol::Http,
+        1,
+    );
+    poll("first PEX introduction", || {
+        trial.driver.pump(trial.binding).expect("connect");
+        let live = cut::read(&trial, &grant);
+        assert!(!live.dht_running);
+        (live.connections.pex == 1 && live.connections.ipv6 == 1).then_some(())
+    });
+    cut.hold()
+}
+
 #[test]
 fn isolated_wan_peer_exchange_requires_no_bootstrap_or_public_ipv4_assignment() {
     if !isolated() || std::env::var_os("ITO_WAN_NETEM").is_some() {
@@ -14,27 +52,23 @@ fn isolated_wan_peer_exchange_requires_no_bootstrap_or_public_ipv4_assignment() 
     }
 
     let local = Ipv4Addr::new(192, 168, 253, 1);
-    let index = std::fs::read_to_string("/sys/class/net/lo/ifindex").expect("isolated link");
     let port = inbound::port();
-    let listener = ListenerConfig::new(local, index.trim().parse().expect("index"), port)
-        .expect("private IPv4")
-        .with_ipv6(peer::LOCAL6)
-        .expect("global IPv6");
+    let (old, barrier) = Peer::gated_seed6();
+    let prior_hint = Peer::introduce6(&old);
+    let prior_station = Station::http(&prior_hint);
     let (seed, gate) = Peer::gated_seed6();
     let hint = Peer::introduce6(&seed);
     let station = Station::http(&hint);
-    let (storage, id) = profile::create(&[&station]);
-    let trial = profile::attach_with(
-        &storage.database.path(),
-        storage._workspace.path(),
-        id,
-        |d| {
-            d.with_discovery(DiscoveryConfig::peer_exchange())
-                .expect("PEX")
-                .with_listener(listener)
-                .expect("dual listener")
-        },
-    );
+    let (storage, task_id) = profile::create(&[&prior_station, &station]);
+    cut::kill(&storage, task_id, "pex", port);
+    prior_station.check(&prior_hint);
+    prior_hint.finish();
+    let previous = old.port();
+    drop(barrier);
+    drop(old);
+    let stale = TcpListener::bind((peer::NEAR6, previous)).expect("watch prior PEX suggestion");
+    stale.set_nonblocking(true).expect("inspect backlog");
+    let trial = profile::restart_route(&storage, task_id, |driver| enroll(driver, port));
     let caps = trial.driver.network_capabilities().expect("ceiling");
     assert!(caps.contains(Pex) && !caps.contains(Dht));
     let requested = [OutboundTcp, HttpTracker, Pex, Listen, Ipv6].into();
@@ -51,7 +85,11 @@ fn isolated_wan_peer_exchange_requires_no_bootstrap_or_public_ipv4_assignment() 
     };
     let grant = action();
     trial.driver.start_transfer(&trial.task()).expect("start");
-    announce(&trial, &policy, station.protocol, 1);
+    assert_eq!(
+        cut::read(&trial, &grant).connections,
+        NetworkConnections::default()
+    );
+    announce(&trial, &policy, station.protocol, 2);
 
     // The sole tracker candidate has no pieces. Its added6 hint must
     // account for a second, independently authorized connection.
@@ -107,6 +145,10 @@ fn isolated_wan_peer_exchange_requires_no_bootstrap_or_public_ipv4_assignment() 
         (hint.disconnected() && seed.disconnected()).then_some(())
     });
     trial.driver.close().expect("close");
+    assert_eq!(
+        stale.accept().expect_err("stale PEX endpoint").kind(),
+        std::io::ErrorKind::WouldBlock
+    );
     hint.finish();
     seed.finish();
     eprintln!("ITO_LINK independent_pex=passed");
