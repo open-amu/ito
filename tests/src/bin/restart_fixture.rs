@@ -9,6 +9,8 @@ mod managed;
 mod motion;
 #[path = "restart_fixture/network.rs"]
 mod network;
+#[path = "restart_fixture/network_send.rs"]
+mod network_send;
 #[path = "restart_fixture/output.rs"]
 mod output;
 #[cfg(any(target_os = "linux", target_os = "macos"))]
@@ -49,6 +51,9 @@ fn main() {
     }
     if role == "network" {
         return network::run(&path);
+    }
+    if role == "network-send" {
+        return network_send::run(&path);
     }
     if role == "network-apply" {
         return network::apply(&path, network::Hold::Preparation);

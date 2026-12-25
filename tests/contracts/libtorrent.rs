@@ -15,6 +15,8 @@ mod formats;
 mod lost_writer;
 #[path = "libtorrent/network.rs"]
 mod network;
+#[path = "../faults/restart/peer.rs"]
+mod peer;
 #[path = "libtorrent/pieces.rs"]
 mod pieces;
 #[path = "libtorrent/playback.rs"]
