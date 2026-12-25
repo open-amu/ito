@@ -33,13 +33,15 @@
 
 ## Dependencies, build and tools
 
-- **B1 must** [`./tools/check.sh`](../../tools/check.sh) is the only check entry. It
-  covers the main workspace and the separate `tests/` workspace. Pass it locally
-  before pushing. CI runs the same script. [tool]
+- **B1 must** [`tools/check.py`](../../tools/check.py) owns all check dispatch. The
+  [Unix wrapper](../../tools/check.sh) delegates to it. Run the full checks for both
+  workspaces on Linux or macOS before pushing. Windows runs the supported MSVC packages
+  in addition to the full Unix checks. CI must use the same entry so a platform cannot
+  silently omit a local check. [tool]
 - **B2 must** The toolchain is pinned in
   [rust-toolchain.toml](../../rust-toolchain.toml). Upgrade it in its own PR. [review]
 - **B3 must** New third-party crates enter only adapters, drivers or test workspaces, with
   the version in `[workspace.dependencies]` of the root manifest. The PR states the
   purpose, license, maintenance status and rejected alternatives. [review]
 - **B4 should** Turn organization rules that a machine can check into scripts under
-  `tools/` and wire them into `check.sh`, as M1–M3 are. [review]
+  `tools/` and wire them into `check.py`, as M1–M3 are. [review]

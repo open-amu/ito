@@ -5,12 +5,12 @@ import sys
 from pathlib import Path
 
 
-def ignored_tests(manifest: Path) -> list[str]:
+def ignored_tests(manifest: Path, selection=("--workspace",)) -> list[str]:
     """Ask libtest after macro expansion and cfg selection on each CI platform."""
     listing = subprocess.run(
-        ["cargo", "test", "--workspace", "--locked", "--manifest-path", str(manifest),
+        ["cargo", "test", *selection, "--locked", "--manifest-path", str(manifest),
          "--", "--ignored", "--list"],
-        check=True, stdout=subprocess.PIPE, text=True,
+        check=True, stdout=subprocess.PIPE, encoding="utf-8",
     )
     return [line for line in listing.stdout.splitlines() if line.endswith(": test")]
 

@@ -19,6 +19,10 @@ push (B1). The maintainer often runs it: ask, or run it yourself, and say in the
 migrations, architecture, format, Clippy, tests and docs for both workspaces, but not the
 native driver.
 
+On Windows x64 use `python -X utf8 -B tools/check.py` with the pinned MSVC toolchain.
+The package list is in [check.py](../../tools/check.py). The full two-workspace check
+still needs Linux or macOS. Do not count a cfg-disabled adapter as a tested backend.
+
 ## Native prerequisites
 
 CMake 3.20 or newer, Python 3.9 or newer, a C++17 compiler, and the Rust toolchain from

@@ -1,0 +1,109 @@
+"""Dispatch local and CI checks with the interpreter that opened this entry."""
+
+import os
+from pathlib import Path
+import subprocess
+import sys
+
+from style.check_ignored import ignored_tests
+
+ROOT = Path(__file__).resolve().parents[1]
+COMMANDS = {
+    "baseline": ("-m", "bench.baseline.run"),
+    "native": ("tools/native/check.py",),
+    "network": ("tools/native/network.py",),
+    "platform": ("tools/network/platforms.py",),
+}
+WINDOWS_TARGET = "x86_64-pc-windows-msvc"
+WINDOWS_PACKAGES = ("ito-domain", "ito-ports", "ito-engine", "ito-runtime", "ito-sqlite")
+
+
+def run(*command, **options):
+    subprocess.run(command, cwd=ROOT, check=True, **options)
+
+
+def python(*args):
+    run(sys.executable, "-B", *args)
+
+
+def tool_tests():
+    python("tools/style/test_style.py")
+    python("tools/documents/test_documents.py")
+    # Several fixtures import their own check.py. Keep each import cache private.
+    suites = ["tools/native", "tools/network", "bench/baseline"]
+    suites.extend(path.relative_to(ROOT).as_posix()
+                  for path in sorted((ROOT / "bench/network").iterdir())
+                  if path.is_dir() and not path.name.startswith(".") and path.name != "__pycache__")
+    for suite in suites:
+        python("-m", "unittest", "discover", "-s", suite)
+    python("tools/migrations/test_migrations.py")
+    python("tools/architecture/test_cargo.py")
+
+
+def architecture():
+    metadata = ROOT / "target/ci/metadata.json"
+    metadata.parent.mkdir(parents=True, exist_ok=True)
+    with metadata.open("wb") as output:
+        run("cargo", "metadata", "--locked", "--format-version", "1", "--all-features",
+            stdout=output)
+    python("tools/architecture/check_arch.py", "--metadata", str(metadata))
+    python("tools/architecture/check_arch.py", "--self-test")
+
+
+def rust(selection, *, contracts=False):
+    manifest = ("--manifest-path", "tests/Cargo.toml") if contracts else ()
+    run("cargo", "fmt", *manifest, "--all", "--", "--check")
+    run("cargo", "clippy", *manifest, *selection, "--locked", "--all-targets", "--", "-D", "warnings")
+    run("cargo", "test", *manifest, *selection, "--locked")
+    if not contracts:
+        run("cargo", "doc", *selection, "--locked", "--no-deps",
+            env={**os.environ, "RUSTDOCFLAGS": "-D warnings"})
+
+
+def core(*, windows):
+    python("tools/test_check.py")
+    python("tools/style/check_style.py")
+    python("tools/documents/check_documents.py")
+    python("tools/formats/check_sources.py")
+    python("tools/migrations/check_migrations.py")
+    architecture()
+    if windows:
+        # The contracts require a managed file backend. An empty cfg-gated
+        # crate or test binary cannot establish that Windows supports it.
+        host = subprocess.check_output(["rustc", "-vV"], cwd=ROOT, encoding="utf-8")
+        if f"host: {WINDOWS_TARGET}" not in host.splitlines():
+            raise ValueError(f"Windows core requires {WINDOWS_TARGET}")
+        selection = ["--target", WINDOWS_TARGET]
+        for package in WINDOWS_PACKAGES:
+            selection.extend(("-p", package))
+        print("Windows core:", ", ".join(WINDOWS_PACKAGES), flush=True)
+        rust(selection)
+        ignored = ignored_tests(ROOT / "Cargo.toml", selection)
+        if ignored:
+            raise ValueError("ignored Windows tests: " + ", ".join(ignored))
+    else:
+        tool_tests()
+        rust(["--workspace"])
+        rust(["--workspace"], contracts=True)
+
+
+def main(args):
+    if not args:
+        core(windows=sys.platform == "win32")
+        return 0
+    command = COMMANDS.get(args[0])
+    if command is None:
+        choices = "|".join(COMMANDS)
+        print(f"usage: tools/check.py [{{{choices}}} ...]", file=sys.stderr)
+        return 2
+    python(*command, *args[1:])
+    return 0
+
+
+if __name__ == "__main__":
+    try:
+        sys.exit(main(sys.argv[1:]))
+    except subprocess.CalledProcessError as error:
+        sys.exit(error.returncode if error.returncode >= 0 else 128 - error.returncode)
+    except (OSError, ValueError) as error:
+        sys.exit(f"FAIL: {error}")

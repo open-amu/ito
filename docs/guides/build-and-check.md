@@ -15,6 +15,8 @@ Rust 版本由 [rust-toolchain.toml](../../rust-toolchain.toml) 固定。这一�
 
 先运行一次 `cargo fetch --locked` 和 `cargo fetch --locked --manifest-path tests/Cargo.toml`，之后设置 `CARGO_NET_OFFLINE=true` 就可以断网运行。
 
+Linux 和 macOS 上的 `check.sh` 把参数交给 [check.py](../../tools/check.py)。Windows x64 在 MSVC 开发者终端中运行 `python -X utf8 -B tools/check.py`，检查范围见 [Windows](../platforms/windows.md)。
+
 ## 编译 libtorrent 部分
 
 另外需要 Git、curl、CMake 3.20 以上、Make 和 C++17 编译器。只能在 macOS 或 Linux 上为本机编译。

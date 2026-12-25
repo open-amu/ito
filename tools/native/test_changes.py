@@ -10,7 +10,7 @@ from changes import affects_native, affects_platform, changed
 class SelectionTests(unittest.TestCase):
     def test_every_native_build_input_triggers_the_matrix(self):
         for path in ("native/ito-lt-sys/vendor/libtorrent", "tools/native/check.py", "tools/ci/remount.sh",
-                     "drivers/ito-libtorrent/src/lib.rs", "tools/check.sh",
+                     "drivers/ito-libtorrent/src/lib.rs", "tools/check.sh", "tools/check.py",
                      "crates/ito-domain/src/task.rs", "adapters/ito-fs/src/lib.rs",
                      "limits/bt_session_connections.inc",
                      "tests/contracts/libtorrent.rs", "tests/contracts/libtorrent/formats.rs",
@@ -37,7 +37,7 @@ class SelectionTests(unittest.TestCase):
                      "adapters/ito-credentials/examples/system_store/probe.rs",
                      "crates/ito-ports/src/sources.rs", "crates/ito-domain/src/network/settings.rs",
                      "limits/bt_session_connections.inc", "tools/network/platforms.py",
-                     "tools/network/store_android.py", "tools/check.sh",
+                     "tools/network/store_android.py", "tools/check.sh", "tools/check.py",
                      ".github/workflows/ci.yml", ".cargo/config.toml",
                      "Cargo.toml", "Cargo.lock", "rust-toolchain.toml"):
             with self.subTest(path=path):
