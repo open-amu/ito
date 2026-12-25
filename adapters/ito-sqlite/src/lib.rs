@@ -48,6 +48,7 @@ pub struct SqliteStore {
     clock: Arc<dyn Clock + Send + Sync>,
     watch: watch::Signal,
     spans: playback::Spans,
+    decision: playback::Decision,
     previous_clean: bool,
     history: History,
 }
@@ -100,6 +101,7 @@ impl SqliteStore {
             clock,
             watch,
             spans: playback::Spans::default(),
+            decision: playback::Decision::default(),
             previous_clean,
             history,
         })

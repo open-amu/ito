@@ -1,6 +1,7 @@
 //! Exactly one connection mutates a profile. A job never escapes this module.
 
 mod connection;
+mod generation;
 mod profile;
 mod queue;
 
@@ -15,6 +16,7 @@ use ito_ports::clock::Clock;
 use rusqlite::{Connection, Transaction};
 
 use crate::{Result, StoreError, watch};
+use generation::Generation;
 use queue::{Consumer, Queue};
 
 type Job = Box<dyn FnOnce(&mut WriteConnection) + Send>;
@@ -32,6 +34,7 @@ pub(crate) struct Writer {
     clock: Arc<dyn Clock + Send + Sync>,
     watch: watch::Signal,
     needs_cleanup: Arc<AtomicBool>,
+    generation: Arc<Generation>,
 }
 
 impl Writer {
@@ -43,12 +46,14 @@ impl Writer {
         let queue = Arc::new(Queue::default());
         let worker = Arc::clone(&queue);
         let needs_cleanup = db.cleanup_signal();
+        let generation = Arc::new(Generation::default());
+        let active = Arc::clone(&generation);
         let thread = thread::Builder::new()
             .name("ito-sqlite".into())
             .spawn(move || {
                 let _consumer = Consumer(&worker);
                 while let Some(job) = worker.pop() {
-                    job(&mut db);
+                    active.run(|| job(&mut db));
                 }
                 drop(db);
             })?;
@@ -58,7 +63,12 @@ impl Writer {
             clock,
             watch,
             needs_cleanup,
+            generation,
         })
+    }
+
+    pub(super) fn idle_generation(&self) -> Option<u64> {
+        self.generation.idle()
     }
 
     pub(crate) fn check_open(&self) -> Result<()> {

@@ -1,9 +1,12 @@
 //! Every delivery rechecks the original caller, selection and writer. A
 //! cached coordinate, readback or prior physical claim grants no authority.
 
+#[path = "playback/recheck.rs"]
+mod recheck;
+
 use super::*;
 use StoreFailure::{Corrupt, RecoveryRequired, StalePlan, Unauthorized, WrongEpoch};
-use ito_domain::{SelectionKey, TaskId};
+use ito_domain::{ControlVersion, SelectionKey, TaskId};
 use ito_ports::{
     playback::{PlaybackGrant, PlaybackStore},
     recovery::{LiveWriter, ProfileInventory, RecoveryStore},
@@ -85,9 +88,15 @@ fn playback_resolves_only_confirmed_payloads_and_rechecks_the_exact_mapping() {
     let mut wrong = active;
     wrong.file = replacement.file(file(7)).expect("different coordinates");
     let recheck = |value| t.host.store.recheck_playback(t.client.scope, value);
+    assert_eq!(recheck(active), Ok(()));
     assert_eq!(recheck(wrong), Err(StalePlan));
     wrong = active;
     wrong.binding.id = BindingId::new(10).expect("another binding");
+    assert_eq!(recheck(active), Ok(()));
+    assert_eq!(recheck(wrong), Err(StalePlan));
+    wrong = active;
+    wrong.control_version = ControlVersion::new(3).expect("unissued version");
+    assert_eq!(recheck(active), Ok(()));
     assert_eq!(recheck(wrong), Err(StalePlan));
     assert_eq!(recheck(active), Ok(()));
     assert_eq!(t.snapshot(), snapshot);
@@ -123,33 +132,30 @@ fn a_seventeenth_file_evicts_only_cached_coordinates_and_keeps_the_first_grant_v
 }
 
 #[test]
-fn warmed_coordinates_cannot_hide_lost_claims_missing_readback_or_a_closed_barrier() {
-    for (fault, expected) in [
-        ("DELETE FROM file_claims WHERE ordinal=1", Corrupt),
-        (
-            "DELETE FROM payload_claims WHERE file_token=(
+fn warmed_coordinates_cannot_hide_lost_claims_or_missing_readback() {
+    for fault in [
+        "DELETE FROM file_claims WHERE ordinal=1",
+        "DELETE FROM payload_claims WHERE file_token=(
             SELECT file_token FROM payloads WHERE file_id=x'0000000000000007')",
-            Corrupt,
-        ),
-        (
-            "DELETE FROM payload_claims WHERE file_token=(
+        "DELETE FROM payload_claims WHERE file_token=(
             SELECT file_token FROM payloads WHERE file_id=x'FFFFFFFFFFFFFFFF')",
-            Corrupt,
-        ),
-        ("DELETE FROM control_actions WHERE kind='select'", Corrupt),
-        ("UPDATE bindings SET active=0", Corrupt),
-        ("UPDATE recovery_barrier SET verified=0", RecoveryRequired),
+        "DELETE FROM control_actions WHERE kind='select'",
+        "UPDATE bindings SET active=0",
     ] {
         let t = Trial::new();
         let selected = choice(&[file(7), file(u64::MAX)]);
         confirm(&t, 2, &selected);
         let active = grant(&t, selected.key(), file(7)).expect("warmed grant");
         let before = t.snapshot();
+        assert_eq!(
+            t.host.store.recheck_playback(t.client.scope, active),
+            Ok(())
+        );
         let injector = rusqlite::Connection::open(t.db.path()).expect("injector");
         assert_eq!(injector.execute(fault, []).expect("change one fact"), 1);
         assert_eq!(
             t.host.store.recheck_playback(t.client.scope, active),
-            Err(expected),
+            Err(Corrupt),
             "{fault}"
         );
         assert_eq!(t.snapshot(), before);
@@ -172,6 +178,7 @@ fn revocation_and_reauthorization_do_not_lend_a_cached_span_to_an_old_scope_or_a
         Err(Unauthorized)
     );
     assert_eq!(open(other, task), Err(Unauthorized));
+    assert_eq!(store.recheck_playback(owner, active), Ok(()));
     assert_eq!(store.recheck_playback(other, active), Err(Unauthorized));
     store.revoke(owner.principal).expect("revoke");
     assert_eq!(open(owner, task), Err(Unauthorized));

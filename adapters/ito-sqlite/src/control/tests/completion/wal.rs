@@ -84,6 +84,7 @@ impl Profile {
             clock,
             watch,
             spans: crate::playback::Spans::default(),
+            decision: crate::playback::Decision::default(),
             previous_clean: true,
             history,
         };
@@ -149,7 +150,9 @@ fn an_unpublished_key_is_retired_before_the_next_snapshot_even_when_cleanup_need
     for stop in [false, true] {
         let profile = Profile::open(stop, true)?;
         let before = task(&profile.inspector);
+        let generation = profile.store.writer.idle_generation().expect("idle");
         assert_eq!(profile.grant(), Err(StoreFailure::OutcomeUnknown));
+        assert_ne!(profile.store.writer.idle_generation(), Some(generation));
         assert!(profile.blocked.load(Ordering::Acquire));
         assert_eq!(profile.first_delivery()?, "dispatching");
         assert_eq!(profile.snapshot(), Err(StoreFailure::Unavailable));
