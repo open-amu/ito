@@ -1,5 +1,5 @@
 //! Query the registered volume or request Darwin writeback using borrowed descriptors.
-#![cfg(any(target_os = "linux", target_os = "macos"))]
+#![cfg(any(target_os = "linux", target_os = "macos", windows))]
 
 #[cfg(target_os = "macos")]
 mod darwin;
@@ -7,6 +7,8 @@ mod darwin;
 mod linux;
 #[cfg(test)]
 mod tests;
+#[cfg(windows)]
+mod windows;
 
 use std::{fs::File, io, num::NonZeroU64};
 
@@ -21,8 +23,8 @@ pub fn request_writeback(file: &File) -> io::Result<()> {
     darwin::writeback::request(file)
 }
 
-/// The on-disk filesystem UUID and, for Btrfs, the inode namespace.
-/// A copied volume can share a UUID. Check the root's ownership seal too.
+/// A filesystem identity and, for Btrfs, the inode namespace.
+/// A copied volume can share an identity. Check the root's ownership seal too.
 ///
 /// ```
 /// use ito_volume_sys::VolumeId;
@@ -47,7 +49,7 @@ impl VolumeId {
         Ok(Self { uuid, subvolume })
     }
 
-    /// Filesystem UUID in on-disk byte order.
+    /// Unix filesystem UUID or Windows volume serial and filesystem tag.
     pub fn uuid(self) -> [u8; 16] {
         self.uuid
     }
@@ -62,6 +64,8 @@ impl VolumeId {
 /// filesystem cannot report a persistent identity. Never substitute a
 /// mount number or a device-derived statfs identifier. On macOS require
 /// local APFS or journaled HFS+ with ownership enabled before sealing a root.
+/// Windows requires NTFS with persistent ACLs and named streams. The caller
+/// must separately verify the local drive root and its ancestors.
 pub fn volume_id(file: &File) -> io::Result<VolumeId> {
     if !file.metadata()?.is_dir() {
         return Err(io::ErrorKind::NotADirectory.into());
@@ -69,5 +73,7 @@ pub fn volume_id(file: &File) -> io::Result<VolumeId> {
     #[cfg(target_os = "macos")]
     return VolumeId::new(darwin::uuid(file)?, None);
     #[cfg(target_os = "linux")]
-    linux::identify(file)
+    return linux::identify(file);
+    #[cfg(windows)]
+    windows::identify(file)
 }

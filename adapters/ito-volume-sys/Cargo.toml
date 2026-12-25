@@ -11,7 +11,13 @@ libc.workspace = true
 [target.'cfg(target_os = "linux")'.dependencies]
 rustix.workspace = true
 
-# Match the workspace lints except for documented Darwin system calls.
+[target.'cfg(windows)'.dependencies]
+windows-sys = { workspace = true, features = ["Win32_Storage_FileSystem", "Win32_System_SystemServices"] }
+
+[target.'cfg(windows)'.dev-dependencies]
+tempfile.workspace = true
+
+# Match the workspace lints except for documented system calls.
 [lints.rust]
 unsafe_code = "deny"
 missing_docs = "deny"
