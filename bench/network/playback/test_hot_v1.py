@@ -30,7 +30,7 @@ class StartConditions(unittest.TestCase):
             finally:
                 os.close(fd)
 
-        def register(out, host, device):
+        def register(out, host, device, prior_mib):
             self.assertTrue(out.name.endswith(".noindex"))
             self.assertEqual(out.stat().st_mode & 0o777, 0o700)
             with self.assertRaises(BlockingIOError):
@@ -70,6 +70,23 @@ class StartConditions(unittest.TestCase):
 
 
 class SessionWrites(unittest.TestCase):
+    def test_prior_writes_reduce_admission_and_live_headroom_without_becoming_observations(self):
+        for invalid in (-1, 0.5, True, LIMIT // MIB):
+            with self.assertRaises(ValueError):
+                Writes(sample, prior_mib=invalid)
+        read = Mock(return_value=sample())
+        ledger = Writes(read, prior_mib=64)
+        remaining = LIMIT - 64 * MIB
+        ledger.reserve(remaining - MARGIN - 1)
+        with self.assertRaises(budget.Exhausted):
+            ledger.reserve(remaining - MARGIN)
+        read.side_effect = lambda pid: sample(remaining if pid == -1 else 0)
+        with self.assertRaises(budget.Exhausted):
+            ledger.start("candidate", -1)
+        self.assertEqual(ledger.record()["prior_bytes"], 64 * MIB)
+        self.assertEqual(ledger.record()["observed_bytes"], remaining)
+        self.assertEqual(ledger.record()["charged_bytes"], LIMIT)
+
     def test_all_replacement_pairs_fit_without_repeating_the_source(self):
         self.assertEqual(hot_media.PAIRS, {16384: 6, MIB: 12, 4 * MIB: 6})
         self.assertEqual(hot_media.forecast(), dict(source_bytes=40 * MIB + MIB // 8,

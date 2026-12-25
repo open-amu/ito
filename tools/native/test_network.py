@@ -20,6 +20,9 @@ class NetworkTests(unittest.TestCase):
                          ["capacity", "--source-quota", "uncapped"],
                          ["playback", "--source-quota", "uncapped"],
                          ["playback", "--hot-v1", "run", "--rounds", "1"],
+                         ["playback", "--prior-mib", "64"],
+                         ["playback", "--hot-v1", "prepare", "--prior-mib", "64"],
+                         ["playback", "--hot-v1", "run", "--prior-mib", "-1"],
                          ["playback", "--rounds", "0"], ["playback", "--rounds", "101"],
                          ["throughput", "--source-quota", "unbounded"],
                          ["throughput", "--pressure", "bare"],
@@ -115,6 +118,12 @@ class NetworkTests(unittest.TestCase):
                 command = (sys.executable, "-B", "-m", "bench.network.playback.hot")
                 steps = ["admit", "run"] if step == "run" else [step]
                 self.assertEqual(run.call_args_list, [call(*command, s) for s in steps])
+
+    def test_a_prior_charge_reaches_both_admission_and_the_playback_supervisor(self):
+        with (patch.object(sys, "argv", ["network", "playback", "--hot-v1", "run", "--prior-mib", "64"]),
+              patch.object(network, "build_benchmark"), patch.object(network, "run") as run):
+            network.check()
+            self.assertEqual([c.args[-2:] for c in run.call_args_list], [("admit", "64"), ("run", "64")])
 
     def test_seeding_selects_only_the_requested_senders_without_a_source_quota(self):
         for mode in ("paired", "bare", "managed", "receivers"):
