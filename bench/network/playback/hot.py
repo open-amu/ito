@@ -127,8 +127,10 @@ def main(step):
             hot_host.artifacts()
         print("Playback build verified", flush=True)
         return
-    base = Path.cwd() / "target/baseline"
-    with series.exclusive(base), series.awake() as guard:
+    # Registering a managed reader takes shared locks on all ancestors.
+    # Keep the series lock and the private media directory as siblings.
+    base = Path.cwd() / "target"
+    with series.exclusive(base / "baseline"), series.awake() as guard:
         device = hot_host.machine()
         if step in ("preflight", "admit"):
             Writes().reserve(hot_media.forecast()["max_payload_bytes"])

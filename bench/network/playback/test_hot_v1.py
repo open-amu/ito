@@ -1,5 +1,7 @@
 """Use scripted gates and counters without running real disks or networks."""
 
+import fcntl
+import os
 from pathlib import Path
 import tempfile
 import unittest
@@ -20,6 +22,36 @@ def scores(value):
 
 
 class StartConditions(unittest.TestCase):
+    def test_the_session_stays_exclusive_while_a_reader_can_pin_every_ancestor(self):
+        def shared(directory):
+            fd = os.open(directory, os.O_RDONLY | os.O_DIRECTORY)
+            try:
+                fcntl.flock(fd, fcntl.LOCK_SH | fcntl.LOCK_NB)
+            finally:
+                os.close(fd)
+
+        def register(out, host, device):
+            self.assertTrue(out.name.endswith(".noindex"))
+            self.assertEqual(out.stat().st_mode & 0o777, 0o700)
+            with self.assertRaises(BlockingIOError):
+                shared(lock)
+            # Mirror Lineage::open, without touching any external ancestor.
+            for parent in (out, *out.parents):
+                shared(parent)
+                if parent == root:
+                    return
+            self.fail("workspace outside the test root")
+
+        with tempfile.TemporaryDirectory() as tmp:
+            root = Path(tmp).resolve()
+            lock = root / "target/baseline"
+            with (patch.object(Path, "cwd", return_value=root), patch.object(hot.series, "awake"),
+                  patch.object(hot_host, "Host"), patch.object(hot_host, "machine"),
+                  patch.object(hot, "run", side_effect=register) as run, patch("builtins.print")):
+                hot.main("run")
+                run.assert_called_once()
+            shared(lock)
+
     def test_build_admission_only_waits_for_an_excess_of_background_cpu(self):
         load = Mock(side_effect=[dict(valid=False, background=False), dict(valid=True)])
         with patch.object(rounds, "recover", side_effect=lambda gate: gate("recovery")) as recover:
