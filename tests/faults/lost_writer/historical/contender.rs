@@ -75,7 +75,7 @@ pub(super) fn hold(path: &Path) -> ! {
     };
     let driver = register(&host, &before, &pieces::metadata(), 64);
     let directory = path.with_extension("files");
-    let root = Root::register(&directory, history.profile).expect("same root");
+    let root = crash::register_after_kill(&directory, history.profile);
     let group = host.store.manifest(history, task).expect("same files");
     assert_eq!(driver.pump(*earlier), Err(DriverError::Unauthorized));
     assert_eq!(

@@ -62,7 +62,12 @@ pub(super) fn run(path: &Path, role: &std::ffi::OsStr) {
     let create = client.create(10, 20, 30);
     #[cfg(any(target_os = "linux", target_os = "macos", windows))]
     let root = managed.then(|| {
-        ito_fs::Root::register(&path.with_extension("files"), host.history.profile).expect("reopen")
+        let files = path.with_extension("files");
+        if role == "historical-engine" {
+            ito_contracts::crash::register_after_kill(&files, host.history.profile)
+        } else {
+            ito_fs::Root::register(&files, host.history.profile).expect("reopen")
+        }
     });
     let first = if managed {
         #[cfg(any(target_os = "linux", target_os = "macos", windows))]

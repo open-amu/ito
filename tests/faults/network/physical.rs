@@ -81,7 +81,7 @@ fn interrupt(activate: bool) {
         first.clone()
     };
     child.crash();
-    trial.host = trial.db.reopen();
+    trial.host = trial.db.reopen_after_kill();
     let host = &trial.host;
     let lost = host
         .store

@@ -1,9 +1,8 @@
 //! Only the driver-free build can acknowledge this barrier. Discover the
 //! lost call from the database without receiving a task or attempt key.
 
-use ito_contracts::{Host, Offline, fake};
+use ito_contracts::{Host, Offline, crash, fake};
 use ito_domain::{Creation, Desired};
-use ito_fs::Root;
 use ito_ports::{
     files::{FileRoot, FileStore},
     store::StoreFailure,
@@ -34,7 +33,7 @@ pub(super) fn run(path: &Path) {
     assert_eq!(stalled.creation(), Creation::Uncertain(attempt.number));
     assert_eq!(stalled.desired(), Desired::Removed);
     assert_eq!(stalled.revision().get(), 4);
-    let root = Root::register(&path.with_extension("files"), scope.profile).expect("root");
+    let root = crash::register_after_kill(&path.with_extension("files"), scope.profile);
     let group = host.store.manifest(host.history, task).expect("claimed");
     assert_eq!(
         host.delivery(&Offline).inventory(*attempt),

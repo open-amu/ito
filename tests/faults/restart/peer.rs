@@ -1,7 +1,7 @@
 //! Sibling process with synchronous pipe barriers. Deadlines only detect hangs.
 
 use std::{
-    io::{BufRead, BufReader, Write},
+    io::{self, BufRead, BufReader, Write},
     path::Path,
     process::{Child, Command, Stdio},
     sync::mpsc::{self, Receiver},
@@ -14,7 +14,7 @@ use std::{
 /// and reaping the child on crash or drop closes stdout and ends the reader.
 pub(super) struct Peer {
     process: Child,
-    incoming: Receiver<String>,
+    incoming: Receiver<Option<String>>,
 }
 
 impl Peer {
@@ -31,15 +31,10 @@ impl Peer {
             .spawn()
             .expect("launch isolated process");
         let output = process.stdout.take().expect("response pipe");
-        let (sender, incoming) = mpsc::channel();
-        thread::spawn(move || {
-            for line in BufReader::new(output).lines() {
-                if sender.send(line.expect("read response")).is_err() {
-                    break;
-                }
-            }
-        });
-        Self { process, incoming }
+        Self {
+            process,
+            incoming: responses(output),
+        }
     }
 
     pub(super) fn request(&mut self, line: &str) -> String {
@@ -58,14 +53,16 @@ impl Peer {
         let answer = self
             .incoming
             .recv_timeout(Duration::from_secs(15))
-            .unwrap_or_else(|error| panic!("no reply to {line:?}: {error}"));
+            .unwrap_or_else(|error| panic!("no reply to {line:?}: {error}"))
+            .expect("read response");
         if line.is_none() {
             assert!(self.process.wait().expect("parent EOF shutdown").success());
             #[cfg(windows)]
             assert_eq!(
                 self.incoming
                     .recv_timeout(Duration::from_secs(15))
-                    .expect("normal exit frame"),
+                    .expect("normal exit frame")
+                    .expect("read exit frame"),
                 ito_contracts::crash::NORMAL_EXIT
             );
         }
@@ -75,16 +72,44 @@ impl Peer {
     pub(super) fn crash(mut self) {
         ito_contracts::crash::kill_at_barrier(&mut self.process);
         #[cfg(windows)]
-        assert_eq!(
-            self.incoming.recv_timeout(Duration::from_secs(15)),
-            Err(mpsc::RecvTimeoutError::Disconnected),
+        assert!(
+            ended(&self.incoming),
             "crash must end the pipe without a normal exit frame"
         );
     }
+}
+
+fn responses(output: impl io::Read + Send + 'static) -> Receiver<Option<String>> {
+    let (sender, incoming) = mpsc::channel();
+    thread::spawn(move || {
+        for line in BufReader::new(output).lines() {
+            let Ok(line) = line else { return };
+            if sender.send(Some(line)).is_err() {
+                return;
+            }
+        }
+        // A read failure or a panicking thread can disconnect the channel.
+        // Only the reader that reached EOF may certify the end of the pipe.
+        let _ = sender.send(None);
+    });
+    incoming
+}
+
+#[cfg(windows)]
+fn ended(incoming: &Receiver<Option<String>>) -> bool {
+    matches!(incoming.recv_timeout(Duration::from_secs(15)), Ok(None))
 }
 
 impl Drop for Peer {
     fn drop(&mut self) {
         ito_contracts::crash::reap(&mut self.process);
     }
+}
+
+#[cfg(windows)]
+#[test]
+fn a_broken_response_cannot_certify_a_crash() {
+    assert!(ended(&responses(&b""[..])));
+    assert!(!ended(&responses(&b"\xff\n"[..])));
+    assert!(!ended(&responses(&b"ITO_FIXTURE_NORMAL_EXIT\n"[..])));
 }
