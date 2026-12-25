@@ -9,6 +9,7 @@ from unittest.mock import patch
 import handshake_source
 from compilation import public_abi
 from dht_check import check_pex
+from source_fixture import linked_copy
 
 
 PINNED = b"""
@@ -135,8 +136,7 @@ class HandshakeSourceTests(unittest.TestCase):
                     handshake_source.verify_overlay(build)
                 output.unlink()
                 original.write_bytes(header)
-                output.symlink_to(original)
-                with self.assertRaisesRegex(ValueError, "connection view"):
+                with linked_copy(output, original), self.assertRaisesRegex(ValueError, "connection view"):
                     handshake_source.verify_overlay(build)
                 (overlay / "libtorrent" / "version.hpp").touch()
                 with self.assertRaisesRegex(ValueError, "contents"):

@@ -5,6 +5,7 @@ import unittest
 from pathlib import Path
 
 from peer_source import GENERATED, tagged, verify_copy
+from source_fixture import linked_copy
 
 
 LICENSE = b"/* BSD-3-Clause license header */\n"
@@ -41,8 +42,7 @@ class PeerReadTests(unittest.TestCase):
                     verify_copy(output, ORIGINAL)
             linked = Path(temp) / "alias"
             output.write_bytes(projected)
-            linked.symlink_to(output)
-            with self.assertRaisesRegex(ValueError, "modified"):
+            with linked_copy(linked, output), self.assertRaisesRegex(ValueError, "modified"):
                 verify_copy(linked, ORIGINAL)
 
 

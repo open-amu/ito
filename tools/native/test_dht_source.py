@@ -8,6 +8,7 @@ from unittest.mock import patch
 
 import dht_source
 from linkage import check_linkage
+from source_fixture import linked_copy
 from test_linkage import ELF_SYMBOLS, linux
 
 
@@ -102,18 +103,10 @@ class DiscoveryAuditTests(unittest.TestCase):
                 path.write_bytes(TRACKER)
                 with self.assertRaisesRegex(ValueError, "modified"):
                     dht_source.verify_copy(path)
-                # Correct bytes isolate the link check. Windows test accounts
-                # may lack the privilege to create a real symbolic link.
                 path.write_bytes(dht_source.filtered(TRACKER))
-                if sys.platform == "win32":
-                    with patch.object(Path, "is_symlink", return_value=True):
-                        with self.assertRaisesRegex(ValueError, "modified"):
-                            dht_source.verify_copy(path)
-                else:
-                    identical = path.rename(Path(root) / "identical")
-                    path.symlink_to(identical)
-                    with self.assertRaisesRegex(ValueError, "modified"):
-                        dht_source.verify_copy(path)
+                identical = path.rename(Path(root) / "identical")
+                with linked_copy(path, identical), self.assertRaisesRegex(ValueError, "modified"):
+                    dht_source.verify_copy(path)
 
     def test_discovery_requires_the_complete_bridge_and_a_single_sender(self):
         symbols = ELF_SYMBOLS + "".join(f"0000000000125590 T ito_lt_dht_{name}\n"
