@@ -83,8 +83,7 @@
 | `Unavailable` | 找不到对象或路径、`STATUS_DELETE_PENDING`、介质移除、设备未就绪等其余错误 |
 
 - **对齐 Unix**　Unix 的 `EDQUOT` 目前落入 `Unavailable`。拆分 `ito-fs` 时改为 `Full`，使两个平台的配额耗尽结果相同。
-- **写入失败**　照旧返回 `OutcomeUnknown`。
-- **载荷查找**　"不存在即 `Unauthorized`"的规则沿用 Unix 实现。
+- **写入失败与载荷查找**　写入失败照旧返回 `OutcomeUnknown`。载荷查找时，"不存在即 `Unauthorized`"的规则沿用 Unix 实现。
 
 ## SQLite
 

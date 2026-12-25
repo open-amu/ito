@@ -11,7 +11,7 @@ rustup toolchain install
 ./tools/check.sh
 ```
 
-Rust 版本由 [rust-toolchain.toml](../../rust-toolchain.toml) 固定。这一条命令依次检查代码风格、工具自身的测试、数据库升级脚本、包之间的依赖、格式、Clippy、单元测试、文档和测试工程。任何一步失败都会停下。
+Rust 版本由 [rust-toolchain.toml](../../rust-toolchain.toml) 固定。这一条命令依次检查代码风格、项目文档、工具自身的测试、数据库升级脚本、包之间的依赖、格式、Clippy、单元测试、文档和测试工程。任何一步失败都会停下。
 
 先运行一次 `cargo fetch --locked` 和 `cargo fetch --locked --manifest-path tests/Cargo.toml`，之后设置 `CARGO_NET_OFFLINE=true` 就可以断网运行。
 
@@ -44,7 +44,7 @@ python3 -B tools/native/fetch.py
 | 单个行为测试 | `cargo test --manifest-path tests/Cargo.toml --locked --test <名称>` |
 | 下载后端或 C++ 桥 | `./tools/check.sh native`，涉及内存时加地址检查 |
 | 联网 | 再加 `./tools/check.sh network wan`，只能在 Linux 上运行 |
-| 只改文档 | 不用编译 |
+| 只改文档 | `python3 -B tools/documents/check_documents.py`，检查链接、目录和篇幅，不用编译 |
 
 合并前 `./tools/check.sh` 必须全部通过。它不包含 libtorrent 部分，改了那部分要另外运行。
 

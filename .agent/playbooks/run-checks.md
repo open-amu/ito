@@ -13,9 +13,9 @@ say what you did not run.
 | Driver or bridge | `./tools/check.sh native`, add `--sanitizer address` for memory or lifetime changes |
 | Network policy or sessions | also `./tools/check.sh network wan` (Linux with network namespaces) |
 | Python tools or benchmarks | `python3 -B -m unittest discover -s <directory>` |
-| Only `.agent/` or `docs/` | nothing to compile |
+| Only `.agent/` or `docs/` | `python3 -B tools/documents/check_documents.py` |
 
-Before a merge everything in `./tools/check.sh` has to pass. It covers style, tool tests,
+Before a merge everything in `./tools/check.sh` has to pass. It covers style, documents, tool tests,
 migrations, architecture, format, Clippy, tests and docs for both workspaces, but not the
 native driver.
 

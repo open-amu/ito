@@ -35,6 +35,8 @@ fi
 
 python3 -B tools/style/check_style.py
 python3 -B tools/style/test_style.py
+python3 -B tools/documents/check_documents.py
+python3 -B tools/documents/test_documents.py
 python3 -B -m unittest discover -s tools/native
 python3 -B -m unittest discover -s tools/network
 python3 -B -m unittest discover -s bench/baseline

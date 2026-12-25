@@ -24,6 +24,7 @@ confirmed, so the child cannot run cleanup. How to write one: [write-a-crash-tes
 |---|---|
 | [check.sh](../../tools/check.sh) | The only check entry. `native`, `platform`, `network`, `baseline` are its subcommands |
 | [tools/style](../../tools/style) | Module headers, no `mod.rs`, file sizes, leftover ignored tests |
+| [tools/documents](../../tools/documents) | Links, anchors, indexes, stage numbers and page sizes of `docs/` and `.agent/` |
 | [tools/architecture](../../tools/architecture) | Dependency edges |
 | [tools/migrations](../../tools/migrations) | Append-only migration digests |
 | [tools/native](../../tools/native) | Fetch, verify, build and audit the native inputs, isolated network runs |

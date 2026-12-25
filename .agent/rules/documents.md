@@ -23,16 +23,20 @@
 
 - **D6 must** `.agent/` is public and self-contained. Link only to tracked files.
   Never include local paths, accounts, keys, host names or raw logs. The same holds
-  for `docs/`. [review]
+  for `docs/`. [tool: links, anchors and local paths. Review: the rest]
   Prevents: broken links in a clone, and private data in a public repository.
 - **D7 must** Update the affected map, evidence and decision pages in the same branch as
   the code. Working notes stay in `.agent/work/<branch>/`, which Git ignores, until
   [after-merge](../playbooks/after-merge.md) files or drops them. [review]
   Prevents: maps that describe a deleted module, and findings lost with a session.
 - **D8 should** Keep a page to one topic: 150 lines, `INDEX.md` 80 lines, a plan 100 lines.
-  Only the glossary may be longer. Outside plans and archives, do not use stage numbers,
-  a history of PRs, or promises about later work. [review]
-  Prevents: pages that read like an acceptance report and nobody can navigate.
+  Only the glossary may be longer. [tool: reports pages over the limit]
+  Prevents: pages that nobody reads to the end.
+- **D9 must** List every page of `docs/` in [docs/README.md](../../docs/README.md), and make
+  every page of `.agent/` reachable from [INDEX.md](../INDEX.md). Outside `docs/plans/`,
+  pages in `docs/` name a topic, never a stage number such as `E4`. [tool] They hold no
+  history of PRs and no promises about later work. [review]
+  Prevents: pages that nobody finds, or that read like an acceptance report.
 
 ## Style for `docs/`
 

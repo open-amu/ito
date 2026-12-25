@@ -12,7 +12,7 @@ decide what is built and when. Reviews cite rule IDs, for example "violates M8".
 | [types-and-state.md](types-and-state.md) | T1–T10, W1–W6 |
 | [resources-and-errors.md](resources-and-errors.md) | E1–E8, R1–R6 |
 | [persistence.md](persistence.md) | P1–P8 |
-| [documents.md](documents.md) | D1–D8 |
+| [documents.md](documents.md) | D1–D9 |
 | [tests-and-tooling.md](tests-and-tooling.md) | Q1–Q8, B1–B4 |
 | [review.md](review.md) | G1–G4, pre-merge checklist, deviations |
 

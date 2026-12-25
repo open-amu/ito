@@ -34,7 +34,7 @@ Replace outdated text. Do not append a history to a page.
 ## 4. Check, then delete
 
 1. Every "To keep" line is ticked and its target page exists.
-2. Links resolve, and nothing contains local paths, accounts, keys or raw logs.
+2. `python3 -B tools/documents/check_documents.py` passes, and nothing contains accounts, keys or raw logs.
 3. Delete that one folder in `.agent/work/`. Never delete the whole directory.
 
 The page updates are a normal change: commit them on a branch when the maintainer agrees.
