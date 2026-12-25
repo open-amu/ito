@@ -3,7 +3,7 @@
 
 use super::{Checkpoints, DriverResolver, StoreFailure, Task, WorkerError};
 use crate::delivery::snapshot;
-use ito_domain::{CreateAttempt, DomainError, Session, TaskId};
+use ito_domain::{CreateAttempt, Desired, DomainError, Session, TaskId};
 use ito_engine::{PlanError, checkpoint::plan_restart_after_exit};
 use ito_ports::{
     checkpoint::{SessionExit, SessionExitStore, SessionRegistration},
@@ -15,7 +15,7 @@ use ito_ports::{
 impl<S: SessionExitStore, R: DriverResolver<Driver: SessionRegistration> + ?Sized>
     Checkpoints<'_, S, R>
 {
-    /// Recover an unanswered change after the host has independently proved
+    /// Recover an unanswered restart or change after the host has independently proved
     /// the original in-process writer exited. Inherit only the previously
     /// confirmed files. Drive pause, selection and recheck as for restart.
     /// Missing seals cannot grant a writer. After uncertainty inspect the
@@ -38,7 +38,7 @@ impl<S: SessionExitStore, R: DriverResolver<Driver: SessionRegistration> + ?Size
             let _turn = permit.driver_turn(session.instance)?;
             SessionExit::verify(self.history, &task, session, self.drivers, survey)?
         };
-        if task.checkpoint_serial().is_none() {
+        if task.checkpoint_serial().is_none() && !task.rechecking() {
             return Err(WorkerError::CheckpointMissing(task_id));
         }
         let workspace = self.load_workspace(&mut permit, &task, || {
@@ -76,14 +76,17 @@ impl<S: SessionExitStore, R: DriverResolver<Driver: SessionRegistration> + ?Size
         if current.recovery_required || current.task.is_released() {
             return Ok(false);
         }
-        let plan = match CommitPlan::release(&current.task) {
+        if current.task.desired() != Desired::Removed {
+            return Ok(false);
+        }
+        let _turn = permit.driver_turn(session.instance)?;
+        let (exit, driver) =
+            SessionExit::verify(self.history, &current.task, session, self.drivers, survey)?;
+        let plan = match CommitPlan::release_after_exit(&current.task, &exit) {
             Ok(plan) => plan,
             Err(DomainError::NotReady) => return Ok(false),
             Err(other) => return Err(PlanError::from(other).into()),
         };
-        let _turn = permit.driver_turn(session.instance)?;
-        let (exit, driver) =
-            SessionExit::verify(self.history, &current.task, session, self.drivers, survey)?;
         let _slot = permit.file_drain()?;
         let manifest = self.store.manifest(self.history, task_id)?;
         let drain = match DrainLease::acquire(root, manifest) {

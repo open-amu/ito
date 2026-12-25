@@ -28,3 +28,38 @@ pub(super) fn validate(db: &Connection) -> Result<()> {
     }
     Ok(())
 }
+
+// An unanswered create stays uncertain forever. Every closed execution
+// with that result needs its own immutable exit, in both directions.
+pub(super) fn validate_creates(db: &Connection) -> Result<()> {
+    for query in [
+        "SELECT 1 FROM create_exits e LEFT JOIN committed_create_exits c USING(execution_id,attempt)
+         WHERE c.execution_id IS NULL",
+        "SELECT 1 FROM outbox o JOIN executions x USING(execution_id) JOIN tasks t USING(task_id)
+          WHERE o.kind='create' AND o.state='uncertain' AND (x.active=0 OR t.released=1)
+            AND NOT EXISTS (SELECT 1 FROM create_exits e
+              WHERE e.execution_id=o.execution_id AND e.attempt=o.last_attempt)",
+        "SELECT 1 FROM create_exits e JOIN executions x USING(execution_id) JOIN tasks t USING(task_id)
+          JOIN event_cursor w ON w.singleton=1
+          WHERE e.purpose='release' AND t.updated_seq>w.retained_after AND NOT EXISTS (
+            SELECT 1 FROM events v WHERE v.seq=t.updated_seq AND v.task_id=t.task_id
+              AND v.revision=t.revision AND v.control_version=t.control_version
+              AND v.kind='released' AND v.creation='uncertain' AND v.desired='removed' AND v.released=1)",
+    ] {
+        if db.prepare(query)?.exists([])? {
+            return Err(StoreError::Corrupt);
+        }
+    }
+    // No layout and no restart edge means neither older validator
+    // reconstructs this task. Also check the counters after log pruning.
+    let mut initial = db.prepare(
+        "SELECT task_id FROM create_exits JOIN executions USING(execution_id)
+         WHERE purpose='release' AND generation=1",
+    )?;
+    let mut rows = initial.query([])?;
+    while let Some(row) = rows.next()? {
+        let task_id = ito_domain::TaskId::new(row.get(0)?).ok_or(StoreError::Corrupt)?;
+        crate::projection::task(db, task_id)?.ok_or(StoreError::Corrupt)?;
+    }
+    Ok(())
+}

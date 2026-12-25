@@ -1,6 +1,8 @@
 //! Kill a real offline writer with its base and selected files still pinned.
 //! Only a fresh registration and verification may expose retained bytes.
 
+#[path = "offline/creation.rs"]
+mod creation;
 #[path = "offline/exit.rs"]
 mod exit;
 #[path = "offline/gate.rs"]
@@ -279,6 +281,9 @@ fn a_killed_offline_writer_requires_fresh_selection_and_hashes() {
         let task =
             TaskId::new(env::var(TASK).expect("task").parse().expect("number")).expect("task");
         let case = env::var(CASE).expect("case");
+        if matches!(case.as_str(), "create" | "restart") {
+            creation::hold(&host, &path, task, &case);
+        }
         if case == "pending" {
             pending::issue(&host, &path, task);
         }

@@ -1,6 +1,7 @@
 //! Restart inherits only the requested files. Possession, priority readback
 //! and pause evidence must all be established by the new execution.
 
+mod rebuild;
 mod restart;
 
 use super::{Creation, Desired, SelectionStatus, Task};

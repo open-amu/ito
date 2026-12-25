@@ -148,6 +148,13 @@ const SCHEMA: &[Migration] = &[
         after: Some(|db, _| exits::validate(db)),
         validate: Some(exits::validate),
     },
+    Migration {
+        schema_version: 13,
+        scripts: &[include_str!("../../../migrations/033_create_exits.sql")],
+        before: None,
+        after: Some(|db, _| exits::validate_creates(db)),
+        validate: Some(exits::validate_creates),
+    },
 ];
 
 pub(in crate::open) const CURRENT: i32 = SCHEMA[SCHEMA.len() - 1].schema_version;

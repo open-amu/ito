@@ -40,6 +40,19 @@ impl Task {
         self.release_projection()
     }
 
+    /// End custody of the exact unanswered create after independent proof
+    /// of exit. Its original outcome stays unknown even on the tombstone.
+    pub fn release_after_exit(&self, attempt: crate::CreateAttempt) -> Result<Self, DomainError> {
+        self.check_execution(attempt.execution)?;
+        if self.phase != Phase::Claimed(Desired::Removed)
+            || self.is_frozen()
+            || self.creation() != Creation::Uncertain(attempt.number)
+        {
+            return Err(DomainError::NotReady);
+        }
+        self.released()
+    }
+
     // A new release also needs an unfrozen snapshot. A recorded release
     // can predate a conflict, but cannot predate a still-pending delivery.
     pub(super) fn release_projection(&self) -> Result<Self, DomainError> {
@@ -55,6 +68,10 @@ impl Task {
         {
             return Err(DomainError::NotReady);
         }
+        self.released()
+    }
+
+    fn released(&self) -> Result<Self, DomainError> {
         Ok(Self {
             phase: Phase::Released,
             ..self.next_revision()?

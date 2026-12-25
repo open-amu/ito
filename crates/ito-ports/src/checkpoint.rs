@@ -4,10 +4,12 @@
 mod exit;
 mod format;
 mod meter;
+mod settlement;
 mod store;
-pub use exit::{SessionExit, SessionExitStore, SessionRegistration};
+pub use exit::{ExitTarget, SessionExit, SessionRegistration};
 pub use format::DriverFormat;
 pub use meter::MeterBaseline;
+pub use settlement::SessionExitStore;
 pub use store::{CheckpointStore, GroupSize};
 
 use crate::{

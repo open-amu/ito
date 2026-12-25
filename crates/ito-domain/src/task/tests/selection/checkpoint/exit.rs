@@ -160,3 +160,55 @@ fn exit_rejects_a_foreign_seal_or_binding_and_only_allows_a_fresh_successor() {
         );
     }
 }
+
+#[test]
+fn only_an_unanswered_replacement_with_the_same_inherited_source_can_restart_after_exit() {
+    let original = saved();
+    let writer = binding(&original);
+    let key = choice().key();
+    let sent = restarted();
+    let previous = binding(&sent);
+    let lost = sent.mark_uncertain(previous.attempt).expect("interrupted");
+    let mut fresh = previous.attempt;
+    fresh.execution.id = ExecutionId::new(100).expect("third");
+    fresh.execution.generation = Generation::new(3).expect("next");
+    fresh.execution.session.epoch = InstanceEpoch::new(6).expect("successor");
+    let absent = lost
+        .confirm_non_execution(NonExecution {
+            attempt: previous.attempt,
+            proof: NonExecutionProof::CompleteInventory,
+        })
+        .expect("absence");
+    let held = lost.freeze_after_restore().expect("held");
+    let removed = lost
+        .remove(lost.execution().task, lost.control_version())
+        .expect("removed")
+        .0;
+    let bound = lost.bind(previous).expect("delayed reply").0;
+    for blocked in [sent, absent, held, removed, bound] {
+        assert!(blocked.restart_after_exit(writer, key, fresh).is_err());
+    }
+    assert_eq!(lost.restart(writer, key, fresh), Err(DomainError::NotReady));
+    assert_eq!(lost.retry_restart(), Err(DomainError::NotReady));
+    assert_eq!(
+        lost.restart_after_exit(previous, key, fresh),
+        Err(DomainError::StaleExecution)
+    );
+    let mut wrong = key;
+    wrong.manifest_id = ManifestId::new(72).expect("other");
+    assert_eq!(
+        lost.restart_after_exit(writer, wrong, fresh),
+        Err(DomainError::StaleExecution)
+    );
+    let next = lost
+        .restart_after_exit(writer, key, fresh)
+        .expect("inherit");
+    assert_eq!(next.execution(), fresh.execution);
+    assert_eq!(next.control_version(), lost.control_version());
+    assert_eq!(next.revision().get(), lost.revision().get() + 1);
+    assert_eq!(next.desired(), Desired::Paused);
+    assert_eq!(next.selection(), Some(Pending(key)));
+    assert!(next.rechecking() && next.writers().is_empty());
+    assert_eq!(next.checkpoint_serial(), None);
+    assert_eq!(next.confirmed_selection(), None);
+}

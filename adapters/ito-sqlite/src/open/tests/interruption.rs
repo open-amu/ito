@@ -133,6 +133,73 @@ fn a_killed_upgrade_keeps_v1_and_its_backup_intact_for_retry() -> Result<()> {
     check_window(&second)
 }
 
+fn check_uncertain_create(db: &Connection) -> Result<()> {
+    use ito_domain::{Attempt, Creation, Desired, TaskId};
+
+    let task_id = TaskId::new((11 << 32) | 44).expect("removed task");
+    let task = crate::projection::task(db, task_id)?.expect("existing task");
+    assert_eq!(task.desired(), Desired::Removed);
+    assert_eq!(
+        task.creation(),
+        Creation::Uncertain(Attempt::new(1).expect("attempt"))
+    );
+    assert_eq!(
+        (task.control_version().get(), task.revision().get()),
+        (2, 4)
+    );
+    assert!(!task.is_released());
+    assert!(
+        db.prepare(
+            "SELECT 1 FROM claims c JOIN file_claims f USING(execution_id)
+             JOIN inventories i USING(execution_id) JOIN events e USING(task_id)
+             WHERE c.task_id=?1 AND c.output_id=5 AND f.ordinal=0
+               AND i.attempt=1 AND i.status='pending' AND i.revision=4 AND i.claimed=0
+               AND e.kind='remove' AND e.seq=18 AND e.creation='uncertain'
+               AND (SELECT count(*) FROM receipts WHERE task_id=c.task_id AND seq IN (15,18))=2
+               AND NOT EXISTS (SELECT 1 FROM bindings WHERE execution_id=c.execution_id)
+               AND NOT EXISTS (SELECT 1 FROM evidence WHERE execution_id=c.execution_id)"
+        )?
+        .exists([task_id.get()])?
+    );
+    Ok(())
+}
+
+#[test]
+fn a_killed_upgrade_preserves_the_v12_create_and_does_not_infer_an_exit() -> Result<()> {
+    if let Some(path) = env::var_os(TARGET) {
+        return activate_until_commit(Path::new(&path), existing_mode());
+    }
+    let dir = tempfile::tempdir()?;
+    let path = file::local_path(&dir.path().join("state.db"))?;
+    check_uncertain_create(&fixtures::v12_uncertain_create(&path)?)?;
+    interrupt(
+        &path,
+        "a_killed_upgrade_preserves_the_v12_create_and_does_not_infer_an_exit",
+    )?;
+    let copy = path.with_file_name("state.db.before-v12.bak");
+    let bytes = fs::read(&copy)?;
+    for (old, isolated) in [(&path, false), (&copy, true)] {
+        let db = file::read_only(old)?;
+        assert_eq!(schema::read_version(&db, isolated)?, 12);
+        schema::check_objects(&db, 12)?;
+        assert!(
+            !db.prepare("SELECT 1 FROM sqlite_schema WHERE name='create_exits'")?
+                .exists([])?
+        );
+        check_uncertain_create(&db)?;
+    }
+    for _ in 0..2 {
+        let db = writer(&path, existing_mode())?;
+        assert_eq!(schema::read_version(&db, false)?, schema::CURRENT);
+        assert!(!db.prepare("SELECT 1 FROM create_exits")?.exists([])?);
+        check_uncertain_create(&db)?;
+    }
+    assert_eq!(fs::read(&copy)?, bytes);
+    let second = file::read_only(&path.with_file_name("state.db.before-v12-2.bak"))?;
+    assert_eq!(schema::read_version(&second, true)?, 12);
+    check_uncertain_create(&second)
+}
+
 fn check_history(db: &Connection, restored: bool) -> Result<()> {
     let (expected, count, watermark) = if restored { (12, 2, 13) } else { (11, 0, 11) };
     let consistent: bool = db.query_row(

@@ -150,6 +150,11 @@ impl Task {
     }
 
     fn with_writers(&self, writers: Writers) -> Result<Self, DomainError> {
+        // A witnessed create exit retires the entire in-process session.
+        // A delayed reply belongs in isolation, never on this tombstone.
+        if self.is_released() && matches!(self.creation(), Creation::Uncertain(_)) {
+            return Err(DomainError::UnexpectedAttempt);
+        }
         let revision = self.revision.next().ok_or(DomainError::VersionExhausted)?;
         Ok(Self {
             revision,
