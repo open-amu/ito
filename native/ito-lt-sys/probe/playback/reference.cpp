@@ -56,14 +56,15 @@ void collect(lt::session& session, lt::torrent_handle const& handle, Verifier& v
 }
 }
 
-void measure(lt::session& session, lt::torrent_handle const& handle, int width, int rounds, Stream* stream)
+void measure(lt::session& session, lt::torrent_handle const& handle, int width, int rounds,
+             int bytes, Stream* stream)
 {
     std::vector<Ticket> results;
     results.reserve(5 * rounds);
     Verifier verifier(handle);
     auto const measured = Clock::now();
     for (int cycle = 0; cycle < rounds; ++cycle) {
-        int const anchor = cycle * 7 % (length / width - 4);
+        int const anchor = cycle * 7 % (bytes / width - 4);
         for (int pattern : {0, 1}) {
             int const piece = anchor + 3 * pattern;
             if (stream) stream->observe(handle, piece);

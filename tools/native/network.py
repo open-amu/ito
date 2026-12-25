@@ -87,7 +87,10 @@ def check() -> None:
     for name in PEERS:
         probe = probes.add_parser(name, allow_abbrev=False)
         if name == "playback":
-            probe.add_argument("--rounds", type=int, choices=range(1, 101), metavar="1..100")
+            trial = probe.add_mutually_exclusive_group()
+            trial.add_argument("--rounds", type=int, choices=range(1, 101), metavar="1..100")
+            trial.add_argument("--hot-v1", choices=("preflight", "prepare", "run"),
+                               help="Bounded eight-piece macOS comparison with fixed pair counts")
         if name == "throughput":
             trial = probe.add_mutually_exclusive_group()
             trial.add_argument("--source-quota", default="uncapped",
@@ -108,6 +111,13 @@ def check() -> None:
     elif args.experiment == "mixed":
         build_benchmark("contention", PEERS["throughput"])
         run(sys.executable, "-B", "-m", "bench.network.contention.mixed", args.workload, args.service)
+    elif args.experiment == "playback" and args.hot_v1:
+        command = (sys.executable, "-B", "-m", "bench.network.playback.hot")
+        if args.hot_v1 == "run":
+            run(*command, "admit")
+        if args.hot_v1 != "preflight":
+            build_benchmark("playback", Path("probe/playback/probe_playback"))
+        run(*command, args.hot_v1)
     elif args.experiment == "playback":
         measure("playback", rounds=args.rounds)
     elif args.experiment == "throughput" and args.seeding:
