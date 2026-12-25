@@ -7,7 +7,7 @@ use std::{env, fs, io, path::PathBuf};
 const UPSTREAM: &str = "third_party/rustls-platform-verifier";
 const MODULE: &str = "7bca5f8cc5b80164b52a8290d250f32e5c5e470459d137eec850555efe9a215e";
 const WINDOWS: &str = "6b277079bdd38ddc7d13a813aaeeb0f290905c01e90639f6381d6c96d89f28a2";
-const PATCHED: &str = "9a29e6e0c70b1fa382ee1b754ccb5fe4b0746bb377006027f97764d23bfddfda";
+const PATCHED: &str = "038e7b97e961d257719b673042cef60dd1e8771ed4e70aa55604b25bb28c2f62";
 
 fn check(source: &str, digest: &str) -> io::Result<()> {
     if format!("{:x}", Sha256::digest(source.as_bytes())) != digest {
@@ -22,6 +22,15 @@ fn cache_only(source: &str) -> io::Result<String> {
     // The system engine lives for one verification. A previous end-certificate
     // cache entry must not mask a newly stapled revocation on the next handshake.
     let edits = [
+        // CertVerifyCertificateChainPolicy takes an in/out status. Give it the
+        // size and a null extra-output pointer even if SSL only sets dwError.
+        (
+            "let mut status: MaybeUninit<CERT_CHAIN_POLICY_STATUS> = MaybeUninit::uninit();",
+            r#"let mut status = MaybeUninit::new(CERT_CHAIN_POLICY_STATUS {
+            cbSize: mem::size_of::<CERT_CHAIN_POLICY_STATUS>() as u32,
+            ..CERT_CHAIN_POLICY_STATUS::default()
+        });"#,
+        ),
         (
             "        config.hExclusiveRoot = exclusive_store.inner.as_ptr();",
             r#"        config.hExclusiveRoot = exclusive_store.inner.as_ptr();
