@@ -10,7 +10,7 @@ import tempfile
 import textwrap
 import unittest
 
-from gate import JOBS, MACOS_SECTIONS, SCOPES
+from gate import JOBS, MACOS_SECTIONS, SCOPES, WINDOWS_SECTIONS
 
 ROOT = Path(__file__).resolve().parents[2]
 WORKFLOWS = ROOT / ".github/workflows"
@@ -146,6 +146,49 @@ class LayoutTests(unittest.TestCase):
         self.assertIn("""cmd /d /c 'call "%VSDEVCMD%" -arch=x64 -host_arch=x64 && python -X utf8 -B tools/check.py'"""
                       "\n          exit $LASTEXITCODE\n", step)
 
+    def test_windows_native_jobs_run_only_on_their_planned_events_with_lf_checkout(self):
+        windows = "needs.plan.outputs.windows == 'true'"
+        address = ("(github.event_name == 'workflow_dispatch' || "
+                   "(github.event_name == 'push' && github.ref == 'refs/heads/main'))")
+        for mode, guard in (("release", windows), ("address", f"{windows} && {address}")):
+            job = f"windows_{mode}"
+            with self.subTest(job=job):
+                header = section(job).split("\n    steps:\n", 1)[0]
+                self.assertIn(f"    name: Native (Windows, {mode})", header.splitlines())
+                self.assertIn("    runs-on: windows-2025", header.splitlines())
+                self.assertIn("    needs: plan", header.splitlines())
+                self.assertEqual(re.findall(r"(?m)^    if: (.+)$", header), [guard])
+                env = re.split(r"\n    \S", header.split("\n    env:\n", 1)[1], maxsplit=1)[0]
+                for setting in ("GIT_CONFIG_COUNT: '1'", "GIT_CONFIG_KEY_0: core.autocrlf",
+                                "GIT_CONFIG_VALUE_0: 'false'"):
+                    self.assertIn("      " + setting, env.splitlines())
+                checkout = self.required_step(job, "uses: actions/checkout@v4")
+                prepare = self.required_step(job, "uses: ./.github/actions/prepare-windows-native")
+                self.assertEqual(steps(job)[:2], [checkout, prepare])
+                self.assertIn(f"\n        with:\n          mode: {mode}\n", prepare)
+
+    def test_windows_native_outputs_match_their_independent_msvc_checks(self):
+        for job, names in WINDOWS_SECTIONS.items():
+            with self.subTest(job=job):
+                header = section(job).split("\n    steps:\n", 1)[0]
+                outputs = re.split(r"\n    \S", header.split("\n    outputs:\n", 1)[1], maxsplit=1)[0]
+                self.assertCountEqual(outputs.splitlines(),
+                                      [f"      {name}: ${{{{ steps.{name}.outcome }}}}" for name in names])
+                flags = " --sanitizer address" if job == "windows_address" else ""
+                commands = {"native": "native --release" + flags, "local": "windows-files local",
+                            "admin": "windows-files admin"}
+                checks = []
+                for name in names:
+                    step = self.required_step(job, f"id: {name}")
+                    self.assertIn("        shell: pwsh", step.splitlines())
+                    script = textwrap.dedent(step.split("\n        run: |\n", 1)[1]).strip()
+                    self.assertEqual(script.splitlines(), [
+                        ". ./tools/windows/msvc.ps1",
+                        f"python -X utf8 -B tools/check.py {commands[name]}",
+                    ])
+                    checks.append(step)
+                self.assertCountEqual([step for step in steps(job) if "tools/check.py" in step], checks)
+
     def test_every_platform_target_is_exercised(self):
         self.required_step("platforms", 'run: ./tools/check.sh platform "${{ matrix.target }}" --exercise',
                            condition="runner.os != 'Windows'")
@@ -235,23 +278,30 @@ class PlanTests(unittest.TestCase):
         for (event, draft), (macos, release) in cases.items():
             with self.subTest(event=event, draft=draft):
                 plan = self.run_plan(event, draft)
-                self.assertEqual(plan, {"native": "true", "platform": "true",
+                self.assertEqual(plan, {"native": "true", "platform": "true", "windows": "true",
                                         "macos": macos, "macos_release": release})
 
     def test_scopes_follow_the_complete_diff(self):
         base = "1" * 40
-        for path, native, platform in (("tools/network/smoke.py", "false", "false"),
-                                       ("native/ito-lt-sys/cpp/abi.cpp", "true", "false"),
-                                       ("adapters/ito-credentials/src/lib.rs", "true", "true")):
+        for path, native, platform, windows in (
+                ("tools/network/smoke.py", "false", "false", "false"),
+                ("native/ito-lt-sys/cpp/abi.cpp", "true", "false", "true"),
+                ("tools/network/platforms.py", "false", "true", "true"),
+                ("adapters/ito-credentials/src/lib.rs", "true", "true", "true"),
+                ("adapters/ito-winfs-sys/src/open.rs", "true", "false", "true"),
+                ("tools/windows/msvc.ps1", "false", "false", "true"),
+                ("tests/platform/windows/admin.rs", "false", "false", "true"),
+                ("tests/platform/roots.rs", "false", "false", "true")):
             with self.subTest(path=path):
                 plan = self.run_plan("pull_request", "false", base, path)
-                self.assertEqual((plan["native"], plan["platform"]), (native, platform))
+                self.assertEqual((plan["native"], plan["platform"], plan["windows"]),
+                                 (native, platform, windows))
 
     def test_an_unavailable_base_runs_everything(self):
         for base, fetch in (("", 0), ("0" * 40, 0), ("1" * 40, 1)):
             with self.subTest(base=base, fetch=fetch):
                 plan = self.run_plan("pull_request", "false", base, "tools/network/smoke.py", fetch)
-                self.assertEqual((plan["native"], plan["platform"]), ("true", "true"))
+                self.assertEqual((plan["native"], plan["platform"], plan["windows"]), ("true", "true", "true"))
 
 
 if __name__ == "__main__":

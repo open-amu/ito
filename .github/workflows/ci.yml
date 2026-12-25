@@ -27,6 +27,7 @@ jobs:
     outputs:
       native: ${{ steps.scope.outputs.native }}
       platform: ${{ steps.scope.outputs.platform }}
+      windows: ${{ steps.scope.outputs.windows }}
       macos: ${{ steps.scope.outputs.macos }}
       macos_release: ${{ steps.scope.outputs.macos_release }}
     steps:
@@ -40,10 +41,12 @@ jobs:
         run: |
           native=true
           platform=true
+          windows=true
           if [ -n "$BASE_SHA" ] && [ "$BASE_SHA" != 0000000000000000000000000000000000000000 ] &&
               git fetch --no-tags --depth=1 origin "$BASE_SHA"; then
             native=$(python3 -B tools/native/changes.py "$BASE_SHA")
             platform=$(python3 -B tools/native/changes.py --scope platform "$BASE_SHA")
+            windows=$(python3 -B tools/native/changes.py --scope windows "$BASE_SHA")
           fi
           # Drafts iterate on Linux and Windows. Marking the pull request
           # ready runs everything again, including macOS.
@@ -60,6 +63,7 @@ jobs:
           {
             echo "native=$native"
             echo "platform=$platform"
+            echo "windows=$windows"
             echo "macos=$macos"
             echo "macos_release=$macos_release"
           } | tee -a "$GITHUB_OUTPUT"
@@ -233,6 +237,80 @@ jobs:
         if: runner.os == 'Windows'
         run: python -X utf8 -B tools/check.py platform "${{ matrix.target }}" --exercise
 
+  windows_release:
+    name: Native (Windows, release)
+    needs: plan
+    if: needs.plan.outputs.windows == 'true'
+    runs-on: windows-2025
+    timeout-minutes: 60
+    env:
+      # Pinned patches match exact LF bytes, including in submodule checkouts.
+      GIT_CONFIG_COUNT: '1'
+      GIT_CONFIG_KEY_0: core.autocrlf
+      GIT_CONFIG_VALUE_0: 'false'
+      RUST_TEST_THREADS: '1'
+    outputs:
+      native: ${{ steps.native.outcome }}
+      local: ${{ steps.local.outcome }}
+      admin: ${{ steps.admin.outcome }}
+    steps:
+      - uses: actions/checkout@v4
+      - uses: ./.github/actions/prepare-windows-native
+        with:
+          mode: release
+      - name: Verify the MSVC release build, contracts and PE imports
+        id: native
+        shell: pwsh
+        run: |
+          . ./tools/windows/msvc.ps1
+          python -X utf8 -B tools/check.py native --release
+      - name: Check managed files on the local volume
+        id: local
+        shell: pwsh
+        run: |
+          . ./tools/windows/msvc.ps1
+          python -X utf8 -B tools/check.py windows-files local
+      - name: Require both symbolic links and the short name collision on elevated CI
+        id: admin
+        shell: pwsh
+        run: |
+          . ./tools/windows/msvc.ps1
+          python -X utf8 -B tools/check.py windows-files admin
+      - name: Report MSVC object reuse
+        if: always() && env.CMAKE_CXX_COMPILER_LAUNCHER != ''
+        shell: pwsh
+        run: '& $env:CMAKE_CXX_COMPILER_LAUNCHER --show-stats'
+
+  windows_address:
+    name: Native (Windows, address)
+    needs: plan
+    if: needs.plan.outputs.windows == 'true' && (github.event_name == 'workflow_dispatch' || (github.event_name == 'push' && github.ref == 'refs/heads/main'))
+    runs-on: windows-2025
+    timeout-minutes: 90
+    env:
+      # Pinned patches match exact LF bytes, including in submodule checkouts.
+      GIT_CONFIG_COUNT: '1'
+      GIT_CONFIG_KEY_0: core.autocrlf
+      GIT_CONFIG_VALUE_0: 'false'
+      RUST_TEST_THREADS: '1'
+    outputs:
+      native: ${{ steps.native.outcome }}
+    steps:
+      - uses: actions/checkout@v4
+      - uses: ./.github/actions/prepare-windows-native
+        with:
+          mode: address
+      - name: Verify the MSVC AddressSanitizer build, contracts and PE imports
+        id: native
+        shell: pwsh
+        run: |
+          . ./tools/windows/msvc.ps1
+          python -X utf8 -B tools/check.py native --release --sanitizer address
+      - name: Report MSVC object reuse
+        if: always() && env.CMAKE_CXX_COMPILER_LAUNCHER != ''
+        shell: pwsh
+        run: '& $env:CMAKE_CXX_COMPILER_LAUNCHER --show-stats'
+
   # Hosted macOS capacity is scarce, so this is the only Apple allocation.
   # Every section runs even after an earlier failure, and each outcome is
   # exported so the gate can tell a skipped section from a passing one.
@@ -292,7 +370,7 @@ jobs:
 
   result:
     name: CI result
-    needs: [plan, core, windows_core, native, network, platforms, macos]
+    needs: [plan, core, windows_core, native, network, platforms, windows_release, windows_address, macos]
     if: always()
     runs-on: ubuntu-latest
     timeout-minutes: 5
@@ -300,7 +378,7 @@ jobs:
       - uses: actions/checkout@v4
         with:
           sparse-checkout: tools/native
-      - name: Require every planned job and macOS section
+      - name: Require every planned job and section
         env:
           NEEDS: ${{ toJSON(needs) }}
         run: python3 -B tools/native/gate.py
