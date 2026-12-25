@@ -18,7 +18,9 @@ class SelectionTests(unittest.TestCase):
                      "tests/faults/checkpoint.rs", "tests/faults/checkpoint/process.rs",
                      "tests/faults/lost_writer.rs", "tests/faults/lost_writer/reconnect.rs",
                      "tests/faults/offline.rs", "tests/faults/offline/pending.rs",
-                     "tests/faults/restart/peer.rs",
+                     "tests/faults/network/physical.rs", "tests/faults/restart/peer.rs",
+                     "tests/faults/keychain.rs", "tests/faults/keychain/rotation.rs",
+                     "tests/faults/wan.rs", "tests/faults/wan/switch.rs",
                      "tests/src/selection.rs", "bench/network/capacity/main.rs",
                      ".github/workflows/ci.yml", ".cargo/config.toml", ".gitmodules",
                      "rust-toolchain.toml", "Cargo.lock", "Cargo.toml", "crates/ito-domain/Cargo.toml"):
