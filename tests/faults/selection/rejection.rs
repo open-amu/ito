@@ -46,8 +46,7 @@ fn killing_the_host_after_refusal_preserves_the_prior_group_and_consumes_the_rej
         let host = db.create();
         let client = host.client(1);
         let history = host.history;
-        let dir = tempfile::tempdir().expect("managed directory");
-        let root = Root::register(dir.path(), history.profile).expect("root");
+        let (dir, root) = ito_contracts::managed_root(history.profile);
         let driver = Driver::new(host.session);
         let binding = bind(&host, client, &root, &driver);
         let task = binding.attempt.execution.task;
@@ -90,8 +89,8 @@ fn killing_the_host_after_refusal_preserves_the_prior_group_and_consumes_the_rej
         assert_eq!(db.totals(), totals);
         issuer.kill();
 
-        let host = db.reopen();
-        let root = Root::register(dir.path(), history.profile).expect("reopen root");
+        let host = db.reopen_after_kill();
+        let root = ito_contracts::crash::register_after_kill(dir.path(), history.profile);
         assert_committed(&db, action, prior);
         let current = host.snapshot(client.scope, task);
         assert_eq!(current.latest_selection(), Some(selection.key()));

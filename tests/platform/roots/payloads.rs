@@ -8,6 +8,7 @@ mod positioned;
 
 use std::{fs, path::PathBuf};
 
+use ito_contracts::ManagedDir;
 use ito_domain::FileId;
 use ito_fs::{Root, WriteHandle};
 use ito_ports::{
@@ -17,9 +18,8 @@ use ito_ports::{
     },
     store::StoreFailure::{Busy, InvalidPlan, OutOfRange, Unauthorized},
 };
-use tempfile::TempDir;
 
-use super::{payload, profile, registered};
+use super::{drift::Drift, payload, profile, registered};
 
 fn file_id(number: u64) -> FileId {
     FileId::new(number).expect("file identity")
@@ -39,7 +39,7 @@ fn base(root: &Root) -> Manifest {
     .expect("auxiliary group")
 }
 
-fn path(temp: &TempDir, group: &Manifest, file: &Payload) -> PathBuf {
+fn path(temp: &ManagedDir, group: &Manifest, file: &Payload) -> PathBuf {
     temp.path()
         .join(group.name())
         .join(&file.artifact.target.path)
@@ -76,13 +76,12 @@ fn the_managed_writer_audits_both_groups_without_releasing_any_pin_during_flush(
         path(&temp, &group, &files[1]),
         temp.path().join(group.name()).join("boundary"),
     ] {
-        let moved = temp.path().join("saved");
-        fs::rename(&original, &moved).expect("move");
+        let drift = Drift::new(&original, None);
         assert!(ManagedWrite::flush(&mut writer).is_err());
         assert!(ManagedWrite::has_payloads(&writer));
         assert_eq!(root.write_handle(&group).err(), Some(Busy));
         assert_eq!(root.drain(&group).err(), Some(Busy));
-        fs::rename(moved, original).expect("return");
+        drift.restore();
         ManagedWrite::flush(&mut writer).expect("same pins verified");
     }
     ManagedWrite::detach_payloads(&mut writer).expect("detach");

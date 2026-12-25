@@ -18,7 +18,7 @@ use ito_ports::{
     store::{History, ProfileId, StoreEpoch},
 };
 use ito_runtime::{Service, scheduler::Scheduler};
-use ito_sqlite::{OpenMode, SqliteStore};
+use ito_sqlite::{OpenMode, SqliteStore, StoreError};
 use tempfile::TempDir;
 
 use crate::Client;
@@ -105,6 +105,19 @@ impl Database {
         self.reopen_at(epoch())
     }
 
+    /// Restart a killed fixture after its exclusive profile lock is released.
+    pub fn reopen_after_kill(&self) -> Host {
+        let mode = OpenMode::Existing {
+            profile: profile(),
+            epoch: epoch(),
+        };
+        crate::crash::retry_busy(
+            || Host::try_open(&self.path(), mode, self.clock.clone()),
+            |error| matches!(error, StoreError::Busy),
+        )
+        .expect("open database after forced exit")
+    }
+
     /// Restart an activated backup using its current storage epoch.
     pub fn reopen_at(&self, epoch: StoreEpoch) -> Host {
         self.open(OpenMode::Existing {
@@ -156,25 +169,29 @@ impl Host {
     }
 
     fn open(path: &Path, mode: OpenMode, clock: TestClock) -> Self {
+        Self::try_open(path, mode, clock).expect("open database")
+    }
+
+    fn try_open(path: &Path, mode: OpenMode, clock: TestClock) -> Result<Self, StoreError> {
         let history = match mode {
             OpenMode::Create { profile, epoch }
             | OpenMode::Existing { profile, epoch }
             | OpenMode::Restore { profile, epoch, .. } => History { profile, epoch },
         };
-        let store = Arc::new(SqliteStore::open(path, mode, clock).expect("open database"));
+        let store = Arc::new(SqliteStore::open(path, mode, clock)?);
         let session = Session {
             instance: InstanceId::new(5).expect("instance"),
             epoch: InstanceEpoch::new(6).expect("session"),
         };
         let scheduler = Scheduler::default();
-        Host {
+        Ok(Host {
             history,
             session,
             service: Service::new(Arc::clone(&store), session, &scheduler),
             scheduler,
             elapsed: ito_runtime::ElapsedClock::default(),
             store,
-        }
+        })
     }
 
     /// Authorize a principal and issue a window lasting ten clock seconds.

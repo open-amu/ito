@@ -1,6 +1,6 @@
 //! T05. Kill a separately registered host while another process holds an
 //! authorized writer. Only killing the survivor can make the group drainable.
-#![cfg(any(target_os = "linux", target_os = "macos"))]
+#![cfg(any(target_os = "linux", target_os = "macos", windows))]
 
 use std::{
     env, fs,
@@ -12,6 +12,7 @@ use std::{
     time::Duration,
 };
 
+use ito_contracts::crash::retry_busy;
 use ito_fs::{Root, WriteHandle};
 use ito_ports::{
     files::{Artifact, FileId, FileIdentity, FileKind, FileRoot, Manifest, PayloadRoot, Target},
@@ -44,7 +45,7 @@ fn a_surviving_driver_excludes_a_replacement_after_host_death() {
     }
     let parent = tempdir().expect("workspace");
     let path = parent.path().join("managed");
-    fs::create_dir(&path).expect("private directory");
+    ito_contracts::create_private_directory(&path).expect("private directory");
     let owner = ProfileId::new(1).expect("owner");
     let other = ProfileId::new(2).expect("other");
     let initial = Root::register(&path, owner).expect("bootstrap");
@@ -60,7 +61,11 @@ fn a_surviving_driver_excludes_a_replacement_after_host_death() {
         Some(StoreFailure::Busy)
     );
     assert_eq!(
-        Root::register(&path, other).err(),
+        retry_busy(
+            || Root::register(&path, other),
+            |e| *e == StoreFailure::Busy
+        )
+        .err(),
         Some(StoreFailure::Unauthorized)
     );
     let restarted = Root::register(&path, owner).expect("replacement host");
@@ -78,13 +83,21 @@ fn a_surviving_driver_excludes_a_replacement_after_host_death() {
     assert_eq!(bytes, b"survivor");
     let original = path.join(manifest.name());
     let moved = parent.path().join("detached");
+    #[cfg(unix)]
     fs::rename(&original, &moved).expect("move a running driver's group");
+    #[cfg(windows)]
+    assert_eq!(
+        fs::rename(&original, &moved)
+            .expect_err("pinned directory")
+            .raw_os_error(),
+        Some(32)
+    );
     assert_eq!(restarted.drain(&manifest).err(), Some(StoreFailure::Busy));
     driver.kill();
-    restarted
-        .drain(&manifest)
+    retry_busy(|| restarted.drain(&manifest), |e| *e == StoreFailure::Busy)
         .expect("process locks released")
         .close();
+    #[cfg(unix)]
     fs::rename(moved, original).expect("return group");
     let mut next = restarted.write_handle(&manifest).expect("replacement");
     next.write_all(0, b"+next").expect("append");
@@ -102,8 +115,7 @@ fn a_surviving_driver_excludes_a_replacement_after_host_death() {
     let replacement = Root::register(&path, owner).expect("same profile");
     assert_eq!(replacement.drain(&group).err(), Some(StoreFailure::Busy));
     pending.kill();
-    replacement
-        .drain(&group)
+    retry_busy(|| replacement.drain(&group), |e| *e == StoreFailure::Busy)
         .expect("pending pins gone")
         .close();
 }
@@ -166,9 +178,15 @@ fn wait_for_kill() {
     println!("LOCKED");
     io::stdout().flush().expect("signal ready");
     let _ = io::stdin().read_exact(&mut [0]);
+    #[cfg(windows)]
+    fs::write(
+        Path::new(&env::var_os("ITO_TEST_ROOT_DIR").expect("path")).join("clean"),
+        b"exited",
+    )
+    .expect("normal exit marker");
 }
 
-struct Process(Child);
+struct Process(Child, #[cfg(windows)] std::path::PathBuf);
 
 impl Process {
     fn start(role: &str, path: &Path, manifest: &Manifest) -> Self {
@@ -190,6 +208,8 @@ impl Process {
                 .stdout(Stdio::piped())
                 .spawn()
                 .expect("child"),
+            #[cfg(windows)]
+            path.join("clean"),
         );
         let output = process.0.stdout.take().expect("ready pipe");
         let (ready, wait) = mpsc::sync_channel(1);
@@ -209,6 +229,8 @@ impl Process {
 
     fn kill(&mut self) {
         ito_contracts::crash::kill_at_barrier(&mut self.0);
+        #[cfg(windows)]
+        assert!(!self.1.try_exists().expect("exit marker"));
     }
 }
 

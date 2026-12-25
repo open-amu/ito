@@ -140,7 +140,7 @@ fn crash_before_delivery_still_requires_proof_that_the_call_never_ran() {
 
     let (engine, attempt, _undelivered) = intercept_dispatch(&db, client, &initial);
     engine.crash();
-    let host = db.reopen();
+    let host = db.reopen_after_kill();
     assert_eq!(host.delivery(&writer).pending(task), Ok(vec![attempt]));
     assert_eq!(host.delivery(&writer).inventory(attempt), Ok(false));
     assert_eq!(

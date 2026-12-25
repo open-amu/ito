@@ -62,9 +62,16 @@ impl Group {
             let mut file = File::options()
                 .create(true)
                 .append(true)
+                // Windows requires read or write access to acquire a lock.
+                .read(cfg!(windows))
                 .open(path)
                 .expect("open child");
+            #[cfg(not(windows))]
             file.try_lock().expect("exclusive writer");
+            // Keep the same probe conflict without locking the data that
+            // the independent reader checks while this writer stays open.
+            #[cfg(windows)]
+            ito_winfs_sys::handles::lock(&file, 1 << 62, true).expect("exclusive writer");
             writeln!(file, "started").expect("write first block");
             Handle::Writing(file)
         });

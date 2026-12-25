@@ -25,7 +25,12 @@ fn kill_owner(db: &Database, role: &str) -> String {
     let pipe = child.stdout.take().expect("barrier");
     let (send, recv) = mpsc::channel();
     let reader = thread::spawn(move || {
-        let _ = send.send(BufReader::new(pipe).lines().next());
+        let mut lines = BufReader::new(pipe).lines();
+        let _ = send.send(lines.next());
+        #[cfg(windows)]
+        for line in lines {
+            assert_ne!(line.expect("read remaining output"), crash::NORMAL_EXIT);
+        }
     });
     let observed = recv.recv_timeout(Duration::from_secs(30));
     let Ok(Some(Ok(message))) = observed else {
@@ -43,7 +48,7 @@ fn a_kill_after_commit_preserves_both_the_request_and_the_condition_that_blocks_
     db.create().close();
     assert_eq!(kill_owner(&db, "network"), "2");
 
-    let host = db.reopen();
+    let host = db.reopen_after_kill();
     let worker = host.network();
     let loaded = worker.policy().expect("load after crash");
     let policy = loaded.policy();

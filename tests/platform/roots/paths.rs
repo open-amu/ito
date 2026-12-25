@@ -1,7 +1,7 @@
 //! No spelling, link or object substitution may redirect a previously
 //! authorized path. Group rejection must leave existing files untouched.
 
-use std::{fs, io::Read, os::unix::fs::symlink};
+use std::{fs, io::Read};
 
 use ito_ports::{
     files::{FileKind, FileRoot, MAX_COMPONENT_BYTES, MAX_TARGETS, Target},
@@ -9,6 +9,8 @@ use ito_ports::{
 };
 use tempfile::tempdir;
 
+#[cfg(windows)]
+use super::windows;
 use super::{payload, registered};
 
 #[test]
@@ -121,6 +123,17 @@ fn symlink_swaps_at_every_depth_and_hard_links_invalidate_existing_leases() {
     let container = temp.path().join(manifest.name());
     let directory = container.join("dir");
     let leaf = directory.join("data");
+    let alias = outside.path().join("hardlink");
+    #[cfg(windows)]
+    {
+        windows::pinned(&leaf);
+        windows::pinned(&container);
+        windows::untrust(&leaf);
+        assert!(writer.write_all(0, b"never").is_err());
+        assert!(reader.read(&mut [0; 8]).is_err());
+        drop((writer, reader));
+        windows::restore(&leaf);
+    }
     for (victim, destination) in [
         (&leaf, &external),
         (&directory, &outside.path().to_owned()),
@@ -128,18 +141,35 @@ fn symlink_swaps_at_every_depth_and_hard_links_invalidate_existing_leases() {
     ] {
         let saved = temp.path().join("original");
         fs::rename(victim, &saved).expect("move original");
-        symlink(destination, victim).expect("link substitution");
-        assert!(writer.write_all(0, b"never").is_err());
-        assert!(reader.read(&mut [0; 8]).is_err());
+        #[cfg(unix)]
+        {
+            std::os::unix::fs::symlink(destination, victim).expect("link substitution");
+            assert!(writer.write_all(0, b"never").is_err());
+            assert!(reader.read(&mut [0; 8]).is_err());
+        }
+        #[cfg(windows)]
+        if victim == &leaf {
+            fs::hard_link(destination, victim).expect("file substitution");
+        } else {
+            windows::junction(destination, victim);
+        }
         assert!(root.reader(&manifest, 0).is_err());
-        fs::remove_file(victim).expect("remove test link");
+        #[cfg(windows)]
+        assert!(root.write_handle(&manifest).is_err());
+        if cfg!(windows) && victim != &leaf {
+            fs::remove_dir(victim).expect("remove junction");
+        } else {
+            fs::remove_file(victim).expect("remove test link");
+        }
         fs::rename(saved, victim).expect("restore original");
     }
-    let alias = outside.path().join("hardlink");
     fs::hard_link(&leaf, &alias).expect("link original file");
-    assert!(writer.write_all(0, b"never").is_err());
-    assert!(reader.read(&mut [0; 8]).is_err());
-    drop((writer, reader));
+    #[cfg(unix)]
+    {
+        assert!(writer.write_all(0, b"never").is_err());
+        assert!(reader.read(&mut [0; 8]).is_err());
+        drop((writer, reader));
+    }
     assert!(root.write_handle(&manifest).is_err());
     root.drain(&manifest)
         .expect("exclusion does not require a trusted path")

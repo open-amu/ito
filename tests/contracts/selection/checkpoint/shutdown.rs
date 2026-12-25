@@ -276,8 +276,7 @@ fn a_halt_failure_does_not_skip_an_independent_root_or_repeat_its_pause() {
     use ito_runtime::{ElapsedClock, shutdown::ManagedShutdown};
     let t = installed();
     let h = &t.host;
-    let dir = tempfile::tempdir().expect("other volume root");
-    let root = Root::register(dir.path(), h.history.profile).expect("register");
+    let (_dir, root) = ito_contracts::managed_root(h.history.profile);
     let (second, other) = budget::task_on_root(&t, &root);
     let sessions = Sessions::new(&t, Some((&second, other)));
     sessions.pause_error.set(Some(StoreFailure::Unavailable));

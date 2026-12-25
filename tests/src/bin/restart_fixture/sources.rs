@@ -6,7 +6,6 @@ use ito_contracts::{
     sources::{Step, Vault},
 };
 use ito_domain::{FileId, FileManifest, LayoutEntry, ManifestId};
-use ito_fs::Root;
 use ito_ports::acceptance::EngineService;
 use ito_ports::sources::{MetadataInput, MetadataStore, SourceKind, SourceList, SourceStore};
 use std::{io, path::Path};
@@ -20,7 +19,10 @@ fn command() -> String {
 pub(super) fn run(path: &Path) {
     let host = Host::attach(path);
     let client = engine::client(&host, &command());
-    let root = Root::register(&path.with_extension("files"), host.history.profile).expect("root");
+    let root = ito_contracts::crash::register_after_kill(
+        &path.with_extension("files"),
+        host.history.profile,
+    );
     let vault = Vault::with_gate(|step| {
         if step == Step::Seal(2) {
             send("sealing");

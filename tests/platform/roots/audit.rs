@@ -5,7 +5,7 @@ use std::{fs, io::Read};
 
 use ito_ports::{files::FileRoot, store::StoreFailure};
 
-use super::{payload, registered};
+use super::{drift::Drift, payload, registered};
 
 #[test]
 fn a_warmed_descriptor_never_follows_a_replacement_and_close_reports_drift() {
@@ -16,9 +16,7 @@ fn a_warmed_descriptor_never_follows_a_replacement_and_close_reports_drift() {
     handle.write_all(0, b"ab").expect("first write");
     reader.read_exact(&mut [0]).expect("first read");
     let original = dir.path().join(group.name()).join("item");
-    let detached = dir.path().join("original");
-    fs::rename(&original, &detached).expect("move");
-    fs::write(&original, b"foreign").expect("replace");
+    let drift = Drift::new(&original, Some(b"foreign"));
     // A slow runner may have reached the next time audit already.
     let wrote = handle.write_all(0, b"c").is_ok();
     let mut byte = [0];
@@ -27,11 +25,7 @@ fn a_warmed_descriptor_never_follows_a_replacement_and_close_reports_drift() {
     }
     assert!(handle.close().is_err());
     assert!(reader.close().is_err());
-    assert_eq!(fs::read(&original).expect("foreign"), b"foreign");
-    assert_eq!(
-        fs::read(&detached).expect("pinned"),
-        if wrote { &b"abc"[..] } else { &b"ab"[..] }
-    );
+    drift.check(if wrote { b"abc" } else { b"ab" });
     root.drain(&group).expect("both released").close();
 }
 
@@ -49,10 +43,10 @@ fn both_hot_paths_recheck_link_count_without_waiting_for_a_path_audit() {
     assert_eq!(handle.write_all(0, b"no"), Err(StoreFailure::Unauthorized));
     assert!(reader.read(&mut [0]).is_err());
     fs::remove_file(&linked).expect("unlink alias");
-    fs::rename(&original, &linked).expect("still displaced");
+    let drift = Drift::new(&original, None);
     assert!(handle.write_all(0, b"no").is_err());
     assert!(reader.read(&mut [0]).is_err());
-    assert_eq!(fs::read(&linked).expect("untouched"), b"ab");
+    drift.check(b"ab");
 }
 
 #[test]
@@ -65,9 +59,10 @@ fn exhausting_the_byte_window_forces_an_audit_on_the_next_operation() {
     handle.write_all(0, &bytes).expect("fill window");
     reader.read_exact(&mut bytes).expect("consume window");
     let original = dir.path().join(group.name()).join("item");
-    fs::rename(original, dir.path().join("moved")).expect("move");
+    let drift = Drift::new(&original, None);
     assert!(handle.write_all(0, b"no").is_err());
     assert!(reader.read(&mut [0]).is_err());
+    drift.check(&bytes);
 }
 
 #[test]
@@ -77,6 +72,12 @@ fn a_missing_or_copied_lock_cannot_split_the_exclusion_domain() {
     let held = root.reader(&group, 0).expect("pin");
     let lock = dir.path().join(format!(".ito-lease-{}", group.name()));
     let moved = dir.path().join("moved");
+    #[cfg(windows)]
+    {
+        super::windows::pinned(&lock);
+        assert_eq!(root.drain(&group).err(), Some(StoreFailure::Busy));
+        held.close().expect("intact");
+    }
     fs::rename(&lock, &moved).expect("detach lock");
     let blocked = || {
         assert!(root.drain(&group).is_err());
@@ -88,7 +89,10 @@ fn a_missing_or_copied_lock_cannot_split_the_exclusion_domain() {
     fs::copy(&moved, &lock).expect("copy same bytes");
     blocked();
     fs::rename(moved, lock).expect("restore lock");
-    assert_eq!(root.drain(&group).err(), Some(StoreFailure::Busy));
-    held.close().expect("intact");
+    #[cfg(unix)]
+    {
+        assert_eq!(root.drain(&group).err(), Some(StoreFailure::Busy));
+        held.close().expect("intact");
+    }
     root.drain(&group).expect("drain").close();
 }

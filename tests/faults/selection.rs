@@ -1,6 +1,6 @@
 //! Kill the issuing host before or after a refusal. Recovery must inspect
 //! only unresolved actions and never reacquire a send right for a refusal.
-#![cfg(any(target_os = "linux", target_os = "macos"))]
+#![cfg(any(target_os = "linux", target_os = "macos", windows))]
 
 #[path = "selection/driver.rs"]
 mod driver;
@@ -133,14 +133,15 @@ fn request(client: Client, current: &Task, number: u64) -> Request {
 fn killing_the_issuer_after_select_allows_only_inspection_of_the_original_action() {
     if process::is_issuer() {
         process::issue();
+        #[cfg(windows)]
+        println!("{}", ito_contracts::crash::NORMAL_EXIT);
         return;
     }
     let db = Database::temporary();
     let host = db.create();
     let client = host.client(1);
     let history = host.history;
-    let dir = tempfile::tempdir().expect("managed directory");
-    let root = Root::register(dir.path(), history.profile).expect("root");
+    let (dir, root) = ito_contracts::managed_root(history.profile);
     let driver = Driver::new(host.session);
     let binding = bind(&host, client, &root, &driver);
     let task = binding.attempt.execution.task;
@@ -171,8 +172,8 @@ fn killing_the_issuer_after_select_allows_only_inspection_of_the_original_action
     issuer.kill();
     assert_single_action(&db, action, "dispatching");
 
-    let host = db.reopen();
-    let root = Root::register(dir.path(), history.profile).expect("reopened root");
+    let host = db.reopen_after_kill();
+    let root = ito_contracts::crash::register_after_kill(dir.path(), history.profile);
     assert_eq!(root.drain(&group).err(), Some(StoreFailure::Busy));
     assert_eq!(host.files(&root).select(request, input), Ok(receipt));
     assert_single_action(&db, action, "uncertain");

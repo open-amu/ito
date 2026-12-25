@@ -71,7 +71,7 @@ fn new_root_at_the_same_path_cannot_replay_or_release_the_old_group() {
     let parent = tempfile::tempdir().expect("sibling");
     let saved = parent.path().join("original");
     fs::rename(dir.path(), &saved).expect("move root");
-    fs::create_dir(dir.path()).expect("replacement");
+    ito_contracts::create_private_directory(dir.path()).expect("replacement");
     let fresh = Root::register(dir.path(), host.history.profile).expect("register");
     assert_ne!(fresh.identity(), Ok(original));
     assert_eq!(

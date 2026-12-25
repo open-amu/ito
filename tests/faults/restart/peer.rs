@@ -61,12 +61,25 @@ impl Peer {
             .unwrap_or_else(|error| panic!("no reply to {line:?}: {error}"));
         if line.is_none() {
             assert!(self.process.wait().expect("parent EOF shutdown").success());
+            #[cfg(windows)]
+            assert_eq!(
+                self.incoming
+                    .recv_timeout(Duration::from_secs(15))
+                    .expect("normal exit frame"),
+                ito_contracts::crash::NORMAL_EXIT
+            );
         }
         answer
     }
 
     pub(super) fn crash(mut self) {
         ito_contracts::crash::kill_at_barrier(&mut self.process);
+        #[cfg(windows)]
+        assert_eq!(
+            self.incoming.recv_timeout(Duration::from_secs(15)),
+            Err(mpsc::RecvTimeoutError::Disconnected),
+            "crash must end the pipe without a normal exit frame"
+        );
     }
 }
 

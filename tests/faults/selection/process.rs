@@ -184,6 +184,8 @@ pub(super) fn intercept(db: &Path, directory: &Path, task: TaskId) -> (Issuer, S
     let reader = thread::spawn(move || {
         for line in BufReader::new(output).lines() {
             let line = line.expect("issuer output");
+            #[cfg(windows)]
+            assert_ne!(line, ito_contracts::crash::NORMAL_EXIT);
             if line.starts_with("SELECT ") || line.starts_with("STOP ") || line == "REJECTED" {
                 send.try_send(line).expect("at most two issuer frames");
             }

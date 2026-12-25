@@ -60,12 +60,12 @@ pub(super) fn run(path: &Path, role: &std::ffi::OsStr) {
     let auth = lines.next().expect("command pipe").expect("dispatch");
     let client = client(&host, &auth);
     let create = client.create(10, 20, 30);
-    #[cfg(any(target_os = "linux", target_os = "macos"))]
+    #[cfg(any(target_os = "linux", target_os = "macos", windows))]
     let root = managed.then(|| {
         ito_fs::Root::register(&path.with_extension("files"), host.history.profile).expect("reopen")
     });
     let first = if managed {
-        #[cfg(any(target_os = "linux", target_os = "macos"))]
+        #[cfg(any(target_os = "linux", target_os = "macos", windows))]
         {
             let targets = if role == "boundary-engine" || role == "historical-engine" {
                 ito_contracts::managed::boundary_targets()
@@ -76,7 +76,7 @@ pub(super) fn run(path: &Path, role: &std::ffi::OsStr) {
                 .create(create, &targets)
                 .expect("managed replay")
         }
-        #[cfg(not(any(target_os = "linux", target_os = "macos")))]
+        #[cfg(not(any(target_os = "linux", target_os = "macos", windows)))]
         panic!("unsupported")
     } else {
         host.service.submit(create).expect("recover by replay")
@@ -87,7 +87,7 @@ pub(super) fn run(path: &Path, role: &std::ffi::OsStr) {
     thread::spawn(move || {
         let delivery =
             ito_runtime::Delivery::new(store.as_ref(), host.history, &driver, &scheduler);
-        #[cfg(any(target_os = "linux", target_os = "macos"))]
+        #[cfg(any(target_os = "linux", target_os = "macos", windows))]
         if let Some(root) = root {
             delivery
                 .dispatch_files(first.task, &root)
@@ -138,7 +138,7 @@ pub(super) fn run(path: &Path, role: &std::ffi::OsStr) {
     parent_exit(&host);
 }
 
-#[cfg(any(target_os = "linux", target_os = "macos"))]
+#[cfg(any(target_os = "linux", target_os = "macos", windows))]
 impl ito_ports::files::ManagedDriver<ito_fs::WriteHandle> for BlockedCall {
     fn create_files(
         &self,

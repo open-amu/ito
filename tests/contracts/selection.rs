@@ -1,6 +1,6 @@
 //! Verify that identity, physical reservations, the control key and the
 //! complete effective priorities must all agree before confirming a choice.
-#![cfg(any(target_os = "linux", target_os = "macos"))]
+#![cfg(any(target_os = "linux", target_os = "macos", windows))]
 
 #[path = "selection/admission.rs"]
 mod admission;
@@ -30,7 +30,7 @@ mod rejection;
 mod windows;
 
 use driver::Driver;
-use ito_contracts::{Client, Database, Host, selection::verify_selection};
+use ito_contracts::{Client, Database, Host, ManagedDir, selection::verify_selection};
 use ito_domain::{
     Binding, BindingId, FileId, FileManifest, LayoutEntry, ManifestId, RequestId, Selection,
     SelectionStatus, Task,
@@ -42,7 +42,6 @@ use ito_ports::{
     files::{FileKind, SelectionInput, Target},
     store::StoreFailure,
 };
-use tempfile::TempDir;
 
 fn file(n: u64) -> FileId {
     FileId::new(n).expect("file")
@@ -89,7 +88,7 @@ struct Trial {
     client: Client,
     db: Database,
     root: Root,
-    _dir: TempDir,
+    _dir: ManagedDir,
 }
 
 impl Trial {
@@ -97,8 +96,7 @@ impl Trial {
         let db = Database::temporary();
         let host = db.create();
         let client = host.client(1);
-        let dir = tempfile::tempdir().expect("workspace");
-        let root = Root::register(dir.path(), host.history.profile).expect("root");
+        let (dir, root) = ito_contracts::managed_root(host.history.profile);
         let first = host
             .files(&root)
             .create(client.create(1, 2, 3), &targets())

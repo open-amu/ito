@@ -218,7 +218,7 @@ fn killing_a_previously_clean_host_mid_dispatch_requires_reconciliation_on_reope
     assert_eq!(marker(&db), (false, 1));
     engine.crash();
 
-    let next = db.reopen();
+    let next = db.reopen_after_kill();
     assert!(!next.store.previously_clean());
     let recovered = next.snapshot(client.scope, first.task);
     assert_eq!(

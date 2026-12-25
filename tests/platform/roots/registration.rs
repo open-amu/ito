@@ -1,23 +1,21 @@
 //! Registration checks containment in both directions, including while
 //! another process is starting and after all its locks have been released.
 
-use std::{
-    fs,
-    os::unix::fs::{PermissionsExt, symlink},
-    path::Path,
-    sync::Barrier,
-    thread,
-};
+#[cfg(unix)]
+use std::os::unix::fs::symlink;
+use std::{fs, path::Path, sync::Barrier, thread};
 
+use ito_contracts::{ManagedDir, create_private_directory};
 use ito_fs::{Root, WriteHandle};
 use ito_ports::{files::FileRoot, store::StoreFailure};
-use tempfile::tempdir;
 
+#[cfg(windows)]
+use super::windows;
 use super::{payload, profile, registered};
 
 #[test]
 fn competing_hosts_have_one_winner_and_ownership_persists_after_close() {
-    let temp = tempdir().expect("temporary root");
+    let temp = ManagedDir::new().expect("temporary root");
     let gate = Barrier::new(8);
     let winners = thread::scope(|threads| {
         let workers = (1..=8)
@@ -53,11 +51,11 @@ fn competing_hosts_have_one_winner_and_ownership_persists_after_close() {
 
 #[test]
 fn a_child_blocks_its_ancestors_but_allows_siblings_and_rejects_descendants() {
-    let parent = tempdir().expect("parent");
+    let parent = ManagedDir::new().expect("parent");
     let path = parent.path().join("one");
     let sibling = parent.path().join("two");
-    fs::create_dir(&path).expect("first directory");
-    fs::create_dir(&sibling).expect("sibling directory");
+    create_private_directory(&path).expect("first directory");
+    create_private_directory(&sibling).expect("sibling directory");
     let child = Root::register(&path, profile(1)).expect("child root");
     assert_eq!(
         Root::register(parent.path(), profile(2)).err(),
@@ -65,7 +63,7 @@ fn a_child_blocks_its_ancestors_but_allows_siblings_and_rejects_descendants() {
     );
     let other = Root::register(&sibling, profile(2)).expect("sibling root");
     let nested = path.join("nested");
-    fs::create_dir(&nested).expect("descendant");
+    create_private_directory(&nested).expect("descendant");
     assert!(Root::register(&nested, profile(3)).is_err());
     child.close();
     other.close();
@@ -81,18 +79,27 @@ fn a_child_blocks_its_ancestors_but_allows_siblings_and_rejects_descendants() {
 
 #[test]
 fn symlinks_and_untrusted_roots_cannot_be_adopted() {
-    let parent = tempdir().expect("parent");
+    let parent = ManagedDir::new().expect("parent");
     let path = parent.path().join("real");
     let link = parent.path().join("alias");
-    fs::create_dir(&path).expect("real directory");
+    create_private_directory(&path).expect("real directory");
+    #[cfg(unix)]
     symlink(&path, &link).expect("directory link");
+    #[cfg(windows)]
+    windows::junction(&path, &link);
     for candidate in [Path::new("/"), Path::new("."), &link, &path.join("../real")] {
         assert!(Root::register(candidate, profile(1)).is_err());
     }
-    fs::create_dir(path.join("child")).expect("child");
+    create_private_directory(&path.join("child")).expect("child");
     assert!(Root::register(&link.join("child"), profile(1)).is_err());
-    let permissions = fs::Permissions::from_mode(0o777);
-    fs::set_permissions(path.join("child"), permissions).expect("untrusted child permissions");
+    #[cfg(unix)]
+    {
+        use std::os::unix::fs::PermissionsExt;
+        let permissions = fs::Permissions::from_mode(0o777);
+        fs::set_permissions(path.join("child"), permissions).expect("untrusted child permissions");
+    }
+    #[cfg(windows)]
+    windows::untrust(&path.join("child"));
     assert!(Root::register(&path.join("child"), profile(1)).is_err());
     fs::write(path.join("keep"), b"existing").expect("user file");
     assert!(Root::register(&path, profile(1)).is_err());
@@ -101,18 +108,32 @@ fn symlinks_and_untrusted_roots_cannot_be_adopted() {
 
 #[test]
 fn moving_an_ancestor_or_replacing_the_owner_invalidates_live_handles() {
-    let parent = tempdir().expect("parent");
+    let parent = ManagedDir::new().expect("parent");
     let intermediate = parent.path().join("intermediate");
     let path = intermediate.join("root");
-    fs::create_dir_all(&path).expect("nested workspace");
+    create_private_directory(&intermediate).expect("ancestor");
+    create_private_directory(&path).expect("nested workspace");
     let root = Root::register(&path, profile(1)).expect("register");
     let manifest = root.prepare(&[payload("item")]).expect("prepare");
     let mut writer = root.write_handle(&manifest).expect("writer");
     let moved = parent.path().join("moved");
+    #[cfg(windows)]
+    {
+        windows::pinned(&intermediate);
+        windows::untrust(&path);
+        assert!(root.identity().is_err());
+        assert!(writer.write_all(0, b"never").is_err());
+        drop((writer, root));
+    }
     fs::rename(&intermediate, &moved).expect("move ancestor");
-    fs::create_dir_all(&path).expect("replacement");
-    assert!(root.identity().is_err());
-    assert!(writer.write_all(0, b"never").is_err());
+    create_private_directory(&intermediate).expect("replacement ancestor");
+    create_private_directory(&path).expect("replacement");
+    #[cfg(unix)]
+    {
+        assert!(root.identity().is_err());
+        assert!(writer.write_all(0, b"never").is_err());
+    }
+    assert!(WriteHandle::attach(&path, profile(1), &manifest).is_err());
     assert!(!path.join(manifest.name()).exists());
     let original = moved.join("root").join(manifest.name()).join("item");
     assert_eq!(fs::read(original).expect("untouched"), b"");
@@ -120,22 +141,41 @@ fn moving_an_ancestor_or_replacing_the_owner_invalidates_live_handles() {
 
 #[test]
 fn an_ancestor_replaced_by_a_link_to_itself_invalidates_live_handles() {
-    let parent = tempdir().expect("parent");
+    let parent = ManagedDir::new().expect("parent");
     let intermediate = parent.path().join("intermediate");
     let path = intermediate.join("root");
-    fs::create_dir_all(&path).expect("nested workspace");
+    create_private_directory(&intermediate).expect("ancestor");
+    create_private_directory(&path).expect("nested workspace");
     let root = Root::register(&path, profile(1)).expect("register");
     let manifest = root.prepare(&[payload("item")]).expect("prepare");
     let mut writer = root.write_handle(&manifest).expect("writer");
     let moved = parent.path().join("moved");
+    #[cfg(windows)]
+    {
+        windows::pinned(&intermediate);
+        writer.flush().expect("ancestor still pinned");
+        drop((writer, root));
+    }
     fs::rename(&intermediate, &moved).expect("move ancestor");
+    #[cfg(unix)]
     symlink(&moved, &intermediate).expect("link back");
+    #[cfg(windows)]
+    windows::junction(&moved, &intermediate);
     assert!(path.join(manifest.name()).join("item").exists());
-    assert_eq!(root.identity(), Err(StoreFailure::Unauthorized));
+    #[cfg(unix)]
+    {
+        assert_eq!(root.identity(), Err(StoreFailure::Unauthorized));
+        assert_eq!(
+            writer.write_all(0, b"never"),
+            Err(StoreFailure::Unauthorized)
+        );
+    }
+    #[cfg(windows)]
     assert_eq!(
-        writer.write_all(0, b"never"),
-        Err(StoreFailure::Unauthorized)
+        Root::register(&path, profile(1)).err(),
+        Some(StoreFailure::Unauthorized)
     );
+    assert!(WriteHandle::attach(&path, profile(1), &manifest).is_err());
     assert_eq!(
         fs::read(path.join(manifest.name()).join("item")).expect("untouched"),
         b""
@@ -145,7 +185,7 @@ fn an_ancestor_replaced_by_a_link_to_itself_invalidates_live_handles() {
 #[test]
 fn a_copied_seal_cannot_authorize_a_different_root_or_an_external_writer() {
     let (temp, root) = registered();
-    let other = tempdir().expect("unowned");
+    let other = ManagedDir::new().expect("unowned");
     let manifest = root.prepare(&[payload("item")]).expect("prepare");
     assert!(WriteHandle::attach(other.path(), profile(1), &manifest).is_err());
     assert_eq!(fs::read_dir(other.path()).expect("still empty").count(), 0);
@@ -154,18 +194,29 @@ fn a_copied_seal_cannot_authorize_a_different_root_or_an_external_writer() {
     assert!(Root::register(other.path(), profile(1)).is_err());
     assert!(WriteHandle::attach(temp.path(), profile(2), &manifest).is_err());
     let old = temp.path().join("old");
+    #[cfg(windows)]
+    {
+        windows::pinned(&seal);
+        root.close();
+    }
     fs::rename(&seal, &old).expect("detach");
     fs::copy(&old, &seal).expect("replacement");
-    assert!(root.identity().is_err());
-    assert!(root.write_handle(&manifest).is_err());
+    #[cfg(unix)]
+    {
+        assert!(root.identity().is_err());
+        assert!(root.write_handle(&manifest).is_err());
+    }
+    #[cfg(windows)]
+    assert!(Root::register(temp.path(), profile(1)).is_err());
+    assert!(WriteHandle::attach(temp.path(), profile(1), &manifest).is_err());
 }
 
 #[test]
 fn the_volume_decides_whether_alternate_root_spellings_share_one_lock() {
-    let parent = tempdir().expect("workspace");
+    let parent = ManagedDir::new().expect("workspace");
     let name = parent.path().join("Résumé");
     let alternate = parent.path().join("RE\u{301}SUME\u{301}");
-    fs::create_dir(&name).expect("directory");
+    create_private_directory(&name).expect("directory");
     let original = Root::register(&name, profile(1)).expect("original");
     if alternate.exists() {
         assert_eq!(
@@ -178,7 +229,7 @@ fn the_volume_decides_whether_alternate_root_spellings_share_one_lock() {
             Some(StoreFailure::Unauthorized)
         );
     } else {
-        fs::create_dir(&alternate).expect("independent directory");
+        create_private_directory(&alternate).expect("independent directory");
         let second = Root::register(&alternate, profile(2)).expect("separate roots");
         assert_ne!(original.identity(), second.identity());
     }

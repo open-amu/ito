@@ -28,12 +28,8 @@ fn a_short_read_discards_partial_data_and_forces_an_audit_before_the_next_transf
 
     let payload = path(&temp, &group, &files[0]);
     let boundary = temp.path().join(group.name()).join("boundary");
-    let detached_payload = temp.path().join("saved-payload");
-    let detached_boundary = temp.path().join("saved-boundary");
-    fs::rename(&payload, &detached_payload).expect("move payload");
-    fs::rename(&boundary, &detached_boundary).expect("move boundary");
-    fs::write(&payload, b"1234").expect("replace payload");
-    fs::write(&boundary, b"56").expect("replace boundary");
+    let payload = Drift::new(&payload, Some(b"1234"));
+    let boundary = Drift::new(&boundary, Some(b"56"));
     bytes.fill(0xff);
     assert_eq!(
         writer.read_payload_at(selected, 0, &mut bytes),
@@ -41,10 +37,8 @@ fn a_short_read_discards_partial_data_and_forces_an_audit_before_the_next_transf
     );
     assert_eq!(bytes, [0; 4]);
     assert_eq!(writer.write_boundary_at(0, 0, b"no"), Err(Unauthorized));
-    assert_eq!(fs::read(&payload).expect("foreign payload"), b"1234");
-    assert_eq!(fs::read(&boundary).expect("foreign boundary"), b"56");
-    fs::rename(detached_payload, payload).expect("return payload");
-    fs::rename(detached_boundary, boundary).expect("return boundary");
+    payload.restore();
+    boundary.restore();
     writer
         .read_payload_at(selected, 0, &mut bytes)
         .expect("same payload");
@@ -69,9 +63,7 @@ fn a_replaced_path_never_redirects_even_a_warm_transfer_and_close_releases_all_p
         .write_payload_at(selected, 0, b"abcd")
         .expect("warm pin");
     let original = path(&temp, &group, &files[0]);
-    let detached = temp.path().join("saved");
-    fs::rename(&original, &detached).expect("move");
-    fs::write(&original, b"foreign").expect("replace");
+    let drift = Drift::new(&original, Some(b"foreign"));
 
     // A scheduled audit might already reject the transfer on a slow host.
     let mut bytes = [0xff; 2];
@@ -90,8 +82,7 @@ fn a_replaced_path_never_redirects_even_a_warm_transfer_and_close_releases_all_p
         }
     };
     assert_eq!(writer.close(), Err(Unauthorized));
-    assert_eq!(fs::read(original).expect("foreign"), b"foreign");
-    assert_eq!(fs::read(detached).expect("pinned"), expected);
+    drift.check(expected);
     root.drain(&group).expect("no leaked pins").close();
 }
 
@@ -159,21 +150,12 @@ fn a_full_or_larger_positioned_transfer_forces_an_audit_before_any_append() {
         assert!(bytes.iter().all(|&byte| byte == 0x55));
         let payload = path(&temp, &group, &files[0]);
         let boundary = temp.path().join(group.name()).join("boundary");
-        let detached_payload = payload.with_extension("saved");
-        let detached_boundary = boundary.with_extension("saved");
-        fs::rename(&payload, &detached_payload).expect("move payload");
-        fs::rename(&boundary, &detached_boundary).expect("move boundary");
+        let payload = Drift::new(&payload, None);
+        let boundary = Drift::new(&boundary, None);
         assert_eq!(writer.write_payload(selected, b"!"), Err(Unauthorized));
         assert!(writer.write_all(0, b"!").is_err());
-        assert!(!payload.exists() && !boundary.exists());
-        assert_eq!(
-            fs::read(detached_payload).expect("payload untouched"),
-            bytes
-        );
-        assert_eq!(
-            fs::read(detached_boundary).expect("boundary untouched"),
-            bytes
-        );
+        payload.check(&bytes);
+        boundary.check(&bytes);
         assert!(writer.close().is_err());
         root.drain(&group).expect("pins released").close();
     }

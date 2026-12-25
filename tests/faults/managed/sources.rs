@@ -22,7 +22,7 @@ fn a_kill_inside_the_keychain_allows_retry_and_a_kill_after_commit_preserves_eve
     let request = client.create(10, 20, 30);
     let path = db.path().canonicalize().expect("database");
     let root_path = path.with_extension("files");
-    fs::create_dir(&root_path).expect("private root");
+    ito_contracts::create_private_directory(&root_path).expect("private root");
     host.close();
 
     let begin = || {
@@ -36,7 +36,7 @@ fn a_kill_inside_the_keychain_allows_retry_and_a_kill_after_commit_preserves_eve
         child
     };
     begin().crash();
-    let interrupted = db.reopen();
+    let interrupted = db.reopen_after_kill();
     assert_eq!(db.totals(), Totals::default());
     assert!(envelopes(&db).is_empty());
     assert_eq!(
@@ -58,7 +58,7 @@ fn a_kill_inside_the_keychain_allows_retry_and_a_kill_after_commit_preserves_eve
     assert_ne!(saved[0], saved[1]);
     child.crash();
 
-    let reopened = db.reopen();
+    let reopened = db.reopen_after_kill();
     let receipt = reopened
         .service
         .receipt(client.scope, request.command.id())
@@ -84,7 +84,7 @@ fn a_kill_inside_the_keychain_allows_retry_and_a_kill_after_commit_preserves_eve
     for (entry, original) in sealed.entries().iter().zip(saved) {
         assert!(entry.ciphertext() == original);
     }
-    let root = Root::register(&root_path, reopened.history.profile).expect("held root");
+    let root = ito_contracts::crash::register_after_kill(&root_path, reopened.history.profile);
     assert_eq!(
         reopened.files(&root).create(request, &managed::targets()),
         Err(ServiceError::Storage(StoreFailure::RequestConflict))
@@ -101,7 +101,7 @@ fn a_kill_after_release_preserves_the_receipt_without_any_recoverable_envelopes(
     let client = host.client(1);
     let request = client.create(10, 20, 30);
     let path = db.path().canonicalize().expect("database");
-    fs::create_dir(path.with_extension("files")).expect("private root");
+    ito_contracts::create_private_directory(&path.with_extension("files")).expect("private root");
     host.close();
     let mut child = Peer::start("source-admission", &path);
     let auth = format!(
@@ -114,7 +114,7 @@ fn a_kill_after_release_preserves_the_receipt_without_any_recoverable_envelopes(
     assert_eq!(envelopes(&db).len(), 2);
     assert_eq!(child.request("release"), "released");
     child.crash();
-    let reopened = db.reopen();
+    let reopened = db.reopen_after_kill();
     let receipt = reopened
         .service
         .receipt(client.scope, request.command.id())
@@ -146,7 +146,7 @@ fn a_kill_on_either_side_of_metadata_commit_never_changes_the_initial_receipt_or
         let client = host.client(1);
         let request = client.create(10, 20, 30);
         let path = db.path().canonicalize().expect("database");
-        fs::create_dir(path.with_extension("files")).expect("root");
+        ito_contracts::create_private_directory(&path.with_extension("files")).expect("root");
         host.close();
         let mut child = Peer::start("source-admission", &path);
         let auth = format!(
@@ -163,7 +163,7 @@ fn a_kill_on_either_side_of_metadata_commit_never_changes_the_initial_receipt_or
             assert_eq!(child.request("commit"), "supplemented");
         }
         child.crash();
-        let reopened = db.reopen();
+        let reopened = db.reopen_after_kill();
         assert_eq!(db.totals(), before);
         assert_eq!(envelopes(&db), initial);
         let receipt = reopened

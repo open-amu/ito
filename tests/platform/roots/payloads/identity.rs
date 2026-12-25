@@ -2,8 +2,9 @@
 //! container. Never redirect a write after a selection was pinned.
 
 use super::*;
+#[cfg(windows)]
+use crate::windows;
 use ito_ports::files::FileIdentity;
-use std::os::unix::fs::symlink;
 
 #[test]
 fn a_legacy_payload_group_cannot_be_extended_or_reinterpreted_as_an_auxiliary_base() {
@@ -107,19 +108,16 @@ fn an_installed_payload_keeps_its_descriptor_and_a_failed_final_audit_releases_a
         .write_payload(file_id(2), b"confirmed")
         .expect("first write");
     let original = path(&temp, &group, &files[0]);
-    let detached = temp.path().join("saved");
-    fs::rename(&original, &detached).expect("move");
-    fs::write(&original, b"foreign").expect("replace");
+    let drift = Drift::new(&original, Some(b"foreign"));
     // An audit may already be due. The descriptor cannot be redirected either way.
     let appended = writer.write_payload(file_id(2), b"+new").is_ok();
     assert!(writer.close().is_err());
-    assert_eq!(fs::read(&original).expect("foreign"), b"foreign");
     let expected: &[u8] = if appended {
         b"confirmed+new"
     } else {
         b"confirmed"
     };
-    assert_eq!(fs::read(detached).expect("pinned"), expected);
+    drift.check(expected);
     root.drain(&group).expect("released").close();
 }
 
@@ -136,9 +134,7 @@ fn replacement_between_pinning_and_installation_closes_both_selections() {
         .expect("install");
     let next = root.pin_payloads(&group, &files).expect("second");
     let original = path(&temp, &group, &files[1]);
-    let detached = temp.path().join("saved");
-    fs::rename(&original, &detached).expect("move");
-    fs::write(&original, b"foreign").expect("replace");
+    let drift = Drift::new(&original, Some(b"foreign"));
     assert!(writer.install_payloads(next).is_err());
     for file in &files {
         assert_eq!(
@@ -148,11 +144,23 @@ fn replacement_between_pinning_and_installation_closes_both_selections() {
     }
     writer.close().expect("no installed selection");
     assert!(root.pin_payloads(&group, &files).is_err());
-    assert_eq!(fs::read(&original).expect("untouched"), b"foreign");
-    fs::remove_file(&original).expect("remove replacement");
-    symlink(&detached, &original).expect("symlink");
+    drift.check(b"");
+    drift.restore();
+    let detached = temp.path().join("saved");
+    fs::rename(&original, &detached).expect("move unpinned file");
+    #[cfg(unix)]
+    std::os::unix::fs::symlink(&detached, &original).expect("symlink");
+    #[cfg(windows)]
+    {
+        let outside = temp.path().join("outside");
+        fs::create_dir(&outside).expect("junction target");
+        windows::junction(&outside, &original);
+    }
     assert!(root.pin_payloads(&group, &files).is_err());
+    #[cfg(unix)]
     fs::remove_file(&original).expect("remove symlink");
+    #[cfg(windows)]
+    fs::remove_dir(&original).expect("remove junction");
     fs::hard_link(&detached, &original).expect("hardlink");
     assert!(root.pin_payloads(&group, &files).is_err());
     assert_eq!(fs::read(detached).expect("no redirection"), b"");
@@ -172,14 +180,26 @@ fn a_changed_auxiliary_or_lost_guard_blocks_all_extensions() {
         temp.path().join(format!(".ito-lease-{}", group.name())),
     ] {
         let pending = root.pin_payloads(&group, &files).expect("still valid");
+        #[cfg(unix)]
         let backup = temp.path().join("backup");
+        #[cfg(unix)]
         fs::rename(&target, &backup).expect("move");
+        #[cfg(windows)]
+        {
+            windows::pinned(&target);
+            windows::untrust(&target);
+        }
         assert!(writer.install_payloads(pending).is_err());
         assert_eq!(writer.write_payload(file_id(2), b"bad"), Err(Unauthorized));
         assert!(root.prepare_payloads(&group, &[file_id(3)]).is_err());
         assert!(root.pin_payloads(&group, &files).is_err());
-        assert!(!target.exists());
-        fs::rename(&backup, &target).expect("restore");
+        #[cfg(unix)]
+        {
+            assert!(!target.exists());
+            fs::rename(&backup, &target).expect("restore");
+        }
+        #[cfg(windows)]
+        windows::restore(&target);
     }
     writer.close().expect("base intact again");
     root.drain(&group).expect("original guard").close();

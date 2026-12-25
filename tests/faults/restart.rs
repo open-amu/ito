@@ -61,7 +61,7 @@ fn remove_during_create_survives_restart() {
     );
     stop::assert_open(root.path(), initial.download().output, 0);
 
-    let host = db.reopen();
+    let host = db.reopen_after_kill();
     let uncertain = host.snapshot(client.scope, first.task);
     assert_eq!(uncertain.desired(), Desired::Removed);
     assert_eq!(uncertain.creation(), Creation::Uncertain(attempt.number));

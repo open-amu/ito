@@ -14,8 +14,7 @@ fn killing_the_host_inside_an_interrupting_stop_preserves_only_the_stop_for_look
     let host = db.create();
     let client = host.client(1);
     let history = host.history;
-    let dir = tempfile::tempdir().expect("managed directory");
-    let root = Root::register(dir.path(), history.profile).expect("root");
+    let (dir, root) = ito_contracts::managed_root(history.profile);
     let driver = Driver::new(host.session);
     let binding = bind(&host, client, &root, &driver);
     let task = binding.attempt.execution.task;
@@ -70,8 +69,8 @@ fn killing_the_host_inside_an_interrupting_stop_preserves_only_the_stop_for_look
     assert_eq!(message, format!("STOP {stop_id}"));
     issuer.kill();
 
-    let host = db.reopen();
-    let root = Root::register(dir.path(), history.profile).expect("reopen root");
+    let host = db.reopen_after_kill();
+    let root = ito_contracts::crash::register_after_kill(dir.path(), history.profile);
     let stop = Action {
         id: stop_id,
         kind: ActionKind::Stop,

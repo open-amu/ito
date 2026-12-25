@@ -134,8 +134,7 @@ fn transient_pin_errors_and_a_different_root_leave_the_same_choice_eligible() {
     let pending = t.snapshot();
     let totals = t.db.totals();
     let worker = t.host.controls(&t.driver);
-    let directory = tempfile::tempdir().expect("other directory");
-    let other = Root::register(directory.path(), t.host.history.profile).expect("other root");
+    let (_directory, other) = ito_contracts::managed_root(t.host.history.profile);
     assert_eq!(
         worker.drive_selection(t.binding, &other),
         Err(StoreFailure::Unauthorized.into())

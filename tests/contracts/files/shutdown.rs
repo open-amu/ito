@@ -76,8 +76,7 @@ fn preflight_matches_every_writer_lifetime_to_its_own_root_in_any_order() {
     let (db, host, client, _dir, root) = setup();
     let history = host.history;
     let (one, group) = accepted(&host, client, &root);
-    let dir = tempfile::tempdir().expect("second root");
-    let other = Root::register(dir.path(), history.profile).expect("register second root");
+    let (_other_dir, other) = ito_contracts::managed_root(history.profile);
     let two = host
         .files(&other)
         .create(client.create(2, 4, 5), &targets())

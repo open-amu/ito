@@ -22,8 +22,7 @@ fn replays_include_root_order_spelling_roles_and_managed_mode() {
     for other in [renamed, changed, reversed] {
         assert_eq!(files.create(request, &other), conflict);
     }
-    let sibling = tempfile::tempdir().expect("sibling");
-    let other = Root::register(sibling.path(), host.history.profile).expect("second root");
+    let (_sibling, other) = ito_contracts::managed_root(host.history.profile);
     assert_eq!(host.files(&other).create(request, &targets()), conflict);
     assert_eq!(db.totals(), Totals::created(1));
     assert_eq!(counts(&db), (1, 2, 2));
@@ -153,7 +152,10 @@ fn a_missing_member_of_a_live_group_is_corruption_on_read_and_reopen() {
 fn name_limits_apply_to_spelling_not_to_expanded_comparison_keys() {
     let (db, host, client, _dir, root) = setup();
     let mut input = targets();
-    input[0].path = vec!["한".repeat(60); 3].join("/");
+    // Leave space for the temporary root and generated container on Windows.
+    // Each syllable expands to nine UTF-8 bytes in the comparison key.
+    let syllables = if cfg!(windows) { 40 } else { 60 };
+    input[0].path = vec!["한".repeat(syllables); 3].join("/");
     input[1].path = "é".repeat(127);
     let request = client.create(1, 2, 3);
     let receipt = host

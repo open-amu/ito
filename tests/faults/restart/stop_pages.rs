@@ -107,7 +107,7 @@ fn a_killed_host_resumes_the_same_stop_at_the_gap_then_checks_unfinished_childre
     assert_eq!(counts(), (1, 1, 0));
     peer.crash();
 
-    let host = db.reopen();
+    let host = db.reopen_after_kill();
     let driver = Inspection {
         original,
         calls: Cell::new(0),

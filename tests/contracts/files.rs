@@ -1,6 +1,6 @@
 //! Only a checked file group can cross from acceptance to delivery. Observe
 //! both the independent database and the real files after each boundary.
-#![cfg(any(target_os = "linux", target_os = "macos"))]
+#![cfg(any(target_os = "linux", target_os = "macos", windows))]
 
 #[path = "files/admission.rs"]
 mod admission;
@@ -17,7 +17,7 @@ mod leases;
 #[path = "files/sources.rs"]
 mod sources;
 
-use ito_contracts::{Client, Database, Host, Offline, Totals, managed::targets};
+use ito_contracts::{Client, Database, Host, ManagedDir, Offline, Totals, managed::targets};
 use ito_domain::{Binding, BindingId, CreateAttempt, Download, Session};
 use ito_fs::{Root, WriteHandle};
 use ito_ports::{
@@ -31,14 +31,12 @@ use ito_ports::{
 use ito_runtime::{ServiceError, WorkerError};
 use rusqlite::Connection;
 use std::{fs, num::NonZeroU64, sync::Mutex};
-use tempfile::TempDir;
 
-fn setup() -> (Database, Host, Client, TempDir, Root) {
+fn setup() -> (Database, Host, Client, ManagedDir, Root) {
     let db = Database::temporary();
     let host = db.create();
     let client = host.client(1);
-    let dir = tempfile::tempdir().expect("private root");
-    let root = Root::register(dir.path(), host.history.profile).expect("register");
+    let (dir, root) = ito_contracts::managed_root(host.history.profile);
     (db, host, client, dir, root)
 }
 

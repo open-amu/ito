@@ -88,7 +88,7 @@ fn check_interrupted_send(role: &str) {
         .expect("issued sequence");
     assert_eq!(fields.next(), None);
 
-    let host = db.reopen();
+    let host = db.reopen_after_kill();
     let original = host
         .store
         .network_origin(host.history, binding)

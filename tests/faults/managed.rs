@@ -1,6 +1,6 @@
 //! T05. Host death does not close the sibling writer. Neither a stale reply
 //! nor apparent driver completion may bypass the actual locks on the data.
-#![cfg(any(target_os = "linux", target_os = "macos"))]
+#![cfg(any(target_os = "linux", target_os = "macos", windows))]
 
 #[path = "restart/peer.rs"]
 mod peer;
@@ -69,7 +69,7 @@ fn remove_during_create_survives_restart() {
     let client = host.client(1);
     let scope = client.scope;
     let path = db.path().with_extension("files");
-    fs::create_dir(&path).expect("dedicated root");
+    ito_contracts::create_private_directory(&path).expect("dedicated root");
     let path = path.canonicalize().expect("physical path");
     let root = Root::register(&path, host.history.profile).expect("register");
     let create = client.create(10, 20, 30);
@@ -134,8 +134,8 @@ fn remove_during_create_survives_restart() {
     let key = fake::key(attempt);
     assert_eq!(writer.request(&format!("append {key}")), "ok");
 
-    let host = db.reopen();
-    let root = Root::register(&path, host.history.profile).expect("same profile");
+    let host = db.reopen_after_kill();
+    let root = ito_contracts::crash::register_after_kill(&path, host.history.profile);
     let files = host.files(&root);
     let uncertain = host.snapshot(scope, first.task);
     assert_eq!(uncertain.desired(), Desired::Removed);

@@ -28,7 +28,13 @@ fn inspect_files(db: &Database) {
     for file in fs::read_dir(path.parent().expect("database folder")).expect("all sidecars") {
         let file = file.expect("sidecar").path();
         if file != path && file.is_file() {
-            check_redaction(&fs::read(file).expect("read sidecar"));
+            // On Windows, even reading past EOF would overlap the mandatory
+            // lock. Prove that the profile lock contains no bytes instead.
+            if cfg!(windows) && file == path.with_extension("db.ito-lock") {
+                assert_eq!(fs::metadata(&file).expect("profile lock").len(), 0);
+            } else {
+                check_redaction(&fs::read(file).expect("read sidecar"));
+            }
         }
     }
 }

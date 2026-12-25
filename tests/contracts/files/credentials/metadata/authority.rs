@@ -21,8 +21,7 @@ fn an_unrelated_scope_binding_source_or_directory_cannot_reach_the_profile_key()
             .supplement(scope, input, &trackers(SECRET))
     };
     let valid = input(binding, manifest(4, 9));
-    let other = tempfile::tempdir().expect("other root");
-    let wrong_root = Root::register(other.path(), host.history.profile).expect("registered");
+    let (_other, wrong_root) = ito_contracts::managed_root(host.history.profile);
     let absent = Binding {
         id: BindingId::new(13).expect("wrong writer"),
         ..binding
