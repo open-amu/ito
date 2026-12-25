@@ -30,6 +30,24 @@ CONTRACTS = frozenset({"dht_download", "dht_ipv6", "dht_nat", "independent_pex",
 LINK = re.compile(rb"(?:\.*|test [a-zA-Z0-9_:]+ \.\.\. )ITO_LINK ([a-z0-9_]{1,24})=passed")
 
 
+# Panic messages can contain credentials. Keep only known source locations.
+LOCATION = re.compile(rb"panicked at (?:[a-zA-Z0-9_./-]+/)?"
+                      rb"(wan|crash|switch|gateway|profile|peer|discovery|tracker|inbound|"
+                      rb"pending|tracker_ipv6|tls|proxy|pex|wire|transfer|interruption|unconfirmed)"
+                      rb"\.rs:([1-9][0-9]{0,4}):[0-9]{1,4}:$")
+
+
+def locations(data: bytes) -> str:
+    found = {}
+    for line in data[:MAX_OUTPUT].splitlines():
+        match = LOCATION.search(line)
+        if match:
+            found[f"{match[1].decode('ascii')}.rs:{int(match[2])}"] = None
+            if len(found) == 4:
+                break
+    return " at " + ", ".join(found) if found else ""
+
+
 def links(data: bytes, plain: bool) -> dict[str, str]:
     confirmed = {}
     for line in data.splitlines():
@@ -80,7 +98,7 @@ def collect(command: list[str], env: dict, evidence: dict) -> None:
         raise ValueError("isolated WAN contract exceeded 180 seconds") from None
     evidence["exit_code"] = result.returncode
     samples(result.stdout, rows)
-    require(result.returncode == 0, "isolated WAN contract failed")
+    require(result.returncode == 0, "isolated WAN contract failed" + locations(result.stdout))
     evidence["stage"] = "measurements"
     observed = {row["phase"] for row in rows}
     expected = PHASES | INTERRUPTIONS if evidence.get("mode") == "plain" else PHASES
