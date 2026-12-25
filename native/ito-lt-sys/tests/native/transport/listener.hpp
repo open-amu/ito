@@ -6,6 +6,7 @@
 #include "../../../cpp/torrent/tracker/listener.hpp"
 #ifdef _WIN32
 #include "adapters.hpp"
+#include "exclusive.hpp"
 #include "../../../cpp/torrent/loopback/port.hpp"
 #endif
 
@@ -173,7 +174,11 @@ inline void run()
     open(Bindings::dual, true);
     require(sockets(backend, port, Bindings::dual) && !sockets(backend, port, Bindings::ipv4),
         "dual-stack resource mismatch");
+#ifdef _WIN32
+    exclusive::verify(backend, port, close);
+#else
     close();
+#endif
     tcp = lt::tcp::acceptor(io, {local, port});
     udp = lt::udp::socket(io, {local, port});
     tcp6 = lt::tcp::acceptor(io, {v6, port});
