@@ -142,7 +142,7 @@ inline void writes_and_clears_only_invalidate_the_affected_upload_piece()
             f.acknowledge(ITO_LT_WRITE, block, 1);
         }
         f.next();
-        verify(f.host.clear_epoch() == clear && f.host.statistics().write_bytes == !clear,
+        verify(f.host.clear_epoch() == (clear ? 1u : 0u) && f.host.statistics().write_bytes == (clear ? 0u : 1u),
                "mutation did not finish exactly once");
         // Refilling the hole must preserve even the least recently used neighbour.
         cache.read(1, UploadWindow::Path::fill);

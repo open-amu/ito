@@ -2,6 +2,7 @@
 // scheduling a piece and observing its untagged native completion.
 #pragma once
 
+#include "../length.hpp"
 #include "recheck.hpp"
 
 namespace contract::torrent {
@@ -34,7 +35,7 @@ inline void cancelled_disk_work_cannot_complete_a_replacement_read()
     ito_lt_request held{};
     auto const until = std::chrono::steady_clock::now() + std::chrono::seconds(5);
     while (!held.ticket) {
-        verify(ito_lt_torrent_poll(current, &held, scratch.data(), scratch.size()) == ITO_LT_OK
+        verify(ito_lt_torrent_poll(current, &held, scratch.data(), contract::abi_length(scratch.size())) == ITO_LT_OK
                && std::chrono::steady_clock::now() < until, "no async read issued");
         std::this_thread::yield();
     }

@@ -2,6 +2,7 @@
 // all preceding posts reached the upstream queue before the first pull.
 #pragma once
 
+#include "../length.hpp"
 #include "../../../cpp/session/offline.hpp"
 #include "check.hpp"
 #include "network.hpp"
@@ -58,7 +59,7 @@ inline void lost_alerts()
     for (unsigned i = 0; i < 8; ++i) backend.post_session_stats();
     backend.get_settings();
     std::array<ito_lt_alert, ITO_LT_MAX_PAGE> late{};
-    verify(alerts.poll(backend, late.data(), late.size(), batch) == ITO_LT_OK
+    verify(alerts.poll(backend, late.data(), contract::abi_length(late.size()), batch) == ITO_LT_OK
            && batch.count > 1 && !batch.more && batch.loss_epoch == 2,
            "second loss was hidden");
     verify(late.front().sequence == expected && late[batch.count - 1].kind == ITO_LT_DROPPED
@@ -89,7 +90,7 @@ inline void owned_pages()
         verify(!discarded.empty(), "missing second native batch");
     }
     std::array<ito_lt_alert, ITO_LT_MAX_PAGE> tail{};
-    verify(alerts.poll(backend, tail.data(), tail.size(), batch) == ITO_LT_OK
+    verify(alerts.poll(backend, tail.data(), contract::abi_length(tail.size()), batch) == ITO_LT_OK
            && batch.count == ITO_LT_MAX_REQUESTS - 1 && !batch.more && !batch.loss_epoch,
            "native storage invalidated pending copies");
     for (uint32_t i = 0; i < batch.count; ++i)

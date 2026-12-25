@@ -54,7 +54,7 @@ inline void a_foreground_write_or_clear_makes_the_preview_unusable()
         f.next();
         f.next();
         verify(f.host.idle() && gate.status().enabled && gate.status().suspect < 0
-               && f.host.clear_epoch() == clear && !hint(f).expired(),
+               && f.host.clear_epoch() == (clear ? 1u : 0u) && !hint(f).expired(),
                "invalidated preview survived or caused false corruption");
         f.supply(2 * block, "last-nine", ITO_LT_UPLOAD_READ);
         f.next();

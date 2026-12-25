@@ -2,6 +2,7 @@
 // Every call checks the raw ABI before publishing a result.
 #pragma once
 
+#include "../length.hpp"
 #include "../session/check.hpp"
 #include "ito_lt.h"
 #include <algorithm>
@@ -78,7 +79,7 @@ inline ito_lt_snapshot inspect(uint64_t current, ito_lt_file& slot, Host* host =
 {
     auto scratch = transfer();
     ito_lt_request request{};
-    verify(ito_lt_torrent_poll(current, &request, scratch.data(), scratch.size()) == ITO_LT_OK,
+    verify(ito_lt_torrent_poll(current, &request, scratch.data(), contract::abi_length(scratch.size())) == ITO_LT_OK,
            "disk poll failed");
     // An all-disabled torrent can be considered finished on initial check.
     // Its flush is real work even before a user selection exists.

@@ -13,7 +13,7 @@ inline void a_single_outbound_tcp_peer_is_the_only_network_capability()
     using sp = lt::settings_pack;
     auto const download = ito::native::torrent::admission(nullptr);
     verify(!download.extensions.empty(), "missing outbound payload guard at admission");
-    for (uint16_t port : {0, 1, 65535}) {
+    for (uint16_t port : {uint16_t{0}, uint16_t{1}, uint16_t{65535}}) {
         ito::native::ManagedDisk disk;
         ito::native::torrent::PeerTransport network(port);
         auto settings = network.settings(disk, 8);

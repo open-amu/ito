@@ -1,5 +1,6 @@
 // Exercise raw caller memory, generation separation and recovery from an
 // actual lost priority notification without relying on thread scheduling.
+#include "length.hpp"
 #include "torrent/checkpoint.hpp"
 #include "torrent/checkpoint_peer.hpp"
 #include "torrent/collection_authority.hpp"
@@ -99,13 +100,13 @@ void validate_disk_outputs()
                         UINT32_MAX})
         verify(ito_lt_torrent_poll(current, &request, data.data(), length) == ITO_LT_INVALID,
                "invalid disk capacity accepted");
-    verify(ito_lt_torrent_poll(current, nullptr, data.data(), data.size()) == ITO_LT_INVALID
-           && ito_lt_torrent_poll(current, &request, nullptr, data.size()) == ITO_LT_INVALID
+    verify(ito_lt_torrent_poll(current, nullptr, data.data(), contract::abi_length(data.size())) == ITO_LT_INVALID
+           && ito_lt_torrent_poll(current, &request, nullptr, contract::abi_length(data.size())) == ITO_LT_INVALID
            && ito_lt_torrent_poll(current, &request, reinterpret_cast<uint8_t*>(&request),
-                                   data.size()) == ITO_LT_INVALID
+                                   contract::abi_length(data.size())) == ITO_LT_INVALID
            && request.ticket == 41 && request.offset == 42 && request.kind == 43
            && request.length == 44, "bad disk buffers changed request");
-    verify(ito_lt_torrent_poll(current, &request, data.data(), data.size()) == ITO_LT_OK
+    verify(ito_lt_torrent_poll(current, &request, data.data(), contract::abi_length(data.size())) == ITO_LT_OK
            && !request.ticket && !request.kind && !request.offset && !request.length,
            "empty poll retained stale work");
     verify(ito_lt_torrent_complete(current, 1, 1, nullptr, 1) == ITO_LT_INVALID
@@ -141,7 +142,7 @@ void failed_piece_requires_a_completed_clear()
     };
     auto const initial = wait();
     std::array<uint8_t, 3> bytes{'b', 'a', 'd'};
-    auto write = [&] { return ito_lt_torrent_piece(current, 0, bytes.data(), bytes.size()); };
+    auto write = [&] { return ito_lt_torrent_piece(current, 0, bytes.data(), contract::abi_length(bytes.size())); };
     verify(initial.checked && !initial.needs_recheck && !slot.enabled && !host.writes
            && write() == ITO_LT_BUSY,
            "wrote before selection");

@@ -7,7 +7,9 @@
 #include <libtorrent/session.hpp>
 #include <array>
 #include <algorithm>
-#if !defined(_WIN32)
+#if defined(_WIN32)
+#include <netioapi.h>
+#else
 #include <net/if.h>
 #endif
 

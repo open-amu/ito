@@ -82,7 +82,7 @@ inline void reject_physical_drift()
             backend.set_ip_filter(hole);
         });
     }
-    for (uint16_t port : {0, 443, 37897, 65535}) {
+    for (uint16_t port : {uint16_t{0}, uint16_t{443}, uint16_t{37897}, uint16_t{65535}}) {
         reject([&] {
             lt::port_filter hole;
             hole.add_rule(0, UINT16_MAX, lt::port_filter::blocked);

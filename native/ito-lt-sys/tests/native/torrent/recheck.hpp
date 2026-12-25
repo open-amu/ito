@@ -2,6 +2,7 @@
 // return a previously held piece to the picker.
 #pragma once
 
+#include "../length.hpp"
 #include "fixture.hpp"
 
 namespace contract::torrent {
@@ -39,7 +40,7 @@ struct Paused {
                && ito_lt_torrent_reset(session) == ITO_LT_BUSY,
                "running torrent reset");
         if (with_data)
-            verify(ito_lt_torrent_piece(session, 0, bytes.data(), bytes.size()) == ITO_LT_OK
+            verify(ito_lt_torrent_piece(session, 0, bytes.data(), contract::abi_length(bytes.size())) == ITO_LT_OK
                    && !wait().ingest && have(), "failed to seed picker");
         verify(ito_lt_torrent_pause(session, 1) == ITO_LT_OK && wait().paused,
                "reset did not start paused");
@@ -61,7 +62,7 @@ struct Paused {
 
     uint32_t recheck()
     {
-        return ito_lt_torrent_recheck(session, 0, bytes.data(), bytes.size());
+        return ito_lt_torrent_recheck(session, 0, bytes.data(), contract::abi_length(bytes.size()));
     }
 };
 

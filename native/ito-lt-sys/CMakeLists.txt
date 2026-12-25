@@ -1,5 +1,9 @@
 cmake_minimum_required(VERSION 3.20)
+if(POLICY CMP0141)
+    cmake_policy(SET CMP0141 NEW)
+endif()
 project(ito_lt LANGUAGES C CXX)
+include(cmake/BridgeOptions.cmake)
 
 # Keep the ABI, Boost and torrent-rasterbar on the same compiler settings.
 set(CMAKE_CXX_STANDARD 17)
@@ -31,7 +35,9 @@ foreach(feature IN ITEMS exceptions extensions streaming logging encryption dht)
 endforeach()
 
 set(checks off)
-if(ITO_SANITIZER)
+if(ITO_SANITIZER AND MSVC)
+    set(checks on)
+elseif(ITO_SANITIZER)
     if(NOT CMAKE_SYSTEM_NAME STREQUAL "Linux" OR NOT CMAKE_CXX_COMPILER_ID STREQUAL "GNU"
        OR NOT ITO_SANITIZER MATCHES "^(address|undefined)$")
         message(FATAL_ERROR "Sanitizers require Linux GCC and address or undefined")
@@ -46,6 +52,9 @@ set(asserts ${checks} CACHE STRING "Keep upstream assertions in sanitized builds
 set(invariant-checks ${checks} CACHE STRING "Check invariants in sanitized builds" FORCE)
 
 add_subdirectory(vendor/libtorrent EXCLUDE_FROM_ALL)
+if(MSVC)
+    target_link_libraries(torrent-rasterbar PUBLIC advapi32)
+endif()
 include(cmake/PeerRead.cmake)
 include(cmake/Discovery.cmake)
 include(cmake/Handshake.cmake)
@@ -73,7 +82,7 @@ foreach(limit IN ITEMS connections rate)
     string(TOUPPER "${limit}" name)
     target_compile_definitions(ito_lt PUBLIC ITO_LT_SESSION_${name}=${value})
 endforeach()
-target_compile_options(ito_lt PRIVATE -Wall -Wextra -Wpedantic -Werror)
+ito_bridge_options(ito_lt)
 target_include_directories(ito_lt PUBLIC include)
 target_link_libraries(ito_lt PRIVATE torrent-rasterbar)
 

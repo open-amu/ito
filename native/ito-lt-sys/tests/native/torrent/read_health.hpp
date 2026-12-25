@@ -2,6 +2,7 @@
 // prefix or permanently breaking the surrounding session.
 #pragma once
 
+#include "../length.hpp"
 #include "recheck.hpp"
 #include "../../../cpp/torrent/policy.hpp"
 #include "../../../cpp/torrent/read_health.hpp"
@@ -13,7 +14,7 @@ inline void malformed_reads_cannot_reuse_earlier_possession()
 {
     auto const bytes = metadata();
     auto const parsed = ito::native::torrent::parse(
-        reinterpret_cast<uint8_t const*>(bytes.data()), bytes.size());
+        reinterpret_cast<uint8_t const*>(bytes.data()), contract::abi_length(bytes.size()));
     verify(bool(parsed), "missing metadata");
     lt::aux::stack_allocator allocator;
     lt::torrent_handle const handle;

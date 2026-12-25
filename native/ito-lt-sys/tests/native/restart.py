@@ -20,7 +20,8 @@ def interrupt(executable, scenario):
         finally:
             owner.kill()
             status = owner.wait(timeout=10)
-        if status == 0 or (os.name == "posix" and status != -signal.SIGKILL):
+        expected = 1 if os.name == "nt" else -signal.SIGKILL
+        if status != expected:
             raise RuntimeError("owner ran normal cleanup")
     return record.strip()
 

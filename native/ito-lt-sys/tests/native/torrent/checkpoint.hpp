@@ -2,6 +2,7 @@
 // cannot replace an old picker's have proof or alter the capture length.
 #pragma once
 
+#include "../length.hpp"
 #include "candidate.hpp"
 #include "recheck.hpp"
 
@@ -31,7 +32,7 @@ inline void only_the_compatible_build_can_rehash_the_candidate()
     verify(!fresh.have() && !fresh.host.writes
            && ito_lt_torrent_restart_ready(fresh.session, 0, &ready) == ITO_LT_OK && ready == 1
            && ito_lt_torrent_restart_piece(fresh.session, 0, retained.bytes.data(),
-                                           retained.bytes.size()) == ITO_LT_OK,
+                                           contract::abi_length(retained.bytes.size())) == ITO_LT_OK,
            "fresh picker refused the retained candidate");
     auto const observed = fresh.wait();
     verify(observed.paused && !observed.ingest && !observed.payload_bytes && !observed.transferring
@@ -72,7 +73,7 @@ inline void restart_rehashes_each_candidate_once_and_never_reuses_old_ingress()
         Paused test(false);
         auto const session = test.session;
         auto restart = [&] {
-            return ito_lt_torrent_restart_piece(session, 0, test.bytes.data(), test.bytes.size());
+            return ito_lt_torrent_restart_piece(session, 0, test.bytes.data(), contract::abi_length(test.bytes.size()));
         };
         uint32_t ready = 22;
         verify(ito_lt_torrent_restart_ready(session, 0, nullptr) == ITO_LT_INVALID

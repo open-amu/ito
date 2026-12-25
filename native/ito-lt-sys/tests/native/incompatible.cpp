@@ -1,4 +1,5 @@
 // Link the actual bridge against a faulty library, without test hooks in the ABI.
+#include "length.hpp"
 #include "ito_lt.h"
 #include "torrent/candidate.hpp"
 #include <libtorrent/version.hpp>
@@ -38,7 +39,7 @@ int main(int argc, char* argv[])
             || ito_lt_torrent_restart_ready(retained.previous, 0, &ready) != ITO_LT_STALE
             || ready != 91
             || ito_lt_torrent_restart_piece(retained.previous, 0, retained.bytes.data(),
-                                           retained.bytes.size()) != ITO_LT_STALE) return 8;
+                                           contract::abi_length(retained.bytes.size())) != ITO_LT_STALE) return 8;
         std::cout << "rejected" << std::endl;
         return 0;
     }

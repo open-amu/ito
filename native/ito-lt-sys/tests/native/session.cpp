@@ -1,5 +1,6 @@
 // Exercise the public C surface, including stale generations and complete
 // output validation, before using the native worker fence in focused tests.
+#include "length.hpp"
 #include "ito_lt.h"
 #include "session/alerts.hpp"
 #include "session/discovery.hpp"
@@ -59,7 +60,7 @@ void validate_outputs()
     for (auto const& record : records)
         verify(!record.sequence && !record.payload_bytes && !record.kind && !record.reserved,
                "invalid poll wrote an alert");
-    verify(ito_lt_session_poll(handle, data, records.size(), &batch) == ITO_LT_OK
+    verify(ito_lt_session_poll(handle, data, contract::abi_length(records.size()), &batch) == ITO_LT_OK
            && !batch.loss_epoch && !batch.count && !batch.more, "expected empty first poll");
     verify(ito_lt_session_close(handle) == ITO_LT_OK, "empty close failed");
 }

@@ -2,6 +2,7 @@
 // until the picker has recovered the request from the saturated connection.
 #pragma once
 
+#include "../length.hpp"
 #include "upload.hpp"
 #include "../../../cpp/disk/disk.hpp"
 #include "../../../cpp/torrent/receive.hpp"
@@ -118,7 +119,7 @@ inline void saturated_receive_returns_the_block_to_the_surviving_peer()
     receive::Receiver receiver;
     auto const bytes = metadata();
     auto params = ito::native::torrent::admission(ito::native::torrent::parse(
-        reinterpret_cast<uint8_t const*>(bytes.data()), bytes.size()));
+        reinterpret_cast<uint8_t const*>(bytes.data()), contract::abi_length(bytes.size())));
     verify(bool(params.ti), "missing receive metadata");
     params.file_priorities.front() = lt::default_priority;
     params.flags &= ~(lt::torrent_flags::upload_mode | lt::torrent_flags::default_dont_download);

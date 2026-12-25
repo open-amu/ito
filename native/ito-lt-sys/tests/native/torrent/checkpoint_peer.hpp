@@ -2,6 +2,7 @@
 // that peer, so a submitted piece cannot wait for its missing piece layer.
 #pragma once
 
+#include "../length.hpp"
 #include "loopback.hpp"
 #include "upload.hpp"
 #include <libtorrent/magnet_uri.hpp>
@@ -35,7 +36,7 @@ inline void an_unavailable_v2_piece_layer_leaves_no_pending_verification()
         for (;;) {
             verify(steady_clock::now() < deadline, "missing proof stalled a paused writer");
             ito_lt_request request{};
-            verify(ito_lt_torrent_poll(session, &request, bytes.data(), bytes.size()) == ITO_LT_OK,
+            verify(ito_lt_torrent_poll(session, &request, bytes.data(), contract::abi_length(bytes.size())) == ITO_LT_OK,
                    "missing proof broke disk service");
             if (request.ticket)
                 verify(request.kind == ITO_LT_FLUSH
@@ -55,9 +56,9 @@ inline void an_unavailable_v2_piece_layer_leaves_no_pending_verification()
            && ito_lt_torrent_pause(session, 1) == ITO_LT_OK && wait().paused, "premature proof");
     uint8_t enabled = 1;
     verify(ito_lt_torrent_select(session, &enabled, 1) == ITO_LT_OK && wait().priorities == 2
-           && ito_lt_torrent_restart_piece(session, 0, piece.data(), piece.size()) == ITO_LT_OK
+           && ito_lt_torrent_restart_piece(session, 0, piece.data(), contract::abi_length(piece.size())) == ITO_LT_OK
            && wait().ingest == 2
-           && ito_lt_torrent_restart_piece(session, 0, piece.data(), piece.size()) == ITO_LT_INVALID,
+           && ito_lt_torrent_restart_piece(session, 0, piece.data(), contract::abi_length(piece.size())) == ITO_LT_INVALID,
            "missing proof must consume one candidate");
     uint8_t captured[]{1, 1};
     uint32_t count = 0;

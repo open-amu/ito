@@ -2,6 +2,7 @@
 // inspect. The fixture never retains a borrowed alert or native handle.
 #pragma once
 
+#include "../length.hpp"
 #include "recheck.hpp"
 #include "../../../cpp/torrent/registry.hpp"
 #include <future>
@@ -109,7 +110,7 @@ struct Collecting : Paused {
         ito_lt_request request{};
         auto scratch = transfer();
         verify(ito_lt_torrent_wait_disk(session, 0, 5000000, &ticket) == ITO_LT_OK && ticket
-               && ito_lt_torrent_poll(session, &request, scratch.data(), scratch.size()) == ITO_LT_OK
+               && ito_lt_torrent_poll(session, &request, scratch.data(), contract::abi_length(scratch.size())) == ITO_LT_OK
                && request.ticket == ticket && request.kind == kind, "unexpected disk ticket");
         return request;
     }

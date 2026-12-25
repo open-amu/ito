@@ -4,7 +4,7 @@
 if(CMAKE_SYSTEM_NAME STREQUAL "Linux")
     set(leaf_archive "${CMAKE_CURRENT_BINARY_DIR}/libv2_leaf.a")
     add_custom_target(ito_leaf_archive
-        COMMAND python3 -B "${CMAKE_CURRENT_SOURCE_DIR}/../../tools/native/v2_leaf.py"
+        COMMAND "${Python3_EXECUTABLE}" -B "${CMAKE_CURRENT_SOURCE_DIR}/../../tools/native/v2_leaf.py"
                 "${CMAKE_CURRENT_BINARY_DIR}"
         BYPRODUCTS "${leaf_archive}"
         VERBATIM)

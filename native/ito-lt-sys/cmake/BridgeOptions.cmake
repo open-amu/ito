@@ -1,0 +1,42 @@
+# All consumers share the SDK level and CRT. Upstream sets the SDK level
+# in its own directory, where it cannot reach the bridge or the test peers.
+if(WIN32)
+    if(NOT CMAKE_CXX_COMPILER_ID STREQUAL "MSVC" OR NOT CMAKE_SIZEOF_VOID_P EQUAL 8
+       OR NOT CMAKE_GENERATOR STREQUAL "Ninja" OR NOT MSVC_CXX_ARCHITECTURE_ID STREQUAL "x64")
+        message(FATAL_ERROR "Use x64 MSVC and Ninja in an x64 developer shell")
+    endif()
+    if(NOT IS_ABSOLUTE "${Python3_EXECUTABLE}" OR NOT EXISTS "${Python3_EXECUTABLE}")
+        message(FATAL_ERROR "Python3_EXECUTABLE must name an absolute Python executable")
+    endif()
+    set(CMAKE_MSVC_RUNTIME_LIBRARY MultiThreadedDLL)
+    include("${CMAKE_CURRENT_LIST_DIR}/Includes.cmake")
+    set(CMAKE_MSVC_DEBUG_INFORMATION_FORMAT Embedded)
+    add_compile_definitions(_WIN32_WINNT=0x0A00 WINVER=0x0A00 NOMINMAX)
+    # Release normally omits debug information. Keep it in each object so
+    # parallel compiler processes do not share a writable PDB.
+    if(POLICY CMP0141)
+        cmake_policy(GET CMP0141 debug_policy)
+    endif()
+    if(NOT debug_policy STREQUAL "NEW")
+        add_compile_options(/Z7)
+    endif()
+    add_link_options(/MAP)
+    if(ITO_SANITIZER)
+        if(NOT ITO_SANITIZER STREQUAL "address")
+            message(FATAL_ERROR "MSVC supports only the address sanitizer")
+        endif()
+        add_compile_options(/fsanitize=address)
+        add_link_options(/INFERASANLIBS /INCREMENTAL:NO)
+    endif()
+else()
+    set(Python3_EXECUTABLE python3)
+endif()
+
+function(ito_bridge_options target)
+    if(MSVC)
+        target_compile_options(${target} PRIVATE /W4 /WX /utf-8 /bigobj
+            "$<$<COMPILE_LANGUAGE:CXX>:/permissive-;/Zc:__cplusplus>")
+    else()
+        target_compile_options(${target} PRIVATE -Wall -Wextra -Wpedantic -Werror)
+    endif()
+endfunction()

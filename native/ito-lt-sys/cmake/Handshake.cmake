@@ -7,7 +7,7 @@ set_property(DIRECTORY APPEND PROPERTY CMAKE_CONFIGURE_DEPENDS
     "${torrent_root}/src/peer_list.cpp" "${torrent_root}/include/libtorrent/aux_/session_impl.hpp"
     "${torrent_root}/include/libtorrent/torrent.hpp")
 execute_process(
-    COMMAND python3 -B "${source_guard}" "${CMAKE_CURRENT_BINARY_DIR}"
+    COMMAND "${Python3_EXECUTABLE}" -B "${source_guard}" "${CMAKE_CURRENT_BINARY_DIR}"
     COMMAND_ERROR_IS_FATAL ANY)
 set_source_files_properties(
     "${torrent_root}/src/bt_peer_connection.cpp"

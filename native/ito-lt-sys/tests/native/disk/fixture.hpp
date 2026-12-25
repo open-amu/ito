@@ -2,6 +2,7 @@
 // thread deterministic while the real disk worker runs independently.
 #pragma once
 
+#include "../length.hpp"
 #include "../../../cpp/disk/disk.hpp"
 #include <libtorrent/add_torrent_params.hpp>
 #include <libtorrent/disk_interface.hpp>
@@ -128,7 +129,7 @@ struct Fixture {
     {
         int requests = 0;
         for (size_t at = 0; at < bytes.size(); ++requests) {
-            auto const [ticket, length] = take_prefix(ITO_LT_READ, offset + at, bytes.size() - at);
+            auto const [ticket, length] = take_prefix(ITO_LT_READ, offset + at, contract::abi_length(bytes.size() - at));
             verify(host.complete(ticket, 1, reinterpret_cast<uint8_t const*>(bytes.data() + at), length)
                    == ITO_LT_OK, "valid merged read rejected");
             at += length;
@@ -142,7 +143,8 @@ struct Fixture {
     {
         std::string stored;
         while (stored.size() < length) {
-            auto const [ticket, n] = take_prefix(ITO_LT_WRITE, offset + stored.size(), length - stored.size());
+            auto const [ticket, n] = take_prefix(ITO_LT_WRITE, offset + stored.size(),
+                                                  contract::abi_length(length - stored.size()));
             stored.append(reinterpret_cast<char const*>(data.data()), n);
             verify(host.complete(ticket, 1, nullptr, 0) == ITO_LT_OK, "merged write rejected");
         }
@@ -151,9 +153,9 @@ struct Fixture {
 
     void supply(uint64_t offset, std::string const& bytes, uint32_t kind = ITO_LT_READ)
     {
-        auto const ticket = take(kind, offset, bytes.size());
+        auto const ticket = take(kind, offset, contract::abi_length(bytes.size()));
         verify(host.complete(ticket, 1, reinterpret_cast<uint8_t const*>(bytes.data()),
-                             bytes.size()) == ITO_LT_OK, "valid read rejected");
+                             contract::abi_length(bytes.size())) == ITO_LT_OK, "valid read rejected");
     }
 
     void acknowledge(uint32_t kind, uint64_t offset = 0, uint32_t length = 0)

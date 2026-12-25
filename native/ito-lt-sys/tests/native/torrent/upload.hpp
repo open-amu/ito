@@ -3,6 +3,7 @@
 // the request reached the session before checking that it was blocked.
 #pragma once
 
+#include "../length.hpp"
 #include "fixture.hpp"
 #include "../../../cpp/session/offline.hpp"
 #include "../../../cpp/torrent/policy.hpp"
@@ -36,7 +37,7 @@ inline lt::torrent_handle add(lt::session& session, bool owns_piece, bool guarde
 {
     auto const bytes = metadata();
     auto params = ito::native::torrent::admission(ito::native::torrent::parse(
-        reinterpret_cast<uint8_t const*>(bytes.data()), bytes.size()));
+        reinterpret_cast<uint8_t const*>(bytes.data()), contract::abi_length(bytes.size())));
     verify(bool(params.ti), "missing one-piece torrent");
     // Keep the exact layout and flags identical in the positive control.
     if (!guarded) params.extensions.clear();

@@ -2,6 +2,7 @@
 // presenting an ambiguous envelope. Reject before adding any torrent.
 #pragma once
 
+#include "../length.hpp"
 #include "fixture.hpp"
 #include "../../../cpp/torrent/policy.hpp"
 
@@ -39,7 +40,7 @@ inline void only_clean_envelopes_are_admitted(uint64_t session)
     raw.insert(raw.size() - 2, "7:privatei1e1:zl4:i-0ei0ei9223372036854775807e"
                                "d1:vi-9223372036854775807eee");
     auto const parsed = ito::native::torrent::parse(
-        reinterpret_cast<uint8_t const*>(raw.data()), raw.size());
+        reinterpret_cast<uint8_t const*>(raw.data()), contract::abi_length(raw.size()));
     verify(parsed && parsed->priv() && parsed->trackers().empty() && parsed->web_seeds().empty()
            && parsed->nodes().empty(), "private source or identity changed");
     auto const info = parsed->info_section();

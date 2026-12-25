@@ -31,7 +31,7 @@ public:
     void record(lt::piece_index_t piece, lt::span<lt::sha256_hash> leaves)
     {
         lt::hasher256 hash;
-        for (auto const& leaf : leaves) hash.update(leaf.data(), leaf.size());
+        for (auto const& leaf : leaves) hash.update(lt::span<char const>{leaf.data(), leaf.size()});
         auto const proof = hash.final();
         auto const index = static_cast<unsigned>(static_cast<int>(piece));
         std::lock_guard lock(gate_);
@@ -50,7 +50,7 @@ public:
             if (stats) stats->leaf();
             lt::sha256_hash leaf;
             if (!v2_leaf(data + offset, length, leaf)) return false;
-            hash.update(leaf.data(), leaf.size());
+            hash.update(lt::span<char const>{leaf.data(), leaf.size()});
         }
         if (stats) stats->proof();
         auto const proof = hash.final();

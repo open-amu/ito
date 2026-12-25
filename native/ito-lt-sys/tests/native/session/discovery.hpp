@@ -2,6 +2,7 @@
 // validation. A handle from another registry never authorizes discovery.
 #pragma once
 
+#include "../length.hpp"
 #include "ito_discovery.h"
 #include "check.hpp"
 #include "../../../cpp/discovery/authority.hpp"
@@ -85,13 +86,13 @@ inline void discovery_contract(uint64_t offline)
         verify(ito_lt_dht_open(address, data, 1, 1, &handle) == ITO_LT_INVALID, "local interface");
         nodes.back() = address;
         nodes.back().port = 65535;
-        verify(ito_lt_dht_open(local, data, nodes.size(), 1, &handle) == ITO_LT_INVALID,
+        verify(ito_lt_dht_open(local, data, contract::abi_length(nodes.size()), 1, &handle) == ITO_LT_INVALID,
                "bootstrap tail escaped filtering");
     }
     for (auto port : {0u, 1023u, 1024u, 65536u, UINT32_MAX}) {
         nodes.back() = local;
         nodes.back().port = port;
-        verify(ito_lt_dht_open(local, data, nodes.size(), 1, &handle) == ITO_LT_INVALID,
+        verify(ito_lt_dht_open(local, data, contract::abi_length(nodes.size()), 1, &handle) == ITO_LT_INVALID,
                "bad port or duplicate bootstrap");
     }
     verify(handle == 777, "invalid open issued a handle");

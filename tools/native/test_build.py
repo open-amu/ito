@@ -59,6 +59,25 @@ class BuildBoundaryTests(unittest.TestCase):
         self.assertIn("native sources unavailable", result.stderr)
         self.assertEqual(calls, ["python3"])
 
+    def test_windows_rejects_wrong_host_interpreter_crt_and_sanitizer_before_build(self):
+        windows = "x86_64-pc-windows-msvc"
+        base = dict(CARGO_FEATURE_NATIVE="1", CARGO_CFG_TARGET_OS="windows",
+                    HOST=windows, TARGET=windows, PYTHON3=str(self.root / "python3"))
+        for invalid, message in [
+            (dict(TARGET="x86_64-pc-windows-gnu"), "host build"),
+            (dict(HOST="aarch64-pc-windows-msvc"), "host build"),
+            (dict(PYTHON3="python3"), "absolute"),
+            (dict(PYTHON3=str(self.root / "absent")), "absolute"),
+            (dict(CARGO_CFG_TARGET_FEATURE="sse2,crt-static"), "dynamic CRT"),
+            (dict(ITO_LT_SANITIZER="undefined"), "unsupported native sanitizer"),
+            ({}, "developer shell"),
+        ]:
+            with self.subTest(invalid=invalid):
+                result, calls = self.invoke(**{**base, **invalid})
+                self.assertNotEqual(result.returncode, 0)
+                self.assertIn(message, result.stderr)
+                self.assertEqual(calls, [])
+
     def test_native_build_tracks_both_compiler_selections_even_when_unset(self):
         result, _ = self.invoke(CARGO_FEATURE_NATIVE="1")
         for name in ("CC", "CXX"):
