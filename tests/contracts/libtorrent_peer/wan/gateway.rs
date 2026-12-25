@@ -27,6 +27,34 @@ struct Gateway {
     client: Option<SocketAddr>,
 }
 
+fn listener(port: u16) -> ListenerConfig {
+    let index = std::fs::read_to_string("/sys/class/net/lo/ifindex").expect("isolated link");
+    let interface = index.trim().parse::<NonZeroU32>().expect("interface index");
+    ListenerConfig::new(LOCAL, interface, port)
+        .expect("listener")
+        .with_mapping(GATEWAY)
+        .expect("approved gateway")
+}
+
+pub(super) fn interrupt(cut: &cut::Cut) -> ! {
+    let trial = cut.attach(|d| d.with_listener(listener(cut.port())).expect("register"));
+    apply(
+        &trial,
+        true,
+        [OutboundTcp, Listen, Utp, PortMapping, HttpTracker].into(),
+    );
+    trial.driver.start_transfer(&trial.task()).expect("start");
+    let grant = cut::action(&trial);
+    assert!(cut::read(&trial, &grant).port_mapping);
+    let key = trial.task().confirmed_selection().expect("selection");
+    let identity = trial
+        .driver
+        .tracker_identity(&grant, key)
+        .expect("initial mapping");
+    assert_eq!(identity.port, NonZeroU16::new(48003));
+    cut.hold()
+}
+
 impl Gateway {
     fn bind() -> Self {
         let socket = UdpSocket::bind((GATEWAY, 5351)).expect("isolated gateway");
@@ -88,18 +116,41 @@ impl Gateway {
     }
 
     fn open(&mut self, storage: &Profile, id: ito_domain::TaskId) -> Trial<()> {
-        let index = std::fs::read_to_string("/sys/class/net/lo/ifindex").expect("isolated link");
-        let interface = index.trim().parse::<NonZeroU32>().expect("interface index");
-        let listener = ListenerConfig::new(LOCAL, interface, self.port)
-            .expect("listener")
-            .with_mapping(GATEWAY)
-            .expect("approved gateway");
         let t = profile::attach_with(
             &storage.database.path(),
             storage._workspace.path(),
             id,
-            |driver| driver.with_listener(listener).expect("enroll"),
+            |driver| driver.with_listener(listener(self.port)).expect("enroll"),
         );
+        self.map(t)
+    }
+
+    fn remap(&mut self, storage: &Profile, task_id: ito_domain::TaskId) -> Trial<()> {
+        let port = self.port;
+        let next = self.external;
+        self.external = 48003;
+        thread::scope(|scope| {
+            scope.spawn(|| {
+                self.exchange(TCP, false, true);
+                self.exchange(UDP, false, true);
+            });
+            cut::kill(storage, task_id, "gateway", port);
+        });
+        // The gateway still remembers a live lease. A replacement must
+        // request both protocols and use the newly returned external port.
+        self.client = None;
+        self.external = next;
+        let trial = profile::restart_route(storage, task_id, |driver| {
+            driver
+                .with_listener(listener(port))
+                .expect("approve listener")
+        });
+        assert!(TcpListener::bind((LOCAL, port)).is_ok());
+        assert!(UdpSocket::bind((LOCAL, port)).is_ok());
+        self.map(trial)
+    }
+
+    fn map(&mut self, t: Trial<()>) -> Trial<()> {
         let caps = [OutboundTcp, Listen, Utp, PortMapping, HttpTracker].into();
         thread::scope(|scope| {
             scope.spawn(|| {
@@ -134,7 +185,7 @@ fn isolated_wan_remove_preserves_the_stop_until_both_mapping_deletions_arrive() 
     }
     let mut gateway = Gateway::bind();
     let (storage, id) = profile::create(&[]);
-    let trial = gateway.open(&storage, id);
+    let trial = gateway.remap(&storage, id);
     let remove = trial.client.remove(99, id, trial.task().control_version());
     trial.host.service.submit(remove).expect("remove");
     let files = trial.host.files(&trial.root);
