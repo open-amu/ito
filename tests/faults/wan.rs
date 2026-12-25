@@ -102,6 +102,7 @@ pub(super) fn interrupt(scenario: &str, task_id: TaskId, marker: PathBuf) -> ! {
         "pex" => pex::interrupt(&cut),
         "ipv6" => tracker_ipv6::interrupt(&cut),
         "gateway" => gateway::interrupt(&cut),
+        "proxy" => proxy::interrupt(&cut),
         "https" | "site" => tls::interrupt(&cut, scenario),
         _ => panic!("unknown isolated route"),
     }
