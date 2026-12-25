@@ -142,3 +142,38 @@ fn platform_tls_is_explicit_and_never_falls_back_to_plaintext() {
         assert!(Endpoint::parse(bad, Https).is_err());
     }
 }
+
+#[cfg(not(target_os = "android"))]
+#[test]
+fn direct_keeps_platform_trust_and_only_windows_changes_it_for_a_proxy() {
+    let client = Client::new(Duration::from_secs(3))
+        .expect("client")
+        .with_platform_tls()
+        .expect("TLS");
+    let direct = client.https_config().expect("direct");
+    assert!(Arc::ptr_eq(&direct, client.tls.as_ref().expect("platform")));
+    let client = client.with_proxy(crate::ProxyEndpoint::new(1080).expect("proxy"));
+    let proxied = client.https_config().expect("proxy trust");
+    assert_eq!(Arc::ptr_eq(&direct, &proxied), !cfg!(windows));
+    assert_eq!(direct.alpn_protocols, proxied.alpn_protocols);
+    assert!(!proxied.enable_early_data);
+    assert!(Arc::ptr_eq(&proxied, &client.https_config().expect("next")));
+}
+
+#[cfg(windows)]
+#[test]
+fn proxy_setup_failure_refuses_https_without_falling_back() {
+    let proxy = crate::ProxyEndpoint::new(1080).expect("proxy");
+    let client = Client::new(Duration::from_secs(3))
+        .expect("client")
+        .with_platform_tls()
+        .expect("TLS")
+        .with_proxy(proxy);
+    client
+        .proxy_tls
+        .set(Err(TrackerError::Unavailable))
+        .expect("uninitialized");
+    assert_eq!(client.https_config().err(), Some(TrackerError::Unavailable));
+    let client = client.with_platform_tls().expect("new TLS configuration");
+    assert!(client.https_config().is_ok());
+}

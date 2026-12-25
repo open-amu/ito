@@ -43,8 +43,32 @@ impl Client {
         config.resumption = Resumption::disabled();
         config.alpn_protocols = vec![b"http/1.1".to_vec()];
         self.tls = Some(Arc::new(config));
+        #[cfg(windows)]
+        self.proxy_tls.take();
         Ok(self)
     }
+
+    // The host may pin the proxy before or after enabling TLS. Select trust
+    // only once announce has checked the request against the final profile.
+    pub(super) fn https_config(&self) -> Result<Arc<ClientConfig>> {
+        let config = self.tls.as_ref().ok_or(TrackerError::Forbidden)?;
+        #[cfg(windows)]
+        if self.proxy.is_some() {
+            return self.proxy_tls.get_or_init(|| proxy_config(config)).clone();
+        }
+        Ok(config.clone())
+    }
+}
+
+#[cfg(windows)]
+fn proxy_config(platform: &ClientConfig) -> Result<Arc<ClientConfig>> {
+    // Reuse the TLS settings only. Each verification gets a fresh Windows
+    // chain engine and a setup failure cannot select online trust.
+    let verifier = ito_wintrust_sys::cache_only(platform.crypto_provider().clone())
+        .map_err(|_| TrackerError::Unavailable)?;
+    let mut config = platform.clone();
+    config.dangerous().set_certificate_verifier(verifier);
+    Ok(Arc::new(config))
 }
 
 #[expect(

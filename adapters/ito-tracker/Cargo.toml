@@ -16,6 +16,9 @@ rustix = { workspace = true, features = ["event", "net"] }
 rustls.workspace = true
 rustls-platform-verifier.workspace = true
 
+[target.'cfg(windows)'.dependencies]
+ito-wintrust-sys.workspace = true
+
 [target.'cfg(target_os = "android")'.dependencies]
 jni.workspace = true
 

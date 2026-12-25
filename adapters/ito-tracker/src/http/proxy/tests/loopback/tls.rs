@@ -1,6 +1,9 @@
 //! A numeric CONNECT must leave hostname and trust checks bound to the
 //! tracker, even though the TCP peer is always the local proxy.
 
+#[cfg(windows)]
+mod windows;
+
 use super::*;
 use crate::TrackerProtocol::Https;
 use rustls::{ClientConfig, RootCertStore, ServerConfig, ServerConnection};
@@ -15,24 +18,41 @@ fn fixtures(subject: &str) -> (ClientConfig, ServerConnection) {
     let pair = rcgen::generate_simple_self_signed(vec![subject.to_owned()]).expect("fixture");
     let mut roots = RootCertStore::empty();
     roots.add(pair.cert.der().clone()).expect("local trust");
-    let client = ClientConfig::builder_with_provider(provider.clone())
+    let client = ClientConfig::builder_with_provider(provider)
         .with_safe_default_protocol_versions()
         .expect("versions")
         .with_root_certificates(roots)
         .with_no_client_auth();
+    (client, server(pair.cert, &pair.signing_key))
+}
+
+#[expect(
+    deprecated,
+    reason = "Use the same explicit provider as the production transport"
+)]
+fn server(cert: rcgen::Certificate, key: &rcgen::KeyPair) -> ServerConnection {
+    let provider = Arc::new(rustls::crypto::ring::default_provider());
     let server = ServerConfig::builder_with_provider(provider)
         .with_safe_default_protocol_versions()
         .expect("versions")
         .with_no_client_auth()
         .with_single_cert(
-            vec![pair.cert.der().clone()],
-            rustls::pki_types::PrivatePkcs8KeyDer::from(pair.signing_key.serialize_der()).into(),
+            vec![cert.der().clone()],
+            rustls::pki_types::PrivatePkcs8KeyDer::from(key.serialize_der()).into(),
         )
         .expect("server");
-    (
-        client,
-        ServerConnection::new(Arc::new(server)).expect("server"),
-    )
+    ServerConnection::new(Arc::new(server)).expect("server")
+}
+
+fn tunnel(listener: TcpListener) -> TcpStream {
+    let mut socket = accept(listener);
+    greeting(&mut socket);
+    socket.write_all(&ACCEPT[..2]).expect("method");
+    let mut frame = [0; 10];
+    socket.read_exact(&mut frame).expect("numeric address");
+    assert_eq!(frame, [5, 1, 0, 1, 8, 8, 8, 8, 1, 187]);
+    socket.write_all(&ACCEPT[2..]).expect("tunnel");
+    socket
 }
 
 #[test]
@@ -41,13 +61,7 @@ fn only_a_certificate_for_the_original_hostname_receives_the_announce() {
         let (config, mut peer) = fixtures(subject);
         let (listener, endpoint) = local();
         let server = thread::spawn(move || {
-            let mut socket = accept(listener);
-            greeting(&mut socket);
-            socket.write_all(&ACCEPT[..2]).expect("method");
-            let mut frame = [0; 10];
-            socket.read_exact(&mut frame).expect("numeric address");
-            assert_eq!(frame, [5, 1, 0, 1, 8, 8, 8, 8, 1, 187]);
-            socket.write_all(&ACCEPT[2..]).expect("tunnel");
+            let mut socket = tunnel(listener);
             while peer.is_handshaking() {
                 if peer.complete_io(&mut socket).is_err() {
                     assert_ne!(subject, HOST);
@@ -75,7 +89,10 @@ fn only_a_certificate_for_the_original_hostname_receives_the_announce() {
             .expect("client")
             .with_resolver(Arc::new(Cache(false)))
             .with_proxy(endpoint);
-        client.tls = Some(Arc::new(config));
+        let fixture = Arc::new(config);
+        #[cfg(windows)]
+        client.proxy_tls.set(Ok(fixture.clone())).expect("fixture");
+        client.tls = Some(fixture);
         let mut request = sample(Https);
         request.proxy = Some(endpoint);
         let result = client.announce("https://tracker.invalid/announce", &request, &|| true);

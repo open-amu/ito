@@ -649,6 +649,7 @@ dependencies = [
  "getrandom 0.4.4",
  "ito-domain",
  "ito-ports",
+ "ito-wintrust-sys",
  "jni",
  "rcgen",
  "rustix",

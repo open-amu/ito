@@ -47,6 +47,8 @@ const MAX_TIMEOUT: Duration = Duration::from_secs(45);
 /// ```
 pub struct Client {
     tls: Option<Arc<rustls::ClientConfig>>,
+    #[cfg(windows)]
+    proxy_tls: std::sync::OnceLock<Result<Arc<rustls::ClientConfig>>>,
     timeout: Duration,
     resolver: Option<Arc<dyn Resolver>>,
     proxy: Option<ProxyEndpoint>,
@@ -65,6 +67,8 @@ impl Client {
         }
         Ok(Self {
             tls: None,
+            #[cfg(windows)]
+            proxy_tls: std::sync::OnceLock::new(),
             timeout,
             resolver: None,
             proxy: None,
@@ -82,6 +86,7 @@ impl Client {
     /// peer session. Direct requests, other proxies and UDP are rejected.
     /// Only the optional host cache resolves names. Forwarder failure ends
     /// the attempt without disclosing the original destination to system DNS.
+    /// Windows also confines HTTPS certificate retrieval to local caches.
     pub fn with_proxy(mut self, proxy: ProxyEndpoint) -> Self {
         self.proxy = Some(proxy);
         self
@@ -123,7 +128,7 @@ impl Client {
         let origin = Endpoint::parse(endpoint, request.protocol)?;
         deadline.remaining()?;
         let tls = match request.protocol {
-            TrackerProtocol::Https => Some(self.tls.clone().ok_or(TrackerError::Forbidden)?),
+            TrackerProtocol::Https => Some(self.https_config()?),
             TrackerProtocol::Http | TrackerProtocol::Udp => None,
         };
         let address = origin.resolve(self.resolver.as_deref())?;
