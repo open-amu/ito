@@ -137,6 +137,9 @@ def check(release: bool, sanitizer: str, *, mounted_data=False) -> None:
     audit_compilation(build, sanitizer, messages)
     run("cmake", "--build", str(build), "--target", "ito_lt_checks",
         "--parallel", os.environ["CARGO_BUILD_JOBS"])
+    if sys.platform == "win32":
+        import windows_build
+        windows_build.check_asio(build, probes=True)
     audit = [sys.executable, "-B", "tools/native/linkage.py"]
     if sanitizer:
         audit.extend(["--sanitizer", sanitizer])

@@ -101,6 +101,7 @@ class BuildBoundaryTests(unittest.TestCase):
 
     def test_native_build_tracks_both_compiler_selections_even_when_unset(self):
         result, _ = self.invoke(CARGO_FEATURE_NATIVE="1")
+        self.assertNotIn("asio_source.py", result.stdout)
         for name in ("CC", "CXX"):
             self.assertIn(f"cargo::rerun-if-env-changed={name}", result.stdout.splitlines())
 
@@ -142,6 +143,7 @@ class BuildBoundaryTests(unittest.TestCase):
             with self.subTest(sanitizer=sanitizer):
                 cache, args, lines = self.configure(ITO_LT_SANITIZER=sanitizer, **environment)
                 self.assertEqual(cache.parent, self.root / "out" / "cmake" / family)
+                self.assertIn("cargo::rerun-if-changed=../../tools/native/asio_source.py", lines)
                 self.assertCountEqual(
                     [arg for arg in args if arg.startswith(("-DPython3_", "-DCMAKE_MSVC_"))],
                     [f"-DPython3_EXECUTABLE:FILEPATH={self.python}",

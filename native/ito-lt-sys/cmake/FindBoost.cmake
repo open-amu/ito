@@ -12,5 +12,17 @@ if(NOT "boost_${Boost_MAJOR_VERSION}_${Boost_MINOR_VERSION}_${patch}" STREQUAL I
     message(FATAL_ERROR "Boost headers do not match sources.lock")
 endif()
 add_library(Boost::headers INTERFACE IMPORTED)
-set_property(TARGET Boost::headers PROPERTY INTERFACE_INCLUDE_DIRECTORIES "${ITO_BOOST_ROOT}")
+if(MSVC)
+    # Asio is header-only. Every consumer must share the socket factory,
+    # including both sides of a loopback test.
+    set(asio_guard "${CMAKE_CURRENT_LIST_DIR}/../../../tools/native/asio_source.py")
+    set_property(DIRECTORY APPEND PROPERTY CMAKE_CONFIGURE_DEPENDS
+        "${asio_guard}" "${ITO_BOOST_ROOT}/boost/asio/detail/impl/socket_ops.ipp"
+        "${ITO_BOOST_ROOT}/boost/asio/detail/impl/win_iocp_socket_service_base.ipp")
+    execute_process(COMMAND "${Python3_EXECUTABLE}" -B "${asio_guard}" "${CMAKE_BINARY_DIR}"
+                    COMMAND_ERROR_IS_FATAL ANY)
+    set_property(TARGET Boost::headers PROPERTY INTERFACE_INCLUDE_DIRECTORIES
+                 "${CMAKE_BINARY_DIR}/ito_asio_headers")
+endif()
+set_property(TARGET Boost::headers APPEND PROPERTY INTERFACE_INCLUDE_DIRECTORIES "${ITO_BOOST_ROOT}")
 set(Boost_FOUND TRUE)

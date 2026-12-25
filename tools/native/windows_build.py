@@ -6,7 +6,8 @@ import shutil
 import subprocess
 import sys
 
-from sources import BRIDGE, ROOT, require
+import asio_source
+from sources import BRIDGE, CACHE, ROOT, load, require
 
 
 HOST = "x86_64-pc-windows-msvc"
@@ -65,3 +66,39 @@ def check_includes(build: Path) -> None:
     headers = {(build / line.strip()).resolve() for line in lines[1:] if line.strip()}
     require((ROOT / BRIDGE / "include/ito_lt.h").resolve() in headers,
             "MSVC did not track the bridge header")
+
+
+def check_asio(build: Path, *, probes: bool = False) -> None:
+    """Check actual /showIncludes dependencies as well as the declared search order."""
+    boost = (CACHE / load()["boost"]["directory"]).resolve()
+    asio_source.verify_overlay(build, boost)
+    # The library is built before the tests. Cached test objects may still
+    # refer to an old overlay until the independent ito_lt_checks build.
+    if probes:
+        required = {"probe/CMakeFiles/probe_seed.dir/fixture/seed.cpp.obj",
+                    "tests/native/CMakeFiles/ito_lt_transport.dir/transport.cpp.obj"}
+    else:
+        required = {"CMakeFiles/ito_lt.dir/cpp/session/network.cpp.obj",
+                    "vendor/libtorrent/CMakeFiles/torrent-rasterbar.dir/__/__/ito_session_impl.cpp.obj"}
+    factory = build / asio_source.OVERLAY / asio_source.HEADER
+    header = boost / "boost/asio/detail/socket_ops.hpp"
+    iocp = boost / asio_source.IOCP
+    names = (factory.name, header.name, iocp.name)
+    report = subprocess.check_output(["ninja", "-C", str(build), "-t", "deps"], encoding="utf-8")
+    for section in report.strip().split("\n\n"):
+        record, _, lines = section.partition("\n")
+        target, _, status = record.partition(": #deps ")
+        # The optional playback benchmark is outside ito_lt_checks.
+        if target.startswith("probe/playback/") or target.startswith(("tests/", "probe/")) != probes:
+            continue
+        found = [(build / line.strip()).resolve() for line in lines.splitlines()
+                 if line.lower().endswith(names)]
+        if not found and target not in required:
+            continue
+        expected = [factory, header]
+        if target in required or iocp in found:
+            expected.append(iocp)
+        require(status.endswith("(VALID)") and sorted(found) == sorted(expected),
+                "missing, stale or shadowed Asio dependency")
+        required.discard(target)
+    require(not required, "missing MSVC Asio consumer")

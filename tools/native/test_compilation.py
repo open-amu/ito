@@ -122,7 +122,7 @@ class MsvcTests(unittest.TestCase):
             r'"C:\Program Files\MSVC\cl.exe" /nologo /TP -D_WIN32_WINNT=0x0A00 '
             r'/D WINVER=0x0A00 /DNOMINMAX -DBOOST_ALL_NO_LIB /DTORRENT_NO_DEPRECATE '
             r'-DTORRENT_DISABLE_MUTABLE_TORRENTS /DTORRENT_USE_I2P=0 /I generated '
-            r'/Ivendor\include /external:I"boost pin" /external:W0 '
+            r'/Ivendor\include /external:Iito_asio_headers /external:I"boost pin" /external:W0 '
             r'/EHsc /O2 /DNDEBUG -std:c++17 -MD /Z7 /W4 /WX /utf-8 /bigobj '
             r'/permissive- /Zc:__cplusplus /EHsc /Fo"objects dir\abi.cpp.obj" /c "cpp\abi.cpp"'
         )
@@ -207,6 +207,21 @@ class MsvcTests(unittest.TestCase):
             self.check(self.flags + " /Iother")
         with self.assertRaisesRegex(ValueError, "headers"):
             self.abi(self.flags + " -external:Iother")
+
+    def test_only_one_checked_asio_header_precedes_the_pinned_boost_tree(self):
+        overlay = "/external:Iito_asio_headers"
+        boost = '/external:I"boost pin"'
+        self.check(self.flags)
+        for altered in (self.flags.replace(overlay, ""), self.flags + " " + overlay,
+                        self.flags + " " + boost, self.flags.replace(overlay, "/Iother"),
+                        self.flags.replace(overlay + " " + boost, boost + " " + overlay)):
+            with self.subTest(command=altered), self.assertRaisesRegex(ValueError, "Boost"):
+                self.check(altered)
+        for name in ("BOOST_ASIO_DISABLE_IOCP", "BOOST_ASIO_SEPARATE_COMPILATION",
+                     "BOOST_ASIO_DYN_LINK", "BOOST_ASIO_DETAIL_SOCKET_OPS_IPP",
+                     "WSASocketW", "WSA_FLAG_NO_HANDLE_INHERIT"):
+            with self.subTest(define=name), self.assertRaisesRegex(ValueError, "Asio"):
+                self.check(self.flags + f" /D{name}=0")
 
     def test_only_one_recorded_source_and_one_output_inside_the_build_are_accepted(self):
         from msvc import output

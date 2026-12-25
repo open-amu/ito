@@ -84,8 +84,6 @@ def check_flags(command: str, boost: Path, sanitizer: str, *, cpp: bool,
                     "upstream private definition on an Ito target")
         required = REQUIRED - {"-fexceptions"}
         includes = msvc.includes(flags, windows_dir)
-        require(not any((path / "boost").exists() for path in includes if path != boost),
-                "shadowed pinned Boost headers")
     else:
         flags = shlex.split(command)
         require(("-Werror" in flags) == owned, "warnings-as-errors must be scoped to Ito targets")
@@ -114,6 +112,8 @@ def check_flags(command: str, boost: Path, sanitizer: str, *, cpp: bool,
         require(required.issubset(flags) and not FORBIDDEN.intersection(
             flag.split("=", 1)[0] for flag in flags), "unexpected libtorrent features")
         require(boost in includes, "missing pinned Boost include directory")
+    if windows_dir is not None:
+        msvc.check_asio(flags, includes, windows_dir, boost, cpp=cpp)
 
 
 def audit(build: Path, sanitizer: str, messages: list[dict]) -> None:
@@ -149,6 +149,7 @@ def audit(build: Path, sanitizer: str, messages: list[dict]) -> None:
     interfaces = set()
     for entry in commands:
         windows_dir = Path(entry["directory"]) if windows else None
+        require(not windows or windows_dir == build, "unexpected MSVC build directory")
         path = msvc.resolve(windows_dir, entry["file"]) if windows else Path(entry["file"]).resolve()
         require(path != peer_source.ORIGINAL, "unmarked peer disk reads")
         require(path not in (handshake_source.ORIGINAL, handshake_source.PEERS),
@@ -178,6 +179,7 @@ def audit(build: Path, sanitizer: str, messages: list[dict]) -> None:
         import coff
         import windows_build
         windows_build.check_includes(build)
+        windows_build.check_asio(build)
         imports = coff.bridge_imports(build / "lib/ito_lt.lib")
     else:
         imports = inspect("nm", "-u", "-C", str(build / "lib/libito_lt.a"))

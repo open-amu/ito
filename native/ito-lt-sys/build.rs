@@ -80,6 +80,9 @@ fn main() -> Result<(), Box<dyn Error>> {
     ] {
         println!("cargo::rerun-if-changed={input}");
     }
+    if msvc {
+        println!("cargo::rerun-if-changed=../../tools/native/asio_source.py");
+    }
     println!("cargo::rerun-if-env-changed=ITO_LT_SANITIZER");
     let sanitizer = env::var("ITO_LT_SANITIZER").unwrap_or_default();
     let runtime = match (target_os.as_str(), sanitizer.as_str()) {

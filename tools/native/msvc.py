@@ -3,6 +3,7 @@
 from pathlib import Path, PureWindowsPath
 import re
 
+import asio_source
 from sources import require
 
 
@@ -60,8 +61,21 @@ def resolve(directory: Path, name: str) -> Path:
 
 
 def includes(options: list[str], directory: Path) -> list[Path]:
-    return [resolve(directory, arg[len(prefix):]) for prefix in ("-I", "-external:I")
-            for arg in options if arg.startswith(prefix)]
+    return [resolve(directory, arg[len(prefix):]) for arg in options
+            for prefix in ("-I", "-external:I") if arg.startswith(prefix)]
+
+
+def check_asio(options: list[str], search: list[Path], build: Path, boost: Path, *, cpp: bool) -> None:
+    """Only the single checked socket implementation may precede pinned Boost."""
+    roots = [build / asio_source.OVERLAY, boost]
+    require((not cpp or [path for path in search if path in roots] == roots)
+            and not any((path / "boost").exists() for path in search if path not in roots),
+            "missing, shadowed or reordered Boost socket headers")
+    overrides = {"-DBOOST_ASIO_DISABLE_IOCP", "-DBOOST_ASIO_SEPARATE_COMPILATION",
+                 "-DBOOST_ASIO_DYN_LINK", "-DBOOST_ASIO_DETAIL_SOCKET_OPS_IPP",
+                 "-DWSASocketW", "-DWSA_FLAG_NO_HANDLE_INHERIT"}
+    require(not overrides.intersection(arg.split("=", 1)[0] for arg in options),
+            "overridden Asio socket implementation")
 
 
 def output(entry: dict, source: Path, build: Path) -> Path:
