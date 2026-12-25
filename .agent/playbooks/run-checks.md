@@ -30,6 +30,11 @@ local drive directory on each volume. The [test](../../adapters/ito-winfs-sys/sr
 creates a temporary subdirectory and removes it before reporting success. Require a separate
 `ITO_DIRECTORY_FLUSH_OK` receipt per file system. The default CI run cannot supply this evidence.
 
+For managed file cases use [windows-files](../../docs/platforms/windows.md#文件测试).
+Keep the local and elevated CI groups separate. Run each external check only against a
+dedicated fixture of the requested kind. Require one named receipt per test.
+Compilation and an empty filtered run cannot establish coverage.
+
 ## Native prerequisites
 
 CMake 3.20 or newer, Python 3.9 or newer, a C++17 compiler, and the Rust toolchain from

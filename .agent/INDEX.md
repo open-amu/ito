@@ -55,6 +55,7 @@ steps and evidence in English. `docs/` explains Ito to people in Chinese, starti
 |---|---|
 | What works, and under which conditions | [capabilities](evidence/capabilities.md) |
 | What is open on each platform | [platforms](evidence/platforms.md) |
+| Windows crash recovery and managed file contracts | [windows-contracts](evidence/windows-contracts.md) |
 | Windows adapter, multicast, port and child-process checks | [windows-network](evidence/windows-network.md) |
 | Windows proxy certificate checks and their limits | [windows-proxy-tls](evidence/windows-proxy-tls.md) |
 | Playback speed | [playback-latency](evidence/playback-latency.md) |

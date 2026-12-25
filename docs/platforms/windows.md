@@ -12,7 +12,7 @@
 
 普通用户可在本地 NTFS 上登记已有私有空目录，或用 `Root::create_and_register` 新建受保护的子目录。完整路径最长 259 个 UTF-16 代码单元。详见[文件归属](../design/file-ownership.md#登记目录)。
 
-[Windows 专用测试](../../tests/platform/windows.rs)独立核对命名流、封印和租约中的文件编号，也检查路径长度、共享冲突和锁的释放。ReFS 仍返回 `Unavailable`。
+[Windows 专用测试](../../tests/platform/windows.rs)独立核对命名流、封印和租约中的文件编号，也检查路径长度、共享冲突、继承权限、低完整性标签和锁的释放。ReFS 仍返回 `Unavailable`。
 
 ### SQLite
 
@@ -83,6 +83,21 @@ python -X utf8 -B tools/check.py windows-volume ReFS (Read-Host 'ReFS 目录的�
 ```
 
 只有命令成功退出并输出对应的 `ITO_DIRECTORY_FLUSH_OK NTFS` 或 `ITO_DIRECTORY_FLUSH_OK ReFS` 才算该项通过。管理员进程、卷类型不符或缺少回执都会失败。
+
+### 文件测试
+
+在普通用户的开发者终端执行 `python -X utf8 -B tools/check.py windows-files local`。需要本地 NTFS 临时目录、一个空闲盘符和设置[目录大小写敏感](https://learn.microsoft.com/zh-cn/windows/wsl/case-sensitivity)的能力。检查仅改变临时夹具的权限和标志，为临时目录建立 `subst` 别名，结束时按目标精确删除别名。
+
+文件测试使用发布版构建。以下命令共用前缀 `python -X utf8 -B tools/check.py windows-files`。每项都要成功退出，并为组内每条用例各输出一次 `ITO_WINDOWS_FILE_OK` 和完整测试名。缺少环境会失败。覆盖范围见[实测记录](../../.agent/evidence/windows-contracts.md)。
+
+| 参数 | 运行条件 |
+|---|---|
+| `admin` | 仅限提升权限的 GitHub Actions 运行器。临时目录须支持短名。分别验证文件、目录符号链接与确定的短名碰撞 |
+| `mount 目录` | 本地盘符下已挂载卷的文件夹，普通联接点不满足条件 |
+| `cloud 目录` | Cloud Files 已标记为占位符的目录，需要能读取重解析点本身的元数据 |
+| `network 盘符根路径` | 已连接的映射网络盘，路径要含盘符后的反斜杠 |
+
+后三项只查询指定夹具，不挂载卷、不注册同步服务、不建立共享。目录须用绝对路径，上级目录不能有重解析点。云占位检查不验证同步服务是否在线。
 
 ### 常见问题
 

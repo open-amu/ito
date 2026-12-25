@@ -35,6 +35,15 @@ The maintainer chose a common collision rule for new targets. Changing stored ke
 rejecting existing receipts would break replay. Keep the old key construction and check
 the full original request before returning a matched receipt.
 
+**Test evidence** (2026-12-25). Windows gives [forced exits](https://github.com/rust-lang/rust/blob/58cf8f9c35b355199727627d07ae34a4e2846d67/library/std/src/sys/process/windows.rs#L712)
+the same status as some application failures. Require the barrier, exit status and an
+intact response pipe ending without a normal frame. Only a proven kill permits the
+[bounded wait](../../tests/src/crash.rs) for asynchronous [lock release](https://learn.microsoft.com/en-us/windows/win32/api/fileapi/nf-fileapi-lockfileex).
+Keep immediate contention visible elsewhere. Let the [platform runner](../../tools/windows/contracts.py)
+distinguish ordinary-user checks, privileged CI fixtures and external storage.
+An ordinary directory can detect a broken fixture check, but cannot prove how a
+provider, remote device or mounted volume behaves.
+
 **SQLite** (2026-12-25). The Windows VFS ignores `SQLITE_OPEN_NOFOLLOW` and creates
 its own journals. Resolving a path first would hide junctions. Pin each component
 and [check the private parent](../../adapters/ito-sqlite/src/open/file/windows/directory.rs),

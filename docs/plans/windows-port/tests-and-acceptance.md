@@ -2,7 +2,7 @@
 
 本页规定测试怎样改写、持续集成增加哪些通道，以及最后在真机上验收什么。总体安排见[Windows 移植](../windows-port.md)。
 
-共享的[根目录契约](../../../tests/platform/roots.rs)、[跨进程占用测试](../../../tests/platform/survivor.rs)和 [Windows 文件测试](../../../tests/platform/windows.rs)已在本地 NTFS 上运行。真实云同步目录、卷挂载文件夹、网络盘、`subst` 盘符和管理员专用用例仍须单独验收。当前覆盖范围见[平台实测记录](../../../.agent/evidence/platforms.md)。
+测试工程已在 Windows 本地 NTFS 上通过核心和原生检查。[文件测试](../../platforms/windows.md#文件测试)分普通用户、管理员 CI 和外部夹具三组，逐项记录[实测结果](../../../.agent/evidence/windows-contracts.md)。
 
 ## 测试
 
@@ -26,10 +26,12 @@
   - 卷根、`subst` 与网络盘的拒绝；
   - 2^62 锁对标准库整区间锁的冲突。
 - **需要特权的用例**　
-  - 创建符号链接需要开发者模式或管理员权限，构造确定的短名碰撞要用需要特权的 `SetFileShortNameW`。这些用例只在 CI 的管理员环境运行。
+  - 目录和文件符号链接、通过 [SetFileShortNameW](https://learn.microsoft.com/en-us/windows/win32/api/winbase/nf-winbase-setfileshortnamew) 构造的确定短名碰撞均只在 CI 的管理员环境运行。
   - 平台脚本逐条要求成功回执，没有回执就不能勾选对应项，不允许静默跳过。
-  - 普通用户的真机上用联接点覆盖重解析点拒绝，并在留档中注明符号链接与短名用例由 CI 覆盖。
+  - 普通用户的真机上用联接点覆盖重解析点拒绝。管理员 CI 尚未产出回执时，符号链接与短名用例保留待验。
 - **Linux 专用的契约**　依赖 Linux 网络命名空间的模拟广域网契约仍只在 Linux 运行。
+
+[密钥轮换契约](../../../tests/faults/keychain.rs)在 macOS 使用独立钥匙串，在 Windows 使用临时私有目录和当前用户的 DPAPI。两者都检查插入前后强杀、凭据版本、来源回收和重放回执。
 
 ## CI
 

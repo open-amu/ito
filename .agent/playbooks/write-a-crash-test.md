@@ -22,10 +22,13 @@ modules. Only a new top-level target needs an entry in [Cargo.toml](../../tests/
 2. The child brings the system to the exact state, prints one marker line, flushes, and blocks
    reading stdin.
 3. The parent waits for the marker, then calls `kill_at_barrier` from
-   [crash.rs](../../tests/src/crash.rs). It asserts SIGKILL and keeps the pipe open until then, so the
-   child cannot unwind. Use `reap` for cleanup only.
+   [crash.rs](../../tests/src/crash.rs). Keep stdin open until the child dies. Check SIGKILL on Unix.
+   On Windows require exit code 1, drain stdout to EOF and reject any normal exit frame.
+   A broken reader cannot prove EOF. Use `reap` for cleanup only.
 4. The parent reopens the store as a new host and asserts the durable state first, then the
-   recovery, then that a second reopen gives the same answer.
+   recovery, then that a second reopen gives the same answer. Only after a confirmed kill
+   may Windows retry `Busy` until the deadline. Use `reopen_after_kill`,
+   `register_after_kill` or `drain_after_kill`. A live owner must still block immediately.
 
 [offline/creation.rs](../../tests/faults/offline/creation.rs) is a complete example with the real driver.
 

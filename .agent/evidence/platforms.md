@@ -78,9 +78,9 @@ creation, junctions, hard links and reopening a relocated root for drain.
 The local non-cloud directory probe returned `ERROR_INVALID_FUNCTION`.
 The [cloud check](../../adapters/ito-winfs-sys/src/open/cloud.rs) required
 a working platform, no reparse point and clear placeholder state in this case.
-Remote device flags, low integrity labels and cloud states were tested using
-controlled inputs. A real sync provider, mounted folder, mapped share, subst
-drive, privileged symbolic links and forced short names remain unverified.
+The [Windows contract checks](windows-contracts.md) distinguish observed ACL,
+integrity and drive alias results from simulated device and cloud states.
+They also list the privileged and external fixtures that still need evidence.
 ReFS remains disabled pending ordinary-user directory flush and stream tests.
 
 ## Windows SQLite

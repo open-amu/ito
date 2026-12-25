@@ -8,22 +8,23 @@
 
 ## Crash tests
 
-A test starts itself as a child, waits for a barrier line, kills it with SIGKILL, then
-continues as the surviving host. [crash.rs](../../tests/src/crash.rs) keeps the pipe open until the kill is
-confirmed, so the child cannot run cleanup. How to write one: [write-a-crash-test](../playbooks/write-a-crash-test.md).
+A supervisor waits for a barrier, kills the child and checks what survived.
+[crash.rs](../../tests/src/crash.rs) keeps stdin open until the kill is confirmed.
+Use the [crash test playbook](../playbooks/write-a-crash-test.md) for exit evidence and lock handoff.
 
 | Test target | Real driver | Covers |
 |---|---|---|
 | `restart`, `lost_reply`, `atomicity`, `managed`, `shutdown`, `selection_restart`, `network_restart` | no | Durable state after host death |
-| `libtorrent` (includes `faults/checkpoint`, `offline`, `lost_writer`, `keychain`, `network/physical`) | yes | Host and writer death |
-| `libtorrent_peer` (includes `faults/wan`) | yes | Transfers, isolated network |
+| `libtorrent` (includes `faults/checkpoint`, `offline`, `lost_writer`, `keychain`, `network/physical`) | yes | Host and writer death, key rotation with macOS Keychain or Windows DPAPI |
+| `libtorrent_peer` (includes `faults/wan`) | yes | Transfers, Linux-only network namespaces |
 
 ## Tools
 
 | Path | Purpose |
 |---|---|
-| [check.py](../../tools/check.py) | Dispatches default checks and `native`, `platform`, `network`, `baseline`, `windows-volume`. [check.sh](../../tools/check.sh) is the Unix wrapper |
+| [check.py](../../tools/check.py) | Dispatches default checks and `native`, `platform`, `network`, `baseline`, `windows-volume`, `windows-files`. [check.sh](../../tools/check.sh) is the Unix wrapper |
 | [volume.py](../../tools/windows/volume.py) | Requires one successful directory flush test and one matching ordinary-user receipt. [Negative tests](../../tools/windows/test_volume.py) run on both platforms |
+| [contracts.py](../../tools/windows/contracts.py) | Exact [Windows file cases](../../tests/platform/windows.rs) and [short-name collision](../../adapters/ito-winfs-sys/src/open/tests/short_name.rs). [Fixture checks](../../tools/windows/fixtures.py) run before issuing receipts. [Runner tests](../../tools/windows/test_contracts.py) cover negative controls |
 | [test_check.py](../../tools/test_check.py) | Entry, subprocess failures, arguments, MSVC selection and Unix workspace coverage |
 | [tools/style](../../tools/style) | Module headers, no `mod.rs`, file sizes, leftover ignored tests |
 | [tools/documents](../../tools/documents) | Links, anchors, indexes, stage numbers and page sizes of `docs/` and `.agent/` |
@@ -39,8 +40,8 @@ confirmed, so the child cannot run cleanup. How to write one: [write-a-crash-tes
 
 [ci.yml](../../.github/workflows/ci.yml) has one required result, `CI result`.
 Both core jobs must succeed on every run. The Windows job loads the x64 MSVC environment
-and checks the default members and non-native test workspace, including the ignored-test
-guard for both. Unix continues to run both workspaces.
+and checks the default members and non-native test workspace, including style self-tests and the
+ignored-test guard for both. Unix continues to run both workspaces.
 Check [gate.py](../../tools/native/gate.py) and [workflow tests](../../tools/native/test_workflow.py)
 when changing required jobs.
 [changes.py](../../tools/native/changes.py) skips native and platform jobs when a change cannot affect

@@ -45,7 +45,8 @@
 - [x] 完成 [libtorrent 桥的 MSVC 构建和构建核对](windows-port/native-and-network.md#原生桥)，见[本机验证记录](../../.agent/evidence/platforms.md#windows-native-bridge)。
 - [x] 完成[网络接口核对、多播接口限制、端口独占和套接字继承隔离](windows-port/native-and-network.md#驱动网络)。[本机验证](../../.agent/evidence/windows-network.md)与真机验收分别记录。
 - [x] 代理模式下的[证书检查](windows-port/native-and-network.md#代理与证书吊销)只用本机缓存。已完成[回环验证](../../.agent/evidence/windows-proxy-tls.md)，受控网关验收另列。
-- [ ] 测试工程在 Windows 上全部通过，补齐 Windows 专用测试。
+- [x] Windows 核心和原生测试工程通过，补齐[专用测试及逐项回执](windows-port/tests-and-acceptance.md#测试)。[本地记录](../../.agent/evidence/windows-contracts.md)单列已实测范围。
+- [ ] 取得管理员 CI 的目录和文件符号链接、短名碰撞回执。真实卷挂载文件夹、云同步占位目录和映射网络盘需各自的外部夹具。
 - [ ] 持续集成新增 Windows 原生通道。
 - [ ] 真机验收，加入参考设备并测量基线。
 
