@@ -68,11 +68,16 @@ def check_layout(executable, root, width, count):
             topics.add(topic)
         check(len(set(ports)) == count and len(topics) == 1)
         magnet = topics.pop()
-        for role in ("bare", "ceiling", "meter", "verify"):
+        for role in ("bare", "seed-candidate", "ceiling", "meter", "verify"):
             directory = root / role
             with participant(command, role, directory, magnet, "1", *ports) as peer:
                 label, _, connected = observe(peer)
                 check(label == "ready" and int(connected) == count)
+                if role == "seed-candidate":
+                    # The extra route only checks setup. Do not download another fixture.
+                    print("limits", file=peer.stdin, flush=True)
+                    check(observe(peer) == ["limits", str(512 << 20), str(1 << 30)])
+                    continue
                 print("sample", file=peer.stdin, flush=True)
                 check(observe(peer) == ["sample", "0", "0", "0", str(count)])
                 print("go\ncomplete", file=peer.stdin, flush=True)

@@ -40,7 +40,8 @@ def payload(directory, managed):
 
 def measure(*, native: Path, managed: Path, fixtures: Path, root: Path, mode: str,
             piece_bytes: int, peers: int, direction: str, cache: str, length: int, seconds: int,
-            checkpoint, prepare_cache, reap, pump: bool = True, source_ports=None, until=None) -> dict:
+            checkpoint, prepare_cache, reap, pump: bool = True, source_ports=None, until=None,
+            seed_limits=None) -> dict:
     """Use seconds including warmup. The caller owns admission, cache checks and wait4.
 
     checkpoint(pid, second) receives -1 before setup and -2 after retirement.
@@ -51,6 +52,9 @@ def measure(*, native: Path, managed: Path, fixtures: Path, root: Path, mode: st
     pressure = mode in ("pressure", "reuse")
     is_managed = mode == "managed" or pressure
     check((is_managed or mode in ("bare", "ceiling")) and peers in (1, 4))
+    if seed_limits is not None:
+        check(direction == "seed" and mode in ("managed", "bare")
+              and source_ports is None and until is None)
     if pressure:
         workload = (piece_bytes, peers, length, seconds)
         check(all(type(value) is int for value in workload)
@@ -68,6 +72,12 @@ def measure(*, native: Path, managed: Path, fixtures: Path, root: Path, mode: st
 
         def launch(name, role, program, kind, data, *ports):
             entry = mode if pressure and role == "candidate" else "window"
+            if seed_limits is not None and role == "candidate":
+                # Historical binaries must reject this route before accepting payload.
+                if is_managed:
+                    entry = "seed-window"
+                else:
+                    kind = ["seed-candidate"]
             command = [program, entry, *kind, str(piece_bytes), str(length),
                        str(data), str(seconds), *ports]
             return participant(work / name, command, role, seconds, checkpoint, reap)
@@ -95,11 +105,15 @@ def measure(*, native: Path, managed: Path, fixtures: Path, root: Path, mode: st
             peer.deadline = time.monotonic() + seconds + 60
             evidence = dict(plaintext_peers=peers, source_count=peers, length=length,
                             piece_bytes=piece_bytes, seed_passes=0)
-            if pressure:
+            if pressure or seed_limits is not None:
                 peer.send("limits")
                 download, upload = counters(peer.expect("limits"), 2)
-                check(download == upload == PRESSURE_LIMIT)
-                evidence["limit_bytes_s"] = download
+                if pressure:
+                    check(download == upload == PRESSURE_LIMIT)
+                    evidence["limit_bytes_s"] = download
+                else:
+                    check((download, upload) == seed_limits)
+                    evidence.update(download_limit_bytes_s=download, upload_limit_bytes_s=upload)
             timeline = Timeline(Snapshot(peer) if pressure else peer, checkpoint, is_managed)
             if direction == "download":
                 timeline.download(seconds, pump, until)

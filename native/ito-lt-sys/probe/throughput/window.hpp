@@ -8,7 +8,7 @@
 
 namespace throughput {
 namespace window {
-enum class Role { source, bare, ceiling, meter, verify };
+enum class Role { source, bare, seed_candidate, ceiling, meter, verify };
 struct Trial {
     Fixture fixture;
     Role role;
@@ -16,7 +16,12 @@ struct Trial {
     std::chrono::seconds timeout;
     bool source() const { return role == Role::source; }
     bool meter() const { return role == Role::ceiling || role == Role::meter; }
-    Limits caps() const { return role == Role::bare ? Limits{rate, rate} : Limits{0, 0}; }
+    bool candidate() const { return role == Role::bare || role == Role::seed_candidate; }
+    Limits caps() const
+    {
+        if (role == Role::seed_candidate) return {1024 * mib, rate};
+        return role == Role::bare ? Limits{rate, rate} : Limits{0, 0};
+    }
 };
 
 inline void ensure(bool ok)

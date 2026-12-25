@@ -15,22 +15,24 @@ const RATE: u32 = 512 * MIB;
 
 enum Mode {
     Standard,
+    Seed,
     Pressure,
     Reuse,
 }
 
 impl Mode {
-    fn rate(&self) -> u32 {
+    // Keep setup downloads identical when raising only the scored upload limit.
+    fn limits(&self) -> (u32, u32) {
         match self {
-            Self::Standard => RATE,
-            // Leave enough quota for immediate grants in the native limiter.
-            Self::Pressure | Self::Reuse => 1024 * MIB,
+            Self::Standard => (RATE, RATE),
+            Self::Seed => (RATE, 1024 * MIB),
+            Self::Pressure | Self::Reuse => (1024 * MIB, 1024 * MIB),
         }
     }
 
     fn diagnostic(&self) -> bool {
         match self {
-            Self::Standard => false,
+            Self::Standard | Self::Seed => false,
             Self::Pressure | Self::Reuse => true,
         }
     }
@@ -46,6 +48,9 @@ fn main() {
     }
     if first == "window" {
         return window::run(args, Mode::Standard);
+    }
+    if first == "seed-window" {
+        return window::run(args, Mode::Seed);
     }
     if first == "pressure" {
         return window::run(args, Mode::Pressure);

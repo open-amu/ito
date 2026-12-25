@@ -36,8 +36,8 @@ def verdict(short_a, long_a, short_b, long_b):
     return {"short": stable and gap <= 0.02 + 1e-12, "ratio_gap": gap}
 
 
-def limited(bare, ceiling):
-    return bare > 0.8 * min(ceiling, RATE_LIMIT)
+def limited(speed, ceiling, target=RATE_LIMIT):
+    return speed > 0.8 * min(ceiling, target)
 
 
 def rates(record):

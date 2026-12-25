@@ -39,6 +39,18 @@ class Group:
             return GIB
         return 64 * GIB
 
+    @property
+    def seed_limits(self):
+        """Only the formal seed window needs extra upload headroom during scoring."""
+        if self.bench == "throughput" and self.mode == "seed" and not self.smoke:
+            return RATE_LIMIT, GIB
+        return None
+
+    @property
+    def target_ceiling(self):
+        limits = self.seed_limits
+        return limits[1] if limits else RATE_LIMIT
+
     def source_probe(self):
         """The unthrottled sink can finish a short fixture before the first sample."""
         if self.bench != "throughput" or self.name == "calibration":

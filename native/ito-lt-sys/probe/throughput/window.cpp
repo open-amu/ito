@@ -100,7 +100,7 @@ void report(lt::session& session, lt::torrent_handle const& handle, Trial const&
     auto const verified = std::int64_t(status.num_pieces) * sample.width
         - (status.pieces[last] ? extra : 0);
     auto const accepted = trial.role == Role::ceiling ? status.total_payload_download : verified;
-    auto const pending = trial.role == Role::bare ? lag(handle, status) : 0;
+    auto const pending = trial.candidate() ? lag(handle, status) : 0;
     ensure(!complete || (verified == sample.bytes && status.total_payload_download >= verified));
     std::cout << "sample " << accepted << " " << status.total_payload_upload << " "
               << pending << " " << plaintext(handle, trial, false) << std::endl;
@@ -126,7 +126,10 @@ void drive(lt::session& session, lt::torrent_handle const& handle, Trial const& 
             continue;
         }
         ensure(!trial.source());
-        if (command == "go" && !running) {
+        if (command == "limits" && !running && trial.role == Role::seed_candidate) {
+            auto const limits = verify(session, handle, trial.caps(), true);
+            std::cout << "limits " << limits.download << " " << limits.upload << std::endl;
+        } else if (command == "go" && !running) {
             running = true;
             handle.unset_flags(lt::torrent_flags::upload_mode);
         } else if (command == "sample" || (command == "complete" && running)) {

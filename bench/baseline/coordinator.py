@@ -21,8 +21,8 @@ def _run(args, root, directory, host, builds, programs_, groups, commits, limit,
     metadata = {"format": 1, "device": host, "builds": builds, "development": not args.dedicated,
                 "commands": [plans.command(args, group, commits) for group in groups],
                 "writes": limit.record()}
-    summary = {"result": "running", "groups": {}}
-    fields = assessment.SUMMARY | {"groups"} | {group.name for group in groups}
+    summary = {"result": "running", "groups": {}, "b01_method": series.B01_METHOD}
+    fields = assessment.SUMMARY | {"groups", "b01_method"} | {group.name for group in groups}
     destination.write("summary.json", summary, fields)
     destination.write("manifest.json", metadata)
     try:
@@ -81,8 +81,9 @@ def execute(root, args):
     needs_purge = any(group.cache == "cold" for group in selected)
     host = preflight.machine(diagnostic=args.smoke and not needs_purge)
     with series.exclusive(base):
-        prior, calibration, highest = series.previous(base / "macos" / args.series, host,
-                                                      manifest.toolchain(root))
+        formal_b01 = any(group.bench == "throughput" and not group.smoke for group in selected)
+        prior, calibration, highest = series.previous(
+            base / "macos" / args.series, host, manifest.toolchain(root), formal_b01=formal_b01)
         peak = highest or budget.RATE_LIMIT
         groups, planned = plans.prepare(selected, calibration, peak,
                                         shutil.disk_usage(preflight.VOLUME).free, bool(args.compare))

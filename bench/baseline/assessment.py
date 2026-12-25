@@ -1,7 +1,6 @@
 """Separate within-build baselines from between-build regressions on the same rounds."""
 
 from bench.baseline import aggregates, calibration, stats
-from bench.baseline.budget import RATE_LIMIT
 
 COMPARISON = {"reference", "candidate", "ratio", "pairs", "paired_median", "interval",
               "low", "high", "coverage", "decision", "noisy", "median", "mad", "relative_mad"}
@@ -102,16 +101,23 @@ def assess(group, rows, ceiling=None):
             return {**summary, "decision": "diagnostic"}
     baseline = _baseline(group, paths)
     acceptance = _acceptance(group, rows, baseline)
+    limited = set()
     if group.bench == "throughput":
-        bare = summary["paths"]["bare"]["goodput"]
+        target = group.target_ceiling
         speeds = (speed for path in paths.values() for speed in path["goodput"] if speed is not None)
-        summary.update(source_ceiling=ceiling, target_ceiling=RATE_LIMIT, peak=max(speeds, default=0))
-        if bare["available"] and calibration.limited(bare["median"], ceiling):
+        summary.update(source_ceiling=ceiling, target_ceiling=target, peak=max(speeds, default=0))
+        for name, distribution in summary["paths"].items():
+            speed = distribution["goodput"]
+            if speed["available"] and calibration.limited(speed["median"], ceiling, target):
+                limited.add(name)
+        if limited.intersection(("bare", "managed")):
             acceptance = "source_limited"
     ratios = aggregates.regressions(paths, "window" if group.chunk else "managed")
     decision = acceptance
     if "reference" in paths:
         reference = _priority({item["decision"] for item in ratios.values()})
+        if limited.intersection(("managed", "reference")):
+            reference = "source_limited"
         summary["reference_decision"] = reference
         decision = _priority({acceptance, reference})
     return {**summary, "baseline": baseline, "baseline_decision": acceptance,
