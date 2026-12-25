@@ -131,6 +131,10 @@ pub(super) fn start(launch: &Launch<'_>, role: Role) -> (Trial<()>, Option<Actio
                 == group
         );
         assert_eq!(driver.pump(previous), Err(DriverError::Unauthorized));
+        assert!(matches!(
+            driver.transfer_waiter(previous),
+            Err(DriverError::Unauthorized)
+        ));
         assert_eq!(
             host.delivery(&driver)
                 .observe(CreateEvidence::Bound(previous)),

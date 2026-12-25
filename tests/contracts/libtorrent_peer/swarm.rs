@@ -172,6 +172,14 @@ pub(super) fn share_interior(trial: &Trial<()>) {
     receiver::request(trial, receiver::Request::Interior, PIECE as u64);
 }
 
+pub(super) fn reject_damaged_neighbor(trial: &Trial<()>) {
+    receiver::request(trial, receiver::Request::CorruptNeighbor, 0);
+}
+
+pub(super) fn reject_interior(trial: &Trial<()>) {
+    receiver::request(trial, receiver::Request::Blocked, 0);
+}
+
 pub(super) struct Peers {
     roster: Roster,
     remaining: Seed,

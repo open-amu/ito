@@ -118,7 +118,28 @@ pub(super) fn capture(launch: Launch<'_>, origin: Origin) {
         Ok(Some(saved))
     );
     reject_live_handoff(&trial, &launch);
+    let mut host = trial
+        .driver
+        .transfer_waiter(trial.binding)
+        .expect("live sender");
+    assert_eq!(host.wait(Duration::ZERO), Ok(false));
+    trial
+        .driver
+        .pump(trial.binding)
+        .expect("pre-kill inspection");
+    trial
+        .driver
+        .post_stats(trial.binding)
+        .expect("leave a pending hint");
+    assert!(matches!(
+        trial.driver.transfer_waiter(trial.binding),
+        Err(ito_libtorrent::DriverError::Pending)
+    ));
+    if !launch.drained {
+        super::playback::interrupt(&trial, &choice);
+    }
     barrier("saved");
+    drop(host);
     panic!("issuing host was not killed");
 }
 

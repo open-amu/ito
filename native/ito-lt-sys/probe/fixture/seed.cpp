@@ -35,7 +35,8 @@ try {
     if (argc == 4 && std::string_view(argv[2]) == "v1" && std::string_view(argv[3]) == "burst")
         return probe::burst(directory);
     probe::make_fixture(directory, argv[2]);
-    if (argc == 5) return probe::receive(directory, argv[3], std::stoi(argv[4]));
+    if (argc == 5)
+        return probe::receive(directory, argv[3], std::stoi(argv[4]), first_available, complementary);
 
     std::string_view const mode = argc == 4 ? argv[3] : "magnet";
     bool const secure = mode == "secure-a" || mode == "secure-b" || mode == "secure-full";
