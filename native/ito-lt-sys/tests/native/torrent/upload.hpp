@@ -7,6 +7,9 @@
 #include "fixture.hpp"
 #include "../../../cpp/session/offline.hpp"
 #include "../../../cpp/torrent/policy.hpp"
+#ifdef _WIN32
+#include "../../../cpp/torrent/loopback/port.hpp"
+#endif
 #include <libtorrent/alert_types.hpp>
 #include <libtorrent/disabled_disk_io.hpp>
 #include <libtorrent/session_stats.hpp>
@@ -27,7 +30,14 @@ inline lt::session_params settings(bool listener)
     params.settings.set_bool(sp::close_redundant_connections, false);
     params.settings.set_int(sp::alert_mask, lt::alert_category::incoming_request
                             | lt::alert_category::error | lt::alert_category::status);
-    if (listener) params.settings.set_str(sp::listen_interfaces, "127.0.0.1:0");
+    if (listener) {
+#ifdef _WIN32
+        auto const address = ito::native::torrent::loopback::listener(params.settings);
+        params.settings.set_str(sp::listen_interfaces, address);
+#else
+        params.settings.set_str(sp::listen_interfaces, "127.0.0.1:0");
+#endif
+    }
     // Deliberately allow a request even when the peer is still choked.
     else params.settings.set_int(sp::allowed_fast_set_size, 1);
     return params;

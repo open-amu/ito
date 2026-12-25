@@ -1,6 +1,7 @@
 // Samples use one piece-picker snapshot. Bare lag is the writing subset
 // of that snapshot observed in the immediately following queue read.
 #include "window.hpp"
+#include "../fixture/network.hpp"
 #include <libtorrent/alert_types.hpp>
 #include <libtorrent/magnet_uri.hpp>
 #include <algorithm>
@@ -34,6 +35,9 @@ lt::torrent_status inspect(lt::session& session, lt::torrent_handle const& handl
     std::vector<lt::alert*> alerts;
     session.pop_alerts(&alerts);
     for (auto const* event : alerts) {
+#ifdef _WIN32
+        probe::check_listener(event);
+#endif
         ensure(!lt::alert_cast<lt::alerts_dropped_alert>(event)
                && !lt::alert_cast<lt::hash_failed_alert>(event)
                && !lt::alert_cast<lt::file_error_alert>(event)

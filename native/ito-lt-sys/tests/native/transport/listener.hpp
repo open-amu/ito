@@ -4,6 +4,9 @@
 
 #include "../../../cpp/session/network.hpp"
 #include "../../../cpp/torrent/tracker/listener.hpp"
+#ifdef _WIN32
+#include "../../../cpp/torrent/loopback/port.hpp"
+#endif
 
 namespace contract::listener_test {
 using ito::native::torrent::tracker::Listener;
@@ -98,15 +101,24 @@ inline void run()
     uint16_t port = 0;
     for (int tries = 0; tries < 16; ++tries) {
         try {
+#ifdef _WIN32
+            auto const candidate = ito::native::torrent::loopback::paired_port();
+            tcp = lt::tcp::acceptor(io, {local, candidate});
+#else
             tcp = lt::tcp::acceptor(io, {local, 0});
             auto const candidate = tcp.local_endpoint().port();
+#endif
             udp = lt::udp::socket(io, {local, candidate});
             tcp6 = lt::tcp::acceptor(io, {v6, candidate});
             udp6 = lt::udp::socket(io, {v6, candidate});
             port = candidate;
             break;
         } catch (boost::system::system_error const& failure) {
+#ifdef _WIN32
+            if (!ito::native::torrent::loopback::port_busy(failure.code())) throw;
+#else
             if (failure.code() != boost::asio::error::address_in_use) throw;
+#endif
         }
     }
     require(port != 0, "no local test port");

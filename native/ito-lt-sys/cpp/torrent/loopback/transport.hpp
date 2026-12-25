@@ -5,6 +5,9 @@
 #include "../receive.hpp"
 #include "../send.hpp"
 #include "../../session/network.hpp"
+#ifdef _WIN32
+#include "port.hpp"
+#endif
 
 namespace ito::native::torrent::loopback {
 using sp = lt::settings_pack;
@@ -64,8 +67,12 @@ inline void activate(lt::session& backend, lt::port_filter const& ports, Mode mo
     auto filter = network::closed_filter();
     filter.add_rule(local, local, 0);
     backend.set_ip_filter(filter);
-    auto const listener = swarm ? "127.0.0.1:0" : "";
     sp route;
+#ifdef _WIN32
+    auto const listener = swarm ? loopback::listener(route) : "";
+#else
+    auto const listener = swarm ? "127.0.0.1:0" : "";
+#endif
     route.set_str(sp::listen_interfaces, listener);
     route.set_str(sp::outgoing_interfaces, "127.0.0.1");
     route.set_bool(sp::enable_incoming_tcp, swarm);
@@ -73,6 +80,12 @@ inline void activate(lt::session& backend, lt::port_filter const& ports, Mode mo
     backend.apply_settings(std::move(route));
     auto const port = backend.listen_port();
     auto const actual = backend.get_settings();
+#ifdef _WIN32
+    if (swarm && (listener != "127.0.0.1:" + std::to_string(port)
+                  || actual.get_int(sp::max_retry_port_bind)
+                  || actual.get_bool(sp::listen_system_port_fallback)))
+        throw std::runtime_error("loopback listener changed port");
+#endif
     if (!network::isolated(actual) || !limits(actual, mode)
         || actual.get_bool(sp::enable_incoming_tcp) != swarm
         || !actual.get_bool(sp::enable_outgoing_tcp)

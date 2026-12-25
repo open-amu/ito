@@ -51,7 +51,14 @@ inline void controlled_peers_cannot_expand_the_network()
     auto const filter = backend.get_ip_filter();
     verify(backend.is_listening() && backend.listen_port() && !backend.is_dht_running(),
            "swarm lacks loopback listener");
-    verify(policy.get_str(sp::listen_interfaces) == "127.0.0.1:0"
+#ifdef _WIN32
+    auto const listener = "127.0.0.1:" + std::to_string(backend.listen_port());
+    verify(policy.get_int(sp::max_retry_port_bind) == 0
+           && !policy.get_bool(sp::listen_system_port_fallback), "unexpected loopback fallback");
+#else
+    auto const listener = "127.0.0.1:0";
+#endif
+    verify(policy.get_str(sp::listen_interfaces) == listener
            && policy.get_str(sp::outgoing_interfaces) == "127.0.0.1"
            && policy.get_bool(sp::enable_incoming_tcp) && policy.get_bool(sp::enable_outgoing_tcp)
            && policy.get_bool(sp::allow_multiple_connections_per_ip)

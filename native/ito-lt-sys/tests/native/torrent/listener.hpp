@@ -3,6 +3,9 @@
 #pragma once
 
 #include "loopback.hpp"
+#ifdef _WIN32
+#include "../../../cpp/torrent/loopback/port.hpp"
+#endif
 
 namespace contract::torrent {
 inline void a_busy_udp_port_cannot_change_the_approved_tcp_listener()
@@ -15,7 +18,12 @@ inline void a_busy_udp_port_cannot_change_the_approved_tcp_listener()
     lt::error_code error;
     // Only fixture setup may choose a new port. The session gets one attempt.
     for (int i = 0; i < 16; ++i) {
+#ifdef _WIN32
+        auto const candidate = ito::native::torrent::loopback::paired_port();
+        lt::tcp::acceptor reserved(io, {local, candidate});
+#else
         lt::tcp::acceptor reserved(io, {local, 0});
+#endif
         occupied.bind({local, reserved.local_endpoint().port()}, error);
         if (!error) break;
     }

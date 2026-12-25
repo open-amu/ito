@@ -1,6 +1,8 @@
 // A listener becomes visible only after its exact advertised set has been checked.
 #pragma once
 
+#include "network.hpp"
+
 #include <libtorrent/add_torrent_params.hpp>
 #include <libtorrent/alert_types.hpp>
 #include <libtorrent/extensions/ut_metadata.hpp>
@@ -53,6 +55,9 @@ inline int ready_port(lt::session& session, lt::torrent_handle const& handle,
         std::vector<lt::alert*> alerts;
         session.pop_alerts(&alerts);
         for (auto const* alert : alerts) {
+#ifdef _WIN32
+            check_listener(alert);
+#endif
             if (auto const* listener = lt::alert_cast<lt::listen_succeeded_alert>(alert)) {
                 if (listener->address != lt::make_address("127.0.0.1"))
                     throw std::runtime_error("unexpected listen address");

@@ -5,6 +5,9 @@
 #include "receiver.hpp"
 #include "source.hpp"
 #include "../throughput/sample.hpp"
+#ifdef _WIN32
+#include "../../cpp/torrent/loopback/port.hpp"
+#endif
 
 #include <libtorrent/magnet_uri.hpp>
 #include <array>
@@ -36,6 +39,13 @@ inline int burst(std::filesystem::path const& directory)
     std::array<std::unique_ptr<lt::session>, sources> sessions;
     std::array<lt::torrent_handle, sources> handles;
     for (int i = 0; i < sources; ++i) {
+#ifdef _WIN32
+        // Never reuse the previous seed's explicit port pair.
+        if (i != 0) {
+            auto const listener = ito::native::torrent::loopback::listener(config.settings);
+            config.settings.set_str(sp::listen_interfaces, listener);
+        }
+#endif
         sessions[i] = std::make_unique<lt::session>(config);
         std::vector<lt::piece_index_t> offered;
         for (int j = 0; j < per_source; ++j) offered.emplace_back(i * per_source + j);
