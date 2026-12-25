@@ -5,6 +5,15 @@ use windows_sys::Win32::Storage::FileSystem::{
     FILE_NAME_OPENED, GetFinalPathNameByHandleW, GetVolumeInformationByHandleW, VOLUME_NAME_GUID,
 };
 
+/// Restrict production directory publication to local NTFS until other
+/// filesystems have their own flush evidence. Keep the borrowed handle
+/// pinned through publication. An error grants no permission to proceed.
+pub fn check_ntfs(directory: &File) -> io::Result<()> {
+    // SAFETY: The handle is retained through the synchronous queries.
+    crate::handles::check_kind(directory, true)?;
+    verify(directory, "NTFS")
+}
+
 pub(super) fn verify(directory: &File, expected: &str) -> io::Result<()> {
     require_local_volume(directory, &mut [0; 512])?;
     let mut name = [u16::MAX; 32];
@@ -75,7 +84,7 @@ fn require_local_volume(directory: &File, path: &mut [u16]) -> io::Result<()> {
 #[test]
 fn a_required_path_length_is_never_read_as_a_returned_path() -> io::Result<()> {
     let scratch = tempfile::tempdir()?;
-    let directory = super::open(scratch.path(), super::FLUSH_ACCESS)?;
+    let directory = super::tests::open(scratch.path(), super::tests::FLUSH_ACCESS)?;
     let error = require_local_volume(&directory, &mut [0; 1]).expect_err("short path buffer");
     assert_eq!(error.kind(), io::ErrorKind::InvalidData);
     require_local_volume(&directory, &mut [0; 512])

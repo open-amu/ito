@@ -10,6 +10,9 @@ use windows_sys::Win32::{
     Storage::FileSystem::{FILE_ATTRIBUTE_REPARSE_POINT, FlushFileBuffers},
 };
 
+mod volume;
+pub use volume::check_ntfs;
+
 /// Synchronously flush a pinned directory after creating an entry. Open it
 /// without following reparse points, with add-file, add-subdirectory and
 /// synchronize access. The caller retains the handle until completion.

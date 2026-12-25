@@ -12,11 +12,10 @@ use windows_sys::Win32::{
 };
 
 mod token;
-mod volume;
 
-const FLUSH_ACCESS: u32 = FILE_ADD_FILE | FILE_ADD_SUBDIRECTORY | SYNCHRONIZE;
+pub(super) const FLUSH_ACCESS: u32 = FILE_ADD_FILE | FILE_ADD_SUBDIRECTORY | SYNCHRONIZE;
 
-fn open(path: &Path, mask: u32) -> io::Result<File> {
+pub(super) fn open(path: &Path, mask: u32) -> io::Result<File> {
     File::options()
         .access_mode(mask)
         .share_mode(FILE_SHARE_READ | FILE_SHARE_WRITE)

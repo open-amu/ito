@@ -174,6 +174,8 @@ pub fn verify_exclusion(probe: &File) -> io::Result<()> {
 
 mod folder;
 pub use folder::local_app_data;
+mod name;
+pub use name::normalized_name;
 
 #[cfg(test)]
 mod tests;

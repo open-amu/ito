@@ -69,6 +69,20 @@ fn denied_and_inherit_only_entries_grant_no_current_access_but_inherited_writes_
 }
 
 #[test]
+fn library_children_cannot_inherit_foreign_write_access_from_a_private_directory() {
+    let inherited = descriptor("(A;;FA;;;SY)(A;OIIO;FW;;;WD)");
+    assert!(access::private(&inherited, USER));
+    assert!(!access::private_parent(&inherited, USER));
+    for grant in ["(A;OIIO;FA;;;CO)", "(A;CIIO;FW;;;WD)", "(A;OIIO;FR;;;WD)"] {
+        assert!(access::private_parent(&descriptor(grant), USER));
+    }
+    let ordinary = sample("O:S-1-5-21-42D:(A;;FA;;;SY)").expect("unprotected");
+    assert!(access::private(&ordinary, USER));
+    assert!(!access::protected(&ordinary, USER));
+    assert!(access::protected(&descriptor("(A;;FA;;;SY)"), USER));
+}
+
+#[test]
 fn an_unlabeled_or_medium_object_is_accepted_but_low_integrity_is_refused() {
     for suffix in ["", "S:(ML;;NW;;;ME)", "S:(ML;;NW;;;HI)"] {
         let policy = descriptor(&format!("(A;;FA;;;SY){suffix}"));

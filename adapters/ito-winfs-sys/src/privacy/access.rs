@@ -6,7 +6,7 @@ use windows_sys::Win32::{
     Foundation::{GENERIC_ALL, GENERIC_WRITE},
     Security::{
         ACCESS_ALLOWED_ACE, ACE_HEADER, ACL, ACL_REVISION, ACL_REVISION_DS, INHERIT_ONLY_ACE,
-        SE_DACL_PRESENT, SE_SACL_PRESENT, SE_SELF_RELATIVE,
+        OBJECT_INHERIT_ACE, SE_DACL_PRESENT, SE_DACL_PROTECTED, SE_SACL_PRESENT, SE_SELF_RELATIVE,
         SECURITY_DESCRIPTOR_RELATIVE as Descriptor, SECURITY_MANDATORY_LABEL_AUTHORITY,
         SECURITY_MAX_SID_SIZE,
     },
@@ -67,10 +67,19 @@ fn component(bytes: &[u8], offset: u32) -> Option<&[u8]> {
 }
 
 pub(super) fn private(bytes: &[u8], user: &[u8]) -> bool {
-    check(bytes, user).is_some()
+    check(bytes, user, false).is_some()
 }
 
-fn check(bytes: &[u8], user: &[u8]) -> Option<()> {
+pub(super) fn protected(bytes: &[u8], user: &[u8]) -> bool {
+    word(bytes, offset_of!(Descriptor, Control)).is_some_and(|flags| flags & SE_DACL_PROTECTED != 0)
+        && private(bytes, user)
+}
+
+pub(super) fn private_parent(bytes: &[u8], user: &[u8]) -> bool {
+    check(bytes, user, true).is_some()
+}
+
+fn check(bytes: &[u8], user: &[u8], inherited_files: bool) -> Option<()> {
     let control = word(bytes, offset_of!(Descriptor, Control))?;
     let required = SE_SELF_RELATIVE | SE_DACL_PRESENT;
     if u32::from(bytes[0]) != SECURITY_DESCRIPTOR_REVISION || control & required != required {
@@ -86,7 +95,13 @@ fn check(bytes: &[u8], user: &[u8]) -> Option<()> {
         |kind, flags, mask, trustee| match kind {
             ACCESS_DENIED_ACE_TYPE => true,
             ACCESS_ALLOWED_ACE_TYPE => {
-                flags & INHERIT_ONLY_ACE != 0
+                // SQLite creates WAL and shared memory files itself. An
+                // inherit-only grant can apply to them even when it grants
+                // no rights on the parent. CREATOR OWNER becomes their owner.
+                const CREATOR_OWNER: &[u8] = &[1, 1, 0, 0, 0, 0, 0, 3, 0, 0, 0, 0];
+                let inherited = flags & OBJECT_INHERIT_ACE != 0;
+                let only = flags & INHERIT_ONLY_ACE != 0;
+                only && (!inherited_files || !inherited || trustee == CREATOR_OWNER)
                     || mask & WRITE == 0
                     || trustee == user
                     || trustee == SYSTEM

@@ -23,11 +23,32 @@ use windows_sys::Win32::{
 /// permissions or closes the handle. A failure grants no access. Check a
 /// different location or retry after a transient query error.
 pub fn check_private(file: &File) -> io::Result<()> {
+    // SAFETY: Only a snapshot of the borrowed object is inspected.
+    verify(file, access::private)
+}
+
+/// Verify a newly reserved file has a private DACL protected against further
+/// inheritance. On failure abandon the reservation. The caller retains the file.
+pub fn check_protected(file: &File) -> io::Result<()> {
+    // SAFETY: The descriptor and its flags come from the same bounded query.
+    verify(file, access::protected)
+}
+
+/// Require a private directory whose inheritable file grants are safe for
+/// children created by a library. No permissions are modified. The owner
+/// keeps the directory pinned while opening any children.
+pub fn check_private_parent(directory: &File) -> io::Result<()> {
+    // SAFETY: Both checks borrow the same live directory synchronously.
+    crate::handles::check_kind(directory, true)?;
+    verify(directory, access::private_parent)
+}
+
+fn verify(file: &File, accepts: fn(&[u8], &[u8]) -> bool) -> io::Result<()> {
     // SAFETY: Both queries borrow live handles. The policy compares only
     // owned snapshots and never follows a pointer supplied by an ACE.
     let user = user::current()?;
     let descriptor = Descriptor::read(file, 256)?;
-    if !access::private(descriptor.bytes(), &user) {
+    if !accepts(descriptor.bytes(), &user) {
         return Err(io::Error::from_raw_os_error(ERROR_ACCESS_DENIED as i32));
     }
     Ok(())
