@@ -14,6 +14,14 @@ build-time patches come from [handshake_source.py](../../tools/native/handshake_
 [dht_source.py](../../tools/native/dht_source.py). Linux v2 leaf hashing calls back into Rust
 through [leaf.rs](../../native/ito-lt-sys/src/leaf.rs).
 
+On x64 Windows [BridgeOptions.cmake](../../native/ito-lt-sys/cmake/BridgeOptions.cmake)
+sets a single SDK level and DLL runtime before adding upstream. The discovery generator
+also removes two IPv6 protection overrides on Windows. The [UDP test](../../native/ito-lt-sys/tests/native/ipv6_protection.cpp)
+compares the socket to the system default. The disk peer selects [Windows handles](../../native/ito-lt-sys/probe/disk/windows.cpp)
+or [Unix descriptors](../../native/ito-lt-sys/probe/disk/posix.cpp) at build time.
+The [Windows loopback helper](../../native/ito-lt-sys/cpp/torrent/loopback/port.hpp)
+checks a TCP and UDP pair for each test listener. Keep public routes separate.
+
 ## Must not break
 
 - The ABI version (20 today) changes in `ito_lt.h` and [abi.rs](../../native/ito-lt-sys/src/abi.rs) together, with struct sizes checked on both sides. A mismatched build refuses to open.

@@ -47,3 +47,24 @@ uses a protected staging file in the same directory. Only the staging name can b
 cleaned up on failure. After a successful rename a failed flush leaves the copy
 for inspection. Close all connections before rollback. The schema and backup
 marker are unchanged. Earlier Windows builds cannot enforce these checks.
+
+**Native build** (2026-12-25). Use x64 MSVC with Ninja because the audit needs
+every compile command. Keep debug information in the objects and check that Ninja
+learned the ABI header dependency even with localized compiler output. MSVC emits
+no public function table in a linked executable. Match its linker map to the image
+and to the archives built by the current Cargo invocation. Only the address build
+includes the dynamic ASan runtime and the library for assertion backtraces.
+Reverting the branch and rebuilding in a fresh target directory needs no ABI or
+on-disk migration. Interface authorization and proxy policy remain separate checks.
+
+Keep Windows loopback contracts serial across cases. Each case retains its own
+parallel readers, transfers and process barriers. Parallel cases interfered with
+one another and could stall on teardown. The maintainer deferred socket inheritance
+to the network branch. Keep the pinned Boost input and its headers unchanged here.
+
+Windows can reserve different ranges for TCP and UDP. A kernel-selected TCP
+port may be unavailable to libtorrent's UDP companion. For a test-only loopback
+grant, [check a pair](../../native/ito-lt-sys/cpp/torrent/loopback/port.hpp)
+before starting the session. Close both temporary sockets and disable fallback.
+The port is available to other processes between the check and the final
+bind. A competing bind fails the session. Public listeners keep their own policy.

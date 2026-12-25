@@ -46,6 +46,15 @@ python3 -B tools/native/verify.py
 After that the native build works offline. It refuses changed sources, extra libtorrent copies
 and unexpected build flags.
 
+For Windows use an x64 VS developer shell with Ninja and the x64 AddressSanitizer
+component. Use the active Python for fetch and verification. Set `PYTHON3` to its
+absolute path when calling Cargo directly. The [Windows instructions](../../docs/platforms/windows.md#原生桥)
+cover both commands. Run `python -X utf8 -B tools/check.py native --release`, then
+repeat with `--sanitizer address`. Keep loopback tests serial on Windows because
+the peers need matching TCP and UDP ports. Keep the map beside each executable.
+If a seed reports 10013, compare both protocols' excluded ranges with its
+reported port. Leave system reservations intact.
+
 ## Common traps
 
 - Sanitizer builds and normal builds use separate directories. Do not mix their artifacts.

@@ -7,7 +7,7 @@ State: 2026-12-25. "Engine" means managed files, native bridge and driver togeth
 | macOS arm64 | Tested | Tested | Tested in a process test |
 | Linux arm64 | Tested in containers and a virtual machine | Tested | Secret Service, process test |
 | Linux x86-64 | Tested in CI | Tested in CI | Secret Service, process test |
-| Windows 11 x64 | Not built yet | Tested on one real machine | DPAPI, tested on one real machine |
+| Windows 11 x64 | Native build and local contracts, network acceptance pending | Tested on one real machine | DPAPI, tested on one real machine |
 | Android arm64 | Not accepted | Refusals tested on one phone, a trusted announce is not | Keystore, tested on one phone except reboot and backup |
 | iOS | Not accepted | Simulator only | Simulator only |
 
@@ -104,6 +104,33 @@ preserved a competing file and retained a readable backup when the final flush
 failed. These checks establish process recovery and successful system calls.
 They do not establish power-loss survival, ReFS support or macOS performance.
 
+## Windows native bridge
+
+On 2026-12-25, `e3a3f28`, the Windows 11 x64 build used Rust 1.99.1, MSVC 14.44,
+SDK 10.0.26100.0, Python 3.13, CMake 3.31 and Ninja 1.13. The pinned
+inputs are listed in [sources.lock](../../native/ito-lt-sys/sources.lock).
+The [peer contracts](../../tests/contracts/libtorrent_peer.rs) use local
+loopback. Only Linux includes its network namespace cases.
+
+| Local checks | Passed |
+|---|---|
+| Windows core and tools | 1,207 Rust tests, 108 native tool and 12 probe tests, native Clippy |
+| Windows `native --release` and `--release --sanitizer address` | Each ran 320 Rust and 19 CTest cases serially, checked 231 compile commands and traced 191 native objects for both workspaces |
+| Fedora x86-64 under WSL, ext4 | 1,178 Rust and 597 Python core tests. Native and ASan each ran 350 Rust and 18 CTest cases, checked 230 commands and traced 191 native objects |
+| macOS arm64 cross-check | Rust bridge and driver with native disabled. No macOS host test |
+
+An independent incremental build using the [Windows options](../../native/ito-lt-sys/cmake/BridgeOptions.cmake)
+with Chinese compiler output tracked a header-only edit, rebuilt the object
+and changed the executable's result. The bridge build tracked `ito_lt.h`.
+
+Parallel peer cases could stall. During a separate serial run, the seed
+reported error 10013 binding UDP to TCP-selected ports 50984 through 51009.
+Those ports fell inside a UDP exclusion. A controlled UDP conflict also
+produced 10048. Only the test loopback now preflights pairs. Separately,
+a Rust child inherited Boost.Asio TCP and UDP sockets. The remote endpoint
+observed closure after child exit. With inheritance cleared it observed
+closure while the child was still running. This remains a network task.
+
 ## Open before a feature may be enabled
 
 - **First listen prompt**, macOS and Linux firewalls: not observed with a signed release package.
@@ -114,7 +141,7 @@ They do not establish power-loss survival, ReFS support or macOS performance.
 - **Exit survey of the embedding app**, all platforms: recovery after both processes died needs one, see
   [exit-needs-independent-proof](../decisions/exit-needs-independent-proof.md).
 - **iOS key store**: behaviour while locked and after a forced restart needs a device.
-- **Windows engine**: the native bridge, driver and full platform acceptance remain open. See
+- **Windows engine**: network interfaces, multicast, port ownership, proxy certificates and full platform acceptance remain open. See
   [windows-scope](../decisions/windows-scope.md).
 
 Commands: `./tools/check.sh platform TARGET [--exercise]`. For Android, `--exercise` creates an emulator and

@@ -30,6 +30,8 @@ confirmed, so the child cannot run cleanup. How to write one: [write-a-crash-tes
 | [tools/architecture](../../tools/architecture) | Dependency edges |
 | [tools/migrations](../../tools/migrations) | Append-only migration digests |
 | [tools/native](../../tools/native) | Fetch, verify, build and audit the native inputs, isolated network runs |
+| [windows_build.py](../../tools/native/windows_build.py), [msvc.py](../../tools/native/msvc.py) | Developer shell, Cargo link inputs, Ninja dependencies and cl command lines |
+| [coff.py](../../tools/native/coff.py), [pe.py](../../tools/native/pe.py) | MSVC archive members and symbols, executable sections, DLL imports and linker map owners |
 | [tools/network](../../tools/network) | Platform TLS and key store archives, public smoke test |
 
 ## CI

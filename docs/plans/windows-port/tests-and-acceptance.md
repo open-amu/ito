@@ -11,7 +11,7 @@
   - `FileExt` 改为带偏移的读写；
   - 强杀断言：`Child::kill` 在 Windows 上以退出码 1 终止进程，断言退出码为 1，并确认子进程没有写下正常退出的标记；
   - 强杀后重启：按[锁](files-and-locks.md#锁)的规定，在截止时间内轮询锁的状态。
-  - 原生测试对端的 Python 运行器（`run.py`、`checkpoint.py`、`segments/session.py`、`tests/peer.py`）用 `fcntl.flock` 锁文件和目录，并断言 `-SIGKILL`。改为调用 `probe/` 下的可移植模块：
+  - 原生测试对端的 Python 运行器通过[共用模块](../../../native/ito-lt-sys/probe/supervisor.py)核对锁和退出状态。Unix 保持 `fcntl.flock` 和 `-SIGKILL`。Windows 使用[专用实现](../../../native/ito-lt-sys/probe/windows_io.py)。
     - Windows 上通过 `ctypes` 调用 `LockFileEx`，锁 2^62 处的单字节；
     - 原来锁目录的地方，改锁目录内的固定锁文件；
     - `Popen.kill` 在 Windows 上得到退出码 1，按 1 断言。

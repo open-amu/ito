@@ -12,7 +12,7 @@
     - 上游无条件链接的 `bcrypt`、`mswsock`、`ws2_32`、`iphlpapi`、`crypt32`（`debug` 关键字只作用于其后的 `dbghelp`）；
     - `advapi32`，libtorrent 在没有 OpenSSL 时用其中的 CryptoAPI 计算哈希。
   - 不链接 libstdc++ 或 libc++。
-- **Python 解释器**　构建脚本和三个补丁模块（Discovery、PeerRead、Handshake）以及 `probe/` 的 CMake 都写死了 `python3`。Windows 上这个名字可能命中应用商店的执行别名。规定：
+- **Python 解释器**　Windows 上的 `python3` 可能命中应用商店的执行别名。三个补丁模块（Discovery、PeerRead、Handshake）和测试对端都使用构建脚本指定的解释器。
   - `build.rs` 在 Windows 上要求环境变量 `PYTHON3` 是解释器的绝对路径，不按名字查找；
   - 以 `-DPython3_EXECUTABLE=` 传给 CMake；
   - CMake 一律调用 `${Python3_EXECUTABLE}`。
@@ -38,12 +38,15 @@
   - 用 `WSAPoll` 替代 `poll`。
 
   裸驱动与受管路径在各平台使用同一套存储语义。
+
+  Windows 的 TCP 临时端口可能落在 UDP 保留段。需要同号端口的[回环测试](../../../native/ito-lt-sys/cpp/torrent/loopback/port.hpp)先让系统分配 UDP 端口，再试绑同号 TCP。释放两个临时套接字后，会话只尝试指定端口，竞争失败时拒绝启动。公网监听仍使用授权端口。
 - **审计工具**　Windows 上使用随 MSVC 工具集分发的 `dumpbin`，版本随工具集固定：
   - `dumpbin /imports` 检查直接依赖，允许系统 DLL、UCRT 的 `api-ms-win-crt-*`、`VCRUNTIME140*.dll`、`MSVCP140.dll`；
-  - `dumpbin /symbols` 与 `lib /list` 核对静态函数归属和归档成员；
+  - `dumpbin /symbols` 与 `lib /list` 核对静态库符号和归档成员。逐个比对编译产物、两个静态库和 Rust 归档中的原生对象；
+  - 对最终程序核对链接映射表、映像时间戳、可执行节地址和函数来源。只为受管目录查询放行 `shell32.dll` 和 `combase.dll`；
   - `compilation.py` 同时解析 cl 的 `/D`、`/I` 写法。
 - **消毒器**　MSVC 的 AddressSanitizer 支持 x64，没有 UndefinedBehaviorSanitizer，UBSan 的取舍见[支持范围](../windows-port.md#目标)。Windows 的 ASan 通道：
-  - 使用 `/fsanitize=address` 与 `/MD`，链接 `clang_rt.asan_dynamic` 运行库；
+  - 使用 `/fsanitize=address` 与 `/MD`，链接 `clang_rt.asan_dynamic` 运行库和配套的运行库桩。发布配置开启上游断言后，回溯还要链接 `dbghelp`；
   - 运行原生检查与契约测试。
 - **调试信息与缓存**　设置 `CMAKE_MSVC_DEBUG_INFORMATION_FORMAT=Embedded`（`/Z7`）。ccache 不能缓存 `/Zi` 产生的 PDB。
 
@@ -54,7 +57,7 @@
   - **改法**：Windows 分支直接调用 `GetAdaptersAddresses`：
     - 找到状态为 Up、单播地址表含全部授权地址的那一个适配器；
     - 该适配器的 `IfIndex`，以及非 0 的 `Ipv6IfIndex`，都必须等于授权索引。
-  - **不升级 ABI**：微软文档不保证 `IfIndex` 与 `Ipv6IfIndex` 相等，不相等时直接判定未分配，C ABI 保持 16。
+  - **不升级 ABI**：微软文档不保证 `IfIndex` 与 `Ipv6IfIndex` 相等，不相等时直接判定未分配，沿用[当前 C ABI](../../../native/ito-lt-sys/include/ito_lt.h)。
   - **测试**：匹配逻辑抽成纯函数，用合成的适配器表做原生测试。
 - **多播接口限制**
   - **做法**：Windows 接收端开启 `IP_PKTINFO`，经 `WSAIoctl` 取得 `WSARecvMsg` 后读取，每个数据报都要求附带 `IN_PKTINFO`，且 `ipi_ifindex` 等于打开时由本机地址解析出的接口索引。
@@ -68,6 +71,7 @@
   - ctest 在 `aux::udp_socket` 上读回该选项；
   - 契约测试在会话监听期间以 `SO_REUSEADDR` 抢绑三个端口，必须全部失败；
   - 最终构建由[完整宿主验收第 5 项](tests-and-acceptance.md#完整宿主验收)实测。
+- **子进程继承**　实测 Boost.Asio 创建的套接字能被 Rust 启动的子进程继承，对端可能要等子进程退出才观察到连接关闭。核对端口生命周期时，验证子进程仍存活时父进程能否独立释放套接字。见[平台实测记录](../../../.agent/evidence/platforms.md)。
 - **测试**　报文的接口判断用合成 `IN_PKTINFO` 做单元测试。双网卡的实际丢弃效果在真机验证，见[验收](tests-and-acceptance.md#补充验收)。
 
 ## 代理与证书吊销

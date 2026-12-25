@@ -26,6 +26,21 @@
 
 普通用户在两个本地 NTFS 卷上分别新建文件和子目录，刷新父目录都成功了。这项检查只确认系统调用成功。掉电后目录项能否保留、ReFS 上能否刷新，均未验证。结果见[平台实测记录](../../.agent/evidence/platforms.md)。
 
+### 原生桥
+
+在 x64 Visual Studio 开发者终端中启用项目的 Python 环境，准备好 CMake、Ninja 和 MSVC 的 x64 AddressSanitizer 组件。首次构建需要联网获取锁定的依赖，之后两轮检查都离线运行。先后运行，避免多个回环测试同时占用端口。
+
+```powershell
+$env:PYTHON3 = python -c "import sys; print(sys.executable)"
+cargo fetch --locked
+cargo fetch --locked --manifest-path tests/Cargo.toml
+python -X utf8 -B tools/native/fetch.py
+python -X utf8 -B tools/check.py native --release
+python -X utf8 -B tools/check.py native --release --sanitizer address
+```
+
+检查会运行 ABI 布局示例，核对桥、libtorrent 和测试对端的编译参数、静态库成员、函数来源及 DLL 依赖。地址检查使用动态运行库。两轮[本机验证](../../.agent/evidence/platforms.md#windows-native-bridge)均已通过。
+
 ### 跟踪器与凭据
 
 2026-12-22，在一台 Windows 11 家庭版 25H2 x64 上，用普通用户、开着 Defender 实时保护，对两个提交（`633fc10` 和 `3c8a41c`）各跑了一遍。结果相同：
@@ -44,8 +59,8 @@
 
 ## 还不能做
 
-- libtorrent 桥尚不能在 Windows 上构建。
-- 因此下载、播放、做种、监听都不可用。
+- 网络接口授权、多播接收范围和端口独占尚未完成验收。回环测试通过的能力仍限测试使用。
+- 尚未开放下载、播放、做种和监听。
 
 ## 重新检查
 
@@ -68,6 +83,7 @@ python -X utf8 -B tools/check.py windows-volume ReFS (Read-Host 'ReFS 目录的�
 ### 常见问题
 
 - 链接时报机器类型冲突：终端是 x86 环境，要换成 x64。
+- 测试对端报告监听错误 `10013` 时，对照报错端口检查 TCP 和 UDP 各自的系统保留段。保留系统配置，记录错误码、端口和套接字类型。
 - 写入密钥前就报错：先看 Defender 保护历史有没有拦截临时文件，不要靠关闭防护来通过。
 - 连接已关闭的本机端口，约 2 秒后才会被拒绝，这是正常现象。
 - 路径过长或没有权限：把仓库放到短路径，避开同步盘和受控文件夹。
