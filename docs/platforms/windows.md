@@ -2,11 +2,15 @@
 
 本页说明 Ito 在 Windows 上的现状。核心规则、SQLite、跟踪器和凭据已有本机测试，**还不能下载**。
 
-**对应代码**　[ito-credentials/windows](../../adapters/ito-credentials/src/windows.rs)、[ito-tracker](../../adapters/ito-tracker/src/lib.rs)
+**对应代码**　[ito-credentials/windows](../../adapters/ito-credentials/src/windows.rs)、[ito-tracker](../../adapters/ito-tracker/src/lib.rs)、[ito-winfs-sys](../../adapters/ito-winfs-sys/src/directory.rs)
 
 ## 已经验证
 
-Windows 11 x64 上，`ito-domain`、`ito-ports`、`ito-engine`、`ito-runtime` 和 `ito-sqlite` 通过了 MSVC 编译、Clippy、测试与文档检查。持续集成的 `Core (Windows)` 对这五个包执行相同检查。完整测试工程依赖受管文件，仍在 Linux 和 macOS 上检查。
+Windows 11 x64 上，`ito-domain`、`ito-ports`、`ito-engine`、`ito-runtime`、`ito-sqlite` 和 `ito-winfs-sys` 通过了 MSVC 编译、Clippy、测试与文档检查。持续集成的 `Core (Windows)` 对这六个包执行相同检查。完整测试工程依赖受管文件，仍在 Linux 和 macOS 上检查。
+
+### 目录刷新
+
+普通用户在两个本地 NTFS 卷上分别新建文件和子目录，刷新父目录都成功了。这项检查只确认系统调用成功。掉电后目录项能否保留、ReFS 上能否刷新，均未验证。结果见[平台实测记录](../../.agent/evidence/platforms.md)。
 
 ### 跟踪器与凭据
 
@@ -38,6 +42,17 @@ Windows 11 x64 上，`ito-domain`、`ito-ports`、`ito-engine`、`ito-runtime` �
 python -X utf8 -B tools/check.py
 python -X utf8 -B tools/check.py platform x86_64-pc-windows-msvc --exercise
 ```
+
+单独检查目录刷新时，在对应卷上选一个已有、可写的本地目录。检查会在里面创建临时子目录，清理完成后才输出回执。两项可以分开运行。
+
+```powershell
+python -X utf8 -B tools/check.py windows-volume NTFS (Read-Host 'NTFS 目录的绝对路径')
+python -X utf8 -B tools/check.py windows-volume ReFS (Read-Host 'ReFS 目录的绝对路径')
+```
+
+只有命令成功退出并输出对应的 `ITO_DIRECTORY_FLUSH_OK NTFS` 或 `ITO_DIRECTORY_FLUSH_OK ReFS` 才算该项通过。管理员进程、卷类型不符或缺少回执都会失败。
+
+### 常见问题
 
 - 链接时报机器类型冲突：终端是 x86 环境，要换成 x64。
 - 写入密钥前就报错：先看 Defender 保护历史有没有拦截临时文件，不要靠关闭防护来通过。

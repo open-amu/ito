@@ -16,6 +16,16 @@ Windows 11 x64, 2026-12-25, `97ce34b`: `python -X utf8 -B tools/check.py` with R
 ignored-test check for domain, ports, engine, runtime and SQLite. This local result
 excludes managed files, Windows-specific SQLite file guarantees and the driver.
 
+Windows 11 x64, 2026-12-25, `bc092e4`: the same MSVC checks passed with `ito-winfs-sys`
+included (601 Rust tests). The separate release checks for tracker TLS and DPAPI passed.
+The [volume check](../../tools/windows/volume.py) returned one `ITO_DIRECTORY_FLUSH_OK NTFS`
+receipt on each of two local NTFS volumes.
+The [test](../../adapters/ito-winfs-sys/src/directory/tests.rs) checked process elevation
+and the file system on the directory handle. With add-file, add-subdirectory and synchronize
+access, both flushes succeeded, one after creating and syncing a file and one after creating
+a subdirectory. Requesting ReFS on NTFS failed without a receipt. No ReFS volume was available.
+These results cover syscall success only. Power loss and recovery remain untested.
+
 ## Open before a feature may be enabled
 
 - **First listen prompt**, macOS and Linux firewalls: not observed with a signed release package.
@@ -26,7 +36,8 @@ excludes managed files, Windows-specific SQLite file guarantees and the driver.
 - **Exit survey of the embedding app**, all platforms: recovery after both processes died needs one, see
   [exit-needs-independent-proof](../decisions/exit-needs-independent-proof.md).
 - **iOS key store**: behaviour while locked and after a forced restart needs a device.
-- **Windows engine**: scope in [windows-scope](../decisions/windows-scope.md).
+- **Windows engine**: the ordinary-user ReFS directory flush is still open. See
+  [windows-scope](../decisions/windows-scope.md).
 
 Commands: `./tools/check.sh platform TARGET [--exercise]`. For Android, `--exercise` creates an emulator and
 runs only on a hosted CI runner. Code:

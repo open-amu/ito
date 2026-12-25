@@ -9,8 +9,10 @@
   `OutOfRange`.
 - Any reparse point on the path is refused, including junctions, mounted folders and cloud folders.
 - Ito runs as a normal user and never changes permissions of existing user folders.
-- Windows system calls go into a new crate `ito-winfs-sys`. `ito-fs` is split first into a neutral part and
-  `os/unix.rs`, `os/windows.rs`, chosen with `cfg`.
+- Windows file system calls live in [ito-winfs-sys](../../adapters/ito-winfs-sys/src/lib.rs).
+  A managed file backend needs directory flush evidence from an ordinary user on each supported
+  file system. An elevated CI result cannot establish that a desktop process has the required access.
+  The planned `ito-fs` split uses a neutral part and `os/unix.rs`, `os/windows.rs` chosen with `cfg`.
 - With a proxy, certificate checks use only cached data.
 
 **Why.** The same contract tests must pass on every platform. A platform trait would only pretend that both can
