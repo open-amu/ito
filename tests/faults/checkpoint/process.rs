@@ -46,6 +46,8 @@ pub(super) enum Role {
     Capture(Origin),
     Interrupt(Cut),
     Restart,
+    Seed,
+    Reseed,
 }
 
 impl Role {
@@ -62,6 +64,8 @@ impl Role {
             Self::Interrupt(Cut::Submitted) => "submitted",
             Self::Interrupt(Cut::Verified) => "verified",
             Self::Restart => "restart",
+            Self::Seed => "seed",
+            Self::Reseed => "reseed",
         }
     }
 }
@@ -110,6 +114,8 @@ pub(super) fn worker() -> bool {
         Ok("submitted") => restart(launch, Some(Cut::Submitted)),
         Ok("verified") => restart(launch, Some(Cut::Verified)),
         Ok("restart") => restart(launch, None),
+        Ok("seed") => super::seeding::capture(&launch),
+        Ok("reseed") => super::seeding::restart(&launch),
         _ => panic!("unknown host role"),
     }
     true
