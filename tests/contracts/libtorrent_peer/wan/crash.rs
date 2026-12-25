@@ -19,6 +19,20 @@ impl Drop for Worker {
 }
 
 pub(super) fn kill_paused(profile: &Profile, task: TaskId) {
+    kill(profile, task, "paused", 0);
+}
+
+pub(super) fn kill(profile: &Profile, task: TaskId, scenario: &str, port: u16) {
+    kill_with(profile, task, scenario, port, |_| {});
+}
+
+pub(super) fn kill_with(
+    profile: &Profile,
+    task: TaskId,
+    scenario: &str,
+    port: u16,
+    synchronize: impl FnOnce(&mut Child),
+) {
     let barrier = tempfile::tempdir().expect("private synchronization");
     let marker = barrier.path().join("paused");
     let mut worker = Worker(
@@ -28,11 +42,14 @@ pub(super) fn kill_paused(profile: &Profile, task: TaskId) {
             .env("ITO_WAN_ROOT", profile._workspace.path())
             .env("ITO_WAN_DATABASE", profile.database.path())
             .env("ITO_WAN_TASK", task.get().to_string())
+            .env("ITO_ROUTE_SCENARIO", scenario)
+            .env("ITO_ROUTE_PORT", port.to_string())
             .stdin(Stdio::piped())
             .spawn()
             .expect("separate engine"),
     );
-    poll("managed pause before SIGKILL", || {
+    synchronize(&mut worker.0);
+    poll("physical evidence before SIGKILL", || {
         assert!(worker.0.try_wait().expect("worker status").is_none());
         marker.exists().then_some(())
     });
@@ -53,6 +70,11 @@ fn a_sealed_checkpoint_remains_live_until_the_supervisor_kills_the_worker() {
             .expect("task id"),
     )
     .expect("issued");
+    let scenario = env::var("ITO_ROUTE_SCENARIO").expect("requested scenario");
+    if scenario != "paused" {
+        assert!(env::var_os("ITO_WAN_NETEM").is_none());
+        cut::interrupt(&scenario, id, marker.into());
+    }
     let trial = profile::attach(&path("ITO_WAN_DATABASE"), &path("ITO_WAN_ROOT"), id);
     let grant = policy(&trial, true);
     assert_eq!(

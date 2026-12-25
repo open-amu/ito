@@ -30,7 +30,7 @@ LINKS = [b"ITO_LINK tcp=passed", b"..ITO_LINK utp=passed",
          b"test wan::local ... ITO_LINK discovery=passed"]
 CONTRACTS = [b"ITO_LINK dht_download=passed", b"ITO_LINK dht_ipv6=passed", b"ITO_LINK dht_nat=passed",
              b"ITO_LINK independent_pex=passed", b"ITO_LINK tracker_ipv6=passed",
-             b"ITO_LINK slow_handshake=passed",
+             b"ITO_LINK slow_handshake=passed", b"ITO_LINK network_switch=passed",
              b"ITO_LINK socks5=passed", b"ITO_LINK mapping_stop=passed",
              b"ITO_LINK mapping_renew=passed", b"ITO_LINK mapping_close=passed",
              b"ITO_LINK mapping_pause=passed", b"ITO_LINK mapping_flush=passed",

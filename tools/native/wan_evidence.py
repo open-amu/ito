@@ -24,7 +24,7 @@ LINE = re.compile(rb"(?:\.*|test [a-zA-Z0-9_:]+ \.\.\. )ITO_WAN phase=([a-z_]{1,
                   rb"bytes=([0-9]{1,20}) elapsed_us=([0-9]{1,20})")
 INBOUND = frozenset({"tcp", "utp", "discovery"})
 CONTRACTS = frozenset({"dht_download", "dht_ipv6", "dht_nat", "independent_pex", "tracker_ipv6",
-                       "slow_handshake", "socks5",
+                       "slow_handshake", "socks5", "network_switch",
                        "mapping_stop", "mapping_renew", "mapping_close",
                        "mapping_pause", "mapping_flush", "listener_backoff"})
 LINK = re.compile(rb"(?:\.*|test [a-zA-Z0-9_:]+ \.\.\. )ITO_LINK ([a-z0-9_]{1,24})=passed")
