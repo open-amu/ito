@@ -48,7 +48,7 @@ fn failure(error: Errno) -> StoreFailure {
         | Errno::PERM
         | Errno::XDEV => StoreFailure::Unauthorized,
         Errno::NAMETOOLONG => StoreFailure::OutOfRange,
-        Errno::NOSPC => StoreFailure::Full,
+        Errno::NOSPC | Errno::DQUOT => StoreFailure::Full,
         _ => StoreFailure::Unavailable,
     }
 }

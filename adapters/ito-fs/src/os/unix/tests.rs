@@ -1,6 +1,15 @@
-//! A future wider object identity cannot alias the same low Unix inode bits.
+//! Preserve Unix record widths and distinguish exhausted space from transient failures.
 
-use super::{INODE_BYTES, Object, StoreFailure, append_inode};
+use super::{Errno, INODE_BYTES, Object, StoreFailure, append_inode, failure};
+
+#[test]
+fn quota_and_volume_exhaustion_both_report_full() {
+    assert_eq!(failure(Errno::NOSPC), StoreFailure::Full);
+    assert_eq!(failure(Errno::DQUOT), StoreFailure::Full);
+    assert_eq!(failure(Errno::IO), StoreFailure::Unavailable);
+    assert_eq!(failure(Errno::ACCESS), StoreFailure::Unauthorized);
+    assert_eq!(failure(Errno::MFILE), StoreFailure::Busy);
+}
 
 #[test]
 fn unix_records_reject_wide_object_numbers_without_truncating_or_appending() {
