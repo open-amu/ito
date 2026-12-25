@@ -2,7 +2,7 @@
 //! latter grants an external create call, after exclusive pin acquisition.
 
 use super::{CommitPlan, Write};
-use crate::checkpoint::Checkpoint;
+use crate::checkpoint::{Checkpoint, ExitTarget, SessionExit};
 use ito_domain::{CreateAttempt, DomainError, Task};
 
 impl CommitPlan {
@@ -54,21 +54,46 @@ impl CommitPlan {
         ))
     }
 
+    /// Propose release only for this proof's target. The adapter still
+    /// checks history, custody and the exact unresolved inventory in SQL.
+    pub fn release_after_exit(task: &Task, exit: &SessionExit) -> Result<Self, DomainError> {
+        match exit.target() {
+            ExitTarget::Bound(_) => Self::release(task),
+            ExitTarget::Uncertain(attempt) => Ok(Self::update(
+                task,
+                task.release_after_exit(attempt)?,
+                Write::Release,
+            )),
+        }
+    }
+
     /// Grant only the last confirmed choice of the witnessed predecessor.
     /// The dedicated transaction verifies the same exit and both leases.
     pub fn restart_after_exit(
         task: &Task,
         checkpoint: &Checkpoint,
         attempt: CreateAttempt,
-        exit: &crate::checkpoint::SessionExit,
+        exit: &SessionExit,
     ) -> Result<Self, DomainError> {
-        if checkpoint.binding() != exit.binding()
-            || attempt.execution.session != exit.successor()
-            || task
-                .checkpoint_serial()
-                .is_none_or(|s| s.get() < checkpoint.serial().get())
-        {
+        if attempt.execution.session != exit.successor() {
             return Err(DomainError::StaleSample);
+        }
+        match exit.target() {
+            ExitTarget::Bound(binding) => {
+                if checkpoint.binding() != binding
+                    || task
+                        .checkpoint_serial()
+                        .is_none_or(|s| s.get() < checkpoint.serial().get())
+                {
+                    return Err(DomainError::StaleSample);
+                }
+            }
+            ExitTarget::Uncertain(old) => {
+                task.check_execution(old.execution)?;
+                if task.creation() != ito_domain::Creation::Uncertain(old.number) {
+                    return Err(DomainError::UnexpectedAttempt);
+                }
+            }
         }
         let next =
             task.restart_after_exit(checkpoint.binding(), checkpoint.selection().key(), attempt)?;

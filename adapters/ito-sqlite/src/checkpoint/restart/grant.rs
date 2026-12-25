@@ -31,9 +31,8 @@ pub(in crate::checkpoint) fn grant(
         if proof.successor() != attempt.execution.session {
             return Err(StoreError::InvalidPlan);
         }
-        let group = exit::previous(db, history, task, proof)?;
-        let sealed = group.load(db, history, task)?;
-        (group, sealed)
+        let (group, saved) = exit::sealed(db, history, task, proof)?;
+        (group, saved.ok_or(StoreError::StalePlan)?)
     } else if scope::awaiting_inheritance(task) {
         scope::waiting(db, history, task)?
     } else {

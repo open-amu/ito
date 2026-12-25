@@ -4,7 +4,7 @@ mod grant;
 pub(super) use grant::grant;
 
 use crate::{Result, StoreError, files, selection};
-use ito_domain::{BindingId, CheckpointSerial, Creation, ExecutionId, Task};
+use ito_domain::{BindingId, CheckpointSerial, ExecutionId, Task};
 use ito_ports::store::History;
 use rusqlite::{Connection, OptionalExtension};
 
@@ -72,8 +72,8 @@ pub(crate) fn handoff(
         "UPDATE bindings SET active=0 WHERE execution_id=?1 AND active=1",
         [old.get()],
     )?;
-    // A proven absent create must not retire another writer's binding.
-    if retired != usize::from(previous.creation() != Creation::Ready) {
+    // An unanswered or absent create must not retire a binding.
+    if retired != previous.writers().len() {
         return Err(StoreError::Corrupt);
     }
     one(db.execute(

@@ -102,12 +102,26 @@ pub(crate) fn task(db: &Connection, id: TaskId) -> Result<Option<Task>> {
         row.get("pause_requests")?,
         row.get("resume_requests")?,
     ))?;
+    let released = row.get::<_, bool>("released")?;
+    let witnessed = released && matches!(task.creation(), Creation::Uncertain(_));
     task = valid(task.rebuild_progress(
         row.get("verified_cycles")?,
         row.get("pause_changes")?,
         &super::pause::read(db, owner)?,
-        row.get("released")?,
+        released && !witnessed,
     ))?;
+    if witnessed {
+        let number = task.last_attempt().ok_or(StoreError::Corrupt)?;
+        if !db.prepare_cached(
+            "SELECT 1 FROM committed_create_exits WHERE execution_id=?1 AND attempt=?2 AND purpose='release'",
+        )?.exists([owner.id.get(), number.get()])? {
+            return Err(StoreError::Corrupt);
+        }
+        task = valid(task.release_after_exit(CreateAttempt {
+            execution: owner,
+            number,
+        }))?;
+    }
     task = crate::selection::rebuild(
         db,
         task,

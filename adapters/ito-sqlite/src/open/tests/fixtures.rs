@@ -198,3 +198,12 @@ pub(super) fn v11_unclean_profile(path: &Path) -> Result<Connection> {
     tx.commit()?;
     Ok(db)
 }
+
+pub(super) fn v12_uncertain_create(path: &Path) -> Result<Connection> {
+    let db = v11_unclean_profile(path)?;
+    let tx = db.unchecked_transaction()?;
+    tx.execute_batch(include_str!("../../../migrations/032_session_exits.sql"))?;
+    tx.execute_batch(include_str!("fixtures/v12_uncertain_create.sql"))?;
+    tx.commit()?;
+    Ok(db)
+}

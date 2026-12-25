@@ -1,15 +1,13 @@
 //! A replacement registration can speak only for itself. The host must
 //! independently fence the old process before obtaining an exit proof.
 
-use super::{Checkpoint, CheckpointDriver, CheckpointStore};
+use super::CheckpointDriver;
 use crate::{
-    files::{DrainLease, FileRoot, Manifest, Payload, PayloadLease, PayloadRoot, WriteLease},
     recovery::RecoverySurvey,
     session::DriverResolver,
-    store::{CommitPlan, History, StoreFailure},
+    store::{History, StoreFailure},
 };
-use alloc::vec::Vec;
-use ito_domain::{Binding, Creation, Download, ManifestId, Revision, Selection, Session, Task};
+use ito_domain::{Binding, CreateAttempt, Creation, Download, ManifestId, Revision, Session, Task};
 
 /// An exclusively reserved replacement. The host must keep it unused
 /// throughout survey, custody checks and commit.
@@ -24,13 +22,43 @@ pub trait SessionRegistration: CheckpointDriver {
     ) -> bool;
 }
 
+/// The exact lifetime or unanswered call covered by a session survey.
+/// Neither variant alone proves that the process has exited.
+#[derive(Clone, Copy, Debug, Eq, PartialEq)]
+pub enum ExitTarget {
+    /// One previously verified writer.
+    Bound(Binding),
+    /// No reply was recorded. The call may still have created a writer.
+    Uncertain(CreateAttempt),
+}
+
+impl ExitTarget {
+    fn current(task: &Task) -> Option<Self> {
+        if task.is_frozen() || task.is_released() {
+            return None;
+        }
+        let attempt = |number| CreateAttempt {
+            execution: task.execution(),
+            number,
+        };
+        match task.creation() {
+            Creation::Bound(number, id) => Some(Self::Bound(Binding {
+                attempt: attempt(number),
+                id,
+            })),
+            Creation::Uncertain(number) => Some(Self::Uncertain(attempt(number))),
+            _ => None,
+        }
+    }
+}
+
 /// Evidence for one revision and one replacement. This cannot authorize
 /// a dispatch, file access or a stop reply. The store checks physical
 /// custody and the exact task again before committing.
 ///
 /// ```
 /// use ito_ports::checkpoint::SessionExit;
-/// fn owner(exit: &SessionExit) -> ito_domain::Binding { exit.binding() }
+/// fn owner(exit: &SessionExit) -> ito_ports::checkpoint::ExitTarget { exit.target() }
 /// ```
 /// ```compile_fail
 /// use ito_ports::checkpoint::SessionExit;
@@ -39,7 +67,7 @@ pub trait SessionRegistration: CheckpointDriver {
 #[derive(Debug)]
 pub struct SessionExit {
     history: History,
-    binding: Binding,
+    target: ExitTarget,
     revision: Revision,
     successor: Session,
     download: Download,
@@ -57,17 +85,8 @@ impl SessionExit {
         survey: &dyn RecoverySurvey,
     ) -> Result<(Self, &'a R::Driver), StoreFailure> {
         let old = task.execution().session;
-        let binding = task
-            .writers()
-            .bindings()
-            .next()
-            .ok_or(StoreFailure::Unauthorized)?;
-        if task.is_released()
-            || task.is_frozen()
-            || task.writers().len() != 1
-            || binding.attempt.execution != task.execution()
-            || task.creation() != Creation::Bound(binding.attempt.number, binding.id)
-            || old.instance != successor.instance
+        let target = ExitTarget::current(task).ok_or(StoreFailure::Unauthorized)?;
+        if old.instance != successor.instance
             || old.epoch.get() >= successor.epoch.get()
             || drivers.resolve(old).is_some()
         {
@@ -84,7 +103,7 @@ impl SessionExit {
                     || owner.session == successor
                     || owner.task == task.execution().task
                     || owner.id == task.execution().id
-                    || writer.binding.id == binding.id
+                    || matches!(target, ExitTarget::Bound(binding) if writer.binding.id == binding.id)
                     || !inventory.sessions.contains(&owner.session)
                     || writer.output == task.download().output
             })
@@ -97,7 +116,7 @@ impl SessionExit {
         let manifest = task.latest_selection().map(|key| key.manifest_id);
         let proof = Self {
             history,
-            binding,
+            target,
             revision: task.revision(),
             successor,
             download: task.download(),
@@ -121,9 +140,9 @@ impl SessionExit {
         Ok(())
     }
 
-    /// The single retired lifetime, including its creation attempt.
-    pub fn binding(&self) -> Binding {
-        self.binding
+    /// The exact writer or creation attempt covered by this proof.
+    pub fn target(&self) -> ExitTarget {
+        self.target
     }
 
     /// The verified replacement registration, never an old control target.
@@ -135,54 +154,8 @@ impl SessionExit {
     pub fn matches(&self, history: History, task: &Task) -> bool {
         self.history == history
             && self.revision == task.revision()
-            && self.binding.attempt.execution == task.execution()
+            && ExitTarget::current(task) == Some(self.target)
             && self.download == task.download()
             && self.manifest == task.latest_selection().map(|key| key.manifest_id)
-            && task.creation() == Creation::Bound(self.binding.attempt.number, self.binding.id)
-            && !task.is_frozen()
-            && !task.is_released()
-            && task.writers().len() == 1
     }
-}
-
-/// Additional in-process settlement paths. Ordinary control, release and
-/// restart transactions must not accept an unconfirmed selection as proof.
-pub trait SessionExitStore: CheckpointStore {
-    /// Resolve only the previously confirmed files. Reserve the layout
-    /// before reading. Never use the abandoned proposal as a read grant.
-    fn exit_group(
-        &self,
-        history: History,
-        task: &Task,
-        exit: &SessionExit,
-    ) -> Result<(Selection, Manifest, Vec<Payload>), StoreFailure>;
-
-    /// Load the exact compatible seal after reserving picker space.
-    fn exit_checkpoint(
-        &self,
-        history: History,
-        task: &Task,
-        exit: &SessionExit,
-    ) -> Result<Option<Checkpoint>, StoreFailure>;
-
-    /// Under fresh pins, retire the old session and grant a new execution.
-    /// Reread the task after any uncertain commit. Never repeat a create.
-    fn restart_after_exit<F: PayloadRoot>(
-        &self,
-        history: History,
-        plan: CommitPlan,
-        exit: SessionExit,
-        lease: &WriteLease<F>,
-        pins: &PayloadLease<F>,
-    ) -> Result<(), StoreFailure>;
-
-    /// Retire an already removed, bound writer while holding the exclusive
-    /// drain. Release no other claim. Recheck the tombstone on uncertainty.
-    fn release_after_exit<F: FileRoot>(
-        &self,
-        history: History,
-        plan: CommitPlan,
-        exit: SessionExit,
-        lease: &DrainLease<F>,
-    ) -> Result<bool, StoreFailure>;
 }

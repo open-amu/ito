@@ -1,12 +1,9 @@
 //! A replacement must never assume its predecessor's progress. A second
 //! crash before a new checkpoint keeps the original source of candidates.
 
-use super::super::{Creation, Desired, Phase, Task, Writers, selection::Head};
+use super::super::{Creation, Desired, Task, Writers, selection::Head};
 use super::{SelectionStatus, State};
-use crate::{
-    Binding, CreateAttempt, DomainError, Download, ExecutionId, Generation, ManifestId, Revision,
-    SelectionKey,
-};
+use crate::{Binding, CreateAttempt, DomainError, SelectionKey};
 
 impl Task {
     /// Repeated grants must use the same earlier execution. The store
@@ -32,6 +29,31 @@ impl Task {
                 return Err(DomainError::NotReady);
             }
         }
+        self.check_inherited_source(binding, key)
+    }
+
+    /// Match the immutable predecessor of an unanswered replacement.
+    /// Storage must independently verify exit, the pinned group and serial.
+    pub fn check_create_exit_source(
+        &self,
+        binding: Binding,
+        key: SelectionKey,
+    ) -> Result<(), DomainError> {
+        if !self.rechecking()
+            || self.is_frozen()
+            || !matches!(self.creation(), Creation::Uncertain(_))
+            || !matches!(self.selection(), Some(SelectionStatus::Pending(_)))
+        {
+            return Err(DomainError::NotReady);
+        }
+        self.check_inherited_source(binding, key)
+    }
+
+    fn check_inherited_source(
+        &self,
+        binding: Binding,
+        key: SelectionKey,
+    ) -> Result<(), DomainError> {
         let source = binding.attempt.execution;
         let owner = self.execution();
         if self.checkpoint != State::Inherited(source.id)
@@ -77,6 +99,10 @@ impl Task {
         key: SelectionKey,
         attempt: CreateAttempt,
     ) -> Result<Self, DomainError> {
+        if matches!(self.creation(), Creation::Uncertain(_)) {
+            self.check_create_exit_source(binding, key)?;
+            return self.replace_writer(binding, key, attempt);
+        }
         let Some(SelectionStatus::Pending(pending)) = self.selection() else {
             return Err(DomainError::NotReady);
         };
@@ -140,35 +166,5 @@ impl Task {
                 number,
             },
         ))
-    }
-
-    /// Reconstruct the grant after checking its previous-generation link.
-    /// The new selection version is local to the new execution.
-    pub fn rebuild_restart(
-        download: Download,
-        attempt: CreateAttempt,
-        revision: Revision,
-        manifest_id: ManifestId,
-        source: ExecutionId,
-        intent: Desired,
-    ) -> Result<Self, DomainError> {
-        let owner = attempt.execution;
-        if owner.generation == Generation::FIRST
-            || source == owner.id
-            || revision.get() <= attempt.number.get()
-        {
-            return Err(DomainError::StaleExecution);
-        }
-        if intent == Desired::Removed {
-            return Err(DomainError::InvalidIntentHistory);
-        }
-        Ok(Self {
-            writers: Writers::new(owner).dispatch(attempt.number)?,
-            selection: Some(Head::restart(manifest_id)),
-            phase: Phase::Claimed(intent),
-            checkpoint: State::Inherited(source),
-            revision,
-            ..Self::new(owner.task, owner.id, owner.session, download)
-        })
     }
 }

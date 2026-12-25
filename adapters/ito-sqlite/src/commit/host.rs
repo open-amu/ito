@@ -1,7 +1,7 @@
 //! Narrow entry points for host transactions. No general observation
 //! endpoint may accept arbitrary plans carrying these effects.
 
-use ito_domain::{Binding, Task};
+use ito_domain::{Binding, Creation, Task};
 use ito_ports::files::Manifest;
 use ito_ports::store::{CommitPlan, SelectionRejection, WriteAuthority};
 use rusqlite::Connection;
@@ -100,7 +100,12 @@ pub(crate) fn release_with_files(
         None if files::managed(db, execution)? => return Ok(false),
         None => {}
     }
-    if !recovery::can_dispatch(db)? || !control::drained(db, task)? {
+    // An empty set of bindings would pass drained even when a create
+    // has no reply. Only the witnessed transaction may settle that plan.
+    if matches!(task.creation(), Creation::Uncertain(_))
+        || !recovery::can_dispatch(db)?
+        || !control::drained(db, task)?
+    {
         return Ok(false);
     }
     finish_release(db, write, task)
@@ -114,7 +119,10 @@ pub(crate) fn release_retired(db: &Connection, plan: &CommitPlan) -> Result<bool
     if !db
         .prepare_cached(
             "SELECT 1 FROM session_exits s JOIN bindings b USING(execution_id,binding_id)
-          WHERE s.execution_id=?1 AND s.purpose='release' AND b.active=0",
+          WHERE s.execution_id=?1 AND s.purpose='release' AND b.active=0
+          UNION ALL
+          SELECT 1 FROM create_exit_history
+          WHERE execution_id=?1 AND purpose='release' AND status='cancelled' AND claimed=0",
         )?
         .exists([task.execution().id.get()])?
     {

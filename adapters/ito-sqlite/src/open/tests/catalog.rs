@@ -80,6 +80,10 @@ fn historical_references_require_objects_from_their_own_version() -> Result<()> 
             fixtures::v11_unclean_profile(&root.join("v11"))?,
             "DROP TRIGGER guard_network_policy",
         ),
+        (
+            fixtures::v12_uncertain_create(&root.join("v12"))?,
+            "DROP TRIGGER guard_session_exit",
+        ),
     ] {
         let schema_version = schema::read_version(&db, false)?;
         schema::check_objects(&db, schema_version)?;

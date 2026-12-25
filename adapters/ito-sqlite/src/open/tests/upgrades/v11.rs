@@ -10,6 +10,7 @@ fn assert_no_exits(db: &Connection) -> Result<()> {
         CURRENT
     );
     assert!(!db.prepare("SELECT 1 FROM session_exits")?.exists([])?);
+    assert!(!db.prepare("SELECT 1 FROM create_exits")?.exists([])?);
     Ok(())
 }
 
@@ -19,7 +20,7 @@ fn new_and_upgraded_stores_reopen_without_inferred_session_exits() -> Result<()>
     let path = dir.path().join("fresh.db");
     assert_no_exits(&writer(&path, create_mode())?)?;
     assert_no_exits(&writer(&path, existing_mode())?)?;
-    for (version, fixture) in (1..=11).zip([
+    for (version, fixture) in (1..=12).zip([
         fixtures::v1_request_window,
         fixtures::v2_writer_history,
         fixtures::v3_pending_reservation,
@@ -31,6 +32,7 @@ fn new_and_upgraded_stores_reopen_without_inferred_session_exits() -> Result<()>
         fixtures::v9_completed,
         fixtures::v10_clean_profile,
         fixtures::v11_unclean_profile,
+        fixtures::v12_uncertain_create,
     ]) {
         let path = dir.path().join(format!("legacy-{version}"));
         let previous = fixture(&path)?;
@@ -104,6 +106,13 @@ fn reopening_requires_the_exit_table_and_its_history_guards() -> Result<()> {
         "DROP TRIGGER protect_session_exit_update",
         "DROP TRIGGER protect_session_exit_delete",
         "DROP TRIGGER guard_session_exit",
+        "DROP TABLE create_exits",
+        "DROP VIEW create_exit_history",
+        "DROP VIEW committed_create_exits",
+        "DROP TRIGGER preserve_create_exit",
+        "DROP TRIGGER protect_create_exit_update",
+        "DROP TRIGGER protect_create_exit_delete",
+        "DROP TRIGGER guard_create_exit",
     ] {
         let dir = tempfile::tempdir()?;
         let path = dir.path().join("profile.db");

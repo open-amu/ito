@@ -1,11 +1,13 @@
 //! Retain incomplete stop pages and unanswered priorities as history.
 //! Independent process evidence, never an invented reply, ends the lifetime.
 
-use super::{Group, scope};
+mod creation;
+
+use super::{Group, record::exact, scope};
 use crate::{Result, SqliteStore, StoreError, commit, control, files};
-use ito_domain::{Desired, Selection, SelectionStatus, Task};
+use ito_domain::{Binding, Desired, Selection, SelectionStatus, Task};
 use ito_ports::{
-    checkpoint::{Checkpoint, SessionExit, SessionExitStore},
+    checkpoint::{Checkpoint, ExitTarget, SessionExit, SessionExitStore},
     control::{ActionKind, Pending},
     files::{DrainLease, FileRoot, Manifest, Payload, PayloadLease, PayloadRoot, WriteLease},
     store::{CommitPlan, History, StoreFailure, Write},
@@ -17,27 +19,36 @@ fn check(
     history: History,
     task: &Task,
     exit: &SessionExit,
-) -> Result<Option<Pending>> {
+) -> Result<Option<(Binding, Option<Pending>)>> {
     scope::verify(db, history, task)?;
     if !exit.matches(history, task) {
         return Err(StoreError::StalePlan);
     }
-    let binding = exit.binding();
+    let binding = match exit.target() {
+        ExitTarget::Bound(binding) => binding,
+        ExitTarget::Uncertain(attempt) => {
+            creation::check(db, task, attempt)?;
+            return Ok(None);
+        }
+    };
     scope::active(db, binding)?;
     let pending = control::pending(db, history, binding)?;
     if matches!(pending, Some(Pending::Dispatching)) {
         return Err(StoreError::StalePlan);
     }
-    Ok(pending)
+    Ok(Some((binding, pending)))
 }
 
-pub(super) fn previous(
+fn previous(
     db: &Connection,
     history: History,
     task: &Task,
     exit: &SessionExit,
-) -> Result<Group> {
-    let pending = check(db, history, task, exit)?;
+) -> Result<(Group, Option<ito_domain::CheckpointSerial>)> {
+    let Some((binding, pending)) = check(db, history, task, exit)? else {
+        let (group, serial) = creation::source(db, task)?;
+        return Ok((group, Some(serial)));
+    };
     let Some(SelectionStatus::Pending(next)) = task.selection() else {
         return Err(StoreError::StalePlan);
     };
@@ -49,12 +60,26 @@ pub(super) fn previous(
         None => {}
         Some(Pending::Inspect { action, offset: 0 })
             if action.history == history
-                && action.binding == exit.binding()
+                && action.binding == binding
                 && action.legacy_stop_attempt.is_none()
                 && action.kind == ActionKind::Select(next) => {}
         Some(Pending::Inspect { .. } | Pending::Dispatching) => return Err(StoreError::StalePlan),
     }
-    scope::read(db, exit.binding(), key)
+    Ok((scope::read(db, binding, key)?, None))
+}
+
+pub(super) fn sealed(
+    db: &Connection,
+    history: History,
+    task: &Task,
+    exit: &SessionExit,
+) -> Result<(Group, Option<Checkpoint>)> {
+    let (group, serial) = previous(db, history, task, exit)?;
+    let saved = match serial {
+        Some(serial) => Some(exact(db, history, task.download(), &group, serial)?),
+        None => group.latest(db, history, task)?,
+    };
+    Ok((group, saved))
 }
 
 pub(super) fn record(
@@ -68,7 +93,12 @@ pub(super) fn record(
         Write::Release => "release",
         _ => return Err(StoreError::InvalidPlan),
     };
-    let binding = exit.binding();
+    let binding = match exit.target() {
+        ExitTarget::Bound(binding) => binding,
+        ExitTarget::Uncertain(attempt) => {
+            return creation::record(db, history, attempt, exit.successor(), purpose);
+        }
+    };
     db.execute(
         "INSERT INTO session_exits(execution_id,binding_id,issued_epoch,successor_epoch,purpose)
          VALUES(?1,?2,?3,?4,?5)",
@@ -94,14 +124,15 @@ fn release(
     if task.desired() != Desired::Removed || !matches!(plan.write(), Write::Release) {
         return Err(StoreError::InvalidPlan);
     }
-    check(db, history, task, exit)?;
+    let bound = check(db, history, task, exit)?;
     let execution = task.execution().id;
     files::check_held(db, execution, manifest)?;
     record(db, history, exit, plan)?;
-    if db.execute(
-        "UPDATE bindings SET active=0 WHERE execution_id=?1 AND binding_id=?2 AND active=1",
-        [execution.get(), exit.binding().id.get()],
-    )? != 1
+    if let Some((binding, _)) = bound
+        && db.execute(
+            "UPDATE bindings SET active=0 WHERE execution_id=?1 AND binding_id=?2 AND active=1",
+            [execution.get(), binding.id.get()],
+        )? != 1
     {
         return Err(StoreError::StalePlan);
     }
@@ -116,7 +147,7 @@ impl SessionExitStore for SqliteStore {
         exit: &SessionExit,
     ) -> std::result::Result<(Selection, Manifest, Vec<Payload>), StoreFailure> {
         self.read(|db| {
-            let group = previous(db, history, task, exit)?;
+            let (group, _) = previous(db, history, task, exit)?;
             Ok((group.choice, group.base, group.payloads))
         })
         .map_err(Into::into)
@@ -128,7 +159,7 @@ impl SessionExitStore for SqliteStore {
         task: &Task,
         exit: &SessionExit,
     ) -> std::result::Result<Option<Checkpoint>, StoreFailure> {
-        self.read(|db| previous(db, history, task, exit)?.latest(db, history, task))
+        self.read(|db| Ok(sealed(db, history, task, exit)?.1))
             .map_err(Into::into)
     }
 

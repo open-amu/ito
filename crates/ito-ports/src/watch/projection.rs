@@ -11,7 +11,7 @@ pub enum CreationStage {
     Ready,
     /// A call was committed and may still be in progress.
     Dispatching,
-    /// The outcome requires inventory.
+    /// The call is unresolved. A released tombstone needs no further inventory.
     Uncertain,
     /// A writer was verified.
     Bound,

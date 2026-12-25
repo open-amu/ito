@@ -151,3 +151,64 @@ fn neither_rebuild_nor_normal_release_can_skip_removal_or_restore_verification()
     assert!(released.is_released());
     assert_eq!(released.desired(), Desired::Removed);
 }
+
+#[test]
+fn an_exit_only_releases_the_exact_removed_unanswered_create_and_never_settles_its_result() {
+    let task = new_task();
+    let writer = binding(&task);
+    let attempt = writer.attempt;
+    let sent = task.dispatch(attempt).expect("send");
+    let lost = sent.mark_uncertain(attempt).expect("lost");
+    let removed = remove(&lost).expect("remove").0;
+    let held = removed.freeze_after_restore().expect("restore");
+    let bound = removed.bind(writer).expect("reply").0;
+    let absence = NonExecution {
+        attempt,
+        proof: NonExecutionProof::CompleteInventory,
+    };
+    let absent = removed.confirm_non_execution(absence).expect("absence");
+    let conflict = absent
+        .compare_create_outcome(attempt, CreateOutcome::Bound(writer.id))
+        .expect("contradiction")
+        .expect("writer")
+        .0;
+    let rejected = removed
+        .reject_create(crate::CreateRejection {
+            attempt,
+            reason: crate::RejectionCode::new(1).expect("reason"),
+        })
+        .expect("rejection");
+    for blocked in [
+        task,
+        remove(&sent).expect("removed").0,
+        lost,
+        held,
+        bound,
+        absent,
+        conflict,
+        rejected,
+    ] {
+        assert_eq!(blocked.release_after_exit(attempt), Err(NotReady));
+    }
+    let wrong = CreateAttempt {
+        number: Attempt::new(2).expect("other"),
+        ..attempt
+    };
+    assert_eq!(removed.release_after_exit(wrong), Err(NotReady));
+    assert_eq!(removed.release(), Err(NotReady));
+    assert_eq!(
+        removed.clone().rebuild_progress(0, 0, &[], true),
+        Err(NotReady)
+    );
+    let closed = removed.release_after_exit(attempt).expect("exclusive exit");
+    assert!(closed.is_released() && closed.writers().is_empty());
+    assert_eq!(closed.creation(), Creation::Uncertain(attempt.number));
+    assert_eq!(closed.revision().get(), removed.revision().get() + 1);
+    assert_eq!(closed.control_version(), removed.control_version());
+    assert_eq!(closed.bind(writer), Err(UnexpectedAttempt));
+    assert_eq!(
+        closed.confirm_non_execution(absence),
+        Err(UnexpectedAttempt)
+    );
+    assert_eq!(closed.release_after_exit(attempt), Err(NotReady));
+}
