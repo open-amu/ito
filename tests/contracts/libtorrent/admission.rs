@@ -9,7 +9,7 @@ use ito_ports::{
     store::StoreFailure,
 };
 
-fn metadata(count: usize) -> Vec<u8> {
+pub(super) fn metadata(count: usize) -> Vec<u8> {
     let mut bytes = b"d4:infod5:filesl".to_vec();
     for index in 0..count {
         let name = index.to_string();

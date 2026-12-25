@@ -4,9 +4,10 @@
 use super::*;
 use ito_domain::TaskId;
 use ito_ports::{
+    acceptance::{Authorization, PrincipalId, Scope},
     checkpoint::CheckpointStore,
     control::{Child, Report},
-    files::{FileRoot, MAX_TARGETS, PayloadRoot},
+    files::{FileRoot, MAX_SLOTS, MAX_TARGETS, PayloadRoot},
     store::StoreFailure,
 };
 use std::{
@@ -22,15 +23,6 @@ use std::{
 const DATABASE: &str = "ITO_STOP_PAGE_DB";
 const TEST: &str = "stop::interrupted::a_killed_page_consumer_resumes_at_the_last_unseen_handle";
 
-fn metadata() -> Vec<u8> {
-    let mut bytes = String::from("d4:infod5:filesl");
-    for rank in 0..=MAX_TARGETS {
-        bytes.push_str(&format!("d6:lengthi1e4:pathl4:f{rank:03}ee"));
-    }
-    bytes.push_str("e4:name4:test12:piece lengthi16384e6:pieces20:01234567890123456789ee");
-    bytes.into_bytes()
-}
-
 // Send just one terminal row. The driver has verified every fact in this
 // row, and the consumer independently obtains the expected action and slot.
 fn consume(path: &Path) {
@@ -42,7 +34,14 @@ fn consume(path: &Path) {
             .expect("integer")
     };
     let task_id = TaskId::new(read("ITO_STOP_TASK")).expect("task");
-    let task = host.snapshot(host.client(1).scope, task_id);
+    // Issuing a new grant here would revoke the request we need to replay.
+    let scope = Scope {
+        profile: host.history.profile,
+        epoch: host.history.epoch,
+        principal: PrincipalId::new(1).expect("owner"),
+        authorization: Authorization::new(read("ITO_STOP_AUTH")).expect("grant"),
+    };
+    let task = host.snapshot(scope, task_id);
     let binding = task.writers().bindings().next().expect("writer");
     let view = host
         .store
@@ -75,7 +74,7 @@ fn consume(path: &Path) {
     panic!("host should be killed at the barrier");
 }
 
-fn kill_consumer(database: &Path, report: Report) {
+fn kill_consumer(database: &Path, report: Report, grant: Authorization) {
     let Outcome::Stopping {
         children,
         offset,
@@ -92,6 +91,7 @@ fn kill_consumer(database: &Path, report: Report) {
     let mut child = Command::new(env::current_exe().expect("test executable"))
         .args(["--exact", TEST, "--nocapture"])
         .env(DATABASE, database)
+        .env("ITO_STOP_AUTH", grant.get().to_string())
         .env(
             "ITO_STOP_TASK",
             report
@@ -136,19 +136,31 @@ fn a_killed_page_consumer_resumes_at_the_last_unseen_handle() {
     if let Some(path) = env::var_os(DATABASE) {
         return consume(Path::new(&path));
     }
-    let mut trial = Trial::new(metadata(), 64);
-    let files = (1..=MAX_TARGETS as u64 + 1).map(file).collect::<Vec<_>>();
+    let mut trial = Trial::new(admission::metadata(MAX_SLOTS), 64);
+    assert_eq!(trial.manifest.slot_count(), MAX_SLOTS);
+    let mut files = (1..=MAX_TARGETS as u64).map(file).collect::<Vec<_>>();
+    files.push(file(MAX_SLOTS as u64));
     assert_eq!(
         SelectionInput::new(trial.binding, trial.choose(&files)),
         Err(StoreFailure::OutOfRange)
     );
-    let task = trial.confirm(&files[..MAX_TARGETS]);
+    let request = trial.request(2);
+    let task = trial.confirm(&files[1..]);
+    let receipt = trial
+        .host
+        .service
+        .receipt(request.scope, request.command.id())
+        .expect("query")
+        .expect("selection receipt");
     let task_id = task.execution().task;
-    let (_, group, payloads) = trial
+    let (choice, group, payloads) = trial
         .host
         .store
         .group(trial.host.history, &task)
         .expect("files");
+    assert_eq!(choice.files(), &files[1..]);
+    assert_eq!(payloads.len(), MAX_TARGETS);
+    let input = SelectionInput::new(trial.binding, choice).expect("full selection");
     let last_pin = trial
         .root
         .pin_payloads(&group, &payloads[..1])
@@ -201,9 +213,21 @@ fn a_killed_page_consumer_resumes_at_the_last_unseen_handle() {
     let page = trial.driver.inspect_control(action, second);
     trial.host.close();
     // Keep the file owner alive while the next page consumer exits.
-    kill_consumer(&trial.db.path(), page.clone());
+    kill_consumer(&trial.db.path(), page.clone(), request.scope.authorization);
     trial.host = trial.db.reopen();
+    // Replaying the exact request reconstructs the layout, members and held
+    // claims without granting another selection or advancing the stop cursor.
+    let before = trial.db.totals();
+    assert_eq!(
+        trial.host.files(&trial.root).select(request, input.clone()),
+        Ok(receipt)
+    );
     trial.client = trial.host.client(1);
+    assert_eq!(
+        trial.host.files(&trial.root).select(request, input),
+        Err(StoreFailure::Unauthorized.into())
+    );
+    assert_eq!(trial.db.totals(), before);
     let view = trial
         .host
         .store
