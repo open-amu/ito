@@ -1,6 +1,9 @@
 //! The test supervisor owns both pipes and all temporary data. A child
 //! cannot leave a live torrent, held database lock or blocked reader behind.
 
+#[path = "closing.rs"]
+mod closing;
+
 use super::{Format, Source, capture::capture, poll, restart::restart};
 use ito_domain::TaskId;
 use std::{
@@ -48,9 +51,17 @@ pub(super) enum Role {
     Restart,
     Seed,
     Reseed,
+    Closing,
 }
 
 impl Role {
+    pub(super) fn client(self, host: &ito_contracts::Host) -> ito_contracts::Client {
+        if matches!(self, Self::Closing) {
+            return closing::client(host);
+        }
+        host.client(1)
+    }
+
     fn argument(self) -> &'static str {
         match self {
             Self::Capture(Origin::Pause) => "capture",
@@ -66,6 +77,7 @@ impl Role {
             Self::Restart => "restart",
             Self::Seed => "seed",
             Self::Reseed => "reseed",
+            Self::Closing => "closing",
         }
     }
 }
@@ -116,6 +128,7 @@ pub(super) fn worker() -> bool {
         Ok("restart") => restart(launch, None),
         Ok("seed") => super::seeding::capture(&launch),
         Ok("reseed") => super::seeding::restart(&launch),
+        Ok("closing") => closing::capture(&launch),
         _ => panic!("unknown host role"),
     }
     true
@@ -139,7 +152,13 @@ pub(super) struct Worker {
 
 impl Launch<'_> {
     pub(super) fn spawn(&self, role: Role) -> Worker {
-        let mut child = Command::new(env::current_exe().expect("peer test executable"))
+        self.spawn_with(role, |_| {})
+    }
+
+    fn spawn_with(&self, role: Role, configure: impl FnOnce(&mut Command)) -> Worker {
+        let mut cmd = Command::new(env::current_exe().expect("peer test executable"));
+        configure(&mut cmd);
+        let mut child = cmd
             .current_dir(self.directory)
             .args(["--exact", TEST, "--nocapture"])
             .env(DATABASE, self.database)
