@@ -6,6 +6,7 @@
 #include "peer_transport.hpp"
 #include "policy.hpp"
 #include "preload.hpp"
+#include "startup.hpp"
 #include "tracker/handshake.hpp"
 
 namespace ito::native::torrent {
@@ -68,6 +69,8 @@ public:
         lt::error_code error;
         handle_ = backend.add_torrent(params, error);
         if (error || !loaded()) return ITO_LT_FAILED;
+        if (network.swarm())
+            StartupQuota::swarm(backend, handle_, params.download_limit, params.upload_limit);
         network.connect(handle_);
         return ITO_LT_OK;
     }

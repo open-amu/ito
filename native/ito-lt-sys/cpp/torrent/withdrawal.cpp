@@ -14,7 +14,7 @@ void Transport::withdraw(lt::session& backend) noexcept
     proxy_port_ = 0;
     try {
         initialize(backend);
-        if (!listening) return;
+        if (!listening) return quota_.configure(backend, {}, {});
         // A socket accepted before the listener closed may still be
         // waiting for its handshake, with no torrent to disconnect it.
         std::packaged_task<void()> close([session = backend.native_handle()] {
@@ -26,6 +26,7 @@ void Transport::withdraw(lt::session& backend) noexcept
         auto done = close.get_future();
         lt::post(backend.get_context(), [task = std::move(close)]() mutable { task(); });
         done.get();
+        quota_.configure(backend, {}, {});
     }
     catch (...) { /* The caller verifies physical closure independently. */ }
 }
