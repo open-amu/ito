@@ -96,7 +96,6 @@ class StyleTests(unittest.TestCase):
             "adapters/db/third_party/src/mod.rs",
             "third-party/package/src/mod.rs",
             "docs/example.rs",
-            "Ito-RFC-0001-Review-Kit/example.rs",
         ):
             self.write(name, "")
         self.check(True)

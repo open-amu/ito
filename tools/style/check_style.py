@@ -11,7 +11,7 @@ from typing import Iterator, TextIO
 
 
 EXCLUDED = {"target", "vendor", "third_party", "third-party"}
-REFERENCE_MATERIAL = {"docs", "Ito-RFC-0001-Review-Kit"}
+REFERENCE_MATERIAL = {"docs"}
 
 
 def module_paths(root: Path) -> Iterator[Path]:
