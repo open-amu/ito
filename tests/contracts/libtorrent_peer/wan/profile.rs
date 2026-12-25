@@ -31,7 +31,10 @@ pub(super) fn vault(host: &Host) -> Vault<'static> {
     )
 }
 
-fn driver(host: &Host, session: Session, task: &Task) -> Libtorrent<WriteHandle> {
+type Driver = Libtorrent<WriteHandle>;
+type Registration = fn(&Host, Session, &Task) -> Driver;
+
+pub(super) fn driver(host: &Host, session: Session, task: &Task) -> Driver {
     Libtorrent::with_trackers(
         session,
         host.history,
@@ -91,21 +94,31 @@ pub(super) fn attach_with(
     id: ito_domain::TaskId,
     configure: impl FnOnce(Libtorrent<WriteHandle>) -> Libtorrent<WriteHandle>,
 ) -> Trial<()> {
+    attach_registered(database, path, id, driver, configure)
+}
+
+pub(super) fn attach_registered(
+    database: &std::path::Path,
+    path: &std::path::Path,
+    task_id: ito_domain::TaskId,
+    register: Registration,
+    configure: impl FnOnce(Driver) -> Driver,
+) -> Trial<()> {
     let host = Host::attach(database);
     let root = Root::register(path, host.history.profile).expect("reopen root");
     let client = host.client(1);
-    let task = host.snapshot(client.scope, id);
+    let task = host.snapshot(client.scope, task_id);
     let directory = path.join(
         host.store
-            .manifest(host.history, id)
+            .manifest(host.history, task_id)
             .expect("manifest")
             .name(),
     );
-    let driver = configure(driver(&host, host.session, &task));
+    let driver = configure(register(&host, host.session, &task));
     host.delivery(&driver)
-        .dispatch_files(id, &root)
+        .dispatch_files(task_id, &root)
         .expect("dispatch");
-    let task = host.snapshot(client.scope, id);
+    let task = host.snapshot(client.scope, task_id);
     let binding = task.writers().bindings().next().expect("bound");
     let trial = Trial {
         driver,
@@ -154,13 +167,43 @@ pub(super) fn allocation(storage: &Profile, owner: Option<Binding>) {
 }
 
 pub(super) fn restart(storage: Profile, id: ito_domain::TaskId) -> Trial {
+    let trial = replace(&storage, id, driver, |d| d, 4 * 16384);
+    owned(storage, trial)
+}
+
+pub(super) fn owned(storage: Profile, trial: Trial<()>) -> Trial {
+    Trial {
+        storage,
+        driver: trial.driver,
+        binding: trial.binding,
+        client: trial.client,
+        host: trial.host,
+        root: trial.root,
+        directory: trial.directory,
+    }
+}
+
+pub(super) fn restart_route(
+    storage: &Profile,
+    task_id: ito_domain::TaskId,
+    configure: impl FnOnce(Driver) -> Driver,
+) -> Trial<()> {
+    replace(storage, task_id, driver, configure, 0)
+}
+
+pub(super) fn replace(
+    storage: &Profile,
+    task_id: ito_domain::TaskId,
+    register: Registration,
+    configure: impl FnOnce(Driver) -> Driver,
+    checked: u64,
+) -> Trial<()> {
     let host = storage.database.reopen();
+    assert!(!host.store.previously_clean());
     let client = host.client(1);
-    let paused = host.snapshot(client.scope, id);
-    let original = paused.execution();
-    let previous = paused.writers().bindings().next().expect("old writer");
-    // Losing the process invalidates proof but cannot itself release quota.
-    allocation(&storage, Some(previous));
+    let prior_task = host.snapshot(client.scope, task_id);
+    let original = prior_task.execution();
+    let previous = prior_task.writers().bindings().next().expect("old writer");
     let old = host
         .store
         .network_status(host.history, previous)
@@ -168,19 +211,25 @@ pub(super) fn restart(storage: Profile, id: ito_domain::TaskId) -> Trial {
     assert_eq!(old.published_settings(), NetworkSettings::CLOSED);
     let prior = old.latest.expect("prior allocation");
     assert_eq!(prior.phase, NetworkPhase::Unverified);
+    // A withdrawn route stays closed. Losing a live driver cannot free its
+    // allocation before another execution has taken custody of every pin.
+    let reserved = prior.action.settings() != NetworkSettings::CLOSED;
+    if checked != 0 {
+        assert!(reserved);
+    }
+    allocation(storage, reserved.then_some(previous));
     let directory = storage._workspace.path().join(
         host.store
-            .manifest(host.history, id)
+            .manifest(host.history, task_id)
             .expect("layout")
             .name(),
     );
     let root = Root::register(storage._workspace.path(), host.history.profile).expect("reopen");
-    let client = host.client(1);
     let session = Session {
         instance: original.session.instance,
         epoch: InstanceEpoch::new(original.session.epoch.get() + 1).expect("epoch"),
     };
-    let driver = driver(&host, session, &paused);
+    let driver = configure(register(&host, session, &prior_task));
     host.checkpoints(&driver)
         .restart(original.task, session, &root)
         .expect("new session");
@@ -188,7 +237,15 @@ pub(super) fn restart(storage: Profile, id: ito_domain::TaskId) -> Trial {
     let binding = rebound.writers().bindings().next().expect("new writer");
     assert_ne!(binding, previous);
     assert_ne!(binding.id, previous.id);
-    allocation(&storage, None);
+    allocation(storage, None);
+    assert_eq!(driver.pump(previous), Err(DriverError::Unauthorized));
+    assert!(matches!(
+        driver.tracker_identity(
+            &prior.action,
+            prior_task.confirmed_selection().expect("old selection")
+        ),
+        Err(TrackerError::Forbidden | TrackerError::Cancelled)
+    ));
     assert_eq!(
         driver.inspect_network(&prior.action),
         NetworkInspection::Pending
@@ -198,7 +255,7 @@ pub(super) fn restart(storage: Profile, id: ito_domain::TaskId) -> Trial {
         driver,
         host,
         client,
-        storage,
+        storage: (),
         root,
         directory,
     };
@@ -217,17 +274,34 @@ pub(super) fn restart(storage: Profile, id: ito_domain::TaskId) -> Trial {
     assert_eq!(trial.drive(), Progress::Applied);
     let mut worker = trial.host.checkpoints(&trial.driver);
     let started = Instant::now();
-    poll("recheck earlier four pieces", || {
+    poll("recheck prior checkpoint", || {
         worker.recheck(binding).expect("recheck").then_some(())
     });
     assert_eq!(
         worker.recheck_progress().expect("report").checked_bytes,
-        4 * 16384
+        checked
     );
-    measure("recheck", 4 * 16384, started);
-    trial.motion(
-        client.resume(4, original.task, trial.task().control_version()),
-        false,
-    );
+    if checked != 0 {
+        measure("recheck", checked, started);
+        assert_eq!(prior_task.desired(), Desired::Paused);
+        trial.motion(
+            client.resume(4, original.task, trial.task().control_version()),
+            false,
+        );
+    } else {
+        assert_eq!(prior_task.desired(), Desired::Run);
+        assert_eq!(trial.drive(), Progress::Applied);
+        let after = trial.task();
+        assert_eq!(after.control_version(), prior_task.control_version());
+        assert_eq!(after.writers().binding_paused(binding), Some(false));
+        let status = trial
+            .host
+            .store
+            .network_status(trial.host.history, binding)
+            .expect("new binding");
+        assert_eq!(status.latest, None);
+        assert_eq!(status.published_settings(), NetworkSettings::CLOSED);
+        assert_eq!(trial.driver.pump(binding).expect("closed").network_bytes, 0);
+    }
     trial
 }

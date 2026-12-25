@@ -18,6 +18,8 @@ use tracker::Station;
 
 #[path = "wan/crash.rs"]
 mod crash;
+#[path = "../../faults/wan.rs"]
+mod cut;
 #[path = "wan/discovery.rs"]
 mod discovery;
 #[path = "wan/gateway.rs"]
