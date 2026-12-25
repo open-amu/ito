@@ -4,6 +4,7 @@ import io
 import tempfile
 import unittest
 from pathlib import Path
+from unittest.mock import patch
 
 from check_ignored import ignored_tests
 from check_style import check_style
@@ -116,6 +117,14 @@ class StyleTests(unittest.TestCase):
 
     def test_an_empty_scan_cannot_pass(self):
         self.assertIn("no Rust sources", self.check(False))
+
+    def test_merge_guard_uses_the_pinned_toolchain_from_any_caller_directory(self):
+        root = Path(__file__).resolve().parents[2]
+        for manifest in (root / "Cargo.toml", root / "tests/Cargo.toml"):
+            with self.subTest(manifest=manifest), patch("check_ignored.subprocess.run") as run:
+                run.return_value.stdout = ""
+                self.assertEqual(ignored_tests(manifest), [])
+                self.assertEqual(run.call_args.kwargs.get("cwd"), root)
 
     def test_merge_guard_reports_ignored_cases_without_executing_them(self):
         self.write("Cargo.toml", '[package]\nname="merge_guard"\nversion="0.1.0"\nedition="2024"\n')
