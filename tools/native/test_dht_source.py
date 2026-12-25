@@ -1,6 +1,7 @@
 """Pin discovery interception sites without needing a submodule in the core job."""
 
 from pathlib import Path
+import sys
 import tempfile
 import unittest
 from unittest.mock import patch
@@ -56,6 +57,40 @@ class DiscoveryAuditTests(unittest.TestCase):
             with self.assertRaisesRegex(ValueError, "proxy UDP"):
                 dht_source.listeners(change + SITE)
 
+    def test_windows_keeps_the_system_protection_on_udp_and_tcp_without_changing_other_options(self):
+        self.assertEqual(dht_source.UDP in dht_source.ORIGINALS, sys.platform == "win32")
+        with tempfile.TemporaryDirectory() as root:
+            for name, block in dht_source.PROTECTION.items():
+                with self.subTest(unit=name):
+                    original = Path(root) / "original"
+                    output = Path(root) / name
+                    before = b"v6_only(true)\n"
+                    after = b"exclusive_address_use(true)\n"
+                    if name == dht_source.SOCKETS:
+                        after += dht_source.PROXY_LISTENER + SITE
+                    source = before + block + after
+                    expected = before + (dht_source.listeners(after) if name == dht_source.SOCKETS else after)
+                    original.write_bytes(source)
+                    with patch.dict(dht_source.ORIGINALS, {name: original}):
+                        with patch.object(sys, "platform", "win32"):
+                            output.write_bytes(expected)
+                            dht_source.verify_copy(output)
+                            output.write_bytes(expected + block)
+                            with self.assertRaisesRegex(ValueError, "modified"):
+                                dht_source.verify_copy(output)
+                        if name == dht_source.SOCKETS:
+                            with patch.object(sys, "platform", "linux"):
+                                self.assertEqual(dht_source.expected(name), dht_source.listeners(source))
+                    self.assertEqual(original.read_bytes(), source)
+
+    def test_missing_changed_or_extra_ipv6_protection_sites_fail_the_build(self):
+        for name, block in dht_source.PROTECTION.items():
+            for drift in (b"", block * 2, block.replace(b"set_option", b"other"),
+                          block + b"PROTECTION_LEVEL_UNRESTRICTED", block + b"v6_protection_level(0)",
+                          block + b"IPV6_PROTECTION_LEVEL"):
+                with self.subTest(unit=name, change=drift), self.assertRaisesRegex(ValueError, "IPv6"):
+                    dht_source.system_protection(name, drift)
+
     def test_build_tree_must_contain_the_exact_guarded_regular_file(self):
         with tempfile.TemporaryDirectory() as root:
             path = Path(root) / dht_source.GUARDED
@@ -67,10 +102,18 @@ class DiscoveryAuditTests(unittest.TestCase):
                 path.write_bytes(TRACKER)
                 with self.assertRaisesRegex(ValueError, "modified"):
                     dht_source.verify_copy(path)
-                path.unlink()
-                path.symlink_to(original)
-                with self.assertRaisesRegex(ValueError, "modified"):
-                    dht_source.verify_copy(path)
+                # Correct bytes isolate the link check. Windows test accounts
+                # may lack the privilege to create a real symbolic link.
+                path.write_bytes(dht_source.filtered(TRACKER))
+                if sys.platform == "win32":
+                    with patch.object(Path, "is_symlink", return_value=True):
+                        with self.assertRaisesRegex(ValueError, "modified"):
+                            dht_source.verify_copy(path)
+                else:
+                    identical = path.rename(Path(root) / "identical")
+                    path.symlink_to(identical)
+                    with self.assertRaisesRegex(ValueError, "modified"):
+                        dht_source.verify_copy(path)
 
     def test_discovery_requires_the_complete_bridge_and_a_single_sender(self):
         symbols = ELF_SYMBOLS + "".join(f"0000000000125590 T ito_lt_dht_{name}\n"

@@ -1,4 +1,4 @@
-"""Guard both KRPC directions and exclude implicit TCP or proxy UDP listeners."""
+"""Guard KRPC, restrict listeners and keep the system's IPv6 protection."""
 
 from pathlib import Path
 import sys
@@ -10,7 +10,10 @@ TRACKER = SOURCE / "kademlia/dht_tracker.cpp"
 LISTENER = SOURCE / "session_impl.cpp"
 GUARDED = "ito_dht_tracker.cpp"
 SOCKETS = "ito_session_impl.cpp"
+UDP = "ito_udp_socket.cpp"
 ORIGINALS = {GUARDED: TRACKER, SOCKETS: LISTENER}
+if sys.platform == "win32":
+    ORIGINALS[UDP] = SOURCE / "udp_socket.cpp"
 
 
 def filtered(source: bytes) -> bytes:
@@ -75,9 +78,46 @@ def listeners(source: bytes) -> bytes:
                         ? listen_socket_t::accept_incoming : listen_socket_flags_t{}, ifs, eps);""")
 
 
+# Remove the complete Windows block, including reporting on the option
+# no longer set. Leave v6_only and exclusive_address_use in place.
+PROTECTION = {
+    UDP: b"""#ifdef TORRENT_WINDOWS
+\t\t// enable Teredo on windows
+\t\tm_socket.set_option(v6_protection_level(PROTECTION_LEVEL_UNRESTRICTED), err);
+#endif // TORRENT_WINDOWS
+""",
+    SOCKETS: b"""#ifdef TORRENT_WINDOWS
+\t\t\t\t// enable Teredo on windows
+\t\t\t\tret->sock->set_option(v6_protection_level(PROTECTION_LEVEL_UNRESTRICTED), err);
+#ifndef TORRENT_DISABLE_LOGGING
+\t\t\t\tif (err && should_log())
+\t\t\t\t{
+\t\t\t\t\tsession_log("failed enable IPv6 unrestricted protection level on "
+\t\t\t\t\t\t"listen socket: %s", err.message().c_str());
+\t\t\t\t}
+#endif // TORRENT_DISABLE_LOGGING
+#endif // TORRENT_WINDOWS
+""",
+}
+
+
+def system_protection(name: str, source: bytes) -> bytes:
+    block = PROTECTION[name]
+    require(source.count(block) == source.count(b"PROTECTION_LEVEL_UNRESTRICTED") == 1
+            and source.count(b"v6_protection_level") == 1 and b"IPV6_PROTECTION_LEVEL" not in source,
+            "unexpected IPv6 protection setting")
+    return source.replace(block, b"")
+
+
 def expected(name: str) -> bytes:
-    transform = {GUARDED: filtered, SOCKETS: listeners}[name]
-    return transform(ORIGINALS[name].read_bytes())
+    source = ORIGINALS[name].read_bytes()
+    if name == GUARDED:
+        return filtered(source)
+    if name == SOCKETS:
+        source = listeners(source)
+    if sys.platform == "win32":
+        return system_protection(name, source)
+    return source
 
 
 def verify_copy(path: Path) -> None:
