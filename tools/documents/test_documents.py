@@ -1,9 +1,12 @@
 """Exercise document checks in temporary trees without weakening the repository checks."""
 
 import io
+import os
+import subprocess
 import tempfile
 import unittest
 from pathlib import Path
+from unittest.mock import patch
 
 from check_documents import check_documents
 
@@ -13,16 +16,29 @@ class DocumentTests(unittest.TestCase):
         directory = tempfile.TemporaryDirectory()
         self.addCleanup(directory.cleanup)
         self.root = Path(directory.name)
+        # Ignore hooks, index settings and ignore rules of a developer's checkout.
+        env = {name: value for name, value in os.environ.items() if not name.startswith("GIT_")}
+        env.update(GIT_CONFIG_GLOBAL=os.devnull, GIT_CONFIG_NOSYSTEM="1")
+        clean = patch.dict(os.environ, env, clear=True)
+        clean.start()
+        self.addCleanup(clean.stop)
+        self.git("init", "-q")
+        self.write(".gitignore", "target/\n.agent/work/\n")
         self.write("docs/README.md", "# Contents\n\n[Files](design/files.md)\n")
         self.write("docs/design/files.md", "# Files\n\n## 谁能写？\n")
         self.write(".agent/INDEX.md", "# Index\n\n[Rules](rules/README.md)\n")
         self.write(".agent/rules/README.md", "# Rules\n\n[Names](naming.md)\n")
         self.write(".agent/rules/naming.md", "# Names\n")
 
-    def write(self, name, text):
+    def git(self, *args):
+        subprocess.run(["git", *args], cwd=self.root, check=True)
+
+    def write(self, name, text, *, add=True):
         path = self.root / name
         path.parent.mkdir(parents=True, exist_ok=True)
         path.write_text(text, encoding="utf-8")
+        if add:
+            self.git("add", "--", name)
 
     def check(self, *failures):
         """Expect exactly these failures, each given as a rule, a place and a reason."""
@@ -42,15 +58,29 @@ class DocumentTests(unittest.TestCase):
         self.files("[here](#谁能写) [up](../README.md) [folder](../design) [web](https://e.org/a_(b))\n")
         self.assertEqual(self.check(), "")
 
-    def test_a_link_must_exist_in_a_clone_with_the_same_case(self):
-        self.write("target/log.md", "")
-        self.write(".agent/work/topic/notes.md", "")
-        self.write("native/vendor/lib/README.md", "")
-        for target in ("missing.md", "Files.md", "../../target/log.md",
-                       "../../.agent/work/topic/notes.md", "../../native/vendor/lib/README.md"):
+    def test_a_link_must_name_a_tracked_file_with_the_same_case(self):
+        self.write("target/log.md", "", add=False)
+        self.write(".agent/work/topic/notes.md", "", add=False)
+        self.write("tools/new.py", "", add=False)
+        self.git("update-index", "--add", "--cacheinfo", f"160000,{'1' * 40},native/vendor/lib")
+        self.write("native/vendor/lib/README.md", "", add=False)
+        for target in ("missing.md", "Files.md", "../../target/log.md", "../../tools",
+                       "../../tools/new.py", "../../.agent/work/topic/notes.md",
+                       "../../native/vendor/lib/README.md"):
             with self.subTest(target=target):
                 self.files(f"[text]({target})\n")
-                self.check(f"FAIL D6 docs/design/files.md:5: {target} is not in a clone")
+                self.check(f"FAIL D6 docs/design/files.md:5: {target} is not tracked by Git")
+        self.files("[submodule](../../native/vendor/lib) [root](../..)\n")
+        self.check()
+
+    def test_a_link_follows_uncommitted_additions_and_deletions(self):
+        self.files("[text](../../tools/new.py)\n")
+        self.write("tools/new.py", "", add=False)
+        self.check("tools/new.py is not tracked by Git")
+        self.git("add", "tools/new.py")
+        self.check()
+        (self.root / "tools/new.py").unlink()
+        self.check("tools/new.py is not tracked by Git")
 
     def test_a_link_cannot_leave_the_repository(self):
         for target in ("../../../evidence/a.md", "/docs/README.md"):
@@ -87,6 +117,29 @@ class DocumentTests(unittest.TestCase):
         self.write("docs/design/playback.md", "# Playback\n")
         self.files("[next](playback.md)\n")
         self.check("FAIL D9 docs/design/playback.md: not listed in docs/README.md")
+
+    def test_a_new_page_is_checked_before_it_is_added(self):
+        self.write("docs/design/playback.md", "[a](gone.md)\n", add=False)
+        self.check("FAIL D9 docs/design/playback.md: not listed",
+                   "FAIL D6 docs/design/playback.md:1: gone.md")
+
+    def test_an_unused_definition_does_not_list_a_page(self):
+        self.write("docs/design/playback.md", "# Playback\n")
+        self.write(".agent/rules/errors.md", "# Errors\n")
+        contents = "[Files](design/files.md)\n\n[Play  back]: design/playback.md\n"
+        index = "[Rules](rules/README.md)\n\n[errors]: rules/errors.md\n"
+        for unused in ("", "[Play back](design/files.md)\n", "`[play back]`\n",
+                       "[play back][other]\n"):
+            with self.subTest(unused=unused):
+                self.write("docs/README.md", contents + unused)
+                self.write(".agent/INDEX.md", index)
+                self.check("FAIL D9 docs/design/playback.md: not listed",
+                           "FAIL D9 .agent/rules/errors.md: cannot be reached")
+        for used in ("[play back]", "[Play Back][]", "[text][play back]", "[`a`][play back]"):
+            with self.subTest(used=used):
+                self.write("docs/README.md", contents + used + "\n")
+                self.write(".agent/INDEX.md", index + "See [errors].\n")
+                self.check()
 
     def test_agent_pages_are_reachable_from_the_index(self):
         self.write(".agent/map/files.md", "# Files\n\n[loop](playback.md)\n")

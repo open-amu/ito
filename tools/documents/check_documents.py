@@ -1,22 +1,20 @@
 """Check the pages under docs/ and .agent/ and both entry pages at the root.
 
 D6 and D9 have mechanical failure cases. D8 is a target that a PR may justify,
-so long pages stay visible without blocking. Paths are compared with a walk of
-the tree, because a case-insensitive disk would hide what fails in a Linux clone.
+so long pages stay visible without blocking. Links are compared with the names
+that Git tracks. The disk also holds build output, notes and files that nobody
+added, and may ignore case, so it would hide what fails in a clone.
 """
 
-import os
 import posixpath
 import re
+import subprocess
 import sys
 from pathlib import Path
 from typing import Iterator, NamedTuple, TextIO
 from urllib.parse import unquote
 
 
-# Build output, notes and submodules are absent from a plain clone.
-ABSENT = {".git", "target", "vendor", "__pycache__"}
-NOTES = ".agent/work"
 ENTRY_PAGES = {"README.md", "AGENTS.md"}
 CONTENTS = "docs/README.md"
 INDEX = ".agent/INDEX.md"
@@ -24,7 +22,8 @@ INDEX = ".agent/INDEX.md"
 FENCE = re.compile(r"\s*(`{3,}|~{3,})")
 CODE_SPAN = re.compile(r"(?<!`)(`+)(?!`).*?(?<!`)\1(?!`)")
 LINK = re.compile(r"\]\(\s*(?:<([^>]*)>|([^)\s]+))(?:\s+[\"'][^)]*)?\s*\)")
-REFERENCE = re.compile(r"\s{0,3}\[(?!\^)[^\]]+\]:\s*<?([^>\s]+)")
+DEFINITION = re.compile(r"\s{0,3}\[(?!\^)([^\]]+)\]:\s*<?([^>\s]+)")
+REFERENCE = re.compile(r"\[([^\[\]]+)\](?:\[([^\[\]]*)\])?(?![(\[])")
 SCHEME = re.compile(r"[A-Za-z][A-Za-z0-9+.-]+:")
 HEADING = re.compile(r"\s{0,3}#{1,6}\s+(.+?)(?:\s+#+)?\s*$")
 HTML_ANCHOR = re.compile(r"<a\s+(?:id|name)=\"([^\"]+)\"")
@@ -37,6 +36,7 @@ class Link(NamedTuple):
     line: int
     path: str
     anchor: str
+    shown: bool
 
 
 class Page(NamedTuple):
@@ -46,21 +46,22 @@ class Page(NamedTuple):
     anchors: set
 
 
-def checkout(root: Path) -> set:
-    """List every file and directory of a plain clone relative to the root."""
-    def fail(error):
-        # os.walk otherwise silently skips unreadable directories.
-        raise error
+def listed_files(root: Path, *options: str) -> set:
+    names = subprocess.check_output(["git", "-C", str(root), "ls-files", "-z", *options])
+    return set(names.decode("utf-8").split("\0")) - {""}
 
+
+def with_directories(files: set) -> set:
     found = {"."}
-    for directory, children, names in os.walk(root, onerror=fail):
-        parent = Path(directory).relative_to(root)
-        children[:] = sorted(
-            name for name in children
-            if name not in ABSENT and (parent / name).as_posix() != NOTES
-        )
-        found.update((parent / name).as_posix() for name in children + names)
+    for name in files:
+        while name and name not in found:
+            found.add(name)
+            name = posixpath.dirname(name)
     return found
+
+
+def label(text: str) -> str:
+    return " ".join(text.split()).casefold()
 
 
 def prose_lines(lines: list) -> Iterator[tuple]:
@@ -86,7 +87,13 @@ def heading_anchor(heading: str) -> str:
 def read_page(path: Path) -> Page:
     lines = path.read_text(encoding="utf-8").splitlines()
     prose = list(prose_lines(lines))
-    links, anchors, repeated = [], set(), {}
+    links, anchors, repeated, definitions, used = [], set(), {}, {}, set()
+
+    def add(number: int, target: str, shown: bool):
+        if target and not SCHEME.match(target):
+            path, _, anchor = target.partition("#")
+            links.append(Link(number, unquote(path), unquote(anchor), shown))
+
     for number, line in prose:
         anchors.update(HTML_ANCHOR.findall(line))
         heading = HEADING.match(line)
@@ -95,14 +102,16 @@ def read_page(path: Path) -> Page:
             count = repeated[anchor] = repeated.get(anchor, -1) + 1
             anchors.add(f"{anchor}-{count}" if count else anchor)
         plain = CODE_SPAN.sub("", line)
-        targets = [match[1] or match[2] for match in LINK.finditer(plain)]
-        reference = REFERENCE.match(plain)
-        if reference:
-            targets.append(reference[1])
-        for target in filter(None, targets):
-            if not SCHEME.match(target):
-                target, _, anchor = target.partition("#")
-                links.append(Link(number, unquote(target), unquote(anchor)))
+        for match in LINK.finditer(plain):
+            add(number, match[1] or match[2], True)
+        definition = DEFINITION.match(plain)
+        if definition:
+            definitions.setdefault(label(definition[1]), (number, definition[2]))
+        else:
+            used.update(label(match[2] or match[1]) for match in REFERENCE.finditer(plain))
+    # An unused definition renders nothing, so its target is checked but not reachable.
+    for name, (number, target) in definitions.items():
+        add(number, target, name in used)
     return Page(lines, prose, links, anchors)
 
 
@@ -112,13 +121,17 @@ def destination(page: str, link: Link) -> str:
     return posixpath.normpath(posixpath.join(posixpath.dirname(page), link.path))
 
 
-def broken_links(root: Path, name: str, pages: dict, tree: set) -> Iterator[tuple]:
+def shown_targets(name: str, page: Page) -> set:
+    return {destination(name, link) for link in page.links if link.shown}
+
+
+def broken_links(root: Path, name: str, pages: dict, tracked: set) -> Iterator[tuple]:
     for link in pages[name].links:
         target = destination(name, link)
         if link.path.startswith("/") or target.startswith(".."):
             yield link.line, f"{link.path} leaves the repository"
-        elif target not in tree:
-            yield link.line, f"{link.path} is not in a clone, check the path and its case"
+        elif target not in tracked:
+            yield link.line, f"{link.path} is not tracked by Git, check the path and its case"
         elif link.anchor and target.endswith(".md"):
             if target not in pages:
                 pages[target] = read_page(root / target)
@@ -128,11 +141,11 @@ def broken_links(root: Path, name: str, pages: dict, tree: set) -> Iterator[tupl
 
 def unlisted(pages: dict) -> Iterator[tuple]:
     """A reader finds docs/ in one table. Agents may follow several pages."""
-    listed = {destination(CONTENTS, link) for link in pages[CONTENTS].links}
+    listed = shown_targets(CONTENTS, pages[CONTENTS])
     reached, pending = {INDEX}, [INDEX]
     while pending:
         name = pending.pop()
-        for target in {destination(name, link) for link in pages[name].links} - reached:
+        for target in shown_targets(name, pages[name]) - reached:
             if target.startswith(".agent/") and target in pages:
                 reached.add(target)
                 pending.append(target)
@@ -161,9 +174,11 @@ def is_glossary(name: str) -> bool:
 
 
 def check_documents(root: Path, diagnostics: TextIO) -> bool:
-    tree = checkout(root)
+    files = listed_files(root) - listed_files(root, "--deleted")
+    tracked = with_directories(files)
+    # Check a new page before it is added, but skip notes and other ignored files.
     names = sorted(
-        name for name in tree
+        name for name in files | listed_files(root, "--others", "--exclude-standard")
         if name in ENTRY_PAGES or name.endswith(".md") and name.startswith(("docs/", ".agent/"))
     )
     missing = [name for name in (CONTENTS, INDEX) if name not in names]
@@ -176,7 +191,7 @@ def check_documents(root: Path, diagnostics: TextIO) -> bool:
     for name in names:
         page = pages[name]
         problems += [("D6", f"{name}:{line}", reason)
-                     for line, reason in broken_links(root, name, pages, tree)]
+                     for line, reason in broken_links(root, name, pages, tracked)]
         problems += [("D6", f"{name}:{number}", "local path of one machine")
                      for number, line in enumerate(page.lines, 1) if LOCAL_PATH.search(line)]
         if not name.startswith((".agent/", "docs/plans/")):
@@ -194,6 +209,6 @@ if __name__ == "__main__":
     try:
         if not check_documents(Path(__file__).resolve().parents[2], sys.stderr):
             sys.exit(1)
-    except (OSError, UnicodeError) as error:
+    except (OSError, UnicodeError, subprocess.CalledProcessError) as error:
         sys.exit(f"FAIL: {error}")
     print("PASS: document links, indexes and stage numbers")
