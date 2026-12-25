@@ -21,10 +21,12 @@ inline Grant grant()
     return {std::move(metadata), {false, true}};
 }
 
-inline void upload_buffers_count_until_the_peer_releases_them()
+inline void upload_buffers_count_until_the_peer_releases_them(void (*saturated)() = nullptr)
 {
     Fixture f;
     auto& gate = f.host.upload();
+    auto const initial = gate.status();
+    verify(!initial.enabled && !initial.pending && !initial.rejected, "inherited upload state");
     auto denied = [](auto buffer, auto const& error) {
         verify(!buffer && error, "rejected upload returned data");
     };
@@ -63,7 +65,10 @@ inline void upload_buffers_count_until_the_peer_releases_them()
     f.next();
     verify(peers.size() == ITO_LT_UPLOAD_JOBS && !f.host.idle(), "lost handoff ownership");
     f.disk->async_read(f.storage, {last, 5, 4}, denied, tag);
-    verify(gate.status().rejected == 4 && !f.host.failed(), "freed a live peer buffer");
+    verify(gate.status().rejected == 4 && gate.status().pending == ITO_LT_UPLOAD_JOBS
+           && !f.host.failed(), "freed a live peer buffer");
+    // Keep every permit in a live peer buffer until the supervisor acts.
+    if (saturated) saturated();
     peers.pop_back();
     send();
     f.next();
