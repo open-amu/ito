@@ -35,5 +35,7 @@ set_tests_properties(session_contract PROPERTIES TIMEOUT 60)
 add_test(NAME c_consumer COMMAND ito_lt_archive)
 add_test(NAME incompatible_library COMMAND ito_lt_incompatible)
 add_test(NAME disk_pressure_restart COMMAND python3 -I -B "${CMAKE_CURRENT_SOURCE_DIR}/restart.py"
-    "$<TARGET_FILE:ito_lt_disk>")
-set_tests_properties(disk_pressure_restart PROPERTIES TIMEOUT 120)
+    disk "$<TARGET_FILE:ito_lt_disk>")
+add_test(NAME incompatible_restart COMMAND python3 -I -B "${CMAKE_CURRENT_SOURCE_DIR}/restart.py"
+    torrent "$<TARGET_FILE:ito_lt_torrent>" "$<TARGET_FILE:ito_lt_incompatible>")
+set_tests_properties(disk_pressure_restart incompatible_restart PROPERTIES TIMEOUT 120)

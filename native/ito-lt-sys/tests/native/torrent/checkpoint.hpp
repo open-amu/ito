@@ -2,9 +2,44 @@
 // cannot replace an old picker's have proof or alter the capture length.
 #pragma once
 
+#include "candidate.hpp"
 #include "recheck.hpp"
 
 namespace contract::torrent {
+inline void hold_a_checkpoint_for_the_next_build()
+{
+    Paused test(true);
+    uint8_t held = 0;
+    uint32_t count = 0;
+    verify(ito_lt_torrent_capture(test.session, &held, 1, &count) == ITO_LT_OK
+           && count == 1 && held == 1 && test.host.writes == 1, "missing restart candidate");
+    auto const& disk = test.host.disk;
+    std::cout << test.session << ' ' << count << ' ' << unsigned(held) << ' '
+              << disk[0] << disk[1] << disk[2] << std::endl;
+    std::cin.get();
+    throw std::runtime_error("supervisor released the checkpoint owner");
+}
+
+inline void only_the_compatible_build_can_rehash_the_candidate()
+{
+    Candidate retained;
+    verify(retained.read(), "invalid restart candidate");
+    // Numeric handles are process-local. Load the same immutable metadata
+    // into an empty picker and submit only the supervisor's retained bytes.
+    Paused fresh(false);
+    uint32_t ready = 0;
+    verify(!fresh.have() && !fresh.host.writes
+           && ito_lt_torrent_restart_ready(fresh.session, 0, &ready) == ITO_LT_OK && ready == 1
+           && ito_lt_torrent_restart_piece(fresh.session, 0, retained.bytes.data(),
+                                           retained.bytes.size()) == ITO_LT_OK,
+           "fresh picker refused the retained candidate");
+    auto const observed = fresh.wait();
+    verify(observed.paused && !observed.ingest && !observed.payload_bytes && !observed.transferring
+           && fresh.have() && fresh.host.reads == 1 && fresh.host.writes == 1 && !fresh.host.clears
+           && ito_lt_torrent_close(fresh.session) == ITO_LT_OK, "restart omitted verification");
+    std::cout << "verified" << std::endl;
+}
+
 inline void capture_requires_exact_disjoint_outputs_and_a_live_generation()
 {
     Paused test(true);

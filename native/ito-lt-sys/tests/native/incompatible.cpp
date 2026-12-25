@@ -1,6 +1,8 @@
 // Link the actual bridge against a faulty library, without test hooks in the ABI.
 #include "ito_lt.h"
+#include "torrent/candidate.hpp"
 #include <libtorrent/version.hpp>
+#include <string_view>
 
 namespace {
 enum class Failure { version, shorter, longer, missing, exception };
@@ -21,9 +23,25 @@ char const* version()
 }
 }
 
-int main()
+int main(int argc, char* argv[])
 {
     if (ito_lt_abi_version() != ITO_LT_ABI_VERSION) return 1;
+    if (argc != 1) {
+        contract::torrent::Candidate retained;
+        if (argc != 2 || std::string_view(argv[1]) != "restart" || !retained.read()) return 7;
+        // No picker can be opened under the wrong library. Even replaying
+        // the predecessor's handle directly cannot admit its candidate.
+        uint64_t replacement = 0;
+        uint32_t ready = 91;
+        if (ito_lt_library_version() != 0
+            || ito_lt_torrent_open(64, &replacement) != ITO_LT_FAILED || replacement != 0
+            || ito_lt_torrent_restart_ready(retained.previous, 0, &ready) != ITO_LT_STALE
+            || ready != 91
+            || ito_lt_torrent_restart_piece(retained.previous, 0, retained.bytes.data(),
+                                           retained.bytes.size()) != ITO_LT_STALE) return 8;
+        std::cout << "rejected" << std::endl;
+        return 0;
+    }
     uint64_t handle = 123;
     auto const rejected = [&handle] {
         return ito_lt_library_version() == 0
