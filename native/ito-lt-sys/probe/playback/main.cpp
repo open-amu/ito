@@ -44,9 +44,9 @@ lt::session_params session_settings(bool seed)
     return config;
 }
 
-void source(lt::session& session, int width, std::string_view protocol, bool stream)
+void source(lt::session& session, int width, std::string_view protocol, bool stream, int bytes)
 {
-    auto const info = fixture(width, protocol);
+    auto const info = fixture(width, protocol, bytes);
     auto const handle = probe::load_seed(session, std::filesystem::current_path(), info, {});
     int const port = probe::ready_port(session, handle, {});
     lt::add_torrent_params identity;
@@ -56,12 +56,13 @@ void source(lt::session& session, int width, std::string_view protocol, bool str
     require(std::getline(std::cin, command) && command == "finish");
     auto const status = handle.status();
     require(!status.errc && !status.total_payload_download);
-    require(stream ? (status.total_payload_upload >= 4 * width && status.total_payload_upload <= length)
-                   : status.total_payload_upload == length);
+    require(stream ? (status.total_payload_upload >= 4 * width && status.total_payload_upload <= bytes)
+                   : status.total_payload_upload == bytes);
     std::cout << "sent " << status.total_payload_upload << std::endl;
 }
 
-void receive(lt::session& session, int width, int port, std::string const& topic, int rounds, bool stream)
+void receive(lt::session& session, int width, int port, std::string const& topic, int rounds,
+             bool stream, int bytes)
 {
     require(port > 0 && port <= UINT16_MAX && rounds > 0 && rounds <= 1000);
     auto const local = lt::make_address("127.0.0.1");
@@ -99,20 +100,20 @@ void receive(lt::session& session, int width, int port, std::string const& topic
             auto const info = handle.torrent_file();
             require(peers.size() == 1 && peers[0].ip.address() == local && peers[0].ip.port() == port
                 && (peers[0].flags & lt::peer_info::rc4_encrypted) && !status.total_payload_download
-                && info && info->total_size() == length && info->piece_length() == width
+                && info && info->total_size() == bytes && info->piece_length() == width
                 && handle.download_limit() == 16 * mib && handle.upload_limit() == 4 * mib);
             if (stream) signal("selected");
             handle.unset_flags(lt::torrent_flags::upload_mode);
             if (stream) {
                 Stream pending;
-                measure(session, handle, width, 1, &pending);
+                measure(session, handle, width, 1, bytes, &pending);
                 return;
             }
             granted = true;
         }
         if (status.is_seeding) {
-            require(granted && status.total_payload_download == length
-                && status.num_pieces == length / width);
+            require(granted && status.total_payload_download == bytes
+                && status.num_pieces == bytes / width);
             break;
         }
         session.wait_for_alert(1ms);
@@ -126,7 +127,7 @@ void receive(lt::session& session, int width, int port, std::string const& topic
             inspect(event);
             if (lt::alert_cast<lt::cache_flushed_alert>(event)) {
                 signal("verified");
-                measure(session, handle, width, rounds);
+                measure(session, handle, width, rounds, bytes);
                 return;
             }
         }
@@ -147,15 +148,18 @@ try {
         fixture(width, argv[3]);
         return 0;
     }
-    bool const seed = role == "source" || role == "stream-source";
-    require(seed ? argc == 4 : (role == "bare" || role == "stream") && argc == 6);
+    bool const seed = role == "source" || role == "stream-source" || role == "hot-source";
+    require(seed ? argc == 4 : (role == "bare" || role == "stream" || role == "hot-bare") && argc == 6);
+    bool const hot = role == "hot-source" || role == "hot-bare";
+    if (hot) require(seed ? std::string_view{argv[3]} == "v1" : std::string_view{argv[5]} == "100");
+    int const bytes = hot ? 8 * width : length;
     if (role == "stream") require(std::string_view{argv[5]} == "1");
     {
         lt::session session(session_settings(seed));
-        if (seed) source(session, width, argv[3], role == "stream-source");
-        else receive(session, width, std::stoi(argv[3]), argv[4], std::stoi(argv[5]), role == "stream");
+        if (seed) source(session, width, argv[3], role == "stream-source", bytes);
+        else receive(session, width, std::stoi(argv[3]), argv[4], std::stoi(argv[5]), role == "stream", bytes);
     }
-    if (!seed) playback::signal("closed");
+    if (!seed || hot) playback::signal("closed");
     return 0;
 } catch (...) {
     std::cerr << "playback peer failed\n";

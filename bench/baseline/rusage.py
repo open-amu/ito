@@ -66,9 +66,9 @@ def _drivers():
 
 
 @lru_cache(maxsize=1)
-def _physical_source():
+def _physical_source(volume):
     from bench.baseline.preflight import VOLUME
-    stores = _inventory("diskutil", "info", "-plist", str(VOLUME))["APFSPhysicalStores"]
+    stores = _inventory("diskutil", "info", "-plist", str(volume or VOLUME))["APFSPhysicalStores"]
     if len(stores) != 1:
         raise ValueError("single internal store required")
     info = _inventory("diskutil", "info", "-plist", stores[0]["APFSPhysicalStore"])
@@ -78,9 +78,9 @@ def _physical_source():
     return disk, _driver(disk, _drivers())[0]
 
 
-def device_written():
+def device_written(volume=None):
     """Charge the physical SSD once. A detached fault image must not reduce the total."""
-    disk, identity = _physical_source()
+    disk, identity = _physical_source(volume)
     key, written = _driver(disk, _drivers())
     if key != identity:
         raise ValueError("storage counter changed")

@@ -50,7 +50,15 @@ pub(super) fn measure(width: u32, port: u16, magnet: String) {
         opened: started,
         held: 0,
     };
-    let release = latency::measure(&trial, &task, width, 1, &mut samples, Some(&mut stream));
+    let release = latency::measure(
+        &trial,
+        &task,
+        width,
+        LENGTH,
+        1,
+        &mut samples,
+        Some(&mut stream),
+    );
     let held = stream.held;
     let elapsed = started.elapsed().as_nanos();
     assert_eq!(held & 1, 0, "first frame was cached");

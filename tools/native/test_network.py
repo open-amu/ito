@@ -6,7 +6,7 @@ import sys
 import tempfile
 import unittest
 from pathlib import Path
-from unittest.mock import patch
+from unittest.mock import call, patch
 
 import network
 from sources import BRIDGE, ROOT
@@ -19,6 +19,7 @@ class NetworkTests(unittest.TestCase):
                          ["discovery", "--sanitizer", "other"], ["throughput", "host"],
                          ["capacity", "--source-quota", "uncapped"],
                          ["playback", "--source-quota", "uncapped"],
+                         ["playback", "--hot-v1", "run", "--rounds", "1"],
                          ["playback", "--rounds", "0"], ["playback", "--rounds", "101"],
                          ["throughput", "--source-quota", "unbounded"],
                          ["throughput", "--pressure", "bare"],
@@ -99,6 +100,21 @@ class NetworkTests(unittest.TestCase):
                 sys.argv.append("--reuse-slots")
                 network.check()
                 measure.assert_called_once_with("throughput", pressure=mode, reuse_slots=True)
+
+    def test_only_the_hot_run_builds_the_playback_peer_and_starts_measurement(self):
+        for step in ("preflight", "prepare", "run"):
+            with (self.subTest(step=step),
+                  patch.object(sys, "argv", ["network", "playback", "--hot-v1", step]),
+                  patch.object(network, "build_benchmark") as build,
+                  patch.object(network, "run") as run):
+                network.check()
+                if step == "preflight":
+                    build.assert_not_called()
+                else:
+                    build.assert_called_once_with("playback", Path("probe/playback/probe_playback"))
+                command = (sys.executable, "-B", "-m", "bench.network.playback.hot")
+                steps = ["admit", "run"] if step == "run" else [step]
+                self.assertEqual(run.call_args_list, [call(*command, s) for s in steps])
 
     def test_seeding_selects_only_the_requested_senders_without_a_source_quota(self):
         for mode in ("paired", "bare", "managed", "receivers"):

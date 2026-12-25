@@ -23,9 +23,9 @@ inline char expected(int offset)
     return static_cast<char>((offset + (offset >> 8) + (offset >> 16) + (offset >> 24)) % 251);
 }
 
-std::shared_ptr<lt::torrent_info> fixture(int width, std::string_view protocol);
+std::shared_ptr<lt::torrent_info> fixture(int width, std::string_view protocol, int bytes = length);
 void signal(std::string_view stage);
 void inspect(lt::alert const* event);
 class Stream;
-void measure(lt::session&, lt::torrent_handle const&, int width, int rounds, Stream* = nullptr);
+void measure(lt::session&, lt::torrent_handle const&, int width, int rounds, int bytes, Stream* = nullptr);
 }

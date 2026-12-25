@@ -34,12 +34,12 @@ fn grant(trial: &Trial, task: &Task) {
     assert!(!status.upload_enabled);
 }
 
-fn download(trial: &Trial, task: &Task) {
+fn download(trial: &Trial, task: &Task, length: u64) {
     grant(trial, task);
     poll("download", || {
         let sample = trial.driver.pump(trial.binding).expect("progress");
-        assert!(!sample.needs_recheck && sample.network_bytes <= LENGTH);
-        if !sample.checked || !sample.idle || sample.network_bytes != LENGTH {
+        assert!(!sample.needs_recheck && sample.network_bytes <= length);
+        if !sample.checked || !sample.idle || sample.network_bytes != length {
             return None;
         }
         trial
@@ -102,6 +102,7 @@ impl Work {
         assert!([64, 128, 256].map(|k| k << 10).contains(&chunk));
         match mode {
             "managed" if (1..=1000).contains(&rounds) => Self::Latency(rounds),
+            "hot-managed" if rounds == 100 => Self::Latency(rounds),
             "chunk" if rounds == 1 => Self::Sequential {
                 chunk,
                 window: chunk,
@@ -132,8 +133,13 @@ pub(super) fn run(mut args: impl Iterator<Item = String>) {
 
     let database = Database::temporary();
     let trial = Trial::open(database.create(), port, magnet, DOWN, UP);
-    let selected = trial.select(width);
-    download(&trial, &selected);
+    let length = if mode == "hot-managed" {
+        8 * u64::from(width)
+    } else {
+        LENGTH
+    };
+    let selected = trial.select_bytes(width, length);
+    download(&trial, &selected, length);
 
     // No pump thread masks waits behind speculative background calls.
     let before = stats(&trial);
@@ -141,7 +147,7 @@ pub(super) fn run(mut args: impl Iterator<Item = String>) {
     let start = Instant::now();
     let release = match work {
         Work::Latency(rounds) => {
-            latency::measure(&trial, &selected, width, rounds, &mut samples, None)
+            latency::measure(&trial, &selected, width, length, rounds, &mut samples, None)
         }
         Work::Sequential { chunk, window } => {
             sequential::measure(&trial, &selected, chunk, window, &mut samples)

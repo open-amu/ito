@@ -1,7 +1,7 @@
 //! Match the native reference's first, distant, concurrent and cancelled
 //! reads. Hold the poll after real submission to race a same-piece seek.
 
-use super::{LENGTH, Samples, Task, Ticket, Trial, tickets::*};
+use super::{Samples, Task, Ticket, Trial, tickets::*};
 use ito_domain::Session;
 use ito_fs::WriteHandle;
 use ito_libtorrent::Libtorrent;
@@ -78,6 +78,7 @@ pub(super) fn measure(
     trial: &Trial,
     task: &Task,
     width: u32,
+    length: u64,
     rounds: u32,
     samples: &mut Samples<'_>,
     mut stream: Option<&mut super::stream::Stream>,
@@ -90,7 +91,7 @@ pub(super) fn measure(
     let width = width as usize;
     let mut release = 0;
     for cycle in 0..rounds {
-        let base = (cycle as usize * 7 % (LENGTH as usize / width - 4)) * width;
+        let base = (cycle as usize * 7 % (length as usize / width - 4)) * width;
         let mut reads = group(trial, task, &fence);
         let mut reader = reads.open(file()).expect("first reader");
         for (pattern, offset) in [(0, base), (1, base + 3 * width)] {

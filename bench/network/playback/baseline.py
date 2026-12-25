@@ -14,35 +14,52 @@ FIELDS = frozenset((*COUNTERS, *INTERVALS, *READBACK, "tickets_ns", "tails_ns", 
 
 
 def trial(directory: Path, width: int, protocol: str, mode: str,
-          chunk: int = 65536, rounds: int = 1, *, prepare, observe, reap):
+          chunk: int = 65536, rounds: int = 1, *, prepare, observe, reap, hot=None):
     """Use observations 0 and 1 for the window and 2 for full-lifetime wait4."""
     if ((width, protocol) not in META or mode not in ("bare", "managed", "chunk", "window")
             or chunk not in (65536, 131072, 262144) or type(rounds) is not int
             or not 1 <= rounds <= (1 if mode in ("chunk", "window") else 1000)):
         raise ValueError("invalid playback scenario")
+    length, media, metadata = LENGTH, MEDIA, META[width, protocol]
+    prefix = ""
+    if hot is not None:
+        if protocol != "v1" or mode not in ("bare", "managed") or rounds != 100:
+            raise ValueError("invalid hot comparison")
+        from .hot_media import PINS, PIECES
+        media, metadata = PINS[width]
+        length, prefix = PIECES * width, "hot-"
     native = os.environ["ITO_LT_SEED"]
     sender, reader = directory.resolve() / "source", directory.resolve() / "reader"
-    with peer(sender, native, "source", str(width), protocol) as seed:
+    with peer(sender, native, prefix + "source", str(width), protocol) as seed:
+        if hot is not None:
+            hot.start("source", seed.child.pid)
         port, topic = source(seed.read(), protocol)
-        verify(sender / "sample.torrent", META[width, protocol], 1 << 20)
-        verify(sender / "sample.bin", MEDIA)
+        verify(sender / "sample.torrent", metadata, 1 << 20)
+        verify(sender / "sample.bin", media, length)
         if mode == "bare":
-            args = [native, "bare", str(width), port, topic, str(rounds)]
+            args = [native, prefix + "bare", str(width), port, topic, str(rounds)]
         else:
             args = [os.environ["ITO_LT_BENCH"], "baseline", str(width), port,
-                    topic, mode, str(chunk), str(rounds)]
+                    topic, prefix + mode, str(chunk), str(rounds)]
         with peer(reader, *args) as client:
+            if hot is not None:
+                hot.start("candidate", client.child.pid)
             header = client.read()
             if header != "verified" and (mode == "bare" or header != "verified 2"):
                 raise ValueError("incomplete download")
             seed.send("finish")
-            if seed.read() != f"sent {LENGTH}":
+            if seed.read() != f"sent {length}":
                 raise ValueError("unexpected seed counts")
+            if hot is not None:
+                if seed.read() != "closed":
+                    raise ValueError("missing seed shutdown barrier")
+                hot.close("source")
+                seed.send()
             seed.finish(reap, "source")
             paths = [reader / "sample.bin"] if mode == "bare" else list(reader.glob("*/payload-*"))
             if len(paths) != 1:
                 raise ValueError("unexpected playback layout")
-            verify(paths[0], MEDIA)
+            verify(paths[0], media, length)
             prepare(paths[0])
             observe(client.child.pid)
             client.send()
@@ -53,6 +70,8 @@ def trial(directory: Path, width: int, protocol: str, mode: str,
             result = collect(client.read, width, protocol, mode, chunk, rounds,
                              legacy=header == "verified")
             observe(client.child.pid)
+            if hot is not None:
+                hot.close("candidate", length)
             client.send()
             client.finish(reap, "candidate")
             return result
