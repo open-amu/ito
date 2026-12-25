@@ -125,6 +125,15 @@ class LinkageTests(unittest.TestCase):
                         "capture", "restart_piece", "restart_ready")]
             peer = image + "".join(ingress)
             check_linkage(platform, libraries, peer, managed_peer=True)
+            if platform == "darwin":
+                chain = macos("/System/Library/Frameworks/Security.framework/Versions/A/Security")
+                check_linkage(platform, chain, image, managed=True)
+                with self.assertRaisesRegex(ValueError, "unexpected native dependencies"):
+                    check_linkage(platform, macos("/tmp/Security"), image, managed=True)
+                with self.assertRaisesRegex(ValueError, "unexpected native dependencies"):
+                    check_linkage(platform, chain, peer, managed_peer=True)
+                with self.assertRaisesRegex(ValueError, "unexpected native dependencies"):
+                    check_linkage(platform, chain, symbols)
             check_linkage(platform, libraries, peer, benchmark=True)
             with self.assertRaises(ValueError):
                 check_linkage(platform, libraries, image, benchmark=True)

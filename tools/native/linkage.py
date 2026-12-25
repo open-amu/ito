@@ -100,6 +100,9 @@ def check_linkage(platform: str, libraries: str, symbols: str,
     if platform == "darwin":
         dependencies = macos_libraries(libraries)
         permitted = MACOS
+        if managed:
+            # Only the macOS host contracts exercise an isolated test keychain.
+            permitted = permitted | {"/System/Library/Frameworks/Security.framework/Versions/A/Security"}
         bridge = "_ito_lt_abi_version"
     elif platform == "linux":
         needed = linux_libraries(libraries)

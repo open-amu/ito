@@ -302,6 +302,7 @@ dependencies = [
  "ito-tracker",
  "ito-volume-sys",
  "rusqlite",
+ "security-framework",
  "tempfile",
 ]
 
