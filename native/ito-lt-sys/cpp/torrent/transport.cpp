@@ -145,6 +145,7 @@ try {
         if (!tracker::listener::assigned(backend, listener)) throw std::runtime_error("unbound interface");
         roster_.listen(listener);
         backend.apply_settings(envelope(request, proxy, listener));
+        quota_.configure(backend, approved_, request);
         if (listener.port) {
             tracker::binding(listener).verify(backend);
             roster_.install(backend);
@@ -152,6 +153,7 @@ try {
     } else {
         proxy_port_ = 0;
         initialize(backend);
+        quota_.configure(backend, approved_, {});
     }
     if (!equal(read(backend, handle), request)) throw std::runtime_error("inexact transport");
     approved_ = request;

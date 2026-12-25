@@ -5,6 +5,7 @@
 #include "tracker/roster.hpp"
 #include "tracker/pex.hpp"
 #include "peer_transport.hpp"
+#include "startup.hpp"
 #include <optional>
 #include <libtorrent/session.hpp>
 
@@ -12,6 +13,7 @@ namespace ito::native::torrent {
 
 class Transport {
     ito_lt_transport approved_{};
+    StartupQuota quota_;
 
     tracker::Roster roster_;
     std::shared_ptr<tracker::Pex> pex_ = std::make_shared<tracker::Pex>();

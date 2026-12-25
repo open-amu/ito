@@ -2,6 +2,7 @@
 // route stays blocked before load, during activation and after withdrawal.
 #include "torrent/fixture.hpp"
 #include "transport/drift.hpp"
+#include "transport/startup.hpp"
 #include "transport/withdrawal.hpp"
 #include "transport/trackers.hpp"
 #include "transport/families.hpp"
@@ -103,6 +104,10 @@ void failure_preserves_withdrawal()
 
 int main()
 try {
+    contract::torrent::startup::only_the_swarm_class_gets_one_initial_credit_before_connecting();
+    contract::torrent::startup::low_rates_and_uncapped_metadata_keep_the_original_scheduler();
+    contract::torrent::startup::reapplying_or_reopening_a_grant_cannot_mint_more_bandwidth();
+    contract::torrent::startup::withdrawal_settles_disconnected_requests_before_reopening();
     contract::torrent::only_swarm_and_tracker_routes_can_support_upload_without_granting_it();
     contract::torrent::exact_transport();
     contract::torrent::failure_preserves_withdrawal();
