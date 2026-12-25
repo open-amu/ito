@@ -26,12 +26,36 @@ fn peer(
     task: &Task,
     session: Session,
 ) -> Libtorrent<WriteHandle> {
+    use ito_libtorrent::sources::Magnet;
+    use ito_ports::sources::SourceKind;
+
+    // Each process must isolate the same source fields before registration.
+    // The controlled peer remains the only permitted discovery mechanism.
+    let tracker = "https://tracker.invalid/token";
+    let seed = "https://seed.invalid/media";
+    let explicit = "192.0.2.2:1";
+    let raw = format!("{}&tr={tracker}&ws={seed}&x.pe={explicit}", launch.magnet);
+    let (clean, list) = Magnet::extract(&raw).expect("separate magnet sources");
+    assert_eq!(list.discarded(), 0);
+    assert_eq!(
+        list.entries()
+            .iter()
+            .map(|item| (item.kind(), item.value()))
+            .collect::<Vec<_>>(),
+        [
+            (SourceKind::Tracker, tracker),
+            (SourceKind::WebSeed, seed),
+            (SourceKind::ExplicitPeer, explicit),
+        ]
+    );
+    let topics = clean.into_topics();
+    assert_eq!(topics, launch.magnet);
     launch.source.driver(
         session,
         host.history,
         task.download(),
         ManifestId::new(71).expect("same layout"),
-        launch.magnet.to_owned(),
+        topics,
     )
 }
 
