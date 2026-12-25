@@ -42,4 +42,4 @@ IDs increase in order of registration and are never reused.
 | X8 | B4 | The Rust file check and its tests run in `check.sh` |
 | X9 | Q4, B4 | CI refuses leftover `#[ignore]` on both platforms |
 | X10 | N4 | Restore, replay and recovery are separated in the documents |
-| X11 | RFC 0001 §8.1 | Bounded in-database checkpoints are distinct from external file publication |
+| X11 | [behaviour](behaviour.md#restart) | Bounded in-database checkpoints are distinct from external file publication |

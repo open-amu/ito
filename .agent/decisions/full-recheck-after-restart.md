@@ -11,10 +11,12 @@ a hint about where to look, not evidence.
 - Trusting the saved bitmap, or libtorrent's `seed_mode`, which counts unverified pieces as present.
 - Rechecking in segments while the rest is already usable. It exists only as an experiment under
   [probe/](../../native/ito-lt-sys/probe), because trusting results
-  across processes would first need a change of RFC 0001 §8.1 and proof that the content did not change.
+  across processes would first need a change of [behaviour](../rules/behaviour.md#restart) and proof that
+  the content did not change.
 
 **Cost.** Restart time grows with the amount of data. Playback and uploads wait until the recheck is sealed.
 
-**Open again when** restart time of large torrents is a real problem for users. Start with the RFC change.
+**Open again when** restart time of large torrents is a real problem for users. Start with the change in
+[behaviour](../rules/behaviour.md#restart).
 
 Code: [checkpoint/recheck.rs](../../crates/ito-runtime/src/checkpoint/recheck.rs).

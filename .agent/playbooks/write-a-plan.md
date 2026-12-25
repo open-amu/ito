@@ -10,4 +10,4 @@ Write one when work spans several PRs or needs the maintainer's decision first. 
 5. 当前状态: what is done, what blocks the rest. Keep only the current state.
 
 Technical detail that will outlive the plan goes to `decisions/` or `map/`. When the plan is done,
-move its conclusions into the normal `docs/` pages and the plan itself into `docs/archive/`.
+move its conclusions into the normal `docs/` pages and delete the plan once the maintainer agrees.

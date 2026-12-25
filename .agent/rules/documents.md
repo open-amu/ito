@@ -13,17 +13,16 @@
 
   | Home | Holds |
   |---|---|
-  | RFC 0001 | External behaviour. Not rewritten here |
+  | [behaviour.md](behaviour.md) | External behaviour: invariants, contracts, scenario numbers |
   | `docs/` | How Ito works today, for people, in Chinese |
   | `docs/plans/` | Work in progress: goal, non-goals, steps, done-when, status |
-  | `docs/archive/` | Finished plans and old stage documents, read-only |
   | `.agent/rules/` | Rules and glossary |
   | `.agent/map/` | Where the code is and what it must not break |
   | `.agent/evidence/` | Verified results with commit, date and scope |
   | `.agent/decisions/` | Choices made and options rejected, with the reason |
 
-- **D6 must** `.agent/` is public and self-contained. Link only to tracked files. Name the
-  RFC and `docs/` pages in plain text, because a fresh clone may not have them. Never
+- **D6 must** `.agent/` is public and self-contained. Link only to tracked files. Name
+  `docs/` pages in plain text, because a fresh clone may not have them. Never
   include local paths, accounts, keys, host names or raw logs. [review]
   Prevents: broken links in a clone, and private data in a public repository.
 - **D7 must** Update the affected map, evidence and decision pages in the same branch as

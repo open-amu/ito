@@ -1,8 +1,7 @@
 # Agent index
 
 Start here. Find what you want to do, open that one page, follow its links. `.agent/` holds rules, code locations,
-steps and evidence in English. `docs/` explains Ito to people in Chinese and may be missing in a fresh clone. RFC 0001
-decides external behaviour.
+steps and evidence in English. `docs/` explains Ito to people in Chinese and may be missing in a fresh clone.
 
 ## Before you start
 
@@ -10,6 +9,7 @@ decides external behaviour.
 |---|---|
 | Begin any piece of work, keep notes | [start-work](playbooks/start-work.md) |
 | Know the rules and what "must" means | [rules](rules/README.md) |
+| Know what a host may rely on, and what `T06` or `B04` mean | [behaviour](rules/behaviour.md) |
 | Name something | [naming](rules/naming.md) and the glossary: [core](rules/terms/core.md), [data](rules/terms/data.md), [network](rules/terms/network.md), [runtime](rules/terms/runtime.md) |
 | Understand the layers and one path end to end | [overview](map/overview.md) |
 

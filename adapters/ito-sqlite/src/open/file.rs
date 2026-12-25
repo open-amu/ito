@@ -11,7 +11,8 @@ use rusqlite::{Connection, OpenFlags, config::DbConfig};
 use crate::{Result, StoreError};
 
 pub(super) fn check_build() -> Result<()> {
-    // Enforce the RFC's WAL-reset baseline against the linked library.
+    // Releases before 3.51.3 have a defect when the WAL is reset. Check the
+    // library that was actually linked.
     if rusqlite::version_number() < 3_051_003 {
         return Err(StoreError::UnsupportedBuild);
     }

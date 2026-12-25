@@ -15,7 +15,7 @@ See [naming.md](../naming.md) for the rules. "Not" lists what must not be confus
 | 占用 | `Claim` | Exclusive reservation of one output | |
 | 意图 | `intent`, `Desired` | What the user wants: running, paused or removed | |
 | 命令 | `Command`, `Create`, `Pause`, `Resume`, `Remove`, `Select` | A request that changes intent through admission | |
-| 控制版本 | `ControlVersion` | Optimistic concurrency version of user commands. Name from the RFC and the durable format | Not writer control |
+| 控制版本 | `ControlVersion` | Optimistic concurrency version of user commands. Name from the durable format | Not writer control |
 | 修订号 | `Revision` | Advances once per durable projection change | |
 | 控制 | `control`, `ControlEffect`, `Action`, `Controls` | Pause, resume, stop or commit a selection on one writer | Not a user command |
 | 继续 | `resume` | The user sets intent back to running, or a writer continues | Not 恢复 |

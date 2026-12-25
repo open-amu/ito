@@ -1,0 +1,116 @@
+# External behaviour
+
+What a host may rely on. This page decides external behaviour. Code, tests and other pages follow it. How a
+promise is kept is described in the [map](../map/overview.md), why it was chosen in [decisions](../decisions/README.md).
+
+## Invariants
+
+| ID | Always true | A violation looks like |
+|---|---|---|
+| I1 | One request ID accepts at most one business intent within its profile and principal | A retry creates a second task, or changed input under the same ID is swallowed |
+| I2 | A managed output has at most one execution generation that may write | A new writer gets a directory while the old one has not stopped |
+| I3 | A late result is evidence. It never overrides a newer user intent | A removed task shows as running again |
+| I4 | Every confirmed key change can be found again in the log or in a consistent snapshot | A client loses a completion, failure or removal after a disconnect |
+| I5 | Readable, selection complete, everything verified and uploading are separate facts with separate evidence | A player reads zeros from a preallocated file, or a finished selection is shown as a full seed |
+| I6 | Resources are bounded. A slow driver or client cannot exhaust the control path | A bulk import makes it impossible to stop a task |
+
+## Contracts
+
+### Requests
+
+- A receipt is returned only after the local transaction committed. It says "accepted", never "done".
+- A timeout says nothing about the result. The caller looks up the receipt or repeats the identical request with
+  its original window. A missing receipt does not prove that a backend did nothing.
+- Authorization is checked on every access, before replay. The host supplies the caller, a command never does.
+
+### External actions
+
+- The right to call a driver is committed before the call, its result in a separate transaction after it. No
+  transaction or global lock is held during the call.
+- A lost answer makes the action uncertain. Only read-only inspection follows until there is proof. A missing
+  record, an expired heartbeat or a broken connection is not proof.
+- "Accepted", "in effect" and "stopped writing" are reported separately.
+- A task never moves to another backend on its own.
+
+### Files
+
+- Writing needs all of: an authorized root, exclusive ownership across processes, a claim on every output, the
+  current generation, and a driver confined to the output. If one is unknown, no new writer is admitted.
+- Names from torrents, servers and backends are untrusted input.
+- Nothing existing is overwritten. Removing a task keeps its files.
+- Files are released only after every writer stopped, every reader closed and the handles are gone. A timeout, a
+  free lock or a dead process ID never replaces that proof.
+
+### Restart
+
+- Opening a profile starts no transfer. Open questions are settled first.
+- The same driver resumes with a new session epoch, and only after the old writer is proven to have stopped.
+- A checkpoint suggests what to hash. Only pieces that the new session verified count as present. With the same
+  driver format, every saved piece inside the selection is hashed again. With another format the saved bitmap is
+  ignored and every piece of the selection is hashed.
+- Bounded checkpoint records live in the database and commit together with their counters, serial and event. A
+  checkpoint stored as an external file would have to be durable before the database points to it.
+- Restoring a backup rotates the store epoch. Requests and permissions of the old epoch no longer apply.
+- Leaving the program never changes the user's long-term intent.
+
+### Playback
+
+- A range is delivered only when every byte in it is verified and readable. Holes are never filled with zeros,
+  and bytes of neighbouring files are never exposed.
+- Bytes come from a successful `read_piece_alert`. `piece_finished_alert` does not prove that data is readable.
+- Seeking ends the old window. Late data never wakes a reader of the old window.
+- Closing playback withdraws only its own demand. Download and sharing continue.
+
+### Sharing
+
+- Uploading is off until the host grants it.
+- The ratio divides by bytes that were really downloaded, never by the size of the selection. If the counters have
+  a gap that cannot be filled, a ratio goal holds uploads and never reports success.
+- Only proven active time counts. Pauses, sleep and time after a crash do not.
+
+### Network and secrets
+
+- Every network capability is off by default. The effective set is the intersection of build, driver, source,
+  host and user policy.
+- A private torrent uses only its own trackers.
+- Errors and logs carry no paths, addresses, tracker URLs or keys.
+
+## Scenario numbers
+
+Tests and benchmarks name the scenario they cover. "None" means that no test may claim it yet.
+
+| ID | Scenario | Where |
+|---|---|---|
+| T01 | Replay: same key with same or changed input, old window, old epoch | `tests/contracts/{acceptance,authority}.rs` |
+| T02 | Atomicity: event insert fails, disk full at commit, reply lost after commit | `tests/faults/{atomicity,lost_reply}.rs`, disk full in `adapters/ito-sqlite/src/commit/tests/` |
+| T03 | Create against remove, before and after dispatch, and a wrong stop notice | `tests/faults/restart.rs` |
+| T04 | Notifications out of order: old session, old generation, duplicates, reused native IDs | `tests/contracts/delivery/notifications.rs` |
+| T05 | Paths and processes: aliases, swapped links, competing profiles, surviving writer | `tests/faults/managed.rs`, `tests/platform/` |
+| T06 | Publishing a file and resuming HTTP, killed around the rename | None |
+| T07 | Restored backup. Switching drivers or machines | `tests/contracts/restore.rs`, the switch: none |
+| T08 | Views: concurrent update, lost wakeup, repeated event, narrowed permission | `tests/contracts/watch.rs` |
+| T09 | Pieces and sharing: failed selection, boundary piece, two readers, seek, counter reset | `tests/contracts/selection/`, `tests/contracts/libtorrent_peer/` |
+| T10 | Overload: full queues, slow subscriber, stuck instance | `tests/contracts/limits.rs` |
+| T11 | Lifecycle: kill, clean exit, repeated loading, ABI mismatch | `tests/faults/shutdown.rs`, `native/ito-lt-sys/tests/` |
+| T12 | Security: malformed frames, foreign principal, hostile source, leaked secrets, blocked egress | Principals, sources and egress in `tests/contracts/`, frames: none |
+| T13 | Driver combinations in a build | None |
+| T14 | Choosing SDK artifacts | None |
+| T15 | Packaging and loading in a host | None |
+
+| ID | Benchmark | Passes when |
+|---|---|---|
+| B01 | Steady throughput against the bare driver | At least 95% of the bare driver |
+| B02 | Control latency with 10,000 records, 100 active tasks, 100 commands per second, 10 minutes | Accepted p99 at most 100 ms, refusals and timeouts below 0.1% |
+| B03 | Subscriber paused for 60 seconds, also with a pruned log | Budget kept, no gap in key changes, a rebuilt view matches the store |
+| B04 | First range, seek, two readers, repeated cancel | No wrong byte, no stale wakeup, p95 at most 10% above the reference |
+| B05 | Sharing 100 and 1,000 tasks for 24 hours, 72 for a release candidate | Handles and memory return to their baseline |
+| B06 | One driver blocked, slow disk, full disk, disconnects | No confirmed command lost, healthy instances stay controllable |
+| B07 | 1, 2 and 4 machines | Single ownership and no double writer before any efficiency number |
+
+A target is never met by switching off verification or durability. Results so far are in
+[evidence](../evidence/capabilities.md).
+
+## Changing behaviour
+
+Change this page in the same PR as the code. If a promise becomes weaker, add a page in
+[decisions](../decisions/README.md) with the reason and what replaces the old safeguard. IDs are never reused.

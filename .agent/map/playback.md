@@ -19,7 +19,7 @@ which re-enters the managed disk and rehashes the whole piece before delivery.
 
 ## Must not break
 
-- Data is delivered from `read_piece_alert` only. RFC 0001 §9.2 requires it. See [no-direct-reads](../decisions/no-direct-reads.md).
+- Data is delivered from `read_piece_alert` only. Required by [behaviour](../rules/behaviour.md#playback). See [no-direct-reads](../decisions/no-direct-reads.md).
 - Every delivery rechecks caller, grant, binding, control version, confirmed selection and file.
 - Reused authorization needs the same even writer generation, the same `data_version` in the same read snapshot, and the same scope and coordinates.
 - A cancelled read keeps its native slot until a matching reply, or a full readback proves that the disk drained.
