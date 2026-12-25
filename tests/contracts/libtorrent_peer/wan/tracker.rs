@@ -20,6 +20,10 @@ pub(super) struct Station {
 }
 
 impl Station {
+    pub(super) fn empty() -> Self {
+        Self::respond(b"d8:intervali30e5:peers0:e".to_vec())
+    }
+
     pub(super) fn http(peer: &Peer) -> Self {
         let peers = compact(peer.port());
         Self::respond([b"d8:intervali30e5:peers12:".as_slice(), &peers, b"e"].concat())
