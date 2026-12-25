@@ -119,6 +119,18 @@ class EvidenceTests(unittest.TestCase):
                     with self.subTest(mode=mode, listed=listed), self.assertRaisesRegex(ValueError, "count"):
                         evidence.collect(["fixture"], {}, {"mode": mode, "listed_tests": listed})
 
+    def test_failure_exposes_only_known_source_locations(self):
+        raw = b"\n".join([
+            b"thread 'secret' panicked at /home/name/tests/contracts/libtorrent_peer/wan/profile.rs:53:9:",
+            b"panicked at passkey.rs:2:10:", b"panicked at tracker.rs:0:1:",
+            b"panicked at crash.rs:818181:1:", b"panicked at wan.rs:30:1: http://private",
+            b"panicked at /private/wan.rs:12:1:",
+        ])
+        with (patch.object(subprocess, "run", return_value=subprocess.CompletedProcess([], 1, raw)),
+              self.assertRaisesRegex(ValueError, r"^isolated WAN contract failed at profile\.rs:53, wan\.rs:12$")):
+            evidence.collect(["fixture"], {}, {})
+        self.assertEqual(evidence.locations(raw.splitlines()[1]), "")
+
     def test_success_failure_and_timeout_keep_only_whitelisted_rows(self):
         raw = b"\n".join([b"tracker http://11.0.0.1/passkey?peer_id=test", *ROWS])
         for status in ("success", "failed", "timeout"):
