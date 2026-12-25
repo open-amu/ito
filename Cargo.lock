@@ -611,6 +611,7 @@ version = "0.1.0"
 dependencies = [
  "libc",
  "sha2 0.11.3",
+ "windows-sys 0.61.2",
 ]
 
 [[package]]

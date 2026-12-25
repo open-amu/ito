@@ -13,6 +13,8 @@ mod ffi;
 mod leaf;
 #[cfg(any(target_os = "linux", target_os = "android"))]
 mod multicast;
+#[cfg(windows)]
+mod multicast_windows;
 mod session;
 mod torrent;
 
@@ -29,6 +31,8 @@ pub use discovery::{
 pub use error::NativeError;
 #[cfg(any(target_os = "linux", target_os = "android"))]
 pub use multicast::{restrict_multicast_v4, verify_multicast_v4};
+#[cfg(windows)]
+pub use multicast_windows::MulticastV4;
 pub use session::NativeSession;
 pub use torrent::{
     DiskRequest, DiskStats, DiskWaiter, Ingest, ListenerPolicy, MAX_READ_BYTES, MAX_READ_REQUESTS,

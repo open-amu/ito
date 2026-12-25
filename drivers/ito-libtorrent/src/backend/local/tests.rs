@@ -9,6 +9,16 @@ const NEAR: Ipv4Addr = Ipv4Addr::new(192, 168, 253, 2);
 
 #[test]
 fn only_a_wholly_private_host_range_and_nonzero_grant_can_open() {
+    let open = |local, topic, port| {
+        LocalDiscovery::open(
+            local,
+            24,
+            topic,
+            port,
+            #[cfg(windows)]
+            std::num::NonZeroU32::MIN,
+        )
+    };
     for local in [
         "0.0.0.0",
         "10.0.0.0",
@@ -23,7 +33,7 @@ fn only_a_wholly_private_host_range_and_nonzero_grant_can_open() {
         "239.192.152.143",
         "255.255.255.255",
     ] {
-        let denied = LocalDiscovery::open(local.parse().expect("IPv4"), 24, TOPIC, 1024);
+        let denied = open(local.parse().expect("IPv4"), TOPIC, 1024);
         assert!(matches!(denied, Err(DriverError::Unauthorized)));
     }
     for prefix in [0, 1, 15, 31, 32, 33, 255] {
@@ -39,11 +49,11 @@ fn only_a_wholly_private_host_range_and_nonzero_grant_can_open() {
         assert!(Subnet::new(ip, prefix).is_ok());
     }
     assert!(matches!(
-        LocalDiscovery::open(LOCAL, 24, [0; 20], 1024),
+        open(LOCAL, [0; 20], 1024),
         Err(DriverError::Invalid)
     ));
     assert!(matches!(
-        LocalDiscovery::open(LOCAL, 24, TOPIC, 1023),
+        open(LOCAL, TOPIC, 1023),
         Err(DriverError::Invalid)
     ));
 }
@@ -125,3 +135,37 @@ fn a_valid_datagram_at_the_limit_is_never_accepted_as_a_truncated_prefix() {
 
 #[cfg(target_os = "linux")]
 mod isolated;
+
+#[test]
+fn discarded_packets_spend_one_slot_each_and_would_block_ends_the_round() {
+    let subnet = Subnet::new(LOCAL, 24).expect("private grant");
+    let mut reads = 0;
+    let mut receive = |buffer: &mut [u8]| {
+        reads += 1;
+        if reads < POLL_LIMIT {
+            return Ok(None);
+        }
+        if reads > POLL_LIMIT {
+            return Err(std::io::ErrorKind::WouldBlock.into());
+        }
+        let packet = announcement(&TOPIC, 4321);
+        buffer[..packet.len()].copy_from_slice(packet.as_bytes());
+        Ok(Some((packet.len(), SocketAddrV4::new(NEAR, 6771))))
+    };
+    assert_eq!(
+        suggestions(&subnet, &TOPIC, &mut receive),
+        Ok(vec![SocketAddrV4::new(NEAR, 4321)])
+    );
+    assert_eq!(reads, POLL_LIMIT);
+    let mut empty_reads = 0;
+    let empty = suggestions(&subnet, &TOPIC, |_| {
+        empty_reads += 1;
+        Err(std::io::ErrorKind::WouldBlock.into())
+    });
+    assert_eq!(empty, Ok(Vec::new()));
+    assert_eq!(empty_reads, 1);
+    let failed = suggestions(&subnet, &TOPIC, |_| {
+        Err(std::io::ErrorKind::InvalidData.into())
+    });
+    assert_eq!(failed, Err(DriverError::Native));
+}

@@ -48,6 +48,8 @@ impl Bound {
                 prefix,
                 topic,
                 endpoint.port(),
+                #[cfg(windows)]
+                config.interface(),
             )?)
         } else {
             None

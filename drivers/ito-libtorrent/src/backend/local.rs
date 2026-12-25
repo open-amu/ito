@@ -43,12 +43,18 @@ impl LocalDiscovery {
         prefix: u8,
         topic: [u8; 20],
         listener: u16,
+        #[cfg(windows)] interface: std::num::NonZeroU32,
     ) -> Result<Self> {
         if listener < 1024 || topic == [0; 20] {
             return Err(DriverError::Invalid);
         }
         let subnet = Subnet::new(local, prefix)?;
-        let sockets = Sockets::open(local).map_err(|_| DriverError::Native)?;
+        let sockets = Sockets::open(
+            local,
+            #[cfg(windows)]
+            interface,
+        )
+        .map_err(|_| DriverError::Native)?;
         let owner = Self {
             sockets,
             topic,
@@ -92,27 +98,9 @@ impl LocalDiscovery {
     /// admission under the same grant. Malformed datagrams consume budget.
     pub(super) fn poll(&mut self) -> Result<Vec<SocketAddrV4>> {
         self.verify()?;
-        let mut peers = Vec::new();
-        let mut buffer = [0; datagram::MAX_BYTES + 1];
-        for _ in 0..POLL_LIMIT {
-            let Some((size, from)) = self
-                .sockets
-                .read(&mut buffer)
-                .map_err(|_| DriverError::Native)?
-            else {
-                break;
-            };
-            if !self.subnet.accepts(from) {
-                continue;
-            }
-            if let Some(port) = datagram::port(&buffer[..size], &self.topic) {
-                let peer = SocketAddrV4::new(*from.ip(), port);
-                if !peers.contains(&peer) {
-                    peers.push(peer);
-                }
-            }
-        }
-        Ok(peers)
+        suggestions(&self.subnet, &self.topic, |buffer| {
+            self.sockets.read(buffer)
+        })
     }
 
     /// Leave immediately. Drop releases both sockets even on a leave error.
@@ -121,4 +109,31 @@ impl LocalDiscovery {
             .leave(self.subnet.local())
             .map_err(|_| DriverError::Native)
     }
+}
+
+fn suggestions(
+    subnet: &Subnet,
+    topic: &[u8; 20],
+    mut read: impl FnMut(&mut [u8]) -> std::io::Result<Option<(usize, SocketAddrV4)>>,
+) -> Result<Vec<SocketAddrV4>> {
+    let mut peers = Vec::new();
+    let mut buffer = [0; datagram::MAX_BYTES + 1];
+    for _ in 0..POLL_LIMIT {
+        let (size, from) = match read(&mut buffer) {
+            Ok(Some(packet)) => packet,
+            Ok(None) => continue,
+            Err(error) if error.kind() == std::io::ErrorKind::WouldBlock => break,
+            Err(_) => return Err(DriverError::Native),
+        };
+        if !subnet.accepts(from) {
+            continue;
+        }
+        if let Some(port) = datagram::port(&buffer[..size], topic) {
+            let peer = SocketAddrV4::new(*from.ip(), port);
+            if !peers.contains(&peer) {
+                peers.push(peer);
+            }
+        }
+    }
+    Ok(peers)
 }
