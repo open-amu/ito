@@ -1,0 +1,190 @@
+//! Kill the activating process with actual uncommitted WAL frames. Only the
+//! previous history and a separately published backup may survive the cut.
+
+use super::{epoch, existing_mode, fixtures, profile, restore_mode};
+use crate::{
+    Result, StoreError,
+    open::{OpenMode, backup, file, schema, writer},
+};
+use rusqlite::{Connection, TransactionBehavior};
+use std::{
+    env, fs,
+    io::{self, BufRead, BufReader, Read, Write},
+    path::Path,
+    process::{Command, Stdio},
+    sync::mpsc,
+    thread,
+    time::Duration,
+};
+
+const TARGET: &str = "ITO_SQLITE_INTERRUPTED_ACTIVATION";
+
+fn activate_until_commit(path: &Path, mode: OpenMode) -> Result<()> {
+    let source = file::read_only(path)?;
+    let before = schema::preflight(&source, mode)?;
+    schema::check_objects(&source, before)?;
+    file::check_integrity(&source)?;
+    if before < schema::CURRENT {
+        backup::before_upgrade(&source, path, before)?;
+    }
+    drop(source);
+
+    // Enter the private activation transaction directly so the test can
+    // force cache spill without adding a hook to the production opener.
+    let mut connection = file::write_connection(path)?;
+    let tx = connection.transaction_with_behavior(TransactionBehavior::Immediate)?;
+    schema::activate(&tx, mode, before)?;
+    assert_eq!(schema::read_version(&tx, false)?, schema::CURRENT);
+    if matches!(mode, OpenMode::Restore { .. }) {
+        check_history(&tx, true)?;
+    }
+    tx.cache_flush()?;
+    assert!(!tx.is_autocommit());
+    assert!(fs::metadata(path.with_extension("db-wal"))?.len() > 32);
+    println!("\nACTIVATED");
+    io::stdout().flush()?;
+    io::stdin().read_exact(&mut [0])?;
+    panic!("activation must not return");
+}
+
+fn interrupt(path: &Path, test: &str) -> Result<()> {
+    let mut child = Command::new(env::current_exe()?)
+        .args([
+            "--exact",
+            &format!("open::tests::interruption::{test}"),
+            "--nocapture",
+        ])
+        .env(TARGET, path)
+        .stdin(Stdio::piped())
+        .stdout(Stdio::piped())
+        .spawn()?;
+    // Child::wait closes its stdin. Keep ownership here until the child
+    // has died so EOF cannot perform ordinary rollback through Drop.
+    let _gate = child.stdin.take().expect("activation gate");
+    let stdout = child.stdout.take().expect("child output");
+    let (send, receive) = mpsc::sync_channel(1);
+    let reader = thread::spawn(move || {
+        for line in BufReader::new(stdout).lines().map_while(io::Result::ok) {
+            if line == "ACTIVATED" {
+                let _ = send.send(());
+                break;
+            }
+        }
+    });
+    let ready = receive.recv_timeout(Duration::from_secs(60));
+    let killed = child.kill();
+    let status = child.wait()?;
+    reader.join().expect("activation observer");
+    ready.expect("staged activation");
+    killed?;
+    assert!(!status.success());
+    #[cfg(unix)]
+    {
+        use std::os::unix::process::ExitStatusExt;
+        assert_eq!(status.signal(), Some(9));
+    }
+    Ok(())
+}
+
+fn check_window(db: &Connection) -> Result<()> {
+    file::check_integrity(db)?;
+    let window: (u64, u64, u64) = db.query_row(
+        "SELECT window_id, principal_id, store_epoch FROM request_windows",
+        [],
+        |row| Ok((row.get(0)?, row.get(1)?, row.get(2)?)),
+    )?;
+    assert_eq!(window, (19, 3, 11));
+    Ok(())
+}
+
+#[test]
+fn a_killed_upgrade_keeps_v1_and_its_backup_intact_for_retry() -> Result<()> {
+    if let Some(path) = env::var_os(TARGET) {
+        return activate_until_commit(Path::new(&path), existing_mode());
+    }
+    let dir = tempfile::tempdir()?;
+    let path = file::local_path(&dir.path().join("state.db"))?;
+    drop(fixtures::v1_request_window(&path)?);
+    interrupt(
+        &path,
+        "a_killed_upgrade_keeps_v1_and_its_backup_intact_for_retry",
+    )?;
+
+    let copy = path.with_file_name("state.db.before-v1.bak");
+    let bytes = fs::read(&copy)?;
+    for (old, isolated) in [(&path, false), (&copy, true)] {
+        let db = file::read_only(old)?;
+        assert_eq!(schema::read_version(&db, isolated)?, 1);
+        schema::check_objects(&db, 1)?;
+        assert!(
+            !db.prepare("SELECT 1 FROM sqlite_schema WHERE name='store_epochs'")?
+                .exists([])?
+        );
+        check_window(&db)?;
+    }
+    let upgraded = writer(&path, existing_mode())?;
+    assert_eq!(schema::read_version(&upgraded, false)?, schema::CURRENT);
+    check_window(&upgraded)?;
+    drop(upgraded);
+    check_window(&writer(&path, existing_mode())?)?;
+    assert_eq!(fs::read(&copy)?, bytes);
+    let second = file::read_only(&path.with_file_name("state.db.before-v1-2.bak"))?;
+    assert_eq!(schema::read_version(&second, true)?, 1);
+    check_window(&second)
+}
+
+fn check_history(db: &Connection, restored: bool) -> Result<()> {
+    let (expected, count, watermark) = if restored { (12, 2, 13) } else { (11, 0, 11) };
+    let consistent: bool = db.query_row(
+        "SELECT m.store_epoch=?1 AND s.store_epoch=?1 AND b.store_epoch=?1
+            AND b.verified=?2 AND c.high_water=?3
+            AND (SELECT count(*) FROM claims)=2
+            AND (SELECT count(*) FROM tasks WHERE frozen_after_restore=1)=?4
+            AND (SELECT count(*) FROM events WHERE kind='restore_hold' AND frozen=1)=?4
+            AND (SELECT active FROM principals WHERE principal_id=31)=?2
+            AND (SELECT count(*) FROM store_epochs WHERE reason='restored')=?5
+         FROM store_meta m, identity_sequence s, recovery_barrier b, event_cursor c",
+        rusqlite::params![expected, !restored, watermark, count, restored],
+        |row| row.get(0),
+    )?;
+    assert!(consistent);
+    check_window(db)
+}
+
+#[test]
+fn a_killed_restore_revokes_no_grants_until_the_new_epoch_commits() -> Result<()> {
+    if let Some(path) = env::var_os(TARGET) {
+        return activate_until_commit(Path::new(&path), restore_mode(12));
+    }
+    let dir = tempfile::tempdir()?;
+    let path = file::local_path(&dir.path().join("state.db"))?;
+    let copy = path.with_file_name("copy.db");
+    drop(fixtures::v2_writer_history(&path)?);
+    let source = writer(&path, existing_mode())?;
+    source.execute("INSERT INTO principals VALUES (31, 1, 1)", [])?;
+    backup(&source, &copy)?;
+    interrupt(
+        &copy,
+        "a_killed_restore_revokes_no_grants_until_the_new_epoch_commits",
+    )?;
+
+    let isolated = file::read_only(&copy)?;
+    assert_eq!(schema::read_version(&isolated, true)?, schema::CURRENT);
+    check_history(&isolated, false)?;
+    drop(isolated);
+    assert!(matches!(
+        writer(&copy, existing_mode()),
+        Err(StoreError::WrongEpoch)
+    ));
+    check_history(&writer(&copy, restore_mode(12))?, true)?;
+    assert!(matches!(
+        writer(&copy, restore_mode(12)),
+        Err(StoreError::WrongEpoch)
+    ));
+    let activated = OpenMode::Existing {
+        profile: profile(7),
+        epoch: epoch(12),
+    };
+    check_history(&writer(&copy, activated)?, true)?;
+    check_history(&source, false)
+}
