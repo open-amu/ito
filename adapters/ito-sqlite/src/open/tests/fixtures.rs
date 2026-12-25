@@ -180,3 +180,21 @@ pub(super) fn v10_clean_profile(path: &Path) -> Result<Connection> {
     tx.commit()?;
     Ok(db)
 }
+
+pub(super) fn v11_unclean_profile(path: &Path) -> Result<Connection> {
+    let db = v10_clean_profile(path)?;
+    let tx = db.unchecked_transaction()?;
+    for sql in [
+        include_str!("../../../migrations/026_network.sql"),
+        include_str!("../../../migrations/027_network_sessions.sql"),
+        include_str!("../../../migrations/028_network_session_guards.sql"),
+        include_str!("../../../migrations/029_network_sources.sql"),
+        include_str!("../../../migrations/030_metadata_sources.sql"),
+        include_str!("../../../migrations/031_tracker_budget.sql"),
+        include_str!("fixtures/v11_unclean_profile.sql"),
+    ] {
+        tx.execute_batch(sql)?;
+    }
+    tx.commit()?;
+    Ok(db)
+}
