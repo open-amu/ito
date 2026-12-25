@@ -103,6 +103,28 @@ pub(crate) fn release_with_files(
     if !recovery::can_dispatch(db)? || !control::drained(db, task)? {
         return Ok(false);
     }
+    finish_release(db, write, task)
+}
+
+/// Only the exit transaction can retire a binding without a full stop report.
+/// Do not turn this into a general exception for a missing adapter.
+pub(crate) fn release_retired(db: &Connection, plan: &CommitPlan) -> Result<bool> {
+    let write = CheckedWrite::new(plan, WriteAuthority::Release)?;
+    let task = plan.expected().ok_or(StoreError::InvalidPlan)?;
+    if !db
+        .prepare_cached(
+            "SELECT 1 FROM session_exits s JOIN bindings b USING(execution_id,binding_id)
+          WHERE s.execution_id=?1 AND s.purpose='release' AND b.active=0",
+        )?
+        .exists([task.execution().id.get()])?
+    {
+        return Err(StoreError::InvalidPlan);
+    }
+    finish_release(db, write, task)
+}
+
+fn finish_release(db: &Connection, write: CheckedWrite<'_>, task: &Task) -> Result<bool> {
+    let execution = task.execution().id;
     crate::selection::check_claims(db, execution)?;
     write.record(db)?;
     let owner = task.execution();

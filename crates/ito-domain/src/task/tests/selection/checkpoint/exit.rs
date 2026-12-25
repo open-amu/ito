@@ -1,0 +1,162 @@
+//! A departed writer cannot acknowledge a new file set. Only its prior
+//! confirmed selection may supply candidates to a new execution.
+
+use super::*;
+use crate::{
+    Attempt, BindingId, FileId, FileManifest, InstanceId, LayoutEntry, ManifestId, Selection,
+    SelectionStatus::{Confirmed, Pending},
+};
+
+fn choices() -> (Selection, Selection) {
+    let id = ManifestId::new(9).expect("manifest");
+    let [first, second] = [11, 12].map(|id| FileId::new(id).expect("file"));
+    let files = [first, second].map(|file_id| LayoutEntry::Payload { file_id, bytes: 4 });
+    let layout = FileManifest::new(id, 4, &files).expect("two payloads");
+    let initial = Selection::new(&layout, id, &[first]).expect("first");
+    let changed = initial
+        .replace(id, initial.selection_version(), &[second])
+        .expect("second");
+    (initial, changed)
+}
+
+fn submit(task: &Task, choice: &Selection) -> Task {
+    task.select(task.execution().task, task.control_version(), choice)
+        .expect("select")
+}
+
+fn confirm(task: &Task, choice: &Selection) -> Task {
+    let manifest = choice.manifest();
+    let enabled = choice.priorities(manifest).expect("requested files");
+    let proof = choice
+        .confirm(manifest, choice.selection_version(), &enabled)
+        .expect("readback");
+    task.confirm_selection(binding(task), &proof)
+        .expect("same writer")
+        .expect("confirmed")
+}
+
+fn pending() -> (Task, Selection, Selection) {
+    let (old, change) = choices();
+    let active = confirm(&submit(&bound(), &old), &old);
+    let sealed = active
+        .checkpoint(binding(&active), old.key(), serial(1))
+        .expect("seal");
+    (submit(&sealed, &change), old, change)
+}
+
+#[test]
+fn an_unanswered_change_inherits_only_the_previous_choice_and_requires_a_new_readback() {
+    let (run, previous, change) = pending();
+    let paused = run
+        .pause(run.execution().task, run.control_version())
+        .expect("pause");
+    for task in [run, paused] {
+        let writer = binding(&task);
+        let attempt = replacement(&task);
+        assert_eq!(task.selection(), Some(Pending(change.key())));
+        assert_eq!(task.confirmed_selection(), Some(previous.key()));
+        assert_eq!(task.checkpoint_serial(), Some(serial(1)));
+        assert_eq!(
+            task.restart(writer, previous.key(), attempt),
+            Err(DomainError::NotReady)
+        );
+        assert_eq!(
+            task.check_capture(writer, previous.key(), false),
+            Err(DomainError::NotReady)
+        );
+        assert_eq!(
+            task.restart_after_exit(writer, change.key(), attempt),
+            Err(DomainError::NotReady)
+        );
+        let next = task
+            .restart_after_exit(writer, previous.key(), attempt)
+            .expect("inherit");
+        assert_eq!(next.execution(), attempt.execution);
+        assert_eq!(next.revision().get(), task.revision().get() + 1);
+        assert_eq!(next.control_version(), task.control_version());
+        assert_eq!(next.desired(), task.desired());
+        assert!(next.rechecking());
+        assert_eq!(next.writers().bindings().count(), 0);
+        assert_eq!(next.checkpoint_serial(), None);
+        assert_eq!(next.confirmed_selection(), None);
+        assert_eq!(next.selection(), Some(Pending(previous.key())));
+        let fresh = binding(&next);
+        let bound = next.bind(fresh).expect("new writer").0;
+        assert_eq!(bound.binding_action(fresh), Some(ControlEffect::Pause));
+    }
+}
+
+#[test]
+fn exit_cannot_replace_a_missing_seal_or_overrule_a_settled_choice_removal_or_restore() {
+    let (pending, old, change) = pending();
+    let writer = binding(&pending);
+    let first = submit(&bound(), &old);
+    let unsealed = submit(&confirm(&first, &old), &change);
+    let removed = pending
+        .remove(pending.execution().task, pending.control_version())
+        .expect("remove")
+        .0;
+    let frozen = pending.freeze_after_restore().expect("restore");
+    let confirmed = confirm(&pending, &change);
+    assert_eq!(confirmed.selection(), Some(Confirmed(change.key())));
+    let settled = pending
+        .reject_selection(writer, change.key())
+        .expect("reply")
+        .expect("rejected");
+    assert_eq!(settled.selection(), Some(Confirmed(old.key())));
+    let attempt = replacement(&pending);
+    for blocked in [
+        bound(),
+        first,
+        unsealed,
+        removed,
+        frozen,
+        confirmed,
+        settled,
+    ] {
+        for key in [old.key(), change.key()] {
+            assert_eq!(
+                blocked.restart_after_exit(writer, key, attempt),
+                Err(DomainError::NotReady)
+            );
+        }
+    }
+}
+
+#[test]
+fn exit_rejects_a_foreign_seal_or_binding_and_only_allows_a_fresh_successor() {
+    let (task, previous, _) = pending();
+    let writer = binding(&task);
+    let key = previous.key();
+    let attempt = replacement(&task);
+    let mut other = key;
+    other.manifest_id = ManifestId::new(10).expect("other layout");
+    assert_eq!(
+        task.restart_after_exit(writer, other, attempt),
+        Err(DomainError::NotReady)
+    );
+    let mut stale = writer;
+    stale.id = BindingId::new(8).expect("other writer");
+    assert_eq!(
+        task.restart_after_exit(stale, key, attempt),
+        Err(DomainError::NotReady)
+    );
+    stale.attempt.execution = attempt.execution;
+    assert_eq!(
+        task.restart_after_exit(stale, key, attempt),
+        Err(DomainError::StaleExecution)
+    );
+    let mut wrong = [attempt; 6];
+    wrong[0].execution.id = task.execution().id;
+    wrong[1].execution.session = task.execution().session;
+    wrong[2].execution.session.instance = InstanceId::new(12).expect("other instance");
+    wrong[3].execution.generation = Generation::new(3).expect("skipped generation");
+    wrong[4].execution.task = TaskId::new(2).expect("other task");
+    wrong[5].number = Attempt::new(2).expect("not the first attempt");
+    for invalid in wrong {
+        assert_eq!(
+            task.restart_after_exit(writer, key, invalid),
+            Err(DomainError::StaleExecution)
+        );
+    }
+}

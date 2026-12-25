@@ -3,6 +3,7 @@
 
 mod budget;
 mod capture;
+mod exit;
 pub use capture::Periodic;
 mod meter;
 mod observe;

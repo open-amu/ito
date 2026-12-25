@@ -1,9 +1,10 @@
 //! Repeat every restart check in the exclusive handoff transaction. An
 //! older observation cannot substitute for the exact pinned source.
 
-use super::super::{origin, scope};
+use super::super::{exit, origin, scope};
 use crate::{Result, StoreError, commit};
 use ito_ports::{
+    checkpoint::SessionExit,
     files::{Manifest, Payload},
     store::{CommitPlan, History, Write},
 };
@@ -15,6 +16,7 @@ pub(in crate::checkpoint) fn grant(
     plan: &CommitPlan,
     base: &Manifest,
     payloads: &[Payload],
+    retirement: Option<&SessionExit>,
 ) -> Result<()> {
     let Write::Restart(attempt, serial) = plan.write() else {
         return Err(StoreError::InvalidPlan);
@@ -25,7 +27,14 @@ pub(in crate::checkpoint) fn grant(
     {
         return Err(StoreError::StalePlan);
     }
-    let (group, sealed) = if scope::awaiting_inheritance(task) {
+    let (group, sealed) = if let Some(proof) = retirement {
+        if proof.successor() != attempt.execution.session {
+            return Err(StoreError::InvalidPlan);
+        }
+        let group = exit::previous(db, history, task, proof)?;
+        let sealed = group.load(db, history, task)?;
+        (group, sealed)
+    } else if scope::awaiting_inheritance(task) {
         scope::waiting(db, history, task)?
     } else {
         let group = scope::for_restart(db, history, task)?;
@@ -41,6 +50,9 @@ pub(in crate::checkpoint) fn grant(
     }
     if sealed.serial() != *serial {
         return Err(StoreError::StalePlan);
+    }
+    if let Some(proof) = retirement {
+        exit::record(db, history, proof, plan)?;
     }
     commit::restart(db, plan)
 }

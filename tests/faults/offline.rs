@@ -1,12 +1,18 @@
 //! Kill a real offline writer with its base and selected files still pinned.
 //! Only a fresh registration and verification may expose retained bytes.
 
+#[path = "offline/exit.rs"]
+mod exit;
+#[path = "offline/gate.rs"]
+mod gate;
 #[path = "offline/inheritance.rs"]
 mod inheritance;
 #[path = "offline/interruption.rs"]
 mod interruption;
 #[path = "offline/pending.rs"]
 mod pending;
+#[path = "offline/removal.rs"]
+mod removal;
 #[path = "offline/writer.rs"]
 mod writer;
 
@@ -34,7 +40,9 @@ const CASE: &str = "ITO_OFFLINE_CASE";
 
 fn sample(case: &str) -> (Vec<u8>, FileId, Vec<u8>) {
     match case {
-        "change" | "legacy" | "unanswered" => (pieces::metadata(), file(2), pieces::first()),
+        "change" | "legacy" | "unanswered" | "removing" | "paging" => {
+            (pieces::metadata(), file(2), pieces::first())
+        }
         "v2" | "hybrid" => {
             let layout = if case == "v2" {
                 formats::Format::V2
@@ -70,6 +78,16 @@ fn interrupt<T>(
     task: TaskId,
     deliver: impl FnOnce(NonZeroU64) -> T,
 ) -> T {
+    supervise(case, db, dir, task, deliver).0
+}
+
+fn supervise<T>(
+    case: &str,
+    db: &Database,
+    dir: &Path,
+    task: TaskId,
+    deliver: impl FnOnce(NonZeroU64) -> T,
+) -> (T, Option<String>) {
     let mut child = Process::new(env::current_exe().expect("test binary"))
         .args(["--exact", TEST, "--nocapture"])
         .env(DATABASE, db.path())
@@ -83,14 +101,21 @@ fn interrupt<T>(
     let pipe = child.stdout.take().expect("reply");
     let (send, receive) = mpsc::sync_channel(1);
     let reader = thread::spawn(move || {
+        let mut owner = None;
         for line in BufReader::new(pipe).lines().map_while(Result::ok) {
+            if line.starts_with("owner ") {
+                owner = Some(line);
+                continue;
+            }
             if let Some(id) = line.strip_prefix("HELD ").and_then(|id| id.parse().ok()) {
-                let _ = send.send(id);
+                let _ = send.send((id, owner));
                 break;
             }
         }
     });
-    let held = receive.recv_timeout(Duration::from_secs(60)).map(deliver);
+    let held = receive
+        .recv_timeout(Duration::from_secs(60))
+        .map(|(number, owner)| (deliver(number), owner));
     if held.is_ok() {
         crash::kill_at_barrier(&mut child);
     } else {

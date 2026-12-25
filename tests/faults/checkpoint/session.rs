@@ -103,9 +103,12 @@ pub(super) fn start(launch: &Launch<'_>, role: Role) -> (Trial<()>, Option<Actio
     let previous_action = inherited::pending(&host, &old);
     let previous_grant = match role {
         Role::Reseed => Some(super::seeding::grant(&host, &old)),
-        Role::Closing | Role::Seed | Role::Capture(_) | Role::Interrupt(_) | Role::Restart => {
-            super::sharing::prior(&host, &old)
-        }
+        Role::Closing
+        | Role::Metadata
+        | Role::Seed
+        | Role::Capture(_)
+        | Role::Interrupt(_)
+        | Role::Restart => super::sharing::prior(&host, &old),
     };
     let group = host
         .store
@@ -114,12 +117,12 @@ pub(super) fn start(launch: &Launch<'_>, role: Role) -> (Trial<()>, Option<Actio
     let directory = launch.directory.join(group.name());
     let original = old.execution().session;
     let session = match role {
-        Role::Capture(_) | Role::Seed | Role::Closing => original,
+        Role::Capture(_) | Role::Seed | Role::Closing | Role::Metadata => original,
         Role::Interrupt(_) | Role::Restart | Role::Reseed => successor(original),
     };
     let driver = peer(launch, &host, &old, session);
     let attempt = match role {
-        Role::Capture(_) | Role::Seed | Role::Closing => host
+        Role::Capture(_) | Role::Seed | Role::Closing | Role::Metadata => host
             .delivery(&driver)
             .dispatch_files(launch.task, &root)
             .expect("first dispatch"),

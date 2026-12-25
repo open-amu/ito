@@ -69,12 +69,21 @@ impl<S: CheckpointStore, R: DriverResolver<Driver: CheckpointDriver> + ?Sized>
         task: &Task,
         purpose: GroupRead,
     ) -> Result<Workspace, WorkerError> {
+        self.load_workspace(permit, task, || match purpose {
+            GroupRead::Current => self.store.group(self.history, task),
+            GroupRead::Restart => self.store.restart_group(self.history, task),
+        })
+    }
+
+    pub(super) fn load_workspace(
+        &self,
+        permit: &mut Permit,
+        task: &Task,
+        load: impl FnOnce() -> Result<(Selection, Manifest, Vec<Payload>), StoreFailure>,
+    ) -> Result<Workspace, WorkerError> {
         let size = self.store.group_size(self.history, task)?;
         permit.charge(layout_bytes(size)?)?;
-        let (choice, base, payloads) = match purpose {
-            GroupRead::Current => self.store.group(self.history, task)?,
-            GroupRead::Restart => self.store.restart_group(self.history, task)?,
-        };
+        let (choice, base, payloads) = load()?;
         let layout = choice.manifest();
         if size.target_count != base.artifacts.len() || size.slot_count != layout.slot_count() {
             return Err(StoreFailure::StalePlan.into());

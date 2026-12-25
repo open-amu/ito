@@ -3,12 +3,16 @@
 
 #[path = "checkpoint/capture.rs"]
 mod capture;
+#[path = "offline/exit.rs"]
+mod exit;
 #[path = "checkpoint/finish.rs"]
 mod finish;
 #[path = "checkpoint/history.rs"]
 mod history;
 #[path = "checkpoint/inherited.rs"]
 mod inherited;
+#[path = "checkpoint/metadata.rs"]
+mod metadata;
 #[path = "checkpoint/playback.rs"]
 mod playback;
 #[path = "checkpoint/process.rs"]

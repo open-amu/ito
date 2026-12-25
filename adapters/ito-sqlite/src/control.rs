@@ -84,7 +84,11 @@ impl ControlStore for SqliteStore {
             let (task, retired) = target(db, binding)?;
             Ok(ControlSnapshot {
                 claim: projection::claim(db, task.download().output)?,
-                pending: action::pending(db, history, binding)?,
+                pending: if retired {
+                    None
+                } else {
+                    action::pending(db, history, binding)?
+                },
                 recovery_required: !recovery::can_dispatch(db)?,
                 task,
                 retired,

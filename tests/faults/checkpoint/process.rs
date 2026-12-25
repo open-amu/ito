@@ -52,6 +52,7 @@ pub(super) enum Role {
     Seed,
     Reseed,
     Closing,
+    Metadata,
 }
 
 impl Role {
@@ -78,6 +79,7 @@ impl Role {
             Self::Seed => "seed",
             Self::Reseed => "reseed",
             Self::Closing => "closing",
+            Self::Metadata => "metadata",
         }
     }
 }
@@ -129,6 +131,7 @@ pub(super) fn worker() -> bool {
         Ok("seed") => super::seeding::capture(&launch),
         Ok("reseed") => super::seeding::restart(&launch),
         Ok("closing") => closing::capture(&launch),
+        Ok("metadata") => super::metadata::hold(&launch),
         _ => panic!("unknown host role"),
     }
     true

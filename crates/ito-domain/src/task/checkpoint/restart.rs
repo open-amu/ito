@@ -2,7 +2,7 @@
 //! crash before a new checkpoint keeps the original source of candidates.
 
 use super::super::{Creation, Desired, Phase, Task, Writers, selection::Head};
-use super::State;
+use super::{SelectionStatus, State};
 use crate::{
     Binding, CreateAttempt, DomainError, Download, ExecutionId, Generation, ManifestId, Revision,
     SelectionKey,
@@ -65,6 +65,41 @@ impl Task {
                 return Err(DomainError::StaleExecution);
             }
         }
+        self.replace_writer(binding, key, attempt)
+    }
+
+    /// An unanswered user change is not a confirmation. After an independent
+    /// session exit proof, only the prior seal and its exact confirmed file
+    /// set can supply candidates. Never relax the live capture barrier.
+    pub fn restart_after_exit(
+        &self,
+        binding: Binding,
+        key: SelectionKey,
+        attempt: CreateAttempt,
+    ) -> Result<Self, DomainError> {
+        let Some(SelectionStatus::Pending(pending)) = self.selection() else {
+            return Err(DomainError::NotReady);
+        };
+        self.check_execution(binding.attempt.execution)?;
+        if self.is_frozen()
+            || self.desired() == Desired::Removed
+            || self.creation() != Creation::Bound(binding.attempt.number, binding.id)
+            || self.checkpoint_serial().is_none()
+            || self.confirmed_selection() != Some(key)
+            || pending.manifest_id != key.manifest_id
+            || pending.selection_version.get() <= key.selection_version.get()
+        {
+            return Err(DomainError::NotReady);
+        }
+        self.replace_writer(binding, key, attempt)
+    }
+
+    fn replace_writer(
+        &self,
+        binding: Binding,
+        key: SelectionKey,
+        attempt: CreateAttempt,
+    ) -> Result<Self, DomainError> {
         let old = self.execution();
         let new = attempt.execution;
         if new.id == binding.attempt.execution.id

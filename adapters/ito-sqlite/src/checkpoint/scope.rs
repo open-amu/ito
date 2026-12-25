@@ -36,7 +36,7 @@ pub(super) fn size(db: &Connection, history: History, task: &Task) -> Result<Gro
     })
 }
 
-fn verify(db: &Connection, history: History, task: &Task) -> Result<()> {
+pub(super) fn verify(db: &Connection, history: History, task: &Task) -> Result<()> {
     authority::check_history(db, history)?;
     if projection::task(db, task.execution().task)?.as_ref() != Some(task)
         || !recovery::can_dispatch(db)?
@@ -166,7 +166,7 @@ fn confirmed(db: &Connection, history: History, task: &Task, purpose: Purpose) -
     read(db, binding, key)
 }
 
-fn active(db: &Connection, binding: Binding) -> Result<()> {
+pub(super) fn active(db: &Connection, binding: Binding) -> Result<()> {
     if !db
         .prepare_cached(
             "SELECT 1 FROM bindings WHERE execution_id=?1 AND binding_id=?2 AND active=1",

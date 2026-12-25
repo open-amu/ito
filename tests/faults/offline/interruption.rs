@@ -1,6 +1,9 @@
 //! A sealed checkpoint belongs only to its confirmed choice. The writer can
 //! lose a later priority reply even after completing the physical recheck.
 
+#[path = "continued.rs"]
+mod continued;
+
 use super::*;
 use ito_domain::{Desired, SelectionStatus};
 use ito_ports::{
@@ -37,6 +40,10 @@ pub(super) fn hold(
     });
     assert_eq!(reply.action, action);
     assert_eq!(
+        choice.priorities(choice.manifest()).expect("extended"),
+        [true, true, false]
+    );
+    assert_eq!(
         reply.outcome,
         Outcome::Selected {
             enabled: choice.priorities(choice.manifest()).expect("priorities")
@@ -50,13 +57,26 @@ pub(super) fn hold(
     barrier(action.id.get())
 }
 
-#[test]
-fn losing_both_writer_and_issuer_cannot_turn_an_unanswered_change_into_an_inherited_choice() {
+struct Crash {
+    db: Database,
+    dir: TempDir,
+    host: Host,
+    client: Client,
+    root: Root,
+    proof: exit::Exit,
+    number: NonZeroU64,
+    binding: Binding,
+    fresh: Session,
+    driver: Libtorrent<WriteHandle>,
+}
+
+fn kill(case: &str) -> Crash {
     let db = Database::temporary();
     let dir = tempfile::tempdir().expect("root");
     let host = db.create();
     let client = host.client(1);
     let history = host.history;
+    let original = host.session;
     let root = Root::register(dir.path(), history.profile).expect("register");
     let task = host
         .files(&root)
@@ -66,22 +86,65 @@ fn losing_both_writer_and_issuer_cannot_turn_an_unanswered_change_into_an_inheri
     let group = host.store.manifest(history, task).expect("group");
     root.close();
     host.close();
-    let number = interrupt("unanswered", &db, dir.path(), task, |action| {
-        assert!(matches!(
-            WriteHandle::attach(dir.path(), history.profile, &group),
-            Err(StoreFailure::Busy)
-        ));
-        action
+    let (number, identity) = supervise(case, &db, dir.path(), task, |action| {
+        (case == "paging"
+            || matches!(
+                WriteHandle::attach(dir.path(), history.profile, &group),
+                Err(StoreFailure::Busy)
+            ))
+        .then_some(action)
     });
-    let totals = db.totals();
+    assert_eq!(identity, Some(exit::identity(history, original)));
+    let proof = exit::Exit::reaped(history, original);
+    let number = number.expect("original group was exclusively held");
     let host = db.reopen();
     let client = host.client(1);
     let root = Root::register(dir.path(), history.profile).expect("same root");
-    // Physical exclusion is gone, but this is a user choice, not a restart
-    // reapplying the exact selection from an inherited checkpoint.
-    drop(root.drain(&group).expect("writer exited"));
     let before = host.snapshot(client.scope, task);
     let binding = before.writers().bindings().next().expect("original");
+    assert_eq!(binding.attempt.execution.session, original);
+    let (fresh, driver) = inheritance::successor(
+        &host,
+        &before,
+        ManifestId::new(71).expect("layout"),
+        &pieces::metadata(),
+    );
+    Crash {
+        db,
+        dir,
+        host,
+        client,
+        root,
+        proof,
+        number,
+        binding,
+        fresh,
+        driver,
+    }
+}
+
+fn unanswered() -> Crash {
+    let crash = kill("unanswered");
+    let Crash {
+        db,
+        host,
+        client,
+        root,
+        number,
+        binding,
+        fresh,
+        driver,
+        ..
+    } = &crash;
+    let (number, binding, fresh) = (*number, *binding, *fresh);
+    let history = host.history;
+    let task = binding.attempt.execution.task;
+    let group = host.store.manifest(history, task).expect("group");
+    let totals = db.totals();
+    // Physical exclusion is gone, but this is a user choice, not a restart
+    // reapplying the exact selection from an inherited checkpoint.
+    root.drain(&group).expect("writer exited").close();
+    let before = host.snapshot(client.scope, task);
     let previous = before.confirmed_selection().expect("old selection");
     let Some(SelectionStatus::Pending(next)) = before.selection() else {
         panic!("late priorities became durable without an acknowledgement")
@@ -104,36 +167,38 @@ fn losing_both_writer_and_issuer_cannot_turn_an_unanswered_change_into_an_inheri
     assert_eq!(action.kind, ActionKind::Select(next));
     assert_eq!(action.binding, binding);
     let old = binding.attempt.execution.session;
-    let fresh = Session {
-        epoch: InstanceEpoch::new(old.epoch.get() + 1).expect("new instance"),
-        ..old
-    };
-    let driver = wait(|| {
-        match Libtorrent::<WriteHandle>::new(
-            fresh,
-            history,
-            before.download(),
-            next.manifest_id,
-            pieces::metadata(),
-            64,
-        ) {
-            Ok(driver) => Some(driver),
-            Err(DriverError::Pending) => None,
-            Err(error) => panic!("new registration: {error:?}"),
-        }
-    });
     assert_eq!(
-        host.checkpoints(&driver).restart(task, fresh, &root),
+        host.checkpoints(driver).restart(task, fresh, root),
         Err(StoreFailure::StalePlan.into())
     );
     assert_eq!(
-        host.controls(&driver).drive_selection(binding, &root),
+        host.controls(driver).drive_selection(binding, root),
         Err(WorkerError::DriverNotBuilt(old))
     );
     assert_eq!(driver.pump(binding), Err(DriverError::Unauthorized));
     assert_eq!(inspect(), pending);
     assert_eq!(host.snapshot(client.scope, task), before);
     assert_eq!(db.totals(), totals);
+    crash
+}
+
+#[test]
+fn losing_both_writer_and_issuer_cannot_turn_an_unanswered_change_into_an_inherited_choice() {
+    let Crash {
+        db,
+        host,
+        client,
+        root,
+        proof,
+        binding,
+        driver,
+        dir,
+        ..
+    } = unanswered();
+    let old = binding.attempt.execution.session;
+    let task = binding.attempt.execution.task;
+    let before = host.snapshot(client.scope, task);
+    let totals = db.totals();
     let remove = client.remove(6, task, before.control_version());
     host.service.submit(remove).expect("remove intent");
     let removed = host.snapshot(client.scope, task);
@@ -149,7 +214,50 @@ fn losing_both_writer_and_issuer_cannot_turn_an_unanswered_change_into_an_inheri
     assert_eq!(host.files(&root).release(task), Ok(false));
     assert_eq!(host.snapshot(client.scope, task), removed);
     assert_eq!(db.totals(), stopped);
-    driver.close().expect("unbound driver");
-    root.close();
-    host.close();
+    proof.release(&db, host, client, root, driver, binding);
+    dir.close().expect("private files");
+}
+
+fn removed(case: &str) {
+    let Crash {
+        db,
+        dir,
+        host,
+        client,
+        root,
+        proof,
+        number,
+        binding,
+        driver,
+        ..
+    } = kill(case);
+    let view = host
+        .store
+        .control_snapshot(host.history, binding)
+        .expect("pending stop");
+    assert_eq!(view.task.desired(), Desired::Removed);
+    assert_eq!(view.task.checkpoint_serial(), None);
+    proof.release(&db, host, client, root, driver, binding);
+    if case == "paging" {
+        removal::verify(&db, binding, view.pending, number);
+    } else {
+        assert_eq!(binding.id.get(), number.get());
+        assert_eq!(view.pending, None);
+    }
+    dir.close().expect("private files");
+}
+
+#[test]
+fn a_removed_writer_killed_before_stop_dispatch_can_release_its_claim() {
+    removed("removing");
+}
+
+#[test]
+fn a_removed_writer_killed_mid_page_can_release_without_accepting_late_reports() {
+    removed("paging");
+}
+
+#[test]
+fn an_unanswered_change_after_exit_can_recheck_the_last_confirmed_choice() {
+    continued::verify(unanswered());
 }

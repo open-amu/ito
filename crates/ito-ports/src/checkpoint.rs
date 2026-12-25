@@ -1,9 +1,11 @@
 //! A picker observation is scoped to one confirmed selection. A checkpoint
 //! can suggest what to rehash, never what to publish or upload.
 
+mod exit;
 mod format;
 mod meter;
 mod store;
+pub use exit::{SessionExit, SessionExitStore, SessionRegistration};
 pub use format::DriverFormat;
 pub use meter::MeterBaseline;
 pub use store::{CheckpointStore, GroupSize};

@@ -37,8 +37,7 @@ impl<S: CheckpointStore, R: DriverResolver<Driver: CheckpointDriver> + ?Sized>
     {
         let task = self.task(task_id)?;
         let mut permit = self.scheduler.ordinary(size_of::<super::Task>())?;
-        let Workspace { base, payloads, .. } =
-            self.workspace(&mut permit, &task, super::budget::GroupRead::Restart)?;
+        let workspace = self.workspace(&mut permit, &task, super::budget::GroupRead::Restart)?;
         let _admission = self.scheduler.begin_admission()?;
         let _turn = permit.driver_turn(session.instance)?;
         let driver = resolve(self.drivers, session)?;
@@ -56,12 +55,35 @@ impl<S: CheckpointStore, R: DriverResolver<Driver: CheckpointDriver> + ?Sized>
             let fresh = self.store.next_execution(self.history)?;
             plan_restart(&task, claim, &saved, fresh, session)?
         };
+        self.handoff(root, driver, workspace, plan, |plan, lease, pins| {
+            self.store.restart(self.history, plan, lease, pins)
+        })
+    }
+
+    pub(super) fn handoff<F: PayloadRoot>(
+        &self,
+        root: &F,
+        driver: &R::Driver,
+        workspace: Workspace,
+        plan: ito_ports::store::CommitPlan,
+        commit: impl FnOnce(
+            ito_ports::store::CommitPlan,
+            &WriteLease<F>,
+            &PayloadLease<F>,
+        ) -> Result<(), StoreFailure>,
+    ) -> Result<CreateAttempt, WorkerError>
+    where
+        R::Driver: ManagedDriver<F::WriteHandle>,
+        F::PayloadHandle: ManagedPayload,
+    {
+        let Workspace { base, payloads, .. } = workspace;
+        let download = plan.next().download();
         let Write::Restart(attempt, _) = *plan.write() else {
             return Err(StoreFailure::InvalidPlan.into());
         };
         let lease = WriteLease::acquire(root, base.clone())?;
         let pins = PayloadLease::acquire(root, base, payloads)?;
-        self.store.restart(self.history, plan, &lease, &pins)?;
+        commit(plan, &lease, &pins)?;
         let (manifest, handle) = lease.into_handle();
         let delivery = Delivery::new(self.store, self.history, self.drivers, self.scheduler);
         // The create receives the base only. Normal selection control will
@@ -73,7 +95,7 @@ impl<S: CheckpointStore, R: DriverResolver<Driver: CheckpointDriver> + ?Sized>
             )?;
             return Err(error.into());
         }
-        let evidence = driver.create_files(attempt, task.download(), &manifest, handle);
+        let evidence = driver.create_files(attempt, download, &manifest, handle);
         delivery.finish(attempt, evidence)
     }
 }

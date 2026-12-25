@@ -2,6 +2,7 @@
 
 use super::*;
 use ito_domain::SelectionStatus;
+use ito_ports::session::DriverSession;
 
 pub(super) fn save(host: Host, path: &Path, id: TaskId, case: &str) -> ! {
     let root = Root::register(path, host.history.profile).expect("register");
@@ -9,6 +10,7 @@ pub(super) fn save(host: Host, path: &Path, id: TaskId, case: &str) -> ! {
     let task = || host.snapshot(client.scope, id);
     let driver = register(&host, &task(), &extract(case).0, 64);
     let (binding, manifest) = dispatch(&host, &driver, &root, client, id);
+    println!("\n{}", exit::identity(host.history, driver.session()));
     let settle = || {
         wait(|| {
             let state = driver.pump(binding).expect("disk");
@@ -48,6 +50,9 @@ pub(super) fn save(host: Host, path: &Path, id: TaskId, case: &str) -> ! {
         assert_eq!(sent, Progress::Uncertain);
         Ok(drive())
     });
+    if matches!(case, "removing" | "paging") {
+        removal::hold(&host, &driver, client, binding, case);
+    }
     driver.submit_piece(&task(), 0, bytes).expect("first");
     assert_eq!(settle().piece, PieceState::Idle);
     assert_eq!(driver.have(binding, 0), Ok(true));

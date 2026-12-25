@@ -147,6 +147,31 @@ pub fn plan_restart(
     execution_id: ExecutionId,
     session: Session,
 ) -> Result<CommitPlan, PlanError> {
+    let attempt = replacement(task, claim, execution_id, session)?;
+    Ok(CommitPlan::restart(task, snapshot, attempt)?)
+}
+
+/// Plan a fresh execution from the last confirmed seal. The pending
+/// priorities of the dead writer are never candidates for inheritance.
+pub fn plan_restart_after_exit(
+    task: &Task,
+    claim: Claim,
+    snapshot: &Checkpoint,
+    execution_id: ExecutionId,
+    exit: &ito_ports::checkpoint::SessionExit,
+) -> Result<CommitPlan, PlanError> {
+    let attempt = replacement(task, claim, execution_id, exit.successor())?;
+    Ok(CommitPlan::restart_after_exit(
+        task, snapshot, attempt, exit,
+    )?)
+}
+
+fn replacement(
+    task: &Task,
+    claim: Claim,
+    execution_id: ExecutionId,
+    session: Session,
+) -> Result<CreateAttempt, PlanError> {
     if claim != Claim::held_by(task) {
         return Err(PlanError::OwnershipUnverified);
     }
@@ -163,9 +188,8 @@ pub fn plan_restart(
         session,
         generation,
     };
-    let attempt = CreateAttempt {
+    Ok(CreateAttempt {
         execution,
         number: Attempt::new(1).ok_or(DomainError::UnexpectedAttempt)?,
-    };
-    Ok(CommitPlan::restart(task, snapshot, attempt)?)
+    })
 }

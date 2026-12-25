@@ -20,37 +20,36 @@ enum Stage<W: ManagedWrite> {
 }
 
 impl<W: ManagedWrite> Lifetime<W> {
+    pub(super) fn registered_for(
+        &self,
+        download: Download,
+        manifest: Option<ito_domain::ManifestId>,
+    ) -> bool {
+        matches!(&self.0, Stage::Registered(slot) if slot.matches(download, manifest))
+    }
+
     pub(super) fn new(registration: Registration) -> Self {
         Self(Stage::Registered(registration))
     }
 
-    pub(super) fn inventory(&self, attempt: CreateAttempt) -> CreateEvidence {
-        let result = match self.0 {
-            Stage::Registered(_) => return CreateEvidence::OutcomeUnknown(attempt),
+    fn evidence(&self, attempt: CreateAttempt) -> Option<CreateEvidence> {
+        let evidence = match self.0 {
+            Stage::Registered(_) => return None,
             Stage::Bound(binding, _) | Stage::Retiring(binding, _) => {
                 CreateEvidence::Bound(binding)
             }
             Stage::Retired(evidence, _) => evidence,
         };
-        if result.attempt() == attempt {
-            result
-        } else {
-            CreateEvidence::OutcomeUnknown(attempt)
-        }
+        (evidence.attempt() == attempt).then_some(evidence)
+    }
+
+    pub(super) fn inventory(&self, attempt: CreateAttempt) -> CreateEvidence {
+        self.evidence(attempt)
+            .unwrap_or(CreateEvidence::OutcomeUnknown(attempt))
     }
 
     pub(super) fn unmanaged(&self, attempt: CreateAttempt) -> CreateEvidence {
-        match self.0 {
-            Stage::Bound(binding, _) | Stage::Retiring(binding, _)
-                if binding.attempt == attempt =>
-            {
-                CreateEvidence::Bound(binding)
-            }
-            Stage::Retired(result, _) if result.attempt() == attempt => result,
-            Stage::Registered(_) | Stage::Bound(..) | Stage::Retiring(..) | Stage::Retired(..) => {
-                reject(attempt)
-            }
-        }
+        self.evidence(attempt).unwrap_or_else(|| reject(attempt))
     }
 
     pub(super) fn bind(
