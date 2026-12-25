@@ -13,8 +13,9 @@ RAM disk, 1.5 GiB per arm, 2026-12-25.
 | MiB/s, two rounds | 1092.80, 1091.51 | 1065.11, 1066.90 |
 | CPU seconds per GiB | 2.84, 2.72 | 1.02, 1.02 |
 
-97.6% of the bare driver at about a third of its CPU cost. Each run lasted 1.4 seconds and passed 80% of
-the session rate cap, so the result says nothing about higher rates or a sustained load.
+97.6% of the bare driver at about a third of its CPU cost. Each run lasted 1.4 seconds. 80% of the session
+rate cap is 1,092.27 MiB/s: one of the four runs, the first bare one, passed it as a whole, and all four
+passed it over their last 512 MiB. The result says nothing about higher rates or a sustained load.
 
 ## On the internal disk
 

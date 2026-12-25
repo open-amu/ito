@@ -1,7 +1,7 @@
 # Run checks and build the native part
 
-The maintainer usually runs the full checks before opening a PR. Run what your change needs, and
-say what you did not run.
+Run what your change needs while you work. The full `./tools/check.sh` has to pass locally before a
+push (B1). The maintainer often runs it: ask, or run it yourself, and say in the PR who did.
 
 ## Smallest useful check
 
@@ -15,7 +15,7 @@ say what you did not run.
 | Python tools or benchmarks | `python3 -B -m unittest discover -s <directory>` |
 | Only `.agent/` or `docs/` | `python3 -B tools/documents/check_documents.py` |
 
-Before a merge everything in `./tools/check.sh` has to pass. It covers style, documents, tool tests,
+`./tools/check.sh` covers style, documents, tool tests,
 migrations, architecture, format, Clippy, tests and docs for both workspaces, but not the
 native driver.
 

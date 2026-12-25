@@ -46,7 +46,7 @@ python3 -B tools/native/fetch.py
 | 联网 | 再加 `./tools/check.sh network wan`，只能在 Linux 上运行 |
 | 只改文档 | `python3 -B tools/documents/check_documents.py`，检查链接、目录和篇幅，不用编译 |
 
-合并前 `./tools/check.sh` 必须全部通过。它不包含 libtorrent 部分，改了那部分要另外运行。
+推送前 `./tools/check.sh` 要在本机全部通过，持续集成会再跑一遍。它不包含 libtorrent 部分，改了那部分要另外运行。
 
 ## 测试放在哪里
 

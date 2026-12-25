@@ -64,7 +64,7 @@ Ito 不会自己启动后台任务。宿主不调用，已提交的操作就停�
 | `Checkpoints::recheck` | 重新打开后核对已有内容 | 直到返回真 |
 | `Checkpoints::drive_sharing` | 执行上传策略 | 定期 |
 | `Network::drive`、`announce` | 核对联网，请求跟踪器 | 按返回的时间 |
-| `Files::release` | 移除后放开文件 | 直到返回真 |
+| `Files::release` | 移除后放开文件 | 返回假时稍后再试。写者和旧宿主一起被强行结束过的，不要一直重试，见[该用哪个调用](../design/crash-recovery.md#旧写者和宿主一起消失时) |
 | `Watch::prune` | 清理旧事件 | 每隔一段时间 |
 
 几点要求：
@@ -79,7 +79,7 @@ Ito 不会自己启动后台任务。宿主不调用，已提交的操作就停�
 
 1. 打开数据库后先调用 `recover_page` 走完所有任务，弄清每个任务停在哪里。
 2. 上次正常关闭的任务，直接注册新的后端并调用 `Checkpoints::restart`，然后循环 `recheck` 直到核对完。
-3. 上次被强行结束的，按[崩溃恢复](../design/crash-recovery.md)处理。有些任务需要 `restart_after_exit`，宿主要提供旧进程已退出的证明。
+3. 上次被强行结束的，按[崩溃恢复](../design/crash-recovery.md)处理。有些任务要用 `restart_after_exit` 继续，或在移除后用 `release_after_exit` 释放，宿主要提供旧进程已退出的证明。[这张表](../design/crash-recovery.md#旧写者和宿主一起消失时)说明什么状态用哪一个。
 4. 从备份恢复的，先用 `verify_restore` 核对，再做其他事。
 
 ## 出错时

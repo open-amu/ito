@@ -1,7 +1,7 @@
 # Capability evidence
 
 What has been shown to work, and under which conditions. State: 2026-12-25, up to commit
-`ffec0d0`. Scope: the standalone BitTorrent engine on macOS arm64, and an isolated Linux network
+`39f23d7`. Scope: the standalone BitTorrent engine on macOS arm64, and an isolated Linux network
 for everything that talks to other addresses.
 
 "Covered" means that there is a positive case, a failure or refusal, and recovery after a killed

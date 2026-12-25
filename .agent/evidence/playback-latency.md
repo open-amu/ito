@@ -26,7 +26,7 @@ measures fixed cost. In absolute terms it is about 70 µs.
 
 ## Diagnosis after authorization reuse
 
-Before `ffec0d0`, after `76f0114`, same machine, 100 cycles per arm, six groups for 16 KiB and two for
+"Before" is commit `ffec0d0`, "After" is `76f0114`, which added the reuse. Same machine, 100 cycles per arm, six groups for 16 KiB and two for
 1 MiB. It explains the change and does not replace the judged run.
 
 | Piece | Read | Bare | Before | After |
