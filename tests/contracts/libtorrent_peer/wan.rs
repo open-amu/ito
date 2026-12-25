@@ -205,7 +205,11 @@ fn isolated_wan_rechecks_partial_bytes_and_shares_only_after_a_new_grant() {
         return;
     }
     let early = Peer::partial();
-    let first = Station::http(&early);
+    let first = if std::env::var_os("ITO_WAN_NETEM").is_none() {
+        Station::udp(&early)
+    } else {
+        Station::http(&early)
+    };
     let seed = Peer::seed();
     let second = if std::env::var_os("ITO_WAN_NETEM").is_none() {
         Station::udp(&seed)
@@ -218,7 +222,13 @@ fn isolated_wan_rechecks_partial_bytes_and_shares_only_after_a_new_grant() {
     crash::kill_paused(&storage, id);
     first.check(&early);
     assert_eq!(early.bytes(), 4 * 16384);
+    let previous_port = early.port();
     early.finish();
+    // Leave the old candidate reachable. Neither the new picker nor a
+    // partially invalid batch may reconnect to it before or after a grant.
+    let old = TcpListener::bind(("11.0.0.1", previous_port)).expect("old candidate");
+    old.set_nonblocking(true)
+        .expect("inspect pending connections");
     let trial = profile::restart(storage, id);
     transfer::wait_for_pieces(&trial, 0..4);
     let fresh = policy(&trial, true);
@@ -227,6 +237,29 @@ fn isolated_wan_rechecks_partial_bytes_and_shares_only_after_a_new_grant() {
         .driver
         .start_transfer(&trial.task())
         .expect("allow transfer");
+    let active = trial
+        .host
+        .store
+        .network_status(trial.host.history, trial.binding)
+        .expect("network")
+        .latest
+        .expect("grant")
+        .action;
+    let key = trial
+        .task()
+        .confirmed_selection()
+        .expect("restored selection");
+    let filtered = (Ipv4Addr::LOCALHOST, previous_port).into();
+    let batches = |peers: &[std::net::SocketAddr]| {
+        trial
+            .driver
+            .connect_peers(&active, key, second.protocol, peers)
+    };
+    assert_eq!(
+        batches(&[old.local_addr().expect("candidate"), filtered]),
+        Err(TrackerError::Invalid)
+    );
+    assert_eq!(batches(&[filtered; 129]), Err(TrackerError::Limit));
     let started = Instant::now();
     announce(&trial, &fresh, second.protocol, 2);
     transfer::wait_for_pieces(&trial, 0..16);
@@ -266,5 +299,9 @@ fn isolated_wan_rechecks_partial_bytes_and_shares_only_after_a_new_grant() {
     profile::allocation(&trial.storage, None);
     leech.finish();
     seed.finish();
+    assert_eq!(
+        old.accept().expect_err("no stale candidate").kind(),
+        std::io::ErrorKind::WouldBlock
+    );
     trial.retire();
 }

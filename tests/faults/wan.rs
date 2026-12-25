@@ -10,14 +10,21 @@ use ito_ports::network::{NetworkAction, NetworkReadback};
 use ito_runtime::Periodic;
 use std::env;
 
+pub(super) use super::crash::kill;
+
 pub(super) struct Cut {
     task_id: TaskId,
     marker: PathBuf,
+    port: u16,
 }
 
 type Driver = Libtorrent<WriteHandle>;
 
 impl Cut {
+    pub(super) fn port(&self) -> u16 {
+        self.port
+    }
+
     pub(super) fn attach(&self, configure: impl FnOnce(Driver) -> Driver) -> Trial<()> {
         self.register(profile::driver, configure)
     }
@@ -77,9 +84,18 @@ pub(super) fn read(trial: &Trial<()>, grant: &NetworkAction) -> NetworkReadback 
 }
 
 pub(super) fn interrupt(scenario: &str, task_id: TaskId, marker: PathBuf) -> ! {
-    let cut = Cut { task_id, marker };
+    let port = env::var("ITO_ROUTE_PORT")
+        .expect("fixture port")
+        .parse()
+        .expect("port");
+    let cut = Cut {
+        task_id,
+        marker,
+        port,
+    };
     match scenario {
         "switch" | "pause" | "metered" | "battery" => switch::interrupt(&cut, scenario),
+        "ipv6" => tracker_ipv6::interrupt(&cut),
         _ => panic!("unknown isolated route"),
     }
 }
