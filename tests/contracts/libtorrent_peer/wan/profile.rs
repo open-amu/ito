@@ -46,6 +46,21 @@ pub(super) fn driver(host: &Host, session: Session, task: &Task) -> Driver {
     .expect("public registration")
 }
 
+pub(super) fn site(host: &Host, session: Session, task: &Task) -> Driver {
+    let driver = Libtorrent::with_private_trackers(
+        session,
+        host.history,
+        task.download(),
+        ManifestId::new(71).expect("manifest"),
+        peer::private(),
+        64,
+    )
+    .expect("private registration");
+    assert!(driver.accepts_network_source(SourcePrivacy::Private));
+    assert!(!driver.accepts_network_source(SourcePrivacy::Public));
+    driver
+}
+
 pub(super) fn create(stations: &[&Station]) -> (Profile, ito_domain::TaskId) {
     let slot = slots::Slot::acquire();
     let database = Database::temporary();

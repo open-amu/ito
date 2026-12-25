@@ -3,7 +3,7 @@
 
 use super::{
     Role, State,
-    layout::{COUNT, HASH, SIZE},
+    layout::{COUNT, HASH, SITE_HASH, SIZE},
 };
 use std::{
     io::{self, ErrorKind, Read, Write},
@@ -53,7 +53,12 @@ impl Wire<'_> {
         let mut buffer = [0u8; 68];
         assert!(self.take(&mut buffer)?, "missing handshake");
         assert_eq!(&buffer[..20], b"\x13BitTorrent protocol");
-        assert_eq!(&buffer[28..48], HASH);
+        let expected = if matches!(role, Role::Site) {
+            SITE_HASH
+        } else {
+            HASH
+        };
+        assert_eq!(&buffer[28..48], expected);
         assert!(
             self.state
                 .peer_id
@@ -67,7 +72,7 @@ impl Wire<'_> {
             buffer[25] = 16;
         }
         buffer[48..].copy_from_slice(match role {
-            Role::Supply(_) => b"-ITEST0-abcdefghijkl",
+            Role::Supply(_) | Role::Site => b"-ITEST0-abcdefghijkl",
             Role::Receive => b"-ITEST0-mnopqrstuvwx",
             Role::Introduce6(_) => b"-ITEST0-pex-only-001",
         });
@@ -77,6 +82,10 @@ impl Wire<'_> {
                 let bits = u16::MAX << (COUNT - count);
                 let [first, last] = bits.to_be_bytes();
                 self.send(&[5, first, last])?;
+                self.send(&[1])
+            }
+            Role::Site => {
+                self.send(&[5, 255, 255])?;
                 self.send(&[1])
             }
             Role::Receive => self.send(&[2]),
@@ -176,6 +185,7 @@ pub(super) fn run(
         }
         match (&role, body[0]) {
             (Role::Supply(count), 6) => wire.serve(&body, *count)?,
+            (Role::Site, 6) => wire.serve(&body, COUNT)?,
             (Role::Introduce6(port), 20) if body.get(1) == Some(&0) => {
                 wire.introduce6(&body[2..], *port)?;
             }

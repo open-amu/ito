@@ -18,7 +18,7 @@ use std::{
     time::{Duration, Instant},
 };
 
-pub(super) use layout::{HASH, metainfo, payload};
+pub(super) use layout::{HASH, metainfo, payload, private};
 
 const NEAR: IpAddr = IpAddr::V4(Ipv4Addr::new(11, 0, 0, 1));
 pub(super) const LOCAL6: Ipv6Addr = Ipv6Addr::new(0x2001, 0x4860, 1, 0, 0, 0, 0, 1);
@@ -34,6 +34,7 @@ struct State {
 
 enum Role {
     Supply(usize),
+    Site,
     Receive,
     Introduce6(u16),
 }
@@ -47,6 +48,10 @@ pub(super) struct Peer {
 impl Peer {
     pub(super) fn seed() -> Self {
         Self::spawn(NEAR, Role::Supply(layout::COUNT), None)
+    }
+
+    pub(super) fn site() -> Self {
+        Self::spawn(NEAR, Role::Site, None)
     }
 
     pub(super) fn seed6() -> Self {

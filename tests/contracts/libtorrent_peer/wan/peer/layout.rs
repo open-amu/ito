@@ -6,6 +6,16 @@ pub(super) const SIZE: usize = 16 * 1024;
 pub(crate) const HASH: &[u8; 20] =
     b"\xf9\xf4\xf9\x6a\x32\x38\x29\xe8\x14\x98\xcd\xfd\x4f\xd5\x09\x2a\x48\x46\x72\x5f";
 
+pub(crate) const SITE_HASH: &[u8; 20] =
+    b"\x3f\x04\x50\x5a\xdc\xa0\x1d\x65\x4f\xeb\xea\xe2\xa4\x6d\xff\xc4\xcf\x1a\xb3\x25";
+
+pub(crate) fn private() -> Vec<u8> {
+    let mut metadata = metainfo();
+    metadata.truncate(metadata.len() - 2);
+    metadata.extend_from_slice(b"7:privatei1eee");
+    metadata
+}
+
 pub(crate) fn payload() -> Vec<u8> {
     (b'A'..=b'P')
         .flat_map(|byte| std::iter::repeat_n(byte, SIZE))

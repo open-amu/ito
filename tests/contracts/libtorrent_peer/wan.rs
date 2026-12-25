@@ -104,7 +104,11 @@ fn configure<D>(
         source: all,
         driver: t.driver.network_capabilities().expect("admitted driver"),
         probe: all,
-        privacy: SourcePrivacy::Public,
+        privacy: if t.driver.accepts_network_source(SourcePrivacy::Private) {
+            SourcePrivacy::Private
+        } else {
+            SourcePrivacy::Public
+        },
         output_authorized: true,
     };
     let current = worker.policy().expect("policy");
