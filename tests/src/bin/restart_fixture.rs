@@ -5,6 +5,8 @@ mod engine;
 #[cfg(any(target_os = "linux", target_os = "macos"))]
 #[path = "restart_fixture/managed.rs"]
 mod managed;
+#[path = "restart_fixture/motion.rs"]
+mod motion;
 #[path = "restart_fixture/network.rs"]
 mod network;
 #[path = "restart_fixture/output.rs"]
@@ -41,6 +43,9 @@ fn main() {
     #[cfg(all(not(feature = "native"), any(target_os = "linux", target_os = "macos")))]
     if role == "without-driver" {
         return without_driver::run(&path);
+    }
+    if role == "motion" {
+        return motion::run(&path);
     }
     if role == "network" {
         return network::run(&path);

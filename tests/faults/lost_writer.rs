@@ -1,6 +1,8 @@
 //! A killed host lost the answer from a live native writer. Recovery must
 //! discover that writer without gaining a second send right.
 
+#[path = "lost_writer/motion.rs"]
+mod motion;
 #[path = "restart/peer.rs"]
 mod peer;
 #[path = "lost_writer/reconnect.rs"]
