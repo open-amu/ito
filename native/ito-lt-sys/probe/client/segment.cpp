@@ -103,10 +103,9 @@ void repair(probe::disk::Files& files, lt::torrent_info const& trusted, lt::piec
     auto const written = files.write(trusted.files(), {piece, 0, width}, data.data());
     require(written.payload == width && !written.boundary, "unexpected write routing");
 }
-}
 
-int main(int argc, char* argv[])
-try {
+int run(int argc, char* argv[], bool& ready)
+{
     require(argc == 2, "expected a private directory");
     auto const segment = parse(line(sizeof(probe::Pins) / sizeof(std::uint64_t) * 21 + count));
     auto const trusted = trusted_fixture();
@@ -131,12 +130,26 @@ try {
         ++delivered;
     }
     require(files.flush() && files.pins() == segment.pins, "flush or identity failure");
+    ready = true;
     std::cout << "READY " << delivered << ' ' << repairs << std::endl;
     require(line(5) == "CLOSE", "missing close request");
     require(files.close(), "close failed");
     std::cout << "CLOSED" << std::endl;
     return 0;
-} catch (std::exception const& error) {
-    std::cerr << "segment worker: " << error.what() << '\n';
-    return 1;
+}
+}
+
+int main(int argc, char* argv[])
+{
+    bool ready = false;
+    try {
+        return run(argc, argv, ready);
+    } catch (std::exception const& error) {
+        std::cerr << "segment worker: " << error.what() << '\n';
+#ifdef _WIN32
+        // After READY only a supervisor kill may produce exit code 1.
+        if (ready) return 2;
+#endif
+        return 1;
+    }
 }

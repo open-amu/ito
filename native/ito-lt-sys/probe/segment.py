@@ -44,6 +44,9 @@ def schedule(worker, directory):
         run(worker, root, pins, 1, reject=True)
         with payload.open("rb") as file:
             assert file.read(BLOCK) == bytes(BLOCK)
+        if sys.platform == "win32":
+            # Piece 1 is intact. Reach READY without changing the payload.
+            run(worker, root, pins, 1 << 1, eof=True)
         foreground = PIECES - 1
         checked = seen = repairs = first_ns = max_control = 0
         crashes = 0

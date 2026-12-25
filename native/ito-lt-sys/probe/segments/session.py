@@ -30,7 +30,7 @@ def custody(stack: ExitStack, directory: Path):
     return " ".join(map(proof_line, objects))
 
 
-def run(binary, root, pins, segment, *, kill=False, reject=False):
+def run(binary, root, pins, segment, *, kill=False, reject=False, eof=False):
     start = monotonic_ns()
     with Popen([binary, root], stdin=PIPE, stdout=PIPE, text=True) as worker:
         try:
@@ -53,7 +53,15 @@ def run(binary, root, pins, segment, *, kill=False, reject=False):
             fd = open_directory(root)
             try:
                 assert not exclusive(fd)
-                if kill:
+                if eof:
+                    # Windows reports a forced termination as 1. Dropping
+                    # the control pipe at the same barrier must be distinct.
+                    assert worker.poll() is None
+                    worker.stdin.close()
+                    status = worker.wait(timeout=10)
+                    assert status == 2, f"expected a protocol error after READY, got {status}"
+                    assert not worker.stdout.read(1)
+                elif kill:
                     assert worker.poll() is None
                     worker.kill()
                     assert worker.wait(timeout=10) == KILLED
