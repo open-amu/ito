@@ -11,6 +11,9 @@ mod checkpoint;
 mod control;
 #[path = "libtorrent/formats.rs"]
 mod formats;
+#[cfg(target_os = "macos")]
+#[path = "../faults/keychain.rs"]
+mod keychain;
 #[path = "../faults/lost_writer.rs"]
 mod lost_writer;
 #[path = "libtorrent/network.rs"]
