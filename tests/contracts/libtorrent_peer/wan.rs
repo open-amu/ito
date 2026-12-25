@@ -220,6 +220,7 @@ fn isolated_wan_rechecks_partial_bytes_and_shares_only_after_a_new_grant() {
     let trial = profile::restart(storage, id);
     transfer::wait_for_pieces(&trial, 0..4);
     let fresh = policy(&trial, true);
+    profile::allocation(&trial.storage, Some(trial.binding));
     trial
         .driver
         .start_transfer(&trial.task())
@@ -260,6 +261,7 @@ fn isolated_wan_rechecks_partial_bytes_and_shares_only_after_a_new_grant() {
     assert!(!leech.disconnected());
     revoke(&trial);
     poll("socket withdrawal", || leech.disconnected().then_some(()));
+    profile::allocation(&trial.storage, None);
     leech.finish();
     seed.finish();
     trial.retire();

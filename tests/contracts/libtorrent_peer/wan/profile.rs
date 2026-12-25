@@ -5,6 +5,7 @@ use super::{peer, tracker::Station, *};
 use ito_credentials::{KeySlot, KeyStore, KeyVersion, SecretKey, Vault};
 use ito_domain::{FileId, InstanceEpoch, Session};
 use ito_ports::{
+    network::NetworkPhase,
     sources::{SourceError, SourceKind, SourceList},
     store::ProfileId,
 };
@@ -130,12 +131,43 @@ pub(super) fn attach_with(
     trial
 }
 
+// The active tracker binding must own the whole budget exactly once. Look
+// at all allocations, including any left behind by an earlier policy.
+pub(super) fn allocation(storage: &Profile, owner: Option<Binding>) {
+    let rows: Vec<(u64, bool)> = storage
+        .database
+        .reader()
+        .prepare(
+            "SELECT a.binding_id, a.network_version=p.network_version
+                    AND a.session_connections=p.connection_limit
+                    AND a.session_download=p.download_limit
+                    AND a.session_upload=p.upload_limit
+               FROM tracker_allocations a CROSS JOIN network_policy p",
+        )
+        .expect("allocation ledger")
+        .query_map([], |row| Ok((row.get(0)?, row.get(1)?)))
+        .expect("query")
+        .collect::<Result<_, _>>()
+        .expect("owners");
+    let expected = owner.map(|binding| (binding.id.get(), true));
+    assert_eq!(rows, expected.as_slice());
+}
+
 pub(super) fn restart(storage: Profile, id: ito_domain::TaskId) -> Trial {
     let host = storage.database.reopen();
     let client = host.client(1);
     let paused = host.snapshot(client.scope, id);
     let original = paused.execution();
     let previous = paused.writers().bindings().next().expect("old writer");
+    // Losing the process invalidates proof but cannot itself release quota.
+    allocation(&storage, Some(previous));
+    let old = host
+        .store
+        .network_status(host.history, previous)
+        .expect("lost driver");
+    assert_eq!(old.published_settings(), NetworkSettings::CLOSED);
+    let prior = old.latest.expect("prior allocation");
+    assert_eq!(prior.phase, NetworkPhase::Unverified);
     let directory = storage._workspace.path().join(
         host.store
             .manifest(host.history, id)
@@ -155,6 +187,12 @@ pub(super) fn restart(storage: Profile, id: ito_domain::TaskId) -> Trial {
     let rebound = host.snapshot(client.scope, original.task);
     let binding = rebound.writers().bindings().next().expect("new writer");
     assert_ne!(binding, previous);
+    assert_ne!(binding.id, previous.id);
+    allocation(&storage, None);
+    assert_eq!(
+        driver.inspect_network(&prior.action),
+        NetworkInspection::Pending
+    );
     let trial = Trial {
         binding,
         driver,
