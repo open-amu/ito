@@ -5,8 +5,6 @@
 mod historical;
 #[path = "lost_writer/motion.rs"]
 mod motion;
-#[path = "restart/peer.rs"]
-mod peer;
 #[path = "lost_writer/reconnect.rs"]
 mod reconnect;
 #[path = "lost_writer/refusal.rs"]

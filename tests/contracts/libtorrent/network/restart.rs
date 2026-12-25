@@ -1,6 +1,9 @@
 //! Reopening SQLite never grants a second physical send for an installed
 //! action. Only direct measurement of the live session can revive its proof.
 
+#[path = "../../../faults/network/physical.rs"]
+mod physical;
+
 use super::*;
 use ito_domain::Session;
 use ito_ports::session::DriverSession;
