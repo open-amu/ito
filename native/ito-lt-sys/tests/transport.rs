@@ -10,7 +10,7 @@ const META: &[u8] =
 #[test]
 fn every_transition_is_measured_and_close_does_not_lend_settings_to_the_next_owner() {
     let mut session = TorrentSession::open(64, META).expect("managed owner");
-    let maximum = i32::MAX as u32 - 1;
+    let maximum = i32::MAX as u32 / 3 * 2;
     let high = Transport::outbound_tcp(16, maximum, 1).expect("maximum download");
     let low = Transport::outbound_tcp(1, 1, maximum).expect("maximum upload");
     assert_eq!(session.inspect_transport(), Ok(Transport::CLOSED));

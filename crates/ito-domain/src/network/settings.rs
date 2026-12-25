@@ -28,14 +28,16 @@ impl NetworkLimits {
     pub const MAX_SESSION_CONNECTIONS: u32 =
         include!("../../../../limits/bt_session_connections.inc");
 
+    /// Per-direction bytes per second. Leave room in the native signed
+    /// quota for a full second of reserve and a half-second distribution.
+    /// The stored profile may request more across several sessions.
+    pub const MAX_SESSION_RATE: u32 = include!("../../../../limits/bt_session_rate.inc");
+
     pub(super) fn for_session(self) -> Self {
-        // The native bandwidth classes clamp INT_MAX even when the
-        // settings pack echoes it. Never promise more than they enforce.
-        const MAX_RATE: u32 = i32::MAX as u32 - 1;
         Self {
             connections: self.connections.min(Self::MAX_SESSION_CONNECTIONS),
-            download: self.download.min(MAX_RATE),
-            upload: self.upload.min(MAX_RATE),
+            download: self.download.min(Self::MAX_SESSION_RATE),
+            upload: self.upload.min(Self::MAX_SESSION_RATE),
         }
     }
 

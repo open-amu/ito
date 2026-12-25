@@ -8,6 +8,7 @@ using ito::native::disjoint;
 using ito::native::sized_output;
 using ito::native::torrent::Entry;
 using ito::native::torrent::Owner;
+using ito::native::torrent::Transport;
 using ito::native::torrent::call;
 using ito::native::torrent::torrents;
 
@@ -141,8 +142,8 @@ extern "C" uint32_t ito_lt_torrent_open_swarm(uint32_t queue_limit, uint16_t con
     uint64_t* session) noexcept
 try {
     if (!queue_limit || queue_limit > ITO_LT_MAX_QUEUE || !count || count > ITO_LT_MAX_SEEDS
-        || !disjoint(session, ports, count) || !download_limit || download_limit >= INT32_MAX
-        || !upload_limit || upload_limit >= INT32_MAX || plaintext > 1) return ITO_LT_INVALID;
+        || !disjoint(session, ports, count) || !Transport::valid_rate(download_limit)
+        || !Transport::valid_rate(upload_limit) || plaintext > 1) return ITO_LT_INVALID;
     std::vector<uint16_t> seeds(ports, ports + count);
     std::sort(seeds.begin(), seeds.end());
     if (!seeds.front() || std::adjacent_find(seeds.begin(), seeds.end()) != seeds.end())

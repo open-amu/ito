@@ -51,7 +51,7 @@ impl TorrentSlot {
     }
 
     /// Reserve one worker with a loopback-only listener and 1..=8 distinct
-    /// outbound seed ports. Both limits are bytes per second in 1..i32::MAX.
+    /// outbound seed ports. Both limits are bytes per second in 1..=1431655764.
     /// Only encrypted TCP peers may connect. No payload flows until the
     /// host starts transfer. Close or drop to release the listener.
     pub fn reserve_swarm(

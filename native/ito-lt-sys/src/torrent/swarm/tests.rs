@@ -14,7 +14,7 @@ fn invalid_seed_sets_and_nonlimits_never_allocate_workers() {
     invalid(&[], 1, 1);
     invalid(&ports, 1, 1);
     invalid(&[ports[0], ports[1], ports[0]], 1, 1);
-    for rate in [0, i32::MAX as u32, u32::MAX] {
+    for rate in [0, crate::Transport::MAX_RATE + 1, i32::MAX as u32, u32::MAX] {
         invalid(&ports[..8], rate, 1);
         invalid(&ports[..8], 1, rate);
     }

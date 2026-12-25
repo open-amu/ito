@@ -9,6 +9,7 @@ mod inspection;
 mod outcome;
 mod permissions;
 mod publication;
+mod rates;
 mod validation;
 
 use crate::{

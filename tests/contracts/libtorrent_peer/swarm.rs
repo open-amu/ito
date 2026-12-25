@@ -9,6 +9,8 @@ mod burst;
 mod contention;
 #[path = "swarm/damage.rs"]
 mod damage;
+#[path = "swarm/rate.rs"]
+mod rate;
 #[path = "swarm/receiver.rs"]
 mod receiver;
 #[path = "swarm/sharing.rs"]

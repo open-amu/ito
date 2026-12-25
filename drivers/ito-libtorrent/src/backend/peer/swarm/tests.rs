@@ -15,7 +15,7 @@ fn reply(body: &[u8]) -> Vec<u8> {
 #[test]
 fn only_explicit_unique_seed_ports_and_positive_native_rates_are_admissible() {
     let ports = [1, 2, 3, 4, 5, 6, 7, u16::MAX, 9];
-    let maximum = i32::MAX as u32 - 1;
+    let maximum = ito_domain::NetworkLimits::MAX_SESSION_RATE;
     assert!(LoopbackSwarm::new(&ports[..MAX_PEERS], maximum, maximum).is_ok());
     for input in [&ports[..0], &[0], &[1, 1], &ports] {
         assert!(matches!(

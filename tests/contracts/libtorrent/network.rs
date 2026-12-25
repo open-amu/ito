@@ -152,7 +152,8 @@ fn bandwidth_limits_report_the_native_clamp_instead_of_the_requested_integer_max
     let t = Trial::new(pieces::metadata(), 64);
     let maximum = i32::MAX as u32;
     let policy = configure(&t.host, tcp(1, maximum, maximum));
-    let live = open(&t, &policy, tcp(1, maximum - 1, maximum - 1));
+    let rate = NetworkLimits::MAX_SESSION_RATE;
+    let live = open(&t, &policy, tcp(1, rate, rate));
     assert_eq!(live.policy.settings(), tcp(1, maximum, maximum));
     let floor = tcp(1, 1, 1);
     let narrow = configure(&t.host, floor);

@@ -34,6 +34,28 @@ fn commit_before_send(t: &Trial, policy: &NetworkSnapshot) -> NetworkAction {
 }
 
 #[test]
+fn a_historical_activation_cannot_replace_a_live_route_or_consume_its_next_sequence() {
+    let t = Trial::new(pieces::metadata(), 64);
+    let limits = tcp(8, 65536, 8192);
+    let active = open(&t, &configure(&t.host, limits), limits);
+    let next = NetworkSequence::new(active.sequence.get() + 1).expect("next");
+    for previous in [CLOSED, limits, tcp(8, i32::MAX as u32 - 1, 8192)] {
+        let prior = NetworkAction {
+            stage: NetworkStage::HistoricalActivation(active.sequence, previous),
+            sequence: next,
+            ..active.clone()
+        };
+        t.driver.apply_network(&prior);
+        observed(&t.driver, &active, limits);
+    }
+    let lower = tcp(1, 1024, 1024);
+    let policy = configure(&t.host, lower);
+    let fresh = verify(&t.host, &t.driver, t.binding, &policy, Ready(lower));
+    assert_eq!(fresh.sequence, next);
+    t.driver.close().expect("close");
+}
+
+#[test]
 fn pausing_fences_the_live_route_and_resuming_requires_another_closed_preparation() {
     let t = Trial::new(pieces::metadata(), 64);
     let task = t.confirm(&[file(2)]);

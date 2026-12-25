@@ -108,7 +108,7 @@ inline void peer_admission_and_observations_are_bounded()
            && ito_lt_torrent_open_swarm(1, invalid + 1, 2, 1, 1, 0, &session) == ITO_LT_INVALID
            && ito_lt_torrent_open_swarm(1, reinterpret_cast<uint16_t*>(&session), 1, 1, 1, 0,
                                          &session) == ITO_LT_INVALID, "bad swarm accepted");
-    for (auto bound : {0u, uint32_t(INT32_MAX), UINT32_MAX})
+    for (auto bound : {0u, ITO_LT_SESSION_RATE + 1u, uint32_t(INT32_MAX), UINT32_MAX})
         verify(open(1, bound, 1) == ITO_LT_INVALID && open(1, 1, bound) == ITO_LT_INVALID,
                "unlimited rate");
     verify(session == 777, "failed admission touched output");
@@ -116,7 +116,7 @@ inline void peer_admission_and_observations_are_bounded()
            && ito_lt_torrent_close(session) == ITO_LT_OK, "plain loopback opt-in failed");
 
     ito_lt_swarm observed{};
-    uint32_t constexpr max = INT32_MAX - 1;
+    uint32_t constexpr max = ITO_LT_SESSION_RATE;
     for (auto limit : {1u, max}) {
         auto const up = limit == 1 ? max : 1;
         verify(open(ITO_LT_MAX_SEEDS, limit, up) == ITO_LT_OK, "failed to open bounded swarm");

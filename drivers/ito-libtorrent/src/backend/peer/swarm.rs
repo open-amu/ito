@@ -10,7 +10,7 @@ use crate::backend::{
     attachment::Attachment,
     delivery::{Registration, Source},
 };
-use ito_domain::{Binding, Download, ManifestId, Session};
+use ito_domain::{Binding, Download, ManifestId, NetworkLimits, Session};
 use ito_lt_sys::{SwarmStatus, TorrentSlot};
 use ito_ports::{files::ManagedWrite, store::History};
 use std::num::NonZeroU16;
@@ -40,12 +40,13 @@ pub struct LoopbackSwarm {
 
 impl LoopbackSwarm {
     /// Authorize 1–8 distinct nonzero seed ports. Both per-session rate
-    /// limits are bytes per second in 1..i32::MAX. This performs no I/O.
+    /// limits must be positive and at most [NetworkLimits::MAX_SESSION_RATE]
+    /// bytes per second. This performs no I/O.
     pub fn new(ports: &[u16], download_limit: u32, upload_limit: u32) -> Result<Self> {
         if !(1..=MAX_PEERS).contains(&ports.len())
             || [download_limit, upload_limit]
                 .iter()
-                .any(|rate| !(1..i32::MAX as u32).contains(rate))
+                .any(|rate| !(1..=NetworkLimits::MAX_SESSION_RATE).contains(rate))
         {
             return Err(DriverError::Invalid);
         }

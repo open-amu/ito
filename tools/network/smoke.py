@@ -27,7 +27,9 @@ import sys
 import tempfile
 import time
 
-ROOT = Path(__file__).resolve().parents[2] / "target/network-smoke"
+PROJECT = Path(__file__).resolve().parents[2]
+ROOT = PROJECT / "target/network-smoke"
+MAX_RATE = int((PROJECT / "limits/bt_session_rate.inc").read_text(encoding="ascii"))
 MAX_REPORT = 8192
 MAX_SEGMENTS = 360
 DISCOVERY = (
@@ -209,8 +211,8 @@ def main(argv):
         hours = count(args.interval_hours, 8760, 1)
         budget = dict(version=1, sample_version=count(args.sample_version, 65535, 1),
                       build=count(args.build, 2147483647, 1),
-                      download_Bps=count(args.download_Bps, 2147483646, 1),
-                      upload_Bps=count(args.upload_Bps, 2147483646, 1),
+                      download_Bps=count(args.download_Bps, MAX_RATE, 1),
+                      upload_Bps=count(args.upload_Bps, MAX_RATE, 1),
                       traffic_bytes=count(args.traffic_bytes, 16 << 30, 1),
                       deadline_seconds=count(args.deadline_seconds, 3600, 1))
         reason = archive(args.directory, args.host, budget, 0 if args.now else hours * 3600)

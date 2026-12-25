@@ -9,7 +9,7 @@ fn a_partial_or_out_of_range_receipt_never_decodes_as_closed() {
     assert_eq!(offset_of!(Actual, download), 4);
     assert_eq!(offset_of!(Actual, upload), 8);
     for connections in [0, 1, 16, 17, u32::MAX] {
-        let edge = i32::MAX as u32;
+        let edge = crate::Transport::MAX_RATE + 1;
         for download in [0, 1, edge - 1, edge, u32::MAX] {
             for upload in [0, 1, edge - 1, edge, u32::MAX] {
                 let raw = Actual {

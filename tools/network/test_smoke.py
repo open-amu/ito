@@ -210,10 +210,10 @@ print({json.dumps(SUCCESS)!r})
 
     def test_overriding_budgets_sends_only_the_requested_finite_counters(self):
         budget = dict(BUDGET, deadline_seconds=3600, traffic_bytes=16 << 30,
-                      download_Bps=2147483646, upload_Bps=1)
+                      download_Bps=1431655764, upload_Bps=1)
         self.program(f"assert json.load(sys.stdin) == {budget!r}\nprint({json.dumps(SUCCESS)!r})")
         self.run_cli(0, "--deadline-seconds", "3600", "--traffic-bytes", str(16 << 30),
-                     "--download-Bps", "2147483646", "--upload-Bps", "1")
+                     "--download-Bps", "1431655764", "--upload-Bps", "1")
         self.assertEqual(self.records()[0]["budget"], budget)
 
     def test_bad_hosts_and_large_or_malformed_responses_leave_only_a_fixed_failure_label(self):
@@ -243,6 +243,7 @@ print({json.dumps(SUCCESS)!r})
             for option, value in [
                 ("--approved-public-sample", "0"), ("--approved-public-sample", "65536"),
                 ("--deadline-seconds", "3601"), ("--traffic-bytes", "0"),
+                ("--download-Bps", "1431655765"), ("--upload-Bps", "1431655765"),
                 ("--download-Bps", "0"), ("--upload-Bps", "-1"), ("--interval-hours", "0"),
                 ("--build", PRIVATE), ("--host", PRIVATE), ("--url", PRIVATE),
             ]:

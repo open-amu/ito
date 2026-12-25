@@ -95,8 +95,8 @@ fn decode(raw: Swarm) -> Result<SwarmStatus, NativeError> {
     if raw.incoming_peers > connected
         || (raw.encrypted_peers > 0 && raw.plaintext_peers > 0)
         || raw.upload_pending > 32
-        || !(1..i32::MAX as u32).contains(&raw.download_limit)
-        || !(1..i32::MAX as u32).contains(&raw.upload_limit)
+        || !(1..=crate::Transport::MAX_RATE).contains(&raw.download_limit)
+        || !(1..=crate::Transport::MAX_RATE).contains(&raw.upload_limit)
         || raw.eligible > raw.upload_enabled
         || (raw.upload_enabled != 0 && raw.upload_fault != 0)
     {

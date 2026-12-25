@@ -58,6 +58,7 @@ impl NetworkDriver for HeldSender {
 
     fn apply_network(&self, action: &NetworkAction) {
         match action.stage {
+            NetworkStage::HistoricalActivation(..) => panic!("new historical activation"),
             NetworkStage::Prepare(settings) => {
                 assert_eq!(settings, NetworkSettings::CLOSED);
                 if self.hold == Hold::Activation {
