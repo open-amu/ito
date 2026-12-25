@@ -61,7 +61,7 @@ fn missing_empty_and_orphaned_files_are_never_silently_initialized() -> Result<(
     Ok(())
 }
 
-#[cfg(unix)]
+#[cfg(any(unix, windows))]
 #[test]
 fn a_second_filename_cannot_select_an_independent_wal() -> Result<()> {
     let dir = crate::fixture::tempdir()?;

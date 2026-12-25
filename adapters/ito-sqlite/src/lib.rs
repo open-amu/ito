@@ -58,6 +58,9 @@ pub struct SqliteStore {
 impl SqliteStore {
     /// Open a profile on local storage. A second writer fails with [`StoreError::Busy`].
     /// Creation is explicit. Ordinary startup never initializes missing data.
+    /// On Windows use a private local NTFS directory. Linked files or
+    /// untrusted inheritance fail with [`StoreError::Configuration`].
+    /// Inspect a failed reservation before retrying creation.
     pub fn open(
         path: &Path,
         mode: OpenMode,

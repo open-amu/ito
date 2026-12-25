@@ -5,6 +5,8 @@
 mod paths;
 #[path = "windows/records.rs"]
 mod records;
+#[path = "windows/sqlite.rs"]
+mod sqlite;
 
 use std::{fs::File, os::windows::fs::OpenOptionsExt, path::Path};
 

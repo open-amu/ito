@@ -5,7 +5,7 @@
 mod tests;
 
 use std::{
-    fs::{File, OpenOptions, TryLockError},
+    fs::{File, TryLockError},
     path::Path,
     process,
 };
@@ -17,19 +17,26 @@ use crate::{Result, StoreError};
 pub(crate) struct ProfileLock {
     file: File,
     owner_pid: u32,
+    #[cfg(windows)]
+    _directory: crate::open::Directory,
 }
 
 /// The sidecar must remain in place after unlock. Unlinking it would allow
 /// another process to take a lock on a different inode during handoff.
 pub(crate) fn lock(path: &Path) -> Result<ProfileLock> {
-    let mut name = path.as_os_str().to_owned();
-    name.push(".ito-lock");
-    let file = OpenOptions::new()
-        .read(true)
-        .write(true)
-        .create(true)
-        .truncate(false)
-        .open(name)?;
+    #[cfg(windows)]
+    let (file, directory) = crate::open::profile_lock(path)?;
+    #[cfg(not(windows))]
+    let file = {
+        let mut name = path.as_os_str().to_owned();
+        name.push(".ito-lock");
+        std::fs::OpenOptions::new()
+            .read(true)
+            .write(true)
+            .create(true)
+            .truncate(false)
+            .open(name)?
+    };
     file.try_lock().map_err(|error| match error {
         TryLockError::WouldBlock => StoreError::Busy,
         TryLockError::Error(error) => StoreError::Io(error),
@@ -37,6 +44,8 @@ pub(crate) fn lock(path: &Path) -> Result<ProfileLock> {
     Ok(ProfileLock {
         file,
         owner_pid: process::id(),
+        #[cfg(windows)]
+        _directory: directory,
     })
 }
 

@@ -1,10 +1,15 @@
 //! Validate the database file and its sidecars before opening or initializing SQLite.
 
-use std::{
-    fs::OpenOptions,
-    io::ErrorKind,
-    path::{Path, PathBuf},
-};
+#[cfg(windows)]
+pub(super) mod windows;
+#[cfg(windows)]
+pub(crate) use windows::local_path;
+#[cfg(windows)]
+pub(super) use windows::reserve;
+
+#[cfg(not(windows))]
+use std::{fs::OpenOptions, path::PathBuf};
+use std::{io::ErrorKind, path::Path};
 
 use rusqlite::{Connection, OpenFlags, config::DbConfig};
 
@@ -19,6 +24,7 @@ pub(super) fn check_build() -> Result<()> {
     Ok(())
 }
 
+#[cfg(not(windows))]
 pub(crate) fn local_path(path: &Path) -> Result<PathBuf> {
     let name = path.file_name().ok_or(StoreError::Configuration)?;
     let absolute = std::path::absolute(path)?;
@@ -39,6 +45,7 @@ pub(super) fn check_vacant(path: &Path) -> Result<()> {
     Ok(())
 }
 
+#[cfg(not(windows))]
 pub(super) fn reserve(path: &Path) -> Result<()> {
     // Never attach an abandoned journal to a new store of the same name.
     check_vacant(path)?;
@@ -56,7 +63,8 @@ pub(super) fn reserve(path: &Path) -> Result<()> {
     }
 }
 
-fn connect(path: &Path, access: OpenFlags) -> Result<Connection> {
+#[cfg(not(windows))]
+fn check_file(path: &Path) -> Result<()> {
     let metadata = match path.symlink_metadata() {
         Ok(metadata) => metadata,
         Err(e) if e.kind() == ErrorKind::NotFound => return Err(StoreError::Missing),
@@ -74,6 +82,14 @@ fn connect(path: &Path, access: OpenFlags) -> Result<Connection> {
             return Err(StoreError::Configuration);
         }
     }
+    Ok(())
+}
+
+fn connect(path: &Path, access: OpenFlags) -> Result<Connection> {
+    #[cfg(not(windows))]
+    check_file(path)?;
+    #[cfg(windows)]
+    let _pinned = windows::pin(path)?;
     let flags = access | OpenFlags::SQLITE_OPEN_NO_MUTEX | OpenFlags::SQLITE_OPEN_NOFOLLOW;
     let db = Connection::open_with_flags(path, flags)?;
     db.execute_batch("PRAGMA trusted_schema = OFF; PRAGMA foreign_keys = ON;")?;

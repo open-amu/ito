@@ -18,6 +18,8 @@ use std::{
 };
 
 const TARGET: &str = "ITO_SQLITE_INTERRUPTED_ACTIVATION";
+#[cfg(windows)]
+const NORMAL_EXIT: &str = "ITO_FIXTURE_NORMAL_EXIT";
 
 fn activate_until_commit(path: &Path, mode: OpenMode) -> Result<()> {
     let source = file::read_only(path)?;
@@ -43,7 +45,14 @@ fn activate_until_commit(path: &Path, mode: OpenMode) -> Result<()> {
     assert!(fs::metadata(path.with_extension("db-wal"))?.len() > 32);
     println!("\nACTIVATED");
     io::stdout().flush()?;
-    io::stdin().read_exact(&mut [0])?;
+    let resumed = io::stdin().read_exact(&mut [0]);
+    // Signal even an unexpected EOF before Drop can roll back the transaction.
+    #[cfg(windows)]
+    {
+        println!("{NORMAL_EXIT}");
+        io::stdout().flush()?;
+    }
+    resumed?;
     panic!("activation must not return");
 }
 
@@ -63,27 +72,69 @@ fn interrupt(path: &Path, test: &str) -> Result<()> {
     let _gate = child.stdin.take().expect("activation gate");
     let stdout = child.stdout.take().expect("child output");
     let (send, receive) = mpsc::sync_channel(1);
-    let reader = thread::spawn(move || {
-        for line in BufReader::new(stdout).lines().map_while(io::Result::ok) {
-            if line == "ACTIVATED" {
+    let reader = thread::spawn(move || -> io::Result<()> {
+        let mut lines = BufReader::new(stdout).lines();
+        for line in lines.by_ref() {
+            if line? == "ACTIVATED" {
                 let _ = send.send(());
                 break;
             }
         }
+        #[cfg(windows)]
+        for line in lines {
+            assert_ne!(line?, NORMAL_EXIT, "activation resumed before termination");
+        }
+        Ok(())
     });
     let ready = receive.recv_timeout(Duration::from_secs(60));
+    #[cfg(windows)]
+    let live = child.try_wait();
     let killed = child.kill();
     let status = child.wait()?;
-    reader.join().expect("activation observer");
+    reader.join().expect("activation observer")?;
     ready.expect("staged activation");
     killed?;
     assert!(!status.success());
+    #[cfg(windows)]
+    {
+        assert!(live?.is_none(), "child left the activation barrier");
+        assert_eq!(status.code(), Some(1), "expected forced termination");
+        wait_for_reopen(path)?;
+    }
     #[cfg(unix)]
     {
         use std::os::unix::process::ExitStatusExt;
         assert_eq!(status.signal(), Some(9));
     }
     Ok(())
+}
+
+// Windows can signal process exit before releasing SQLite's byte locks.
+// Force a real read and retry only contention, never an integrity failure.
+#[cfg(windows)]
+fn wait_for_reopen(path: &Path) -> Result<()> {
+    use rusqlite::ErrorCode;
+    use std::time::Instant;
+
+    let deadline = Instant::now() + Duration::from_secs(15);
+    loop {
+        let result = file::read_only(path).and_then(|db| {
+            db.query_row("PRAGMA schema_version", [], |_| Ok(()))?;
+            Ok(())
+        });
+        let busy = match &result {
+            Err(StoreError::Busy) => true,
+            Err(StoreError::Database(error)) => matches!(
+                error.sqlite_error_code(),
+                Some(ErrorCode::DatabaseBusy | ErrorCode::DatabaseLocked)
+            ),
+            _ => false,
+        };
+        if !busy || Instant::now() >= deadline {
+            return result;
+        }
+        thread::sleep(Duration::from_millis(10));
+    }
 }
 
 fn check_window(db: &Connection) -> Result<()> {

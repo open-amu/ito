@@ -55,6 +55,8 @@ fn dropping_an_inherited_guard_never_unlocks_the_parent() -> Result<()> {
     let inherited = ProfileLock {
         file: owner.file.try_clone()?,
         owner_pid: 0,
+        #[cfg(windows)]
+        _directory: open::Directory::open(&path)?,
     };
     drop(inherited);
     assert!(matches!(lock(&path), Err(StoreError::Busy)));
