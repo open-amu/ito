@@ -16,9 +16,6 @@ COMMANDS = {
     "windows-volume": ("tools/windows/volume.py",),
 }
 WINDOWS_TARGET = "x86_64-pc-windows-msvc"
-WINDOWS_PACKAGES = (
-    "ito-domain", "ito-ports", "ito-engine", "ito-runtime", "ito-sqlite", "ito-winfs-sys",
-)
 
 
 def run(*command, **options):
@@ -72,19 +69,18 @@ def core(*, windows):
     python("tools/migrations/check_migrations.py")
     architecture()
     if windows:
-        # The contracts require a managed file backend. An empty cfg-gated
-        # crate or test binary cannot establish that Windows supports it.
         host = subprocess.check_output(["rustc", "-vV"], cwd=ROOT, encoding="utf-8")
         if f"host: {WINDOWS_TARGET}" not in host.splitlines():
             raise ValueError(f"Windows core requires {WINDOWS_TARGET}")
         selection = ["--target", WINDOWS_TARGET]
-        for package in WINDOWS_PACKAGES:
-            selection.extend(("-p", package))
-        print("Windows core:", ", ".join(WINDOWS_PACKAGES), flush=True)
-        rust(selection)
-        ignored = ignored_tests(ROOT / "Cargo.toml", selection)
-        if ignored:
-            raise ValueError("ignored Windows tests: " + ", ".join(ignored))
+        # Cargo's default members exclude the native bridge and driver.
+        for path in ("Cargo.toml", "tests/Cargo.toml"):
+            contracts = path == "tests/Cargo.toml"
+            print("Windows core:", path, flush=True)
+            rust(selection, contracts=contracts)
+            ignored = ignored_tests(ROOT / path, selection)
+            if ignored:
+                raise ValueError(f"ignored Windows tests in {path}: " + ", ".join(ignored))
     else:
         tool_tests()
         rust(["--workspace"])

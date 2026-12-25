@@ -49,19 +49,20 @@ class EntryTests(unittest.TestCase):
 
     def test_windows_tests_and_ignore_guard_cover_the_same_packages(self):
         host = "host: x86_64-pc-windows-msvc"
-        selection = ["--target", host.split()[1], "-p", "ito-domain", "-p", "ito-ports",
-                     "-p", "ito-engine", "-p", "ito-runtime", "-p", "ito-sqlite",
-                     "-p", "ito-winfs-sys"]
+        selection = ["--target", host.split()[1]]
         with patch.object(check, "run") as run, patch.object(check, "architecture"), \
                 patch.object(subprocess, "check_output", return_value=host), \
-                patch.object(check, "ignored_tests", return_value=["leftover: test"]) as guard:
+                patch.object(check, "ignored_tests", side_effect=[[], ["leftover: test"]]) as guard:
             with self.assertRaisesRegex(ValueError, "leftover"):
                 check.core(windows=True)
-            guard.assert_called_once_with(check.ROOT / "Cargo.toml", selection)
+            self.assertEqual(guard.call_count, 2)
+            guard.assert_any_call(check.ROOT / "Cargo.toml", selection)
+            guard.assert_any_call(check.ROOT / "tests/Cargo.toml", selection)
             run.assert_any_call(sys.executable, "-B", "tools/windows/test_volume.py")
-            run.assert_any_call("cargo", "test", *selection, "--locked")
-            run.assert_any_call("cargo", "clippy", *selection, "--locked",
-                                "--all-targets", "--", "-D", "warnings")
+            for manifest in ([], ["--manifest-path", "tests/Cargo.toml"]):
+                run.assert_any_call("cargo", "test", *manifest, *selection, "--locked")
+                run.assert_any_call("cargo", "clippy", *manifest, *selection, "--locked",
+                                    "--all-targets", "--", "-D", "warnings")
 
     def test_unix_checks_both_locked_workspaces_and_each_tool_suite(self):
         with patch.object(check, "run") as run, patch.object(check, "architecture"):
