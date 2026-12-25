@@ -54,6 +54,10 @@ set(invariant-checks ${checks} CACHE STRING "Check invariants in sanitized build
 add_subdirectory(vendor/libtorrent EXCLUDE_FROM_ALL)
 if(MSVC)
     target_link_libraries(torrent-rasterbar PUBLIC advapi32)
+    # The release ASan build also enables upstream assertion backtraces.
+    if(ITO_SANITIZER)
+        target_link_libraries(torrent-rasterbar PUBLIC dbghelp)
+    endif()
 endif()
 include(cmake/PeerRead.cmake)
 include(cmake/Discovery.cmake)

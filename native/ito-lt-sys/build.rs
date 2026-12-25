@@ -155,6 +155,7 @@ fn main() -> Result<(), Box<dyn Error>> {
             println!("cargo::rustc-link-lib=dylib={library}");
         }
         if sanitizer == "address" {
+            println!("cargo::rustc-link-lib=dylib=dbghelp");
             println!(
                 "cargo::rustc-link-lib=static:-bundle=clang_rt.asan_dynamic_runtime_thunk-x86_64"
             );
