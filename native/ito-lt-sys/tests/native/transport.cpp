@@ -35,7 +35,7 @@ void invalid_grants(uint64_t owner)
     for (auto count : {0u, 17u, UINT32_MAX})
         verify(ito_lt_torrent_configure_transport(owner, count, 7, 11) == ITO_LT_INVALID,
                "invalid connection count");
-    for (auto rate : {0u, uint32_t(INT32_MAX), uint32_t(INT32_MAX) + 1, UINT32_MAX})
+    for (auto rate : {0u, ITO_LT_SESSION_RATE + 1u, uint32_t(INT32_MAX), UINT32_MAX})
         verify(ito_lt_torrent_configure_transport(owner, 1, rate, 1) == ITO_LT_INVALID
                && ito_lt_torrent_configure_transport(owner, 1, 1, rate) == ITO_LT_INVALID,
                "invalid rate accepted");
@@ -68,7 +68,8 @@ void exact_transport()
            "unloaded owner accepted transport");
     verify(load(owner, metadata()) == ITO_LT_OK, "transport load failed");
     observed(owner, {});
-    for (auto request : {ito_lt_transport{1, 1, 1}, ito_lt_transport{16, INT32_MAX-1, INT32_MAX-1},
+    constexpr uint32_t max = ITO_LT_SESSION_RATE;
+    for (auto request : {ito_lt_transport{1, 1, 1}, ito_lt_transport{16, max, max},
                           ito_lt_transport{4, 2048, 1024}, ito_lt_transport{}}) {
         verify(ito_lt_torrent_configure_transport(owner, request.connections, request.download,
             request.upload) == ITO_LT_OK, "valid assignment failed");

@@ -63,12 +63,9 @@ bool isolated(lt::torrent_handle const& handle, bool require_healthy, bool route
 
 bool Transport::valid(ito_lt_transport request)
 {
-    // In 2.0.16 INT_MAX survives settings_pack but becomes INT_MAX - 1 in
-    // the bandwidth channel. No approximation of a host grant is accepted.
     return equal(request, {}) || (request.connections > 0
         && request.connections <= ReceiveLimits::connections
-        && request.download > 0 && request.download < INT32_MAX
-        && request.upload > 0 && request.upload < INT32_MAX);
+        && valid_rate(request.download) && valid_rate(request.upload));
 }
 
 void Transport::initialize(lt::session& backend)

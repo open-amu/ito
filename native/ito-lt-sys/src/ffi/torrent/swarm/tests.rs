@@ -21,7 +21,7 @@ fn impossible_or_unbounded_observations_are_protocol_errors() {
         upload_pending: 32,
         listen_port: u16::MAX.into(),
         download_limit: 1,
-        upload_limit: i32::MAX as u32 - 1,
+        upload_limit: crate::Transport::MAX_RATE,
         ..Default::default()
     };
     let status = decode(accepted()).expect("valid bounded observation");
@@ -75,7 +75,7 @@ fn impossible_or_unbounded_observations_are_protocol_errors() {
             ..accepted()
         },
         Swarm {
-            upload_limit: i32::MAX as u32,
+            upload_limit: crate::Transport::MAX_RATE + 1,
             ..accepted()
         },
     ] {

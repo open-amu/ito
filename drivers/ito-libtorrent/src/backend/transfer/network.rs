@@ -105,7 +105,7 @@ impl<W: ManagedWrite> NetworkDriver for Libtorrent<W> {
     }
 
     fn apply_network(&self, action: &NetworkAction) {
-        if self.mode == Mode::Loopback {
+        if self.mode == Mode::Loopback || !action.within_session_budget() {
             return;
         }
         let mode = self.mode;

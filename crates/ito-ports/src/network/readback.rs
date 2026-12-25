@@ -36,6 +36,7 @@ impl NetworkReadback {
         self.action == *expected
             && (self.connections.direct == 0 || effective.explicit_peer_denial().is_none())
             && self.actual == expected.settings()
+            && expected.within_session_budget()
             && self.listening == caps.contains(Listen)
             && self.dht_running == caps.contains(Dht)
             && self.port_mapping == caps.contains(PortMapping)

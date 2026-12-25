@@ -49,6 +49,7 @@ fn main() -> Result<(), Box<dyn Error>> {
         "vendor/libtorrent",
         "../../.gitmodules",
         "../../limits/bt_session_connections.inc",
+        "../../limits/bt_session_rate.inc",
         "../../tools/native/verify.py",
         "../../tools/native/sources.py",
         "../../tools/native/peer_source.py",

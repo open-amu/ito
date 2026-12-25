@@ -38,6 +38,7 @@ fn issue(db: &Connection, slot: &str, sql: &str, record: &NetworkRecord) -> Resu
     let overlap = record.overlap.limits();
     let (stage, prepared) = match action.stage {
         NetworkStage::Prepare(_) => ("prepare", None),
+        NetworkStage::HistoricalActivation(..) => return Err(StoreError::Corrupt),
         NetworkStage::Activate(sequence) => ("activate", Some(sequence.get())),
     };
     let effective = action.effective();

@@ -96,7 +96,8 @@ fn next(rows: &mut Rows<'_>, history: History) -> Result<Option<Pair>> {
         || origin.history != action.history
         || origin.binding != action.binding
         || origin.sequence > action.sequence
-        || matches!(action.stage, NetworkStage::Activate(prepared) if prepared < origin.sequence
+        || matches!(action.stage, NetworkStage::Activate(prepared)
+            | NetworkStage::HistoricalActivation(prepared, _) if prepared < origin.sequence
             || (prepared == origin.sequence && (action.context != origin.context
                 || action.policy != origin.policy || action.control_version != origin.control_version
                 || latest.overlap != NetworkSettings::CLOSED)))
@@ -151,7 +152,8 @@ pub(super) fn validate(
         if action.history != history {
             continue;
         }
-        if matches!(action.stage, NetworkStage::Activate(prepared) if Some(prepared) > published)
+        if matches!(action.stage, NetworkStage::Activate(prepared)
+            | NetworkStage::HistoricalActivation(prepared, _) if Some(prepared) > published)
             || (action.settings() != NetworkSettings::CLOSED
                 && Some(pair.origin.sequence) > published)
             || action.policy.network_version() > policy.network_version()

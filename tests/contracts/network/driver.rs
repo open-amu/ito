@@ -166,6 +166,7 @@ impl NetworkDriver for Driver<'_> {
         assert_eq!(committed.phase, NetworkPhase::Pending);
         assert_eq!(&committed.action, action);
         match action.stage {
+            NetworkStage::HistoricalActivation(..) => panic!("new historical activation"),
             NetworkStage::Prepare(overlap) => {
                 assert_eq!(action.settings(), overlap);
                 assert_eq!(overlap, committed.overlap);

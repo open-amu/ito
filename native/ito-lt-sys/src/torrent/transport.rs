@@ -12,13 +12,14 @@ impl Transport {
     /// Disable the transport and retain the closed address filters.
     pub const CLOSED: Self = Self(None);
 
-    /// Use the receive budget shared with the native build. The pinned
-    /// backend clamps the signed maximum in its bandwidth classes.
+    pub(crate) const MAX_RATE: u32 = include!("../../../../limits/bt_session_rate.inc");
+
+    /// Use the receive budget and finite rate ceiling shared with the native build.
     pub fn outbound_tcp(connections: u32, download: u32, upload: u32) -> Option<Self> {
         const MAX: u32 = include!("../../../../limits/bt_session_connections.inc");
         if !(1..=MAX).contains(&connections)
-            || !(1..i32::MAX as u32).contains(&download)
-            || !(1..i32::MAX as u32).contains(&upload)
+            || !(1..=Self::MAX_RATE).contains(&download)
+            || !(1..=Self::MAX_RATE).contains(&upload)
         {
             return None;
         }

@@ -186,9 +186,10 @@ fn a_profile_can_budget_many_sessions_but_each_execution_fits_its_receive_window
 
 #[test]
 fn session_rates_match_the_native_bandwidth_classes_in_each_direction() {
-    let maximum = i32::MAX as u32 - 1;
-    for download in [1, maximum, maximum + 1] {
-        for upload in [1, maximum, maximum + 1] {
+    let maximum = i32::MAX as u32 / 3 * 2;
+    assert_eq!(NetworkLimits::MAX_SESSION_RATE, maximum);
+    for download in [1, maximum, maximum + 1, i32::MAX as u32] {
+        for upload in [1, maximum, maximum + 1, i32::MAX as u32] {
             let requested = NetworkLimits::new(1, download, upload).expect("profile bounds");
             let settings = NetworkSettings::new([NetworkCapability::OutboundTcp].into(), requested)
                 .expect("TCP");

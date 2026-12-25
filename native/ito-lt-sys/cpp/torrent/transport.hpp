@@ -35,6 +35,12 @@ public:
     tracker::Roster& roster() { return roster_; }
     bool observe(lt::session& backend, lt::torrent_handle const& handle, ito_lt_route& result) const;
     bool identify(lt::session& backend, ito_lt_identity& actual) const;
+    static constexpr bool valid_rate(uint32_t rate)
+    {
+        // Immediate grants require a second of reserve after charging the block.
+        static_assert(ITO_LT_SESSION_RATE == INT32_MAX / 3 * 2);
+        return rate > 0 && rate <= ITO_LT_SESSION_RATE;
+    }
     static bool valid(ito_lt_transport request);
     static void initialize(lt::session& backend);
     void withdraw(lt::session& backend) noexcept;

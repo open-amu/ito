@@ -75,6 +75,7 @@ fn an_unobserved_activation_holds_back_the_next_writer_without_resending() {
     assert_eq!(step(first), Ok(Restricted(NetworkSettings::CLOSED)));
     driver::prepare_closed(&worker, &open, second, public);
     driver.respond(|action| match action.stage {
+        NetworkStage::HistoricalActivation(..) => panic!("new historical activation"),
         NetworkStage::Prepare(_) => NetworkInspection::Observed(observed(action)),
         NetworkStage::Activate(_) => NetworkInspection::Pending,
     });

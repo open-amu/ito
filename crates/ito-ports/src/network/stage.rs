@@ -12,14 +12,27 @@ pub enum NetworkStage {
     /// Install the complete decision after the named preparation passed
     /// the group barrier. This consumes a new, separate sequence.
     Activate(NetworkSequence),
+    /// A recorded expansion above the current rate ceiling. Preserve
+    /// the preparation and exact physical limits for inspection only.
+    HistoricalActivation(NetworkSequence, NetworkSettings),
 }
 
 impl NetworkAction {
     /// The sole settings the driver may apply or report for this sequence.
     pub fn settings(&self) -> NetworkSettings {
         match self.stage {
-            NetworkStage::Prepare(range) => range,
+            NetworkStage::Prepare(range) | NetworkStage::HistoricalActivation(_, range) => range,
             NetworkStage::Activate(_) => self.effective().settings(),
+        }
+    }
+
+    /// Historical physical limits may be inspected and fenced, never issued
+    /// again or used as confirmation of the current allocation.
+    pub fn within_session_budget(&self) -> bool {
+        match self.stage {
+            NetworkStage::Prepare(range) => range.intersect(self.effective().settings()) == range,
+            NetworkStage::Activate(_) => true,
+            NetworkStage::HistoricalActivation(..) => false,
         }
     }
 
@@ -27,7 +40,7 @@ impl NetworkAction {
     pub fn needs_activation(&self) -> bool {
         match self.stage {
             NetworkStage::Prepare(range) => range != self.effective().settings(),
-            NetworkStage::Activate(_) => false,
+            NetworkStage::Activate(_) | NetworkStage::HistoricalActivation(..) => false,
         }
     }
 }
@@ -37,6 +50,7 @@ impl NetworkStatus {
     /// alone never authorizes a driver call or proves a session still exists.
     pub fn covers(&self, action: &NetworkAction) -> bool {
         self.settled
+            && action.within_session_budget()
             && self.other_bindings == OtherBindings::Confirmed
             && self.published == self.last_issued
             && self.published >= Some(action.sequence)
