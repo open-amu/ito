@@ -25,7 +25,7 @@ fn authenticated(list: &ito_ports::sources::SourceList) -> Vec<u8> {
     bytes
 }
 
-fn enrich(clean: &[u8]) -> Vec<u8> {
+pub(super) fn enrich(clean: &[u8]) -> Vec<u8> {
     let fallback = string("https://ignored.invalid/secret");
     let tr = string(TRACKER);
     let second = string(SECOND);

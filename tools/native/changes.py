@@ -10,10 +10,10 @@ def affects_native(path: str) -> bool:
     return (source.parts[0] in {"native", "drivers", "limits", "crates", "adapters", ".cargo", ".github"}
             or path.startswith(("bench/network/", "tests/src/", "tests/contracts/libtorrent/",
                                 "tests/contracts/libtorrent_peer/", "tests/faults/checkpoint/",
-                                "tests/faults/lost_writer/"))
+                                "tests/faults/lost_writer/", "tests/faults/offline/"))
             or path in {"tests/contracts/libtorrent.rs", "tests/contracts/libtorrent_peer.rs",
                         "tests/faults/checkpoint.rs", "tests/faults/lost_writer.rs",
-                        "tests/faults/restart/peer.rs"}
+                        "tests/faults/offline.rs", "tests/faults/restart/peer.rs"}
             or source.name in {"Cargo.toml", "Cargo.lock", "rust-toolchain.toml",
                                ".gitmodules", ".gitattributes"}
             or path.startswith("tools/native/") or path in {"tools/check.sh", "tools/ci/remount.sh"})

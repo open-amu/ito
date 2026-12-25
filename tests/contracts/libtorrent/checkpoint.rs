@@ -3,6 +3,8 @@
 
 #[path = "checkpoint/compatibility.rs"]
 mod compatibility;
+#[path = "../../faults/offline.rs"]
+mod offline;
 #[path = "checkpoint/running.rs"]
 mod running;
 #[path = "checkpoint/sharing.rs"]
