@@ -74,7 +74,8 @@ pub(super) fn save(host: Host, path: &Path, id: TaskId, case: &str) -> ! {
         read_id: ReadId::new(1).expect("first read"),
         index: 0,
     };
-    if case == "change" {
+    let replacing = matches!(case, "change" | "unanswered");
+    if replacing {
         tail();
         let hashes = || driver.disk_stats(binding).expect("statistics").v1_hashes;
         let before = hashes();
@@ -88,8 +89,16 @@ pub(super) fn save(host: Host, path: &Path, id: TaskId, case: &str) -> ! {
         assert_eq!(hashes() - before, 1);
     }
     motion(client.pause(3, id, task().control_version()), true);
-    if case == "change" {
+    if replacing {
         assert_eq!(driver.poll_piece(pending), Err(StoreFailure::StalePlan));
+        if case == "unanswered" {
+            let previous = host
+                .checkpoints(&driver)
+                .capture(binding)
+                .expect("old pause");
+            assert_eq!(previous.selection(), &choice);
+            assert_eq!(previous.verified(), [true, true]);
+        }
         damage(false);
         choice = choice
             .replace(
@@ -114,6 +123,9 @@ pub(super) fn save(host: Host, path: &Path, id: TaskId, case: &str) -> ! {
             Ok(Progress::Uncertain)
         );
         assert_eq!(driver.poll_piece(pending), Err(StoreFailure::StalePlan));
+        if case == "unanswered" {
+            interruption::hold(&host, &driver, binding, &choice);
+        }
         assert_eq!(drive(), Progress::Applied);
         assert_eq!(
             task().selection(),
