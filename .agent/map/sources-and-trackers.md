@@ -5,7 +5,9 @@
 - Port: [sources.rs](../../crates/ito-ports/src/sources.rs) (`SourceVault`, `SourceStore`), [network/tracker.rs](../../crates/ito-ports/src/network/tracker.rs)
 - Runtime: [files/sources.rs](../../crates/ito-runtime/src/files/sources.rs) (`create`), [files/sources/metadata.rs](../../crates/ito-runtime/src/files/sources/metadata.rs) (`supplement`), [network/discovery.rs](../../crates/ito-runtime/src/network/discovery.rs) (`announce`)
 - Vault: [sources.rs](../../adapters/ito-credentials/src/sources.rs) (`Vault`), [keys.rs](../../adapters/ito-credentials/src/keys.rs) (`KeyStore`), one file per platform store
+- Transport handoff: [trackers.rs](../../adapters/ito-credentials/src/trackers.rs) (`Trackers::announce`)
 - Client: [ito-tracker](../../adapters/ito-tracker/src/lib.rs) (`Client::announce`)
+- HTTPS: [TLS selection](../../adapters/ito-tracker/src/tls.rs), [Windows proxy trust](../../adapters/ito-wintrust-sys/src/lib.rs) and its [checked patch](../../adapters/ito-wintrust-sys/build.rs)
 - Extraction from user input: [magnet.rs](../../drivers/ito-libtorrent/src/sources/magnet.rs), [metainfo.rs](../../drivers/ito-libtorrent/src/sources/metainfo.rs)
 - Discovery: DHT in [backend/discovery.rs](../../drivers/ito-libtorrent/src/backend/discovery.rs), local peers in [backend/local.rs](../../drivers/ito-libtorrent/src/backend/local.rs), NAT-PMP in [backend/mapping.rs](../../drivers/ito-libtorrent/src/backend/mapping.rs)
 
@@ -21,7 +23,8 @@ request, the outbound tracker client, and peers found by DHT, PEX or local disco
 - A lost key is never regenerated. Replay and encryption keys are separate slots, inserts never overwrite.
 - One DNS answer set is checked as a whole. One bad address refuses it. Then one address is pinned.
 - No redirects, cookies, connection reuse, system proxy or decompression. One deadline covers every step.
-- With a proxy, no path falls back to a direct connection.
+- With a proxy, no path falls back to a direct connection. Select the verifier after checking the final proxy
+  binding. Only Windows proxy HTTPS uses the cache-only verifier. Do not retry an incomplete chain online.
 - DHT runs in a separate discovery session. Transfer sessions keep it off.
 - A bencoded `info` is never re-encoded. Its original bytes are its identity.
 
@@ -32,4 +35,7 @@ per announce, 8 seconds for the first TCP hop, 64 KiB per body.
 
 - [files/sources.rs](../../tests/contracts/files/sources.rs), [files/credentials.rs](../../tests/contracts/files/credentials.rs), unit tests in both adapters
 - Crash: [keychain.rs](../../tests/faults/keychain.rs) with rotation, [managed/sources.rs](../../tests/faults/managed/sources.rs)
-- Platform stores: `./tools/check.sh platform TARGET`
+- [Windows SOCKS5 handshake](../../adapters/ito-tracker/src/http/proxy/tests/loopback/tls/windows.rs),
+  [temporary trust and signed revocation](../../adapters/ito-wintrust-sys/src/tests.rs),
+  [certificate URL checks](../../adapters/ito-wintrust-sys/src/tests/retrieval.rs)
+- Platform TLS and stores: `./tools/check.sh platform TARGET --exercise`

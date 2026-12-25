@@ -7,7 +7,7 @@ State: 2026-12-25. "Engine" means managed files, native bridge and driver togeth
 | macOS arm64 | Tested | Tested | Tested in a process test |
 | Linux arm64 | Tested in containers and a virtual machine | Tested | Secret Service, process test |
 | Linux x86-64 | Tested in CI | Tested in CI | Secret Service, process test |
-| Windows 11 x64 | Native build and local contracts, network acceptance pending | Tested on one real machine | DPAPI, tested on one real machine |
+| Windows 11 x64 | Native build and local contracts, network acceptance pending | Direct and [proxy loopback](windows-proxy-tls.md) | DPAPI, tested on one real machine |
 | Android arm64 | Not accepted | Refusals tested on one phone, a trusted announce is not | Keystore, tested on one phone except reboot and backup |
 | iOS | Not accepted | Simulator only | Simulator only |
 
@@ -134,8 +134,8 @@ adapter authorization and the scope of the port and multicast tests.
 ## Open before a feature may be enabled
 
 - **First listen prompt**, macOS and Linux firewalls: not observed with a signed release package.
-- **Proxy together with an HTTPS tracker**, macOS, iOS and Android: the system certificate check may fetch
-  revocation data or intermediates outside the proxy. Do not enable both together until this is ruled out.
+- **Proxy together with an HTTPS tracker**, macOS, iOS, Android and Windows: rule out certificate retrieval
+  outside the proxy before enabling both together. Windows still needs controlled gateway evidence.
 - **Local peer discovery**, iOS and Android: needs permissions and a device test.
 - **Android**: a device with 16 KiB pages and the final app package.
 - **Exit survey of the embedding app**, all platforms: recovery after both processes died needs one, see

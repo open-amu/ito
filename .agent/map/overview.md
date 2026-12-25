@@ -17,6 +17,7 @@ UI or remote API in this repository.
 | `adapters/ito-fs`, `adapters/ito-volume-sys` | managed files, volume identity | Linux, macOS and Windows x64 on NTFS |
 | `adapters/ito-winfs-sys` | Windows handle operations, ACLs, locks, streams and flushing | file and SQLite adapters only |
 | `adapters/ito-tracker`, `adapters/ito-credentials` | tracker client, source vault and key stores | |
+| `adapters/ito-wintrust-sys` | Windows cache-only certificate chain verification | tracker adapter only |
 | `drivers/ito-libtorrent` | the driver | needs feature `native` |
 | `native/ito-lt-sys` | C++ bridge and FFI | needs feature `native` |
 

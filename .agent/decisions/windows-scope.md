@@ -15,7 +15,7 @@
   [ito-fs](../../adapters/ito-fs/src/os.rs) selects the backend with `cfg`. Shared code owns the
   record contents and audit schedule. Unix supplies its original eight-byte inode encoding so
   existing seals, leases and stamps survive the move to 128-bit in-memory object numbers.
-- With a proxy, certificate checks use only cached data.
+- For proxied HTTPS use [cache-only Windows trust](platform-tls-and-proxy.md#windows-proxy-verification).
 
 **Why.** The same contract tests must pass on every platform. A platform trait would only pretend that both can
 exist in one process.

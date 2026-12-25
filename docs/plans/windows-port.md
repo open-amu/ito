@@ -44,7 +44,7 @@
 - [x] 在本地 NTFS 上补齐 [SQLite 的目录权限、链接检查和落盘](windows-port/identity-and-durability.md#sqlite)。
 - [x] 完成 [libtorrent 桥的 MSVC 构建和构建核对](windows-port/native-and-network.md#原生桥)，见[本机验证记录](../../.agent/evidence/platforms.md#windows-native-bridge)。
 - [x] 完成[网络接口核对、多播接口限制、端口独占和套接字继承隔离](windows-port/native-and-network.md#驱动网络)。[本机验证](../../.agent/evidence/windows-network.md)与真机验收分别记录。
-- [ ] 代理模式下的证书检查改为只用本机缓存。
+- [x] 代理模式下的[证书检查](windows-port/native-and-network.md#代理与证书吊销)只用本机缓存。已完成[回环验证](../../.agent/evidence/windows-proxy-tls.md)，受控网关验收另列。
 - [ ] 测试工程在 Windows 上全部通过，补齐 Windows 专用测试。
 - [ ] 持续集成新增 Windows 原生通道。
 - [ ] 真机验收，加入参考设备并测量基线。
@@ -61,7 +61,7 @@ Windows 默认工作区、非原生测试工程和原生桥共用[检查入口](
 
 | 部分 | 现状 |
 |---|---|
-| 跟踪器 TLS、凭据保存 | 已在 Windows 11 真机通过，见[平台支持](../platforms/windows.md) |
+| 跟踪器 TLS、凭据保存 | [直连、代理回环和密钥测试](../platforms/windows.md#跟踪器与凭据)通过。强制代理与 HTTPS 同时使用仍须核对整机出站 |
 | 核心各包和 SQLite | 五包在 Windows 11 x64 本机通过。[SQLite](../platforms/windows.md#sqlite) 在 Defender 实时保护开启时通过日志、备份和强杀重开测试 |
 | `ito-winfs-sys` | 已实现相对句柄打开、私有权限、身份、命名流、字节锁与刷新。[复测方法](../platforms/windows.md#重新检查)按文件系统分别验收 |
 | `ito-fs`、`ito-volume-sys` | [Windows 后端](../../adapters/ito-fs/src/os/windows.rs)只接纳本地 NTFS。[共享契约](../../tests/platform/roots.rs)和[平台测试](../../tests/platform/windows.rs)覆盖登记、读写、锁及记录。Linux 已验证新旧版本互读 |

@@ -59,4 +59,4 @@ These tests do not establish external reachability, delivery on a real second
 adapter, port ownership across user accounts or the behaviour of the signed
 package. They do not identify the cause of earlier parallel test stalls.
 Keep the [host checks](../../docs/plans/windows-port/tests-and-acceptance.md)
-and proxy certificate work separate.
+and [proxy certificate results](windows-proxy-tls.md) separate.

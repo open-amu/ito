@@ -33,6 +33,7 @@ confirmed, so the child cannot run cleanup. How to write one: [write-a-crash-tes
 | [windows_build.py](../../tools/native/windows_build.py), [msvc.py](../../tools/native/msvc.py) | Developer shell, Cargo link inputs, Ninja dependencies and cl command lines |
 | [coff.py](../../tools/native/coff.py), [pe.py](../../tools/native/pe.py) | MSVC archive members and symbols, executable sections, DLL imports and linker map owners |
 | [tools/network](../../tools/network) | Platform TLS and key store archives, public smoke test |
+| [platforms.py](../../tools/network/platforms.py) | Windows-only trust archive, separate tracker and verifier test receipts. [Negative tests](../../tools/network/test_platforms.py) catch omissions and duplicates |
 
 ## CI
 
