@@ -91,7 +91,12 @@ fn a_sealed_checkpoint_remains_live_until_the_supervisor_kills_the_worker() {
         .start_transfer(&task)
         .expect("open selected transfer");
     let started = Instant::now();
-    announce(&trial, &grant, TrackerProtocol::Http, 1);
+    let protocol = if env::var_os("ITO_WAN_NETEM").is_none() {
+        TrackerProtocol::Udp
+    } else {
+        TrackerProtocol::Http
+    };
+    announce(&trial, &grant, protocol, 1);
     poll("first verified piece", || {
         trial.driver.pump(trial.binding).expect("pump");
         (0..4)

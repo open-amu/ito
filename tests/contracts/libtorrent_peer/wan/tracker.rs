@@ -113,6 +113,14 @@ impl Station {
         }
     }
 
+    pub(super) fn announced(self) {
+        let identity = self
+            .id
+            .join()
+            .expect("announce before the interrupted handshake");
+        assert_eq!(&identity[..8], b"-IT0100-");
+    }
+
     pub(super) fn check(self, peer: &Peer) {
         let announced = self.id.join().expect("station");
         assert_eq!(peer.peer_id(), Some(announced));
