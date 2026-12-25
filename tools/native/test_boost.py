@@ -8,6 +8,7 @@ import tarfile
 import tempfile
 import unittest
 from pathlib import Path
+from subprocess import run
 from unittest.mock import patch
 
 import boost
@@ -112,6 +113,14 @@ class BoostTests(unittest.TestCase):
             boost.verify(self.sha256, "0" * 64, DIRECTORY, self.cache)
         self.assertFalse(self.root.exists())
 
+    def test_tree_pin_uses_the_same_case_sensitive_order_on_every_host(self):
+        root = self.prepare()
+        digest = hashlib.sha256()
+        digest.update(b"LICENSE_1_0.txt\0F" + hashlib.sha256(LICENSE.encode()).digest())
+        digest.update(b"boost\0D")
+        digest.update(b"boost/version.hpp\0F" + hashlib.sha256(HEADER.encode()).digest())
+        self.assertEqual(boost.tree_digest(root), digest.hexdigest())
+
     def test_existing_archive_must_still_match_before_any_unpack_or_reuse(self):
         digest = boost.tree_digest(self.prepare())
         self.archive.write_bytes(b"partial")
@@ -147,10 +156,20 @@ class BoostTests(unittest.TestCase):
         for path in (self.archive, self.root, self.root / "boost", self.root / HEADER):
             with self.subTest(path=path):
                 path.rename(alias)
-                path.symlink_to(alias)
+                if os.name != "nt":
+                    path.symlink_to(alias)
+                elif alias.is_dir():
+                    # Junctions exercise name redirection without elevation.
+                    run(["cmd.exe", "/d", "/c", "mklink", "/j", str(path), str(alias)],
+                        capture_output=True, check=True)
+                else:
+                    os.link(alias, path)
                 with self.assertRaises(ValueError):
                     boost.verify(self.sha256, digest, DIRECTORY, self.cache)
-                path.unlink()
+                if os.name == "nt" and alias.is_dir():
+                    path.rmdir()
+                else:
+                    path.unlink()
                 alias.rename(path)
 
     def test_archive_traversal_aliases_and_special_nodes_cannot_publish_a_tree(self):

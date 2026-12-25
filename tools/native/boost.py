@@ -12,10 +12,19 @@ from typing import Optional
 from urllib.parse import urlsplit
 
 
+def _directory(path: Path) -> bool:
+    # lstat reports a junction as a directory on Windows. Never traverse
+    # an alias, even when its target contains the exact pinned bytes.
+    metadata = path.lstat()
+    if getattr(metadata, "st_file_attributes", 0) & stat.FILE_ATTRIBUTE_REPARSE_POINT:
+        raise ValueError("unexpected reparse point in boost cache")
+    return stat.S_ISDIR(metadata.st_mode)
+
+
 def _archive(directory: str, cache: Path) -> Path:
     if not re.fullmatch(r"boost_[0-9]+_[0-9]+_[0-9]+", directory):
         raise ValueError("invalid boost directory")
-    if cache.is_symlink():
+    if cache.is_symlink() or (cache.exists() and not _directory(cache)):
         raise ValueError("unexpected link to boost cache")
     return cache / f"{directory}.tar.bz2"
 
@@ -36,16 +45,18 @@ def tree_digest(root: Path) -> str:
     digest = hashlib.sha256()
 
     def visit(directory: Path) -> None:
-        for child in sorted(directory.iterdir()):
+        # WindowsPath folds case for comparisons. The release lock uses
+        # the original Unicode spelling on all hosts.
+        for child in sorted(directory.iterdir(), key=lambda entry: entry.name):
             name = child.relative_to(root).as_posix().encode("utf-8")
             digest.update(name + b"\0")
-            if stat.S_ISDIR(child.lstat().st_mode):
+            if _directory(child):
                 digest.update(b"D")
                 visit(child)
             else:
                 digest.update(b"F" + _file_hash(child))
 
-    if not stat.S_ISDIR(root.lstat().st_mode):
+    if not _directory(root):
         raise ValueError("expected boost directory")
     visit(root)
     return digest.hexdigest()
