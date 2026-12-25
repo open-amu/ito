@@ -14,7 +14,7 @@ use ito_ports::{
 
 #[test]
 fn each_fixed_bit_and_both_endpoints_of_every_budget_survive_round_trip() -> Result<()> {
-    let dir = tempfile::tempdir()?;
+    let dir = crate::fixture::tempdir()?;
     let store = SqliteStore::open(&dir.path().join("profile.db"), create(), FixedClock)?;
     let mut current = NetworkPolicy::initial();
     let assignments = [
@@ -66,7 +66,7 @@ fn each_fixed_bit_and_both_endpoints_of_every_budget_survive_round_trip() -> Res
 
 #[test]
 fn budgets_flags_and_conditions_round_trip_without_creating_task_events() -> Result<()> {
-    let dir = tempfile::tempdir()?;
+    let dir = crate::fixture::tempdir()?;
     let path = dir.path().join("profile.db");
     let history = original();
     let store = SqliteStore::open(&path, create(), FixedClock)?;

@@ -33,7 +33,7 @@ fn create(path: &Path) -> Result<SqliteStore> {
 
 #[test]
 fn an_unwinding_read_blocks_reuse_and_keeps_profile_ownership_until_shutdown() -> Result<()> {
-    let directory = tempfile::tempdir()?;
+    let directory = crate::fixture::tempdir()?;
     let path = directory.path().join("profile.db");
     let store = create(&path)?;
     let failed = catch_unwind(AssertUnwindSafe(|| {
@@ -53,7 +53,7 @@ fn an_unwinding_read_blocks_reuse_and_keeps_profile_ownership_until_shutdown() -
 
 #[test]
 fn failed_publication_returns_the_original_read_only_connection() -> Result<()> {
-    let directory = tempfile::tempdir()?;
+    let directory = crate::fixture::tempdir()?;
     let path = directory.path().join("profile.db");
     let store = create(&path)?;
     // This setting belongs only to the current connection.
@@ -81,7 +81,7 @@ fn failed_publication_returns_the_original_read_only_connection() -> Result<()> 
 
 #[test]
 fn concurrent_backups_share_one_reader_and_never_replace_the_published_copy() -> Result<()> {
-    let directory = tempfile::tempdir()?;
+    let directory = crate::fixture::tempdir()?;
     let store = create(&directory.path().join("profile.db"))?;
     let copy = directory.path().join("copy.db");
     let start = Barrier::new(4);
@@ -117,7 +117,7 @@ fn concurrent_backups_share_one_reader_and_never_replace_the_published_copy() ->
 
 #[test]
 fn concurrent_close_drains_an_unlocked_backup_before_releasing_the_profile() -> Result<()> {
-    let directory = tempfile::tempdir()?;
+    let directory = crate::fixture::tempdir()?;
     let path = directory.path().join("profile.db");
     let copy = directory.path().join("copy.db");
     let store = create(&path)?;

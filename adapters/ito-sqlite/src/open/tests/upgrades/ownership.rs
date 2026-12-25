@@ -7,7 +7,7 @@ use rusqlite::Connection;
 
 #[test]
 fn upgrading_v5_preserves_synthetic_claims_receipts_and_replay_position() -> Result<()> {
-    let dir = tempfile::tempdir()?;
+    let dir = crate::fixture::tempdir()?;
     let path = dir.path().join("state.db");
     fixtures::v5_accepted_creation(&path)?;
     drop(writer(&path, existing_mode())?);
@@ -36,7 +36,7 @@ fn upgrading_v5_preserves_synthetic_claims_receipts_and_replay_position() -> Res
 
 #[test]
 fn only_the_contiguous_event_suffix_is_replayable_after_an_upgrade() -> Result<()> {
-    let dir = tempfile::tempdir()?;
+    let dir = crate::fixture::tempdir()?;
     let path = dir.path().join("state.db");
     fixtures::v4_writer_history(&path)?.execute_batch("DELETE FROM events WHERE seq IN (2,6)")?;
     let db = writer(&path, existing_mode())?;
@@ -51,7 +51,7 @@ fn only_the_contiguous_event_suffix_is_replayable_after_an_upgrade() -> Result<(
 
 #[test]
 fn failure_in_the_shutdown_script_preserves_a_reopenable_v5_backup() -> Result<()> {
-    let dir = tempfile::tempdir()?;
+    let dir = crate::fixture::tempdir()?;
     let path = dir.path().join("state.db");
     fixtures::v5_accepted_creation(&path)?
         .execute_batch("CREATE TABLE shutdown_marker(blocker INTEGER)")?;
@@ -86,7 +86,7 @@ fn failure_in_the_shutdown_script_preserves_a_reopenable_v5_backup() -> Result<(
 fn activating_a_v5_backup_freezes_the_inherited_claim_and_keeps_its_event_replayable() -> Result<()>
 {
     use crate::open::{backup, tests::restore_mode};
-    let dir = tempfile::tempdir()?;
+    let dir = crate::fixture::tempdir()?;
     let path = dir.path().join("state.db");
     let copy = dir.path().join("copy.db");
     backup(&fixtures::v5_accepted_creation(&path)?, &copy)?;

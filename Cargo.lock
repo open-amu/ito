@@ -635,6 +635,7 @@ version = "0.1.0"
 dependencies = [
  "ito-domain",
  "ito-ports",
+ "ito-winfs-sys",
  "rusqlite",
  "sha2 0.10.9",
  "tempfile",

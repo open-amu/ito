@@ -11,7 +11,7 @@ use ito_ports::network::{NetworkPhase, NetworkStage};
 
 #[test]
 fn reopening_preserves_the_previous_maximum_without_renewing_its_activation() -> Result<()> {
-    let dir = tempfile::tempdir()?;
+    let dir = crate::fixture::tempdir()?;
     let path = dir.path().join("prior-ceiling.db");
     let store = open(&path);
     let current = store.network_policy(original()).expect("policy");

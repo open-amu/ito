@@ -11,7 +11,7 @@ use ito_ports::{
 
 #[test]
 fn backup_activation_drops_every_send_right_and_begins_a_fresh_counter() -> Result<()> {
-    let dir = tempfile::tempdir()?;
+    let dir = crate::fixture::tempdir()?;
     let path = dir.path().join("restored.db");
     let store = open(&dir.path().join("primary.db"));
     let binding = bind(&store, 1);
@@ -131,7 +131,7 @@ fn remove(store: &SqliteStore, binding: Binding) -> Result<Proposal> {
 
 #[test]
 fn only_the_last_proven_stop_can_release_a_stale_network_obligation() -> Result<()> {
-    let dir = tempfile::tempdir()?;
+    let dir = crate::fixture::tempdir()?;
     let path = dir.path().join("profile.db");
     let store = open(&path);
     let a = bind(&store, 1);
@@ -190,7 +190,7 @@ fn only_the_last_proven_stop_can_release_a_stale_network_obligation() -> Result<
 
 #[test]
 fn a_matching_numeric_binding_cannot_retarget_a_session_or_expose_its_origin() -> Result<()> {
-    let dir = tempfile::tempdir()?;
+    let dir = crate::fixture::tempdir()?;
     let store = open(&dir.path().join("profile.db"));
     let binding = bind(&store, 1);
     let first = send(&store, binding, SourcePrivacy::Public);

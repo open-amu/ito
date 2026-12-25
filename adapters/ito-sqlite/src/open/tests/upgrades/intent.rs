@@ -25,7 +25,7 @@ fn verify_receipt(db: &Connection) -> Result<()> {
 
 #[test]
 fn migrating_v4_preserves_receipts_and_operation_high_water() -> Result<()> {
-    let dir = tempfile::tempdir()?;
+    let dir = crate::fixture::tempdir()?;
     let path = dir.path().join("state.db");
     fixtures::v4_accepted_creation(&path)?;
     let db = writer(&path, existing_mode())?;
@@ -50,7 +50,7 @@ fn migrating_v4_preserves_receipts_and_operation_high_water() -> Result<()> {
 
 #[test]
 fn a_later_migration_failure_restores_both_rebuilt_tables() -> Result<()> {
-    let dir = tempfile::tempdir()?;
+    let dir = crate::fixture::tempdir()?;
     let path = dir.path().join("state.db");
     fixtures::v4_accepted_creation(&path)?
         .execute_batch("CREATE TABLE control_actions(fault INTEGER)")?;
@@ -85,7 +85,7 @@ fn a_later_migration_failure_restores_both_rebuilt_tables() -> Result<()> {
 
 #[test]
 fn v4_writer_history_has_no_pause_or_resume_requests_or_confirmed_pauses() -> Result<()> {
-    let dir = tempfile::tempdir()?;
+    let dir = crate::fixture::tempdir()?;
     let path = dir.path().join("state.db");
     fixtures::v4_writer_history(&path)?.execute_batch("DELETE FROM events;")?;
     let db = writer(&path, existing_mode())?;
@@ -117,7 +117,7 @@ fn v4_writer_history_has_no_pause_or_resume_requests_or_confirmed_pauses() -> Re
 
 #[test]
 fn failed_stop_adoption_rolls_back_all_v5_schema_and_data_changes() -> Result<()> {
-    let dir = tempfile::tempdir()?;
+    let dir = crate::fixture::tempdir()?;
     let path = dir.path().join("state.db");
     fixtures::v4_writer_history(&path)?.execute_batch(
         "UPDATE outbox SET state='dispatching',result=NULL WHERE effect_id=3;

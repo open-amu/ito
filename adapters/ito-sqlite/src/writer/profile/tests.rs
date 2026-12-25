@@ -20,7 +20,7 @@ impl Clock for FixedClock {
 
 #[test]
 fn a_lingering_descriptor_does_not_delay_reopening_after_profile_close() -> Result<()> {
-    let directory = tempfile::tempdir()?;
+    let directory = crate::fixture::tempdir()?;
     let path = directory.path().join("profile.db");
     let create = OpenMode::Create {
         profile: ProfileId::new(1).expect("profile"),
@@ -47,7 +47,7 @@ fn a_lingering_descriptor_does_not_delay_reopening_after_profile_close() -> Resu
 
 #[test]
 fn dropping_an_inherited_guard_never_unlocks_the_parent() -> Result<()> {
-    let directory = tempfile::tempdir()?;
+    let directory = crate::fixture::tempdir()?;
     let path = directory.path().join("profile.db");
     let owner = lock(&path)?;
     // A distinct process identity exercises the child branch without
@@ -65,7 +65,7 @@ fn dropping_an_inherited_guard_never_unlocks_the_parent() -> Result<()> {
 
 #[test]
 fn a_poisoned_reader_keeps_ownership_until_close_despite_a_live_alias() -> Result<()> {
-    let directory = tempfile::tempdir()?;
+    let directory = crate::fixture::tempdir()?;
     let path = directory.path().join("profile.db");
     let owner = lock(&path)?;
     let inherited = owner.file.try_clone()?;

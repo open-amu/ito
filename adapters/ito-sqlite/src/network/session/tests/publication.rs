@@ -8,7 +8,7 @@ use ito_ports::{network::NetworkPhase, store::StoreFailure};
 
 #[test]
 fn a_second_send_under_the_same_version_waits_for_the_last_participant() -> Result<()> {
-    let dir = tempfile::tempdir()?;
+    let dir = crate::fixture::tempdir()?;
     let path = dir.path().join("policy.db");
     let store = open(&path);
     let a = bind(&store, 1);
@@ -79,7 +79,7 @@ fn a_second_send_under_the_same_version_waits_for_the_last_participant() -> Resu
 #[test]
 fn two_writers_cannot_issue_the_same_profile_sequence() -> Result<()> {
     use std::{sync::Barrier, thread};
-    let dir = tempfile::tempdir()?;
+    let dir = crate::fixture::tempdir()?;
     let store = open(&dir.path().join("race.db"));
     let a = issue(&store, bind(&store, 1), SourcePrivacy::Public);
     let b = issue(&store, bind(&store, 2), SourcePrivacy::Public);
@@ -126,7 +126,7 @@ fn two_writers_cannot_issue_the_same_profile_sequence() -> Result<()> {
 
 #[test]
 fn a_new_binding_and_a_new_version_each_reopen_the_barrier() -> Result<()> {
-    let dir = tempfile::tempdir()?;
+    let dir = crate::fixture::tempdir()?;
     let path = dir.path().join("edit.db");
     let store = open(&path);
     let a = bind(&store, 1);

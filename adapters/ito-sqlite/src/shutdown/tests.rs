@@ -33,7 +33,7 @@ enum Owner {
 }
 
 fn blocked(owner: Owner) -> Result<()> {
-    let directory = tempfile::tempdir()?;
+    let directory = crate::fixture::tempdir()?;
     let path = directory.path().join("profile.db");
     let store = SqliteStore::open(&path, create(), FixedClock)?;
     let observer = Connection::open(&path)?;
@@ -87,7 +87,7 @@ fn an_active_reader_keeps_the_profile_owned_until_explicit_retry() -> Result<()>
 
 #[test]
 fn a_lost_final_commit_reply_can_be_retried_at_the_same_watermark() -> Result<()> {
-    let directory = tempfile::tempdir()?;
+    let directory = crate::fixture::tempdir()?;
     let path = directory.path().join("profile.db");
     let store = SqliteStore::open(&path, create(), FixedClock)?;
     let history = store.history;
@@ -129,7 +129,7 @@ fn retry_cannot_certify_missing_or_inconsistent_watermarks() -> Result<()> {
         "CREATE TRIGGER ignore_marker BEFORE UPDATE ON shutdown_marker
          BEGIN SELECT RAISE(IGNORE); END",
     ] {
-        let directory = tempfile::tempdir()?;
+        let directory = crate::fixture::tempdir()?;
         let path = directory.path().join("profile.db");
         let store = SqliteStore::open(&path, create(), FixedClock)?;
         Connection::open(&path)?.execute_batch(damage)?;
@@ -150,7 +150,7 @@ fn missing_or_inconsistent_markers_fail_before_activation() -> Result<()> {
         "UPDATE shutdown_marker SET high_water=1",
         "UPDATE shutdown_marker SET clean=1; UPDATE event_cursor SET high_water=1",
     ] {
-        let directory = tempfile::tempdir()?;
+        let directory = crate::fixture::tempdir()?;
         let path = directory.path().join("profile.db");
         let store = SqliteStore::open(&path, create(), FixedClock)?;
         store.close()?;

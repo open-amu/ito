@@ -25,7 +25,7 @@ fn an_individually_valid_activation_must_not_duplicate_a_profile_allocation() ->
 }
 
 fn verify_allocation(trackers: ito_domain::NetworkCapabilities) -> Result<()> {
-    let dir = tempfile::tempdir()?;
+    let dir = crate::fixture::tempdir()?;
     let store = SqliteStore::open(&dir.path().join("tracker.db"), create(), FixedClock)?;
     let current = store.network_policy(store.history).expect("policy");
     let requested = NetworkSettings::new(

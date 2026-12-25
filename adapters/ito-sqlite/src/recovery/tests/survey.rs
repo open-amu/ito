@@ -19,8 +19,8 @@ fn live(binding: Binding) -> LiveWriter {
     }
 }
 
-fn restore() -> Result<(tempfile::TempDir, SqliteStore, Binding, Binding)> {
-    let directory = tempfile::tempdir()?;
+fn restore() -> Result<(crate::fixture::TempDir, SqliteStore, Binding, Binding)> {
+    let directory = crate::fixture::tempdir()?;
     let path = directory.path().join("restore.db");
     let Handoff {
         store,

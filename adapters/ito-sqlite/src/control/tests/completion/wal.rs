@@ -27,12 +27,12 @@ struct Profile {
     proposal: Proposal,
     blocked: Arc<AtomicBool>,
     lose_commit: Arc<AtomicBool>,
-    _directory: tempfile::TempDir,
+    _directory: crate::fixture::TempDir,
 }
 
 impl Profile {
     fn open(stop: bool, block_readback: bool) -> Result<Self> {
-        let directory = tempfile::tempdir()?;
+        let directory = crate::fixture::tempdir()?;
         let path = directory.path().join("profile.db");
         let profile = ProfileId::new(1).expect("profile");
         let epoch = StoreEpoch::new(1).expect("history");

@@ -27,7 +27,7 @@ fn create(path: &Path) -> Result<SqliteStore> {
 
 #[test]
 fn a_version_and_its_fallback_observe_the_same_snapshot() -> Result<()> {
-    let directory = tempfile::tempdir()?;
+    let directory = crate::fixture::tempdir()?;
     let path = directory.path().join("profile.db");
     let store = create(&path)?;
     let external = Connection::open(&path)?;
@@ -56,7 +56,7 @@ fn a_version_and_its_fallback_observe_the_same_snapshot() -> Result<()> {
 
 #[test]
 fn the_actual_writer_prevents_reuse_even_before_a_rollback() -> Result<()> {
-    let directory = tempfile::tempdir()?;
+    let directory = crate::fixture::tempdir()?;
     let store = create(&directory.path().join("profile.db"))?;
     let previous = store.writer.idle_generation().expect("fresh");
     let (entered, wait) = mpsc::sync_channel(0);
@@ -97,7 +97,7 @@ fn a_hit_skips_the_policy_queries_until_even_a_failed_write_attempt() -> Result<
         atomic::{AtomicBool, Ordering},
     };
 
-    let directory = tempfile::tempdir()?;
+    let directory = crate::fixture::tempdir()?;
     let path = directory.path().join("profile.db");
     let store = create(&path)?;
     let mut external = Connection::open(&path)?;

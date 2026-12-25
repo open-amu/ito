@@ -84,7 +84,7 @@ fn drained(action: Action) -> Report {
 
 #[test]
 fn accepted_legacy_stop_requires_a_fresh_lookup_and_sealed_children() -> Result<()> {
-    let dir = tempfile::tempdir()?;
+    let dir = crate::fixture::tempdir()?;
     let path = dir.path().join("state.db");
     fixtures::v4_writer_history(&path)?;
     let store = SqliteStore::open(&path, existing_mode(), Time)?;
@@ -137,7 +137,7 @@ fn accepted_legacy_stop_requires_a_fresh_lookup_and_sealed_children() -> Result<
 
 #[test]
 fn a_v5_legacy_stop_resumes_at_the_first_child_still_holding_a_handle() -> Result<()> {
-    let dir = tempfile::tempdir()?;
+    let dir = crate::fixture::tempdir()?;
     let path = dir.path().join("state.db");
     fixtures::v5_stop_children(&path)?;
     let store = SqliteStore::open(&path, existing_mode(), Time)?;
@@ -176,7 +176,7 @@ fn a_v5_legacy_stop_resumes_at_the_first_child_still_holding_a_handle() -> Resul
 #[test]
 fn interrupted_legacy_stops_retain_their_attempt_until_non_execution_is_proven() -> Result<()> {
     for state in ["dispatching", "uncertain", "superseded"] {
-        let dir = tempfile::tempdir()?;
+        let dir = crate::fixture::tempdir()?;
         let path = dir.path().join("state.db");
         fixtures::v2_writer_history(&path)?.execute(
             "UPDATE outbox SET state=?1,result=NULL WHERE effect_id=3",
@@ -211,7 +211,7 @@ fn interrupted_legacy_stops_retain_their_attempt_until_non_execution_is_proven()
 
 #[test]
 fn legacy_refusals_keep_their_reason_and_unsent_stops_can_be_replanned() -> Result<()> {
-    let dir = tempfile::tempdir()?;
+    let dir = crate::fixture::tempdir()?;
     let path = dir.path().join("state.db");
     fixtures::v4_writer_history(&path)?.execute_batch(
         "UPDATE outbox SET result='rejected',rejection_code=33 WHERE effect_id=3;
@@ -244,7 +244,7 @@ fn legacy_refusals_keep_their_reason_and_unsent_stops_can_be_replanned() -> Resu
 
 #[test]
 fn v4_stops_for_different_writers_keep_their_own_attempts_and_progress() -> Result<()> {
-    let dir = tempfile::tempdir()?;
+    let dir = crate::fixture::tempdir()?;
     let path = dir.path().join("state.db");
     fixtures::v4_writer_history(&path)?.execute_batch(
         "INSERT INTO attempts(execution_id,attempt,effect_id,generation,instance_id,instance_epoch,ordinal)

@@ -14,7 +14,7 @@ use ito_ports::{network::NetworkStage, store::StoreFailure};
 
 #[test]
 fn a_full_readback_cannot_confirm_the_first_assignment_while_a_peer_is_unprepared() -> Result<()> {
-    let dir = tempfile::tempdir()?;
+    let dir = crate::fixture::tempdir()?;
     let store = open(&dir.path().join("unprepared.db"));
     let first = bind(&store, 1);
     bind(&store, 2);
@@ -44,7 +44,7 @@ fn a_full_readback_cannot_confirm_the_first_assignment_while_a_peer_is_unprepare
 
 #[test]
 fn a_new_participant_revokes_an_uncommitted_activation_even_without_a_new_sequence() -> Result<()> {
-    let dir = tempfile::tempdir()?;
+    let dir = crate::fixture::tempdir()?;
     let store = open(&dir.path().join("activation.db"));
     let a = bind(&store, 1);
     let first = send(&store, a, SourcePrivacy::Public);
@@ -78,7 +78,7 @@ fn a_new_participant_revokes_an_uncommitted_activation_even_without_a_new_sequen
 
 #[test]
 fn a_new_target_supersedes_even_an_unanswered_activation_with_a_preparation() -> Result<()> {
-    let dir = tempfile::tempdir()?;
+    let dir = crate::fixture::tempdir()?;
     let store = open(&dir.path().join("supersede.db"));
     let a = bind(&store, 1);
     let first = send(&store, a, SourcePrivacy::Public);
@@ -106,7 +106,7 @@ fn a_new_target_supersedes_even_an_unanswered_activation_with_a_preparation() ->
 
 #[test]
 fn sql_uses_the_current_frontier_and_the_exact_preparation_for_activation() -> Result<()> {
-    let dir = tempfile::tempdir()?;
+    let dir = crate::fixture::tempdir()?;
     let path = dir.path().join("guard.db");
     let store = open(&path);
     let a = bind(&store, 1);

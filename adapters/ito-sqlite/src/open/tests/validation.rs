@@ -8,7 +8,7 @@ use crate::{Result, StoreError};
 
 #[test]
 fn identity_and_format_must_match_before_changing_the_file() -> Result<()> {
-    let dir = tempfile::tempdir()?;
+    let dir = crate::fixture::tempdir()?;
     let path = dir.path().join("state.db");
     fixtures::v1_request_window(&path)?;
     let bytes = std::fs::read(&path)?;
@@ -44,7 +44,7 @@ fn identity_and_format_must_match_before_changing_the_file() -> Result<()> {
 
 #[test]
 fn a_dropped_guard_invalidates_even_a_recognized_version() -> Result<()> {
-    let dir = tempfile::tempdir()?;
+    let dir = crate::fixture::tempdir()?;
     let path = dir.path().join("state.db");
     fixtures::v1_request_window(&path)?;
     Connection::open(&path)?.execute_batch("DROP TRIGGER guard_create_attempt")?;
@@ -59,7 +59,7 @@ fn a_dropped_guard_invalidates_even_a_recognized_version() -> Result<()> {
 
 #[test]
 fn a_header_identity_must_agree_with_the_durable_epoch_history() -> Result<()> {
-    let dir = tempfile::tempdir()?;
+    let dir = crate::fixture::tempdir()?;
     let path = dir.path().join("state.db");
     writer(&path, create_mode())?.execute("UPDATE store_meta SET store_epoch = 12", [])?;
     let unexpected = OpenMode::Existing {
@@ -80,7 +80,7 @@ fn the_current_store_requires_reservation_limits_and_both_lookup_indexes() -> Re
         "DROP INDEX reservation_principal_expiry",
         "DROP INDEX reservation_output",
     ] {
-        let dir = tempfile::tempdir()?;
+        let dir = crate::fixture::tempdir()?;
         let path = dir.path().join("state.db");
         writer(&path, create_mode())?.execute_batch(fault)?;
         assert!(matches!(
@@ -93,7 +93,7 @@ fn the_current_store_requires_reservation_limits_and_both_lookup_indexes() -> Re
 
 #[test]
 fn an_unrepresentable_epoch_is_rejected_before_reserving_the_file() -> Result<()> {
-    let dir = tempfile::tempdir()?;
+    let dir = crate::fixture::tempdir()?;
     let path = dir.path().join("state.db");
     let mode = OpenMode::Create {
         profile: profile(7),
@@ -106,7 +106,7 @@ fn an_unrepresentable_epoch_is_rejected_before_reserving_the_file() -> Result<()
 
 #[test]
 fn out_of_range_epochs_cannot_reserve_files_or_consume_backups() -> Result<()> {
-    let dir = tempfile::tempdir()?;
+    let dir = crate::fixture::tempdir()?;
     let path = dir.path().join("state.db");
     let high = i32::MAX as u64 + 1;
     let mode = OpenMode::Create {
@@ -127,7 +127,7 @@ fn out_of_range_epochs_cannot_reserve_files_or_consume_backups() -> Result<()> {
 
 #[test]
 fn v2_with_prior_restore_and_live_identities_requires_independent_verification() -> Result<()> {
-    let dir = tempfile::tempdir()?;
+    let dir = crate::fixture::tempdir()?;
     let path = dir.path().join("state.db");
     fixtures::v2_writer_history(&path)?.execute_batch(
         "INSERT INTO store_epochs VALUES (12,11,'restored');

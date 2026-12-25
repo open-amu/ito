@@ -21,7 +21,7 @@ fn pending(path: &Path) -> Result<()> {
 
 #[test]
 fn a_confirmation_can_only_change_the_phase_of_the_exact_latest_action() -> Result<()> {
-    let dir = tempfile::tempdir()?;
+    let dir = crate::fixture::tempdir()?;
     let path = dir.path().join("profile.db");
     pending(&path)?;
     let db = writer(&path, existing(original()))?;
@@ -56,7 +56,7 @@ fn a_confirmation_can_only_change_the_phase_of_the_exact_latest_action() -> Resu
 
 #[test]
 fn a_well_formed_schema_does_not_make_contradictory_session_facts_valid() -> Result<()> {
-    let dir = tempfile::tempdir()?;
+    let dir = crate::fixture::tempdir()?;
     let path = dir.path().join("profile.db");
     pending(&path)?;
     let db = writer(&path, existing(original()))?;
@@ -154,7 +154,7 @@ fn a_well_formed_schema_does_not_make_contradictory_session_facts_valid() -> Res
 
 #[test]
 fn the_last_sequence_is_valid_but_no_wider_or_recycled_assignment_is_possible() -> Result<()> {
-    let dir = tempfile::tempdir()?;
+    let dir = crate::fixture::tempdir()?;
     let path = dir.path().join("profile.db");
     let store = open(&path);
     let binding = bind(&store, 1);

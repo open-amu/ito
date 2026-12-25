@@ -30,7 +30,7 @@ fn history() -> History {
 
 #[test]
 fn a_legacy_suspension_can_resume_only_the_current_unresolved_create() -> Result<()> {
-    let dir = tempfile::tempdir()?;
+    let dir = crate::fixture::tempdir()?;
     let path = dir.path().join("state.db");
     fixtures::v4_writer_history(&path)?.execute_batch(
         "UPDATE inventories SET status='suspended', lease=1 WHERE execution_id=1;
@@ -71,7 +71,7 @@ fn a_legacy_suspension_can_resume_only_the_current_unresolved_create() -> Result
 fn prior_restore_requires_one_complete_survey_even_for_an_empty_v3_profile() -> Result<()> {
     for nonempty in [false, true] {
         for restored in [false, true] {
-            let dir = tempfile::tempdir()?;
+            let dir = crate::fixture::tempdir()?;
             let path = dir.path().join("state.db");
             let db = if nonempty {
                 fixtures::v4_accepted_creation(&path)?

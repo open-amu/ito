@@ -8,7 +8,7 @@ use crate::{Result, StoreError};
 
 #[test]
 fn restore_requires_a_new_epoch_and_preserves_live_wal_data_in_the_copy() -> Result<()> {
-    let dir = tempfile::tempdir()?;
+    let dir = crate::fixture::tempdir()?;
     let source = dir.path().join("source.db");
     let output = dir.path().join("copy.db");
     let db = writer(&source, create_mode())?;
@@ -65,7 +65,7 @@ fn restore_requires_a_new_epoch_and_preserves_live_wal_data_in_the_copy() -> Res
 
 #[test]
 fn a_v2_backup_can_be_activated_directly_in_a_new_range() -> Result<()> {
-    let dir = tempfile::tempdir()?;
+    let dir = crate::fixture::tempdir()?;
     let path = dir.path().join("state.db");
     let copy = dir.path().join("copy.db");
     backup(&fixtures::v2_writer_history(&path)?, &copy)?;
@@ -94,7 +94,7 @@ fn a_failed_restore_cannot_activate_a_backup_with_stale_grants() -> Result<()> {
 }
 
 fn check_failed_revocation(fault: &str) -> Result<()> {
-    let dir = tempfile::tempdir()?;
+    let dir = crate::fixture::tempdir()?;
     let path = dir.path().join("state.db");
     let copy = dir.path().join("copy.db");
     let db = writer(&path, create_mode())?;
@@ -122,7 +122,7 @@ fn check_failed_revocation(fault: &str) -> Result<()> {
 
 #[test]
 fn failing_the_second_hold_rolls_back_activation_and_the_first_hold() -> Result<()> {
-    let dir = tempfile::tempdir()?;
+    let dir = crate::fixture::tempdir()?;
     let path = dir.path().join("state.db");
     let copy = dir.path().join("copy.db");
     drop(fixtures::v2_writer_history(&path)?);

@@ -36,7 +36,7 @@ fn assert_closed(db: &Connection) -> Result<()> {
 
 #[test]
 fn new_and_upgraded_profiles_start_closed_and_reopen_with_the_same_policy() -> Result<()> {
-    let dir = tempfile::tempdir()?;
+    let dir = crate::fixture::tempdir()?;
     let path = dir.path().join("fresh.db");
     assert_closed(&writer(&path, create_mode())?)?;
     assert_closed(&writer(&path, existing_mode())?)?;
@@ -78,7 +78,7 @@ fn a_failed_network_upgrade_preserves_the_v10_backup_and_the_clean_watermark() -
 }
 
 fn assert_rollback(conflict: &str) -> Result<()> {
-    let dir = tempfile::tempdir()?;
+    let dir = crate::fixture::tempdir()?;
     let path = dir.path().join("profile.db");
     let backup = dir.path().join("profile.db.before-v10.bak");
     fixtures::v10_clean_profile(&path)?.execute_batch(&format!(
@@ -144,7 +144,7 @@ fn the_network_table_and_all_guards_are_required_on_reopen() -> Result<()> {
         "DROP VIEW network_history",
         "DROP VIEW network_frontier",
     ] {
-        let dir = tempfile::tempdir()?;
+        let dir = crate::fixture::tempdir()?;
         let path = dir.path().join("profile.db");
         writer(&path, create_mode())?.execute_batch(damage)?;
         assert!(

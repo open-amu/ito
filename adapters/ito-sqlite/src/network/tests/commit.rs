@@ -11,7 +11,7 @@ use std::{sync::Barrier, thread};
 
 #[test]
 fn concurrent_changes_have_one_winner_and_exact_predecessors_are_required() -> Result<()> {
-    let dir = tempfile::tempdir()?;
+    let dir = crate::fixture::tempdir()?;
     let store = SqliteStore::open(&dir.path().join("profile.db"), create(), FixedClock)?;
     let history = original();
     let a = first(history);
@@ -56,7 +56,7 @@ fn concurrent_changes_have_one_winner_and_exact_predecessors_are_required() -> R
 
 #[test]
 fn a_lost_commit_reply_is_resolved_by_readback_and_never_advances_twice() -> Result<()> {
-    let dir = tempfile::tempdir()?;
+    let dir = crate::fixture::tempdir()?;
     let path = dir.path().join("profile.db");
     let history = original();
     let edit = first(history);
@@ -81,7 +81,7 @@ fn a_lost_commit_reply_is_resolved_by_readback_and_never_advances_twice() -> Res
 
 #[test]
 fn an_unexpected_successful_secondary_update_rolls_back_the_entire_edit() -> Result<()> {
-    let dir = tempfile::tempdir()?;
+    let dir = crate::fixture::tempdir()?;
     let path = dir.path().join("profile.db");
     let history = original();
     let mut db = WriteConnection::new(open::writer(&path, create())?)?;

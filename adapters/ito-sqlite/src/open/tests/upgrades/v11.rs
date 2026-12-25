@@ -16,7 +16,7 @@ fn assert_no_exits(db: &Connection) -> Result<()> {
 
 #[test]
 fn new_and_upgraded_stores_reopen_without_inferred_session_exits() -> Result<()> {
-    let dir = tempfile::tempdir()?;
+    let dir = crate::fixture::tempdir()?;
     let path = dir.path().join("fresh.db");
     assert_no_exits(&writer(&path, create_mode())?)?;
     assert_no_exits(&writer(&path, existing_mode())?)?;
@@ -49,7 +49,7 @@ fn new_and_upgraded_stores_reopen_without_inferred_session_exits() -> Result<()>
 
 #[test]
 fn a_failed_exit_upgrade_keeps_the_v11_binding_and_backup_for_retry() -> Result<()> {
-    let dir = tempfile::tempdir()?;
+    let dir = crate::fixture::tempdir()?;
     let path = dir.path().join("profile.db");
     let backup = dir.path().join("profile.db.before-v11.bak");
     fixtures::v11_unclean_profile(&path)?.execute_batch(
@@ -114,7 +114,7 @@ fn reopening_requires_the_exit_table_and_its_history_guards() -> Result<()> {
         "DROP TRIGGER protect_create_exit_delete",
         "DROP TRIGGER guard_create_exit",
     ] {
-        let dir = tempfile::tempdir()?;
+        let dir = crate::fixture::tempdir()?;
         let path = dir.path().join("profile.db");
         writer(&path, create_mode())?.execute_batch(damage)?;
         assert!(
@@ -130,7 +130,7 @@ fn reopening_requires_the_exit_table_and_its_history_guards() -> Result<()> {
 
 #[test]
 fn only_the_exact_writer_can_be_retired_and_the_exit_cannot_be_replaced() -> Result<()> {
-    let dir = tempfile::tempdir()?;
+    let dir = crate::fixture::tempdir()?;
     let path = dir.path().join("profile.db");
     fixtures::v11_unclean_profile(&path)?;
     let mut db = writer(&path, existing_mode())?;
@@ -174,7 +174,7 @@ fn only_the_exact_writer_can_be_retired_and_the_exit_cannot_be_replaced() -> Res
 
 #[test]
 fn reopening_rejects_a_retired_writer_without_a_drain_or_session_exit() -> Result<()> {
-    let dir = tempfile::tempdir()?;
+    let dir = crate::fixture::tempdir()?;
     let path = dir.path().join("profile.db");
     fixtures::v11_unclean_profile(&path)?;
     let db = writer(&path, existing_mode())?;

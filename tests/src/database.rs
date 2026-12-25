@@ -19,9 +19,12 @@ use ito_ports::{
 };
 use ito_runtime::{Service, scheduler::Scheduler};
 use ito_sqlite::{OpenMode, SqliteStore, StoreError};
+#[cfg(not(windows))]
 use tempfile::TempDir;
 
 use crate::Client;
+#[cfg(windows)]
+use crate::ManagedDir as TempDir;
 
 /// Fixed profile shared by the original database and restored copies.
 fn profile() -> ProfileId {
@@ -58,7 +61,7 @@ impl Database {
     /// Create an empty directory. Only the host initializes SQLite.
     pub fn temporary() -> Self {
         Self {
-            directory: tempfile::tempdir().expect("isolated directory"),
+            directory: TempDir::new().expect("isolated directory"),
             clock: TestClock::initial(),
         }
     }
@@ -67,7 +70,7 @@ impl Database {
     /// volume without changing the process-wide temporary directory.
     pub fn temporary_in(volume: &Path) -> Self {
         Self {
-            directory: tempfile::tempdir_in(volume).expect("isolated test volume"),
+            directory: TempDir::new_in(volume).expect("isolated test volume"),
             clock: TestClock::initial(),
         }
     }

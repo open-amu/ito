@@ -21,7 +21,7 @@ fn new_profiles_require_both_restart_guards_on_reopen() -> Result<()> {
         "DROP VIEW restart_sources",
         "DROP TRIGGER immutable_restart_intent",
     ] {
-        let dir = tempfile::tempdir()?;
+        let dir = crate::fixture::tempdir()?;
         let path = dir.path().join("state.db");
         let db = writer(&path, create_mode())?;
         assert_eq!(
@@ -41,7 +41,7 @@ fn new_profiles_require_both_restart_guards_on_reopen() -> Result<()> {
 #[test]
 fn migrating_a_paused_v8_recheck_preserves_the_exact_source_without_crediting_a_new_piece()
 -> Result<()> {
-    let dir = tempfile::tempdir()?;
+    let dir = crate::fixture::tempdir()?;
     let path = dir.path().join("state.db");
     fixtures::v8_rechecking(&path)?;
     let task_id = TaskId::new((11 << 32) | 42).expect("task");
@@ -85,7 +85,7 @@ fn migrating_a_paused_v8_recheck_preserves_the_exact_source_without_crediting_a_
 
 #[test]
 fn migration_rolls_back_both_new_columns_and_keeps_the_untouched_v8_backup() -> Result<()> {
-    let dir = tempfile::tempdir()?;
+    let dir = crate::fixture::tempdir()?;
     let path = dir.path().join("state.db");
     let backup = dir.path().join("state.db.before-v8.bak");
     fixtures::v8_rechecking(&path)?.execute_batch(
@@ -126,7 +126,7 @@ fn completed(path: &std::path::Path) -> Result<Connection> {
 #[test]
 fn migrating_a_completed_v8_restart_reclaims_only_the_retired_writer_and_keeps_fallback()
 -> Result<()> {
-    let dir = tempfile::tempdir()?;
+    let dir = crate::fixture::tempdir()?;
     let path = dir.path().join("state.db");
     completed(&path)?;
     let task_id = TaskId::new((11 << 32) | 42).expect("task");
@@ -192,7 +192,7 @@ fn migrating_a_completed_v8_restart_reclaims_only_the_retired_writer_and_keeps_f
 #[test]
 fn v8_requires_the_original_source_even_when_the_replacement_already_published() -> Result<()> {
     for fixture in [fixtures::v8_rechecking, completed] {
-        let dir = tempfile::tempdir()?;
+        let dir = crate::fixture::tempdir()?;
         let path = dir.path().join("state.db");
         assert_eq!(
             fixture(&path)?.execute(

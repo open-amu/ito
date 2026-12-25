@@ -33,7 +33,7 @@ fn versions_are_contiguous_and_execute_every_pinned_script_in_order() -> Result<
 
 #[test]
 fn historical_references_require_objects_from_their_own_version() -> Result<()> {
-    let dir = tempfile::tempdir()?;
+    let dir = crate::fixture::tempdir()?;
     let root = dir.path();
     for (db, damage) in [
         (
@@ -101,7 +101,7 @@ fn historical_references_require_objects_from_their_own_version() -> Result<()> 
 
 #[test]
 fn an_upgrade_rechecks_legacy_history_under_the_write_lock() -> Result<()> {
-    let dir = tempfile::tempdir()?;
+    let dir = crate::fixture::tempdir()?;
     let mut db = fixtures::v2_writer_history(&dir.path().join("v2"))?;
     let schema_version = schema::preflight(&db, existing_mode())?;
     schema::check_objects(&db, schema_version)?;
@@ -127,7 +127,7 @@ fn an_upgrade_rechecks_legacy_history_under_the_write_lock() -> Result<()> {
 
 #[test]
 fn allocator_validation_covers_every_format_that_uses_epoch_ranges() -> Result<()> {
-    let dir = tempfile::tempdir()?;
+    let dir = crate::fixture::tempdir()?;
     let root = dir.path();
     let current = root.join("current");
     fixtures::v4_accepted_creation(&current)?;
@@ -151,7 +151,7 @@ fn allocator_validation_covers_every_format_that_uses_epoch_ranges() -> Result<(
 
 #[test]
 fn epoch_history_is_seeded_once_for_creation_and_upgrade() -> Result<()> {
-    let dir = tempfile::tempdir()?;
+    let dir = crate::fixture::tempdir()?;
     for (mode, reason) in [(create_mode(), "created"), (existing_mode(), "upgraded")] {
         let path = dir.path().join(reason);
         if mode == existing_mode() {

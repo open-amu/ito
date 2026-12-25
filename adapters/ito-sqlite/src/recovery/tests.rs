@@ -9,7 +9,7 @@ use ito_ports::store::{History, ProfileId, StoreEpoch};
 
 #[test]
 fn reused_statements_see_history_and_barrier_after_rollback_and_commit() -> Result<()> {
-    let directory = tempfile::tempdir()?;
+    let directory = crate::fixture::tempdir()?;
     let path = directory.path().join("guards.db");
     let profile = ProfileId::new(1).expect("profile");
     let epoch = StoreEpoch::new(1).expect("original");

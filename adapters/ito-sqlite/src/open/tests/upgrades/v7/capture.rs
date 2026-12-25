@@ -56,7 +56,7 @@ fn first(binding: Binding, choice: Selection) -> Checkpoint {
 #[test]
 fn first_capture_checks_the_v7_layout_and_publishes_nothing_until_the_event_commits() -> Result<()>
 {
-    let directory = tempfile::tempdir()?;
+    let directory = crate::fixture::tempdir()?;
     let path = directory.path().join("state.db");
     fixtures::v7_paused_selection(&path)?;
     let store = SqliteStore::open(&path, existing_mode(), FixedClock)?;
@@ -130,7 +130,7 @@ fn first_capture_checks_the_v7_layout_and_publishes_nothing_until_the_event_comm
 
 #[test]
 fn a_v7_task_can_handoff_once_and_a_lost_first_reply_never_regrants_creation() -> Result<()> {
-    let directory = tempfile::tempdir()?;
+    let directory = crate::fixture::tempdir()?;
     let path = directory.path().join("state.db");
     fixtures::v7_paused_selection(&path)?;
     let store = SqliteStore::open(&path, existing_mode(), FixedClock)?;

@@ -22,7 +22,7 @@ use crate::{Result, StoreError};
 
 #[test]
 fn upgrade_preserves_v1_data_and_takes_a_consistent_backup_first() -> Result<()> {
-    let dir = tempfile::tempdir()?;
+    let dir = crate::fixture::tempdir()?;
     let path = dir.path().join("state.db");
     fixtures::v1_request_window(&path)?;
     let db = writer(&path, existing_mode())?;
@@ -43,7 +43,7 @@ fn upgrade_preserves_v1_data_and_takes_a_consistent_backup_first() -> Result<()>
 #[test]
 fn a_failed_migration_rolls_back_ddl_and_allows_retry_without_overwriting_the_backup() -> Result<()>
 {
-    let dir = tempfile::tempdir()?;
+    let dir = crate::fixture::tempdir()?;
     let path = dir.path().join("state.db");
     fixtures::v1_request_window(&path)?;
     // Collide with the second v2 statement to interrupt an actual migration.
@@ -75,7 +75,7 @@ fn v2_historical_freeze_survives_pruning_without_relabeling_current_conflicts() 
     use ito_domain::TaskId;
 
     for pruned_through in [0, 7] {
-        let dir = tempfile::tempdir()?;
+        let dir = crate::fixture::tempdir()?;
         let path = dir.path().join("state.db");
         fixtures::v2_writer_history(&path)?
             .execute("DELETE FROM events WHERE seq<=?1", [pruned_through])?;
@@ -127,7 +127,7 @@ fn v2_historical_freeze_survives_pruning_without_relabeling_current_conflicts() 
 #[test]
 fn upgrading_repairs_a_lookup_suspended_before_timeout_only() -> Result<()> {
     for early in [false, true] {
-        let dir = tempfile::tempdir()?;
+        let dir = crate::fixture::tempdir()?;
         let path = dir.path().join("state.db");
         {
             let db = fixtures::v2_writer_history(&path)?;
@@ -164,7 +164,7 @@ fn upgrading_repairs_a_lookup_suspended_before_timeout_only() -> Result<()> {
 
 #[test]
 fn upgrading_v3_preserves_pending_identities_and_the_high_water_mark() -> Result<()> {
-    let dir = tempfile::tempdir()?;
+    let dir = crate::fixture::tempdir()?;
     let path = dir.path().join("state.db");
     fixtures::v3_pending_reservation(&path)?;
     let db = writer(&path, existing_mode())?;

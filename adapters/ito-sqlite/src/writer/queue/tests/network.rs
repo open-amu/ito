@@ -118,7 +118,7 @@ fn a_withdrawal_overtakes_an_ordinary_backlog_and_invalidates_the_queued_grant()
             },
         ),
     ] {
-        let dir = tempfile::tempdir()?;
+        let dir = crate::fixture::tempdir()?;
         let store = SqliteStore::open(&dir.path().join("profile.db"), create(), FixedClock)?;
         let queue = &store.writer.queue;
         let current = enable(&store);
@@ -157,7 +157,7 @@ fn a_withdrawal_overtakes_an_ordinary_backlog_and_invalidates_the_queued_grant()
 
 #[test]
 fn exhausting_both_lanes_leaves_a_withdrawal_uncommitted_and_retryable() -> Result<()> {
-    let dir = tempfile::tempdir()?;
+    let dir = crate::fixture::tempdir()?;
     let path = dir.path().join("profile.db");
     let store = SqliteStore::open(&path, create(), FixedClock)?;
     let history = store.history;

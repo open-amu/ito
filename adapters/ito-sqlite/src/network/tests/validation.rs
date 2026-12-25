@@ -37,7 +37,7 @@ pub(in crate::network) fn rejected(db: &Connection, sql: &str) {
 
 #[test]
 fn sqlite_rejects_invalid_limits_flags_and_nonsequential_or_empty_edits() -> Result<()> {
-    let dir = tempfile::tempdir()?;
+    let dir = crate::fixture::tempdir()?;
     let db = open::writer(&dir.path().join("profile.db"), create())?;
     for sql in [
         "DELETE FROM network_policy",
@@ -78,7 +78,7 @@ pub(in crate::network) fn inject(db: &Connection, trigger: &str, sql: &str) -> R
 
 #[test]
 fn reopening_rebuilds_even_when_the_schema_is_intact() -> Result<()> {
-    let dir = tempfile::tempdir()?;
+    let dir = crate::fixture::tempdir()?;
     for (case, field) in INVALID_FIELDS
         .iter()
         .copied()
@@ -117,7 +117,7 @@ fn reopening_rebuilds_even_when_the_schema_is_intact() -> Result<()> {
 
 #[test]
 fn a_missing_singleton_is_never_filled_in_or_treated_as_an_initial_profile() -> Result<()> {
-    let dir = tempfile::tempdir()?;
+    let dir = crate::fixture::tempdir()?;
     let path = dir.path().join("profile.db");
     let db = open::writer(&path, create())?;
     inject(&db, "preserve_network_policy", "DELETE FROM network_policy")?;
@@ -131,7 +131,7 @@ fn a_missing_singleton_is_never_filled_in_or_treated_as_an_initial_profile() -> 
 
 #[test]
 fn the_last_representable_version_round_trips_without_resetting_or_wrapping() -> Result<()> {
-    let dir = tempfile::tempdir()?;
+    let dir = crate::fixture::tempdir()?;
     let path = dir.path().join("profile.db");
     let db = open::writer(&path, create())?;
     inject(
@@ -157,7 +157,7 @@ fn the_last_representable_version_round_trips_without_resetting_or_wrapping() ->
 
 #[test]
 fn an_invalid_barrier_is_never_coerced_into_a_network_permission() -> Result<()> {
-    let dir = tempfile::tempdir()?;
+    let dir = crate::fixture::tempdir()?;
     let path = dir.path().join("profile.db");
     let store = SqliteStore::open(&path, create(), FixedClock)?;
     Connection::open(&path)?.execute_batch(

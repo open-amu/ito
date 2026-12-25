@@ -28,7 +28,7 @@ fn a_new_profile_requires_the_sharing_table_and_its_guards_on_reopen() -> Result
         "DROP TRIGGER check_sharing_setting",
         "DROP TRIGGER protect_sharing_setting",
     ] {
-        let dir = tempfile::tempdir()?;
+        let dir = crate::fixture::tempdir()?;
         let path = dir.path().join("state.db");
         writer(&path, create_mode())?;
         let db = writer(&path, existing_mode())?;
@@ -55,7 +55,7 @@ fn watermarks(db: &Connection) -> Result<(u64, u64, u64)> {
 
 #[test]
 fn both_v9_slots_retain_their_digests_without_granting_a_completed_picker_uploads() -> Result<()> {
-    let dir = tempfile::tempdir()?;
+    let dir = crate::fixture::tempdir()?;
     let path = dir.path().join("state.db");
     let before = watermarks(&fixtures::v9_completed(&path)?)?;
     let task_id = TaskId::new((11 << 32) | 42).expect("task");
@@ -96,7 +96,7 @@ fn both_v9_slots_retain_their_digests_without_granting_a_completed_picker_upload
 
 #[test]
 fn failed_sharing_upgrade_rolls_back_the_meter_and_preserves_the_unmodified_backup() -> Result<()> {
-    let dir = tempfile::tempdir()?;
+    let dir = crate::fixture::tempdir()?;
     let path = dir.path().join("state.db");
     let backup = dir.path().join("state.db.before-v9.bak");
     fixtures::v9_completed(&path)?.execute_batch(

@@ -11,7 +11,7 @@ use ito_ports::store::SelectionRejection;
 
 #[test]
 fn replay_and_head_keep_distinct_refusals_of_version_one_across_a_restart() -> Result<()> {
-    let directory = tempfile::tempdir()?;
+    let directory = crate::fixture::tempdir()?;
     let Handoff {
         store,
         scope,

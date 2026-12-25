@@ -23,7 +23,7 @@ fn lose_reply(path: &Path, plan: &SessionPlan) -> Result<()> {
 
 #[test]
 fn unknown_issue_and_confirmation_cannot_be_sent_twice_after_reopen() -> Result<()> {
-    let dir = tempfile::tempdir()?;
+    let dir = crate::fixture::tempdir()?;
     let path = dir.path().join("profile.db");
     let store = open(&path);
     let binding = bind(&store, 1);
@@ -102,7 +102,7 @@ fn interrupt(path: &Path, plan: &SessionPlan, point: &str) -> Result<()> {
 
 #[test]
 fn neither_origin_nor_confirmation_survives_a_failed_second_write() -> Result<()> {
-    let dir = tempfile::tempdir()?;
+    let dir = crate::fixture::tempdir()?;
     let path = dir.path().join("profile.db");
     let store = open(&path);
     let binding = bind(&store, 1);
@@ -133,7 +133,7 @@ fn neither_origin_nor_confirmation_survives_a_failed_second_write() -> Result<()
 
 #[test]
 fn a_changed_output_claim_or_recovery_barrier_fences_issuance_and_readback() -> Result<()> {
-    let dir = tempfile::tempdir()?;
+    let dir = crate::fixture::tempdir()?;
     let path = dir.path().join("profile.db");
     let store = open(&path);
     let binding = bind(&store, 1);

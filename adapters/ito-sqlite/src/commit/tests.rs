@@ -24,8 +24,8 @@ impl Clock for FixedClock {
     }
 }
 
-fn example() -> (tempfile::TempDir, OpenMode, Request, CommitPlan) {
-    let directory = tempfile::tempdir().expect("temporary profile");
+fn example() -> (crate::fixture::TempDir, OpenMode, Request, CommitPlan) {
+    let directory = crate::fixture::tempdir().expect("temporary profile");
     let path = directory.path().join("profile.db");
     let profile = ProfileId::new(1).expect("profile");
     let epoch = StoreEpoch::new(2).expect("epoch");

@@ -7,7 +7,7 @@ use rusqlite::StatementStatus;
 
 #[test]
 fn each_writer_verifies_durability_and_records_the_actual_sqlite_build() -> Result<()> {
-    let dir = tempfile::tempdir()?;
+    let dir = crate::fixture::tempdir()?;
     let path = dir.path().join("state.db");
     for mode in [create_mode(), existing_mode()] {
         let db = writer(&path, mode)?;
@@ -32,7 +32,7 @@ fn each_writer_verifies_durability_and_records_the_actual_sqlite_build() -> Resu
 
 #[test]
 fn missing_empty_and_orphaned_files_are_never_silently_initialized() -> Result<()> {
-    let dir = tempfile::tempdir()?;
+    let dir = crate::fixture::tempdir()?;
     let path = dir.path().join("state.db");
     assert!(matches!(
         writer(&path, existing_mode()),
@@ -64,7 +64,7 @@ fn missing_empty_and_orphaned_files_are_never_silently_initialized() -> Result<(
 #[cfg(unix)]
 #[test]
 fn a_second_filename_cannot_select_an_independent_wal() -> Result<()> {
-    let dir = tempfile::tempdir()?;
+    let dir = crate::fixture::tempdir()?;
     let source = dir.path().join("state.db");
     let alias = dir.path().join("alias.db");
     let _db = writer(&source, create_mode())?;
@@ -78,7 +78,7 @@ fn a_second_filename_cannot_select_an_independent_wal() -> Result<()> {
 
 #[test]
 fn both_connections_keep_a_filtered_join_plan_when_binding_one() -> Result<()> {
-    let dir = tempfile::tempdir()?;
+    let dir = crate::fixture::tempdir()?;
     let path = dir.path().join("state.db");
     let write = writer(&path, create_mode())?;
     let read = reader(&path)?;

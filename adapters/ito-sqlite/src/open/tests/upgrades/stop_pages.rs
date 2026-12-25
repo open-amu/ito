@@ -8,7 +8,7 @@ use crate::{Result, StoreError};
 
 #[test]
 fn upgrading_v5_assigns_slots_per_action_without_losing_child_progress() -> Result<()> {
-    let dir = tempfile::tempdir()?;
+    let dir = crate::fixture::tempdir()?;
     let path = dir.path().join("state.db");
     fixtures::v5_stop_children(&path)?;
     for _ in 0..2 {
@@ -50,7 +50,7 @@ fn an_incomplete_v5_list_cannot_be_reinterpreted_as_a_pending_page() -> Result<(
         "UPDATE control_actions SET child_count=NULL WHERE control_id=1",
         "UPDATE control_children SET detached=0 WHERE control_id=2",
     ] {
-        let dir = tempfile::tempdir()?;
+        let dir = crate::fixture::tempdir()?;
         let path = dir.path().join("state.db");
         fixtures::v5_stop_children(&path)?.execute_batch(damage)?;
         let bytes = std::fs::read(&path)?;
@@ -66,7 +66,7 @@ fn an_incomplete_v5_list_cannot_be_reinterpreted_as_a_pending_page() -> Result<(
 
 #[test]
 fn a_failed_slot_migration_restores_the_complete_old_list_and_its_backup() -> Result<()> {
-    let dir = tempfile::tempdir()?;
+    let dir = crate::fixture::tempdir()?;
     let path = dir.path().join("state.db");
     // Collide after the v5 child table has been dropped.
     fixtures::v5_stop_children(&path)?.execute_batch(
@@ -96,7 +96,7 @@ fn a_failed_slot_migration_restores_the_complete_old_list_and_its_backup() -> Re
 
 #[test]
 fn the_store_rejects_reassigned_children_regressions_and_premature_retirement() -> Result<()> {
-    let dir = tempfile::tempdir()?;
+    let dir = crate::fixture::tempdir()?;
     let path = dir.path().join("state.db");
     fixtures::v5_stop_children(&path)?;
     let db = writer(&path, existing_mode())?;
@@ -118,7 +118,7 @@ fn the_store_rejects_reassigned_children_regressions_and_premature_retirement() 
 
 #[test]
 fn a_v6_gap_must_leave_space_for_each_missing_lifetime() -> Result<()> {
-    let dir = tempfile::tempdir()?;
+    let dir = crate::fixture::tempdir()?;
     let path = dir.path().join("state.db");
     fixtures::v4_writer_history(&path)?;
     writer(&path, existing_mode())?.execute_batch(

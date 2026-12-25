@@ -13,6 +13,8 @@ mod control;
 mod delivery;
 mod error;
 mod files;
+#[cfg(test)]
+mod fixture;
 mod network;
 mod open;
 mod playback;

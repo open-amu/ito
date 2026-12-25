@@ -18,7 +18,7 @@ fn assert_blocked(db: &Connection, sql: &str) {
 
 #[test]
 fn only_the_exact_uncertain_attempt_accepts_an_immutable_exit() -> Result<()> {
-    let dir = tempfile::tempdir()?;
+    let dir = crate::fixture::tempdir()?;
     let path = dir.path().join("profile.db");
     fixtures::v12_uncertain_create(&path)?;
     let mut db = writer(&path, existing_mode())?;
@@ -85,7 +85,7 @@ const TOMBSTONE: &str =
 #[test]
 fn reopening_rejects_either_half_of_a_create_exit_without_the_other() -> Result<()> {
     for damage in [RELEASE, TOMBSTONE] {
-        let dir = tempfile::tempdir()?;
+        let dir = crate::fixture::tempdir()?;
         let path = dir.path().join("profile.db");
         fixtures::v12_uncertain_create(&path)?;
         writer(&path, existing_mode())?.execute_batch(damage)?;
@@ -101,7 +101,7 @@ fn reopening_rejects_either_half_of_a_create_exit_without_the_other() -> Result<
 fn a_released_create_keeps_the_uncertain_result_and_retires_the_suspended_lookup() -> Result<()> {
     use ito_domain::{Attempt, Creation, TaskId};
 
-    let dir = tempfile::tempdir()?;
+    let dir = crate::fixture::tempdir()?;
     let path = dir.path().join("profile.db");
     fixtures::v12_uncertain_create(&path)?.execute_batch(
         "UPDATE inventories SET status='suspended',lease=1;
@@ -141,7 +141,7 @@ fn a_released_create_keeps_the_uncertain_result_and_retires_the_suspended_lookup
 
 #[test]
 fn reopening_rebuilds_the_release_even_after_the_last_event_is_pruned() -> Result<()> {
-    let dir = tempfile::tempdir()?;
+    let dir = crate::fixture::tempdir()?;
     let path = dir.path().join("profile.db");
     fixtures::v12_uncertain_create(&path)?;
     let db = writer(&path, existing_mode())?;

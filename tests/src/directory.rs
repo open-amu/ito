@@ -22,13 +22,21 @@ pub struct ManagedDir {
 impl ManagedDir {
     /// Create an empty directory without installing an owner seal.
     pub fn new() -> io::Result<Self> {
-        let parent = TempDir::new()?;
+        Self::private_child(TempDir::new()?)
+    }
+
+    /// Keep the private directory on a caller-selected test volume.
+    pub fn new_in(volume: &Path) -> io::Result<Self> {
+        Self::private_child(TempDir::new_in(volume)?)
+    }
+
+    fn private_child(parent: TempDir) -> io::Result<Self> {
         let path = parent.path().join("r");
         create_private_directory(&path)?;
         Ok(Self { parent, path })
     }
 
-    /// Return the private directory, not its temporary parent.
+    /// Return the private directory under the temporary parent.
     pub fn path(&self) -> &Path {
         &self.path
     }

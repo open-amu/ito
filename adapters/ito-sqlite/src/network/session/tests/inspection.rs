@@ -23,7 +23,7 @@ fn invalidate(store: &SqliteStore, action: &NetworkAction) -> SessionPlan {
 
 #[test]
 fn withdrawing_a_published_observation_blocks_peers_until_exact_reinspection() -> Result<()> {
-    let dir = tempfile::tempdir()?;
+    let dir = crate::fixture::tempdir()?;
     let path = dir.path().join("inspection.db");
     let store = open(&path);
     let a = bind(&store, 1);
@@ -86,7 +86,7 @@ fn withdrawing_a_published_observation_blocks_peers_until_exact_reinspection() -
 
 #[test]
 fn a_replacement_supersedes_unverified_proof_without_inheriting_its_grant() -> Result<()> {
-    let dir = tempfile::tempdir()?;
+    let dir = crate::fixture::tempdir()?;
     let store = open(&dir.path().join("replace.db"));
     let a = bind(&store, 1);
     let grant = send(&store, a, SourcePrivacy::DeclaredPublic);
@@ -114,7 +114,7 @@ fn a_replacement_supersedes_unverified_proof_without_inheriting_its_grant() -> R
 
 #[test]
 fn losing_physical_proof_must_never_preserve_an_overlap_or_edit_the_action() -> Result<()> {
-    let dir = tempfile::tempdir()?;
+    let dir = crate::fixture::tempdir()?;
     let path = dir.path().join("guards.db");
     let store = open(&path);
     let a = bind(&store, 1);
@@ -151,7 +151,7 @@ fn losing_physical_proof_must_never_preserve_an_overlap_or_edit_the_action() -> 
 #[test]
 fn a_pending_grant_can_only_lose_an_existing_overlap_and_cannot_regain_it_on_reopen() -> Result<()>
 {
-    let dir = tempfile::tempdir()?;
+    let dir = crate::fixture::tempdir()?;
     let path = dir.path().join("pending.db");
     let store = open(&path);
     let binding = bind(&store, 1);

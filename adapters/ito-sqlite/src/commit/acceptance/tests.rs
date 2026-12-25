@@ -111,8 +111,8 @@ fn choice(binding: Binding, file_id: FileId) -> SelectionInput {
     SelectionInput::new(binding, selection).expect("complete input")
 }
 
-fn profile() -> Result<(tempfile::TempDir, SqliteStore)> {
-    let directory = tempfile::tempdir()?;
+fn profile() -> Result<(crate::fixture::TempDir, SqliteStore)> {
+    let directory = crate::fixture::tempdir()?;
     let mode = OpenMode::Create {
         profile: ProfileId::new(1).expect("profile"),
         epoch: StoreEpoch::new(2).expect("history"),

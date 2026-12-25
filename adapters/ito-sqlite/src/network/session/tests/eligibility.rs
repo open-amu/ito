@@ -28,7 +28,7 @@ fn prepare_pair(store: &SqliteStore) -> (NetworkAction, NetworkAction) {
 
 #[test]
 fn a_quarantine_blocks_the_peer_even_if_the_prepared_range_was_empty() -> Result<()> {
-    let dir = tempfile::tempdir()?;
+    let dir = crate::fixture::tempdir()?;
     let path = dir.path().join("conflict.db");
     let store = open(&path);
     let (first, other) = prepare_pair(&store);
@@ -81,7 +81,7 @@ fn a_quarantine_blocks_the_peer_even_if_the_prepared_range_was_empty() -> Result
 
 #[test]
 fn pause_freeze_claim_and_create_identity_are_checked_for_every_participant() -> Result<()> {
-    let dir = tempfile::tempdir()?;
+    let dir = crate::fixture::tempdir()?;
     let path = dir.path().join("participants.db");
     let store = open(&path);
     let (first, other) = prepare_pair(&store);
@@ -112,7 +112,7 @@ fn pause_freeze_claim_and_create_identity_are_checked_for_every_participant() ->
 #[test]
 fn losing_a_recovery_proof_requires_fresh_physical_observations_even_after_a_survey() -> Result<()>
 {
-    let dir = tempfile::tempdir()?;
+    let dir = crate::fixture::tempdir()?;
     let path = dir.path().join("recovery.db");
     let store = open(&path);
     let (first, other) = prepare_pair(&store);
@@ -135,7 +135,7 @@ fn losing_a_recovery_proof_requires_fresh_physical_observations_even_after_a_sur
 #[test]
 fn newly_permitted_explicit_peers_require_closed_preparation_and_fresh_publication() -> Result<()> {
     for privacy in [SourcePrivacy::DeclaredPublic, SourcePrivacy::Public] {
-        let dir = tempfile::tempdir()?;
+        let dir = crate::fixture::tempdir()?;
         let path = dir.path().join("explicit.db");
         let store = open(&path);
         let a = bind(&store, 1);
@@ -168,7 +168,7 @@ fn newly_permitted_explicit_peers_require_closed_preparation_and_fresh_publicati
 
 #[test]
 fn restart_with_an_older_policy_loses_confirmation_without_forgetting_the_action() -> Result<()> {
-    let dir = tempfile::tempdir()?;
+    let dir = crate::fixture::tempdir()?;
     let path = dir.path().join("old.db");
     let store = open(&path);
     let (first, other) = prepare_pair(&store);

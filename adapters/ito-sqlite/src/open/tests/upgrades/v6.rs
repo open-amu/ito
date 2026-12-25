@@ -99,7 +99,7 @@ fn assert_stops(db: &Connection) -> Result<()> {
 
 #[test]
 fn upgrading_v6_preserves_receipts_event_age_and_partially_drained_stops() -> Result<()> {
-    let directory = tempfile::tempdir()?;
+    let directory = crate::fixture::tempdir()?;
     let path = directory.path().join("state.db");
     fixtures::v6_partial_stop(&path)?;
     for _ in 0..2 {
@@ -151,7 +151,7 @@ fn upgrading_v6_preserves_receipts_event_age_and_partially_drained_stops() -> Re
 
 #[test]
 fn a_failed_control_rebuild_leaves_the_original_and_its_backup_at_v6() -> Result<()> {
-    let directory = tempfile::tempdir()?;
+    let directory = crate::fixture::tempdir()?;
     let path = directory.path().join("state.db");
     let copy = directory.path().join("state.db.before-v6.bak");
     // Collide at the end of the control migration, after both parent

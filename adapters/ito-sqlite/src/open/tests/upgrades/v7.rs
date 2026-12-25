@@ -79,7 +79,7 @@ fn assert_upgraded(db: &Connection) -> Result<()> {
 #[test]
 fn new_profiles_start_without_checkpoints_and_validate_both_tables_on_reopen() -> Result<()> {
     for damage in ["DROP TABLE checkpoints", "DROP TABLE restarts"] {
-        let directory = tempfile::tempdir()?;
+        let directory = crate::fixture::tempdir()?;
         let path = directory.path().join("state.db");
         assert_no_restart(&writer(&path, create_mode())?)?;
         let db = writer(&path, existing_mode())?;
@@ -96,7 +96,7 @@ fn new_profiles_start_without_checkpoints_and_validate_both_tables_on_reopen() -
 
 #[test]
 fn a_v7_paused_selection_preserves_claims_and_receipts_without_granting_restart() -> Result<()> {
-    let directory = tempfile::tempdir()?;
+    let directory = crate::fixture::tempdir()?;
     let path = directory.path().join("state.db");
     fixtures::v7_paused_selection(&path)?;
     assert_upgraded(&writer(&path, existing_mode())?)?;
@@ -118,7 +118,7 @@ fn a_v7_paused_selection_preserves_claims_and_receipts_without_granting_restart(
 
 #[test]
 fn a_checkpoint_ddl_failure_rolls_back_the_restart_script_and_keeps_the_v7_backup() -> Result<()> {
-    let directory = tempfile::tempdir()?;
+    let directory = crate::fixture::tempdir()?;
     let path = directory.path().join("state.db");
     let backup = directory.path().join("state.db.before-v7.bak");
     // Interrupt the second migration after the restart DDL has executed.

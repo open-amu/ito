@@ -102,7 +102,7 @@ fn a_killed_upgrade_keeps_v1_and_its_backup_intact_for_retry() -> Result<()> {
     if let Some(path) = env::var_os(TARGET) {
         return activate_until_commit(Path::new(&path), existing_mode());
     }
-    let dir = tempfile::tempdir()?;
+    let dir = crate::fixture::tempdir()?;
     let path = file::local_path(&dir.path().join("state.db"))?;
     drop(fixtures::v1_request_window(&path)?);
     interrupt(
@@ -169,7 +169,7 @@ fn a_killed_upgrade_preserves_the_v12_create_and_does_not_infer_an_exit() -> Res
     if let Some(path) = env::var_os(TARGET) {
         return activate_until_commit(Path::new(&path), existing_mode());
     }
-    let dir = tempfile::tempdir()?;
+    let dir = crate::fixture::tempdir()?;
     let path = file::local_path(&dir.path().join("state.db"))?;
     check_uncertain_create(&fixtures::v12_uncertain_create(&path)?)?;
     interrupt(
@@ -223,7 +223,7 @@ fn a_killed_restore_revokes_no_grants_until_the_new_epoch_commits() -> Result<()
     if let Some(path) = env::var_os(TARGET) {
         return activate_until_commit(Path::new(&path), restore_mode(12));
     }
-    let dir = tempfile::tempdir()?;
+    let dir = crate::fixture::tempdir()?;
     let path = file::local_path(&dir.path().join("state.db"))?;
     let copy = path.with_file_name("copy.db");
     drop(fixtures::v2_writer_history(&path)?);

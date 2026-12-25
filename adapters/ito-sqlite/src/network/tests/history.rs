@@ -29,7 +29,7 @@ fn assert_denied(store: &SqliteStore, history: History, expected: StoreFailure) 
 
 #[test]
 fn reads_and_edits_require_the_open_profile_and_exact_history() -> Result<()> {
-    let dir = tempfile::tempdir()?;
+    let dir = crate::fixture::tempdir()?;
     let store = SqliteStore::open(&dir.path().join("store.db"), create(), FixedClock)?;
     let foreign = History {
         profile: ProfileId::new(8).expect("foreign"),
@@ -52,7 +52,7 @@ fn reads_and_edits_require_the_open_profile_and_exact_history() -> Result<()> {
 #[test]
 fn plain_and_managed_close_reject_late_edits_and_preserve_the_last_commit() -> Result<()> {
     for managed in [false, true] {
-        let dir = tempfile::tempdir()?;
+        let dir = crate::fixture::tempdir()?;
         let path = dir.path().join("store.db");
         let store = SqliteStore::open(&path, create(), FixedClock)?;
         let edit = first(original());
@@ -75,7 +75,7 @@ fn plain_and_managed_close_reject_late_edits_and_preserve_the_last_commit() -> R
 
 #[test]
 fn a_restored_history_needs_fresh_intent_and_an_independent_inventory() -> Result<()> {
-    let dir = tempfile::tempdir()?;
+    let dir = crate::fixture::tempdir()?;
     let source = dir.path().join("store.db");
     let path = dir.path().join("copy.db");
     let store = SqliteStore::open(&source, create(), FixedClock)?;
@@ -118,7 +118,7 @@ fn a_restored_history_needs_fresh_intent_and_an_independent_inventory() -> Resul
 
 #[test]
 fn a_failed_policy_reset_rolls_back_epoch_activation_and_can_be_retried() -> Result<()> {
-    let dir = tempfile::tempdir()?;
+    let dir = crate::fixture::tempdir()?;
     let path = dir.path().join("copy.db");
     let store = SqliteStore::open(&dir.path().join("store.db"), create(), FixedClock)?;
     assert_eq!(store.commit_network(&first(original())), Ok(()));

@@ -16,7 +16,7 @@ use ito_ports::acceptance::Pause;
 #[test]
 fn the_origin_retains_independent_ceilings_and_unclamped_host_limits() -> Result<()> {
     use ito_domain::NetworkCapability::{Listen, Utp};
-    let dir = tempfile::tempdir()?;
+    let dir = crate::fixture::tempdir()?;
     let path = dir.path().join("origin.db");
     let store = open(&path);
     let policy = configure(&store, i32::MAX as u32);
@@ -112,7 +112,7 @@ fn close_network(store: &SqliteStore, binding: Binding) -> NetworkAction {
 
 #[test]
 fn even_closed_records_cannot_discard_a_private_origin() -> Result<()> {
-    let dir = tempfile::tempdir()?;
+    let dir = crate::fixture::tempdir()?;
     let path = dir.path().join("private.db");
     let store = open(&path);
     let binding = bind(&store, 1);
@@ -143,7 +143,7 @@ fn even_closed_records_cannot_discard_a_private_origin() -> Result<()> {
 
 #[test]
 fn a_pause_after_readback_requires_a_new_withdrawal_before_a_peer_can_expand() -> Result<()> {
-    let dir = tempfile::tempdir()?;
+    let dir = crate::fixture::tempdir()?;
     let store = open(&dir.path().join("profile.db"));
     let a = bind(&store, 1);
     let b = bind(&store, 2);

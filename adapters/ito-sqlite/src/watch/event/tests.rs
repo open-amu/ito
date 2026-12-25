@@ -15,8 +15,8 @@ use rusqlite::Connection;
 use super::*;
 use crate::{OpenMode, open, watch::read};
 
-fn log() -> Result<(tempfile::TempDir, Connection, Scope)> {
-    let directory = tempfile::tempdir()?;
+fn log() -> Result<(crate::fixture::TempDir, Connection, Scope)> {
+    let directory = crate::fixture::tempdir()?;
     let scope = Scope {
         profile: ProfileId::new(1).expect("profile"),
         epoch: StoreEpoch::new(1).expect("epoch"),
