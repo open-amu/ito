@@ -29,14 +29,36 @@ pub struct Root {
 
 impl Root {
     /// Register an existing absolute directory. First registration requires an
-    /// empty, locally owned directory without group or other write permissions.
-    /// Requires local advisory locks, extended attributes and a stable
+    /// empty, locally owned directory without untrusted write permissions.
+    /// Windows requires local NTFS with persistent ACLs and named streams.
+    /// Unix requires local advisory locks, extended attributes and a stable
     /// filesystem UUID. On Linux choose XFS, ext4 or Btrfs with the required
     /// descriptor queries. Unsupported roots return Unavailable. Retry Busy
     /// after the other host closes. Leave unexpected or partial seals intact
     /// for inspection. Closing preserves the original profile's ownership.
     pub fn register(path: &Path, profile: ProfileId) -> Result<Self> {
         let lineage = os::open_lineage(path, owner::MARKER)?;
+        Self::register_lineage(lineage, profile)
+    }
+
+    /// Create the final component of an absolute Windows path with a protected
+    /// DACL and register it. Existing entries are refused without changing ACLs.
+    /// Failure can leave a directory or partial seal. Inspect it before retrying
+    /// registration. Close the returned root to release the host lock.
+    #[cfg(windows)]
+    pub fn create_and_register(path: &Path, profile: ProfileId) -> Result<Self> {
+        let lineage = os::create_lineage(path, owner::MARKER)?;
+        Self::register_lineage(lineage, profile)
+    }
+
+    /// Return the Windows directory flag observed at registration. It is
+    /// diagnostic only and never relaxes name collision checks.
+    #[cfg(windows)]
+    pub fn case_sensitive(&self) -> bool {
+        self.anchor.lineage.case_sensitive()
+    }
+
+    fn register_lineage(lineage: Lineage, profile: ProfileId) -> Result<Self> {
         let registration = os::registration(&lineage)?;
         let root = os::verified_root(&lineage)?;
         check_private(root, identity(root)?.device())?;
@@ -89,6 +111,16 @@ impl Anchor {
         self.token
     }
 
+    #[cfg(windows)]
+    pub(super) fn check_target(&self, target: &Target) -> Result<()> {
+        self.lineage.check_target(&target.path)
+    }
+
+    #[cfg(windows)]
+    pub(super) fn check_lease(&self, name: &str) -> Result<()> {
+        self.lineage.check_lease(name)
+    }
+
     pub(super) fn verified_root(&self) -> Result<&File> {
         let root = os::verified_root(&self.lineage)?;
         check_private(root, self.root.device())?;
@@ -113,7 +145,7 @@ impl FileRoot for Root {
     }
 
     fn check_targets(&self, targets: &[Target]) -> Result<()> {
-        manifest::preflight(targets).map(drop)
+        manifest::checked_keys(&self.anchor, targets).map(drop)
     }
 
     fn prepare(&self, targets: &[Target]) -> Result<Manifest> {

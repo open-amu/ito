@@ -1,0 +1,105 @@
+//! Absolute disk roots have one visible UTF-16 budget. Every generated
+//! name must fit before a reservation can create anything.
+
+use std::{fs, os::windows::ffi::OsStrExt};
+
+use super::*;
+
+#[test]
+fn non_disk_roots_and_ambiguous_components_are_refused() {
+    for invalid in [
+        r"C:\",
+        r"C:folder",
+        r"\folder",
+        r"folder",
+        r"\\server\share\root",
+        r"\\?\UNC\server\share\root",
+        r"\\.\C:\root",
+        r"\\?\Volume{00000000-0000-0000-0000-000000000000}\root",
+        r"C:\a\.\b",
+        r"C:\a\..\b",
+        r"C:\a.\b",
+        r"C:\a \b",
+        r"C:\a:stream\b",
+        r"\\?\C:\a\.\b",
+    ] {
+        assert_eq!(
+            Root::register(Path::new(invalid), profile()).err(),
+            Some(StoreFailure::Unauthorized)
+        );
+    }
+}
+
+#[test]
+fn protected_creation_and_verbatim_reopen_preserve_the_same_lock_and_identity() {
+    let temp = tempfile::tempdir().expect("parent");
+    let path = temp.path().join("managed");
+    let root = Root::create_and_register(&path, profile()).expect("create and register");
+    let token = root.identity().expect("identity");
+    let directory = pin(&path);
+    ito_winfs_sys::check_private(&directory).expect("private root");
+    assert_eq!(
+        root.case_sensitive(),
+        handles::case_sensitive(&directory).expect("flag")
+    );
+    let verbatim = fs::canonicalize(&path).expect("verbatim path");
+    assert_eq!(
+        Root::register(&verbatim, profile()).err(),
+        Some(StoreFailure::Busy)
+    );
+    root.close();
+    assert_eq!(
+        Root::create_and_register(&path, profile()).err(),
+        Some(StoreFailure::Unauthorized)
+    );
+    let reopened = Root::register(&verbatim, profile()).expect("same user");
+    assert_eq!(reopened.identity(), Ok(token));
+    reopened.close();
+    drop(directory);
+    temp.close().expect("no leaked pins");
+}
+
+#[test]
+fn length_includes_the_directory_and_non_bmp_names_before_any_creation() {
+    let temp = tempfile::tempdir().expect("parent");
+    let path = temp.path().join("🗂");
+    let root = Root::create_and_register(&path, profile()).expect("register");
+    let units = path.as_os_str().encode_wide().count();
+    let name = "x".repeat(259 - units - 34 - 2) + "🗂";
+    let over = payload(&format!("{name}x"));
+    assert_eq!(
+        root.check_targets(std::slice::from_ref(&over)),
+        Err(StoreFailure::OutOfRange)
+    );
+    assert_eq!(root.prepare(&[over]).err(), Some(StoreFailure::OutOfRange));
+    assert_eq!(fs::read_dir(&path).expect("root entries").count(), 1);
+    let group = root
+        .prepare(&[payload(&name)])
+        .expect("exactly 259 UTF-16 units");
+    root.close();
+    let moved = path.with_file_name("longer");
+    fs::rename(&path, &moved).expect("move closed root");
+    let root = Root::register(&moved, profile()).expect("reopen");
+    assert_eq!(
+        root.write_handle(&group).err(),
+        Some(StoreFailure::OutOfRange)
+    );
+    root.drain(&group)
+        .expect("only the lease is needed")
+        .close();
+}
+
+#[test]
+fn a_conflicting_share_is_retryable_after_the_external_handle_closes() {
+    let (temp, root) = ito_contracts::managed_root(profile());
+    let group = root.prepare(&[payload("video")]).expect("prepare");
+    let path = temp.path().join(group.name()).join("video");
+    let owner = File::options()
+        .read(true)
+        .share_mode(0)
+        .open(path)
+        .expect("exclusive share");
+    assert_eq!(root.reader(&group, 0).err(), Some(StoreFailure::Busy));
+    drop(owner);
+    drop(root.reader(&group, 0).expect("share released"));
+}

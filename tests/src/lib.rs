@@ -24,8 +24,13 @@ impl ito_ports::session::DriverResolver for Offline {
     }
 }
 
-#[cfg(any(target_os = "linux", target_os = "macos"))]
+#[cfg(any(target_os = "linux", target_os = "macos", windows))]
+mod directory;
+#[cfg(any(target_os = "linux", target_os = "macos", windows))]
+pub use directory::{ManagedDir, create_private_directory, managed_root};
+
+#[cfg(any(target_os = "linux", target_os = "macos", windows))]
 pub mod managed;
 
-#[cfg(any(target_os = "linux", target_os = "macos"))]
+#[cfg(any(target_os = "linux", target_os = "macos", windows))]
 pub mod selection;

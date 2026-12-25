@@ -43,7 +43,7 @@ fn collision_key(path: &str) -> Result<String> {
         .collect())
 }
 
-pub(super) fn preflight(targets: &[Target]) -> Result<Vec<String>> {
+fn preflight(targets: &[Target]) -> Result<Vec<String>> {
     if targets.len() > MAX_TARGETS {
         return Err(StoreFailure::OutOfRange);
     }
@@ -71,8 +71,17 @@ pub(super) fn validate(manifest: &Manifest) -> Result<()> {
     Ok(())
 }
 
-pub(super) fn prepare(anchor: &Anchor, targets: &[Target]) -> Result<Manifest> {
+pub(super) fn checked_keys(_anchor: &Anchor, targets: &[Target]) -> Result<Vec<String>> {
     let keys = preflight(targets)?;
+    #[cfg(windows)]
+    for target in targets {
+        _anchor.check_target(target)?;
+    }
+    Ok(keys)
+}
+
+pub(super) fn prepare(anchor: &Anchor, targets: &[Target]) -> Result<Manifest> {
+    let keys = checked_keys(anchor, targets)?;
     let root = anchor.verified_root()?;
     let token = stamp::issue()?;
     let name = format!("{:032x}", token.get());

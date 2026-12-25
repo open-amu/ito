@@ -2,8 +2,24 @@
 
 #[cfg(any(target_os = "linux", target_os = "macos"))]
 mod unix;
+#[cfg(windows)]
+mod windows;
+
 #[cfg(any(target_os = "linux", target_os = "macos"))]
-pub(crate) use unix::{
+use unix as backend;
+#[cfg(windows)]
+use windows as backend;
+
+#[cfg(windows)]
+pub(crate) use windows::failure as read_failure;
+#[cfg(unix)]
+pub(crate) fn read_failure(_: std::io::Error) -> ito_ports::store::StoreFailure {
+    ito_ports::store::StoreFailure::Unavailable
+}
+#[cfg(windows)]
+pub(crate) use windows::create_lineage;
+
+pub(crate) use backend::{
     GROUP_FORMAT, INODE_BYTES, Lineage, PinnedFile, ROOT_FORMAT, VolumeId, append, append_inode,
     check_empty, check_identity, check_private, check_stamp_support, create_directory, create_file,
     create_stamp, directory, entry_exists, identity, lock_lease, lock_member, lock_writer,

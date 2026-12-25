@@ -26,6 +26,9 @@ ito-sqlite = { path = "../adapters/ito-sqlite" }
 rusqlite = { version = "0.44", features = ["bundled", "backup", "fallible_uint"] }
 tempfile = "3"
 
+[target.'cfg(windows)'.dependencies]
+ito-winfs-sys = { path = "../adapters/ito-winfs-sys" }
+
 [target.'cfg(target_os = "macos")'.dev-dependencies]
 security-framework = "3.7.0"
 
@@ -134,6 +137,10 @@ path = "faults/managed.rs"
 [[test]]
 name = "roots"
 path = "platform/roots.rs"
+
+[[test]]
+name = "windows"
+path = "platform/windows.rs"
 
 # Keep process creation out of tests that require immediate lock handoff.
 [[test]]

@@ -63,6 +63,8 @@ impl Guard {
             return Err(StoreFailure::Unauthorized);
         }
         let name = name(&manifest.name());
+        #[cfg(windows)]
+        anchor.check_lease(&name)?;
         let mut lock = open_file(anchor.verified_root()?, &name, OpenMode::Read)?;
         lock_lease(&lock, mode)?;
         let expected = record(&lock, manifest)?;
@@ -83,6 +85,16 @@ impl Guard {
 
     pub(super) fn lock_writer(&self, directory: &File) -> Result<()> {
         lock_writer(directory, &self.lock)
+    }
+
+    // A relocated root can make a target too long to open. Draining
+    // still needs only the shorter lease, never a member lookup.
+    #[cfg(windows)]
+    pub(super) fn check_paths(&self, manifest: &Manifest) -> Result<()> {
+        for artifact in &manifest.artifacts {
+            self.anchor.check_target(&artifact.target)?;
+        }
+        Ok(())
     }
 
     pub(super) fn check(&self) -> Result<&File> {

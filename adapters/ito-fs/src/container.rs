@@ -1,4 +1,4 @@
-//! The directory lock excludes competing write handles. The independent
+//! The writer lock excludes competing write handles. The independent
 //! group guard outlives every pinned file, including across subtree moves.
 
 use std::{fs::File, sync::Arc};
@@ -67,6 +67,8 @@ impl From<FileId> for Member {
 impl Container {
     pub(super) fn open(anchor: Arc<Anchor>, manifest: &Manifest, access: Access) -> Result<Self> {
         let guard = Guard::share(anchor, manifest)?;
+        #[cfg(windows)]
+        guard.check_paths(manifest)?;
         let root = guard.check()?;
         let name = manifest.name();
         let directory = directory(root, name.as_ref())?;
@@ -94,13 +96,17 @@ impl Container {
     }
 
     /// Extensions share the original drain lock. They never take the exclusive
-    /// directory lock away from the writer that already owns the base.
+    /// writer lock away from the writer that already owns the base.
     pub(super) fn extension(
         anchor: Arc<Anchor>,
         base: &Manifest,
         payloads: &[Payload],
     ) -> Result<Self> {
         Payload::check_group(base, payloads)?;
+        #[cfg(windows)]
+        for payload in payloads {
+            anchor.check_target(&payload.artifact.target)?;
+        }
         let container = Self::open(anchor, base, Access::Read)?;
         for (index, artifact) in base.artifacts.iter().enumerate() {
             container.lookup(Member::Base(index), artifact, Access::Read)?;

@@ -87,7 +87,7 @@ impl WriteHandle {
     }
 
     /// Consume the selection authorized for this writer under its existing
-    /// directory lock. Stop payload I/O before switching. A failure retires
+    /// writer lock. Stop payload I/O before switching. A failure retires
     /// the old pins and leaves the payload barrier closed. Inspect before
     /// retrying an uncertain flush.
     pub fn install_payloads(&mut self, payloads: PayloadHandle) -> Result<()> {

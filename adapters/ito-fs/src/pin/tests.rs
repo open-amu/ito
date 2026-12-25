@@ -30,7 +30,10 @@ fn the_exclusive_end_must_be_representable_and_the_interval_nonempty() {
 fn a_failed_positional_write_discards_the_audit_permit_and_requires_reconciliation() {
     // Exercise the syscall failure path after the ordinary ownership check.
     // A read-only descriptor gives a deterministic failure without disk pressure.
+    #[cfg(unix)]
     let file = File::open("/dev/null").expect("read-only descriptor");
+    #[cfg(windows)]
+    let file = File::open(std::env::current_exe().expect("test executable")).expect("read only");
     let member = FileId::new(9).expect("file");
     let mut pin = Pin {
         object: identity(&file).expect("identity"),

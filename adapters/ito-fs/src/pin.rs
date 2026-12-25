@@ -126,9 +126,9 @@ impl<K: Copy + Into<Member>> Pin<K> {
         bytes: &mut [u8],
     ) -> Result<()> {
         self.before_at(container, offset, bytes.len())?;
-        os::read_at(&self.file, offset, bytes).map_err(|_| {
+        os::read_at(&self.file, offset, bytes).map_err(|error| {
             self.audit = None;
-            StoreFailure::Unavailable
+            os::read_failure(error)
         })
     }
 

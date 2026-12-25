@@ -17,7 +17,11 @@
 //! }
 //! ```
 #![forbid(unsafe_code)]
-#![cfg(any(target_os = "linux", target_os = "macos"))]
+#![cfg(any(
+    target_os = "linux",
+    target_os = "macos",
+    all(windows, target_arch = "x86_64", target_env = "msvc")
+))]
 
 mod container;
 mod guard;

@@ -590,6 +590,7 @@ dependencies = [
  "getrandom 0.4.4",
  "ito-ports",
  "ito-volume-sys",
+ "ito-winfs-sys",
  "rustix",
  "unicode-normalization",
 ]
