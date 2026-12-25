@@ -9,7 +9,7 @@
 | macOS（Apple 芯片） | 可用 | 已测 | 已测，存在钥匙串 |
 | Linux arm64 | 可用，在容器和虚拟机里测 | 已测 | 已测，存在 Secret Service |
 | Linux x86-64 | 可用，在持续集成里测 | 已测 | 已测，存在 Secret Service |
-| Windows 11 x64 | 还不能编译 | 真机已测 | 真机已测，使用 DPAPI |
+| Windows 11 x64 | 受管文件已测本地 NTFS，原生桥未就绪 | 真机已测 | 真机已测，使用 DPAPI |
 | Android arm64 | 没有验收 | 真机测过拒绝无效证书，没测过成功的公告 | 真机已测，没测整机重启和备份 |
 | iOS | 没有验收 | 只在模拟器测过 | 只在模拟器测过 |
 

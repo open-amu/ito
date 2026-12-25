@@ -40,7 +40,7 @@
 - [ ] 在 ReFS 上完成同一项验证。若刷新被拒绝，按[阻断条件](windows-port/identity-and-durability.md#读写与持久化)另选落盘方案并评审。
 - [x] 把 `ito-fs` 拆成平台无关部分和 [Unix 后端](../../adapters/ito-fs/src/os/unix.rs)，保留 Unix v1 磁盘格式。
 - [ ] 在同一台 macOS 真机核对拆分前后的行为，交错测量文件读写性能并保留样本与判定。
-- [ ] 实现 Windows 的受管文件，两个平台通过同一组测试。
+- [x] 在已验证的 NTFS 上实现 [Windows 受管文件](../../adapters/ito-fs/src/os/windows.rs)，与 Linux 运行同一组文件契约。ReFS 仍按上面的独立条件验收。
 - [ ] 补齐 SQLite 的目录权限、链接检查和落盘。
 - [ ] 完成 libtorrent 桥的 MSVC 构建和构建核对。
 - [ ] 完成网络接口核对、多播接口限制和端口独占。
@@ -57,14 +57,14 @@ Windows 与 Linux、macOS 运行同一组测试并全部通过，真机验收每
 
 ## 当前状态
 
-核心包、SQLite 和目录刷新已有 Windows 检查。受管文件的实现仍需等待 ReFS 实测。
+Windows 默认工作区和非原生测试工程已接入同一个检查入口。受管文件只开放本地 NTFS。ReFS 的普通用户目录刷新、文件与目录命名流均待实测。macOS 真机性能对照仍待验。
 
 | 部分 | 现状 |
 |---|---|
 | 跟踪器 TLS、凭据保存 | 已在 Windows 11 真机通过，见[平台支持](../platforms/windows.md) |
 | 核心各包和 SQLite | 五包在 Windows 11 x64 本机通过，SQLite 的平台专用保证仍待实现 |
-| `ito-winfs-sys` | 已有[目录刷新测试](../../adapters/ito-winfs-sys/src/directory/tests.rs)，[复测方法](../platforms/windows.md#重新检查)按文件系统分别验收 |
-| `ito-fs`、`ito-volume-sys` | 已拆出 Unix 后端。Linux 已验证新旧版本互读，macOS 已做 arm64 交叉编译检查，真机对照待验。Windows 后端尚未启用 |
+| `ito-winfs-sys` | 已实现相对句柄打开、私有权限、身份、命名流、字节锁与刷新。[复测方法](../platforms/windows.md#重新检查)按文件系统分别验收 |
+| `ito-fs`、`ito-volume-sys` | [Windows 后端](../../adapters/ito-fs/src/os/windows.rs)只接纳本地 NTFS。[共享契约](../../tests/platform/roots.rs)和[平台测试](../../tests/platform/windows.rs)覆盖登记、读写、锁及记录。Linux 已验证新旧版本互读 |
 | libtorrent 桥 | [构建脚本](../../native/ito-lt-sys/build.rs)拒绝其他系统，编译参数只有 GCC 和 Clang 写法 |
 | 本地发现 | [套接字代码](../../drivers/ito-libtorrent/src/backend/local/sockets.rs)有 Windows 分支，还不能限定网络接口 |
 | 构建核对工具 | 只认识 Linux 和 macOS 的程序格式 |

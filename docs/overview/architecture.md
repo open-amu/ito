@@ -28,7 +28,7 @@ flowchart TD
 | | `ito-runtime` | 读事实、提交计划、调用后端、控制限额 | 重复写业务规则 |
 | `adapters/` | `ito-sqlite` | 保存一切记录 | 调用下载后端 |
 | | `ito-fs`、`ito-volume-sys` | 文件归属、锁、磁盘识别 | |
-| | `ito-winfs-sys` | Windows 目录刷新 | 处理网络接口 |
+| | `ito-winfs-sys` | Windows 句柄、文件权限、字节锁、命名流和目录刷新 | 处理网络接口 |
 | | `ito-tracker`、`ito-credentials` | 跟踪器请求、来源加密 | |
 | `drivers/` | `ito-libtorrent` | 把 libtorrent 变成符合接口的下载后端 | 决定输出路径、写任务表 |
 | `native/` | `ito-lt-sys` | C++ 桥，隔离 libtorrent 的类型和异常 | |

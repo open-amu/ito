@@ -23,3 +23,14 @@ exist in one process.
 **Rejected.** Windows 10, a quick version without file identity checks, and a runtime trait for the platform.
 
 **Today.** See [platform evidence](../evidence/platforms.md) for the tested subset.
+
+**Managed files** (2026-12-25). The maintainer approved enabling local NTFS separately
+while leaving ReFS and real macOS performance checks pending. The [volume gate](../../adapters/ito-volume-sys/src/windows.rs)
+runs before root creation. A directory flush reopens the pinned directory using an
+empty NT name and verifies the full identity. ReOpenFile denied access on the test host.
+Only the NTFS backend emits Windows v1 records. Rollback requires closing the leases and
+retaining those roots for a compatible build. Never convert their seals to Unix v1.
+
+The maintainer chose a common collision rule for new targets. Changing stored keys or
+rejecting existing receipts would break replay. Keep the old key construction and check
+the full original request before returning a matched receipt.

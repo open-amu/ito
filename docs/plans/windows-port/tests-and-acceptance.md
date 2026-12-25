@@ -2,6 +2,8 @@
 
 本页规定测试怎样改写、持续集成增加哪些通道，以及最后在真机上验收什么。总体安排见[Windows 移植](../windows-port.md)。
 
+共享的[根目录契约](../../../tests/platform/roots.rs)、[跨进程占用测试](../../../tests/platform/survivor.rs)和 [Windows 文件测试](../../../tests/platform/windows.rs)已在本地 NTFS 上运行。真实云同步目录、卷挂载文件夹、网络盘、`subst` 盘符和管理员专用用例仍须单独验收。当前覆盖范围见[平台实测记录](../../../.agent/evidence/platforms.md)。
+
 ## 测试
 
 - **改写**　测试工程在 `ito-fs` 有 Windows 后端后即可编译，以下部分要改写：
@@ -35,7 +37,7 @@
 
   | 通道 | 运行内容 |
   |---|---|
-  | `Core (Windows)` | 已检查四个核心包、SQLite 和 `ito-winfs-sys`。受管文件可用后扩至默认工作区与测试工程（不含原生驱动）的 Clippy 和测试 |
+  | `Core (Windows)` | 默认工作区和测试工程（不含原生驱动）的格式、Clippy、测试及忽略项检查，另查默认工作区文档 |
   | `Native (Windows, release)` | MSVC 原生构建、ctest、契约测试、受管文件平台测试与 PE 审计 |
   | `Native (Windows, address)` | 只在 main 和手动触发时运行 |
 

@@ -36,7 +36,8 @@ confirmed, so the child cannot run cleanup. How to write one: [write-a-crash-tes
 
 [ci.yml](../../.github/workflows/ci.yml) has one required result, `CI result`.
 Both core jobs must succeed on every run. The Windows job loads the x64 MSVC environment
-and checks the packages in `WINDOWS_PACKAGES`. Unix continues to run both workspaces.
+and checks the default members and non-native test workspace, including the ignored-test
+guard for both. Unix continues to run both workspaces.
 Check [gate.py](../../tools/native/gate.py) and [workflow tests](../../tools/native/test_workflow.py)
 when changing required jobs.
 [changes.py](../../tools/native/changes.py) skips native and platform jobs when a change cannot affect

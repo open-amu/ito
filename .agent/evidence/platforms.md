@@ -46,6 +46,43 @@ and checked all `ito-fs` targets with Clippy. The Linux tests exercised the Darw
 batching rules using callbacks. Real macOS file operations and the interleaved
 performance comparison with `13464a4` remain open.
 
+## Windows managed files
+
+On 2026-12-25, `4630015` passed the following local checks with Rust 1.99.1.
+
+| Host or target | Scope and result |
+|---|---|
+| Windows 11 x64 MSVC | `python -X utf8 -B tools/check.py` passed 1,179 Rust tests across the default members and non-native contracts, Clippy, rustdoc and both ignored-test checks |
+| Fedora x86-64 under WSL, ext4 | `./tools/check.sh` passed 1,178 Rust tests and 565 Python tests. No ignored Rust tests. All 23 file adapter release tests passed |
+| Same Linux host | `./tools/check.sh native` passed 350 Rust and 18 CTest cases, plus the native build audit |
+| macOS arm64 cross-target | The release library, Clippy for all file adapter targets and rustdoc passed. No macOS execution or performance data |
+
+The Linux remount probe repeated the same-mount comparison with `13464a4`
+in both directions. Reopen, append, readback and drain succeeded with the
+original seal intact. [Historical receipts](../../tests/contracts/files/legacy.rs)
+also replayed under the stricter admission rules on both Windows and Linux.
+
+On 2026-12-25 the NTFS implementation at `15efc8b` passed the Windows 11 x64
+MSVC release tests for the file adapter and its two system crates (57 tests
+including doctests). The ordinary-user directory probe returned separate NTFS
+receipts on two volumes. Running the release [root contracts](../../tests/platform/roots.rs),
+[process handoff](../../tests/platform/survivor.rs) and [Windows tests](../../tests/platform/windows.rs)
+on the second volume passed 55 cases. No power-loss test was performed.
+
+The [record checks](../../tests/platform/windows/records.rs) read the owner seal,
+lease and streams independently. They rejected copied or absent stamps and
+confirmed that a reader keeps the ancestor lock after the host closes.
+The tests also covered byte-range contention, a 259-unit path, protected
+creation, junctions, hard links and reopening a relocated root for drain.
+
+The local non-cloud directory probe returned `ERROR_INVALID_FUNCTION`.
+The [cloud check](../../adapters/ito-winfs-sys/src/open/cloud.rs) required
+a working platform, no reparse point and clear placeholder state in this case.
+Remote device flags, low integrity labels and cloud states were tested using
+controlled inputs. A real sync provider, mounted folder, mapped share, subst
+drive, privileged symbolic links and forced short names remain unverified.
+ReFS remains disabled pending ordinary-user directory flush and stream tests.
+
 ## Open before a feature may be enabled
 
 - **First listen prompt**, macOS and Linux firewalls: not observed with a signed release package.
@@ -56,7 +93,7 @@ performance comparison with `13464a4` remain open.
 - **Exit survey of the embedding app**, all platforms: recovery after both processes died needs one, see
   [exit-needs-independent-proof](../decisions/exit-needs-independent-proof.md).
 - **iOS key store**: behaviour while locked and after a forced restart needs a device.
-- **Windows engine**: the ordinary-user ReFS directory flush is still open. See
+- **Windows engine**: Windows-specific SQLite guarantees and native support are still open. See
   [windows-scope](../decisions/windows-scope.md).
 
 Commands: `./tools/check.sh platform TARGET [--exercise]`. For Android, `--exercise` creates an emulator and

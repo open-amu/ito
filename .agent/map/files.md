@@ -5,7 +5,8 @@
 - Port: [files.rs](../../crates/ito-ports/src/files.rs) (`FileRoot`, `ManagedDriver`, `FileStore`), [files/lease.rs](../../crates/ito-ports/src/files/lease.rs), [files/managed.rs](../../crates/ito-ports/src/files/managed.rs) (`ManagedWrite`)
 - Runtime: [files.rs](../../crates/ito-runtime/src/files.rs) (`release`), [files/creation.rs](../../crates/ito-runtime/src/files/creation.rs) (`create`), [files/reader.rs](../../crates/ito-runtime/src/files/reader.rs) (`reader`)
 - Adapter: [root.rs](../../adapters/ito-fs/src/root.rs) (`Root::register`), [guard.rs](../../adapters/ito-fs/src/guard.rs) (`Drain`, `PayloadGuard`), [write_handle.rs](../../adapters/ito-fs/src/write_handle.rs), [pin.rs](../../adapters/ito-fs/src/pin.rs), [stamp.rs](../../adapters/ito-fs/src/stamp.rs)
-- Platform boundary: [os.rs](../../adapters/ito-fs/src/os.rs) selects the [Unix backend](../../adapters/ito-fs/src/os/unix.rs) at compile time. [Lineage](../../adapters/ito-fs/src/os/unix/lineage.rs) pins ancestors and rechecks each name. [Attributes](../../adapters/ito-fs/src/os/unix/attributes.rs) store the bytes built by the shared stamp code.
+- [os.rs](../../adapters/ito-fs/src/os.rs) selects the backend at compile time. Both backends pin ancestors and recheck names. The [Unix backend](../../adapters/ito-fs/src/os/unix.rs) uses [extended attributes](../../adapters/ito-fs/src/os/unix/attributes.rs).
+- The [Windows backend](../../adapters/ito-fs/src/os/windows.rs) uses [relative opens](../../adapters/ito-winfs-sys/src/open.rs), [protected ACLs](../../adapters/ito-winfs-sys/src/privacy.rs), [identity locks](../../adapters/ito-fs/src/os/windows/locks.rs) and [named streams](../../adapters/ito-winfs-sys/src/open/stream.rs). `Root::create_and_register` creates only the last component.
 - Volume identity: [ito-volume-sys](../../adapters/ito-volume-sys/src/lib.rs)
 - Windows directory durability: [flush_directory](../../adapters/ito-winfs-sys/src/directory.rs) borrows the caller's pinned directory. Only the file and SQLite adapters may depend on this crate.
 - Storage: [files.rs](../../adapters/ito-sqlite/src/files.rs)
@@ -25,10 +26,11 @@ lock that gates release, and macOS writeback batching in
 - A successful drain lock is required for release, and a busy lock is never evidence of closure or of exit.
 - Read leases last 30 seconds from opening. Expiry stops reads but does not close the descriptor.
 - `request_writeback` only starts writing. It makes no durability promise.
-- Limits: 256 targets, 32 path components, 1,024 path bytes, 128 ancestor directories.
+- Limits: 256 targets, 32 path components, 1,024 path bytes, 128 ancestor directories. On Windows allow 259 UTF-16 units for the whole visible path, including the generated container.
+- [New names](../../adapters/ito-fs/src/manifest.rs) use a stricter collision check on both platforms. Stored keys and replay inputs retain their original semantics.
 
-Supported today: APFS and journaled HFS+ on macOS, ext4, XFS and Btrfs on Linux. exFAT and
-FAT32 are refused. Windows has no implementation yet. See
+Supported today: APFS and journaled HFS+ on macOS, ext4, XFS and Btrfs on Linux,
+and local NTFS on Windows x64 MSVC. ReFS remains disabled. See
 [windows-scope](../decisions/windows-scope.md) and [volume-levels](../decisions/volume-levels.md).
 
 ## Tests
@@ -36,4 +38,5 @@ FAT32 are refused. Windows has no implementation yet. See
 - [files.rs](../../tests/contracts/files.rs), [platform/roots.rs](../../tests/platform/roots.rs), [platform/survivor.rs](../../tests/platform/survivor.rs)
 - Crash: [managed.rs](../../tests/faults/managed.rs), [restart/groups.rs](../../tests/faults/restart/groups.rs)
 - Unix format compatibility: [v1_unix_records.rs](../../adapters/ito-fs/tests/v1_unix_records.rs) checks the original bytes independently of the reader.
-- Windows system calls: [directory tests](../../adapters/ito-winfs-sys/src/directory/tests.rs)
+- Replay after stricter checks: [legacy requests](../../tests/contracts/files/legacy.rs) exercise plain and sourced receipts.
+- Windows: [platform contracts](../../tests/platform/windows.rs), [directory tests](../../adapters/ito-winfs-sys/src/directory/tests.rs) and [relative opens](../../adapters/ito-winfs-sys/src/open/tests.rs)

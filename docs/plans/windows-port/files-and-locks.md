@@ -24,7 +24,7 @@ Windows 后端实现与 Unix 后端相同的 `FileRoot`、`PayloadRoot` 契约�
 **拆分方式**　`ito-fs` 已拆成两层。
 
 - 共享层负责[清单校验](../../../adapters/ito-fs/src/manifest.rs)、[戳记](../../../adapters/ito-fs/src/stamp.rs)与[封印](../../../adapters/ito-fs/src/root/owner.rs)内容、[租约记录](../../../adapters/ito-fs/src/guard.rs)、[审计节奏](../../../adapters/ito-fs/src/pin.rs)和句柄组装。
-- [平台入口](../../../adapters/ito-fs/src/os.rs)用 `cfg` 选择[Unix 后端](../../../adapters/ito-fs/src/os/unix.rs)。Windows 后端在 `src/os/windows.rs` 实现同名同签名的自由函数，受[目录刷新条件](identity-and-durability.md#读写与持久化)约束。
+- [平台入口](../../../adapters/ito-fs/src/os.rs)用 `cfg` 选择 [Unix 后端](../../../adapters/ito-fs/src/os/unix.rs)或 [Windows 后端](../../../adapters/ito-fs/src/os/windows.rs)。Windows 后端实现同名同签名的自由函数，受[目录刷新条件](identity-and-durability.md#读写与持久化)约束。
 
 拆分须保留 Unix 行为。配额耗尽的[错误映射](identity-and-durability.md#错误映射)单独变更。按[性能测试](../../guides/performance-testing.md)在同一台 macOS 真机上交错运行拆分前的 `13464a4` 和移植分支，保留受影响文件路径的原始样本与判定。
 

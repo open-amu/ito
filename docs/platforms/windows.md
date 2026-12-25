@@ -1,12 +1,18 @@
 # Windows
 
-本页说明 Ito 在 Windows 上的现状。核心规则、SQLite、跟踪器和凭据已有本机测试，**还不能下载**。
+本页说明 Ito 在 Windows 上的现状。本地 NTFS 上的受管文件、核心规则、SQLite、跟踪器和凭据已有本机测试，**还不能下载**。
 
-**对应代码**　[ito-credentials/windows](../../adapters/ito-credentials/src/windows.rs)、[ito-tracker](../../adapters/ito-tracker/src/lib.rs)、[ito-winfs-sys](../../adapters/ito-winfs-sys/src/directory.rs)
+**对应代码**　[ito-fs/windows](../../adapters/ito-fs/src/os/windows.rs)、[ito-winfs-sys](../../adapters/ito-winfs-sys/src/lib.rs)、[ito-credentials/windows](../../adapters/ito-credentials/src/windows.rs)、[ito-tracker](../../adapters/ito-tracker/src/lib.rs)
 
 ## 已经验证
 
-Windows 11 x64 上，`ito-domain`、`ito-ports`、`ito-engine`、`ito-runtime`、`ito-sqlite` 和 `ito-winfs-sys` 通过了 MSVC 编译、Clippy、测试与文档检查。持续集成的 `Core (Windows)` 对这六个包执行相同检查。完整测试工程依赖受管文件，仍在 Linux 和 macOS 上检查。
+持续集成的 `Core (Windows)` 使用 x64 MSVC，检查默认工作区和不含原生驱动的测试工程。文件管理与 Unix 共用登记、租约、读写、选集和强杀重启测试。
+
+### 受管文件
+
+普通用户可在本地 NTFS 上登记已有私有空目录，或用 `Root::create_and_register` 新建受保护的子目录。完整路径最长 259 个 UTF-16 代码单元。详见[文件归属](../design/file-ownership.md#登记目录)。
+
+[Windows 专用测试](../../tests/platform/windows.rs)独立核对命名流、封印和租约中的文件编号，也检查路径长度、共享冲突和锁的释放。ReFS 仍返回 `Unavailable`。
 
 ### 目录刷新
 
@@ -31,7 +37,7 @@ Windows 11 x64 上，`ito-domain`、`ito-ports`、`ito-engine`、`ito-runtime`�
 ## 还不能做
 
 - SQLite 还缺 Windows 专用的目录权限、链接和落盘保证。
-- 文件管理和 libtorrent 桥不支持 Windows。
+- libtorrent 桥尚不能在 Windows 上构建。
 - 因此下载、播放、做种、监听都不可用。
 
 ## 重新检查

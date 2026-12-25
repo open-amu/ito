@@ -18,6 +18,7 @@ pretending that they give full guarantees is worse. The host shows what is missi
 **Rejected.** A list of file system names, and folders managed by a sync engine such as cloud drives. Those may move or
 evict a file in the middle of a download.
 
-**Today.** Only the full level exists, on Linux and macOS. Everything else is refused.
+**Today.** The full level exists on Linux and macOS and for local NTFS on Windows.
+ReFS still needs independent directory flush and stream evidence.
 
 Code: [ito-fs](../../adapters/ito-fs/src/lib.rs), [ito-volume-sys](../../adapters/ito-volume-sys/src/lib.rs).

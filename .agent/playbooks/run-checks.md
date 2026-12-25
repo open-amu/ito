@@ -20,8 +20,9 @@ migrations, architecture, format, Clippy, tests and docs for both workspaces, bu
 native driver.
 
 On Windows x64 use `python -X utf8 -B tools/check.py` with the pinned MSVC toolchain.
-The package list is in [check.py](../../tools/check.py). The full two-workspace check
-still needs Linux or macOS. Do not count a cfg-disabled adapter as a tested backend.
+This runs the [default members](../../Cargo.toml) and [contracts](../../tests/Cargo.toml)
+without the native driver. The full workspace check still needs Linux or macOS.
+Do not count a cfg-disabled adapter as a tested backend.
 
 For Windows directory durability run `python -X utf8 -B tools/check.py windows-volume NTFS DIRECTORY`
 and repeat with `ReFS` on that file system. Use a non-elevated session and an existing writable
