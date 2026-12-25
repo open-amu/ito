@@ -1,6 +1,8 @@
 //! Kill a real offline writer with its base and selected files still pinned.
 //! Only a fresh registration and verification may expose retained bytes.
 
+#[path = "offline/inheritance.rs"]
+mod inheritance;
 #[path = "offline/interruption.rs"]
 mod interruption;
 #[path = "offline/pending.rs"]
@@ -98,7 +100,7 @@ fn interrupt<T>(
     held.expect("durable checkpoint or selection")
 }
 
-fn recover(case: &str) {
+fn recover(case: &str, lose_successor: bool) {
     let db = Database::temporary();
     let dir = tempfile::tempdir().expect("root");
     let host = db.create();
@@ -115,19 +117,33 @@ fn recover(case: &str) {
     host.close();
     let serial = interrupt(case, &db, dir.path(), task, |id| id);
 
+    // Reuse the retained bytes. Lose the replacement while it is still
+    // applying the expanded choice from the first writer's sealed record.
+    let inherited = lose_successor.then(|| interrupt("inherit", &db, dir.path(), task, |id| id));
     let held = db.totals();
-    assert_eq!((held.tasks, held.executions, held.claims), (1, 1, 1));
+    let executions = if inherited.is_some() { 2 } else { 1 };
+    assert_eq!(
+        (held.tasks, held.executions, held.claims),
+        (1, executions, 1)
+    );
     let host = db.reopen();
     let client = host.client(1);
     let root = Root::register(dir.path(), host.history.profile).expect("same root");
     let paused = host.snapshot(client.scope, task);
     let binding = paused.writers().bindings().next().expect("old writer");
     assert_eq!(paused.writers().binding_paused(binding), Some(true));
-    let prior = host
-        .store
-        .checkpoint(host.history, &paused)
-        .expect("snapshot")
-        .expect("sealed");
+    let prior = if let Some(action) = inherited {
+        assert_eq!(inheritance::pending(&host, &paused, binding), action);
+        host.store
+            .candidates(host.history, &paused)
+            .expect("original checkpoint")
+    } else {
+        host.store
+            .checkpoint(host.history, &paused)
+            .expect("snapshot")
+            .expect("sealed")
+    };
+    assert_eq!(prior.binding().attempt.execution.generation.get(), 1);
     assert_eq!(prior.serial().get(), serial.get());
     let prior_choice = prior.selection();
     let (clean, list) = extract(case);
@@ -137,11 +153,6 @@ fn recover(case: &str) {
         .expect("read")
         .expect("original credentials");
     vault.verify(&sealed, &list);
-    let old = binding.attempt.execution.session;
-    let session = Session {
-        epoch: InstanceEpoch::new(old.epoch.get() + 1).expect("fresh owner"),
-        ..old
-    };
     let manifest = prior_choice.manifest().clone();
     let choice = Selection::new(&manifest, manifest.manifest_id(), prior_choice.files())
         .expect("new execution");
@@ -156,20 +167,7 @@ fn recover(case: &str) {
     }
     assert_eq!(prior.verified(), [true, false]);
     assert_eq!(db.totals(), held);
-    let driver = wait(|| {
-        match Libtorrent::new(
-            session,
-            host.history,
-            paused.download(),
-            manifest.manifest_id(),
-            clean.clone(),
-            64,
-        ) {
-            Ok(driver) => Some(driver),
-            Err(DriverError::Pending) => None,
-            Err(error) => panic!("register fresh session: {error:?}"),
-        }
-    });
+    let (session, driver) = inheritance::successor(&host, &paused, manifest.manifest_id(), &clean);
     assert_eq!(prior.format() != driver.format(), case == "legacy");
     let trial = Trial {
         driver,
@@ -182,7 +180,17 @@ fn recover(case: &str) {
         db,
     };
     let (trial, fresh) = compatibility::handoff(trial, &choice, session);
+    assert_eq!(
+        fresh.binding().attempt.execution.generation.get(),
+        executions + 1
+    );
     assert_eq!(trial.driver.pump(binding), Err(DriverError::Unauthorized));
+    if inherited.is_some() {
+        assert_eq!(
+            trial.driver.pump(prior.binding()),
+            Err(DriverError::Unauthorized)
+        );
+    }
     let stale = PieceRequest {
         binding,
         selection: Selection::new(
@@ -231,7 +239,10 @@ fn recover(case: &str) {
     assert_eq!(trial.drive(), Progress::Drained);
     assert_eq!(trial.host.files(&trial.root).release(task), Ok(true));
     let totals = trial.db.totals();
-    assert_eq!((totals.tasks, totals.executions, totals.claims), (1, 2, 0));
+    assert_eq!(
+        (totals.tasks, totals.executions, totals.claims),
+        (1, executions + 1, 0)
+    );
     trial.driver.close().expect("join");
 }
 
@@ -246,9 +257,13 @@ fn a_killed_offline_writer_requires_fresh_selection_and_hashes() {
         if case == "pending" {
             pending::issue(&host, &path, task);
         }
+        if case == "inherit" {
+            inheritance::hold(&host, &path, task);
+        }
         writer::save(host, &path, task, &case);
     }
     for case in ["change", "v2", "hybrid", "legacy"] {
-        recover(case);
+        recover(case, false);
     }
+    recover("change", true);
 }
