@@ -1,6 +1,7 @@
 """Order, invalidation and bounded retries are tested with a controlled clock."""
 
 import unittest
+from unittest.mock import Mock
 
 from bench.baseline.rounds import Invalid, TrialFailure, collect, order
 
@@ -96,3 +97,43 @@ class RoundGroups(unittest.TestCase):
         self.assertEqual(result, {"complete": 1})
         self.assertEqual([s["result"] for s in samples], ["sampling", "valid"])
         self.assertEqual([list(s["observations"]) for s in samples], [["B", "A"]] * 2)
+
+
+class FixedPairs(unittest.TestCase):
+    def test_a_noisy_or_crossing_result_is_never_used_to_select_a_replacement(self):
+        calls = []
+
+        def launch(mode):
+            calls.append(mode)
+            return 100
+
+        result = collect(("bare", "managed"), launch, lambda _: True, lambda _: None,
+                         lambda rows: {"decision": "extend"}, fixed=True, initial=12)
+        self.assertEqual(result["decision"], "extend")
+        self.assertEqual(calls, ["managed", "bare", "bare", "managed"] * 6)
+
+    def test_a_failed_end_gate_repeats_the_whole_pair_at_the_tail_in_its_original_order(self):
+        elapsed, rows = [0], []
+
+        def inspect(phase):
+            return phase != "after" or len(rows) >= 2
+
+        def advance(seconds):
+            elapsed[0] += seconds
+
+        summary = collect(("bare", "managed"), lambda mode: 100,
+                          inspect, rows.append, lambda batch: {"pairs": len(batch)},
+                          initial=6, fixed=True, now=lambda: elapsed[0], delay=advance)
+        self.assertEqual(summary["pairs"], 6)
+        self.assertEqual([r["round"] for r in rows], [1, 2, 3, 4, 5, 6, 1, 2])
+        self.assertEqual([r["result"] for r in rows], ["environment"] * 2 + ["valid"] * 6)
+        self.assertEqual([list(r["observations"]) for r in rows[:2]],
+                         [list(r["observations"]) for r in rows[-2:]])
+        self.assertEqual(elapsed, [60])
+
+    def test_an_integrity_fault_never_spends_an_environment_replacement(self):
+        launch = Mock(side_effect=TrialFailure("integrity"))
+        with self.assertRaises(TrialFailure):
+            collect(("bare", "managed"), launch, lambda _: True, self.fail, self.fail,
+                    initial=6, fixed=True)
+        self.assertEqual(launch.call_count, 1)

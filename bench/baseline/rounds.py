@@ -38,10 +38,13 @@ def recover(inspect, now=time.monotonic, delay=time.sleep):
     raise Invalid("environment")
 
 
-def collect(paths, launch, inspect, save, decide, *, initial=MIN_ROUNDS,
+def collect(paths, launch, inspect, save, decide, *, initial=MIN_ROUNDS, fixed=False,
             validate=None, prepare=None, diagnostic=False, now=time.monotonic, delay=time.sleep):
     """Run the comparison in order, appending replacements to the group tail."""
-    if initial not in (1, MIN_ROUNDS) or diagnostic and initial != 1:
+    if fixed:
+        if diagnostic or type(initial) is not int or not MIN_ROUNDS <= initial <= MAX_ROUNDS:
+            raise ValueError("invalid fixed pair count")
+    elif initial not in (1, MIN_ROUNDS) or diagnostic and initial != 1:
         raise ValueError("invalid number of rounds")
     target = initial
     pending = deque(range(1, target + 1))
@@ -66,6 +69,8 @@ def collect(paths, launch, inspect, save, decide, *, initial=MIN_ROUNDS,
                     if validate is not None:
                         validate(row)
                 except TrialFailure as failure:
+                    if fixed:
+                        raise  # Only a failed environment gate permits a replacement.
                     reason = str(failure)
             else:
                 reason = "environment"
@@ -86,7 +91,7 @@ def collect(paths, launch, inspect, save, decide, *, initial=MIN_ROUNDS,
         valid[number] = row
         if not pending:
             summary = decide([valid[key] for key in range(1, target + 1)])
-            if not (summary.get("extend") or summary.get("decision") == "extend"):
+            if fixed or not (summary.get("extend") or summary.get("decision") == "extend"):
                 return summary
             if diagnostic:
                 raise ValueError("a diagnostic cannot extend its window")
