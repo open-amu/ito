@@ -4,7 +4,7 @@ import subprocess
 import unittest
 from unittest.mock import patch
 
-from changes import affects_native, affects_platform, changed
+from changes import affects_native, affects_platform, affects_windows, changed
 
 
 class SelectionTests(unittest.TestCase):
@@ -26,6 +26,7 @@ class SelectionTests(unittest.TestCase):
                      "rust-toolchain.toml", "Cargo.lock", "Cargo.toml", "crates/ito-domain/Cargo.toml"):
             with self.subTest(path=path):
                 self.assertTrue(affects_native(path))
+                self.assertTrue(affects_windows(path))
 
     def test_non_native_changes_do_not_run_the_matrix(self):
         for path in ("tools/native-old/check.py", "tests/contracts/control.rs",
@@ -45,6 +46,7 @@ class SelectionTests(unittest.TestCase):
                      "Cargo.toml", "Cargo.lock", "rust-toolchain.toml"):
             with self.subTest(path=path):
                 self.assertTrue(affects_platform(path))
+                self.assertTrue(affects_windows(path))
 
     def test_engine_only_changes_do_not_rebuild_target_archives(self):
         for path in ("native/ito-lt-sys/cpp/abi.cpp", "drivers/ito-libtorrent/src/lib.rs",
@@ -55,14 +57,47 @@ class SelectionTests(unittest.TestCase):
             with self.subTest(path=path):
                 self.assertFalse(affects_platform(path))
 
+    def test_windows_file_inputs_trigger_msvc_without_expanding_the_other_scopes(self):
+        for path in ("tests/platform/windows.rs", "tests/platform/windows/admin.rs",
+                     "tests/platform/windows/sqlite/backup.rs", "tests/platform/roots.rs",
+                     "tests/platform/roots/registration.rs", "tests/platform/roots/payloads/identity.rs",
+                     "tools/windows/contracts.py", "tools/windows/fixtures.py", "tools/windows/msvc.ps1"):
+            with self.subTest(path=path):
+                self.assertTrue(affects_windows(path))
+                self.assertFalse(affects_native(path))
+                self.assertFalse(affects_platform(path))
+        self.assertTrue(affects_windows("adapters/ito-winfs-sys/src/open/tests/short_name.rs"))
+
+    def test_similar_names_and_unrelated_files_do_not_trigger_msvc(self):
+        for path in ("tests/platform/windows_old.rs", "tests/platform/roots-old/registration.rs",
+                     "tests/platform/windows-old/paths.rs", "tests/platform/survivor.rs",
+                     "tools/windows-old/contracts.py", "tools/ci/linux.sh", "tools/network/smoke.py",
+                     "docs/plans/windows-port.md", ".agent/evidence/windows-contracts.md"):
+            with self.subTest(path=path):
+                self.assertFalse(affects_windows(path))
+
     def test_each_scope_reads_the_same_complete_diff(self):
         diff = b"tools/network/smoke.py\0adapters/ito-credentials/src/lib.rs\0"
         with patch("changes.subprocess.check_output", return_value=diff):
             self.assertTrue(changed("base", "platform"))
             self.assertTrue(changed("base", "native"))
+            self.assertTrue(changed("base", "windows"))
         with patch("changes.subprocess.check_output", return_value=b"tools/network/smoke.py\0"):
             self.assertFalse(changed("base", "platform"))
             self.assertFalse(changed("base", "native"))
+            self.assertFalse(changed("base", "windows"))
+
+    def test_a_move_into_or_out_of_windows_fixtures_counts_even_after_many_unrelated_files(self):
+        fixture = b"tests/platform/windows/old name\nfile.rs\0"
+        other = b"docs/other.rs\0"
+        for move in (fixture + other, other + fixture):
+            diff = b"docs/unrelated\0" * 1000 + move
+            with self.subTest(move=move), patch("changes.subprocess.check_output", return_value=diff) as run:
+                self.assertTrue(changed("base", "windows"))
+                run.assert_called_once_with([
+                    "git", "diff", "--no-renames", "--ignore-submodules=none", "--name-only",
+                    "-z", "base", "HEAD", "--",
+                ])
 
     def test_gitlinks_and_deletions_are_checked_even_after_many_unrelated_changes(self):
         diff = b"docs/unrelated\0" * 1000 + b"native/old name\nfile\0docs/new name\0"

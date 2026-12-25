@@ -33,7 +33,15 @@ def affects_platform(path: str) -> bool:
             or path in CHECK_ENTRIES or path in {"Cargo.toml", "Cargo.lock", "rust-toolchain.toml"})
 
 
-SCOPES = {"native": affects_native, "platform": affects_platform}
+def affects_windows(path: str) -> bool:
+    """MSVC also runs the managed file contracts and their Windows fixtures."""
+    return (affects_native(path) or affects_platform(path)
+            or path in {"tests/platform/windows.rs", "tests/platform/roots.rs"}
+            or path.startswith(("adapters/ito-winfs-sys/", "tests/platform/windows/",
+                                "tests/platform/roots/", "tools/windows/")))
+
+
+SCOPES = {"native": affects_native, "platform": affects_platform, "windows": affects_windows}
 
 
 def changed(base: str, scope: str = "native") -> bool:
