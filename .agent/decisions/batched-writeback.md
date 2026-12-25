@@ -18,5 +18,5 @@ pattern. Starting writeback earlier avoids the slow phase.
 **Open again when** slow reads repeatedly coincide with writeback calls under a real load, or on slow external
 disks. Record the start and end of each call first.
 
-Code: [pin/writeback.rs](../../adapters/ito-fs/src/pin/writeback.rs). Numbers:
+Code: [os/unix/transfer/writeback.rs](../../adapters/ito-fs/src/os/unix/transfer/writeback.rs). Numbers:
 [download-and-writeback](../evidence/download-and-writeback.md). Merged as `476c38e`.

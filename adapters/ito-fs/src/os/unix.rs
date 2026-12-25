@@ -12,8 +12,15 @@ use rustix::{
 
 mod attributes;
 mod lineage;
+mod transfer;
 pub(crate) use attributes::{check_stamp_support, create_stamp, read_stamp};
-pub(crate) use lineage::{Lineage, check_empty, open_lineage, registration, verified_root};
+pub(crate) use lineage::{
+    Lineage, VolumeId, check_empty, open_lineage, registration, verified_root, volume_id,
+};
+pub(crate) use transfer::{
+    PinnedFile, append, pin_file, pinned_length, read, read_at, read_record, record_length,
+    sync_writer, write_at, write_record, written,
+};
 
 use super::{LeaseMode, OpenMode, StampKind};
 use crate::{Result, object::Object};
@@ -80,7 +87,7 @@ pub(crate) fn check_identity(file: &File, expected: Object) -> Result<()> {
 }
 
 // Reuse the descriptor identity check for the writer's EOF observation.
-pub(crate) fn verified_length(file: &File, expected: Object) -> Result<u64> {
+fn verified_length(file: &File, expected: Object) -> Result<u64> {
     let metadata = file.metadata().map_err(|_| StoreFailure::Unavailable)?;
     validate(&metadata, expected.device())?;
     if u128::from(metadata.ino()) != expected.inode() {

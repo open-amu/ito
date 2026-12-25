@@ -44,5 +44,5 @@ One serial native worker writes and hashes. The network side is throttled at 64 
 jobs. With files that fit in memory the test cap is reached first, so a second hash thread was not
 justified, see [one-disk-worker](../decisions/one-disk-worker.md).
 
-Code: [pin/writeback.rs](../../adapters/ito-fs/src/pin/writeback.rs),
+Code: [os/unix/transfer/writeback.rs](../../adapters/ito-fs/src/os/unix/transfer/writeback.rs),
 [disk/jobs.cpp](../../native/ito-lt-sys/cpp/disk/jobs.cpp). Hashing: [hashing](hashing.md).

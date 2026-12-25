@@ -8,12 +8,17 @@ use std::{
 };
 
 use ito_ports::store::StoreFailure;
+pub(crate) use ito_volume_sys::VolumeId;
 use rustix::fs::{AtFlags, Dir, Stat, fstat, statat};
 
 use super::{directory, entry_exists, failure, lock_error, reopen_directory};
 use crate::Result;
 
 const MAX_DIRECTORIES: usize = 128;
+
+pub(crate) fn volume_id(root: &File) -> Result<VolumeId> {
+    ito_volume_sys::volume_id(root).map_err(|_| StoreFailure::Unavailable)
+}
 
 // Each lineage owns the root and up to 128 parents. Dropping it releases all
 // shared ancestor locks, independently of the host's registration lock.

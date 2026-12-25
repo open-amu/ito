@@ -2,11 +2,7 @@
 //! Never recreate it on lookup. Deleting a payload cannot conceal an open
 //! descriptor, and draining never requires opening an untrusted replacement.
 
-use std::{
-    fs::File,
-    io::{Read, Write},
-    sync::Arc,
-};
+use std::{fs::File, sync::Arc};
 
 use ito_ports::{files::Manifest, store::StoreFailure};
 
@@ -15,8 +11,8 @@ use crate::{
     manifest::validate,
     object::Object,
     os::{
-        GROUP_FORMAT, LeaseMode, OpenMode, append_inode, check_identity, create_file, identity,
-        lock_lease, lock_writer, open_file, sync_directory, sync_file,
+        self, GROUP_FORMAT, LeaseMode, OpenMode, append_inode, check_identity, create_file,
+        identity, lock_lease, lock_writer, open_file, sync_directory, sync_file,
     },
     root::Anchor,
     stamp::Stamp,
@@ -43,8 +39,8 @@ fn record(file: &File, manifest: &Manifest) -> Result<Vec<u8>> {
 
 pub(super) fn create(root: &File, manifest: &Manifest) -> Result<()> {
     let mut file = create_file(root, &name(&manifest.name()))?;
-    file.write_all(&record(&file, manifest)?)
-        .map_err(|_| StoreFailure::OutcomeUnknown)?;
+    let bytes = record(&file, manifest)?;
+    os::write_record(&mut file, &bytes)?;
     sync_file(&file)?;
     sync_directory(root)
 }
@@ -71,15 +67,8 @@ impl Guard {
         lock_lease(&lock, mode)?;
         let expected = record(&lock, manifest)?;
         let mut actual = vec![0; expected.len()];
-        lock.read_exact(&mut actual)
-            .map_err(|_| StoreFailure::Unauthorized)?;
-        if actual != expected
-            || u64::try_from(expected.len())
-                != Ok(lock
-                    .metadata()
-                    .map_err(|_| StoreFailure::Unavailable)?
-                    .len())
-        {
+        os::read_record(&mut lock, &mut actual)?;
+        if actual != expected || u64::try_from(expected.len()) != Ok(os::record_length(&lock)?) {
             return Err(StoreFailure::Unauthorized);
         }
         let guard = Self {

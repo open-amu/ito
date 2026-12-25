@@ -1,23 +1,19 @@
 //! A persistent seal binds an initially empty root to one profile, even if
 //! the registering process exits. Never replace or repair an existing seal.
 
-use std::{
-    fs::File,
-    io::{Read, Write},
-};
+use std::fs::File;
 
 use ito_ports::{
     files::FileIdentity,
     store::{ProfileId, StoreFailure},
 };
-use ito_volume_sys::VolumeId;
 
 use crate::{
     Result,
     object::Object,
     os::{
-        OpenMode, ROOT_FORMAT, append_inode, check_empty, create_file, entry_exists, identity,
-        open_file, sync_directory, sync_file,
+        self, OpenMode, ROOT_FORMAT, VolumeId, append_inode, check_empty, create_file,
+        entry_exists, identity, open_file, sync_directory, sync_file, volume_id,
     },
     stamp,
 };
@@ -41,14 +37,9 @@ pub(super) fn register(root: &File, profile: ProfileId) -> Result<()> {
         stamp::root_token(root)?,
         volume,
     )?;
-    seal.write_all(&bytes)
-        .map_err(|_| StoreFailure::OutcomeUnknown)?;
+    os::write_record(&mut seal, &bytes)?;
     sync_file(&seal)?;
     sync_directory(root)
-}
-
-fn volume_id(root: &File) -> Result<VolumeId> {
-    ito_volume_sys::volume_id(root).map_err(|_| StoreFailure::Unavailable)
 }
 
 fn content(
@@ -84,12 +75,8 @@ pub(super) fn verify(
     }
     let expected = content(object, &seal, profile, token, volume_id(root)?)?;
     let mut actual = vec![0; expected.len()];
-    seal.read_exact(&mut actual)
-        .map_err(|_| StoreFailure::Unauthorized)?;
-    let length = seal
-        .metadata()
-        .map_err(|_| StoreFailure::Unavailable)?
-        .len();
+    os::read_record(&mut seal, &mut actual)?;
+    let length = os::record_length(&seal)?;
     if expected != actual || u64::try_from(expected.len()) != Ok(length) {
         return Err(StoreFailure::Unauthorized);
     }

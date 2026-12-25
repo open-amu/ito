@@ -120,3 +120,21 @@ fn only_batches_of_small_scattered_writes_can_push_on_the_third_write() {
         Err(StoreFailure::OutcomeUnknown)
     );
 }
+
+#[test]
+fn interleaved_pins_do_not_share_pending_batches() {
+    let mut first = selected();
+    let mut second = selected();
+    accumulate(&mut first, &[0, LOCAL, 0]);
+    accumulate(&mut second, &[0, LOCAL, 0]);
+    first.synced();
+    let mut requests = 0;
+    second
+        .written(LOCAL, 1 << 20, || {
+            requests += 1;
+            Ok(())
+        })
+        .expect("independent push");
+    assert_eq!(requests, 1);
+    accumulate(&mut first, &[LOCAL, 0, LOCAL]);
+}

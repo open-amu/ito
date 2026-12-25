@@ -1,13 +1,8 @@
 //! A pinned descriptor is the only I/O destination. A path audit detects
 //! drift but cannot make a namespace lookup atomic with the next syscall.
 
-#[cfg(target_os = "macos")]
-mod writeback;
-
 use std::{
-    fs::File,
-    io::{self, Read, Write},
-    os::unix::fs::FileExt,
+    io,
     time::{Duration, Instant},
 };
 
@@ -17,7 +12,7 @@ use crate::{
     Result,
     container::{Access, Container, Member},
     object::Object,
-    os::{check_identity, identity, lock_member, verified_length},
+    os::{self, check_identity, identity, lock_member, pinned_length},
 };
 
 const AUDIT_BYTES: usize = 4 * 1024 * 1024;
@@ -36,13 +31,11 @@ fn check_range(offset: u64, bytes: usize) -> Result<()> {
 // Keep the lookup key and the key used to recheck the stamp identical.
 // Immutable base pins use ordinals. A payload pin carries its stable file ID.
 pub(super) struct Pin<K = usize> {
-    file: File,
+    file: os::PinnedFile,
     object: Object,
     artifact: Artifact,
     member: K,
     audit: Option<(Instant, usize)>,
-    #[cfg(target_os = "macos")]
-    writeback: writeback::Writeback,
 }
 
 impl<K: Copy + Into<Member>> Pin<K> {
@@ -56,12 +49,10 @@ impl<K: Copy + Into<Member>> Pin<K> {
         lock_member(&file)?;
         Ok(Self {
             object: identity(&file)?,
-            file,
+            file: os::pin_file(file, member.into()),
             artifact: artifact.clone(),
             member,
             audit: None,
-            #[cfg(target_os = "macos")]
-            writeback: writeback::Writeback::new(member.into()),
         })
     }
 
@@ -75,7 +66,7 @@ impl<K: Copy + Into<Member>> Pin<K> {
 
     fn audit_length(&self, container: &Container) -> Result<u64> {
         container.check()?;
-        let length = verified_length(&self.file, self.object)?;
+        let length = pinned_length(&self.file, self.object)?;
         let current = container.lookup(self.member.into(), &self.artifact, Access::Read)?;
         check_identity(&current, self.object)?;
         Ok(length)
@@ -88,7 +79,7 @@ impl<K: Copy + Into<Member>> Pin<K> {
             Some((start, remaining))
                 if remaining >= bytes && remaining > 0 && start.elapsed() < AUDIT_INTERVAL =>
             {
-                (start, remaining, verified_length(&self.file, self.object)?)
+                (start, remaining, pinned_length(&self.file, self.object)?)
             }
             _ => {
                 let length = self.audit_length(container)?;
@@ -113,7 +104,7 @@ impl<K: Copy + Into<Member>> Pin<K> {
             check_range(end, bytes.len()).inspect_err(|_| self.audit = None)?;
             return self.store_at(end, bytes);
         }
-        self.file.write_all(bytes).map_err(|_| {
+        os::append(&mut self.file, bytes).map_err(|_| {
             self.audit = None;
             StoreFailure::OutcomeUnknown
         })
@@ -135,7 +126,7 @@ impl<K: Copy + Into<Member>> Pin<K> {
         bytes: &mut [u8],
     ) -> Result<()> {
         self.before_at(container, offset, bytes.len())?;
-        self.file.read_exact_at(bytes, offset).map_err(|_| {
+        os::read_at(&self.file, offset, bytes).map_err(|_| {
             self.audit = None;
             StoreFailure::Unavailable
         })
@@ -149,17 +140,11 @@ impl<K: Copy + Into<Member>> Pin<K> {
     ) -> Result<()> {
         self.before_at(container, offset, bytes.len())?;
         self.store_at(offset, bytes)?;
-        #[cfg(target_os = "macos")]
-        self.writeback
-            .written(offset, bytes.len(), || {
-                ito_volume_sys::request_writeback(&self.file)
-            })
-            .inspect_err(|_| self.audit = None)?;
-        Ok(())
+        os::written(&mut self.file, offset, bytes.len()).inspect_err(|_| self.audit = None)
     }
 
     fn store_at(&mut self, offset: u64, bytes: &[u8]) -> Result<()> {
-        self.file.write_all_at(bytes, offset).map_err(|_| {
+        os::write_at(&self.file, offset, bytes).map_err(|_| {
             self.audit = None;
             StoreFailure::OutcomeUnknown
         })
@@ -168,20 +153,13 @@ impl<K: Copy + Into<Member>> Pin<K> {
     pub(super) fn read(&mut self, container: &Container, bytes: &mut [u8]) -> io::Result<usize> {
         self.before(container, bytes.len())
             .map_err(|_| io::ErrorKind::PermissionDenied)?;
-        self.file.read(bytes).inspect_err(|_| self.audit = None)
+        os::read(&mut self.file, bytes).inspect_err(|_| self.audit = None)
     }
 
     pub(super) fn flush(&mut self, container: &Container) -> Result<()> {
         self.audit = None;
-        let sync = self
-            .file
-            .sync_all()
-            .map_err(|_| StoreFailure::OutcomeUnknown);
-        #[cfg(target_os = "macos")]
-        if sync.is_ok() {
-            self.writeback.synced();
-        }
-        sync.and(self.verify(container))
+        // Even a failed sync must run the final ownership audit.
+        os::sync_writer(&mut self.file).and(self.verify(container))
     }
 }
 

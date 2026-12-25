@@ -34,12 +34,10 @@ fn a_failed_positional_write_discards_the_audit_permit_and_requires_reconciliati
     let member = FileId::new(9).expect("file");
     let mut pin = Pin {
         object: identity(&file).expect("identity"),
-        file,
+        file: crate::os::pin_file(file, member.into()),
         artifact: Payload::new(member, FileIdentity::new(1).expect("token")).artifact,
         member,
         audit: Some((Instant::now(), AUDIT_BYTES)),
-        #[cfg(target_os = "macos")]
-        writeback: super::writeback::Writeback::new(member.into()),
     };
     assert_eq!(
         pin.store_at(0, b"sample"),
