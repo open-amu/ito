@@ -2,6 +2,7 @@
 //! installed prefix, while upgrades apply the remaining suffix in order.
 
 mod apply;
+mod exits;
 
 pub(super) use apply::{reference, upgrade, validate};
 use rusqlite::{Connection, Transaction};
@@ -139,6 +140,13 @@ const SCHEMA: &[Migration] = &[
         before: None,
         after: Some(|db, _| crate::network::validate(db)),
         validate: Some(crate::network::validate),
+    },
+    Migration {
+        schema_version: 12,
+        scripts: &[include_str!("../../../migrations/032_session_exits.sql")],
+        before: None,
+        after: Some(|db, _| exits::validate(db)),
+        validate: Some(exits::validate),
     },
 ];
 

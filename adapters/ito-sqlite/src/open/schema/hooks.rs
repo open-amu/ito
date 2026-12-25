@@ -98,19 +98,28 @@ pub(super) fn verify_v5_stops(db: &Connection) -> Result<()> {
     verify_drain_proofs(db)
 }
 
-/// A sealed list with all members drained must have retired its binding in
-/// the same transaction. An empty or partial list cannot prove retirement.
+/// A stop is drained exactly when its entire sealed inventory is closed.
+/// An exit can retire a writer early but cannot change that equivalence.
 fn verify_drain_proofs(db: &Connection) -> Result<()> {
-    if db
-        .prepare(
-            "SELECT 1 FROM control_actions a JOIN bindings b USING(execution_id,binding_id)
-             WHERE a.child_count IS NOT NULL AND (
-                (a.state='drained')!= (b.active=0)
-                OR (a.state='drained')!= (a.child_count=(
-                    SELECT count(*) FROM control_children c
-                    WHERE c.control_id=a.control_id AND stopped=1 AND closed=1 AND detached=1)))",
-        )?
-        .exists([])?
+    let version: i32 = db.query_row("PRAGMA user_version", [], |row| row.get(0))?;
+    let retirement = if version >= 12 {
+        "SELECT 1 FROM control_actions a JOIN bindings b USING(execution_id,binding_id)
+         LEFT JOIN session_exits e USING(execution_id,binding_id)
+         WHERE a.child_count IS NOT NULL AND
+               (a.state='drained')!=(b.active=0 AND e.purpose IS NOT 'release')"
+    } else {
+        "SELECT 1 FROM control_actions a JOIN bindings b USING(execution_id,binding_id)
+         WHERE a.child_count IS NOT NULL AND (a.state='drained')!=(b.active=0)"
+    };
+    if db.prepare(retirement)?.exists([])?
+        || db
+            .prepare(
+                "SELECT 1 FROM control_actions a WHERE a.child_count IS NOT NULL
+                   AND (a.state='drained')!=(a.child_count=(
+                       SELECT count(*) FROM control_children c
+                       WHERE c.control_id=a.control_id AND stopped=1 AND closed=1 AND detached=1))",
+            )?
+            .exists([])?
     {
         return Err(StoreError::Corrupt);
     }
