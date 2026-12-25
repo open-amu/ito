@@ -11,13 +11,12 @@ use ito_ports::{
     store::{ProfileId, StoreFailure},
 };
 use ito_volume_sys::VolumeId;
-use rustix::fs::Dir;
 
 use crate::{
     Result,
     object::Object,
     os::{
-        OpenMode, append_inode, create_file, entry_exists, failure, identity, open_file,
+        OpenMode, append_inode, check_empty, create_file, entry_exists, identity, open_file,
         sync_directory, sync_file,
     },
     stamp,
@@ -29,11 +28,7 @@ pub(super) fn register(root: &File, profile: ProfileId) -> Result<()> {
     if entry_exists(root, MARKER)? {
         return Ok(());
     }
-    for entry in Dir::read_from(root).map_err(failure)? {
-        if !matches!(entry.map_err(failure)?.file_name().to_bytes(), b"." | b"..") {
-            return Err(StoreFailure::Unauthorized);
-        }
-    }
+    check_empty(root)?;
     // A volume that cannot be identified must remain eligible for a later
     // registration after the platform issue is resolved.
     let volume = volume_id(root)?;

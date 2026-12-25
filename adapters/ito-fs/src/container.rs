@@ -15,7 +15,7 @@ use crate::{
     object::Object,
     os::{
         OpenMode, check_identity, check_private, create_file, directory, entry_exists, identity,
-        lock_error, open_file, sync_directory, sync_file,
+        open_file, sync_directory, sync_file,
     },
     root::Anchor,
     stamp::{self, Stamp},
@@ -74,7 +74,7 @@ impl Container {
         let stamp = Stamp::container(manifest.root, &name);
         stamp.verify(&directory)?;
         match access {
-            Access::Write => directory.try_lock().map_err(lock_error)?,
+            Access::Write => guard.lock_writer(&directory)?,
             Access::Read => {}
         }
         Ok(Self {

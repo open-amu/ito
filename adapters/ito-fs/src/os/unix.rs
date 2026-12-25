@@ -10,7 +10,10 @@ use rustix::{
     process::geteuid,
 };
 
-use super::OpenMode;
+mod lineage;
+pub(crate) use lineage::{Lineage, check_empty, open_lineage, registration, verified_root};
+
+use super::{LeaseMode, OpenMode};
 use crate::{Result, object::Object};
 
 #[cfg(test)]
@@ -158,7 +161,25 @@ pub(crate) fn sync_file(file: &File) -> Result<()> {
     file.sync_all().map_err(|_| StoreFailure::Unavailable)
 }
 
-pub(crate) fn lock_error(error: std::fs::TryLockError) -> StoreFailure {
+pub(crate) fn lock_lease(lease: &File, mode: LeaseMode) -> Result<()> {
+    match mode {
+        LeaseMode::Shared => lease.try_lock_shared(),
+        LeaseMode::Exclusive => lease.try_lock(),
+    }
+    .map_err(lock_error)
+}
+
+// Unix grants writer exclusion on the pinned directory. The group lease
+// independently holds off drain for both readers and writers.
+pub(crate) fn lock_writer(directory: &File, _lease: &File) -> Result<()> {
+    directory.try_lock().map_err(lock_error)
+}
+
+pub(crate) fn lock_member(file: &File) -> Result<()> {
+    file.try_lock_shared().map_err(lock_error)
+}
+
+fn lock_error(error: std::fs::TryLockError) -> StoreFailure {
     match error {
         std::fs::TryLockError::WouldBlock => StoreFailure::Busy,
         std::fs::TryLockError::Error(_) => StoreFailure::Unavailable,

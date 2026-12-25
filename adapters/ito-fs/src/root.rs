@@ -1,7 +1,6 @@
 //! Host registration is exclusive. Child leases keep the root and its
 //! ancestors pinned without delaying a same-profile host restart.
 
-mod lineage;
 mod owner;
 
 use std::{fs::File, path::Path, sync::Arc};
@@ -16,10 +15,9 @@ use crate::{
     container::Container,
     manifest,
     object::Object,
-    os::{check_identity, check_private, identity},
+    os::{self, Lineage, check_identity, check_private, identity},
     stamp,
 };
-use lineage::Lineage;
 
 /// The host owns one private directory and at most 128 ancestors. Close
 /// or drop releases the host lock. Child leases keep their own pins.
@@ -38,9 +36,9 @@ impl Root {
     /// after the other host closes. Leave unexpected or partial seals intact
     /// for inspection. Closing preserves the original profile's ownership.
     pub fn register(path: &Path, profile: ProfileId) -> Result<Self> {
-        let lineage = Lineage::open(path)?;
-        let registration = lineage.registration()?;
-        let root = lineage.verified_root()?;
+        let lineage = os::open_lineage(path, owner::MARKER)?;
+        let registration = os::registration(&lineage)?;
+        let root = os::verified_root(&lineage)?;
         check_private(root, identity(root)?.device())?;
         stamp::check_support(root)?;
         owner::register(root, profile)?;
@@ -68,11 +66,11 @@ pub(super) struct Anchor {
 
 impl Anchor {
     pub(super) fn attach(path: &Path, profile: ProfileId) -> Result<Arc<Self>> {
-        Self::open(Lineage::open(path)?, profile)
+        Self::open(os::open_lineage(path, owner::MARKER)?, profile)
     }
 
     fn open(lineage: Lineage, profile: ProfileId) -> Result<Arc<Self>> {
-        let root = lineage.verified_root()?;
+        let root = os::verified_root(&lineage)?;
         let object = identity(root)?;
         check_private(root, object.device())?;
         let token = stamp::root_token(root)?;
@@ -92,7 +90,7 @@ impl Anchor {
     }
 
     pub(super) fn verified_root(&self) -> Result<&File> {
-        let root = self.lineage.verified_root()?;
+        let root = os::verified_root(&self.lineage)?;
         check_private(root, self.root.device())?;
         let seal = owner::verify(root, self.root, self.profile, self.token)?;
         check_identity(&seal, self.sealed)?;

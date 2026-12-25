@@ -15,8 +15,8 @@ use crate::{
     manifest::validate,
     object::Object,
     os::{
-        OpenMode, append_inode, check_identity, create_file, identity, lock_error, open_file,
-        sync_directory, sync_file,
+        LeaseMode, OpenMode, append_inode, check_identity, create_file, identity, lock_lease,
+        lock_writer, open_file, sync_directory, sync_file,
     },
     root::Anchor,
     stamp::Stamp,
@@ -50,35 +50,25 @@ pub(super) fn create(root: &File, manifest: &Manifest) -> Result<()> {
 }
 
 pub(super) struct Guard {
-    // Held only for its lock. Its identity is read once.
-    _lock: File,
+    lock: File,
     object: Object,
     name: String,
     anchor: Arc<Anchor>,
 }
 
-enum Mode {
-    Shared,
-    Exclusive,
-}
-
 impl Guard {
     pub(super) fn share(anchor: Arc<Anchor>, manifest: &Manifest) -> Result<Self> {
-        Self::acquire(anchor, manifest, Mode::Shared)
+        Self::acquire(anchor, manifest, LeaseMode::Shared)
     }
 
-    fn acquire(anchor: Arc<Anchor>, manifest: &Manifest, mode: Mode) -> Result<Self> {
+    fn acquire(anchor: Arc<Anchor>, manifest: &Manifest, mode: LeaseMode) -> Result<Self> {
         validate(manifest)?;
         if anchor.token() != manifest.root {
             return Err(StoreFailure::Unauthorized);
         }
         let name = name(&manifest.name());
         let mut lock = open_file(anchor.verified_root()?, &name, OpenMode::Read)?;
-        match mode {
-            Mode::Shared => lock.try_lock_shared(),
-            Mode::Exclusive => lock.try_lock(),
-        }
-        .map_err(lock_error)?;
+        lock_lease(&lock, mode)?;
         let expected = record(&lock, manifest)?;
         let mut actual = vec![0; expected.len()];
         lock.read_exact(&mut actual)
@@ -94,12 +84,16 @@ impl Guard {
         }
         let guard = Self {
             object: identity(&lock)?,
-            _lock: lock,
+            lock,
             name,
             anchor,
         };
         guard.check()?;
         Ok(guard)
+    }
+
+    pub(super) fn lock_writer(&self, directory: &File) -> Result<()> {
+        lock_writer(directory, &self.lock)
     }
 
     pub(super) fn check(&self) -> Result<&File> {
@@ -151,7 +145,7 @@ pub struct Drain {
 impl Drain {
     pub(super) fn open(anchor: Arc<Anchor>, manifest: &Manifest) -> Result<Self> {
         Ok(Self {
-            _guard: Guard::acquire(anchor, manifest, Mode::Exclusive)?,
+            _guard: Guard::acquire(anchor, manifest, LeaseMode::Exclusive)?,
         })
     }
 

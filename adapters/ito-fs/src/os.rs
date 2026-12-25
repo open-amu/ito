@@ -10,3 +10,8 @@ pub(crate) enum OpenMode {
     Append,
     Positioned,
 }
+
+pub(crate) enum LeaseMode {
+    Shared,
+    Exclusive,
+}

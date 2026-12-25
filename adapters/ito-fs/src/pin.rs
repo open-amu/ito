@@ -17,7 +17,7 @@ use crate::{
     Result,
     container::{Access, Container, Member},
     object::Object,
-    os::{check_identity, identity, lock_error, verified_length},
+    os::{check_identity, identity, lock_member, verified_length},
 };
 
 const AUDIT_BYTES: usize = 4 * 1024 * 1024;
@@ -53,7 +53,7 @@ impl<K: Copy + Into<Member>> Pin<K> {
         access: Access,
     ) -> Result<Self> {
         let file = container.lookup(member.into(), artifact, access)?;
-        file.try_lock_shared().map_err(lock_error)?;
+        lock_member(&file)?;
         Ok(Self {
             object: identity(&file)?,
             file,
