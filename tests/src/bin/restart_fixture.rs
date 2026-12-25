@@ -59,7 +59,11 @@ fn main() {
     if role == "stop-pages" {
         return stop_pages::run(&path);
     }
-    if role == "engine" || role == "managed-engine" || role == "boundary-engine" {
+    if role == "engine"
+        || role == "managed-engine"
+        || role == "boundary-engine"
+        || role == "historical-engine"
+    {
         engine::run(&path, &role);
     } else {
         assert_eq!(role, "writer");
