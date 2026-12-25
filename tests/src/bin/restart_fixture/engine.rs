@@ -114,7 +114,23 @@ pub(super) fn run(path: &Path, role: &std::ffi::OsStr) {
     // The controller waits for the writer before issuing a conflicting command.
     // EOF on the dedicated parent pipe follows the host shutdown path.
     for line in lines {
-        assert_eq!(line.expect("remove command"), "remove");
+        let command = line.expect("command");
+        if command == "reserve" {
+            use ito_ports::acceptance::{AcceptanceStore, Admission};
+            assert!(!managed);
+            let Admission::Create {
+                task, execution, ..
+            } = host
+                .store
+                .prepare(client.create(12, 21, 31))
+                .expect("reserve")
+            else {
+                panic!("expected an unused identity pair")
+            };
+            send(&format!("reserved {} {}", task.get(), execution.get()));
+            continue;
+        }
+        assert_eq!(command, "remove");
         let remove = client.remove(11, first.task, first.control_version);
         let last = host.service.submit(remove).expect("remove during dispatch");
         send(&format!("removed {}", last.sequence));

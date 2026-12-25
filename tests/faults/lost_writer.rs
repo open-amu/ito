@@ -9,6 +9,8 @@ mod motion;
 mod peer;
 #[path = "lost_writer/reconnect.rs"]
 mod reconnect;
+#[path = "lost_writer/refusal.rs"]
+mod refusal;
 
 use super::*;
 use ito_contracts::{fake, managed};
