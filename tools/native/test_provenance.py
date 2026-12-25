@@ -1,9 +1,11 @@
 """Check the bridge object lineage without a compiler, submodules or archive tools."""
 
 import shlex
+import struct
 import tempfile
 import unittest
 from pathlib import Path
+from unittest.mock import patch
 
 from provenance import audit, bridge_bundle, check_members
 from sources import BRIDGE, ROOT
@@ -118,3 +120,117 @@ class ArchiveTests(unittest.TestCase):
         self.pack(self.bundle, [copy, self.upstream])
         with self.assertRaises(ValueError):
             audit(self.build, self.commands, [self.cargo])
+
+    def pack_coff(self, archive, objects):
+        # Both linker members and the NUL-terminated long-name table are present.
+        data = self.member(b"/", b"first") + self.member(b"/", b"second")
+        strings = bytearray()
+        entries = []
+        for name, payload in objects:
+            entries.append(self.member(f"/{len(strings)}".encode(), payload))
+            strings += name.encode() + b"\0"
+        data += self.member(b"//", strings) + b"".join(entries)
+        archive.write_bytes(b"!<arch>\n" + data)
+        return [name for name, _ in objects]
+
+    @staticmethod
+    def coff_object(section, payload, unit=None):
+        strings = b""
+        if len(section) > 8:
+            strings = section + b"\0"
+            section = b"/4"
+        symbols = struct.pack("<8sIhHBB", b"@feat.00", 0, -1, 0, 3, 0)
+        if unit:
+            symbols += struct.pack("<8sIhHBB36s", b".file", 0, -2, 0, 103, 2, unit)
+        header = struct.pack("<HHIIIHH", 0x8664, 1, 0, 60 + len(payload), len(symbols) // 18, 0, 0)
+        flags = 0x60300020 if section == b".text" else 0x100800
+        section = struct.pack("<8sIIIIIIHHI", section, 0, 0, len(payload), 60, 0, 0, 0, 0, flags)
+        return header + section + payload + symbols + struct.pack("<I", len(strings) + 4) + strings
+
+    def rust_members(self, incremental=False):
+        self.bundle = self.build / "libito_lt_sys-0123456789abcdef.rlib"
+        metadata = self.bundle.with_suffix(".rmeta")
+        self.cargo["filenames"] = [str(self.bundle), str(metadata)]
+        metadata.write_bytes(b"rust\0\0\0\n" + bytes(8) + b"test metadata")
+        unit = "1ehk8iv6u58e9we7fqt6z7biq" if incremental else "ito_lt_sys.e1cf549e911cf16f-cgu.0"
+        suffix = ".1455h31" if incremental else ""
+        name = f"{self.bundle.stem[3:]}.{unit}{suffix}.rcgu.o"
+        link = bytes([1, len(name)]) + name.encode() + b"\xc1\x08" + bytes(8) + b"rust-end-file"
+        return [("lib.rmeta", self.coff_object(b".rmeta", metadata.read_bytes())),
+                ("lib.rmeta-link", self.coff_object(b".rmeta-link", link)),
+                (name, self.coff_object(b".text", b"rust", unit.encode()))]
+
+    def test_windows_rlib_accepts_only_this_builds_metadata_and_rust_units(self):
+        abi = self.build / "abi.cpp.obj"
+        abi.write_bytes(self.coff_object(b".text", b"native"))
+
+        def inspect(rust):
+            listing = self.pack_coff(self.bundle, [*rust, (abi.name, abi.read_bytes())])
+            with patch("coff.inspect", return_value="\n".join(listing)):
+                check_members(self.bundle, [abi], windows_root=self.build)
+
+        inspect(self.rust_members(incremental=True))
+        rust = self.rust_members()
+        inspect(rust)
+        for name in ("lib.rmeta", "lib.rmeta-link", "ito_lt_sys-foreign.rcgu.o", rust[2][0]):
+            with self.subTest(extra=name), self.assertRaises(ValueError):
+                inspect([*rust, (name, abi.read_bytes())])
+        for i, (name, _) in enumerate(rust):
+            with self.subTest(replaced=name), self.assertRaises(ValueError):
+                inspect([*rust[:i], (name, abi.read_bytes()), *rust[i + 1:]])
+            with self.subTest(missing=name), self.assertRaises(ValueError):
+                inspect([*rust[:i], *rust[i + 1:]])
+        for i, (name, data) in enumerate(rust):
+            with self.subTest(mismatched=name), self.assertRaises(ValueError):
+                altered = data.replace(b"test metadata", b"old  metadata").replace(b"cgu.0", b"cgu.1")
+                inspect([*rust[:i], (name, altered), *rust[i + 1:]])
+
+    def test_coff_members_keep_their_full_names_and_bytes_across_lib_and_rlib(self):
+        ms = [self.build / "lib" / name for name in ("torrent-rasterbar.lib", "ito_lt.lib")]
+        names = [r"vendor\src\session.cpp.obj", r"cpp\session.cpp.obj"]
+        payload = [b"\x64\x86\x01" + bytes(17) + data for data in (b"upstream", b"bridge")]
+        listings = {}
+        rust = self.rust_members()
+
+        def pack(archive, indices):
+            entries = rust.copy() if archive == self.bundle else []
+            entries.extend((names[index], payload[index]) for index in indices)
+            listings[archive] = self.pack_coff(archive, entries)
+
+        for i, archive in enumerate(ms):
+            obj = self.build / names[i].replace("\\", "/")
+            obj.parent.mkdir(exist_ok=True, parents=True)
+            obj.write_bytes(payload[i])
+            entry = self.commands[i]
+            source = entry["file"].replace("/", "\\")
+            entry["command"] = f'cl.exe /Fo"{names[i]}" /c "{source}"'
+            pack(archive, [i])
+        pack(self.bundle, [0, 1])
+
+        def report(tool, option, archive):
+            self.assertEqual((tool, option), ("lib.exe", "/list"))
+            return "\n".join(reversed(listings[archive]))
+
+        with patch("coff.inspect", side_effect=report):
+            audit(self.build, self.commands, [self.cargo], windows=True)
+            listings[self.bundle].append(names[1])
+            with self.assertRaisesRegex(ValueError, "librarian"):
+                audit(self.build, self.commands, [self.cargo], windows=True)
+            pack(self.bundle, [1, 1])
+            with self.assertRaisesRegex(ValueError, "duplicate native objects"):
+                audit(self.build, self.commands, [self.cargo], windows=True)
+            pack(self.bundle, [0, 1])
+            self.bundle.write_bytes(self.bundle.read_bytes().replace(b"bridge", b"second"))
+            with self.assertRaisesRegex(ValueError, "wrong object"):
+                audit(self.build, self.commands, [self.cargo], windows=True)
+
+    def test_x64_bigobj_is_accepted_but_a_dll_import_record_or_x86_is_rejected(self):
+        from coff import check_object
+
+        big = (b"\0\0\xff\xff\x02\0\x64\x86" + bytes(4)
+               + bytes.fromhex("c7a1bad1eebaa94baf20faf66aa4dcb8") + bytes(28))
+        check_object(big)
+        for value in (big[:12], b"\x4c\x01" + bytes(48),
+                      b"\0\0\xff\xff\0\0\x64\x86" + bytes(48), big[:12] + bytes(44)):
+            with self.subTest(header=value[:12]), self.assertRaises(ValueError):
+                check_object(value)

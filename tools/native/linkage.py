@@ -9,6 +9,8 @@ import sys
 from pathlib import Path
 from typing import Optional
 
+import coff
+import pe
 
 MACOS = {
     "/usr/lib/libSystem.B.dylib",
@@ -88,22 +90,14 @@ def check_session_plugins(imports: str) -> None:
         raise ValueError("session parameters must specify the plugin list")
 
 
-def check_linkage(platform: str, libraries: str, symbols: str,
-                  sanitizer: Optional[str] = None, *, peer: bool = False,
-                  managed: bool = False, managed_peer: bool = False,
-                  benchmark: bool = False, disk: bool = False, discovery: bool = False,
-                  offline_benchmark: bool = False) -> set[str]:
-    """Return the verified direct dependencies, or fail on a mismatched build."""
-    if offline_benchmark and any((peer, managed, managed_peer, benchmark, disk, discovery)):
-        raise ValueError("ambiguous offline benchmark role")
-    functions = definitions(symbols)
+def unix_libraries(platform: str, libraries: str, functions: Counter,
+                   sanitizer: Optional[str], managed: bool) -> set[str]:
     if platform == "darwin":
         dependencies = macos_libraries(libraries)
         permitted = MACOS
         if managed:
             # Only the macOS host contracts exercise an isolated test keychain.
             permitted = permitted | {"/System/Library/Frameworks/Security.framework/Versions/A/Security"}
-        bridge = "_ito_lt_abi_version"
     elif platform == "linux":
         needed = linux_libraries(libraries)
         dependencies = set(needed)
@@ -111,7 +105,6 @@ def check_linkage(platform: str, libraries: str, symbols: str,
         interpreters = re.findall(r"\[Requesting program interpreter: ([^\]]+)\]", libraries)
         if len(interpreters) == 1 and interpreters[0] in SYSTEM_INTERPRETERS:
             permitted = permitted | {Path(interpreters[0]).name}
-        bridge = "ito_lt_abi_version"
     else:
         raise ValueError("unsupported native target")
 
@@ -131,9 +124,32 @@ def check_linkage(platform: str, libraries: str, symbols: str,
     if unexpected:
         names = sorted(Path(name).name for name in unexpected)
         raise ValueError("unexpected native dependencies: " + ", ".join(names))
+    return dependencies
 
-    session = any(name.startswith("libtorrent::session::session(") for name in functions)
+
+def check_linkage(platform: str, libraries: str, symbols: str,
+                  sanitizer: Optional[str] = None, *, peer: bool = False,
+                  managed: bool = False, managed_peer: bool = False,
+                  benchmark: bool = False, disk: bool = False, discovery: bool = False,
+                  offline_benchmark: bool = False, image: Optional[pe.Image] = None,
+                  bridge_bundle: Optional[Path] = None) -> set[str]:
+    """Return the verified direct dependencies, or fail on a mismatched build."""
+    if offline_benchmark and any((peer, managed, managed_peer, benchmark, disk, discovery)):
+        raise ValueError("ambiguous offline benchmark role")
+    if platform == "win32":
+        if image is None or (bridge_bundle and peer):
+            raise ValueError("missing PE evidence or inconsistent archive role")
+        dependencies = pe.libraries(libraries, sanitizer, managed=managed or managed_peer)
+        functions = pe.definitions(symbols, image, bridge_bundle)
+        if peer and any(name.startswith("ito_lt_") for name in functions):
+            raise ValueError("expected an independent static libtorrent session")
+    else:
+        functions = definitions(symbols)
+        dependencies = unix_libraries(platform, libraries, functions, sanitizer, managed)
+
     prefix = "_" if platform == "darwin" else ""
+    session = any(name.startswith("libtorrent::session::session(") for name in functions)
+    bridge = prefix + "ito_lt_abi_version"
     api = {prefix + "ito_lt_session_" + method for method in ("open", "close", "post_stats", "poll")}
     if peer:
         if bridge in functions or api.intersection(functions) or not session:
@@ -194,6 +210,7 @@ def main() -> None:
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("binary", type=Path)
     parser.add_argument("--sanitizer", choices=SANITIZERS)
+    parser.add_argument("--bridge-bundle", type=Path)
     role = parser.add_mutually_exclusive_group()
     role.add_argument("--peer", action="store_true")
     role.add_argument("--managed", action="store_true")
@@ -203,13 +220,24 @@ def main() -> None:
     role.add_argument("--offline-benchmark", action="store_true")
     args = parser.parse_args()
     binary = str(args.binary.resolve(strict=True))
-    if sys.platform == "darwin":
+    image = None
+    if sys.platform == "win32":
+        if args.bridge_bundle and (not args.bridge_bundle.is_file()
+                                   or not re.fullmatch("libito_lt_sys-[0-9a-f]+[.]rlib",
+                                                       args.bridge_bundle.name)):
+            raise ValueError("unexpected MSVC bridge archive")
+        libraries = coff.inspect("dumpbin.exe", "/imports", Path(binary))
+        image, symbols = pe.link_map(Path(binary))
+    elif sys.platform == "darwin":
         libraries = inspect("otool", "-L", binary)
     elif sys.platform == "linux":
         libraries = inspect("readelf", "--wide", "--program-headers", "--dynamic", binary)
     else:
         raise ValueError("unsupported native target")
-    symbols = inspect("nm", "-C", binary)
+    if sys.platform != "win32":
+        if args.bridge_bundle:
+            raise ValueError("unexpected MSVC bundle")
+        symbols = inspect("nm", "-C", binary)
     if sys.platform == "linux":
         import v2_leaf
         required = args.managed or args.managed_peer or args.disk or args.benchmark or args.binary.name == "probe_client"
@@ -217,7 +245,8 @@ def main() -> None:
     dependencies = check_linkage(sys.platform, libraries, symbols,
                                  args.sanitizer, peer=args.peer, managed=args.managed,
                                  managed_peer=args.managed_peer, benchmark=args.benchmark,
-                                 offline_benchmark=args.offline_benchmark, disk=args.disk)
+                                 offline_benchmark=args.offline_benchmark, disk=args.disk,
+                                 image=image, bridge_bundle=args.bridge_bundle)
     print(f"PASS: {args.binary.name} static symbols with " + ", ".join(sorted(dependencies)))
 
 

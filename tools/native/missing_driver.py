@@ -21,7 +21,8 @@ def fixture(messages: list[dict], profile: Path) -> Path:
     require(not any(item["target"]["name"] in {"ito_lt_sys", "ito_libtorrent"}
                     for item in products), "native dependency in driver-free host")
     executable = Path(binaries[0]["executable"]).resolve(strict=True)
-    require(executable == profile.resolve(strict=True) / "restart_fixture",
+    name = "restart_fixture.exe" if os.name == "nt" else "restart_fixture"
+    require(executable == profile.resolve(strict=True) / name,
             "restart host outside the requested profile")
     return executable
 
@@ -40,7 +41,7 @@ def driver_free_host(host: str, release: bool):
     binary = fixture([json.loads(line) for line in report.splitlines()], profile)
     # Test data may be on a noexec mount. Keep executables in the build tree.
     with tempfile.TemporaryDirectory(dir=output) as workspace:
-        local = shutil.copy2(binary, Path(workspace) / "restart_fixture")
+        local = shutil.copy2(binary, Path(workspace) / binary.name)
         old = os.environ.get("ITO_WITHOUT_DRIVER")
         os.environ["ITO_WITHOUT_DRIVER"] = str(local)
         try:

@@ -17,7 +17,7 @@ class MissingDriverTests(unittest.TestCase):
         self.root = Path(workspace.name).resolve()
         self.profile = self.root / "host/debug"
         self.profile.mkdir(parents=True)
-        self.binary = self.profile / "restart_fixture"
+        self.binary = self.profile / ("restart_fixture.exe" if os.name == "nt" else "restart_fixture")
         self.binary.write_bytes(b"no driver")
         self.message = {
             "reason": "compiler-artifact", "target": {"name": "restart_fixture", "kind": ["bin"]},

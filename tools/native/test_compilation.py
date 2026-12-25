@@ -1,11 +1,14 @@
 """A sanitizer runtime in the binary alone cannot prove the library was instrumented."""
 
+import json
 import shlex
 import tempfile
 import unittest
 from pathlib import Path
+from unittest.mock import patch
 
-from compilation import check_flags, public_abi
+from compilation import audit, check_flags, public_abi
+from sources import BRIDGE
 
 BOOST = Path("/tmp/include path").resolve()
 FLAGS = (
@@ -105,6 +108,120 @@ class CompileTests(unittest.TestCase):
                                 valid + f" -fno-sanitize={kind}"):
                     with self.assertRaises(ValueError):
                         check_flags(altered, BOOST, kind, cpp=cpp)
+
+
+class MsvcTests(unittest.TestCase):
+    def setUp(self):
+        scratch = tempfile.TemporaryDirectory()
+        self.addCleanup(scratch.cleanup)
+        self.directory = Path(scratch.name).resolve()
+        self.boost = self.directory / "boost pin"
+        self.headers = self.directory / "vendor/include"
+        self.overlay = self.directory / "generated"
+        self.flags = (
+            r'"C:\Program Files\MSVC\cl.exe" /nologo /TP -D_WIN32_WINNT=0x0A00 '
+            r'/D WINVER=0x0A00 /DNOMINMAX -DBOOST_ALL_NO_LIB /DTORRENT_NO_DEPRECATE '
+            r'-DTORRENT_DISABLE_MUTABLE_TORRENTS /DTORRENT_USE_I2P=0 /I generated '
+            r'/Ivendor\include /external:I"boost pin" /external:W0 '
+            r'/EHsc /O2 /DNDEBUG -std:c++17 -MD /Z7 /W4 /WX /utf-8 /bigobj '
+            r'/permissive- /Zc:__cplusplus /EHsc /Fo"objects dir\abi.cpp.obj" /c "cpp\abi.cpp"'
+        )
+
+    def check(self, flags, sanitizer="", *, owned=True, cpp=True):
+        check_flags(flags, self.boost, sanitizer, cpp=cpp, owned=owned, windows_dir=self.directory)
+
+    def abi(self, flags):
+        return public_abi(flags, self.headers, self.overlay, windows_dir=self.directory)
+
+    def test_cl_paths_and_definitions_work_with_either_prefix_and_quoted_arguments(self):
+        self.check(self.flags)
+        upstream = self.flags.replace("/WX", "/wd4251") + (
+            " /DTORRENT_BUILDING_LIBRARY -DBOOST_EXCEPTION_DISABLE -DBOOST_ASIO_HAS_STD_CHRONO")
+        self.check(upstream, owned=False)
+        self.assertEqual(self.abi(upstream), self.abi(self.flags))
+        self.check(self.flags.replace('/external:I"boost pin"', '-I "boost pin"'))
+        self.check(self.flags.replace('-MD', '/MD').replace('/I generated', '-Igenerated'))
+        c = self.flags.replace('/TP', '/TC').replace('/EHsc', '').replace('/permissive- /Zc:__cplusplus', '')
+        self.check(c, cpp=False)
+
+    def test_c_and_cpp_modes_cannot_be_reversed_by_compiler_options(self):
+        for cpp, option in [(True, "/TC"), (False, "/TP")]:
+            with self.subTest(cpp=cpp), self.assertRaisesRegex(ValueError, "language"):
+                self.check(self.flags.replace("/TP", option), cpp=cpp)
+
+    def test_private_upstream_definitions_are_refused_on_ito_code(self):
+        for name in ("TORRENT_BUILDING_LIBRARY", "BOOST_EXCEPTION_DISABLE", "BOOST_ASIO_HAS_STD_CHRONO"):
+            with self.subTest(name=name), self.assertRaisesRegex(ValueError, "private"):
+                self.check(self.flags + f" /D{name}")
+
+    @patch("compilation.sys.platform", "win32")
+    def test_every_cpp_suffix_requires_the_same_dht_configuration(self):
+        bridge = self.directory / BRIDGE
+        headers = bridge / "vendor/libtorrent/include"
+        headers.mkdir(parents=True)
+        with patch("compilation.ROOT", self.directory), patch(
+            "compilation.handshake_source.verify_overlay", return_value=self.overlay
+        ):
+            for suffix in (".cc", ".cxx", ".CPP"):
+                name = "example" + suffix
+                command = self.flags.replace(r"vendor\include", f'"{headers}"').replace("abi.cpp", name)
+                entry = {"directory": str(self.directory), "file": str(bridge / "cpp" / name),
+                         "command": command + " /DTORRENT_DISABLE_DHT"}
+                (self.directory / "compile_commands.json").write_text(json.dumps([entry]), encoding="utf-8")
+                with self.subTest(suffix=suffix), self.assertRaisesRegex(ValueError, "DHT"):
+                    audit(self.directory, "", [])
+
+    def test_msvc_macro_or_header_overrides_cannot_change_one_consumers_interface(self):
+        self.assertNotEqual(self.abi(self.flags), self.abi(self.flags + " /DWIN32_LEAN_AND_MEAN"))
+        for invalid in (" /DTORRENT_ABI_VERSION=2", " /UWINVER", " /DWINVER=0x0601",
+                        " /Igenerated", " /FIforced.h", ' @"some options"'):
+            with self.subTest(invalid=invalid), self.assertRaises(ValueError):
+                self.abi(self.flags + invalid)
+
+    def test_overriding_sdk_runtime_instrumentation_or_ito_warnings_fails(self):
+        for item in (" /WX-", " /w", " /wd4996", " /W3", " /permissive", " /Zc:__cplusplus-",
+                     " /EHs-c-", " /std:c++20", " /D_DEBUG", " /D_ITERATOR_DEBUG_LEVEL=2",
+                     " /MT", " -MDd", " /GL", " /Zi", " /D NOMINMAX=0", " /U NOMINMAX",
+                     " /DTORRENT_DISABLE_DHT=0", " /DTORRENT_USE_OPENSSL", " /fsanitize=address"):
+            with self.subTest(item=item), self.assertRaises(ValueError):
+                self.check(self.flags + item)
+        for item in ("-MD", "/Z7", "/W4", "/WX", "/utf-8", "/bigobj", "/permissive-",
+                     "/Zc:__cplusplus", "/DNOMINMAX", "-D_WIN32_WINNT=0x0A00", "/EHsc",
+                     "/D WINVER=0x0A00", '/external:I"boost pin"'):
+            with self.subTest(item=item), self.assertRaises(ValueError):
+                self.check(self.flags.replace(item, ""))
+        with self.assertRaisesRegex(ValueError, "scoped"):
+            self.check(self.flags, owned=False)
+        sanitized = self.flags + " /fsanitize=address " + ASSERTIONS
+        self.check(sanitized, "address")
+        for invalid in (self.flags, sanitized.replace(ASSERTIONS, ""), sanitized + " /fsanitize=address"):
+            with self.assertRaises(ValueError):
+                self.check(invalid, "address")
+        with self.assertRaises(ValueError):
+            self.check(sanitized.replace("address", "undefined"), "undefined")
+
+    def test_untrusted_search_roots_cannot_replace_boost_or_libtorrent(self):
+        (self.directory / "other/boost").mkdir(parents=True)
+        (self.directory / "other/libtorrent").mkdir()
+        with self.assertRaisesRegex(ValueError, "Boost"):
+            self.check(self.flags + " /Iother")
+        with self.assertRaisesRegex(ValueError, "headers"):
+            self.abi(self.flags + " -external:Iother")
+
+    def test_only_one_recorded_source_and_one_output_inside_the_build_are_accepted(self):
+        from msvc import output
+
+        source = self.directory / "cpp/abi.cpp"
+        entry = dict(directory=str(self.directory), file=str(source), command=self.flags,
+                     output=r"objects dir\abi.cpp.obj")
+        self.assertEqual(output(entry, source, self.directory), self.directory / entry["output"].replace("\\", "/"))
+        for altered in (self.flags + " /Foother.obj", self.flags.replace("objects dir", ".."),
+                        self.flags.replace("cpp\\abi.cpp", "other.cpp"), self.flags + ' "unterminated',
+                        self.flags.replace("cl.exe", "clang-cl.exe"), self.flags + " second.cpp"):
+            with self.subTest(command=altered), self.assertRaises(ValueError):
+                output(dict(entry, command=altered), source, self.directory)
+        with self.assertRaises(ValueError):
+            output(dict(entry, output="different.obj"), source, self.directory)
 
 
 if __name__ == "__main__":

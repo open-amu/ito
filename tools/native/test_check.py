@@ -1,15 +1,31 @@
 """The audit must inspect this build's output and its precise native feature set."""
 
 import json
+import sys
 import tempfile
 import unittest
 from pathlib import Path
 from unittest.mock import patch
 
-from check import artifacts, check_contracts, contract_artifacts, rust_suites
+from check import artifacts, check_contracts, contract_artifacts, harness_arguments, rust_suites
+
+
+MSVC_LIBS = [
+    "static=ito_lt", "static=torrent-rasterbar", "dylib=bcrypt", "dylib=mswsock",
+    "dylib=ws2_32", "dylib=iphlpapi", "dylib=crypt32", "dylib=advapi32",
+]
 
 
 class ArtifactTests(unittest.TestCase):
+    def test_only_windows_loopback_contracts_run_one_case_at_a_time(self):
+        contracts = ["--test", "libtorrent", "--test", "libtorrent_peer"]
+        with patch("check.sys.platform", "win32"):
+            self.assertEqual(harness_arguments(contracts), ["--", "--test-threads=1"])
+            self.assertEqual(harness_arguments(["-p", "ito-lt-sys"]), [])
+        with patch("check.sys.platform", "linux"):
+            self.assertEqual(harness_arguments(contracts), [])
+
+    @patch("check.sys.platform", "linux")
     def test_native_contracts_must_register_each_distinct_executable_and_run_it(self):
         disk, torrent, transport = [
             {"name": f"managed_{name}_contract",
@@ -24,6 +40,21 @@ class ArtifactTests(unittest.TestCase):
                           [disabled], [dict(transport, command=[])]):
                 listing.return_value = json.dumps({"tests": [disk, torrent, *extra]})
                 with self.subTest(extra=extra), self.assertRaisesRegex(ValueError, "transport"):
+                    check_contracts(self.build)
+
+    @patch("check.sys.platform", "win32")
+    def test_windows_requires_the_udp_protection_test_and_exe_suffix(self):
+        tests = [{"name": f"managed_{name}_contract",
+                  "command": [str(self.build / f"tests/native/ito_lt_{name}.exe")]}
+                 for name in ("disk", "torrent", "transport")]
+        protection = {"name": "windows_ipv6_protection",
+                      "command": [str(self.build / "tests/native/ito_lt_ipv6_protection.exe")]}
+        with patch("check.capture") as listing:
+            listing.return_value = json.dumps({"tests": [*tests, protection]})
+            check_contracts(self.build)
+            for extra in ([], [dict(protection, command=[protection["command"][0][:-4]])]):
+                listing.return_value = json.dumps({"tests": [*tests, *extra]})
+                with self.assertRaisesRegex(ValueError, "windows_ipv6_protection"):
                     check_contracts(self.build)
 
     def setUp(self):
@@ -44,6 +75,46 @@ class ArtifactTests(unittest.TestCase):
             "linked_libs": ["static=ito_lt", "static=torrent-rasterbar", "dylib=c++"],
             "linked_paths": [f"native={self.build}/lib"], "out_dir": str(self.root / "out"),
         }
+        if sys.platform == "win32":
+            self.script["linked_libs"] = MSVC_LIBS
+
+    @patch("check.sys.platform", "win32")
+    def test_the_windows_bridge_rejects_unlisted_and_modified_libraries_even_outside_its_bundle(self):
+        script = dict(self.script, linked_libs=MSVC_LIBS)
+        self.assertEqual(artifacts([self.probe, script]), (self.exe, self.build))
+        for links in (MSVC_LIBS + ["static:-bundle=custom"], MSVC_LIBS + ["static:+whole-archive=ssl"],
+                      MSVC_LIBS + ["dylib=stdc++"], MSVC_LIBS + ["dylib=dbghelp"],
+                      MSVC_LIBS[:-1], MSVC_LIBS + ["dylib=ws2_32"]):
+            with self.subTest(links=links), self.assertRaises(ValueError):
+                artifacts([self.probe, dict(script, linked_libs=links)])
+
+    @patch("check.sys.platform", "win32")
+    def test_unrelated_build_scripts_cannot_restate_a_windows_library_by_case_or_extension(self):
+        script = dict(self.script, linked_libs=MSVC_LIBS)
+        for link in ("static=ITO_LT", "static:+verbatim=Torrent-Rasterbar.lib", "static=other:ito_lt",
+                     r"static:+verbatim=C:\sdk\ITO_LT.lib"):
+            other = dict(self.script, package_id="extra", linked_libs=[link])
+            with self.subTest(link=link), self.assertRaisesRegex(ValueError, "owner"):
+                artifacts([self.probe, script, other])
+
+    @patch("check.sys.platform", "win32")
+    def test_the_asan_bridge_and_contract_must_link_the_same_runtime_and_nonbundled_thunk(self):
+        links = [*MSVC_LIBS[:2], "dylib=clang_rt.asan_dynamic-x86_64", *MSVC_LIBS[2:],
+                 "dylib=dbghelp", "static:-bundle=clang_rt.asan_dynamic_runtime_thunk-x86_64"]
+        script = dict(self.script, linked_libs=links)
+        product = dict(self.probe, package_id="contracts", target={"name": "libtorrent", "kind": ["test"]})
+        bridge = dict(self.probe, target={"name": "ito_lt_sys", "kind": ["lib"]})
+        messages = [self.probe, product, bridge, script]
+        expected = (self.exe, self.build)
+        self.assertEqual(artifacts(messages, sanitizer="address"), expected)
+        self.assertEqual(contract_artifacts(messages, "libtorrent", sanitizer="address"), expected)
+        with self.assertRaises(ValueError):
+            artifacts(messages)
+        for invalid in (MSVC_LIBS, links[:-1], links[:-2] + links[-1:], links[:2] + links[3:],
+                        links + ["static:-bundle=custom"]):
+            with self.subTest(links=invalid), self.assertRaises(ValueError):
+                contract_artifacts([product, bridge, dict(script, linked_libs=invalid)],
+                                   "libtorrent", sanitizer="address")
 
     def test_unrelated_build_scripts_cannot_replace_the_probes_link_directory(self):
         unrelated = dict(self.script, package_id="unrelated", linked_libs=["static=sqlite3"],
