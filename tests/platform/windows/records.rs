@@ -156,3 +156,31 @@ fn replacement_with_copied_or_missing_stream_cannot_authorize_a_reader() {
         Some(StoreFailure::Unauthorized)
     );
 }
+
+#[test]
+fn dropping_only_the_named_stream_revokes_access_to_the_original_payload() {
+    let (temp, root) = ito_contracts::managed_root(profile());
+    let group = root.prepare(&[payload("video")]).expect("prepare");
+    let mut writer = root.write_handle(&group).expect("writer");
+    writer.write_all(0, b"original").expect("write member");
+    writer.close().expect("flush");
+    let path = temp.path().join(group.name()).join("video");
+    let original = id(&path);
+    let mut stamp = path.as_os_str().to_owned();
+    stamp.push(":ito.artifact.v1:$DATA");
+    assert!(fs::metadata(&stamp).expect("stamp").len() > 0);
+    fs::remove_file(&stamp).expect("drop only the named stream");
+    assert_eq!(id(&path), original);
+    assert_eq!(
+        root.reader(&group, 0).err(),
+        Some(StoreFailure::Unauthorized)
+    );
+    assert_eq!(
+        root.write_handle(&group).err(),
+        Some(StoreFailure::Unauthorized)
+    );
+    assert!(!Path::new(&stamp).try_exists().expect("stamp absent"));
+    assert_eq!(fs::read(path).expect("unchanged contents"), b"original");
+    root.close();
+    temp.close().expect("no leaked handles");
+}

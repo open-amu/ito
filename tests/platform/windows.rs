@@ -1,12 +1,22 @@
 //! Verify Windows-specific guarantees alongside the shared root contracts.
 #![cfg(windows)]
 
+#[cfg(feature = "windows-fixtures")]
+#[path = "windows/admin.rs"]
+mod admin;
+#[path = "windows/locks.rs"]
+mod locks;
 #[path = "windows/paths.rs"]
 mod paths;
+#[path = "windows/privacy.rs"]
+mod privacy;
 #[path = "windows/records.rs"]
 mod records;
 #[path = "windows/sqlite.rs"]
 mod sqlite;
+#[cfg(feature = "windows-fixtures")]
+#[path = "windows/volumes.rs"]
+mod volumes;
 
 use std::{fs::File, os::windows::fs::OpenOptionsExt, path::Path};
 

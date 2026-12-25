@@ -11,6 +11,8 @@ autotests = false
 
 [features]
 native = ["dep:ito-libtorrent"]
+# Run through tools/check.py windows-files with verified fixture prerequisites.
+windows-fixtures = []
 
 [dependencies]
 ito-tracker = { path = "../adapters/ito-tracker" }

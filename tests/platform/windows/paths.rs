@@ -103,3 +103,42 @@ fn a_conflicting_share_is_retryable_after_the_external_handle_closes() {
     drop(owner);
     drop(root.reader(&group, 0).expect("share released"));
 }
+
+#[cfg(feature = "windows-fixtures")]
+#[test]
+fn a_case_sensitive_root_still_rejects_ambiguous_targets_before_reservation() {
+    let temp = ito_contracts::ManagedDir::new().expect("private root");
+    let path = temp.path();
+    let enabled = std::process::Command::new("fsutil.exe")
+        .args(["file", "SetCaseSensitiveInfo"])
+        .arg(path)
+        .arg("enable")
+        .output()
+        .expect("enable case sensitivity on the empty fixture");
+    assert!(enabled.status.success(), "case-sensitive NTFS required");
+    assert!(handles::case_sensitive(&pin(path)).expect("root flag"));
+
+    let root = Root::register(path, profile()).expect("sensitive root");
+    assert!(root.case_sensitive());
+    let names = [payload("Video"), payload("video")];
+    assert_eq!(root.check_targets(&names), Err(StoreFailure::InvalidPlan));
+    assert_eq!(root.prepare(&names).err(), Some(StoreFailure::InvalidPlan));
+    assert_eq!(fs::read_dir(path).expect("only the seal").count(), 1);
+
+    let group = root.prepare(&names[..1]).expect("unique name");
+    let container = path.join(group.name());
+    assert!(handles::case_sensitive(&pin(&container)).expect("inherited flag"));
+    assert!(container.join("Video").try_exists().expect("original"));
+    assert!(
+        !container
+            .join("video")
+            .try_exists()
+            .expect("distinct spelling")
+    );
+    root.reader(&group, 0)
+        .expect("exact spelling")
+        .close()
+        .expect("release reader");
+    root.close();
+    temp.close().expect("no leaked handles");
+}

@@ -1,6 +1,9 @@
 //! Exercise actual NT opens. A matching bug in the stamp writer and reader
 //! must not be able to hide a stamp on the wrong object or stream.
 
+#[cfg(feature = "windows-admin")]
+mod short_name;
+
 use std::{
     fs,
     io::{Read, Write},
