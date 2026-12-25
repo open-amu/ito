@@ -1,0 +1,30 @@
+# Native bridge
+
+## Entry
+
+- C ABI: [ito_lt.h](../../native/ito-lt-sys/include/ito_lt.h), [ito_discovery.h](../../native/ito-lt-sys/include/ito_discovery.h), [ito_pex.h](../../native/ito-lt-sys/include/ito_pex.h)
+- Rust side: [lib.rs](../../native/ito-lt-sys/src/lib.rs), raw calls only in [ffi.rs](../../native/ito-lt-sys/src/ffi.rs) and its children
+- Session of one torrent: [torrent/owner.hpp](../../native/ito-lt-sys/cpp/torrent/owner.hpp), exports in [torrent/api.cpp](../../native/ito-lt-sys/cpp/torrent/api.cpp)
+- Managed disk: [disk/disk.hpp](../../native/ito-lt-sys/cpp/disk/disk.hpp), [disk/jobs.hpp](../../native/ito-lt-sys/cpp/disk/jobs.hpp), [disk/exchange.hpp](../../native/ito-lt-sys/cpp/disk/exchange.hpp), [disk/hash_buffers.hpp](../../native/ito-lt-sys/cpp/disk/hash_buffers.hpp)
+- Build: [build.rs](../../native/ito-lt-sys/build.rs), [CMakeLists.txt](../../native/ito-lt-sys/CMakeLists.txt), pinned inputs in [sources.lock](../../native/ito-lt-sys/sources.lock)
+
+libtorrent is a submodule at `native/ito-lt-sys/vendor/libtorrent`, v2.0.16. Never edit it. Two
+build-time patches come from [handshake_source.py](../../tools/native/handshake_source.py) and
+[peer_source.py](../../tools/native/peer_source.py), and the DHT guard from
+[dht_source.py](../../tools/native/dht_source.py). Linux v2 leaf hashing calls back into Rust
+through [leaf.rs](../../native/ito-lt-sys/src/leaf.rs).
+
+## Must not break
+
+- The ABI version (20 today) changes in `ito_lt.h` and [abi.rs](../../native/ito-lt-sys/src/abi.rs) together, with struct sizes checked on both sides. A mismatched build refuses to open.
+- No C++ exception crosses the ABI. No pointer outlives its call.
+- One disk ticket is lent at a time. Cancelling revokes it and joins the worker before buffers die.
+- A piece counts only after it was read back through the managed descriptor and hashed. See [reads-through-own-handles](../decisions/reads-through-own-handles.md).
+- Job credits are checked before the picker writes. Defaults: 1,024 writes, 1,024 hashes, 519 read blocks, 1,024 flushes. Peers are throttled at 64 queued write and hash jobs.
+- `seed_mode` counts unverified pieces as present. Never treat it as possession.
+- One process links exactly one libtorrent. The build audits symbols and flags.
+
+## Tests
+
+- [native/ito-lt-sys/tests/](../../native/ito-lt-sys/tests) for Rust, [tests/native/](../../native/ito-lt-sys/tests/native) for CTest
+- Experiments and measurement programs: [probe/](../../native/ito-lt-sys/probe)

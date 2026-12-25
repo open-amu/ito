@@ -1,0 +1,43 @@
+# Run checks and build the native part
+
+The maintainer usually runs the full checks before opening a PR. Run what your change needs, and
+say what you did not run.
+
+## Smallest useful check
+
+| You changed | Run |
+|---|---|
+| Domain, ports, engine or runtime | `cargo test -p <crate> --locked`, then the matching target in `tests/` |
+| SQLite | `cargo test -p ito-sqlite --locked`, `python3 -B tools/migrations/check_migrations.py` |
+| Contracts or fault tests | `cargo test --manifest-path tests/Cargo.toml --locked --test <target> <filter>` |
+| Driver or bridge | `./tools/check.sh native`, add `--sanitizer address` for memory or lifetime changes |
+| Network policy or sessions | also `./tools/check.sh network wan` (Linux with network namespaces) |
+| Python tools or benchmarks | `python3 -B -m unittest discover -s <directory>` |
+| Only `.agent/` or `docs/` | nothing to compile |
+
+Before a merge everything in `./tools/check.sh` has to pass. It covers style, tool tests,
+migrations, architecture, format, Clippy, tests and docs for both workspaces, but not the
+native driver.
+
+## Native prerequisites
+
+CMake 3.20 or newer, Python 3.9 or newer, a C++17 compiler, and the Rust toolchain from
+[rust-toolchain.toml](../../rust-toolchain.toml). Fetch everything once while online:
+
+```sh
+rustup toolchain install
+cargo fetch --locked
+cargo fetch --locked --manifest-path tests/Cargo.toml
+python3 -B tools/native/fetch.py
+python3 -B tools/native/verify.py
+```
+
+After that the native build works offline. It refuses changed sources, extra libtorrent copies
+and unexpected build flags.
+
+## Common traps
+
+- Sanitizer builds and normal builds use separate directories. Do not mix their artifacts.
+- `cargo build` without the `native` feature compiles the driver crates without libtorrent.
+- `cargo clean` deletes everything under the build directory, including raw measurement data.
+- Two native builds or a build and a benchmark at the same time distort each other's results.

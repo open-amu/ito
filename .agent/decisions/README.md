@@ -1,0 +1,23 @@
+# Decisions
+
+One page per choice or rejected option, so that nobody has to try it twice. Each page says what was
+decided, why, and what would justify opening it again.
+
+| Page | In one line |
+|---|---|
+| [exit-needs-independent-proof](exit-needs-independent-proof.md) | A missing lock, process or driver never proves that a writer is gone |
+| [full-recheck-after-restart](full-recheck-after-restart.md) | Every restart hashes all candidate pieces again |
+| [no-direct-reads](no-direct-reads.md) | Playback data comes from libtorrent's read alert only |
+| [reads-through-own-handles](reads-through-own-handles.md) | All driver I/O goes through file handles that Ito verified |
+| [playback-decision-reuse](playback-decision-reuse.md) | One successful authorization is reused while the store is unchanged |
+| [playback-target](playback-target.md) | The 10% p95 target stays, 16 KiB pieces are only recorded |
+| [no-seed-deadline-shortcut](no-seed-deadline-shortcut.md) | A cheaper read request for complete torrents brought too little |
+| [one-disk-worker](one-disk-worker.md) | One serial disk worker, no extra hash thread |
+| [batched-writeback](batched-writeback.md) | macOS starts writeback early, in batches of 128 MiB span |
+| [hosts-wait](hosts-wait.md) | Hosts wait on a hint instead of calling `pump` in a loop |
+| [throughput-claims](throughput-claims.md) | No public throughput claim before the judged comparison |
+| [platform-tls-and-proxy](platform-tls-and-proxy.md) | Trackers run in Rust with system certificates, libtorrent has no TLS |
+| [volume-levels](volume-levels.md) | Volumes are classified by probing, weaker guarantees are reported |
+| [windows-scope](windows-scope.md) | Windows 11 x64 first, equal guarantees, no platform trait |
+
+Template: a title, then **Decision**, **Why**, **Rejected**, **Open again when**. At most 40 lines.

@@ -1,0 +1,45 @@
+# Glossary: scheduling, subscriptions, shutdown, driver and measurement
+
+See [naming.md](../naming.md) for the rules. "Not" lists what must not be confused.
+
+## Scheduling, subscriptions and shutdown
+
+| Chinese | Code | Meaning | Not |
+|---|---|---|---|
+| 调度、预算、关停 | `Scheduler`, `Limits`, `Shutdown` | Resource limits from admission to release, and a timed exit | |
+| 绑定发送时段 | `BindingTurn` | Sharing grant, control send and checkpoint capture of one writer exclude each other | No scheduler lock while waiting outside |
+| 驱动调用时段 | `DriverTurn` | One instance slot for one call, returned between polls | |
+| 冷记录、槽位预留 | cold record, reservation | A task record without a transfer slot, or the act of taking a native slot at registration | Reserved capacity is not a connection |
+| 会话容量 | session capacity | Transfer sessions held at once, with threads, memory and sockets | Cold records do not count |
+| 任务范围、分片快照 | `TaskRange`, `Watch::partition` | Read and resume half-open task ID ranges separately | Each range has its own cursor |
+| 订阅、快照、视图、游标 | `Watch`, `Snapshot`, `View`, `Cursor` | The view a caller may see and where to resume | |
+| 扫描水位、裁剪下界、采样 | `scanned`, `retained_after`, `Sample` | Scan progress, oldest resumable point, droppable progress | |
+| 关停驱动、已停写声明、关停凭证 | `ShutdownDriver`, `StoppedWriter`, `ShutdownProof` | After the driver confirms closure, the host takes the drain lease itself and checks the last checkpoint | Not a substitute for a removal's stop obligation |
+| 准入检查 | `AdmissionGuard`, `seal_after` | Checks command admission and send grants around the shutdown preflight | A queued reservation is not a right to run |
+| 受管关停 | `ManagedShutdown` | After sealing admission, verify stop, binding and checkpoint per group | Changes no user intent |
+| 单调时钟、时间原点 | `MonotonicClock`, `ElapsedClock`, `TimeOrigin` | Readings from one origin in one process | Never compared across executions |
+
+## Driver and native bridge
+
+| Chinese | Code | Meaning | Not |
+|---|---|---|---|
+| libtorrent 驱动 | `Libtorrent` | Dispatch, inventory and control owned by the original session | A native ID does not replace the binding lifetime |
+| 原生会话、原生告警、告警页 | `NativeSession`, `NativeAlert`, `AlertPage` | One native session in the process, alerts copied by page, loss epochs reported | A handle slot is not a task identity. Hold no upstream borrow |
+| 原生错误 | `NativeError` | Error of one bridge operation, translated by the driver | Never crosses an engine port |
+| 原生槽位 | `TorrentSlot` | Registration holds an empty session. Dispatch loads the torrent into it | No create call without capacity |
+| 受管种子会话、种子布局 | `TorrentSession`, `TorrentLayout` | One native session per known metadata, read back after setting priorities | Torrent paths never reach the file system |
+| 磁盘请求、受管磁盘 | `DiskRequest`, `ManagedDisk` | Take native disk requests in order, run them on pinned handles, return the result | Coverage is separate from verification |
+| 磁盘作业预算、接收准入 | `JobBudget`, `ReceiveGate`, `ReceiveLimits` | Credits per job kind, checked before the picker writes, with limits verified at construction | A throttle notice does not guarantee that receiving stops |
+| 受管写入、受管载荷组 | `ManagedWrite`, `ManagedPayload` | The writer installs or drops the whole group and accesses it by identity and offset | The driver depends on no concrete file system |
+| 分片提交状态、驱动观察 | `PieceState`, `Observation` | Progress of a whole local piece, and alert gaps | Not permission to read |
+| 需要复检 | `needs_recheck` | At least one piece failed its readback in this session. The host schedules a paused recheck | Independent of `checked`. Clearing it does not prove completion |
+| 裸驱动、受管传输、宿主推进 | bare, managed, `pump` | Pinned libtorrent called directly, the same driven by Ito, and the host call that handles notices and returns observations | The owner also serves disk requests alone. "No host pumping" means only that the host never calls `pump` |
+
+## Measurement
+
+| Chinese | Code | Meaning | Not |
+|---|---|---|---|
+| 有效吞吐 | goodput | First-time verified payload divided by the sampling window | No retransmits, control traffic or local rechecks |
+| 环回吞吐 | loopback throughput | Verified payload per second of a fixed sample over loopback | Diagnostic until collected under the formal procedure |
+| 基线系列、测量会话、轮组 | baseline series, measurement session, round group | Runs on one system and toolchain, one interleaved batch, and the inseparable pairing of all paths in a scenario | Not a driver session |
+| 配对比值、相对中位绝对偏差 | paired ratio, relative MAD | Ratio of two paths within a group, and spread divided by the median | The median of ratios is not the ratio of medians |

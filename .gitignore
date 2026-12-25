@@ -1,5 +1,6 @@
 /target/
 /tests/target/
+/.agent/work/
 .idea/
 .DS_Store
 __pycache__/

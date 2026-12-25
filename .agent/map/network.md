@@ -1,0 +1,40 @@
+# Network policy and sessions
+
+## Entry
+
+- Domain: [network.rs](../../crates/ito-domain/src/network.rs), [network/effective.rs](../../crates/ito-domain/src/network/effective.rs), [address.rs](../../crates/ito-domain/src/address.rs)
+- Port: [network.rs](../../crates/ito-ports/src/network.rs) and its children
+- Runtime: [network.rs](../../crates/ito-runtime/src/network.rs) (`policy`, `configure`, `assess`), [network/target.rs](../../crates/ito-runtime/src/network/target.rs) (`prepare`), [network/session.rs](../../crates/ito-runtime/src/network/session.rs) (`drive`)
+- Planning: [network/session.rs](../../crates/ito-engine/src/network/session.rs)
+- Storage: [network/session.rs](../../adapters/ito-sqlite/src/network/session.rs), widening in [network/session/frontier.rs](../../adapters/ito-sqlite/src/network/session/frontier.rs)
+- Driver: [backend/transfer/network.rs](../../drivers/ito-libtorrent/src/backend/transfer/network.rs), listeners in [backend/listener.rs](../../drivers/ito-libtorrent/src/backend/listener.rs)
+
+## Owns
+
+One versioned policy per profile, closed by default. The effective capabilities of an
+execution are the intersection of host policy, conditions, source privacy, build and
+registration. A change reaches each writer as an absolute setting, in two stages: a
+preparation with the safe overlap, then an activation after every participant confirmed.
+
+## Must not break
+
+- A stored policy, a sent action and a visible scope are three facts. Only a physical readback confirms one.
+- A send right exists once per sequence. After that, inspect only.
+- Restrictions apply at once. Widening waits for every participating binding.
+- Switching between direct and proxy routing passes through a fully closed network.
+- Private torrents use their site's HTTPS tracker only. No DHT, PEX or local discovery.
+- One address registry classifies destinations for every path, and it is checked again on use. A candidate is never permission to connect.
+- `NetworkHold` is advice for the next sample, never durable authority.
+- Limits live in [`limits/`](../../limits): 16 connections per session and 1,431,655,764 bytes per second, two thirds of what libtorrent can represent. Rust and C++ include the same files.
+
+## Not open
+
+Port mapping without an explicit gateway, UPnP, WebSeed payload, public bootstrap from a bare
+magnet, forced peer encryption on the public network, and anonymous mode stay closed. The
+per-platform state is in [platforms](../evidence/platforms.md).
+
+## Tests
+
+- [network.rs](../../tests/contracts/network.rs) and `tests/contracts/network/`, [libtorrent/network.rs](../../tests/contracts/libtorrent/network.rs)
+- Isolated Linux network: [libtorrent_peer/wan.rs](../../tests/contracts/libtorrent_peer/wan.rs) through `./tools/check.sh network wan`
+- Crash: [network.rs](../../tests/faults/network.rs), [wan.rs](../../tests/faults/wan.rs)

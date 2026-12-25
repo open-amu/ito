@@ -1,0 +1,38 @@
+# Playback of a confirmed selection
+
+## Entry
+
+- Port: [playback.rs](../../crates/ito-ports/src/playback.rs) (`PlaybackDriver`), [playback/store.rs](../../crates/ito-ports/src/playback/store.rs) (`PlaybackStore`)
+- Runtime: `Files::playback` returns [Playback](../../crates/ito-runtime/src/playback.rs). Calls: `open`, `seek`, `poll`, `cancel`, `close_reader`, `close`. Piece sharing is in [playback/demand.rs](../../crates/ito-runtime/src/playback/demand.rs)
+- Planning: [playback.rs](../../crates/ito-engine/src/playback.rs) (range limits)
+- Storage: [playback.rs](../../adapters/ito-sqlite/src/playback.rs), reuse of the last decision in [playback/decision.rs](../../adapters/ito-sqlite/src/playback/decision.rs)
+- Driver: [backend/transfer/playback.rs](../../drivers/ito-libtorrent/src/backend/transfer/playback.rs)
+- Bridge: [torrent/reads.hpp](../../native/ito-lt-sys/cpp/torrent/reads.hpp), [torrent/read_reply.hpp](../../native/ito-lt-sys/cpp/torrent/read_reply.hpp), [disk/playback.hpp](../../native/ito-lt-sys/cpp/disk/playback.hpp)
+
+## Path of one read
+
+`poll` checks the grant, asks for missing pieces, collects replies, then checks the grant
+again before it lends bytes. The driver keeps the layout verified by its last full
+readback. A light collection is used while that readback is still valid, otherwise the owner
+runs the full readback in the same job. Piece data comes from libtorrent's read alert,
+which re-enters the managed disk and rehashes the whole piece before delivery.
+
+## Must not break
+
+- Data is delivered from `read_piece_alert` only. RFC 0001 §9.2 requires it. See [no-direct-reads](../decisions/no-direct-reads.md).
+- Every delivery rechecks caller, grant, binding, control version, confirmed selection and file.
+- Reused authorization needs the same even writer generation, the same `data_version` in the same read snapshot, and the same scope and coordinates.
+- A cancelled read keeps its native slot until a matching reply, or a full readback proves that the disk drained.
+- A replaced window generation never wakes its old reader. A pause, reselection or revocation ends old readers.
+- A failed rehash marks the piece suspect. Only a reset with a flushed, empty picker clears it.
+- Never fill holes with zeros and never expose neighbouring files.
+
+Limits: 8 MiB and 1,024 pieces per window, 4 MiB per piece, 64 MiB of delivery buffers per
+profile, 8 native requests and 8 MiB per session, 30 seconds per reader lease.
+
+## Tests
+
+- [selection/playback.rs](../../tests/contracts/selection/playback.rs), [selection/windows.rs](../../tests/contracts/selection/windows.rs) and `tests/contracts/selection/windows/`
+- Real driver: [libtorrent/playback.rs](../../tests/contracts/libtorrent/playback.rs), bridge: [playback.rs](../../native/ito-lt-sys/tests/playback.rs)
+- Crash: [checkpoint/playback.rs](../../tests/faults/checkpoint/playback.rs)
+- Numbers: [playback-latency](../evidence/playback-latency.md)

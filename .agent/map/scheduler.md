@@ -1,0 +1,25 @@
+# Scheduler and budgets
+
+## Entry
+
+- [scheduler.rs](../../crates/ito-runtime/src/scheduler.rs) (`Scheduler::new`, `usage`), [scheduler/limits.rs](../../crates/ito-runtime/src/scheduler/limits.rs) (`Limits`)
+- Lanes and accounting: [scheduler/ledger.rs](../../crates/ito-runtime/src/scheduler/ledger.rs), [scheduler/permit.rs](../../crates/ito-runtime/src/scheduler/permit.rs)
+- Special ledgers: [scheduler/playback.rs](../../crates/ito-runtime/src/scheduler/playback.rs), [scheduler/tracker.rs](../../crates/ito-runtime/src/scheduler/tracker.rs), [scheduler/cadence.rs](../../crates/ito-runtime/src/scheduler/cadence.rs), [scheduler/admission.rs](../../crates/ito-runtime/src/scheduler/admission.rs)
+
+## Owns
+
+One budget per open profile for messages, bytes and concurrent calls per instance, shared by
+every entry. It has no threads and never waits for capacity.
+
+## Must not break
+
+- One profile, one scheduler. A second one defeats shutdown and sharing of budgets.
+- A full budget returns `Busy`. An impossible reservation returns `OutOfRange`, and waiting cannot help.
+- The urgent reserve always fits one removal and one stop.
+- Reserve the worst-case reply before calling a driver, and hold it until the reply is handed over.
+- No scheduler lock is held across a store or driver call.
+- Defaults: 1,024 messages with 64 reserved, 8 MiB with 512 KiB reserved, 32 calls per instance. Hosts may lower them.
+
+## Tests
+
+- [limits.rs](../../tests/contracts/limits.rs) and `tests/contracts/limits/`, unit tests in `crates/ito-runtime/src/scheduler/`

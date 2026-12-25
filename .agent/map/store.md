@@ -1,0 +1,32 @@
+# SQLite store
+
+## Entry
+
+- [lib.rs](../../adapters/ito-sqlite/src/lib.rs) (`SqliteStore::open`, `backup`, `close`), [open.rs](../../adapters/ito-sqlite/src/open.rs) (`OpenMode`)
+- Commit path: [commit.rs](../../adapters/ito-sqlite/src/commit.rs) → [commit/checked.rs](../../adapters/ito-sqlite/src/commit/checked.rs) → [projection.rs](../../adapters/ito-sqlite/src/projection.rs) → [commit/event.rs](../../adapters/ito-sqlite/src/commit/event.rs)
+- Threads: [writer.rs](../../adapters/ito-sqlite/src/writer.rs), [writer/queue.rs](../../adapters/ito-sqlite/src/writer/queue.rs), [reader.rs](../../adapters/ito-sqlite/src/reader.rs)
+- Schema: [open/schema/catalog.rs](../../adapters/ito-sqlite/src/open/schema/catalog.rs), [migrations/](../../adapters/ito-sqlite/migrations)
+
+## Owns
+
+One database per profile, one writer thread with 64 waiting jobs (8 of them kept for stops,
+withdrawals and evidence), one shared read-only connection, a process lock, and all durable
+projections, events, receipts and witnesses.
+
+## Must not break
+
+- Every task write goes through `CommitPlan` and `CheckedWrite`. The entry point picks the authority.
+- A lost `COMMIT` acknowledgement is resolved before another job can reuse its key. Only a witnessed rollback is a definite failure.
+- The writer generation is odd for the whole job. Playback reuse depends on that.
+- WAL with `synchronous=FULL`. An open recomputes structure and runs each `validate` hook.
+- Startup creates nothing. A missing file is an error, and creation is an explicit mode.
+- Snapshots rebuild through legal transitions. Impossible facts are corruption.
+- Error text never contains SQL, paths or request values.
+
+The current version is the last entry of `SCHEMA`: 13, from migrations 032 and 033 on top of 11.
+Steps for a new one: [change-the-database-format](../playbooks/change-the-database-format.md).
+
+## Tests
+
+- Unit tests next to each module, upgrades in `adapters/ito-sqlite/src/open/tests/upgrades/`
+- Contracts and crashes across crates: most of `tests/contracts/` and `tests/faults/`

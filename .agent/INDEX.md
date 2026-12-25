@@ -1,0 +1,62 @@
+# Agent index
+
+Start here. Find what you want to do, open that one page, follow its links. `.agent/` holds rules, code locations,
+steps and evidence in English. `docs/` explains Ito to people in Chinese and may be missing in a fresh clone. RFC 0001
+decides external behaviour.
+
+## Before you start
+
+| You want to | Read |
+|---|---|
+| Begin any piece of work, keep notes | [start-work](playbooks/start-work.md) |
+| Know the rules and what "must" means | [rules](rules/README.md) |
+| Name something | [naming](rules/naming.md) and the glossary: [core](rules/terms/core.md), [data](rules/terms/data.md), [network](rules/terms/network.md), [runtime](rules/terms/runtime.md) |
+| Understand the layers and one path end to end | [overview](map/overview.md) |
+
+## Change or understand code
+
+| Topic | Read |
+|---|---|
+| Commands, receipts, grants, limits | [commands](map/commands.md) |
+| Creating a writer, lost create replies | [delivery](map/delivery.md) |
+| Pause, resume, stop, late replies | [control](map/control.md) |
+| Reopen, backups, releasing files | [recovery](map/recovery.md) |
+| Directories, file handles, read leases | [files](map/files.md) |
+| Choosing files, layouts, boundary files | [selection](map/selection.md) |
+| Playback while downloading | [playback](map/playback.md) |
+| Checkpoints, restart, recheck, dead processes | [checkpoint-and-restart](map/checkpoint-and-restart.md) |
+| Uploading and sharing goals | [sharing](map/sharing.md) |
+| Network policy, listening, proxy | [network](map/network.md) |
+| Trackers, magnets, credentials, DHT, PEX | [sources-and-trackers](map/sources-and-trackers.md) |
+| Snapshots and subscriptions | [watch](map/watch.md) |
+| Budgets, `Busy` and `OutOfRange` | [scheduler](map/scheduler.md) |
+| Clean shutdown | [shutdown](map/shutdown.md) |
+| SQLite, threads, schema | [store](map/store.md) |
+| libtorrent driver and its threads | [driver](map/driver.md) |
+| C++ bridge, disk interface, native build | [native-bridge](map/native-bridge.md) |
+| Tests, benchmarks, tools, CI | [tests-and-tools](map/tests-and-tools.md) |
+
+## Do something
+
+| Task | Read |
+|---|---|
+| Run the right checks, build libtorrent | [run-checks](playbooks/run-checks.md) |
+| Review a pull request | [review-a-pr](playbooks/review-a-pr.md) |
+| Change the database format | [change-the-database-format](playbooks/change-the-database-format.md) |
+| Write a crash test | [write-a-crash-test](playbooks/write-a-crash-test.md) |
+| Measure performance | [measure-performance](playbooks/measure-performance.md) |
+| Write a plan | [write-a-plan](playbooks/write-a-plan.md) |
+| Clean up after a merge | [after-merge](playbooks/after-merge.md) |
+
+## Know what is proved
+
+| Question | Read |
+|---|---|
+| What works, and under which conditions | [capabilities](evidence/capabilities.md) |
+| What is open on each platform | [platforms](evidence/platforms.md) |
+| Playback speed | [playback-latency](evidence/playback-latency.md) |
+| Download speed, disk writeback | [download-and-writeback](evidence/download-and-writeback.md) |
+| Upload speed | [seeding](evidence/seeding.md) |
+| CPU cost, hashing cost | [host-cpu](evidence/host-cpu.md), [hashing](evidence/hashing.md) |
+| Why it is done this way, what was rejected | [decisions](decisions/README.md) |
+| What was merged when | [December 2026](log/2026-12.md) |

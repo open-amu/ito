@@ -1,0 +1,75 @@
+# Glossary: files, selections, playback, checkpoints and sharing
+
+See [naming.md](../naming.md) for the rules. "Not" lists what must not be confused.
+
+## Files
+
+| Chinese | Code | Meaning | Not |
+|---|---|---|---|
+| 卷标识 | `VolumeId` | File system UUID and subvolume ID where present | Device numbers only validate the current mount |
+| 受管根、对象令牌 | `FileRoot`, `FileIdentity` | A directory the host may manage, and the durable object token | Verify a token with volume, object and ownership stamp |
+| 容器、清单、目标、产物 | `Container`, `Manifest`, `Target`, `Artifact` | The private directory and every file one execution may touch | |
+| 文件占用、写租约、读租约 | `Files`, `WriteLease`, `ReadLease` | Reserve the group per execution and hold handles while authorized | |
+| 写句柄、读句柄 | `WriteHandle`, `ReadHandle` | The driver holds the whole write group. A reader opens one payload | A writer is a binding |
+| 排空、排空租约 | `Drain`, `DrainLease` | Exclusive group lock after every handle is gone. The release commit rechecks group and stop proof | |
+| 文件组规模 | `GroupSize` | Counts of support files and layout slots, read before allocating | Grants no file access |
+| 载荷定位读写、边界定位读写 | `read_payload_at`, `write_payload_at`, `read_boundary_at`, `write_boundary_at` | Transfer a full range at an offset on held descriptors | Reading back does not prove the range was verified |
+| 载荷准备锁、载荷持有状态 | `PayloadGuard`, `PayloadCustody` | Exclude directory handover while preparing. After a restore, verify that the writer dropped the old group | A pause does not prove the old group is gone |
+| 载荷目标、载荷租约 | `Payload`, `PayloadLease` | Newly reserved files in the same container, and the pins of the group | The initial support group is never rewritten |
+
+## Content and selection
+
+| Chinese | Code | Meaning | Not |
+|---|---|---|---|
+| 内容清单、清单标识、文件标识 | `FileManifest`, `ManifestId`, `FileId` | Immutable content layout and stable file identities in it | Not the physical `Manifest`. A driver index is not a file identity |
+| 布局条目、载荷区段 | `LayoutEntry`, `FileSpan` | Payload or padding in content order. Only payload is selectable | Padding takes offsets but has no identity |
+| 选集、选集版本 | `Selection`, `SelectionVersion` | Files chosen from one content manifest and their concurrency version | Separate from control version and revision |
+| 提交选集、选集输入 | `Select`, `SelectionInput` | Command header with a verified layout and target set | Not a driver confirmation |
+| 选集状态 | `SelectionStatus`, `SelectionKey` | Pending or confirmed. The key is manifest ID plus version | A `Select` control only sets priorities and cannot open the payload barrier |
+| 选集历史、选集拒绝 | `SelectionHistory`, `SelectionRejection` | Last accepted version and the still valid confirmation. A rejection only withdraws the pending choice | An unknown result is not a rejection |
+| 选集受理 | `SelectionStore`, `SelectionAdmission` | `Files::select` verifies choice and receipt at the claim boundary | The header alone is not admissible |
+| 改选需暂停 | `PauseRequired` | The old choice stays valid. Confirm a pause, then submit a new version | Only for an explicit refusal |
+| 选集控制 | `SelectionControlStore`, `SelectionDriver` | `Controls::drive_selection` hands pinned payloads to the original writer | `SelectionRequired` is only a scheduling hint |
+| 选集确认、内容完成度 | `ConfirmedSelection`, `Completion` | Full priority readback for the current choice, and completeness from verified pieces | A complete selection is not a complete or published download |
+| 字节范围、分片映射、分片切片 | `ByteRange`, `PieceMap`, `PieceSlice` | Half-open byte range and its cuts into pieces | A mapping proves neither verification nor visibility |
+
+## Playback
+
+| Chinese | Code | Meaning | Not |
+|---|---|---|---|
+| 播放授权 | `PlaybackStore`, `PlaybackGrant` | Caller, binding, confirmed choice and file coordinates of one read decision | Recheck before delivery |
+| 播放范围限制 | `PlaybackLimit` | A window exceeds the supported bytes, pieces, piece length or index | Waiting cannot fix it |
+| 播放调度、读者 | `Playback`, `ReaderId` | Readers of one task and caller, sharing piece demand | One window per reader |
+| 播放窗口、读票据 | `WindowGeneration`, `ReadTicket`, `RangeStatus` | One generation of a range and its delivery, gap or timeout | In memory only, not the admission window |
+| 原生片读取 | `PlaybackDriver`, `PieceRequest`, `ReadId` | Native reads shared by piece within one binding and choice. IDs grow within the process | Never exposes neighbouring files |
+| 完整读回、轻量收取 | `readback`, `collect` | The first verifies playback conditions behind a session fence. The second takes alerts and reports whether the last verification still holds | A collection grants nothing |
+| 载荷固定暂不可用 | `PayloadPinUnavailable` | Pinning failed for now. The host backs off by key | Neither a send right nor a refusal |
+
+## Checkpoints and restart
+
+| Chinese | Code | Meaning | Not |
+|---|---|---|---|
+| 检查点、检查点驱动、检查点存储 | `Checkpoint`, `CheckpointDriver`, `CheckpointStore` | Candidate bitmap, owner and counters saved by the original execution | Does not prove that a new execution holds a piece |
+| 检查点采集、复检候选 | `capture`, `candidates` | Sample possession on the current binding, and read the named record after a handover | Candidates depend on the choice and on the bitmap meaning |
+| 检查点序号、检查点入口 | `CheckpointSerial`, `Checkpoints` | Ordered commits of one execution, and the runtime entry | Not a task revision |
+| 驱动格式指纹 | `DriverFormat` | The driver's name for the bitmap meaning. Decides what a restart rechecks | Separate from the record version, bridge ABI and driver build |
+| 重启、重启写入 | `restart`, `Restart` | Create a new execution in a new session of the same instance once the old writer is proven stopped. Task and file identities stay | Not recovery, restore or resume |
+| 复检、单片复检结果 | `recheck`, `Recheck` | The new writer verifies whole pieces in managed files and reports each | Success does not resume the transfer |
+| 复检进度、复检阶段 | `RecheckProgress`, `RecheckState` | Time, logical bytes and blocking reason of the current worker | Grants no reads, sharing or skipped checks |
+| 定期采集、推迟采集 | `periodic`, `Periodic::Deferred` | Coalesce captures per binding within the profile scheduler. Explicit flushes are separate | |
+
+## Sharing
+
+| Chinese | Code | Meaning | Not |
+|---|---|---|---|
+| 分享目标、分享统计 | `SharingGoal`, `SharingStats` | Stop conditions, and totals and active time attributed to writer sessions | A lower native counter starts a new baseline. Unknown intervals are not counted |
+| 分享条件、分享判断 | `SharingCondition`, `SharingDecision` | One threshold, and the result of evaluating the goal | Advice to stop does not prove the writer stopped |
+| 分享率待核实 | `SharingDecision::HoldForRatio` | No reliable denominator or a gap in history. Hold until an explicit decision | Neither reached nor stopped |
+| 分享样本、分享时段 | `SharingSample`, `SharingInterval` | Attributed native counters, and validity between two samples | Active endpoints do not prove an active interval |
+| 计量基线 | `MeterBaseline` | Totals plus whether the last interval was drained | Draining closes the last interval only |
+| 分享统计缺口 | `SharingGaps` | Uncertain intervals for download, upload and time, kept separately | |
+| 分享策略、分享动作、分享应答 | `SharingPolicy`, `SharingAction`, `SharingReply` | Eligibility per execution, durable grant, and verification of the original action | Pause, reselection and shutdown all revoke |
+| 分享规则、分享指令、分享授权状态 | `SharingRule`, `SharingDirective`, `SharingStatus` | Combined goals, the policy or grant write, and its durable fact | Matched by history, binding, choice and checkpoint serial |
+| 分享驱动、分享存储 | `SharingDriver`, `SharingStore` | Carry the grant to the real writer and verify it, and keep policy and grants | Do not infer the end of sharing from a finished download |
+| 分享资格评估 | `SharingAssessment` | Verdict from one completeness, sample and goal | Not an upload grant |
+| 上传请求 | `Upload` | A peer asks for one block of a verified piece | Separate from local playback budgets |

@@ -1,0 +1,36 @@
+# Tests, benchmarks, tools and CI
+
+## Workspaces
+
+- Root workspace: product crates with unit tests next to the code.
+- [`tests/`](../../tests/Cargo.toml): a separate workspace that assembles runtime, store, files and the real driver. Shared fixtures are in [`tests/src/`](../../tests/src). Every target is declared by hand, so a new top-level test file needs a `[[test]]` entry.
+- [`bench/`](../../bench): measurement programs. The Rust ones are bench targets of the `tests/` workspace, the Python ones drive and judge them.
+
+## Crash tests
+
+A test starts itself as a child, waits for a barrier line, kills it with SIGKILL, then
+continues as the surviving host. [crash.rs](../../tests/src/crash.rs) keeps the pipe open until the kill is
+confirmed, so the child cannot run cleanup. How to write one: [write-a-crash-test](../playbooks/write-a-crash-test.md).
+
+| Test target | Real driver | Covers |
+|---|---|---|
+| `restart`, `lost_reply`, `atomicity`, `managed`, `shutdown`, `selection_restart`, `network_restart` | no | Durable state after host death |
+| `libtorrent` (includes `faults/checkpoint`, `offline`, `lost_writer`, `keychain`, `network/physical`) | yes | Host and writer death |
+| `libtorrent_peer` (includes `faults/wan`) | yes | Transfers, isolated network |
+
+## Tools
+
+| Path | Purpose |
+|---|---|
+| [check.sh](../../tools/check.sh) | The only check entry. `native`, `platform`, `network`, `baseline` are its subcommands |
+| [tools/style](../../tools/style) | Module headers, no `mod.rs`, file sizes, leftover ignored tests |
+| [tools/architecture](../../tools/architecture) | Dependency edges |
+| [tools/migrations](../../tools/migrations) | Append-only migration digests |
+| [tools/native](../../tools/native) | Fetch, verify, build and audit the native inputs, isolated network runs |
+| [tools/network](../../tools/network) | Platform TLS and key store archives, public smoke test |
+
+## CI
+
+[ci.yml](../../.github/workflows/ci.yml) has one required result, `CI result`.
+[changes.py](../../tools/native/changes.py) skips native and platform jobs when a change cannot affect
+them. Files under `.agent/` and `docs/` never trigger those jobs. Drafts skip macOS.

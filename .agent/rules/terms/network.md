@@ -1,0 +1,55 @@
+# Glossary: network policy, sources, trackers and discovery
+
+See [naming.md](../naming.md) for the rules. "Not" lists what must not be confused.
+
+## Policy and sessions
+
+| Chinese | Code | Meaning | Not |
+|---|---|---|---|
+| 网络策略、网络策略版本 | `NetworkPolicy`, `NetworkVersion` | Profile-wide policy within one store epoch, closed at first. The version also covers changed conditions | Leaves task intent and revisions alone |
+| 网络设置、网络预算、网络条件 | `NetworkSettings`, `NetworkLimits`, `NetworkConditions` | Allowed capabilities, finite limits, and conditions that can only narrow them | Zero never means unlimited |
+| 网络能力、网络能力集 | `NetworkCapability`, `NetworkCapabilities` | A behaviour and its canonical set with fixed durable bits | Compiled in is not authorized |
+| 来源属性、网络约束、有效网络能力、拒绝原因 | `SourcePrivacy`, `NetworkContext`, `EffectiveNetwork`, `NetworkDenial` | Intersection for one task and environment, with reasons per capability | Actual effect needs a session readback |
+| 网络策略提交、网络策略入口 | `NetworkPlan`, `NetworkStore`, `Network` | One change checked against the full policy and store history | Does not borrow task write authority |
+| 网络策略快照、执行网络评估 | `NetworkSnapshot`, `NetworkAssessment` | Bound to history and policy, or to one execution and revision | Neither is a send right |
+| 单会话连接上限 | `NetworkLimits::MAX_SESSION_CONNECTIONS` | Connections one transfer session may use, limited by receive buffers and write budget | The profile total is separate |
+| 网络下发、网络序号、网络记录 | `NetworkAction`, `NetworkSequence`, `NetworkRecord` | Absolute setting for a binding, sent in order: awaiting readback, verified, or proof lost | Changed sources need a new sequence too |
+| 网络下发阶段 | `NetworkStage` | A preparation installs the safe overlap only. An activation cites a published preparation | Separate from having a readback |
+| 网络回读、网络核实阶段 | `NetworkReadback`, `NetworkPhase` | Links the action, physical resources and the current result | A sent reply does not prove effect |
+| 网络会话端口、网络会话计划 | `NetworkDriver`, `NetworkSessionStore`, `SessionPlan` | The driver applies or inspects. The store checks the binding and send right against the full prior state | Not task control |
+| 网络采样目标、网络查询结果 | `NetworkTarget`, `NetworkInspection` | Fix binding, control version and last sequence before sampling. Results separate unknown, contradiction, readback and a retired action | Unknown grants no resend |
+| 网络会话快照 | `NetworkSessionSnapshot` | Policy, execution and barrier from one store snapshot | Never joined across transactions |
+| 网络会话状态、网络屏障 | `NetworkStatus`, `SessionGuard` | Checks the record and every participating binding | No wider scope while another binding is unverified |
+| 网络连接计数、下发进度 | `NetworkConnections`, `NetworkProgress` | Totals by protocol, family and origin, and the visible scope from all readbacks | Visible scope is not a send right |
+| 网络等待原因 | `NetworkHold` | Why a verified-closed session is blocked locally and when to sample again | Differs from a policy denial, missing proof or an unavailable driver |
+| 地址范围、地址规则 | `AddressScope`, `AddressRule` | Scope from one registry. Only IPv4-mapped addresses inherit IPv4 rules | A class is not a connection grant |
+| 对端来源 | `PeerOrigin` | The one counted origin chosen from a candidate's valid evidence | WebSeed and inbound handshakes are separate |
+| 对端地址族 | `PeerFamilies` | Endpoint families usable by this transfer, sharing one candidate budget | The tracker's own family does not decide the peers' |
+| 公网准入 | public network access | Allow public BT transfer per platform, build and policy | Does not open remote management |
+| 原生会话全关回读 | `network::closed_settings`, `network::verify_closed`, `network::verify_idle` | Verify real connections, listeners and settings before opening | A switch alone does not prove that nothing is in use |
+
+## Sources and credentials
+
+| Chinese | Code | Meaning | Not |
+|---|---|---|---|
+| 初始发现来源、来源列表 | `SourceEntry`, `SourceList` | Trackers, web seeds or explicit peers given at admission, by position | `SourceId` is an authorized immutable content version |
+| 来源凭据端口、封存来源 | `SourceVault`, `SealedSources` | The host seals sources per task with profile keys | Grants no network capability |
+| 元数据来源增补 | `MetadataInput`, `MetadataPlan`, `SealedMetadata`, `MetadataStore` | One later batch sealed against a verified layout | Changes neither admission nor network grants |
+| 密钥库、密钥槽、加密密钥版本 | `KeyStore`, `KeySlot`, `KeyVersion` | Stable replay key and versioned encryption keys, stored apart | The version names a key, not a source or envelope format |
+
+## Trackers and discovery
+
+| Chinese | Code | Meaning | Not |
+|---|---|---|---|
+| 跟踪器、对等发现 | tracker, `tr`, DHT, PEX, LSD | Trackers give candidates. Distributed table, peer exchange and local discovery have separate policies | A candidate is not permission to connect |
+| 跟踪器来源、跟踪器槽位 | `TrackerSources`, `TrackerSlot` | Sources numbered from 1 within the initial or metadata batch | Valid only in that task and batch |
+| 公告目标、公告、公告结果 | `TrackerTarget`, `Announce`, `TrackerReply`, `AnnounceProgress` | Binding and slot pick the target. The host sees only progress and interval | Never returns an address, URL or remote message |
+| 跟踪器客户端、跟踪器传输驱动 | `TrackerClient`, `TrackerDriver`, `TrackerIdentity` | The client announces as authorized. The driver supplies handshake identity and takes numeric candidates | No credentials on the native interface |
+| 对等协议加密、跟踪器 TLS | peer protocol encryption, HTTPS tracker | Protect peer connections and tracker connections | Verified separately |
+| 发现会话、发现端口 | `DiscoverySession`, `discovery_port` | DHT sessions per address family in one profile and driver instance, and their UDP ports | Hold no task files and no transfer slots |
+| 引导节点、出站过滤 | bootstrap node, egress filter | First DHT contacts, and the address check before every send | An empty bootstrap list is not an egress limit |
+| 传输会话、传输端口 | transfer session, `transfer_port` | The managed torrent session of an active task and its verified listen port | Not the discovery port |
+| 环回种源、传输授权 | `LoopbackPeer`, `start_transfer` | Only an explicit local seed, started by the host after the selection is confirmed | A magnet cannot authorize addresses or files |
+| 受控环回群组、群组观测 | `LoopbackSwarm`, `SwarmStatus` | Host-authorized local peers with their own rates and observed connections | Never addresses or trackers named by a magnet |
+| 受控多对等网络 | controlled swarm | One BT swarm whose seeds, peers and routes the test controls | Not multi-node scheduling |
+| 模拟广域网、公网冒烟 | WAN emulation, public network smoke test | Link conditions in an isolated network, or observation of real public connections | Reported separately |

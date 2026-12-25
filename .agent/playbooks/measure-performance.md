@@ -1,0 +1,45 @@
+# Measure performance
+
+## Before measuring
+
+- Write down the question, the single variable, the metric and the decision rule first.
+- Choose the smallest run that answers it. Diagnostics explain, baselines judge.
+- State a write budget. Count seed preparation, both arms, retries and failed runs.
+- Compare on the same machine, volume, build flags and data, with the arms interleaved (AB, BA).
+- The bare driver must do the same verification work as Ito, otherwise the ratio is meaningless.
+
+## Which command
+
+| Question | Command |
+|---|---|
+| Hot playback of v1 pieces, judged | `./tools/check.sh network playback --hot-v1 {prepare,preflight,run}` |
+| Playback, quick diagnosis | `./tools/check.sh network playback --rounds N` |
+| Download and backpressure | `./tools/check.sh network throughput --pressure owner --reuse-slots` |
+| Seeding, paired or by receivers | `./tools/check.sh network throughput --seeding {paired,receivers}` |
+| Download plus upload or playback | `./tools/check.sh network mixed {duplex,playback} {owner,pump,wait}` |
+| Foreground reads against uploads | `./tools/check.sh network contention` |
+| macOS writeback | `./tools/check.sh baseline {writeback,managed-writeback}` |
+| Reference session, judged | `./tools/check.sh baseline preflight`, then `session` |
+| Emulated wide area network | `./tools/check.sh network wan --release` or `baseline wan` |
+
+The hot playback run needs a clean checkout. Local notes (`docs/`, `.agent/`, the root `README.md`
+and `AGENTS.md`) may differ from the commit.
+
+## Judging
+
+- Report p50 and p95. Give p99 only with at least 1,000 samples per run.
+- Use paired ratios and their interval. If the threshold lies inside the interval the result is
+  undecided, not passed.
+- Repeat a pair only because an environment check failed, never because of its result. Keep the
+  rejected runs.
+- Report CPU seconds per GiB and written bytes next to throughput.
+- Name the limits of a result: cache state, piece size, rate caps, machine, duration.
+
+Known traps: libtorrent's rate limiter pauses once per second when a cap is reached. The first
+seconds of a transfer differ from the steady state. Whole-machine disk counters include other
+programs. The Linux virtual machine is only for differences, not for thresholds.
+
+## Afterwards
+
+Put the conclusion into `evidence/` with commit, date, machine, command and scope. Record a digest
+of the raw data, not its location on your disk. Put a rejected idea into `decisions/`.
