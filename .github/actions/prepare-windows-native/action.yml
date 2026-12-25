@@ -1,0 +1,42 @@
+name: prepare-windows-native
+description: Prepare the locked sources and MSVC object cache before offline checks
+inputs:
+  mode:
+    description: Either release or address
+    required: true
+runs:
+  using: composite
+  steps:
+    - name: Install the pinned Rust toolchain and resolve both workspaces
+      shell: pwsh
+      run: |
+        rustup toolchain install
+        if ($LASTEXITCODE) { exit $LASTEXITCODE }
+        cargo fetch --locked
+        if ($LASTEXITCODE) { exit $LASTEXITCODE }
+        cargo fetch --locked --manifest-path tests/Cargo.toml
+    - name: Cache only the checksummed Boost distribution
+      uses: actions/cache@v4
+      with:
+        path: target/native-src/*.tar.bz2
+        key: boost-source-${{ runner.os }}-${{ hashFiles('native/ito-lt-sys/sources.lock') }}
+    - name: Prepare the exact Git revisions and Boost headers
+      shell: pwsh
+      run: python -X utf8 -B tools/native/fetch.py
+    - name: Verify ccache and select the MSVC toolset and SDK
+      id: scope
+      shell: pwsh
+      env:
+        MODE: ${{ inputs.mode }}
+      run: |
+        . ./tools/windows/msvc.ps1
+        python -X utf8 -B tools/windows/native_cache.py $env:MODE
+    - name: Restore matching MSVC objects
+      uses: actions/cache@v4
+      with:
+        path: ${{ runner.temp }}/ccache
+        key: ${{ steps.scope.outputs.prefix }}${{ hashFiles('native/ito-lt-sys/build.rs', 'native/ito-lt-sys/build/**', 'native/ito-lt-sys/CMakeLists.txt', 'native/ito-lt-sys/cmake/**', 'native/ito-lt-sys/cpp/**', 'native/ito-lt-sys/include/**', 'native/ito-lt-sys/probe/**', 'native/ito-lt-sys/tests/native/**', 'native/ito-lt-sys/sources.lock', 'limits/**', 'tools/native/*.py', 'tools/windows/**') }}
+        restore-keys: ${{ steps.scope.outputs.prefix }}
+    - name: Count only compiler calls in this job
+      shell: pwsh
+      run: '& $env:CMAKE_CXX_COMPILER_LAUNCHER --zero-stats'

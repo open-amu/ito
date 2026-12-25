@@ -65,6 +65,7 @@ def core(*, windows):
     python("tools/test_check.py")
     python("tools/windows/test_volume.py")
     python("tools/windows/test_contracts.py")
+    python("tools/windows/test_native_cache.py")
     python("tools/style/check_style.py")
     python("tools/documents/check_documents.py")
     python("tools/formats/check_sources.py")

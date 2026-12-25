@@ -62,6 +62,7 @@ class EntryTests(unittest.TestCase):
             guard.assert_any_call(check.ROOT / "tests/Cargo.toml", selection)
             run.assert_any_call(sys.executable, "-B", "tools/windows/test_volume.py")
             run.assert_any_call(sys.executable, "-B", "tools/windows/test_contracts.py")
+            run.assert_any_call(sys.executable, "-B", "tools/windows/test_native_cache.py")
             for manifest in ([], ["--manifest-path", "tests/Cargo.toml"]):
                 run.assert_any_call("cargo", "test", *manifest, *selection, "--locked")
                 run.assert_any_call("cargo", "clippy", *manifest, *selection, "--locked",
@@ -72,6 +73,7 @@ class EntryTests(unittest.TestCase):
             check.core(windows=False)
             run.assert_any_call(sys.executable, "-B", "tools/windows/test_volume.py")
             run.assert_any_call(sys.executable, "-B", "tools/windows/test_contracts.py")
+            run.assert_any_call(sys.executable, "-B", "tools/windows/test_native_cache.py")
             for manifest in ([], ["--manifest-path", "tests/Cargo.toml"]):
                 run.assert_any_call("cargo", "test", *manifest, "--workspace", "--locked")
                 run.assert_any_call("cargo", "clippy", *manifest, "--workspace", "--locked",
