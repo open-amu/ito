@@ -20,7 +20,7 @@ def checkout():
     root = Path.cwd()
     if manifest.run(root, "git", "status", "--porcelain", "--untracked-files=all",
                     "--ignore-submodules=none", "--", ".", ":(exclude)docs/",
-                    ":(exclude)AGENTS.md", ":(exclude)README.md",
+                    ":(exclude).agent/", ":(exclude)AGENTS.md", ":(exclude)README.md",
                     ":(exclude)Ito-RFC-0001-Review-Kit/"):
         raise ValueError("uncommitted benchmark inputs")
     return manifest.run(root, "git", "rev-parse", "HEAD")
