@@ -32,20 +32,17 @@ impl Drop for Receiver {
 }
 
 impl Receiver {
-    pub(super) fn launch(port: u16, kind: Request) -> Self {
+    pub(super) fn concurrent(port: u16) -> Self {
+        Self::launch(port, "receive")
+    }
+
+    fn launch(port: u16, purpose: &str) -> Self {
         let directory = tempfile::tempdir().expect("receiver workspace");
         assert_ne!(port, 0);
         let child = Command::new(std::env::var_os("ITO_LT_SEED").expect("run with native fixture"))
             .arg(directory.path())
             .arg("v1")
-            .arg(match kind {
-                Request::Plaintext => "clear",
-                Request::Blocked | Request::Corrupt => "blocked",
-                Request::CorruptNeighbor => "blocked-next",
-                Request::Boundary => "boundary",
-                Request::Interior => "piece",
-                Request::Complete => "receive",
-            })
+            .arg(purpose)
             .arg(port.to_string())
             .current_dir(directory.path())
             .stdin(Stdio::piped())
@@ -86,8 +83,19 @@ pub(super) fn request<D>(trial: &Trial<D>, kind: Request, expected: u64) {
             .swarm(trial.binding)
             .expect("read upload counters")
     };
-    let before = snapshot();
-    let mut worker = Receiver::launch(before.listen_port, kind);
+    let before = poll("previous receiver retired", || {
+        let now = snapshot();
+        (now.incoming_peers == 0).then_some(now)
+    });
+    let purpose = match kind {
+        Request::Plaintext => "clear",
+        Request::Blocked | Request::Corrupt => "blocked",
+        Request::CorruptNeighbor => "blocked-next",
+        Request::Boundary => "boundary",
+        Request::Interior => "piece",
+        Request::Complete => "observed",
+    };
+    let mut worker = Receiver::launch(before.listen_port, purpose);
     let mut incoming = false;
     let exit = poll("receiver exit", || {
         trial.driver.pump(trial.binding).expect("disk work");
@@ -101,7 +109,14 @@ pub(super) fn request<D>(trial: &Trial<D>, kind: Request, expected: u64) {
             gate.write_all(b"denied\n")
                 .expect("signal rejected request");
         }
-        incoming |= now.incoming_peers > 0;
+        if matches!(kind, Request::Complete)
+            && now.incoming_peers > 0
+            && let Some(mut gate) = worker.child.stdin.take()
+        {
+            assert_eq!(now.uploaded_bytes, before.uploaded_bytes);
+            gate.write_all(b"observed\n").expect("release picker");
+            incoming = true;
+        }
         worker.child.try_wait().expect("child status")
     });
     assert!(exit.success(), "receiver exited with {exit}");

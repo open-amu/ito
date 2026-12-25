@@ -2,8 +2,7 @@
 //! root. Removing a sender cannot revoke the other session or a reader pin.
 
 use super::{
-    Format, LIMIT, Libtorrent, Network, PIECE, Peers, Trial, WriteHandle, poll,
-    receiver::{Receiver, Request},
+    Format, LIMIT, Libtorrent, Network, PIECE, Peers, Trial, WriteHandle, poll, receiver::Receiver,
     sharing::apply,
 };
 use crate::{
@@ -195,8 +194,8 @@ fn removing_a_sender_during_playback_keeps_its_claim_while_another_task_finishes
     let first_status = || trial.driver.swarm(trial.binding).expect("first sender");
     let other_status = || second_driver.swarm(second.binding).expect("second sender");
     assert_ne!(first_status().listen_port, other_status().listen_port);
-    let incoming = Receiver::launch(first_status().listen_port, Request::Complete);
-    let other = Receiver::launch(other_status().listen_port, Request::Complete);
+    let incoming = Receiver::concurrent(first_status().listen_port);
+    let other = Receiver::concurrent(other_status().listen_port);
     poll("independent encrypted uploads", || {
         trial.driver.pump(trial.binding).expect("first upload");
         second_driver.pump(second.binding).expect("second upload");
