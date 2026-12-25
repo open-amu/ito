@@ -35,7 +35,8 @@ pub(super) fn run(mut args: impl Iterator<Item = String>, mode: Mode) {
         let topic = magnet.strip_prefix("magnet:?xt=urn:btih:").expect("v1");
         assert!(topic.len() == 40 && topic.bytes().all(|byte| byte.is_ascii_hexdigit()));
     }
-    let permission = LoopbackSwarm::plaintext(&ports, mode.rate(), mode.rate()).expect("grant");
+    let (download, upload) = mode.limits();
+    let permission = LoopbackSwarm::plaintext(&ports, download, upload).expect("grant");
     let database = Database::temporary();
     let peers = ports.len();
     match mode {
@@ -49,7 +50,7 @@ pub(super) fn run(mut args: impl Iterator<Item = String>, mode: Mode) {
             );
             drive(trial, &database, width, bytes, seconds, peers, mode);
         }
-        Mode::Standard | Mode::Pressure => {
+        Mode::Standard | Mode::Seed | Mode::Pressure => {
             let trial = Trial::with_swarm(database.create(), magnet, permission);
             drive(trial, &database, width, bytes, seconds, peers, mode);
         }
@@ -66,12 +67,11 @@ fn drive<W: ManagedWrite<Payload = PayloadHandle>>(
     mode: Mode,
 ) {
     let pressure = mode.diagnostic();
-    let rate = mode.rate();
     let task = trial.select_bytes(width, bytes);
     let ready = poll("handshakes", || {
         let status = trial.driver.swarm(trial.binding).expect("policy");
         assert_eq!(status.encrypted_peers, 0);
-        assert_eq!((status.download_limit, status.upload_limit), (rate, rate));
+        assert_eq!((status.download_limit, status.upload_limit), mode.limits());
         assert!(!status.upload_enabled && status.accepted_bytes == 0);
         (status.plaintext_peers as usize == peers).then_some(status)
     });
@@ -103,7 +103,7 @@ fn drive<W: ManagedWrite<Payload = PayloadHandle>>(
     loop {
         let command = next(&commands, &trial, pump, deadline);
         match command.as_str() {
-            "limits" if !active && pressure => {
+            "limits" if !active && (pressure || matches!(mode, Mode::Seed)) => {
                 println!("limits {} {}", ready.download_limit, ready.upload_limit);
             }
             "snapshot" if pressure => snapshot(&trial),

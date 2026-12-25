@@ -12,6 +12,9 @@ import time
 
 from bench.baseline import budget, rusage
 
+# Revision one lacked a marker and tested only the bare driver's headroom.
+B01_METHOD = 2
+
 
 @contextmanager
 def exclusive(root):
@@ -24,7 +27,7 @@ def exclusive(root):
         os.close(descriptor)
 
 
-def previous(parent, device, tools):
+def previous(parent, device, tools, *, formal_b01=False):
     total = 0
     calibration = None
     peak = 0
@@ -38,6 +41,8 @@ def previous(parent, device, tools):
                 raise ValueError("new reference requires new series")
         total += manifest["writes"]["actual_bytes"]
         summary = json.loads(path.with_name("summary.json").read_text())
+        if formal_b01 and summary.get("b01_method") != B01_METHOD:
+            raise ValueError("B01 limits and scoring changed, start a new series")
         if "calibration" in summary["groups"] or any(
                 command[2:3] == ["calibrate"] for command in manifest.get("commands", [])):
             calibration = None

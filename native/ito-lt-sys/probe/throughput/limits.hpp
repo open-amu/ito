@@ -1,5 +1,5 @@
-// The candidate keeps the same bidirectional cap in every run. Only the
-// synthetic source can vary its own quotas, including the request channel.
+// Check the route-specific torrent caps separately from the session limits.
+// Synthetic source requests must not inherit a candidate's upload policy.
 #pragma once
 
 #include "sample.hpp"

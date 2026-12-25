@@ -18,7 +18,7 @@ lt::session_params settings(Trial const& trial, std::shared_ptr<lt::torrent_info
 {
     auto params = probe::loopback(trial.source() ? probe::Role::seed : probe::Role::client);
     auto& cfg = params.settings;
-    cfg.set_bool(sp::enable_incoming_tcp, trial.role == Role::bare || trial.source());
+    cfg.set_bool(sp::enable_incoming_tcp, trial.candidate() || trial.source());
     cfg.set_bool(sp::enable_ip_notifier, false);
     cfg.set_int(sp::upload_rate_limit, 0);
     cfg.set_int(sp::in_enc_policy, sp::pe_disabled);
@@ -30,7 +30,7 @@ lt::session_params settings(Trial const& trial, std::shared_ptr<lt::torrent_info
     cfg.set_int(sp::max_peer_recv_buffer_size, receive_buffer);
     cfg.set_int(sp::max_allowed_in_request_queue, 32);
     cfg.set_int(sp::send_buffer_watermark, 32768);
-    cfg.set_int(sp::send_buffer_low_watermark, initial_window(trial.role == Role::bare));
+    cfg.set_int(sp::send_buffer_low_watermark, initial_window(trial.candidate()));
     cfg.set_int(sp::max_metadata_size, 4 * mib);
     cfg.set_int(sp::max_piece_count, 1 << 20);
     cfg.set_int(sp::alert_mask, lt::alert_category::error | lt::alert_category::status
@@ -70,7 +70,7 @@ void setup(Trial const& trial)
     classes.add_rule(local, local, 1u << static_cast<unsigned>(lt::session::global_peer_class_id));
     session.set_peer_class_filter(classes);
     auto const handle = session.add_torrent(params);
-    verify(session, handle, trial.caps(), trial.role == Role::bare);
+    verify(session, handle, trial.caps(), trial.candidate());
     auto const actual = session.get_settings();
     ensure(actual.get_int(sp::in_enc_policy) == sp::pe_disabled
            && actual.get_int(sp::out_enc_policy) == sp::pe_disabled
@@ -83,6 +83,7 @@ Role role(std::string_view input)
 {
     if (input == "source") return Role::source;
     if (input == "bare") return Role::bare;
+    if (input == "seed-candidate") return Role::seed_candidate;
     if (input == "ceiling") return Role::ceiling;
     if (input == "meter") return Role::meter;
     if (input == "verify") return Role::verify;

@@ -65,6 +65,7 @@ def transfer(program, group, participant, directory, fixtures, stop, condition):
                  fixtures=fixtures, root=directory, mode=participant, piece_bytes=group.width,
                  peers=group.peers, direction=group.mode, cache=group.cache, length=group.length,
                  seconds=stop, checkpoint=meter.observe, prepare_cache=condition, reap=meter.reap,
+                 seed_limits=group.seed_limits,
                  until=allow if group.name == "calibration" else None)
     records = result["timeline"]
     start = 0 if group.cache == "cold" else group.warmup
@@ -75,7 +76,10 @@ def transfer(program, group, participant, directory, fixtures, stop, condition):
         start = 15
     result.update(measure(records, start, end), **meter.metrics(start, end))
     result.update(rates(result))
-    return result, FIELDS | RESOURCES | WINDOW
+    fields = FIELDS | RESOURCES | WINDOW
+    if group.seed_limits is not None:
+        fields |= {"download_limit_bytes_s", "upload_limit_bytes_s"}
+    return result, fields
 
 
 def playback(program, group, participant, directory, condition):
