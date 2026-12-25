@@ -1,6 +1,7 @@
 //! Every delivery needs a fresh, coherent decision about the caller, writer
-//! and selected file. Only immutable coordinates survive the transaction.
+//! and selected file. A prior decision requires the same committed snapshot.
 
+mod decision;
 mod spans;
 
 use crate::{Result, SqliteStore, StoreError, authority, control, files, projection, recovery};
@@ -12,6 +13,7 @@ use ito_ports::{
 };
 use rusqlite::{Connection, OptionalExtension, params};
 
+pub(super) use decision::Decision;
 pub(super) use spans::Spans;
 
 impl PlaybackStore for SqliteStore {
@@ -22,54 +24,77 @@ impl PlaybackStore for SqliteStore {
         key: SelectionKey,
         file: FileId,
     ) -> std::result::Result<PlaybackGrant, StoreFailure> {
-        self.read(|db| {
-            authority::check(db, scope)?;
-            if !authority::owns(db, scope, task)? {
-                return Err(StoreError::Unauthorized);
-            }
-            let current = projection::task(db, task)?.ok_or(StoreError::Corrupt)?;
-            if !recovery::can_dispatch(db)? || current.is_frozen() {
-                return Err(StoreError::RecoveryRequired);
-            }
-            if current.is_released()
-                || current.rechecking()
-                || current.desired() != Desired::Run
-                || current.selection() != Some(SelectionStatus::Confirmed(key))
-                || !matches!(current.creation(), Creation::Bound(..))
+        let (grant, publish) = self.read(|db| {
+            let version = decision::Version::read(db, &self.writer)?;
+            if let Some(stamp) = version
+                && let Some(grant) = self.decision.lookup(stamp, scope, task, key, file)?
             {
-                return Err(StoreError::StalePlan);
+                return Ok((grant, None));
             }
-            let binding = current
-                .writers()
-                .bindings()
-                .next()
-                .ok_or(StoreError::Corrupt)?;
-            // A late pause can still land after the user has requested resume.
-            // Run intent plus the last observation does not fence that call.
-            if current.writers().binding_paused(binding) != Some(false)
-                || control::pending(db, scope.history(), binding)?.is_some()
-            {
-                return Err(StoreError::StalePlan);
-            }
-            if projection::claim(db, current.download().output)? != Claim::held_by(&current) {
-                return Err(StoreError::Corrupt);
-            }
-            check_selection(db, scope.history(), binding, key, file)?;
-            Ok(PlaybackGrant {
-                binding,
-                selection: key,
-                file: self
-                    .spans
-                    .resolve(db, current.execution().id, key.manifest_id, file)?,
-                control_version: current.control_version(),
-            })
+            let grant = self.resolve_playback(db, scope, task, key, file)?;
+            Ok((grant, version))
+        })?;
+        if let Some(stamp) = publish {
+            self.decision.remember(stamp, scope, grant, &self.writer)?;
+        }
+        Ok(grant)
+    }
+}
+
+impl SqliteStore {
+    fn resolve_playback(
+        &self,
+        db: &Connection,
+        scope: Scope,
+        task: TaskId,
+        key: SelectionKey,
+        file: FileId,
+    ) -> Result<PlaybackGrant> {
+        authority::check(db, scope)?;
+        if !authority::owns(db, scope, task)? {
+            return Err(StoreError::Unauthorized);
+        }
+        let current = projection::task(db, task)?.ok_or(StoreError::Corrupt)?;
+        if !recovery::can_dispatch(db)? || current.is_frozen() {
+            return Err(StoreError::RecoveryRequired);
+        }
+        if current.is_released()
+            || current.rechecking()
+            || current.desired() != Desired::Run
+            || current.selection() != Some(SelectionStatus::Confirmed(key))
+            || !matches!(current.creation(), Creation::Bound(..))
+        {
+            return Err(StoreError::StalePlan);
+        }
+        let binding = current
+            .writers()
+            .bindings()
+            .next()
+            .ok_or(StoreError::Corrupt)?;
+        // A late pause can still land after the user has requested resume.
+        // Run intent plus the last observation does not fence that call.
+        if current.writers().binding_paused(binding) != Some(false)
+            || control::pending(db, scope.history(), binding)?.is_some()
+        {
+            return Err(StoreError::StalePlan);
+        }
+        if projection::claim(db, current.download().output)? != Claim::held_by(&current) {
+            return Err(StoreError::Corrupt);
+        }
+        check_selection(db, scope.history(), binding, key, file)?;
+        Ok(PlaybackGrant {
+            binding,
+            selection: key,
+            file: self
+                .spans
+                .resolve(db, current.execution().id, key.manifest_id, file)?,
+            control_version: current.control_version(),
         })
-        .map_err(Into::into)
     }
 }
 
 // Historical payload mappings outlive selection changes and release. Require
-// the exact current readback and live physical claims, even on a cache hit.
+// the exact current readback and live physical claims even for a known span.
 fn check_selection(
     db: &Connection,
     history: History,
