@@ -172,6 +172,10 @@ pub(super) fn share_interior(trial: &Trial<()>) {
     receiver::request(trial, receiver::Request::Interior, PIECE as u64);
 }
 
+pub(super) fn share_all(trial: &Trial<()>, total: u64) {
+    receiver::request(trial, receiver::Request::Complete, total);
+}
+
 pub(super) fn reject_damaged_neighbor(trial: &Trial<()>) {
     receiver::request(trial, receiver::Request::CorruptNeighbor, 0);
 }
@@ -187,6 +191,23 @@ pub(super) struct Peers {
 }
 
 impl Peers {
+    pub(super) fn full() -> (Self, String) {
+        let (remaining, primary, magnet) = Seed::launch(Format::V1, Availability::SecureFull);
+        let roster = Roster::Survivor(Tracker::launch(&magnet, &[primary]));
+        (
+            Self {
+                roster,
+                remaining,
+                primary,
+            },
+            magnet,
+        )
+    }
+
+    pub(super) fn uploaded(&mut self) -> u64 {
+        self.remaining.uploaded()
+    }
+
     pub(super) fn launch(format: Format, network: Network) -> (Self, String) {
         let (remaining, primary, magnet) = Seed::launch(
             format,

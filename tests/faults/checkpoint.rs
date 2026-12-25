@@ -15,6 +15,8 @@ mod playback;
 mod process;
 #[path = "checkpoint/restart.rs"]
 mod restart;
+#[path = "checkpoint/seeding.rs"]
+mod seeding;
 #[path = "checkpoint/session.rs"]
 mod session;
 #[path = "checkpoint/sharing.rs"]
