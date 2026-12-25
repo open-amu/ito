@@ -20,7 +20,10 @@ class Writes:
     and reap any outstanding children. The sampler joins before evidence closes.
     """
 
-    def __init__(self, read=rusage.sample):
+    def __init__(self, read=rusage.sample, *, prior_mib=0):
+        if type(prior_mib) is not int or not 0 <= prior_mib < LIMIT // MIB:
+            raise ValueError("invalid prior charge")
+        self._prior = prior_mib * MIB
         self._lock = threading.Lock()
         self._read = read
         self._initial = read(os.getpid())
@@ -44,7 +47,7 @@ class Writes:
         if total < self._peak:
             raise budget.Exhausted("process counters moved backwards")
         self._peak = total
-        if total + reserve >= LIMIT:
+        if self._prior + total + reserve >= LIMIT:
             raise budget.Exhausted("playback process write limit")
 
     def prepare(self, size):
@@ -79,6 +82,7 @@ class Writes:
     def record(self):
         with self._lock:
             return dict(limit_bytes=LIMIT, observed_bytes=self._peak,
+                        prior_bytes=self._prior, charged_bytes=self._prior + self._peak,
                         supervisor_bytes=self._supervisor, source_bytes=self._source_bytes,
                         incomplete=sorted(self._active), children=list(self.closed))
 

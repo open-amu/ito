@@ -87,15 +87,17 @@ def measure(out, media, width, inspect, writes):
                           initial=hot_media.PAIRS[width], fixed=True)
 
 
-def run(out, host, device):
+def run(out, host, device, prior_mib):
     inventory = dict(commit=hot_host.checkout(), inputs_clean=True, **hot_host.artifacts())
+    prior = f" --prior-mib {prior_mib}" if prior_mib else ""
     plan = dict(schema=1, utc=datetime.now(timezone.utc).isoformat(), device=device,
                 build=inventory, pairs=hot_media.PAIRS, cycles=hot_media.CYCLES,
                 pieces=hot_media.PIECES, media_and_metainfo_sha256=hot_media.PINS,
-                command="./tools/check.sh network playback --hot-v1 run",
+                command="./tools/check.sh network playback --hot-v1 run" + prior,
+                prior_mib=prior_mib,
                 max_replacements=2, process_limit_bytes=LIMIT, **hot_media.forecast())
     save(out / "plan.json", plan)
-    writes = Writes()
+    writes = Writes(prior_mib=prior_mib)
     results = {}
 
     def inspect(group, phase):
@@ -121,7 +123,7 @@ def run(out, host, device):
     print(json.dumps(results), flush=True)
 
 
-def main(step):
+def main(step, prior_mib=0):
     if step == "prepare":
         if sys.platform == "darwin":
             hot_host.artifacts()
@@ -133,7 +135,7 @@ def main(step):
     with series.exclusive(base / "baseline"), series.awake() as guard:
         device = hot_host.machine()
         if step in ("preflight", "admit"):
-            Writes().reserve(hot_media.forecast()["max_payload_bytes"])
+            Writes(prior_mib=prior_mib).reserve(hot_media.forecast()["max_payload_bytes"])
             with tempfile.TemporaryDirectory(suffix=".noindex", dir=base) as private:
                 host = hot_host.Host(Path(private), guard)
                 if step == "admit":
@@ -150,7 +152,7 @@ def main(step):
         out = Path(tempfile.mkdtemp(prefix="hot-v1-", suffix=".noindex", dir=base))
         print(out.relative_to(Path.cwd()), flush=True)
         try:
-            run(out, hot_host.Host(out, guard), device)
+            run(out, hot_host.Host(out, guard), device, prior_mib)
         except BaseException as error:
             save(out / "failed.json", dict(error=type(error).__name__))
             raise
@@ -158,7 +160,7 @@ def main(step):
 
 if __name__ == "__main__":
     try:
-        main(sys.argv[1])
+        main(sys.argv[1], int(sys.argv[2]) if len(sys.argv) > 2 else 0)
     except (KeyError, OSError, ValueError, budget.Exhausted, rounds.Invalid,
             rounds.TrialFailure, subprocess.SubprocessError) as error:
         sys.exit(f"FAIL: hot playback {type(error).__name__}")

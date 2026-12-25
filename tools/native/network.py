@@ -91,6 +91,8 @@ def check() -> None:
             trial.add_argument("--rounds", type=int, choices=range(1, 101), metavar="1..100")
             trial.add_argument("--hot-v1", choices=("preflight", "prepare", "run"),
                                help="Bounded eight-piece macOS comparison with fixed pair counts")
+            probe.add_argument("--prior-mib", type=int, metavar="MiB",
+                               help="Charge earlier writes against the same hot v1 session limit")
         if name == "throughput":
             trial = probe.add_mutually_exclusive_group()
             trial.add_argument("--source-quota", default="uncapped",
@@ -103,6 +105,9 @@ def check() -> None:
             probe.add_argument("--reuse-slots", action="store_true",
                                help="With --pressure only, overwrite disposable slots after readback")
     args = parser.parse_args()
+    if args.experiment == "playback" and args.prior_mib is not None:
+        if args.hot_v1 not in ("preflight", "run") or args.prior_mib < 0:
+            parser.error("--prior-mib requires hot v1 preflight or run and a nonnegative amount")
     if args.experiment == "throughput" and args.reuse_slots and not args.pressure:
         parser.error("--reuse-slots requires --pressure")
     if args.experiment == "wan":
@@ -113,11 +118,12 @@ def check() -> None:
         run(sys.executable, "-B", "-m", "bench.network.contention.mixed", args.workload, args.service)
     elif args.experiment == "playback" and args.hot_v1:
         command = (sys.executable, "-B", "-m", "bench.network.playback.hot")
+        prior = [str(args.prior_mib)] if args.prior_mib else []
         if args.hot_v1 == "run":
-            run(*command, "admit")
+            run(*command, "admit", *prior)
         if args.hot_v1 != "preflight":
             build_benchmark("playback", Path("probe/playback/probe_playback"))
-        run(*command, args.hot_v1)
+        run(*command, args.hot_v1, *prior)
     elif args.experiment == "playback":
         measure("playback", rounds=args.rounds)
     elif args.experiment == "throughput" and args.seeding:
