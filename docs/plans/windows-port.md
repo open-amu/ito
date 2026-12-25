@@ -34,7 +34,7 @@
 详细规定分四页：[打开、加锁与权限](windows-port/files-and-locks.md)、[身份、落盘与数据库](windows-port/identity-and-durability.md)、[原生构建与网络](windows-port/native-and-network.md)、[测试与真机验收](windows-port/tests-and-acceptance.md)。
 
 - [x] 确认支持范围。
-- [ ] `ito-domain`、`ito-ports`、`ito-engine`、`ito-runtime`、`ito-sqlite` 在 Windows 上编译并通过测试，加入持续集成。
+- [x] `ito-domain`、`ito-ports`、`ito-engine`、`ito-runtime`、`ito-sqlite` 在 Windows 上编译并通过测试，加入持续集成。
 - [ ] 新建 `ito-winfs-sys`，登记依赖。先用测试证明普通用户能在 NTFS 和 ReFS 上刷新目录，做不到就要另选落盘方案。
 - [ ] 把 `ito-fs` 拆成平台无关部分和平台部分，macOS 上的行为和性能不变。
 - [ ] 实现 Windows 的受管文件，两个平台通过同一组测试。
@@ -54,12 +54,12 @@ Windows 与 Linux、macOS 运行同一组测试并全部通过，真机验收每
 
 ## 当前状态
 
-未开始，只确认了支持范围。代码里已有的部分：
+核心包和 SQLite 已有 Windows 检查。受管文件须先验证目录刷新能力。
 
 | 部分 | 现状 |
 |---|---|
 | 跟踪器 TLS、凭据保存 | 已在 Windows 11 真机通过，见[平台支持](../platforms/windows.md) |
-| 核心各包和 SQLite | 没有在 Windows 上编译和测试过 |
+| 核心各包和 SQLite | 五包在 Windows 11 x64 本机通过，SQLite 的平台专用保证仍待实现 |
 | `ito-fs`、`ito-volume-sys` | 只支持 Linux 和 macOS |
 | libtorrent 桥 | [构建脚本](../../native/ito-lt-sys/build.rs)拒绝其他系统，编译参数只有 GCC 和 Clang 写法 |
 | 本地发现 | [套接字代码](../../drivers/ito-libtorrent/src/backend/local/sockets.rs)有 Windows 分支，还不能限定网络接口 |

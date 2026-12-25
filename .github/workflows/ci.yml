@@ -78,6 +78,24 @@ jobs:
           cargo build --locked --manifest-path tests/Cargo.toml --bin remount_probe
           ./tools/ci/remount.sh tests/target/debug/remount_probe core
 
+  windows_core:
+    name: Core (Windows)
+    runs-on: windows-2025
+    timeout-minutes: 30
+    steps:
+      - uses: actions/checkout@v4
+      - name: Install the pinned Rust toolchain
+        run: rustup toolchain install
+      - name: Check the Rust core and SQLite with x64 MSVC
+        shell: pwsh
+        run: |
+          $vswhere = Join-Path ${env:ProgramFiles(x86)} 'Microsoft Visual Studio\Installer\vswhere.exe'
+          $vs = & $vswhere -latest -products '*' -requires Microsoft.VisualStudio.Component.VC.Tools.x86.x64 -property installationPath
+          if (-not $vs) { throw 'MSVC x64 tools not found' }
+          $env:VSDEVCMD = Join-Path $vs 'Common7\Tools\VsDevCmd.bat'
+          cmd /d /c 'call "%VSDEVCMD%" -arch=x64 -host_arch=x64 && python -X utf8 -B tools/check.py'
+          exit $LASTEXITCODE
+
   native:
     name: Native (Linux, ${{ matrix.mode }})
     needs: plan
@@ -208,8 +226,12 @@ jobs:
           echo "ANDROID_NDK_HOME=$ANDROID_HOME/ndk/27.2.12479018" >> "$GITHUB_ENV"
           sudo -n setfacl -m "u:$USER:rw" /dev/kvm
       - name: Build target archives and verify disposable stores
+        if: runner.os != 'Windows'
         shell: bash
         run: ./tools/check.sh platform "${{ matrix.target }}" --exercise
+      - name: Build Windows archives and verify the disposable store
+        if: runner.os == 'Windows'
+        run: python -X utf8 -B tools/check.py platform "${{ matrix.target }}" --exercise
 
   # Hosted macOS capacity is scarce, so this is the only Apple allocation.
   # Every section runs even after an earlier failure, and each outcome is
@@ -270,7 +292,7 @@ jobs:
 
   result:
     name: CI result
-    needs: [plan, core, native, network, platforms, macos]
+    needs: [plan, core, windows_core, native, network, platforms, macos]
     if: always()
     runs-on: ubuntu-latest
     timeout-minutes: 5

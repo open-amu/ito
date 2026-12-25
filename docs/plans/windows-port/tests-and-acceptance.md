@@ -35,12 +35,12 @@
 
   | 通道 | 运行内容 |
   |---|---|
-  | `Core (Windows)` | 默认工作区与测试工程（不含原生驱动）的 clippy 和测试 |
+  | `Core (Windows)` | 已检查四个核心包和 SQLite。受管文件可用后扩至默认工作区与测试工程（不含原生驱动）的 Clippy 和测试 |
   | `Native (Windows, release)` | MSVC 原生构建、ctest、契约测试、受管文件平台测试与 PE 审计 |
   | `Native (Windows, address)` | 只在 main 和手动触发时运行 |
 
   现有的 Windows 平台任务（跟踪器与凭据）不变。
-- **入口**　Windows 不运行 `tools/check.sh`，改用新增的可移植入口 `tools/check.py`。`check.sh` 改为调用它的薄封装，两者的分派逻辑只写在一处。
+- **入口**　Windows 使用 [tools/check.py](../../../tools/check.py)，Unix 上的 `check.sh` 调用同一入口。
 - **工具链**
   - 用 `vswhere` 定位运行器上已安装的 VS，加载开发者环境，不引入第三方 Action；
   - Ninja 用 VS 自带的版本；

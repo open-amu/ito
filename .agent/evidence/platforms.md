@@ -11,6 +11,11 @@ State: 2026-12-25. "Engine" means managed files, native bridge and driver togeth
 | Android arm64 | Not accepted | Refusals tested on one phone, a trusted announce is not | Keystore, tested on one phone except reboot and backup |
 | iOS | Not accepted | Simulator only | Simulator only |
 
+Windows 11 x64, 2026-12-25, `97ce34b`: `python -X utf8 -B tools/check.py` with Rust
+1.99.1 MSVC passed Clippy, 591 Rust tests including doctests, documentation and the
+ignored-test check for domain, ports, engine, runtime and SQLite. This local result
+excludes managed files, Windows-specific SQLite file guarantees and the driver.
+
 ## Open before a feature may be enabled
 
 - **First listen prompt**, macOS and Linux firewalls: not observed with a signed release package.

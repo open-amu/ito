@@ -133,12 +133,29 @@ class LayoutTests(unittest.TestCase):
         for step in checks:
             self.assertIn("if: ${{ !cancelled()", step)
 
+    def test_windows_core_always_runs_the_portable_checks_with_x64_msvc(self):
+        job = section("windows_core")
+        self.assertIn("    name: Core (Windows)\n", job)
+        self.assertIn("    runs-on: windows-2025\n", job)
+        self.assertNotRegex(job, r"(?m)^    (?:needs|if):")
+        self.required_step("windows_core", "run: rustup toolchain install")
+        step = self.required_step("windows_core", "shell: pwsh")
+        self.assertIn("vswhere.exe", step)
+        self.assertIn("-requires Microsoft.VisualStudio.Component.VC.Tools.x86.x64", step)
+        self.assertIn("VsDevCmd.bat", step)
+        self.assertIn("""cmd /d /c 'call "%VSDEVCMD%" -arch=x64 -host_arch=x64 && python -X utf8 -B tools/check.py'"""
+                      "\n          exit $LASTEXITCODE\n", step)
+
     def test_every_platform_target_is_exercised(self):
-        self.required_step("platforms", 'run: ./tools/check.sh platform "${{ matrix.target }}" --exercise')
-        linux = re.findall(r"- target: (\S+)\n", section("platforms"))
+        self.required_step("platforms", 'run: ./tools/check.sh platform "${{ matrix.target }}" --exercise',
+                           condition="runner.os != 'Windows'")
+        self.required_step("platforms", 'run: python -X utf8 -B tools/check.py platform "${{ matrix.target }}" --exercise',
+                           condition="runner.os == 'Windows'")
+        self.assertIn("- target: x86_64-pc-windows-msvc\n            runner: windows-2025\n", section("platforms"))
+        matrix = re.findall(r"- target: (\S+)\n", section("platforms"))
         apple = re.findall(r"run: \./tools/check\.sh platform (\S+)", section("macos"))
-        self.assertEqual(len(linux + apple), len(set(linux + apple)))
-        self.assertEqual(set(linux + apple), targets())
+        self.assertEqual(len(matrix + apple), len(set(matrix + apple)))
+        self.assertEqual(set(matrix + apple), targets())
 
     def test_every_job_reports_to_the_gate(self):
         names = job_names()

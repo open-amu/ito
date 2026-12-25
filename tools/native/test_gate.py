@@ -32,6 +32,11 @@ class GateTests(unittest.TestCase):
             with self.subTest(scope=scope):
                 self.assertEqual(problems(planned(scope)), [])
 
+    def test_windows_core_cannot_be_skipped_even_when_all_optional_jobs_are_skipped(self):
+        needs = planned(dict.fromkeys(SCOPES, False))
+        needs["windows_core"]["result"] = "skipped"
+        self.assertEqual(problems(needs), ["windows_core: expected success, got 'skipped'"])
+
     def test_any_other_job_result_fails(self):
         for scope in scopes():
             valid = planned(scope)

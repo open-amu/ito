@@ -10,7 +10,7 @@ import os
 import sys
 
 SCOPES = ("native", "platform", "macos", "macos_release")
-JOBS = ("core", "native", "network", "platforms", "macos")
+JOBS = ("core", "windows_core", "native", "network", "platforms", "macos")
 MACOS_SECTIONS = ("darwin", "ios", "simulator", "core", "debug", "release")
 
 
@@ -18,6 +18,7 @@ def requirements(scope: dict[str, bool]) -> tuple[dict[str, bool], dict[str, boo
     """Which jobs and macOS sections must succeed for this plan."""
     jobs = {
         "core": True,
+        "windows_core": True,
         "native": scope["native"],
         "network": scope["native"],
         "platforms": scope["platform"],

@@ -1,6 +1,6 @@
 # Scope of Windows support
 
-**Decision** (2026-12-23, not started). Full engine support, not a reduced version.
+**Decision** (2026-12-23). The Windows port targets the full engine contract.
 
 - Windows 11 versions that Microsoft still services, x64 first, ARM64 accepted separately.
 - NTFS and ReFS at the full level first. exFAT, FAT32 and network shares follow with [volume-levels](volume-levels.md).
@@ -18,5 +18,4 @@ exist in one process.
 
 **Rejected.** Windows 10, a quick version without file identity checks, and a runtime trait for the platform.
 
-**Today.** System TLS and the user's DPAPI key store were tested on a Windows 11 x64 machine. `ito-fs`,
-`ito-volume-sys` and the native bridge do not build there yet.
+**Today.** See [platform evidence](../evidence/platforms.md) for the tested subset.

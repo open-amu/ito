@@ -1,10 +1,14 @@
 # Windows
 
-本页说明 Ito 在 Windows 上的现状。目前只有跟踪器和凭据两个包可用，**还不能下载**。
+本页说明 Ito 在 Windows 上的现状。核心规则、SQLite、跟踪器和凭据已有本机测试，**还不能下载**。
 
 **对应代码**　[ito-credentials/windows](../../adapters/ito-credentials/src/windows.rs)、[ito-tracker](../../adapters/ito-tracker/src/lib.rs)
 
 ## 已经验证
+
+Windows 11 x64 上，`ito-domain`、`ito-ports`、`ito-engine`、`ito-runtime` 和 `ito-sqlite` 通过了 MSVC 编译、Clippy、测试与文档检查。持续集成的 `Core (Windows)` 对这五个包执行相同检查。完整测试工程依赖受管文件，仍在 Linux 和 macOS 上检查。
+
+### 跟踪器与凭据
 
 2026-12-22，在一台 Windows 11 家庭版 25H2 x64 上，用普通用户、开着 Defender 实时保护，对两个提交（`633fc10` 和 `3c8a41c`）各跑了一遍。结果相同：
 
@@ -22,7 +26,7 @@
 
 ## 还不能做
 
-- 核心各包没有在 Windows 上编译和测试过。
+- SQLite 还缺 Windows 专用的目录权限、链接和落盘保证。
 - 文件管理和 libtorrent 桥不支持 Windows。
 - 因此下载、播放、做种、监听都不可用。
 
@@ -31,7 +35,8 @@
 在 x64 的 Visual Studio 开发者终端里，以普通用户运行：
 
 ```powershell
-py -3 -X utf8 -B tools/network/platforms.py x86_64-pc-windows-msvc --exercise
+python -X utf8 -B tools/check.py
+python -X utf8 -B tools/check.py platform x86_64-pc-windows-msvc --exercise
 ```
 
 - 链接时报机器类型冲突：终端是 x86 环境，要换成 x64。
