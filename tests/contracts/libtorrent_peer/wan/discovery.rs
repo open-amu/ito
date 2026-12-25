@@ -66,6 +66,28 @@ impl Router {
     }
 }
 
+pub(super) fn interrupt(cut: &cut::Cut) -> ! {
+    let router = Router::new(LOCAL.into());
+    let config = DiscoveryConfig::peer_exchange()
+        .with_family(router.source, &[router.bootstrap])
+        .expect("initial DHT table");
+    let trial = cut.attach(|driver| driver.with_discovery(config).expect("enroll"));
+    apply(&trial, true, [OutboundTcp, Dht].into());
+    let lookup = router.respond(None);
+    let grant = cut::action(&trial);
+    trial.driver.start_transfer(&trial.task()).expect("query");
+    let query = std::thread::spawn(move || router.respond(None));
+    poll("first read-only DHT query", || {
+        trial.driver.pump(trial.binding).expect("lookup");
+        query.is_finished().then_some(())
+    });
+    assert_eq!(query.join().expect("peer query"), lookup);
+    let physical = cut::read(&trial, &grant);
+    assert!(physical.dht_running);
+    assert_eq!(physical.connections, Default::default());
+    cut.hold()
+}
+
 fn transfer_from(routers: Vec<Router>, listener: Option<ListenerConfig>, seed: Peer) {
     let mut config = DiscoveryConfig::peer_exchange();
     for router in &routers {
@@ -79,18 +101,24 @@ fn transfer_from(routers: Vec<Router>, listener: Option<ListenerConfig>, seed: P
         [OutboundTcp, Dht].into()
     };
     let (storage, id) = profile::create(&[]);
-    let trial = profile::attach_with(
-        &storage.database.path(),
-        storage._workspace.path(),
-        id,
-        |d| {
-            let d = d.with_discovery(config).expect("enroll");
-            match listener {
-                Some(listener) => d.with_listener(listener).expect("listener"),
-                None => d,
-            }
-        },
-    );
+    let enroll = |driver: Libtorrent<WriteHandle>| {
+        let driver = driver.with_discovery(config).expect("enroll");
+        match listener {
+            Some(listener) => driver.with_listener(listener).expect("listener"),
+            None => driver,
+        }
+    };
+    let trial = if routers.len() == 1 && routers[0].source == IpAddr::V4(LOCAL) {
+        cut::kill(&storage, id, "dht", 0);
+        profile::restart_route(&storage, id, enroll)
+    } else {
+        profile::attach_with(
+            &storage.database.path(),
+            storage._workspace.path(),
+            id,
+            enroll,
+        )
+    };
     apply(&trial, true, caps);
     let sockets: Vec<_> = routers.iter().map(|r| r.respond(None)).collect();
     trial.driver.start_transfer(&trial.task()).expect("start");

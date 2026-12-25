@@ -95,6 +95,8 @@ pub(super) fn interrupt(scenario: &str, task_id: TaskId, marker: PathBuf) -> ! {
     };
     match scenario {
         "switch" | "pause" | "metered" | "battery" => switch::interrupt(&cut, scenario),
+        "dht" => discovery::interrupt(&cut),
+        "pex" => pex::interrupt(&cut),
         "ipv6" => tracker_ipv6::interrupt(&cut),
         _ => panic!("unknown isolated route"),
     }
