@@ -1,6 +1,7 @@
 """Exercise both workspaces in temporary trees without weakening the repository checks."""
 
 import io
+import os
 import tempfile
 import unittest
 from pathlib import Path
@@ -51,9 +52,9 @@ class StyleTests(unittest.TestCase):
         output = self.check(False)
         self.assertEqual(output.count("M1"), 2)
         self.assertEqual(output.count("M2"), 2)
-        self.assertIn("adapters/db/tests/mod.rs", output)
-        self.assertIn("tests/contracts/mod.rs", output)
-        self.assertIn("crates/app/src/claim/tests.rs", output)
+        self.assertIn(str(Path("adapters/db/tests/mod.rs")), output)
+        self.assertIn(str(Path("tests/contracts/mod.rs")), output)
+        self.assertIn(str(Path("crates/app/src/claim/tests.rs")), output)
 
     def test_a_named_module_and_its_submodules_pass(self):
         self.write("crates/app/src/claim.rs", "//! Only one owner can write.\n")
@@ -105,14 +106,22 @@ class StyleTests(unittest.TestCase):
         self.write("crates/app/src/lib.rs", "//! Only one writer can claim the output.\n")
         self.write("tests/contracts/claim.rs", "//! Verify ownership before dispatch.\n")
         self.write("target/generated/mod.rs", "")
-        (self.root / "crates/app/src/linked.rs").symlink_to("lib.rs")
-        (self.root / "tests/contracts/linked").symlink_to(
-            self.root / "target/generated", target_is_directory=True
-        )
-        output = self.check(False)
-        self.assertIn("crates/app/src/linked.rs", output)
-        self.assertIn("tests/contracts/linked", output)
-        self.assertIn("symlink", output)
+        source = self.root / "crates/app/src/linked.rs"
+        modules = self.root / "tests/contracts/linked"
+        if os.name == "nt":
+            # Ordinary Windows hosts cannot assume symlink privileges. Feed
+            # the scanner both link classifications without creating links.
+            source.touch()
+            modules.mkdir()
+            with patch.object(Path, "is_symlink", lambda path: path in (source, modules)):
+                output = self.check(False)
+        else:
+            source.symlink_to("lib.rs")
+            modules.symlink_to(self.root / "target/generated", target_is_directory=True)
+            output = self.check(False)
+        self.assertIn(str(Path("crates/app/src/linked.rs")), output)
+        self.assertIn(str(Path("tests/contracts/linked")), output)
+        self.assertEqual(output.count("cannot verify a symlink"), 2)
         self.assertNotIn("mod.rs", output)
 
     def test_an_empty_scan_cannot_pass(self):

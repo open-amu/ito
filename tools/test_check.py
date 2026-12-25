@@ -56,6 +56,7 @@ class EntryTests(unittest.TestCase):
                 patch.object(check, "ignored_tests", side_effect=[[], ["leftover: test"]]) as guard:
             with self.assertRaisesRegex(ValueError, "leftover"):
                 check.core(windows=True)
+            run.assert_any_call(sys.executable, "-B", "tools/style/test_style.py")
             self.assertEqual(guard.call_count, 2)
             guard.assert_any_call(check.ROOT / "Cargo.toml", selection)
             guard.assert_any_call(check.ROOT / "tests/Cargo.toml", selection)

@@ -74,6 +74,7 @@ def core(*, windows):
         host = subprocess.check_output(["rustc", "-vV"], cwd=ROOT, encoding="utf-8")
         if f"host: {WINDOWS_TARGET}" not in host.splitlines():
             raise ValueError(f"Windows core requires {WINDOWS_TARGET}")
+        python("tools/style/test_style.py")
         selection = ["--target", WINDOWS_TARGET]
         # Cargo's default members exclude the native bridge and driver.
         for path in ("Cargo.toml", "tests/Cargo.toml"):
