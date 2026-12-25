@@ -9,6 +9,7 @@ import sys
 
 
 ROOT = Path(__file__).resolve().parents[2]
+WINDOWS = "x86_64-pc-windows-msvc"
 TARGETS = {
     "aarch64-apple-darwin": "darwin",
     "aarch64-apple-ios": "darwin",
@@ -29,13 +30,16 @@ def cargo(command, target, *extra):
 
 
 def archive_sizes(messages, target):
+    required = LIBRARIES | {"ito_wintrust_sys"} if target == WINDOWS else LIBRARIES
     sizes = {}
     for line in messages.splitlines():
         message = json.loads(line)
         if message["reason"] != "compiler-artifact":
             continue
         name = message["target"]["name"]
-        if name not in LIBRARIES:
+        if target != WINDOWS and name == "ito_wintrust_sys":
+            raise RuntimeError("unexpected Windows verifier on a non-Windows target")
+        if name not in required:
             continue
         for value in message["filenames"]:
             path = Path(value)
@@ -44,7 +48,7 @@ def archive_sizes(messages, target):
             if target not in path.parts or name in sizes:
                 raise RuntimeError("wrong target or ambiguous library")
             sizes[name] = path.stat().st_size
-    if sizes.keys() != LIBRARIES or not all(sizes.values()):
+    if sizes.keys() != required or not all(sizes.values()):
         raise RuntimeError("expected TLS and system vault archives were not built")
     return sizes
 
@@ -61,6 +65,13 @@ def configure_android():
 
 TRUST_TEST = "tls::tests::platform_refuses_an_untrusted_tracker_before_announce"
 TRUST_CONTROL = "tls::tests::platform::only_a_current_certificate_for_the_tracker_receives_the_request"
+PROXY_TRUST_TEST = "http::proxy::tests::loopback::tls::windows::proxy_uses_cache_only_trust_in_either_builder_order"
+WINDOWS_TRUST_TESTS = (
+    "tests::only_a_current_chain_for_the_original_tracker_is_trusted",
+    "tests::retrieval::a_missing_intermediate_is_rejected_without_fetching_the_aia_issuer",
+    "tests::retrieval::unknown_revocation_status_does_not_trigger_ocsp_or_crl_downloads",
+    "tests::revoked_staple_rejects_an_otherwise_trusted_leaf",
+)
 DPAPI_TESTS = (
     "windows::tests::concurrent_inserts_preserve_only_the_winners_key",
     "windows::tests::copied_blobs_are_rejected_in_other_slots_and_profiles",
@@ -92,7 +103,12 @@ def exercise_trust(target, simulator=None):
     """Only desktop builds include the temporary CA and its matching trusted leaf."""
     desktop = target != "aarch64-apple-ios-sim"
     required = (TRUST_TEST, TRUST_CONTROL) if desktop else (TRUST_TEST,)
+    if target == WINDOWS:
+        required += (PROXY_TRUST_TEST,)
     exercise_tests(target, "ito-tracker", required, simulator=simulator)
+    if target == WINDOWS:
+        exercise_tests(target, "ito-wintrust-sys", WINDOWS_TRUST_TESTS)
+        print("PASS: Windows proxy TLS selected cache-only trust and rejected a revoked staple", flush=True)
     print("PASS: untrusted platform TLS peer received no tracker announce", flush=True)
     if desktop:
         print("PASS: platform TLS accepted the valid tracker and rejected name, expiry and trust mismatches",
@@ -100,13 +116,13 @@ def exercise_trust(target, simulator=None):
 
 
 def run_fixture(target):
-    if target in ("aarch64-apple-darwin", "x86_64-pc-windows-msvc", "x86_64-unknown-linux-gnu"):
+    if target in ("aarch64-apple-darwin", WINDOWS, "x86_64-unknown-linux-gnu"):
         exercise_trust(target)
     if target == "aarch64-apple-darwin":
         subprocess.run(["cargo", "test", "-p", "ito-credentials", "--locked", "--release",
                         "--target", target, "--features", "system-store", "macos::tests::"], check=True)
         return
-    if target == "x86_64-pc-windows-msvc":
+    if target == WINDOWS:
         exercise_tests(target, "ito-credentials", DPAPI_TESTS, features=("--features", "system-store"))
         print("PASS: DPAPI enforced single-writer publication, slot binding, blob checks and cleanup",
               flush=True)
@@ -136,7 +152,7 @@ def run_fixture(target):
         fixture.check(binary, lambda spawn: exercise_trust(target, spawn))
     else:
         fixture.check(binary)
-        if target == "x86_64-pc-windows-msvc":
+        if target == WINDOWS:
             print("PASS: DPAPI retained and rotated keys after forced process exit", flush=True)
 
 
