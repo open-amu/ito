@@ -53,7 +53,8 @@ pub(super) fn client(host: &Host, auth: &str) -> Client {
     }
 }
 
-pub(super) fn run(path: &Path, managed: bool) {
+pub(super) fn run(path: &Path, role: &std::ffi::OsStr) {
+    let managed = role != "engine";
     let host = Host::attach(path);
     let mut lines = io::stdin().lines();
     let auth = lines.next().expect("command pipe").expect("dispatch");
@@ -66,8 +67,13 @@ pub(super) fn run(path: &Path, managed: bool) {
     let first = if managed {
         #[cfg(any(target_os = "linux", target_os = "macos"))]
         {
+            let targets = if role == "boundary-engine" {
+                ito_contracts::managed::boundary_targets()
+            } else {
+                ito_contracts::managed::targets()
+            };
             host.files(root.as_ref().expect("files"))
-                .create(create, &ito_contracts::managed::targets())
+                .create(create, &targets)
                 .expect("managed replay")
         }
         #[cfg(not(any(target_os = "linux", target_os = "macos")))]

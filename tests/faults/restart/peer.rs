@@ -19,7 +19,11 @@ pub(super) struct Peer {
 
 impl Peer {
     pub(super) fn start(role: &str, path: &Path) -> Self {
-        let mut process = Command::new(env!("CARGO_BIN_EXE_restart_fixture"))
+        Self::launch(Path::new(env!("CARGO_BIN_EXE_restart_fixture")), role, path)
+    }
+
+    pub(super) fn launch(program: &Path, role: &str, path: &Path) -> Self {
+        let mut process = Command::new(program)
             .arg(role)
             .arg(path)
             .stdin(Stdio::piped())

@@ -76,6 +76,20 @@ pub fn targets() -> [Target; 2] {
     ]
 }
 
+/// The native writer needs a boundary object before selecting payloads.
+pub fn boundary_targets() -> [Target; 2] {
+    [
+        Target {
+            path: "edge".into(),
+            kind: FileKind::Boundary,
+        },
+        Target {
+            path: "checkpoint".into(),
+            kind: FileKind::Control,
+        },
+    ]
+}
+
 /// Transfer the pinned identities only after the attempt is durable.
 pub fn encode(manifest: &Manifest) -> String {
     format!(

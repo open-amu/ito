@@ -11,6 +11,8 @@ mod checkpoint;
 mod control;
 #[path = "libtorrent/formats.rs"]
 mod formats;
+#[path = "../faults/lost_writer.rs"]
+mod lost_writer;
 #[path = "libtorrent/network.rs"]
 mod network;
 #[path = "libtorrent/pieces.rs"]
@@ -24,7 +26,9 @@ mod sources;
 #[path = "libtorrent/stop.rs"]
 mod stop;
 
-use ito_contracts::{Client, Database, Host, selection::verify_selection};
+use ito_contracts::{
+    Client, Database, Host, managed::boundary_targets as targets, selection::verify_selection,
+};
 use ito_domain::{
     Binding, FileId, FileManifest, LayoutEntry, ManifestId, RequestId, Selection, Task, TaskId,
 };
@@ -69,19 +73,6 @@ fn register(host: &Host, task: &Task, metadata: &[u8], queue: usize) -> Libtorre
             Err(error) => panic!("registration failed: {error:?}"),
         }
     })
-}
-
-fn targets() -> [Target; 2] {
-    [
-        Target {
-            path: "edge".into(),
-            kind: FileKind::Boundary,
-        },
-        Target {
-            path: "checkpoint".into(),
-            kind: FileKind::Control,
-        },
-    ]
 }
 
 fn dispatch(
