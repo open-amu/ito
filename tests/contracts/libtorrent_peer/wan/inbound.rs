@@ -29,6 +29,8 @@ pub(super) fn port() -> u16 {
         let socket = TcpListener::bind((LOCAL, 0)).expect("isolated local IPv4");
         let port = socket.local_addr().expect("listener").port();
         if TcpListener::bind((LOCAL6, port)).is_ok()
+            && TcpListener::bind((NEAR, port)).is_ok()
+            && UdpSocket::bind((NEAR, port)).is_ok()
             && UdpSocket::bind((LOCAL, port)).is_ok()
             && UdpSocket::bind((LOCAL6, port)).is_ok()
         {
@@ -48,7 +50,7 @@ impl Drop for Seed {
 }
 
 impl Seed {
-    fn connect(trial: &Trial<()>, port: u16, mode: &str) -> Self {
+    fn connect(trial: &Trial<()>, port: u16, mode: &str, advertised: u16) -> Self {
         let script = concat!(
             include_str!("inbound/utp.py"),
             "\n",
@@ -56,7 +58,15 @@ impl Seed {
         );
         let mut seed = Self(
             Command::new("python3")
-                .args(["-I", "-B", "-c", script, mode, &port.to_string()])
+                .args([
+                    "-I",
+                    "-B",
+                    "-c",
+                    script,
+                    mode,
+                    &port.to_string(),
+                    &advertised.to_string(),
+                ])
                 .stdin(Stdio::piped())
                 .stdout(Stdio::piped())
                 .spawn()
@@ -123,41 +133,55 @@ fn inspect(trial: &Trial<()>, listening: bool, expected: NetworkConnections) {
     assert_eq!(live.connections, expected);
 }
 
-fn download(mode: &str, caps: NetworkCapabilities) {
-    let port = port();
+fn permissions(mode: &str) -> NetworkCapabilities {
+    match mode {
+        "tcp4" => [OutboundTcp, Listen, LocalNetwork].into(),
+        "tcp6" => [OutboundTcp, Listen, LocalNetwork, Ipv6].into(),
+        "private6" => [OutboundTcp, Listen, Ipv6].into(),
+        "utp4" => [OutboundTcp, Listen, LocalNetwork, Utp].into(),
+        "utp6" => [OutboundTcp, Listen, LocalNetwork, Utp, Ipv6].into(),
+        "local" => [OutboundTcp, Listen, LocalNetwork, LocalDiscovery].into(),
+        "utp_local" => [OutboundTcp, Listen, LocalNetwork, LocalDiscovery, Utp].into(),
+        _ => panic!("unknown isolated mode"),
+    }
+}
+
+fn listener(port: u16, mode: &str) -> ListenerConfig {
     let index = std::fs::read_to_string("/sys/class/net/lo/ifindex").expect("isolated link");
     let interface = index.trim().parse::<NonZeroU32>().expect("interface index");
+    if mode == "private6" {
+        return ListenerConfig::new_ipv6(LOCAL6, interface, port).expect("private listener");
+    }
     let mut config = ListenerConfig::new(LOCAL, interface, port)
         .expect("transfer socket")
         .with_local_discovery(24)
         .expect("private subnet");
-    if caps.contains(Ipv6) {
+    if permissions(mode).contains(Ipv6) {
         config = config.with_ipv6(LOCAL6).expect("second interface");
     }
-    let (storage, task) = profile::create(&[]);
-    let trial = profile::attach_with(
-        &storage.database.path(),
-        storage._workspace.path(),
-        task,
-        |driver| driver.with_listener(config).expect("approve listener"),
-    );
-    apply(&trial, true, caps);
-    inspect(&trial, true, NetworkConnections::default());
+    config
+}
+
+fn connect(trial: &Trial<()>, port: u16, mode: &str, advertised: u16) -> Seed {
+    let caps = permissions(mode);
+    apply(trial, true, caps);
+    inspect(trial, true, NetworkConnections::default());
     trial
         .driver
         .start_transfer(&trial.task())
         .expect("transfer");
-    let seed = Seed::connect(&trial, port, mode);
+    let seed = Seed::connect(trial, port, mode, advertised);
     let discovered = caps.contains(LocalDiscovery);
     let utp = caps.contains(Utp);
     let ipv6 = caps.contains(Ipv6);
     inspect(
-        &trial,
+        trial,
         true,
         NetworkConnections {
             tcp_in: u32::from(!utp && !discovered),
-            tcp_out: u32::from(discovered),
-            utp_in: u32::from(utp),
+            tcp_out: u32::from(discovered && !utp),
+            utp_out: u32::from(discovered && utp),
+            utp_in: u32::from(utp && !discovered),
             inbound: u32::from(!discovered),
             ipv4: u32::from(!ipv6),
             ipv6: u32::from(ipv6),
@@ -166,7 +190,73 @@ fn download(mode: &str, caps: NetworkCapabilities) {
             ..NetworkConnections::default()
         },
     );
-    seed.transfer(&trial);
+    seed
+}
+
+pub(super) fn interrupt(cut: &cut::Cut, mode: &str) -> ! {
+    let port = cut.port();
+    let config = listener(port, mode);
+    let register = if mode == "private6" {
+        profile::site
+    } else {
+        profile::driver
+    };
+    let trial = cut.register(register, |d| d.with_listener(config).expect("enroll"));
+    // Reap the peer after observing its handshake. The listener and any
+    // multicast membership still belong to the engine at process death.
+    drop(connect(&trial, port, mode, port));
+    cut.hold()
+}
+
+fn download(mode: &str) {
+    let port = port();
+    let caps = permissions(mode);
+    let ipv6 = caps.contains(Ipv6);
+    let discovered = caps.contains(LocalDiscovery);
+    let (storage, task) = profile::create(&[]);
+    cut::kill(&storage, task, mode, port);
+    // Reserve both transports at the old advertised peer address. A stale
+    // attempt must be observable even if the engine immediately disconnects.
+    let previous = discovered.then(|| {
+        let tcp = TcpListener::bind((NEAR, port)).expect("former peer TCP");
+        let udp = UdpSocket::bind((NEAR, port)).expect("former peer UDP");
+        tcp.set_nonblocking(true).expect("inspect TCP");
+        udp.set_nonblocking(true).expect("inspect UDP");
+        (tcp, udp)
+    });
+    let config = listener(port, mode);
+    let register = if mode == "private6" {
+        profile::site
+    } else {
+        profile::driver
+    };
+    let trial = profile::replace(
+        &storage,
+        task,
+        register,
+        |d| d.with_listener(config).expect("enroll"),
+        0,
+    );
+    if mode != "private6" {
+        assert!(TcpListener::bind((LOCAL, port)).is_ok());
+        assert!(UdpSocket::bind((LOCAL, port)).is_ok());
+    }
+    if ipv6 {
+        assert!(TcpListener::bind((LOCAL6, port)).is_ok());
+        assert!(UdpSocket::bind((LOCAL6, port)).is_ok());
+    }
+    if discovered {
+        assert!(UdpSocket::bind(("239.192.152.143", 6771)).is_ok());
+    }
+    connect(&trial, port, mode, 0).transfer(&trial);
+    if let Some((tcp, udp)) = previous {
+        let blocked = std::io::ErrorKind::WouldBlock;
+        assert_eq!(tcp.accept().expect_err("old peer").kind(), blocked);
+        assert_eq!(
+            udp.recv_from(&mut [0; 1]).expect_err("old peer").kind(),
+            blocked
+        );
+    }
     apply(&trial, false, caps);
     inspect(&trial, false, NetworkConnections::default());
     assert!(UdpSocket::bind((LOCAL, port)).is_ok());
@@ -182,8 +272,8 @@ fn download(mode: &str, caps: NetworkCapabilities) {
 #[test]
 fn isolated_wan_inbound_tcp_uses_the_exact_address_family() {
     if isolated() && std::env::var_os("ITO_WAN_NETEM").is_none() {
-        download("tcp4", [OutboundTcp, Listen, LocalNetwork].into());
-        download("tcp6", [OutboundTcp, Listen, LocalNetwork, Ipv6].into());
+        download("tcp4");
+        download("tcp6");
         eprintln!("ITO_LINK tcp=passed");
     }
 }
@@ -191,22 +281,32 @@ fn isolated_wan_inbound_tcp_uses_the_exact_address_family() {
 #[test]
 fn isolated_wan_inbound_utp_delivers_only_over_the_bound_udp_port() {
     if isolated() && std::env::var_os("ITO_WAN_NETEM").is_none() {
-        download("utp4", [OutboundTcp, Listen, LocalNetwork, Utp].into());
-        download(
-            "utp6",
-            [OutboundTcp, Listen, LocalNetwork, Utp, Ipv6].into(),
-        );
+        download("utp4");
+        download("utp6");
         eprintln!("ITO_LINK utp=passed");
+    }
+}
+
+#[test]
+fn isolated_wan_an_outgoing_utp_connection_uses_the_granted_source_port() {
+    if isolated() && std::env::var_os("ITO_WAN_NETEM").is_none() {
+        download("utp_local");
+        eprintln!("ITO_LINK utp_out=passed");
+    }
+}
+
+#[test]
+fn isolated_wan_a_private_listener_requires_another_grant_after_the_handshake_owner_dies() {
+    if isolated() && std::env::var_os("ITO_WAN_NETEM").is_none() {
+        download("private6");
+        eprintln!("ITO_LINK private_listener=passed");
     }
 }
 
 #[test]
 fn isolated_wan_a_local_announcement_is_the_only_source_of_the_download() {
     if isolated() && std::env::var_os("ITO_WAN_NETEM").is_none() {
-        download(
-            "local",
-            [OutboundTcp, Listen, LocalNetwork, LocalDiscovery].into(),
-        );
+        download("local");
         eprintln!("ITO_LINK discovery=passed");
     }
 }

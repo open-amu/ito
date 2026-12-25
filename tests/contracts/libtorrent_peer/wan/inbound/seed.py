@@ -15,10 +15,13 @@ HASH = bytes.fromhex("f9f4f96a323829e81498cdfd4fd5092a4846725f")
 SIZE = 16384
 
 
-def discover():
-    listener = socket.socket(socket.AF_INET, socket.SOCK_STREAM)
-    listener.bind((V4[1], 0))
-    listener.listen(1)
+def discover(utp, port, advertised):
+    listener = socket.socket(socket.AF_INET, socket.SOCK_DGRAM if utp else socket.SOCK_STREAM)
+    if not utp:
+        listener.setsockopt(socket.SOL_SOCKET, socket.SO_REUSEADDR, 1)
+    listener.bind((V4[1], advertised))
+    if not utp:
+        listener.listen(1)
     listener.settimeout(10)
     packet = ("BT-SEARCH * HTTP/1.1\r\nHost: 239.192.152.143:6771\r\n"
               f"Port: {listener.getsockname()[1]}\r\nInfohash: {HASH.hex()}\r\n\r\n")
@@ -27,6 +30,11 @@ def discover():
         sender.setsockopt(socket.IPPROTO_IP, socket.IP_MULTICAST_IF, socket.inet_aton(V4[1]))
         sender.setsockopt(socket.IPPROTO_IP, socket.IP_MULTICAST_TTL, 1)
         sender.sendto(packet.encode("ascii"), ("239.192.152.143", 6771))
+    if utp:
+        syn, address = listener.recvfrom(65535)
+        assert address == (V4[0], port)
+        listener.connect(address)
+        return Utp(listener, syn)
     with listener:
         stream, address = listener.accept()
         assert address[0] in V4
@@ -34,9 +42,9 @@ def discover():
         return stream
 
 
-def connect(mode, port):
-    if mode == "local":
-        return discover()
+def connect(mode, port, advertised):
+    if mode in ("local", "utp_local"):
+        return discover(mode == "utp_local", port, advertised)
     v6, utp = mode.endswith("6"), mode.startswith("utp")
     destination, local = V6 if v6 else V4
     link = socket.socket(socket.AF_INET6 if v6 else socket.AF_INET,
@@ -100,15 +108,17 @@ def seed(stream, inbound):
 
 if __name__ == "__main__":
     signal.alarm(30)
-    mode, port = sys.argv[1], int(sys.argv[2])
+    mode, port, advertised = sys.argv[1], int(sys.argv[2]), int(sys.argv[3])
     if (not __debug__ or os.environ.get("ITO_ISOLATED_WAN") != "1"
             or "ITO_WAN_NETEM" in os.environ
-            or mode not in {"tcp4", "tcp6", "utp4", "utp6", "local"}
-            or not 1024 <= port <= 65535
+            or mode not in {"tcp4", "tcp6", "utp4", "utp6", "local", "utp_local", "private6"}
+            or not 1024 <= port <= 65535 or advertised not in (0, port)
             or [name for _, name in socket.if_nameindex()] != ["lo"]):
         raise SystemExit("isolated loopback fixture required")
     for family, pair in [(socket.AF_INET, V4), (socket.AF_INET6, V6)]:
         for ip in pair:
             with socket.socket(family, socket.SOCK_DGRAM) as probe:
                 probe.bind((ip, 0))
-    seed(connect(mode, port), mode != "local")
+    if mode == "private6":
+        HASH = bytes.fromhex("3f04505adca01d654febeae2a46dffc4cf1ab325")
+    seed(connect(mode, port, advertised), mode not in ("local", "utp_local"))
