@@ -59,6 +59,42 @@ fn drain_requires_every_reader_and_writer_and_excludes_new_leases() {
 }
 
 #[test]
+fn readers_keep_independent_positions_across_short_reads_eof_and_append() {
+    let (_temp, root) = registered();
+    let group = root.prepare(&[payload("item")]).expect("prepare");
+    let mut writer = root.write_handle(&group).expect("writer");
+    writer.write_all(0, b"abc").expect("prefix");
+    let mut first = root.reader(&group, 0).expect("first reader");
+    let mut second = root.reader(&group, 0).expect("second reader");
+
+    let mut prefix = [0; 2];
+    first.read_exact(&mut prefix).expect("first prefix");
+    assert_eq!(&prefix, b"ab");
+    let mut buffer = [0xff; 4];
+    assert_eq!(first.read(&mut buffer).expect("short read"), 1);
+    assert_eq!(&buffer, b"c\xff\xff\xff");
+    buffer.fill(0xff);
+    for _ in 0..2 {
+        assert_eq!(first.read(&mut buffer).expect("at EOF"), 0);
+        assert_eq!(buffer, [0xff; 4]);
+    }
+    second.read_exact(&mut buffer[..1]).expect("second prefix");
+    assert_eq!(buffer[0], b'a');
+
+    writer.write_all(0, b"de").expect("append");
+    writer.close().expect("flush");
+    let mut suffix = Vec::new();
+    first.read_to_end(&mut suffix).expect("new bytes");
+    assert_eq!(suffix, b"de");
+    first.close().expect("first audit");
+    assert_eq!(root.drain(&group).err(), Some(StoreFailure::Busy));
+    second.read_exact(&mut buffer).expect("remaining bytes");
+    assert_eq!(&buffer, b"bcde");
+    second.close().expect("second audit");
+    root.drain(&group).expect("readers closed").close();
+}
+
+#[test]
 fn all_auxiliary_files_are_writable_but_only_payload_can_be_leased() {
     let (_temp, root) = registered();
     let targets = [
