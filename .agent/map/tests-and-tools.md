@@ -22,8 +22,10 @@ Use the [crash test playbook](../playbooks/write-a-crash-test.md) for exit evide
 
 | Path | Purpose |
 |---|---|
-| [check.py](../../tools/check.py) | Dispatches default checks and `native`, `platform`, `network`, `baseline`, `windows-volume`, `windows-files`. [check.sh](../../tools/check.sh) is the Unix wrapper |
+| [check.py](../../tools/check.py) | Dispatches default checks and `native`, `platform`, `network`, `baseline`, `windows-volume`, `windows-files`, `windows-io`. [check.sh](../../tools/check.sh) is the Unix wrapper |
 | [volume.py](../../tools/windows/volume.py) | Requires one successful directory flush test and one matching ordinary-user receipt. [Negative tests](../../tools/windows/test_volume.py) run on both platforms |
+| [Windows file diagnostic](../../bench/file_io/diagnostic.py) | Isolated [MSVC worker](../../bench/file_io/windows.rs) and [child counters](../../bench/file_io/counters.py). [Tests](../../bench/file_io/test_diagnostic.py) enforce the fixed write budget, refusal and cleanup |
+| [contention.py](../../tools/native/contention.py) | Audit the exact host executable from the current Cargo build before timing in-memory playback and upload contention |
 | [contracts.py](../../tools/windows/contracts.py) | Exact [Windows file cases](../../tests/platform/windows.rs) and [short-name collision](../../adapters/ito-winfs-sys/src/open/tests/short_name.rs). [Fixture checks](../../tools/windows/fixtures.py) run before issuing receipts. [Runner tests](../../tools/windows/test_contracts.py) cover negative controls |
 | [test_check.py](../../tools/test_check.py) | Entry, subprocess failures, arguments, MSVC selection and Unix workspace coverage |
 | [tools/style](../../tools/style) | Module headers, no `mod.rs`, file sizes, leftover ignored tests |

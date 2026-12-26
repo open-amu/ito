@@ -49,7 +49,9 @@
 - [ ] 取得管理员 CI 的目录和文件符号链接、短名碰撞回执。真实卷挂载文件夹、云同步占位目录和映射网络盘需各自的外部夹具。
 - [x] [工作流](../../.github/workflows/ci.yml)新增 Windows 原生发布版、地址检查和分项门禁，见[本地核对](../../.agent/evidence/windows-ci.md)。
 - [ ] 取得两个原生作业的托管运行结果，并按[耗时预算](windows-port/tests-and-acceptance.md#ci)比较同一 PR 的 Windows 和 macOS 作业。
-- [ ] 真机验收，加入参考设备并测量基线。
+- [x] [记录 Windows 候选设备](../../.agent/evidence/windows-host.md)，完成本机可执行的分项核对与[性能诊断](../reference/performance.md#windows-候选机诊断)。
+- [ ] 完成[完整宿主和补充验收](windows-port/tests-and-acceptance.md#完整宿主验收)，包括最终发布包、干净桌面、隔离局域网和受保护目录实测。
+- [ ] 全部验收通过后，将 Windows 加入参考设备并测量正式基线。
 
 改动文件读写路径的 PR，要在同一台 macOS 机器上与改动前交错比较。
 

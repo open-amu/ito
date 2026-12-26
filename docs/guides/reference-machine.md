@@ -2,6 +2,8 @@
 
 正式测量需要一台状态稳定的 macOS 机器和一块专用磁盘空间。本页讲怎样准备、每轮检查什么，以及测完怎样恢复。平时开发不需要做这些。
 
+Windows 目前只登记了[候选设备](../../.agent/evidence/windows-host.md)。本机可做[文件与队列诊断](performance-testing.md#windows-本机诊断)，正式参考机仍须通过[完整宿主和补充验收](../plans/windows-port/tests-and-acceptance.md#完整宿主验收)。下述准备步骤仅适用于 macOS。
+
 **对应代码**　检查在 [preflight.py](../../bench/baseline/preflight.py)，交错和补测在 [rounds.py](../../bench/baseline/rounds.py)，写入预算在 [budget.py](../../bench/baseline/budget.py)
 
 ## 要求

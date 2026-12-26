@@ -28,7 +28,7 @@
 
 ### 原生桥
 
-在 x64 Visual Studio 开发者终端中启用项目的 Python 环境，准备好 CMake、Ninja 和 MSVC 的 x64 AddressSanitizer 组件。首次构建需要联网获取锁定的依赖，之后两轮检查都离线运行。先后运行，避免多个回环测试同时占用端口。
+在 x64 Visual Studio 开发者终端中启用项目的 Python 环境，准备好 CMake、Ninja 和 MSVC 的 x64 AddressSanitizer 组件。本机可以用独立的 CMake 和 Ninja。复现[持续集成的工具选择](../../tools/windows/msvc.ps1)时，在 Visual Studio Installer 中选择“用于 Windows 的 C++ CMake 工具”和“C++ AddressSanitizer”。首次构建需要联网获取锁定的依赖，之后两轮检查都离线运行。先后运行，避免多个回环测试同时占用端口。
 
 ```powershell
 $env:PYTHON3 = python -c "import sys; print(sys.executable)"
@@ -64,6 +64,10 @@ TCP 监听、uTP 和 DHT 使用独占端口。子进程不会继承桥创建的�
 [工作流](../../.github/workflows/ci.yml)每次运行核心检查。跟踪器和凭据由平台任务按变更范围检查。影响原生桥、平台代码或受管文件测试的改动会触发 Windows 发布版作业。推送到 `main` 或手动触发时，同一范围另跑 AddressSanitizer 地址检查。
 
 发布版分别核对原生桥、本地文件和[管理员专用测试](#文件测试)。门禁要求三步各自成功。托管运行器的管理员权限不能证明普通用户能刷新目录，也不能替代外部存储夹具。
+
+## 本机验收
+
+[候选设备记录](../../.agent/evidence/windows-host.md)区分已测的回环、文件和凭据行为与最终发布包的验收条件。[文件与队列诊断](../reference/performance.md#windows-候选机诊断)只反映这台开发机的局部开销。
 
 ## 还不能做
 

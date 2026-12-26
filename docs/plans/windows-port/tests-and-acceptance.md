@@ -55,6 +55,8 @@
 
 ## 完整宿主验收
 
+[候选设备记录](../../../.agent/evidence/windows-host.md)逐项区分本机已验证的行为与缺少的环境。发布包、干净桌面和隔离局域网仍待提供，当前[性能诊断](../../reference/performance.md#windows-候选机诊断)不计入基线。
+
 ### 前置条件
 
 [Windows 移植](../windows-port.md)的实现项全部完成，即原生桥能在 MSVC 下构建并有等价的原生检查，受管文件、接口核对和本地发现的多播接口限制都有 Windows 实现和平台测试。

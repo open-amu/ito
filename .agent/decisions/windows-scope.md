@@ -44,6 +44,14 @@ distinguish ordinary-user checks, privileged CI fixtures and external storage.
 An ordinary directory can detect a broken fixture check, but cannot prove how a
 provider, remote device or mounted volume behaves.
 
+**Reference machine** (2026-12-25). Keep the [Windows candidate](../evidence/windows-host.md)
+outside the judged series until every [host check](../../docs/plans/windows-port/tests-and-acceptance.md#完整宿主验收)
+has passed. Running the macOS smoke path would still require an APFS reference volume
+and feed the [series accounting](../../bench/baseline/series.py). Use separate local
+diagnostics with fresh files, identical block contents and alternating order.
+The [Windows process counters](https://learn.microsoft.com/en-us/windows/win32/api/winnt/ns-winnt-io_counters)
+include non-file transfers. They cannot establish physical write amplification.
+
 **Native CI** (2026-12-25). Use separate release and address jobs. A single
 [matrix result](https://docs.github.com/en/actions/reference/workflows-and-actions/contexts#needs-context)
 cannot tell the gate which mode ran. Require each file step separately on release.

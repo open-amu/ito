@@ -19,6 +19,9 @@ sets a single SDK level and DLL runtime before adding upstream. The discovery ge
 also removes two IPv6 protection overrides on Windows. The [UDP test](../../native/ito-lt-sys/tests/native/ipv6_protection.cpp)
 compares the socket to the system default. The disk peer selects [Windows handles](../../native/ito-lt-sys/probe/disk/windows.cpp)
 or [Unix descriptors](../../native/ito-lt-sys/probe/disk/posix.cpp) at build time.
+The [Windows transport check](../../native/ito-lt-sys/tests/native/transport/exclusive.hpp)
+holds the listener state across a same-user child probe with no inherited
+sockets. Require both refusal and successful rebind on the original port.
 The [Windows loopback helper](../../native/ito-lt-sys/cpp/torrent/loopback/port.hpp)
 checks a TCP and UDP pair for each test listener. Keep public routes separate.
 

@@ -18,9 +18,17 @@
 | Seeding, paired or by receivers | `./tools/check.sh network throughput --seeding {paired,receivers}` |
 | Download plus upload or playback | `./tools/check.sh network mixed {duplex,playback} {owner,pump,wait}` |
 | Foreground reads against uploads | `./tools/check.sh network contention` |
+| Windows buffered file I/O, diagnostic | `python -X utf8 -B tools/check.py windows-io` |
 | macOS writeback | `./tools/check.sh baseline {writeback,managed-writeback}` |
 | Reference session, judged | `./tools/check.sh baseline preflight`, then `session` |
 | Emulated wide area network | `./tools/check.sh network wan --release` or `baseline wan` |
+
+For the [Windows candidate](../evidence/windows-host.md) run locally as an ordinary
+user on NTFS. Charge 128 MiB of logical payload writes per complete file run,
+plus setup and earlier attempts. Keep both the measured bytes and the child
+process counters. The [file diagnostic](../../bench/file_io/diagnostic.py) and
+`python -X utf8 -B tools/check.py network contention` do not admit a device or
+produce a formal session.
 
 A judged session needs a host that allows purging the disk cache, also for hot groups.
 The hot playback run needs a clean checkout. Local notes (`docs/`, `.agent/`, the root `README.md`

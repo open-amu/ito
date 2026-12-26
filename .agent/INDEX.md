@@ -55,6 +55,7 @@ steps and evidence in English. `docs/` explains Ito to people in Chinese, starti
 |---|---|
 | What works, and under which conditions | [capabilities](evidence/capabilities.md) |
 | What is open on each platform | [platforms](evidence/platforms.md) |
+| Windows candidate device, host checks and local diagnostics | [windows-host](evidence/windows-host.md) |
 | Windows native workflow, caches and pending hosted checks | [windows-ci](evidence/windows-ci.md) |
 | Windows crash recovery and managed file contracts | [windows-contracts](evidence/windows-contracts.md) |
 | Windows adapter, multicast, port and child-process checks | [windows-network](evidence/windows-network.md) |

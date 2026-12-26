@@ -7,7 +7,7 @@ State: 2026-12-25. "Engine" means managed files, native bridge and driver togeth
 | macOS arm64 | Tested | Tested | Tested in a process test |
 | Linux arm64 | Tested in containers and a virtual machine | Tested | Secret Service, process test |
 | Linux x86-64 | Tested in CI | Tested in CI | Secret Service, process test |
-| Windows 11 x64 | Native build and local contracts, network acceptance pending | Direct and [proxy loopback](windows-proxy-tls.md) | DPAPI, tested on one real machine |
+| Windows 11 x64 | [Candidate device and local checks](windows-host.md), full host acceptance pending | Direct and [proxy loopback](windows-proxy-tls.md) | DPAPI, tested on one real machine |
 | Android arm64 | Not accepted | Refusals tested on one phone, a trusted announce is not | Keystore, tested on one phone except reboot and backup |
 | iOS | Not accepted | Simulator only | Simulator only |
 

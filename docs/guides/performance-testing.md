@@ -45,6 +45,21 @@
 
 热缓存播放要求参与编译的文件没有未提交的改动，`docs/`、`.agent/`、`README.md` 和 `AGENTS.md` 除外。
 
+## Windows 本机诊断
+
+在普通用户的 x64 MSVC 开发者终端中启用项目 Python 环境，仓库放在本地 NTFS。先按[原生桥说明](../platforms/windows.md#原生桥)准备锁定的依赖。停止其他构建，接通电源，逐项运行。
+
+```powershell
+python -X utf8 -B tools/check.py windows-io
+python -X utf8 -B tools/check.py network contention
+```
+
+- [文件诊断](../../bench/file_io/diagnostic.py)先检查 NTFS 目录刷新。普通文件和受管文件各运行四次，两两交换顺序。每次追加 1,024 个 16 KiB 块，随即读回并逐块核对，单独计时关闭和刷新。每轮完整诊断共写 128 MiB 逻辑负载。编译、日志、身份锁和文件系统元数据另计。
+- 样本保存在 `target/windows-diagnostics/` 下，开始一次就记一次预算，失败即停止。临时负载会清理，受管根的身份锁按正常规则保留。进程写入量包含管道，无法据此计算硬盘实际写入量。
+- [队列诊断](../../tools/native/contention.py)在内存中模拟宿主，轮换上传条件并记录前台读取的回调时间。它不测网络速度。
+
+两项都不清空系统缓存，不写入正式基线系列。适用范围见[候选机数据](../reference/performance.md#windows-候选机诊断)。
+
 ## 运行环境
 
 开始前会自动检查，不满足就拒绝：接通电源、没有过热、不会睡眠、没有系统更新、索引、备份和其他重负载、空间足够。运行期间不要编译或使用浏览器。
