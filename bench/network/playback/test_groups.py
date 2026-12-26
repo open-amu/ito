@@ -1,4 +1,4 @@
-"""A failed Windows sender must remain visible after the other widths run."""
+"""A broken sender ends the run after reporting the affected group."""
 
 from types import SimpleNamespace
 import sys
@@ -43,13 +43,11 @@ class PlaybackGroups(unittest.TestCase):
                 self.assertEqual(row["event"], "summary")
         return visits
 
-    def test_windows_keeps_the_failed_small_seed_and_finishes_both_larger_pairs(self):
-        mib = process.MIB
+    def test_windows_stops_after_the_failed_small_seed(self):
         self.assertEqual(self.exercise("win32", (16384, "seed")), [
-            (16384, "off"), (16384, "seed"), (mib, "seed"), (mib, "off"),
-            (4 * mib, "off"), (4 * mib, "seed")])
+            (16384, "off"), (16384, "seed")])
 
-    def test_unix_other_arms_and_truncated_replies_still_stop_immediately(self):
+    def test_unix_other_arms_and_truncated_replies_stop_immediately(self):
         for platform, failure, truncated in (
                 ("darwin", (16384, "seed"), False), ("linux", (16384, "seed"), False),
                 ("win32", (16384, "off"), False), ("win32", (process.MIB, "seed"), False),
