@@ -141,7 +141,7 @@ pub(crate) fn open_file(parent: &File, name: &str, mode: OpenMode) -> Result<Fil
     // Linux applies O_APPEND even to pwrite. Positional handles must never
     // carry it, including when serving a legacy append.
     let access = match mode {
-        OpenMode::Read => OFlags::RDONLY,
+        OpenMode::Read | OpenMode::Audit => OFlags::RDONLY,
         OpenMode::Positioned => OFlags::RDWR,
         OpenMode::Append => OFlags::WRONLY | OFlags::APPEND,
     };
