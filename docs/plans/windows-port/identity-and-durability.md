@@ -6,16 +6,16 @@
 
 - **对象身份**　[`Object`](../../../adapters/ito-fs/src/object.rs) 的 `inode` 已扩为 `u128`。Unix 后端将原有编号零扩展后比较，[写入 v1 记录](../../../adapters/ito-fs/tests/v1_unix_records.rs)时仍用 8 字节大端序，超出范围就拒绝。
 - **卷身份**　Windows 的 `VolumeId` 取 `FILE_ID_INFO.VolumeSerialNumber`：
-  - 64 位序列号写入前 8 个字节，第 9 个字节表示文件系统（1 为 NTFS，2 为 ReFS），其余为 0，序列号为 0 时拒绝。
+  - 64 位序列号写入前 8 个字节，第 9 个字节为 1（NTFS），其余为 0，序列号为 0 时拒绝。[卷检查](../../../adapters/ito-volume-sys/src/windows.rs)为 ReFS 保留编号 2，但拒绝注册。
   - 不用卷对象 ID：它只有 NTFS 支持，而且可能从未设置。
   - 克隆盘会共用序列号，由根封印再核对一次，与 Linux 共用 UUID 的处理相同。
 - **封印与记录**　格式标记分别为 `ito-root-win-v1` 与 `ito-group-win-v1`，身份字段写 16 字节文件 ID。各平台的格式互不兼容，根目录换操作系统后按 `Unauthorized` 拒绝。
 - **戳记数据流**
   - 名称 `:ito.artifact.v1:$DATA` 对应 `user.ito.artifact.v1`，`:ito.root.v1:$DATA` 对应 `user.ito.root.v1`。
   - 以对象句柄为 `RootDirectory`、以 `FILE_CREATE` 创建，对应 `XATTR_CREATE`。
-  - 数据流不超过 64 KiB（ReFS 上限 128 KiB），读取时核对精确长度。
+  - 数据流不超过 64 KiB，读取时核对精确长度。
   - 目录同样使用命名流，NTFS 支持目录上的命名流。
-  - `ito-winfs-sys` 的测试必须证明：相对句柄能创建和读取流，ReFS 上的目录流可用。任一项不成立时，ReFS 改为 `Unavailable`。
+  - `ito-winfs-sys` 的测试须证明在 NTFS 上能相对文件和目录句柄创建和读取流。
 - **支持探测**　注册时查询根上的戳记流：
   - 返回"不存在"才视为支持；
   - 已存在时返回 `Unauthorized`；
@@ -27,14 +27,9 @@
 - **逻辑游标**　所有读写都带偏移。Pin 自己维护顺序读的位置，从不依赖文件指针。底层调用单次不超过 1 GiB，循环直到写完，语义与 `write_all` 相同。
 - **追加写**　只追加的成员以 `FILE_READ_DATA` 加 `FILE_APPEND_DATA`、不含 `FILE_WRITE_DATA` 的权限打开，系统保证每次写入都落在文件末尾，对应 `O_APPEND`。`LockFileEx` 要求句柄具有读或写权限，仅追加的句柄不能加锁，因此另加读数据权限，追加语义不变。`ito-winfs-sys` 的测试须证明每种句柄都能在 2^62 处加锁。支持偏移的成员以读写权限打开，从不带追加权限。
 - **文件刷新**　`FlushFileBuffers` 需要写权限，只在写者句柄上调用。
-- **目录刷新**　新建目录项后，以固定的父目录句柄和空名称重新打开同一个目录，申请添加文件、添加子目录、读属性和同步权限。核对完整身份后调用 `FlushFileBuffers`。
-- **阻断条件**　按文件系统分别验收。普通用户已在 NTFS 上验证目录刷新，ReFS 仍关闭。启用 ReFS 前须用 `ito-winfs-sys` 证明普通用户可以刷新目录并读写命名流。若刷新被拒绝，须改用其他持久化方案并另行评审。刷新失败返回 `Unavailable`。
-- **掉电验证清单**
-  - 新建容器与目录；
-  - 新建文件并安装戳记；
-  - 封印与租约记录写入；
-  - 写者刷新；
-  - SQLite 备份发布。
+- **目录刷新**　新建目录项后，以固定的父目录句柄和空名称重新打开同一个目录，申请添加文件、添加子目录、读属性和同步权限。核对完整身份后调用 `FlushFileBuffers`。[受管文件目录刷新](../../../adapters/ito-fs/src/os/windows.rs)失败返回 `Unavailable`。
+- **已验证的范围**　普通用户已在 NTFS 上验证目录刷新。恢复测试只确认强制结束进程后可以恢复。
+- **真实断电**　归入[发布计划](../release.md#步骤)。Windows 上需覆盖新建容器与目录、新建文件并安装戳记、写入封印与租约、写者刷新和发布 SQLite 备份。
 
 ## 共享模式
 

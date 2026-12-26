@@ -26,7 +26,7 @@
 
 ### 目录刷新
 
-普通用户在两个本地 NTFS 卷上分别新建文件和子目录，刷新父目录都成功了。这项检查只确认系统调用成功。掉电后目录项能否保留、ReFS 上能否刷新，均未验证。结果见[平台实测记录](../../.agent/evidence/platforms.md)。
+普通用户在两个本地 NTFS 卷上分别新建文件和子目录，刷新父目录都成功了。现有恢复测试覆盖强制结束进程，尚未验证真实断电后目录项能否保留。结果见[平台实测记录](../../.agent/evidence/platforms.md)。
 
 ### 原生桥
 
@@ -49,7 +49,7 @@ python -X utf8 -B tools/check.py native --release --sanitizer address
 
 本地发现允许多个客户端共用 UDP 6771。接收端按授权索引加入多播组，每次核对时重新查找本机地址。只接收从该接口送到指定组的完整报文。其他接口、缺少接口信息或截断的报文都占用本轮 32 次读取中的一次。发现的对端仍要单独获得连接授权。
 
-TCP 监听、uTP 和 DHT 使用独占端口。子进程不会继承桥创建的套接字。回环测试的覆盖范围见[网络实测记录](../../.agent/evidence/windows-network.md)。
+TCP 监听、uTP 和 DHT 使用独占端口。子进程不会继承桥创建的套接字。[回环测试](../../.agent/evidence/windows-host.md#same-user-port-checks)只测过同一账号下的端口争用。尚未实测跨账号独占和双网卡之间的多播隔离。
 
 ### 跟踪器与凭据
 
@@ -57,7 +57,9 @@ TCP 监听、uTP 和 DHT 使用独占端口。子进程不会继承桥创建的�
 
 服务器在握手中附带的证书状态响应称为 OCSP 装订。已确认吊销时拒绝连接。查不到吊销状态时，沿用原有系统校验策略。若服务器没有发齐中间证书，本机也补不齐，公告会以 `TrackerError::Forbidden` 结束。宿主应检查证书链，不能切换到直连重试。直连仍用原版系统校验器。
 
-[本机回环测试](../../.agent/evidence/windows-proxy-tls.md)覆盖证书地址和装订响应。宿主同时开放强制代理和 HTTPS 前，还需要在受控网关核对整机出站。
+代理模式下不会自动更新根证书。如果所需的受信任根证书尚未安装，直连能成功的跟踪器也可能返回 `TrackerError::Forbidden`。
+
+[本机回环测试](../../.agent/evidence/windows-proxy-tls.md)覆盖证书地址和装订响应。在受控网关完成整机出站验证前，宿主不得同时开放强制代理和 HTTPS 跟踪器。
 
 密钥由 Windows 数据保护接口（DPAPI）绑定当前用户。换用户，或把文件复制到别的电脑，都解不开。凭据测试覆盖并发写入、拒绝损坏或被挪用的文件、强制结束进程后重新打开，以及更换密钥。
 
@@ -85,14 +87,13 @@ python -X utf8 -B tools/check.py
 python -X utf8 -B tools/check.py platform x86_64-pc-windows-msvc --exercise
 ```
 
-单独检查目录刷新时，在对应卷上选一个已有、可写的本地目录。检查会在里面创建临时子目录，清理完成后才输出回执。两项可以分开运行。
+单独检查目录刷新时，在本地 NTFS 卷上选一个已有、可写的目录。检查会在里面创建临时子目录，清理完成后才输出回执。
 
 ```powershell
 python -X utf8 -B tools/check.py windows-volume NTFS (Read-Host 'NTFS 目录的绝对路径')
-python -X utf8 -B tools/check.py windows-volume ReFS (Read-Host 'ReFS 目录的绝对路径')
 ```
 
-只有命令成功退出并输出对应的 `ITO_DIRECTORY_FLUSH_OK NTFS` 或 `ITO_DIRECTORY_FLUSH_OK ReFS` 才算该项通过。管理员进程、卷类型不符或缺少回执都会失败。
+只有命令成功退出并输出 `ITO_DIRECTORY_FLUSH_OK NTFS` 才算通过。管理员进程、卷类型不符或缺少回执都会失败。
 
 ### 文件测试
 

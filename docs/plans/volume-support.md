@@ -10,11 +10,11 @@
 
 | 等级 | 典型磁盘 | 能保证什么 |
 |---|---|---|
-| 完整 | APFS、日志式 HFS+、ext4、XFS、Btrfs、NTFS、ReFS | 与现在相同 |
+| 完整 | APFS、日志式 HFS+、ext4、XFS、Btrfs、NTFS | 与现在相同 |
 | 受限 | exFAT、FAT32、忽略属主的外置盘 | 不能保证目录私有，每次重启和写入出错后都要重新核对数据 |
 | 网络 | SMB、NFS | 受限等级的全部规定，另外不能保证多台电脑之间互斥 |
 
-等级由注册时逐项测试决定，不按文件系统名称判断。详细规定见[三个等级的规定](volume-support/levels.md)。
+支持范围内的卷由注册时逐项测试决定等级。Windows 上 ReFS 暂不支持，注册返回 `Unavailable`。详细规定见[三个等级的规定](volume-support/levels.md)。
 
 ## 不做什么
 

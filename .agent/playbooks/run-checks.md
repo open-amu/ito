@@ -25,10 +25,10 @@ without the native driver. The full workspace check still needs Linux or macOS.
 Do not count a cfg-disabled adapter as a tested backend.
 
 For Windows directory durability run `python -X utf8 -B tools/check.py windows-volume NTFS DIRECTORY`
-and repeat with `ReFS` on that file system. Use a non-elevated session and an existing writable
-local drive directory on each volume. The [test](../../adapters/ito-winfs-sys/src/directory/tests.rs)
-creates a temporary subdirectory and removes it before reporting success. Require a separate
-`ITO_DIRECTORY_FLUSH_OK` receipt per file system. The default CI run cannot supply this evidence.
+as an ordinary user in an existing writable local NTFS directory. The
+[test](../../adapters/ito-winfs-sys/src/directory/tests.rs) creates a temporary subdirectory
+and removes it before reporting success. Require an `ITO_DIRECTORY_FLUSH_OK NTFS` receipt.
+The default CI run cannot supply this evidence.
 
 For managed file cases use [windows-files](../../docs/platforms/windows.md#文件测试).
 Keep the local and elevated CI groups separate. Run each external check only against a

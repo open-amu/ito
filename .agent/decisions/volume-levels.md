@@ -1,11 +1,11 @@
 # Volume levels
 
-**Decision** (2026-12-23, not implemented yet). A storage location gets one of four levels by probing what the volume
-can do, never by its name.
+**Decision** (2026-12-23, not implemented yet). Probe the capabilities of volumes within the
+supported scope to determine their level.
 
 | Level | Typical | Guarantee |
 |---|---|---|
-| Full | APFS, HFS+ with owners, ext4, XFS, Btrfs, NTFS, ReFS | Everything in the file ownership design |
+| Full | APFS, HFS+ with owners, ext4, XFS, Btrfs, NTFS | Everything in the file ownership design |
 | Restricted | exFAT, FAT32, external disks that ignore owners | No privacy from other local users, always a full recheck |
 | Network | SMB, NFS | Restricted, plus the limits of remote locks and caches |
 | Unsupported | Read-only, sync folders, volumes without working locks | Registration refused |
@@ -19,6 +19,6 @@ pretending that they give full guarantees is worse. The host shows what is missi
 evict a file in the middle of a download.
 
 **Today.** The full level exists on Linux and macOS and for local NTFS on Windows.
-ReFS still needs independent directory flush and stream evidence.
+The [Windows scope decision](windows-scope.md#merge-and-acceptance) excludes ReFS from all supported levels.
 
 Code: [ito-fs](../../adapters/ito-fs/src/lib.rs), [ito-volume-sys](../../adapters/ito-volume-sys/src/lib.rs).

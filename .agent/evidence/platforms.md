@@ -1,6 +1,6 @@
 # Platform status
 
-State: 2026-12-25. "Engine" means managed files, native bridge and driver together.
+State: 2026-12-26. "Engine" means managed files, native bridge and driver together.
 
 | Platform | Engine | System TLS for trackers | Key store |
 |---|---|---|---|
@@ -41,10 +41,10 @@ On the same host and date, `0ea46cf` repeated both directions and passed
 `./tools/check.sh native` (350 Rust and 18 CTest cases). All 20 `ito-fs` release
 tests passed. The quota test injected the Unix error code without filling a disk.
 
-For `aarch64-apple-darwin`, Rust 1.99.1 cross-built the release library and docs
-and checked all `ito-fs` targets with Clippy. The Linux tests exercised the Darwin
-batching rules using callbacks. Real macOS file operations and the interleaved
-performance comparison with `13464a4` remain open.
+On 2026-12-26 the maintainer reported [16 alternating pairs on macOS arm64](https://github.com/open-amu/ito/pull/54#issuecomment-8081372989).
+The M5 Pro on AC compared release builds at `35efc8d` and `4f91b74`. All four 95% intervals
+for buffered 16 KiB reads and appends stayed below 1.10. This covers the full stack
+on that Mac. It does not isolate the split or measure cold reads, downloads or playback.
 
 ## Windows managed files
 
@@ -81,7 +81,7 @@ a working platform, no reparse point and clear placeholder state in this case.
 The [Windows contract checks](windows-contracts.md) distinguish observed ACL,
 integrity and drive alias results from simulated device and cloud states.
 They also list the privileged and external fixtures that still need evidence.
-ReFS remains disabled pending ordinary-user directory flush and stream tests.
+ReFS is [unsupported](../decisions/windows-scope.md#merge-and-acceptance).
 
 ## Windows SQLite
 
@@ -96,13 +96,14 @@ directories were on two different local NTFS volumes.
 | Fedora x86-64 under WSL, ext4 | `./tools/check.sh` passed 1,178 Rust tests and 565 Python tests |
 | Same Linux host | `./tools/check.sh native` passed 350 Rust and 18 CTest cases and the native build audit |
 
-The [platform contracts](../../tests/platform/windows/sqlite.rs) rejected untrusted
-access, including file-only inheritance, junctions and additional hard links.
+The [platform contracts](../../tests/platform/windows/sqlite.rs) rejected file-only write inheritance, junctions and extra links.
 The adapter exercised WAL reads and writes, checkpoints and [forced process exit](../../adapters/ito-sqlite/src/open/tests/interruption.rs)
 during upgrade and restore. [Publication tests](../../adapters/ito-sqlite/src/open/backup/windows/tests.rs)
-preserved a competing file and retained a readable backup when the final flush
-failed. These checks establish process recovery and successful system calls.
-They do not establish power-loss survival, ReFS support or macOS performance.
+preserved a competing file and retained a readable backup when the final flush failed.
+These checks cover process recovery. Power-loss survival and ReFS support remain unproven.
+
+On 2026-12-26, `164883a` [upgraded a Windows v12 profile](../../adapters/ito-sqlite/src/open/tests/upgrades/windows.rs)
+at 231 UTF-16 units, preserved its first backup and restored a shorter copy of the retry.
 
 ## Windows native bridge
 

@@ -70,9 +70,9 @@
 - **端口独占**　TCP 监听、uTP 与 DHT 端口必须独占。上游对这些套接字设置 `SO_EXCLUSIVEADDRUSE`，但忽略设置失败。规定：
   - ctest 在 `aux::udp_socket` 上读回该选项；
   - 契约测试在会话监听期间以 `SO_REUSEADDR` 抢绑三个端口，必须全部失败；
-  - 最终构建由[完整宿主验收第 5 项](tests-and-acceptance.md#完整宿主验收)实测。
+  - 只测过同一账号。跨账号实测暂缓，见[完整宿主验收第 5 项](tests-and-acceptance.md#验收项)。
 - **子进程继承**　Windows 构建使用[受检的 Boost.Asio 头文件副本](../../../tools/native/asio_source.py)，创建套接字时设置 `WSA_FLAG_NO_HANDLE_INHERIT`。核对编译器搜索顺序及实际依赖。[回归测试](../../../native/ito-lt-sys/tests/native/transport/inheritance.hpp)让子进程保持运行，检查父进程能重新绑定端口且对端已观察到连接关闭。
-- **测试**　报文的接口判断用合成 `IN_PKTINFO` 做单元测试。双网卡的实际丢弃效果在真机验证，见[验收](tests-and-acceptance.md#补充验收)。
+- **测试**　报文的接口判断用合成 `IN_PKTINFO` 做单元测试。[双网卡验收](tests-and-acceptance.md#补充验收)暂缓，多网卡隔离未经实测。
 
 ## 代理与证书吊销
 
@@ -82,4 +82,4 @@
 
 **已实现**　[跟踪器](../../../adapters/ito-tracker/src/tls.rs)核对最终代理设置后才选择校验器。每次握手使用独立证书链引擎。系统缓存与对端提供的证书不足以建链时，拒绝公告。已验证两种配置顺序和[本机证书获取行为](../../../.agent/evidence/windows-proxy-tls.md)。
 
-**仍待验收**　[完整宿主验收第 2 项](tests-and-acceptance.md#完整宿主验收)要证明代理模式下没有代理以外的出站。macOS 见 [Apple 证书校验出站核对](../mobile-and-desktop-checks.md#代理与证书检查)。
+**宿主限制**　[代理网关整机出站验收](tests-and-acceptance.md#验收项)暂缓。Windows 宿主不得同时开放强制代理和 HTTPS 跟踪器。macOS 见 [Apple 证书校验出站核对](../mobile-and-desktop-checks.md#代理与证书检查)。

@@ -1,12 +1,12 @@
 # Scope of Windows support
 
-**Decision** (2026-12-23). The Windows port targets the full engine contract.
+**Decision** (2026-12-23, revised 2026-12-26). The Windows port targets the full engine contract.
 
 - Windows 11 versions that Microsoft still services, x64 first, ARM64 accepted separately.
-- NTFS and ReFS at the full level first. exFAT, FAT32 and network shares follow with [volume-levels](volume-levels.md).
+- Local NTFS only. ReFS is currently unsupported. See [volume levels](volume-levels.md) for other storage.
 - Dynamic C runtime (`/MD`), as Rust uses by default.
-- Total path length at most 259 characters, so that Explorer and players can open the files. Longer ones return
-  `OutOfRange`.
+- Managed file paths allow at most 259 UTF-16 units. [SQLite profiles](../../docs/platforms/windows.md#sqlite)
+  reserve space for upgrade backups and locks. Longer paths return `OutOfRange`.
 - Any reparse point on the path is refused, including junctions, mounted folders and cloud folders.
 - Ito runs as a normal user and never changes permissions of existing user folders.
 - Windows file system calls live in [ito-winfs-sys](../../adapters/ito-winfs-sys/src/lib.rs).
@@ -24,8 +24,31 @@ exist in one process.
 
 **Today.** See [platform evidence](../evidence/platforms.md) for the tested subset.
 
-**Managed files** (2026-12-25). The maintainer approved enabling local NTFS separately
-while leaving ReFS and real macOS performance checks pending. The [volume gate](../../adapters/ito-volume-sys/src/windows.rs)
+## Merge and acceptance
+
+On 2026-12-26 the [maintainer](https://github.com/open-amu/ito/pull/62#issuecomment-8081616091)
+allowed the port to merge with five explicit deferrals. Local checks cover only the
+tested file system, process exits, interfaces, network paths and account.
+
+- Keep ReFS outside the supported set. Registration returns `Unavailable`.
+- Claim recovery only after forced process termination. Real power loss belongs to
+  the existing [release plan](../../docs/plans/release.md#步骤).
+- Document that isolation across physical adapters remains untested.
+- Keep forced proxy and HTTPS trackers disabled in combination until a controlled
+  gateway accounts for all outbound traffic from the machine.
+- Limit port exclusivity claims to the [same account](../evidence/windows-host.md#same-user-port-checks).
+  A second local account suffices for the deferred check.
+
+Require a conclusion or a documented deferral with limits for each item. Keep Windows
+outside formal acceptance, the reference set and baseline measurements until all five
+are resolved and the [host checks](../../docs/plans/windows-port/tests-and-acceptance.md#完整宿主验收) pass.
+Use draft PRs during development and trigger the full workflow once before merging
+the stack to cover macOS. Compare Windows and Mac diagnostics using ratios measured
+on each machine. Port the benchmark tools in a separate PR after merge.
+
+## Implementation decisions
+
+**Managed files** (2026-12-25). The [volume gate](../../adapters/ito-volume-sys/src/windows.rs)
 runs before root creation. A directory flush reopens the pinned directory using an
 empty NT name and verifies the full identity. ReOpenFile denied access on the test host.
 Only the NTFS backend emits Windows v1 records. Rollback requires closing the leases and
