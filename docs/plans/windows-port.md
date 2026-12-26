@@ -58,8 +58,7 @@
 - [x] 统一启动额度后在 Windows 重跑 [`network throughput`](../../.agent/evidence/windows-benchmarks.md#transfer)。两档各三对下载倍数都低于 0.85，先处理检查点卡顿。
 - [x] [对照三种刷盘方式](../../.agent/evidence/windows-writeback.md)。高速档后台刷盘时写入等待超过 50 毫秒，写入线程分批刷盘时超过 100 毫秒。保留现有实现。
 - [x] 检查点实验后，[按块统计受管读写的 Windows API 调用次数和耗时](../../.agent/evidence/windows-block-costs.md)。1 MiB 分片另测的完整审计中，重新打开下载文件并核对私有权限最耗时。
-- [ ] `fix/fs-windows-sparse-files` 在新建受管文件的 3 GiB 处写 16 KiB。普通文件和创建后立即设 `FSCTL_SET_SPARSE` 的文件各测三次，交替先后，分别记录写入、下一次刷盘和实际分配量。普通文件写入超过 50 毫秒或分配量接近 3 GiB（达到 95%）才改。否则保留现状，另查首次查询等待 499 毫秒的原因。
-  - 只给新建下载文件和边界文件在首次写入前设标志。数据库、锁和标记文件不变。卷拒绝时明确失败或按[卷支持计划](volume-support/levels.md)预分配。验证在大偏移处写入占用少、空洞读零且不算已校验、磁盘满错误正确。改后重跑 `network throughput` 和 `network throughput --checkpoints`。
+- [x] [在 3 GiB 处写入 16 KiB](../../.agent/evidence/windows-sparse.md)时，普通文件分配约 3 GiB，写入超过 900 毫秒。只对新建载荷和边界文件启用稀疏标志，验证分配量、空洞、播放和磁盘满错误，复测吞吐与运行中检查点。
 - [ ] `fix/fs-windows-audit-open` 每写入 2 MiB，用现有权限和仅申请 `READ_CONTROL | FILE_READ_ATTRIBUTES` 的权限各重新打开一次，交替先后，每种至少 32 次。保持 Defender 设置不变。仅当每轮打开耗时的中位数都至少减半时，才从临时核对句柄移除数据读取权限。
   - 所有者、权限、身份、链接数、戳记核对及频率不变。验证替换、硬链接和共享冲突仍被拒绝，新句柄能打开戳记流。改后重跑 `network throughput`。
 - [ ] `fix/fs-windows-checkpoint-stall-2` 按稀疏文件实验的结论创建文件，按固定的打乱顺序写入分片。沿用[两轮反序、每组 70 秒和检查点计时](../guides/performance-testing.md#windows-提前刷盘对照)，在 50 和 150 MiB/s 下只比较现状 A 和独立句柄后台刷盘 B。

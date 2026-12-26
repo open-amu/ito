@@ -7,6 +7,7 @@
 - Adapter: [root.rs](../../adapters/ito-fs/src/root.rs) (`Root::register`), [guard.rs](../../adapters/ito-fs/src/guard.rs) (`Drain`, `PayloadGuard`), [write_handle.rs](../../adapters/ito-fs/src/write_handle.rs), [pin.rs](../../adapters/ito-fs/src/pin.rs), [stamp.rs](../../adapters/ito-fs/src/stamp.rs)
 - [os.rs](../../adapters/ito-fs/src/os.rs) selects the backend at compile time. Both backends pin ancestors and recheck names. The [Unix backend](../../adapters/ito-fs/src/os/unix.rs) uses [extended attributes](../../adapters/ito-fs/src/os/unix/attributes.rs).
 - The [Windows backend](../../adapters/ito-fs/src/os/windows.rs) uses [relative opens](../../adapters/ito-winfs-sys/src/open.rs), [protected ACLs](../../adapters/ito-winfs-sys/src/privacy.rs), [identity locks](../../adapters/ito-fs/src/os/windows/locks.rs) and [named streams](../../adapters/ito-winfs-sys/src/open/stream.rs). `Root::create_and_register` creates only the last component.
+- [New Windows artifacts](../../adapters/ito-fs/src/os/windows.rs) use [sparse creation](../../adapters/ito-winfs-sys/src/open/sparse.rs) for payloads and boundaries, before the stamp. The [synchronous call](https://learn.microsoft.com/en-us/windows/win32/api/ioapiset/nf-ioapiset-deviceiocontrol) borrows only the newly created file. Refusal stops preparation. Never convert existing files on open.
 - Volume identity: [ito-volume-sys](../../adapters/ito-volume-sys/src/lib.rs)
 - Windows directory durability: [flush_directory](../../adapters/ito-winfs-sys/src/directory.rs) borrows the caller's pinned directory. Only the file and SQLite adapters may depend on this crate.
 - Storage: [files.rs](../../adapters/ito-sqlite/src/files.rs)
@@ -39,4 +40,5 @@ and local NTFS on Windows x64 MSVC. ReFS remains disabled. See
 - Crash: [managed.rs](../../tests/faults/managed.rs), [restart/groups.rs](../../tests/faults/restart/groups.rs)
 - Unix format compatibility: [v1_unix_records.rs](../../adapters/ito-fs/tests/v1_unix_records.rs) checks the original bytes independently of the reader.
 - Replay after stricter checks: [legacy requests](../../tests/contracts/files/legacy.rs) exercise plain and sourced receipts.
+- [Sparse file checks](../../tests/platform/windows/sparse.rs) cover both creation paths. A [running checkpoint](../../tests/contracts/libtorrent/checkpoint/running.rs) keeps a hole out of playback until verified.
 - Windows: [platform contracts](../../tests/platform/windows.rs), [directory tests](../../adapters/ito-winfs-sys/src/directory/tests.rs) and [relative opens](../../adapters/ito-winfs-sys/src/open/tests.rs)
