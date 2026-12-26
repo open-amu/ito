@@ -76,6 +76,18 @@ python -X utf8 -B tools/check.py network playback --rounds 100
 
 这些诊断不清空系统缓存，不写入正式基线。Windows 不支持 `capacity`、`mixed`、`--seeding`、`--pressure`、`--hot-v1` 和正式基线。适用范围见[候选机数据](../reference/performance.md#windows-候选机诊断)。
 
+### Windows 下载中的检查点和播放
+
+在本地 NTFS 上接电，以普通用户单独运行以下命令。预留至少 5 GiB 空间，每次尝试按 4 GiB 逻辑写入计，失败后不自动重试。保存标准输出中的 JSON 和失败日志。
+
+```powershell
+python -X utf8 -B tools/check.py network throughput --checkpoints
+```
+
+明文回环种源按需生成 1 MiB 分片，下载上限为 56 MiB/s。首次保存空检查点，之后按调度器返回的间隔保存并读回 SQLite 记录。下载必须超过 60 秒，期间至少两次保存的已校验分片数要递增。关闭后另算整个文件的 SHA-256。
+
+独立播放线程每次读取 64 KiB，常规读取之间等待 100 毫秒。开始刷新时再唤醒一次读取，单独统计。用同一单调时钟核对刷新、读取和进度查询的时间交集。唤醒本身不能证明发生了等待。停止阶段分别记录卸载载荷文件和关闭基础文件的耗时。
+
 ## 运行环境
 
 正式测量开始前会自动检查供电、温度、睡眠设置、可用空间和系统负载。Windows 网络诊断没有这项自动检查，运行者需自行确认已接通电源、空间充足，且无系统更新、索引、备份等重负载。运行期间不要编译或使用浏览器。
