@@ -94,11 +94,13 @@ measure either rejected strategy inside the engine.
 | Running checkpoint 3 | 3,216 | 354.57 | 359.54 | 366.09 | 354.56 |
 | Completion | 4,096 | 289.50 | | 292.88 | 289.34 |
 
-Both forced collisions exceeded the 50 ms playback target. The 658 regular reads took 3.23 ms
+Both forced collisions exceeded the 50 ms playback target. With the same busy polling,
+the 658 regular reads took 3.23 ms
 at p50, 12.82 ms at p95 and 44.20 ms at maximum. Of 442 progress queries the last waited
 265.61 ms, including 264.96 ms during the completion flush.
 
 All 4,096 pieces and the same payload digest verified. One 4 GiB transfer charged to a
-separate 4 GiB budget. 76.471 s, 53.56 MiB/s, 24.39 candidate CPU seconds/GiB and
+separate 4 GiB budget. 76.471 s, 53.56 MiB/s, 24.39 candidate CPU seconds/GiB including
+the spinning loops, and
 4,296,573,266 process write bytes. SHA-256 of the three records in the same encoding
 `aec666af545730488896efdc93e80f68707265fa0f1f4ec309764e06d96f3b99`.

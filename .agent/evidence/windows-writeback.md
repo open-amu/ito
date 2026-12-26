@@ -14,7 +14,8 @@ The first preflight found a busy disk and stopped before starting any arm. Two s
 idle checks passed. AC was checked at both ends of every arm.
 
 The [worker](../../bench/file_io/stall.rs) has no network, selection, hash or permission code on the
-timed path. One thread extends a fresh file with 16 KiB positioned writes at the stated cap for
+timed path. Every write appends at EOF. This excludes scattered writes in picker order.
+One thread extends a fresh file with 16 KiB positioned writes at the stated cap for
 70 s. Every 50 ms it reads and checks 1 MiB cycling through the first 16 MiB. It serves missed
 deadlines and limits subsequent write catch-up to 2 ms. Actual rate is bytes written divided
 by 70 s. All bytes were checked again through EOF after the final flush and close.
@@ -70,9 +71,12 @@ startup and reporting. Process counters include pipes and do not measure device 
 ## Decision
 
 - B required read and write waits at most 50 ms and both checkpoints below 50 ms on every run.
-  At 150 MiB/s the longest write waits in runs 5 and 8 were 64.70 and 62.28 ms. Both intervals
+  At 50 MiB/s B passed both rounds. Maximum waits were 39.98 and 44.64 ms and maximum
+  checkpoints were 39.07 and 43.74 ms. At 150 MiB/s the longest write waits in runs 5 and 8 were 64.70 and 62.28 ms. Both intervals
   overlapped an early flush throughout. Those writes themselves took 22 and 18 µs after waiting.
-  Different writes took 63.70 and 61.63 ms in service. This does not identify a specific NTFS lock.
+  Different writes took 63.70 and 61.63 ms in service. A also had writes of 50.03 and 53.51 ms
+  outside its own flushes at this cap. The absolute cutoff alone cannot isolate helper cost or
+  identify a specific NTFS lock.
 - C required all stalls below 100 ms and less than 5% rate loss relative to A at the same cap
   in the same round. In run 9 the early sync starting 9.985 s into the run took 110.51 ms.
   A subsequent write waited 110.89 ms including 28 µs in service. Rate losses at 50 and 150 MiB/s were

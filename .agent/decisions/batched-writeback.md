@@ -31,9 +31,11 @@ Neither bounds the time spent on a 128 MiB trigger.
   retains the same [synchronous file object](https://learn.microsoft.com/en-us/windows-hardware/drivers/ddi/wdm/nf-wdm-zwcreatefile).
   An independent open separates that object but the [stream cache](https://learn.microsoft.com/en-us/windows-hardware/drivers/ddi/wdm/ns-wdm-_section_object_pointers)
   is shared. The [NTFS comparison](../evidence/windows-writeback.md) found write waits over 50 ms
-  during helper flushes at 150 MiB/s in both rounds.
+  during helper flushes at 150 MiB/s in both rounds. The control also had writes lasting 50.03
+  and 53.51 ms outside flushes. At 50 MiB/s the helper met every limit in both rounds.
 - Synchronous batches on the owner moved a wait over 100 ms into a write. Both approaches
-  missed the limits set before the experiment.
+  missed the limits set before the experiment. This comparison only appended at EOF. Scattered
+  writes require a new comparison with the file creation policy fixed first.
 
 ## Invariants and reconsideration
 
