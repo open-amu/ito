@@ -26,6 +26,10 @@ class Preparation(unittest.TestCase):
             self.addCleanup(handle.stop)
             return handle.start()
 
+        if sys.platform == "win32":
+            # Only the mocked Darwin open sees these two distinct flags.
+            replace(os, "O_NOFOLLOW", new=0x100, create=True)
+            replace(os, "O_NONBLOCK", new=0x4, create=True)
         replace(sys, "platform", new="darwin")
         self.open = replace(os, "open", return_value=17)
         self.info = SimpleNamespace(st_mode=stat.S_IFREG, st_size=SIZE, st_nlink=1)
@@ -120,6 +124,7 @@ class FilePages(unittest.TestCase):
             with self.assertRaises(ValueError):
                 residency._warm(17, 1)
 
+    @unittest.skipIf(sys.platform == "win32", "requires POSIX mmap flags")
     def test_mapping_failure_does_not_invalidate_or_unmap_an_invalid_address(self):
         with patch.object(c, "CDLL") as library:
             lib = library.return_value
@@ -129,6 +134,7 @@ class FilePages(unittest.TestCase):
             lib.msync.assert_not_called()
             lib.munmap.assert_not_called()
 
+    @unittest.skipIf(sys.platform == "win32", "requires POSIX mmap flags")
     def test_sync_uses_darwin_flags_and_always_releases_the_exact_mapping(self):
         address = 1 << 36
         for sync, release in ((0, 0), (-1, 0), (0, -1)):

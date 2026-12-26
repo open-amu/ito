@@ -1,11 +1,16 @@
 """Use scripted gates and counters without running real disks or networks."""
 
-import fcntl
 import os
 from pathlib import Path
+import sys
 import tempfile
 import unittest
 from unittest.mock import Mock, patch
+
+if sys.platform == "win32":
+    raise unittest.SkipTest("hot-v1 requires macOS file locks and resource counters")
+
+import fcntl
 
 from bench.baseline import budget, rounds, rusage
 from bench.network.playback import hot, hot_host, hot_media
