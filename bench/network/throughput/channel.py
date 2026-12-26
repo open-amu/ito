@@ -1,13 +1,18 @@
-"""One bounded reply per command. Leave successful exits to the wait4 owner."""
+"""One bounded reply per command. Leave successful exits to the caller."""
 
 from contextlib import contextmanager
 import os
+from pathlib import Path
 import re
-import selectors
 import subprocess
+import sys
 import time
 
 from .fixtures import check
+
+PROBE = Path(__file__).resolve().parents[3] / "native" / "ito-lt-sys" / "probe"
+sys.path.insert(0, str(PROBE))
+import supervisor
 
 COUNTERS = ("queued", "queue_peak", "jobs", "queue_ns", "throttles", "throttled_ns",
             "upload_hits", "upload_misses", "write_bytes", "read_bytes", "disk_upload_bytes",
@@ -33,19 +38,22 @@ class Channel:
 
     def expect(self, label, cadence=None):
         line = bytearray()
-        with selectors.DefaultSelector() as selector:
-            selector.register(self.child.stdout, selectors.EVENT_READ)
-            while not line.endswith(b"\n"):
-                left = self.deadline - time.monotonic()
-                if left <= 0:
-                    raise TimeoutError("peer deadline")
-                wait = left if cadence is None else min(left, cadence())
-                if not selector.select(wait):
-                    continue
-                part = os.read(self.child.stdout.fileno(), 4096)
-                check(part and len(line) + len(part) <= 4096)
-                line.extend(part)
-        check(line.count(b"\n") == 1 and line.isascii())
+        while b"\n" not in line:
+            if time.monotonic() >= self.deadline:
+                raise TimeoutError("peer deadline")
+            deadline = self.deadline
+            if cadence is not None:
+                # Sampling can itself block. Keep the original peer deadline.
+                delay = cadence()
+                deadline = min(deadline, time.monotonic() + delay)
+            if not supervisor.ready(self.child.stdout, deadline):
+                continue
+            part = os.read(self.child.stdout.fileno(), 4096)
+            check(part and len(line) + len(part) <= 4096)
+            line.extend(part)
+        if os.name == "nt" and line.endswith(b"\r\n"):
+            del line[-2]
+        check(line.find(b"\n") == len(line) - 1 and line.isascii())
         tag, *fields = line[:-1].decode("ascii").split(" ")
         check(tag == label)
         return fields
