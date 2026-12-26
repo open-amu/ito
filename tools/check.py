@@ -78,6 +78,10 @@ def core(*, windows):
         if f"host: {WINDOWS_TARGET}" not in host.splitlines():
             raise ValueError(f"Windows core requires {WINDOWS_TARGET}")
         python("tools/style/test_style.py")
+        for name in ("throughput", "playback"):
+            python("-m", "unittest", "discover", "-s", "bench/network/" + name)
+        for name in ("network", "linkage"):
+            python("-m", "unittest", "discover", "-s", "tools/native", "-p", f"test_{name}.py")
         selection = ["--target", WINDOWS_TARGET]
         # Cargo's default members exclude the native bridge and driver.
         for path in ("Cargo.toml", "tests/Cargo.toml"):

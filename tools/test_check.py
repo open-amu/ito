@@ -129,6 +129,12 @@ finally:
             run.assert_any_call(sys.executable, "-B", "tools/windows/test_contracts.py")
             run.assert_any_call(sys.executable, "-B", "tools/windows/test_native_cache.py")
             run.assert_any_call(sys.executable, "-B", "-m", "unittest", "discover", "-s", "bench/file_io")
+            for name in ("throughput", "playback"):
+                run.assert_any_call(sys.executable, "-B", "-m", "unittest", "discover",
+                                    "-s", "bench/network/" + name)
+            for name in ("network", "linkage"):
+                run.assert_any_call(sys.executable, "-B", "-m", "unittest", "discover",
+                                    "-s", "tools/native", "-p", f"test_{name}.py")
             for manifest in ([], ["--manifest-path", "tests/Cargo.toml"]):
                 run.assert_any_call("cargo", "test", *manifest, *selection, "--locked")
                 run.assert_any_call("cargo", "clippy", *manifest, *selection, "--locked",
