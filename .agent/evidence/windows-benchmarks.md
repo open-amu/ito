@@ -60,7 +60,7 @@ is timed. Ratios divide median rates. Ranges span all paired ratios.
 
 Download time p50/p95 in ms (three observations, nearest ranks) was 319/325 bare and 574/582
 managed at 1 MiB, 279/317 and 424/483 at 4 MiB. All six paired download ratios were below
-0.85, so the diagnostic stopped after one set. The transfers alone cannot isolate system call cost.
+0.85, so the diagnostic stopped after one set. A [separate trace](windows-block-costs.md) measures calls and path audits.
 
 [Process counters](../../bench/file_io/counters.py) cover startup, teardown and both directions.
 Each row covers 384 MiB transferred and 192 MiB stored. The [write count](https://learn.microsoft.com/en-us/windows/win32/api/winnt/ns-winnt-io_counters) includes pipes.
