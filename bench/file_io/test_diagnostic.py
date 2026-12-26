@@ -19,6 +19,28 @@ def samples(arm):
 
 
 class DiagnosticTests(unittest.TestCase):
+    def test_unfinished_or_failed_children_release_the_handle_without_counts(self):
+        for status in (None, 1):
+            close = Mock(return_value=True)
+            with (self.subTest(status=status),
+                  patch.object(diagnostic.counters, "api", side_effect=[Mock(return_value=42), close]),
+                  patch.object(diagnostic.counters, "counters") as read):
+                with self.assertRaisesRegex(ValueError, "did not finish"):
+                    with diagnostic.counters.observe(Mock(pid=7, returncode=status)) as usage:
+                        self.assertEqual(usage, {})
+                close.assert_called_once_with(42)
+                read.assert_not_called()
+
+    def test_counter_failure_releases_the_handle_without_partial_results(self):
+        close = Mock(return_value=True)
+        with (patch.object(diagnostic.counters, "api", side_effect=[Mock(return_value=42), close]),
+              patch.object(diagnostic.counters, "counters", side_effect=OSError("query failed"))):
+            with self.assertRaisesRegex(OSError, "query failed"):
+                with diagnostic.counters.observe(Mock(pid=7, returncode=0)) as usage:
+                    pass
+            self.assertEqual(usage, {})
+            close.assert_called_once_with(42)
+
     def test_timeout_releases_the_query_handle_and_reaps_the_blocked_child(self):
         query = Mock(return_value=42)
         close = Mock(return_value=True)

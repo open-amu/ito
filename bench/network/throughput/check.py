@@ -1,11 +1,12 @@
 """Compare encrypted loopback payload paths, excluding setup and cleanup.
 
-Run only via tools/check.sh network throughput. Every measured transfer uses
+Run only via the network throughput entry. Every measured transfer uses
 a fresh filesystem, full v1 picker and exactly one already connected peer.
 The no-pump control uses pipe barriers and contributes no timed samples.
 """
 
 import argparse
+from contextlib import nullcontext
 import hashlib
 import json
 import os
@@ -17,6 +18,16 @@ import tempfile
 from pathlib import Path
 
 from peer import Peer, ProtocolError, require
+
+if sys.platform == "win32":
+    sys.path.insert(0, str(Path(__file__).resolve().parents[3]))
+    from bench.file_io.counters import observe
+
+
+def candidate_usage(child):
+    # The candidate serves both directions. Never charge the builder, source or sink.
+    return observe(child) if sys.platform == "win32" else nullcontext({})
+
 
 MIB = 1 << 20
 LENGTH = 64 * MIB
@@ -75,7 +86,8 @@ def sample(width: int, mode: str, root: Path, quota: str) -> dict:
     record = {"mode": mode, "piece_bytes": width, "bytes": LENGTH, "source_quota": quota}
     with Peer(root / "source", native, "source", str(width), quota) as seed:
         port, magnet = seed.expect("source", 2)
-        with Peer(root / "candidate", *command, str(width), port, magnet) as peer:
+        with (Peer(root / "candidate", *command, str(width), port, magnet) as peer,
+              candidate_usage(peer.child) as usage):
             [listener] = peer.expect("ready", 1)
             require(listener != port, "invalid transfer listener")
             peer.send("hold" if hold else "go")
@@ -121,6 +133,7 @@ def sample(width: int, mode: str, root: Path, quota: str) -> dict:
                 if managed:
                     require(int(report[4]) and int(calls[0]), "missing pump count")
                     record.update(download_pumps=int(report[4]), seed_pumps=int(calls[0]))
+        record.update(usage)
     compare(root, managed)
     return record
 

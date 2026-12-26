@@ -13,6 +13,24 @@ from run import PYTHON
 
 
 class Exchange(unittest.TestCase):
+    def test_candidate_usage_covers_the_process_through_its_last_write_on_windows(self):
+        code = """
+from pathlib import Path
+input()
+Path("payload").write_bytes(bytes(65536))
+"""
+        with tempfile.TemporaryDirectory() as directory:
+            with Peer(Path(directory) / "candidate", PYTHON, "-B", "-c", code) as peer:
+                with check.candidate_usage(peer.child) as usage:
+                    self.assertEqual(usage, {})
+                    peer.send("go")
+                    peer.finish()
+                if os.name == "nt":
+                    self.assertGreaterEqual(usage["process_write_bytes"], 65536)
+                    self.assertGreaterEqual(usage["cpu_100ns"], 0)
+                else:
+                    self.assertEqual(usage, {})
+
     def test_identity_carries_only_one_v1_topic_and_a_real_port(self):
         topic = "magnet:?xt=urn:btih:" + "a" * 40
         for port in ("1", "65535"):
