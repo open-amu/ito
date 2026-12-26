@@ -37,11 +37,11 @@ void on_channels(lt::session& session, lt::torrent_handle const& handle, Work wo
     done.get();
 }
 
-void offer(Channel& channel, int rate)
+void offer(Channel& channel, int cap)
 {
     // The limiter keeps one second in reserve before it grants immediately.
-    auto const bytes = std::int64_t(rate) * 3 / 2;
-    if (channel.throttle() != rate || channel.quota_left() || rate / 2 < block || bytes >= Channel::inf)
+    auto const bytes = std::int64_t(cap) * 3 / 2;
+    if (channel.throttle() != cap || channel.quota_left() || cap / 2 < block || bytes >= Channel::inf)
         throw std::runtime_error("unexpected start balance");
     channel.return_quota(static_cast<int>(bytes));
 }
