@@ -111,8 +111,11 @@ class Measurement(unittest.TestCase):
         with tempfile.TemporaryDirectory() as directory, patch.multiple(
                 check, MIB=4, LENGTH=len(data), FIXTURE=hashlib.sha256(data).hexdigest()):
             root = Path(directory)
+            parent = root / "candidate"
+            if os.name == "nt":
+                parent /= "private"
             files = [root / "source/sample.bin", root / "candidate/sample.bin",
-                     root / "candidate/task/payload-1", root / "sink/sample.bin"]
+                     parent / "task/payload-1", root / "sink/sample.bin"]
             for path in files:
                 path.parent.mkdir(parents=True, exist_ok=True)
                 path.write_bytes(data)
@@ -127,6 +130,16 @@ class Measurement(unittest.TestCase):
             files[2].with_name("payload-2").write_bytes(data)
             with self.assertRaises(ProtocolError):
                 check.compare(root, True)
+
+    @unittest.skipUnless(os.name == "nt", "Windows registers a protected child directory")
+    def test_an_inherited_directory_cannot_supply_the_managed_payload(self):
+        with tempfile.TemporaryDirectory() as directory:
+            root = Path(directory)
+            wrong = root / "candidate/task/payload-1"
+            wrong.parent.mkdir(parents=True)
+            wrong.touch()
+            with self.assertRaises(ProtocolError):
+                check.managed_payload(root)
 
     def test_incomplete_and_duplicate_groups_cannot_yield_a_ratio(self):
         rows = [dict(mode=mode, bytes=rate * check.MIB, seed_us=duration,

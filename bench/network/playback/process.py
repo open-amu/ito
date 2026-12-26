@@ -7,7 +7,7 @@ import time
 from pathlib import Path
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[1] / "throughput"))
-from peer import Peer, ProtocolError, require
+from peer import Peer, ProtocolError, payload, require
 from run import receive
 
 
@@ -103,9 +103,7 @@ def trial(directory: Path, width: int, mode: str, rounds: int):
                                 "source counts")
                         seed.finish()
                         verify(directory / "source/sample.bin")
-                        paths = list((directory / "sender").glob("*/payload-*"))
-                        require(len(paths) == 1, "managed payload count")
-                        verify(paths[0])
+                        verify(payload(directory / "sender"))
                         sender.send("go")
                     elif fields[0] == "replace":
                         require(mode == "seed" and len(fields) == 2, "invalid sink handoff")

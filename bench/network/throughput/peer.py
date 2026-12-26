@@ -12,6 +12,14 @@ sys.path.insert(0, str(PROBE))
 from run import ProtocolError, finish, message, require
 
 
+def payload(directory: Path) -> Path:
+    # session.rs creates the Windows root with a protected DACL before registration.
+    root = directory / "private" if os.name == "nt" else directory
+    files = list(root.glob("*/payload-*"))
+    require(len(files) == 1, "expected one managed payload")
+    return files[0]
+
+
 def parse(data: bytes, role: str, tag: str, fields: int) -> list[str]:
     require(data.isascii(), "invalid peer response")
     parts = data.decode("ascii").split(" ")

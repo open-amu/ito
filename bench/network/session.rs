@@ -76,6 +76,11 @@ impl<W: ManagedWrite<Payload = PayloadHandle>> Trial<W> {
         dispatch: impl FnOnce(&Host, &Libtorrent<W>, TaskId, &Root) -> CreateAttempt,
     ) -> Self {
         assert!(path.read_dir().expect("private directory").next().is_none());
+        // The supervisor's Windows directory can inherit grants outside the host policy.
+        #[cfg(windows)]
+        let root = Root::create_and_register(&path.join("private"), host.history.profile)
+            .expect("register");
+        #[cfg(not(windows))]
         let root = Root::register(path, host.history.profile).expect("register");
         let client = host.client(1);
         let receipt = host

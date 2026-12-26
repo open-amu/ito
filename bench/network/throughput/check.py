@@ -17,7 +17,7 @@ import sys
 import tempfile
 from pathlib import Path
 
-from peer import Peer, ProtocolError, require
+from peer import Peer, ProtocolError, payload, require
 
 if sys.platform == "win32":
     sys.path.insert(0, str(Path(__file__).resolve().parents[3]))
@@ -39,9 +39,7 @@ FIXTURE = "c5e19be61c942bcfb84436bbf6875e89a99033d2f82cd8bc9db23a441355ded8"
 
 
 def managed_payload(root: Path) -> Path:
-    files = list((root / "candidate").glob("*/payload-*"))
-    require(len(files) == 1, "expected one managed payload")
-    return files[0]
+    return payload(root / "candidate")
 
 
 def compare(root: Path, managed: bool):
