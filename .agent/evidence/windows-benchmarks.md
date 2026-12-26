@@ -1,11 +1,10 @@
 # Windows network diagnostics
 
-2026-12-26 UTC, [Windows candidate](windows-host.md#environment), ordinary user, AC power, NTFS, no concurrent builds or
-cache purge. VS 2022 MSVC 14.44.35207, CMake 3.31.6-msvc6, Rust 1.99.1, uv Python 3.13.18. Ran the
-[three diagnostics](../../docs/guides/performance-testing.md#同一提交的网络对照) in order at `3c09ce8`, then repeated only throughput at `1ba7a07`. Each Release build
-checked 231 commands and traced 191 objects with the Cargo bridge and a separate static peer. [Earlier measurements](https://github.com/open-amu/ito/blob/35dbf2f5159cc018f30c2c6e6b0983470c436a8b/.agent/evidence/windows-benchmarks.md) at `3d12321` used
-the same host and protocol. The runs were not interleaved between revisions. Compare within-machine
-ratios with the [Mac results](mac-windows-ratios.md). No reference admission or [threshold](../decisions/throughput-claims.md) here.
+2026-12-26 UTC, [Windows candidate](windows-host.md#environment), ordinary user on AC, NTFS, no concurrent builds
+or cache purge. VS 2022 MSVC 14.44.35207, CMake 3.31.6-msvc6, Ninja 1.12.1, Rust 1.99.1, uv Python 3.13.18.
+Ran the [three diagnostics](../../docs/guides/performance-testing.md#同一提交的网络对照) at `3c09ce8`. Throughput alone was repeated at `1ba7a07` and
+`176da00`. The last build audited 232 compile commands (previously 231) and traced the same 191 objects.
+Compare ratios with the [Mac results](mac-windows-ratios.md). No interleaving between revisions or [threshold](../decisions/throughput-claims.md) claim.
 
 ## Why 16 KiB failed
 
@@ -44,33 +43,35 @@ show p50 / p95. This probe does not measure file writeback.
 
 ## Transfer
 
-At `1ba7a07` the [peers](../map/tests-and-tools.md#tools) and Ito all used `enable_os_cache`. The [prior run](https://github.com/open-amu/ito/blob/e8eb78afd38bdd0bba0dcd97a3c68b8ae80db45b/.agent/evidence/windows-benchmarks.md#transfer) at `3c09ce8` left the bare driver
-and receivers on Windows write-through. Its ratios include that difference and are excluded here.
-
-Encrypted v1 loopback TCP, uncapped source, 512 MiB/s candidate cap each way. Two controls verified
-and served 64 MiB without a host pump. Three pairs per width alternated the first candidate, bare first.
-All 14 transfers passed SHA-256 and byte comparison through EOF. Rates include payload startup.
+At `176da00` a fresh MSVC build passed `native --release` including the startup check. Then
+`python -X utf8 -B tools/check.py network throughput` ran with the same [startup credit](../../native/ito-lt-sys/probe/throughput/startup.cpp)
+and OS write cache for both candidates. Earlier runs differed in credit or cache policy.
+Encrypted v1 loopback TCP, uncapped source, 512 MiB/s candidate cap each way. Three pairs per width,
+alternating the first candidate, bare first. All 14 transfers passed SHA-256 and byte
+comparison through EOF. Both controls verified and served 64 MiB without a host pump. Payload startup
+is timed. Ratios divide median rates. Ranges span all paired ratios.
 
 | Piece | Phase | Bare / Ito (MiB/s) | Ito / bare | Paired range |
 |---|---|---|---|---|
-| 1 MiB | Download | 74.60 / 126.18 | 1.691 | 1.539–1.775 |
-| 1 MiB | Seed | 62.46 / 91.54 | 1.466 | 1.375–5.920 |
-| 4 MiB | Download | 79.29 / 143.75 | 1.813 | 1.602–1.866 |
-| 4 MiB | Seed | 60.80 / 82.01 | 1.349 | 1.069–1.818 |
+| 1 MiB | Download | 200.57 / 111.59 | 0.556 | 0.537–0.560 |
+| 1 MiB | Seed | 135.51 / 241.90 | 1.785 | 1.769–1.942 |
+| 4 MiB | Download | 229.76 / 151.11 | 0.658 | 0.548–0.750 |
+| 4 MiB | Seed | 158.03 / 255.48 | 1.617 | 1.576–1.630 |
 
-Ratios divide median rates. The range spans all three paired ratios. The third 1 MiB seed pair took
-1,437 ms bare and 243 ms managed. Three short pairs cannot isolate the cost of file access.
+Download time p50/p95 in ms (three observations, nearest ranks) was 319/325 bare and 574/582
+managed at 1 MiB, 279/317 and 424/483 at 4 MiB. All six paired download ratios were below
+0.85, so the diagnostic stopped after one set. The transfers alone cannot isolate system call cost.
 
-[Process counters](../../bench/file_io/counters.py) include candidate startup, teardown and both directions. Each row covers 384 MiB
-transferred, 192 MiB stored. The [write count](https://learn.microsoft.com/en-us/windows/win32/api/winnt/ns-winnt-io_counters) includes pipes. Bare counts were smaller than the payload.
-It cannot estimate device traffic.
+[Process counters](../../bench/file_io/counters.py) cover startup, teardown and both directions.
+Each row covers 384 MiB transferred and 192 MiB stored. The [write count](https://learn.microsoft.com/en-us/windows/win32/api/winnt/ns-winnt-io_counters) includes pipes.
+Bare counts were smaller than the payload. They cannot estimate device traffic.
 
 | Piece | Candidate | CPU seconds/GiB transferred | Process write bytes |
 |---|---|---|---|
-| 1 MiB | bare | 11.67 | 198 |
-| 1 MiB | Ito | 17.62 | 205,903,876 |
-| 4 MiB | bare | 11.79 | 200 |
-| 4 MiB | Ito | 21.83 | 205,903,876 |
+| 1 MiB | bare | 13.96 | 198 |
+| 1 MiB | Ito | 15.38 | 205,903,877 |
+| 4 MiB | bare | 11.17 | 198 |
+| 4 MiB | Ito | 15.08 | 205,903,877 |
 
 ## Playback
 
@@ -134,15 +135,14 @@ and reported 4,296,536,758 process write bytes. Trial directories were removed.
 Before the engine fix the linked runs used 9,024 MiB. At `3c09ce8` the charge was 9,664 MiB of 20 GiB.
 Throughput used 2,688 MiB. Playback used 768 MiB plus 30 complete and three interrupted receivers
 at 64 MiB each. The long download stored 4,096 MiB. The `1ba7a07` rerun used 2,688 MiB of a separate
-3 GiB budget. Builds, metadata and temporary profiles are outside the payload charge.
-
-The first two probes passed with cached Ninja 1.13.2. A log format mismatch with VS Ninja 1.12.1
-stopped the first playback build before transfer. Playback, the long run and the throughput rerun
-passed the unchanged object audit using a fresh VS Ninja tree.
+3 GiB budget. At `176da00` the charge was 2,688 MiB. Excludes builds, metadata and temporary profiles.
+The earlier Ninja 1.13.2 / 1.12.1 log mismatch interrupted a playback build before transfer.
+The current release and throughput checks used a new VS Ninja tree.
 
 SHA-256 of the raw contention CSV, JSON lines in stdout order with one LF each, and the payload.
 
 - Contention `948b2f066b13af83b25921deb7a965a9917e02434b844803beff21c6509bd1e0`
+- Throughput `176da00` set 1 `8697dcc31262ede33387e1d0a934ff95f8655ffa4e60b3ac3eba48f9f7cca15e`
 - Throughput `1ba7a07` `aec6940c24afe72d32e0fcf58a819087c9dce0f87962204479ea674ca5505fa9`
 - Throughput `3c09ce8` `3262383113dcf1645835104f648d847f6d1d5fdb3fc3435e6fabc499ee644a37`
 - Playback `94e0d86fd4ebf4d307b2917bf21a05f7e2ff84f16955550d2888fecf6e215ca2`

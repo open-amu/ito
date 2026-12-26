@@ -1,6 +1,7 @@
 // Setup and teardown are outside the measured interval. Reject protocol
 // drift on both ends before announcing a runnable candidate.
 #include "window.hpp"
+#include "startup.hpp"
 #include "../fixture/network.hpp"
 #include <libtorrent/add_torrent_params.hpp>
 #include <libtorrent/disabled_disk_io.hpp>
@@ -71,6 +72,7 @@ void setup(Trial const& trial)
     session.set_peer_class_filter(classes);
     auto const handle = session.add_torrent(params);
     verify(session, handle, trial.caps(), trial.candidate());
+    offer_start(session, handle, trial.caps());
     auto const actual = session.get_settings();
     ensure(actual.get_int(sp::in_enc_policy) == sp::pe_disabled
            && actual.get_int(sp::out_enc_policy) == sp::pe_disabled

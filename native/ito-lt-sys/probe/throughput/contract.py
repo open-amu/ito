@@ -51,6 +51,11 @@ def check_only_complete_memory_receivers_report_arrivals(executable, root):
     check(min(windows) >= 0 and sum(windows) == elapsed)
 
 
+def check_limited_peers_start_without_waiting_for_the_limiter(executable, root):
+    result = subprocess.run([executable, "startup-check"], cwd=root, stdout=subprocess.PIPE, text=True)
+    check(result.returncode == 0 and not result.stdout and not list(root.iterdir()))
+
+
 def check_layout(executable, root, width, count):
     def command(role, *args):
         return [executable, "window", role, str(width), str(SIZE), *args]
@@ -97,6 +102,7 @@ if __name__ == "__main__":
     executable = Path(sys.argv[1]).resolve()
     with tempfile.TemporaryDirectory() as directory:
         check_only_complete_memory_receivers_report_arrivals(executable, Path(directory))
+        check_limited_peers_start_without_waiting_for_the_limiter(executable, Path(directory))
     for width, sources in ((1 << 20, 1), (4 << 20, 4)):
         with tempfile.TemporaryDirectory() as directory:
             check_layout(executable, Path(directory), width, sources)

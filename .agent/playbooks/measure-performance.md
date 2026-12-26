@@ -48,7 +48,8 @@ and `AGENTS.md`) may differ from the commit.
 - Report CPU seconds per GiB and written bytes next to throughput.
 - Name the limits of a result: cache state, piece size, rate caps, machine, duration.
 
-Known traps: libtorrent's rate limiter pauses once per second when a cap is reached. The first
+Known traps: libtorrent's rate limiter pauses once per second when a cap is reached. It also starts
+without credit, so a limited peer can wait up to half a second for its first block. The first
 seconds of a transfer differ from the steady state. Whole-machine disk counters include other
 programs. The Linux virtual machine is only for differences, not for thresholds.
 
