@@ -16,7 +16,7 @@ was `python -X utf8 -B tools/check.py network throughput --checkpoints`. The bui
 
 One plaintext TCP source generated the [same v1 payload](windows-benchmarks.md#one-4-gib-download)
 on demand. 1 MiB pieces, no upload receiver. A 56 MiB/s download limit allowed two full 30 s
-cooldowns. The host pumped normally and [called periodic](../../bench/network/throughput/checkpoint.rs)
+cooldowns. The host spun on `pump` and [called periodic](../../bench/network/throughput/checkpoint.rs)
 before starting and after each returned delay. Each record matched SQLite on readback. The binding
 stayed unpaused. The [writer](../../bench/network/throughput/checkpoint/writer.rs) timed the call
 that [ManagedDisk](../../drivers/ito-libtorrent/src/disk.rs) delegates to the original handle.
@@ -27,7 +27,9 @@ verified pieces, rehashed a full piece through the driver and checked every deli
 reopened its reader every 17 s. After each read it waited up to 100 ms. A separate wakeup at
 each nonempty flush requested an extra read without blocking the writer. A third thread sampled
 possession 250 ms after each reply, falling to 25 ms for the last 256 MiB. All three used one
-monotonic clock. There was no simulated delay.
+monotonic clock. After `Waiting` the player polled again immediately. Neither loop used the
+[host wait hint](../decisions/hosts-wait.md). Spinning costs CPU and may make regular reads
+look faster. A read that needs the busy owner still has to wait. There was no simulated delay.
 
 ## Results
 
@@ -48,7 +50,7 @@ independent SQLite check. Written MiB are cumulative successful payload writes a
 The last two rows include handle retirement. Each of the other five rows times one explicit group
 flush. There was no intervening per-piece flush.
 
-The 666 regular reads took 3.60 ms at p50, 12.87 ms at p95 and 47.01 ms at maximum. None overlapped
+With busy polling the 666 regular reads took 3.60 ms at p50, 12.87 ms at p95 and 47.01 ms at maximum. None overlapped
 a flush. All three extra reads did. Read time runs from seek through delivery. Poll overlap starts
 after seek returned. The last two columns measure the independent progress query and its overlap.
 
@@ -62,11 +64,14 @@ The final query began 5.96 ms into the completion flush. It returned 0.33 ms aft
 Both use the [same owner](../map/driver.md#threads-of-one-registration). This explains the final
 wait here and is consistent with the earlier 443 ms reply. The old run had no flush timestamps,
 a higher cap, no periodic caller and no player. Its exact cause remains unproven. The longest query
-here was the first (499.36 ms), with no flush overlap.
+here was the first (499.36 ms), with no flush overlap. Its cause remains unexplained. At this
+revision Windows created ordinary files. A first write far past EOF might stall the owner
+while NTFS fills the gap. This trace did not measure offsets or allocated space.
 
 ## Integrity and scope
 
-462 samples, 76.767 s to first full possession, 53.36 MiB/s, 23.80 candidate CPU seconds/GiB and
+462 samples, 76.767 s to first full possession, 53.36 MiB/s, 23.80 candidate CPU seconds/GiB
+including the spinning host and player, and
 4,296,574,309 process write bytes including pipes. The source sent exactly 4 GiB with zero reverse
 payload. All 4,096 pieces verified. The writer closed, all claims were released and a full independent
 readback matched the source. One attempt charged 4 GiB against an 8 GiB logical payload budget.
