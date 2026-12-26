@@ -21,6 +21,8 @@ projections, events, receipts and witnesses.
 - The writer generation is odd for the whole job. Playback reuse depends on that.
 - WAL with `synchronous=FULL`. An open recomputes structure and runs each `validate` hook.
 - On Windows, check the private parent and grants inherited by new files before locking.
+  Reserve room on the resolved profile path for an [upgrade backup](../../adapters/ito-sqlite/src/open/backup.rs)
+  and its lock. Backup destinations only need their own sidecars.
   Use one stored file name for the lock and journals. Keep the directory chain pinned
   until both connections close. Refuse reparse points and multiple file links.
 - Startup creates nothing. A missing file is an error, and creation is an explicit mode.
@@ -35,3 +37,4 @@ Steps for a new one: [change-the-database-format](../playbooks/change-the-databa
 - Unit tests next to each module, upgrades in `adapters/ito-sqlite/src/open/tests/upgrades/`
 - Contracts and crashes across crates: most of `tests/contracts/` and `tests/faults/`
 - [Windows permissions, links and lock lifetime](../../tests/platform/windows/sqlite.rs)
+- [Upgrade and restore at the Windows path limit](../../adapters/ito-sqlite/src/open/tests/upgrades/windows.rs)

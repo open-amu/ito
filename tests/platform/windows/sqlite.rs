@@ -201,12 +201,12 @@ fn the_profile_holds_its_directory_and_lock_through_verbatim_reopen() {
 }
 
 #[test]
-fn a_generated_lock_may_reach_the_path_limit_but_never_exceed_it() {
+fn a_profile_must_leave_room_for_an_upgrade_backup_and_its_lock() {
     use std::os::windows::ffi::OsStrExt;
 
     let dir = ManagedDir::new().expect("private directory");
     let base = dir.path().as_os_str().encode_wide().count();
-    let stem = "x".repeat(259 - base - 1 - ".ito-lock".len() - 2);
+    let stem = "x".repeat(231 - base - 1 - 2);
     let too_long = dir.path().join(format!("{stem}🗂x"));
     assert!(matches!(
         SqliteStore::open(&too_long, create(), Fixed),
@@ -214,7 +214,7 @@ fn a_generated_lock_may_reach_the_path_limit_but_never_exceed_it() {
     ));
     assert_eq!(fs::read_dir(dir.path()).expect("unchanged").count(), 0);
     let path = dir.path().join(format!("{stem}🗂"));
-    let store = SqliteStore::open(&path, create(), Fixed).expect("259 UTF-16 units with lock");
+    let store = SqliteStore::open(&path, create(), Fixed).expect("231 UTF-16 units");
     store.close().expect("close");
     let next = SqliteStore::open(&path, existing(1), Fixed).expect("reopen");
     next.close().expect("close");

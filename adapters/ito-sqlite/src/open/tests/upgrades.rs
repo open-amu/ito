@@ -12,6 +12,8 @@ mod v6;
 mod v7;
 mod v8;
 mod v9;
+#[cfg(windows)]
+mod windows;
 
 use rusqlite::Connection;
 

@@ -77,7 +77,13 @@ pub(crate) fn profile_path(path: &Path, mode: OpenMode) -> Result<(PathBuf, Pins
         OpenMode::Create { .. } => true,
         OpenMode::Existing { .. } | OpenMode::Restore { .. } => false,
     };
-    resolve(path, allow_missing)
+    let (path, pins) = resolve(path, allow_missing)?;
+    // Reserve three version digits and two attempt digits on the resolved
+    // profile only. The backup itself needs just the usual lock and journals.
+    let mut backup = path.as_os_str().to_owned();
+    backup.push(".before-v999-99.bak");
+    check_names(Path::new(&backup)).map_err(storage_error)?;
+    Ok((path, pins))
 }
 
 pub(crate) fn local_path(path: &Path) -> Result<PathBuf> {
