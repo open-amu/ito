@@ -81,3 +81,56 @@ teardown. Each candidate transferred 384 MiB per piece size. Write counts includ
 Logical payload including sources and sinks used 2,688 MiB of 3 GiB without a retry.
 SHA-256 of the 19 JSON lines in stdout order with one LF each
 `d1cf1fcb23868cce087fb3dbaf7e10728e3fb419ad7266eecafba67b8d6fadd6`.
+
+## Playback at running checkpoints
+
+On 2026-12-26 UTC, the same Windows candidate ran the [4 GiB diagnostic](windows-checkpoints.md#method)
+with 1 MiB pieces and a 56 MiB/s cap. All four runs used one clean checkout on local
+NTFS, AC power, an ordinary user and Defender enabled. No other
+build or transfer ran alongside a measurement. No cache purge. Rust 1.99.1,
+VS 2022 x64 MSVC Release, uv Python 3.13.18. The command for each run was
+`python -X utf8 -B tools/check.py network throughput --checkpoints`.
+
+Both revisions create sparse files. The temporary leaf open at `f2ea9e8` (A) requests
+data access. At `4df53d8` (B) it omits that right. The order was A, B, B, A.
+All four transfers verified 4,096 pieces and the final payload. One earlier build in a
+longer path failed the native object check before any transfer or JSON output. The four
+runs below used a shorter path and passed that check. No transfer was retried. Logical
+payload consumed the full 16 GiB allowance.
+
+Running flushes have `0 < written < 4294967296`. For each read with a nonzero fourth
+field, subtract the first timestamp from the third. Its fourth field matches the byte
+count at the corresponding flush. Times are in ms. Completion is separate.
+
+| Run | Commit | Running flushes | Extra reads during download | Completion flush | Extra read at completion |
+|---|---|---|---|---:|---:|
+| 1 | `f2ea9e8` | 12.43 / 12.86 | 16.88 / 16.73 | 13.39 | 17.58 |
+| 2 | `4df53d8` | 349.32 / 406.91 | 354.35 / 411.16 | 256.81 | 259.53 |
+| 3 | `4df53d8` | 346.80 / 416.59 | 351.43 / 423.21 | 258.30 | 261.06 |
+| 4 | `f2ea9e8` | 9.28 / 4.88 | 14.10 / 8.48 | 5.66 | 8.88 |
+
+Regular reads exclude the extra requests. CPU includes the host and player spin loops.
+The last column counts process write bytes.
+
+| Run | Duration s | MiB/s | Regular reads | p50 / p95 / max ms | CPU s/GiB | Write bytes |
+|---|---:|---:|---:|---|---:|---:|
+| 1 | 75.260 | 54.42 | 662 | 4.02 / 13.06 / 19.10 | 24.13 | 4,296,573,303 |
+| 2 | 75.592 | 54.19 | 676 | 2.56 / 5.17 / 32.67 | 29.89 | 4,296,575,073 |
+| 3 | 75.650 | 54.14 | 676 | 2.46 / 4.72 / 32.97 | 29.73 | 4,296,575,369 |
+| 4 | 75.423 | 54.31 | 664 | 3.90 / 13.55 / 22.57 | 24.99 | 4,296,574,548 |
+
+All four running flushes and all six extra reads at `4df53d8` exceeded 50 ms.
+The longest regular read at that revision took 32.97 ms. After switching back, both
+the flushes and the extra reads were under 50 ms. The deliberately timed requests
+show how long playback waited during a flush. They cannot establish how often this
+happens or why the control flushed faster. Keep the cheaper audit for its measured
+cost reduction and reconsider background flushing. The
+[earlier short flushes](windows-sparse.md#playback-at-running-checkpoints)
+predate the change in access rights.
+
+SHA-256 of each run's three JSON records in stdout order, one LF after each record.
+
+- [Run 1](https://github.com/open-amu/ito/pull/72#issuecomment-8103326903) `193cb603d578075861b0a5fb2d002bac1e027aa8a9f015d2086cc31c766705f4`
+- [Run 2](https://github.com/open-amu/ito/pull/72#issuecomment-8103327338) `4585c6c223a0fa1f402bab1d187cd9862d0bbbfca19941838baad0745e64c9df`
+- [Run 3](https://github.com/open-amu/ito/pull/72#issuecomment-8103327814) `76067ce647829bf56bfdc61a6a39a65f37524c7e277a6332c01922cfa2e3f810`
+- [Run 4](https://github.com/open-amu/ito/pull/72#issuecomment-8103328316) `c34352b34791d6d91f2cd3af6c128de661f19e12bc7e7cf85132616adbe39926`

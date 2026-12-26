@@ -123,7 +123,7 @@
 
 单独一次 [4 GiB 明文回环下载](../../.agent/evidence/windows-benchmarks.md#one-4-gib-download)平均为 151.16 MiB/s。最后 1 GiB 比中间 2 GiB 慢 9.8%，末次查询等待了 443 毫秒。该次没有计时刷新，无法追溯原因。
 
-4 GiB 下载限速 56 MiB/s 时，[原来两次检查点刷新](../../.agent/evidence/windows-checkpoints.md)耗时 440 和 429 毫秒，额外发起的读取分别等待 446 和 442 毫秒。[启用稀疏文件后复测](../../.agent/evidence/windows-sparse.md#playback-at-running-checkpoints)用时 75.48 秒，两次刷新耗时 6.21 和 7.33 毫秒，额外读取分别等待 10.14 和 12.43 毫秒。两次下载都早于临时句柄权限调整，无法据此确定差异的原因或预测播放卡顿的频率。另见[提前刷盘实验](../../.agent/evidence/windows-writeback.md)。
+4 GiB 回环下载限速 56 MiB/s 时，[原先的检查点刷新](../../.agent/evidence/windows-checkpoints.md)耗时 440 和 429 毫秒。[启用稀疏文件后的一次下载](../../.agent/evidence/windows-sparse.md#playback-at-running-checkpoints)测得 6.21 和 7.33 毫秒。[交错对照临时句柄权限](../../.agent/evidence/windows-audit-open.md#playback-at-running-checkpoints)时，两版都使用稀疏文件。核对时申请读取正文权限的两次下载，运行中刷新耗时 4.88–12.86 毫秒。取消该权限后，刷新耗时 346.80–416.59 毫秒，刷新时额外发起的读取等待 351.43–423.21 毫秒。该对照只测量读取与刷新重叠时的影响，无法推算实际卡顿频率。另见[提前刷盘实验](../../.agent/evidence/windows-writeback.md)。
 
 ### 与 Mac 对照
 
