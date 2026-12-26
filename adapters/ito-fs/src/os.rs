@@ -28,6 +28,18 @@ pub(crate) use backend::{
     verified_root, volume_id, write_at, write_record, written,
 };
 
+#[cfg(unix)]
+pub(crate) fn create_artifact(
+    parent: &std::fs::File,
+    name: &str,
+    _kind: ito_ports::files::FileKind,
+) -> crate::Result<std::fs::File> {
+    create_file(parent, name)
+}
+
+#[cfg(windows)]
+pub(crate) use windows::create_artifact;
+
 pub(crate) enum OpenMode {
     Read,
     Append,

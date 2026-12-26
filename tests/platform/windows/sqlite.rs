@@ -103,6 +103,7 @@ fn a_new_database_blocks_inherited_permissions_even_in_a_private_directory() {
     let path = dir.path().join("state.db");
     let store = SqliteStore::open(&path, create(), Fixed).expect("create");
     protected(&path);
+    assert!(!super::sparse::sparse(&path));
     store.close().expect("close");
     dir.close().expect("all pins released");
 }

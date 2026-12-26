@@ -3,7 +3,7 @@
 
 use std::{ffi::OsStr, fs::File, io};
 
-use ito_ports::store::StoreFailure;
+use ito_ports::{files::FileKind, store::StoreFailure};
 pub(crate) use ito_volume_sys::VolumeId;
 use ito_winfs_sys::{
     Failure, classify, flush_directory, handles,
@@ -100,6 +100,17 @@ pub(crate) fn create_directory(parent: &File, name: &str) -> Result<()> {
 
 pub(crate) fn create_file(parent: &File, name: &str) -> Result<File> {
     checked_file(parent, name, Kind::CreateFile)
+}
+
+pub(crate) fn create_artifact(parent: &File, name: &str, kind: FileKind) -> Result<File> {
+    match kind {
+        FileKind::Payload | FileKind::Boundary => {
+            let file = open::create_sparse_child(parent, name.as_ref()).map_err(failure)?;
+            check_private(&file, identity(parent)?.device())?;
+            Ok(file)
+        }
+        FileKind::Temporary | FileKind::Control | FileKind::Hidden => create_file(parent, name),
+    }
 }
 
 pub(crate) fn entry_exists(parent: &File, name: &str) -> Result<bool> {

@@ -14,8 +14,8 @@ use crate::{
     manifest::{Parents, resolve},
     object::Object,
     os::{
-        OpenMode, check_identity, check_private, create_file, directory, entry_exists, identity,
-        open_file, sync_directory, sync_file,
+        OpenMode, check_identity, check_private, create_artifact, directory, entry_exists,
+        identity, open_file, sync_directory, sync_file,
     },
     root::Anchor,
     stamp::{self, Stamp},
@@ -143,7 +143,7 @@ impl Container {
     // creation prevents a prior failed reservation from granting write access.
     fn create_payload(&self, payload: &Payload) -> Result<()> {
         let artifact = &payload.artifact;
-        let file = create_file(&self.directory, &artifact.target.path)?;
+        let file = create_artifact(&self.directory, &artifact.target.path, artifact.target.kind)?;
         Stamp::payload(&self.name, payload.file_id, artifact).install(&file)?;
         sync_file(&file)?;
         sync_directory(&self.directory)?;
