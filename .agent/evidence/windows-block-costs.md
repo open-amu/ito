@@ -2,8 +2,7 @@
 
 [All six Windows download pairs](windows-benchmarks.md#transfer) were below 0.85 with equal startup
 credit. A separate trace on the [same candidate](windows-host.md#environment) found that periodic
-path audits took 34.5% of the download window at 1 MiB and 22.8% at 4 MiB. A count of calls on
-a single 16 KiB write misses both batching and this occasional work.
+path audits took 34.5% of the download window at 1 MiB and 22.8% at 4 MiB.
 
 ## Method
 
@@ -11,11 +10,9 @@ a single 16 KiB write misses both batching and this occasional work.
 Ninja 1.12.1, Rust 1.99.1, uv Python 3.13.18. No cache purge, other benchmark or concurrent build.
 This was a one-off diagnostic. No profiling hooks or changed permissions in the shipped code.
 
-- Use the same [release preparation and checks](../../tools/native/network.py) as
-  `python -X utf8 -B tools/check.py network throughput`. Build the original and an instrumented
-  archive of the same source with `cargo bench --locked --offline --manifest-path tests/Cargo.toml
-  --target x86_64-pc-windows-msvc --no-default-features --features native --bench network_throughput
-  --no-run`. Both linked the same bridge with 191 objects and 232 compile commands checked.
+- Follow the [release checks](../../tools/native/network.py) for `python -X utf8 -B tools/check.py network throughput`.
+  Build the original and an instrumented archive with `cargo bench --locked --offline --manifest-path tests/Cargo.toml --target x86_64-pc-windows-msvc --no-default-features --features native --bench network_throughput --no-run`.
+  Both linked the same bridge with 191 objects and 232 compile commands checked.
 - Call [sample](../../bench/network/throughput/check.py) with `managed`, a fresh directory and
   `uncapped` source, first at 1 then 4 MiB. Order per size was original, timed, timed, original.
   Each sent 64 MiB over encrypted loopback in each direction. Verify the source digest, payload
@@ -30,9 +27,8 @@ This was a one-off diagnostic. No profiling hooks or changed permissions in the 
 
 ## Download window
 
-Times in ms. Read, write and flush sum the observed managed entries. The audit is part of read
-or write. It excludes audits at flush. The denominator for the percentage is elapsed download
-time. The last column is timed rate divided by paired original rate.
+Times in ms. Read, write and flush sum managed entries. Audit is included in reads and writes,
+excluding flush. Share uses elapsed download time. Rate ratio compares timed with paired original.
 
 | Piece MiB | Original | Timed | Read | Write | Flush | Audit | Audit share | Rate ratio |
 |---|---:|---:|---:|---:|---:|---:|---:|---:|
@@ -54,9 +50,8 @@ seeding, teardown, pipe writes and any trace output. They cannot measure physica
 ## Operations and 16 KiB blocks
 
 Each row pools two timed downloads, 8,192 blocks in that direction. All reads were 1 MiB.
-Writes ranged from 16 to 1,024 KiB. Count and time per block divide row totals by 8,192.
-The p50 and p95 are nearest ranks over actual entries, in µs. The final column includes
-only selected calls, excluding other work such as opening paths.
+Writes ranged from 16 to 1,024 KiB. Divide totals by 8,192 for per-block figures. Nearest-rank
+p50 and p95 cover actual entries in µs. Selected calls exclude path opens.
 
 | Piece MiB | Entry | Entries | With audit | p50 / p95 | µs/block | Calls/block | Call µs/block |
 |---|---|---:|---:|---:|---:|---:|---:|
@@ -65,28 +60,19 @@ only selected calls, excluding other work such as opening paths.
 | 4 | Read | 128 | 32 | 124.0 / 5,882.6 | 22.47 | 0.828 | 2.94 |
 | 4 | Write | 2,537 | 32 | 20.1 / 64.6 | 15.23 | 4.063 | 13.33 |
 
-A regular entry made 11 selected calls. One with an audit made 179 on these paths. Of those,
-159 were direct calls at eight API sites, 18 were metadata and token drop, and two were
-positioned transfers. The timed entry points include Rust wrappers. Counts
-depend on depth, tokens, descriptor size, short I/O and the workload. These are application
-observations. No [kernel entry trace](https://learn.microsoft.com/en-us/windows/win32/etw/syscallenter)
-was collected. [Timer calls](https://learn.microsoft.com/en-us/windows/win32/sysinfo/acquiring-high-resolution-time-stamps)
-and pseudo-handle access have no separate count. Token timing includes pseudo-handle lookup
-and immediate error capture. The measurements cover these calls.
+We timed 11 selected calls per regular entry and 179 per audited entry (159 at eight API sites,
+18 metadata queries and token drops, two positioned transfers). Path depth, tokens, descriptor
+size and short I/O can change the counts. Wrappers include pseudo-handle lookup and immediate
+error capture. We excluded [timers](https://learn.microsoft.com/en-us/windows/win32/sysinfo/acquiring-high-resolution-time-stamps)
+and collected no [kernel trace](https://learn.microsoft.com/en-us/windows/win32/etw/syscallenter).
 
-- Five [file checks](../../adapters/ito-winfs-sys/src/handles.rs) for file ID, [metadata](https://github.com/rust-lang/rust/blob/58cf8f9c35b355199727627d07ae34a4e2846d67/library/std/src/sys/fs/windows.rs),
-  disk type, attribute tag and standard information including link count.
-- Four [token operations](../../adapters/ito-winfs-sys/src/privacy/user.rs) to try the thread,
-  open the process token, read its user and close it. One [security descriptor query](../../adapters/ito-winfs-sys/src/privacy.rs).
-- One [positioned transfer](../../adapters/ito-fs/src/os/windows/transfer.rs) through Rust
-  [handle I/O](https://github.com/rust-lang/rust/blob/58cf8f9c35b355199727627d07ae34a4e2846d67/library/std/src/sys/pal/windows/handle.rs).
-  An audit also reads the root ownership record. The other file and token checks recur
-  across directories and files.
+- Five [file checks](../../adapters/ito-winfs-sys/src/handles.rs) for ID, [metadata](https://github.com/rust-lang/rust/blob/58cf8f9c35b355199727627d07ae34a4e2846d67/library/std/src/sys/fs/windows.rs), disk type, attribute tag and standard information including link count.
+- Four [token operations](../../adapters/ito-winfs-sys/src/privacy/user.rs) to try the thread, open the process token, read its user and close it. One [security descriptor query](../../adapters/ito-winfs-sys/src/privacy.rs).
+- One [positioned transfer](../../adapters/ito-fs/src/os/windows/transfer.rs) via Rust [handle I/O](https://github.com/rust-lang/rust/blob/58cf8f9c35b355199727627d07ae34a4e2846d67/library/std/src/sys/pal/windows/handle.rs). Audits repeat checks on directories and files and read the ownership record.
 
-For regular writes of exactly 16 KiB, p50 / p95 were 19.9 / 57.6 µs with 1 MiB pieces
-(632 writes) and 18.3 / 40.1 µs with 4 MiB pieces (1,749 writes).
-The table gives mean µs per regular entry over all sizes. The whole entry includes timer
-overhead, local ACL interpretation and unmeasured work.
+At exactly 16 KiB, regular writes took 19.9 / 57.6 µs at p50 / p95 with 1 MiB pieces
+(632 writes) and 18.3 / 40.1 µs with 4 MiB (1,749 writes). Means below cover all regular
+entry sizes. Whole entries include timers, local ACL checks and unmeasured work.
 
 | Piece MiB | Entry | Five file checks | Token | Descriptor | Transfer | Whole entry |
 |---|---|---:|---:|---:|---:|---:|
@@ -99,16 +85,17 @@ overhead, local ACL interpretation and unmeasured work.
 
 [Pin](../../adapters/ito-fs/src/pin.rs) charges writes and verification reads together. A permit
 covers up to 4 MiB or 250 ms. Each trace contained 32 full audits, starting on the first
-write and recurring every 4 MiB. At 1 MiB all were on writes. At 4 MiB they
-alternated between writes and reads. For 1 MiB writes the audit itself took 4.64 / 6.31 ms
-at p50 / p95. At 4 MiB it took 0.62 / 0.81 ms on writes and 5.12 / 6.52 ms on reads.
+write and recurring every 4 MiB. At 1 MiB all were on writes, with 2 MiB written between audits.
+At 4 MiB they alternated between writes after verification reads and reads after 4 MiB of writes.
+Only audits following new writes were slow. Audit p50 / p95 was 4.64 / 6.31 ms at 1 MiB.
+At 4 MiB it was 0.62 / 0.81 ms on writes and 5.12 / 6.52 ms on reads.
 
 ### Where the audit waits
 
 One additional 1 MiB trace timed nested intervals in the same setup. 64 reads, 523 writes,
 32 write-side audits and a separate 37.11 ms flush. Elapsed 415.83 ms, 153.91 MiB/s,
 14.88 CPU s/GiB transferred and 68,803,259 process write bytes. Rows overlap by design.
-The criterion set before this trace was a single step taking over half of total audit time.
+The threshold was half of cumulative audit time.
 
 | Interval | Calls per audit | Total ms | p50 / p95 per audit (ms) |
 |---|---:|---:|---:|
@@ -123,23 +110,41 @@ The criterion set before this trace was a single step taking over half of total 
 | Named stream opens | 3 | 2.43 | 0.06 / 0.12 |
 
 [Reopening the payload](../../adapters/ito-fs/src/container.rs) and checking its privacy took
-84.4% of audit time. The three [native opens for read](../../adapters/ito-winfs-sys/src/open/native.rs)
+84.4% of audit time and 31.1% of download time. The three [native opens for read](../../adapters/ito-winfs-sys/src/open/native.rs)
 include the [seal](../../adapters/ito-fs/src/root/owner.rs) and [guard](../../adapters/ito-fs/src/guard.rs)
 inside the container check. Subtracting that entire check gives a conservative lower bound
 of 110.88 ms for the payload's own [NtCreateFile](https://learn.microsoft.com/en-us/windows-hardware/drivers/ddi/ntifs/nf-ntifs-ntcreatefile)
 across this run. The first payload open and checks took 0.026 ms before any payload write.
-The timers cannot separate the file system, scheduling and [filter callbacks](https://github.com/microsoft/Windows-driver-samples/blob/main/filesys/miniFilter/scanner/filter/scanner.c#L1054-L1153).
+Slow reopens followed writes. A scan on open is plausible. The timers cannot separate the file system,
+scheduling and [filter callbacks](https://github.com/microsoft/Windows-driver-samples/blob/main/filesys/miniFilter/scanner/filter/scanner.c#L1054-L1153).
 This observation applies only to the 1 MiB follow-up.
+
+### Slow writes
+
+Longest managed write in each trace, numbered from one. Times in ms from grant for Start, durations
+elsewhere. Residual sums **all** audited writes less their audits. The last row is the separate trace.
+
+| Piece MiB | Write # | KiB | Start | Entry | Audit | seek_write | Residual |
+|---|---:|---:|---:|---:|---:|---:|---:|
+| 1 | 3 | 16 | 8.721 | 11.656 | 0 | 11.589 | 9.286 |
+| 1 | 1 | 16 | 0.687 | 16.178 | 0.607 | 15.571 | 21.655 |
+| 4 | 1 | 16 | 0.989 | 9.105 | 0.811 | 8.293 | 20.237 |
+| 4 | 1 | 16 | 0.864 | 11.933 | 0.608 | 11.325 | 17.136 |
+| 1 | 37 | 160 | 16.893 | 12.664 | 6.222 | 6.441 | 19.394 |
+
+`seek_write` took 30.91 of 30.94 ms at 1 MiB (about 15 ms per download) and 37.36 of 37.37 ms
+at 4 MiB. Why it took that long remains open. The longest entry came first in three traces.
+No offsets were recorded to test zero filling.
 
 ## Scope
 
-The diagnostic compared two managed builds. The control rates varied and instrumentation
-may affect scheduling. No correction was applied to the [paired bare comparison](windows-benchmarks.md#transfer).
-These fractions cannot predict the gain from changing any check. Keep identity, permissions,
-links and namespace checks intact.
+With unchanged engine code, the original 1 MiB downloads were 19–27% faster than the
+[earlier median](windows-benchmarks.md#transfer) of 111.59 MiB/s. The paired range misses
+session variation. Instrumentation may affect scheduling. Never subtract these audit shares
+from the earlier ratio. Keep all checks intact.
 
-SHA-256 of the eight LF-terminated JSON summaries including the four trace digests
-`984c168c6a6ec4e22485f43f118aa3e197aeba3d811d9d7ee3ddc403f4f5738f`.
-The separate summary, including its trace digest, hashed to
-`803bd3bcd753d4893271bb1d1782edee184684d5f51a47f37abf0acd12d2c5cb`.
-Nine trials, no retries. Charged 1,728 MiB including source, candidate and sink.
+All nine trials passed with 1,728 MiB including sources and sinks, no retries. Each SHA-256
+covers LF-terminated JSON summaries including the trace digests.
+
+- Eight interleaved trials `984c168c6a6ec4e22485f43f118aa3e197aeba3d811d9d7ee3ddc403f4f5738f`
+- Separate trace `803bd3bcd753d4893271bb1d1782edee184684d5f51a47f37abf0acd12d2c5cb`
