@@ -20,6 +20,7 @@
 | Foreground reads against uploads | `./tools/check.sh network contention` |
 | Windows buffered file I/O, diagnostic | `python -X utf8 -B tools/check.py windows-io` |
 | Windows running checkpoint and playback waits | `python -X utf8 -B tools/check.py network throughput --checkpoints` |
+| Windows early flush strategies outside the engine | [Two 70 s rounds per condition](../../docs/guides/performance-testing.md#windows-提前刷盘对照), up to 84,000 MiB, `python -X utf8 -B tools/check.py windows-writeback --run` |
 | macOS writeback | `./tools/check.sh baseline {writeback,managed-writeback}` |
 | Reference session, judged | `./tools/check.sh baseline preflight`, then `session` |
 | Emulated wide area network | `./tools/check.sh network wan --release` or `baseline wan` |

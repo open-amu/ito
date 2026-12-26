@@ -13,6 +13,7 @@ COMMANDS = {
     "native": ("tools/native/check.py",),
     "network": ("tools/native/network.py",),
     "platform": ("tools/network/platforms.py",),
+    "windows-writeback": ("-m", "bench.file_io.stalls"),
     "windows-io": ("-m", "bench.file_io.diagnostic"),
     "windows-files": ("tools/windows/contracts.py",),
     "windows-volume": ("tools/windows/volume.py",),

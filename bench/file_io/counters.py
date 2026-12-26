@@ -45,9 +45,9 @@ def observe(child):
             raise ct.WinError(ct.get_last_error())
 
 
-def run(binary, directory, arm):
+def run(binary, directory, arm, *, command="windows-io"):
     """Own one child and its query handle through exit. Kill and reap on timeout or interruption."""
-    with subprocess.Popen([binary, "windows-io"], cwd=directory,
+    with subprocess.Popen([binary, command], cwd=directory,
                           stdin=subprocess.PIPE, stdout=subprocess.PIPE) as child:
         # The child blocks on stdin until its process object has been pinned.
         try:
