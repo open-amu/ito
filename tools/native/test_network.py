@@ -31,6 +31,8 @@ class NetworkTests(unittest.TestCase):
                          ["throughput", "--source-quota", "unbounded"],
                          ["throughput", "--pressure", "bare"],
                          ["throughput", "--reuse-slots"],
+                         ["throughput", "--checkpoints", "--reuse-slots"],
+                         ["throughput", "--checkpoints", "--source-quota", "uncapped"],
                          ["throughput", "--seeding"],
                          ["throughput", "--seeding", "hot"],
                          ["throughput", "--seed", "paired"],
@@ -87,6 +89,22 @@ class NetworkTests(unittest.TestCase):
                   patch.object(network, "measure") as measure):
                 network.check()
                 self.assertEqual(measure.call_args_list, [expected])
+
+    def test_checkpoint_transfer_only_builds_the_audited_pair_on_local_windows(self):
+        for platform, ci in (("linux", ""), ("win32", "true"), ("win32", "")):
+            with (self.subTest(platform=platform, ci=ci), patch.dict(os.environ, CI=ci),
+                  patch.object(sys, "platform", platform), patch.object(sys, "stderr", io.StringIO()),
+                  patch.object(sys, "argv", ["network", "throughput", "--checkpoints"]),
+                  patch.object(network, "build_benchmark") as build, patch.object(network, "run") as run):
+                if platform != "win32" or ci:
+                    with self.assertRaises(SystemExit):
+                        network.check()
+                    build.assert_not_called()
+                    run.assert_not_called()
+                else:
+                    network.check()
+                    build.assert_called_once_with("throughput", Path("probe/throughput/probe_throughput"))
+                    run.assert_called_once_with(sys.executable, "-B", "-m", "bench.network.throughput.running")
 
     @patch.object(sys, "platform", "linux")
     def test_linux_keeps_the_capacity_diagnostic(self):

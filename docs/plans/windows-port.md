@@ -53,7 +53,7 @@
 - [x] 移植[内存争用、普通吞吐与播放诊断](../guides/performance-testing.md#同一提交的网络对照)。
 - [x] 取消 Windows 每校验一片就同步刷新整组文件的行为，保留检查点和暂停刷新。重跑[三项诊断](../../.agent/evidence/windows-benchmarks.md)，16 KiB 分片开启上传时已在下载结束前发出数据。
 - [ ] 在持续慢写入时验证等待中的上传是否仍会被后续写入和校验长期推迟。保持实际上传字节的断言，另行评审队列策略。
-- [ ] 在 Windows 上做一次超过 60 秒的下载，期间定期保存检查点并播放。记录每次刷新的耗时和播放读取的等待，核对完成时的刷新能否解释 [4 GiB 下载末尾的停顿](../../.agent/evidence/windows-benchmarks.md#one-4-gib-download)。
+- [x] [下载 4 GiB，期间保存检查点并播放](../../.agent/evidence/windows-checkpoints.md)。下载持续 76.77 秒，末次进度查询的等待几乎全部与完成刷新重叠。旧样本缺少刷新时间戳。
 - [x] 用相同的引擎代码补齐 Mac 的三项网络诊断，[按分片大小和负载逐组对照](../../.agent/evidence/mac-windows-ratios.md)。
 - [x] 统一启动额度后在 Windows 重跑 [`network throughput`](../../.agent/evidence/windows-benchmarks.md#transfer)。两档各三对下载倍数都低于 0.85，先处理检查点卡顿。
 - [ ] 缩短 Windows 检查点刷盘对播放读取的阻塞。先用小实验比较后台刷盘和分批刷盘，再定方案。检查点自己的刷盘和核对必须保留，提前刷盘的错误不能忽略。

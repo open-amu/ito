@@ -1,6 +1,9 @@
 //! One explicitly authorized loopback writer per process. The supervisor owns the private
 //! directory, the deadlines on both pipes and the full-transfer byte comparison.
 
+#[cfg(windows)]
+mod checkpoint;
+mod dispatch;
 mod reuse;
 #[path = "../session.rs"]
 mod session;
@@ -45,6 +48,10 @@ fn main() {
     if first == "verify-reuse" {
         assert!(args.next().is_none());
         return reuse::verify();
+    }
+    #[cfg(windows)]
+    if first == "checkpoints" {
+        return checkpoint::run(args);
     }
     if first == "window" {
         return window::run(args, Mode::Standard);

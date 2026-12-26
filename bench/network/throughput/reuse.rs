@@ -4,14 +4,13 @@
 mod slots;
 mod tests;
 
+use super::dispatch::Dispatch;
 use ito_contracts::Host;
-use ito_domain::{CreateAttempt, Download, FileId, Session, TaskId};
+use ito_domain::{CreateAttempt, FileId, TaskId};
 use ito_fs::{Root, WriteHandle};
 use ito_libtorrent::Libtorrent;
 use ito_ports::{
-    delivery::{CreateDriver, CreateEvidence, InventoryRetry},
-    files::{ManagedDriver, ManagedPayload, ManagedWrite, Manifest},
-    session::DriverSession,
+    files::{ManagedPayload, ManagedWrite},
     store::StoreFailure,
 };
 use slots::Slots;
@@ -30,43 +29,9 @@ pub(super) fn dispatch(
     task: TaskId,
     root: &Root,
 ) -> CreateAttempt {
-    host.delivery(&Dispatch(driver))
+    host.delivery(&Dispatch(driver, &Reused::new))
         .dispatch_files(task, root)
         .expect("dispatch disposable writer")
-}
-
-struct Dispatch<'a>(&'a Libtorrent<Reused>);
-
-impl DriverSession for Dispatch<'_> {
-    fn session(&self) -> Session {
-        self.0.session()
-    }
-}
-
-impl CreateDriver for Dispatch<'_> {
-    fn create(&self, attempt: CreateAttempt, download: Download) -> CreateEvidence {
-        self.0.create(attempt, download)
-    }
-
-    fn inventory(
-        &self,
-        attempt: CreateAttempt,
-    ) -> std::result::Result<CreateEvidence, InventoryRetry> {
-        self.0.inventory(attempt)
-    }
-}
-
-impl ManagedDriver<WriteHandle> for Dispatch<'_> {
-    fn create_files(
-        &self,
-        attempt: CreateAttempt,
-        download: Download,
-        manifest: &Manifest,
-        writer: WriteHandle,
-    ) -> CreateEvidence {
-        self.0
-            .create_files(attempt, download, manifest, Reused::new(writer))
-    }
 }
 
 enum Access {

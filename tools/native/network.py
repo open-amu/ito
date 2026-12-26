@@ -95,6 +95,8 @@ def check() -> None:
                                help="Charge earlier writes against the same hot v1 session limit")
         if name == "throughput":
             trial = probe.add_mutually_exclusive_group()
+            trial.add_argument("--checkpoints", action="store_true",
+                               help="One 4 GiB Windows download with periodic checkpoints and playback")
             trial.add_argument("--source-quota", default="uncapped",
                                choices=("uncapped", "upload-only", "bidirectional"),
                                help="Additional rate limits on the synthetic source only")
@@ -110,6 +112,12 @@ def check() -> None:
             parser.error("--prior-mib requires hot v1 preflight or run and a nonnegative amount")
     if args.experiment == "throughput" and args.reuse_slots and not args.pressure:
         parser.error("--reuse-slots requires --pressure")
+    if args.experiment == "throughput" and args.checkpoints:
+        if sys.platform != "win32" or os.environ.get("CI"):
+            parser.error("--checkpoints requires a local Windows host")
+        build_benchmark("throughput", PEERS["throughput"])
+        run(sys.executable, "-B", "-m", "bench.network.throughput.running")
+        return
     if sys.platform == "win32":
         # Reject unsupported resource and cache checks before a build or any trial writes.
         if args.experiment in ("capacity", "mixed"):
