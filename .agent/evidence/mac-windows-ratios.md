@@ -14,6 +14,7 @@ speeds are never compared between the two. Diagnostics only, no [threshold](../d
 The [Windows transfer](windows-benchmarks.md#transfer) at `176da00` used the same [allowance](../../native/ito-lt-sys/probe/throughput/startup.cpp)
 as the Mac at `5ecabc8`. MSVC required a parameter rename. The [engine](../../native/ito-lt-sys/cpp/torrent/startup.cpp)
 was unchanged. Each Windows range covers three pairs at that size.
+The [later Windows results](windows-audit-open.md#transfer) use sparse files and narrower audit rights.
 
 | Piece | Phase | Windows Ito / bare | Paired range |
 |---|---|---|---|
