@@ -16,6 +16,10 @@ LENGTH = 64 * MIB
 DIGEST = "c5e19be61c942bcfb84436bbf6875e89a99033d2f82cd8bc9db23a441355ded8"
 
 
+class SenderFailed(ProtocolError):
+    """The sender exited unsuccessfully at a complete record boundary."""
+
+
 def verify(path):
     digest = hashlib.sha256()
     with path.open("rb") as stream:
@@ -36,7 +40,8 @@ def records(sender):
         if not block:
             require(not data, "truncated playback record")
             sender.child.wait(timeout=10)
-            require(sender.child.returncode == 0, "playback sender failed")
+            if sender.child.returncode != 0:
+                raise SenderFailed("playback sender failed")
             return
         pending = (data + block).split(b"\n")
         data = pending.pop()
