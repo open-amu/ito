@@ -110,6 +110,14 @@ def check() -> None:
             parser.error("--prior-mib requires hot v1 preflight or run and a nonnegative amount")
     if args.experiment == "throughput" and args.reuse_slots and not args.pressure:
         parser.error("--reuse-slots requires --pressure")
+    if sys.platform == "win32":
+        # Reject unsupported resource and cache checks before a build or any trial writes.
+        if args.experiment in ("capacity", "mixed"):
+            parser.error(f"{args.experiment} is unavailable on Windows")
+        if args.experiment == "throughput" and (args.pressure or args.seeding):
+            parser.error("--pressure and --seeding are unavailable on Windows")
+        if args.experiment == "playback" and args.hot_v1:
+            parser.error("--hot-v1 is unavailable on Windows")
     if args.experiment == "wan":
         import wan
         wan.check(args.release, args.unshaped)

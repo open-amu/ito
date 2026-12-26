@@ -1,5 +1,6 @@
 """No native process may consume inputs from a different probe or build."""
 
+import io
 import json
 import os
 import subprocess
@@ -52,6 +53,47 @@ class NetworkTests(unittest.TestCase):
                 self.assertEqual(result.returncode, 2)
                 self.assertIn(b"usage:", result.stderr)
 
+    @patch.object(sys, "platform", "win32")
+    def test_windows_refuses_unported_modes_before_build_transfer_or_file_creation(self):
+        for args in (["capacity"], ["mixed", "duplex", "owner"], ["mixed", "playback", "wait"],
+                     ["throughput", "--pressure", "owner"],
+                     ["throughput", "--pressure", "pump", "--reuse-slots"],
+                     ["throughput", "--seeding", "paired"], ["throughput", "--seeding", "bare"],
+                     ["throughput", "--seeding", "managed"], ["throughput", "--seeding", "receivers"],
+                     ["playback", "--hot-v1", "preflight"], ["playback", "--hot-v1", "prepare"],
+                     ["playback", "--hot-v1", "run", "--prior-mib", "64"]):
+            with (self.subTest(args=args), patch.object(sys, "argv", ["network", *args]),
+                  patch.object(sys, "stderr", new_callable=io.StringIO) as errors,
+                  patch.object(network, "measure") as measure,
+                  patch.object(network, "build_benchmark") as build,
+                  patch.object(network, "run") as run,
+                  patch.object(Path, "mkdir") as mkdir, patch.object(Path, "open") as opened):
+                with self.assertRaises(SystemExit) as refusal:
+                    network.check()
+                self.assertEqual(refusal.exception.code, 2)
+                self.assertIn("Windows", errors.getvalue())
+                measure.assert_not_called()
+                build.assert_not_called()
+                run.assert_not_called()
+                mkdir.assert_not_called()
+                opened.assert_not_called()
+
+    @patch.object(sys, "platform", "win32")
+    def test_windows_keeps_the_regular_transfer_and_playback_diagnostics(self):
+        for args, expected in ((["throughput"], call("throughput", "uncapped")),
+                               (["playback"], call("playback", rounds=None)),
+                               (["playback", "--rounds", "100"], call("playback", rounds=100))):
+            with (self.subTest(args=args), patch.object(sys, "argv", ["network", *args]),
+                  patch.object(network, "measure") as measure):
+                network.check()
+                self.assertEqual(measure.call_args_list, [expected])
+
+    @patch.object(sys, "platform", "linux")
+    def test_linux_keeps_the_capacity_diagnostic(self):
+        with patch.object(sys, "argv", ["network", "capacity"]), patch.object(network, "measure") as measure:
+            network.check()
+            measure.assert_called_once_with("capacity", None)
+
     def test_only_the_separate_discovery_build_receives_the_selected_sanitizer(self):
         for options in ([], ["--sanitizer", "address"], ["--sanitizer", "undefined"]):
             with (self.subTest(options=options),
@@ -74,6 +116,7 @@ class NetworkTests(unittest.TestCase):
                 disk.assert_called_once_with(verification="--verification" in options,
                                              upload_hits="--upload-hits" in options)
 
+    @patch.object(sys, "platform", "linux")
     def test_mixed_builds_the_contention_host_and_the_throughput_peer_once(self):
         for workload in ("duplex", "playback"):
             for service in ("owner", "pump", "wait"):
@@ -95,6 +138,7 @@ class NetworkTests(unittest.TestCase):
                 network.check()
                 measure.assert_called_once_with("throughput", mode or "uncapped")
 
+    @patch.object(sys, "platform", "linux")
     def test_pressure_runs_one_requested_host_mode_without_the_encrypted_suite(self):
         for mode in ("owner", "pump"):
             with (self.subTest(mode=mode),
@@ -107,6 +151,7 @@ class NetworkTests(unittest.TestCase):
                 network.check()
                 measure.assert_called_once_with("throughput", pressure=mode, reuse_slots=True)
 
+    @patch.object(sys, "platform", "linux")
     def test_only_the_hot_run_builds_the_playback_peer_and_starts_measurement(self):
         for step in ("preflight", "prepare", "run"):
             with (self.subTest(step=step),
@@ -122,12 +167,14 @@ class NetworkTests(unittest.TestCase):
                 steps = ["admit", "run"] if step == "run" else [step]
                 self.assertEqual(run.call_args_list, [call(*command, s) for s in steps])
 
+    @patch.object(sys, "platform", "linux")
     def test_a_prior_charge_reaches_both_admission_and_the_playback_supervisor(self):
         with (patch.object(sys, "argv", ["network", "playback", "--hot-v1", "run", "--prior-mib", "64"]),
               patch.object(network, "build_benchmark"), patch.object(network, "run") as run):
             network.check()
             self.assertEqual([c.args[-2:] for c in run.call_args_list], [("admit", "64"), ("run", "64")])
 
+    @patch.object(sys, "platform", "linux")
     def test_seeding_selects_only_the_requested_senders_without_a_source_quota(self):
         for mode in ("paired", "bare", "managed", "receivers"):
             with (self.subTest(mode=mode),
