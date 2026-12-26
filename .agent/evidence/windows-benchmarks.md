@@ -5,7 +5,7 @@ cache purge. VS 2022 MSVC 14.44.35207, CMake 3.31.6-msvc6, Rust 1.99.1, uv Pytho
 [three diagnostics](../../docs/guides/performance-testing.md#同一提交的网络对照) in order at `3c09ce8`, then repeated only throughput at `1ba7a07`. Each Release build
 checked 231 commands and traced 191 objects with the Cargo bridge and a separate static peer. [Earlier measurements](https://github.com/open-amu/ito/blob/35dbf2f5159cc018f30c2c6e6b0983470c436a8b/.agent/evidence/windows-benchmarks.md) at `3d12321` used
 the same host and protocol. The runs were not interleaved between revisions. Compare within-machine
-ratios on Mac at the same commit. No reference admission, [threshold](../decisions/throughput-claims.md) or Mac result here.
+ratios with the [Mac results](mac-windows-ratios.md). No reference admission or [threshold](../decisions/throughput-claims.md) here.
 
 ## Why 16 KiB failed
 
