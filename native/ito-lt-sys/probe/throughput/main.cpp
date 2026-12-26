@@ -3,6 +3,7 @@
 #include "../fixture/network.hpp"
 #include "limits.hpp"
 #include "receiver.hpp"
+#include "startup.hpp"
 #include <libtorrent/disabled_disk_io.hpp>
 #include "window.hpp"
 #include "sample.hpp"
@@ -137,6 +138,7 @@ void receive(lt::session& session, lt::torrent_handle const& handle, int width, 
 int main(int argc, char* argv[])
 try {
     if (argc == 2 && std::string_view(argv[1]) == "receiver-check") return receiver_check();
+    if (argc == 2 && std::string_view(argv[1]) == "startup-check") return startup_check();
     if (argc >= 2 && std::string_view(argv[1]) == "window") return window::run(argc, argv);
     require((argc == 4 || argc == 5) && std::filesystem::is_empty("."));
     std::string_view role{argv[1]};
@@ -180,6 +182,8 @@ try {
     }
     auto const handle = session.add_torrent(params);
     verify(session, handle, limits, bare);
+    // The source keeps its own quota under test.
+    if (!seed) offer_start(session, handle, limits);
     if (seed) {
         until(session, handle, [&](auto const& s) { return s.is_seeding && session.listen_port(); });
         lt::add_torrent_params identity;
