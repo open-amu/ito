@@ -28,7 +28,11 @@ user on NTFS. Charge 128 MiB of logical payload writes per complete file run,
 plus setup and earlier attempts. Keep both the measured bytes and the child
 process counters. The [file diagnostic](../../bench/file_io/diagnostic.py) and
 `python -X utf8 -B tools/check.py network contention` do not admit a device or
-produce a formal session.
+produce a formal session. For the paired machine diagnostic follow the
+[three commands](../../docs/guides/performance-testing.md#同一提交的网络对照)
+in order on AC at the same commit. Compare within-machine ratios.
+On Windows the candidate's CPU and process writes include startup and
+teardown across download and seed. Use 128 MiB transferred per timed process.
 
 A judged session needs a host that allows purging the disk cache, also for hot groups.
 The hot playback run needs a clean checkout. Local notes (`docs/`, `.agent/`, the root `README.md`

@@ -2,7 +2,7 @@
 
 本页讲怎样测量 Ito 的速度、延迟和 CPU，以及怎样判断结果能不能算数。已有的结果见[性能数据](../reference/performance.md)。
 
-**对应代码**　[bench/baseline](../../bench/baseline/run.py) 负责判定，[bench/network](../../bench/network) 是各种场景，入口是 [check.sh](../../tools/check.sh)。
+**对应代码**　[bench/baseline](../../bench/baseline/run.py) 负责判定，[bench/network](../../bench/network) 提供各类场景。Windows 直接调用 [check.py](../../tools/check.py)，Unix 可用 [check.sh](../../tools/check.sh)。
 
 ## 先弄清要问什么
 
@@ -47,22 +47,38 @@
 
 ## Windows 本机诊断
 
-在普通用户的 x64 MSVC 开发者终端中启用项目 Python 环境，仓库放在本地 NTFS。先按[原生桥说明](../platforms/windows.md#原生桥)准备锁定的依赖。停止其他构建，接通电源，逐项运行。
-
-```powershell
-python -X utf8 -B tools/check.py windows-io
-python -X utf8 -B tools/check.py network contention
-```
+在普通用户的 x64 MSVC 开发者终端中启用项目 Python 环境，仓库和临时目录都放在本地 NTFS。先按[原生桥说明](../platforms/windows.md#原生桥)准备锁定的依赖。停止其他构建，接通电源。文件开销单独用 `python -X utf8 -B tools/check.py windows-io` 检查。
 
 - [文件诊断](../../bench/file_io/diagnostic.py)先检查 NTFS 目录刷新。普通文件和受管文件各运行四次，两两交换顺序。每次追加 1,024 个 16 KiB 块，随即读回并逐块核对，单独计时关闭和刷新。每轮完整诊断共写 128 MiB 逻辑负载。编译、日志、身份锁和文件系统元数据另计。
-- 样本保存在 `target/windows-diagnostics/` 下，开始一次就记一次预算，失败即停止。临时负载会清理，受管根的身份锁按正常规则保留。进程写入量包含管道，无法据此计算硬盘实际写入量。
-- [队列诊断](../../tools/native/contention.py)在内存中模拟宿主，轮换上传条件并记录前台读取的回调时间。它不测网络速度。
+- 文件诊断样本保存在 `target/windows-diagnostics/` 下，开始一次就记一次预算，失败即停止。临时负载会清理，受管根的身份锁按正常规则保留。进程写入量包含管道，无法据此计算硬盘实际写入量。
 
-两项都不清空系统缓存，不写入正式基线系列。适用范围见[候选机数据](../reference/performance.md#windows-候选机诊断)。
+### 同一提交的网络对照
+
+两台机器各自按顺序运行以下三条网络命令。Mac 把 `python -X utf8 -B tools/check.py` 换为 `./tools/check.sh`。比较各自机器上的倍数，保持分片大小和场景一致。队列结果见 `target/ci/contention/`，吞吐和播放的每条测量在标准输出各占一行 JSON。保留失败记录。
+
+```powershell
+python -X utf8 -B tools/check.py network contention
+python -X utf8 -B tools/check.py network throughput
+python -X utf8 -B tools/check.py network playback --rounds 100
+```
+
+[队列诊断](../../tools/native/contention.py)在内存中模拟宿主，轮换上传条件并记录前台读取的回调时间。它不测网络速度。
+
+| 场景 | 怎样算倍数 |
+|---|---|
+| 内存争用 | 同一分片大小和读取片数，上传队列有 32 项且未命中缓存时的 `last_callback_us` 除以关闭上传时的值，分别算 p50 和 p95 |
+| 加密回环吞吐 | 对每档分片分别读下载和做种的 `ratio`。每档三对交错试验，取 Ito 速率中位数除以裸驱动速率中位数。Windows 的 CPU 时间和写入计数覆盖受测进程的两个方向，含启动和清理 |
+| 加密回环播放 | 固定分片、读取方式和是否跳转，分别算开启上传与关闭上传的 p50、p95 之比。每组 100 个样本，不解读 p99 |
+
+Windows 上，16 KiB 分片开启上传时，若发送端在首条下载记录前异常退出，工具会输出该组的 `failed` 记录，继续检查 1 MiB 和 4 MiB 两档，最后以失败状态退出。只比较两组都完成的分片大小。即使后续有汇总，也不能把整次运行记为通过。
+
+吞吐含对照共 14 次，每次种源、受测端和接收端各写 64 MiB，共 2,688 MiB。播放的种源和发送端合计写 768 MiB，每个完整接收端再计 64 MiB，三次中断的末尾接收端各预留 64 MiB。失败尝试另计。运行前自行预留写入量，工具不会按此预算截断。
+
+这些诊断不清空系统缓存，不写入正式基线。Windows 不支持 `capacity`、`mixed`、`--seeding`、`--pressure`、`--hot-v1` 和正式基线。适用范围见[候选机数据](../reference/performance.md#windows-候选机诊断)。
 
 ## 运行环境
 
-开始前会自动检查，不满足就拒绝：接通电源、没有过热、不会睡眠、没有系统更新、索引、备份和其他重负载、空间足够。运行期间不要编译或使用浏览器。
+正式测量开始前会自动检查供电、温度、睡眠设置、可用空间和系统负载。Windows 网络诊断没有这项自动检查，运行者需自行确认已接通电源、空间充足，且无系统更新、索引、备份等重负载。运行期间不要编译或使用浏览器。
 
 环境检查没过的一轮可以重测。**不能因为结果不好看就重测**，被放弃的轮次也要保留。
 

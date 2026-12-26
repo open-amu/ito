@@ -71,7 +71,7 @@ TCP 监听、uTP 和 DHT 使用独占端口。子进程不会继承桥创建的�
 
 ## 本机验收
 
-[候选设备记录](../../.agent/evidence/windows-host.md)区分已测的回环、文件和凭据行为与最终发布包的验收条件。[文件与队列诊断](../reference/performance.md#windows-候选机诊断)只反映这台开发机的局部开销。
+[候选设备记录](../../.agent/evidence/windows-host.md)区分已测的回环、文件和凭据行为与最终发布包的验收条件。[文件与网络诊断](../guides/performance-testing.md#windows-本机诊断)只反映候选机的局部开销。
 
 ## 还不能做
 
