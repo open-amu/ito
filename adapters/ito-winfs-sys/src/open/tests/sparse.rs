@@ -37,7 +37,8 @@ fn a_far_write_allocates_only_a_small_part_of_the_stream() -> io::Result<()> {
     if ok == 0 {
         return Err(io::Error::last_os_error());
     }
-    assert!((1..=1024 * 1024).contains(&info.CompressedFileSize));
+    // Allow one full allocation unit on NTFS volumes with 2 MiB clusters.
+    assert!((1..=2 * 1024 * 1024).contains(&info.CompressedFileSize));
     drop((file, parent));
     scratch.close()
 }
