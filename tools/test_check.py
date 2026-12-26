@@ -64,6 +64,7 @@ from pathlib import Path
 import signal
 import time
 
+signal.signal(signal.SIGINT, signal.default_int_handler)
 try:
     print("ready", flush=True)
     signal.pause()
