@@ -11,14 +11,22 @@ speeds are never compared between the two. Diagnostics only, no [threshold](../d
 
 ## Transfer
 
-**There is no valid Windows ratio yet.** libtorrent gives a rate limited channel no credit until a request has waited
-for a tick, and Ito offers its own sessions one [start credit](../../native/ito-lt-sys/cpp/torrent/startup.cpp). The bare driver had none, so the
-[Windows ratios](windows-benchmarks.md#transfer) from 1.349 to 1.813 include that wait. Since `5ecabc8` every rate limited loopback peer gets the
-[same credit](../../native/ito-lt-sys/probe/throughput/startup.cpp). The diagnostic has to run again on Windows at that commit or later.
+The [Windows transfer](windows-benchmarks.md#transfer) at `176da00` used the same [allowance](../../native/ito-lt-sys/probe/throughput/startup.cpp)
+as the Mac at `5ecabc8`. MSVC required a parameter rename. The [engine](../../native/ito-lt-sys/cpp/torrent/startup.cpp)
+was unchanged. Each Windows range covers three pairs at that size.
 
-The maintainer isolated the cause on the Windows candidate in 16 interleaved bare downloads with a temporary
-change. Without the credit 7 of 8 waited 431–488 ms for the first grant, with it none of 8 did. The bare rate rose
-from 80.62 to 164.76 MiB/s at 1 MiB pieces and from 82.04 to 153.70 at 4 MiB.
+| Piece | Phase | Windows Ito / bare | Paired range |
+|---|---|---|---|
+| 1 MiB | Download | 0.556 | 0.537–0.560 |
+| 1 MiB | Seed | 1.785 | 1.769–1.942 |
+| 4 MiB | Download | 0.658 | 0.548–0.750 |
+| 4 MiB | Seed | 1.617 | 1.576–1.630 |
+
+A separate Windows experiment at local base `12883aa` used an instrumented copy of the bare peer.
+With zero initial quota, 7 of 8 waited 431–488 ms for receive credit. With 768 MiB each way none of
+8 did. The rates rose from 80.62 to 164.76 MiB/s at 1 MiB and 82.04 to 153.70 at 4 MiB. One pair
+reversed after a longer setup. This cost 3 GiB. SHA-256 of 16 interleaved samples with wait counters,
+sorted compact JSON lines with LF, `89ae393a5f7ae680bcb0dd5f399a662d0acbeb1f3722d0278c66bef7012ef306`.
 
 On the Mac no transfer showed such a wait, and the credit left the ratios about the same. Each ratio is the median
 Ito rate divided by the median bare rate, the range covers the three pairs.
@@ -32,9 +40,11 @@ Ito rate divided by the median bare rate, the range covers the three pairs.
 
 - All six Mac downloads were slower than their bare partner. The gap is not a start effect: after the first 4 MiB
   the median rate was 158 against 181 MiB/s at 1 MiB pieces and 163 against 188 at 4 MiB.
+- On Windows, even after the first 4 MiB the median managed rate was 117 against 205 MiB/s
+  at 1 MiB pieces and 152 against 251 at 4 MiB. The rates in the tables include the entire payload.
 - Three pairs of 64 MiB with encryption are too short for a claim about long downloads.
 
-Both controls verified all pieces and served 64 MiB without a host pump. All 14 transfers passed the byte comparison.
+Both Mac controls verified all pieces and served 64 MiB without a host pump. All 14 Mac transfers passed the byte comparison.
 
 ## Playback during uploads
 
