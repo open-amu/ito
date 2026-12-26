@@ -27,6 +27,13 @@ receipts) and the ordinary NTFS directory flush passed. At `1941c25`
 `native --release` passed 330 Rust and 19 CTest cases, audited seven x64 PE
 images and checked 231 commands and 191 native objects per workspace.
 
+On 2026-12-26 UTC at `e73035f`, the platform exercise, local file suite and NTFS check passed
+using VS 2022, CMake 3.31.6-msvc6 and Ninja 1.12.1. The directory flush returned its named receipt.
+All 13 local file cases passed once. Platform checks covered direct TLS, cache-only proxy
+trust, revoked staples, DPAPI slot isolation and rotation after forced exit. No final package,
+clean desktop, isolated LAN or controlled folder was available for this run. These developer
+checks leave the following host boundaries unchanged.
+
 | Item | Observed | Missing evidence |
 |---|---|---|
 | Package and trust | Local TLS accepted the intended test chain, rejected untrusted, expired and wrong-name cases. DPAPI survived process exit and key rotation | Final EXE and DLLs, runtime provenance, clean installation and controlled tracker with deployment policy |
