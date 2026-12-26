@@ -34,8 +34,10 @@ Neither bounds the time spent on a 128 MiB trigger.
   during helper flushes at 150 MiB/s in both rounds. The control also had writes lasting 50.03
   and 53.51 ms outside flushes. At 50 MiB/s the helper met every limit in both rounds.
 - Synchronous batches on the owner moved a wait over 100 ms into a write. Both approaches
-  missed the limits set before the experiment. This comparison only appended at EOF. Scattered
-  writes require a new comparison with the file creation policy fixed first.
+  missed the limits set before the experiment. This comparison only appended at EOF.
+- With [shuffled sparse pieces](../evidence/windows-scattered.md), the helper shortened the
+  checkpoints but all four at 150 MiB/s took over 50 ms. The allowance for slower control
+  writes applied only to read and write waits. Keep owner flushes without a helper.
 
 ## Invariants and reconsideration
 
