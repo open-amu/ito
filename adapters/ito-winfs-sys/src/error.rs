@@ -108,6 +108,7 @@ mod tests {
     fn windows_errors_keep_contention_and_quota_distinct() {
         for (code, expected) in [
             (ERROR_LOCK_VIOLATION, Failure::Busy),
+            (ERROR_DISK_FULL, Failure::Full),
             (ERROR_DISK_QUOTA_EXCEEDED, Failure::Full),
             (ERROR_HANDLE_DISK_FULL, Failure::Full),
             (ERROR_CANT_ACCESS_FILE, Failure::Unauthorized),
