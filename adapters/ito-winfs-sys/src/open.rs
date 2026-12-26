@@ -30,6 +30,9 @@ pub enum Kind {
     Directory,
     /// Read an existing file or acquire a lease.
     Read,
+    /// Recheck metadata and ownership while a separate data handle
+    /// pins this file. Alone this does not enforce data sharing conflicts.
+    Audit,
     /// Read an existing file and write only at its end.
     Append,
     /// Read and write an existing file at explicit offsets.
@@ -41,7 +44,7 @@ pub enum Kind {
 }
 
 /// Open one child of a pinned directory. Reparse points are refused even
-/// when they name a local target. All handles deny delete sharing.
+/// when they name a local target. No open requests delete sharing.
 pub fn child(parent: &File, name: &OsStr, kind: Kind) -> io::Result<File> {
     let mut component = component(name)?;
     require_directory(parent)?;
@@ -53,7 +56,7 @@ pub fn child(parent: &File, name: &OsStr, kind: Kind) -> io::Result<File> {
             require_directory(&file)?;
             cloud::check_local(&file)?;
         }
-        Kind::Read | Kind::Append | Kind::Positioned | Kind::CreateFile => {
+        Kind::Read | Kind::Audit | Kind::Append | Kind::Positioned | Kind::CreateFile => {
             if attributes(&file)? & FILE_ATTRIBUTE_DIRECTORY != 0 {
                 return Err(io::ErrorKind::PermissionDenied.into());
             }

@@ -120,6 +120,7 @@ pub(crate) fn entry_exists(parent: &File, name: &str) -> Result<bool> {
 pub(crate) fn open_file(parent: &File, name: &str, mode: OpenMode) -> Result<File> {
     let kind = match mode {
         OpenMode::Read => Kind::Read,
+        OpenMode::Audit => Kind::Audit,
         OpenMode::Append => Kind::Append,
         OpenMode::Positioned => Kind::Positioned,
     };

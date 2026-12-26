@@ -42,6 +42,7 @@ pub(crate) use windows::create_artifact;
 
 pub(crate) enum OpenMode {
     Read,
+    Audit,
     Append,
     Positioned,
 }

@@ -12,7 +12,7 @@ use crate::{
     Result,
     container::{Access, Container, Member},
     object::Object,
-    os::{self, check_identity, identity, lock_member, pinned_length},
+    os::{self, identity, lock_member, pinned_length},
 };
 
 const AUDIT_BYTES: usize = 4 * 1024 * 1024;
@@ -67,8 +67,7 @@ impl<K: Copy + Into<Member>> Pin<K> {
     fn audit_length(&self, container: &Container) -> Result<u64> {
         container.check()?;
         let length = pinned_length(&self.file, self.object)?;
-        let current = container.lookup(self.member.into(), &self.artifact, Access::Read)?;
-        check_identity(&current, self.object)?;
+        container.audit_pinned(self.member.into(), &self.artifact, self.object)?;
         Ok(length)
     }
 

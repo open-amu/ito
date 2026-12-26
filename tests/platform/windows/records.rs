@@ -158,6 +158,63 @@ fn replacement_with_copied_or_missing_stream_cannot_authorize_a_reader() {
 }
 
 #[test]
+fn a_live_pin_rejects_exclusive_access_and_a_busy_stamp_blocks_the_next_audit() {
+    use ito_ports::files::{FileId, PayloadRoot};
+
+    let (temp, root) = ito_contracts::managed_root(profile());
+    let group = root
+        .prepare(&[Target {
+            kind: FileKind::Boundary,
+            path: "edge".into(),
+        }])
+        .expect("group");
+    let selected = FileId::new(1).expect("file");
+    let files = root.prepare_payloads(&group, &[selected]).expect("payload");
+    let path = temp
+        .path()
+        .join(group.name())
+        .join(&files[0].artifact.target.path);
+    let mut writer = root.write_handle(&group).expect("writer");
+    writer
+        .install_payloads(root.pin_payloads(&group, &files).expect("pin"))
+        .expect("install");
+    writer
+        .write_payload_at(selected, 0, b"before")
+        .expect("initial audit");
+    assert_eq!(
+        File::options()
+            .read(true)
+            .share_mode(0)
+            .open(&path)
+            .expect_err("original data pin")
+            .raw_os_error(),
+        Some(32)
+    );
+
+    // Sharing is per stream. The owner holds the data pin but must open
+    // the stamp afresh at the flush and before any subsequent transfer.
+    let mut stamp = path.as_os_str().to_owned();
+    stamp.push(":ito.artifact.v1:$DATA");
+    let held = File::options()
+        .read(true)
+        .share_mode(0)
+        .open(stamp)
+        .expect("exclusive stamp");
+    assert_eq!(writer.flush(), Err(StoreFailure::Busy));
+    assert_eq!(
+        writer.write_payload_at(selected, 0, b"wrong!"),
+        Err(StoreFailure::Busy)
+    );
+    assert_eq!(fs::read(&path).expect("no write"), b"before");
+    drop(held);
+    writer
+        .write_payload_at(selected, 0, b"after!")
+        .expect("fresh audit");
+    writer.close().expect("close");
+    assert_eq!(fs::read(&path).expect("verified path"), b"after!");
+}
+
+#[test]
 fn dropping_only_the_named_stream_revokes_access_to_the_original_payload() {
     let (temp, root) = ito_contracts::managed_root(profile());
     let group = root.prepare(&[payload("video")]).expect("prepare");

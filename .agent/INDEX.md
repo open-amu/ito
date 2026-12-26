@@ -60,6 +60,7 @@ steps and evidence in English. `docs/` explains Ito to people in Chinese, starti
 | Running checkpoint flushes and playback waits on Windows | [windows-checkpoints](evidence/windows-checkpoints.md) |
 | Windows background and synchronous batch flush experiments | [windows-writeback](evidence/windows-writeback.md) |
 | Windows sparse creation, allocation and transfer costs | [windows-sparse](evidence/windows-sparse.md) |
+| Windows temporary audit permissions and paired opens | [windows-audit-open](evidence/windows-audit-open.md) |
 | Windows managed I/O, path audits and per-block call times | [windows-block-costs](evidence/windows-block-costs.md) |
 | The same diagnostics on the Mac, compared with Windows | [mac-windows-ratios](evidence/mac-windows-ratios.md) |
 | Windows native workflow, hosted results, timing and cache limits | [windows-ci](evidence/windows-ci.md) |

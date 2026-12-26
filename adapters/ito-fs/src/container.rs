@@ -162,6 +162,22 @@ impl Container {
             Access::Write if member.supports_offsets(artifact.target.kind) => OpenMode::Positioned,
             Access::Write => OpenMode::Append,
         };
+        self.lookup_mode(member, artifact, mode)
+    }
+
+    // The original pin supplies data access and sharing protection. Only
+    // this temporary reopen can omit data access on Windows.
+    pub(super) fn audit_pinned(
+        &self,
+        member: Member,
+        artifact: &Artifact,
+        expected: Object,
+    ) -> Result<()> {
+        let current = self.lookup_mode(member, artifact, OpenMode::Audit)?;
+        check_identity(&current, expected)
+    }
+
+    fn lookup_mode(&self, member: Member, artifact: &Artifact, mode: OpenMode) -> Result<File> {
         let (parent, leaf) = resolve(&self.directory, &artifact.target, Parents::Existing)?;
         let file = match open_file(&parent, leaf, mode) {
             // A missing reserved payload cannot be replaced or retried under
