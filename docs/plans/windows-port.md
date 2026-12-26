@@ -53,7 +53,7 @@
 - [x] 移植[内存争用、普通吞吐与播放诊断](../guides/performance-testing.md#同一提交的网络对照)。
 - [x] 取消 Windows 每校验一片就同步刷新整组文件的行为，保留检查点和暂停刷新。重跑[三项诊断](../../.agent/evidence/windows-benchmarks.md)，16 KiB 分片开启上传时已在下载结束前发出数据。
 - [ ] 在持续慢写入时验证等待中的上传是否仍会被后续写入和校验长期推迟。保持实际上传字节的断言，另行评审队列策略。
-- [ ] 区分 [4 GiB 下载末尾的停顿](../../.agent/evidence/windows-benchmarks.md#one-4-gib-download)中来自存储写回、完成刷新和采样等待的时间。
+- [ ] 在 Windows 上做一次超过 60 秒的下载，期间定期保存检查点并播放。记录每次刷新的耗时和播放读取的等待，核对完成时的刷新能否解释 [4 GiB 下载末尾的停顿](../../.agent/evidence/windows-benchmarks.md#one-4-gib-download)。
 - [ ] 在同一提交上补齐 Mac 的三项网络诊断，按分片大小和负载逐组对照有效结果。
 - [ ] 完成[完整宿主和补充验收](windows-port/tests-and-acceptance.md#完整宿主验收)，包括最终发布包、干净桌面、隔离局域网和受保护目录实测。
 - [ ] 完成[正式验收](#完成标准)后，将 Windows 加入参考设备。完成性能优化后再测正式基线。

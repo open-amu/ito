@@ -1,9 +1,9 @@
 # Windows network diagnostics
 
-2026-12-26 UTC, `3c09ce8`, [Windows candidate](windows-host.md#environment), ordinary user, AC power, NTFS, no concurrent builds or
+2026-12-26 UTC, [Windows candidate](windows-host.md#environment), ordinary user, AC power, NTFS, no concurrent builds or
 cache purge. VS 2022 MSVC 14.44.35207, CMake 3.31.6-msvc6, Rust 1.99.1, uv Python 3.13.18. Ran the
-[three diagnostics](../../docs/guides/performance-testing.md#同一提交的网络对照) in order. Release builds used the audited Cargo bridge and an independent static
-peer. Each checked 231 compiler commands and traced 191 objects. [Earlier measurements](https://github.com/open-amu/ito/blob/35dbf2f5159cc018f30c2c6e6b0983470c436a8b/.agent/evidence/windows-benchmarks.md) at `3d12321` used
+[three diagnostics](../../docs/guides/performance-testing.md#同一提交的网络对照) in order at `3c09ce8`, then repeated only throughput at `1ba7a07`. Each Release build
+checked 231 commands and traced 191 objects with the Cargo bridge and a separate static peer. [Earlier measurements](https://github.com/open-amu/ito/blob/35dbf2f5159cc018f30c2c6e6b0983470c436a8b/.agent/evidence/windows-benchmarks.md) at `3d12321` used
 the same host and protocol. The runs were not interleaved between revisions. Compare within-machine
 ratios on Mac at the same commit. No reference admission, [threshold](../decisions/throughput-claims.md) or Mac result here.
 
@@ -44,20 +44,22 @@ show p50 / p95. This probe does not measure file writeback.
 
 ## Transfer
 
-Encrypted v1 loopback TCP, uncapped source, candidate capped at 512 MiB/s each way. Two controls verified
-all 64 or 16 pieces and served the full 64 MiB without a host pump. Three timed pairs per width
-alternated the first candidate, starting with bare. SHA-256 and byte comparison through EOF passed for
-all 14 transfers. Rates include startup of payload traffic.
+At `1ba7a07` the [peers](../map/tests-and-tools.md#tools) and Ito all used `enable_os_cache`. The [prior run](https://github.com/open-amu/ito/blob/e8eb78afd38bdd0bba0dcd97a3c68b8ae80db45b/.agent/evidence/windows-benchmarks.md#transfer) at `3c09ce8` left the bare driver
+and receivers on Windows write-through. Its ratios include that difference and are excluded here.
 
-| Piece | Phase | Earlier bare / Ito (MiB/s) | Earlier ratio | Bare / Ito (MiB/s) | Ito / bare | Paired range |
-|---|---|---|---|---|---|---|
-| 1 MiB | Download | 75.18 / 66.38 | 0.883 | 77.60 / 140.55 | 1.811 | 1.621–1.889 |
-| 1 MiB | Seed | 42.78 / 83.11 | 1.943 | 44.31 / 86.14 | 1.944 | 1.299–2.134 |
-| 4 MiB | Download | 74.65 / 126.32 | 1.692 | 73.52 / 159.78 | 2.173 | 1.777–2.213 |
-| 4 MiB | Seed | 44.43 / 78.80 | 1.774 | 43.29 / 83.32 | 1.925 | 1.917–1.976 |
+Encrypted v1 loopback TCP, uncapped source, 512 MiB/s candidate cap each way. Two controls verified
+and served 64 MiB without a host pump. Three pairs per width alternated the first candidate, bare first.
+All 14 transfers passed SHA-256 and byte comparison through EOF. Rates include payload startup.
 
-The ratios divide median rates. All six managed downloads now beat their bare partners. Three pairs
-cannot bound the effect of file access in isolation.
+| Piece | Phase | Bare / Ito (MiB/s) | Ito / bare | Paired range |
+|---|---|---|---|---|
+| 1 MiB | Download | 74.60 / 126.18 | 1.691 | 1.539–1.775 |
+| 1 MiB | Seed | 62.46 / 91.54 | 1.466 | 1.375–5.920 |
+| 4 MiB | Download | 79.29 / 143.75 | 1.813 | 1.602–1.866 |
+| 4 MiB | Seed | 60.80 / 82.01 | 1.349 | 1.069–1.818 |
+
+Ratios divide median rates. The range spans all three paired ratios. The third 1 MiB seed pair took
+1,437 ms bare and 243 ms managed. Three short pairs cannot isolate the cost of file access.
 
 [Process counters](../../bench/file_io/counters.py) include candidate startup, teardown and both directions. Each row covers 384 MiB
 transferred, 192 MiB stored. The [write count](https://learn.microsoft.com/en-us/windows/win32/api/winnt/ns-winnt-io_counters) includes pipes. Bare counts were smaller than the payload.
@@ -65,10 +67,10 @@ It cannot estimate device traffic.
 
 | Piece | Candidate | CPU seconds/GiB transferred | Process write bytes |
 |---|---|---|---|
-| 1 MiB | bare | 13.04 | 200 |
-| 1 MiB | Ito | 20.46 | 205,903,876 |
-| 4 MiB | bare | 11.75 | 199 |
-| 4 MiB | Ito | 21.17 | 205,903,877 |
+| 1 MiB | bare | 11.67 | 198 |
+| 1 MiB | Ito | 17.62 | 205,903,876 |
+| 4 MiB | bare | 11.79 | 200 |
+| 4 MiB | Ito | 21.83 | 205,903,876 |
 
 ## Playback
 
@@ -82,25 +84,25 @@ trace. The off arm spent 0.82 s under throttle despite 3,717 indications.
 | 1 MiB | 4.022 | 15.912 | 4.052 | 15.793 | 8,699,904 |
 | 4 MiB | 4.033 | 15.870 | 4.099 | 15.613 | 8,669,386 |
 
-Each [pattern](../../bench/network/playback/playback.rs) and ticket position has 100 timed reads per arm and one excluded control. All seed reads
-had 1–32 pending uploads and all off reads had zero. Recomputed 48 summaries from 4,800 timed reads.
-Cells divide seed by off at nearest-rank p50 / p95. The 1 MiB seed arm ran first in its pair. No bare
-playback or p99 inference.
+[Reads](../../bench/network/playback/main.rs) started after download at `3c09ce8`, with the receiver still on write-through. Each [pattern](../../bench/network/playback/playback.rs)
+and ticket position had 100 timed reads per arm and one excluded control. Seed had 1–32 pending
+uploads, off had zero. All 48 summaries matched 4,800 samples. The 1 MiB seed arm ran first.
+Cells show nearest-rank p50 / p95 in µs or the corresponding seed/off ratio. No p99 inference.
 
-| Piece | Pattern | First read | Second read |
-|---|---|---|---|
-| 16 KiB | Cold | 2.454 / 2.676 | 2.572 / 2.526 |
-| 16 KiB | Same | 2.651 / 2.229 | 2.755 / 3.249 |
-| 16 KiB | Cross | 2.567 / 2.384 | 3.228 / 3.108 |
-| 16 KiB | Resident | 3.500 / 3.355 | 3.914 / 3.274 |
-| 1 MiB | Cold | 1.243 / 1.309 | 1.543 / 1.878 |
-| 1 MiB | Same | 1.833 / 1.892 | 1.588 / 1.740 |
-| 1 MiB | Cross | 1.483 / 1.401 | 1.305 / 1.338 |
-| 1 MiB | Resident | 6.042 / 1.796 | 4.000 / 1.127 |
-| 4 MiB | Cold | 1.159 / 1.272 | 1.436 / 1.420 |
-| 4 MiB | Same | 1.231 / 1.400 | 1.175 / 1.459 |
-| 4 MiB | Cross | 1.123 / 1.201 | 1.184 / 1.270 |
-| 4 MiB | Resident | 1.159 / 1.489 | 2.065 / 1.246 |
+| Piece | Pattern | First off | First seed | Ratio | Second off | Second seed | Ratio |
+|---|---|---|---|---|---|---|---|
+| 16 KiB | Cold | 149.1 / 295.1 | 365.9 / 789.6 | 2.454 / 2.676 | 133.6 / 232.1 | 343.6 / 586.2 | 2.572 / 2.526 |
+| 16 KiB | Same | 148.6 / 304.4 | 394.0 / 678.6 | 2.651 / 2.229 | 127.6 / 198.6 | 351.6 / 645.2 | 2.755 / 3.249 |
+| 16 KiB | Cross | 248.7 / 448.5 | 638.5 / 1069.1 | 2.567 / 2.384 | 201.7 / 414.9 | 651.0 / 1289.6 | 3.228 / 3.108 |
+| 16 KiB | Resident | 3.8 / 13.8 | 13.3 / 46.3 | 3.500 / 3.355 | 3.5 / 13.5 | 13.7 / 44.2 | 3.914 / 3.274 |
+| 1 MiB | Cold | 2344.2 / 2954.3 | 2913.2 / 3865.8 | 1.243 / 1.309 | 1966.1 / 2331.9 | 3034.1 / 4379.1 | 1.543 / 1.878 |
+| 1 MiB | Same | 1785.2 / 2204.6 | 3272.8 / 4171.5 | 1.833 / 1.892 | 1766.5 / 2281.8 | 2804.8 / 3969.5 | 1.588 / 1.740 |
+| 1 MiB | Cross | 3440.5 / 4402.0 | 5103.6 / 6168.4 | 1.483 / 1.401 | 4008.5 / 4868.6 | 5230.7 / 6515.1 | 1.305 / 1.338 |
+| 1 MiB | Resident | 7.2 / 41.1 | 43.5 / 73.8 | 6.042 / 1.796 | 4.2 / 40.0 | 16.8 / 45.1 | 4.000 / 1.127 |
+| 4 MiB | Cold | 7785.0 / 8759.9 | 9019.7 / 11145.6 | 1.159 / 1.272 | 8221.4 / 9449.3 | 11806.2 / 13422.1 | 1.436 / 1.420 |
+| 4 MiB | Same | 7915.4 / 9086.5 | 9743.0 / 12716.6 | 1.231 / 1.400 | 8249.4 / 9250.6 | 9696.8 / 13494.3 | 1.175 / 1.459 |
+| 4 MiB | Cross | 15781.9 / 17476.3 | 17729.2 / 20997.2 | 1.123 / 1.201 | 15970.9 / 17610.2 | 18908.4 / 22359.8 | 1.184 / 1.270 |
+| 4 MiB | Resident | 39.0 / 49.3 | 45.2 / 73.4 | 1.159 / 1.489 | 10.8 / 42.2 | 22.3 / 52.6 | 2.065 / 1.246 |
 
 ## One 4 GiB download
 
@@ -116,13 +118,12 @@ interval. These rates do not measure physical disk traffic.
 
 154 samples spanned 27.097 s. The last GiB was 9.8% below the middle 2 GiB (164.26 MiB/s). The last 2 MiB
 spanned 465 ms including a 443 ms sample round trip. The preceding 1,022 MiB of that quarter averaged
-158.61 MiB/s. The first sample also took 688 ms to return. One transfer
-cannot attribute the stall to deferred writeback or establish sustained degradation.
+158.61 MiB/s. The first sample took 688 ms. This run never requested a periodic checkpoint or timed
+individual flushes. The sample delay alone cannot identify what blocked the owner thread.
 
-The supervisor used the standard `window` protocol after the throughput build. Generate the fixture
-with `window fixture`, connect one `window source` and wait for one idle peer. Issue `go` and poll
-`sample` and `stats` until full possession. Check `sent` and retire the source before `complete`.
-Retire the candidate, then verify its sole payload. The whole trial had a 180 s deadline.
+The supervisor used the standard `window` protocol with a 180 s deadline. Generate the fixture, connect
+one idle source, issue `go`, then poll `sample` and `stats` until full possession. Check `sent` and retire
+the source before `complete`. Retire the candidate, then verify its sole payload.
 
 The source sent exactly 4 GiB with zero reverse traffic. The engine reported all pieces verified. After
 retirement a full SHA-256 readback matched the source in 2.78 s. The candidate used 7.14 CPU seconds/GiB
@@ -130,21 +131,20 @@ and reported 4,296,536,758 process write bytes. Trial directories were removed.
 
 ## Write budget and digests
 
-The earlier 9,024 MiB belong to the linked pre-fix runs. This follow-up charged 9,664 MiB of a fresh 20
-GiB logical payload allowance. Throughput used 2,688 MiB. Playback used 768 MiB for sources and senders,
-30 complete receivers and three interrupted receivers charged 64 MiB each. The long download stored 4,096
-MiB. Builds, metadata and temporary profiles are outside the payload charge.
+Before the engine fix the linked runs used 9,024 MiB. At `3c09ce8` the charge was 9,664 MiB of 20 GiB.
+Throughput used 2,688 MiB. Playback used 768 MiB plus 30 complete and three interrupted receivers
+at 64 MiB each. The long download stored 4,096 MiB. The `1ba7a07` rerun used 2,688 MiB of a separate
+3 GiB budget. Builds, metadata and temporary profiles are outside the payload charge.
 
-The first two probes passed object verification with cached Ninja 1.13.2. Before any playback transfer,
-an object mismatch between the rebuilt peer tree and the Rust archive stopped the command. The VS Ninja
-1.12.1 on PATH and the cached Ninja used different build log formats. The playback and 4 GiB runs passed
-the unchanged audit with a fresh VS Ninja tree.
+The first two probes passed with cached Ninja 1.13.2. A log format mismatch with VS Ninja 1.12.1
+stopped the first playback build before transfer. Playback, the long run and the throughput rerun
+passed the unchanged object audit using a fresh VS Ninja tree.
 
-SHA-256 of the raw contention CSV, then JSON stdout records in order with one LF per record and no build
-lines, then the 4 GiB payload.
+SHA-256 of the raw contention CSV, JSON lines in stdout order with one LF each, and the payload.
 
 - Contention `948b2f066b13af83b25921deb7a965a9917e02434b844803beff21c6509bd1e0`
-- Throughput `3262383113dcf1645835104f648d847f6d1d5fdb3fc3435e6fabc499ee644a37`
+- Throughput `1ba7a07` `aec6940c24afe72d32e0fcf58a819087c9dce0f87962204479ea674ca5505fa9`
+- Throughput `3c09ce8` `3262383113dcf1645835104f648d847f6d1d5fdb3fc3435e6fabc499ee644a37`
 - Playback `94e0d86fd4ebf4d307b2917bf21a05f7e2ff84f16955550d2888fecf6e215ca2`
 - Long download `f6a8938f68b8e0ea882c82ca5ad864c6f67d4f9d199e3a422270031a1ac52069`
 - Payload `6693785bb3b0a58ec73c6fa99d85a41ded31cf6a1d25bf9dc2615f7b68d991df`
