@@ -1,8 +1,29 @@
 # Windows native CI checks
 
-On 2026-12-25 the local checks covered the [workflow](../../.github/workflows/ci.yml)
-through `197830e`. The starting point was `304881a`. No branch was pushed and
-no hosted run was started.
+The [workflow](../../.github/workflows/ci.yml) was checked locally on 2026-12-25
+through `197830e` and on GitHub Actions on 2026-12-26 at `f2b5f1e`.
+
+## Hosted results
+
+On 2026-12-26 the [draft PR](https://github.com/open-amu/ito/actions/runs/51883687532)
+passed all 13 planned jobs. It skipped the Apple job and Windows AddressSanitizer
+(ASan). The [manual run](https://github.com/open-amu/ito/actions/runs/51883730307)
+on the same commit passed all 15 jobs including the final gate. Both Windows
+Release jobs produced the [local and administrator receipts](windows-contracts.md#hosted-file-receipts).
+
+| Manual job | Duration (min:sec) | Coverage |
+|---|---:|---|
+| [Core (Windows)](https://github.com/open-amu/ito/actions/runs/51883730307/job/160408928385) | 17:00 | x64 MSVC, including the [SQLite path limits](platforms.md#windows-sqlite) |
+| [Windows platform](https://github.com/open-amu/ito/actions/runs/51883730307/job/160408986972) | 01:40 | Tracker TLS and DPAPI |
+| [macOS and iOS](https://github.com/open-amu/ito/actions/runs/51883730307/job/160408986914) | 25:37 | macOS arm64 Debug and Release each passed 322 Rust and 18 CTest cases. iOS device archives and simulator checks passed |
+| [Windows Release](https://github.com/open-amu/ito/actions/runs/51883730307/job/160408986930) | 25:37 | 330 Rust and 19 CTest cases, plus the two file suites |
+| [Windows ASan](https://github.com/open-amu/ito/actions/runs/51883730307/job/160408987024) | 28:55 | 330 Rust and 19 CTest cases |
+
+The manual Windows Release job matched the Apple job. ASan took 3 min 18 s
+longer. The [time budget](../../docs/plans/windows-port/tests-and-acceptance.md#ci)
+applies only to jobs in the same PR run. The draft had no Apple duration to
+compare. Neither manual MSVC build restored a prior object cache. Each recorded
+one hit and 426 misses, leaving reuse across hosted runs unverified.
 
 ## Selection and reporting
 
@@ -27,11 +48,11 @@ Toolset, SDK and mode changes had disjoint restore prefixes. A fresh ccache with
 no compiler calls failed the activity check. Both direct and preprocessed hits,
 or cold misses alone, passed the [tests](../../tools/windows/test_native_cache.py).
 
-The Windows 11 x64 host had MSVC 14.44.35207 and SDK 10.0.26100.0. Its VS
-installation lacked CMake tools. The [VS selector](../../tools/windows/msvc.ps1)
-rejected this installation. Local runs used the x64 developer shell with
+The initial Windows 11 x64 host had MSVC 14.44.35207 and SDK 10.0.26100.0.
+The [VS selector](../../tools/windows/msvc.ps1) rejected the installation
+because it lacked CMake tools. The first checks used the x64 developer shell with
 Ninja 1.12.1 and ASan components extracted from matching catalog-verified VS
-packages. This did not exercise discovery on the hosted image.
+packages.
 
 A C and C++ header probe on localized MSVC recorded zero headers with default
 CMake detection. With [the bridge prefix probe](../../native/ito-lt-sys/cmake/Includes.cmake),
@@ -41,23 +62,34 @@ out of the compilation database.
 
 ## Local results
 
-| Check | Result |
-|---|---|
-| Windows core | 1,224 Rust and 44 Python tests, plus the ignored-test guards for both workspaces |
-| Windows MSVC release | 330 Rust, 19 CTest, 7 PE audits. 1 cache hit and 426 misses |
-| Windows MSVC release with AddressSanitizer | 330 Rust, 19 CTest, 7 PE audits with the ASan DLL. 1 cache hit and 426 misses |
-| Fedora core | 1,179 Rust and 636 Python tests, both workspaces and ignored-test guards |
+Core checks included both workspace guards for ignored tests. Fedora x86-64 ran
+under WSL on ext4. The Windows 11 x64 checks ran without elevation.
 
-Each native mode audited 231 compilation commands and traced 191 native objects
-in each workspace. The two native modes ran in sequence. The local file runner
-produced 13 distinct receipts. The non-CI admin attempt failed before creating
-fixtures. Release test listings contained the two symbolic link cases and one
-short name case. Listing them supplied no passing receipts.
+| Date | Checked through | Windows core | Fedora core |
+|---|---|---|---|
+| 2026-12-25 | `197830e` | 1,224 Rust and 44 Python tests | 1,179 Rust and 636 Python tests, repeated at `d4136f6` |
+| 2026-12-26 | `4f91b74` | [Candidate machine checks](windows-host.md#same-user-port-checks) at `8e27a8f` | 1,179 Rust and 643 Python tests |
+| 2026-12-26 | `f2b5f1e` | 1,226 Rust tests. Python ran 52 cases with one POSIX-only skip | 1,179 Rust and 645 Python tests |
 
-## Still open
+In all three check rounds, MSVC Release and ASan ran serially. Each mode passed
+330 Rust tests, 19 CTest cases and seven PE audits. Both workspaces checked
+231 compilation commands and traced 191 native objects each. In the first round
+each mode recorded one compiler cache hit and 426 misses.
 
-The two hosted jobs, their actual cache restores and all three administrator
-receipts need GitHub Actions. Compare Windows and macOS durations on the same
-eligible pull request. Local runs cannot measure that budget. See the
-[acceptance plan](../../docs/plans/windows-port/tests-and-acceptance.md#ci)
-and the separate [file fixture limits](windows-contracts.md).
+At `4f91b74` fresh builds used the installed VS 2022 Build Tools with MSVC
+14.44.35207, CMake and CTest 3.31.6-msvc6 and Ninja 1.12.1. The VS CMake
+directory preceded the virtual environment on the process PATH. Release took
+552.8 s and ASan took 774.9 s. Only the ASan executables imported the runtime.
+The live probe and contract processes loaded the installed x64 ASan DLL.
+
+## Interrupted checks
+
+On 2026-12-26 under Fedora WSL, sending SIGINT to the dispatcher alone or to
+its process group lost the tool's cleanup marker. With `860af26` the POSIX
+[dispatcher](../../tools/check.py) replaced itself with the tool. Both
+[test cases](../../tools/test_check.py) completed a one-second cleanup and
+returned 17. On Windows a simulated interrupt required a second wait and
+returned 17 without killing or terminating the child. The core sequence did
+not change. The [macOS review](https://github.com/open-amu/ito/pull/63#pullrequestreview-6512015599)
+at `f2b5f1e` confirmed both SIGINT cases through the shell wrapper and found
+no surviving tool after SIGTERM to the entry.

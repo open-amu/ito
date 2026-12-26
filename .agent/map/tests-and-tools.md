@@ -55,4 +55,5 @@ The address job also requires its native result on pushes to main and manual run
 [Preparation](../../.github/actions/prepare-windows-native/action.yml) fetches locked inputs.
 Each build uses [VS Ninja](../../tools/windows/msvc.ps1) and a [verified launcher](../../tools/windows/native_cache.py).
 [Cache tests](../../tools/windows/test_native_cache.py) cover the archive, restore keys and
-actual use of the launcher. See [local results and hosted limits](../evidence/windows-ci.md).
+actual use of the launcher. See [local checks](../evidence/windows-ci.md#local-results)
+and [hosted jobs and timings](../evidence/windows-ci.md#hosted-results).

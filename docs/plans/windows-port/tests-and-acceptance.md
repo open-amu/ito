@@ -28,14 +28,14 @@
 - **需要特权的用例**　
   - 目录和文件符号链接、通过 [SetFileShortNameW](https://learn.microsoft.com/en-us/windows/win32/api/winbase/nf-winbase-setfileshortnamew) 构造的确定短名碰撞均只在 CI 的管理员环境运行。
   - 平台脚本逐条要求成功回执，没有回执就不能勾选对应项，不允许静默跳过。
-  - 普通用户的真机上用联接点覆盖重解析点拒绝。管理员 CI 尚未产出回执时，符号链接与短名用例保留待验。
+  - 普通用户在真机上用联接点验证重解析点拒绝。[管理员 CI 的三项回执](../../../.agent/evidence/windows-contracts.md#hosted-file-receipts)已取得，真实外部存储仍需单独验证。
 - **Linux 专用的契约**　依赖 Linux 网络命名空间的模拟广域网契约仍只在 Linux 运行。
 
 [密钥轮换契约](../../../tests/faults/keychain.rs)在 macOS 使用独立钥匙串，在 Windows 使用临时私有目录和当前用户的 DPAPI。两者都检查插入前后强杀、凭据版本、来源回收和重放回执。
 
 ## CI
 
-- **工作流**　[Windows 原生通道](../../../.github/workflows/ci.yml)已接入。草稿 PR 不跑 macOS。本次合并前手动触发一次完整工作流，覆盖 macOS、iOS 和 Windows 地址检查。
+- **工作流**　[Windows 原生通道](../../../.github/workflows/ci.yml)已接入。草稿 PR 不跑 macOS。合并前的[手动运行](../../../.agent/evidence/windows-ci.md#hosted-results)已覆盖 macOS、iOS 和 Windows 地址检查。
 
   | 通道 | 运行内容 |
   |---|---|
@@ -51,7 +51,7 @@
   - ccache 下载固定版本并核对 SHA-256；
   - 缓存键包含 MSVC 工具集与 Windows SDK 版本。
 - **门禁**　[Windows 范围](../../../tools/native/changes.py)包含原生、平台、`adapters/ito-winfs-sys/` 和文件测试的独立输入。[门禁](../../../tools/native/gate.py)要求计划内的作业及其必需步骤逐项成功，计划外作业明确跳过。
-- **耗时预算**　比较同一次运行中的 Windows 和 macOS 作业。Windows 作业耗时若超过 macOS，先把测试工程拆到单独作业并行，不削减用例。
+- **耗时预算**　只适用于同时运行 Windows 和 macOS 作业的 PR。比较同一 PR 同一次运行中的各项 Windows 作业与 macOS 作业。若有 Windows 作业耗时更长，先把测试工程拆到单独作业并行，不削减用例。手动运行和推送到 `main` 的耗时仅供参考。
 
 ## 完整宿主验收
 

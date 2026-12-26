@@ -1,8 +1,8 @@
 # Windows contract tests
 
-On 2026-12-25 the Windows 11 x64 host used a non-elevated account, local NTFS,
-Rust 1.99.1, MSVC 14.44 and Python 3.13 in a uv environment. The comparison
-host ran Fedora x86-64 under WSL on ext4. The last code commit was `3904a68`.
+The 2026-12-25 local checks through `3904a68` used Windows 11 x64, a non-elevated
+account, local NTFS, Rust 1.99.1, MSVC 14.44 and Python 3.13 in a uv environment.
+The comparison host ran Fedora x86-64 under WSL on ext4.
 
 ## Crash evidence
 
@@ -40,15 +40,23 @@ for mount and cloud checks, a local drive for the remote check, and a regular
 junction for the volume mount predicate. No volume was mounted. The administrator
 command failed outside elevated CI. No successful receipts came from those inputs.
 
-The following cases compiled and were listed. They have **no live receipt**.
+## Hosted file receipts
 
-- Only elevated CI runs the directory and file [symbolic link cases](../../tests/platform/windows/admin.rs)
-  and the deterministic [short-name collision](../../adapters/ito-winfs-sys/src/open/tests/short_name.rs).
-- The [read-only storage checks](../../tests/platform/windows/volumes.rs) need a
-  mounted volume folder, a Cloud Files placeholder directory and a connected mapped drive.
-  The [cloud state](../../adapters/ito-winfs-sys/src/open/cloud/tests.rs) and
-  [device flag](../../adapters/ito-winfs-sys/src/open/volume/tests.rs) unit tests
-  use controlled inputs. They do not exercise a real provider or share.
+On 2026-12-26 at `f2b5f1e`, the Windows x64 Release jobs for the
+[draft PR](https://github.com/open-amu/ito/actions/runs/51883687532/job/160408912615)
+and the [manual run](https://github.com/open-amu/ito/actions/runs/51883730307/job/160408986930)
+each produced 13 named `local` receipts and all three `admin` receipts.
+The [directory symlink](../../tests/platform/windows/admin.rs) prevented registration
+without leaving a seal or a child. A file symlink to the original member granted
+neither read nor write access and left the data intact. A deterministic
+[short-name collision](../../adapters/ito-winfs-sys/src/open/tests/short_name.rs)
+blocked exclusive creation and preserved the original file.
+
+The [read-only storage checks](../../tests/platform/windows/volumes.rs) still lack
+live receipts for a mounted volume folder, a Cloud Files placeholder directory and
+a connected mapped drive. The [cloud state](../../adapters/ito-winfs-sys/src/open/cloud/tests.rs)
+and [device flag](../../adapters/ito-winfs-sys/src/open/volume/tests.rs) unit tests
+use controlled inputs. They do not exercise a real provider or share.
 
 ## Tool checks
 
@@ -59,7 +67,10 @@ checks native paths and both link diagnostics. Its Windows fixture supplies
 the two link classifications directly. Unix creates the real links. Both
 passed all 10 style tests. This check cannot certify the privileged cases.
 
-## Checks
+## Local checks
+
+The Windows and Fedora results below cover the 2026-12-25 contract changes.
+Fedora repeated the full core checks on the documented tree at `304881a`.
 
 | Host | Results |
 |---|---|
@@ -70,6 +81,6 @@ passed all 10 style tests. This check cannot certify the privileged cases.
 | Fedora native and AddressSanitizer | 351 Rust and 18 CTest cases per build. 230 compile commands and 191 native objects audited per workspace |
 | macOS arm64 | Cross-checked the non-native test workspace, including all its enabled targets. No macOS execution or native Keychain run |
 
-The Windows native loopback cases ran serially. Rebuilt and reran all 19
-plain CTest cases after the probe change. No CI or full host acceptance
-is inferred from local results. See [platform scope](../decisions/windows-scope.md).
+The Windows native loopback cases ran serially. All 19 plain CTest cases passed
+again after the probe rebuild. The [later hosted checks](windows-ci.md#hosted-results)
+and [full host acceptance](windows-host.md#acceptance-boundaries) have separate scopes.

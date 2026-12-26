@@ -1,6 +1,6 @@
 # Platform status
 
-State: 2026-12-26. "Engine" means managed files, native bridge and driver together.
+As of 2026-12-26, "Engine" covers managed files, native bridge and driver together.
 
 | Platform | Engine | System TLS for trackers | Key store |
 |---|---|---|---|
@@ -11,20 +11,17 @@ State: 2026-12-26. "Engine" means managed files, native bridge and driver togeth
 | Android arm64 | Not accepted | Refusals tested on one phone, a trusted announce is not | Keystore, tested on one phone except reboot and backup |
 | iOS | Not accepted | Simulator only | Simulator only |
 
-Windows 11 x64, 2026-12-25, `97ce34b`: `python -X utf8 -B tools/check.py` with Rust
-1.99.1 MSVC passed Clippy, 591 Rust tests including doctests, documentation and the
-ignored-test check for domain, ports, engine, runtime and SQLite. This local result
-excludes managed files, Windows-specific SQLite file guarantees and the driver.
+On 2026-12-25 Windows 11 x64 with Rust 1.99.1 MSVC passed core checks at `97ce34b`
+for domain, ports, engine, runtime and SQLite (591 Rust tests). Adding `ito-winfs-sys`
+at `bc092e4` brought the count to 601. The separate tracker TLS and DPAPI checks passed.
+See [local and hosted checks](windows-ci.md) for the full Windows test scope.
 
-Windows 11 x64, 2026-12-25, `bc092e4`: the same MSVC checks passed with `ito-winfs-sys`
-included (601 Rust tests). The separate release checks for tracker TLS and DPAPI passed.
-The [volume check](../../tools/windows/volume.py) returned one `ITO_DIRECTORY_FLUSH_OK NTFS`
-receipt on each of two local NTFS volumes.
-The [test](../../adapters/ito-winfs-sys/src/directory/tests.rs) checked process elevation
-and the file system on the directory handle. With add-file, add-subdirectory and synchronize
-access, both flushes succeeded, one after creating and syncing a file and one after creating
-a subdirectory. Requesting ReFS on NTFS failed without a receipt. No ReFS volume was available.
-These results cover syscall success only. Power loss and recovery remain untested.
+At `bc092e4` the [volume check](../../tools/windows/volume.py) returned one
+`ITO_DIRECTORY_FLUSH_OK NTFS` receipt on each of two local NTFS volumes.
+The [test](../../adapters/ito-winfs-sys/src/directory/tests.rs) verified a non-elevated
+process and the file system by handle. With add-file, add-subdirectory and synchronize
+access, flushes succeeded after creating and syncing a file and after creating a subdirectory.
+Requesting ReFS on NTFS failed without a receipt. No ReFS volume or power-loss test was available.
 
 ## Managed file backend split
 
@@ -78,9 +75,8 @@ creation, junctions, hard links and reopening a relocated root for drain.
 The local non-cloud directory probe returned `ERROR_INVALID_FUNCTION`.
 The [cloud check](../../adapters/ito-winfs-sys/src/open/cloud.rs) required
 a working platform, no reparse point and clear placeholder state in this case.
-The [Windows contract checks](windows-contracts.md) distinguish observed ACL,
-integrity and drive alias results from simulated device and cloud states.
-They also list the privileged and external fixtures that still need evidence.
+The [hosted file receipts](windows-contracts.md#hosted-file-receipts) cover
+symbolic links and short names. The three external fixtures still lack live results.
 ReFS is [unsupported](../decisions/windows-scope.md#merge-and-acceptance).
 
 ## Windows SQLite
@@ -100,10 +96,14 @@ The [platform contracts](../../tests/platform/windows/sqlite.rs) rejected file-o
 The adapter exercised WAL reads and writes, checkpoints and [forced process exit](../../adapters/ito-sqlite/src/open/tests/interruption.rs)
 during upgrade and restore. [Publication tests](../../adapters/ito-sqlite/src/open/backup/windows/tests.rs)
 preserved a competing file and retained a readable backup when the final flush failed.
-These checks cover process recovery. Power-loss survival and ReFS support remain unproven.
+These checks cover process recovery. Power-loss survival remains unproven.
 
-On 2026-12-26, `164883a` [upgraded a Windows v12 profile](../../adapters/ito-sqlite/src/open/tests/upgrades/windows.rs)
-at 231 UTF-16 units, preserved its first backup and restored a shorter copy of the retry.
+On 2026-12-26 Windows 11 x64 admitted a 232-unit path. Upgrading a v12 profile at
+250 UTF-16 units acquired the lock, then failed with `OutOfRange` and no backup.
+At `164883a` only the [resolved profile](../../adapters/ito-sqlite/src/open/file/windows.rs)
+reserved space for the backup suffix and lock. Creation at 232 failed before locking.
+The [231-unit upgrade](../../adapters/ito-sqlite/src/open/tests/upgrades/windows.rs)
+preserved the first backup and v12 data in the retry. Restore required a shorter copy.
 
 ## Windows native bridge
 
@@ -120,17 +120,18 @@ loopback. Only Linux includes its network namespace cases.
 | Fedora x86-64 under WSL, ext4 | 1,178 Rust and 597 Python core tests. Native and ASan each ran 350 Rust and 18 CTest cases, checked 230 commands and traced 191 native objects |
 | macOS arm64 cross-check | Rust bridge and driver with native disabled. No macOS host test |
 
-An independent incremental build using the [Windows options](../../native/ito-lt-sys/cmake/BridgeOptions.cmake)
-with Chinese compiler output tracked a header-only edit, rebuilt the object
-and changed the executable's result. The bridge build tracked `ito_lt.h`.
+On 2026-12-26 Fedora with libc++ 23.1.8 headers reproduced the macOS arm64 build
+failure at `4f91b74`. `-Werror` rejected the deprecated `no_message_available`.
+At `338cc3d` the [disk probe](../../native/ito-lt-sys/probe/disk/recovery.cpp) checked
+`ENODATA` in the generic category and compiled with the same flags. Fedora passed 351 Rust and
+18 CTest cases. [Hosted macOS Debug and Release](windows-ci.md#hosted-results)
+passed at `f2b5f1e`. The Windows error source did not change.
 
-Parallel peer cases could stall. During a separate serial run, the seed
-reported error 10013 binding UDP to TCP-selected ports 50984 through 51009.
-Those ports fell inside a UDP exclusion. A controlled UDP conflict also
-produced 10048. Only the test loopback now preflights pairs. Separately,
-a Rust child inherited Boost.Asio TCP and UDP sockets in this build.
-See [Windows network](windows-network.md) for the fix, regression evidence,
-adapter authorization and the scope of the port and multicast tests.
+The [localized MSVC build](windows-ci.md#toolchain-and-cache) tracked header edits
+and the bridge build tracked `ito_lt.h`. At `e3a3f28`, parallel peers could stall.
+In a serial run, TCP-selected ports 50984 through 51009 fell in a UDP exclusion
+and UDP binds failed with 10013. A controlled conflict returned 10048. See
+[Windows network](windows-network.md) for inherited sockets and multicast test limits.
 
 ## Open before a feature may be enabled
 
@@ -145,6 +146,5 @@ adapter authorization and the scope of the port and multicast tests.
 - **Windows engine**: dual-adapter multicast, cross-user release checks, firewall interaction, proxy certificates and full platform acceptance remain open. See
   [windows-scope](../decisions/windows-scope.md).
 
-Commands: `./tools/check.sh platform TARGET [--exercise]`. For Android, `--exercise` creates an emulator and
-runs only on a hosted CI runner. Code:
-[platforms.py](../../tools/network/platforms.py).
+The [platform runner](../../tools/network/platforms.py) runs Android `--exercise`
+only on hosted CI, where it creates an emulator.

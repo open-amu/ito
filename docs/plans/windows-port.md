@@ -44,10 +44,11 @@
 - [x] 完成 [libtorrent 桥的 MSVC 构建和构建核对](windows-port/native-and-network.md#原生桥)，见[本机验证记录](../../.agent/evidence/platforms.md#windows-native-bridge)。
 - [x] 完成[网络接口核对、多播接口限制、端口独占和套接字继承隔离](windows-port/native-and-network.md#驱动网络)。[本机验证](../../.agent/evidence/windows-network.md)与真机验收分别记录。
 - [x] 代理模式下的[证书检查](windows-port/native-and-network.md#代理与证书吊销)只用本机缓存。已完成[回环验证](../../.agent/evidence/windows-proxy-tls.md)，受控网关验收另列。
-- [x] Windows 核心和原生测试工程通过，补齐[专用测试及逐项回执](windows-port/tests-and-acceptance.md#测试)。[本地记录](../../.agent/evidence/windows-contracts.md)单列已实测范围。
-- [ ] 取得管理员 CI 的目录和文件符号链接、短名碰撞回执。真实卷挂载文件夹、云同步占位目录和映射网络盘需各自的外部夹具。
-- [x] [工作流](../../.github/workflows/ci.yml)新增 Windows 原生发布版、地址检查和分项门禁，见[本地核对](../../.agent/evidence/windows-ci.md)。
-- [ ] 合并前手动触发一次完整 CI，核对 Windows 原生发布版、地址检查以及 macOS 和 iOS 的结果，按[耗时预算](windows-port/tests-and-acceptance.md#ci)比较同一次运行的作业。
+- [x] Windows 核心和原生测试工程通过，补齐[专用测试及逐项回执](windows-port/tests-and-acceptance.md#测试)。
+- [x] 取得管理员 CI 的[目录和文件符号链接、短名碰撞回执](../../.agent/evidence/windows-contracts.md#hosted-file-receipts)。
+- [ ] 在真实的卷挂载文件夹、云同步占位目录和映射网络盘上分别取得[只读检查回执](../platforms/windows.md#文件测试)。
+- [x] [工作流](../../.github/workflows/ci.yml)新增 Windows 原生发布版、地址检查和分项门禁。
+- [x] 合并前手动运行一次完整 CI，Windows 发布版和地址检查、macOS 和 iOS 均通过。[托管结果与耗时](../../.agent/evidence/windows-ci.md#hosted-results)单列手动运行数据。草稿 PR 跳过了 macOS，无法据此判定[同一 PR 的耗时预算](windows-port/tests-and-acceptance.md#ci)。
 - [x] [记录 Windows 候选设备](../../.agent/evidence/windows-host.md)，完成本机可执行的分项核对与[性能诊断](../reference/performance.md#windows-候选机诊断)。
 - [ ] 完成[完整宿主和补充验收](windows-port/tests-and-acceptance.md#完整宿主验收)，包括最终发布包、干净桌面、隔离局域网和受保护目录实测。
 - [ ] 完成[正式验收](#完成标准)后，将 Windows 加入参考设备。完成性能优化后再测正式基线。
@@ -76,7 +77,7 @@ Windows 默认工作区、非原生测试工程和原生桥共用[检查入口](
 | 核心各包和 SQLite | 五包在 Windows 11 x64 本机通过。[SQLite](../platforms/windows.md#sqlite) 在 Defender 实时保护开启时通过日志、备份和强杀重开测试 |
 | `ito-winfs-sys` | 已实现相对句柄打开、私有权限、身份、命名流、字节锁与刷新。见 [NTFS 复测方法](../platforms/windows.md#重新检查) |
 | `ito-fs`、`ito-volume-sys` | [Windows 后端](../../adapters/ito-fs/src/os/windows.rs)只接纳本地 NTFS。[共享契约](../../tests/platform/roots.rs)和[平台测试](../../tests/platform/windows.rs)覆盖登记、读写、锁及记录。Linux 已验证新旧版本互读 |
-| libtorrent 桥 | [构建脚本](../../native/ito-lt-sys/build.rs)支持本机 x64 MSVC 和 Ninja，使用动态发布版 C 运行库。[原生检查](../platforms/windows.md#原生桥)在本地运行 |
+| libtorrent 桥 | [构建脚本](../../native/ito-lt-sys/build.rs)支持本机 x64 MSVC 和 Ninja，使用动态发布版 C 运行库。[原生检查](../platforms/windows.md#原生桥)已在本机和托管运行器上通过 |
 | 驱动网络 | [接口核对与本地发现](../platforms/windows.md#网络接口和端口)已限定授权接口，实测范围见[候选设备记录](../../.agent/evidence/windows-host.md#acceptance-boundaries) |
 | 构建核对工具 | 已能核对 [MSVC 编译参数](../../tools/native/msvc.py)、[COFF 归档](../../tools/native/coff.py)和 [PE 程序](../../tools/native/pe.py)的依赖与函数来源 |
 | 文件名检查 | [新目标](../../adapters/ito-fs/src/manifest.rs)已拒绝 `COM0` 和 `LPT0`，[既有回执](../../tests/contracts/files/legacy.rs)仍可重放 |
