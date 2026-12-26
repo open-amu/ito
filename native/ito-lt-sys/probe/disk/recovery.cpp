@@ -3,6 +3,7 @@
 // coverage to the disk worker before independent verification completes.
 #include "jobs.hpp"
 #include "recheck.hpp"
+#include <cerrno>
 #include <system_error>
 
 namespace probe {
@@ -39,7 +40,7 @@ Pieces disk::Files::recheck(lt::torrent_info const& trusted, Pieces const& claim
         try {
             read_slices(layout, {piece, 0, length}, buffer.data(), false);
         } catch (std::system_error const& error) {
-            if (error.code() == std::errc::no_message_available) continue;
+            if (error.code() == std::error_condition(ENODATA, std::generic_category())) continue;
             throw;
         }
         if (!matches_piece(trusted, piece, {buffer.data(), length})) continue;
