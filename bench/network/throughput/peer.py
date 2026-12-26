@@ -36,6 +36,10 @@ class Peer:
         self.role = directory.name
         # A killed writer cannot delete its own temporary profile.
         env = dict(os.environ, TMPDIR=str(directory.parent))
+        if os.name == "nt":
+            # Windows chooses the temporary directory from TMP and TEMP.
+            temporary = str(directory.parent.resolve())
+            env.update(TMP=temporary, TEMP=temporary)
         self.child = subprocess.Popen(command, cwd=directory, stdin=subprocess.PIPE,
                                       stdout=subprocess.PIPE, env=env)
 

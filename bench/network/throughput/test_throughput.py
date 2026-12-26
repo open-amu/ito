@@ -1,6 +1,7 @@
 """Throughput samples require exact content, complete groups and bounded peers."""
 
 import hashlib
+import os
 import sys
 import tempfile
 import unittest
@@ -9,6 +10,7 @@ from unittest.mock import patch
 
 import check
 from peer import Peer, ProtocolError, parse
+from run import PYTHON
 
 
 class Exchange(unittest.TestCase):
@@ -38,6 +40,29 @@ class Exchange(unittest.TestCase):
                     peer.expect("ready", 1)
                 self.assertIsNotNone(peer.child.returncode)
                 self.assertTrue(peer.child.stdout.closed and peer.child.stdin.closed)
+
+    def test_killed_writer_leaves_temporary_profiles_under_supervisor_cleanup(self):
+        code = """
+import os
+from pathlib import Path
+for key in ("TMPDIR", "TMP", "TEMP"):
+    (Path(os.environ[key]) / key).touch()
+print("saved", flush=True)
+input()
+"""
+        with tempfile.TemporaryDirectory() as parent, patch.dict(os.environ, TMP=parent, TEMP=parent):
+            with tempfile.TemporaryDirectory(dir=parent) as directory:
+                trial = Path(directory).resolve()
+                with Peer(trial / "sender", PYTHON, "-B", "-c", code) as peer:
+                    peer.expect("saved")
+                self.assertNotEqual(peer.child.returncode, 0)
+                self.assertTrue((trial / "TMPDIR").is_file())
+                expected = trial if os.name == "nt" else Path(parent)
+                for key in ("TMP", "TEMP"):
+                    with self.subTest(key=key):
+                        self.assertTrue((expected / key).is_file(), key)
+                        self.assertEqual(os.environ[key], parent)
+            self.assertFalse(trial.exists())
 
 
 class Measurement(unittest.TestCase):
