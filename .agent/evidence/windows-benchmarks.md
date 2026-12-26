@@ -58,8 +58,8 @@ All 14 transfers passed SHA-256 and byte comparison through EOF. Rates include p
 | 4 MiB | Download | 79.29 / 143.75 | 1.813 | 1.602–1.866 |
 | 4 MiB | Seed | 60.80 / 82.01 | 1.349 | 1.069–1.818 |
 
-Ratios divide median rates. The range spans all three paired ratios. The third 1 MiB seed pair took
-1,437 ms bare and 243 ms managed. Three short pairs cannot isolate the cost of file access.
+**Do not use these ratios.** The bare driver waited for its [first bandwidth credit](mac-windows-ratios.md#transfer), Ito did not. The range
+spans three pairs. The third 1 MiB seed pair took 1,437 ms bare and 243 ms managed.
 
 [Process counters](../../bench/file_io/counters.py) include candidate startup, teardown and both directions. Each row covers 384 MiB
 transferred, 192 MiB stored. The [write count](https://learn.microsoft.com/en-us/windows/win32/api/winnt/ns-winnt-io_counters) includes pipes. Bare counts were smaller than the payload.

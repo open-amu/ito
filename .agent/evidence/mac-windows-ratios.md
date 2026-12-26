@@ -3,38 +3,36 @@
 The [three network diagnostics](../../docs/guides/performance-testing.md#同一提交的网络对照) on both machines, compared by the ratios each machine gives. Absolute
 speeds are never compared between the two. Diagnostics only, no [threshold](../decisions/throughput-claims.md) and no reference admission.
 
-- **Mac:** `d63b7af`, 2026-12-26 UTC, Apple M5 Pro with 24 GiB, macOS 27.3.1, internal APFS volume, AC power,
-  ordinary user, no builds running. Rust 1.99.1, Apple clang 21.0.0, CMake 4.5.2. Each build checked 230 commands
-  and traced 191 objects.
-- **Windows:** [candidate results](windows-benchmarks.md). Throughput at `1ba7a07`, which has the same code as `d63b7af`.
-  Contention and playback at `3c09ce8`, with the same engine code but a playback receiver that still wrote through.
+- **Mac:** `d63b7af`, throughput again at `5ecabc8`, 2026-12-26 UTC, Apple M5 Pro with 24 GiB, macOS 27.3.1, internal APFS volume, AC power,
+  ordinary user, no builds running. Rust 1.99.1, Apple clang 21.0.0, CMake 4.5.2. Each build checked 230
+  commands, 231 at `5ecabc8`, and traced 191 objects.
+- **Windows:** [candidate results](windows-benchmarks.md). Contention and playback at `3c09ce8`, with the same engine code but a playback receiver that still wrote through.
   On the Mac the receiver uses the system cache at both commits.
 
 ## Transfer
 
-Median Ito rate divided by median bare rate, with the range of the three paired ratios.
+**There is no valid Windows ratio yet.** libtorrent gives a rate limited channel no credit until a request has waited
+for a tick, and Ito offers its own sessions one [start credit](../../native/ito-lt-sys/cpp/torrent/startup.cpp). The bare driver had none, so the
+[Windows ratios](windows-benchmarks.md#transfer) from 1.349 to 1.813 include that wait. Since `5ecabc8` every rate limited loopback peer gets the
+[same credit](../../native/ito-lt-sys/probe/throughput/startup.cpp). The diagnostic has to run again on Windows at that commit or later.
 
-| Piece | Phase | Mac | Mac range | Windows | Windows range |
+The maintainer isolated the cause on the Windows candidate in 16 interleaved bare downloads with a temporary
+change. Without the credit 7 of 8 waited 431–488 ms for the first grant, with it none of 8 did. The bare rate rose
+from 80.62 to 164.76 MiB/s at 1 MiB pieces and from 82.04 to 153.70 at 4 MiB.
+
+On the Mac no transfer showed such a wait, and the credit left the ratios about the same. Each ratio is the median
+Ito rate divided by the median bare rate, the range covers the three pairs.
+
+| Piece | Phase | Bare / Ito MiB/s | Ratio | Range | Ratio at `d63b7af`, without credit |
 |---|---|---|---|---|---|
-| 1 MiB | Download | 0.913 | 0.898–0.988 | 1.691 | 1.539–1.775 |
-| 4 MiB | Download | 0.911 | 0.911–0.949 | 1.813 | 1.602–1.866 |
-| 1 MiB | Seed | 1.089 | 1.083–1.380 | 1.466 | 1.375–5.920 |
-| 4 MiB | Seed | 0.951 | 0.924–0.986 | 1.349 | 1.069–1.818 |
+| 1 MiB | Download | 174.82 / 157.90 | 0.903 | 0.870–0.930 | 0.913 |
+| 4 MiB | Download | 179.91 / 162.69 | 0.904 | 0.897–0.923 | 0.911 |
+| 1 MiB | Seed | 347.86 / 380.43 | 1.094 | 1.037–1.094 | 1.089 |
+| 4 MiB | Seed | 340.59 / 328.93 | 0.966 | 0.956–0.974 | 0.951 |
 
-- All six Mac downloads were slower than their bare partner, all six Windows downloads were faster.
-- A Windows ratio above 1 does not show that Ito's file path is cheap there. The
-  [file diagnostic](windows-host.md#file-diagnostic) measured managed appends at about twice the p95 of plain ones. The
-  ratio also moves with the bare driver, and nothing here explains the bare rate on Windows.
-- The Mac gap is not a start effect. After the first 4 MiB the median download rate was 159 against 181 MiB/s at
-  1 MiB pieces and 158 against 182 at 4 MiB. Ito was ahead during the first 4 MiB.
+- All six Mac downloads were slower than their bare partner. The gap is not a start effect: after the first 4 MiB
+  the median rate was 158 against 181 MiB/s at 1 MiB pieces and 163 against 188 at 4 MiB.
 - Three pairs of 64 MiB with encryption are too short for a claim about long downloads.
-
-| Piece | Phase | Mac bare MiB/s | Mac Ito MiB/s |
-|---|---|---|---|
-| 1 MiB | Download | 173.89 | 158.80 |
-| 4 MiB | Download | 174.10 | 158.65 |
-| 1 MiB | Seed | 344.58 | 375.39 |
-| 4 MiB | Seed | 340.92 | 324.11 |
 
 Both controls verified all pieces and served 64 MiB without a host pump. All 14 transfers passed the byte comparison.
 
@@ -90,9 +88,10 @@ uploads queued. The Mac shows no such effect and the cause is not measured.
 
 ## Write budget and digests
 
-The Mac run charged 4,864 MiB of logical payload: 2,688 for throughput, 768 for playback sources and senders, and
-64 MiB for each of 19 complete and three interrupted receivers. Digests use the same rules as the Windows page.
+At `d63b7af` the Mac charged 4,864 MiB of logical payload: 2,688 for throughput, 768 for playback sources and
+senders, and 64 MiB for each of 19 complete and three interrupted receivers. The rerun charged another 2,688 MiB. Digests use the same rules as the Windows page.
 
 - Contention `7ca86c0dd12776a0d7dee54cf32ce8aecd88a6e4c48531987e3c78ceeefaa775`
-- Throughput `ce1e60843fa48a884916196db4bc0f85c3a83df9d105e20ee3417490829adcaf`
+- Throughput `5ecabc8` `e2cf869a2a6a62ae7a9d790b3f349d7ea428215f11c3ba224818cb9e4bdc5771`
+- Throughput `d63b7af` `ce1e60843fa48a884916196db4bc0f85c3a83df9d105e20ee3417490829adcaf`
 - Playback `a641613f8659adb08bee959ae3294df7b99f03fa9417b6c35c055f08a2b3271c`
