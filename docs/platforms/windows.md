@@ -12,6 +12,8 @@
 
 普通用户可在本地 NTFS 上登记已有私有空目录，或用 `Root::create_and_register` 新建受保护的子目录。完整路径最长 259 个 UTF-16 代码单元。详见[文件归属](../design/file-ownership.md#登记目录)。
 
+新建载荷文件和边界文件时，Ito 在写入前把文件设为[稀疏文件](../../.agent/evidence/windows-sparse.md)。先写靠后的分片时，NTFS 无需为前面的空洞分配等量空间。空洞读出的零不能证明分片已校验。设置失败时，准备操作报错，不再用同名文件重试。已有文件、数据库、锁和标记文件的分配方式不变。
+
 [Windows 专用测试](../../tests/platform/windows.rs)独立核对命名流、封印和租约中的文件编号，也检查路径长度、共享冲突、继承权限、低完整性标签和锁的释放。ReFS 仍返回 `Unavailable`。
 
 ### SQLite

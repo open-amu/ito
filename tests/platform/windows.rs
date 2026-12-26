@@ -12,6 +12,8 @@ mod paths;
 mod privacy;
 #[path = "windows/records.rs"]
 mod records;
+#[path = "windows/sparse.rs"]
+mod sparse;
 #[path = "windows/sqlite.rs"]
 mod sqlite;
 #[cfg(feature = "windows-fixtures")]

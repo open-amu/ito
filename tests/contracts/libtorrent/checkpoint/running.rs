@@ -67,6 +67,73 @@ fn a_live_sample_services_disk_work_without_pausing_or_consuming_a_reader() {
     t.driver.close().expect("close");
 }
 
+#[cfg(windows)]
+#[test]
+fn a_sparse_prefix_matching_the_piece_hash_still_waits_for_verification_before_playback() {
+    use ito_domain::ByteRange;
+    use ito_runtime::playback::RangeStatus;
+    use std::os::windows::fs::MetadataExt;
+
+    const FILE_ATTRIBUTE_SPARSE_FILE: u32 = 0x200;
+    // The first SHA-1 covers 1 MiB of zeros and the second covers "x".
+    // Reading a hole would return exactly the bytes expected by the first hash.
+    let mut metadata =
+        b"d4:infod6:lengthi1048577e4:name1:x12:piece lengthi1048576e6:pieces40:".to_vec();
+    metadata.extend([
+        59, 113, 244, 63, 243, 15, 75, 21, 181, 205, 133, 221, 158, 149, 235, 199, 232, 78, 181,
+        163,
+    ]);
+    metadata.extend([
+        17, 246, 173, 142, 197, 42, 41, 132, 171, 170, 253, 124, 59, 81, 101, 3, 120, 92, 32, 114,
+    ]);
+    metadata.extend(b"ee");
+    let t = Trial::new(metadata, 64);
+    let choice = t.choose(&[file(1)]);
+    let task = t.accept(2, choice.clone());
+    t.driver.submit_piece(&task, 1, vec![b'x']).expect("tail");
+    assert_eq!(capture_running(&t, &choice).verified, [false, true]);
+    let (payload, _) = paths(&t);
+    let attributes = fs::metadata(&payload).expect("payload").file_attributes();
+    assert_ne!(attributes & FILE_ATTRIBUTE_SPARSE_FILE, 0);
+    let contents = fs::read(payload).expect("managed file");
+    let (prefix, tail) = contents.split_at(1 << 20);
+    assert_eq!(tail, b"x");
+    assert!(prefix.iter().all(|&byte| byte == 0));
+
+    let task_id = task.execution().task;
+    let mut playback = t
+        .host
+        .files(&t.root)
+        .playback(t.client.scope, task_id, choice.key(), &t.driver)
+        .expect("playback");
+    let reader = playback.open(file(1)).expect("reader");
+    let deadline = Instant::now() + Duration::from_secs(20);
+    let head = playback.seek(reader, 0, 17, deadline).expect("prefix");
+    let gap = ByteRange::new(0, 17).expect("missing prefix");
+    assert_eq!(playback.poll(head), Ok(RangeStatus::Waiting(gap)));
+    assert_eq!(capture_running(&t, &choice).verified, [false, true]);
+    assert_eq!(t.driver.have(t.binding, 0), Ok(false));
+    assert_eq!(playback.poll(head), Ok(RangeStatus::Waiting(gap)));
+
+    // Explicit submission changes coverage even though no byte value changes.
+    t.driver
+        .submit_piece(&task, 0, vec![0; 1 << 20])
+        .expect("prefix");
+    assert_eq!(capture_running(&t, &choice).verified, [true, true]);
+    wait(|| match playback.poll(head).expect("same ticket") {
+        RangeStatus::Waiting(_) => None,
+        RangeStatus::TimedOut(_) => panic!("verified prefix still missing"),
+        RangeStatus::Ready(bytes) => {
+            assert_eq!(bytes, &[0; 17]);
+            Some(())
+        }
+    });
+    playback.close().expect("release reader");
+    assert_eq!(t.host.scheduler.playback_bytes(), Ok(0));
+    assert_eq!(t.snapshot(), task);
+    t.driver.close().expect("close");
+}
+
 #[test]
 fn a_running_flush_reaudits_the_base_and_selected_files_without_losing_the_session() {
     let t = Trial::new(pieces::metadata(), 64);

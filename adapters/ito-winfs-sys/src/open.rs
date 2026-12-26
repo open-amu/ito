@@ -4,6 +4,7 @@
 mod cloud;
 mod native;
 mod scan;
+mod sparse;
 mod stream;
 mod volume;
 
@@ -17,6 +18,7 @@ use windows_sys::Win32::{
 use crate::handles::attributes;
 
 pub use scan::{flush_handle, is_empty};
+pub use sparse::create_sparse_child;
 pub use stream::{Stream, check_stream_support, create_stream, read_stream};
 pub use volume::volume_root;
 

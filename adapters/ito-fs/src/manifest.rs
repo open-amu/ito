@@ -15,7 +15,7 @@ mod tests;
 use crate::{
     Result, guard,
     os::{
-        check_identity, check_private, create_directory, create_file, directory, entry_exists,
+        check_identity, check_private, create_artifact, create_directory, directory, entry_exists,
         identity, reopen_directory, sync_directory, sync_file,
     },
     root::Anchor,
@@ -93,7 +93,7 @@ pub(super) fn prepare(anchor: &Anchor, targets: &[Target]) -> Result<Manifest> {
     let mut artifacts = Vec::with_capacity(targets.len());
     for (index, (target, key)) in targets.iter().zip(keys).enumerate() {
         let (parent, leaf) = resolve(&container, target, Parents::Create)?;
-        let file = create_file(&parent, leaf)?;
+        let file = create_artifact(&parent, leaf, target.kind)?;
         let artifact = Artifact {
             target: target.clone(),
             key,
