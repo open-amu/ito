@@ -22,10 +22,10 @@ def trace():
                 reads=[[i*S//20, i*S//20+200, i*S//20+201] for i in range(1, 1400)])
 
 
-def rounds():
+def rounds(order=run.ORDER):
     return [dict(arm=arm, rate=rate, read_wait_ns=[1, 2, 50_000_000], write_wait_ns=[1, 2, 3],
-                 early_ns=[1, 2, 3], checkpoint_ns=[4, 49_999_999], blocks=rate * 70 * 64)
-            for arm, rate in run.ORDER]
+                 write_ns=[1, 2, 3], early_ns=[1, 2, 3], checkpoint_ns=[4, 49_999_999],
+                 blocks=rate * 70 * 64) for arm, rate in order]
 
 
 class Stalls(unittest.TestCase):
@@ -75,10 +75,11 @@ class Stalls(unittest.TestCase):
             run.choose(rounds()[:-1])
 
     def test_no_write_without_an_explicit_run(self):
-        with patch.object(sys, "argv", ["stalls"]), patch.object(run, "power") as power:
-            with self.assertRaises(ValueError):
-                run.main()
-            power.assert_not_called()
+        for args in ([], ["--scattered"], ["--run", "--scattered", "C"]):
+            with patch.object(sys, "argv", ["stalls", *args]), patch.object(run, "power") as power:
+                with self.assertRaises(ValueError):
+                    run.main()
+                power.assert_not_called()
 
     def test_failure_stops_before_the_next_arm_and_preserves_the_charge(self):
         with tempfile.TemporaryDirectory() as folder, patch.object(run, "power"), \
@@ -91,3 +92,74 @@ class Stalls(unittest.TestCase):
             raw = Path(folder) / "arms.jsonl"
             self.assertEqual(json.loads(raw.read_bytes())["planned_bytes"], 3500 * run.MIB)
             self.assertEqual(list(Path(folder).iterdir()), [raw])
+
+
+class Scattered(unittest.TestCase):
+    def test_only_the_extra_flag_switches_the_explicit_run_to_scattered(self):
+        for flags, scattered in (([], False), (["--scattered"], True)):
+            with (patch.object(sys, "platform", "win32"), patch("builtins.print"),
+                  patch.object(sys, "argv", ["stalls", "--run", *flags]), patch.object(run, "power"),
+                  patch.object(run.diagnostic, "prepare", return_value=("worker", Path("parent"))),
+                  patch.object(run.tempfile, "mkdtemp", return_value="output"),
+                  patch.object(run, "measure", return_value={}) as measure):
+                run.main()
+                measure.assert_called_once_with("worker", Path("output"), scattered=scattered)
+
+    def test_only_the_paired_control_service_can_relax_waits_and_never_checkpoints(self):
+        rows = rounds(run.SCATTERED_ORDER)
+        for row in rows:
+            if row["arm"] == "A":
+                row["write_ns"][2] = 200_000_000
+                row["write_wait_ns"][2] = 700_000_000
+        control, helper = rows[3], rows[2]
+        control["write_ns"][2] = 50_000_000
+        self.assertEqual(run.choose(rows, scattered=True), "B")
+        helper["read_wait_ns"][2] += 1
+        self.assertEqual(run.choose(rows, scattered=True), "A")
+        control["write_ns"][2] = 60_000_003
+        for key in ("read_wait_ns", "write_wait_ns"):
+            helper[key][2] = 75_000_003
+            self.assertEqual(run.choose(rows, scattered=True), "B")
+            helper[key][2] += 1
+            self.assertEqual(run.choose(rows, scattered=True), "A")
+            helper[key][2] -= 1
+        helper["checkpoint_ns"][1] = 50_000_000
+        self.assertEqual(run.choose(rows, scattered=True), "A")
+
+    def test_incomplete_reordered_and_append_rounds_are_rejected(self):
+        rows = rounds(run.SCATTERED_ORDER)
+        for sample in (rows[:-1], rows[4:] + rows[:4], rounds()):
+            with self.assertRaises(ValueError):
+                run.choose(sample, scattered=True)
+        rows[6]["write_wait_ns"][2] = 50_000_001
+        self.assertEqual(run.choose(rows, scattered=True), "A")
+
+    def test_append_and_impossible_scattered_layouts_cannot_produce_a_sample(self):
+        row = dict(trace(), scattered_first_piece=1445, eof_bytes=3500 * run.MIB)
+        run.receipt(row, "A", 50, scattered=True)
+        with self.assertRaises(ValueError):
+            run.receipt(row, "A", 50)
+        for sample in (trace(), dict(row, scattered_first_piece=2945), dict(row, eof_bytes=1),
+                       dict(row, eof_bytes=3501 * run.MIB), dict(row, eof_bytes=3000 * run.MIB)):
+            with self.assertRaises(ValueError):
+                run.receipt(sample, "A", 50, scattered=True)
+
+    def test_scattered_arms_charge_two_reversed_rounds_without_reusing_a_payload(self):
+        first = ["A 50 scattered", "B 50 scattered", "B 150 scattered", "A 150 scattered"]
+        with tempfile.TemporaryDirectory() as folder, patch.object(run, "power"), \
+                patch.object(run.shutil, "disk_usage") as disk, patch.object(run.counters, "run") as child, \
+                patch("builtins.print"):
+            disk.return_value.free = 20 << 30
+            child.side_effect = [
+                dict(trace(), arm=arm, rate=rate, scattered_first_piece=run.FIRST[rate],
+                     eof_bytes=rate * 70 * run.MIB,
+                     early=[] if arm == "A" else [[i*S, i*S+100] for i in range(1, 27)])
+                for arm, rate in run.SCATTERED_ORDER]
+            result = run.measure("worker", Path(folder), scattered=True)
+            self.assertEqual(result["choice"], "B")
+            self.assertEqual([c.args[2] for c in child.call_args_list], first + first[::-1])
+            self.assertEqual(len({c.args[1] for c in child.call_args_list}), 8)
+            raw = (Path(folder) / "arms.jsonl").read_bytes().splitlines()
+            attempts = [json.loads(line) for line in raw[::2]]
+            self.assertTrue(all(a["scattered"] for a in attempts))
+            self.assertEqual(sum(a["planned_bytes"] for a in attempts), 56000 * run.MIB)
