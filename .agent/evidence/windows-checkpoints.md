@@ -80,3 +80,25 @@ Temporary files were removed. No power-loss or reference performance claim.
 - SHA-256 of the three JSON records in stdout order, one LF each, excluding build lines:
   `c1dd7d30a58c5c1edf72a898e6768d6dbf684832666d33a29635f7ab9716585c`
 - Payload SHA-256 `6693785bb3b0a58ec73c6fa99d85a41ded31cf6a1d25bf9dc2615f7b68d991df`
+
+## Repeat after the writeback experiment
+
+On the same candidate on 2026-12-26 UTC at `2af7310` the same command used the new peer
+startup credit. The [three-way experiment](windows-writeback.md) did not qualify a change to
+the writer. This run checks reproducibility with the original Windows writer. It cannot
+measure either rejected strategy inside the engine.
+
+| Flush | Verified pieces | Writer time (ms) | Save (ms) | Extra read (ms) | Poll overlap (ms) |
+|---|---:|---:|---:|---:|---:|
+| Running checkpoint 2 | 1,568 | 426.08 | 431.82 | 438.97 | 426.06 |
+| Running checkpoint 3 | 3,216 | 354.57 | 359.54 | 366.09 | 354.56 |
+| Completion | 4,096 | 289.50 | | 292.88 | 289.34 |
+
+Both forced collisions exceeded the 50 ms playback target. The 658 regular reads took 3.23 ms
+at p50, 12.82 ms at p95 and 44.20 ms at maximum. Of 442 progress queries the last waited
+265.61 ms, including 264.96 ms during the completion flush.
+
+All 4,096 pieces and the same payload digest verified. One 4 GiB transfer charged to a
+separate 4 GiB budget. 76.471 s, 53.56 MiB/s, 24.39 candidate CPU seconds/GiB and
+4,296,573,266 process write bytes. SHA-256 of the three records in the same encoding
+`aec666af545730488896efdc93e80f68707265fa0f1f4ec309764e06d96f3b99`.

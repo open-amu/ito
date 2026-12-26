@@ -58,6 +58,7 @@ steps and evidence in English. `docs/` explains Ito to people in Chinese, starti
 | Windows candidate device, host checks and local diagnostics | [windows-host](evidence/windows-host.md) |
 | Windows queue, transfer and playback ratios by piece size | [windows-benchmarks](evidence/windows-benchmarks.md) |
 | Running checkpoint flushes and playback waits on Windows | [windows-checkpoints](evidence/windows-checkpoints.md) |
+| Windows background and synchronous batch flush experiments | [windows-writeback](evidence/windows-writeback.md) |
 | The same diagnostics on the Mac, compared with Windows | [mac-windows-ratios](evidence/mac-windows-ratios.md) |
 | Windows native workflow, hosted results, timing and cache limits | [windows-ci](evidence/windows-ci.md) |
 | Windows crash recovery and managed file contracts | [windows-contracts](evidence/windows-contracts.md) |
