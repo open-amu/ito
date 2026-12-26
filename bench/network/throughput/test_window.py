@@ -12,6 +12,7 @@ from bench.network.throughput.channel import counters, participant
 from bench.network.throughput.fixtures import GIB, MIB, prepare_fixture, validate
 from bench.network.throughput.timeline import Timeline
 from bench.network.throughput.window import FIELDS, measure
+from run import PYTHON
 
 
 class Fixtures(unittest.TestCase):
@@ -61,11 +62,14 @@ class Protocol(unittest.TestCase):
 
     def test_early_exit_and_extra_fields_release_the_child_and_both_pipes(self):
         for script in ("pass", "print('ready 2 3 4', flush=True); input()"):
+            script = "import os; print('pid', os.getpid(), flush=True); input(); " + script
             with tempfile.TemporaryDirectory() as directory:
                 with self.assertRaises(ValueError):
                     with participant(Path(directory) / "candidate",
-                                     [sys.executable, "-c", script], "candidate", 1,
+                                     [PYTHON, "-B", "-c", script], "candidate", 1,
                                      Mock(), Mock()) as peer:
+                        self.assertEqual(peer.expect("pid"), [str(peer.child.pid)])
+                        peer.send("go")
                         peer.ready(1)
                 self.assertIsNotNone(peer.child.returncode)
                 self.assertTrue(peer.child.stdin.closed and peer.child.stdout.closed)

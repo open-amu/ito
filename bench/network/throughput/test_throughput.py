@@ -2,7 +2,6 @@
 
 import hashlib
 import os
-import sys
 import tempfile
 import unittest
 from pathlib import Path
@@ -35,7 +34,7 @@ class Exchange(unittest.TestCase):
     def test_early_exit_or_malformed_reply_reaps_the_peer(self):
         for code in ("pass", "print('invalid', flush=True); input()"):
             with self.subTest(code=code), tempfile.TemporaryDirectory() as directory:
-                peer = Peer(Path(directory) / "sink", sys.executable, "-B", "-c", code)
+                peer = Peer(Path(directory) / "sink", PYTHON, "-B", "-c", code)
                 with self.assertRaises(ProtocolError), peer:
                     peer.expect("ready", 1)
                 self.assertIsNotNone(peer.child.returncode)
