@@ -35,6 +35,8 @@ lt::session_params loopback(Role role)
 #endif
     settings.set_str(sp::outgoing_interfaces, "127.0.0.1");
     settings.set_str(sp::dht_bootstrap_nodes, "");
+    // Match the managed session even where libtorrent defaults to write-through.
+    settings.set_int(sp::disk_io_write_mode, sp::enable_os_cache);
     for (auto key : {sp::enable_dht, sp::enable_lsd, sp::enable_upnp, sp::enable_natpmp,
                      sp::enable_incoming_utp, sp::enable_outgoing_utp})
         settings.set_bool(key, false);

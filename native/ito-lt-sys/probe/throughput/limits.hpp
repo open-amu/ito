@@ -43,6 +43,8 @@ inline Limits verify(lt::session& session, lt::torrent_handle const& handle, Lim
 {
     using sp = lt::settings_pack;
     auto const cfg = session.get_settings();
+    if (cfg.get_int(sp::disk_io_write_mode) != sp::enable_os_cache)
+        throw std::runtime_error("inconsistent peer write mode");
     Limits const actual{limit(handle.upload_limit()), limit(handle.download_limit())};
     if (cfg.get_int(sp::connections_limit) != connections
         || cfg.get_int(sp::connections_slack) != 0
