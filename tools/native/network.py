@@ -8,7 +8,7 @@ import subprocess
 import sys
 from typing import Optional
 
-from check import capture, contract_artifacts, prepare, run
+from check import bundle_args, capture, contract_artifacts, executable_name, prepare, run
 from compilation import audit
 from sources import BRIDGE, ROOT
 
@@ -38,10 +38,10 @@ def build_benchmark(name: str, peer: Path) -> Path:
     run("cmake", "--build", str(build), "--target", peer.name, "--parallel",
         os.environ["CARGO_BUILD_JOBS"])
     audit(build, "", messages)
-    fixture = (build / peer).resolve(strict=True)
+    fixture = (build / peer.with_name(executable_name(peer.name))).resolve(strict=True)
     linkage = [sys.executable, "-B", "tools/native/linkage.py"]
     run(*linkage, "--peer", str(fixture))
-    run(*linkage, "--benchmark", str(binary))
+    run(*linkage, "--benchmark", *bundle_args(messages), str(binary))
     if name == "throughput":
         run(str(binary), "verify-reuse")
     os.environ.update(ITO_LT_BUILD=str(build), ITO_LT_BENCH=str(binary),

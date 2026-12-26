@@ -137,9 +137,9 @@ def check_linkage(platform: str, libraries: str, symbols: str,
     if offline_benchmark and any((peer, managed, managed_peer, benchmark, disk, discovery)):
         raise ValueError("ambiguous offline benchmark role")
     if platform == "win32":
-        if image is None or (bridge_bundle and peer):
+        if image is None or (bridge_bundle and peer) or (benchmark and not bridge_bundle):
             raise ValueError("missing PE evidence or inconsistent archive role")
-        dependencies = pe.libraries(libraries, sanitizer, managed=managed or managed_peer)
+        dependencies = pe.libraries(libraries, sanitizer, managed=managed or managed_peer or benchmark)
         functions = pe.definitions(symbols, image, bridge_bundle)
         if peer and any(name.startswith("ito_lt_") for name in functions):
             raise ValueError("expected an independent static libtorrent session")

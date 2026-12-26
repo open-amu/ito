@@ -1,5 +1,6 @@
 """No native process may consume inputs from a different probe or build."""
 
+import json
 import os
 import subprocess
 import sys
@@ -14,6 +15,8 @@ from sources import BRIDGE, ROOT
 
 class NetworkTests(unittest.TestCase):
     def test_the_check_entry_refuses_external_targets_before_loading_native_tools(self):
+        entry = ([sys.executable, "-B", ROOT / "tools/check.py"] if sys.platform == "win32"
+                 else [ROOT / "tools/check.sh"])
         with tempfile.TemporaryDirectory() as directory:
             for args in ([], ["public"], ["discovery", "extra"], ["../capacity"],
                          ["discovery", "--sanitizer", "other"], ["throughput", "host"],
@@ -44,7 +47,7 @@ class NetworkTests(unittest.TestCase):
                          ["throughput", "--verification"],
                          ["throughput", "--pressure", "pump", "--source-quota", "uncapped"],
                          ["throughput", "--source", "uncapped"]):
-                result = subprocess.run([ROOT / "tools/check.sh", "network", *args],
+                result = subprocess.run([*entry, "network", *args],
                                         cwd=directory, capture_output=True, timeout=5)
                 self.assertEqual(result.returncode, 2)
                 self.assertIn(b"usage:", result.stderr)
@@ -134,30 +137,43 @@ class NetworkTests(unittest.TestCase):
                 measure.assert_called_once_with("throughput", seeding=mode)
 
     def test_measurement_uses_the_audited_archives_and_isolated_executables(self):
+        for host in ("win32", "linux"):
+            with self.subTest(host=host), patch.object(sys, "platform", host):
+                self.check_measurements(host)
+
+    def check_measurements(self, host):
         with tempfile.TemporaryDirectory() as directory:
             build = Path(directory).resolve()
+            bundle = build / "libito_lt_sys-012abc.rlib"
+            bundle.touch()
+            bridge = dict(reason="compiler-artifact", target=dict(kind=["lib"], name="ito_lt_sys"),
+                          features=["native"], filenames=[str(bundle)])
+            suffix = ".exe" if host == "win32" else ""
+            evidence = ("--bridge-bundle", str(bundle)) if host == "win32" else ()
             for name, relative in network.PEERS.items():
-                fixture = build / relative
+                fixture = build / relative.with_suffix(suffix)
                 fixture.parent.mkdir(parents=True, exist_ok=True)
                 fixture.touch()
-                binary = build / name
+                binary = build / (name + suffix)
                 with (self.subTest(experiment=name),
                       patch.dict(os.environ, ITO_LT_BUILD="/other", ITO_LT_SEED="/wrong",
                                  CARGO_BUILD_JOBS="2"),
-                      patch.object(network, "prepare", return_value="host") as prepare,
+                      patch.object(network, "prepare", return_value=host) as prepare,
                       patch.object(network, "run") as run,
-                      patch.object(network, "capture", return_value="{}") as cargo,
+                      patch.object(network, "capture", return_value=json.dumps(bridge)) as cargo,
                       patch.object(network, "contract_artifacts",
                                    return_value=(binary, build)) as artifacts,
                       patch.object(network, "audit") as audit):
                     quota = "upload-only" if name == "throughput" else None
                     network.measure(name, quota)
                     prepare.assert_called_once_with(release=True, sanitizer="")
-                    artifacts.assert_called_once_with([{}], "network_" + name, kind="bench")
+                    artifacts.assert_called_once_with([bridge], "network_" + name, kind="bench")
                     self.assertIn("--offline", cargo.call_args.args)
                     self.assertIn("--locked", cargo.call_args.args)
                     self.assertIn("--no-run", cargo.call_args.args)
-                    audit.assert_called_once_with(build, "", [{}])
+                    audit.assert_called_once_with(build, "", [bridge])
+                    run.assert_any_call("cmake", "--build", str(build), "--target", relative.name,
+                                        "--parallel", "2")
                     self.assertEqual(os.environ["ITO_LT_BENCH"], str(binary))
                     self.assertEqual(os.environ["ITO_LT_SEED"], str(fixture))
                     self.assertEqual(os.environ["ITO_LT_BUILD"], str(build))
@@ -166,8 +182,9 @@ class NetworkTests(unittest.TestCase):
                         self.assertEqual(verification.args, (str(binary), "verify-reuse"))
                     else:
                         peer, measured, script = run.call_args_list[-3:]
-                    self.assertEqual(peer.args[-2:], ("--peer", str(fixture)))
-                    self.assertEqual(measured.args[-2:], ("--benchmark", str(binary)))
+                    linkage = (sys.executable, "-B", "tools/native/linkage.py")
+                    self.assertEqual(peer.args, (*linkage, "--peer", str(fixture)))
+                    self.assertEqual(measured.args, (*linkage, "--benchmark", *evidence, str(binary)))
                     options = ("--source-quota", quota) if quota else ()
                     self.assertEqual(script.args[2:], (str(ROOT / "bench/network" / name / "check.py"),
                                                        *options))
@@ -184,7 +201,7 @@ class NetworkTests(unittest.TestCase):
                                 run.reset_mock()
                                 audit.reset_mock()
                                 network.measure(name, seeding=mode)
-                                audit.assert_called_once_with(build, "", [{}])
+                                audit.assert_called_once_with(build, "", [bridge])
                                 self.assertEqual(run.call_args_list[:-1], setup)
                                 self.assertEqual(run.call_args.args,
                                                  (sys.executable, "-B", str(seeding), mode))

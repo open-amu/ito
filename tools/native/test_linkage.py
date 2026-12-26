@@ -340,6 +340,26 @@ class WindowsLinkageTests(unittest.TestCase):
             with self.assertRaisesRegex(ValueError, "owner"):
                 self.check(changed)
 
+    def test_only_the_cargo_benchmark_may_use_managed_root_imports_in_a_transfer_pair(self):
+        bundle = Path("libito_lt_sys-1234567812345678.rlib")
+        imports = self.imports("SHELL32.dll", "combase.dll")
+        methods = ("open_swarm", "load_magnet", "start", "inspect", "poll", "complete", "close")
+        symbols = self.symbols()
+        for offset, method in enumerate(methods, 8):
+            owner = "io_api" if method in ("poll", "complete") else "api"
+            symbols += (f" 0001:{offset:08x}       ito_lt_torrent_{method} "
+                        f"0000000140001{offset:03x} f   ito_lt:{owner}.cpp.obj\n")
+        rust = symbols.replace("ito_lt:", bundle.stem + ":").replace("torrent-rasterbar:", bundle.stem + ":")
+        names = check_linkage("win32", imports, rust, image=self.image, benchmark=True, bridge_bundle=bundle)
+        self.assertIn("shell32.dll", names)
+        with self.assertRaisesRegex(ValueError, "owner"):
+            check_linkage("win32", imports, symbols, image=self.image, benchmark=True, bridge_bundle=bundle)
+        with self.assertRaises(ValueError):
+            check_linkage("win32", imports, symbols, image=self.image, benchmark=True)
+        peer = "\n".join(line for line in symbols.splitlines() if "ito_lt:" not in line)
+        with self.assertRaisesRegex(ValueError, "unexpected native dependencies"):
+            check_linkage("win32", imports, peer, image=self.image, peer=True)
+
     def test_each_torrent_entry_requires_its_own_implementation_object(self):
         tracker = " 0001:00000008       ito_lt_tracker_peer_allowed 0000000140001008 f   ito_lt:api.cpp.obj\n"
         self.check(self.symbols() + tracker)
