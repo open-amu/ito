@@ -20,6 +20,7 @@ class EntryTests(unittest.TestCase):
         for args, script in (
             (["native", "--mounted-data"], ["tools/native/check.py"]),
             (["platform", "x86_64-pc-windows-msvc", "--exercise"], ["tools/network/platforms.py"]),
+            (["windows-writeback", "--run"], ["-m", "bench.file_io.stalls"]),
             (["windows-io"], ["-m", "bench.file_io.diagnostic"]),
             (["windows-files", "admin"], ["tools/windows/contracts.py"]),
             (["windows-volume", "ReFS", r"D:\test volume"], ["tools/windows/volume.py"]),

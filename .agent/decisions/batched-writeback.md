@@ -1,22 +1,50 @@
-# Batched writeback on macOS
+# Batched writeback
 
-**Decision.** On macOS the writer asks the system to start writeback (`F_FLUSH_DATA`) once at least four writes,
-or three if all are at most 16 KiB, span 128 MiB or more. Other systems are left alone.
+**Decision.** On macOS the writer asks the system to start writeback (`F_FLUSH_DATA`) once at least
+four writes, or three if all are at most 16 KiB, span 128 MiB or more. On Windows retain cached
+writes and explicit owner flushes. Do not add a periodic helper or synchronous batch flush.
 
-**Why.** macOS slows down when one file has thousands of scattered dirty regions. BitTorrent creates exactly that
-pattern. Starting writeback earlier avoids the slow phase.
+## macOS
 
-**What it does not promise.** No durability. Checkpoint and shutdown still flush.
+Thousands of scattered dirty regions slow the late part of a download. Starting writeback earlier
+avoids that slowdown. The [Darwin request](https://github.com/apple-oss-distributions/xnu/blob/main/bsd/kern/kern_descrip.c#L3524-L3536)
+uses `MNT_NOWAIT`. It grants no durability. A phase of scattered 16 KiB writes is about 20% slower.
 
-**Rejected.**
-- Smaller batches: the longest single call got shorter, but playback under load got slower and CPU went up.
-- Placing pieces in arrival order: the slow phase stayed, because pieces from several sources still interleave.
-- Enabling it on iOS without a measurement there.
+- Smaller batches shortened the longest single call but slowed playback and increased CPU.
+- Placing pieces in arrival order still left interleaved writes from different sources.
+- Keep iOS unchanged without measurements there.
 
-**Cost.** A phase of scattered 16 KiB writes is about 20% slower.
+Revisit on slow external disks or when slow reads coincide with writeback under load.
+Measure the start and end of each call first.
 
-**Open again when** slow reads repeatedly coincide with writeback calls under a real load, or on slow external
-disks. Record the start and end of each call first.
+[Implementation](../../adapters/ito-fs/src/os/unix/transfer/writeback.rs) and
+[measurements](../evidence/download-and-writeback.md), merged as `476c38e`.
 
-Code: [os/unix/transfer/writeback.rs](../../adapters/ito-fs/src/os/unix/transfer/writeback.rs). Numbers:
-[download-and-writeback](../evidence/download-and-writeback.md). Merged as `476c38e`.
+## Windows
+
+The [Windows implementation](../../adapters/ito-fs/src/os/windows/transfer.rs) uses
+[`sync_all`](https://github.com/rust-lang/rust/blob/58cf8f9c35b355199727627d07ae34a4e2846d67/library/std/src/sys/fs/windows.rs#L400-L407).
+Both Rust sync methods call [FlushFileBuffers](https://learn.microsoft.com/en-us/windows/win32/api/fileapi/nf-fileapi-flushfilebuffers).
+Neither bounds the time spent on a 128 MiB trigger.
+
+- [Duplicating a handle](https://learn.microsoft.com/en-us/windows/win32/api/handleapi/nf-handleapi-duplicatehandle)
+  retains the same [synchronous file object](https://learn.microsoft.com/en-us/windows-hardware/drivers/ddi/wdm/nf-wdm-zwcreatefile).
+  An independent open separates that object but the [stream cache](https://learn.microsoft.com/en-us/windows-hardware/drivers/ddi/wdm/ns-wdm-_section_object_pointers)
+  is shared. The [NTFS comparison](../evidence/windows-writeback.md) found write waits over 50 ms
+  during helper flushes at 150 MiB/s in both rounds. The control also had writes lasting 50.03
+  and 53.51 ms outside flushes. At 50 MiB/s the helper met every limit in both rounds.
+- Synchronous batches on the owner moved a wait over 100 ms into a write. Both approaches
+  missed the limits set before the experiment. This comparison only appended at EOF. Scattered
+  writes require a new comparison with the file creation policy fixed first.
+
+## Invariants and reconsideration
+
+An early request cannot replace a checkpoint, pause, release or close flush and ownership audit.
+A failed request leaves the writer's outcome unknown. Windows documents
+[delayed write loss](https://learn.microsoft.com/en-us/windows/win32/debug/system-error-codes--500-999-)
+without promising a second report. Never rely on a retry to recover the first error.
+Any helper must use independently verified pins, have at most one flush in flight and finish
+before selection change or retirement.
+
+Reconsider with measured start and end times if another strategy bounds the waits at both
+rates or another device changes the tradeoff. Verify the chosen strategy with real playback.

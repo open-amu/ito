@@ -88,10 +88,10 @@ def benchmark(messages):
     return Path(matches[0]["executable"]).resolve(strict=True)
 
 
-def main():
-    if (len(sys.argv) != 1 or sys.platform != "win32" or os.environ.get("CI")
+def prepare():
+    if (sys.platform != "win32" or os.environ.get("CI")
             or api("shell32", "IsUserAnAdmin", w.BOOL)()):
-        raise ValueError("windows-io requires a non-elevated local Windows host")
+        raise ValueError("file diagnostics require a non-elevated local Windows host")
     if "host: " + TARGET not in subprocess.check_output(["rustc", "-vV"], text=True).splitlines():
         raise ValueError("expected x64 MSVC")
     parent = ROOT / "target/windows-diagnostics"
@@ -106,6 +106,13 @@ def main():
         "--target", TARGET, "--bench", "file_io", "--no-run", "--message-format=json-render-diagnostics",
     ], cwd=ROOT, encoding="utf-8")
     binary = benchmark(json.loads(line) for line in report.splitlines())
+    return binary, parent
+
+
+def main():
+    if len(sys.argv) != 1:
+        raise ValueError("windows-io takes no arguments")
+    binary, parent = prepare()
     if shutil.disk_usage(parent).free * 2 < BUDGET * 3:
         raise ValueError("insufficient space for the Windows diagnostic")
     folder = Path(tempfile.mkdtemp(prefix="run-", dir=parent))

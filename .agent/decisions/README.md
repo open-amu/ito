@@ -13,7 +13,7 @@ decided, why, and what would justify opening it again.
 | [playback-target](playback-target.md) | The 10% p95 target stays, 16 KiB pieces are only recorded |
 | [no-seed-deadline-shortcut](no-seed-deadline-shortcut.md) | A cheaper read request for complete torrents brought too little |
 | [one-disk-worker](one-disk-worker.md) | One serial disk worker, no extra hash thread |
-| [batched-writeback](batched-writeback.md) | macOS starts writeback early, in batches of 128 MiB span |
+| [batched-writeback](batched-writeback.md) | macOS starts writeback early at 128 MiB, Windows retains explicit flushes |
 | [hosts-wait](hosts-wait.md) | Hosts wait on a hint instead of calling `pump` in a loop |
 | [throughput-claims](throughput-claims.md) | No public throughput claim before the judged comparison |
 | [platform-tls-and-proxy](platform-tls-and-proxy.md) | Trackers run in Rust with system certificates, libtorrent has no TLS |
