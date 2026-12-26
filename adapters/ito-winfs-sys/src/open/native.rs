@@ -71,6 +71,7 @@ pub(super) fn open(parent: Option<&File>, name: &mut [u16], request: Request) ->
             FILE_DIRECTORY_FILE,
             FILE_CREATE,
         ),
+        Request::Child(Kind::Audit) => (control, FILE_NON_DIRECTORY_FILE, FILE_OPEN),
         Request::Child(Kind::Read) | Request::ReadStream => {
             (read, FILE_NON_DIRECTORY_FILE, FILE_OPEN)
         }
@@ -120,7 +121,9 @@ pub(super) fn open(parent: Option<&File>, name: &mut [u16], request: Request) ->
     // A named stream shares the object's security descriptor.
     match request {
         Request::Child(Kind::CreateDirectory | Kind::CreateFile) => with_private_descriptor(issue),
-        Request::Child(Kind::Directory | Kind::Read | Kind::Append | Kind::Positioned)
+        Request::Child(
+            Kind::Directory | Kind::Read | Kind::Audit | Kind::Append | Kind::Positioned,
+        )
         | Request::Probe
         | Request::FlushDirectory
         | Request::ReadStream

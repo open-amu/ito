@@ -105,6 +105,37 @@ fn relative_opens_preserve_exclusive_creation_append_and_delete_sharing() -> io:
 }
 
 #[test]
+fn a_pinned_audit_can_validate_the_stamp_but_cannot_read_the_payload() -> io::Result<()> {
+    let scratch = tempfile::tempdir()?;
+    let parent = pin(scratch.path())?;
+    let name = OsStr::new("payload");
+    let mut owner = create_sparse_child(&parent, name)?;
+    owner.write_all(b"data")?;
+    create_stream(&owner, Stream::Artifact, b"stamp")?;
+    let audit = child(&parent, name, Kind::Audit)?;
+    crate::check_private(&audit)?;
+    crate::handles::check_kind(&audit, false)?;
+    assert_eq!(
+        crate::handles::identity(&audit)?,
+        crate::handles::identity(&owner)?
+    );
+    let mut bytes = [0; 5];
+    read_stream(&audit, Stream::Artifact, &mut bytes)?;
+    assert_eq!(&bytes, b"stamp");
+    assert_eq!(
+        audit
+            .seek_read(&mut bytes, 0)
+            .expect_err("metadata only")
+            .kind(),
+        io::ErrorKind::PermissionDenied
+    );
+    assert_eq!(owner.seek_read(&mut bytes, 0)?, 4);
+    assert_eq!(&bytes[..4], b"data");
+    drop((owner, audit, parent));
+    scratch.close()
+}
+
+#[test]
 fn only_fixed_stamp_streams_are_created_exclusively_on_the_exact_object() -> io::Result<()> {
     let scratch = tempfile::tempdir()?;
     let parent = pin(scratch.path())?;
