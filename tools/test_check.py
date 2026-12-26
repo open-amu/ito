@@ -1,7 +1,11 @@
 """Prove that each platform runs its intended suites and fails closed."""
 
+from contextlib import suppress
 import os
 from pathlib import Path
+import select
+import shutil
+import signal
 import subprocess
 import sys
 import tempfile
@@ -22,9 +26,68 @@ class EntryTests(unittest.TestCase):
             (["network", "wan", "--release"], ["tools/native/network.py"]),
             (["baseline", "session"], ["-m", "bench.baseline.run"]),
         ):
-            with self.subTest(args=args), patch.object(check, "run") as run:
-                self.assertEqual(check.main(args), 0)
-                run.assert_called_once_with(sys.executable, "-B", *script, *args[1:])
+            argv = [sys.executable, "-B", *script, *args[1:]]
+            with self.subTest(args=args), patch.object(check, "core") as core, \
+                    patch.object(os, "chdir") as chdir, patch.object(os, "execv", side_effect=SystemExit) as replace, \
+                    patch.object(subprocess, "Popen") as spawn:
+                if sys.platform == "win32":
+                    spawn.return_value.wait.return_value = 0
+                    self.assertEqual(check.main(args), 0)
+                    spawn.assert_called_once_with(argv, cwd=check.ROOT)
+                else:
+                    with self.assertRaises(SystemExit):
+                        check.main(args)
+                    chdir.assert_called_once_with(check.ROOT)
+                    replace.assert_called_once_with(sys.executable, argv)
+                core.assert_not_called()
+
+    def test_windows_interrupt_keeps_waiting_and_returns_the_tool_status(self):
+        with patch.object(sys, "platform", "win32"), patch.object(subprocess, "Popen") as spawn:
+            child = spawn.return_value
+            child.wait.side_effect = [KeyboardInterrupt, 17]
+            self.assertEqual(check.main(["native"]), 17)
+            self.assertEqual(child.wait.call_count, 2)
+            child.kill.assert_not_called()
+            child.terminate.assert_not_called()
+
+    @unittest.skipUnless(os.name == "posix", "POSIX process groups")
+    def test_interrupting_the_entry_or_group_allows_the_tool_to_finish_cleanup(self):
+        for target in ("entry", "group"):
+            with self.subTest(target=target), tempfile.TemporaryDirectory() as directory:
+                tools = Path(directory) / "tools"
+                (tools / "native").mkdir(parents=True)
+                (tools / "style").symlink_to(check.ROOT / "tools/style")
+                entry = tools / "check.py"
+                shutil.copyfile(check.__file__, entry)
+                (tools / "native/check.py").write_text("""\
+from pathlib import Path
+import signal
+import time
+
+try:
+    print("ready", flush=True)
+    signal.pause()
+except KeyboardInterrupt:
+    raise SystemExit(17)
+finally:
+    time.sleep(1)
+    Path("cleaned").touch()
+""", encoding="utf-8")
+                with subprocess.Popen([sys.executable, "-B", entry, "native"], cwd=tools,
+                                      stdout=subprocess.PIPE, stderr=subprocess.PIPE,
+                                      start_new_session=True) as process:
+                    try:
+                        self.assertTrue(select.select([process.stdout], [], [], 10)[0])
+                        self.assertEqual(process.stdout.readline(), b"ready\n")
+                        send = os.kill if target == "entry" else os.killpg
+                        send(process.pid, signal.SIGINT)
+                        _, errors = process.communicate(timeout=10)
+                    except BaseException:
+                        with suppress(ProcessLookupError):
+                            os.killpg(process.pid, signal.SIGKILL)
+                        raise
+                    self.assertTrue((Path(directory) / "cleaned").is_file(), errors)
+                    self.assertEqual(process.returncode, 17, errors)
 
     def test_a_foreign_working_directory_and_wrapper_links_preserve_refusals(self):
         with tempfile.TemporaryDirectory() as directory:

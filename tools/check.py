@@ -102,8 +102,20 @@ def main(args):
         choices = "|".join(COMMANDS)
         print(f"usage: tools/check.py [{{{choices}}} ...]", file=sys.stderr)
         return 2
-    python(*command, *args[1:])
-    return 0
+    argv = [sys.executable, "-B", *command, *args[1:]]
+    if sys.platform != "win32":
+        sys.stdout.flush()
+        sys.stderr.flush()
+        os.chdir(ROOT)
+        os.execv(sys.executable, argv)
+
+    child = subprocess.Popen(argv, cwd=ROOT)
+    while True:
+        try:
+            return child.wait()
+        except KeyboardInterrupt:
+            # The tool also receives Ctrl-C and owns its cleanup.
+            continue
 
 
 if __name__ == "__main__":
