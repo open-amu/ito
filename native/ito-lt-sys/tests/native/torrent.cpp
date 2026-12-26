@@ -13,6 +13,7 @@
 #include "torrent/listener.hpp"
 #include "torrent/upload.hpp"
 #include "torrent/swarm.hpp"
+#include "torrent/write_cache.hpp"
 #include <array>
 #include <chrono>
 #include <cstddef>
@@ -233,6 +234,7 @@ try {
     validate_disk_outputs();
     a_single_outbound_tcp_peer_is_the_only_network_capability();
     outbound_payload_is_blocked();
+    downloaded_pieces_do_not_flush_the_group_before_pause();
     an_unavailable_v2_piece_layer_leaves_no_pending_verification();
     only_exact_topics_can_authorize_metadata();
     loss_requires_survey();

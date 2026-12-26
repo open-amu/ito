@@ -32,6 +32,18 @@ for libraries and tests. The [inheritance test](../../native/ito-lt-sys/tests/na
 holds a child open across parent close, rebind and peer EOF. For adapter and
 membership ownership see [network](network.md#windows-listeners).
 
+## When writes reach storage
+
+[Session startup](../../native/ito-lt-sys/cpp/session/offline.hpp) selects
+`enable_os_cache` for every platform. Ordinary piece verification reads back
+the bytes without asking for a synchronous group flush. The [disk bridge](../../native/ito-lt-sys/cpp/disk/transfer.cpp)
+still honors explicit `flush_piece` requests. [Checkpoint capture](../../drivers/ito-libtorrent/src/backend/transfer/checkpoint/capture.rs)
+flushes before recording possession. [File release and stop](../../native/ito-lt-sys/cpp/disk/interface.cpp)
+use their own fences. A successful hash alone does not establish durability.
+
+See the [live setting](../../native/ito-lt-sys/tests/native/session/alerts.hpp)
+and [partial download followed by pause](../../native/ito-lt-sys/tests/native/torrent/write_cache.hpp).
+
 ## Must not break
 
 - The ABI version (20 today) changes in `ito_lt.h` and [abi.rs](../../native/ito-lt-sys/src/abi.rs) together, with struct sizes checked on both sides. A mismatched build refuses to open.

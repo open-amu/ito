@@ -11,6 +11,8 @@ inline lt::session_params offline_settings(uint32_t queue_limit)
 {
     using sp = lt::settings_pack;
     auto settings = network::closed_settings();
+    // Checkpoints and stops flush the group. Do not inherit a platform default.
+    settings.set_int(sp::disk_io_write_mode, sp::enable_os_cache);
     settings.set_int(sp::alert_mask, 0);
     settings.set_int(sp::alert_queue_size, static_cast<int>(queue_limit));
     lt::session_params params(settings, {});

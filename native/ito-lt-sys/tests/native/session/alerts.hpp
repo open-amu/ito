@@ -17,6 +17,8 @@ inline void offline_policy()
     verify(!session.backend.is_listening() && !session.backend.listen_port()
            && !session.backend.ssl_listen_port() && !session.backend.is_dht_running()
            && session.backend.get_torrents().empty(), "unexpected offline session activity");
+    verify(settings.get_int(sp::disk_io_write_mode) == sp::enable_os_cache,
+           "open session inherited per-piece write-through");
     verify(settings.get_int(sp::alert_mask) == 0, "unexpected alert source");
 }
 
