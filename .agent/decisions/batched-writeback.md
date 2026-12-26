@@ -37,7 +37,7 @@ Neither bounds the time spent on a 128 MiB trigger.
   missed the limits set before the experiment. This comparison only appended at EOF.
 - With [shuffled sparse pieces](../evidence/windows-scattered.md), the helper shortened the
   checkpoints but all four at 150 MiB/s took over 50 ms. The allowance for slower control
-  writes applied only to read and write waits. Keep owner flushes without a helper.
+  writes applied only to read and write waits. The isolated experiment did not qualify the helper.
 
 ## Invariants and reconsideration
 
@@ -48,5 +48,9 @@ without promising a second report. Never rely on a retry to recover the first er
 Any helper must use independently verified pins, have at most one flush in flight and finish
 before selection change or retirement.
 
-Reconsider with measured start and end times if another strategy bounds the waits at both
-rates or another device changes the tradeoff. Verify the chosen strategy with real playback.
+Reopen the Windows helper decision. With sparse files and narrower audit rights, all
+four [running checkpoint flushes](../evidence/windows-audit-open.md#playback-at-running-checkpoints)
+took 347–417 ms. Playback reads triggered during those flushes waited 351–423 ms.
+Keep the narrower audit. The isolated helper still missed the original 50 ms limit at
+150 MiB/s. Keep owner flushes while reconsidering how to start writeback earlier.
+Measure both rates and verify the result during real playback before adopting a helper.
