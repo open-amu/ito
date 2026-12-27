@@ -11,7 +11,8 @@
 
 | Thread | Does | Talks to |
 |---|---|---|
-| Owner | All native calls and all file I/O for one execution | Host calls meet it on a channel without a queue |
+| Owner | All native calls, file transfers, final flushes and audits for one execution | Host calls meet it on a channel without a queue |
+| [Windows writeback](../../adapters/ito-fs/src/write_handle/writeback.rs) | Early sync on a separate file object | One outstanding request per writer |
 | Disk watcher | Turns a native disk request into an offered owner turn | Never blocks on the owner |
 | Native disk worker (C++) | Runs libtorrent disk jobs and hashing | Lends one ticket at a time to the owner |
 | Network thread (libtorrent) | Peers, picker, alerts | |
@@ -23,7 +24,8 @@ calls `pump`. The host still pumps to observe progress, discovery and pending ac
 
 - One registration serves one execution and one session epoch. A closed epoch is never reused.
 - Registration grants nothing: no binding, no file, no address.
-- The owner is the only thread that touches descriptors. No lock is held across a native call.
+- Only the owner touches the original pins. No lock is held across a native call.
+- [Cancelling a staged copy](../../drivers/ito-libtorrent/src/disk/reselection.rs) restores unchanged routes without a second audit. [A busy stamp](../../drivers/ito-libtorrent/src/disk/tests/reselection/failures.rs) can clear. A [latched writeback failure](../../adapters/ito-fs/src/write_handle/tests/writeback.rs) still blocks every transfer and checkpoint.
 - Only blocks transferred by this writer count as covered. A sparse hole reads as zero and proves nothing.
 - The driver sees file identities and offsets, never paths.
 - A waiter hint grants nothing. Always observe again after it.

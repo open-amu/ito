@@ -27,7 +27,8 @@ Ito 用 libtorrent 收发数据，但不让它决定文件写到哪里、什么�
 | 线程 | 做什么 |
 |---|---|
 | 宿主线程 | 调用 `pump` 查看进度、推动待办 |
-| 属主线程 `ito-libtorrent` | 唯一接触文件和 libtorrent 句柄的 Rust 线程 |
+| 属主线程 `ito-libtorrent` | 独占原始文件句柄和 libtorrent 句柄，负责读写、完整刷盘和核对 |
+| Windows 刷盘线程 `ito-writeback` | 只用单独打开并核对过的句柄[提前刷盘](file-ownership.md#windows-上的提前写盘)，一次处理一个请求 |
 | 磁盘通知线程 `ito-libtorrent-disk` | 发现有新的磁盘请求时叫醒属主线程 |
 | 桥的磁盘线程 | 排队处理 libtorrent 的读写和校验，一次交给属主一个请求 |
 | libtorrent 的网络线程 | 收发数据 |

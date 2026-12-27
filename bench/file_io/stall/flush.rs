@@ -7,9 +7,10 @@ use std::{
     time::Instant,
 };
 
-use super::{MIB, Stamp, now, pieces::Pieces};
+use super::{MIB, SECOND, Stamp, WINDOW, now, pieces::Pieces};
 
-const BATCH: u64 = 128 * MIB as u64;
+// Reserve for the fastest arm and smallest batch before starting the clock.
+const MAX_EARLY: usize = (150 * (WINDOW / SECOND) / 8) as usize;
 
 /// The arm owns the helper and its independently opened file. One rendezvous,
 /// one reply slot and at most one outstanding flush. Closing the sender stops
@@ -27,6 +28,7 @@ enum Route<'a> {
 
 pub(super) struct Flushes<'a> {
     route: Route<'a>,
+    batch_bytes: u64,
     early: Vec<[u64; 2]>,
     epoch: Instant,
 }
@@ -40,6 +42,7 @@ fn sync(file: &File, epoch: Instant) -> [u64; 2] {
 impl<'a> Flushes<'a> {
     pub(super) fn start<'env>(
         arm: &str,
+        batch_mib: u64,
         scope: &'a Scope<'a, 'env>,
         pieces: &Pieces,
         file: &File,
@@ -70,7 +73,8 @@ impl<'a> Flushes<'a> {
         };
         Self {
             route,
-            early: Vec::with_capacity(83),
+            batch_bytes: batch_mib.checked_mul(MIB as u64).expect("bounded batch"),
+            early: Vec::with_capacity(MAX_EARLY),
             epoch: Instant::now(),
         }
     }
@@ -89,7 +93,7 @@ impl<'a> Flushes<'a> {
     }
 
     pub(super) fn written(&mut self, file: &File, bytes: u64) {
-        if !bytes.is_multiple_of(BATCH) {
+        if !bytes.is_multiple_of(self.batch_bytes) {
             return;
         }
         self.drain();

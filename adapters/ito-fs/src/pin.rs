@@ -1,7 +1,8 @@
-//! A pinned descriptor is the only I/O destination. A path audit detects
+//! Only the original pin transfers file contents. A path audit detects
 //! drift but cannot make a namespace lookup atomic with the next syscall.
 
 use std::{
+    fs::File,
     io,
     time::{Duration, Instant},
 };
@@ -12,7 +13,7 @@ use crate::{
     Result,
     container::{Access, Container, Member},
     object::Object,
-    os::{self, identity, lock_member, pinned_length},
+    os::{self, OpenMode, identity, lock_member, pinned_length},
 };
 
 const AUDIT_BYTES: usize = 4 * 1024 * 1024;
@@ -36,6 +37,8 @@ pub(super) struct Pin<K = usize> {
     artifact: Artifact,
     member: K,
     audit: Option<(Instant, usize)>,
+    #[cfg(windows)]
+    since_writeback: usize,
 }
 
 impl<K: Copy + Into<Member>> Pin<K> {
@@ -53,6 +56,8 @@ impl<K: Copy + Into<Member>> Pin<K> {
             artifact: artifact.clone(),
             member,
             audit: None,
+            #[cfg(windows)]
+            since_writeback: 0,
         })
     }
 
@@ -67,8 +72,16 @@ impl<K: Copy + Into<Member>> Pin<K> {
     fn audit_length(&self, container: &Container) -> Result<u64> {
         container.check()?;
         let length = pinned_length(&self.file, self.object)?;
-        container.audit_pinned(self.member.into(), &self.artifact, self.object)?;
+        self.reopen(container, OpenMode::Audit)?;
         Ok(length)
+    }
+
+    // The original pin keeps sharing protection. A narrower reopen must
+    // still match both the stamp and the original file identity.
+    fn reopen(&self, container: &Container, mode: OpenMode) -> Result<File> {
+        let file = container.lookup_mode(self.member.into(), &self.artifact, mode)?;
+        os::check_identity(&file, self.object)?;
+        Ok(file)
     }
 
     // Take the permit first. An error leaves the next operation due for a
@@ -140,6 +153,27 @@ impl<K: Copy + Into<Member>> Pin<K> {
         self.before_at(container, offset, bytes.len())?;
         self.store_at(offset, bytes)?;
         os::written(&mut self.file, offset, bytes.len()).inspect_err(|_| self.audit = None)
+    }
+
+    // Count per file across audits. A large transfer needs one early flush.
+    #[cfg(windows)]
+    pub(super) fn take_batch(&mut self, length: usize) -> Result<Option<Object>> {
+        const BATCH: usize = 8 * 1024 * 1024;
+        let total = self
+            .since_writeback
+            .checked_add(length)
+            .ok_or(StoreFailure::OutcomeUnknown)?;
+        self.since_writeback = total % BATCH;
+        Ok((total >= BATCH).then_some(self.object))
+    }
+
+    #[cfg(windows)]
+    pub(super) fn open_for_writeback(&self, container: &Container) -> Result<File> {
+        // Duplicating the writer handle would share its synchronous file object.
+        container.check()?;
+        let file = self.reopen(container, OpenMode::Writeback)?;
+        lock_member(&file)?;
+        Ok(file)
     }
 
     fn store_at(&mut self, offset: u64, bytes: &[u8]) -> Result<()> {

@@ -1,5 +1,8 @@
 //! A failed sync cannot prevent another member from reaching stable storage.
 
+#[cfg(windows)]
+mod writeback;
+
 use super::{StoreFailure, finish};
 
 #[test]

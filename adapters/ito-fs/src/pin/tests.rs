@@ -41,6 +41,8 @@ fn a_failed_positional_write_discards_the_audit_permit_and_requires_reconciliati
         artifact: Payload::new(member, FileIdentity::new(1).expect("token")).artifact,
         member,
         audit: Some((Instant::now(), AUDIT_BYTES)),
+        #[cfg(windows)]
+        since_writeback: 0,
     };
     assert_eq!(
         pin.store_at(0, b"sample"),

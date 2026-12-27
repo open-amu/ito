@@ -45,6 +45,8 @@ pub(crate) enum OpenMode {
     Audit,
     Append,
     Positioned,
+    #[cfg(windows)]
+    Writeback,
 }
 
 pub(crate) enum LeaseMode {

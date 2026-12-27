@@ -48,6 +48,7 @@ pub(super) struct Writer {
     pub(super) reads: Vec<(File, u64, usize)>,
     pub(super) fail_write: Option<File>,
     pub(super) fail_read: Option<File>,
+    pub(super) busy_stamp: Option<File>,
     pub(super) fail_install: bool,
     pub(super) fail_flush: bool,
     pub(super) flushes: usize,
@@ -86,6 +87,9 @@ impl Writer {
         assert!(!bytes.is_empty());
         self.reads.push((file, offset, bytes.len()));
         bytes.fill(0xe5);
+        if self.busy_stamp == Some(file) {
+            return Err(StoreFailure::Busy);
+        }
         if self.fail_read == Some(file) {
             return Err(StoreFailure::Unavailable);
         }
@@ -154,6 +158,9 @@ impl ManagedWrite for Writer {
 
     fn flush(&mut self) -> Result<()> {
         self.flushes += 1;
+        if self.busy_stamp.is_some() {
+            return Err(StoreFailure::Busy);
+        }
         if self.fail_flush {
             Err(StoreFailure::OutcomeUnknown)
         } else {

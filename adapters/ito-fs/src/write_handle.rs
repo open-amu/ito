@@ -3,6 +3,9 @@
 
 mod managed;
 mod payload;
+mod positioned;
+#[cfg(windows)]
+mod writeback;
 
 pub use payload::PayloadHandle;
 
@@ -21,8 +24,10 @@ use crate::{
 };
 
 /// One driver owns a private directory lock, a base group and at most one
-/// installed selection. Each group has up to MAX_TARGETS files. Drop cancels
-/// without reporting flush errors. Prefer explicit close on a normal stop.
+/// installed selection. Each group has up to MAX_TARGETS files. On Windows
+/// the writer owns at most one more file and a worker for early writeback.
+/// Drop joins it without reporting errors. Prefer explicit close. If early
+/// writeback fails, retire this writer and reconcile before reopening.
 ///
 /// Positioned operations check physical ownership and transfer a nonempty
 /// interval whose exclusive end fits in i64. The driver enforces logical
@@ -30,6 +35,9 @@ use crate::{
 /// can include zeros from a sparse hole and grants no access to clients.
 #[must_use]
 pub struct WriteHandle {
+    // Drop joins the worker before releasing any original pin or lease.
+    #[cfg(windows)]
+    writeback: writeback::Writeback,
     files: Vec<Pin>,
     payloads: Option<PayloadHandle>,
     container: Container,
@@ -51,39 +59,34 @@ impl WriteHandle {
         }
         container.check()?;
         Ok(Self {
+            #[cfg(windows)]
+            writeback: writeback::Writeback::default(),
             files,
             payloads: None,
             container,
         })
     }
 
+    fn check_writeback(&mut self) -> Result<()> {
+        #[cfg(windows)]
+        self.writeback.check()?;
+        Ok(())
+    }
+
+    fn stop_writeback(&mut self) -> Result<()> {
+        #[cfg(windows)]
+        self.writeback.stop()?;
+        Ok(())
+    }
+
     /// Append to a verified target in manifest order. On OutcomeUnknown
     /// reconcile against the file before deciding whether to append again.
     pub fn write_all(&mut self, index: usize, bytes: &[u8]) -> Result<()> {
+        self.check_writeback()?;
         self.files
             .get_mut(index)
             .ok_or(StoreFailure::OutOfRange)?
             .append(&self.container, bytes)
-    }
-
-    /// Read exactly from a boundary file by its base manifest ordinal.
-    /// Failure clears the whole buffer, including any partial read. Check
-    /// coverage and identity before retrying a short read (Unavailable).
-    pub fn read_boundary_at(&mut self, index: usize, offset: u64, bytes: &mut [u8]) -> Result<()> {
-        self.files
-            .get_mut(index)
-            .ok_or(StoreFailure::OutOfRange)
-            .and_then(|file| file.read_at(&self.container, offset, bytes))
-            .inspect_err(|_| bytes.fill(0))
-    }
-
-    /// Write exactly to a boundary file by its base manifest ordinal.
-    /// On OutcomeUnknown, invalidate coverage and verify before retrying.
-    pub fn write_boundary_at(&mut self, index: usize, offset: u64, bytes: &[u8]) -> Result<()> {
-        self.files
-            .get_mut(index)
-            .ok_or(StoreFailure::OutOfRange)?
-            .write_at(&self.container, offset, bytes)
     }
 
     /// Consume the selection authorized for this writer under its existing
@@ -110,11 +113,15 @@ impl WriteHandle {
     /// the base lock and auxiliary handles. A failed flush requires inspection
     /// before a restored host can trust the writer again.
     pub fn detach_payloads(&mut self) -> Result<()> {
-        self.payloads.take().map_or(Ok(()), PayloadHandle::close)
+        self.stop_writeback()
+            .and(self.payloads.take().map_or(Ok(()), PayloadHandle::close))
     }
 
-    fn selected(&mut self, file_id: FileId) -> Result<(&mut Pin<FileId>, &Container)> {
-        self.payloads
+    fn selected(
+        payloads: &mut Option<PayloadHandle>,
+        file_id: FileId,
+    ) -> Result<(&mut Pin<FileId>, &Container)> {
+        payloads
             .as_mut()
             .ok_or(StoreFailure::Unauthorized)?
             .selected(file_id)
@@ -123,42 +130,27 @@ impl WriteHandle {
     /// Append only to an installed file ID after confirming the selection.
     /// As for [Self::write_all], inspect uncertain writes before retrying.
     pub fn write_payload(&mut self, file_id: FileId, bytes: &[u8]) -> Result<()> {
-        let (file, container) = self.selected(file_id)?;
+        self.check_writeback()?;
+        let (file, container) = Self::selected(&mut self.payloads, file_id)?;
         file.append(container, bytes)
-    }
-
-    /// Read exactly from a currently installed payload at a file-relative
-    /// offset. Failure clears the whole buffer. Recheck coverage and identity
-    /// before retrying a short read (Unavailable).
-    pub fn read_payload_at(
-        &mut self,
-        file_id: FileId,
-        offset: u64,
-        bytes: &mut [u8],
-    ) -> Result<()> {
-        self.selected(file_id)
-            .and_then(|(file, container)| file.read_at(container, offset, bytes))
-            .inspect_err(|_| bytes.fill(0))
-    }
-
-    /// Write exactly to a currently installed payload at a file-relative
-    /// offset. On OutcomeUnknown, invalidate coverage and verify before retrying.
-    pub fn write_payload_at(&mut self, file_id: FileId, offset: u64, bytes: &[u8]) -> Result<()> {
-        let (file, container) = self.selected(file_id)?;
-        file.write_at(container, offset, bytes)
     }
 
     /// Flush and audit every member, even after a failure. Keep the pins
     /// alive and withhold checkpoints until a successful flush.
     pub fn flush(&mut self) -> Result<()> {
+        #[cfg(windows)]
+        let drained = self.writeback.drain();
         let payloads = self.payloads.as_mut().map_or(Ok(()), PayloadHandle::flush);
-        payloads.and(finish(&mut self.files, |file| file.flush(&self.container)))
+        let base = finish(&mut self.files, |file| file.flush(&self.container));
+        #[cfg(windows)]
+        drained?;
+        payloads.and(base)
     }
 
     /// Flush and audit every member, even after a failure. Report the first
     /// error and release all handles. An uncertain flush requires inspection.
     pub fn close(mut self) -> Result<()> {
-        self.flush()
+        self.flush().and(self.stop_writeback())
     }
 }
 

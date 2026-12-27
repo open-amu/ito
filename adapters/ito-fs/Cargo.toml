@@ -21,3 +21,6 @@ ito-volume-sys.workspace = true
 
 [target.'cfg(windows)'.dependencies]
 ito-winfs-sys.workspace = true
+
+[target.'cfg(windows)'.dev-dependencies]
+tempfile.workspace = true

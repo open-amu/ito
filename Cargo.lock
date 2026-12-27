@@ -592,6 +592,7 @@ dependencies = [
  "ito-volume-sys",
  "ito-winfs-sys",
  "rustix",
+ "tempfile",
  "unicode-normalization",
 ]
 
