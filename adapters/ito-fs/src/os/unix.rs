@@ -15,7 +15,8 @@ mod lineage;
 mod transfer;
 pub(crate) use attributes::{check_stamp_support, create_stamp, read_stamp};
 pub(crate) use lineage::{
-    Lineage, VolumeId, check_empty, open_lineage, registration, verified_root, volume_id,
+    Lineage, VolumeId, check_empty, create_lineage, open_lineage, registration, verified_root,
+    volume_id,
 };
 pub(crate) use transfer::{
     PinnedFile, append, pin_file, pinned_length, read, read_at, read_record, record_length,
@@ -111,8 +112,8 @@ pub(crate) fn directory(parent: &File, name: &OsStr) -> Result<File> {
     .map_err(failure)
 }
 
-pub(crate) fn create_directory(parent: &File, name: &str) -> Result<()> {
-    mkdirat(parent, name, Mode::RWXU).map_err(failure)?;
+pub(crate) fn create_directory(parent: &File, name: impl AsRef<OsStr>) -> Result<()> {
+    mkdirat(parent, name.as_ref(), Mode::RWXU).map_err(failure)?;
     sync_directory(parent)
 }
 

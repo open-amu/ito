@@ -7,6 +7,7 @@ See [naming.md](../naming.md) for the rules. "Not" lists what must not be confus
 | Chinese | Code | Meaning | Not |
 |---|---|---|---|
 | 卷标识 | `VolumeId` | File system UUID and subvolume ID where present | Device numbers only validate the current mount |
+| 创建私有目录 | `create_private_directory` | Create one empty directory for application state or a future managed root | No owner seal or registration |
 | 受管根、对象令牌 | `FileRoot`, `FileIdentity` | A directory the host may manage, and the durable object token | Verify a token with volume, object and ownership stamp |
 | 容器、清单、目标、产物 | `Container`, `Manifest`, `Target`, `Artifact` | The private directory and every file one execution may touch | |
 | 文件占用、写租约、读租约 | `Files`, `WriteLease`, `ReadLease` | Reserve the group per execution and hold handles while authorized | |
