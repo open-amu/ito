@@ -20,6 +20,8 @@ mod authority;
 mod budget;
 #[path = "windows/loss.rs"]
 mod loss;
+#[path = "windows/owned.rs"]
+mod owned;
 #[path = "windows/recheck.rs"]
 mod recheck;
 

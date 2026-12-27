@@ -2,6 +2,7 @@
 //! serializes this object with its controls and polls while work is pending.
 
 mod demand;
+mod owned;
 mod reader;
 #[cfg(test)]
 mod tests;
@@ -20,6 +21,7 @@ use ito_ports::{
     session::DriverResolver,
     store::StoreFailure,
 };
+pub use owned::{OwnedRangeStatus, PlaybackBuffer};
 use reader::Reader;
 use std::{
     collections::BTreeMap,

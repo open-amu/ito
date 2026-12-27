@@ -121,6 +121,13 @@ impl Scheduler {
         self.acquire(Lane::Urgent, bytes, Some(instance))
     }
 
+    fn check_open(&self) -> Result<(), StoreFailure> {
+        if self.ledger()?.sealed {
+            return Err(StoreFailure::Closed);
+        }
+        Ok(())
+    }
+
     pub(crate) fn seal(&self) -> Result<(), StoreFailure> {
         self.ledger()?.sealed = true;
         Ok(())

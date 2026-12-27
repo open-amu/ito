@@ -1,7 +1,7 @@
 //! A missed wakeup only delays delivery by the bounded timeout. Never hold
 //! a transaction or notification lock while waiting for client progress.
 
-use std::{sync::atomic::Ordering, time::Duration};
+use std::time::Duration;
 
 use ito_ports::{
     acceptance::Scope,
@@ -46,7 +46,7 @@ impl<S: WatchStore> Subscription<'_, S> {
                 .wait(registered, wait.min(Duration::from_secs(1)))?;
             scan = self.scan(scope, after)?;
         }
-        if self.cancelled.load(Ordering::Acquire) {
+        if self.is_cancelled() {
             return Err(closed());
         }
         if scan.scanned == after.scanned() {

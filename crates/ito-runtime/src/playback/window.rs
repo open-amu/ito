@@ -136,6 +136,15 @@ impl Window {
         true
     }
 
+    pub(super) fn into_ready(self) -> Result<Box<[u8]>, StoreFailure> {
+        match self.contents {
+            Contents::Active { received, data } if received.iter().all(|&part| part) => Ok(data),
+            Contents::Active { .. } | Contents::Failed(_) | Contents::TimedOut(_) => {
+                Err(StoreFailure::StalePlan)
+            }
+        }
+    }
+
     // Take a failure only on the affected caller's poll. Other tickets
     // can encounter this reply while servicing the same batch.
     pub(super) fn report(slot: &mut Option<Self>) -> Result<RangeStatus<'_>, StoreFailure> {

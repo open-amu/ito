@@ -59,6 +59,10 @@ pub(crate) struct Reservation {
 }
 
 impl Reservation {
+    pub(crate) fn check_open(&self) -> Result<(), StoreFailure> {
+        self.scheduler.check_open()
+    }
+
     pub(crate) fn new(scheduler: &Scheduler) -> Self {
         Self {
             scheduler: scheduler.clone(),

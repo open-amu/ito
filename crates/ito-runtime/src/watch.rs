@@ -75,7 +75,7 @@ impl<'a, S: WatchStore> Watch<'a, S> {
         scope: Scope,
         cursor: Cursor,
         limit: NonZeroU16,
-    ) -> Result<Subscription<'_, S>, ServiceError> {
+    ) -> Result<Subscription<'a, S>, ServiceError> {
         cursor.authorize(scope)?;
         let slot = self.store.watch_capacity().subscription()?;
         self.store.validate_cursor(scope, cursor.scanned())?;

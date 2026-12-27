@@ -42,6 +42,12 @@ See [naming.md](../naming.md) for the rules. "Not" lists what must not be confus
 | 播放授权 | `PlaybackStore`, `PlaybackGrant` | Caller, binding, confirmed choice and file coordinates of one read decision | Recheck before delivery |
 | 播放范围限制 | `PlaybackLimit` | A window exceeds the supported bytes, pieces, piece length or index | Waiting cannot fix it |
 | 播放调度、读者 | `Playback`, `ReaderId` | Readers of one task and caller, sharing piece demand | One window per reader |
+| 播放读者、读取结果 | `PlaybackReader`, `ReadStatus` | One local file lease and the outcome of filling the caller's whole buffer | Timeouts never deliver a prefix |
+| 播放线程、播放读者登记表 | `PlaybackWorker`, `Readers` | At most one playback owner per active task, notified after transfer observation | The session alone waits on its driver |
+| 播放登记、线程状态 | `PlaybackRegistration`, `WorkerSlot` | The original session driver and its idle, live or failed playback worker | A failed thread cannot restart in place |
+| 播放组、播放等待、播放请求 | `Group`, `PlaybackWake`, `ReadRequest` | One caller and selection, its shared wake signal and a single whole range per reader | A request never transfers the application buffer to the worker |
+| 播放交付、交付缓冲区 | `poll_owned`, `OwnedRangeStatus`, `PlaybackBuffer` | Transfer one verified window with its reservation until consumption or drop | Check the original grant again at consumption |
+| 配置订阅 | `ito_profile::Subscription` | One principal's pull stream tied to the client's profile and shutdown signal | No extra polling thread |
 | 播放窗口、读票据 | `WindowGeneration`, `ReadTicket`, `RangeStatus` | One generation of a range and its delivery, gap or timeout | In memory only, not the admission window |
 | 原生片读取 | `PlaybackDriver`, `PieceRequest`, `ReadId` | Native reads shared by piece within one binding and choice. IDs grow within the process | Never exposes neighbouring files |
 | 完整读回、轻量收取 | `readback`, `collect` | The first verifies playback conditions behind a session fence. The second takes alerts and reports whether the last verification still holds | A collection grants nothing |
