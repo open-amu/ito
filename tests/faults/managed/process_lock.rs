@@ -232,7 +232,7 @@ fn a_backend_outlives_database_close_until_the_host_is_killed() {
             .submit(client.remove(2, receipt.task, task.control_version()))
             .expect("remove");
         let removed = host.snapshot(client.scope, receipt.task);
-        successor::release(&host, &root, &lock, &removed, client, attested);
+        successor::release(&db, &host, &root, &lock, &removed, client, attested);
         assert_eq!(db.totals().claims, 0);
         assert_eq!(
             host.store

@@ -224,6 +224,7 @@ impl RecoverySurvey for Supervisor {
 }
 
 pub(super) fn release(
+    db: &Database,
     host: &Host,
     root: &Root,
     lock: &ProcessLock,
@@ -237,7 +238,6 @@ pub(super) fn release(
         epoch: InstanceEpoch::new(old.epoch.get() + 1).expect("fresh session"),
         ..old
     };
-    lock.register(successor).expect("reserve successor");
     let driver = Successor {
         history: host.history,
         download: removed.download(),
@@ -252,6 +252,21 @@ pub(super) fn release(
         refused
     );
     let group = host.store.manifest(host.history, task).expect("retained");
+    let totals = db.totals();
+    let supervisor = Supervisor(host.history, old);
+    // The driver identity survives an absent or returned reservation.
+    // Even an independent exit survey cannot replace that reservation.
+    for returned in [false, true] {
+        if returned {
+            lock.register(successor).expect("reserve successor");
+            lock.retire(successor).expect("return unused reservation");
+        }
+        assert_eq!(release(&supervisor), refused);
+        assert_eq!(host.snapshot(client.scope, task), *removed);
+        assert_eq!(db.totals(), totals);
+        assert!(host.store.manifest(host.history, task).as_ref() == Ok(&group));
+    }
+    lock.register(successor).expect("reserve successor");
     let held = crash::retry_busy(|| root.drain(&group), |error| *error == StoreFailure::Busy)
         .expect("independent drain");
     assert_eq!(
@@ -266,7 +281,7 @@ pub(super) fn release(
         assert_eq!(release(lock), refused);
         assert_eq!(host.snapshot(client.scope, task), *removed);
         assert!(host.store.manifest(host.history, task) == Ok(group));
-        assert_eq!(release(&Supervisor(host.history, old)), Ok(true));
+        assert_eq!(release(&supervisor), Ok(true));
     }
     assert_eq!(release(lock), Ok(false));
     lock.retire(successor).expect("joined registration");

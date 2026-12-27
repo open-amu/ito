@@ -186,6 +186,7 @@ impl SessionExitStore for SqliteStore {
         if profile != history.profile {
             return Err(StoreFailure::Unauthorized);
         }
+        self.check_process_registration(exit.successor())?;
         let manifest = manifest.clone();
         self.writer
             .submit(true, move |db| {
