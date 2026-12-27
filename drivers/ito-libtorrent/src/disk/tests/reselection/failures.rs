@@ -152,6 +152,27 @@ fn cancelling_after_a_partial_copy_keeps_the_old_routes_and_discards_every_candi
     }
 }
 
+#[cfg(windows)]
+#[test]
+fn failed_writeback_keeps_the_old_routes_fenced_when_staging_is_cancelled() {
+    let (mut disk, next) = example();
+    disk.begin_reselection(&next).expect("fenced");
+    disk.writer.fail_write = Some(File::Boundary);
+    assert_eq!(
+        disk.stage_verified(0, &next),
+        Err(StoreFailure::OutcomeUnknown)
+    );
+    disk.writer.fail_flush = true;
+    assert_eq!(
+        disk.cancel_reselection(&next),
+        Err(StoreFailure::OutcomeUnknown)
+    );
+    assert_eq!(disk.next_staged(), None);
+    denied(&mut disk, 0, 6, StoreFailure::Unauthorized);
+    assert_eq!(disk.write(0, b"abcdef"), Err(StoreFailure::Unauthorized));
+    assert_eq!(disk.close(), Err(StoreFailure::OutcomeUnknown));
+}
+
 #[test]
 fn a_failed_read_or_torn_copy_never_creates_a_replay_candidate() {
     for error in [StoreFailure::Unavailable, StoreFailure::OutcomeUnknown] {

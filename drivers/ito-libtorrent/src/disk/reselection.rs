@@ -111,6 +111,11 @@ impl<W: ManagedWrite> ManagedDisk<W> {
     pub(crate) fn cancel_reselection(&mut self, selection: &Selection) -> Result<()> {
         match std::mem::replace(&mut self.mapping, Mapping::Detached) {
             Mapping::Staging { staged, .. } if staged.matches(selection) => {
+                // A Windows boundary copy can also fail asynchronously.
+                // Refusal proves the old writer is still usable. Leave it
+                // fenced if draining and auditing the original pins fails.
+                #[cfg(windows)]
+                self.writer.flush()?;
                 self.mapping = Mapping::Installed(staged.into_previous());
                 Ok(())
             }
