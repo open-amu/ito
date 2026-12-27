@@ -1,6 +1,6 @@
 # Windows
 
-本页说明 Ito 在 Windows 上的现状。本地 NTFS 上的受管文件、核心规则、SQLite、跟踪器和凭据已有本机测试，**还不能下载**。
+Ito 在 Windows 11 x64 上可下载、选择文件、边下边播和做种，仅支持本地 NTFS。**宿主必须禁止同时使用强制代理和 HTTPS 跟踪器**，原因见[跟踪器与凭据](#跟踪器与凭据)。
 
 **对应代码**　[ito-fs/windows](../../adapters/ito-fs/src/os/windows.rs)、[ito-winfs-sys](../../adapters/ito-winfs-sys/src/lib.rs)、[ito-credentials/windows](../../adapters/ito-credentials/src/windows.rs)、[ito-tracker](../../adapters/ito-tracker/src/lib.rs)
 
@@ -55,13 +55,13 @@ TCP 监听、uTP 和 DHT 使用独占端口。子进程不会继承桥创建的�
 
 ### 跟踪器与凭据
 
-强制使用 SOCKS5 代理时，HTTPS 跟踪器仍须通过 Windows 的系统信任、域名、用途和有效期检查。系统只用本机已有的证书、缓存及服务器随握手提供的材料。校验器不会另行下载中间证书或证书吊销列表，也不会联网查询证书状态。
+强制使用 SOCKS5 代理时，HTTPS 跟踪器仍须通过 Windows 的系统信任、域名、用途和有效期检查。Ito 要求校验器只用本机已有的证书、缓存及服务器随握手提供的材料，禁止另行下载中间证书、证书吊销列表或联网查询证书状态。
 
 服务器在握手中附带的证书状态响应称为 OCSP 装订。已确认吊销时拒绝连接。查不到吊销状态时，沿用原有系统校验策略。若服务器没有发齐中间证书，本机也补不齐，公告会以 `TrackerError::Forbidden` 结束。宿主应检查证书链，不能切换到直连重试。直连仍用原版系统校验器。
 
 代理模式下不会自动更新根证书。如果所需的受信任根证书尚未安装，直连能成功的跟踪器也可能返回 `TrackerError::Forbidden`。
 
-[本机回环测试](../../.agent/evidence/windows-proxy-tls.md)覆盖证书地址和装订响应。在受控网关完成整机出站验证前，宿主不得同时开放强制代理和 HTTPS 跟踪器。
+[本机回环测试](../../.agent/evidence/windows-proxy-tls.md)覆盖证书地址和装订响应，无法观察所有系统服务。Windows 校验证书时仍可能绕过代理联网，暴露用户的 IP 地址。在[受控网关核对整机出站](../plans/mobile-and-desktop-checks.md#代理与证书检查)通过前，宿主不得同时开放强制代理和 HTTPS 跟踪器。
 
 密钥由 Windows 数据保护接口（DPAPI）绑定当前用户。换用户，或把文件复制到别的电脑，都解不开。凭据测试覆盖并发写入、拒绝损坏或被挪用的文件、强制结束进程后重新打开，以及更换密钥。
 
@@ -71,14 +71,13 @@ TCP 监听、uTP 和 DHT 使用独占端口。子进程不会继承桥创建的�
 
 发布版分别核对原生桥、本地文件和[管理员专用测试](#文件测试)。门禁要求三步各自成功。托管运行器的管理员权限不能证明普通用户能刷新目录，也不能替代外部存储夹具。
 
-## 本机验收
+## 实测范围与限制
 
-[候选设备记录](../../.agent/evidence/windows-host.md)区分已测的回环、文件和凭据行为与最终发布包的验收条件。[文件与网络诊断](../guides/performance-testing.md#windows-本机诊断)只反映候选机的局部开销。
+[一台开发机](../../.agent/evidence/windows-host.md#environment)上的回环测试覆盖了[下载和做种](../../.agent/evidence/windows-engine-writeback.md#throughput)以及[下载中的播放和检查点](../../.agent/evidence/windows-multifile-checkpoints.md)。这台机器仅用于诊断，尚无正式性能基线。较慢的卷还没有测过。
 
-## 还不能做
+选中大量文件时，每次保存检查点都可能卡住播放和进度查询。选中 256 个各 7 MiB 的文件时，两次检查点都让播放等待了约 0.7–0.8 秒，进度查询最长等待约 0.79 秒。
 
-- 双网卡多播隔离、发布包跨用户端口独占、防火墙交互和代理证书出站仍须[真机验收](../plans/windows-port/tests-and-acceptance.md#完整宿主验收)。
-- 尚未开放下载、播放、做种和监听。
+宿主还需要验证发布包启动、防火墙提示和受控文件夹访问。跨账号端口独占、双网卡多播隔离和特殊目录测试的条件见[各平台待验收项目](../plans/mobile-and-desktop-checks.md)。
 
 ## 重新检查
 
@@ -120,4 +119,4 @@ python -X utf8 -B tools/check.py windows-volume NTFS (Read-Host 'NTFS 目录的�
 - 连接已关闭的本机端口，约 2 秒后才会被拒绝，这是正常现象。
 - 路径过长或没有权限：把仓库放到短路径，避开同步盘和受控文件夹。
 
-完整的移植安排见[Windows 移植](../plans/windows-port.md)。
+各项检查的范围见[Windows 移植](../plans/windows-port.md)。

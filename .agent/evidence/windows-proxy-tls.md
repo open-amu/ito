@@ -75,4 +75,4 @@ The macOS arm64 tracker and its tests passed a cross-build check with Zig
 
 These listeners cannot observe every system service, enterprise policy or
 network destination. Keep forced proxy HTTPS disabled in the Windows host
-pending [controlled gateway acceptance](../../docs/plans/windows-port/tests-and-acceptance.md#完整宿主验收).
+pending [controlled gateway acceptance](../../docs/plans/mobile-and-desktop-checks.md#代理与证书检查).

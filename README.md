@@ -12,7 +12,7 @@ Ito 是一个用 Rust 写的下载引擎，供其他应用嵌入使用。目前�
 - 逐项打开联网能力：跟踪器、DHT、PEX、uTP、IPv6、监听、代理等，默认全部关闭。
 - 崩溃恢复、数据库备份和还原。
 
-macOS 和 Linux 可以使用。Windows、Android 和 iOS 还没有完成。只有 Rust 接口，没有发布版本，也没有命令行程序。完整情况见[能做什么](docs/overview/capabilities.md)和[平台支持](docs/platforms/README.md)。
+macOS、Linux 和 Windows 11 x64（仅限本地 NTFS）可以使用。Android 和 iOS 还没有完成验收。只有 Rust 接口，没有发布版本，也没有命令行程序。各项能力和限制见[能做什么](docs/overview/capabilities.md)和[平台支持](docs/platforms/README.md)。
 
 ## 试着运行
 

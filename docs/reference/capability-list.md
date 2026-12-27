@@ -56,7 +56,7 @@
 | 能力 | 情况 |
 |---|---|
 | 来源加密、重复提交、补充、随任务清除 | 已测，见[files/sources.rs](../../tests/contracts/files/sources.rs) |
-| 换密钥途中程序被杀 | 在 macOS 钥匙串上已测，见[faults/keychain.rs](../../tests/faults/keychain.rs) |
+| 换密钥途中程序被杀 | 已在 macOS 钥匙串和 [Windows DPAPI](../../.agent/evidence/windows-contracts.md#crash-evidence) 上测试，见[faults/keychain.rs](../../tests/faults/keychain.rs) |
 | 各系统的密钥存储 | 见[平台支持](../platforms/README.md) |
 
 ## 只有组件测试或实验

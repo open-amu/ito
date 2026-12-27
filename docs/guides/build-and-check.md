@@ -19,7 +19,7 @@ Linux 和 macOS 上的 `check.sh` 把参数交给 [check.py](../../tools/check.p
 
 ## 编译 libtorrent 部分
 
-另外需要 Git、curl、CMake 3.20 以上、Make 和 C++17 编译器。只能在 macOS 或 Linux 上为本机编译。
+Windows 11 x64 使用 MSVC 和 Ninja，见 [Windows 原生桥](../platforms/windows.md#原生桥)。以下命令适用于 macOS 和 Linux，需要 Git、curl、CMake 3.20 以上、Make 和 C++17 编译器。
 
 ```sh
 python3 -B tools/native/fetch.py
@@ -31,7 +31,7 @@ python3 -B tools/native/fetch.py
 | 命令 | 用途 |
 |---|---|
 | `./tools/check.sh native --release` | 发布版 |
-| `./tools/check.sh native --sanitizer address` | 检查内存错误，只支持 Linux |
+| `./tools/check.sh native --sanitizer address` | Linux 内存错误检查。Windows 使用 `python -X utf8 -B tools/check.py native --release --sanitizer address` |
 | `./tools/check.sh native --sanitizer undefined` | 检查未定义行为，只支持 Linux |
 | `python3 -B tools/native/verify.py` | 只核对来源，不改动任何东西 |
 

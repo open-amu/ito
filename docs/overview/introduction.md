@@ -21,9 +21,9 @@ Ito 把这些情况当作主要工作来处理：每个操作都先记账再执�
 
 ## 现在做到了哪里
 
-- BitTorrent 的下载、选择文件、边下边播、做种、崩溃恢复都已实现，并在 macOS 和 Linux 上测试过。
+- BitTorrent 的下载、选择文件、边下边播、做种和崩溃恢复都已在 macOS、Linux 和 [Windows 11 x64](../platforms/windows.md)（仅限本地 NTFS）上测试过。
 - 只有 Rust 接口，还没有发布版本，接口可能变化。
-- Windows 还不能运行下载，Android 和 iOS 还没有完成验收。
+- Android 和 iOS 还没有完成验收。
 - 没有 HTTP 下载、远程控制和命令行程序。
 
 详细清单见[能做什么](capabilities.md)和[平台支持](../platforms/README.md)，接下来的安排见[路线图](../plans/roadmap.md)。
