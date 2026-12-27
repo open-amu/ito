@@ -23,6 +23,8 @@ const CASE: &str = "ITO_PROCESS_LOCK_CASE";
 const TEST: &str = "process_lock::a_backend_outlives_database_close_until_the_host_is_killed";
 const READY: &str = "ITO_PROCESS_WRITER";
 
+#[path = "process_lock/handoff.rs"]
+mod handoff;
 #[path = "process_lock/successor.rs"]
 mod successor;
 
@@ -39,10 +41,21 @@ fn owner(path: &Path) {
     let host = Host::from_store(store);
     let client = host.client(1);
     let root = Root::register(&path.with_extension("files"), host.history.profile).expect("root");
-    let receipt = host
-        .files(&root)
-        .create(client.create(1, 2, 3), &managed::targets())
-        .expect("claim");
+    let request = client.create(1, 2, 3);
+    let receipt = match host
+        .service
+        .receipt(client.scope, request.command.id())
+        .expect("lookup")
+    {
+        Some(receipt) => {
+            assert!(host.store.previously_clean());
+            receipt
+        }
+        None => host
+            .files(&root)
+            .create(request, &managed::targets())
+            .expect("claim"),
+    };
     let ready = host.snapshot(client.scope, receipt.task);
     let execution = ready.execution();
     let manifest = host

@@ -116,7 +116,9 @@ impl ShutdownStore for SqliteStore {
         if clean {
             self.reader.close()?;
             if let Some(process) = &self.process {
-                process.closed(true);
+                // The final transaction counted every active managed binding
+                // and ruled out unanswered creates that could hide a writer.
+                process.certified(proofs.len());
             }
         }
         Ok(clean)

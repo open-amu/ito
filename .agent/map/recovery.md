@@ -36,3 +36,4 @@ whole profile, and a removed task gives up its claim once everything drained.
 - [Windows backup and restore](../../tests/platform/windows/sqlite/backup.rs), [failure boundaries](../../adapters/ito-sqlite/src/open/backup/windows/tests.rs)
 - Crash: [restart.rs](../../tests/faults/restart.rs), [lost_writer/restore.rs](../../tests/faults/lost_writer/restore.rs), [open/tests/interruption.rs](../../adapters/ito-sqlite/src/open/tests/interruption.rs)
 - [Process handoff](../../tests/faults/managed/process_lock.rs), [inherited description](../../adapters/ito-sqlite/src/process_lock/file/tests.rs), [clean close](../../adapters/ito-sqlite/src/process_lock/tests.rs)
+- [Killed successor after clean shutdown](../../tests/faults/managed/process_lock/successor.rs), [legacy and drained exclusions](../../tests/faults/managed/process_lock/handoff.rs)

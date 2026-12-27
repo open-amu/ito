@@ -27,8 +27,16 @@ of the same process, one no newer than its lock file, one from a restored backup
 A platform may rely on it only after [forced-kill tests](../evidence/capabilities.md#process-lifetime-lock).
 The [process lock](../../adapters/ito-sqlite/src/process_lock.rs) uses `.ito-life`. A matching record
 binds its lower bound to the same storage history, database and physical sidecar. An ordinary
-host open or an orderly handoff discards that record. The next owner starts coverage after
-the highest existing execution ID. Closing the store releases only `.ito-lock`.
+host open discards that record. The next owner starts coverage after the highest existing
+execution ID. Closing the store releases only `.ito-lock`.
+
+A clean handoff keeps the valid lower bound only when the [final writer transaction](../../adapters/ito-sqlite/src/shutdown/proofs.rs)
+rules out unsettled creates, finds zero active managed bindings and every registration has
+returned. An unsent successor can then dispatch on the next open and remain covered if its
+host dies before the first checkpoint. An already drained binding cannot qualify even while
+its claim awaits release. If shutdown certified any retained binding, the lock record is
+discarded so the next owner cannot infer that this process died.
+
 Failed startup may return the unspent reservation after closing the store if no session ever
 registered. It preserves the earlier record. Returning a registered session cannot undo its
 registration. Losing the physical record during operation stops the host without certification.
@@ -41,7 +49,8 @@ that restarts itself has to show one per platform first, see [platforms](../evid
 Code: [checkpoint/exit.rs](../../crates/ito-ports/src/checkpoint/exit.rs),
 [checkpoint/settlement.rs](../../crates/ito-ports/src/checkpoint/settlement.rs),
 [adapters exit.rs](../../adapters/ito-sqlite/src/checkpoint/exit.rs). Merged as `2b0dd8f` and `ffec0d0`.
-Tests: [offline.rs](../../tests/faults/offline.rs).
+Tests: [offline.rs](../../tests/faults/offline.rs), [successor after a handoff](../../tests/faults/managed/process_lock/successor.rs),
+[excluded executions](../../tests/faults/managed/process_lock/handoff.rs).
 
 **Retiring one writer.** When there is no usable checkpoint, a missing reply cannot justify
 a new create. [Retirements](../../crates/ito-runtime/src/checkpoint/retirement.rs) first proves

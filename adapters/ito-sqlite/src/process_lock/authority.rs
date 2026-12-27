@@ -31,11 +31,16 @@ impl Authority {
         action(held.as_mut().ok_or(StoreError::Closed)?)
     }
 
-    pub(crate) fn closed(&self, certified: bool) {
+    pub(crate) fn certified(&self, bindings: usize) {
         let _ = self.with_owner(|owner| {
-            if certified {
-                owner.store = Store::Certified;
-            } else if matches!(owner.store, Store::Open) {
+            owner.store = Store::Certified { bindings };
+            Ok(())
+        });
+    }
+
+    pub(crate) fn closed(&self) {
+        let _ = self.with_owner(|owner| {
+            if matches!(owner.store, Store::Open) {
                 owner.store = Store::Closed;
             }
             Ok(())
@@ -45,7 +50,7 @@ impl Authority {
 
 impl Drop for Authority {
     fn drop(&mut self) {
-        self.closed(false);
+        self.closed();
     }
 }
 

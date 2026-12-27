@@ -1,5 +1,5 @@
-//! Returning an unused startup reservation preserves its predecessor's
-//! coverage. A certified handoff instead ends that coverage permanently.
+//! A certified handoff with no surviving writer obligations preserves the
+//! lower bound for Ready executions that have yet to acquire their writer.
 
 use super::{ProcessLock, Store};
 use crate::{Result, StoreError};
@@ -25,6 +25,8 @@ impl ProcessLock {
 
     /// After successful [`ito_ports::shutdown::ShutdownStore`] finalization,
     /// release the process lock. Retry Busy after every registration returns.
+    /// A clean handoff retaining active bindings ends coverage for existing
+    /// executions. A changed lock record prevents orderly release.
     /// A plain database close never permits an early release.
     pub fn close(&self) -> Result<()> {
         self.check_process()?;
@@ -32,14 +34,20 @@ impl ProcessLock {
         let Some(owner) = held.as_ref() else {
             return Ok(());
         };
-        if !matches!(owner.store, Store::Certified) || !owner.active.is_empty() {
+        let Store::Certified { bindings } = owner.store else {
+            return Err(StoreError::Busy);
+        };
+        if !owner.active.is_empty() {
             return Err(StoreError::Busy);
         }
         let file = Arc::clone(&owner.file);
         drop(held);
-        // The host may still be alive when another owner opens this profile.
-        // Never turn an orderly handoff into a claim that the process died.
-        file.invalidate()?;
+        file.check()?;
+        // A stopped writer with a retained binding could otherwise appear
+        // to have died on a subsequent open in this very process.
+        if bindings != 0 {
+            file.invalidate()?;
+        }
         *self.held.lock().map_err(|_| StoreError::Closed)? = None;
         Ok(())
     }

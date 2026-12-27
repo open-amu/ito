@@ -117,7 +117,7 @@ impl SqliteStore {
         let result = self.writer.close();
         self.reader.close()?;
         if let Some(process) = &self.process {
-            process.closed(false);
+            process.closed();
         }
         result
     }

@@ -58,7 +58,7 @@ struct Owner {
 enum Store {
     Open,
     Closed,
-    Certified,
+    Certified { bindings: usize },
 }
 
 impl ProcessLock {

@@ -14,12 +14,39 @@ use ito_ports::{
 
 #[test]
 fn retirement_after_a_killed_first_create_never_repeats_the_create() {
-    use ito_runtime::{ElapsedClock, Retirements};
     let db = Database::temporary();
     db.create().close();
+    ito_contracts::create_private_directory(&db.path().with_extension("files")).expect("root");
+    let retired = retire_after_kill(&db, "uncertain", None);
+    verify_reopen(&db, retired);
+}
+
+#[test]
+fn a_clean_handoff_covers_a_successor_killed_before_its_first_checkpoint() {
+    for case in ["uncertain", "bound"] {
+        let db = Database::temporary();
+        db.create().close();
+        ito_contracts::create_private_directory(&db.path().with_extension("files")).expect("root");
+        let ready = retire_after_kill(&db, "uncertain", None);
+        let retired = retire_after_kill(&db, case, Some(&ready));
+        verify_reopen(&db, retired);
+    }
+}
+
+fn verify_reopen(db: &Database, retired: Task) {
+    let reopened = db.reopen();
+    let client = reopened.client(1);
+    assert_eq!(
+        reopened.snapshot(client.scope, retired.execution().task),
+        retired
+    );
+    reopened.close();
+}
+
+fn retire_after_kill(db: &Database, case: &str, ready: Option<&Task>) -> Task {
+    use ito_runtime::{ElapsedClock, Retirements};
     let path = db.path();
-    ito_contracts::create_private_directory(&path.with_extension("files")).expect("root");
-    kill_owner(&path, "uncertain", || {
+    kill_owner(&path, case, || {
         matches!(ProcessLock::open(&path, None, Fixed), Err(StoreError::Busy))
     });
     let (store, lock) = crash::retry_busy(
@@ -37,7 +64,23 @@ fn retirement_after_a_killed_first_create_never_repeats_the_create() {
         .task;
     let before = host.snapshot(client.scope, task);
     let totals = db.totals();
-    assert!(matches!(before.creation(), Creation::Uncertain(_)));
+    assert!(matches!(
+        (case, before.creation()),
+        ("uncertain", Creation::Uncertain(_)) | ("bound", Creation::Bound(..))
+    ));
+    assert!(before.checkpoint_serial().is_none());
+    if let Some(ready) = ready {
+        assert_eq!(before.execution(), ready.execution());
+        assert_eq!(totals.executions, 2);
+        assert_eq!(totals.claims, 1);
+        assert_eq!(totals.receipts, 1);
+        assert_eq!(
+            lock.after_execution_exit(host.history, before.execution())
+                .is_some(),
+            ProcessLock::is_supported(),
+            "{case}"
+        );
+    }
     let root = crash::register_after_kill(&path.with_extension("files"), host.history.profile);
     let old = before.execution().session;
     let session = Session {
@@ -96,9 +139,7 @@ fn retirement_after_a_killed_first_create_never_repeats_the_create() {
         Ok(true)
     );
     lock.close().expect("clean shutdown");
-    let reopened = db.reopen();
-    assert_eq!(reopened.snapshot(client.scope, task), retired);
-    reopened.close();
+    retired
 }
 
 #[test]
