@@ -136,6 +136,8 @@ Two visits and six pairs per piece size cannot establish steady-state speed.
 Results on other volumes, under simultaneous downloads and with many small files
 remain unmeasured.
 
+[Mac verification at `91eecc6`](https://github.com/open-amu/ito/pull/74#pullrequestreview-6519075474) on 2026-12-27 compared eight visits on an M5 Pro. All four transfer ratios moved by less than 2% relative to main, with overlapping ranges.
+
 ## Receipts
 
 SHA-256 in visit order. For each command take JSON lines in stdout order with one LF
