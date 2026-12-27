@@ -15,7 +15,7 @@ and scheduler to every runtime entry. No runtime entry depends on this crate.
 2. The [coordinator](../../crates/ito-profile/src/coordinator.rs) reads bounded pages.
    [Slots](../../crates/ito-profile/src/coordinator/slots.rs) own session handles and
    keep panicked registrations out of circulation. [Reports](../../crates/ito-profile/src/status/reports.rs)
-   expire with the control version.
+   expire with the control version except when a panic strands a session.
 3. [Registration](../../crates/ito-profile/src/session/registration.rs) checks the actual
    content and session. A [reservation](../../crates/ito-profile/src/session/reserved.rs)
    can settle an old execution under independent evidence without creating a new writer.

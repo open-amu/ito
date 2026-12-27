@@ -15,14 +15,28 @@ use std::{
 #[derive(Default)]
 pub(crate) struct Reports(Mutex<BTreeMap<u64, Report>>);
 
-struct Report {
+enum Report {
+    LostWorker,
+    Intent(Observation),
+}
+
+impl Report {
+    fn observation(&self) -> Option<&Observation> {
+        match self {
+            Self::Intent(row) => Some(row),
+            Self::LostWorker => None,
+        }
+    }
+}
+
+struct Observation {
     control_version: ControlVersion,
     blocker: Option<TaskBlocker>,
     completion: Option<Completion>,
     reader_requested: Option<Instant>,
 }
 
-impl Report {
+impl Observation {
     fn reader_pending(&self, now: Instant) -> bool {
         self.reader_requested
             .is_some_and(|at| now.saturating_duration_since(at) < Duration::from_secs(30))
@@ -30,6 +44,15 @@ impl Report {
 }
 
 impl Reports {
+    // A panicked session keeps its slot until process exit. A newer
+    // command changes the intent but cannot replace the missing worker.
+    pub(crate) fn lost_worker(&self, task_id: TaskId) {
+        self.0
+            .lock()
+            .unwrap_or_else(PoisonError::into_inner)
+            .insert(task_id.get(), Report::LostWorker);
+    }
+
     pub(crate) fn forget(&self, task: TaskId) {
         self.0
             .lock()
@@ -49,9 +72,11 @@ impl Reports {
         let mut entries = self.0.lock().unwrap_or_else(PoisonError::into_inner);
         let key = task.execution().task.get();
         let control_version = task.control_version();
-        let previous = entries
-            .get(&key)
-            .filter(|row| row.control_version == control_version);
+        let previous = match entries.get(&key) {
+            Some(Report::LostWorker) => return,
+            Some(Report::Intent(row)) => Some(row).filter(|x| x.control_version == control_version),
+            None => None,
+        };
         let reader_requested = previous.and_then(|row| row.reader_requested);
         let completion = if matches!(blocker, Some(TaskBlocker::Capacity | TaskBlocker::Retry)) {
             completion.or_else(|| previous.and_then(|row| row.completion))
@@ -60,35 +85,44 @@ impl Reports {
         };
         entries.insert(
             key,
-            Report {
+            Report::Intent(Observation {
                 control_version,
                 blocker,
                 completion,
                 reader_requested,
-            },
+            }),
         );
     }
 
     pub(crate) fn get(&self, task: &Task) -> (Option<TaskBlocker>, Option<Completion>) {
+        if task.is_released() {
+            return (None, None);
+        }
         let entries = self.0.lock().unwrap_or_else(PoisonError::into_inner);
-        entries
-            .get(&task.execution().task.get())
-            .filter(|row| row.control_version == task.control_version() && !task.is_released())
-            .map_or((None, None), |row| (row.blocker, row.completion))
+        match entries.get(&task.execution().task.get()) {
+            Some(Report::LostWorker) => (Some(TaskBlocker::Worker), None),
+            Some(Report::Intent(row)) if row.control_version == task.control_version() => {
+                (row.blocker, row.completion)
+            }
+            Some(Report::Intent(_)) | None => (None, None),
+        }
     }
 
     pub(crate) fn can_yield(&self, task: TaskId, now: Instant) -> bool {
         let entries = self.0.lock().unwrap_or_else(PoisonError::into_inner);
-        entries.get(&task.get()).is_some_and(|row| {
-            row.completion.is_some_and(Completion::wanted_complete) && !row.reader_pending(now)
-        })
+        entries
+            .get(&task.get())
+            .and_then(Report::observation)
+            .is_some_and(|row| {
+                row.completion.is_some_and(Completion::wanted_complete) && !row.reader_pending(now)
+            })
     }
 
     // One coalesced request can keep a completed session available for one
     // lease interval. Repeated opens during recheck never extend the delay.
     pub(crate) fn request_reader(&self, task: &Task, now: Instant) -> bool {
         let mut entries = self.0.lock().unwrap_or_else(PoisonError::into_inner);
-        let Some(row) = entries.get_mut(&task.execution().task.get()) else {
+        let Some(Report::Intent(row)) = entries.get_mut(&task.execution().task.get()) else {
             return false;
         };
         if row.control_version != task.control_version()
@@ -105,13 +139,14 @@ impl Reports {
         let entries = self.0.lock().unwrap_or_else(PoisonError::into_inner);
         entries
             .get(&task.execution().task.get())
+            .and_then(Report::observation)
             .filter(|row| row.control_version == task.control_version() && !task.is_released())
             .is_some_and(|row| row.reader_pending(now))
     }
 
     pub(crate) fn reader_opened(&self, task: TaskId, control_version: ControlVersion) {
         let mut entries = self.0.lock().unwrap_or_else(PoisonError::into_inner);
-        if let Some(row) = entries.get_mut(&task.get())
+        if let Some(Report::Intent(row)) = entries.get_mut(&task.get())
             && row.control_version == control_version
         {
             row.reader_requested = None;

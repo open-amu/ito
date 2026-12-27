@@ -163,9 +163,7 @@ impl Slots {
             }
             Err(_) => {
                 self.failed.insert(task_id.get());
-                shared
-                    .reports
-                    .set(&shared.task(task_id)?, Some(TaskBlocker::Worker), None);
+                shared.reports.lost_worker(task_id);
             }
         }
         Ok(())
