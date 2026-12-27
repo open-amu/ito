@@ -208,6 +208,15 @@ fn isolated_wan_four_silent_announces_do_not_delay_managed_removal_or_close() {
         return;
     }
     let _slots = std::array::from_fn::<_, 4, _>(|_| slots::Slot::acquire());
+    // Removal can invalidate a sibling's tracker grant while the shared
+    // network frontier settles. Test close against a fresh set of four
+    // outstanding requests, independent of how many survived that change.
+    silent_announces(true);
+    silent_announces(false);
+    eprintln!("ITO_LINK managed_announce=passed");
+}
+
+fn silent_announces(remove_first: bool) {
     let db = ManagedDir::new().expect("database directory");
     let root = ManagedDir::new().expect("root");
     let mut profile = ManagedProfile::create(options(&db, &root)).expect("create");
@@ -220,35 +229,34 @@ fn isolated_wan_four_silent_announces_do_not_delay_managed_removal_or_close() {
     profile
         .configure_network(network(), Default::default())
         .expect("confirm");
-    let sockets = stations.each_ref().map(Tracker::silent);
-    for socket in &sockets {
-        socket.pending();
-    }
+    let sockets = Tracker::silent_group(&stations);
     let started = Instant::now();
-    let first = accepted[0];
-    owner
-        .remove(
-            owner.request().expect("remove key"),
-            first.task,
-            first.control_version,
-        )
-        .expect("remove");
-    poll("release under four outstanding requests", || {
-        assert!(started.elapsed() < WAIT, "removal waited for the tracker");
+    if remove_first {
+        let first = accepted[0];
         owner
-            .task(first.task)
-            .expect("task")
-            .is_released()
-            .then_some(())
-    });
-    sockets[0].withdrawn();
-    for socket in &sockets[1..] {
-        socket.pending();
+            .remove(
+                owner.request().expect("remove key"),
+                first.task,
+                first.control_version,
+            )
+            .expect("remove");
+        poll("release under four outstanding requests", || {
+            assert!(started.elapsed() < WAIT, "removal waited for the tracker");
+            owner
+                .task(first.task)
+                .expect("task")
+                .is_released()
+                .then_some(())
+        });
+        sockets[0].withdrawn();
     }
     assert_eq!(profile.close(WAIT), Ok(ShutdownState::Clean));
-    for socket in &sockets[1..] {
+    for socket in &sockets {
         socket.withdrawn();
     }
-    assert!(started.elapsed() < 2 * WAIT);
-    eprintln!("ITO_LINK managed_announce=passed");
+    let limit = if remove_first { 2 * WAIT } else { WAIT };
+    assert!(
+        started.elapsed() < limit,
+        "operation waited for the tracker"
+    );
 }

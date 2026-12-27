@@ -54,18 +54,21 @@ impl Tracker {
         assert!(matches!(self.0.accept(), Err(error) if error.kind() == ErrorKind::WouldBlock));
     }
 
-    fn started(&self) -> (TcpStream, [u8; 20]) {
-        let socket = poll("managed tracker request", || match self.0.accept() {
-            Ok((socket, _)) => Some(socket),
-            Err(error) if error.kind() == ErrorKind::WouldBlock => None,
+    fn started(&self) -> Option<(TcpStream, [u8; 20])> {
+        let socket = match self.0.accept() {
+            Ok((socket, _)) => socket,
+            Err(error) if error.kind() == ErrorKind::WouldBlock => return None,
             Err(_) => panic!("accept failed"),
-        });
+        };
         socket.set_nonblocking(false).expect("read request");
         socket.set_read_timeout(Some(WAIT)).expect("deadline");
         let mut reader = BufReader::new((&socket).take(8192));
         let mut header = String::new();
         while !header.ends_with("\r\n\r\n") {
-            assert!(reader.read_line(&mut header).expect("header") > 0);
+            if reader.read_line(&mut header).expect("header") == 0 {
+                assert!(header.is_empty(), "partial announce");
+                return None;
+            }
         }
         let line = header.lines().next().expect("request line");
         assert!(line.starts_with("GET /announce?info_hash="));
@@ -76,11 +79,11 @@ impl Tracker {
             assert_eq!(identity.as_bytes()[start], b'%');
             u8::from_str_radix(&identity[start + 1..start + 3], 16).expect("escaped")
         });
-        (socket, announced)
+        Some((socket, announced))
     }
 
     pub(super) fn answer(&self, seed: &Peer) -> [u8; 20] {
-        let (mut socket, announced) = self.started();
+        let (mut socket, announced) = poll("managed tracker request", || self.started());
         let mut body = b"d8:intervali30e5:peers6:".to_vec();
         body.extend([11, 0, 0, 1]);
         body.extend(seed.port().to_be_bytes());
@@ -95,20 +98,40 @@ impl Tracker {
         announced
     }
 
-    pub(super) fn silent(&self) -> Silent {
-        let (socket, _) = self.started();
-        socket.set_nonblocking(true).expect("check cancellation");
-        Silent(socket)
+    pub(super) fn silent_group(stations: &[Self; 4]) -> [Silent; 4] {
+        // Activation of a sibling can supersede an earlier grant. Count
+        // only complete requests still waiting together, before any of
+        // the four 45-second deadlines could have expired.
+        let start = std::time::Instant::now();
+        let mut active: [Option<Silent>; 4] = std::array::from_fn(|_| None);
+        poll("four simultaneous announcements", || {
+            for (slot, tracker) in active.iter_mut().zip(stations) {
+                if slot.as_ref().is_none_or(|socket| !socket.pending()) {
+                    *slot = tracker.started().map(|(socket, _)| {
+                        socket.set_nonblocking(true).expect("check cancellation");
+                        Silent(socket)
+                    });
+                }
+            }
+            assert!(start.elapsed() < 2 * WAIT, "announcements never overlapped");
+            active
+                .iter()
+                .all(|slot| slot.as_ref().is_some_and(Silent::pending))
+                .then_some(())
+        });
+        active.map(|slot| slot.expect("outstanding announce"))
     }
 }
 
 pub(super) struct Silent(TcpStream);
 
 impl Silent {
-    pub(super) fn pending(&self) {
-        assert!(
-            matches!(self.0.peek(&mut [0]), Err(error) if error.kind() == ErrorKind::WouldBlock)
-        );
+    fn pending(&self) -> bool {
+        match self.0.peek(&mut [0]) {
+            Ok(0) => false,
+            Err(error) if error.kind() == ErrorKind::WouldBlock => true,
+            other => panic!("unexpected data on silent connection: {other:?}"),
+        }
     }
 
     pub(super) fn withdrawn(&self) {
