@@ -14,11 +14,15 @@ use super::send;
 /// One fixture process owns one deliberately parked dispatch thread.
 /// The call cannot be cancelled. Killing the process or closing the parent
 /// pipe ends the fixture and releases the thread and its store reference.
-struct BlockedCall(Session);
+struct BlockedCall {
+    session: Session,
+    #[cfg(any(target_os = "linux", target_os = "macos", windows))]
+    content_id: Option<ito_ports::sources::ContentId>,
+}
 
 impl ito_ports::session::DriverSession for BlockedCall {
     fn session(&self) -> Session {
-        self.0
+        self.session
     }
 }
 
@@ -58,7 +62,24 @@ pub(super) fn run(path: &Path, role: &std::ffi::OsStr) {
     let host = Host::attach(path);
     let mut lines = io::stdin().lines();
     let auth = lines.next().expect("command pipe").expect("dispatch");
-    let client = client(&host, &auth);
+    let auth = auth.as_str();
+    #[cfg(any(target_os = "linux", target_os = "macos", windows))]
+    let (auth, content_id) = if role == "boundary-engine" || role == "historical-engine" {
+        let (auth, registration) = auth.rsplit_once(' ').expect("writer registration");
+        let mut bytes = registration.split('.');
+        let hash = std::array::from_fn(|_| {
+            bytes
+                .next()
+                .expect("complete v1 hash")
+                .parse()
+                .expect("byte")
+        });
+        assert!(bytes.next().is_none());
+        (auth, Some(ito_ports::sources::ContentId::V1(hash)))
+    } else {
+        (auth, None)
+    };
+    let client = client(&host, auth);
     let create = client.create(10, 20, 30);
     #[cfg(any(target_os = "linux", target_os = "macos", windows))]
     let root = managed.then(|| {
@@ -72,21 +93,38 @@ pub(super) fn run(path: &Path, role: &std::ffi::OsStr) {
     let first = if managed {
         #[cfg(any(target_os = "linux", target_os = "macos", windows))]
         {
-            let targets = if role == "boundary-engine" || role == "historical-engine" {
-                ito_contracts::managed::boundary_targets()
+            let files = host.files(root.as_ref().expect("files"));
+            if let Some(registered) = content_id {
+                let receipt = host
+                    .service
+                    .receipt(client.scope, create.command.id())
+                    .expect("authorized")
+                    .expect("original create");
+                let saved = files
+                    .load_metainfo(client.scope, receipt.task)
+                    .expect("verified bytes")
+                    .expect("native writer");
+                assert_eq!(saved.content_id(), registered);
+                files.create_with_metainfo(
+                    create,
+                    &ito_contracts::managed::boundary_targets(),
+                    &saved,
+                )
             } else {
-                ito_contracts::managed::targets()
-            };
-            host.files(root.as_ref().expect("files"))
-                .create(create, &targets)
-                .expect("managed replay")
+                files.create(create, &ito_contracts::managed::targets())
+            }
+            .expect("managed replay")
         }
         #[cfg(not(any(target_os = "linux", target_os = "macos", windows)))]
         panic!("unsupported")
     } else {
         host.service.submit(create).expect("recover by replay")
     };
-    let driver = BlockedCall(host.session);
+    let driver = BlockedCall {
+        session: host.session,
+        #[cfg(any(target_os = "linux", target_os = "macos", windows))]
+        content_id,
+    };
     let store = host.store.clone();
     let scheduler = host.scheduler.clone();
     thread::spawn(move || {
@@ -145,6 +183,10 @@ pub(super) fn run(path: &Path, role: &std::ffi::OsStr) {
 
 #[cfg(any(target_os = "linux", target_os = "macos", windows))]
 impl ito_ports::files::ManagedDriver<ito_fs::WriteHandle> for BlockedCall {
+    fn content_id(&self) -> Option<ito_ports::sources::ContentId> {
+        self.content_id
+    }
+
     fn create_files(
         &self,
         attempt: CreateAttempt,

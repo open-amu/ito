@@ -19,6 +19,8 @@ every entry. It has no threads and never waits for capacity.
 - Reserve the worst-case reply before calling a driver, and hold it until the reply is handed over.
 - No scheduler lock is held across a store or driver call.
 - Defaults: 1,024 messages with 64 reserved, 8 MiB with 512 KiB reserved, 32 calls per instance. Hosts may lower them.
+- [Metainfo bytes](../../crates/ito-runtime/src/scheduler/metainfo.rs) have a separate shared 4 MiB limit.
+  Return them on every exit from create, supply or load, including failed replay.
 
 ## Tests
 

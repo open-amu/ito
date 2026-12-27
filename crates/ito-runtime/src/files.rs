@@ -2,6 +2,7 @@
 //! runs inside a database transaction, even while releasing a removed task.
 
 mod creation;
+mod metainfo;
 mod reader;
 mod sources;
 pub use sources::{SourceAdmissionError, Sources};

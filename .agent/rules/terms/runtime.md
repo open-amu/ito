@@ -7,6 +7,7 @@ See [naming.md](../naming.md) for the rules. "Not" lists what must not be confus
 | Chinese | Code | Meaning | Not |
 |---|---|---|---|
 | 调度、预算、关停 | `Scheduler`, `Limits`, `Shutdown` | Resource limits from admission to release, and a timed exit | |
+| 元信息字节预留 | `MetainfoReservation` | Per-profile share of the metainfo byte limit until admission or read completes | Never consumes the stop reserve |
 | 绑定发送时段 | `BindingTurn` | Sharing grant, control send and checkpoint capture of one writer exclude each other | No scheduler lock while waiting outside |
 | 驱动调用时段 | `DriverTurn` | One instance slot for one call, returned between polls | |
 | 冷记录、槽位预留 | cold record, reservation | A task record without a transfer slot, or the act of taking a native slot at registration | Reserved capacity is not a connection |
@@ -27,6 +28,8 @@ See [naming.md](../naming.md) for the rules. "Not" lists what must not be confus
 | 原生会话、原生告警、告警页 | `NativeSession`, `NativeAlert`, `AlertPage` | One native session in the process, alerts copied by page, loss epochs reported | A handle slot is not a task identity. Hold no upstream borrow |
 | 原生错误 | `NativeError` | Error of one bridge operation, translated by the driver | Never crosses an engine port |
 | 原生槽位 | `TorrentSlot` | Registration holds an empty session. Dispatch loads the torrent into it | No create call without capacity |
+| 种子元信息、内容标识核对 | `TorrentMetainfo`, `TorrentHashes`, `inspect_metainfo` | Native file layout and full info-hashes without creating a session | A tracker topic alone is not a v2 identity |
+| 必需的分片层 | `has_required_piece_layers` | Offline loading requires a piece layer for each v2 file spanning multiple pieces | Missing layers leave the content identity intact |
 | 受管种子会话、种子布局 | `TorrentSession`, `TorrentLayout` | One native session per known metadata, read back after setting priorities | Torrent paths never reach the file system |
 | 磁盘请求、受管磁盘 | `DiskRequest`, `ManagedDisk` | Take native disk requests in order, run them on pinned handles, return the result | Coverage is separate from verification |
 | 磁盘作业预算、接收准入 | `JobBudget`, `ReceiveGate`, `ReceiveLimits` | Credits per job kind, checked before the picker writes, with limits verified at construction | A throttle notice does not guarantee that receiving stops |

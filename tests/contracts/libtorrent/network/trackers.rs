@@ -24,8 +24,8 @@ fn register(host: &Host, task: &Task, metadata: &[u8]) -> Result<Driver, DriverE
 }
 
 fn tracked(metadata: Vec<u8>) -> Trial {
-    Trial::registered(|host, task| {
-        wait(|| match register(host, task, &metadata) {
+    Trial::registered(metadata, |host, task, bytes| {
+        wait(|| match register(host, task, bytes) {
             Ok(driver) => Some(driver),
             Err(DriverError::Pending) => None,
             Err(error) => panic!("tracker registration failed {error:?}"),

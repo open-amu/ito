@@ -269,3 +269,15 @@ fn cold_slots_reproduce_admission_bytes_without_retaining_decoded_values() {
     list.authenticate(|part| expected.extend_from_slice(part));
     assert_eq!(recovered, expected);
 }
+
+#[test]
+fn metainfo_rejects_empty_or_oversized_input_and_debug_hides_the_content() {
+    let content = ContentId::V1([8; 20]);
+    assert_eq!(MetainfoBytes::new([], content), Err(SourceError::Invalid));
+    assert_eq!(
+        MetainfoBytes::new(vec![0; MAX_METAINFO_BYTES + 1], content),
+        Err(SourceError::Limit)
+    );
+    let envelope = MetainfoBytes::new(b"private", content).expect("bounded");
+    assert_eq!(format!("{envelope:?}"), "MetainfoBytes { length: 7, .. }");
+}

@@ -5,6 +5,8 @@
 - C ABI: [ito_lt.h](../../native/ito-lt-sys/include/ito_lt.h), [ito_discovery.h](../../native/ito-lt-sys/include/ito_discovery.h), [ito_pex.h](../../native/ito-lt-sys/include/ito_pex.h)
 - Rust side: [lib.rs](../../native/ito-lt-sys/src/lib.rs), raw calls only in [ffi.rs](../../native/ito-lt-sys/src/ffi.rs) and its children
 - Session of one torrent: [torrent/owner.hpp](../../native/ito-lt-sys/cpp/torrent/owner.hpp), exports in [torrent/api.cpp](../../native/ito-lt-sys/cpp/torrent/api.cpp)
+- [Metainfo inspection](../../native/ito-lt-sys/src/torrent/metainfo.rs) returns full hashes and file slots without a session.
+  Share [layout validation](../../native/ito-lt-sys/cpp/torrent/policy.hpp) with loading and check output ranges before copying.
 - Managed disk: [disk/disk.hpp](../../native/ito-lt-sys/cpp/disk/disk.hpp), [disk/jobs.hpp](../../native/ito-lt-sys/cpp/disk/jobs.hpp), [disk/exchange.hpp](../../native/ito-lt-sys/cpp/disk/exchange.hpp), [disk/hash_buffers.hpp](../../native/ito-lt-sys/cpp/disk/hash_buffers.hpp)
 - Build: [build.rs](../../native/ito-lt-sys/build.rs), [CMakeLists.txt](../../native/ito-lt-sys/CMakeLists.txt), pinned inputs in [sources.lock](../../native/ito-lt-sys/sources.lock)
 
@@ -46,7 +48,7 @@ and [partial download followed by pause](../../native/ito-lt-sys/tests/native/to
 
 ## Must not break
 
-- The ABI version (20 today) changes in `ito_lt.h` and [abi.rs](../../native/ito-lt-sys/src/abi.rs) together, with struct sizes checked on both sides. A mismatched build refuses to open.
+- The ABI version (21 today) changes in `ito_lt.h` and [abi.rs](../../native/ito-lt-sys/src/abi.rs) together, with struct sizes checked on both sides. A mismatched build refuses to open.
 - No C++ exception crosses the ABI. No pointer outlives its call.
 - One disk ticket is lent at a time. Cancelling revokes it and joins the worker before buffers die.
 - A piece counts only after it was read back through the managed descriptor and hashed. See [reads-through-own-handles](../decisions/reads-through-own-handles.md).

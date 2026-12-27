@@ -8,8 +8,8 @@ fn withdrawing_proxy_authority_cannot_reopen_the_same_worker_directly() {
     use ito_domain::NetworkCapability::Proxy;
     use ito_ports::network::ProxyEndpoint;
     let endpoint = ProxyEndpoint::new(19080).expect("loopback");
-    let t = Trial::registered(|host, task| {
-        wait(|| match register(host, task, &pieces::metadata()) {
+    let t = Trial::registered(pieces::metadata(), |host, task, bytes| {
+        wait(|| match register(host, task, bytes) {
             Ok(driver) => Some(driver.with_proxy(endpoint).expect("pin")),
             Err(DriverError::Pending) => None,
             Err(error) => panic!("proxy registration failed {error:?}"),
@@ -58,8 +58,8 @@ fn withdrawing_proxy_authority_cannot_reopen_the_same_worker_directly() {
 fn a_registered_subnet_cannot_hold_the_barrier_open_when_listening_is_denied() {
     use ito_domain::NetworkCapability::{LocalDiscovery, LocalNetwork, Utp};
     use ito_libtorrent::ListenerConfig;
-    let t = Trial::registered(|host, task| {
-        let driver = wait(|| match register(host, task, &pieces::metadata()) {
+    let t = Trial::registered(pieces::metadata(), |host, task, bytes| {
+        let driver = wait(|| match register(host, task, bytes) {
             Ok(d) => Some(d),
             Err(DriverError::Pending) => None,
             Err(error) => panic!("registration {error:?}"),

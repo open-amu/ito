@@ -32,6 +32,12 @@ See [naming.md](../naming.md) for the rules. "Not" lists what must not be confus
 
 | Chinese | Code | Meaning | Not |
 |---|---|---|---|
+| 元信息 | `Metainfo`, `MetainfoBytes`, `MAX_METAINFO_BYTES` | Original encoded info and optional piece layers in a bounded, routing-free envelope | Neither discovery endpoints nor a metadata supplement |
+| 内容标识 | `ContentId`, `content_id` | v1 info-hash, v2 info-hash or both for a hybrid torrent | Neither the digest of the envelope nor a host source ID |
+| 元信息布局 | `MetainfoLayout` | Derive the layout and immutable bytes from one trusted extraction for a legacy task | No independent host-supplied file list |
+| 元信息状态、补上元信息 | `MetainfoStatus`, `supply_metainfo`, `MetainfoUnconfirmed` | Distinguish a deliberate omission, an old task, admission and a later one-time supply | Supplying a matching layout does not prove the original content |
+| 补上元信息的计划、前提 | `MetainfoPlan`, `MetainfoGuard` | Bind the original task, owner, root and supplied layout before filling a legacy record | No new command or change of intent |
+| 元信息存储 | `MetainfoStore`, `load_metainfo` | Admission and authorized retrieval of immutable metainfo by task | Released bytes cannot be reloaded |
 | 初始发现来源、来源列表 | `SourceEntry`, `SourceList` | Trackers, web seeds or explicit peers given at admission, by position | `SourceId` is an authorized immutable content version |
 | 来源凭据端口、封存来源 | `SourceVault`, `SealedSources` | The host seals sources per task with profile keys | Grants no network capability |
 | 元数据来源增补 | `MetadataInput`, `MetadataPlan`, `SealedMetadata`, `MetadataStore` | One later batch sealed against a verified layout | Changes neither admission nor network grants |

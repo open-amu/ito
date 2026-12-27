@@ -5,6 +5,11 @@ mod authentication;
 mod endpoint;
 mod list;
 mod metadata;
+mod metainfo;
+pub use metainfo::{
+    ContentId, MAX_METAINFO_BYTES, MetainfoBytes, MetainfoLayout, MetainfoPlan, MetainfoStatus,
+    MetainfoStore,
+};
 mod sealed;
 #[cfg(test)]
 mod tests;
@@ -134,6 +139,7 @@ pub trait SourceStore: FileStore {
         request: Request,
         root: FileIdentity,
         targets: Vec<Target>,
+        content_id: Option<ContentId>,
     ) -> Result<Admission, StoreFailure>;
     /// Recheck binding, replay tag, manifest, authority and the creation plan.
     fn commit_sourced_files(
@@ -142,6 +148,7 @@ pub trait SourceStore: FileStore {
         plan: CommitPlan,
         manifest: Manifest,
         sources: SealedSources,
+        metainfo: Option<MetainfoBytes>,
     ) -> Result<Receipt, StoreFailure>;
     /// Compare immutable replay evidence under current authority. A released
     /// task retains only this evidence and no longer has any envelopes.

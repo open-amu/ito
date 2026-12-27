@@ -22,6 +22,8 @@ promise is kept is described in the [map](../map/overview.md), why it was chosen
 - A timeout says nothing about the result. The caller looks up the receipt or repeats the identical request with
   its original window. A missing receipt does not prove that a backend did nothing.
 - Authorization is checked on every access, before replay. The host supplies the caller, a command never does.
+- A managed create records the original metainfo or its deliberate absence with the receipt. Replay compares
+  the original full info-hashes, including both for hybrid torrents. A later supply leaves that request intact.
 
 ### External actions
 
@@ -37,6 +39,8 @@ promise is kept is described in the [map](../map/overview.md), why it was chosen
 - Writing needs all of: an authorized root, exclusive ownership across processes, a claim on every output, the
   current generation, and a driver confined to the output. If one is unknown, no new writer is admitted.
 - Names from torrents, servers and backends are untrusted input.
+- Before dispatch or restart, the registered content must match the task, including absence. Refusal consumes
+  no writer attempt. Releasing the files also erases the stored metainfo bytes while retaining the identity.
 - Nothing existing is overwritten. Removing a task keeps its files.
 - Files are released only after every writer stopped, every reader closed and the handles are gone. A timeout, a
   free lock or a dead process ID never replaces that proof. The only lock that may count is the process-lifetime
@@ -49,6 +53,9 @@ promise is kept is described in the [map](../map/overview.md), why it was chosen
 - A checkpoint suggests what to hash. Only pieces that the new session verified count as present. With the same
   driver format, every saved piece inside the selection is hashed again. With another format the saved bitmap is
   ignored and every piece of the selection is hashed.
+- A task predating metainfo storage requires a one-time supply matching its confirmed layout. After supply,
+  recheck the whole selection even with the same driver format. If it contains data and no selected piece
+  verifies, keep the writer paused and the files claimed. The host must report the failure to the user.
 - Bounded checkpoint records live in the database and commit together with their counters, serial and event. A
   checkpoint stored as an external file would have to be durable before the database points to it.
 - Restoring a backup rotates the store epoch. Requests and permissions of the old epoch no longer apply.

@@ -39,3 +39,16 @@ process, for the listed scenario. It is a list of scenarios, not a pass rate.
 | Sealed sources and key rotation | [keychain.rs](../../tests/faults/keychain.rs) |
 
 Open platform work is listed in [platforms](platforms.md).
+
+## Managed metainfo
+
+2026-12-27, macOS arm64, working tree based on `c21dc69`. These checks are separate from the table above.
+
+- The [same-layout successor](../../tests/contracts/libtorrent/checkpoint/compatibility.rs) received a new
+  writer on the base commit after one piece hash changed. The new check refused the handoff.
+- [Admission](../../tests/contracts/files/metainfo.rs) covered both hybrid hashes, maximum inputs and
+  restoration. [Process death](../../tests/faults/managed/metainfo.rs) preserved live bytes and, after
+  release, only the evidence for replay.
+- [Upgrade from version 13](../../adapters/ito-sqlite/src/open/tests/upgrades/v13.rs) covered rollback and
+  reopening. [Legacy recheck](../../tests/contracts/selection/checkpoint/metainfo.rs) covered a match
+  outside the saved bitmap and a blocked writer when no selected piece matched.

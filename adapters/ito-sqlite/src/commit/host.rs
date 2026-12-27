@@ -137,6 +137,9 @@ fn finish_release(db: &Connection, write: CheckedWrite<'_>, task: &Task) -> Resu
     write.record(db)?;
     let owner = task.execution();
     crate::sources::retire(db, owner.task)?;
+    if files::managed(db, execution)? {
+        crate::sources::metainfo::retire(db, owner.task)?;
+    }
     if db.execute(
         "DELETE FROM claims WHERE execution_id=?1 AND task_id=?2 AND output_id=?3",
         [

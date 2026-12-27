@@ -3,6 +3,7 @@
 mod checkpoint;
 mod disk;
 mod layout;
+mod metainfo;
 mod pex;
 mod playback;
 mod statistics;
@@ -16,6 +17,7 @@ use crate::{
 };
 pub use disk::DiskRequest;
 pub use layout::{Ingest, Priorities, TorrentFile, TorrentLayout};
+pub use metainfo::{TorrentHashes, TorrentMetainfo, inspect_metainfo};
 pub use playback::{MAX_READ_BYTES, MAX_READ_REQUESTS};
 pub use statistics::DiskStats;
 pub use swarm::SwarmStatus;

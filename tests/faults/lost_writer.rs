@@ -18,11 +18,26 @@ use ito_domain::{Attempt, CreateAttempt, Creation, Desired};
 use ito_ports::{
     delivery::CreateEvidence,
     files::{FileRoot, FileStore, ManagedDriver},
+    sources::ContentId,
     store::StoreFailure,
     watch::Filter,
 };
 use ito_runtime::{Recovered, RecoveryState, Watch};
 use std::{env, fs, num::NonZeroU16, path::Path};
+
+// The writer lives in this process. The dispatching child must see its
+// actual registration independently of the envelope it replays from SQLite.
+fn dispatch_request(client: Client, driver: &Libtorrent<WriteHandle>) -> String {
+    let Some(ContentId::V1(hash)) = driver.content_id() else {
+        panic!("expected the registered v1 fixture")
+    };
+    format!(
+        "{} {} {}",
+        client.scope.authorization.get(),
+        client.window.serial,
+        hash.map(|byte| byte.to_string()).join(".")
+    )
+}
 
 #[test]
 fn a_missing_driver_preserves_the_lost_create_until_the_original_writer_is_found_and_stopped() {
@@ -40,21 +55,22 @@ fn a_missing_driver_preserves_the_lost_create_until_the_original_writer_is_found
         .expect("initial snapshot")
         .into_view(scope)
         .expect("view");
+    let (info, _) =
+        ito_libtorrent::sources::Metainfo::extract(&pieces::metadata()).expect("fixture metainfo");
     let first = host
         .files(&root)
-        .create(client.create(10, 20, 30), &targets())
+        .create_with_metainfo(client.create(10, 20, 30), &targets(), info.metainfo_bytes())
         .expect("claim");
     let task = first.task;
     let manifest = host.store.manifest(host.history, task).expect("claimed");
     let initial = host.snapshot(scope, task);
-    let driver = register(&host, &initial, &pieces::metadata(), 64);
+    let driver = register(&host, &initial, info.metainfo_bytes().bytes(), 64);
     root.close();
     host.close();
 
     let database = db.path().canonicalize().expect("database");
     let mut engine = peer::Peer::start("boundary-engine", &database);
-    let auth = format!("{} {}", scope.authorization.get(), client.window.serial);
-    let command = engine.request(&auth);
+    let command = engine.request(&dispatch_request(client, &driver));
     let number = db
         .reader()
         .query_row(
@@ -92,6 +108,7 @@ fn a_missing_driver_preserves_the_lost_create_until_the_original_writer_is_found
     // The first restart must run in a build that cannot load the driver.
     let executable = env::var_os("ITO_WITHOUT_DRIVER").expect("separate host build");
     let mut missing = peer::Peer::launch(Path::new(&executable), "without-driver", &database);
+    let auth = format!("{} {}", scope.authorization.get(), client.window.serial);
     assert_eq!(
         missing.request(&auth),
         format!("pending {}", fake::key(attempt))
@@ -148,8 +165,11 @@ fn a_missing_driver_preserves_the_lost_create_until_the_original_writer_is_found
         (0, 1, 2, 6)
     );
     assert_eq!(
-        host.files(&root)
-            .create(client.create(10, 20, 30), &targets()),
+        host.files(&root).create_with_metainfo(
+            client.create(10, 20, 30),
+            &targets(),
+            info.metainfo_bytes()
+        ),
         Ok(first)
     );
     assert_eq!(host.service.submit(remove), Ok(last));

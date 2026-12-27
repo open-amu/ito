@@ -32,7 +32,7 @@ impl Resolver for Dns {
     }
 }
 
-fn enroll(port: u16, seed: &Peer) -> (Profile, ito_domain::TaskId) {
+fn enroll(port: u16, seed: &Peer, private: bool) -> (Profile, ito_domain::TaskId) {
     let storage = Profile {
         database: Database::temporary(),
         _workspace: tempfile::tempdir().expect("isolated files"),
@@ -52,10 +52,21 @@ fn enroll(port: u16, seed: &Peer) -> (Profile, ito_domain::TaskId) {
     sources
         .push(SourceKind::Tracker, 1, &fallback)
         .expect("independent credential");
+    let metadata = if private {
+        peer::private()
+    } else {
+        peer::metainfo()
+    };
+    let (info, _) = ito_libtorrent::sources::Metainfo::extract(&metadata).expect("fixture");
     let receipt = host
         .files(&root)
         .sources(&profile::vault(&host))
-        .create(host.client(1).create(1, 2, 3), &targets(), &sources)
+        .create_with_metainfo(
+            host.client(1).create(1, 2, 3),
+            &targets(),
+            &sources,
+            info.metainfo_bytes(),
+        )
         .expect("durable admission");
     host.close();
     (storage, receipt.task)
@@ -132,7 +143,7 @@ fn platform_trust_binds_the_sealed_announce_to_its_origin() {
         .expect("origin port");
     let private = case == "private";
     let seed = if private { Peer::site() } else { Peer::seed() };
-    let (storage, task) = enroll(port, &seed);
+    let (storage, task) = enroll(port, &seed, private);
     let trial = if private || case == "trusted" || case == "wrong_host" {
         // A valid announcement preceded the crash. Reuse the same sealed
         // endpoint, including when it now presents the wrong certificate.

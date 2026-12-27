@@ -8,7 +8,12 @@ pub(super) fn save(host: Host, path: &Path, id: TaskId, case: &str) -> ! {
     let root = Root::register(path, host.history.profile).expect("register");
     let client = host.client(1);
     let task = || host.snapshot(client.scope, id);
-    let driver = register(&host, &task(), &extract(case).0, 64);
+    let saved = host
+        .files(&root)
+        .load_metainfo(client.scope, id)
+        .expect("owner")
+        .expect("stored torrent");
+    let driver = register(&host, &task(), saved.bytes(), 64);
     let (binding, manifest) = dispatch(&host, &driver, &root, client, id);
     println!("\n{}", exit::identity(host.history, driver.session()));
     let settle = || {

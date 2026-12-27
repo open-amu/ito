@@ -38,7 +38,7 @@ pub fn bind(
         .expect("held");
     let lease = WriteLease::acquire(root, manifest).expect("pinned");
     host.store
-        .dispatch_files(host.history, plan, &lease)
+        .dispatch_files(host.history, plan, &lease, None)
         .expect("dispatch");
     let (_, writer) = lease.into_handle();
     host.observe(

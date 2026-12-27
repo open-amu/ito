@@ -59,12 +59,21 @@ inline bool safe_layout(lt::torrent_info const& metadata)
         || metadata.num_pieces() > ITO_LT_MAX_PIECES || metadata.is_i2p()
         || !metadata.trackers().empty() || !metadata.web_seeds().empty() || !metadata.nodes().empty())
         return false;
-    for (auto slot : files.file_range())
+    // A padding-only layout has no selectable payload. A zero-width pad
+    // cannot be represented by the host's immutable file manifest.
+    bool has_payload = false;
+    for (auto slot : files.file_range()) {
         if (files.file_flags(slot) & lt::file_storage::flag_symlink) return false;
-    return true;
+        if (files.pad_file_at(slot)) {
+            if (files.file_size(slot) == 0) return false;
+        } else if (files.file_size(slot) > 0) {
+            has_payload = true;
+        }
+    }
+    return has_payload;
 }
 
-inline std::shared_ptr<lt::torrent_info> parse(uint8_t const* data, uint32_t length)
+inline std::shared_ptr<lt::torrent_info> parse_metainfo(uint8_t const* data, uint32_t length)
 {
     lt::load_torrent_limits limits;
     limits.max_buffer_size = ITO_LT_MAX_META;
@@ -84,14 +93,26 @@ inline std::shared_ptr<lt::torrent_info> parse(uint8_t const* data, uint32_t len
     } catch (lt::system_error const&) {
         return {};
     }
-    auto const& files = metadata->files();
     if (!safe_layout(*metadata)) return {};
+    return metadata;
+}
+
+inline bool has_required_piece_layers(lt::torrent_info const& metadata)
+{
+    if (!metadata.info_hashes().has_v2()) return true;
+    auto const& files = metadata.files();
     for (auto slot : files.file_range()) {
         // Offline v2 validation cannot fetch missing piece layers from peers.
-        if (metadata->info_hashes().has_v2() && !files.pad_file_at(slot)
-            && files.file_size(slot) > metadata->piece_length()
-            && metadata->piece_layer(slot).empty()) return {};
+        if (!files.pad_file_at(slot) && files.file_size(slot) > metadata.piece_length()
+            && metadata.piece_layer(slot).empty()) return false;
     }
+    return true;
+}
+
+inline std::shared_ptr<lt::torrent_info> parse(uint8_t const* data, uint32_t length)
+{
+    auto metadata = parse_metainfo(data, length);
+    if (!metadata || !has_required_piece_layers(*metadata)) return {};
     return metadata;
 }
 

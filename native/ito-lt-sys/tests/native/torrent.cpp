@@ -54,6 +54,7 @@ void validate_inputs()
     link.insert(link.find("6:length"), "4:attr1:l");
     verify(load(current, link) == ITO_LT_INVALID, "symlink accepted");
     only_clean_envelopes_are_admitted(current);
+    metainfo_requires_a_payload_but_identity_does_not_require_piece_layers(current);
 
     ito_lt_file slot{7, 2, 3};
     ito_lt_snapshot snapshot{};
@@ -222,6 +223,7 @@ try {
         else throw std::runtime_error("unknown torrent restart role");
         return 0;
     }
+    metainfo_requires_bounded_disjoint_storage();
     validate_inputs();
     controlled_peers_cannot_expand_the_network();
     a_busy_udp_port_cannot_change_the_approved_tcp_listener();

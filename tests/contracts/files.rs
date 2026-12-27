@@ -16,6 +16,8 @@ mod identity;
 mod leases;
 #[path = "files/legacy.rs"]
 mod legacy;
+#[path = "files/metainfo.rs"]
+mod metainfo;
 #[path = "files/sources.rs"]
 mod sources;
 
@@ -66,6 +68,7 @@ fn counts(db: &Database) -> (usize, usize, usize) {
 }
 
 struct Driver {
+    registered: Option<ito_ports::sources::ContentId>,
     session: Session,
     held: Mutex<Option<WriteHandle>>,
 }
@@ -73,6 +76,7 @@ struct Driver {
 impl Driver {
     fn new(host: &Host) -> Self {
         Self {
+            registered: None,
             session: host.session,
             held: Mutex::default(),
         }
@@ -101,6 +105,10 @@ impl CreateDriver for Driver {
     }
 }
 impl ManagedDriver<WriteHandle> for Driver {
+    fn content_id(&self) -> Option<ito_ports::sources::ContentId> {
+        self.registered
+    }
+
     fn create_files(
         &self,
         attempt: CreateAttempt,

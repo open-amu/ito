@@ -38,6 +38,7 @@ pub trait SessionExitStore: CheckpointStore {
         exit: SessionExit,
         lease: &WriteLease<F>,
         pins: &PayloadLease<F>,
+        content_id: Option<crate::sources::ContentId>,
     ) -> Result<(), StoreFailure>;
 
     /// Retire a removed writer or unanswered creation while holding the exclusive

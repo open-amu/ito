@@ -5,7 +5,7 @@ use ito_ports::{
     acceptance::{Admission, Command, Receipt, Request},
     clock::Clock,
     files::{FileIdentity, Manifest, Payload, SelectionInput, Target},
-    sources::SealedSources,
+    sources::{ContentId, SealedSources},
     store::{CommitPlan, Write, WriteAuthority},
 };
 use rusqlite::Connection;
@@ -13,7 +13,7 @@ use rusqlite::Connection;
 use super::{CheckedWrite, admission, event, receipt};
 use crate::{
     Result, StoreError, files, selection,
-    sources::{self, SourceMode},
+    sources::{self, SourceMode, metainfo},
 };
 
 pub(crate) fn prepare_create(
@@ -23,6 +23,7 @@ pub(crate) fn prepare_create(
     root: Option<FileIdentity>,
     targets: &[Target],
     mode: SourceMode,
+    content_id: Option<ContentId>,
 ) -> Result<Admission> {
     if !matches!(request.command, Command::Create(_)) {
         return Err(StoreError::InvalidPlan);
@@ -31,6 +32,9 @@ pub(crate) fn prepare_create(
     if let Admission::Replay(receipt) = admission {
         files::check_replay(db, receipt.task, root, targets.iter())?;
         sources::check_mode(db, receipt.task, mode)?;
+        if root.is_some() {
+            metainfo::check_replay(db, receipt.task, content_id)?;
+        }
     }
     Ok(admission)
 }
@@ -54,6 +58,7 @@ pub(crate) fn prepare_selection(
 pub(crate) struct ManagedFiles<'a> {
     pub(crate) manifest: &'a Manifest,
     pub(crate) sources: Option<&'a SealedSources>,
+    pub(crate) metainfo: Option<&'a metainfo::Record>,
 }
 
 enum Input<'a> {
@@ -112,6 +117,10 @@ fn commit(
                         manifest.map(|group| group.root),
                         artifacts.iter().map(|file| &file.target),
                     )?;
+                    if let Some(files) = &group {
+                        let content_id = files.metainfo.map(metainfo::Record::content_id);
+                        metainfo::check_replay(db, receipt.task, content_id)?;
+                    }
                     sources::check_replay(db, receipt.task, group.and_then(|files| files.sources))?;
                 }
                 Input::Selection(attached, _) => selection::check_replay(db, receipt, attached)?,
@@ -136,6 +145,7 @@ fn commit(
                 sources::insert(db, request.scope.profile, plan.next(), set)?;
             }
             files::insert(db, plan.next().execution().id, group.manifest)?;
+            metainfo::insert(db, receipt.task, group.metainfo)?;
         }
         Input::Selection(input, payloads) => {
             selection::persist(db, request.scope.history(), plan, input, payloads, receipt)?

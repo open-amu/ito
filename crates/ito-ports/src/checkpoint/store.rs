@@ -85,5 +85,6 @@ pub trait CheckpointStore: FileStore + SelectionControlStore {
         plan: CommitPlan,
         lease: &WriteLease<F>,
         pins: &PayloadLease<F>,
+        content_id: Option<crate::sources::ContentId>,
     ) -> Result<(), StoreFailure>;
 }

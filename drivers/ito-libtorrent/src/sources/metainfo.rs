@@ -1,11 +1,12 @@
 //! Preserve the exact encoded info and piece layers. Never re-encode a
 //! dictionary contributing to torrent identity or forward unknown outer keys.
 
-use ito_lt_sys::{Bencode, BencodeError, validate_metainfo};
-use ito_ports::sources::{MAX_SOURCES, SourceError, SourceKind, SourceList};
+use ito_domain::{FileManifest, ManifestId};
+use ito_lt_sys::{Bencode, BencodeError, TorrentFile, inspect_metainfo};
+use ito_ports::sources::{MAX_SOURCES, MetainfoBytes, SourceError, SourceKind, SourceList};
 
-/// Routing-free input to the managed driver. The private flag is only an
-/// assertion until the host verifies the content identity and native layout.
+/// Routing-free input with a verified native layout. No file ownership,
+/// transfer permission or proof of local possession follows from extraction.
 ///
 /// ```
 /// use ito_libtorrent::sources::Metainfo;
@@ -14,16 +15,22 @@ use ito_ports::sources::{MAX_SOURCES, SourceError, SourceKind, SourceList};
 /// ```compile_fail
 /// use ito_libtorrent::sources::Metainfo;
 /// assert!(Metainfo::extract(b"de").is_err());
-/// let _ = Metainfo { bytes: vec![], private: false };
+/// fn forge(info: &mut Metainfo) { info.private = false; }
 /// ```
 pub struct Metainfo {
-    bytes: Vec<u8>,
+    bytes: MetainfoBytes,
+    piece_length: u32,
+    files: Vec<TorrentFile>,
+    has_required_piece_layers: bool,
     private: bool,
 }
 
 impl Metainfo {
     /// Accept a single canonical bencoded root up to 4 MiB. A usable
     /// announce list supersedes the fallback tracker. Preserve tier order.
+    /// Reject invalid layouts before admission, without reserving a session.
+    /// Missing v2 piece layers leave the identity intact. Loading a file
+    /// spanning several pieces offline still requires its piece layer.
     pub fn extract(input: &[u8]) -> Result<(Self, SourceList), SourceError> {
         let root = Bencode::parse(input).map_err(|e| match e {
             BencodeError::Invalid => SourceError::Invalid,
@@ -59,9 +66,8 @@ impl Metainfo {
             bytes.extend_from_slice(layers.encoded());
         }
         bytes.push(b'e');
-        if !validate_metainfo(&bytes) {
-            return Err(SourceError::Invalid);
-        }
+        let parsed = inspect_metainfo(&bytes).map_err(|_| SourceError::Invalid)?;
+        let bytes = MetainfoBytes::new(bytes, super::content_id(parsed.hashes))?;
 
         let mut sources = SourceList::new();
         if let Some(tiers) = tiers {
@@ -83,7 +89,16 @@ impl Metainfo {
                 }
             }
         }
-        Ok((Self { bytes, private }, sources))
+        Ok((
+            Self {
+                bytes,
+                private,
+                piece_length: parsed.piece_length,
+                files: parsed.files,
+                has_required_piece_layers: parsed.has_required_piece_layers,
+            },
+            sources,
+        ))
     }
 
     /// The private bit from precisely the dictionary supplied to the driver.
@@ -91,9 +106,38 @@ impl Metainfo {
         self.private
     }
 
+    /// Check before registration or one-time supply. A missing v2 piece
+    /// layer can be supplied without changing the content identity.
+    pub fn has_required_piece_layers(&self) -> bool {
+        self.has_required_piece_layers
+    }
+
+    /// Share exactly the original info and optional piece layers for admission.
+    pub fn metainfo_bytes(&self) -> &MetainfoBytes {
+        &self.bytes
+    }
+
+    /// Apply the host's immutable mapping ID to the native slot order.
+    /// Registration and later readback use the same file IDs for this layout.
+    pub fn layout(&self, manifest: ManifestId) -> Result<FileManifest, SourceError> {
+        super::layout(manifest, self.piece_length, &self.files)
+    }
+
     /// Consume the envelope for driver registration.
     pub fn into_bytes(self) -> Vec<u8> {
-        self.bytes
+        self.bytes.bytes().to_vec()
+    }
+}
+
+impl ito_ports::sources::MetainfoLayout for Metainfo {
+    fn for_manifest(
+        &self,
+        manifest: ManifestId,
+    ) -> Result<(MetainfoBytes, FileManifest), SourceError> {
+        if !self.has_required_piece_layers() {
+            return Err(SourceError::Invalid);
+        }
+        Ok((self.bytes.clone(), self.layout(manifest)?))
     }
 }
 

@@ -2,10 +2,12 @@
 
 **Decision.** After every restart the new writer hashes all candidate pieces before anything counts as
 present. With the same driver format the candidates are the saved pieces inside the choice. With another format
-they are all pieces of the choice.
+they are all pieces of the choice. A legacy task with newly supplied metainfo always checks the whole choice.
 
 **Why.** Files can change while no process runs, and a killed writer may have lost cached writes. A checkpoint is
-a hint about where to look, not evidence.
+a hint about where to look, not evidence. A matching layout alone cannot identify the old content.
+Rechecking only the saved pieces could miss the sole match. When every selected piece fails,
+[the restart stays paused](../rules/behaviour.md#restart) to avoid overwriting unrelated data.
 
 **Rejected.**
 - Trusting the saved bitmap, or libtorrent's `seed_mode`, which counts unverified pieces as present.

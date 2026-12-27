@@ -2,12 +2,13 @@
 //! failure must not create a directory, accept a task or enqueue a writer.
 
 mod metadata;
+mod replay;
 
 use ito_ports::{
-    acceptance::{Admission, Receipt, Request, Scope},
+    acceptance::{Admission, Receipt, Request},
     files::{FileRoot, Target},
     sources::{
-        MAX_CIPHERTEXT_BYTES, MAX_SOURCE_BYTES, SealedEntry, SealedSources, SourceBinding,
+        MAX_CIPHERTEXT_BYTES, MAX_SOURCE_BYTES, MetainfoBytes, SealedEntry, SourceBinding,
         SourceError, SourceList, SourceStore, SourceVault,
     },
     store::StoreFailure,
@@ -59,20 +60,46 @@ impl<S: SourceStore, F: FileRoot> Sources<'_, S, F> {
     /// Bind a nonempty source list to the authenticated source version.
     /// Admission stores no plaintext and grants no network permissions.
     /// Replay requires the same ordered sources, even after release.
+    /// Records deliberate absence. For torrents use [Self::create_with_metainfo].
     pub fn create(
         &self,
         request: Request,
         targets: &[Target],
         sources: &SourceList,
     ) -> Result<Receipt, SourceAdmissionError> {
+        self.admit(request, targets, sources, None)
+    }
+
+    /// Commit encrypted sources and the extracted envelope with the same
+    /// receipt. Replays must match both the source list and content identity.
+    pub fn create_with_metainfo(
+        &self,
+        request: Request,
+        targets: &[Target],
+        sources: &SourceList,
+        metainfo: &MetainfoBytes,
+    ) -> Result<Receipt, SourceAdmissionError> {
+        self.admit(request, targets, sources, Some(metainfo))
+    }
+
+    fn admit(
+        &self,
+        request: Request,
+        targets: &[Target],
+        sources: &SourceList,
+        metainfo: Option<&MetainfoBytes>,
+    ) -> Result<Receipt, SourceAdmissionError> {
         let files = self.files;
         let vault = self.vault;
         let extra = batch_bytes(sources)?;
-        files.with_targets(request, targets, extra, |command, root| {
+        files.with_targets(request, targets, extra, metainfo, |command, root| {
             let prepare = || {
-                files
-                    .store
-                    .prepare_sourced_files(request, root, targets.to_vec())
+                files.store.prepare_sourced_files(
+                    request,
+                    root,
+                    targets.to_vec(),
+                    metainfo.map(MetainfoBytes::content_id),
+                )
             };
             let admission = prepare()?;
             let binding = |task| SourceBinding {
@@ -102,10 +129,13 @@ impl<S: SourceStore, F: FileRoot> Sources<'_, S, F> {
                 return Err(StoreFailure::StalePlan.into());
             }
             let manifest = files.prepare_manifest(targets, root)?;
-            match files
-                .store
-                .commit_sourced_files(request, plan, manifest, sealed)
-            {
+            match files.store.commit_sourced_files(
+                request,
+                plan,
+                manifest,
+                sealed,
+                metainfo.cloned(),
+            ) {
                 Ok(receipt) => Ok(receipt),
                 Err(StoreFailure::RequestConflict) => {
                     // Another copy can win under a new reservation while the
@@ -121,56 +151,6 @@ impl<S: SourceStore, F: FileRoot> Sources<'_, S, F> {
                 Err(error) => Err(error.into()),
             }
         })
-    }
-
-    fn seal(
-        &self,
-        owner: SourceBinding,
-        sources: &SourceList,
-        tag: [u8; 32],
-    ) -> Result<SealedSources, SourceError> {
-        let sealed = self.vault.seal_sources(owner, sources, tag)?;
-        if sealed.binding() != owner
-            || sealed.tag() != &tag
-            || !sealed
-                .entries()
-                .iter()
-                .map(|e| (e.kind(), e.tier()))
-                .eq(sources.entries().iter().map(|e| (e.kind(), e.tier())))
-        {
-            return Err(SourceError::ProtectionFailed);
-        }
-        Ok(sealed)
-    }
-
-    fn replay(
-        &self,
-        scope: Scope,
-        receipt: Receipt,
-        sources: &SourceList,
-        reserved: SourceBinding,
-        tag: [u8; 32],
-    ) -> Result<Receipt, SourceAdmissionError> {
-        // An intervening claim retires all reservations for its output.
-        // A matching receipt can therefore own a different task ID.
-        let owner = SourceBinding {
-            task: receipt.task,
-            ..reserved
-        };
-        let tag = if owner == reserved {
-            tag
-        } else {
-            self.vault.tag(owner, sources)?
-        };
-        let roles: Vec<_> = sources
-            .entries()
-            .iter()
-            .map(|e| (e.kind(), e.tier()))
-            .collect();
-        self.files
-            .store
-            .verify_source_replay(scope, owner, &tag, &roles)?;
-        Ok(receipt)
     }
 }
 

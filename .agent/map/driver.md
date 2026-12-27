@@ -5,6 +5,8 @@
 - [backend.rs](../../drivers/ito-libtorrent/src/backend.rs) (`Libtorrent::new`, `close`), other registrations: `from_magnet` in [backend/peer.rs](../../drivers/ito-libtorrent/src/backend/peer.rs), `with_trackers`, `with_private_trackers`, `with_proxy` in [registration.rs](../../drivers/ito-libtorrent/src/backend/transfer/network/tracker/registration.rs), `with_discovery`, `with_listener`
 - Host loop: `pump` in [backend/transfer/observation.rs](../../drivers/ito-libtorrent/src/backend/transfer/observation.rs), `transfer_waiter` in [backend/transfer/waiter.rs](../../drivers/ito-libtorrent/src/backend/transfer/waiter.rs)
 - Port implementations: `backend/delivery.rs`, `backend/control.rs`, `backend/transfer/*.rs`
+- [Registration](../../drivers/ito-libtorrent/src/backend/delivery.rs) inspects the actual envelope independently of
+  [host extraction](../../drivers/ito-libtorrent/src/sources/metainfo.rs). Both use the [same file mapping](../../drivers/ito-libtorrent/src/sources/layout.rs).
 - Disk: [disk.rs](../../drivers/ito-libtorrent/src/disk.rs), requests served in [backend/transfer/tickets.rs](../../drivers/ito-libtorrent/src/backend/transfer/tickets.rs)
 
 ## Threads of one registration

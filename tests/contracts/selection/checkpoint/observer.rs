@@ -159,6 +159,10 @@ impl CreateDriver for Observer<'_> {
 }
 
 impl ManagedDriver<WriteHandle> for Observer<'_> {
+    fn content_id(&self) -> Option<ito_ports::sources::ContentId> {
+        None
+    }
+
     fn create_files(
         &self,
         _: CreateAttempt,

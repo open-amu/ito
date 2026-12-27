@@ -2,6 +2,8 @@
 //! nor apparent driver completion may bypass the actual locks on the data.
 #![cfg(any(target_os = "linux", target_os = "macos", windows))]
 
+#[path = "managed/metainfo.rs"]
+mod metainfo;
 #[path = "restart/peer.rs"]
 mod peer;
 #[path = "managed/sources.rs"]

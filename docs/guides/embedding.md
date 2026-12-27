@@ -20,7 +20,7 @@ Ito 不会自己启动后台任务。宿主不调用，已提交的操作就停�
 
 ## 装配
 
-1. **打开数据库。** `SqliteStore::open`，三种方式：`Create` 新建，`Existing` 平时打开，`Restore` 从备份恢复。找不到文件时会报错，不会自动新建。数据库的编号由宿主保存，每次打开都要给出。
+1. **打开数据库。** `SqliteStore::open`，三种方式：`Create` 新建，`Existing` 平时打开，`Restore` 从备份还原。找不到文件时会报错，不会自动新建。数据库的编号由宿主保存，每次打开都要给出。
 2. **创建一个 `Scheduler`。** 整个配置只能有一个，所有入口共用。
 3. **打开保存目录。** `Root::register`。目录必须是空的或以前登记过的，而且只有当前用户能写，见[文件归属](../design/file-ownership.md)。
 4. **确定会话编号。** 每次启动使用比以前更大的会话编号，不重复使用。
@@ -41,15 +41,15 @@ Ito 不会自己启动后台任务。宿主不调用，已提交的操作就停�
 
 ## 添加一个下载
 
-1. 用 `Metainfo::extract` 解析种子文件。
-2. 用 `Files::create` 提交，有跟踪器时用 `Files::sources(...).create`。保存好请求编号，超时后用**同一个**编号重试。
-3. 注册下载后端：公开种子用 `Libtorrent::with_trackers`，私有种子用 `with_private_trackers`。需要时加上 `with_discovery`、`with_listener` 或 `with_proxy`。
+1. 用 `Metainfo::extract` 分出[元信息和来源](../design/sources-and-credentials.md#元信息和内容标识)。如果 `has_required_piece_layers()` 返回假，请用户提供完整的种子文件。
+2. 把 `metainfo_bytes()` 交给 `Files::create_with_metainfo`。有来源时用 `Files::sources(...).create_with_metainfo` 一并提交来源列表。保存请求编号和窗口，超时后用原请求重试。
+3. 用同一份元信息注册下载后端。公开种子用 `Libtorrent::with_trackers`，私有种子用 `with_private_trackers`。需要时加上 `with_discovery`、`with_listener` 或 `with_proxy`。
 4. 调用 `Delivery::dispatch_files` 开始执行。
 5. 调用 `pump` 直到拿到文件清单，用 `Files::select` 提交选择，再用 `Controls::drive_selection` 推动到生效。
 6. 设置联网：`Network::configure` 保存策略，`prepare` 和 `drive` 下发并核对。
 7. 用数据库里最新的任务调用 `start_transfer`，再用 `Network::announce` 向跟踪器要地址。
 
-第 7 步必须在选集和联网都确认之后。提前调用会返回 `Unauthorized`。
+只有不带元信息的输入才使用 `Files::create` 或 `Sources::create`。自行封装后端时，`ManagedDriver::content_id` 必须转发实际登记的内容标识。第 7 步必须在选集和联网都确认之后。提前调用会返回 `Unauthorized`。
 
 ## 主循环
 
@@ -78,9 +78,9 @@ Ito 不会自己启动后台任务。宿主不调用，已提交的操作就停�
 ## 启动时
 
 1. 打开数据库后先调用 `recover_page` 走完所有任务，弄清每个任务停在哪里。
-2. 上次正常关闭的任务，直接注册新的后端并调用 `Checkpoints::restart`，然后循环 `recheck` 直到核对完。
+2. 对有检查点的种子任务，用 `Files::load_metainfo` 按授权和任务编号取回元信息，用取出的字节登记新会话。旧任务须先[补上元信息](../design/crash-recovery.md#补上元信息)。正常关闭后用 `Checkpoints::restart` 重启，推动暂停和选集确认后，循环调用 `recheck`。
 3. 上次被强行结束的，按[崩溃恢复](../design/crash-recovery.md)处理。有些任务要用 `restart_after_exit` 继续，或在移除后用 `release_after_exit` 释放，宿主要提供旧进程已退出的证明。[这张表](../design/crash-recovery.md#旧写者和宿主一起消失时)说明什么状态用哪一个。
-4. 从备份恢复的，先用 `verify_restore` 核对，再做其他事。
+4. 从备份还原的，先用 `verify_restore` 核对，再做其他事。
 
 ## 出错时
 

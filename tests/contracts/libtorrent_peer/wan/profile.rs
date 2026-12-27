@@ -62,6 +62,14 @@ pub(super) fn site(host: &Host, session: Session, task: &Task) -> Driver {
 }
 
 pub(super) fn create(stations: &[&Station]) -> (Profile, ito_domain::TaskId) {
+    create_with_metainfo(stations, peer::metainfo())
+}
+
+pub(super) fn create_with_metainfo(
+    stations: &[&Station],
+    metadata: Vec<u8>,
+) -> (Profile, ito_domain::TaskId) {
+    let (info, _) = ito_libtorrent::sources::Metainfo::extract(&metadata).expect("fixture");
     let slot = slots::Slot::acquire();
     let database = Database::temporary();
     let host = database.create();
@@ -77,11 +85,13 @@ pub(super) fn create(stations: &[&Station]) -> (Profile, ito_domain::TaskId) {
     let files = host.files(&root);
     let request = client.create(1, 2, 3);
     let receipt = if stations.is_empty() {
-        files.create(request, &targets()).expect("no tracker")
+        files
+            .create_with_metainfo(request, &targets(), info.metainfo_bytes())
+            .expect("no tracker")
     } else {
         files
             .sources(&vault(&host))
-            .create(request, &targets(), &sources)
+            .create_with_metainfo(request, &targets(), &sources, info.metainfo_bytes())
             .expect("durable credentials")
     };
     host.close();

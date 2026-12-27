@@ -3,7 +3,8 @@
 ## Entry
 
 - Port: [files.rs](../../crates/ito-ports/src/files.rs) (`FileRoot`, `ManagedDriver`, `FileStore`), [files/lease.rs](../../crates/ito-ports/src/files/lease.rs), [files/managed.rs](../../crates/ito-ports/src/files/managed.rs) (`ManagedWrite`)
-- Runtime: [files.rs](../../crates/ito-runtime/src/files.rs) (`release`), [files/creation.rs](../../crates/ito-runtime/src/files/creation.rs) (`create`), [files/reader.rs](../../crates/ito-runtime/src/files/reader.rs) (`reader`)
+- Runtime: [files.rs](../../crates/ito-runtime/src/files.rs) (`release`), [files/creation.rs](../../crates/ito-runtime/src/files/creation.rs) (`create`, `create_with_metainfo`), [files/reader.rs](../../crates/ito-runtime/src/files/reader.rs) (`reader`)
+- [files/metainfo.rs](../../crates/ito-runtime/src/files/metainfo.rs) loads a live envelope or attaches one trusted extraction to a legacy claim.
 - Adapter: [root.rs](../../adapters/ito-fs/src/root.rs) (`Root::register`), [guard.rs](../../adapters/ito-fs/src/guard.rs) (`Drain`, `PayloadGuard`), [write_handle.rs](../../adapters/ito-fs/src/write_handle.rs), [pin.rs](../../adapters/ito-fs/src/pin.rs), [stamp.rs](../../adapters/ito-fs/src/stamp.rs)
 - [os.rs](../../adapters/ito-fs/src/os.rs) selects the backend at compile time. Both backends pin ancestors and recheck names. The [Unix backend](../../adapters/ito-fs/src/os/unix.rs) uses [extended attributes](../../adapters/ito-fs/src/os/unix/attributes.rs).
 - The [Windows backend](../../adapters/ito-fs/src/os/windows.rs) uses [relative opens](../../adapters/ito-winfs-sys/src/open.rs), [protected ACLs](../../adapters/ito-winfs-sys/src/privacy.rs), [identity locks](../../adapters/ito-fs/src/os/windows/locks.rs) and [named streams](../../adapters/ito-winfs-sys/src/open/stream.rs). `Root::create_and_register` creates only the last component.

@@ -109,7 +109,7 @@ class LinkageTests(unittest.TestCase):
             with self.assertRaises(ValueError):
                 check_linkage(platform, libraries, symbols, managed=True)
             exports = [f"0000000001234567 T {prefix}ito_lt_torrent_{name}\n" for name in (
-                "open", "load", "close", "inspect", "select", "pause", "piece", "have",
+                "open", "load", "inspect_metainfo", "close", "inspect", "select", "pause", "piece", "have",
                 "poll", "complete", "post_stats", "paused", "reset", "recheck",
                 "request_read", "poll_read", "cancel_read", "collect", "configure_transport",
                 "inspect_transport", "open_trackers", "tracker_route", "inspect_route",
@@ -150,7 +150,7 @@ class LinkageTests(unittest.TestCase):
         for platform, libraries, symbols, prefix in (
             ("darwin", macos(), MAC_SYMBOLS, "_"), ("linux", linux(), ELF_SYMBOLS, "")
         ):
-            methods = ("open", "load", "piece", "select", "pause", "paused", "inspect",
+            methods = ("open", "load", "inspect_metainfo", "piece", "select", "pause", "paused", "inspect",
                        "poll", "complete", "reset", "recheck", "close")
             exports = [f"0000000001234567 T {prefix}ito_lt_torrent_{method}\n" for method in methods]
             image = symbols + "".join(exports)

@@ -96,6 +96,10 @@ impl CreateDriver for Driver {
 }
 
 impl ManagedDriver<WriteHandle> for Driver {
+    fn content_id(&self) -> Option<ito_ports::sources::ContentId> {
+        None
+    }
+
     fn create_files(
         &self,
         attempt: CreateAttempt,

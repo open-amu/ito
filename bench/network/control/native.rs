@@ -30,9 +30,14 @@ pub(super) fn open(host: &mut Host, client: Client, serial: u64, root: &Root) ->
         path: "edge".into(),
         kind: FileKind::Boundary,
     };
+    let (info, _) = ito_libtorrent::sources::Metainfo::extract(&metadata()).expect("fixture");
     let receipt = host
         .files(root)
-        .create(client.create(serial, serial, serial), &[base])
+        .create_with_metainfo(
+            client.create(serial, serial, serial),
+            &[base],
+            info.metainfo_bytes(),
+        )
         .expect("managed task");
     let task = host.snapshot(client.scope, receipt.task);
     assert_eq!(task.execution().session, host.session);
@@ -41,7 +46,7 @@ pub(super) fn open(host: &mut Host, client: Client, serial: u64, root: &Root) ->
         host.history,
         task.download(),
         ManifestId::new(serial).expect("layout"),
-        metadata(),
+        info.into_bytes(),
         64,
     )
     .expect("native slot");

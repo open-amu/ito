@@ -88,6 +88,10 @@ impl CreateDriver for Probe {
 }
 
 impl ManagedDriver<WriteHandle> for Probe {
+    fn content_id(&self) -> Option<ito_ports::sources::ContentId> {
+        self.driver.content_id()
+    }
+
     fn create_files(
         &self,
         attempt: CreateAttempt,

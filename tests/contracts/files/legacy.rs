@@ -20,8 +20,8 @@ fn accept_v1(
     let root = root.identity().expect("registered root");
     let store = &host.store;
     let admission = match attached {
-        Some(_) => store.prepare_sourced_files(request, root, targets.to_vec()),
-        None => store.prepare_files(request, root, targets.to_vec()),
+        Some(_) => store.prepare_sourced_files(request, root, targets.to_vec(), None),
+        None => store.prepare_files(request, root, targets.to_vec(), None),
     };
     let Admission::Create {
         task,
@@ -64,11 +64,11 @@ fn accept_v1(
         let tag = vault.tag(owner, sources).expect("tag");
         let sealed = vault.seal_sources(owner, sources, tag).expect("seal");
         return store
-            .commit_sourced_files(request, plan, manifest, sealed)
+            .commit_sourced_files(request, plan, manifest, sealed, None)
             .expect("sourced v1");
     }
     store
-        .commit_files(request, plan, manifest)
+        .commit_files(request, plan, manifest, None)
         .expect("plain v1")
 }
 

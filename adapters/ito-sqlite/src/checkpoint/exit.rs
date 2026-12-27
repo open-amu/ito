@@ -170,8 +170,9 @@ impl SessionExitStore for SqliteStore {
         exit: SessionExit,
         lease: &WriteLease<F>,
         pins: &PayloadLease<F>,
+        content_id: Option<ito_ports::sources::ContentId>,
     ) -> std::result::Result<(), StoreFailure> {
-        self.grant_restart(history, plan, lease, pins, Some(exit))
+        self.grant_restart(history, plan, lease, pins, content_id, Some(exit))
     }
 
     fn release_after_exit<F: FileRoot>(

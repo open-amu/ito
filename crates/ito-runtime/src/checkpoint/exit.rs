@@ -18,6 +18,8 @@ impl<S: SessionExitStore, R: DriverResolver<Driver: SessionRegistration> + ?Size
     /// Recover an unanswered restart or change after the host has independently proved
     /// the original in-process writer exited. Inherit only the previously
     /// confirmed files. Drive pause, selection and recheck as for restart.
+    /// The successor must match the saved content as in [Self::restart].
+    /// A mismatch consumes neither the exit proof nor the claim.
     /// Missing seals cannot grant a writer. After uncertainty inspect the
     /// resulting task and never repeat the old create or selection call.
     pub fn restart_after_exit<F: PayloadRoot>(
@@ -51,11 +53,17 @@ impl<S: SessionExitStore, R: DriverResolver<Driver: SessionRegistration> + ?Size
         let fresh = self.store.next_execution(self.history)?;
         let plan = plan_restart_after_exit(&task, Claim::held_by(&task), &saved, fresh, &exit)?;
         let _turn = permit.driver_turn(session.instance)?;
-        self.handoff(root, driver, workspace, plan, |plan, lease, pins| {
-            exit.check_registration(driver)?;
-            self.store
-                .restart_after_exit(self.history, plan, exit, lease, pins)
-        })
+        self.handoff(
+            root,
+            driver,
+            workspace,
+            plan,
+            |plan, lease, pins, content_id| {
+                exit.check_registration(driver)?;
+                self.store
+                    .restart_after_exit(self.history, plan, exit, lease, pins, content_id)
+            },
+        )
     }
 
     /// Settle a removed writer after process death without sending a stop to

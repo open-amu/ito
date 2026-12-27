@@ -3,7 +3,8 @@
 ## Entry
 
 - Port: [sources.rs](../../crates/ito-ports/src/sources.rs) (`SourceVault`, `SourceStore`), [network/tracker.rs](../../crates/ito-ports/src/network/tracker.rs)
-- Runtime: [files/sources.rs](../../crates/ito-runtime/src/files/sources.rs) (`create`), [files/sources/metadata.rs](../../crates/ito-runtime/src/files/sources/metadata.rs) (`supplement`), [network/discovery.rs](../../crates/ito-runtime/src/network/discovery.rs) (`announce`)
+- Runtime: [files/sources.rs](../../crates/ito-runtime/src/files/sources.rs) (`create`, `create_with_metainfo`), [files/sources/metadata.rs](../../crates/ito-runtime/src/files/sources/metadata.rs) (`supplement`), [network/discovery.rs](../../crates/ito-runtime/src/network/discovery.rs) (`announce`)
+- [sources/metainfo.rs](../../crates/ito-ports/src/sources/metainfo.rs) separates the routing-free envelope, its content ID and the legacy supply contract from credentials.
 - Vault: [sources.rs](../../adapters/ito-credentials/src/sources.rs) (`Vault`), [keys.rs](../../adapters/ito-credentials/src/keys.rs) (`KeyStore`), one file per platform store
 - Transport handoff: [trackers.rs](../../adapters/ito-credentials/src/trackers.rs) (`Trackers::announce`)
 - Client: [ito-tracker](../../adapters/ito-tracker/src/lib.rs) (`Client::announce`)
@@ -34,6 +35,7 @@ per announce, 8 seconds for the first TCP hop, 64 KiB per body.
 ## Tests
 
 - [files/sources.rs](../../tests/contracts/files/sources.rs), [files/credentials.rs](../../tests/contracts/files/credentials.rs), unit tests in both adapters
+- [Admission and replay](../../tests/contracts/files/metainfo.rs), [extraction](../../tests/contracts/libtorrent/sources/metainfo.rs), [killed host](../../tests/faults/managed/metainfo.rs)
 - Crash: [keychain.rs](../../tests/faults/keychain.rs) with rotation, [managed/sources.rs](../../tests/faults/managed/sources.rs)
 - [Windows SOCKS5 handshake](../../adapters/ito-tracker/src/http/proxy/tests/loopback/tls/windows.rs),
   [temporary trust and signed revocation](../../adapters/ito-wintrust-sys/src/tests.rs),

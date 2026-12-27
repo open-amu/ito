@@ -50,8 +50,9 @@ fn bare_short_and_wrong_root_replays_never_touch_the_first_artifact() -> Result<
     let path = directory.path().join("profile.db");
     let store = SqliteStore::open(&path, mode, FixedClock)?;
     let binding = owner(request, &plan);
-    let commit =
-        |group| store.commit_sourced_files(request, plan.clone(), group, sources(binding, 1, 2));
+    let commit = |group| {
+        store.commit_sourced_files(request, plan.clone(), group, sources(binding, 1, 2), None)
+    };
     let group = maximum();
     let receipt = commit(group.clone()).expect("accept");
     assert_eq!(commit(group.clone()), Ok(receipt));
@@ -61,17 +62,17 @@ fn bare_short_and_wrong_root_replays_never_touch_the_first_artifact() -> Result<
     assert_eq!(store.prepare(request), Err(conflict));
     assert_eq!(store.commit(request, plan.clone()), Err(conflict));
     assert_eq!(
-        store.prepare_files(request, root(), vec![target()]),
+        store.prepare_files(request, root(), vec![target()], None),
         Err(conflict)
     );
     assert_eq!(
-        store.prepare_sourced_files(request, root(), vec![target()]),
+        store.prepare_sourced_files(request, root(), vec![target()], None),
         Err(conflict)
     );
     assert_eq!(commit(manifest()), Err(conflict));
     let other = FileIdentity::new(42).expect("other root");
     assert_eq!(
-        store.prepare_sourced_files(request, other, targets(&group)),
+        store.prepare_sourced_files(request, other, targets(&group), None),
         Err(conflict)
     );
     assert_eq!(
@@ -91,8 +92,8 @@ fn ordered_comparison_stops_at_the_first_path_or_role_conflict() -> Result<()> {
     let path = directory.path().join("profile.db");
     let store = SqliteStore::open(&path, mode, FixedClock)?;
     let group = maximum();
-    let commit = |group| store.commit_files(request, plan.clone(), group);
-    let prepare = |group: &Manifest| store.prepare_files(request, root(), targets(group));
+    let commit = |group| store.commit_files(request, plan.clone(), group, None);
+    let prepare = |group: &Manifest| store.prepare_files(request, root(), targets(group), None);
     let receipt = commit(group.clone()).expect("accept");
     assert_eq!(prepare(&group), Ok(Admission::Replay(receipt)));
     fail_on_read(&store, 1)?;
@@ -115,7 +116,7 @@ fn matching_headers_still_require_exactly_the_declared_contiguous_positions() ->
     let path = directory.path().join("profile.db");
     let store = SqliteStore::open(&path, mode, FixedClock)?;
     let group = maximum();
-    let commit = || store.commit_files(request, plan.clone(), group.clone());
+    let commit = || store.commit_files(request, plan.clone(), group.clone(), None);
     let receipt = commit().expect("accept");
     for damaged in [
         "SELECT * FROM main.artifacts WHERE ordinal<>1",

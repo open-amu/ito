@@ -1,6 +1,7 @@
 //! Length-checked calls on a separate registry class from diagnostics.
 
 mod checkpoint;
+mod metainfo;
 mod pex;
 mod playback;
 mod statistics;
@@ -84,6 +85,7 @@ unsafe extern "C" {
 }
 
 pub(crate) struct Torrent(NonZeroU64);
+pub(crate) use metainfo::inspect_metainfo;
 pub(crate) use wait::DiskWait;
 
 impl Torrent {

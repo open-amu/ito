@@ -21,8 +21,15 @@ fn an_incomplete_or_silently_skipped_seal_rolls_back_the_entire_create() -> Resu
     let store = SqliteStore::open(&path, mode, FixedClock)?;
     let db = Connection::open(&path)?;
     let binding = owner(request, &plan);
-    let submit =
-        || store.commit_sourced_files(request, plan.clone(), manifest(), sources(binding, 1, 2));
+    let submit = || {
+        store.commit_sourced_files(
+            request,
+            plan.clone(),
+            manifest(),
+            sources(binding, 1, 2),
+            None,
+        )
+    };
     for target in ["network_sources WHEN NEW.ordinal=2", "network_source_sets"] {
         db.execute_batch(&format!(
             "CREATE TRIGGER skip_one BEFORE INSERT ON {target} BEGIN SELECT RAISE(IGNORE); END;"
@@ -104,7 +111,7 @@ fn neither_update_delete_append_nor_replace_can_change_accepted_sources() -> Res
     let store = SqliteStore::open(&path, mode, FixedClock)?;
     let binding = owner(request, &plan);
     store
-        .commit_sourced_files(request, plan, manifest(), sources(binding, 1, 2))
+        .commit_sourced_files(request, plan, manifest(), sources(binding, 1, 2), None)
         .expect("accepted");
     store.close()?;
     let db = Connection::open(path)?;
@@ -156,7 +163,7 @@ fn cold_reads_reject_damaged_positions_and_owners_without_asking_for_a_key() -> 
         let store = SqliteStore::open(&path, mode, FixedClock)?;
         let binding = owner(request, &plan);
         store
-            .commit_sourced_files(request, plan, manifest(), sources(binding, 1, 2))
+            .commit_sourced_files(request, plan, manifest(), sources(binding, 1, 2), None)
             .expect("accepted");
         let db = Connection::open(&path)?;
         let definition: String = db.query_row(
@@ -167,7 +174,7 @@ fn cold_reads_reject_damaged_positions_and_owners_without_asking_for_a_key() -> 
         db.execute_batch(&format!("DROP TRIGGER {trigger}; {sql}; {definition}"))?;
         drop(db);
         assert_eq!(
-            store.prepare_sourced_files(request, root(), vec![target()]),
+            store.prepare_sourced_files(request, root(), vec![target()], None),
             Err(StoreFailure::Corrupt),
             "{sql}"
         );

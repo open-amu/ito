@@ -39,6 +39,7 @@
 | `DriverNotBuilt` | 原来的下载后端不在 | 装回原后端，或证明它已退出。不会自动更换 |
 | `CheckpointMissing` | 没有当前选集的进度记录 | 让原写者再保存一次，否则停止自动恢复 |
 | `CheckpointRecheckRequired` | 还没有核对完 | 继续调用 `recheck` |
+| `MetainfoUnconfirmed` | 旧任务补上元信息后，选集有数据但没有分片通过复检 | 保持暂停，提示用户[核实内容](../design/crash-recovery.md#补上元信息) |
 | `IncompatibleCheckpoint` | 后端声明的格式前后不一致 | 保留占用，检查后端版本 |
 | `PayloadPinUnavailable` | 暂时打不开要写的文件 | 隔一会儿重试，不影响暂停和移除 |
 | `StopReportTooLarge`、`SelectionReportTooLarge` | 后端一次答复太大 | 缩小每页数量，查询原操作，不要重发 |
@@ -66,6 +67,7 @@
 | 项目 | 上限 |
 |---|---|
 | 种子文件 | 4 MiB |
+| 元信息读写 | 每个配置另有 4 MiB 的并发限额，暂时不足时返回 `Busy` |
 | 磁力链接 | 64 KiB、256 个参数 |
 | 种子里的文件 | 8,192 个，含填充 |
 | 一次选中的文件，或任务的附属文件 | 256 个 |

@@ -155,6 +155,13 @@ const SCHEMA: &[Migration] = &[
         after: Some(|db, _| exits::validate_creates(db)),
         validate: Some(exits::validate_creates),
     },
+    Migration {
+        schema_version: 14,
+        scripts: &[include_str!("../../../migrations/034_metainfo.sql")],
+        before: None,
+        after: Some(|db, _| crate::sources::metainfo::validate(db)),
+        validate: Some(crate::sources::metainfo::validate),
+    },
 ];
 
 pub(in crate::open) const CURRENT: i32 = SCHEMA[SCHEMA.len() - 1].schema_version;

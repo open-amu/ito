@@ -27,7 +27,8 @@ and exclusive custody of the whole file group. Details in
 ## Must not break
 
 - A checkpoint only suggests what to rehash. Only the new writer's own verification counts as possession.
-- With the same `DriverFormat`, recheck the saved pieces inside the choice. With a different one, recheck every piece of the choice.
+- Check the registered content on both restart paths. [Recheck planning](../../crates/ito-engine/src/checkpoint/recheck.rs)
+  follows the [candidate rules for supplied metainfo and format changes](../rules/behaviour.md#restart).
 - Before the recheck is sealed, resume and reselection are refused. Removal always works.
 - A restart keeps task ID, files, control version and long-term intent, and starts selection versions from 1.
 - `restart` returns the last source even across several deaths. A generation that never sealed adds nothing.
@@ -39,4 +40,5 @@ and exclusive custody of the whole file group. Details in
 ## Tests
 
 - [selection/checkpoint.rs](../../tests/contracts/selection/checkpoint.rs) and its folder, [libtorrent/checkpoint.rs](../../tests/contracts/libtorrent/checkpoint.rs)
+- [Legacy supply](../../tests/contracts/selection/checkpoint/metainfo.rs), [same layout with different content](../../tests/contracts/libtorrent/checkpoint/compatibility.rs)
 - Crash: [checkpoint.rs](../../tests/faults/checkpoint.rs), [offline.rs](../../tests/faults/offline.rs) with `gate`, `removal`, `continued`, `inheritance`, `creation`

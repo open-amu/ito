@@ -28,7 +28,7 @@ fn grant(
     let lease = WriteLease::acquire(root, group).expect("exclusive writer");
     let sent = plan.next().clone();
     host.store
-        .dispatch_files(host.history, plan, &lease)
+        .dispatch_files(host.history, plan, &lease, None)
         .expect("grant");
     (sent, attempt, lease.into_handle().1)
 }

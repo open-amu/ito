@@ -21,6 +21,8 @@ inventories with one-use tickets, and isolation of late or contradictory writers
 - A late binding of a removed or superseded attempt still gets a stop obligation.
 - Contradictory evidence freezes new deliveries. The first conflicting pair is immutable.
 - A missing driver returns `DriverNotBuilt`. It consumes no attempt and drops no claim.
+- Check the [registration](../../crates/ito-ports/src/files/store.rs) before opening files and
+  [again at commit](../../adapters/ito-sqlite/src/commit.rs) before granting a writer.
 - An unanswered create whose process died is retired only through
   [checkpoint-and-restart](checkpoint-and-restart.md) with an exit proof.
 

@@ -11,16 +11,12 @@ use ito_ports::{delivery::CreateDriver, files::Manifest};
 fn park(
     role: &str,
     db: &Database,
-    client: Client,
+    request: &str,
     initial: &Task,
     group: &Manifest,
 ) -> (peer::Peer, CreateAttempt) {
     let mut child = peer::Peer::start(role, &db.path().canonicalize().expect("database"));
-    let command = child.request(&format!(
-        "{} {}",
-        client.scope.authorization.get(),
-        client.window.serial
-    ));
+    let command = child.request(request);
     let number = db
         .reader()
         .query_row(
@@ -57,18 +53,21 @@ fn a_historical_native_writer_is_drained_after_host_death_without_releasing_the_
     ito_contracts::create_private_directory(&path).expect("dedicated root");
     let path = path.canonicalize().expect("physical root");
     let root = Root::register(&path, scope.profile).expect("root");
+    let (info, _) =
+        ito_libtorrent::sources::Metainfo::extract(&pieces::metadata()).expect("fixture metainfo");
     let task = host
         .files(&root)
-        .create(client.create(10, 20, 30), &targets())
+        .create_with_metainfo(client.create(10, 20, 30), &targets(), info.metainfo_bytes())
         .expect("claim")
         .task;
     let initial = host.snapshot(scope, task);
     let group = host.store.manifest(host.history, task).expect("claimed");
-    let driver = register(&host, &initial, &pieces::metadata(), 64);
+    let driver = register(&host, &initial, info.metainfo_bytes().bytes(), 64);
     root.close();
     host.close();
 
-    let (first, earlier) = park("boundary-engine", &db, client, &initial, &group);
+    let request = dispatch_request(client, &driver);
+    let (first, earlier) = park("boundary-engine", &db, &request, &initial, &group);
     first.crash();
     let host = db.reopen_after_kill();
     let lost = host.snapshot(scope, task);
@@ -85,7 +84,7 @@ fn a_historical_native_writer_is_drained_after_host_death_without_releasing_the_
     assert_eq!(ready.creation(), Creation::Ready);
     host.close();
 
-    let (mut second, later) = park("historical-engine", &db, client, &initial, &group);
+    let (mut second, later) = park("historical-engine", &db, &request, &initial, &group);
     assert!(later.number.get() > earlier.number.get());
     // Deliver the first request only. The second never reaches a writer.
     let pins = WriteHandle::attach(&path, scope.profile, &group).expect("physical group");

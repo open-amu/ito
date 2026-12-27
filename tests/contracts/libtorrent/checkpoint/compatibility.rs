@@ -220,3 +220,52 @@ fn a_foreign_empty_picker_rechecks_the_selected_boundary_and_skips_unrelated_pie
     );
     trial.driver.close().expect("close");
 }
+
+#[test]
+fn a_successor_with_the_same_layout_but_different_piece_hashes_gets_no_writer() {
+    let trial = Trial::new(pieces::metadata(), 64);
+    let choice = trial.choose(&[file(2)]);
+    trial.accept(2, choice.clone());
+    reselection::pause(&trial, 3);
+    let saved = seal(&trial, &choice, trial.driver.format().clone());
+    let before = trial.snapshot();
+    let totals = trial.db.totals();
+    let old = before.execution().session;
+    let session = ito_domain::Session {
+        epoch: InstanceEpoch::new(old.epoch.get() + 1).expect("successor"),
+        ..old
+    };
+    trial.driver.close().expect("retire original writer");
+    let changed = pieces::different_content();
+    let replacement: ito_libtorrent::Libtorrent<ito_fs::WriteHandle> = wait(|| {
+        match ito_libtorrent::Libtorrent::new(
+            session,
+            trial.host.history,
+            before.download(),
+            choice.manifest_id(),
+            changed.clone(),
+            64,
+        ) {
+            Ok(driver) => Some(driver),
+            Err(ito_libtorrent::DriverError::Pending) => None,
+            Err(error) => panic!("register successor: {error:?}"),
+        }
+    });
+    let task = before.execution().task;
+    assert_eq!(
+        trial
+            .host
+            .checkpoints(&replacement)
+            .restart(task, session, &trial.root),
+        Err(ito_runtime::WorkerError::Storage(
+            ito_ports::store::StoreFailure::Unauthorized
+        ))
+    );
+    assert_eq!(trial.host.snapshot(trial.client.scope, task), before);
+    assert_eq!(trial.db.totals(), totals);
+    assert_eq!(
+        trial.host.store.checkpoint(trial.host.history, &before),
+        Ok(Some(saved))
+    );
+    replacement.close().expect("unused registration");
+}

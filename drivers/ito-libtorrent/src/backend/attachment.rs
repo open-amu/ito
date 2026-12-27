@@ -2,7 +2,7 @@
 //! metainfo, and no payload route exists before a complete layout is known.
 
 use super::{
-    DriverError, Result, delivery,
+    DriverError, Result,
     transfer::{Live, Retirement},
 };
 use crate::disk::ManagedDisk;
@@ -48,7 +48,9 @@ impl<W: ManagedWrite> Attachment<W> {
             native, manifest, ..
         } = self
         {
-            let layout = delivery::layout(*manifest, native.inspect()?)?;
+            let current = native.inspect()?;
+            let layout = crate::sources::layout(*manifest, current.piece_length, &current.files)
+                .map_err(|_| DriverError::Invalid)?;
             let failed = Self::Failed(DriverError::Native);
             let Self::Discovery {
                 native,

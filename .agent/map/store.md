@@ -29,12 +29,15 @@ projections, events, receipts and witnesses.
 - Snapshots rebuild through legal transitions. Impossible facts are corruption.
 - Error text never contains SQL, paths or request values.
 
-The current version is the last entry of `SCHEMA`: 13, from migrations 032 and 033 on top of 11.
+The last entry of `SCHEMA` is version 14, [migration 034](../../adapters/ito-sqlite/migrations/034_metainfo.sql).
+[Metainfo](../../adapters/ito-sqlite/src/sources/metainfo.rs) validates the inventory on open and
+checks the envelope digest after returning the read connection. [Retain the identity on release](../decisions/metainfo-with-claim.md).
 Steps for a new one: [change-the-database-format](../playbooks/change-the-database-format.md).
 
 ## Tests
 
 - Unit tests next to each module, upgrades in `adapters/ito-sqlite/src/open/tests/upgrades/`
+- [Upgrade from v13](../../adapters/ito-sqlite/src/open/tests/upgrades/v13.rs), [metainfo transactions](../../adapters/ito-sqlite/src/commit/tests/sources/metainfo.rs)
 - Contracts and crashes across crates: most of `tests/contracts/` and `tests/faults/`
 - [Windows permissions, links and lock lifetime](../../tests/platform/windows/sqlite.rs)
 - [Upgrade and restore at the Windows path limit](../../adapters/ito-sqlite/src/open/tests/upgrades/windows.rs)

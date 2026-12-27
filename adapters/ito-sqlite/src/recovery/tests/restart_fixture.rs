@@ -61,6 +61,7 @@ fn prepare(db: &Connection) -> Result<()> {
         "../../control/tests/fixtures/pending_selection.sql"
     ))?;
     let task = current(db)?;
+    crate::sources::metainfo::insert(db, task.execution().task, None)?;
     let binding = task.writers().bindings().next().expect("writer");
     let key = task.selection().expect("pending").key();
     db.execute_batch(

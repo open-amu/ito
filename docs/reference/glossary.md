@@ -43,6 +43,8 @@
 | 租约 | `WriteLease`、`ReadLease` | 使用文件期间持有的凭证 |
 | 排空 | `Drain` | 等全部读写都结束 |
 | 分片 | piece | 种子内容切成的等大小块，各有校验值 |
+| 元信息 | `Metainfo`、`MetainfoBytes` | 种子里决定文件布局和分片校验的部分 |
+| 内容标识 | `ContentId` | 从原始内容字典算出的 v1、v2 校验值，混合种子包含两者 |
 | 清单 | `FileManifest` | 种子里有哪些文件、怎样切片 |
 | 选集 | `Selection` | 这次选中的文件 |
 | 检查点 | `Checkpoint` | 已核对进度的记录，供下次启动参考 |

@@ -70,32 +70,16 @@ pub struct TorrentLayout {
 
 impl TorrentLayout {
     pub(super) fn decode(raw: Snapshot, files: &[File]) -> Result<Self, NativeError> {
-        let length = raw.piece_length as usize;
         if raw.transferring != 0
             && (raw.checked != 1 || raw.paused != 0 || !matches!(raw.priorities, 2 | 3))
-            || raw.file_count == 0
-            || !(BLOCK..=MAX_PIECE).contains(&length)
-            || !length.is_multiple_of(BLOCK)
         {
             return Err(NativeError::Protocol);
         }
-        let slots = files
-            .get(..raw.file_count as usize)
-            .ok_or(NativeError::Protocol)?;
         Ok(Self {
             loss_epoch: raw.loss_epoch,
             payload_bytes: raw.payload_bytes,
             piece_length: raw.piece_length,
-            files: slots
-                .iter()
-                .map(|f| {
-                    Ok(TorrentFile {
-                        bytes: f.bytes,
-                        padding: flag(f.padding)?,
-                        enabled: flag(f.enabled)?,
-                    })
-                })
-                .collect::<Result<_, NativeError>>()?,
+            files: decode_files(raw.piece_length, raw.file_count, files)?,
             checked: flag(raw.checked)?,
             needs_recheck: flag(raw.needs_recheck)?,
             paused: flag(raw.paused)?,
@@ -116,4 +100,28 @@ impl TorrentLayout {
             },
         })
     }
+}
+
+// Registration and active inspection use identical slot and piece limits.
+pub(super) fn decode_files(
+    piece_length: u32,
+    file_count: u32,
+    files: &[File],
+) -> Result<Vec<TorrentFile>, NativeError> {
+    let length = piece_length as usize;
+    if file_count == 0 || !(BLOCK..=MAX_PIECE).contains(&length) || !length.is_multiple_of(BLOCK) {
+        return Err(NativeError::Protocol);
+    }
+    files
+        .get(..file_count as usize)
+        .ok_or(NativeError::Protocol)?
+        .iter()
+        .map(|file| {
+            Ok(TorrentFile {
+                bytes: file.bytes,
+                padding: flag(file.padding)?,
+                enabled: flag(file.enabled)?,
+            })
+        })
+        .collect()
 }

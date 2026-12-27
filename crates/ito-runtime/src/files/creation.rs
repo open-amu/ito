@@ -5,6 +5,7 @@ use ito_engine::{PlanError, plan_create};
 use ito_ports::{
     acceptance::{Admission, Assignment, Command, Create, Receipt, Request},
     files::{FileIdentity, FileRoot, FileStore, Manifest, Target},
+    sources::MetainfoBytes,
     store::{CommitPlan, StoreFailure},
 };
 
@@ -14,15 +15,43 @@ use crate::ServiceError;
 impl<S: FileStore, F: FileRoot> Files<'_, S, F> {
     /// Authenticate before preparing files. Ordered names and roles are
     /// replay inputs. Resolve unknown outcomes with the original request.
+    /// Records deliberate absence. For torrents use [Self::create_with_metainfo].
     pub fn create(&self, request: Request, targets: &[Target]) -> Result<Receipt, ServiceError> {
-        self.with_targets(request, targets, 0, |command, root| {
-            let admission = self.store.prepare_files(request, root, targets.to_vec())?;
+        self.admit(request, targets, None)
+    }
+
+    /// Accept a trusted routing-free envelope with this task. Reuse the
+    /// same request and content identity after an uncertain outcome.
+    pub fn create_with_metainfo(
+        &self,
+        request: Request,
+        targets: &[Target],
+        metainfo: &MetainfoBytes,
+    ) -> Result<Receipt, ServiceError> {
+        self.admit(request, targets, Some(metainfo))
+    }
+
+    fn admit(
+        &self,
+        request: Request,
+        targets: &[Target],
+        metainfo: Option<&MetainfoBytes>,
+    ) -> Result<Receipt, ServiceError> {
+        self.with_targets(request, targets, 0, metainfo, |command, root| {
+            let admission = self.store.prepare_files(
+                request,
+                root,
+                targets.to_vec(),
+                metainfo.map(MetainfoBytes::content_id),
+            )?;
             if let Admission::Replay(receipt) = admission {
                 return Ok(receipt);
             }
             let plan = self.plan(command, admission)?;
             let manifest = self.prepare_manifest(targets, root)?;
-            Ok(self.store.commit_files(request, plan, manifest)?)
+            Ok(self
+                .store
+                .commit_files(request, plan, manifest, metainfo.cloned())?)
         })
     }
 
@@ -31,6 +60,7 @@ impl<S: FileStore, F: FileRoot> Files<'_, S, F> {
         request: Request,
         targets: &[Target],
         extra: usize,
+        metainfo: Option<&MetainfoBytes>,
         accept: impl FnOnce(Create, FileIdentity) -> Result<Receipt, E>,
     ) -> Result<Receipt, E> {
         let Command::Create(command) = request.command else {
@@ -47,6 +77,9 @@ impl<S: FileStore, F: FileRoot> Files<'_, S, F> {
             entry.check()?;
         }
         let _permit = self.scheduler.request(&request, bytes)?;
+        let _metainfo = metainfo
+            .map(|value| self.scheduler.metainfo(value.bytes().len()))
+            .transpose()?;
         let _admission = self.scheduler.begin_admission()?;
         // A newer name policy can reject an already accepted group. Probe
         // read-only before preparation can reserve identities. A hit still

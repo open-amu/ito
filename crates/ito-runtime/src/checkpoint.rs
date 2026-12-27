@@ -135,6 +135,13 @@ impl<'a, S: CheckpointStore, R: DriverResolver<Driver: CheckpointDriver> + ?Size
         let Write::Checkpoint(saved) = plan.write() else {
             return Err(StoreFailure::InvalidPlan.into());
         };
+        if task.rechecking() {
+            let task_id = task.execution().task;
+            self.store
+                .metainfo_status(self.history, task_id)?
+                .check_recheck(saved)
+                .map_err(|_| WorkerError::MetainfoUnconfirmed(task_id))?;
+        }
         let saved = saved.as_ref().clone();
         self.store.save_checkpoint(self.history, plan)?;
         Ok(saved)

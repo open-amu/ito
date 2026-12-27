@@ -9,7 +9,10 @@ mod metainfo;
 use super::*;
 use ito_contracts::sources::Vault;
 use ito_libtorrent::sources::{Magnet, Metainfo};
-use ito_ports::sources::{SourceError, SourceKind, SourceStore};
+use ito_ports::{
+    files::ManagedDriver,
+    sources::{SourceError, SourceKind, SourceStore},
+};
 
 const TRACKER: &str = "https://a.invalid/opaque-key/announce?sig=p%2Fv";
 const SECOND: &str = "udp://b.invalid:1234/announce";
@@ -58,8 +61,11 @@ fn sealed_sources_survive_dispatch_while_original_v1_v2_and_hybrid_pieces_verify
         let (info, list) = Metainfo::extract(&raw).expect("extract");
         assert!(!info.is_private());
         assert!(!format!("{list:?}").contains("opaque-key"));
-        let bytes = info.into_bytes();
-        assert_eq!(bytes, clean);
+        let content_id = info.metainfo_bytes().content_id();
+        let expected_layout = info
+            .layout(ManifestId::new(71).expect("layout"))
+            .expect("no slot needed");
+        assert_eq!(info.metainfo_bytes().bytes(), clean);
         assert_eq!(
             list.entries()
                 .iter()
@@ -81,7 +87,12 @@ fn sealed_sources_survive_dispatch_while_original_v1_v2_and_hybrid_pieces_verify
         let receipt = host
             .files(&root)
             .sources(&vault)
-            .create(client.create(1, 2, 3), &targets(), &list)
+            .create_with_metainfo(
+                client.create(1, 2, 3),
+                &targets(),
+                &list,
+                info.metainfo_bytes(),
+            )
             .expect("atomic admission");
         let task = host.snapshot(client.scope, receipt.task);
         assert!(matches!(
@@ -95,8 +106,10 @@ fn sealed_sources_survive_dispatch_while_original_v1_v2_and_hybrid_pieces_verify
             ),
             Err(DriverError::Invalid)
         ));
-        let driver = register(&host, &task, &bytes, 64);
+        let driver = register(&host, &task, &info.into_bytes(), 64);
+        assert_eq!(driver.content_id(), Some(content_id));
         let (binding, manifest) = dispatch(&host, &driver, &root, client, receipt.task);
+        assert_eq!(manifest, expected_layout);
         let t = Trial {
             driver,
             binding,

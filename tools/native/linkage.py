@@ -182,14 +182,14 @@ def check_linkage(platform: str, libraries: str, symbols: str,
         methods.update({"open_loopback", "open_swarm", "swarm", "set_upload",
                         "load_magnet", "start",
                         "capture", "restart_piece", "restart_ready"} if managed_peer
-                       else {"open", "load", "piece", "post_stats",
+                       else {"open", "load", "inspect_metainfo", "piece", "post_stats",
                              "configure_transport", "inspect_transport", "open_trackers",
                              "tracker_route", "inspect_route", "tracker_identity", "connect_peers"})
         api = {prefix + "ito_lt_torrent_" + method for method in methods}
     if offline_benchmark:
         # Control and reselection supply their own metainfo and payload.
         # Release linking drops the unused swarm constructor and transfer entry.
-        methods = ("open", "load", "piece", "select", "pause", "paused", "inspect",
+        methods = ("open", "load", "inspect_metainfo", "piece", "select", "pause", "paused", "inspect",
                    "poll", "complete", "reset", "recheck", "close")
         api = {prefix + "ito_lt_torrent_" + method for method in methods}
     if benchmark:
