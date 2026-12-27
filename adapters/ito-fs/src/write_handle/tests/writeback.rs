@@ -1,7 +1,7 @@
 //! Exercise the real pin, audit and retirement paths with a controlled
 //! result on the worker thread. The owner still calls the real sync.
 
-use std::{io, sync::mpsc::sync_channel};
+use std::{io, os::windows::fs::FileExt, sync::mpsc::sync_channel};
 
 use ito_ports::{
     files::{FileId, FileKind, FileRoot, PayloadRoot, Target},
@@ -25,6 +25,44 @@ fn edge(name: &str) -> Target {
         path: name.into(),
         kind: FileKind::Boundary,
     }
+}
+
+#[test]
+fn a_writeback_handle_can_flush_but_cannot_read_payload_or_boundary_data() {
+    let (temp, root) = registered();
+    let group = root.prepare(&[edge("edge")]).expect("base");
+    let id = FileId::new(3).expect("id");
+    let files = root.prepare_payloads(&group, &[id]).expect("files");
+    let mut writer = root.write_handle(&group).expect("writer");
+    let pins = root.pin_payloads(&group, &files).expect("selection");
+    writer.install_payloads(pins).expect("install");
+    let (report, calls) = sync_channel(2);
+    writer.writeback = Writeback::with_flush(move |file| {
+        file.sync_all()?;
+        let read = file.seek_read(&mut [0], 0).map_err(|error| error.kind());
+        report.send(read).expect("report access");
+        Ok(())
+    });
+
+    let data = vec![7; BATCH];
+    writer.write_payload_at(id, 0, &data).expect("payload");
+    writer.write_boundary_at(0, 0, &data).expect("boundary");
+    writer.flush().expect("owner sync and audit");
+    let mut bytes = [0; 1];
+    writer
+        .read_payload_at(id, 0, &mut bytes)
+        .expect("read payload");
+    assert_eq!(bytes, [7]);
+    bytes.fill(0);
+    writer
+        .read_boundary_at(0, 0, &mut bytes)
+        .expect("read boundary");
+    assert_eq!(bytes, [7]);
+    writer.close().expect("release pins");
+    let reads: Vec<_> = calls.try_iter().collect();
+    assert_eq!(reads, [Err(io::ErrorKind::PermissionDenied); 2]);
+    root.close();
+    temp.close().expect("release pins");
 }
 
 #[test]

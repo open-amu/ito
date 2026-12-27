@@ -123,6 +123,7 @@ pub(crate) fn open_file(parent: &File, name: &str, mode: OpenMode) -> Result<Fil
         OpenMode::Audit => Kind::Audit,
         OpenMode::Append => Kind::Append,
         OpenMode::Positioned => Kind::Positioned,
+        OpenMode::Writeback => Kind::Writeback,
     };
     checked_file(parent, name, kind)
 }

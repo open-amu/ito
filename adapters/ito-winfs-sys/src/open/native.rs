@@ -79,6 +79,11 @@ pub(super) fn open(parent: Option<&File>, name: &mut [u16], request: Request) ->
             (read | FILE_APPEND_DATA, FILE_NON_DIRECTORY_FILE, FILE_OPEN)
         }
         Request::Child(Kind::Positioned) => (write, FILE_NON_DIRECTORY_FILE, FILE_OPEN),
+        Request::Child(Kind::Writeback) => (
+            control | FILE_WRITE_DATA,
+            FILE_NON_DIRECTORY_FILE,
+            FILE_OPEN,
+        ),
         Request::Child(Kind::CreateFile) | Request::CreateStream => {
             (write, FILE_NON_DIRECTORY_FILE, FILE_CREATE)
         }
@@ -122,7 +127,12 @@ pub(super) fn open(parent: Option<&File>, name: &mut [u16], request: Request) ->
     match request {
         Request::Child(Kind::CreateDirectory | Kind::CreateFile) => with_private_descriptor(issue),
         Request::Child(
-            Kind::Directory | Kind::Read | Kind::Audit | Kind::Append | Kind::Positioned,
+            Kind::Directory
+            | Kind::Read
+            | Kind::Audit
+            | Kind::Append
+            | Kind::Positioned
+            | Kind::Writeback,
         )
         | Request::Probe
         | Request::FlushDirectory

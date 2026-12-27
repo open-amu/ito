@@ -37,6 +37,8 @@ pub enum Kind {
     Append,
     /// Read and write an existing file at explicit offsets.
     Positioned,
+    /// Flush an existing pinned file with write access but no data read access.
+    Writeback,
     /// Exclusively create a private directory.
     CreateDirectory,
     /// Exclusively create a private readable and writable file.
@@ -56,7 +58,12 @@ pub fn child(parent: &File, name: &OsStr, kind: Kind) -> io::Result<File> {
             require_directory(&file)?;
             cloud::check_local(&file)?;
         }
-        Kind::Read | Kind::Audit | Kind::Append | Kind::Positioned | Kind::CreateFile => {
+        Kind::Read
+        | Kind::Audit
+        | Kind::Append
+        | Kind::Positioned
+        | Kind::Writeback
+        | Kind::CreateFile => {
             if attributes(&file)? & FILE_ATTRIBUTE_DIRECTORY != 0 {
                 return Err(io::ErrorKind::PermissionDenied.into());
             }
