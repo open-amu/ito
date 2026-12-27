@@ -69,11 +69,15 @@ impl<S: CheckpointStore, R: DriverResolver<Driver: CheckpointDriver> + ?Sized>
         }
         if self.cursor.is_none() {
             let (permit, selection) = self.selection(&task, binding, true)?;
-            let original = self.store.candidates(self.history, &task)?;
             let driver = resolve(self.drivers, owner.session)?;
             let format = driver.format().clone();
-            let status = self.store.metainfo_status(self.history, owner.task)?;
-            let candidates = plan_recheck(&original, &selection, &format, status)?;
+            let candidates = if task.needs_full_recheck() {
+                ito_engine::checkpoint::plan_full_recheck(&selection)?
+            } else {
+                let status = self.store.metainfo_status(self.history, owner.task)?;
+                let original = self.store.candidates(self.history, &task)?;
+                plan_recheck(&original, &selection, &format, status)?
+            };
             let offset = {
                 let _turn = permit.driver_turn(owner.session.instance)?;
                 usize::try_from(driver.restart_cursor(self.history, binding, &selection)?)

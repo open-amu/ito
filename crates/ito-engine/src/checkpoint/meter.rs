@@ -2,7 +2,7 @@
 //! preceding sample must also prove the original writer had drained.
 
 use crate::PlanError;
-use ito_domain::{Binding, DomainError, SharingSample, SharingStats};
+use ito_domain::{Binding, DomainError, SharingGaps, SharingSample, SharingStats, Task};
 use ito_ports::checkpoint::{Capture, MeterBaseline};
 
 /// Observe only downloads. Use the original binding and its closing
@@ -34,8 +34,46 @@ pub fn sample_capture(
     previous: Option<&MeterBaseline>,
 ) -> Result<SharingStats, PlanError> {
     let stats = baseline(binding, previous)?;
+    observe(&stats, capture, monotonic_ms)
+}
+
+/// Use the current task and the store's verified meter lineage. Pass None
+/// only when the store proves no earlier seal exists. A retired writer may
+/// have died before its first sample. Keep all three historical gaps while
+/// counting new, witnessed deltas. Discard the reading on a task conflict.
+pub fn sample_task_capture(
+    task: &Task,
+    binding: Binding,
+    capture: &Capture,
+    monotonic_ms: u64,
+    previous: Option<&MeterBaseline>,
+) -> Result<SharingStats, PlanError> {
+    let key = task
+        .confirmed_selection()
+        .ok_or(DomainError::UnconfirmedSelection)?;
+    task.check_capture(binding, key, task.rechecking())?;
+    if previous.is_none() && task.checkpoint_serial().is_some() {
+        return Err(DomainError::InvalidSharingHistory.into());
+    }
+    if previous.is_some() || !task.needs_full_recheck() {
+        return sample_capture(binding, capture, monotonic_ms, previous);
+    }
+    let gaps = SharingGaps {
+        download: true,
+        upload: true,
+        active: true,
+    };
+    let stats = SharingStats::rebuild(initial(binding), 0, 0, 0, gaps)?;
+    observe(&stats, capture, monotonic_ms)
+}
+
+fn observe(
+    stats: &SharingStats,
+    capture: &Capture,
+    monotonic_ms: u64,
+) -> Result<SharingStats, PlanError> {
     let sample = SharingSample {
-        binding,
+        binding: stats.last_sample().binding,
         monotonic_ms,
         downloaded_bytes: capture.downloaded_bytes,
         uploaded_bytes: capture.uploaded_bytes,
@@ -43,13 +81,17 @@ pub fn sample_capture(
     Ok(stats.observe_meter(sample, capture.active_ms)?)
 }
 
-fn baseline(binding: Binding, previous: Option<&MeterBaseline>) -> Result<SharingStats, PlanError> {
-    let baseline = SharingSample {
+fn initial(binding: Binding) -> SharingSample {
+    SharingSample {
         binding,
         monotonic_ms: 0,
         downloaded_bytes: 0,
         uploaded_bytes: 0,
-    };
+    }
+}
+
+fn baseline(binding: Binding, previous: Option<&MeterBaseline>) -> Result<SharingStats, PlanError> {
+    let baseline = initial(binding);
     Ok(match previous {
         Some(prior) if prior.stats().last_sample().binding == binding => prior.stats().clone(),
         Some(MeterBaseline::Drained(prior)) => prior.restart(baseline)?,

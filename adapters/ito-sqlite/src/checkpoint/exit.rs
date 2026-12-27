@@ -14,7 +14,7 @@ use ito_ports::{
 };
 use rusqlite::{Connection, params};
 
-fn check(
+pub(super) fn check(
     db: &Connection,
     history: History,
     task: &Task,

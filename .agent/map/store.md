@@ -30,7 +30,10 @@ projections, events, receipts and witnesses.
 - Error text never contains SQL, paths or request values.
 
 The last entry of `SCHEMA` is version 14. It combines [metainfo](../../adapters/ito-sqlite/migrations/034_metainfo.sql)
-and [layouts before dispatch](../../adapters/ito-sqlite/migrations/035_preselection.sql).
+and [layouts before dispatch](../../adapters/ito-sqlite/migrations/035_preselection.sql)
+with [writer retirement](../../adapters/ito-sqlite/migrations/036_retirement.sql).
+[Retirement validation](../../adapters/ito-sqlite/src/open/schema/catalog/retirement.rs)
+checks ownership, revision, retained events and exact selection membership after reopen.
 [Metainfo](../../adapters/ito-sqlite/src/sources/metainfo.rs) validates the inventory on open and
 checks the envelope digest after returning the read connection. [Retain the identity on release](../decisions/metainfo-with-claim.md).
 Steps for a new one: [change-the-database-format](../playbooks/change-the-database-format.md).

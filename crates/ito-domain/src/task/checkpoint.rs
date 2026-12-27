@@ -3,6 +3,7 @@
 
 mod rebuild;
 mod restart;
+mod retirement;
 
 use super::{Creation, Desired, SelectionStatus, Task};
 use crate::{
@@ -15,6 +16,7 @@ use crate::{
 pub(super) enum State {
     Empty,
     Inherited(ExecutionId),
+    Retired,
     Sealed(CheckpointSerial),
 }
 
@@ -22,7 +24,7 @@ impl Task {
     /// Last committed checkpoint in this execution. It is never a read grant.
     pub fn checkpoint_serial(&self) -> Option<CheckpointSerial> {
         match self.checkpoint {
-            State::Empty | State::Inherited(_) => None,
+            State::Empty | State::Retired | State::Inherited(_) => None,
             State::Sealed(serial) => Some(serial),
         }
     }
@@ -30,7 +32,7 @@ impl Task {
     /// The replacement writer cannot resume until its first selection has
     /// been rehashed. A rejected choice leaves the user free to change it.
     pub fn rechecking(&self) -> bool {
-        matches!(self.checkpoint, State::Inherited(_))
+        matches!(self.checkpoint, State::Retired | State::Inherited(_))
             && self
                 .selection()
                 .is_some_and(|s| s.key().selection_version == SelectionVersion::INITIAL)
@@ -40,7 +42,7 @@ impl Task {
     // A refused inherited choice unlocks reselection. Until a new choice
     // exists, Run still cannot lift the replacement's physical pause.
     pub(super) fn restart_requires_pause(&self) -> bool {
-        matches!(self.checkpoint, State::Inherited(_))
+        matches!(self.checkpoint, State::Retired | State::Inherited(_))
             && (self.selection().is_none() || self.rechecking())
     }
 

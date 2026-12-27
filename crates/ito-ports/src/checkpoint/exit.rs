@@ -1,7 +1,7 @@
 //! A replacement registration can speak only for itself. The host must
 //! independently fence the old process before obtaining an exit proof.
 
-use super::CheckpointDriver;
+use super::DriverSession;
 use crate::{
     recovery::RecoverySurvey,
     session::DriverResolver,
@@ -11,7 +11,7 @@ use ito_domain::{Binding, CreateAttempt, Creation, Download, ManifestId, Revisio
 
 /// An exclusively reserved replacement. The host must keep it unused
 /// throughout survey, custody checks and commit.
-pub trait SessionRegistration: CheckpointDriver {
+pub trait SessionRegistration: DriverSession {
     /// Check only the successor's registration. This cannot attest the
     /// predecessor's death or grant any file or network rights.
     fn registered_for(

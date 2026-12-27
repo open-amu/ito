@@ -52,6 +52,16 @@ fn check_owner(
     }
     if task.latest_selection().is_none() {
         crate::sources::check_layout(db, task.execution().task, input.choice().manifest())?;
+        if task.needs_full_recheck() && db.prepare_cached(
+            "SELECT 1 FROM retirements r JOIN content_layouts l ON l.execution_id=r.layout_execution
+             WHERE r.execution_id=?1 AND (l.manifest_id!=?2 OR l.layout!=?3)",
+        )?.exists(rusqlite::params![
+            task.execution().id.get(),
+            input.choice().manifest_id().get(),
+            encode_layout(input.choice().manifest())
+        ])? {
+            return Err(StoreError::StalePlan);
+        }
     }
     // The first rejection can leave no effective priorities. The original
     // layout remains authoritative, but those files can be requested again.

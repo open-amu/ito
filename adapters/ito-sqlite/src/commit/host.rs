@@ -168,3 +168,8 @@ pub(crate) fn sharing(db: &Connection, plan: &CommitPlan) -> Result<()> {
 pub(crate) fn restart(db: &Connection, plan: &CommitPlan) -> Result<()> {
     CheckedWrite::new(plan, WriteAuthority::Restart)?.record(db)
 }
+
+/// The caller matched the closure evidence and still holds the drain lease.
+pub(crate) fn retire(db: &Connection, plan: &CommitPlan) -> Result<()> {
+    CheckedWrite::new(plan, WriteAuthority::Retirement)?.record(db)
+}

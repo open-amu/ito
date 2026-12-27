@@ -3,7 +3,7 @@
 
 use super::{
     Binding, CheckpointDriver, CheckpointStore, Checkpoints, DriverResolver, Selection,
-    StoreFailure, Task, WorkerError, sample_capture,
+    StoreFailure, Task, WorkerError, sample_task_capture,
 };
 use crate::routing::resolve;
 use ito_domain::{Completion, SharingGoal};
@@ -57,7 +57,13 @@ impl<S: CheckpointStore, R: DriverResolver<Driver: CheckpointDriver> + ?Sized>
     ) -> Result<SharingAssessment, WorkerError> {
         self.observe(binding, |task, choice, actual| {
             let baseline = self.store.baseline(self.history, task)?;
-            let stats = sample_capture(binding, actual, self.sample_tick()?, baseline.as_ref())?;
+            let stats = sample_task_capture(
+                task,
+                binding,
+                actual,
+                self.sample_tick()?,
+                baseline.as_ref(),
+            )?;
             Ok(assess(task, binding, choice, actual, stats, goal)?)
         })
     }

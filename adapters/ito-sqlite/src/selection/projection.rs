@@ -23,6 +23,17 @@ pub(crate) fn rebuild(
     resumes: u64,
 ) -> Result<Task> {
     let owner = task.execution();
+    // Only a restart or a retirement with an effective source supplies
+    // an initial head without advancing the user's control version.
+    let inherited = task.latest_selection();
+    let bound = matches!(
+        task.creation(),
+        ito_domain::Creation::Bound(..)
+            | ito_domain::Creation::Quarantined {
+                recorded: ito_domain::CreateOutcome::Bound(_),
+                ..
+            }
+    );
     let choices = task
         .control_version()
         .get()
@@ -52,16 +63,8 @@ pub(crate) fn rebuild(
         .optional()?;
     let Some((manifest, writer, latest, pending, confirmed, confirmations, rejections)) = row
     else {
-        let inherited = owner.generation != ito_domain::Generation::FIRST
-            && matches!(
-                task.creation(),
-                ito_domain::Creation::Bound(..)
-                    | ito_domain::Creation::Quarantined {
-                        recorded: ito_domain::CreateOutcome::Bound(_),
-                        ..
-                    }
-            );
-        return if choices == 0 && !inherited {
+        let missing = inherited.is_some() && (task.needs_full_recheck() || bound);
+        return if choices == 0 && !missing {
             Ok(task)
         } else {
             Err(StoreError::Corrupt)
@@ -74,8 +77,7 @@ pub(crate) fn rebuild(
         .checked_add(u64::from(preselected && task.last_attempt().is_some()))
         .ok_or(StoreError::Corrupt)?;
     let Some(writer) = writer else {
-        if !preselected
-            || choices != 1
+        if bound
             || latest != 1
             || pending != Some(1)
             || confirmed.is_some()
@@ -84,15 +86,22 @@ pub(crate) fn rebuild(
         {
             return Err(StoreError::Corrupt);
         }
+        let key = SelectionKey {
+            manifest_id: ManifestId::new(manifest).ok_or(StoreError::Corrupt)?,
+            selection_version: SelectionVersion::INITIAL,
+        };
+        if task.needs_full_recheck() && inherited == Some(key) && !preselected && choices == 0 {
+            return Ok(task);
+        }
+        if !preselected || choices != 1 {
+            return Err(StoreError::Corrupt);
+        }
         return task
-            .rebuild_preselection(SelectionKey {
-                manifest_id: ManifestId::new(manifest).ok_or(StoreError::Corrupt)?,
-                selection_version: SelectionVersion::INITIAL,
-            })
+            .rebuild_preselection(key)
             .map_err(|_| StoreError::Corrupt);
     };
     let binding_id = BindingId::new(writer).ok_or(StoreError::Corrupt)?;
-    if Some(latest) != choices.checked_add(u64::from(owner.generation.get() > 1))
+    if Some(latest) != choices.checked_add(u64::from(inherited.is_some()))
         || !task
             .writers()
             .bindings()

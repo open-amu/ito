@@ -10,6 +10,10 @@
 Use `ManagedShutdown` when the profile has file writers. Use `Shutdown` alone only without them,
 or with proofs from an outside coordinator.
 
+[Closing](../../crates/ito-runtime/src/shutdown/closing.rs) binds the last flush and
+driver statement to the same writer. [Single-writer retirement](checkpoint-and-restart.md#retire-one-writer)
+uses that same sequence while leaving profile admission open.
+
 ## Owns
 
 Sealing admission, pausing and flushing each writer, taking every drain lease, and the clean

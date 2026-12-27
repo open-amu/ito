@@ -4,11 +4,13 @@
 mod exit;
 mod format;
 mod meter;
+mod retirement;
 mod settlement;
 mod store;
 pub use exit::{ExitTarget, SessionExit, SessionRegistration};
 pub use format::DriverFormat;
 pub use meter::MeterBaseline;
+pub use retirement::{RetirementProof, RetirementStore};
 pub use settlement::SessionExitStore;
 pub use store::{CheckpointStore, GroupSize};
 

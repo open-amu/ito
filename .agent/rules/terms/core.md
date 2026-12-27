@@ -13,6 +13,8 @@ See [naming.md](../naming.md) for the rules. "Not" lists what must not be confus
 | 尝试 | `Attempt`, `CreateAttempt` | One delivery of a create action. Numbers only grow | |
 | 派发 | `dispatch` | Commit the right to send, then call create once | |
 | 写者 | `Binding`, `BindingId` | One verified writer lifetime | A native ID is not a writer identity |
+| 退役、退役证明 | `retire`, `Retire`, `RetirementProof` | End one execution after verified shutdown or independent exit. Carry the entire claim to an unsent successor | Never implies release or a create grant |
+| 写者退役 | `RetirementStore`, `Retirements` | Atomic retirement under exclusive custody and the worker collecting its proof | Retirement does not confirm a pending choice |
 | 写者集合 | `Writers` | Latest delivery, current, quarantined and historical writers, pause observations and post-restore verification of one execution | An empty set does not prove there is no writer |
 | 占用 | `Claim` | Exclusive reservation of one output | |
 | 意图 | `intent`, `Desired` | What the user wants: running, paused or removed | |
@@ -26,6 +28,7 @@ See [naming.md](../naming.md) for the rules. "Not" lists what must not be confus
 | 封存清单、子写者、槽位 | `Outcome::Stopping`, `Child`, `slot` | Children sealed by a stop, numbered from zero in lifetime order. Set, total and slots never change | Progress does not change identity |
 | 停止分页请求 | `StopPageRequest` | First slot and page size of one stop or lookup | The page budget does not limit the sealed total |
 | 清点、清点凭据 | `inventory`, `claim_inventory`, `InventoryTicket` | Read-only lookup of one create attempt under a ticket | The claim order is `serial`. "Lease" is for files |
+| 会话登记 | `SessionRegistration`, `Reserved` | Exclusive custody of an unused successor identity for the exact history, download and manifest | Attests neither the predecessor’s exit nor the ability to start a writer |
 | 会话退出证明 | `SessionExit` | An independent survey confirms that the original session exited and covers every writer. Bound to the store history, one original writer or the exact unanswered attempt, and a higher epoch of the same instance. Custody and claim are rechecked at commit | |
 | 进程寿命锁 | `ProcessLock`, `after_execution_exit` | An in-process backend's host holds a separate lock across store closure. Only executions covered by the same lock file since its creation can qualify for an exit survey | `ProfileLock` guards the open database only |
 | 退出对象 | `ExitTarget` | What the exit covers: a confirmed binding or an unrecorded create attempt | An exit does not prove that the create had no effect |

@@ -39,3 +39,10 @@ Code: [checkpoint/exit.rs](../../crates/ito-ports/src/checkpoint/exit.rs),
 [checkpoint/settlement.rs](../../crates/ito-ports/src/checkpoint/settlement.rs),
 [adapters exit.rs](../../adapters/ito-sqlite/src/checkpoint/exit.rs). Merged as `2b0dd8f` and `ffec0d0`.
 Tests: [offline.rs](../../tests/faults/offline.rs).
+
+**Retiring one writer.** When there is no usable checkpoint, a missing reply cannot justify
+a new create. [Retirements](../../crates/ito-runtime/src/checkpoint/retirement.rs) first proves
+either an orderly close or the three conditions above. Under the drain lease a single transaction
+moves the whole claim to an unsent successor. This frees a session without freeing any file.
+Dispatch still requires its own grant, readback and a scan of the entire inherited choice.
+A removed task follows the stop and release path instead.

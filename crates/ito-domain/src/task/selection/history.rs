@@ -93,7 +93,8 @@ impl Task {
     /// command already advanced both versions. No readback is possible.
     pub fn rebuild_preselection(mut self, key: SelectionKey) -> Result<Self, DomainError> {
         if self.selection.is_some()
-            || self.execution().generation != crate::Generation::FIRST
+            || (self.execution().generation != crate::Generation::FIRST
+                && !self.needs_full_recheck())
             || self.control_version == crate::ControlVersion::INITIAL
             || key.selection_version != SelectionVersion::INITIAL
             || matches!(

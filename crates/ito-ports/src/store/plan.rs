@@ -101,6 +101,7 @@ impl CommitPlan {
             | Write::Checkpoint(_)
             | Write::Sharing(..)
             | Write::Restart(..)
+            | Write::Retire(_)
             | Write::RestoreHold
             | Write::RestoreVerified
             | Write::Select(..)
@@ -148,6 +149,7 @@ impl CommitPlan {
             | Write::Checkpoint(_)
             | Write::Sharing(..)
             | Write::Restart(..)
+            | Write::Retire(_)
             | Write::RestoreHold
             | Write::RestoreVerified
             | Write::Select(..)

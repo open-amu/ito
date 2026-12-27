@@ -6,6 +6,12 @@ use crate::checkpoint::{Checkpoint, ExitTarget, SessionExit};
 use ito_domain::{CreateAttempt, DomainError, Task};
 
 impl CommitPlan {
+    /// Hand the whole claim to an unsent successor. This plan alone
+    /// proves neither backend closure nor exclusive file custody.
+    pub fn retire(task: &Task, next: ito_domain::Execution) -> Result<Self, DomainError> {
+        Ok(Self::update(task, task.retire(next)?, Write::Retire(next)))
+    }
+
     /// Seal the exact frozen candidate set in this task revision.
     pub fn checkpoint(task: &Task, checkpoint: Checkpoint) -> Result<Self, DomainError> {
         let next = task.checkpoint(

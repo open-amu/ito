@@ -1,39 +1,36 @@
-//! Closure can be retried after a lost response. Never lose a successful
-//! fence or treat an independent lock failure as a reason to write again.
+//! A profile shutdown retains every exclusive drain through its final
+//! watermark, even while another writer is still waiting to close.
 
 use super::{
     Binding, CheckpointStore, Checkpoints, DriverResolver, FileRoot, History, Instant,
-    ShutdownDriver, ShutdownProof, StoreFailure, WorkerError, resolve,
+    ShutdownDriver, ShutdownProof, StoreFailure, WorkerError,
 };
-use ito_domain::{CheckpointSerial, Creation, Desired, Revision, SelectionStatus, Task};
-use ito_ports::{files::DrainLease, shutdown::StoppedWriter, store::Claim};
+use crate::shutdown::closing::{Closing, Stamp};
+use ito_domain::Task;
+use ito_ports::{files::DrainLease, shutdown::StoppedWriter};
 
-#[derive(Clone, Copy)]
-struct Stamp {
-    revision: Revision,
-    serial: Option<CheckpointSerial>,
-}
-
-enum State<F: FileRoot> {
-    Live,
-    Paused,
-    Flushed(Stamp),
-    Closed(Stamp, StoppedWriter),
+enum Custody<F: FileRoot> {
+    Closing(Closing),
     Exclusive(Stamp, StoppedWriter, DrainLease<F>),
 }
 
 pub(super) struct Writer<'a, F: FileRoot> {
     pub(super) root: &'a F,
-    pub(super) binding: Binding,
-    state: State<F>,
+    custody: Custody<F>,
 }
 
 impl<'a, F: FileRoot> Writer<'a, F> {
     pub(super) fn new(binding: Binding, root: &'a F) -> Self {
         Self {
-            binding,
             root,
-            state: State::Live,
+            custody: Custody::Closing(Closing::new(binding)),
+        }
+    }
+
+    pub(super) fn binding(&self) -> Binding {
+        match &self.custody {
+            Custody::Closing(writer) => writer.binding(),
+            Custody::Exclusive(_, stopped, _) => stopped.binding,
         }
     }
 
@@ -42,39 +39,10 @@ impl<'a, F: FileRoot> Writer<'a, F> {
         store: &impl CheckpointStore,
         history: History,
     ) -> Result<Task, WorkerError> {
-        let view = store.control_snapshot(history, self.binding)?;
-        if view.recovery_required {
-            return Err(WorkerError::RecoveryRequired);
-        }
-        let task = view.task;
-        if view.retired
-            || task.execution() != self.binding.attempt.execution
-            || task.creation() != Creation::Bound(self.binding.attempt.number, self.binding.id)
-            || task.desired() == Desired::Removed
-            || task.is_frozen()
-            || view.claim != Claim::held_by(&task)
-        {
-            return Err(StoreFailure::StalePlan.into());
-        }
-        if task.rechecking() {
-            return Err(WorkerError::CheckpointRecheckRequired(self.binding));
-        }
-        if view.pending.is_some()
-            || matches!(task.selection(), Some(SelectionStatus::Pending(_)))
-            || (task.desired() == Desired::Paused
-                && task.writers().binding_paused(self.binding) != Some(true))
-        {
-            // Only preflight can still let a host finish user controls.
-            // A newly pending command after sealing invalidates this plan.
-            return Err(match self.state {
-                State::Live => StoreFailure::Busy,
-                State::Paused | State::Flushed(_) | State::Closed(..) | State::Exclusive(..) => {
-                    StoreFailure::StalePlan
-                }
-            }
-            .into());
-        }
-        Ok(task)
+        let Custody::Closing(writer) = &self.custody else {
+            return Err(StoreFailure::InvalidPlan.into());
+        };
+        writer.snapshot(store, history)
     }
 
     pub(super) fn pause<R: DriverResolver<Driver: ShutdownDriver> + ?Sized>(
@@ -82,14 +50,10 @@ impl<'a, F: FileRoot> Writer<'a, F> {
         drivers: &R,
         history: History,
     ) -> Result<bool, WorkerError> {
-        if matches!(self.state, State::Live) {
-            let driver = resolve(drivers, self.binding.attempt.execution.session)?;
-            if !driver.pause_for_shutdown(history, self.binding)? {
-                return Ok(false);
-            }
-            self.state = State::Paused;
+        match &mut self.custody {
+            Custody::Closing(writer) => writer.pause(drivers, history),
+            Custody::Exclusive(..) => Ok(true),
         }
-        Ok(true)
     }
 
     pub(super) fn retire<S: CheckpointStore, R: DriverResolver<Driver: ShutdownDriver> + ?Sized>(
@@ -100,53 +64,25 @@ impl<'a, F: FileRoot> Writer<'a, F> {
         worker: &Checkpoints<'_, S, R>,
         deadline: Instant,
     ) -> Result<bool, WorkerError> {
-        if matches!(self.state, State::Paused) {
-            let task = self.snapshot(store, history)?;
-            let stamp = if task.confirmed_selection().is_some() {
-                let saved = worker.final_capture(self.binding)?;
-                let next = self.snapshot(store, history)?;
-                if next.checkpoint_serial() != Some(saved.serial())
-                    || next.confirmed_selection() != Some(saved.selection().key())
-                    || task.control_version() != next.control_version()
-                {
-                    return Err(StoreFailure::StalePlan.into());
-                }
-                Stamp {
-                    revision: next.revision(),
-                    serial: Some(saved.serial()),
-                }
-            } else {
-                Stamp {
-                    revision: task.revision(),
-                    serial: None,
-                }
-            };
-            self.state = State::Flushed(stamp);
+        let Custody::Closing(writer) = &mut self.custody else {
+            return Ok(true);
+        };
+        writer.flush(store, history, |binding| worker.final_capture(binding))?;
+        if Instant::now() >= deadline {
+            return Ok(false);
         }
-        if let State::Flushed(stamp) = self.state {
-            if Instant::now() >= deadline {
-                return Ok(false);
-            }
-            let driver = resolve(drivers, self.binding.attempt.execution.session)?;
-            let stopped = driver.close_writer(history, self.binding)?;
-            if stopped.binding != self.binding || stopped.history != history {
-                return Err(StoreFailure::UnmatchedBinding.into());
-            }
-            self.state = State::Closed(stamp, stopped);
+        let (stamp, stopped) = writer.close(drivers, history)?;
+        if Instant::now() >= deadline {
+            return Ok(false);
         }
-        if let State::Closed(stamp, stopped) = self.state {
-            if Instant::now() >= deadline {
-                return Ok(false);
-            }
-            let group = store.manifest(history, self.binding.attempt.execution.task)?;
-            let lease = DrainLease::acquire(self.root, group)?;
-            self.state = State::Exclusive(stamp, stopped, lease);
-        }
-        Ok(matches!(self.state, State::Exclusive(..)))
+        let group = store.manifest(history, stopped.binding.attempt.execution.task)?;
+        let lease = DrainLease::acquire(self.root, group)?;
+        self.custody = Custody::Exclusive(stamp, stopped, lease);
+        Ok(true)
     }
 
     pub(super) fn proof(&self) -> Result<ShutdownProof<'_>, StoreFailure> {
-        let State::Exclusive(stamp, stopped, ref lease) = self.state else {
+        let Custody::Exclusive(stamp, stopped, ref lease) = self.custody else {
             return Err(StoreFailure::InvalidPlan);
         };
         ShutdownProof::new(stopped, stamp.revision, stamp.serial, lease)

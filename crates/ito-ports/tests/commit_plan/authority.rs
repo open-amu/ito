@@ -25,6 +25,7 @@ fn check(plan: &CommitPlan, allowed: &[WriteAuthority], lookup: Option<CreateAtt
         Checkpoint,
         Sharing,
         Restart,
+        Retirement,
         BackupActivation,
         RestoreSurvey,
         Release,

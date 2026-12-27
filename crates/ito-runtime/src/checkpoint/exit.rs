@@ -30,7 +30,7 @@ impl<S: SessionExitStore, R: DriverResolver<Driver: SessionRegistration> + ?Size
         survey: &dyn RecoverySurvey,
     ) -> Result<CreateAttempt, WorkerError>
     where
-        R::Driver: ManagedDriver<F::WriteHandle>,
+        R::Driver: ManagedDriver<F::WriteHandle> + super::CheckpointDriver,
         F::PayloadHandle: ManagedPayload,
     {
         let task = self.task(task_id)?;

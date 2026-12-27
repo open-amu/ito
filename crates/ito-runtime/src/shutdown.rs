@@ -1,6 +1,8 @@
 //! A dedicated shutdown path can seal a saturated profile. A timeout
 //! preserves the dirty marker, original claims and every durable obligation.
 
+mod closing;
+pub(crate) use closing::Closing;
 mod managed;
 pub use managed::ManagedShutdown;
 

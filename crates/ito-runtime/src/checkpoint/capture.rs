@@ -60,6 +60,15 @@ impl<S: CheckpointStore, R: DriverResolver<Driver: CheckpointDriver> + ?Sized>
         self.flush(binding, Fence::Shutdown)
     }
 
+    // Single-writer retirement already holds this binding through closure.
+    pub(super) fn final_capture_in(
+        &self,
+        permit: &mut Permit,
+        binding: Binding,
+    ) -> Result<Checkpoint, WorkerError> {
+        self.refresh(permit, binding, Fence::Shutdown)
+    }
+
     fn flush(&self, binding: Binding, fence: Fence) -> Result<Checkpoint, WorkerError> {
         let mut permit = self.scheduler.ordinary(size_of::<Task>())?;
         let mut turn = permit.binding_turn(binding)?;

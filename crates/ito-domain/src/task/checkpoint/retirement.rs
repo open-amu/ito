@@ -1,0 +1,77 @@
+//! Retirement hands custody to an unsent execution. It never carries over
+//! readback, pause observations or the predecessor's picker.
+
+use super::super::{Creation, Desired, Phase, Task, Writers, selection::Head};
+use super::State;
+use crate::{DomainError, Download, Execution, Generation, ManifestId, Revision};
+
+impl Task {
+    /// Propose a new owner without authorizing a create. The store must
+    /// verify closure or independent exit and exclusive custody at commit.
+    /// Reread after a conflict. Removed tasks must use release instead.
+    pub fn retire(&self, next: Execution) -> Result<Self, DomainError> {
+        if self.is_frozen() || self.desired() == Desired::Removed {
+            return Err(DomainError::NotReady);
+        }
+        match self.creation() {
+            Creation::Bound(..) | Creation::Uncertain(_) => {}
+            Creation::Ready
+            | Creation::Rejected(..)
+            | Creation::Dispatching(_)
+            | Creation::Superseded
+            | Creation::Quarantined { .. } => return Err(DomainError::NotReady),
+        }
+        let previous = self.execution();
+        if next.task != previous.task
+            || next.id == previous.id
+            || next.session.instance != previous.session.instance
+            || next.session.epoch.get() <= previous.session.epoch.get()
+            || previous.generation.get().checked_add(1) != Some(next.generation.get())
+        {
+            return Err(DomainError::StaleExecution);
+        }
+        let manifest = self.selection().map(|status| status.key().manifest_id);
+        Ok(Self {
+            control_version: self.control_version,
+            ..Self::rebuild_retirement(
+                self.download,
+                next,
+                self.next_revision()?.revision,
+                self.desired(),
+                manifest,
+            )?
+        })
+    }
+
+    /// Rebuild the unsent successor of a validated retirement edge. A
+    /// retained choice awaits new priorities, even when the old writer had
+    /// confirmed it. Rebuild intent from the stored control version next.
+    pub fn rebuild_retirement(
+        download: Download,
+        owner: Execution,
+        revision: Revision,
+        intent: Desired,
+        manifest: Option<ManifestId>,
+    ) -> Result<Self, DomainError> {
+        if owner.generation == Generation::FIRST || revision.get() <= owner.generation.get() {
+            return Err(DomainError::StaleExecution);
+        }
+        if intent == Desired::Removed {
+            return Err(DomainError::InvalidIntentHistory);
+        }
+        Ok(Self {
+            writers: Writers::new(owner),
+            selection: manifest.map(Head::restart),
+            phase: Phase::Claimed(intent),
+            checkpoint: State::Retired,
+            revision,
+            ..Self::new(owner.task, owner.id, owner.session, download)
+        })
+    }
+
+    /// This execution has no predecessor bitmap to trust. Until the
+    /// first seal, verify the entire inherited choice on the new picker.
+    pub fn needs_full_recheck(&self) -> bool {
+        self.checkpoint == State::Retired
+    }
+}

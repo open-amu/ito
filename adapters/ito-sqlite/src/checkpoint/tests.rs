@@ -6,6 +6,7 @@ mod handoff;
 mod interrupted;
 mod motion;
 mod retention;
+mod retirement;
 
 use super::{record, scope};
 use crate::{
@@ -30,7 +31,7 @@ struct Fixture {
 }
 
 impl Fixture {
-    fn running() -> Result<Self> {
+    fn setup(rows: &str) -> Result<Self> {
         let mut db = Connection::open_in_memory()?;
         db.execute_batch("PRAGMA foreign_keys=ON")?;
         let history = History {
@@ -40,18 +41,24 @@ impl Fixture {
         let tx = db.transaction()?;
         let History { profile, epoch } = history;
         open::activate(&tx, OpenMode::Create { profile, epoch }, 0)?;
-        tx.execute_batch(include_str!(
+        tx.execute_batch(rows)?;
+        tx.execute_batch("INSERT INTO task_metainfo(task_id,origin) VALUES(1,'absent');")?;
+        tx.commit()?;
+        Ok(Self { db, history })
+    }
+
+    fn running() -> Result<Self> {
+        let fixture = Self::setup(include_str!(
             "../control/tests/fixtures/pending_selection.sql"
         ))?;
-        tx.execute_batch(
+        fixture.db.execute_batch(
             "INSERT INTO control_actions(issued_epoch,execution_id,binding_id,kind,state,manifest_id,selection_version)
              VALUES(1,4,7,'select','applied',8,1);
              UPDATE selection_heads SET confirmed_version=1,pending_version=NULL,confirmations=1;
              UPDATE tasks SET revision=5,updated_seq=5;
              UPDATE event_cursor SET high_water=5,retained_after=5;",
         )?;
-        tx.commit()?;
-        Ok(Self { db, history })
+        Ok(fixture)
     }
 
     fn new() -> Result<Self> {
@@ -161,6 +168,11 @@ impl Fixture {
     }
 
     fn replace(&self) -> Result<()> {
+        self.request_replacement()?;
+        self.confirm()
+    }
+
+    fn request_replacement(&self) -> Result<()> {
         let task = self.task()?;
         let owner = task.execution().id.get();
         self.db.execute_batch(&format!(
@@ -173,7 +185,7 @@ impl Fixture {
              UPDATE tasks SET control_version=control_version+1,revision=revision+1,updated_seq=updated_seq+1;
              UPDATE event_cursor SET high_water=high_water+1;"
         ))?;
-        self.confirm()
+        Ok(())
     }
 
     fn confirm(&self) -> Result<()> {

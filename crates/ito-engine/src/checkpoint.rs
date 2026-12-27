@@ -3,8 +3,8 @@
 
 mod meter;
 mod recheck;
-pub use meter::{sample, sample_capture};
-pub use recheck::{plan_recheck, recheck_candidates};
+pub use meter::{sample, sample_capture, sample_task_capture};
+pub use recheck::{plan_full_recheck, plan_recheck, recheck_candidates};
 
 #[cfg(test)]
 mod tests;
@@ -84,6 +84,12 @@ pub(crate) fn next_snapshot(
     let snapshot = Checkpoint::new(serial, binding, choice, capture, baseline)
         .map_err(|_| DomainError::UnconfirmedSelection)?;
     Ok(snapshot)
+}
+
+/// Plan one retirement without granting a writer. The retirement store
+/// rechecks the original claim, exit or closure and the drained file group.
+pub fn plan_retire(task: &Task, next: Execution) -> Result<CommitPlan, PlanError> {
+    Ok(CommitPlan::retire(task, next)?)
 }
 
 /// Retry only in the session covered by the proof of non-execution.

@@ -2,6 +2,7 @@
 //! and first conflict are checked independently of the facts used to rebuild it.
 
 mod replay;
+mod retirement;
 use ito_domain::{
     Attempt, ControlVersion, CreateAttempt, Creation, Desired, DomainError, Download, Execution,
     ExecutionId, Generation, InstanceEpoch, InstanceId, OutputId, Revision, Session, SourceId,
@@ -62,15 +63,21 @@ pub(crate) fn task(db: &Connection, id: TaskId) -> Result<Option<Task>> {
         source: decode(row.get("source_id")?, SourceId::new)?,
         output: decode(row.get("output_id")?, OutputId::new)?,
     };
+    let retirement = retirement::load(db, owner)?;
     let mut task = match row.get::<_, Option<i64>>("last_attempt")? {
-        None => Task::new(id, owner.id, owner.session, download),
+        None => match retirement {
+            Some(edge) => edge.ready(download, owner)?,
+            None => Task::new(id, owner.id, owner.session, download),
+        },
         Some(value) => {
             let attempt = CreateAttempt {
                 execution: owner,
                 number: decode(value, Attempt::new)?,
             };
             let revision = decode(row.get("dispatch_revision")?, Revision::new)?;
-            let mut task = if owner.generation.get() == 1 {
+            let mut task = if let Some(edge) = retirement {
+                edge.dispatched(download, attempt, revision)?
+            } else if owner.generation == Generation::FIRST {
                 valid(Task::rebuild_dispatch(download, attempt, revision))?
             } else {
                 crate::checkpoint::rebuild(db, download, attempt, revision)?
@@ -92,7 +99,7 @@ pub(crate) fn task(db: &Connection, id: TaskId) -> Result<Option<Task>> {
     };
     let dispatched = match task.last_attempt() {
         Some(_) => decode(row.get("dispatch_control_version")?, ControlVersion::new)?,
-        None => ControlVersion::INITIAL,
+        None => retirement.map_or(ControlVersion::INITIAL, retirement::Edge::control_version),
     };
     let control_version = decode(row.get("control_version")?, ControlVersion::new)?;
     task = valid(task.rebuild_intent(

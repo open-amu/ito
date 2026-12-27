@@ -205,3 +205,43 @@ fn rebuilding_an_ordinary_choice_cannot_overwrite_an_existing_pending_head() {
         Err(DomainError::InvalidSelection)
     );
 }
+
+#[test]
+fn retiring_a_writer_preserves_intent_but_never_grants_a_create_or_confirms_a_choice() {
+    let old = bound();
+    let pending = old
+        .select(old.execution().task, old.control_version(), &choice())
+        .expect("queued");
+    let active = confirmed(&pending, binding(&old));
+    for task in [old, pending, active, saved()] {
+        let next = replacement(&task);
+        let fresh = task.retire(next.execution).expect("unsent");
+        assert_eq!(fresh.revision().get(), task.revision().get() + 1);
+        assert_eq!(fresh.control_version(), task.control_version());
+        assert_eq!(fresh.desired(), task.desired());
+        assert_eq!(fresh.execution(), next.execution);
+        assert_eq!(fresh.creation(), crate::Creation::Ready);
+        assert_eq!(fresh.checkpoint_serial(), None);
+        assert_eq!(fresh.writers().bindings().count(), 0);
+        assert_eq!(fresh.confirmed_selection(), None);
+        assert_eq!(fresh.rechecking(), task.selection().is_some());
+        assert_eq!(fresh.latest_selection(), task.latest_selection());
+        assert_eq!(
+            task.retire(task.execution()),
+            Err(DomainError::StaleExecution)
+        );
+        let running = if task.desired() == Desired::Paused {
+            fresh
+                .resume(next.execution.task, fresh.control_version())
+                .expect("resume in queue")
+        } else {
+            fresh
+        };
+        let granted = running.dispatch(next).expect("separate grant");
+        assert_eq!(granted.rechecking(), task.selection().is_some());
+        assert_eq!(
+            granted.retire(replacement(&granted).execution),
+            Err(DomainError::NotReady)
+        );
+    }
+}

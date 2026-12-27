@@ -47,7 +47,7 @@ fn load(db: &Connection, execution: ExecutionId) -> Result<Selection> {
                 r.get(1)?,
                 r.get(2)?,
                 r.get(3)?,
-                r.get::<_, u64>(4)?,
+                r.get::<_, Option<u64>>(4)?,
             ))
         },
     )?;
@@ -55,27 +55,47 @@ fn load(db: &Connection, execution: ExecutionId) -> Result<Selection> {
         manifest_id: ManifestId::new(manifest).ok_or(StoreError::Corrupt)?,
         selection_version: SelectionVersion::INITIAL,
     };
-    Ok(read::group(db, execution, key, layout, count, released, Some(operation))?.choice)
+    Ok(read::group(db, execution, key, layout, count, released, operation)?.choice)
 }
 
 pub(super) fn validate(db: &Connection, task: &Task) -> Result<()> {
     let owner = task.execution();
     let choice = load(db, owner.id)?;
-    if task.latest_selection() != Some(choice.key())
-        || !matches!(
-            metainfo::status(db, owner.task)?,
-            MetainfoStatus::Admitted(_) | MetainfoStatus::Supplied(_)
-        )
-        || db
-            .prepare_cached(
-                "SELECT 1 FROM payloads WHERE execution_id=?1 AND file_id NOT IN
-            (SELECT file_id FROM selection_members WHERE execution_id=?1 AND selection_version=1)",
-            )?
-            .exists([owner.id.get()])?
+    if task.latest_selection() != Some(choice.key()) {
+        return Err(StoreError::Corrupt);
+    }
+    if task.needs_full_recheck() {
+        // A transferred choice has no operation or new metainfo requirement.
+        // Other retained payloads still belong to the predecessor's mapping.
+        if db.prepare_cached(
+            "SELECT 1 FROM retirements WHERE execution_id=?1 AND selection_execution IS NOT NULL",
+        )?.exists([owner.id.get()])? {
+            return crate::checkpoint::check_payloads(db, owner.id);
+        }
+    }
+    if !matches!(
+        metainfo::status(db, owner.task)?,
+        MetainfoStatus::Admitted(_) | MetainfoStatus::Supplied(_)
+    ) || unexpected_payload(db, task)?
     {
         return Err(StoreError::Corrupt);
     }
     Ok(())
+}
+
+fn unexpected_payload(db: &Connection, task: &Task) -> Result<bool> {
+    let execution = task.execution().id;
+    let query = if task.needs_full_recheck() {
+        "SELECT 1 FROM payloads p JOIN retirements r USING(execution_id)
+         WHERE p.execution_id=?1 AND p.file_id NOT IN
+          (SELECT file_id FROM selection_members WHERE execution_id=?1 AND selection_version=1)
+           AND NOT EXISTS (SELECT 1 FROM payloads old WHERE old.execution_id=r.origin
+                           AND old.file_id=p.file_id AND old.file_token=p.file_token)"
+    } else {
+        "SELECT 1 FROM payloads WHERE execution_id=?1 AND file_id NOT IN
+         (SELECT file_id FROM selection_members WHERE execution_id=?1 AND selection_version=1)"
+    };
+    Ok(db.prepare_cached(query)?.exists([execution.get()])?)
 }
 
 pub(super) fn replay(

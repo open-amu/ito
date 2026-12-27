@@ -1,0 +1,87 @@
+//! Only an independent exit may end an unresolved call. Orderly closure
+//! must have drained the confirmed picker before returning its handles.
+
+use super::{exit, restart, scope, verify_shutdown};
+use crate::{Result, SqliteStore, StoreError, commit, control, files, selection};
+use ito_domain::{Creation, SelectionStatus, Task};
+use ito_ports::{
+    checkpoint::{RetirementProof, RetirementStore},
+    files::{DrainLease, FileRoot, Manifest},
+    shutdown::StoppedWriter,
+    store::{CommitPlan, History, StoreFailure, Write},
+};
+use rusqlite::Connection;
+
+fn closed(db: &Connection, history: History, task: &Task, proof: &StoppedWriter) -> Result<()> {
+    let binding = proof.binding;
+    if proof.history != history
+        || binding.attempt.execution != task.execution()
+        || task.creation() != Creation::Bound(binding.attempt.number, binding.id)
+        || task.rechecking()
+        || control::pending(db, history, binding)?.is_some()
+    {
+        return Err(StoreError::StalePlan);
+    }
+    scope::active(db, binding)?;
+    match (task.selection(), task.checkpoint_serial()) {
+        (None, None) => Ok(()),
+        (Some(SelectionStatus::Confirmed(_)), Some(serial)) => {
+            verify_shutdown(db, history, task, binding, serial)
+        }
+        _ => Err(StoreError::StalePlan),
+    }
+}
+
+fn retire(
+    db: &Connection,
+    history: History,
+    plan: &CommitPlan,
+    proof: &RetirementProof,
+    manifest: &Manifest,
+) -> Result<()> {
+    let Write::Retire(owner) = plan.write() else {
+        return Err(StoreError::InvalidPlan);
+    };
+    let task = plan.expected().ok_or(StoreError::InvalidPlan)?;
+    scope::verify(db, history, task)?;
+    if restart::next_execution(db, history)? != owner.id {
+        return Err(StoreError::StalePlan);
+    }
+    let old = task.execution().id;
+    files::check_held(db, old, manifest)?;
+    selection::check_claims(db, old)?;
+    match proof {
+        RetirementProof::Stopped(stopped) => closed(db, history, task, stopped)?,
+        RetirementProof::Exited(exit) => {
+            if owner.session != exit.successor() {
+                return Err(StoreError::StalePlan);
+            }
+            exit::check(db, history, task, exit)?;
+        }
+    }
+    commit::retire(db, plan)
+}
+
+impl RetirementStore for SqliteStore {
+    fn retire<F: FileRoot>(
+        &self,
+        history: History,
+        plan: CommitPlan,
+        proof: RetirementProof,
+        lease: &DrainLease<F>,
+    ) -> std::result::Result<(), StoreFailure> {
+        let (profile, group) = lease.verified();
+        if profile != history.profile {
+            return Err(StoreFailure::Unauthorized);
+        }
+        let session = match &proof {
+            RetirementProof::Stopped(stopped) => stopped.binding.attempt.execution.session,
+            RetirementProof::Exited(exit) => exit.successor(),
+        };
+        self.check_process_registration(session)?;
+        let group = group.clone();
+        self.writer
+            .submit(true, move |db| retire(db, history, &plan, &proof, &group))
+            .map_err(Into::into)
+    }
+}

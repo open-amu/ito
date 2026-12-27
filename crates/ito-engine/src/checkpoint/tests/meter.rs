@@ -17,6 +17,72 @@ fn replacement(generation: u64) -> Binding {
 }
 
 #[test]
+fn only_an_unsealed_retirement_can_start_a_later_meter_without_predecessor_totals() {
+    let (task, original, choice, mut capture) = observation();
+    let writer = replacement(2);
+    let bound = task
+        .retire(writer.attempt.execution)
+        .expect("retire")
+        .dispatch(writer.attempt)
+        .expect("dispatch")
+        .bind(writer)
+        .expect("bind")
+        .0;
+    let receipt = choice
+        .confirm(
+            choice.manifest(),
+            choice.selection_version(),
+            &[true, false],
+        )
+        .expect("readback");
+    let paused = bound.observed_pause(writer, true).expect("pause");
+    let ready = paused
+        .confirm_selection(writer, &receipt)
+        .expect("readback")
+        .expect("choice");
+    assert!(ready.needs_full_recheck());
+    assert!(sample_capture(writer, &capture, 3, None).is_err());
+    assert!(sample_task_capture(&paused, writer, &capture, 3, None).is_err());
+    assert!(sample_task_capture(&ready, original, &capture, 3, None).is_err());
+    capture.uploaded_bytes = 8;
+    capture.active_ms = 2;
+    let fresh = sample_task_capture(&ready, writer, &capture, 3, None).expect("first observation");
+    assert_eq!(fresh.downloaded_bytes(), 4);
+    assert_eq!(fresh.uploaded_bytes(), 8);
+    assert_eq!(fresh.active_ms(), 2);
+    assert!(fresh.gaps().download && fresh.gaps().upload && fresh.gaps().active);
+    assert_eq!(fresh.ratio(), None);
+    assert!(!fresh.clock_rebased());
+    let serial = ready
+        .checkpoint(
+            writer,
+            choice.key(),
+            CheckpointSerial::new(1).expect("serial"),
+        )
+        .expect("sealed");
+    assert_eq!(
+        sample_task_capture(&serial, writer, &capture, 4, None),
+        Err(DomainError::InvalidSharingHistory.into())
+    );
+    let prior = MeterBaseline::Drained(sample(original, 14, 5, None).expect("sealed on original"));
+    let history =
+        sample_task_capture(&ready, writer, &capture, 3, Some(&prior)).expect("retained baseline");
+    assert_eq!(history.downloaded_bytes(), 18);
+    assert!(history.is_complete());
+    let first_sealed = task
+        .checkpoint(
+            original,
+            choice.key(),
+            CheckpointSerial::new(1).expect("serial"),
+        )
+        .expect("original seal");
+    assert_eq!(
+        sample_task_capture(&first_sealed, original, &capture, 4, None),
+        Err(DomainError::InvalidSharingHistory.into())
+    );
+}
+
+#[test]
 fn a_drained_handoff_stops_at_six_gib_but_a_missing_tail_stays_unknown_across_later_drains() {
     let (_, first, _, mut capture) = observation();
     let goal = SharingGoal::any(&[SharingCondition::Ratio {

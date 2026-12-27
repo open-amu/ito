@@ -3,6 +3,7 @@
 
 mod apply;
 mod exits;
+mod retirement;
 
 pub(super) use apply::{reference, upgrade, validate};
 use rusqlite::{Connection, Transaction};
@@ -160,10 +161,11 @@ const SCHEMA: &[Migration] = &[
         scripts: &[
             include_str!("../../../migrations/034_metainfo.sql"),
             include_str!("../../../migrations/035_preselection.sql"),
+            include_str!("../../../migrations/036_retirement.sql"),
         ],
         before: None,
-        after: Some(|db, _| crate::sources::metainfo::validate(db)),
-        validate: Some(crate::sources::metainfo::validate),
+        after: Some(|db, _| retirement::validate(db)),
+        validate: Some(retirement::validate),
     },
 ];
 

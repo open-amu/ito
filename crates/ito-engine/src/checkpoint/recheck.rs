@@ -42,9 +42,23 @@ pub fn plan_recheck(
         MetainfoStatus::Admitted(_) | MetainfoStatus::Absent => saved.format() != format,
         MetainfoStatus::Legacy => return Err(PlanError::OwnershipUnverified),
     };
-    // Checkpoint construction already bounds the immutable layout's full
-    // piece count. Shared boundary pieces appear once, even for disjoint IDs.
-    let mut candidates = vec![false; saved.verified().len()];
+    candidates(installed, (!scan_all).then_some(saved.verified()))
+}
+
+/// After retirement there may be no prior bitmap. Every distinct piece
+/// touched by the current selection is a candidate, including boundaries.
+pub fn plan_full_recheck(installed: &Selection) -> Result<Vec<bool>, PlanError> {
+    candidates(installed, None)
+}
+
+fn candidates(installed: &Selection, previous: Option<&[bool]>) -> Result<Vec<bool>, PlanError> {
+    let manifest = installed.manifest();
+    let count = usize::try_from(manifest.piece_count()).map_err(|_| DomainError::RangeOverflow)?;
+    if count > ito_ports::checkpoint::MAX_PIECES || previous.is_some_and(|bits| bits.len() != count)
+    {
+        return Err(DomainError::RangeOverflow.into());
+    }
+    let mut candidates = vec![false; count];
     for &file_id in installed.files() {
         let file = manifest.file(file_id)?;
         if file.length() == 0 {
@@ -53,7 +67,7 @@ pub fn plan_recheck(
         let range = PieceMap::new(file, ByteRange::new(0, file.length())?)?;
         for index in range.piece_indices() {
             let index = usize::try_from(index).map_err(|_| DomainError::RangeOverflow)?;
-            candidates[index] = scan_all || saved.verified()[index];
+            candidates[index] = previous.is_none_or(|bits| bits[index]);
         }
     }
     Ok(candidates)

@@ -50,6 +50,7 @@ pub(super) fn append(db: &Connection, plan: &CommitPlan, seq: i64) -> Result<()>
             }
         },
         Write::Restart(..) => "restart",
+        Write::Retire(_) => "retire",
         Write::RestoreHold => "restore_hold",
         Write::RestoreVerified => "restore_verified",
         Write::ObservedPause(_, true) => "paused",

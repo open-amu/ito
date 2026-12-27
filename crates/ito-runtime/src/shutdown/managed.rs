@@ -149,7 +149,7 @@ impl<
         for writer in &self.writers {
             let count = self
                 .store
-                .target_count(self.history, writer.binding.attempt.execution.task)?;
+                .target_count(self.history, writer.binding().attempt.execution.task)?;
             let group = group_bytes(count)?;
             bytes = bytes
                 .checked_add(group)

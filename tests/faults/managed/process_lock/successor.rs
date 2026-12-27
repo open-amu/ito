@@ -13,6 +13,95 @@ use ito_ports::{
 };
 
 #[test]
+fn retirement_after_a_killed_first_create_never_repeats_the_create() {
+    use ito_runtime::{ElapsedClock, Retirements};
+    let db = Database::temporary();
+    db.create().close();
+    let path = db.path();
+    ito_contracts::create_private_directory(&path.with_extension("files")).expect("root");
+    kill_owner(&path, "uncertain", || {
+        matches!(ProcessLock::open(&path, None, Fixed), Err(StoreError::Busy))
+    });
+    let (store, lock) = crash::retry_busy(
+        || ProcessLock::open(&path, None, Fixed),
+        |error| matches!(error, StoreError::Busy),
+    )
+    .expect("reopen");
+    let host = Host::from_store(store);
+    let client = host.client(1);
+    let task = host
+        .service
+        .receipt(client.scope, client.create(1, 2, 3).command.id())
+        .expect("lookup")
+        .expect("original receipt")
+        .task;
+    let before = host.snapshot(client.scope, task);
+    let totals = db.totals();
+    assert!(matches!(before.creation(), Creation::Uncertain(_)));
+    let root = crash::register_after_kill(&path.with_extension("files"), host.history.profile);
+    let old = before.execution().session;
+    let session = Session {
+        epoch: InstanceEpoch::new(old.epoch.get() + 1).expect("fresh epoch"),
+        ..old
+    };
+    lock.register(session).expect("reserve successor");
+    let driver = Successor {
+        history: host.history,
+        download: before.download(),
+        session,
+    };
+    let clock = ElapsedClock::default();
+    let worker = Retirements::new(
+        host.store.as_ref(),
+        host.history,
+        &driver,
+        &host.scheduler,
+        &clock,
+    );
+    let retire =
+        |survey: &dyn RecoverySurvey| worker.retire_after_exit(task, session, &root, survey);
+    let denied = Err(StoreFailure::Unauthorized.into());
+    assert_eq!(retire(&Supervisor(host.history, session)), denied);
+    assert_eq!(host.snapshot(client.scope, task), before);
+    assert_eq!(db.totals(), totals);
+    let next = if ProcessLock::is_supported() {
+        retire(&lock)
+    } else {
+        assert_eq!(retire(&lock), denied);
+        retire(&Supervisor(host.history, old))
+    }
+    .expect("verified exit");
+    let retired = host.snapshot(client.scope, task);
+    assert_eq!(retired.creation(), Creation::Ready);
+    assert_eq!(retired.execution(), next);
+    assert_eq!(
+        next.generation.get(),
+        before.execution().generation.get() + 1
+    );
+    assert_eq!(next.session, session);
+    assert_eq!(retired.checkpoint_serial(), None);
+    assert_eq!(
+        db.totals(),
+        Totals {
+            executions: totals.executions + 1,
+            effects: totals.effects + 1,
+            events: totals.events + 1,
+            ..totals
+        }
+    );
+    lock.retire(session).expect("return successor");
+    assert_eq!(
+        host.store
+            .finish_shutdown(host.history, Duration::from_secs(10)),
+        Ok(true)
+    );
+    lock.close().expect("clean shutdown");
+    let reopened = db.reopen();
+    assert_eq!(reopened.snapshot(client.scope, task), retired);
+    reopened.close();
+}
+
+#[test]
 fn a_clean_reopen_in_the_same_process_cannot_attest_its_own_writer() {
     let db = Database::temporary();
     let (store, lock) = ProcessLock::create(&db.path(), Fixed).expect("create");

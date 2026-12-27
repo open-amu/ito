@@ -9,15 +9,29 @@
 - Storage: [checkpoint.rs](../../adapters/ito-sqlite/src/checkpoint.rs), record format in [checkpoint/record/slot.rs](../../adapters/ito-sqlite/src/checkpoint/record/slot.rs), exits in [checkpoint/exit.rs](../../adapters/ito-sqlite/src/checkpoint/exit.rs)
 - Driver: [backend/transfer/checkpoint.rs](../../drivers/ito-libtorrent/src/backend/transfer/checkpoint.rs)
 
+## Retire one writer
+
+[Retirements](../../crates/ito-runtime/src/checkpoint/retirement.rs) gathers a
+[RetirementProof](../../crates/ito-ports/src/checkpoint/retirement.rs).
+`retire` shares the [shutdown fence](../../crates/ito-runtime/src/shutdown/closing.rs).
+Keep the worker across Busy retries. An accepted pause or resume during the drain
+travels with the replacement. Serialize selection and removal with closure.
+Both entry points hold an exclusive file lease through the
+[transaction](../../adapters/ito-sqlite/src/checkpoint/retirement.rs).
+
+[Task::retire](../../crates/ito-domain/src/task/checkpoint/retirement.rs) keeps the
+claims and latest requested files on an unsent execution. Dispatch separately.
+The replacement must confirm priorities and recheck the entire selection.
+
 ## Which call to use after a process died
 
 | State of the task | Call |
 |---|---|
 | Sealed checkpoint, controls settled or only being inspected | `restart` |
-| Unanswered reselection, or a restart whose create was never answered | `restart_after_exit` |
+| Unanswered reselection, or a restart whose create was never answered | `restart_after_exit` for the previous confirmed files with a seal, `retire_after_exit` to keep the latest request pending |
 | Removed, writer or create never settled | `release_after_exit` |
-| First create never answered, not removed | No restart, there is no checkpoint. Remove, then `release_after_exit` |
-| No intact checkpoint for the choice | No automatic restart. Remove, then release |
+| First create never answered, not removed | `retire_after_exit` |
+| No intact checkpoint for the choice | `retire_after_exit` |
 
 The `*_after_exit` calls need three proofs at once: an independent survey that the exact old
 session exited, an unused successor registration on the same instance with a higher epoch,
@@ -40,5 +54,6 @@ and exclusive custody of the whole file group. Details in
 ## Tests
 
 - [selection/checkpoint.rs](../../tests/contracts/selection/checkpoint.rs) and its folder, [libtorrent/checkpoint.rs](../../tests/contracts/libtorrent/checkpoint.rs)
+- [Writer retirement](../../tests/contracts/selection/checkpoint/shutdown/retirement.rs), [lost change](../../tests/contracts/selection/checkpoint/shutdown/retirement/exit.rs), [exit during first create](../../tests/faults/managed/process_lock/successor.rs)
 - [Legacy supply](../../tests/contracts/selection/checkpoint/metainfo.rs), [same layout with different content](../../tests/contracts/libtorrent/checkpoint/compatibility.rs)
 - Crash: [checkpoint.rs](../../tests/faults/checkpoint.rs), [offline.rs](../../tests/faults/offline.rs) with `gate`, `removal`, `continued`, `inheritance`, `creation`

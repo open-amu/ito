@@ -56,6 +56,9 @@ promise is kept is described in the [map](../map/overview.md), why it was chosen
 
 - Opening a profile starts no transfer. Open questions are settled first.
 - The same driver resumes with a new session epoch, and only after the old writer is proven to have stopped.
+- Retirement requires a verified close or independent exit, plus exclusive custody. Transfer the full
+  claim to an unsent execution. Preserve the user's latest effective choice, verify its priorities again
+  and recheck all selected pieces. Retirement never releases files or grants a create.
 - A checkpoint suggests what to hash. Only pieces that the new session verified count as present. With the same
   driver format, every saved piece inside the selection is hashed again. With another format the saved bitmap is
   ignored and every piece of the selection is hashed.

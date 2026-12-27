@@ -80,3 +80,11 @@ confirmed the priorities before the first running checkpoint.
 covered missing data, the wrong profile and repeated activation of one backup.
 [Interruption](../../adapters/ito-sqlite/src/open/tests/interruption.rs) covered the displaced database.
 [A killed host](../../tests/faults/restart/outcomes.rs) reused its unsent session and dispatched once.
+
+## Writer retirement
+
+On macOS arm64 the [runtime contracts](../../tests/contracts/selection/checkpoint/shutdown/retirement.rs)
+covered close without a checkpoint, retry after a successful flush, stale identity and a lingering handle.
+[Exit contracts](../../tests/contracts/selection/checkpoint/shutdown/retirement/exit.rs) exercised
+an unconfirmed change and repeated lost creates. [The killed host](../../tests/faults/managed/process_lock/successor.rs)
+needed a separate grant after retirement. These tests use real files and a controlled driver.
