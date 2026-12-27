@@ -1,0 +1,104 @@
+//! Exercise the real pin, audit and retirement paths with a controlled
+//! result on the worker thread. The owner still calls the real sync.
+
+use std::{io, sync::mpsc::sync_channel};
+
+use ito_ports::{
+    files::{FileId, FileKind, FileRoot, PayloadRoot, Target},
+    store::{ProfileId, StoreFailure::OutcomeUnknown},
+};
+
+use super::super::writeback::Writeback;
+use crate::{Root, os::identity};
+
+const BATCH: usize = 8 * 1024 * 1024;
+
+fn registered() -> (tempfile::TempDir, Root) {
+    let temp = tempfile::tempdir().expect("temporary parent");
+    let profile = ProfileId::new(7).expect("profile");
+    let root = Root::create_and_register(&temp.path().join("r"), profile).expect("private root");
+    (temp, root)
+}
+
+fn edge(name: &str) -> Target {
+    Target {
+        path: name.into(),
+        kind: FileKind::Boundary,
+    }
+}
+
+#[test]
+fn only_successful_positional_bytes_on_the_same_file_start_early_flushes() {
+    let (temp, root) = registered();
+    let group = root.prepare(&[edge("left"), edge("right")]).expect("base");
+    let mut writer = root.write_handle(&group).expect("writer");
+    let (report, calls) = sync_channel(4);
+    writer.writeback = Writeback::with_flush(move |file| {
+        report
+            .send(identity(file).expect("object"))
+            .expect("record");
+        Ok(())
+    });
+
+    let data = vec![1; BATCH - 1];
+    writer.write_boundary_at(0, 0, &data).expect("left");
+    writer.write_boundary_at(1, 0, &data).expect("right");
+    assert!(writer.write_boundary_at(0, u64::MAX, b"x").is_err());
+    writer.write_all(1, b"x").expect("legacy append");
+    writer.flush().expect("partial batches");
+    assert!(calls.try_recv().is_err());
+
+    writer.write_boundary_at(1, 0, b"xy").expect("right batch");
+    writer.write_boundary_at(0, 0, b"x").expect("left batch");
+    writer
+        .write_boundary_at(1, 1, &data)
+        .expect("carry one byte");
+    writer.close().expect("collect last batch");
+    let objects: Vec<_> = calls.try_iter().collect();
+    assert_eq!(objects.len(), 3);
+    assert!(objects[0] != objects[1]);
+    assert!(objects[0] == objects[2]);
+    root.close();
+    temp.close().expect("release pins");
+}
+
+#[test]
+fn a_failed_early_flush_blocks_checkpoints_and_reselection_until_retirement() {
+    let (temp, root) = registered();
+    let group = root.prepare(&[edge("edge")]).expect("base");
+    let id = FileId::new(3).expect("id");
+    let files = root.prepare_payloads(&group, &[id]).expect("files");
+    let pins = || root.pin_payloads(&group, &files).expect("selection");
+    let mut writer = root.write_handle(&group).expect("writer");
+    writer.install_payloads(pins()).expect("install");
+    writer.writeback = Writeback::with_flush(|_| Err(io::ErrorKind::Other.into()));
+    writer
+        .write_payload_at(id, 0, &vec![7; BATCH])
+        .expect("batch");
+
+    assert_eq!(writer.flush(), Err(OutcomeUnknown));
+    assert_eq!(writer.flush(), Err(OutcomeUnknown));
+    let mut bytes = [9; 2];
+    assert_eq!(
+        writer.read_payload_at(id, 0, &mut bytes),
+        Err(OutcomeUnknown)
+    );
+    assert_eq!(bytes, [0; 2]);
+    bytes.fill(9);
+    assert_eq!(
+        writer.read_boundary_at(0, 0, &mut bytes),
+        Err(OutcomeUnknown)
+    );
+    assert_eq!(bytes, [0; 2]);
+    assert_eq!(writer.write_all(0, b"x"), Err(OutcomeUnknown));
+    assert_eq!(writer.write_payload(id, b"x"), Err(OutcomeUnknown));
+    assert_eq!(writer.write_boundary_at(0, 0, b"x"), Err(OutcomeUnknown));
+    assert_eq!(writer.write_payload_at(id, 0, b"x"), Err(OutcomeUnknown));
+    assert_eq!(writer.install_payloads(pins()), Err(OutcomeUnknown));
+    assert!(!writer.has_payloads());
+    assert_eq!(writer.detach_payloads(), Err(OutcomeUnknown));
+    assert_eq!(writer.close(), Err(OutcomeUnknown));
+    root.drain(&group).expect("no leaked locks").close();
+    root.close();
+    temp.close().expect("release pins");
+}

@@ -18,7 +18,10 @@ pub trait ManagedPayload: Send + 'static {
 
 /// A single writer owns up to [super::MAX_TARGETS] base descriptors and one
 /// selected group until explicit close. Drop abandons both without reporting
-/// flush errors. Operations are synchronous and use only the original pins.
+/// flush errors. Only the original pins transfer bytes, synchronously.
+/// Early writeback may flush one independently verified handle at a time.
+/// Drain it before a full flush, switching groups or retiring the writer.
+/// A failed early flush requires inspection before reusing the files.
 ///
 /// Transfers must be nonempty with an exclusive end representable by i64.
 /// A failed read clears the entire destination. An uncertain write requires

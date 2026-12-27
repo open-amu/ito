@@ -69,7 +69,7 @@ pub(crate) fn write_at(pin: &PinnedFile, offset: u64, bytes: &[u8]) -> io::Resul
 }
 
 pub(crate) fn written(_pin: &mut PinnedFile, _offset: u64, _length: usize) -> Result<()> {
-    // This backend has no deferred writeback queue.
+    // The writer schedules early flushes across all of its pins.
     Ok(())
 }
 

@@ -19,6 +19,8 @@ mod sqlite;
 #[cfg(feature = "windows-fixtures")]
 #[path = "windows/volumes.rs"]
 mod volumes;
+#[path = "windows/writeback.rs"]
+mod writeback;
 
 use std::{fs::File, os::windows::fs::OpenOptionsExt, path::Path};
 
