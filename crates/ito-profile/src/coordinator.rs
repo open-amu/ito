@@ -22,6 +22,8 @@ use std::{
     time::{Duration, Instant},
 };
 
+const PAGE: NonZeroU16 = NonZeroU16::new(64).expect("page size");
+
 /// A profile owns one coordinator. Stop wakes its store wait. Join all
 /// eight or fewer session threads before releasing the store and lock.
 #[derive(Default)]
@@ -44,11 +46,10 @@ impl Coordinator {
         if shared.abandoned.load(Ordering::Acquire) {
             return Err(ProfileError::Closed);
         }
-        finish::certify(shared)
+        finish::certify(shared, &mut owner.slots)
     }
 
     fn drive(&mut self, shared: &Arc<Shared>) -> Result<(), ProfileError> {
-        const PAGE: NonZeroU16 = NonZeroU16::new(64).expect("page size");
         let store = &*shared.store;
         let history = store.history();
         loop {

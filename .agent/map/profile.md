@@ -35,4 +35,5 @@ and scheduler to every runtime entry. No runtime entry depends on this crate.
   [startup and close](../../tests/contracts/libtorrent/profile/lifecycle.rs),
   [restore](../../tests/contracts/libtorrent/profile/restore.rs)
 - [Kill after commit](../../tests/faults/profile.rs), [legacy layout](../../tests/faults/profile/legacy/rejected.rs)
+- [Shutdown during admission](../../tests/faults/profile/legacy/close.rs) checks both proof refusal and a ninth predecessor.
 - [Capacity and leases](../../crates/ito-profile/src/coordinator/tests.rs)

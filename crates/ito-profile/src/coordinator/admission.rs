@@ -1,7 +1,9 @@
 //! Completed tasks retain their claims while parked. A failed file drain
 //! delays only the affected task unless the whole profile has lost authority.
 
-use super::{Arc, Instant, ProfileError, Shared, Slots, StoreFailure, Task, TaskBlocker};
+use super::{
+    Arc, Instant, Ordering, PAGE, ProfileError, Shared, Slots, StoreFailure, Task, TaskBlocker,
+};
 use ito_domain::{Creation, Desired};
 use ito_ports::{
     control::ControlStore,
@@ -113,4 +115,48 @@ fn release(slots: &mut Slots, shared: &Shared, task: &Task) -> Result<(), Profil
         }
     }
     Ok(())
+}
+
+// All live sessions have joined. Only the independent exit path is allowed
+// now. Starting a new writer or restarting a checkpoint would widen custody.
+pub(super) fn settle_exits(slots: &mut Slots, shared: &Arc<Shared>) -> Result<(), ProfileError> {
+    let history = shared.store.history();
+    if shared.store.recovery_watermark(history)?.is_some() {
+        return Ok(());
+    }
+    let mut after = None;
+    loop {
+        let tasks = shared.store.recovery_page(history, after, PAGE)?;
+        if tasks.is_empty() {
+            return Ok(());
+        }
+        for task_id in tasks {
+            if shared.abandoned.load(Ordering::Acquire) {
+                return Err(ProfileError::Closed);
+            }
+            after = Some(task_id);
+            let task = shared.task(task_id)?;
+            if task.is_frozen()
+                || task.is_released()
+                || !matches!(
+                    task.creation(),
+                    Creation::Bound(..) | Creation::Uncertain(_)
+                )
+                || shared
+                    .lock
+                    .after_execution_exit(history, task.execution())
+                    .is_none()
+            {
+                continue;
+            }
+            if let Some(binding) = task.writers().bindings().next()
+                && shared.store.control_snapshot(history, binding)?.retired
+            {
+                continue;
+            }
+            // Join each reservation even if the next page cannot be read.
+            slots.spawn(shared, task_id)?;
+            slots.join(shared)?;
+        }
+    }
 }

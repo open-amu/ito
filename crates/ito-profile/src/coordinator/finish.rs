@@ -1,6 +1,7 @@
-//! Every managed writer has already retired. Require the final store
-//! check to confirm that none of them escaped the session registry.
+//! Close can interrupt startup before every inherited writer gets a slot.
+//! The store must still confirm an empty writer set before sealing.
 
+use super::{Arc, Slots, admission};
 use crate::{Driver, ProfileError, Shared, ShutdownState};
 use ito_domain::Session;
 use ito_ports::{session::DriverResolver, store::StoreFailure};
@@ -16,7 +17,7 @@ impl DriverResolver for Empty {
     }
 }
 
-pub(super) fn certify(shared: &Shared) -> Result<(), ProfileError> {
+pub(super) fn certify(shared: &Arc<Shared>, slots: &mut Slots) -> Result<(), ProfileError> {
     let root = shared.root()?;
     let mut shutdown = ManagedShutdown::new(
         &*shared.store,
@@ -28,6 +29,7 @@ pub(super) fn certify(shared: &Shared) -> Result<(), ProfileError> {
         &[],
     )?;
     let mut delay = Duration::from_millis(10);
+    let mut checked_exits = false;
     loop {
         if shared.abandoned.load(Ordering::Acquire) {
             return Err(ProfileError::Closed);
@@ -35,6 +37,14 @@ pub(super) fn certify(shared: &Shared) -> Result<(), ProfileError> {
         shared.verify_lock()?;
         match shutdown.close(Duration::from_secs(1)) {
             Ok(ShutdownState::Clean) => break,
+            Err(ito_runtime::WorkerError::Storage(
+                StoreFailure::UnmatchedBinding | StoreFailure::RecoveryRequired,
+            )) if !checked_exits => {
+                // A failed preflight leaves admission open for retirement.
+                // Never retry a missing proof indefinitely.
+                checked_exits = true;
+                admission::settle_exits(slots, shared)?;
+            }
             Ok(ShutdownState::TimedOut | ShutdownState::Pending)
             | Err(ito_runtime::WorkerError::Storage(
                 StoreFailure::Busy | StoreFailure::OutcomeUnknown,
