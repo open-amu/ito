@@ -58,41 +58,8 @@ fn only_idle_sessions_needed_now_get_a_yield_request() {
 
 #[test]
 fn a_panicked_session_remains_blocked_when_the_user_changes_intent() {
-    use crate::{Metainfo, PrincipalId, ProfileClient, ProfileOptions, announce::Announcers};
-    use ito_fs::{Root, create_private_directory};
-    use ito_runtime::SystemClock;
-    use ito_sqlite::ProcessLock;
-
-    // Keep scheduling under test control so another worker cannot produce a report.
-    let temp = tempfile::tempdir().expect("workspace");
-    let db = temp.path().join("db");
-    let root = temp.path().join("output");
-    create_private_directory(&db).expect("database");
-    create_private_directory(&root).expect("output");
-    let database = db.join("tasks.db");
-    let (store, lock) = ProcessLock::create(&database, SystemClock).expect("store");
-    let scope = store
-        .authorize(PrincipalId::new(1).expect("principal"))
-        .expect("grant");
-    let output = Root::register(&root, store.history().profile).expect("register");
-    let shared = Arc::new(Shared::new(
-        store,
-        lock,
-        output,
-        ProfileOptions::new(database, root),
-        ito_tracker::Client::new(Duration::from_secs(1)).expect("tracker"),
-        Announcers::new().expect("announcers"),
-    ));
-    let client = ProfileClient {
-        shared: shared.clone(),
-        scope,
-    };
-    let input =
-        b"d4:infod6:lengthi1e4:name1:a12:piece lengthi16384e6:pieces20:12345678901234567890ee";
-    let (info, sources) = Metainfo::extract(input).expect("metainfo");
-    let row = client
-        .create(client.request().expect("key"), &info, &sources)
-        .expect("create");
+    let (_temp, client, row) = crate::fixture::unscheduled();
+    let shared = &client.shared;
     let task_id = row.task;
     let mut slots = Slots::default();
     let slot = Slot {
@@ -103,14 +70,14 @@ fn a_panicked_session_remains_blocked_when_the_user_changes_intent() {
         }),
         worker: thread::spawn(|| panic!("lost session")),
     };
-    slots.finish(slot, &shared).expect("quarantine");
+    slots.finish(slot, shared).expect("quarantine");
     assert_eq!(client.blocker(task_id), Ok(Some(TaskBlocker::Worker)));
     client
         .remove(client.request().expect("key"), task_id, row.control_version)
         .expect("remove");
     let reason = client.blocker(task_id);
     assert!(slots.active(task_id));
-    assert_eq!(slots.join(&shared), Err(ProfileError::Thread));
+    assert_eq!(slots.join(shared), Err(ProfileError::Thread));
     shared.stop();
     shared.announcers.join().expect("join");
     shared.store.close().expect("close");

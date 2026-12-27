@@ -9,6 +9,8 @@ mod announce;
 mod client;
 mod coordinator;
 mod error;
+#[cfg(test)]
+mod fixture;
 mod options;
 mod playback;
 mod profile;
