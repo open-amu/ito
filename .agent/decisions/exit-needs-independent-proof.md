@@ -29,6 +29,9 @@ The [process lock](../../adapters/ito-sqlite/src/process_lock.rs) uses `.ito-lif
 binds its lower bound to the same storage history, database and physical sidecar. An ordinary
 host open or an orderly handoff discards that record. The next owner starts coverage after
 the highest existing execution ID. Closing the store releases only `.ito-lock`.
+Failed startup may return the unspent reservation after closing the store if no session ever
+registered. It preserves the earlier record. Returning a registered session cannot undo its
+registration. Losing the physical record during operation stops the host without certification.
 
 **Limits.** Only hosts with such a survey can use it. A parent process that reaps its child qualifies. An app
 that restarts itself has to show one per platform first, see [platforms](../evidence/platforms.md).

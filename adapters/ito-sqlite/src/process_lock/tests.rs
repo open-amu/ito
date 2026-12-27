@@ -33,6 +33,7 @@ fn only_clean_shutdown_and_returning_every_registration_allow_reopening() -> Res
     let path = dir.path().join("host.db");
     let (store, lock) = ProcessLock::create(&path, Fixed)?;
     let history = store.history();
+    assert!(matches!(lock.cancel_startup(), Err(StoreError::Busy)));
     for number in 1..=8 {
         lock.register(session(number))?;
     }
@@ -58,6 +59,7 @@ fn only_clean_shutdown_and_returning_every_registration_allow_reopening() -> Res
         Err(StoreError::Busy)
     ));
     lock.retire(session(8))?;
+    assert!(matches!(lock.cancel_startup(), Err(StoreError::Busy)));
     lock.close()?;
     lock.close()?;
     assert!(matches!(lock.register(session(1)), Err(StoreError::Closed)));
@@ -87,4 +89,21 @@ fn an_inherited_owner_value_cannot_register_or_close_for_the_parent() -> Result<
     ));
     lock.owner_pid = process::id();
     lock.close()
+}
+
+#[test]
+fn a_cancelled_startup_never_fabricates_a_clean_close() -> Result<()> {
+    let dir = crate::fixture::tempdir()?;
+    let path = dir.path().join("cancel.db");
+    let (store, lock) = ProcessLock::create(&path, Fixed)?;
+    let profile = store.history().profile;
+    lock.check()?;
+    store.close()?;
+    assert!(matches!(lock.close(), Err(StoreError::Busy)));
+    lock.cancel_startup()?;
+    assert!(matches!(lock.check(), Err(StoreError::Closed)));
+    let (next, guard) = ProcessLock::open(&path, Some(profile), Fixed)?;
+    assert!(!next.previously_clean());
+    finish(&next);
+    guard.close()
 }

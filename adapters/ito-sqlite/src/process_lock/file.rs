@@ -94,6 +94,7 @@ impl Reservation {
             held: Arc::new(Mutex::new(Some(Owner {
                 file: Arc::new(self),
                 active: Vec::new(),
+                registered: false,
                 prior,
                 store: Store::Open,
             }))),

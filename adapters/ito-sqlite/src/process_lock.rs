@@ -50,6 +50,7 @@ struct Owner {
     file: Arc<file::Reservation>,
     prior: survey::Prior,
     active: Vec<Session>,
+    registered: bool,
     store: Store,
 }
 
@@ -125,6 +126,7 @@ impl ProcessLock {
                 return Err(StoreError::Busy);
             }
             owner.prior.exclude(session);
+            owner.registered = true;
             owner.active.push(session);
             Ok(())
         })
@@ -142,6 +144,21 @@ impl ProcessLock {
             owner.active.swap_remove(slot);
             Ok(())
         })
+    }
+
+    /// Cancel failed startup only after closing the store and only before
+    /// the very first session registration. No new backend could have
+    /// started. Preserve the previous process's coverage for the next open.
+    /// On Busy retain the lock and use ordinary shutdown instead.
+    pub fn cancel_startup(&self) -> Result<()> {
+        self.check_process()?;
+        let mut held = self.held.lock().map_err(|_| StoreError::Closed)?;
+        let owner = held.as_ref().ok_or(StoreError::Closed)?;
+        if owner.registered || !matches!(owner.store, Store::Closed) {
+            return Err(StoreError::Busy);
+        }
+        *held = None;
+        Ok(())
     }
 
     /// After successful [`ito_ports::shutdown::ShutdownStore`] finalization,
@@ -163,6 +180,12 @@ impl ProcessLock {
         file.invalidate()?;
         *self.held.lock().map_err(|_| StoreError::Closed)? = None;
         Ok(())
+    }
+
+    /// Verify that the owner and its qualified lock file are still intact.
+    /// On failure stop all sessions and never certify a clean shutdown.
+    pub fn check(&self) -> Result<()> {
+        self.check_file()
     }
 
     fn check_file(&self) -> Result<()> {
