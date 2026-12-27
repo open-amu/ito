@@ -16,6 +16,9 @@ contents](windows-audit-open.md) through temporary handles.
 - B, `8bdded4`, starts an [independent background flush](../decisions/batched-writeback.md)
   per 8 MiB of positioned writes to a file. The [batch experiment](windows-writeback-batches.md)
   selected that size before either engine run. The same owner drains and flushes all pins.
+  This revision still requested data read access on the independent handle. It reused
+  that open for one file. The [narrower open](windows-writeback-open.md) was measured
+  separately after these runs.
 
 Each visit ran `python -X utf8 -B tools/check.py network throughput --checkpoints`, then
 `python -X utf8 -B tools/check.py network throughput`. The four downloads wrote 16 GiB
@@ -136,9 +139,10 @@ remain unmeasured.
 ## Receipts
 
 SHA-256 in visit order. For each command take JSON lines in stdout order with one LF
-after each line. First digest covers the three playback records, second the 19 throughput records.
+after each line. The first digest covers the three linked playback records. The second
+covers the [19 throughput records per visit](https://github.com/open-amu/ito/pull/74#issuecomment-8110590140).
 
-- Run 1 `56597d9e8297b9de2036b393dbedd452580e16ff1bf384edf82e8a33bdf904ca` / `fd1bdd158652167492b2e7bfc124a8df38ce2c7c486de43d3e85698937611a1b`
-- Run 2 `70d523e2934e2e747fca88a708612367de8653339c5233bc33cf52ed28b47d00` / `5c4c87b0297f9b5c10e0a922eea57dd4fb7cbdd0854d76c6d5ea8d3b639ec36a`
-- Run 3 `2a3581e62c22d2d8d2d1ea026e11c530cab5eba7561bb82d16c9b38272438e25` / `03c11ed5c8f443edfe2830d8a030f801f608121bf2f8d2eb266d8497ac885d1d`
-- Run 4 `9cee08d4875728f1c8688197deb8618b5be82542f3619a302be7b26ea62e0957` / `157af563925fe71452d6b2aa1df5cccc05d9de3a02e141d7c55d0236cf0fdd38`
+- [Run 1](https://github.com/open-amu/ito/pull/74#issuecomment-8110585746) `56597d9e8297b9de2036b393dbedd452580e16ff1bf384edf82e8a33bdf904ca` / `fd1bdd158652167492b2e7bfc124a8df38ce2c7c486de43d3e85698937611a1b`
+- [Run 2](https://github.com/open-amu/ito/pull/74#issuecomment-8110586830) `70d523e2934e2e747fca88a708612367de8653339c5233bc33cf52ed28b47d00` / `5c4c87b0297f9b5c10e0a922eea57dd4fb7cbdd0854d76c6d5ea8d3b639ec36a`
+- [Run 3](https://github.com/open-amu/ito/pull/74#issuecomment-8110587919) `2a3581e62c22d2d8d2d1ea026e11c530cab5eba7561bb82d16c9b38272438e25` / `03c11ed5c8f443edfe2830d8a030f801f608121bf2f8d2eb266d8497ac885d1d`
+- [Run 4](https://github.com/open-amu/ito/pull/74#issuecomment-8110589049) `9cee08d4875728f1c8688197deb8618b5be82542f3619a302be7b26ea62e0957` / `157af563925fe71452d6b2aa1df5cccc05d9de3a02e141d7c55d0236cf0fdd38`

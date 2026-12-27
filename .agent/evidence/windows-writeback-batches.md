@@ -63,7 +63,9 @@ include pipe output and cannot give physical disk traffic.
 All eight runs passed the timing, recovery and content checks, with 1,399 reads per run.
 The six high-rate runs wrote 62,828.28125 MiB of 63,000 MiB. Confirmations wrote
 6,998.859375 MiB of 7,000 MiB. Total logical payload was 69,827.140625 MiB. No retries.
-SHA-256 of the eight pairs of LF-terminated budget and result records
+The [raw records](https://github.com/open-amu/ito/pull/74#issuecomment-8110591334) span ten numbered comments.
+Join the code blocks in order without separators. Preserve the internal line breaks
+and add one final LF. SHA-256 of the eight pairs of budget and result records
 `d22d76009bd411aaf015159cb5cedac61c99964fdc8ac29c9dbd5cf85ec4ad46`.
 
 ## Selection

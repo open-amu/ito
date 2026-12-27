@@ -21,7 +21,9 @@ lock that gates release, and macOS writeback batching in
 On Windows, [positioned writes](../../adapters/ito-fs/src/write_handle/positioned.rs) count
 bytes per file. The [writer](../../adapters/ito-fs/src/write_handle/writeback.rs) owns one
 lazy worker and at most one extra file, independently opened, verified and locked by the
-owner. Only that file may cross the worker channel.
+owner. The [writeback open](../evidence/windows-writeback-open.md) omits data read
+access. Only this handle may cross the worker channel. The [pin](../../adapters/ito-fs/src/pin.rs)
+checks the original identity on both audit and writeback reopens.
 
 ## Must not break
 

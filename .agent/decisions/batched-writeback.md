@@ -65,11 +65,14 @@ bytes separately for each payload and boundary. The next batch waits for any pen
 [worker](../../adapters/ito-fs/src/write_handle/writeback.rs) reply. Reuse one open only
 for the same volume and file identity while the original pins remain live. A failed
 open after a write, a failed sync or a lost reply permanently fences this writer.
+The owner opens a replacement with write data and metadata rights. Reading the body
+is unnecessary and [expensive after new writes](../evidence/windows-writeback-open.md).
+The paired cost including close supports keeping a single cached handle on this device.
 The owner still visits every pin. Join before retiring or replacing the selection.
 [Cancelling a staged copy](../../drivers/ito-libtorrent/src/disk/reselection.rs) before
 the picker reset changes no pins. Restore the old routes without repeating a possibly
 busy audit. This leaves the writer's failure latch intact across all files.
 
-Revisit on slower volumes or workloads spread over many files. Independent file
+Revisit on [slower volumes and multi-file downloads](../../docs/plans/windows-port.md). Independent file
 objects still share a cache and the threshold bounds neither flush latency nor the
 total dirty bytes across small files.

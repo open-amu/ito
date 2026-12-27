@@ -62,6 +62,8 @@
 - [x] [比较临时核对句柄的权限](../../.agent/evidence/windows-audit-open.md)。两轮中位耗时均降至原来的 1% 以下。已有数据句柄时，临时打开文件不再申请读取正文的权限。核对项、频率和戳记流读取不变，已验证文件替换、硬链接、共享冲突并复测吞吐。
 - [x] [在稀疏文件上分散写入](../../.agent/evidence/windows-scattered.md)，按[预定条件](../guides/performance-testing.md#windows-分散写入)对照属主刷盘和独立句柄后台刷盘。150 MiB/s 下两轮后台方案的四次检查点都超过 50 毫秒，排除 128 MiB 批量。
 - [x] 去掉核对句柄的正文读取权限后，[运行中检查点刷新仍需 347–417 毫秒](../../.agent/evidence/windows-audit-open.md#playback-at-running-checkpoints)。按[固定的 50 毫秒标准](../guides/performance-testing.md#windows-刷盘批量)在 150 MiB/s 下反序比较 128、32、8 MiB，[仅 8 MiB 通过两轮并在 50 MiB/s 下确认两次](../../.agent/evidence/windows-writeback-batches.md)。接入引擎后[交错复测检查点、播放和吞吐](../../.agent/evidence/windows-engine-writeback.md)，四次运行中刷新均短于 12 毫秒。
+- [x] [每写入 8 MiB 后交错测量刷盘句柄的打开和关闭](../../.agent/evidence/windows-writeback-open.md)。仅去掉读取正文的权限，两轮属主耗时中位数均减少约 94%，保留单个缓存句柄。
+- [ ] 验证多文件和较慢卷上的后台刷盘。将 4 GiB 下载拆为多个大文件，让分片在文件间交替到达，确认触发句柄切换。另测大量小于 8 MiB 的文件，观察单个文件都未触发提前刷盘时积压的数据。两种场景都记录运行中检查点和播放等待。有较慢卷后再测下一批等待上次刷盘的时间。
 - [ ] 若权限对照仍无法解释每块读写的开销，再用内核事件核对系统调用次数和耗时。
 - [ ] 完成[完整宿主和补充验收](windows-port/tests-and-acceptance.md#完整宿主验收)，包括最终发布包、干净桌面、隔离局域网和受保护目录实测。
 - [ ] 完成[正式验收](#完成标准)后，将 Windows 加入参考设备。完成性能优化后再测正式基线。
