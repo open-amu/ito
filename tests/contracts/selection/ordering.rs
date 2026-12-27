@@ -134,20 +134,18 @@ fn pause_has_priority_and_resume_waits_for_confirmation() {
         Err(StoreFailure::InvalidPlan.into())
     );
     assert_eq!(worker.drive(t.binding), Ok(Progress::Applied));
+    assert_eq!(t.driver.sends.get(), 0);
     assert_eq!(
         worker.drive_selection(t.binding, &t.root),
-        Ok(Progress::Idle)
+        Ok(Progress::Applied)
     );
-    assert_eq!(t.driver.sends.get(), 0);
+    assert_eq!(t.snapshot().writers().binding_paused(t.binding), Some(true));
+    assert_eq!(worker.drive(t.binding), Ok(Progress::Idle));
     let resumed = t
         .host
         .service
         .submit(t.client.resume(4, receipt.task, paused.control_version))
         .expect("resume");
-    assert_eq!(
-        worker.drive_selection(t.binding, &t.root),
-        Ok(Progress::Applied)
-    );
     assert_eq!(t.snapshot().control_version(), resumed.control_version);
     assert_eq!(worker.drive(t.binding), Ok(Progress::Applied));
     assert_eq!(worker.drive(t.binding), Ok(Progress::Idle));

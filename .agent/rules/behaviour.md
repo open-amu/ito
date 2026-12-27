@@ -46,6 +46,8 @@ promise is kept is described in the [map](../map/overview.md), why it was chosen
   no writer attempt. Releasing the files also erases the stored metainfo bytes while retaining the identity.
 - Before the first dispatch, a verified metainfo layout can reserve the initial choice. It remains
   pending through restart and writer creation until the real writer reads back every priority.
+- Once physically paused, an unfrozen writer can accept the pending selection and verify its priorities.
+  Selection never resumes a paused writer. Removal still takes precedence.
 - Nothing existing is overwritten. Removing a task keeps its files.
 - Files are released only after every writer stopped, every reader closed and the handles are gone. A timeout, a
   free lock or a dead process ID never replaces that proof. The only lock that may count is the process-lifetime
