@@ -152,25 +152,28 @@ fn cancelling_after_a_partial_copy_keeps_the_old_routes_and_discards_every_candi
     }
 }
 
-#[cfg(windows)]
 #[test]
-fn failed_writeback_keeps_the_old_routes_fenced_when_staging_is_cancelled() {
+fn a_busy_stamp_during_staging_preserves_the_old_routes_without_another_audit() {
     let (mut disk, next) = example();
+    let old = disk.writer.installed.as_ref().expect("pins").closed.clone();
     disk.begin_reselection(&next).expect("fenced");
-    disk.writer.fail_write = Some(File::Boundary);
-    assert_eq!(
-        disk.stage_verified(0, &next),
-        Err(StoreFailure::OutcomeUnknown)
-    );
-    disk.writer.fail_flush = true;
-    assert_eq!(
-        disk.cancel_reselection(&next),
-        Err(StoreFailure::OutcomeUnknown)
-    );
+    disk.writer.busy_stamp = Some(File::Payload(1));
+    assert_eq!(disk.stage_verified(0, &next), Err(StoreFailure::Busy));
+
+    // The stamp is still busy. Repeating the audit would fail again.
+    assert_eq!(disk.cancel_reselection(&next), Ok(()));
+    assert_eq!(disk.writer.flushes, 0);
+    assert!(!old.load(Ordering::SeqCst));
     assert_eq!(disk.next_staged(), None);
-    denied(&mut disk, 0, 6, StoreFailure::Unauthorized);
-    assert_eq!(disk.write(0, b"abcdef"), Err(StoreFailure::Unauthorized));
-    assert_eq!(disk.close(), Err(StoreFailure::OutcomeUnknown));
+    disk.writer.busy_stamp = None;
+    let mut bytes = [0; 6];
+    disk.read(0, &mut bytes).expect("previous coverage");
+    assert_eq!(&bytes, b"abcdef");
+    disk.write(0, b"123456").expect("original pins");
+    disk.read(0, &mut bytes).expect("updated block");
+    assert_eq!(&bytes, b"123456");
+    disk.close().expect("close");
+    assert!(old.load(Ordering::SeqCst));
 }
 
 #[test]

@@ -63,6 +63,38 @@ fn only_successful_positional_bytes_on_the_same_file_start_early_flushes() {
 }
 
 #[test]
+fn a_failed_boundary_flush_blocks_the_old_payload_even_without_a_selection_change() {
+    let (temp, root) = registered();
+    let group = root.prepare(&[edge("edge")]).expect("base");
+    let id = FileId::new(3).expect("id");
+    let files = root.prepare_payloads(&group, &[id]).expect("files");
+    let mut writer = root.write_handle(&group).expect("writer");
+    let pins = root.pin_payloads(&group, &files).expect("selection");
+    writer.install_payloads(pins).expect("install");
+    writer.write_payload_at(id, 0, b"old").expect("payload");
+    writer.writeback = Writeback::with_flush(|_| Err(io::ErrorKind::Other.into()));
+    writer
+        .write_boundary_at(0, 0, &vec![7; BATCH])
+        .expect("staged boundary");
+
+    // Collect the pending failure without a checkpoint or pin exchange.
+    assert_eq!(writer.writeback.drain(), Err(OutcomeUnknown));
+    assert!(writer.has_payloads());
+    let mut bytes = [9; 3];
+    assert_eq!(
+        writer.read_payload_at(id, 0, &mut bytes),
+        Err(OutcomeUnknown)
+    );
+    assert_eq!(bytes, [0; 3]);
+    assert_eq!(writer.write_payload_at(id, 0, b"new"), Err(OutcomeUnknown));
+    assert_eq!(writer.flush(), Err(OutcomeUnknown));
+    assert_eq!(writer.close(), Err(OutcomeUnknown));
+    root.drain(&group).expect("no leaked locks").close();
+    root.close();
+    temp.close().expect("release pins");
+}
+
+#[test]
 fn a_failed_early_flush_blocks_checkpoints_and_reselection_until_retirement() {
     let (temp, root) = registered();
     let group = root.prepare(&[edge("edge")]).expect("base");

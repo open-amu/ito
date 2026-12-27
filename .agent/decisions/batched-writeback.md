@@ -66,7 +66,9 @@ bytes separately for each payload and boundary. The next batch waits for any pen
 for the same volume and file identity while the original pins remain live. A failed
 open after a write, a failed sync or a lost reply permanently fences this writer.
 The owner still visits every pin. Join before retiring or replacing the selection.
-Even cancelling a failed copy must [prove the old pins are usable](../../drivers/ito-libtorrent/src/disk/reselection.rs).
+[Cancelling a staged copy](../../drivers/ito-libtorrent/src/disk/reselection.rs) before
+the picker reset changes no pins. Restore the old routes without repeating a possibly
+busy audit. This leaves the writer's failure latch intact across all files.
 
 Revisit on slower volumes or workloads spread over many files. Independent file
 objects still share a cache and the threshold bounds neither flush latency nor the
