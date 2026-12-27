@@ -137,6 +137,18 @@ class LinkageTests(unittest.TestCase):
                     check_linkage(platform, chain, peer, managed_peer=True)
                 with self.assertRaisesRegex(ValueError, "unexpected native dependencies"):
                     check_linkage(platform, chain, symbols)
+                with self.assertRaisesRegex(ValueError, "unexpected native dependencies"):
+                    check_linkage(platform, chain, peer, benchmark=True)
+                check_linkage(platform, chain, peer, profile_benchmark=True)
+                for invalid in (peer + "                 U _SecItemCopyMatching\n",
+                                peer + "                 U _SecKeychainOpen\n",
+                                peer.replace("torrent_capture", ""),
+                                peer.replace("torrent_inspect_metainfo", ""),
+                                peer.replace("torrent_open_swarm", "")):
+                    with self.assertRaises(ValueError):
+                        check_linkage(platform, chain, invalid, profile_benchmark=True)
+                with self.assertRaises(ValueError):
+                    check_linkage(platform, macos("/tmp/Security"), peer, profile_benchmark=True)
             check_linkage(platform, libraries, peer, benchmark=True)
             with self.assertRaises(ValueError):
                 check_linkage(platform, libraries, image, benchmark=True)

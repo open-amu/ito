@@ -15,6 +15,23 @@ from sources import BRIDGE, ROOT
 
 
 class NetworkTests(unittest.TestCase):
+    def test_profile_capacity_uses_the_audited_candidate_and_an_isolated_download(self):
+        for mode, platform in (("idle", "darwin"), ("download", "linux")):
+            with (patch.object(sys, "platform", platform), patch.object(sys, "argv", [
+                    "network", "capacity", "--profile", mode]),
+                  patch.object(network, "build_benchmark", return_value=Path("capacity")) as build,
+                  patch.object(network, "run") as run):
+                network.check()
+                build.assert_called_once_with("capacity", network.PEERS["capacity"])
+                run.assert_called_once_with(sys.executable, "-B", str(Path("capacity/lifecycle.py")), mode)
+        for mode, platform in (("download", "darwin"), ("idle", "linux")):
+            with (patch.object(sys, "platform", platform), patch.object(sys, "argv", [
+                    "network", "capacity", "--profile", mode]),
+                  patch.object(network, "build_benchmark") as build, patch.object(sys, "stderr", io.StringIO()),
+                  self.assertRaises(SystemExit)):
+                network.check()
+            build.assert_not_called()
+
     def test_the_check_entry_refuses_external_targets_before_loading_native_tools(self):
         entry = ([sys.executable, "-B", ROOT / "tools/check.py"] if sys.platform == "win32"
                  else [ROOT / "tools/check.sh"])
@@ -210,7 +227,7 @@ class NetworkTests(unittest.TestCase):
                 measure.assert_called_once_with("throughput", seeding=mode)
 
     def test_measurement_uses_the_audited_archives_and_isolated_executables(self):
-        for host in ("win32", "linux"):
+        for host in ("win32", "linux", "darwin"):
             with self.subTest(host=host), patch.object(sys, "platform", host):
                 self.check_measurements(host)
 
@@ -257,7 +274,8 @@ class NetworkTests(unittest.TestCase):
                         peer, measured, script = run.call_args_list[-3:]
                     linkage = (sys.executable, "-B", "tools/native/linkage.py")
                     self.assertEqual(peer.args, (*linkage, "--peer", str(fixture)))
-                    self.assertEqual(measured.args, (*linkage, "--benchmark", *evidence, str(binary)))
+                    role = "--profile-benchmark" if name == "capacity" and host == "darwin" else "--benchmark"
+                    self.assertEqual(measured.args, (*linkage, role, *evidence, str(binary)))
                     options = ("--source-quota", quota) if quota else ()
                     self.assertEqual(script.args[2:], (str(ROOT / "bench/network" / name / "check.py"),
                                                        *options))

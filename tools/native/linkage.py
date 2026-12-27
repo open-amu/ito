@@ -96,7 +96,8 @@ def unix_libraries(platform: str, libraries: str, functions: Counter,
         dependencies = macos_libraries(libraries)
         permitted = MACOS
         if managed:
-            # Only the macOS host contracts exercise an isolated test keychain.
+            # The profile links the platform verifier. Its capacity image
+            # must still have no Security API imports (checked below).
             permitted = permitted | {"/System/Library/Frameworks/Security.framework/Versions/A/Security"}
     elif platform == "linux":
         needed = linux_libraries(libraries)
@@ -130,12 +131,18 @@ def unix_libraries(platform: str, libraries: str, functions: Counter,
 def check_linkage(platform: str, libraries: str, symbols: str,
                   sanitizer: Optional[str] = None, *, peer: bool = False,
                   managed: bool = False, managed_peer: bool = False,
-                  benchmark: bool = False, disk: bool = False, discovery: bool = False,
+                  benchmark: bool = False, profile_benchmark: bool = False,
+                  disk: bool = False, discovery: bool = False,
                   offline_benchmark: bool = False, image: Optional[pe.Image] = None,
                   bridge_bundle: Optional[Path] = None) -> set[str]:
     """Return the verified direct dependencies, or fail on a mismatched build."""
     if offline_benchmark and any((peer, managed, managed_peer, benchmark, disk, discovery)):
         raise ValueError("ambiguous offline benchmark role")
+    if profile_benchmark:
+        if platform != "darwin" or any((peer, managed, managed_peer, benchmark, disk, discovery, offline_benchmark)):
+            raise ValueError("unexpected profile capacity image")
+        if re.search(r"\bU\s+_k?Sec[A-Za-z0-9_]+", symbols):
+            raise ValueError("unexpected Security API in profile capacity image")
     if platform == "win32":
         if image is None or (bridge_bundle and peer) or (benchmark and not bridge_bundle):
             raise ValueError("missing PE evidence or inconsistent archive role")
@@ -145,7 +152,7 @@ def check_linkage(platform: str, libraries: str, symbols: str,
             raise ValueError("expected an independent static libtorrent session")
     else:
         functions = definitions(symbols)
-        dependencies = unix_libraries(platform, libraries, functions, sanitizer, managed)
+        dependencies = unix_libraries(platform, libraries, functions, sanitizer, managed or profile_benchmark)
 
     prefix = "_" if platform == "darwin" else ""
     session = any(name.startswith("libtorrent::session::session(") for name in functions)
@@ -192,9 +199,12 @@ def check_linkage(platform: str, libraries: str, symbols: str,
         methods = ("open", "load", "inspect_metainfo", "piece", "select", "pause", "paused", "inspect",
                    "poll", "complete", "reset", "recheck", "close")
         api = {prefix + "ito_lt_torrent_" + method for method in methods}
-    if benchmark:
+    if benchmark or profile_benchmark:
         # Release linking drops unused controls.
         methods = ("open_swarm", "load_magnet", "start", "inspect", "poll", "complete", "close")
+        if profile_benchmark:
+            methods += ("open_trackers", "inspect_metainfo", "load", "capture", "restart_piece",
+                        "recheck", "tracker_route", "tracker_identity", "connect_peers")
         api = {prefix + "ito_lt_torrent_" + method for method in methods}
     if not session or not api.issubset(functions):
         raise ValueError("missing static session bridge")
@@ -217,8 +227,11 @@ def main() -> None:
     role.add_argument("--managed-peer", action="store_true")
     role.add_argument("--disk", action="store_true")
     role.add_argument("--benchmark", action="store_true")
+    role.add_argument("--profile-benchmark", action="store_true")
     role.add_argument("--offline-benchmark", action="store_true")
     args = parser.parse_args()
+    if args.profile_benchmark and not re.fullmatch(r"network_capacity-[0-9a-f]+", args.binary.name):
+        raise ValueError("unexpected profile capacity executable")
     binary = str(args.binary.resolve(strict=True))
     image = None
     if sys.platform == "win32":
@@ -245,6 +258,7 @@ def main() -> None:
     dependencies = check_linkage(sys.platform, libraries, symbols,
                                  args.sanitizer, peer=args.peer, managed=args.managed,
                                  managed_peer=args.managed_peer, benchmark=args.benchmark,
+                                 profile_benchmark=args.profile_benchmark,
                                  offline_benchmark=args.offline_benchmark, disk=args.disk,
                                  image=image, bridge_bundle=args.bridge_bundle)
     print(f"PASS: {args.binary.name} static symbols with " + ", ".join(sorted(dependencies)))

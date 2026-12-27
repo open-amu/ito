@@ -41,7 +41,8 @@ def build_benchmark(name: str, peer: Path) -> Path:
     fixture = (build / peer.with_name(executable_name(peer.name))).resolve(strict=True)
     linkage = [sys.executable, "-B", "tools/native/linkage.py"]
     run(*linkage, "--peer", str(fixture))
-    run(*linkage, "--benchmark", *bundle_args(messages), str(binary))
+    role = "--profile-benchmark" if name == "capacity" and sys.platform == "darwin" else "--benchmark"
+    run(*linkage, role, *bundle_args(messages), str(binary))
     if name == "throughput":
         run(str(binary), "verify-reuse")
     os.environ.update(ITO_LT_BUILD=str(build), ITO_LT_BENCH=str(binary),
@@ -86,6 +87,9 @@ def check() -> None:
                           help="Only in a disposable Docker --network none --cap-add NET_ADMIN")
     for name in PEERS:
         probe = probes.add_parser(name, allow_abbrev=False)
+        if name == "capacity":
+            probe.add_argument("--profile", choices=("idle", "download"),
+                               help="Managed profile lifecycle on macOS or isolated Linux CPU comparison")
         if name == "playback":
             trial = probe.add_mutually_exclusive_group()
             trial.add_argument("--rounds", type=int, choices=range(1, 101), metavar="1..100")
@@ -134,7 +138,12 @@ def check() -> None:
             parser.error("--pressure and --seeding are unavailable on Windows")
         if args.experiment == "playback" and args.hot_v1:
             parser.error("--hot-v1 is unavailable on Windows")
-    if args.experiment == "wan":
+    if args.experiment == "capacity" and args.profile:
+        if sys.platform != {"idle": "darwin", "download": "linux"}[args.profile]:
+            parser.error("profile idle requires macOS and download requires isolated Linux")
+        directory = build_benchmark("capacity", PEERS["capacity"])
+        run(sys.executable, "-B", str(directory / "lifecycle.py"), args.profile)
+    elif args.experiment == "wan":
         import wan
         wan.check(args.release, args.unshaped)
     elif args.experiment == "mixed":

@@ -51,6 +51,7 @@
 - [开发规范](guides/development-rules.md)
 - [故障排查](guides/troubleshooting.md)
 - [性能测试](guides/performance-testing.md)
+- [受管配置的开销](guides/profile-measurements.md)
 - [准备性能参考机](guides/reference-machine.md)
 
 ### 平台
