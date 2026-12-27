@@ -1,0 +1,95 @@
+//! A conflicting edit requires a new plan on the same live writer. Keep
+//! any obligation to schedule inspection until the store acknowledges it.
+
+use super::*;
+use ito_ports::network::NetworkDriver;
+
+impl SessionWorker<'_> {
+    // Use the binding only as a lookup key. A live control snapshot already
+    // includes current intent, ownership and any earlier delivery in flight.
+    pub(super) fn snapshot(
+        &self,
+        previous: Option<Binding>,
+    ) -> Result<(Task, Option<Binding>, bool), ProfileError> {
+        let store = &*self.shared.store;
+        let binding = match previous {
+            Some(binding) => binding,
+            None => {
+                let task = self.shared.task(self.task_id)?;
+                let Some(binding) = task.writers().bindings().next() else {
+                    return Ok((task, None, false));
+                };
+                binding
+            }
+        };
+        let facts = store.control_snapshot(store.history(), binding)?;
+        Ok((
+            facts.task,
+            (!facts.retired).then_some(binding),
+            facts.pending.is_some(),
+        ))
+    }
+
+    pub(super) fn recovery_errors(
+        &mut self,
+        errors: Vec<WorkerError>,
+    ) -> Result<DriveOutcome, ProfileError> {
+        let mut failure = None;
+        for error in errors {
+            if let WorkerError::RetryInspection { action, .. } = error {
+                self.inspection = Some(action);
+            }
+            let cause = ProfileError::from(error);
+            if Shared::terminal(&cause) {
+                return Err(cause);
+            }
+            failure.get_or_insert(cause);
+        }
+        Err(failure.unwrap_or(ProfileError::Thread))
+    }
+
+    pub(super) fn turn(
+        &mut self,
+        action: DriveAction,
+        task: &Task,
+        binding: Option<Binding>,
+    ) -> Result<DriveOutcome, ProfileError> {
+        let error = match self.act(action, task, binding) {
+            Ok(result) => {
+                if action == DriveAction::Select && self.blocker == Some(TaskBlocker::Files) {
+                    self.blocker = None;
+                }
+                return Ok(result);
+            }
+            Err(ProfileError::Worker(WorkerError::RetryInspection { action, cause })) => {
+                self.inspection = Some(action);
+                ProfileError::Storage(cause)
+            }
+            Err(error) => error,
+        };
+        match error {
+            ProfileError::Storage(
+                StoreFailure::Busy | StoreFailure::StalePlan | StoreFailure::OutcomeUnknown,
+            )
+            | ProfileError::Driver(DriverError::Pending) => {}
+            ProfileError::Storage(StoreFailure::Full) => {
+                self.full = Some(task.control_version());
+                if let Some(binding) = binding {
+                    self.driver.inhibit_network(binding);
+                }
+                self.network.invalidate();
+            }
+            ProfileError::Worker(WorkerError::PayloadPinUnavailable { .. }) => {
+                self.blocker = Some(TaskBlocker::Files);
+            }
+            ProfileError::Worker(WorkerError::MetainfoUnconfirmed(_)) => {
+                self.blocker = Some(TaskBlocker::MetainfoUnconfirmed);
+                return Ok(DriveOutcome::Done);
+            }
+            ProfileError::Worker(WorkerError::Planning(_))
+                if self.shared.task(self.task_id)?.revision() != task.revision() => {}
+            error => return Err(error),
+        }
+        Ok(DriveOutcome::Retry)
+    }
+}

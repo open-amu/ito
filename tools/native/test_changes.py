@@ -12,6 +12,8 @@ class SelectionTests(unittest.TestCase):
         for path in ("native/ito-lt-sys/vendor/libtorrent", "tools/native/check.py", "tools/ci/remount.sh",
                      "drivers/ito-libtorrent/src/lib.rs", "tools/check.sh", "tools/check.py",
                      "crates/ito-domain/src/task.rs", "adapters/ito-fs/src/lib.rs",
+                     "crates/ito-profile/src/lib.rs", "crates/ito-profile/examples/managed_profile.rs",
+                     "tests/contracts/libtorrent/profile.rs",
                      "limits/bt_session_connections.inc",
                      "tests/contracts/libtorrent.rs", "tests/contracts/libtorrent/formats.rs",
                      "tests/contracts/libtorrent_peer.rs", "tests/contracts/libtorrent_peer/seed.rs",

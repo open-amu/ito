@@ -26,21 +26,22 @@
 
 没有证明时什么都不改，受阻原因要写明它还影响其他任务。
 
-## 接口草案
+## 接口示意
 
 ```rust
 let mut profile = ManagedProfile::open(options)?;       // 弄清上次停在哪里，不开始传输
 profile.configure_network(settings, conditions)?;       // 本次运行确认之后才传输
 let client = profile.client(principal)?;                // 可以复制，可以交给别的线程
 let receipt = client.create(request, &metainfo, &sources)?;  // 返回时已经存盘
-client.select(next_request, receipt.task, &files)?;     // 派发之前也可以
+client.select(next_request, receipt.task, receipt.control_version, &files)?;     // 派发之前也可以
+// 等选集确认、复检通过后再打开读者
 let mut reader = client.open_reader(receipt.task, file)?;
 let status = reader.read_at(offset, &mut buffer, timeout)?;
 let batch = subscription.next_batch(timeout)?;          // 由应用拉取，没有回调
 let state = profile.close(timeout)?;                    // 没有完成时可以再次调用
 ```
 
-- 每次改变状态都带请求编号和请求窗口。应用先保存它们再提交，超时后用同一份重试，否则可能添加两次。
+- 每次创建、选择或改变任务意图都带请求编号和请求窗口。应用先保存它们再提交，超时后用同一份重试，否则可能添加两次。
 - 每次调用都会阻塞，不能在界面线程里用。读取和拉取都有时限。
 - 第一次使用调用 `create`，启用备份调用 `restore`。`open` 找不到数据库时报错，不会新建。
 - `options` 里由应用给出密钥库和域名解析缓存。编号和退出证明由 Ito 自己处理，见[编号与退出证明](identity-and-exit.md)。平台没有退出证明时也能打开，但能处理的情况更少。
@@ -51,12 +52,12 @@ let state = profile.close(timeout)?;                    // 没有完成时可以
 
 | 词 | 代码 | 依据 |
 |---|---|---|
-| 受管配置 | `ManagedProfile`，包 `ito-profile` | “配置”见公开术语表，要补进命名规则。“受管”与受管关停、受管传输一致，指由 Ito 代管。不用 `Engine`：`ito-engine` 指计划层 |
+| 受管配置 | `ManagedProfile`，包 `ito-profile` | “配置”见公开术语表。“受管”与受管关停、受管传输一致，指由 Ito 代管。不用 `Engine`：`ito-engine` 指计划层 |
 | 配置客户端 | `ProfileClient` | 一个调用方在一个配置上的入口。同一个包还要用 `ito_tracker::Client`，所以加限定。Kotlin 草案里的 `ItoClient` 对应它，实现时统一 |
 | 播放读者 | `PlaybackReader` | 对应已有的读者 `ReaderId`。`ito_fs::Reader` 是文件的读句柄 |
 | 推动步骤 | `plan_drive`、`DriveStep` | 计划层的函数一律 `plan_*`。结果是判断，不是提交，所以不叫 `DrivePlan` |
 | 任务受阻原因 | `TaskBlocker` | 不用 `TaskHold`：`NetworkHold` 不包括缺少证明和后端不可用，这里包括 |
-| 退役 | `retire` | 代码里已有这个动词，要补进术语表 |
+| 退役 | `retire` | 结束写者，保留占用 |
 | 进程寿命锁 | `ProcessLock` | 与已有的 `ProfileLock` 区分：后者随数据库关闭放开，前者随进程结束放开 |
 | 元信息 | `Metainfo`、`MetainfoBytes` | 沿用已有类型。不叫“元数据”，`MetadataStore` 已指来源增补 |
 

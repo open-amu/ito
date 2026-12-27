@@ -5,8 +5,10 @@
 - Port: [sources.rs](../../crates/ito-ports/src/sources.rs) (`SourceVault`, `SourceStore`), [network/tracker.rs](../../crates/ito-ports/src/network/tracker.rs)
 - Runtime: [files/sources.rs](../../crates/ito-runtime/src/files/sources.rs) (`create`, `create_with_metainfo`), [files/sources/metadata.rs](../../crates/ito-runtime/src/files/sources/metadata.rs) (`supplement`), [network/discovery.rs](../../crates/ito-runtime/src/network/discovery.rs) (`announce`)
 - [sources/metainfo.rs](../../crates/ito-ports/src/sources/metainfo.rs) separates the routing-free envelope, its content ID and the legacy supply contract from credentials.
+- [Registration](../../adapters/ito-sqlite/src/sources/metainfo/registration.rs) checks the live claim and finds the original manifest even after a refused choice. [Legacy supply](../../adapters/ito-sqlite/src/sources/metainfo/supply.rs) compares the complete layout before attaching bytes.
 - Vault: [sources.rs](../../adapters/ito-credentials/src/sources.rs) (`Vault`), [keys.rs](../../adapters/ito-credentials/src/keys.rs) (`KeyStore`), one file per platform store
-- Transport handoff: [trackers.rs](../../adapters/ito-credentials/src/trackers.rs) (`Trackers::announce`)
+- Transport handoff: [trackers.rs](../../adapters/ito-credentials/src/trackers.rs) (`Vault::tracker_protocols`, `Trackers::announce`)
+- Managed announcements: [slot rotation](../../crates/ito-profile/src/announce.rs), [bounded workers](../../crates/ito-profile/src/announce/pool.rs), [shutdown checks](../../crates/ito-profile/src/announce/current.rs)
 - Client: [ito-tracker](../../adapters/ito-tracker/src/lib.rs) (`Client::announce`)
 - HTTPS: [TLS selection](../../adapters/ito-tracker/src/tls.rs), [Windows proxy trust](../../adapters/ito-wintrust-sys/src/lib.rs) and its [checked patch](../../adapters/ito-wintrust-sys/build.rs)
 - Extraction from user input: [magnet.rs](../../drivers/ito-libtorrent/src/sources/magnet.rs), [metainfo.rs](../../drivers/ito-libtorrent/src/sources/metainfo.rs)
@@ -35,7 +37,10 @@ per announce, 8 seconds for the first TCP hop, 64 KiB per body.
 ## Tests
 
 - [files/sources.rs](../../tests/contracts/files/sources.rs), [files/credentials.rs](../../tests/contracts/files/credentials.rs), unit tests in both adapters
+- [Task cancellation and worker failure](../../crates/ito-profile/src/announce/pool/tests.rs), [late tracker response](../../crates/ito-profile/src/announce/current/tests.rs)
+- [Locked and unavailable keys](../../tests/contracts/libtorrent/profile/keys.rs) verifies that only the affected session reports blocked discovery.
 - [Admission and replay](../../tests/contracts/files/metainfo.rs), [extraction](../../tests/contracts/libtorrent/sources/metainfo.rs), [killed host](../../tests/faults/managed/metainfo.rs)
+- [Missing legacy metainfo after a kill](../../tests/faults/profile/legacy.rs), [refused choice across retirement](../../tests/faults/profile/legacy/rejected.rs)
 - Crash: [keychain.rs](../../tests/faults/keychain.rs) with rotation, [managed/sources.rs](../../tests/faults/managed/sources.rs)
 - [Windows SOCKS5 handshake](../../adapters/ito-tracker/src/http/proxy/tests/loopback/tls/windows.rs),
   [temporary trust and signed revocation](../../adapters/ito-wintrust-sys/src/tests.rs),

@@ -1,0 +1,38 @@
+# Managed profile
+
+Use the [example](../../crates/ito-profile/examples/managed_profile.rs) for a complete caller.
+The [profile](../../crates/ito-profile/src/profile.rs) owns one database, root, process lock
+and coordinator. [Startup](../../crates/ito-profile/src/profile/startup.rs) distinguishes create, open and restore.
+[Shared state](../../crates/ito-profile/src/shared.rs) lends the same store
+and scheduler to every runtime entry. No runtime entry depends on this crate.
+
+## Follow one task
+
+1. [Request](../../crates/ito-profile/src/client/request.rs) encodes one window. The
+   [client](../../crates/ito-profile/src/client.rs) submits the original command under a
+   current grant. [Selection](../../crates/ito-profile/src/client/selection.rs) compares
+   membership on replay even after handoff or release.
+2. The [coordinator](../../crates/ito-profile/src/coordinator.rs) reads bounded pages.
+   [Slots](../../crates/ito-profile/src/coordinator/slots.rs) own session handles and
+   keep panicked registrations out of circulation. [Reports](../../crates/ito-profile/src/status/reports.rs)
+   expire with the control version.
+3. [Registration](../../crates/ito-profile/src/session/registration.rs) checks the actual
+   content and session. A [reservation](../../crates/ito-profile/src/session/reserved.rs)
+   can settle an old execution under independent evidence without creating a new writer.
+4. The [session](../../crates/ito-profile/src/session.rs) owns the transfer waiter and
+   schedules [one action](../../crates/ito-profile/src/session/actions.rs). On a conflict
+   [reload or inspect](../../crates/ito-profile/src/session/turn.rs) on the same driver.
+   A [network review](../../crates/ito-profile/src/session/network.rs) requires fresh host
+   [confirmation](../../crates/ito-profile/src/profile/network.rs). See [announcements](sources-and-trackers.md), [playback](playback.md)
+   and [subscriptions](watch.md).
+5. The coordinator [certifies shutdown](../../crates/ito-profile/src/coordinator/finish.rs)
+   only after sessions and announcement workers have joined. A caller deadline never
+   transfers the lock. See [independent exit](../decisions/exit-needs-independent-proof.md).
+
+## Checks
+
+- [Native client operations](../../tests/contracts/libtorrent/profile.rs),
+  [startup and close](../../tests/contracts/libtorrent/profile/lifecycle.rs),
+  [restore](../../tests/contracts/libtorrent/profile/restore.rs)
+- [Kill after commit](../../tests/faults/profile.rs), [legacy layout](../../tests/faults/profile/legacy/rejected.rs)
+- [Capacity and leases](../../crates/ito-profile/src/coordinator/tests.rs)

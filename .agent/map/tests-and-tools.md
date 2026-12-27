@@ -6,6 +6,13 @@
 - [`tests/`](../../tests/Cargo.toml): a separate workspace that assembles runtime, store, files and the real driver. Shared fixtures are in [`tests/src/`](../../tests/src). Every target is declared by hand, so a new top-level test file needs a `[[test]]` entry.
 - [`bench/`](../../bench): measurement programs. The Rust ones are bench targets of the `tests/` workspace, the Python ones drive and judge them.
 
+The [managed profile](../../crates/ito-profile/Cargo.toml) keeps the native driver optional.
+[Native checks](../../tools/native/check.py) test the package with `native` and run its examples.
+The [offline example](../../crates/ito-profile/examples/managed_profile.rs) uses a temporary profile
+and a source-free torrent. It must run without a host-driven loop or a session identifier.
+Add [profile contracts](../../tests/contracts/libtorrent/profile.rs) to the audited `libtorrent`
+host binary so the portable peer stays independent of platform key stores.
+
 ## Crash tests
 
 A supervisor waits for a barrier, kills the child and checks what survived.

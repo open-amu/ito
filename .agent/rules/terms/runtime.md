@@ -6,12 +6,22 @@ See [naming.md](../naming.md) for the rules. "Not" lists what must not be confus
 
 | Chinese | Code | Meaning | Not |
 |---|---|---|---|
+| 配置、受管配置 | profile, `ManagedProfile`, `ito-profile` | One store, its files, credentials and download sessions assembled and driven by Ito | Network settings belong to an individual profile |
+| 配置客户端 | `ProfileClient` | One principal's entry to an open managed profile | The tracker client serves a different role |
+| 受管配置选项、配置错误 | `ProfileOptions`, `ProfileError` | Host directories, key provider, resolver and the outcome of one blocking call | No session or epoch allocation by the application |
+| 配置请求 | `ProfileRequest` | One durable request key and its original history-bound window | Changing the key may submit a second create |
+| 任务受阻原因、可用操作 | `TaskBlocker`, `TaskAction` | A current obstacle and what the caller can do to resolve it | Not a durable intent change |
+| 配置线程、会话线程、公告线程 | `Coordinator`, `SessionWorker`, `Announcers` | One admission owner, one pump per live session, and up to four tracker calls per profile | A worker cannot confer writer authority |
+| 配置启动方式 | `Startup` | Create a new profile, open an existing one or restore a backup | Opening never creates a missing database |
+| 配置线程归属 | `CoordinatorState` | One join handle until completion, then the final outcome | Timing out leaves the handle with its owner |
 | 调度、预算、关停 | `Scheduler`, `Limits`, `Shutdown` | Resource limits from admission to release, and a timed exit | |
 | 元信息字节预留 | `MetainfoReservation` | Per-profile share of the metainfo byte limit until admission or read completes | Never consumes the stop reserve |
 | 绑定发送时段 | `BindingTurn` | Sharing grant, control send and checkpoint capture of one writer exclude each other | No scheduler lock while waiting outside |
 | 驱动调用时段 | `DriverTurn` | One instance slot for one call, returned between polls | |
 | 冷记录、槽位预留 | cold record, reservation | A task record without a transfer slot, or the act of taking a native slot at registration | Reserved capacity is not a connection |
 | 会话容量 | session capacity | Transfer sessions held at once, with threads, memory and sockets | Cold records do not count |
+| 会话让位、短暂退避 | `yield_slot`, `TaskBlocker::Retry` | A completed idle session can yield when capacity is full. Transient failures wait for their own retry deadline | A retry never asks another session to yield |
+| 播放请求 | `request_reader` | A brief request to schedule a completed task again for playback | Does not grant a reader or skip verification |
 | 任务范围、分片快照 | `TaskRange`, `Watch::partition` | Read and resume half-open task ID ranges separately | Each range has its own cursor |
 | 订阅、快照、视图、游标 | `Watch`, `Snapshot`, `View`, `Cursor` | The view a caller may see and where to resume | |
 | 扫描水位、裁剪下界、采样 | `scanned`, `retained_after`, `Sample` | Scan progress, oldest resumable point, droppable progress | |

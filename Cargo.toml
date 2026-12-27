@@ -4,6 +4,7 @@ members = [
     "crates/ito-ports",
     "crates/ito-engine",
     "crates/ito-runtime",
+    "crates/ito-profile",
     "adapters/ito-credentials",
     "adapters/ito-tracker",
     "adapters/ito-sqlite",
@@ -25,11 +26,16 @@ license = "Apache-2.0"
 publish = false
 
 [workspace.dependencies]
+ito-credentials = { path = "adapters/ito-credentials" }
+ito-fs = { path = "adapters/ito-fs" }
+ito-sqlite = { path = "adapters/ito-sqlite" }
 ito-tracker = { path = "adapters/ito-tracker" }
+ito-libtorrent = { path = "drivers/ito-libtorrent", default-features = false }
 ito-lt-sys = { path = "native/ito-lt-sys", default-features = false }
 ito-domain = { path = "crates/ito-domain" }
 ito-ports = { path = "crates/ito-ports" }
 ito-engine = { path = "crates/ito-engine" }
+ito-runtime = { path = "crates/ito-runtime" }
 ito-volume-sys = { path = "adapters/ito-volume-sys" }
 ito-winfs-sys = { path = "adapters/ito-winfs-sys" }
 ito-wintrust-sys = { path = "adapters/ito-wintrust-sys" }

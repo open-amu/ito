@@ -95,10 +95,23 @@ def prepare(release: bool, sanitizer: str) -> str:
     return host
 
 
-def rust_suites(options, driver, contracts, mounted_data):
+def rust_suites(common, mounted_data):
     """The normal pass runs doctests. Replay only compiled targets on a noexec mount."""
     selection = ["--lib", "--tests"] if mounted_data else []
-    return [*options, *selection], [*driver, *selection], contracts
+    packages = [[*common, "-p", package, *selection]
+                for package in ("ito-lt-sys", "ito-libtorrent", "ito-profile")]
+    contracts = [*common, "--manifest-path", "tests/Cargo.toml",
+                 "--test", "libtorrent", "--test", "libtorrent_peer"]
+    return (*packages, contracts)
+
+
+def run_profile_examples(profile):
+    """Cargo test builds examples without exercising their main functions."""
+    report = capture("cargo", "metadata", "--locked", "--offline", "--no-deps", "--format-version", "1")
+    package, = (p for p in json.loads(report)["packages"] if p["name"] == "ito-profile")
+    for target in package["targets"]:
+        if target["kind"] == ["example"]:
+            run("cargo", "run", *profile, "--example", target["name"])
 
 
 def harness_arguments(suite: list[str]) -> list[str]:
@@ -118,17 +131,13 @@ def check(release: bool, sanitizer: str, *, mounted_data=False) -> None:
               "--features", "native"]
     if release:
         common.append("--release")
-    options = [*common, "-p", "ito-lt-sys"]
-    driver = [*common, "-p", "ito-libtorrent"]
-    contracts = [*common, "--manifest-path", "tests/Cargo.toml",
-                 "--test", "libtorrent", "--test", "libtorrent_peer"]
+    options, driver, profile, contracts = rust_suites(common, False)
     # Keep compilation of the actual probe independent of clippy's artifact tree.
     if not release and not sanitizer:
-        run("cargo", "clippy", *options, "--all-targets", "--", "-D", "warnings")
         os.environ["RUSTDOCFLAGS"] = "-D warnings"
-        run("cargo", "doc", *options, "--no-deps")
-        run("cargo", "clippy", *driver, "--all-targets", "--", "-D", "warnings")
-        run("cargo", "doc", *driver, "--no-deps")
+        for package in (options, driver, profile):
+            run("cargo", "clippy", *package, "--all-targets", "--", "-D", "warnings")
+            run("cargo", "doc", *package, "--no-deps")
         run("cargo", "clippy", *contracts, "--", "-D", "warnings")
     report = capture("cargo", "build", *options, "--example", "abi",
                      "--message-format=json-render-diagnostics")
@@ -168,11 +177,12 @@ def check(release: bool, sanitizer: str, *, mounted_data=False) -> None:
         for name in ("SEED", "ADDRESS"):
             path = build / "probe" / executable_name("probe_" + name.lower())
             os.environ["ITO_LT_" + name] = str(path.resolve(strict=True))
-        for suite in rust_suites(options, driver, contracts, mounted_data):
+        for suite in rust_suites(common, mounted_data):
             run("cargo", "test", *suite, *harness_arguments(suite))
             ignored = capture("cargo", "test", *suite, "--", "--ignored", "--list")
             require(not any(line.endswith(": test") for line in ignored.splitlines()),
                     "ignored native Rust test")
+        run_profile_examples(profile)
 
 
 if __name__ == "__main__":

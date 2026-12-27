@@ -24,6 +24,8 @@ mod peer;
 mod pieces;
 #[path = "libtorrent/playback.rs"]
 mod playback;
+#[path = "libtorrent/profile.rs"]
+mod profile;
 #[path = "libtorrent/reselection.rs"]
 mod reselection;
 #[path = "libtorrent/sources.rs"]

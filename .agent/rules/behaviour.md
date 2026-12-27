@@ -56,7 +56,12 @@ promise is kept is described in the [map](../map/overview.md), why it was chosen
 
 ### Restart
 
-- Opening a profile starts no transfer. Open questions are settled first.
+- Opening a profile starts no transfer. Open questions are settled first. A managed profile requires
+  fresh host confirmation of network settings and conditions after every open.
+- A managed profile accepts commands through the same durable request and receipt path. A task blocker
+  is a transient observation. A missing exit proof can block both network expansion and clean shutdown.
+- Closing rejects new calls and interrupts subscriptions, readers and announcements. A deadline does
+  not transfer ownership. Retry on the original profile. Drop alone cannot certify shutdown.
 - The same driver resumes with a new session epoch, and only after the old writer is proven to have stopped.
 - Retirement requires a verified close or independent exit, plus exclusive custody. Transfer the full
   claim to an unsent execution. Preserve the user's latest effective choice, verify its priorities again
@@ -107,10 +112,10 @@ Tests and benchmarks name the scenario they cover. "None" means that no test may
 | T05 | Paths and processes: aliases, swapped links, competing profiles, surviving writer | `tests/faults/managed.rs`, `tests/platform/` |
 | T06 | Publishing a file and resuming HTTP, killed around the rename | None |
 | T07 | Restored backup. Switching drivers or machines | `tests/contracts/restore.rs`, the switch: none |
-| T08 | Views: concurrent update, lost wakeup, repeated event, narrowed permission | `tests/contracts/watch.rs` |
+| T08 | Views: concurrent update, lost wakeup, repeated event, narrowed permission | `tests/contracts/watch.rs`, `tests/contracts/libtorrent/profile/reader.rs` |
 | T09 | Pieces and sharing: failed selection, boundary piece, two readers, seek, counter reset | `tests/contracts/selection/`, `tests/contracts/libtorrent_peer/` |
-| T10 | Overload: full queues, slow subscriber, stuck instance | `tests/contracts/limits.rs` |
-| T11 | Lifecycle: kill, clean exit, repeated loading, ABI mismatch | `tests/faults/shutdown.rs`, `native/ito-lt-sys/tests/` |
+| T10 | Overload: full queues, slow subscriber, stuck instance | `tests/contracts/limits.rs`, `crates/ito-profile/src/coordinator/tests.rs` |
+| T11 | Lifecycle: kill, clean exit, repeated loading, ABI mismatch | `tests/faults/shutdown.rs`, `tests/faults/profile.rs`, `native/ito-lt-sys/tests/` |
 | T12 | Security: malformed frames, foreign principal, hostile source, leaked secrets, blocked egress | Principals, sources and egress in `tests/contracts/`, frames: none |
 | T13 | Driver combinations in a build | None |
 | T14 | Choosing SDK artifacts | None |

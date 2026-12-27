@@ -6,7 +6,16 @@
 
 ```mermaid
 flowchart TD
-    H["宿主应用"] --> R["ito-runtime 执行"]
+    H["宿主应用"] --> M["ito-profile 受管配置"]
+    H --> R["ito-runtime 执行"]
+    M --> R
+    M --> E
+    M --> P
+    M --> D
+    M --> S
+    M --> F
+    M --> N
+    M --> T
     R --> E["ito-engine 规划"]
     R --> P["ito-ports 接口"]
     E --> P
@@ -18,7 +27,7 @@ flowchart TD
     T --> L["ito-lt-sys 与 libtorrent 的桥"]
 ```
 
-箭头表示“可以使用”。`ito-runtime` 不知道数据库用的是 SQLite，也不知道后端是 libtorrent，它只认识 `ito-ports` 里的接口，具体实现由宿主在启动时装配。
+箭头表示“可以使用”。`ito-runtime` 通过 `ito-ports` 里的接口调用数据库和下载后端。`ito-profile` 可以把它和具体实现装配在一起，启用 `native` 后才引入 libtorrent。宿主也可以直接装配各个执行入口。
 
 | 目录 | 包 | 负责什么 | 不能做什么 |
 |---|---|---|---|
@@ -26,6 +35,7 @@ flowchart TD
 | | `ito-ports` | 各种外部能力的接口 | 放具体实现 |
 | | `ito-engine` | 根据事实算出“接下来该提交什么” | 直接执行 |
 | | `ito-runtime` | 读事实、提交计划、调用后端、控制限额 | 重复写业务规则 |
+| | [`ito-profile`](../../crates/ito-profile/src/lib.rs) | 装配受管配置的数据库、文件、凭据和下载后端 | 绕过执行入口直接改任务表 |
 | `adapters/` | `ito-sqlite` | 保存一切记录 | 调用下载后端 |
 | | `ito-fs`、`ito-volume-sys` | 文件归属、锁、磁盘识别 | |
 | | `ito-winfs-sys` | Windows 句柄、文件权限、字节锁、命名流和目录刷新 | 处理网络接口 |

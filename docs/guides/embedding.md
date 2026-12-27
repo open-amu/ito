@@ -1,24 +1,60 @@
 # 接入宿主
 
-“宿主”就是使用 Ito 的应用。本页讲宿主要准备什么、按什么顺序装配、平时要循环调用什么，以及怎样退出。
+使用 Ito 的应用叫作宿主。接入时优先用 `ito-profile` 的受管配置，应用传入用户操作和联网条件，Ito 在后台推动任务，直到应用关闭配置。
 
-**参考代码**　Ito 还没有现成的宿主示例。测试工程里的 [Host](../../tests/src/database.rs) 和[隔离网络测试](../../tests/contracts/libtorrent_peer/wan/profile.rs)把全部组件装配了一遍，可以对照着看。
+## 运行示例
 
-## 宿主负责什么
+按[构建与检查](build-and-check.md#编译-libtorrent-部分)准备好原生依赖，在仓库根目录运行[受管配置示例](../../crates/ito-profile/examples/managed_profile.rs)。
 
-| 宿主负责 | Ito 负责 |
-|---|---|
-| 判断用户是谁、有没有权限 | 按给定的授权隔离数据 |
-| 选定保存目录和数据库位置 | 核对目录能不能安全使用 |
-| 分配请求编号，选择会话分配方式 | 保管配置编号和存储世代，按任务分配后端实例 |
-| 安排定时调用，限制线程数 | 限制同时进行的工作 |
-| 判断能不能联网，例如省电、按流量计费 | 执行联网策略并核对结果 |
-| 提供时钟、域名解析缓存、解锁的密钥存储 | 加密来源，请求跟踪器 |
-| 播放器、界面、通知 | 数据、进度和状态变化 |
+```sh
+cargo run --locked -p ito-profile --no-default-features --features native --example managed_profile
+```
 
-Ito 不会自己启动后台任务。宿主不调用，已提交的操作就停在“等待执行”，不会丢，也不会前进。
+示例在临时目录里新建配置，保持离线，提交一个单文件种子，选中文件，再核对回执和订阅。它不会从公网下载。正常关闭后会清理目录。`./tools/check.sh native` 也会运行这个示例。
 
-## 装配
+## 打开受管配置
+
+所有调用都可能阻塞，请放在工作线程里。把 `ManagedProfile` 留给负责启动和关闭的线程，给界面和播放器传递配置客户端。
+
+1. 准备数据库和保存目录的绝对路径。数据库要放在保存目录之外。第一次用的保存目录必须私有且为空。可用 `ito_fs::create_private_directory` 在已有的可信目录下新建最后一级，见[登记目录](../design/file-ownership.md#登记目录)。
+2. 调用 `ProfileOptions::new(database, downloads)`。种子带有来源时用 `keys` 提供[密钥库和密钥版本](../design/sources-and-credentials.md)，需要域名时用 `resolver` 提供应用维护的解析缓存。密钥不可用时保留原始来源，等解锁后再试。
+3. 新配置调用 `ManagedProfile::create(options)`，日常启动调用 `ManagedProfile::open(options)`。找不到数据库时 `open` 会报错。配置编号和存储世代由数据库保管，也可用 `options.expected(profile_id)` 核对指定的配置编号。
+4. 每次启动都要用 `profile.configure_network(settings, conditions)` 确认本次的[联网条件](../design/networking.md)。确认之前只做本地工作。网络发生变化时重新确认，离线可传 `NetworkSettings::CLOSED`。
+5. 应用核实用户身份后调用 `profile.client(principal)`。多个线程要共用同一份授权时复制客户端。对同一用户再次调用 `client` 会使旧授权失效，`profile.revoke(principal)` 可撤销授权。
+
+## 提交操作
+
+每次创建、选择、暂停、继续或移除前都调用一次 `client.request()`。把 `key.to_bytes()` 返回的 24 字节和用户、操作、完整输入一起存好，再提交。首次提交的期限是 24 小时。
+
+1. 用 `Metainfo::extract` 分出[元信息和来源](../design/sources-and-credentials.md#元信息和内容标识)。如果 `has_required_piece_layers()` 返回假，请用户提供完整的种子文件。
+2. 用 `client.create(key, &info, &sources)` 提交。回执里的 `task` 是任务编号，`control_version` 是这次操作后的控制版本。拿到回执说明操作已存盘，实际执行进度要另查。
+3. 从 `client.layout(task)?.entries()` 里取可选文件标识，跳过填充。用新请求调用 `client.select(key, task, control_version, &files)` 提交完整选集。任务还在排队时就能选择。运行后要先确认已暂停再改选。
+4. 用 `client.task(task)` 读取最新状态。`pause`、`resume` 和 `remove` 都要传入新请求、任务编号和看到的控制版本。移除任务会等写者停止、读者关闭后放开文件，保留磁盘上的内容。
+
+同一任务正在交接、打开传输或处理另一次操作时，调用可能返回 `Busy`。保留原请求，稍后再试。遇到 `VersionConflict` 时重新读取任务，由用户决定是否提交新操作。
+
+**提交结果不确定时**，用 `ProfileRequest::from_bytes` 还原已保存的请求，交给 `client.receipt(key)` 查询。查不到回执时仍要用同一份请求和原输入重试，换新请求可能重复创建。
+
+## 观察和播放
+
+- **任务进度**可用 `client.completion(task)` 读取。停滞时查看 `client.blocker(task)`，有受阻原因时用 `action()` 取得建议操作。缺少元信息的旧任务可用 `client.supply_metainfo(task, &info)` 补上，再等复检。
+- **订阅**先用 `client.snapshot(Filter::All)` 取得画面和游标，再用 `client.subscribe(view.cursor(), limit)` 续接。用 `next_batch(timeout)` 拉取，`view.apply(batch)` 应用后一起保存画面和游标，再调用 `acknowledge(view.cursor())`。快照过大时改用 `partition(None)` 开始分段，见[订阅](../design/subscriptions.md)。
+- **播放**要等选集确认。用 `client.open_reader(task, file)` 打开读者，`read_at(offset, &mut buffer, timeout)` 从文件内指定位置读取。`ReadStatus::Ready` 表示已填满，超时或失败时缓冲区不变。读租约过期需重新打开，详见[播放](../design/playback.md)。
+- 不再使用时分别调用订阅和读者的 `close`。关闭读者会等到读租约释放，不会中止下载。
+
+## 备份和关闭
+
+`profile.backup(destination)` 复制期间会占用数据库的读连接。从备份还原调用 `ManagedProfile::restore(options, backup)`。旧授权、请求和游标失效，须重新授权并取快照。用 `verify_restore` 提交独立盘点结果，核对通过后才会派发。
+
+退出前调用 `profile.close(timeout)`。只有 `ShutdownState::Clean` 表示已正常关闭。若返回 `TimedOut`，保留同一个对象，稍后再次调用 `close`。直接丢弃对象会留下未正常关闭的配置，下一次打开时需要[核对上次的状态](../design/crash-recovery.md)。
+
+arm64 的 macOS 和 Linux 支持用进程寿命锁证明上次的进程已经退出。其他目标保留占用，缺少独立证明的旧写者可能阻止放宽联网限制和正常关闭。详见[旧写者和宿主一起消失时](../design/crash-recovery.md#旧写者和宿主一起消失时)。
+
+## 自行装配
+
+需要直接使用底层接口的宿主可参考测试工程的 [Host](../../tests/src/database.rs)。以下步骤只适用于自行装配的宿主，它要自己安排定时调用和线程，也要提供时钟、解析缓存和密钥库。
+
+### 装配
 
 1. **打开数据库。** 第一次用 `SqliteStore::create`，平时用 `SqliteStore::open`，从备份还原用 `SqliteStore::restore`。用 `store.history()` 取得配置编号和存储世代，见[数据存储](../design/storage.md#一个配置一个数据库)。
 2. **创建一个 `Scheduler`。** 整个配置只能有一个，所有入口共用。
@@ -33,7 +69,7 @@ Ito 不会自己启动后台任务。宿主不调用，已提交的操作就停�
 
 一个配置同时只能被一个进程打开，第二个会得到 `Busy`。
 
-## 给用户授权
+### 给用户授权
 
 宿主先确认用户是谁，再调用 `SqliteStore::authorize` 得到一份授权，之后每次提交和查询都带上它。
 
@@ -43,21 +79,21 @@ Ito 不会自己启动后台任务。宿主不调用，已提交的操作就停�
 
 正式使用时传入 `ito_runtime::SystemClock` 作为时钟。
 
-## 添加一个下载
+### 添加一个下载
 
 1. 用 `Metainfo::extract` 分出[元信息和来源](../design/sources-and-credentials.md#元信息和内容标识)。如果 `has_required_piece_layers()` 返回假，请用户提供完整的种子文件。
 2. 把 `metainfo_bytes()` 交给 `Files::create_with_metainfo`。有来源时用 `Files::sources(...).create_with_metainfo` 一并提交来源列表。保存请求编号和窗口，超时后用原请求重试。
 3. 用同一份元信息注册下载后端。公开种子用 `Libtorrent::with_trackers`，私有种子用 `with_private_trackers`。需要时加上 `with_discovery`、`with_listener` 或 `with_proxy`。
 4. 调用 `Delivery::dispatch_files` 开始执行。
 5. 调用 `pump` 直到拿到文件清单，用 `Files::select` 提交选择，再用 `Controls::drive_selection` 推动到生效。
-6. 设置联网：`Network::configure` 保存策略，`prepare` 和 `drive` 下发并核对。
+6. 用 `Network::configure` 保存联网策略，`prepare` 和 `drive` 下发并核对。
 7. 用数据库里最新的任务调用 `start_transfer`，再用 `Network::announce` 向跟踪器要地址。
 
 只有不带元信息的输入才使用 `Files::create` 或 `Sources::create`。自行封装后端时，`ManagedDriver::content_id` 必须转发实际登记的内容标识。第 7 步必须在选集和联网都确认之后。提前调用会返回 `Unauthorized`。
 
-## 主循环
+### 主循环
 
-宿主需要定期做下面这些事，可以放在一个或几个工作线程里：
+自行装配的宿主要在工作线程定期调用下表中的接口。
 
 | 调用 | 做什么 | 多久一次 |
 |---|---|---|
@@ -71,31 +107,29 @@ Ito 不会自己启动后台任务。宿主不调用，已提交的操作就停�
 | `Files::release` | 移除后放开文件 | 返回假时稍后再试。写者和旧宿主一起被强行结束过的，不要一直重试，见[该用哪个调用](../design/crash-recovery.md#旧写者和宿主一起消失时) |
 | `Watch::prune` | 清理旧事件 | 每隔一段时间 |
 
-几点要求：
-
 - **不要空转。** 用 `TransferWaiter` 等待。连续调用 `pump` 会多用十几到几十倍的 CPU。
 - **一个任务卡住不能影响别的。** 每次处理一页或一个任务，不要在一个任务上死等。
 - **不要在界面线程里调用。** 这些调用会访问磁盘和下载后端。
-- **`recover_page` 从 `None` 开始，读到空页为止。** 某个任务出错不影响同一页的其他任务，之后单独重试它。返回的状态说明任务下一步：可以创建、等待选集、保持、冻结、已释放，或缺少原来的后端。
+- **`recover_page` 从 `None` 开始，读到空页为止。** 某个任务出错不影响同一页的其他任务，之后单独重试它。返回的状态说明任务下一步可以做什么。
 - **核对进度**用 `Checkpoints::recheck_progress` 读取，可以显示给用户。它的 `blocked_for` 表示连续失败了多久。
 
-## 启动时
+### 启动时
 
 1. 打开数据库后先调用 `recover_page` 走完所有任务，弄清每个任务停在哪里。
 2. 对有检查点的种子任务，用 `Files::load_metainfo` 按授权和任务编号取回元信息，用取出的字节登记新会话。旧任务须先[补上元信息](../design/crash-recovery.md#补上元信息)。正常关闭后用 `Checkpoints::restart` 重启，推动暂停和选集确认后，循环调用 `recheck`。
 3. 上次被强行结束的，按[崩溃恢复](../design/crash-recovery.md)处理。有些任务要用 `restart_after_exit` 继续，或在移除后用 `release_after_exit` 释放，宿主要提供旧进程已退出的证明。[这张表](../design/crash-recovery.md#旧写者和宿主一起消失时)说明什么状态用哪一个。
 4. 从备份还原的，先用 `verify_restore` 核对，再做其他事。
 
-## 出错时
+### 出错时
 
-- `Busy`：等一会儿再试，等待时间逐次加长。
-- `StalePlan`：情况已变化，重新读取后再决定。
-- `OutcomeUnknown`：**不知道成没成**。用原来的请求编号重试，或先查询，不要换新编号重做。
-- `Corrupt`、`Unauthorized`：停下来，保留文件，提示用户。
+- 遇到 `Busy` 时等一会儿再试，等待时间逐次加长。
+- `StalePlan` 表示情况已变化，重新读取后再决定。
+- `OutcomeUnknown` 表示结果未知。用原来的请求编号重试，或先查询，不要换新编号重做。
+- 遇到 `Corrupt` 或 `Unauthorized` 时停下来，保留文件，提示用户。
 
 全部错误见[错误与限制](../reference/errors-and-limits.md)，按现象查找见[故障排查](troubleshooting.md)。
 
-## 退出
+### 退出
 
 用 `ManagedShutdown`，步骤见[运行与关闭](../design/running-and-shutdown.md)。它返回 `Pending` 时，用同一个对象再次调用。
 

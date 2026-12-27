@@ -1,0 +1,186 @@
+//! A missed heartbeat is a diagnostic only. A panicked worker never
+//! releases or silently replaces its original registration.
+
+#[cfg(test)]
+mod tests;
+
+use super::{
+    Arc, Duration, Instant, Ordering, ProfileError, SessionWorker, Shared, Task, TaskBlocker,
+    TaskId,
+};
+use ito_domain::ControlVersion;
+use ito_ports::watch::WatchStore;
+use std::{
+    collections::{BTreeMap, BTreeSet},
+    sync::{Mutex, atomic::AtomicBool},
+    thread::{self, JoinHandle},
+};
+
+pub(crate) struct Signal {
+    pub(crate) yield_slot: AtomicBool,
+    pub(crate) heartbeat: Mutex<Instant>,
+}
+
+struct Slot {
+    task_id: TaskId,
+    signal: Arc<Signal>,
+    worker: JoinHandle<Result<(), ProfileError>>,
+}
+
+#[derive(Default)]
+pub(super) struct Slots {
+    active: BTreeMap<u64, Slot>,
+    failed: BTreeSet<u64>,
+    retry: BTreeMap<u64, (ControlVersion, Instant)>,
+}
+
+impl Slots {
+    pub(super) fn active(&self, task_id: TaskId) -> bool {
+        self.active.contains_key(&task_id.get()) || self.failed.contains(&task_id.get())
+    }
+
+    pub(super) fn full(&self) -> bool {
+        self.active.len() + self.failed.len() >= usize::from(crate::SESSIONS.get())
+    }
+
+    pub(super) fn retrying(
+        &mut self,
+        task_id: TaskId,
+        control_version: ControlVersion,
+        now: Instant,
+    ) -> bool {
+        let Some(&(previous, at)) = self.retry.get(&task_id.get()) else {
+            return false;
+        };
+        if previous == control_version && now.saturating_duration_since(at) < Duration::from_secs(1)
+        {
+            return true;
+        }
+        self.retry.remove(&task_id.get());
+        false
+    }
+
+    pub(super) fn defer(&mut self, shared: &Shared, task: &Task, reason: TaskBlocker) {
+        let task_id = task.execution().task;
+        if task.is_released() {
+            return self.forget(shared, task_id);
+        }
+        shared.reports.set(task, Some(reason), None);
+        self.retry
+            .insert(task_id.get(), (task.control_version(), Instant::now()));
+    }
+
+    pub(super) fn forget(&mut self, shared: &Shared, task_id: TaskId) {
+        self.retry.remove(&task_id.get());
+        shared.reports.forget(task_id);
+    }
+
+    pub(super) fn spawn(
+        &mut self,
+        shared: &Arc<Shared>,
+        task_id: TaskId,
+    ) -> Result<(), ProfileError> {
+        let signal = Arc::new(Signal {
+            yield_slot: AtomicBool::new(false),
+            heartbeat: Mutex::new(Instant::now()),
+        });
+        let worker_shared = shared.clone();
+        let running = signal.clone();
+        let worker = thread::Builder::new()
+            .name("ito-session".into())
+            .spawn(move || {
+                let result = SessionWorker::run(&worker_shared, task_id, &running);
+                worker_shared.store.wake();
+                result
+            })
+            .map_err(|_| ProfileError::Thread)?;
+        self.active.insert(
+            task_id.get(),
+            Slot {
+                task_id,
+                signal,
+                worker,
+            },
+        );
+        self.retry.remove(&task_id.get());
+        Ok(())
+    }
+
+    pub(super) fn request_capacity(&self, mut waiting: usize, idle: impl Fn(TaskId) -> bool) {
+        for entry in self.active.values() {
+            let requested = waiting > 0 && idle(entry.task_id);
+            if requested {
+                waiting -= 1;
+            }
+            entry.signal.yield_slot.store(requested, Ordering::Release);
+        }
+    }
+
+    pub(super) fn reap(&mut self, shared: &Shared) -> Result<(), ProfileError> {
+        let mut completed = Vec::new();
+        for (&key, slot) in &self.active {
+            if slot.worker.is_finished() {
+                completed.push(key);
+            } else if slot
+                .signal
+                .heartbeat
+                .lock()
+                .is_ok_and(|at| at.elapsed() > Duration::from_secs(60))
+            {
+                shared.reports.set(
+                    &shared.task(slot.task_id)?,
+                    Some(TaskBlocker::Backend),
+                    None,
+                );
+            }
+        }
+        for key in completed {
+            let slot = self.active.remove(&key).ok_or(ProfileError::Thread)?;
+            self.finish(slot, shared)?;
+        }
+        Ok(())
+    }
+
+    fn finish(&mut self, slot: Slot, shared: &Shared) -> Result<(), ProfileError> {
+        let task_id = slot.task_id;
+        match slot.worker.join() {
+            Ok(Ok(())) => {
+                // Released rows disappear from recovery pages. This join
+                // can be the last time the coordinator sees the task.
+                if shared.task(task_id)?.is_released() {
+                    self.forget(shared, task_id);
+                }
+            }
+            Ok(Err(error))
+                if Shared::terminal(&error) || shared.closing.load(Ordering::Acquire) =>
+            {
+                return Err(error);
+            }
+            Ok(Err(error)) => {
+                let task = shared.task(task_id)?;
+                let reason = TaskBlocker::after_failure(task.desired(), error);
+                self.defer(shared, &task, reason);
+            }
+            Err(_) => {
+                self.failed.insert(task_id.get());
+                shared
+                    .reports
+                    .set(&shared.task(task_id)?, Some(TaskBlocker::Worker), None);
+            }
+        }
+        Ok(())
+    }
+
+    pub(super) fn join(&mut self, shared: &Shared) -> Result<(), ProfileError> {
+        let mut failure = None;
+        while let Some((_, slot)) = self.active.pop_first() {
+            if let Err(error) = self.finish(slot, shared) {
+                failure.get_or_insert(error);
+            }
+        }
+        if !self.failed.is_empty() {
+            return Err(ProfileError::Thread);
+        }
+        failure.map_or(Ok(()), Err)
+    }
+}

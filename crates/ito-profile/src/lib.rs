@@ -1,0 +1,44 @@
+//! Blocking host entry for one local database and its private save tree.
+//! Enable `native` to build the managed libtorrent host. Applications persist
+//! each request before submission and call `ManagedProfile::close` explicitly.
+//! Neither opening a profile nor creating a client authorizes networking.
+#![forbid(unsafe_code)]
+#![cfg(feature = "native")]
+
+mod announce;
+mod client;
+mod coordinator;
+mod error;
+mod options;
+mod playback;
+mod profile;
+mod session;
+mod shared;
+mod status;
+mod subscription;
+
+pub use client::{ProfileClient, ProfileRequest};
+pub use error::ProfileError;
+pub use ito_credentials::{KeySlot, KeyStore, KeyVersion, SecretKey};
+pub use ito_domain::{
+    ControlVersion, Desired, FileId, FileManifest, NetworkConditions, NetworkSettings, RequestId,
+    Task, TaskId,
+};
+pub use ito_libtorrent::sources::Metainfo;
+pub use ito_ports::{
+    acceptance::{PrincipalId, Receipt, WindowId},
+    sources::SourceList,
+    store::ProfileId,
+};
+pub use ito_runtime::shutdown::ShutdownState;
+pub use ito_tracker::Resolver;
+pub use options::ProfileOptions;
+pub use playback::{PlaybackReader, ReadStatus};
+pub use profile::ManagedProfile;
+use shared::Shared;
+pub use status::{TaskAction, TaskBlocker};
+pub use subscription::{Batch, Cursor, Filter, Subscription, View};
+
+const SESSIONS: std::num::NonZeroU8 = std::num::NonZeroU8::new(8).expect("eight sessions");
+
+type Driver = ito_libtorrent::Libtorrent<ito_fs::WriteHandle>;

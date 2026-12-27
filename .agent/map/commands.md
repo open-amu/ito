@@ -2,12 +2,13 @@
 
 ## Entry
 
+- Managed client: [client.rs](../../crates/ito-profile/src/client.rs) and [request.rs](../../crates/ito-profile/src/client/request.rs). Persist the opaque request bytes with the operation. Decoding reconstructs the original window without renewing the grant.
 - Port: [acceptance.rs](../../crates/ito-ports/src/acceptance.rs) (`EngineService`, `AcceptanceStore`)
 - Runtime: [service.rs](../../crates/ito-runtime/src/service.rs) (`submit`, `receipt`, `task`, `enqueue`)
 - New task sessions and successor epochs: [routing.rs](../../crates/ito-runtime/src/routing.rs)
 - Planning: [commands/](../../crates/ito-engine/src/commands) with one file per command
 - Domain: [task/intent.rs](../../crates/ito-domain/src/task/intent.rs), [task/create.rs](../../crates/ito-domain/src/task/create.rs), [task/remove.rs](../../crates/ito-domain/src/task/remove.rs)
-- Storage: [commit/admission.rs](../../adapters/ito-sqlite/src/commit/admission.rs), [commit/receipt.rs](../../adapters/ito-sqlite/src/commit/receipt.rs), [authority.rs](../../adapters/ito-sqlite/src/authority.rs)
+- Storage: [commit/admission.rs](../../adapters/ito-sqlite/src/commit/admission.rs), [commit/receipt.rs](../../adapters/ito-sqlite/src/commit/receipt.rs) (including `selection_receipt`), [authority.rs](../../adapters/ito-sqlite/src/authority.rs)
 
 Tasks that own files are created through `Files::create`, or `Sources::create` when
 trackers are sealed with them, not through `submit`. `Files::select` admits selections.

@@ -1,0 +1,98 @@
+//! A host can queue a choice and observe its own commands without scheduling
+//! any driver calls. This example uses only private temporary files.
+
+use ito_domain::LayoutEntry;
+use ito_fs::create_private_directory;
+use ito_profile::{
+    Filter, ManagedProfile, Metainfo, NetworkConditions, NetworkSettings, PrincipalId,
+    ProfileError, ProfileOptions, ProfileRequest, ShutdownState,
+};
+use std::{
+    error::Error,
+    fs::File,
+    io::{self, Write},
+    num::NonZeroU16,
+    path::Path,
+    time::Duration,
+};
+
+// One file containing the byte 'a'. No tracker, web seed or external input.
+const TORRENT: &[u8] = b"d4:infod6:lengthi1e4:name1:a12:piece lengthi16384e6:pieces20:\
+    \x86\xf7\xe4\x37\xfa\xa5\xa7\xfc\xe1\x5d\x1d\xdc\xb9\xea\xea\xea\x37\x76\x67\xb8ee";
+
+fn main() -> Result<(), Box<dyn Error>> {
+    let workspace = tempfile::tempdir()?;
+    let database = workspace.path().join("database");
+    let downloads = workspace.path().join("downloads");
+    create_private_directory(&database)?;
+    create_private_directory(&downloads)?;
+    let options = ProfileOptions::new(database.join("tasks.db"), downloads);
+    let mut profile = ManagedProfile::create(options)?;
+    let operation = add_download(&mut profile, &database);
+
+    // Even an uncertain command must leave the profile time to close.
+    let shutdown = profile.close(Duration::from_secs(20));
+    if shutdown == Ok(ShutdownState::Clean) && operation.is_ok() {
+        drop(profile);
+        workspace.close()?;
+        return Ok(());
+    }
+    let _ = workspace.keep();
+    match shutdown? {
+        ShutdownState::Clean => operation,
+        ShutdownState::Pending | ShutdownState::TimedOut => Err(ProfileError::Timeout.into()),
+    }
+}
+
+fn add_download(profile: &mut ManagedProfile, database: &Path) -> Result<(), Box<dyn Error>> {
+    profile.configure_network(NetworkSettings::CLOSED, NetworkConditions::default())?;
+    let principal = PrincipalId::new(1).ok_or("invalid principal")?;
+    let client = profile.client(principal)?;
+    let mut view = client.snapshot(Filter::All)?;
+    let mut changes = client.subscribe(view.cursor(), NonZeroU16::MAX)?;
+
+    let (info, sources) = Metainfo::extract(TORRENT).map_err(ProfileError::from)?;
+    let create = client.request()?;
+    save(&database.join("create"), create, TORRENT)?;
+    let receipt = client.create(create, &info, &sources)?;
+    let entries = client.layout(receipt.task)?.entries();
+    let [LayoutEntry::Payload { file_id, .. }] = entries.as_slice() else {
+        return Err("expected one selectable file".into());
+    };
+    let select = client.request()?;
+    let choice = format!(
+        "{} {} {}",
+        receipt.task.get(),
+        receipt.control_version.get(),
+        file_id.get()
+    );
+    save(&database.join("select"), select, choice.as_bytes())?;
+    let chosen = client.select(select, receipt.task, receipt.control_version, &[*file_id])?;
+    if client.receipt(select)? != Some(chosen) {
+        return Err("missing selection receipt".into());
+    }
+
+    let batch = changes
+        .next_batch(Duration::from_secs(1))?
+        .ok_or(ProfileError::Timeout)?;
+    view.apply(batch)?;
+    if view
+        .rows()
+        .first()
+        .is_none_or(|row| row.task != receipt.task)
+    {
+        return Err("creation absent from the view".into());
+    }
+    changes.acknowledge(view.cursor())?;
+    changes.close();
+    Ok(())
+}
+
+// This single-user example has two fixed operations. A real host saves the
+// same key, user and exact input together in its own durable command log.
+fn save(path: &Path, key: ProfileRequest, input: &[u8]) -> io::Result<()> {
+    let mut file = File::create_new(path)?;
+    file.write_all(&key.to_bytes())?;
+    file.write_all(input)?;
+    file.sync_all()
+}

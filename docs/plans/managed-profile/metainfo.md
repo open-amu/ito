@@ -19,7 +19,7 @@
 | `ito-ports` 的 `sources` | 有长度上限的 `MetainfoBytes`，添加时附上，之后按任务取出 |
 | `ito-sqlite` 的 `sources` | 与任务、占用、回执和加密的来源在同一个事务里写入 |
 | `ito-runtime` 的 `Files` 和 `Sources` | `create_with_metainfo` 接收元信息，计入限额，派发和重启之前核对 |
-| 待建的 `ito-profile` | 重启时调用 `Files::load_metainfo`，交给下载后端登记 |
+| `ito-profile` | 客户端用 `Files::load_metainfo` 读取布局。会话用 `Files::registration_metainfo` 按执行和占用取回元信息，核对后登记 |
 
 在受管配置里保存有三个缺点：
 
@@ -54,7 +54,7 @@
 
 ## 旧任务
 
-低层入口已支持[补上元信息](../../design/crash-recovery.md#补上元信息)。受管配置还要把缺少元信息、补上后没有分片通过复检这两种情况分别说明，提示用户核实内容。
+`MissingMetainfo` 提示用户[补上元信息](../../design/crash-recovery.md#补上元信息)。补上后没有分片通过复检时，`MetainfoUnconfirmed` 提示用户核实文件和种子。
 
 ## 参考
 

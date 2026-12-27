@@ -2,6 +2,7 @@
 
 ## Entry
 
+- Managed host: [ProfileClient::open_reader](../../crates/ito-profile/src/playback/open.rs), [PlaybackReader::read_at](../../crates/ito-profile/src/playback/reader.rs) and the [per-task worker](../../crates/ito-profile/src/playback/worker.rs)
 - Port: [playback.rs](../../crates/ito-ports/src/playback.rs) (`PlaybackDriver`), [playback/store.rs](../../crates/ito-ports/src/playback/store.rs) (`PlaybackStore`)
 - Runtime: `Files::playback` returns [Playback](../../crates/ito-runtime/src/playback.rs). Calls: `open`, `seek`, `poll`, `cancel`, `close_reader`, `close`. Piece sharing is in [playback/demand.rs](../../crates/ito-runtime/src/playback/demand.rs)
 - Planning: [playback.rs](../../crates/ito-engine/src/playback.rs) (range limits)
@@ -26,12 +27,20 @@ which re-enters the managed disk and rehashes the whole piece before delivery.
 - A replaced window generation never wakes its old reader. A pause, reselection or revocation ends old readers.
 - A failed rehash marks the piece suspect. Only a reset with a flushed, empty picker clears it.
 - Never fill holes with zeros and never expose neighbouring files.
+- [Owned delivery](../../crates/ito-runtime/src/playback/owned.rs) transfers the window's reservation
+  with the bytes. Recheck the original grant again when copying a queued reply.
+- The session retains its transfer waiter. It notifies the playback worker after observation and
+  joins it before reclaiming the driver. Idle readers must give up their guards on expiry or closure.
+- A queued or live reader prevents a completed session from yielding its slot.
+  [Reader demand](../../crates/ito-profile/src/status/reports.rs) can reschedule a task after it
+  yields. This never authorizes delivery or bypasses selection readback and recheck.
 
 Limits: 8 MiB and 1,024 pieces per window, 4 MiB per piece, 64 MiB of delivery buffers per
 profile, 8 native requests and 8 MiB per session, 30 seconds per reader lease.
 
 ## Tests
 
+- [Queued replies](../../tests/contracts/selection/windows/owned.rs) and [managed readers](../../tests/contracts/libtorrent/profile/reader.rs)
 - [selection/playback.rs](../../tests/contracts/selection/playback.rs), [selection/windows.rs](../../tests/contracts/selection/windows.rs) and `tests/contracts/selection/windows/`
 - Real driver: [libtorrent/playback.rs](../../tests/contracts/libtorrent/playback.rs), bridge: [playback.rs](../../native/ito-lt-sys/tests/playback.rs)
 - Crash: [checkpoint/playback.rs](../../tests/faults/checkpoint/playback.rs)

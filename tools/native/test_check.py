@@ -1,13 +1,16 @@
 """The audit must inspect this build's output and its precise native feature set."""
 
 import json
+import subprocess
 import sys
 import tempfile
 import unittest
 from pathlib import Path
 from unittest.mock import patch
 
-from check import artifacts, check_contracts, contract_artifacts, harness_arguments, rust_suites
+from check import (
+    artifacts, check_contracts, contract_artifacts, harness_arguments, run_profile_examples, rust_suites,
+)
 
 
 MSVC_LIBS = [
@@ -182,15 +185,48 @@ class ArtifactTests(unittest.TestCase):
                 artifacts([self.probe, script])
 
 
+class NativeSuites(unittest.TestCase):
+    def test_managed_profile_example_is_registered_only_for_the_native_host(self):
+        manifest = Path(__file__).resolve().parents[2] / "Cargo.toml"
+        report = subprocess.check_output([
+            "cargo", "metadata", "--locked", "--offline", "--no-deps", "--format-version", "1",
+            "--manifest-path", manifest,
+        ], encoding="utf-8")
+        profile, = (package for package in json.loads(report)["packages"]
+                    if package["name"] == "ito-profile")
+        examples = {target["name"]: target.get("required-features", [])
+                    for target in profile["targets"] if target["kind"] == ["example"]}
+        self.assertEqual(examples.get("managed_profile"), ["native"])
+
+    def test_only_the_second_pass_excludes_rustdocs_executables_on_noexec_mounts(self):
+        common = ["--locked", "--offline", "--no-default-features", "--features", "native"]
+        packages = [[*common, "-p", package]
+                    for package in ("ito-lt-sys", "ito-libtorrent", "ito-profile")]
+        targets = [*common, "--manifest-path", "tests/Cargo.toml",
+                   "--test", "libtorrent", "--test", "libtorrent_peer"]
+        self.assertEqual(rust_suites(common, False), (*packages, targets))
+        compiled = ["--lib", "--tests"]
+        self.assertEqual(rust_suites(common, True),
+                         (*(package + compiled for package in packages), targets))
+
+    def test_every_profile_example_runs_with_the_native_test_build(self):
+        flags = ["--target", "example-host", "--features", "native", "--release", "-p", "ito-profile"]
+        packages = [
+            {"name": "ito-lt-sys", "targets": [{"kind": ["example"], "name": "abi"}]},
+            {"name": "ito-profile", "targets": [
+                {"kind": ["lib"], "name": "ito_profile"},
+                {"kind": ["example"], "name": "managed_profile"},
+                {"kind": ["example"], "name": "reader"},
+            ]},
+        ]
+        with patch("check.capture", return_value=json.dumps({"packages": packages})), \
+                patch("check.run") as run:
+            run_profile_examples(flags)
+        self.assertEqual([call.args for call in run.call_args_list], [
+            ("cargo", "run", *flags, "--example", "managed_profile"),
+            ("cargo", "run", *flags, "--example", "reader"),
+        ])
+
+
 if __name__ == "__main__":
     unittest.main()
-
-
-class MountedData(unittest.TestCase):
-    def test_only_the_second_pass_excludes_rustdocs_executables_on_noexec_mounts(self):
-        bridge, driver = ["-p", "ito-lt-sys"], ["-p", "ito-libtorrent"]
-        targets = ["--test", "libtorrent", "--test", "libtorrent_peer"]
-        self.assertEqual(rust_suites(bridge, driver, targets, False), (bridge, driver, targets))
-        compiled = ["--lib", "--tests"]
-        self.assertEqual(rust_suites(bridge, driver, targets, True),
-                         (bridge + compiled, driver + compiled, targets))

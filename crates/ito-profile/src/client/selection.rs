@@ -1,0 +1,128 @@
+//! The client names only file IDs. Derive layout and provenance from the
+//! authenticated task. Replays keep their original selection across handoff.
+
+use super::{ProfileClient, ProfileRequest};
+use crate::{ControlVersion, FileId, FileManifest, Metainfo, ProfileError, Receipt, Task, TaskId};
+use ito_domain::{ManifestId, Selection};
+use ito_ports::{
+    acceptance::{Command, Select},
+    files::{MAX_TARGETS, SelectionInput},
+    sources::SourceError,
+    store::StoreFailure,
+};
+
+pub(crate) fn manifest(shared: &crate::Shared, task: &Task) -> Result<ManifestId, ProfileError> {
+    match task.latest_selection() {
+        Some(key) => Ok(key.manifest_id),
+        None => {
+            let existing = shared
+                .store
+                .registration_manifest(shared.store.history(), task.execution())?;
+            existing
+                .or_else(|| ManifestId::new(task.execution().task.get()))
+                .ok_or(StoreFailure::OutOfRange.into())
+        }
+    }
+}
+
+impl ProfileClient {
+    fn metainfo(&self, task_id: TaskId) -> Result<Metainfo, ProfileError> {
+        let root = self.shared.root()?;
+        let bytes = self
+            .shared
+            .files(&root)
+            .load_metainfo(self.scope, task_id)?
+            .ok_or(ProfileError::Missing)?;
+        let (info, _) = Metainfo::extract(bytes.bytes())?;
+        if info.metainfo_bytes().content_id() != bytes.content_id() {
+            return Err(StoreFailure::Corrupt.into());
+        }
+        Ok(info)
+    }
+
+    /// Read the verified layout before opening a writer. The returned
+    /// file IDs are manifest-local. No name from the torrent becomes a path.
+    pub fn layout(&self, task_id: TaskId) -> Result<FileManifest, ProfileError> {
+        let task = self.task(task_id)?;
+        Ok(self
+            .metainfo(task_id)?
+            .layout(manifest(&self.shared, &task)?)?)
+    }
+
+    /// Commit the complete set under the observed control version.
+    /// Replay the same IDs and version after a timeout. A running writer
+    /// must pause before a change, and a pending choice must settle first.
+    pub fn select(
+        &self,
+        key: ProfileRequest,
+        task: TaskId,
+        expected: ControlVersion,
+        files: &[FileId],
+    ) -> Result<Receipt, ProfileError> {
+        let _edit = self.shared.exclusive(task)?;
+        let request = self.header(
+            key,
+            Command::Select(Select {
+                request: key.request_id(),
+                task,
+                expected,
+            }),
+        )?;
+        if files.is_empty() || files.len() > MAX_TARGETS {
+            return Err(StoreFailure::OutOfRange.into());
+        }
+        let mut members = files.to_vec();
+        members.sort_unstable_by_key(|file_id| file_id.get());
+        if let Some(receipt) = self.shared.store.selection_receipt(request, &members)? {
+            return Ok(receipt);
+        }
+        let current = self.task(task)?;
+        let info = self.metainfo(task)?;
+        let manifest = manifest(&self.shared, &current)?;
+        let input = if current.can_select_before_dispatch() {
+            SelectionInput::before_dispatch(&info, manifest, &members)?
+        } else {
+            let binding = current
+                .writers()
+                .bindings()
+                .next()
+                .ok_or(StoreFailure::Busy)?;
+            let layout = info.layout(manifest)?;
+            let mut choice =
+                Selection::new(&layout, manifest, &members).map_err(|_| SourceError::Invalid)?;
+            if let Some(latest) = current.latest_selection() {
+                choice = choice
+                    .for_recheck(latest)
+                    .map_err(|_| StoreFailure::OutOfRange)?;
+            }
+            SelectionInput::new(binding, choice)?
+        };
+        let root = self.shared.root()?;
+        let files = self.shared.files(&root);
+        // A post-pause flush can change the revision without changing the
+        // caller's version. Retry a proven conflict once under the original
+        // request. Unknown outcomes still go back to the caller.
+        match files.select(request, input.clone()) {
+            Err(ito_runtime::ServiceError::Storage(StoreFailure::StalePlan)) => {
+                Ok(files.select(request, input)?)
+            }
+            result => Ok(result?),
+        }
+    }
+
+    /// Supply verified metainfo once for a legacy task. The first scan
+    /// must verify a selected piece before resuming an existing download.
+    /// Repeating the identical input resolves an uncertain result.
+    pub fn supply_metainfo(&self, task_id: TaskId, info: &Metainfo) -> Result<(), ProfileError> {
+        let _edit = self.shared.exclusive(task_id)?;
+        let task = self.task(task_id)?;
+        let root = self.shared.root()?;
+        self.shared.files(&root).supply_metainfo(
+            self.scope,
+            task_id,
+            manifest(&self.shared, &task)?,
+            info,
+        )?;
+        Ok(())
+    }
+}

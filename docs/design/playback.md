@@ -4,7 +4,15 @@
 
 **对应代码**　入口是 `ito-runtime` 的 [playback.rs](../../crates/ito-runtime/src/playback.rs)，授权在 [ito-ports/playback/store.rs](../../crates/ito-ports/src/playback/store.rs)，下载后端一侧在 [transfer/playback.rs](../../drivers/ito-libtorrent/src/backend/transfer/playback.rs)。
 
-## 一次读取
+## 使用受管配置
+
+用 [`ProfileClient::open_reader`](../../crates/ito-profile/src/playback/open.rs) 打开已经确认选中的文件。调用 [`PlaybackReader::read_at`](../../crates/ito-profile/src/playback/reader.rs) 时传入文件内的偏移量、缓冲区和等待时限。收到 `Ready` 时缓冲区已填满。收到 `TimedOut` 或错误时缓冲区保持原样。看完用 `close` 释放读者。
+
+同一任务的读者共用一个播放线程。会话线程观察下载进度后唤醒它。播放线程把整段数据交给调用方时，仍然计入配置的交付限额。复制到应用缓冲区前还要检查授权和读取期限。
+
+会话满时，选集已完成且没有读者的任务可以让位。让位后再次调用 `open_reader` 会登记一个为期 30 秒的播放请求，返回 `Busy`。等有空位、重新确认选集、完成复检并继续后，再打开读者。期间重复调用不会延长请求期限。请求过期后可以重新发起。
+
+## 自行装配时的一次读取
 
 1. 宿主用 `Files::playback` 为一个任务建立播放组，再用 `open` 打开一个文件，得到读者编号。同一个任务的所有播放器共用一组。
 2. 调用 `seek`，说明要读文件里的哪一段、最晚什么时候要。拿到一张**票据**。
@@ -47,7 +55,7 @@ Ito 只交付下载后端核对过的分片：每次读取都把整片从磁盘�
 
 播放要的分片会优先下载。读取和写入共用同一个磁盘线程，已经开始计算的分片不能打断，所以下载很快时，播放的等待会变长。
 
-宿主仍然要不断推动下载后端，见[接入宿主](../guides/embedding.md#主循环)。
+使用受管配置时，会话线程负责推动下载后端。自行装配时见[接入宿主](../guides/embedding.md)。
 
 ## 数量限制
 
