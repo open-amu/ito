@@ -19,6 +19,14 @@ stored next to the open question. A late answer is still isolated.
 **Not enough on its own.** A free lock, a process ID that no longer exists, a PID without start time and boot
 identity, or `DriverNotBuilt`.
 
+**Exception, decided on 2026-12-27, not built yet.** If the driver runs inside the host process, a lock held for
+the whole life of that process may stand in for the survey in point 1. Points 2 and 3 still apply. The lock has
+its own file, is taken before any backend registers and stays held when the store closes. Only the kernel
+releases it at process end, or Ito after a clean close that took back every backend. It never attests a session
+of the same process, one no newer than its lock file, one from a restored backup, or a driver in another process.
+A platform may rely on it only after forced-kill tests there. The lock used today, `.ito-lock`, is released when
+the store closes and still proves nothing. Rules and tests: [plan](../../docs/plans/managed-profile/identity-and-exit.md).
+
 **Limits.** Only hosts with such a survey can use it. A parent process that reaps its child qualifies. An app
 that restarts itself has to show one per platform first, see [platforms](../evidence/platforms.md).
 
