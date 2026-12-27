@@ -2,17 +2,26 @@
 
 ## Entry
 
+- Session decisions: [drive.rs](../../crates/ito-engine/src/drive.rs) (`plan_drive`), [drive/schedule.rs](../../crates/ito-engine/src/drive/schedule.rs) (`DriveSchedule`)
 - [scheduler.rs](../../crates/ito-runtime/src/scheduler.rs) (`Scheduler::new`, `usage`), [scheduler/limits.rs](../../crates/ito-runtime/src/scheduler/limits.rs) (`Limits`)
 - Lanes and accounting: [scheduler/ledger.rs](../../crates/ito-runtime/src/scheduler/ledger.rs), [scheduler/permit.rs](../../crates/ito-runtime/src/scheduler/permit.rs)
 - Special ledgers: [scheduler/playback.rs](../../crates/ito-runtime/src/scheduler/playback.rs), [scheduler/tracker.rs](../../crates/ito-runtime/src/scheduler/tracker.rs), [scheduler/cadence.rs](../../crates/ito-runtime/src/scheduler/cadence.rs), [scheduler/admission.rs](../../crates/ito-runtime/src/scheduler/admission.rs)
 
 ## Owns
 
+One schedule per live session decides the next call or wait. The host supplies eligible
+actions and monotonic time, performs the call, records the outcome and reads again.
+
 One budget per open profile for messages, bytes and concurrent calls per instance, shared by
 every entry. It has no threads and never waits for capacity.
 
 ## Must not break
 
+- Arm commit notifications before rereading. A notification starts a round without
+  shortening any retry. A changed control version resets the timers.
+- Withdrawal of network access and control can interrupt the round between calls.
+  Observe once and take one maintenance turn per round. Oldest deadlines win and ties rotate.
+- A stop page continues immediately. An unfinished stop, busy resource or failed call backs off.
 - One profile, one scheduler. A second one defeats shutdown and sharing of budgets.
 - A full budget returns `Busy`. An impossible reservation returns `OutOfRange`, and waiting cannot help.
 - The urgent reserve always fits one removal and one stop.
@@ -24,4 +33,5 @@ every entry. It has no threads and never waits for capacity.
 
 ## Tests
 
+- [Drive decisions](../../crates/ito-engine/src/drive/tests.rs) with a controlled monotonic clock
 - [limits.rs](../../tests/contracts/limits.rs) and `tests/contracts/limits/`, unit tests in `crates/ito-runtime/src/scheduler/`

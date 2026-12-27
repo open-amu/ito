@@ -24,6 +24,7 @@ pub mod checkpoint;
 mod commands;
 pub mod control;
 mod dispatch;
+pub mod drive;
 mod error;
 pub mod network;
 pub mod playback;
