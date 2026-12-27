@@ -73,6 +73,8 @@ The owner still visits every pin. Join before retiring or replacing the selectio
 the picker reset changes no pins. Restore the old routes without repeating a possibly
 busy audit. This leaves the writer's failure latch intact across all files.
 
-Revisit on [slower volumes and multi-file downloads](../../docs/plans/windows-port.md). Independent file
-objects still share a cache and the threshold bounds neither flush latency nor the
-total dirty bytes across small files.
+[Four large files](../evidence/windows-multifile-checkpoints.md) met the playback limits
+while switching handles. The same test with 256 files below the threshold had no early
+flushes and both running flushes exceeded 700 ms. The per-file threshold bounds neither
+their combined dirty bytes nor owner latency. [Slower volumes](../../docs/plans/windows-port.md)
+remain untested.
