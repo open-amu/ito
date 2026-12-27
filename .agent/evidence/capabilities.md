@@ -52,3 +52,13 @@ Open platform work is listed in [platforms](platforms.md).
 - [Upgrade from version 13](../../adapters/ito-sqlite/src/open/tests/upgrades/v13.rs) covered rollback and
   reopening. [Legacy recheck](../../tests/contracts/selection/checkpoint/metainfo.rs) covered a match
   outside the saved bitmap and a blocked writer when no selected piece matched.
+- On Linux arm64, a Debian container with Btrfs ran the native AddressSanitizer check at
+  `63cef76`. All 18 bridge, 118 managed and 60 peer cases passed. This excludes isolated WAN runs.
+
+## Selection before dispatch
+
+2026-12-27, macOS arm64, working tree based on `63cef76`. The base returned `Domain(NotReady)`.
+The [queued choice](../../tests/contracts/files/preselection.rs) survived reopening, rejected changed
+content and retained the original receipt after binding. [Killing the host](../../tests/faults/managed/metainfo.rs)
+left the choice pending on two reopens. [Native readback](../../tests/contracts/libtorrent/checkpoint/running.rs)
+confirmed the priorities before the first running checkpoint.

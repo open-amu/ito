@@ -89,6 +89,28 @@ impl SelectionHistory {
 }
 
 impl Task {
+    /// Reconstruct the first choice before a writer has answered. Its
+    /// command already advanced both versions. No readback is possible.
+    pub fn rebuild_preselection(mut self, key: SelectionKey) -> Result<Self, DomainError> {
+        if self.selection.is_some()
+            || self.execution().generation != crate::Generation::FIRST
+            || self.control_version == crate::ControlVersion::INITIAL
+            || key.selection_version != SelectionVersion::INITIAL
+            || matches!(
+                self.creation(),
+                Creation::Bound(..)
+                    | Creation::Quarantined {
+                        recorded: CreateOutcome::Bound(_),
+                        ..
+                    }
+            )
+        {
+            return Err(DomainError::InvalidSelection);
+        }
+        self.selection = Some(Head::request(None, key)?);
+        Ok(self)
+    }
+
     /// Apply validated selection history after rebuilding intent and progress.
     /// Commands already advanced both versions. Each observed outcome adds
     /// one revision, including refusals and post-restore rechecks.

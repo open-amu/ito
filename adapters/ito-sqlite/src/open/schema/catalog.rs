@@ -157,7 +157,10 @@ const SCHEMA: &[Migration] = &[
     },
     Migration {
         schema_version: 14,
-        scripts: &[include_str!("../../../migrations/034_metainfo.sql")],
+        scripts: &[
+            include_str!("../../../migrations/034_metainfo.sql"),
+            include_str!("../../../migrations/035_preselection.sql"),
+        ],
         before: None,
         after: Some(|db, _| crate::sources::metainfo::validate(db)),
         validate: Some(crate::sources::metainfo::validate),

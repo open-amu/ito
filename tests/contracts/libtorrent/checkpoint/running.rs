@@ -156,3 +156,56 @@ fn a_running_flush_reaudits_the_base_and_selected_files_without_losing_the_sessi
     assert_eq!(capture_running(&t, &choice).verified, [true, false]);
     t.driver.close().expect("close");
 }
+
+#[test]
+fn a_queued_choice_needs_readback_and_can_seal_its_first_checkpoint_immediately() {
+    let db = Database::temporary();
+    let host = db.create();
+    let client = host.client(1);
+    let dir = ManagedDir::new().expect("private directory");
+    let root = Root::register(dir.path(), host.history.profile).expect("root");
+    let (info, _) =
+        ito_libtorrent::sources::Metainfo::extract(&pieces::metadata()).expect("fixture");
+    let files = host.files(&root);
+    let first = files
+        .create_with_metainfo(client.create(1, 2, 3), &targets(), info.metainfo_bytes())
+        .expect("claim");
+    let input =
+        SelectionInput::before_dispatch(&info, ManifestId::new(71).expect("manifest"), &[file(2)])
+            .expect("native layout");
+    let key = input.choice().key();
+    let select = Request {
+        scope: client.scope,
+        window: client.window,
+        command: Command::Select(Select {
+            task: first.task,
+            expected: first.control_version,
+            request: RequestId::new(2).expect("request"),
+        }),
+    };
+    files.select(select, input).expect("queued");
+    let snapshot = || host.snapshot(client.scope, first.task);
+    let driver = register(&host, &snapshot(), info.metainfo_bytes().bytes(), 64);
+    let (binding, _) = dispatch(&host, &driver, &root, client, first.task);
+    let controls = host.controls(&driver);
+    assert_eq!(snapshot().confirmed_selection(), None);
+    assert_eq!(
+        controls.drive_selection(binding, &root),
+        Ok(Progress::Uncertain)
+    );
+    assert_eq!(snapshot().checkpoint_serial(), None);
+    wait(|| {
+        let progress = controls.drive_selection(binding, &root).expect("inspect");
+        (progress != Progress::Uncertain).then(|| assert_eq!(progress, Progress::Applied))
+    });
+    assert_eq!(snapshot().confirmed_selection(), Some(key));
+    let saved = host
+        .checkpoints(&driver)
+        .periodic(binding)
+        .expect("capture");
+    assert!(matches!(saved, ito_runtime::Periodic::Captured(_)));
+    assert_eq!(snapshot().checkpoint_serial().expect("first seal").get(), 1);
+    driver.close().expect("drain");
+    root.close();
+    host.close();
+}

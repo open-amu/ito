@@ -1,19 +1,29 @@
-//! The acceptance fingerprint includes the verified binding, exact content
+//! The acceptance fingerprint includes the verified origin, exact content
 //! layout and immutable selected set. A command header alone grants nothing.
 
 use crate::{
     acceptance::{Receipt, Request},
     files::{MAX_TARGETS, Manifest, Payload, PayloadLease, PayloadRoot},
+    sources::{ContentId, MetainfoLayout},
     store::{CommitPlan, StoreFailure},
 };
 use alloc::vec::Vec;
-use ito_domain::{Binding, Selection, Task};
+use ito_domain::{Binding, FileId, ManifestId, Selection, Task};
 
 /// Bound memory for a metadata layout and a full priority readback. This
 /// limit counts padding and is independent of the number of open files.
 pub const MAX_SLOTS: usize = 8192;
 
-/// Metadata resolved by the trusted host for this exact writer. Admission
+/// Evidence for the exact layout supplied to selection admission.
+#[derive(Clone, Copy, Debug, Eq, PartialEq)]
+pub enum SelectionOrigin {
+    /// The task has never been dispatched. No binding may be fabricated.
+    Metainfo(ContentId),
+    /// The host verified the layout from a live writer.
+    Writer(Binding),
+}
+
+/// Metadata resolved by the trusted host for this task. Admission
 /// still checks the principal, ownership, layout and version in storage.
 ///
 /// ```
@@ -24,11 +34,11 @@ pub const MAX_SLOTS: usize = 8192;
 /// ```compile_fail
 /// use ito_ports::files::SelectionInput;
 /// fn count(input: &SelectionInput) -> usize { input.choice().files().len() }
-/// fn forge(input: &mut SelectionInput) { input.binding = input.binding(); }
+/// fn forge(input: &mut SelectionInput) { input.origin = input.origin(); }
 /// ```
 #[derive(Clone, Debug, Eq, PartialEq)]
 pub struct SelectionInput {
-    binding: Binding,
+    origin: SelectionOrigin,
     choice: Selection,
 }
 
@@ -36,6 +46,28 @@ impl SelectionInput {
     /// Reject oversized groups before allocating any files. The caller
     /// must verify metadata provenance before supplying the first choice.
     pub fn new(binding: Binding, choice: Selection) -> Result<Self, StoreFailure> {
+        Self::from_choice(SelectionOrigin::Writer(binding), choice)
+    }
+
+    /// Resolve the first choice without opening a session. The task's
+    /// original content identity is checked again inside acceptance.
+    pub fn before_dispatch(
+        input: &dyn MetainfoLayout,
+        manifest: ManifestId,
+        files: &[FileId],
+    ) -> Result<Self, StoreFailure> {
+        if files.len() > MAX_TARGETS {
+            return Err(StoreFailure::OutOfRange);
+        }
+        let (bytes, layout) = input
+            .for_manifest(manifest)
+            .map_err(|_| StoreFailure::InvalidPlan)?;
+        let choice =
+            Selection::new(&layout, manifest, files).map_err(|_| StoreFailure::InvalidPlan)?;
+        Self::from_choice(SelectionOrigin::Metainfo(bytes.content_id()), choice)
+    }
+
+    fn from_choice(origin: SelectionOrigin, choice: Selection) -> Result<Self, StoreFailure> {
         if choice.manifest().slot_count() > MAX_SLOTS
             || choice.files().len() > MAX_TARGETS
             || choice.manifest_id().get() > i64::MAX as u64
@@ -43,12 +75,12 @@ impl SelectionInput {
         {
             return Err(StoreFailure::OutOfRange);
         }
-        Ok(Self { binding, choice })
+        Ok(Self { origin, choice })
     }
 
-    /// Writer lifetime that supplied the verified layout.
-    pub fn binding(&self) -> Binding {
-        self.binding
+    /// Provenance remains part of replay even after a writer has answered.
+    pub fn origin(&self) -> SelectionOrigin {
+        self.origin
     }
 
     /// Full, canonical request, retained unchanged for retries.

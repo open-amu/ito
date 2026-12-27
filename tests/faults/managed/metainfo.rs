@@ -46,6 +46,7 @@ fn commit(path: &Path) -> ! {
         .expect("remove");
     assert_eq!(files.release(removed.task), Ok(true));
     legacy::supply(path, &host, &root);
+    legacy::queue(&host, &root);
 
     println!("\n{READY}");
     io::stdout().flush().expect("committed barrier");
@@ -92,11 +93,11 @@ fn kill_owner(path: &Path) {
 
 fn verify(db: &Database, host: &Host, root: &Root) {
     let expected = Totals {
-        claims: 2,
-        operations: 4,
-        receipts: 4,
-        events: 5,
-        ..Totals::created(3)
+        claims: 3,
+        operations: 6,
+        receipts: 6,
+        events: 7,
+        ..Totals::created(4)
     };
     assert_eq!(db.totals(), expected);
     let client = host.client(1);
@@ -127,6 +128,7 @@ fn verify(db: &Database, host: &Host, root: &Root) {
         assert_eq!(host.snapshot(client.scope, receipt.task), task);
     }
     legacy::verify(host, root);
+    legacy::verify_choice(host, root);
     assert_eq!(db.totals(), expected);
 }
 

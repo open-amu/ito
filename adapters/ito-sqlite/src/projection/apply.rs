@@ -75,8 +75,12 @@ pub(super) fn effects(
             };
             evidence::record(db, next, outcome, sequence)?;
             finish(db, next)?;
-            if let Creation::Bound(_,binding_id)=next.creation() && next.execution().generation != ito_domain::Generation::FIRST {
-                crate::checkpoint::inherit(db,next.execution().id,binding_id)?;
+            if let Creation::Bound(_,binding_id)=next.creation() {
+                if next.execution().generation != ito_domain::Generation::FIRST {
+                    crate::checkpoint::inherit(db,next.execution().id,binding_id)?;
+                } else if previous.latest_selection().is_some() {
+                    crate::selection::bind(db,next.execution().id,binding_id)?;
+                }
             }
             Ok(())
         }

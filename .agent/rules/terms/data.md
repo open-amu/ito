@@ -25,6 +25,7 @@ See [naming.md](../naming.md) for the rules. "Not" lists what must not be confus
 | 布局条目、载荷区段 | `LayoutEntry`, `FileSpan` | Payload or padding in content order. Only payload is selectable | Padding takes offsets but has no identity |
 | 选集、选集版本 | `Selection`, `SelectionVersion` | Files chosen from one content manifest and their concurrency version | Separate from control version and revision |
 | 提交选集、选集输入 | `Select`, `SelectionInput` | Command header with a verified layout and target set | Not a driver confirmation |
+| 选集依据、派发前选集 | `SelectionOrigin`, `before_dispatch`, `preselected` | The first choice may use the stored content identity before a binding exists. A bound choice uses the writer's verified layout | Accepting a choice grants neither dispatch nor payload access |
 | 选集状态 | `SelectionStatus`, `SelectionKey` | Pending or confirmed. The key is manifest ID plus version | A `Select` control only sets priorities and cannot open the payload barrier |
 | 选集历史、选集拒绝 | `SelectionHistory`, `SelectionRejection` | Last accepted version and the still valid confirmation. A rejection only withdraws the pending choice | An unknown result is not a rejection |
 | 选集受理 | `SelectionStore`, `SelectionAdmission` | `Files::select` verifies choice and receipt at the claim boundary | The header alone is not admissible |

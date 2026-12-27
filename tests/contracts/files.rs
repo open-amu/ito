@@ -18,6 +18,8 @@ mod leases;
 mod legacy;
 #[path = "files/metainfo.rs"]
 mod metainfo;
+#[path = "files/preselection.rs"]
+mod preselection;
 #[path = "files/sources.rs"]
 mod sources;
 
@@ -68,6 +70,7 @@ fn counts(db: &Database) -> (usize, usize, usize) {
 }
 
 struct Driver {
+    expected: [ito_ports::files::Target; 2],
     registered: Option<ito_ports::sources::ContentId>,
     session: Session,
     held: Mutex<Option<WriteHandle>>,
@@ -76,6 +79,7 @@ struct Driver {
 impl Driver {
     fn new(host: &Host) -> Self {
         Self {
+            expected: targets(),
             registered: None,
             session: host.session,
             held: Mutex::default(),
@@ -122,7 +126,7 @@ impl ManagedDriver<WriteHandle> for Driver {
                 .iter()
                 .take(2)
                 .map(|file| &file.target)
-                .eq(&targets())
+                .eq(&self.expected)
         );
         writer.write_all(0, b"kept").expect("authorized write");
         let previous = self.held.lock().expect("writer").replace(writer);

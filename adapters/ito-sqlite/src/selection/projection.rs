@@ -41,10 +41,10 @@ pub(crate) fn rebuild(
         .query_row([owner.id.get()], |row| {
             Ok((
                 row.get(0)?,
-                row.get(1)?,
+                row.get::<_, Option<u64>>(1)?,
                 row.get(2)?,
                 row.get(3)?,
-                row.get(4)?,
+                row.get::<_, Option<u64>>(4)?,
                 row.get(5)?,
                 row.get(6)?,
             ))
@@ -66,6 +66,30 @@ pub(crate) fn rebuild(
         } else {
             Err(StoreError::Corrupt)
         };
+    };
+    let preselected = super::preselection::preceded_dispatch(db, owner.id)?;
+    // A dispatch revision already includes all commands accepted before
+    // that send. Count the initial choice again only for the head version.
+    let choices = choices
+        .checked_add(u64::from(preselected && task.last_attempt().is_some()))
+        .ok_or(StoreError::Corrupt)?;
+    let Some(writer) = writer else {
+        if !preselected
+            || choices != 1
+            || latest != 1
+            || pending != Some(1)
+            || confirmed.is_some()
+            || confirmations != 0
+            || rejections != 0
+        {
+            return Err(StoreError::Corrupt);
+        }
+        return task
+            .rebuild_preselection(SelectionKey {
+                manifest_id: ManifestId::new(manifest).ok_or(StoreError::Corrupt)?,
+                selection_version: SelectionVersion::INITIAL,
+            })
+            .map_err(|_| StoreError::Corrupt);
     };
     let binding_id = BindingId::new(writer).ok_or(StoreError::Corrupt)?;
     if Some(latest) != choices.checked_add(u64::from(owner.generation.get() > 1))

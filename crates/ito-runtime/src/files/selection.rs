@@ -1,4 +1,4 @@
-//! Extend the original container only after metadata discovery. Acceptance
+//! Extend the original container only with a verified layout. Acceptance
 //! grants no permission to initiate transfers or communicate with the backend.
 
 use ito_engine::{PlanError, plan_select};
@@ -6,7 +6,7 @@ use ito_ports::{
     acceptance::{Command, Receipt, Request},
     files::{
         FileStore, MAX_SLOTS, MAX_TARGETS, PayloadLease, PayloadRoot, SelectionAdmission,
-        SelectionInput, SelectionStore,
+        SelectionInput, SelectionOrigin, SelectionStore,
     },
     store::StoreFailure,
 };
@@ -26,7 +26,7 @@ pub(crate) fn selection_bytes() -> Result<usize, StoreFailure> {
 }
 
 impl<S: SelectionStore + FileStore, F: PayloadRoot> Files<'_, S, F> {
-    /// Supply independently verified binding metadata. Replay the same
+    /// Supply independently verified metainfo or binding metadata. Replay the same
     /// request after an uncertain commit. Failed attempts can leave empty
     /// unclaimed files. Drop releases all temporary pins before returning.
     pub fn select(&self, request: Request, input: SelectionInput) -> Result<Receipt, ServiceError> {
@@ -51,8 +51,10 @@ impl<S: SelectionStore + FileStore, F: PayloadRoot> Files<'_, S, F> {
         };
         let choice = input.choice();
         let plan = plan_select(command, Some(&task), choice)?;
-        if !task.writers().contains(input.binding()) {
-            return Err(StoreFailure::UnmatchedBinding.into());
+        match input.origin() {
+            SelectionOrigin::Writer(binding) if task.writers().contains(binding) => {}
+            SelectionOrigin::Metainfo(_) if task.can_select_before_dispatch() => {}
+            _ => return Err(StoreFailure::UnmatchedBinding.into()),
         }
         if base.root != self.root.identity()? {
             return Err(StoreFailure::Unauthorized.into());

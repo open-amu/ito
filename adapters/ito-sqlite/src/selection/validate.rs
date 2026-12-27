@@ -39,7 +39,10 @@ pub(crate) fn validate(db: &Connection) -> Result<()> {
     while let Some(row) = rows.next()? {
         let task_id = TaskId::new(row.get(0)?).ok_or(StoreError::Corrupt)?;
         let task = projection::task(db, task_id)?.ok_or(StoreError::Corrupt)?;
-        let binding_id: u64 = row.get(1)?;
+        let Some(binding_id) = row.get::<_, Option<u64>>(1)? else {
+            super::preselection::validate(db, &task)?;
+            continue;
+        };
         let binding = task
             .writers()
             .bindings()

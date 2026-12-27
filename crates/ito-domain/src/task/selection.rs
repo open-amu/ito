@@ -146,7 +146,10 @@ impl Task {
         choice: &Selection,
     ) -> Result<Self, DomainError> {
         self.check_command(task, expected)?;
-        if self.rechecking() || self.is_frozen() || !matches!(self.creation(), Creation::Bound(..))
+        if self.rechecking()
+            || self.is_frozen()
+            || !(self.can_select_before_dispatch()
+                || matches!(self.creation(), Creation::Bound(..)))
         {
             return Err(DomainError::NotReady);
         }
@@ -155,5 +158,15 @@ impl Task {
             control_version: expected.next().ok_or(DomainError::VersionExhausted)?,
             ..self.next_revision()?
         })
+    }
+
+    /// Before the first send, only the initial choice may be queued.
+    /// Storage must also authenticate the file layout against metainfo.
+    pub fn can_select_before_dispatch(&self) -> bool {
+        self.creation() == Creation::Ready
+            && self.last_attempt().is_none()
+            && self.selection.is_none()
+            && !self.is_frozen()
+            && !self.rechecking()
     }
 }

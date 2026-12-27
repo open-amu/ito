@@ -1,0 +1,106 @@
+//! The receipt predates every dispatch even after the real binding arrives.
+//! Never identify a queued request by a transient absence of a writer.
+
+use super::read;
+use crate::{Result, StoreError, sources::metainfo};
+use ito_domain::{
+    BindingId, ExecutionId, ManifestId, Selection, SelectionKey, SelectionVersion, Task,
+};
+use ito_ports::{
+    acceptance::Receipt,
+    sources::{ContentId, MetainfoStatus},
+};
+use rusqlite::{Connection, OptionalExtension};
+
+pub(super) fn preceded_dispatch(db: &Connection, execution: ExecutionId) -> Result<bool> {
+    Ok(db
+        .prepare_cached(
+            "SELECT 1 FROM selections s JOIN receipts r USING(operation_id)
+         WHERE s.execution_id=?1 AND s.selection_version=1 AND NOT EXISTS (
+             SELECT 1 FROM attempts a WHERE a.execution_id=s.execution_id
+               AND a.ordinal=1 AND a.dispatch_control_version<r.control_version)",
+        )?
+        .exists([execution.get()])?)
+}
+
+pub(crate) fn bind(db: &Connection, execution: ExecutionId, writer: BindingId) -> Result<()> {
+    if db.execute(
+        "UPDATE content_layouts SET binding_id=?2 WHERE execution_id=?1 AND binding_id IS NULL",
+        [execution.get(), writer.get()],
+    )? != 1
+    {
+        return Err(StoreError::Corrupt);
+    }
+    Ok(())
+}
+
+fn load(db: &Connection, execution: ExecutionId) -> Result<Selection> {
+    let (manifest, layout, count, released, operation) = db.query_row(
+        "SELECT l.manifest_id,l.layout,s.member_count,(t.released OR NOT x.active),s.operation_id
+         FROM content_layouts l JOIN selections s USING(execution_id,manifest_id)
+         JOIN executions x USING(execution_id) JOIN tasks t USING(task_id)
+         WHERE l.execution_id=?1 AND s.selection_version=1",
+        [execution.get()],
+        |r| {
+            Ok((
+                r.get(0)?,
+                r.get(1)?,
+                r.get(2)?,
+                r.get(3)?,
+                r.get::<_, u64>(4)?,
+            ))
+        },
+    )?;
+    let key = SelectionKey {
+        manifest_id: ManifestId::new(manifest).ok_or(StoreError::Corrupt)?,
+        selection_version: SelectionVersion::INITIAL,
+    };
+    Ok(read::group(db, execution, key, layout, count, released, Some(operation))?.choice)
+}
+
+pub(super) fn validate(db: &Connection, task: &Task) -> Result<()> {
+    let owner = task.execution();
+    let choice = load(db, owner.id)?;
+    if task.latest_selection() != Some(choice.key())
+        || !matches!(
+            metainfo::status(db, owner.task)?,
+            MetainfoStatus::Admitted(_) | MetainfoStatus::Supplied(_)
+        )
+        || db
+            .prepare_cached(
+                "SELECT 1 FROM payloads WHERE execution_id=?1 AND file_id NOT IN
+            (SELECT file_id FROM selection_members WHERE execution_id=?1 AND selection_version=1)",
+            )?
+            .exists([owner.id.get()])?
+    {
+        return Err(StoreError::Corrupt);
+    }
+    Ok(())
+}
+
+pub(super) fn replay(
+    db: &Connection,
+    receipt: Receipt,
+    content: ContentId,
+    choice: &Selection,
+) -> Result<()> {
+    let execution = db
+        .query_row(
+            "SELECT s.execution_id FROM selections s JOIN executions x USING(execution_id)
+         WHERE s.operation_id=?1 AND x.task_id=?2 AND s.selection_version=1",
+            [receipt.operation.get(), receipt.task.get()],
+            |row| row.get::<_, u64>(0),
+        )
+        .optional()?
+        .and_then(ExecutionId::new)
+        .ok_or(StoreError::RequestConflict)?;
+    if !preceded_dispatch(db, execution)?
+        || metainfo::status(db, receipt.task)?
+            .check_registration(Some(content))
+            .is_err()
+        || &load(db, execution)? != choice
+    {
+        return Err(StoreError::RequestConflict);
+    }
+    Ok(())
+}

@@ -29,7 +29,8 @@ projections, events, receipts and witnesses.
 - Snapshots rebuild through legal transitions. Impossible facts are corruption.
 - Error text never contains SQL, paths or request values.
 
-The last entry of `SCHEMA` is version 14, [migration 034](../../adapters/ito-sqlite/migrations/034_metainfo.sql).
+The last entry of `SCHEMA` is version 14. It combines [metainfo](../../adapters/ito-sqlite/migrations/034_metainfo.sql)
+and [layouts before dispatch](../../adapters/ito-sqlite/migrations/035_preselection.sql).
 [Metainfo](../../adapters/ito-sqlite/src/sources/metainfo.rs) validates the inventory on open and
 checks the envelope digest after returning the read connection. [Retain the identity on release](../decisions/metainfo-with-claim.md).
 Steps for a new one: [change-the-database-format](../playbooks/change-the-database-format.md).

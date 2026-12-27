@@ -38,7 +38,29 @@ fn choice() -> Selection {
 }
 
 #[test]
-fn only_a_verified_unfrozen_binding_accepts_the_first_selection() {
+fn a_queued_choice_reaches_its_first_writer_without_a_fabricated_binding() {
+    let ready = crate::fixtures::ready();
+    let files = choice();
+    let plan = plan_select(command(&ready), Some(&ready), &files).expect("queued choice");
+    let selected = plan.next();
+    assert_eq!(
+        selected.selection(),
+        Some(SelectionStatus::Pending(files.key()))
+    );
+    assert_eq!(selected.confirmed_selection(), None);
+    assert_eq!(selected.writers(), ready.writers());
+    assert_eq!(selected.control_version().get(), 2);
+    assert_eq!(selected.revision().get(), 2);
+    let dispatched = selected.dispatch(binding().attempt).expect("send");
+    let bound = dispatched.bind(binding()).expect("answer").0;
+    assert_eq!(
+        bound.binding_action(binding()),
+        Some(ControlEffect::Select(files.key()))
+    );
+}
+
+#[test]
+fn only_a_fresh_task_or_verified_unfrozen_binding_accepts_the_first_selection() {
     let choice = choice();
     let bound = dispatched().bind(binding()).expect("writer").0;
     let paused = bound
@@ -48,7 +70,8 @@ fn only_a_verified_unfrozen_binding_accepts_the_first_selection() {
     for current in live_tasks().into_iter().chain([paused.clone(), restored]) {
         let command = command(&current);
         let result = plan_select(command, Some(&current), &choice);
-        if current != bound && current != paused {
+        let queued = current == crate::fixtures::ready();
+        if current != bound && current != paused && !queued {
             assert_eq!(result, Err(PlanError::Domain(DomainError::NotReady)));
             continue;
         }
@@ -73,6 +96,10 @@ fn only_a_verified_unfrozen_binding_accepts_the_first_selection() {
         assert_eq!(next.revision().get(), current.revision().get() + 1);
         assert_eq!(next.desired(), current.desired());
         assert_eq!(next.writers(), current.writers());
+        if queued {
+            assert_eq!(next.binding_action(binding()), None);
+            continue;
+        }
         let action = if current.desired() == Desired::Paused {
             ControlEffect::Pause
         } else {

@@ -5,7 +5,7 @@ use super::{check_owner, layout, read};
 use crate::{Result, StoreError};
 use ito_ports::{
     acceptance::Receipt,
-    files::{Payload, SelectionInput},
+    files::{Payload, SelectionInput, SelectionOrigin},
     store::{CommitPlan, History},
 };
 use rusqlite::{Connection, params};
@@ -39,12 +39,16 @@ pub(crate) fn persist(
     let execution = owner.get();
     let version = choice.selection_version().get();
     if task.latest_selection().is_none() {
+        let binding = match input.origin() {
+            SelectionOrigin::Writer(binding) => Some(binding.id.get()),
+            SelectionOrigin::Metainfo(_) => None,
+        };
         inserted(db.execute(
             "INSERT INTO content_layouts(execution_id,binding_id,manifest_id,layout)
             VALUES (?1,?2,?3,?4)",
             params![
                 execution,
-                input.binding().id.get(),
+                binding,
                 choice.manifest_id().get(),
                 layout::encode(choice.manifest())
             ],

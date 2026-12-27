@@ -14,7 +14,9 @@ pub use ito_domain::FileId;
 pub use lease::{DrainLease, WriteLease};
 pub use managed::{ManagedPayload, ManagedWrite};
 pub use payload::{Payload, PayloadLease, PayloadRoot};
-pub use selection::{MAX_SLOTS, SelectionAdmission, SelectionInput, SelectionStore};
+pub use selection::{
+    MAX_SLOTS, SelectionAdmission, SelectionInput, SelectionOrigin, SelectionStore,
+};
 pub use store::{FileStore, ManagedDriver};
 
 use crate::store::{ProfileId, StoreFailure};

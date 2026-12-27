@@ -98,3 +98,65 @@ pub(super) fn verify(host: &Host, root: &Root) {
     );
     assert_eq!(host.snapshot(client.scope, task), before);
 }
+
+fn choice(
+    client: ito_contracts::Client,
+    created: ito_ports::acceptance::Receipt,
+) -> (
+    ito_ports::acceptance::Request,
+    ito_ports::files::SelectionInput,
+) {
+    use ito_ports::acceptance::{Command, Request, Select};
+    let request = Request {
+        scope: client.scope,
+        window: client.window,
+        command: Command::Select(Select {
+            task: created.task,
+            expected: created.control_version,
+            request: ito_domain::RequestId::new(6).expect("choice"),
+        }),
+    };
+    let input = ito_ports::files::SelectionInput::before_dispatch(
+        &Extraction(metainfo()),
+        manifest(),
+        &[FileId::new(1).expect("file")],
+    )
+    .expect("verified choice");
+    (request, input)
+}
+
+pub(super) fn queue(host: &Host, root: &Root) {
+    let files = host.files(root);
+    let created = files
+        .create_with_metainfo(
+            host.client(1).create(5, 20, 33),
+            &managed::boundary_targets(),
+            &metainfo(),
+        )
+        .expect("create");
+    let (request, input) = choice(host.client(1), created);
+    files.select(request, input).expect("queued");
+}
+
+pub(super) fn verify_choice(host: &Host, root: &Root) {
+    let client = host.client(1);
+    let receipt = |command: ito_ports::acceptance::Command| {
+        host.service
+            .receipt(client.scope, command.id())
+            .expect("owner")
+            .expect("saved receipt")
+    };
+    let created = receipt(client.create(5, 20, 33).command);
+    let (mut request, input) = choice(client, created);
+    let selected = receipt(request.command);
+    request.window = selected.window;
+    let task = host.snapshot(client.scope, created.task);
+    assert_eq!(task.revision(), selected.revision);
+    assert_eq!(
+        task.selection(),
+        Some(ito_domain::SelectionStatus::Pending(input.choice().key()))
+    );
+    assert_eq!(task.writers().bindings().count(), 0);
+    assert_eq!(host.files(root).select(request, input), Ok(selected));
+    assert_eq!(host.snapshot(client.scope, created.task), task);
+}

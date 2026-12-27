@@ -16,7 +16,7 @@
 
 | 现在 | 后果 | 改法 |
 |---|---|---|
-| 写者建成之后[才能选择文件](../../../crates/ito-domain/src/task/selection.rs)，没有检查点[不能重启](../../../crates/ito-runtime/src/checkpoint/restart.rs) | 选集确认之前退出，任务再也启动不了，正常关闭也一样。排队的任务不能选文件 | 从元信息算出布局，派发之前就接受选集。选集确认后立刻保存第一个检查点 |
+| 可以[排队时选择](../../design/file-selection.md#排队时选择)，但没有检查点[不能重启](../../../crates/ito-runtime/src/checkpoint/restart.rs) | 已派发的任务在选集确认之前退出，仍可能没有检查点 | 会话线程在选集确认后立刻保存第一个检查点，缺失时有证明才能退役 |
 | 任何活跃写者没有核实，[其他写者就不能放宽联网](../../../adapters/ito-sqlite/migrations/027_network_sessions.sql) | 一个无法重启的任务，让全部任务不能联网 | 让写者单独退役，不再计入 |
 | 正常关闭要求[每个活跃写者都有凭证](../../../adapters/ito-sqlite/src/shutdown/proofs.rs) | 旧写者没有后端，交不出凭证，配置从此不能正常关闭 | 同上 |
 | 已移除的任务[不能重启](../../../crates/ito-domain/src/task/checkpoint/restart.rs)，旧后端又收不到停止 | 重开后马上移除，没有退出证明就放不开文件 | 同上 |

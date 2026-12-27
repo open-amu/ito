@@ -15,6 +15,8 @@ the confirmation by a full priority readback from the live writer.
 
 ## Must not break
 
+- [Queued choices](../../adapters/ito-sqlite/src/selection/preselection.rs) authenticate the stored
+  content before pinning and at commit. The initial receipt and first dispatch order survive binding.
 - A choice counts only after the original writer read back every priority for that exact version.
 - A rejection withdraws the pending choice only. An unknown result is not a rejection.
 - Changing files on a running writer needs a confirmed pause first (`PauseRequired`).
@@ -26,5 +28,6 @@ the confirmation by a full priority readback from the live writer.
 ## Tests
 
 - [selection.rs](../../tests/contracts/selection.rs) and `tests/contracts/selection/`
+- [Before dispatch](../../tests/contracts/files/preselection.rs), [kill before dispatch](../../tests/faults/managed/metainfo.rs)
 - Real driver: [libtorrent/reselection.rs](../../tests/contracts/libtorrent/reselection.rs)
 - Crash: [selection.rs](../../tests/faults/selection.rs), [offline/interruption.rs](../../tests/faults/offline/interruption.rs)
