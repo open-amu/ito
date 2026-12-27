@@ -2,7 +2,7 @@
 //! the beginning of a measured read until after a checkpoint returns.
 
 use super::{MIB, Trial, writer::Timed};
-use ito_domain::{FileId, Selection};
+use ito_domain::Selection;
 use ito_ports::{checkpoint::CheckpointDriver, store::StoreFailure};
 use ito_runtime::{WorkerError, playback::RangeStatus};
 use std::{
@@ -48,9 +48,9 @@ fn pieces(trial: &Trial<Timed>, selection: &Selection) -> Vec<i64> {
     })
 }
 
-/// The scoped worker owns one reader and at most one ticket. Renew the
-/// lease before 30 seconds. On stop, finish the bounded read and release
-/// the group before the host retires its writer.
+/// Open at most one reader per represented file (at most 16) before
+/// timing seeks. Renew before 30 seconds. Only one poll is active at a time.
+/// On stop, finish the read and release the group before writer retirement.
 pub(super) fn run(
     trial: &Trial<Timed>,
     selection: &Selection,
@@ -58,6 +58,9 @@ pub(super) fn run(
     wake: Receiver<u64>,
 ) -> Vec<Read> {
     let offsets = pieces(trial, selection);
+    // Selection checked equal, piece-aligned payloads in manifest order.
+    // Keep all 16 verified pieces even if the first file has fewer.
+    let width = selection.manifest().total_bytes() as i64 / selection.files().len() as i64;
     let task = trial.task();
     let files = trial.host.files(&trial.root);
     let mut group = files
@@ -70,9 +73,12 @@ pub(super) fn run(
         .expect("playback");
     let mut rows = Vec::new();
     while !stop.load(Ordering::Acquire) {
-        let reader = group
-            .open(FileId::new(1).expect("payload"))
-            .expect("reader");
+        let mut readers = vec![None; selection.files().len()];
+        for &offset in &offsets {
+            let file = (offset / width) as usize;
+            readers[file]
+                .get_or_insert_with(|| group.open(selection.files()[file]).expect("reader"));
+        }
         let renew = Instant::now() + Duration::from_secs(17);
         while Instant::now() < renew && !stop.load(Ordering::Acquire) {
             let pulse = wake.recv_timeout(Duration::from_millis(100)).unwrap_or(0);
@@ -81,9 +87,12 @@ pub(super) fn run(
             }
             let i = rows.len();
             let offset = offsets[i % offsets.len()] + (i / offsets.len() % 16) as i64 * CHUNK;
+            let reader = readers[(offset / width) as usize].expect("open reader");
             let start = Instant::now();
             let deadline = start + Duration::from_secs(5);
-            let ticket = group.seek(reader, offset, CHUNK, deadline).expect("seek");
+            let ticket = group
+                .seek(reader, offset % width, CHUNK, deadline)
+                .expect("seek");
             let poll = Instant::now();
             let mut busy = 0;
             loop {
@@ -118,7 +127,9 @@ pub(super) fn run(
                 }
             }
         }
-        group.close_reader(reader).expect("retire reader");
+        for reader in readers.into_iter().flatten() {
+            group.close_reader(reader).expect("retire reader");
+        }
     }
     group.close().expect("retire playback");
     rows

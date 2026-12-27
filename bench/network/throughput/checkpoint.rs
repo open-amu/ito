@@ -1,6 +1,7 @@
 //! Keep production checkpoint scheduling, observation and verified playback
 //! independent. All timestamps use the same monotonic clock in the candidate.
 
+mod layout;
 mod playback;
 mod writer;
 
@@ -9,6 +10,7 @@ use ito_contracts::Database;
 use ito_libtorrent::LoopbackSwarm;
 use ito_ports::checkpoint::{Checkpoint, CheckpointStore};
 use ito_runtime::Periodic;
+use layout::Layout;
 use std::{
     sync::{
         atomic::{AtomicBool, Ordering},
@@ -19,8 +21,6 @@ use std::{
 };
 use writer::Timed;
 
-const LENGTH: u64 = 4 << 30;
-const DOWN: u32 = 56 * MIB;
 const TIMEOUT: Duration = Duration::from_secs(165);
 type Interval = (Instant, Instant, u64);
 
@@ -65,7 +65,7 @@ fn save(trial: &Trial<Timed>, epoch: Instant) -> (Checkpoint, Instant) {
 
 // Sample independently of the host pump. A slow reply is included even
 // if the transfer reached full possession while the caller was waiting.
-fn samples(trial: &Trial<Timed>, start: Instant, stop: &AtomicBool) -> Vec<Interval> {
+fn samples(trial: &Trial<Timed>, start: Instant, stop: &AtomicBool, length: u64) -> Vec<Interval> {
     let mut rows = Vec::new();
     let mut interval = Duration::from_millis(250);
     while !stop.load(Ordering::Acquire) {
@@ -77,10 +77,10 @@ fn samples(trial: &Trial<Timed>, start: Instant, stop: &AtomicBool) -> Vec<Inter
         assert!(!state.upload_fault && !state.upload_enabled && state.uploaded_bytes == 0);
         assert!(state.encrypted_peers == 0 && state.plaintext_peers <= 1);
         rows.push((before, after, state.accepted_bytes));
-        if state.accepted_bytes == LENGTH {
+        if state.accepted_bytes == length {
             break;
         }
-        if state.accepted_bytes >= LENGTH - (256 << 20) {
+        if state.accepted_bytes >= length - (256 << 20) {
             interval = Duration::from_millis(25);
         }
     }
@@ -90,8 +90,8 @@ fn samples(trial: &Trial<Timed>, start: Instant, stop: &AtomicBool) -> Vec<Inter
 pub(super) fn run(mut args: impl Iterator<Item = String>) {
     let port: u16 = args.next().expect("seed").parse().expect("port");
     let magnet = args.next().expect("topic");
-    assert!(args.next().is_none());
-    let permission = LoopbackSwarm::plaintext(&[port], DOWN, RATE).expect("grant");
+    let layout = Layout::parse(args);
+    let permission = LoopbackSwarm::plaintext(&[port], layout.download, RATE).expect("grant");
     let mut command = String::new();
     std::io::stdin()
         .read_line(&mut command)
@@ -109,16 +109,27 @@ pub(super) fn run(mut args: impl Iterator<Item = String>) {
         permission,
         &std::env::current_dir().expect("workspace"),
         |host, driver, task, root| {
-            let wrap = |files| Timed::new(files, events.clone(), wake.clone());
+            let wrap = |files| {
+                Timed::new(
+                    files,
+                    events.clone(),
+                    wake.clone(),
+                    layout.count,
+                    layout.bytes,
+                )
+            };
             host.delivery(&Dispatch(driver, &wrap))
                 .dispatch_files(task, root)
                 .expect("dispatch")
         },
     );
-    trial.select_bytes(MIB, LENGTH);
+    trial.select_files(MIB, layout.count, layout.bytes);
     poll("one idle source", || {
         let state = trial.driver.swarm(trial.binding).expect("swarm");
-        assert_eq!((state.download_limit, state.upload_limit), (DOWN, RATE));
+        assert_eq!(
+            (state.download_limit, state.upload_limit),
+            (layout.download, RATE)
+        );
         assert_eq!((state.accepted_bytes, state.encrypted_peers), (0, 0));
         (state.plaintext_peers == 1).then_some(())
     });
@@ -128,7 +139,7 @@ pub(super) fn run(mut args: impl Iterator<Item = String>) {
     let start = Instant::now();
     trial.driver.start_transfer(&selected).expect("transfer");
     let (progress, reads) = thread::scope(|scope| {
-        let sampler = scope.spawn(|| samples(&trial, start, &stop));
+        let sampler = scope.spawn(|| samples(&trial, start, &stop, layout.total()));
         let player = scope.spawn(|| playback::run(&trial, first.selection(), &stop, signals));
         let guard = Stop(&stop);
         while !sampler.is_finished() {
@@ -159,6 +170,7 @@ pub(super) fn run(mut args: impl Iterator<Item = String>) {
             .all_verified()
     );
     let finish = Instant::now();
+    layout.report(&trial, first.selection());
     trial.close(3);
     assert_eq!(database.totals().claims, 0);
     println!("transfer {} {}", ns(start), ns(finish));

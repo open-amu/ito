@@ -1,7 +1,9 @@
 """Bound peer exchanges and reap children even after a malformed observation."""
 
+import hashlib
 import os
 import re
+import stat
 import subprocess
 import sys
 import time
@@ -18,6 +20,58 @@ def payload(directory: Path) -> Path:
     files = list(root.glob("*/payload-*"))
     require(len(files) == 1, "expected one managed payload")
     return files[0]
+
+
+def verify(directory, identities, count, file_bytes, expected):
+    """After both peers exit, hash one payload at a time in logical file order."""
+    from tools.windows.volume import local_directory
+    from .fixtures import MIB, check
+
+    if count == 1:
+        path = payload(directory)
+        check(not identities and local_directory(path.parent))
+        group, ordered = path.parent, [path.name]
+    else:
+        group, ordered = ordered_payloads(directory / "private", identities, count)
+    hasher = hashlib.sha256()
+    for name in ordered:
+        path = group / name
+        info = path.lstat()
+        check(stat.S_ISREG(info.st_mode) and info.st_nlink == 1 and info.st_size == file_bytes)
+        check(not getattr(info, "st_file_attributes", 0) & stat.FILE_ATTRIBUTE_REPARSE_POINT)
+        with path.open("rb") as source:
+            check(os.path.samestat(info, os.fstat(source.fileno())))
+            for block in iter(lambda: source.read(MIB), b""):
+                hasher.update(block)
+    check(hasher.hexdigest() == expected)
+
+
+def ordered_payloads(root, identities, count):
+    from tools.windows.volume import local_directory
+    from .fixtures import check
+
+    check(2 <= count <= 256 and len(identities) == count)
+    ordered = []
+    for index, (file_id, high, low) in enumerate(identities, 1):
+        check(file_id == index and 0 <= high < 1 << 64 and 0 <= low < 1 << 64)
+        check(high or low)
+        ordered.append(f"payload-{high:016x}{low:016x}")
+    check(len(set(ordered)) == count)
+
+    # Markers live beside the container. Never follow a redirect looking for payloads.
+    check(local_directory(root))
+    group = None
+    for entry in root.iterdir():
+        mode = entry.lstat().st_mode
+        check(not stat.S_ISLNK(mode) and not entry.name.casefold().startswith("payload-"))
+        if stat.S_ISDIR(mode):
+            check(local_directory(entry))
+            found = {p.name for p in entry.iterdir() if p.name.casefold().startswith("payload-")}
+            if found:
+                check(group is None and found == set(ordered))
+                group = entry
+    check(group is not None)
+    return group, ordered
 
 
 def parse(data: bytes, role: str, tag: str, fields: int) -> list[str]:

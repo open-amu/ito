@@ -96,7 +96,9 @@ def check() -> None:
         if name == "throughput":
             trial = probe.add_mutually_exclusive_group()
             trial.add_argument("--checkpoints", action="store_true",
-                               help="One 4 GiB Windows download with periodic checkpoints and playback")
+                               help="Windows download with periodic checkpoints and playback")
+            probe.add_argument("--files", type=int, help="Equal files for --checkpoints (2..256)")
+            probe.add_argument("--file-mib", type=int, help="MiB per file (4096 or 1792 MiB total)")
             trial.add_argument("--source-quota", default="uncapped",
                                choices=("uncapped", "upload-only", "bidirectional"),
                                help="Additional rate limits on the synthetic source only")
@@ -112,11 +114,17 @@ def check() -> None:
             parser.error("--prior-mib requires hot v1 preflight or run and a nonnegative amount")
     if args.experiment == "throughput" and args.reuse_slots and not args.pressure:
         parser.error("--reuse-slots requires --pressure")
+    split = []
+    if args.experiment == "throughput" and (args.files is not None or args.file_mib is not None):
+        if (not args.checkpoints or not args.files or not args.file_mib
+                or not 2 <= args.files <= 256 or args.files * args.file_mib not in (4096, 1792)):
+            parser.error("use --checkpoints --files 2..256 --file-mib N for 4096 or 1792 MiB total")
+        split = [str(args.files), str(args.file_mib)]
     if args.experiment == "throughput" and args.checkpoints:
         if sys.platform != "win32" or os.environ.get("CI"):
             parser.error("--checkpoints requires a local Windows host")
         build_benchmark("throughput", PEERS["throughput"])
-        run(sys.executable, "-B", "-m", "bench.network.throughput.running")
+        run(sys.executable, "-B", "-m", "bench.network.throughput.running", *split)
         return
     if sys.platform == "win32":
         # Reject unsupported resource and cache checks before a build or any trial writes.
