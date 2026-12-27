@@ -5,7 +5,7 @@ decided, why, and what would justify opening it again.
 
 | Page | In one line |
 |---|---|
-| [exit-needs-independent-proof](exit-needs-independent-proof.md) | A missing lock, process or driver never proves that a writer is gone |
+| [exit-needs-independent-proof](exit-needs-independent-proof.md) | A free lock, a missing process or driver never proves that a writer is gone. One process-lifetime lock is the planned exception |
 | [full-recheck-after-restart](full-recheck-after-restart.md) | Every restart hashes all candidate pieces again |
 | [no-direct-reads](no-direct-reads.md) | Playback data comes from libtorrent's read alert only |
 | [reads-through-own-handles](reads-through-own-handles.md) | All driver I/O goes through file handles that Ito verified |

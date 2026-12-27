@@ -39,7 +39,8 @@ promise is kept is described in the [map](../map/overview.md), why it was chosen
 - Names from torrents, servers and backends are untrusted input.
 - Nothing existing is overwritten. Removing a task keeps its files.
 - Files are released only after every writer stopped, every reader closed and the handles are gone. A timeout, a
-  free lock or a dead process ID never replaces that proof.
+  free lock or a dead process ID never replaces that proof. The only lock that may count is the process-lifetime
+  lock in [exit-needs-independent-proof](../decisions/exit-needs-independent-proof.md). It is not built yet.
 
 ### Restart
 
