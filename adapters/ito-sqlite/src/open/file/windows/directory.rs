@@ -19,10 +19,19 @@ use crate::{Result, StoreError};
 /// after both connections close or after the backup directory flush.
 pub(crate) struct Directory {
     pub(in crate::open) parent: File,
-    _ancestors: Vec<File>,
+    ancestors: Vec<File>,
 }
 
 impl Directory {
+    /// Abandonment pins the sidecar's lineage until process exit. Leave
+    /// the handles with the kernel while freeing the ancestor vector.
+    pub(crate) fn retain_until_exit(self) {
+        std::mem::forget(self.parent);
+        for file in self.ancestors {
+            std::mem::forget(file);
+        }
+    }
+
     /// Pin the containing directory of a database or backup. Reject an
     /// untrusted destination before any lock or journal can be created.
     pub(crate) fn open(path: &Path) -> Result<Self> {
@@ -53,10 +62,7 @@ impl Directory {
         // SQLite supplies its own security descriptors for neither the
         // WAL nor the shared memory file. Check file inheritance too.
         check_private_parent(&parent).map_err(|_| StoreError::Configuration)?;
-        Ok(Self {
-            parent,
-            _ancestors: ancestors,
-        })
+        Ok(Self { parent, ancestors })
     }
 
     /// Refuse even an abandoned journal. This probe cannot reserve the

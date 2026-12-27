@@ -6,7 +6,7 @@
 - Runtime: [recovery.rs](../../crates/ito-runtime/src/recovery.rs) (`verify_restore`, `release`), paging in [recovery/page.rs](../../crates/ito-runtime/src/recovery/page.rs)
 - Planning: [recovery.rs](../../crates/ito-engine/src/recovery.rs)
 - Storage: [recovery.rs](../../adapters/ito-sqlite/src/recovery.rs), [open/backup.rs](../../adapters/ito-sqlite/src/open/backup.rs), [open/activate_backup.rs](../../adapters/ito-sqlite/src/open/activate_backup.rs)
-- In-process owner: [process_lock.rs](../../adapters/ito-sqlite/src/process_lock.rs), [file continuity](../../adapters/ito-sqlite/src/process_lock/file/stamp.rs), [registration](../../adapters/ito-sqlite/src/process_lock/authority.rs), [exit survey](../../adapters/ito-sqlite/src/process_lock/survey.rs)
+- In-process owner: [process_lock.rs](../../adapters/ito-sqlite/src/process_lock.rs), [file continuity](../../adapters/ito-sqlite/src/process_lock/file/stamp.rs), [registration](../../adapters/ito-sqlite/src/process_lock/authority.rs), [exit survey](../../adapters/ito-sqlite/src/process_lock/survey.rs), [cancellation and handoff](../../adapters/ito-sqlite/src/process_lock/close.rs)
 
 ## Owns
 

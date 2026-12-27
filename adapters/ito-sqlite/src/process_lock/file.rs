@@ -13,7 +13,10 @@ use std::{
     io::ErrorKind,
     path::Path,
     process,
-    sync::{Arc, Mutex},
+    sync::{
+        Arc, Mutex,
+        atomic::{AtomicBool, Ordering},
+    },
 };
 
 // Keep the same path budget as the Windows profile lock.
@@ -22,11 +25,12 @@ const SUFFIX: &str = ".ito-life";
 /// Temporary owner while opening the database. On an error no backend
 /// may have registered yet, so ordinary descriptor close is sufficient.
 pub(crate) struct Reservation {
-    file: File,
+    file: Option<File>,
+    retain: AtomicBool,
     #[cfg(unix)]
     stamp: Option<stamp::Stamp>,
     #[cfg(windows)]
-    _directory: crate::open::Directory,
+    directory: Option<crate::open::Directory>,
 }
 
 pub(crate) fn reserve(path: &Path, managed: bool) -> Result<Option<Reservation>> {
@@ -65,15 +69,26 @@ pub(crate) fn reserve(path: &Path, managed: bool) -> Result<Option<Reservation>>
     #[cfg(unix)]
     stamp::check_file(name, &file)?;
     Ok(Some(Reservation {
-        file,
+        file: Some(file),
+        retain: AtomicBool::new(false),
         #[cfg(unix)]
         stamp: None,
         #[cfg(windows)]
-        _directory: directory,
+        directory: Some(directory),
     }))
 }
 
 impl Reservation {
+    fn descriptor(&self) -> Result<&File> {
+        self.file.as_ref().ok_or(StoreError::Closed)
+    }
+
+    // A concurrent registration check can outlive the owning guard.
+    // Keep the descriptor only, even when the last Arc belongs to that check.
+    pub(super) fn retain_until_exit(&self) {
+        self.retain.store(true, Ordering::Release);
+    }
+
     pub(crate) fn activate(
         mut self,
         path: &Path,
@@ -106,7 +121,8 @@ impl Reservation {
     fn prior(&mut self, _path: &Path, _store: &SqliteStore, _fresh: bool) -> Result<Prior> {
         #[cfg(unix)]
         if ProcessLock::is_supported() {
-            let stamp = stamp::Stamp::open(_path, &mut self.file, _store, _fresh)?;
+            let file = self.file.as_mut().ok_or(StoreError::Closed)?;
+            let stamp = stamp::Stamp::open(_path, file, _store, _fresh)?;
             let prior = Prior::load(_store, stamp.floor())?;
             self.stamp = Some(stamp);
             return Ok(prior);
@@ -118,14 +134,29 @@ impl Reservation {
     pub(super) fn check(&self) -> Result<()> {
         #[cfg(unix)]
         if let Some(stamp) = &self.stamp {
-            stamp.check(&self.file)?;
+            stamp.check(self.descriptor()?)?;
         }
         Ok(())
     }
 
     pub(super) fn invalidate(&self) -> Result<()> {
-        self.file.set_len(0)?;
-        self.file.sync_all()?;
+        let file = self.descriptor()?;
+        file.set_len(0)?;
+        file.sync_all()?;
         Ok(())
+    }
+}
+
+impl Drop for Reservation {
+    fn drop(&mut self) {
+        if self.retain.load(Ordering::Acquire) {
+            if let Some(file) = self.file.take() {
+                std::mem::forget(file);
+            }
+            #[cfg(windows)]
+            if let Some(directory) = self.directory.take() {
+                directory.retain_until_exit();
+            }
+        }
     }
 }

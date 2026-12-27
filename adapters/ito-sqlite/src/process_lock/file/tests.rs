@@ -31,7 +31,7 @@ fn child(role: &str) -> io::Result<Command> {
 fn hold(path: &Path) -> Result<()> {
     let (store, lock) = ProcessLock::create(path, Fixed)?;
     store.close()?;
-    let inherited = lock.with_owner(|owner| Ok(owner.file.file.try_clone()?))?;
+    let inherited = lock.with_owner(|owner| Ok(owner.file.descriptor()?.try_clone()?))?;
     // stdin and stdout remain the supervisor's barrier. The child never
     // writes to stderr, which holds the inherited open file description.
     let _ = child("inheritor")?

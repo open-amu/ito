@@ -65,7 +65,7 @@ impl RecoverySurvey for ProcessLock {
         if !Self::is_supported() || history != self.history {
             return None;
         }
-        self.check_file().ok()?;
+        self.check().ok()?;
         self.with_owner(|owner| {
             if !matches!(owner.store, Store::Open)
                 || owner.prior.0.get(&key(execution.session)) != Some(&Some(execution))

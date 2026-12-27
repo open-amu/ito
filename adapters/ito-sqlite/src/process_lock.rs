@@ -2,6 +2,7 @@
 //! this way. The database lock has a shorter, independent lifetime.
 
 mod authority;
+mod close;
 mod file;
 mod survey;
 #[cfg(test)]
@@ -117,7 +118,7 @@ impl ProcessLock {
     /// after retirement. A session seen here cannot receive an exit proof,
     /// including after a failed registration or later retirement.
     pub fn register(&self, session: Session) -> Result<()> {
-        self.check_file()?;
+        self.check()?;
         self.with_owner(|owner| {
             if !matches!(owner.store, Store::Open) {
                 return Err(StoreError::Closed);
@@ -146,49 +147,9 @@ impl ProcessLock {
         })
     }
 
-    /// Cancel failed startup only after closing the store and only before
-    /// the very first session registration. No new backend could have
-    /// started. Preserve the previous process's coverage for the next open.
-    /// On Busy retain the lock and use ordinary shutdown instead.
-    pub fn cancel_startup(&self) -> Result<()> {
-        self.check_process()?;
-        let mut held = self.held.lock().map_err(|_| StoreError::Closed)?;
-        let owner = held.as_ref().ok_or(StoreError::Closed)?;
-        if owner.registered || !matches!(owner.store, Store::Closed) {
-            return Err(StoreError::Busy);
-        }
-        *held = None;
-        Ok(())
-    }
-
-    /// After successful [`ito_ports::shutdown::ShutdownStore`] finalization,
-    /// release the process lock. Retry Busy after every registration returns.
-    /// A plain database close never permits an early release.
-    pub fn close(&self) -> Result<()> {
-        self.check_process()?;
-        let held = self.held.lock().map_err(|_| StoreError::Closed)?;
-        let Some(owner) = held.as_ref() else {
-            return Ok(());
-        };
-        if !matches!(owner.store, Store::Certified) || !owner.active.is_empty() {
-            return Err(StoreError::Busy);
-        }
-        let file = Arc::clone(&owner.file);
-        drop(held);
-        // The host may still be alive when another owner opens this profile.
-        // Never turn an orderly handoff into a claim that the process died.
-        file.invalidate()?;
-        *self.held.lock().map_err(|_| StoreError::Closed)? = None;
-        Ok(())
-    }
-
     /// Verify that the owner and its qualified lock file are still intact.
     /// On failure stop all sessions and never certify a clean shutdown.
     pub fn check(&self) -> Result<()> {
-        self.check_file()
-    }
-
-    fn check_file(&self) -> Result<()> {
         self.with_owner(|owner| Ok(Arc::clone(&owner.file)))?
             .check()
     }
@@ -213,8 +174,7 @@ impl Drop for ProcessLock {
         if self.owner_pid == process::id() {
             let mut held = self.held.lock().unwrap_or_else(PoisonError::into_inner);
             if let Some(owner) = held.take() {
-                // The descriptor is the only resource left with the kernel.
-                std::mem::forget(owner.file);
+                owner.file.retain_until_exit();
             }
         }
     }

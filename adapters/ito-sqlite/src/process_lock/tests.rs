@@ -107,3 +107,25 @@ fn a_cancelled_startup_never_fabricates_a_clean_close() -> Result<()> {
     finish(&next);
     guard.close()
 }
+
+#[test]
+fn abandonment_keeps_the_descriptor_but_releases_the_record_after_the_last_check() -> Result<()> {
+    let dir = crate::fixture::tempdir()?;
+    let path = dir.path().join("abandon.db");
+    let (store, lock) = ProcessLock::create(&path, Fixed)?;
+    let checking = lock.with_owner(|owner| Ok(Arc::clone(&owner.file)))?;
+    let record = Arc::downgrade(&checking);
+    store.close()?;
+    drop(lock);
+    checking.check()?;
+    drop(checking);
+    assert!(
+        record.upgrade().is_none(),
+        "abandoned lock kept its heap record"
+    );
+    assert!(matches!(
+        ProcessLock::open(&path, None, Fixed),
+        Err(StoreError::Busy)
+    ));
+    Ok(())
+}
