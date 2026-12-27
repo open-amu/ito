@@ -1,6 +1,6 @@
 # 受管配置
 
-现在的宿主要自己安排十来种定时调用，还要管编号、线程和启动顺序。本计划在它们上面加一层“受管配置”：打开一次，由 Ito 自己推动，直到关闭。
+受管配置把定时调用、编号、线程和启动顺序交给 Ito。应用打开一次，提交操作和联网条件，直到关闭。用法见[接入宿主](../guides/embedding.md)。
 
 细节分四页：[分层、接口和命名](managed-profile/design.md)、[推动与关闭](managed-profile/driving.md)、[保存元信息](managed-profile/metainfo.md)、[编号与退出证明](managed-profile/identity-and-exit.md)。
 
@@ -34,11 +34,11 @@
 再做新的一层：
 
 - [x] **推动步骤**：`ito-engine` 里的 `plan_drive`，输入任务现状和单调时间，得出现在做哪一件，或最迟什么时候再看。
-- [ ] **单个任务跑通**：新包 `ito-profile`，能添加、选择文件、下载、暂停、继续、移除。
-- [ ] **关闭与重启**，以及任务受阻原因。
-- [ ] **多个任务**：等待和让出会话容量、公告线程、网络条件变化。
-- [ ] **播放和订阅**。
-- [ ] **换掉手写的循环**：隔离网络测试改用新入口，增加一个示例程序，[接入宿主](../guides/embedding.md)改为先讲受管配置。
+- [x] **单个任务跑通**：新包 `ito-profile`，能添加、选择文件、下载、暂停、继续、移除。
+- [x] **关闭与重启**，以及任务受阻原因。
+- [x] **多个任务**：等待和让出会话容量、公告线程、网络条件变化。
+- [x] **播放和订阅**。
+- [x] **换掉手写的循环**：隔离网络测试改用新入口，增加一个示例程序，[接入宿主](../guides/embedding.md)改为先讲受管配置。
 
 全部完成后，再开始 [Kotlin SDK](kotlin-sdk.md) 的接口和[后台程序](background-and-remote/local-service.md)。
 
@@ -64,11 +64,13 @@
 
 ## 当前状态
 
-进程寿命锁已在 arm64 的 macOS 和 Linux 上通过强行结束测试，其余目标保留占用并拒绝出具证明。已支持[单独退役一个写者](../design/crash-recovery.md#单独退役一个写者)。后续每一步仍要先写出失败的测试。
+十一项实现均已落地，入口是 [ito-profile](../../crates/ito-profile/src/lib.rs)。[示例](../../crates/ito-profile/examples/managed_profile.rs)随原生检查运行，验证范围见[验收记录](../../.agent/evidence/capabilities.md#managed-profile)。
 
-在仓库外做过一次类型检查：现有入口能放进“每个会话一个线程”的结构，驱动可以跨线程共享，也能在关闭时收回。没有运行过。
+[受管宿主](../../tests/faults/profile.rs)覆盖创建、选集、检查点和控制等十种强行结束场景。[手动推进的宿主](../../tests/faults/profile/steps.rs)还在六个提交边界停住，包括选集已确认、首个检查点尚未写入时。两组都在强行结束进程后连续打开两次，核对回执、选集、文件占用和用户意图。
 
-编号、会话世代和退出证明的做法已经确定，理由和没有采用的做法见[编号与退出证明](managed-profile/identity-and-exit.md)。有证明的平台才宣称支持受管配置。
+[隔离网络用例](../../tests/contracts/libtorrent_peer/wan/managed.rs)用新入口验证重新确认联网条件和续传。移除和关闭各自用四个同时等待的无应答公告验证。底层宿主仍保留独立的协议测试和[性能对照](../../.agent/evidence/host-cpu.md#managed-profile)。
+
+[进程寿命锁](../../.agent/evidence/capabilities.md#process-lifetime-lock)只在 arm64 的 macOS 和 Linux 上启用退出证明。其他目标保留占用，不能据此宣称支持自动恢复。
 
 还没有验证的事：
 

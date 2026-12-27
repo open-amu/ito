@@ -105,3 +105,45 @@ monotonic time, [a continuously unfinished stop](../../tests/contracts/control/s
 produced one send, ten inspections and twelve SQLite commits including the original grant.
 [A blocked driver](../../tests/contracts/limits/instances/blocked.rs) held its original files
 while a second session confirmed a pause, stopped and released its own files.
+
+## Managed profile
+
+2026-12-27, arm64. The [facade](../../crates/ito-profile/src/lib.rs) introduced in
+`cdd4997` was checked at `13b191f` in debug and release on macOS. Both ran the
+[offline example](../../crates/ito-profile/examples/managed_profile.rs), 18 bridge tests,
+21 profile unit tests, 136 managed contracts and 36 peer cases. The isolated network
+scenarios require their own runner.
+
+- T08. [Subscribers and readers](../../tests/contracts/libtorrent/profile/reader.rs)
+  covered a commit after the snapshot, stream invalidation and two readers sharing
+  one writer. [Restore](../../tests/contracts/libtorrent/profile/restore.rs) rejected
+  old requests and authorizations. [Key and policy changes](../../tests/contracts/libtorrent/profile/keys.rs)
+  preserved both intents while closing and reopening routes.
+- T10. [Capacity](../../crates/ito-profile/src/coordinator/tests.rs) covered a ninth
+  task, a retained reader, a blocked drain and independent progress. A
+  [panicked worker](../../crates/ito-profile/src/coordinator/slots/tests.rs) kept its
+  slot and remained visible after removal. See [controlled timing](#scheduling).
+- T11. The [automatic host](../../tests/faults/profile.rs) had ten kill scenarios.
+  A [manually stepped writer](../../tests/faults/profile/steps.rs) held six precise
+  barriers before the next call, including after readback and before the first seal.
+  Both checked the original receipt, intent, selection and claim on two reopens.
+  [Closing during startup](../../tests/faults/profile/legacy/close.rs) settled nine
+  inherited writers with valid proof and refused a missing proof.
+- At `8290da3` macOS and Linux (Debian container, Btrfs) passed five process-lock
+  unit tests and six [process contracts](../../tests/faults/managed/process_lock.rs).
+  A [second kill](../../tests/faults/managed/process_lock/successor.rs) covered both
+  unanswered and bound creates following a clean handoff. A pre-existing execution
+  and a stopped writer with retained files [remained excluded](../../tests/faults/managed/process_lock/handoff.rs).
+- [Resource and CPU measurements](host-cpu.md#managed-profile) use the diagnostics
+  shipped in `109b716`. They do not establish B01 or qualify mobile devices.
+- At `91edd75`, Linux arm64 on isolated loopback passed
+  `./tools/check.sh network wan --unshaped`. [Managed transfers](../../tests/contracts/libtorrent_peer/wan/managed.rs)
+  recorded no TCP opens or UDP sends before confirmation on either open. The second seed
+  supplied only the missing bytes. Removal and close each started with four
+  [simultaneous requests](../../tests/contracts/libtorrent_peer/wan/managed/tracker.rs)
+  to silent trackers. Both finished within 15 seconds. No netem or public Internet.
+- The same revision passed `./tools/check.sh native --sanitizer address` on Linux
+  arm64 with 18 bridge cases, 21 profile tests, 135 managed and 62 peer cases
+  plus the example, without a sanitizer report. Only the separate isolated run
+  exercised WAN traffic. On macOS the ordinary workspace check passed 1,282
+  Rust tests. One Windows-only Python test was skipped.
