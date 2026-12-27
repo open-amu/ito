@@ -49,7 +49,7 @@ Neither bounds the time spent on a 128 MiB trigger.
 - In [four engine downloads](../evidence/windows-engine-writeback.md) this kept every
   running flush and overlapping extra read below 15 ms with the narrower audit.
   The 4 MiB piece trials had a lower median download rate. The paired range includes
-  both gains and losses. Keep the trigger for playback latency and track throughput.
+  both gains and losses. Keep the trigger for playback latency.
 
 ## Invariants and reconsideration
 
@@ -75,6 +75,8 @@ busy audit. This leaves the writer's failure latch intact across all files.
 
 [Four large files](../evidence/windows-multifile-checkpoints.md) met the playback limits
 while switching handles. The same test with 256 files below the threshold had no early
-flushes and both running flushes exceeded 700 ms. The per-file threshold bounds neither
-their combined dirty bytes nor owner latency. [Slower volumes](../../docs/plans/windows-port.md)
+flushes and both running flushes exceeded 700 ms. Pooling the trigger would still leave
+the [cost of visiting every file](../evidence/windows-multifile-checkpoints.md#cost-of-visiting-every-file),
+estimated at 320 ms for 256 files even with no new data. The per-file threshold bounds
+neither their combined dirty bytes nor owner latency. [Slower volumes](../../docs/plans/windows-port.md)
 remain untested.

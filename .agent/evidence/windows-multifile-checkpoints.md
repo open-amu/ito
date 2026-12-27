@@ -61,13 +61,34 @@ and after the two running saves. Within those three intervals Large 1 changed fi
 161, 151 and 82 times, Large 2 changed 154, 149 and 86 times. Counting across interval
 boundaries gives 396 and 391 changes respectively, out of 511 opportunities.
 
-The 256 files of 7 MiB never reached the 8 MiB threshold individually. The first
-two flushes followed 706.39 and 708.61 MiB of new logical writes. This does not
-measure OS dirty pages. The two stalls include the entire owner flush, with both
-per-file checks and synchronization. The trace cannot separate their costs.
-The player read from four files in each large transfer and 16 files in the small
-one. Different rates, total sizes and file counts preclude attributing the whole
-difference to a single factor. A slower volume remains untested.
+None of the 256 files of 7 MiB reached the 8 MiB threshold. The two running flushes
+followed 706.39 and 708.61 MiB of new logical writes. OS dirty pages were not measured.
+The player read from four files in each large transfer and 16 in the small one.
+
+## Cost of visiting every file
+
+Two operations flushed and audited every selected file with no new payload writes.
+For the first, take the zero-byte `flush` inside `save` serial 1. An earlier zero-byte
+flush belongs to setup. The byte count stayed at the full length from completion
+through [detach](../../adapters/ito-fs/src/write_handle.rs).
+
+| Operation | 256 files (ms) | 4 files, runs 1 / 2 (ms) |
+|---|---:|---:|
+| Flush inside the first save after selection | 410.60 | 12.36 / 12.10 |
+| Detach after the completion flush | 320.35 | 6.09 / 5.37 |
+
+Detach took 1.25 ms per file for 256 files and 1.52 / 1.34 ms for four. Using the
+shorter of the two operations suggests a fixed cost of roughly 320 ms per pass over
+256 files. Subtracting that estimate leaves 515 and 388 ms in the running flushes
+with new data. The first save also flushes the base files, while
+[detach](../../adapters/ito-fs/src/write_handle/payload.rs) closes the payload handles.
+Neither timing isolates the cost of writing dirty data.
+
+Pooling the 8 MiB trigger across files would still leave the owner visiting all 256,
+so that change alone is unlikely to meet 50 ms on this device. Extrapolating at 1.3 ms
+per file gives 16–31 ms for 12–24 large episodes and about 50 ms at 35–40 files.
+These estimates cover only the cost of visiting each file. We measured neither
+intermediate file counts nor a slower volume.
 
 ## Transfer and retirement
 

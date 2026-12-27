@@ -121,9 +121,9 @@
 | 1 MiB | 常驻 | 7.2 / 41.1 | 43.5 / 73.8 |
 | 4 MiB | 常驻 | 39.0 / 49.3 | 45.2 / 73.4 |
 
-单独一次 [4 GiB 明文回环下载](../../.agent/evidence/windows-benchmarks.md#one-4-gib-download)平均为 151.16 MiB/s。最后 1 GiB 比中间 2 GiB 慢 9.8%，末次查询等待了 443 毫秒，未单独计时刷新。另一次限速 56 MiB/s 的 4 GiB 下载中，[检查点刷新](../../.agent/evidence/windows-checkpoints.md)耗时 440 和 429 毫秒。[临时句柄权限对照](../../.agent/evidence/windows-audit-open.md#playback-at-running-checkpoints)表明，早期的短刷新依赖核对时申请读取正文的权限，具体原因仍不清楚。
+以 56 MiB/s 限速[下载一个 4 GiB 文件](../../.agent/evidence/windows-engine-writeback.md#playback)。改为[每写入 8 MiB 就提前刷盘](../../.agent/evidence/windows-writeback-batches.md)后，下载中的检查点刷新从 318–372 毫秒缩短到 6.68–11.89 毫秒，与刷新重叠的播放读取从 324–379 毫秒缩短到 10.01–14.89 毫秒。测试特意在刷新时发起读取，无法据此推算卡顿频率。
 
-保留较小的核对权限，按[刷盘批量实验](../../.agent/evidence/windows-writeback-batches.md)选出 8 MiB 后，[在引擎中交错测量四次](../../.agent/evidence/windows-engine-writeback.md#playback)。运行中刷新从 318–372 毫秒缩短到 6.68–11.89 毫秒。与刷新重叠的播放读取从 324–379 毫秒缩短到 10.01–14.89 毫秒。每次下载最慢的进度查询从 300–327 毫秒缩短到 3.86–8.63 毫秒。这里特意在刷新时发起读取，无法推算实际卡顿频率。
+同样限速下，[分成 4 个 1 GiB 文件下载](../../.agent/evidence/windows-multifile-checkpoints.md)，四次检查点刷新耗时 13.15–16.20 毫秒，重叠的播放读取耗时 17.51–19.90 毫秒。下载 256 个 7 MiB 文件时限速 24 MiB/s，没有文件触发提前刷盘。两次刷新耗时 708–835 毫秒，播放读取等待 715–843 毫秒，进度查询最长等待 790 毫秒。即使没有新写入，逐一刷新和核对这些文件[估计也要 320 毫秒](../../.agent/evidence/windows-multifile-checkpoints.md#cost-of-visiting-every-file)。
 
 ### 与 Mac 对照
 
