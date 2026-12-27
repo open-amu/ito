@@ -18,6 +18,9 @@ promise is kept is described in the [map](../map/overview.md), why it was chosen
 
 ### Requests
 
+- Only explicit creation mints a profile. Discovery refuses missing data and a mismatched expected owner.
+  Restore preserves the displaced database and advances past both known storage epochs. Per-task
+  registrations preserve an unsent session and advance the same instance after dispatch.
 - A receipt is returned only after the local transaction committed. It says "accepted", never "done".
 - A timeout says nothing about the result. The caller looks up the receipt or repeats the identical request with
   its original window. A missing receipt does not prove that a backend did nothing.

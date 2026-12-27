@@ -9,19 +9,32 @@ use tempfile::{Builder, TempPath};
 
 use super::copy;
 use crate::open::file::windows::{Directory, check_names, storage_error};
-use crate::{Result, StoreError};
+use crate::{OpenMode, Result, StoreError};
 
-pub(super) fn publish(db: &Connection, path: &Path) -> Result<()> {
+pub(super) fn publish(
+    db: &Connection,
+    path: &Path,
+    restore: Option<OpenMode>,
+    preserve: impl FnOnce() -> Result<()>,
+) -> Result<()> {
     let directory = Directory::open(path)?;
-    directory.check_vacant(path).map_err(storage_error)?;
+    if restore.is_none() {
+        directory.check_vacant(path).map_err(storage_error)?;
+    }
     let flush = open::flush_handle(&directory.parent).map_err(storage_error)?;
-    let staging = stage(db, &directory, path)?;
+    let staging = stage(db, &directory, path, restore)?;
+    preserve()?;
     // A competing backup or one of its journals may have appeared during the copy.
     directory.check_vacant(path).map_err(storage_error)?;
     install(staging, path, &flush)
 }
 
-fn stage(db: &Connection, directory: &Directory, destination: &Path) -> Result<TempPath> {
+fn stage(
+    db: &Connection,
+    directory: &Directory,
+    destination: &Path,
+    restore: Option<OpenMode>,
+) -> Result<TempPath> {
     let parent = destination.parent().ok_or(StoreError::Configuration)?;
     let name = destination.file_name().ok_or(StoreError::Configuration)?;
     // Keep staging and its sidecars distinct from the requested name even
@@ -46,7 +59,7 @@ fn stage(db: &Connection, directory: &Directory, destination: &Path) -> Result<T
     {
         let handle = file;
         sys::check_protected(&handle).map_err(storage_error)?;
-        copy(db, &path)?;
+        copy(db, &path, restore)?;
         handle.sync_all().map_err(storage_error)?;
     }
     Ok(path)

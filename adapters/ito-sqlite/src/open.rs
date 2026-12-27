@@ -3,6 +3,8 @@
 mod activate_backup;
 mod backup;
 mod file;
+mod profile;
+mod restore;
 mod schema;
 
 use std::path::Path;
@@ -13,9 +15,10 @@ use rusqlite::{Connection, TransactionBehavior};
 use crate::{Result, StoreError};
 
 pub(crate) use backup::backup;
-pub(crate) use file::local_path;
+use file::local_path;
 #[cfg(windows)]
-pub(crate) use file::windows::{Directory, profile_lock, profile_path};
+pub(crate) use file::windows::{Directory, profile_lock};
+pub use profile::ProfileIdentity;
 #[cfg(test)]
 pub(crate) use schema::activate;
 
@@ -59,6 +62,9 @@ pub(crate) fn writer(path: &Path, mode: OpenMode) -> Result<Connection> {
             // Reject unrepresentable IDs before reserving the file.
             i64::try_from(profile.get())?;
             i32::try_from(epoch.get())?;
+            // Replacement may have moved the previous file without yet
+            // publishing the new one. A fresh profile must not take its place.
+            restore::check_pending(&path)?;
             file::reserve(&path)?;
             0
         }

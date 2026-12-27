@@ -43,6 +43,10 @@ fn activate_until_commit(path: &Path, mode: OpenMode) -> Result<()> {
     tx.cache_flush()?;
     assert!(!tx.is_autocommit());
     assert!(fs::metadata(path.with_extension("db-wal"))?.len() > 32);
+    wait_for_kill()
+}
+
+fn wait_for_kill() -> Result<()> {
     println!("\nACTIVATED");
     io::stdout().flush()?;
     let resumed = io::stdin().read_exact(&mut [0]);
@@ -54,6 +58,53 @@ fn activate_until_commit(path: &Path, mode: OpenMode) -> Result<()> {
     }
     resumed?;
     panic!("activation must not return");
+}
+
+#[test]
+fn an_interrupted_replacement_keeps_the_displaced_wal_and_its_larger_epoch() -> Result<()> {
+    use super::{create_mode, profile::Time};
+    use crate::SqliteStore;
+    const TEST: &str = "an_interrupted_replacement_keeps_the_displaced_wal_and_its_larger_epoch";
+    if let Some(target) = env::var_os(TARGET) {
+        let path = Path::new(&target);
+        let original = writer(path, create_mode())?;
+        backup(&original, &path.with_file_name("copy.db"))?;
+        drop(original);
+        let store = SqliteStore::restore(path, &path.with_file_name("copy.db"), None, Time(1))?;
+        assert_eq!(store.history().epoch, epoch(12));
+        store.authorize(ito_ports::acceptance::PrincipalId::new(31).expect("owner"))?;
+        assert!(fs::metadata(path.with_extension("db-wal"))?.len() > 32);
+        return wait_for_kill();
+    }
+    let dir = crate::fixture::tempdir()?;
+    let path = file::local_path(&dir.path().join("state.db"))?;
+    let copy = path.with_file_name("copy.db");
+    interrupt(&path, TEST)?;
+    // Replay the exact cut after moving the main file but before moving
+    // the first journal. No normal close has checkpointed the user's grant.
+    let pending = path.with_extension("db.ito-old");
+    fs::rename(&path, &pending)?;
+    assert!(matches!(
+        SqliteStore::open(&path, None, Time(1)),
+        Err(StoreError::Missing)
+    ));
+    let restored = SqliteStore::restore(&path, &copy, None, Time(1))?;
+    assert_eq!(restored.history().epoch, epoch(13));
+    restored.close()?;
+    assert!(!pending.exists());
+    let retained = path.with_extension("db.before-13");
+    let count = |path: &Path| -> Result<u64> {
+        Ok(file::read_only(path)?.query_row(
+            "SELECT count(*) FROM principals WHERE principal_id=31",
+            [],
+            |row| row.get(0),
+        )?)
+    };
+    assert_eq!(count(&retained)?, 1);
+    assert_eq!(count(&path)?, 0);
+    let reopened = SqliteStore::open(&path, None, Time(1))?;
+    assert_eq!(reopened.history(), restored.history());
+    reopened.close()
 }
 
 fn interrupt(path: &Path, test: &str) -> Result<()> {

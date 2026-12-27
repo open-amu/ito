@@ -35,6 +35,10 @@ and [layouts before dispatch](../../adapters/ito-sqlite/migrations/035_preselect
 checks the envelope digest after returning the read connection. [Retain the identity on release](../decisions/metainfo-with-claim.md).
 Steps for a new one: [change-the-database-format](../playbooks/change-the-database-format.md).
 
+[Profile discovery](../../adapters/ito-sqlite/src/open/profile.rs) reads identity under the writer lock.
+[Restore](../../adapters/ito-sqlite/src/open/restore.rs) preserves the displaced database and journal
+before activating the backup. Interrupted activation cannot become a fresh create.
+
 ## Tests
 
 - Unit tests next to each module, upgrades in `adapters/ito-sqlite/src/open/tests/upgrades/`

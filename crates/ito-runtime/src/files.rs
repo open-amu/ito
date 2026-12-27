@@ -20,7 +20,7 @@ use ito_ports::{
     store::{CommitPlan, History, StoreFailure},
 };
 
-use crate::{WorkerError, delivery::snapshot, scheduler::Scheduler};
+use crate::{WorkerError, delivery::snapshot, routing::Sessions, scheduler::Scheduler};
 pub use reader::ReadLease;
 
 // The group count is immutable. Charge for both paths at their longest
@@ -41,7 +41,7 @@ pub struct Files<'a, S, F> {
     store: &'a S,
     history: History,
     root: &'a F,
-    session: Session,
+    sessions: Sessions,
     scheduler: &'a Scheduler,
     clock: &'a (dyn Clock + Sync),
 }
@@ -61,7 +61,26 @@ impl<'a, S: FileStore, F: FileRoot> Files<'a, S, F> {
             store,
             history,
             root,
-            session,
+            sessions: Sessions::Fixed(session),
+            scheduler,
+            clock,
+        }
+    }
+
+    /// Reserve one backend instance per new managed task, including
+    /// tasks created through [`Sources`]. Replays keep their original routing.
+    pub fn per_task(
+        store: &'a S,
+        history: History,
+        root: &'a F,
+        scheduler: &'a Scheduler,
+        clock: &'a (dyn Clock + Sync),
+    ) -> Self {
+        Self {
+            store,
+            history,
+            root,
+            sessions: Sessions::PerTask,
             scheduler,
             clock,
         }

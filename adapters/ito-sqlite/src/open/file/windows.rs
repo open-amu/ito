@@ -15,7 +15,7 @@ use ito_winfs_sys::{
     open::{self, Kind},
 };
 
-use crate::{OpenMode, Result, StoreError};
+use crate::{Result, StoreError};
 pub(crate) use directory::Directory;
 
 const SIDECARS: [&str; 3] = ["-wal", "-shm", "-journal"];
@@ -72,11 +72,7 @@ pub(crate) struct Pins {
 /// A missing short name may resolve to a long name by the time the
 /// process acquires a lock. Only creation can lock a vacant name, and
 /// its exclusive reservation still has to win after locking.
-pub(crate) fn profile_path(path: &Path, mode: OpenMode) -> Result<(PathBuf, Pins)> {
-    let allow_missing = match mode {
-        OpenMode::Create { .. } => true,
-        OpenMode::Existing { .. } | OpenMode::Restore { .. } => false,
-    };
+pub(in crate::open) fn profile_path(path: &Path, allow_missing: bool) -> Result<(PathBuf, Pins)> {
     let (path, pins) = resolve(path, allow_missing)?;
     // Reserve three version digits and two attempt digits on the resolved
     // profile only. The backup itself needs just the usual lock and journals.
@@ -152,6 +148,18 @@ pub(in crate::open) fn reserve(path: &Path) -> Result<()> {
     let flush = open::flush_handle(&directory.parent).map_err(storage_error)?;
     let file = create(&directory.parent, leaf(path)?)?;
     sync_reservation(&file, &flush)
+}
+
+pub(in crate::open) fn check_file(path: &Path) -> Result<()> {
+    let directory = Directory::open(path)?;
+    existing(&directory.parent, leaf(path)?, Kind::Read)?;
+    Ok(())
+}
+
+pub(in crate::open) fn check_vacant(path: &Path) -> Result<()> {
+    Directory::open(path)?
+        .check_vacant(path)
+        .map_err(storage_error)
 }
 
 fn sync_reservation(file: &File, flush: &File) -> Result<()> {

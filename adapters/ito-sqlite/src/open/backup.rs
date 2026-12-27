@@ -12,7 +12,7 @@ use rusqlite::{
 #[cfg(windows)]
 use windows::publish;
 
-use super::{file, schema};
+use super::{OpenMode, file, schema};
 use crate::{Result, StoreError};
 
 pub(super) fn before_upgrade(db: &Connection, path: &Path, version: i32) -> Result<()> {
@@ -37,23 +37,45 @@ pub(super) fn before_upgrade(db: &Connection, path: &Path, version: i32) -> Resu
 /// marker until an isolated restore has installed a fresh storage epoch.
 pub(crate) fn backup(db: &Connection, destination: &Path) -> Result<()> {
     let path = file::local_path(destination)?;
-    publish(db, &path)
+    publish(db, &path, None, || Ok(()))
+}
+
+// The source stays isolated. A failed activation never becomes visible
+// under the active database name.
+pub(super) fn restore(
+    db: &Connection,
+    path: &Path,
+    mode: OpenMode,
+    preserve: impl FnOnce() -> Result<()>,
+) -> Result<()> {
+    publish(db, path, Some(mode), preserve)
 }
 
 #[cfg(not(windows))]
-fn publish(db: &Connection, path: &Path) -> Result<()> {
-    file::check_vacant(path)?;
+fn publish(
+    db: &Connection,
+    path: &Path,
+    restore: Option<OpenMode>,
+    preserve: impl FnOnce() -> Result<()>,
+) -> Result<()> {
+    if restore.is_none() {
+        file::check_vacant(path)?;
+    }
     let parent = path.parent().ok_or(StoreError::Configuration)?;
     let staging = tempfile::NamedTempFile::new_in(parent)?;
-    copy(db, staging.path())?;
+    copy(db, staging.path(), restore)?;
     staging.as_file().sync_all()?;
+    preserve()?;
+    file::check_vacant(path)?;
     staging.persist_noclobber(path).map_err(|e| e.error)?;
     #[cfg(unix)]
-    std::fs::File::open(parent)?.sync_all()?;
+    std::fs::File::open(parent)
+        .and_then(|dir| dir.sync_all())
+        .map_err(|_| StoreError::OutcomeUnknown)?;
     Ok(())
 }
 
-fn copy(db: &Connection, path: &Path) -> Result<()> {
+fn copy(db: &Connection, path: &Path, restore: Option<OpenMode>) -> Result<()> {
     let mut output = file::write_connection(path)?;
     {
         let copy = Backup::new(db, &mut output)?;
@@ -63,7 +85,17 @@ fn copy(db: &Connection, path: &Path) -> Result<()> {
             _ => return Err(StoreError::Corrupt),
         }
     }
-    output.pragma_update(None, "application_id", schema::BACKUP)?;
+    if let Some(mode) = restore {
+        // The original backup remains available across upgrades. Recheck its
+        // identity and structure in the copied snapshot before any mutation.
+        let tx = output.transaction_with_behavior(rusqlite::TransactionBehavior::Immediate)?;
+        let version = schema::preflight(&tx, mode)?;
+        schema::check_objects(&tx, version)?;
+        schema::activate(&tx, mode, version)?;
+        tx.commit()?;
+    } else {
+        output.pragma_update(None, "application_id", schema::BACKUP)?;
+    }
     file::check_integrity(&output)?;
     // The published file must stand on its own, without WAL sidecars.
     let blocked: bool = output.query_row("PRAGMA wal_checkpoint(TRUNCATE)", [], |r| r.get(0))?;

@@ -62,3 +62,10 @@ The [queued choice](../../tests/contracts/files/preselection.rs) survived reopen
 content and retained the original receipt after binding. [Killing the host](../../tests/faults/managed/metainfo.rs)
 left the choice pending on two reopens. [Native readback](../../tests/contracts/libtorrent/checkpoint/running.rs)
 confirmed the priorities before the first running checkpoint.
+
+## Stored profile identity
+
+2026-12-27, macOS arm64, working tree based on `3436505`. [Opening and restoring](../../adapters/ito-sqlite/src/open/tests/profile.rs)
+covered missing data, the wrong profile and repeated activation of one backup.
+[Interruption](../../adapters/ito-sqlite/src/open/tests/interruption.rs) covered the displaced database.
+[A killed host](../../tests/faults/restart/outcomes.rs) reused its unsent session and dispatched once.

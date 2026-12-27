@@ -43,7 +43,7 @@ fn a_failed_integrity_check_closes_the_staging_handle_before_cleanup() -> Result
          CREATE TABLE child(id INTEGER REFERENCES parent(id)) STRICT;
          INSERT INTO child VALUES (1)",
     )?;
-    let result = publish(&db, &scratch.path().join("copy.db"));
+    let result = publish(&db, &scratch.path().join("copy.db"), None, || Ok(()));
     assert!(matches!(result, Err(StoreError::Corrupt)));
     assert_eq!(fs::read_dir(scratch.path())?.count(), 0);
     Ok(())
@@ -55,7 +55,7 @@ fn another_writer_winning_after_the_last_check_keeps_its_backup() -> Result<()> 
     let path = scratch.path().join("copy.db");
     let directory = Directory::open(&path)?;
     let flush = open::flush_handle(&directory.parent)?;
-    let staging = stage(&source()?, &directory, &path)?;
+    let staging = stage(&source()?, &directory, &path, None)?;
     directory.check_vacant(&path)?;
     fs::write(&path, b"winner")?;
     assert!(matches!(
@@ -73,7 +73,7 @@ fn a_failed_directory_flush_reports_uncertainty_and_keeps_the_complete_backup() 
     let scratch = crate::fixture::tempdir()?;
     let path = scratch.path().join("copy.db");
     let directory = Directory::open(&path)?;
-    let staging = stage(&source()?, &directory, &path)?;
+    let staging = stage(&source()?, &directory, &path, None)?;
     // A regular file deterministically fails the directory-only flush.
     let invalid = tempfile::tempfile()?;
     assert!(matches!(

@@ -7,6 +7,8 @@ See [naming.md](../naming.md) for the rules. "Not" lists what must not be confus
 | 任务 | `Task`, `TaskId` | One user goal. IDs are never reused | |
 | 执行 | `Execution` | One ownership period of a task, with generation and session | |
 | 会话 | `Session` | One session of a backend instance: instance plus instance epoch | Not "instance" |
+| 配置编号、配置标识 | `ProfileId`, `ProfileIdentity` | The same profile owns its database and registered root. Startup can require an expected identity | Not a grant |
+| 每任务会话、登记会话 | `per_task`, `registration_session` | Derive one instance from each new task ID. Keep the recorded session for a pending create, otherwise advance the same instance | A registration alone grants no writer |
 | 存储世代、会话世代 | `StoreEpoch`, `InstanceEpoch` | Database history, and lifetime of a backend session | Never a bare "epoch" |
 | 尝试 | `Attempt`, `CreateAttempt` | One delivery of a create action. Numbers only grow | |
 | 派发 | `dispatch` | Commit the right to send, then call create once | |

@@ -1,0 +1,106 @@
+//! Move the main file first on the way into the pending name and last
+//! on the way out. A crash leaves a unique direction for the remaining moves.
+
+use super::file;
+use crate::{Result, StoreError};
+use ito_ports::store::StoreEpoch;
+use std::path::{Path, PathBuf};
+
+fn sibling(path: &Path, suffix: &str) -> PathBuf {
+    let mut name = path.as_os_str().to_owned();
+    name.push(suffix);
+    PathBuf::from(name)
+}
+
+pub(super) fn pending(path: &Path) -> PathBuf {
+    sibling(path, ".ito-old")
+}
+
+pub(super) fn retained(path: &Path, epoch: StoreEpoch) -> PathBuf {
+    sibling(path, &format!(".before-{}", epoch.get()))
+}
+
+fn present(path: &Path) -> Result<bool> {
+    match file::check_file(path) {
+        Ok(()) => Ok(true),
+        Err(StoreError::Missing) => Ok(false),
+        Err(error) => Err(error),
+    }
+}
+
+pub(super) fn preserve(path: &Path) -> Result<()> {
+    let previous = pending(path);
+    file::check_vacant(&previous)?;
+    rename(path, &previous)?;
+    journals(path, &previous)
+}
+
+pub(super) fn resume(path: &Path) -> Result<()> {
+    let previous = pending(path);
+    if present(&previous)? {
+        journals(path, &previous)?;
+    }
+    file::check_vacant(path)
+}
+
+// An interrupted final rename may have split the saved database across
+// two names. Bring it back together before verifying its identity.
+pub(super) fn reunite(path: &Path, epoch: StoreEpoch) -> Result<bool> {
+    let previous = pending(path);
+    if !present(&previous)? {
+        return Ok(false);
+    }
+    let destination = retained(path, epoch);
+    if present(&destination)? {
+        return Err(StoreError::AlreadyExists);
+    }
+    journals(&destination, &previous)?;
+    Ok(true)
+}
+
+pub(super) fn finish(path: &Path, epoch: StoreEpoch) -> Result<()> {
+    let previous = pending(path);
+    if present(&previous)? {
+        let destination = retained(path, epoch);
+        journals(&previous, &destination)?;
+        rename(&previous, &destination)?;
+    }
+    Ok(())
+}
+
+fn journals(source: &Path, destination: &Path) -> Result<()> {
+    for suffix in ["-wal", "-shm", "-journal"] {
+        let from = sibling(source, suffix);
+        if present(&from)? {
+            rename(&from, &sibling(destination, suffix))?;
+        }
+    }
+    Ok(())
+}
+
+#[cfg(not(windows))]
+fn rename(source: &Path, destination: &Path) -> Result<()> {
+    // Never allow automatic cleanup to unlink the only copy on failure.
+    let mut name = tempfile::TempPath::try_from_path(source)?;
+    name.disable_cleanup(true);
+    name.persist_noclobber(destination)
+        .map_err(|error| match error.error.kind() {
+            std::io::ErrorKind::AlreadyExists => StoreError::AlreadyExists,
+            _ => StoreError::Io(error.error),
+        })?;
+    #[cfg(unix)]
+    std::fs::File::open(source.parent().ok_or(StoreError::Configuration)?)
+        .and_then(|parent| parent.sync_all())
+        .map_err(|_| StoreError::OutcomeUnknown)?;
+    Ok(())
+}
+
+#[cfg(windows)]
+fn rename(source: &Path, destination: &Path) -> Result<()> {
+    use file::windows::{Directory, storage_error};
+    use ito_winfs_sys::{flush_directory, move_write_through, open};
+    let directory = Directory::open(source)?;
+    let flush = open::flush_handle(&directory.parent).map_err(storage_error)?;
+    move_write_through(source, destination).map_err(storage_error)?;
+    flush_directory(&flush).map_err(|_| StoreError::OutcomeUnknown)
+}

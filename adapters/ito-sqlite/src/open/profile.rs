@@ -1,0 +1,165 @@
+//! Resolve the storage identity under the same profile lock that protects
+//! activation. Only explicit creation may mint a profile.
+
+use super::{OpenMode, file, restore, schema};
+use crate::{Result, SqliteStore, StoreError, writer};
+use ito_ports::{
+    clock::Clock,
+    store::{History, ProfileId, StoreEpoch},
+};
+use rusqlite::Connection;
+use std::path::Path;
+
+/// Input to [`SqliteStore::open`]. Pass `None` or `Some(profile)` for
+/// discovery, or an [`OpenMode`] for a host that tracks both IDs externally.
+#[derive(Clone, Copy, Debug, Eq, PartialEq)]
+pub enum ProfileIdentity {
+    /// Read the active history. A supplied profile must match.
+    Stored(Option<ProfileId>),
+    /// Preserve the explicit host-managed create, open and activation modes.
+    Explicit(OpenMode),
+}
+
+impl From<Option<ProfileId>> for ProfileIdentity {
+    fn from(expected: Option<ProfileId>) -> Self {
+        Self::Stored(expected)
+    }
+}
+
+impl From<OpenMode> for ProfileIdentity {
+    fn from(mode: OpenMode) -> Self {
+        Self::Explicit(mode)
+    }
+}
+
+pub(crate) enum Startup<'a> {
+    Open(ProfileIdentity),
+    Restore {
+        backup: &'a Path,
+        expected: Option<ProfileId>,
+    },
+}
+
+impl Startup<'_> {
+    pub(crate) fn create() -> Result<Self> {
+        // Both fields must fit in positive signed SQLite integers.
+        let raw = getrandom::u64().map_err(|_| StoreError::Configuration)?;
+        let profile = ProfileId::new(raw & i64::MAX as u64).ok_or(StoreError::Configuration)?;
+        let epoch = StoreEpoch::new(1).ok_or(StoreError::OutOfRange)?;
+        Ok(Self::Open(OpenMode::Create { profile, epoch }.into()))
+    }
+
+    #[cfg(windows)]
+    fn allows_missing(&self) -> bool {
+        matches!(
+            self,
+            Self::Open(ProfileIdentity::Explicit(OpenMode::Create { .. })) | Self::Restore { .. }
+        )
+    }
+
+    fn resolve(self, path: &Path, clock: &dyn Clock) -> Result<OpenMode> {
+        match self {
+            Self::Open(ProfileIdentity::Explicit(mode)) => Ok(mode),
+            Self::Open(ProfileIdentity::Stored(expected)) => {
+                let db = file::read_only(path)?;
+                let History { profile, epoch } = identity(&db, expected, false)?;
+                Ok(OpenMode::Existing { profile, epoch })
+            }
+            Self::Restore { backup, expected } => {
+                restore::replace(path, backup, expected, clock.now())
+            }
+        }
+    }
+}
+
+pub(super) fn identity(
+    db: &Connection,
+    expected: Option<ProfileId>,
+    backup: bool,
+) -> Result<History> {
+    schema::read_version(db, backup)?;
+    let (profile, epoch): (u64, u64) = db.query_row(
+        "SELECT profile_id, store_epoch FROM store_meta WHERE singleton=1",
+        [],
+        |r| Ok((r.get(0)?, r.get(1)?)),
+    )?;
+    let profile = ProfileId::new(profile).ok_or(StoreError::Corrupt)?;
+    if expected.is_some_and(|expected| profile != expected) {
+        return Err(StoreError::WrongProfile);
+    }
+    let epoch = StoreEpoch::new(epoch)
+        .filter(|value| i32::try_from(value.get()).is_ok())
+        .ok_or(StoreError::Corrupt)?;
+    Ok(History { profile, epoch })
+}
+
+impl SqliteStore {
+    /// Exclusively create a new database with a random profile ID.
+    /// Inspect a failed reservation before retrying. Use [`Self::history`]
+    /// to register the root and [`Self::close`] to drain the handle.
+    pub fn create(path: &Path, clock: impl Clock + Send + Sync + 'static) -> Result<Self> {
+        Self::start(path, Startup::create()?, clock)
+    }
+
+    /// Open an existing local profile by its stored history, optionally
+    /// checking its owner. Missing files fail. [`OpenMode`] still supports
+    /// host-provided identities. A second writer gets [`StoreError::Busy`].
+    /// On Windows use a private local NTFS directory. Linked files or
+    /// untrusted inheritance fail with [`StoreError::Configuration`].
+    pub fn open(
+        path: &Path,
+        identity: impl Into<ProfileIdentity>,
+        clock: impl Clock + Send + Sync + 'static,
+    ) -> Result<Self> {
+        Self::start(path, Startup::Open(identity.into()), clock)
+    }
+
+    /// Install a separate backup without consuming it. Preserve the old
+    /// database and journals. Rotate history and revoke prior grants.
+    /// After interruption inspect [`Self::open`] first. Retry a missing
+    /// installation with the same backup. Each successful restore is new.
+    pub fn restore(
+        path: &Path,
+        backup: &Path,
+        expected: Option<ProfileId>,
+        clock: impl Clock + Send + Sync + 'static,
+    ) -> Result<Self> {
+        Self::start(path, Startup::Restore { backup, expected }, clock)
+    }
+
+    fn start(
+        path: &Path,
+        startup: Startup<'_>,
+        clock: impl Clock + Send + Sync + 'static,
+    ) -> Result<Self> {
+        file::check_build()?;
+        #[cfg(not(windows))]
+        let path = file::local_path(path)?;
+        #[cfg(windows)]
+        let (path, pins) = file::windows::profile_path(path, startup.allows_missing())?;
+        let owner = writer::lock(&path)?;
+        // The lock retains the private directory. Replacement also needs
+        // the main handle to relinquish its denial of delete sharing.
+        #[cfg(windows)]
+        if matches!(startup, Startup::Restore { .. }) {
+            drop(pins);
+        }
+        let replacement = matches!(startup, Startup::Restore { .. });
+        let mode = startup.resolve(&path, &clock)?;
+        let history = match mode {
+            OpenMode::Create { profile, epoch }
+            | OpenMode::Existing { profile, epoch }
+            | OpenMode::Restore { profile, epoch, .. } => History { profile, epoch },
+        };
+        let result = super::writer(&path, mode)
+            .and_then(|db| Self::launch(&path, db, owner, history, clock));
+        // A published replacement survives failure to start the worker.
+        result.map_err(|error| {
+            if replacement {
+                StoreError::OutcomeUnknown
+            } else {
+                error
+            }
+        })
+    }
+}

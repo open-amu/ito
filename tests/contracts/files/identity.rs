@@ -5,6 +5,30 @@ use super::*;
 use ito_ports::files::FileIdentity;
 
 #[test]
+fn each_file_task_binds_its_own_reserved_instance_and_replay_keeps_it() {
+    let (db, host, client, _dir, root) = setup();
+    let files = ito_runtime::Files::per_task(
+        host.store.as_ref(),
+        host.history,
+        &root,
+        &host.scheduler,
+        &ito_runtime::SystemClock,
+    );
+    for number in 1..=2 {
+        let request = client.create(number, number + 10, number + 20);
+        let accepted = files.create(request, &targets()).expect("task");
+        let ready = host.snapshot(client.scope, accepted.task);
+        let session = ready.execution().session;
+        assert_eq!(session.instance.get(), accepted.task.get());
+        assert_eq!(session.epoch.get(), (host.history.epoch.get() << 32) + 1);
+        assert_eq!(host.files(&root).create(request, &targets()), Ok(accepted));
+        assert_eq!(host.snapshot(client.scope, accepted.task), ready);
+    }
+    assert_eq!(db.totals(), Totals::created(2));
+    assert_eq!(counts(&db), (2, 4, 4));
+}
+
+#[test]
 fn live_claims_exclude_both_container_and_file_tokens_but_history_never_does() {
     let (db, host, client, _dir, root) = setup();
     let (first, group) = accepted(&host, client, &root);

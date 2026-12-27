@@ -77,6 +77,7 @@ fn run() {
         return stop_pages::run(&path);
     }
     if role == "engine"
+        || role == "ready"
         || role == "managed-engine"
         || role == "boundary-engine"
         || role == "historical-engine"

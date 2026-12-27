@@ -1,6 +1,6 @@
 //! Transactional storage for one local Ito profile.
 //!
-//! Open a [`SqliteStore`] in the intended [`OpenMode`]. The host issues grants
+//! Create a [`SqliteStore`] once, then reopen its stored identity. The host issues grants
 //! and request windows. Inject the shared store through
 //! [`ito_ports::acceptance::AcceptanceStore`]. Call [`SqliteStore::close`] to drain
 //! the writer before replacing the file. No method invokes a download driver.
@@ -33,7 +33,7 @@ use rusqlite::Connection;
 use std::{path::Path, sync::Arc};
 
 pub use error::StoreError;
-pub use open::OpenMode;
+pub use open::{OpenMode, ProfileIdentity};
 pub use projection::InventoryTicket;
 type Result<T> = std::result::Result<T, StoreError>;
 
@@ -56,40 +56,20 @@ pub struct SqliteStore {
 }
 
 impl SqliteStore {
-    /// Open a profile on local storage. A second writer fails with [`StoreError::Busy`].
-    /// Creation is explicit. Ordinary startup never initializes missing data.
-    /// On Windows use a private local NTFS directory. Linked files or
-    /// untrusted inheritance fail with [`StoreError::Configuration`].
-    /// Inspect a failed reservation before retrying creation.
-    pub fn open(
+    /// Stored identity of this handle. Closing does not change the value.
+    /// After restore obtain the new history from the replacement handle.
+    pub fn history(&self) -> History {
+        self.history
+    }
+
+    fn launch(
         path: &Path,
-        mode: OpenMode,
+        db: Connection,
+        owner: writer::ProfileLock,
+        history: History,
         clock: impl Clock + Send + Sync + 'static,
     ) -> Result<Self> {
-        let history = match mode {
-            OpenMode::Create {
-                profile,
-                epoch: store_epoch,
-            }
-            | OpenMode::Existing {
-                profile,
-                epoch: store_epoch,
-            }
-            | OpenMode::Restore {
-                profile,
-                epoch: store_epoch,
-                ..
-            } => History {
-                profile,
-                epoch: store_epoch,
-            },
-        };
-        #[cfg(not(windows))]
-        let path = open::local_path(path)?;
-        #[cfg(windows)]
-        let (path, _pins) = open::profile_path(path, mode)?;
-        let owner = writer::lock(&path)?;
-        let mut db = writer::WriteConnection::new(open::writer(&path, mode)?)?;
+        let mut db = writer::WriteConnection::new(db)?;
         let clock: Arc<dyn Clock + Send + Sync> = Arc::new(clock);
         let previous_clean = db.transaction(
             |db| {
@@ -101,7 +81,7 @@ impl SqliteStore {
             rusqlite::Transaction::commit,
         )?;
         let watch = watch::Signal::default();
-        let reader = reader::Reader::new(open::reader(&path)?, owner);
+        let reader = reader::Reader::new(open::reader(path)?, owner);
         let writer = writer::Writer::start(db, watch.clone(), Arc::clone(&clock))?;
         Ok(Self {
             reader,

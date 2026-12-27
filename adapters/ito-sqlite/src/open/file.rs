@@ -5,7 +5,7 @@ pub(super) mod windows;
 #[cfg(windows)]
 pub(crate) use windows::local_path;
 #[cfg(windows)]
-pub(super) use windows::reserve;
+pub(super) use windows::{check_file, check_vacant, reserve};
 
 use std::path::Path;
 #[cfg(not(windows))]
@@ -65,7 +65,7 @@ pub(super) fn reserve(path: &Path) -> Result<()> {
 }
 
 #[cfg(not(windows))]
-fn check_file(path: &Path) -> Result<()> {
+pub(super) fn check_file(path: &Path) -> Result<()> {
     let metadata = match path.symlink_metadata() {
         Ok(metadata) => metadata,
         Err(e) if e.kind() == ErrorKind::NotFound => return Err(StoreError::Missing),

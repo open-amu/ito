@@ -81,6 +81,22 @@ pub(super) fn run(path: &Path, role: &std::ffi::OsStr) {
     };
     let client = client(&host, auth);
     let create = client.create(10, 20, 30);
+    if role == "ready" {
+        let receipt = ito_runtime::Service::per_task(host.store.clone(), &host.scheduler)
+            .submit(create)
+            .expect("accept before exit");
+        let session = host
+            .snapshot(client.scope, receipt.task)
+            .execution()
+            .session;
+        send(&format!(
+            "{} {}",
+            session.instance.get(),
+            session.epoch.get()
+        ));
+        assert!(lines.next().is_none());
+        return;
+    }
     #[cfg(any(target_os = "linux", target_os = "macos", windows))]
     let root = managed.then(|| {
         let files = path.with_extension("files");

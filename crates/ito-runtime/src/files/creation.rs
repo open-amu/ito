@@ -114,7 +114,7 @@ impl<S: FileStore, F: FileRoot> Files<'_, S, F> {
                 let assignment = Assignment {
                     task,
                     execution,
-                    session: self.session,
+                    session: self.sessions.assign(self.history, task)?,
                 };
                 Ok(plan_create(command, assignment, None, claim)?)
             }
