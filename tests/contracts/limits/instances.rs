@@ -1,6 +1,10 @@
 //! Count calls by backend instance across sessions. Neither a full instance
 //! nor a failed acquisition can consume another backend's capacity.
 
+#[cfg(any(target_os = "linux", target_os = "macos", windows))]
+#[path = "instances/blocked.rs"]
+mod blocked;
+
 use std::{sync::mpsc, thread};
 
 use ito_contracts::Database;

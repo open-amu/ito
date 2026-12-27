@@ -97,3 +97,11 @@ the profile budget. A fifth consumed no send right. A [kill during activation](.
 preserved the original share and required inspection. Restoring the backup reset the policy.
 [The v13 upgrade](../../adapters/ito-sqlite/src/open/tests/upgrades/v13/network.rs) kept the
 old grant and retried a failed migration with its backup intact.
+
+## Scheduling
+
+2026-12-27, macOS arm64, working tree based on `a0c06a6`. Over five seconds of controlled
+monotonic time, [a continuously unfinished stop](../../tests/contracts/control/stopping.rs)
+produced one send, ten inspections and twelve SQLite commits including the original grant.
+[A blocked driver](../../tests/contracts/limits/instances/blocked.rs) held its original files
+while a second session confirmed a pause, stopped and released its own files.

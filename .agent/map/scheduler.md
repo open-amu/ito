@@ -35,3 +35,5 @@ every entry. It has no threads and never waits for capacity.
 
 - [Drive decisions](../../crates/ito-engine/src/drive/tests.rs) with a controlled monotonic clock
 - [limits.rs](../../tests/contracts/limits.rs) and `tests/contracts/limits/`, unit tests in `crates/ito-runtime/src/scheduler/`
+- [Stopping](../../tests/contracts/control/stopping.rs) counts SQLite commits under repeated wakeups.
+- [Blocked pause](../../tests/contracts/limits/instances/blocked.rs) checks independent stop and file release.
