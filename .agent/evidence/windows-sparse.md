@@ -80,7 +80,10 @@ the flush. The host and player still spun while waiting.
 
 The first and last of 466 progress queries took 0.08 and 1.26 ms. These flushes were much
 shorter than in the [previous session](windows-checkpoints.md#repeat-after-the-writeback-experiment).
-This single run cannot establish causation or a bound on playback delays. CPU cost including
+The [interleaved comparison](windows-audit-open.md#playback-at-running-checkpoints) showed
+that the short flushes depended on the temporary audit handle requesting data access.
+They disappeared when the audit stopped requesting it. Why this happens remains unknown.
+These runs do not bound playback delays. CPU cost including
 the spin loops was 23.69 s/GiB with 4,296,574,408 process write bytes. The transfer consumed
 its 4 GiB logical budget. No transfer was retried. Budgets exclude builds and metadata.
 SHA-256 of the three LF-terminated JSON records in stdout order

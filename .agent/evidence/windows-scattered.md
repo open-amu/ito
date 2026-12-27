@@ -78,6 +78,7 @@ Keep A. The [supervisor](../../bench/file_io/stalls.py) selected A without chang
   Two pairs per cap cannot establish a stable speedup. The outcome rests on individual
   stalls. The helper would leave the [owner obligations](../decisions/batched-writeback.md#windows)
   unchanged.
-- A still stalled for hundreds of milliseconds here. The much shorter flushes in a
-  [4 GiB transfer](windows-sparse.md#playback-at-running-checkpoints) came from a different
-  workload. These trials cannot isolate the reason or establish a bound for playback.
+- A still stalled for hundreds of milliseconds here. The short flushes in the
+  [4 GiB transfer](windows-sparse.md#playback-at-running-checkpoints) depended on the
+  audit open requesting data access. The [engine comparison](windows-audit-open.md#playback-at-running-checkpoints)
+  reproduced the long stalls without that access. The mechanism remains unknown.

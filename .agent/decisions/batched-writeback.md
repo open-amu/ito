@@ -2,7 +2,8 @@
 
 **Decision.** On macOS the writer asks the system to start writeback (`F_FLUSH_DATA`) once at least
 four writes, or three if all are at most 16 KiB, span 128 MiB or more. On Windows retain cached
-writes and explicit owner flushes. Do not add a periodic helper or synchronous batch flush.
+writes and explicit owner flushes for now. Whether to start writeback earlier is
+[open again](#invariants-and-reconsideration).
 
 ## macOS
 
