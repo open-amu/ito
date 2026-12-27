@@ -56,6 +56,53 @@ def check_limited_peers_start_without_waiting_for_the_limiter(executable, root):
     check(result.returncode == 0 and not result.stdout and not list(root.iterdir()))
 
 
+def check_checkpoint_source_accepts_only_its_ordered_files(executable, root, count, size):
+    # Exercise source admission without generating GiB of data. No payload is
+    # requested, so the v1 hash list needs only the exact encoded length.
+    metainfo = root / "sample.torrent"
+    total = count * size
+    width = 1 << 20
+
+    def command(role, *args):
+        return [executable, "window", role, str(width), str(total), *args]
+
+    def entry(slot, length=size, flags=""):
+        return f"d{flags}6:lengthi{length}e4:pathl8:{1000 + slot}.binee"
+
+    def write(files):
+        hashes = "p" * (20 * (total // width))
+        metainfo.write_text(f"d4:infod5:filesl{''.join(files)}e4:name6:sample"
+                            f"12:piece lengthi{width}e6:pieces{len(hashes)}:{hashes}ee", encoding="ascii")
+
+    def reject(directory, role, *args):
+        result = subprocess.run(command(role, *args), cwd=directory, input=b"",
+                                stdout=subprocess.PIPE, stderr=subprocess.PIPE, timeout=10)
+        check(result.returncode == 1 and not result.stdout and not list(directory.iterdir()))
+
+    files = [entry(slot) for slot in range(count)]
+    write(files)
+    empty = root / "source"
+    with participant(command, "source", empty, metainfo, "1", str(count)) as peer:
+        label, port, magnet = observe(peer)
+        check(label == "source" and not list(empty.iterdir()))
+        # Even a magnet from an admitted source cannot turn the regular
+        # single-file receiver into a multi-file benchmark.
+        meter = root / "meter"
+        meter.mkdir()
+        reject(meter, "meter", magnet, "1", port)
+    reject(empty, "source", metainfo, "1")
+    for invalid in ("1", "3", "257", f"{count}x"):
+        reject(empty, "source", metainfo, "1", invalid)
+    for pair in ([files[1], files[0]], [entry(0, size - 1), entry(1, size + 1)],
+                 [entry(0, flags="4:attr1:p"), files[1]]):
+        write(pair + files[2:])
+        reject(empty, "source", metainfo, "1", str(count))
+    output = root / "short.torrent"
+    result = subprocess.run([executable, "window", "fixture", str(width), str(SIZE), output, str(count)],
+                            stdout=subprocess.PIPE, stderr=subprocess.PIPE, timeout=10)
+    check(result.returncode == 1 and not output.exists())
+
+
 def check_layout(executable, root, width, count):
     def command(role, *args):
         return [executable, "window", role, str(width), str(SIZE), *args]
@@ -103,6 +150,9 @@ if __name__ == "__main__":
     with tempfile.TemporaryDirectory() as directory:
         check_only_complete_memory_receivers_report_arrivals(executable, Path(directory))
         check_limited_peers_start_without_waiting_for_the_limiter(executable, Path(directory))
+    for count, size in ((4, 1 << 30), (256, 7 << 20)):
+        with tempfile.TemporaryDirectory() as directory:
+            check_checkpoint_source_accepts_only_its_ordered_files(executable, Path(directory), count, size)
     for width, sources in ((1 << 20, 1), (4 << 20, 4)):
         with tempfile.TemporaryDirectory() as directory:
             check_layout(executable, Path(directory), width, sources)

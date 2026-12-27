@@ -31,6 +31,11 @@ class NetworkTests(unittest.TestCase):
                          ["throughput", "--source-quota", "unbounded"],
                          ["throughput", "--pressure", "bare"],
                          ["throughput", "--reuse-slots"],
+                         ["throughput", "--files", "4", "--file-mib", "1024"],
+                         ["throughput", "--checkpoints", "--files", "4"],
+                         ["throughput", "--checkpoints", "--file-mib", "7"],
+                         ["throughput", "--checkpoints", "--files", "512", "--file-mib", "8"],
+                         ["throughput", "--checkpoints", "--files", "3", "--file-mib", "1"],
                          ["throughput", "--checkpoints", "--reuse-slots"],
                          ["throughput", "--checkpoints", "--source-quota", "uncapped"],
                          ["throughput", "--seeding"],
@@ -91,10 +96,13 @@ class NetworkTests(unittest.TestCase):
                 self.assertEqual(measure.call_args_list, [expected])
 
     def test_checkpoint_transfer_only_builds_the_audited_pair_on_local_windows(self):
-        for platform, ci in (("linux", ""), ("win32", "true"), ("win32", "")):
-            with (self.subTest(platform=platform, ci=ci), patch.dict(os.environ, CI=ci),
+        for platform, ci, split in (("linux", "", []), ("win32", "true", []),
+                                    ("linux", "", ["4", "1024"]), ("win32", "true", ["256", "7"]),
+                                    ("win32", "", []), ("win32", "", ["4", "1024"]), ("win32", "", ["256", "7"])):
+            args = ["--files", split[0], "--file-mib", split[1]] if split else []
+            with (self.subTest(platform=platform, ci=ci, split=split), patch.dict(os.environ, CI=ci),
                   patch.object(sys, "platform", platform), patch.object(sys, "stderr", io.StringIO()),
-                  patch.object(sys, "argv", ["network", "throughput", "--checkpoints"]),
+                  patch.object(sys, "argv", ["network", "throughput", "--checkpoints", *args]),
                   patch.object(network, "build_benchmark") as build, patch.object(network, "run") as run):
                 if platform != "win32" or ci:
                     with self.assertRaises(SystemExit):
@@ -104,7 +112,7 @@ class NetworkTests(unittest.TestCase):
                 else:
                     network.check()
                     build.assert_called_once_with("throughput", Path("probe/throughput/probe_throughput"))
-                    run.assert_called_once_with(sys.executable, "-B", "-m", "bench.network.throughput.running")
+                    run.assert_called_once_with(sys.executable, "-B", "-m", "bench.network.throughput.running", *split)
 
     @patch.object(sys, "platform", "linux")
     def test_linux_keeps_the_capacity_diagnostic(self):

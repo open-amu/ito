@@ -72,3 +72,28 @@ class Checkpoints(unittest.TestCase):
         with patch.object(running.supervisor, "ready", return_value=False):
             with self.assertRaises(TimeoutError):
                 running.collect(Mock(), 0)
+
+    def test_batch_switches_follow_per_file_thresholds_and_exclude_the_first_open(self):
+        rows = {"batches": [[4, 2]], "batch": [[15*MIB, 2], [16*MIB, 1], [24*MIB, 1], [32*MIB, 2]]}
+        running.check_batches(rows, 2, 32 * MIB)
+        for bad in ({"batches": [[4, 3]]}, {"batch": rows["batch"][1:]},
+                    {"batch": [[7*MIB, 2], *rows["batch"][1:]]},
+                    {"batch": [[15*MIB, 3], *rows["batch"][1:]]},
+                    {"batch": [[15*MIB, 1], *rows["batch"][1:]]}):
+            with self.subTest(change=bad), self.assertRaises(ValueError):
+                running.check_batches({**rows, **bad}, 2, 32 * MIB)
+
+    def test_256_small_files_do_not_pool_their_writes_in_one_batch(self):
+        running.check_batches({"batches": [[0, 0]], "batch": []}, 256, 1792 * MIB)
+        with self.assertRaises(ValueError):
+            running.check_batches({"batches": [[1, 0]], "batch": [[8*MIB, 1]]}, 256, 1792 * MIB)
+
+    def test_batch_and_identity_records_stay_out_of_the_single_file_protocol(self):
+        extra = "batch 8388608 1\npayload 2 0 1\nbatches 1 0"
+        with self.assertRaises(ValueError):
+            decode(extra)
+        record = "transfer 0 1\nsave 0 1 1 0 0\nflush 0 1 0\ndetach 1 2 0\nclose 2 3 0\n"
+        record += "sample 0 1 0\nread 0 1 1 0 0 0\n"
+        self.assertEqual(decode(record + extra, True)["batch"], [[8388608, 1]])
+        with self.assertRaises(ValueError):
+            decode(record + extra.replace("batch 8388608 1", "batch 1"), True)

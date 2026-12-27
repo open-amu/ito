@@ -1,23 +1,23 @@
 # Platform status
 
-As of 2026-12-26, "Engine" covers managed files, native bridge and driver together.
+As of 2026-12-27, "Engine" covers managed files, native bridge and driver together.
 
 | Platform | Engine | System TLS for trackers | Key store |
 |---|---|---|---|
 | macOS arm64 | Tested | Tested | Tested in a process test |
 | Linux arm64 | Tested in containers and a virtual machine | Tested | Secret Service, process test |
 | Linux x86-64 | Tested in CI | Tested in CI | Secret Service, process test |
-| Windows 11 x64 | [Candidate device and local checks](windows-host.md), full host acceptance pending | Direct and [proxy loopback](windows-proxy-tls.md) | DPAPI, tested on one real machine |
+| Windows 11 x64 | Tested on [one development machine](windows-host.md#environment), local NTFS only | Direct and [proxy loopback](windows-proxy-tls.md) | DPAPI, tested on one real machine |
 | Android arm64 | Not accepted | Refusals tested on one phone, a trusted announce is not | Keystore, tested on one phone except reboot and backup |
 | iOS | Not accepted | Simulator only | Simulator only |
 
-On 2026-12-25 Windows 11 x64 with Rust 1.99.1 MSVC passed core checks at `97ce34b`
-for domain, ports, engine, runtime and SQLite (591 Rust tests). Adding `ito-winfs-sys`
-at `bc092e4` brought the count to 601. The separate tracker TLS and DPAPI checks passed.
-See [local and hosted checks](windows-ci.md) for the full Windows test scope.
+The Windows [download and seeding](windows-engine-writeback.md#throughput) results are diagnostic.
+At `fa04cc1`, [256 files](windows-multifile-checkpoints.md) stalled playback for 0.7–0.8 s
+at both running checkpoints. The longest progress query took 0.79 s. Slower volumes remain unmeasured.
 
-At `bc092e4` the [volume check](../../tools/windows/volume.py) returned one
-`ITO_DIRECTORY_FLUSH_OK NTFS` receipt on each of two local NTFS volumes.
+On 2026-12-25, [Windows core](windows-ci.md) passed 591 Rust tests at `97ce34b` with Rust 1.99.1 MSVC
+and 601 with `ito-winfs-sys` at `bc092e4`. Tracker TLS and DPAPI passed separately.
+At `bc092e4`, both local NTFS volumes returned [`ITO_DIRECTORY_FLUSH_OK NTFS`](../../tools/windows/volume.py).
 The [test](../../adapters/ito-winfs-sys/src/directory/tests.rs) verified a non-elevated
 process and the file system by handle. With add-file, add-subdirectory and synchronize
 access, flushes succeeded after creating and syncing a file and after creating a subdirectory.
@@ -77,7 +77,7 @@ The [cloud check](../../adapters/ito-winfs-sys/src/open/cloud.rs) required
 a working platform, no reparse point and clear placeholder state in this case.
 The [hosted file receipts](windows-contracts.md#hosted-file-receipts) cover
 symbolic links and short names. The three external fixtures still lack live results.
-ReFS is [unsupported](../decisions/windows-scope.md#merge-and-acceptance).
+ReFS returns [`Unavailable`](../decisions/windows-scope.md#merge-and-acceptance).
 
 ## Windows SQLite
 
@@ -135,16 +135,16 @@ and UDP binds failed with 10013. A controlled conflict returned 10048. See
 
 ## Open before a feature may be enabled
 
-- **First listen prompt**, macOS and Linux firewalls: not observed with a signed release package.
-- **Proxy together with an HTTPS tracker**, macOS, iOS, Android and Windows: rule out certificate retrieval
-  outside the proxy before enabling both together. Windows still needs controlled gateway evidence.
+- **First listen prompt** on macOS, Linux and Windows remains untested with the packaged application.
+- Hosts on macOS, iOS, Android and Windows must block **forced proxy with HTTPS trackers**.
+  Certificate checks could bypass the proxy and expose the user's IP address.
 - **Local peer discovery**, iOS and Android: needs permissions and a device test.
 - **Android**: a device with 16 KiB pages and the final app package.
 - **Exit survey of the embedding app**, all platforms: recovery after both processes died needs one, see
   [exit-needs-independent-proof](../decisions/exit-needs-independent-proof.md).
 - **iOS key store**: behaviour while locked and after a forced restart needs a device.
-- **Windows engine**: dual-adapter multicast, cross-user release checks, firewall interaction, proxy certificates and full platform acceptance remain open. See
-  [windows-scope](../decisions/windows-scope.md).
+- Windows still needs [checks](../../docs/plans/mobile-and-desktop-checks.md) for package launch, protected
+  folders, gateway traffic, cross-user ports, dual-adapter multicast and external storage fixtures.
 
 The [platform runner](../../tools/network/platforms.py) runs Android `--exercise`
 only on hosted CI, where it creates an emulator.

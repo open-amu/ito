@@ -1,9 +1,9 @@
 # Windows candidate machine
 
-Local results on 2026-12-25. The maintainer kept reference admission pending.
-The [host plan](../../docs/plans/windows-port/tests-and-acceptance.md#完整宿主验收)
-requires five primary and three supplemental conclusions. This checkout supplies
-a library and fixtures. No final host, clean desktop or isolated LAN was supplied.
+Local results on 2026-12-25 and 2026-12-26. The [2026-12-27 acceptance decision](../decisions/windows-scope.md#merge-and-acceptance)
+uses this machine for the Windows 11 x64 engine on local NTFS. It remains a diagnostic
+device. [Application and hardware checks](../../docs/plans/mobile-and-desktop-checks.md)
+are tracked separately.
 
 ## Environment
 
@@ -31,19 +31,18 @@ On 2026-12-26 UTC at `e73035f`, the platform exercise, local file suite and NTFS
 using VS 2022, CMake 3.31.6-msvc6 and Ninja 1.12.1. The directory flush returned its named receipt.
 All 13 local file cases passed once. Platform checks covered direct TLS, cache-only proxy
 trust, revoked staples, DPAPI slot isolation and rotation after forced exit. No final package,
-clean desktop, isolated LAN or controlled folder was available for this run. These developer
-checks leave the following host boundaries unchanged.
+isolated LAN or controlled folder was available for this run.
 
 | Item | Observed | Missing evidence |
 |---|---|---|
-| Package and trust | Local TLS accepted the intended test chain, rejected untrusted, expired and wrong-name cases. DPAPI survived process exit and key rotation | Final EXE and DLLs, runtime provenance, clean installation and controlled tracker with deployment policy |
+| Package and trust | Local TLS accepted the intended test chain, rejected untrusted, expired and wrong-name cases. DPAPI survived process exit and key rotation | Final EXE and DLLs, runtime provenance and controlled tracker with deployment policy |
 | Proxy retrieval | [Cache-only loopback and revoked staple](windows-proxy-tls.md) passed | Controlled gateway, complete outbound observations and deadlines |
 | First listener | Active profile and firewall settings above | Final program rule set, prompts and remote handshakes in both arms |
 | Grant and withdrawal | [Transport fixtures](windows-network.md) exercised local teardown and port reuse | Real allow and deny decisions, live host endpoint ownership, withdrawal and exit on an isolated LAN |
 | Exclusive ports | Both in-process and same-user child probes checked live and released ports on IPv4 and IPv6 | Final package with both same-user and cross-user competitors |
 | Controlled folder access | Disabled. Existing ACL cases exercised private temporary roots | Protected folder denial with the feature on and the host's user-facing response |
 | Two adapters | Existing packet metadata and local socket controls only | Physical traffic and counters for both adapters |
-| Application trust | Smart App Control off on this development installation. SmartScreen state unconfirmed | Clean desktop settings and launch result for the actual package |
+| Application trust | Smart App Control off on this development installation. SmartScreen state unconfirmed | Protection settings and launch result for the actual package |
 
 No firewall rules were removed. No successful local bind is evidence of external
 reachability. No result above admits a reference device.

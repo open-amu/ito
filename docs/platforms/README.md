@@ -9,7 +9,7 @@
 | macOS（Apple 芯片） | 可用 | 已测 | 已测，存在钥匙串 |
 | Linux arm64 | 可用，在容器和虚拟机里测 | 已测 | 已测，存在 Secret Service |
 | Linux x86-64 | 可用，在持续集成里测 | 已测 | 已测，存在 Secret Service |
-| Windows 11 x64 | 本地 NTFS 和原生桥已测，宿主待验 | 直连和代理回环已测 | 真机已测，使用 DPAPI |
+| Windows 11 x64 | 可用，仅限本地 NTFS | 直连已测，代理仅测过回环 | 真机已测，使用 DPAPI |
 | Android arm64 | 没有验收 | 真机测过拒绝无效证书，没测过成功的公告 | 真机已测，没测整机重启和备份 |
 | iOS | 没有验收 | 只在模拟器测过 | 只在模拟器测过 |
 
@@ -23,12 +23,13 @@
 
 ## 开放一项能力之前
 
-下面的组合还缺证据，宿主不应该打开：
+在 macOS、iOS、Android 和 Windows 上，**宿主必须禁止同时使用强制代理和 HTTPS 跟踪器**。系统校验证书时可能绕过代理联网，暴露用户的 IP 地址。
+
+宿主应在相应验证通过后再开放下列组合。
 
 | 组合 | 平台 | 原因 |
 |---|---|---|
-| 强制代理，同时使用 HTTPS 跟踪器 | macOS、iOS、Android | 系统检查证书时可能绕过代理直接联网 |
-| 强制代理，同时使用 HTTPS 跟踪器 | Windows | [只查本机缓存](windows.md#跟踪器与凭据)已通过回环测试，仍须核对[受控网关上的整机出站](../plans/windows-port/tests-and-acceptance.md#完整宿主验收) |
+| 强制代理，同时使用 HTTPS 跟踪器 | macOS、iOS、Android、Windows | 需要在[受控网关上核对整机出站](../plans/mobile-and-desktop-checks.md#代理与证书检查)。[Windows 回环测试](windows.md#跟踪器与凭据)无法覆盖所有系统服务 |
 | 本地发现 | iOS、Android | 需要系统授权，没有真机结果 |
 | 监听端口 | 使用防火墙的桌面 | 没有观察过首次监听的系统提示，绑定成功不代表外面连得进来 |
 | 进程和后端同时死亡后的自动恢复 | 全部 | 需要宿主自己证明旧进程已退出，见[崩溃恢复](../design/crash-recovery.md) |

@@ -1,6 +1,6 @@
 # Scope of Windows support
 
-**Decision** (2026-12-23, revised 2026-12-26). The Windows port targets the full engine contract.
+**Decision** (2026-12-23, revised 2026-12-27). The Windows port targets the full engine contract.
 
 - Windows 11 versions that Microsoft still services, x64 first, ARM64 accepted separately.
 - Local NTFS only. ReFS is currently unsupported. See [volume levels](volume-levels.md) for other storage.
@@ -15,7 +15,7 @@
   [ito-fs](../../adapters/ito-fs/src/os.rs) selects the backend with `cfg`. Shared code owns the
   record contents and audit schedule. Unix supplies its original eight-byte inode encoding so
   existing seals, leases and stamps survive the move to 128-bit in-memory object numbers.
-- For proxied HTTPS use [cache-only Windows trust](platform-tls-and-proxy.md#windows-proxy-verification).
+- [Cache-only Windows trust](platform-tls-and-proxy.md#windows-proxy-verification) does not clear the host restriction below.
 
 **Why.** The same contract tests must pass on every platform. A platform trait would only pretend that both can
 exist in one process.
@@ -27,24 +27,23 @@ exist in one process.
 ## Merge and acceptance
 
 On 2026-12-26 the [maintainer](https://github.com/open-amu/ito/pull/62#issuecomment-8081616091)
-allowed the port to merge with five explicit deferrals. Local checks cover only the
-tested file system, process exits, interfaces, network paths and account.
+allowed the Windows stack to merge with five documented deferrals. On 2026-12-27
+the [maintainer](https://github.com/open-amu/ito/pull/75#pullrequestreview-6521030390) accepted
+the results on [one development machine](../evidence/windows-host.md). PR #75 completes
+the engine port for Windows 11 x64 on local NTFS. No clean installation, VM or second
+PC is required for this decision. [Application and hardware checks](../../docs/plans/mobile-and-desktop-checks.md)
+remain open on the same basis as on macOS.
 
-- Keep ReFS outside the supported set. Registration returns `Unavailable`.
-- Claim recovery only after forced process termination. Real power loss belongs to
-  the existing [release plan](../../docs/plans/release.md#步骤).
-- Document that isolation across physical adapters remains untested.
-- Keep forced proxy and HTTPS trackers disabled in combination until a controlled
-  gateway accounts for all outbound traffic from the machine.
-- Limit port exclusivity claims to the [same account](../evidence/windows-host.md#same-user-port-checks).
-  A second local account suffices for the deferred check.
-
-Require a conclusion or a documented deferral with limits for each item. Keep Windows
-outside formal acceptance, the reference set and baseline measurements until all five
-are resolved and the [host checks](../../docs/plans/windows-port/tests-and-acceptance.md#完整宿主验收) pass.
-Use draft PRs during development and trigger the full workflow once before merging
-the stack to cover macOS. Compare Windows and Mac diagnostics using ratios measured
-on each machine. Port the benchmark tools in a separate PR after merge.
+- ReFS registration returns `Unavailable`.
+- Recovery covers forced process termination. Real power loss belongs to the
+  [release plan](../../docs/plans/release.md#步骤).
+- Keep forced proxy and HTTPS trackers disabled in combination. System certificate
+  checks could reveal the user's address. Require evidence from a controlled
+  gateway covering all outbound traffic before lifting this restriction.
+- Port exclusivity was tested under the [same account](../evidence/windows-host.md#same-user-port-checks).
+  Isolation across physical network adapters is unverified.
+- [Many small files](../evidence/windows-multifile-checkpoints.md) can stall playback
+  and progress queries during a checkpoint. Slower volumes were not measured.
 
 ## Implementation decisions
 
@@ -67,9 +66,10 @@ distinguish ordinary-user checks, privileged CI fixtures and external storage.
 An ordinary directory can detect a broken fixture check, but cannot prove how a
 provider, remote device or mounted volume behaves.
 
-**Reference machine** (2026-12-25). Keep the [Windows candidate](../evidence/windows-host.md)
-outside the judged series until every [host check](../../docs/plans/windows-port/tests-and-acceptance.md#完整宿主验收)
-has passed. Running the macOS smoke path would still require an APFS reference volume
+**Reference machine** (revised 2026-12-27). The [development machine](../evidence/windows-host.md)
+remains a diagnostic device. Formal reference selection and baseline measurements
+belong to the [release plan](../../docs/plans/release.md#步骤). Compare diagnostic ratios
+within each machine. Running the macOS smoke path would still require an APFS reference volume
 and feed the [series accounting](../../bench/baseline/series.py). Use separate local
 diagnostics with fresh files, identical block contents and alternating order.
 The [Windows process counters](https://learn.microsoft.com/en-us/windows/win32/api/winnt/ns-winnt-io_counters)

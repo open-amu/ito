@@ -96,11 +96,22 @@ Role role(std::string_view input)
 int run(int argc, char* argv[])
 {
     ensure(argc >= 6);
-    Fixture const fixture{std::stoi(argv[3]), std::stoll(argv[4]), argv[5]};
+    Fixture fixture{std::stoi(argv[3]), std::stoll(argv[4]), argv[5]};
     ensure((fixture.width == mib || fixture.width == 4 * mib) && fixture.bytes > 0
            && fixture.bytes <= (INT64_C(384) << 30)
            && 1 + (fixture.bytes - 1) / fixture.width <= 200000);
-    if (std::string_view(argv[2]) == "fixture") {
+    // Only the checkpoint seed takes a file count. Receiver arguments
+    // remain ports, and no piece may straddle two checkpoint payloads.
+    std::string_view const route{argv[2]};
+    if ((route == "fixture" && argc == 7) || (route == "source" && argc == 8)) {
+        char const* count = argv[--argc];
+        fixture.files = std::stoi(count);
+        ensure(fixture.files >= 2 && fixture.files <= 256 && count == std::to_string(fixture.files)
+               && fixture.width == mib && argv[3] == std::to_string(fixture.width)
+               && (fixture.bytes == (INT64_C(4) << 30) || fixture.bytes == 1792 * mib)
+               && argv[4] == std::to_string(fixture.bytes) && fixture.bytes % (fixture.files * mib) == 0);
+    }
+    if (route == "fixture") {
         ensure(argc == 6 && !std::filesystem::exists(fixture.file));
         create(fixture);
         return 0;
@@ -108,7 +119,7 @@ int run(int argc, char* argv[])
     ensure(argc >= 7 && std::filesystem::is_empty("."));
     int const seconds = std::stoi(argv[6]);
     ensure(seconds > 0 && seconds <= 660);
-    Trial trial{fixture, role(argv[2]), {}, std::chrono::seconds(seconds + 60)};
+    Trial trial{fixture, role(route), {}, std::chrono::seconds(seconds + 60)};
     ensure(trial.source() ? argc == 7 : (argc == 8 || argc == 11));
     for (int index = 7; index < argc; ++index) {
         int const port = std::stoi(argv[index]);

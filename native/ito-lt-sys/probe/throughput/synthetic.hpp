@@ -11,6 +11,7 @@ struct Fixture {
     int width;
     std::int64_t bytes;
     std::string file;
+    int files = 1;
 };
 void create(Fixture const&);
 std::shared_ptr<lt::torrent_info> load(Fixture const&);

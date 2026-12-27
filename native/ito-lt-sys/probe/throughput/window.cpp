@@ -65,7 +65,7 @@ void ready(lt::session& session, lt::torrent_handle const& handle, Trial const& 
         } else if (status.has_metadata && status.state == lt::torrent_status::downloading
                    && plaintext(handle, trial, true) == static_cast<int>(trial.ports.size())) {
             auto const info = handle.torrent_file();
-            ensure(info && info->total_size() == trial.fixture.bytes
+            ensure(info && info->num_files() == 1 && info->total_size() == trial.fixture.bytes
                    && info->piece_length() == trial.fixture.width);
             std::cout << "ready " << session.listen_port() << " " << trial.ports.size() << std::endl;
             return;

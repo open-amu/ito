@@ -83,21 +83,14 @@ impl<W: ManagedWrite<Payload = PayloadHandle>> Trial<W> {
         #[cfg(not(windows))]
         let root = Root::register(path, host.history.profile).expect("register");
         let client = host.client(1);
+        let targets = [
+            ("edge".into(), FileKind::Boundary),
+            ("checkpoint".into(), FileKind::Control),
+        ]
+        .map(|(path, kind)| Target { path, kind });
         let receipt = host
             .files(&root)
-            .create(
-                client.create(1, 2, 3),
-                &[
-                    Target {
-                        path: "edge".into(),
-                        kind: FileKind::Boundary,
-                    },
-                    Target {
-                        path: "checkpoint".into(),
-                        kind: FileKind::Control,
-                    },
-                ],
-            )
+            .create(client.create(1, 2, 3), &targets)
             .expect("reserve");
         let task = host.snapshot(client.scope, receipt.task);
         let driver = Libtorrent::from_swarm(
@@ -145,6 +138,10 @@ impl<W: ManagedWrite<Payload = PayloadHandle>> Trial<W> {
     }
 
     pub(super) fn select_bytes(&self, width: u32, bytes: u64) -> Task {
+        self.select_files(width, 1, bytes)
+    }
+
+    pub(super) fn select_files(&self, width: u32, count: usize, bytes: u64) -> Task {
         let layout = poll("metadata", || {
             let sample = match self.driver.pump(self.binding) {
                 Err(DriverError::Pending) => return None,
@@ -154,14 +151,16 @@ impl<W: ManagedWrite<Payload = PayloadHandle>> Trial<W> {
             assert!(!sample.transferring);
             (sample.checked && sample.idle).then_some(sample.manifest)
         });
-        assert_eq!((layout.slot_count(), layout.total_bytes()), (1, bytes));
+        assert_eq!(layout.slot_count(), count);
         assert_eq!(layout.piece_length(), u64::from(width));
-        let choice = Selection::new(
-            &layout,
-            layout.manifest_id(),
-            &[FileId::new(1).expect("file")],
-        )
-        .expect("full selection");
+        let mut files = Vec::with_capacity(count);
+        for slot in 1..=count {
+            let file_id = FileId::new(slot as u64).expect("file");
+            let span = layout.file(file_id).expect("payload");
+            assert_eq!((span.driver_index(), span.length()), (slot - 1, bytes));
+            files.push(file_id);
+        }
+        let choice = Selection::new(&layout, layout.manifest_id(), &files).expect("full selection");
         let request = Request {
             scope: self.client.scope,
             window: self.client.window,

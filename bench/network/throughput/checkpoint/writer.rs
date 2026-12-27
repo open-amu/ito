@@ -1,5 +1,5 @@
 //! The owner keeps the real pins. Only successful payload writes advance
-//! the byte counter. No measurement waits for a reader or writes to a pipe.
+//! the byte counter. Report batch order only after the writer closes.
 
 use ito_domain::FileId;
 use ito_fs::{PayloadHandle, WriteHandle};
@@ -17,6 +17,7 @@ pub(super) struct Timed {
     events: SyncSender<Event>,
     wake: SyncSender<u64>,
     written: u64,
+    batches: Option<Batches>,
 }
 
 impl Timed {
@@ -24,12 +25,15 @@ impl Timed {
         files: WriteHandle,
         events: SyncSender<Event>,
         wake: SyncSender<u64>,
+        count: usize,
+        file_bytes: u64,
     ) -> Self {
         Self {
             files,
             events,
             wake,
             written: 0,
+            batches: (count > 1).then(|| Batches::new(count, file_bytes)),
         }
     }
 
@@ -73,6 +77,9 @@ impl ManagedWrite for Timed {
     fn write_payload_at(&mut self, id: FileId, at: u64, data: &[u8]) -> Result<()> {
         self.files.write_payload_at(id, at, data)?;
         self.written += data.len() as u64;
+        if let Some(batches) = &mut self.batches {
+            batches.record(id, data.len() as u64, self.written);
+        }
         Ok(())
     }
 
@@ -102,6 +109,53 @@ impl ManagedWrite for Timed {
         self.events
             .try_send(("close", start, Instant::now(), self.written))
             .expect("close trace");
+        if let Some(batches) = self.batches {
+            batches.report();
+        }
         Ok(())
+    }
+}
+
+// Mirror Pin::take_batch on successful writes. The remainder stays with
+// the file across foreground flushes. No production instrumentation or I/O
+// on the timed path. Drop discards at most 512 requests on failure.
+const BATCH: u64 = 8 << 20;
+
+struct Batches {
+    file_bytes: u64,
+    totals: Vec<u64>,
+    requests: Vec<(u64, FileId)>,
+}
+
+impl Batches {
+    fn new(count: usize, file_bytes: u64) -> Self {
+        Self {
+            file_bytes,
+            totals: vec![0; count],
+            requests: Vec::with_capacity(count * (file_bytes / BATCH) as usize),
+        }
+    }
+
+    fn record(&mut self, file_id: FileId, bytes: u64, written: u64) {
+        let total = &mut self.totals[(file_id.get() - 1) as usize];
+        let previous = *total / BATCH;
+        *total += bytes;
+        assert!(*total <= self.file_bytes && bytes <= BATCH);
+        if *total / BATCH > previous {
+            self.requests.push((written, file_id));
+        }
+    }
+
+    fn report(self) {
+        assert!(self.totals.iter().all(|&n| n == self.file_bytes));
+        let switches = self
+            .requests
+            .windows(2)
+            .filter(|w| w[0].1 != w[1].1)
+            .count();
+        println!("batches {} {switches}", self.requests.len());
+        for (written, file_id) in self.requests {
+            println!("batch {written} {}", file_id.get());
+        }
     }
 }

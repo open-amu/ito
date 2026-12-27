@@ -25,6 +25,12 @@ applies only to jobs in the same PR run. The draft had no Apple duration to
 compare. Neither manual MSVC build restored a prior object cache. Each recorded
 one hit and 426 misses, leaving reuse across hosted runs unverified.
 
+On 2026-12-27 the [ready PR run](https://github.com/open-amu/ito/actions/runs/52054904787)
+at `91eecc6` passed. From job start to completion, Windows core took 14:36,
+Windows native Release 13:52 and the Windows platform check 1:35. All three
+finished within the 20:17 Apple duration. Windows ASan runs separately on
+manual dispatch and pushes to main, so it has no same-PR time comparison.
+
 ## Selection and reporting
 
 - `a2506e2` passed ten scope tests on Windows and Fedora. The Bash planner

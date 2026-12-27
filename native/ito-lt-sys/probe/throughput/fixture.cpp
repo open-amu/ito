@@ -6,6 +6,7 @@
 #include <libtorrent/hex.hpp>
 #include <algorithm>
 #include <cstring>
+#include <filesystem>
 #include <fstream>
 #include <iostream>
 #include <stdexcept>
@@ -17,6 +18,14 @@ namespace {
 std::uint64_t word(std::uint64_t position)
 {
     return (position + 1) * UINT64_C(0x9e3779b97f4a7c15);
+}
+
+// Preserve the original single-file torrent. Fixed-width names keep the
+// multi-file manifest in the same order as the position-derived payload.
+std::string payload_path(Fixture const& sample, int slot)
+{
+    if (sample.files == 1) return "sample.bin";
+    return "sample/" + std::to_string(1000 + slot) + ".bin";
 }
 }
 
@@ -45,7 +54,8 @@ void fill(char* destination, std::uint64_t offset, int size)
 void create(Fixture const& sample)
 {
     lt::file_storage files;
-    files.add_file("sample.bin", sample.bytes);
+    for (int slot = 0; slot < sample.files; ++slot)
+        files.add_file(payload_path(sample, slot), sample.bytes / sample.files);
     lt::create_torrent torrent(files, sample.width, lt::create_torrent::v1_only);
     torrent.set_creation_date(0);
     std::string piece(sample.width, '\0');
@@ -71,11 +81,18 @@ std::shared_ptr<lt::torrent_info> load(Fixture const& sample)
 {
     auto metadata = std::make_shared<lt::torrent_info>(sample.file);
     if (!metadata->info_hashes().has_v1() || metadata->info_hashes().has_v2()
-        || metadata->num_files() != 1 || metadata->name() != "sample.bin"
+        || metadata->num_files() != sample.files
+        || metadata->name() != (sample.files == 1 ? "sample.bin" : "sample")
         || metadata->total_size() != sample.bytes || metadata->piece_length() != sample.width
         || !metadata->trackers().empty() || !metadata->web_seeds().empty()
         || !metadata->nodes().empty())
         throw std::runtime_error("unexpected fixture metadata");
+    auto const& files = metadata->files();
+    for (auto const file : files.file_range()) {
+        if (files.file_flags(file) || files.file_size(file) != sample.bytes / sample.files
+            || std::filesystem::path(files.file_path(file)) != payload_path(sample, static_cast<int>(file)))
+            throw std::runtime_error("unexpected fixture layout");
+    }
     return metadata;
 }
 }

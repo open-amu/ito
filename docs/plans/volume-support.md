@@ -24,7 +24,7 @@
 
 ## 步骤
 
-开始之前，`ito-fs` 要先拆出平台部分，见[Windows 移植](windows-port.md)。网络等级还要先测过慢盘对控制速度的影响。
+`ito-fs` 已在[Windows 移植](windows-port.md#步骤)中拆出平台部分。实现网络等级前，还要测量慢盘对控制速度的影响。
 
 - [ ] 把宿主能看到的等级和减少的保证写进[对外行为](../../.agent/rules/behaviour.md)，在[术语表](../reference/glossary.md)里加上磁盘等级。
 - [ ] 三个平台实现测试与定级，等级写进归属标记。再次打开时等级变低就返回 `Unauthorized`。
