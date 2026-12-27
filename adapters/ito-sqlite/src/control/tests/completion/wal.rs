@@ -86,6 +86,7 @@ impl Profile {
             spans: crate::playback::Spans::default(),
             decision: crate::playback::Decision::default(),
             previous_clean: true,
+            process: None,
             history,
         };
         Ok(Self {

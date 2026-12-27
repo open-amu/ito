@@ -150,6 +150,7 @@ impl SqliteStore {
         content_id: Option<ContentId>,
         retirement: Option<ito_ports::checkpoint::SessionExit>,
     ) -> std::result::Result<(), StoreFailure> {
+        self.check_process_registration(plan.next().execution().session)?;
         let (profile, base) = lease.verified();
         let (payload_profile, payload_base, payloads) = pins.verified();
         if profile != history.profile || payload_profile != profile || payload_base != base {

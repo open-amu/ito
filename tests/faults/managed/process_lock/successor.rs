@@ -1,0 +1,184 @@
+//! The successor never sees the old files. A busy drain and every missing
+//! proof must leave the original claim in place until custody is exclusive.
+
+use super::*;
+use ito_contracts::Client;
+use ito_domain::{ManifestId, Selection};
+use ito_ports::{
+    checkpoint::{Capture, CheckpointDriver, DriverFormat, Recheck, SessionRegistration},
+    files::DrainLease,
+    recovery::ProfileInventory,
+    shutdown::{ShutdownProof, StoppedWriter},
+    store::History,
+};
+
+#[test]
+fn a_clean_reopen_in_the_same_process_cannot_attest_its_own_writer() {
+    let db = Database::temporary();
+    let (store, lock) = ProcessLock::create(&db.path(), Fixed).expect("create");
+    let host = Host::from_store(store);
+    let client = host.client(1);
+    let (_directory, root) = ito_contracts::managed_root(host.history.profile);
+    let receipt = host
+        .files(&root)
+        .create(client.create(1, 2, 3), &managed::targets())
+        .expect("claim");
+    let execution = host.snapshot(client.scope, receipt.task).execution();
+    lock.register(execution.session).expect("registered");
+    let (writer, binding) = managed::bind(&host, client, &root, receipt);
+    let task = host.snapshot(client.scope, receipt.task);
+    writer.close().expect("join");
+    lock.retire(execution.session).expect("retire");
+    let group = host
+        .store
+        .manifest(host.history, receipt.task)
+        .expect("manifest");
+    let drain = DrainLease::acquire(&root, group).expect("exclusive");
+    let stopped = StoppedWriter {
+        history: host.history,
+        binding,
+    };
+    let proof = ShutdownProof::new(stopped, task.revision(), None, &drain).expect("proof");
+    let finish = |store: &SqliteStore| {
+        assert_eq!(
+            store.finish_managed(
+                host.history,
+                std::slice::from_ref(&proof),
+                Duration::from_secs(10)
+            ),
+            Ok(true)
+        );
+    };
+    finish(&host.store);
+    lock.close().expect("orderly release");
+    let (next, guard) =
+        ProcessLock::open(&db.path(), Some(host.history.profile), Fixed).expect("reopen");
+    assert!(next.previously_clean());
+    assert!(
+        guard
+            .after_execution_exit(host.history, execution)
+            .is_none()
+    );
+    finish(&next);
+    guard.close().expect("close");
+}
+
+struct Successor {
+    history: History,
+    download: Download,
+    session: Session,
+}
+
+impl DriverSession for Successor {
+    fn session(&self) -> Session {
+        self.session
+    }
+}
+
+impl SessionRegistration for Successor {
+    fn registered_for(
+        &self,
+        history: History,
+        download: Download,
+        manifest: Option<ManifestId>,
+    ) -> bool {
+        self.history == history && self.download == download && manifest.is_none()
+    }
+}
+
+impl CheckpointDriver for Successor {
+    fn format(&self) -> &DriverFormat {
+        panic!("no checkpoint on release")
+    }
+
+    fn capture(
+        &self,
+        _: History,
+        _: Binding,
+        _: &Selection,
+        _: bool,
+    ) -> Result<Capture, StoreFailure> {
+        panic!("no driver call")
+    }
+
+    fn restart_cursor(&self, _: History, _: Binding, _: &Selection) -> Result<u32, StoreFailure> {
+        panic!("no restart")
+    }
+
+    fn restart_piece(
+        &self,
+        _: History,
+        _: Binding,
+        _: &Selection,
+        _: u32,
+    ) -> Result<Recheck, StoreFailure> {
+        panic!("no restart")
+    }
+}
+
+// Only the parent that reaped the fixture can use this independent
+// evidence to clean up a task when the process lock refused to attest.
+struct Supervisor(History, Session);
+
+impl RecoverySurvey for Supervisor {
+    fn survey(&self, _: History) -> Option<ProfileInventory> {
+        None
+    }
+
+    fn after_exit(&self, history: History, session: Session) -> Option<ProfileInventory> {
+        (self.0 == history && self.1 == session).then(|| ProfileInventory {
+            history,
+            sessions: vec![session],
+            writers: Vec::new(),
+        })
+    }
+}
+
+pub(super) fn release(
+    host: &Host,
+    root: &Root,
+    lock: &ProcessLock,
+    removed: &Task,
+    client: Client,
+    attested: bool,
+) {
+    let task = removed.execution().task;
+    let old = removed.execution().session;
+    let successor = Session {
+        epoch: InstanceEpoch::new(old.epoch.get() + 1).expect("fresh session"),
+        ..old
+    };
+    lock.register(successor).expect("reserve successor");
+    let driver = Successor {
+        history: host.history,
+        download: removed.download(),
+        session: successor,
+    };
+    let checkpoints = host.checkpoints(&driver);
+    let release =
+        |survey: &dyn RecoverySurvey| checkpoints.release_after_exit(task, successor, root, survey);
+    let refused = Err(StoreFailure::Unauthorized.into());
+    assert_eq!(
+        checkpoints.release_after_exit(task, old, root, lock),
+        refused
+    );
+    let group = host.store.manifest(host.history, task).expect("retained");
+    let held = crash::retry_busy(|| root.drain(&group), |error| *error == StoreFailure::Busy)
+        .expect("independent drain");
+    assert_eq!(
+        release(lock),
+        if attested { Ok(false) } else { refused.clone() }
+    );
+    held.close();
+    assert_eq!(host.snapshot(client.scope, task), *removed);
+    if attested {
+        assert_eq!(release(lock), Ok(true));
+    } else {
+        assert_eq!(release(lock), refused);
+        assert_eq!(host.snapshot(client.scope, task), *removed);
+        assert!(host.store.manifest(host.history, task) == Ok(group));
+        assert_eq!(release(&Supervisor(host.history, old)), Ok(true));
+    }
+    assert_eq!(release(lock), Ok(false));
+    lock.retire(successor).expect("joined registration");
+}

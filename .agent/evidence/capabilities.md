@@ -19,9 +19,8 @@ process, for the listed scenario. It is a list of scenarios, not a pass rate.
 
 - Public network access was verified in an isolated network with the same address registry, not on
   the open internet. It stays off by default.
-- Recovery after host and writer died together holds only for hosts that can survey exits
-  independently. The tests use a supervising parent process. An app that restarts itself has not
-  shown such a survey yet.
+- Recovery after host and writer died together in this table used a supervising parent
+  process. See the separate [process lifetime lock](#process-lifetime-lock) checks below.
 - Android and iOS results from emulators do not stand in for a device.
 - HTTP downloads, the SDK, remote management and moving a task between machines do not exist.
 
@@ -39,6 +38,18 @@ process, for the listed scenario. It is a list of scenarios, not a pass rate.
 | Sealed sources and key rotation | [keychain.rs](../../tests/faults/keychain.rs) |
 
 Open platform work is listed in [platforms](platforms.md).
+
+## Process lifetime lock
+
+2026-12-27, macOS arm64 and Linux arm64 (Debian container, Btrfs), based on `7592c48`. The two
+[managed process tests](../../tests/faults/managed/process_lock.rs) used local files and a
+simulated backend holding real writer handles. A live thread blocked both open paths after
+store close and guard abandonment. After SIGKILL a new owner settled a bound writer and an
+unanswered create only with an unused successor and exclusive custody. Replacement,
+deletion, truncation, an ordinary host, restore and local registration withheld coverage.
+The [inherited descriptor](../../adapters/ito-sqlite/src/process_lock/file/tests.rs)
+kept the lock after SIGKILL until the inheritor exited. The [shutdown tests](../../adapters/ito-sqlite/src/process_lock/tests.rs)
+also required the final registration to return. No other target is enabled for this proof.
 
 ## Managed metainfo
 

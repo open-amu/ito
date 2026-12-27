@@ -115,6 +115,9 @@ impl ShutdownStore for SqliteStore {
         )?;
         if clean {
             self.reader.close()?;
+            if let Some(process) = &self.process {
+                process.closed(true);
+            }
         }
         Ok(clean)
     }

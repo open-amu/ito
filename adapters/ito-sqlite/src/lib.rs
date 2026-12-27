@@ -18,6 +18,7 @@ mod fixture;
 mod network;
 mod open;
 mod playback;
+mod process_lock;
 mod projection;
 mod quota;
 mod reader;
@@ -34,6 +35,7 @@ use std::{path::Path, sync::Arc};
 
 pub use error::StoreError;
 pub use open::{OpenMode, ProfileIdentity};
+pub use process_lock::ProcessLock;
 pub use projection::InventoryTicket;
 type Result<T> = std::result::Result<T, StoreError>;
 
@@ -52,6 +54,7 @@ pub struct SqliteStore {
     spans: playback::Spans,
     decision: playback::Decision,
     previous_clean: bool,
+    process: Option<process_lock::Authority>,
     history: History,
 }
 
@@ -91,6 +94,7 @@ impl SqliteStore {
             spans: playback::Spans::default(),
             decision: playback::Decision::default(),
             previous_clean,
+            process: None,
             history,
         })
     }
@@ -112,6 +116,9 @@ impl SqliteStore {
     pub fn close(&self) -> Result<()> {
         let result = self.writer.close();
         self.reader.close()?;
+        if let Some(process) = &self.process {
+            process.closed(false);
+        }
         result
     }
 

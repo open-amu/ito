@@ -93,7 +93,7 @@ impl SessionExit {
             return Err(StoreFailure::Unauthorized);
         }
         let inventory = survey
-            .after_exit(history, old)
+            .after_execution_exit(history, task.execution())
             .ok_or(StoreFailure::Unauthorized)?;
         if inventory.history != history
             || !inventory.sessions.contains(&old)

@@ -2,7 +2,7 @@
 //! activation. Only explicit creation may mint a profile.
 
 use super::{OpenMode, file, restore, schema};
-use crate::{Result, SqliteStore, StoreError, writer};
+use crate::{ProcessLock, Result, SqliteStore, StoreError, process_lock, writer};
 use ito_ports::{
     clock::Clock,
     store::{History, ProfileId, StoreEpoch},
@@ -98,7 +98,7 @@ impl SqliteStore {
     /// Inspect a failed reservation before retrying. Use [`Self::history`]
     /// to register the root and [`Self::close`] to drain the handle.
     pub fn create(path: &Path, clock: impl Clock + Send + Sync + 'static) -> Result<Self> {
-        Self::start(path, Startup::create()?, clock)
+        Self::start(path, Startup::create()?, clock, false).map(|(store, _)| store)
     }
 
     /// Open an existing local profile by its stored history, optionally
@@ -111,7 +111,7 @@ impl SqliteStore {
         identity: impl Into<ProfileIdentity>,
         clock: impl Clock + Send + Sync + 'static,
     ) -> Result<Self> {
-        Self::start(path, Startup::Open(identity.into()), clock)
+        Self::start(path, Startup::Open(identity.into()), clock, false).map(|(store, _)| store)
     }
 
     /// Install a separate backup without consuming it. Preserve the old
@@ -124,20 +124,23 @@ impl SqliteStore {
         expected: Option<ProfileId>,
         clock: impl Clock + Send + Sync + 'static,
     ) -> Result<Self> {
-        Self::start(path, Startup::Restore { backup, expected }, clock)
+        Self::start(path, Startup::Restore { backup, expected }, clock, false)
+            .map(|(store, _)| store)
     }
 
-    fn start(
+    pub(crate) fn start(
         path: &Path,
         startup: Startup<'_>,
         clock: impl Clock + Send + Sync + 'static,
-    ) -> Result<Self> {
+        managed: bool,
+    ) -> Result<(Self, Option<ProcessLock>)> {
         file::check_build()?;
         #[cfg(not(windows))]
         let path = file::local_path(path)?;
         #[cfg(windows)]
         let (path, pins) = file::windows::profile_path(path, startup.allows_missing())?;
         let owner = writer::lock(&path)?;
+        let reservation = process_lock::reserve(&path, managed)?;
         // The lock retains the private directory. Replacement also needs
         // the main handle to relinquish its denial of delete sharing.
         #[cfg(windows)]
@@ -151,8 +154,16 @@ impl SqliteStore {
             | OpenMode::Existing { profile, epoch }
             | OpenMode::Restore { profile, epoch, .. } => History { profile, epoch },
         };
+        let fresh = replacement || !matches!(mode, OpenMode::Existing { .. });
         let result = super::writer(&path, mode)
-            .and_then(|db| Self::launch(&path, db, owner, history, clock));
+            .and_then(|db| Self::launch(&path, db, owner, history, clock))
+            .and_then(|mut store| {
+                let lock = match reservation {
+                    Some(guard) => guard.activate(&path, &mut store, managed, fresh)?,
+                    None => None,
+                };
+                Ok((store, lock))
+            });
         // A published replacement survives failure to start the worker.
         result.map_err(|error| {
             if replacement {

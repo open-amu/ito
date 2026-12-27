@@ -6,6 +6,8 @@
 mod metainfo;
 #[path = "restart/peer.rs"]
 mod peer;
+#[path = "managed/process_lock.rs"]
+mod process_lock;
 #[path = "managed/sources.rs"]
 mod sources;
 

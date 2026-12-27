@@ -149,6 +149,7 @@ impl FileStore for SqliteStore {
         lease: &WriteLease<F>,
         content_id: Option<ContentId>,
     ) -> Result<(), StoreFailure> {
+        self.check_process_registration(plan.next().execution().session)?;
         let (profile, manifest) = lease.verified();
         if profile != history.profile {
             return Err(StoreFailure::Unauthorized);

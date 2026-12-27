@@ -128,9 +128,13 @@ fn resolve(path: &Path, allow_missing: bool) -> Result<(PathBuf, Pins)> {
 /// The caller locks the entire returned file and owns the directory
 /// handles for the lifetime of both connections. Never truncate a lock.
 pub(crate) fn profile_lock(path: &Path) -> Result<(File, Directory)> {
+    sidecar_lock(path, LOCK)
+}
+
+pub(crate) fn sidecar_lock(path: &Path, suffix: &str) -> Result<(File, Directory)> {
     let directory = Directory::open(path)?;
     let mut name = leaf(path)?.to_owned();
-    name.push(LOCK);
+    name.push(suffix);
     let acquire = || existing(&directory.parent, &name, Kind::Positioned);
     let file = match acquire() {
         Err(StoreError::Missing) => match create(&directory.parent, &name) {

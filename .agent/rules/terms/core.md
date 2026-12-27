@@ -27,6 +27,7 @@ See [naming.md](../naming.md) for the rules. "Not" lists what must not be confus
 | 停止分页请求 | `StopPageRequest` | First slot and page size of one stop or lookup | The page budget does not limit the sealed total |
 | 清点、清点凭据 | `inventory`, `claim_inventory`, `InventoryTicket` | Read-only lookup of one create attempt under a ticket | The claim order is `serial`. "Lease" is for files |
 | 会话退出证明 | `SessionExit` | An independent survey confirms that the original session exited and covers every writer. Bound to the store history, one original writer or the exact unanswered attempt, and a higher epoch of the same instance. Custody and claim are rechecked at commit | |
+| 进程寿命锁 | `ProcessLock`, `after_execution_exit` | An in-process backend's host holds a separate lock across store closure. Only executions covered by the same lock file since its creation can qualify for an exit survey | `ProfileLock` guards the open database only |
 | 退出对象 | `ExitTarget` | What the exit covers: a confirmed binding or an unrecorded create attempt | An exit does not prove that the create had no effect |
 | 查询 | `inspect` | Read-only lookup of one control action | |
 | 隔离 | `Quarantined`, `quarantine` | Contradictory writer evidence for one attempt | |
