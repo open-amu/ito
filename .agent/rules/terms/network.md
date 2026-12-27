@@ -50,6 +50,7 @@ See [naming.md](../naming.md) for the rules. "Not" lists what must not be confus
 |---|---|---|---|
 | 跟踪器、对等发现 | tracker, `tr`, DHT, PEX, LSD | Trackers give candidates. Distributed table, peer exchange and local discovery have separate policies | A candidate is not permission to connect |
 | 跟踪器来源、跟踪器槽位 | `TrackerSources`, `TrackerSlot` | Sources numbered from 1 within the initial or metadata batch | Valid only in that task and batch |
+| 跟踪器协议 | `TrackerProtocol`, `Vault::tracker_protocols` | Authenticated transport of each tracker slot in one batch | No endpoint disclosure or permission to send |
 | 公告目标、公告、公告结果 | `TrackerTarget`, `Announce`, `TrackerReply`, `AnnounceProgress` | Binding and slot pick the target. The host sees only progress and interval | Never returns an address, URL or remote message |
 | 跟踪器客户端、跟踪器传输驱动 | `TrackerClient`, `TrackerDriver`, `TrackerIdentity` | The client announces as authorized. The driver supplies handshake identity and takes numeric candidates | No credentials on the native interface |
 | 对等协议加密、跟踪器 TLS | peer protocol encryption, HTTPS tracker | Protect peer connections and tracker connections | Verified separately |
