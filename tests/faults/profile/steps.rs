@@ -1,0 +1,190 @@
+//! A manual owner makes no further calls after the chosen commit. The
+//! supervisor can kill it without racing an automatic delivery or seal.
+
+use super::*;
+use ito_contracts::{Client, Host, managed};
+use ito_domain::{ControlEffect, ManifestId};
+use ito_fs::Root;
+use ito_ports::{
+    acceptance::{Command, EngineService, Request, Select},
+    control::{ControlStore, Progress},
+    files::SelectionInput,
+};
+use ito_runtime::{Periodic, SystemClock};
+use std::num::NonZeroU32;
+
+const TEST: &str = "profile::faults::steps::a_kill_before_the_next_driver_call_preserves_the_exact_committed_intent";
+
+// Count issued control actions, including the original selection. None
+// marks the only step before dispatch, where no exit proof is needed.
+const STEPS: [(Cut, Option<u64>); 6] = [
+    (Cut::Selected, None),
+    (Cut::Selected, Some(0)),
+    (Cut::Confirmed, Some(1)),
+    (Cut::Pause, Some(1)),
+    (Cut::Resume, Some(2)),
+    (Cut::Remove, Some(1)),
+];
+
+fn fresh(host: &Host, previous: Client) -> Client {
+    Client {
+        window: host
+            .store
+            .issue_window(previous.scope, NonZeroU32::new(60).expect("ttl"))
+            .expect("window"),
+        ..previous
+    }
+}
+
+fn key(client: Client) -> u64 {
+    ProfileRequest::from_window(client.window)
+        .expect("request")
+        .request_id()
+        .get()
+}
+
+fn commit(database: &Path, path: &Path, number: usize) -> ! {
+    let (cut, actions) = STEPS[number];
+    let (store, lock) = ProcessLock::create(database, SystemClock).expect("create");
+    let host = Host::from_store(store);
+    let root = Root::register(path, host.history.profile).expect("root");
+    let files = host.files(&root);
+    let (info, _) = Metainfo::extract(&pieces::metadata()).expect("torrent");
+    let creator = host.client(1);
+    let created = files
+        .create_with_metainfo(
+            creator.create(key(creator), 2, 3),
+            &managed::boundary_targets(),
+            info.metainfo_bytes(),
+        )
+        .expect("claim");
+    let task_id = created.task;
+    let snapshot = || host.snapshot(creator.scope, task_id);
+    let chooser = fresh(&host, creator);
+    let request = Request {
+        scope: chooser.scope,
+        window: chooser.window,
+        command: Command::Select(Select {
+            task: task_id,
+            expected: created.control_version,
+            request: ProfileRequest::from_window(chooser.window)
+                .expect("request")
+                .request_id(),
+        }),
+    };
+    let input =
+        SelectionInput::before_dispatch(&info, ManifestId::new(71).expect("layout"), &[file(2)])
+            .expect("choice");
+    let choice = input.choice().key();
+    let selected = files.select(request, input).expect("select");
+    let ready = snapshot();
+    assert_eq!(ready.revision(), selected.revision);
+    assert_eq!(ready.creation(), Creation::Ready);
+    assert_eq!(ready.latest_selection(), Some(choice));
+    assert_eq!(ready.confirmed_selection(), None);
+    if actions.is_none() {
+        owner::hold(selected, ready);
+    }
+    lock.register(ready.execution().session)
+        .expect("register before construction");
+    let driver = crate::register(&host, &ready, info.metainfo_bytes().bytes(), 64);
+    let (binding, _) = crate::dispatch(&host, &driver, &root, creator, task_id);
+    let unsent = |receipt: Receipt, effect: ControlEffect| {
+        let facts = host
+            .store
+            .control_snapshot(host.history, binding)
+            .expect("writer");
+        assert!(!facts.retired);
+        assert!(facts.pending.is_none());
+        assert_eq!(facts.task.control_version(), receipt.control_version);
+        assert_eq!(facts.task.binding_action(binding), Some(effect));
+        if cut != Cut::Selected {
+            assert_eq!(facts.task.revision(), receipt.revision);
+        }
+        owner::hold(receipt, facts.task)
+    };
+    let pending = snapshot();
+    assert_eq!(pending.confirmed_selection(), None);
+    assert_eq!(pending.checkpoint_serial(), None);
+    if cut == Cut::Selected {
+        unsent(selected, ControlEffect::Select(choice));
+    }
+    let controls = host.controls(&driver);
+    assert_eq!(
+        controls.drive_selection(binding, &root),
+        Ok(Progress::Uncertain)
+    );
+    let applied = crate::wait(|| {
+        let progress = controls.drive_selection(binding, &root).expect("inspect");
+        (progress != Progress::Uncertain).then_some(progress)
+    });
+    assert_eq!(applied, Progress::Applied);
+    let confirmed = snapshot();
+    assert_eq!(confirmed.revision().get(), pending.revision().get() + 1);
+    assert_eq!(confirmed.confirmed_selection(), Some(choice));
+    assert_eq!(confirmed.checkpoint_serial(), None);
+    if cut == Cut::Confirmed {
+        owner::hold(selected, confirmed);
+    }
+    let sample = host
+        .checkpoints(&driver)
+        .periodic(binding)
+        .expect("capture");
+    assert!(matches!(sample, Periodic::Captured(_)));
+    assert_eq!(snapshot().checkpoint_serial().expect("first seal").get(), 1);
+    assert!(running(&snapshot()));
+    let actor = fresh(&host, chooser);
+    if cut == Cut::Remove {
+        let removed = host
+            .service
+            .submit(actor.remove(key(actor), task_id, selected.control_version))
+            .expect("remove");
+        unsent(removed, ControlEffect::Stop);
+    }
+    let paused = host
+        .service
+        .submit(actor.pause(key(actor), task_id, selected.control_version))
+        .expect("pause");
+    if cut == Cut::Pause {
+        unsent(paused, ControlEffect::Pause);
+    }
+    assert_eq!(cut, Cut::Resume);
+    let progress = crate::wait(|| {
+        let progress = controls.drive(binding).expect("pause writer");
+        (progress != Progress::Uncertain).then_some(progress)
+    });
+    assert_eq!(progress, Progress::Applied);
+    assert_eq!(snapshot().writers().binding_paused(binding), Some(true));
+    assert!(driver.pump(binding).expect("physical pause").paused);
+    let actor = fresh(&host, actor);
+    let resumed = host
+        .service
+        .submit(actor.resume(key(actor), task_id, paused.control_version))
+        .expect("resume");
+    unsent(resumed, ControlEffect::Resume)
+}
+
+#[test]
+fn a_kill_before_the_next_driver_call_preserves_the_exact_committed_intent() {
+    if let Some(database) = env::var_os(DATABASE) {
+        let root = env::var_os(ROOT).expect("root");
+        let number = env::var(CASE).expect("cut").parse().expect("index");
+        commit(Path::new(&database), Path::new(&root), number);
+    }
+    for (number, (cut, actions)) in STEPS.into_iter().enumerate() {
+        if actions.is_some() && !ProcessLock::is_supported() {
+            continue;
+        }
+        let db = Database::temporary();
+        let root = ManagedDir::new().expect("root");
+        let barrier = owner::kill(&db.path(), root.path(), TEST, number);
+        assert_eq!(db.totals().claims, 1);
+        assert_eq!(barrier.writer == 0, actions.is_none());
+        let calls: u64 = db
+            .reader()
+            .query_row("SELECT count(*) FROM control_actions", [], |row| row.get(0))
+            .expect("sent actions");
+        assert_eq!(calls, actions.unwrap_or_default(), "{cut:?}");
+        verify_recovery(&db, &root, cut, &barrier);
+    }
+}

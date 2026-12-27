@@ -5,6 +5,8 @@
 mod legacy;
 #[path = "profile/owner.rs"]
 mod owner;
+#[path = "profile/steps.rs"]
+mod steps;
 
 use super::*;
 use ito_contracts::{Database, crash};
@@ -73,34 +75,56 @@ fn a_kill_after_each_commit_preserves_the_last_intent_and_receipt() {
         let db = Database::temporary();
         let root = ManagedDir::new().expect("private root");
         let barrier = owner::kill(&db.path(), root.path(), TEST, number);
-        let before = db.totals();
-        assert_eq!(before.tasks, 1);
-        assert_eq!(before.operations, before.receipts);
-        assert_eq!(before.receipts, barrier.control);
-        let mut profile = reopen(&db.path(), root.path());
-        let client = client(&profile);
-        let receipt = verify_receipt(&client, &barrier);
-        // A replacement can be holding the task's short edit exclusion.
-        // Retain the identical window while it transfers custody.
-        eventually(|| match owner::replay(&client, cut, receipt) {
-            Err(ProfileError::Storage(StoreFailure::Busy)) => false,
-            other => {
-                assert_eq!(other, Ok(receipt));
-                true
-            }
-        });
-        assert_eq!(db.totals().operations, before.operations);
-        converge(&client, cut, receipt, &barrier);
-        assert_eq!(
-            db.totals().claims,
-            u64::from(!matches!(cut, Remove | QueuedThenRemove))
-        );
-        assert_eq!(
-            profile.close(Duration::from_secs(20)),
-            Ok(ShutdownState::Clean),
-            "{cut:?}"
-        );
+        verify_recovery(&db, &root, cut, &barrier);
     }
+}
+
+fn verify_recovery(db: &Database, root: &ManagedDir, cut: Cut, barrier: &Barrier) {
+    let before = db.totals();
+    assert_eq!(before.tasks, 1);
+    assert_eq!(before.operations, before.receipts);
+    assert_eq!(before.receipts, barrier.control);
+    let mut profile = reopen(&db.path(), root.path());
+    let first = client(&profile);
+    let receipt = verify_receipt(&first, barrier);
+    // A replacement can be holding the task's short edit exclusion.
+    // Retain the identical window while it transfers custody.
+    eventually(|| match owner::replay(&first, cut, receipt) {
+        Err(ProfileError::Storage(StoreFailure::Busy)) => false,
+        other => {
+            assert_eq!(other, Ok(receipt));
+            true
+        }
+    });
+    assert_eq!(db.totals().operations, before.operations);
+    stabilize(&first, cut, receipt, barrier);
+    let settled = first.task(receipt.task).expect("original intent");
+    assert_eq!(settled.control_version(), receipt.control_version);
+    assert_eq!(
+        profile.close(Duration::from_secs(20)),
+        Ok(ShutdownState::Clean)
+    );
+    let mut profile = reopen(&db.path(), root.path());
+    let client = client(&profile);
+    assert_eq!(verify_receipt(&client, barrier), receipt);
+    stabilize(&client, cut, receipt, barrier);
+    let again = client.task(receipt.task).expect("same intent");
+    assert_eq!(again.desired(), settled.desired());
+    assert_eq!(again.control_version(), settled.control_version());
+    assert_eq!(again.latest_selection(), settled.latest_selection());
+    assert_eq!(again.is_released(), settled.is_released());
+    assert_eq!(db.totals().operations, before.operations);
+    assert_eq!(db.totals().claims, u64::from(!settled.is_released()));
+    continue_after_recovery(&client, cut, receipt, barrier);
+    assert_eq!(
+        db.totals().claims,
+        u64::from(!matches!(cut, Cut::Remove | Cut::QueuedThenRemove))
+    );
+    assert_eq!(
+        profile.close(Duration::from_secs(20)),
+        Ok(ShutdownState::Clean),
+        "{cut:?}"
+    );
 }
 
 fn reopen(database: &Path, root: &Path) -> ManagedProfile {
@@ -131,61 +155,54 @@ fn verify_receipt(client: &ProfileClient, barrier: &Barrier) -> Receipt {
     receipt
 }
 
-fn converge(client: &ProfileClient, cut: Cut, receipt: Receipt, barrier: &Barrier) {
+// A clean close retires a live writer. On the next open the execution
+// may be different but the intent, claim and original receipt must agree.
+fn stabilize(client: &ProfileClient, cut: Cut, receipt: Receipt, barrier: &Barrier) {
+    eventually(|| {
+        let task = client.task(receipt.task).expect("original task");
+        assert_eq!(task.control_version(), receipt.control_version);
+        match cut {
+            Cut::Created => {
+                task.creation() == Creation::Ready
+                    && client.blocker(receipt.task) == Ok(Some(TaskBlocker::Selection))
+            }
+            Cut::Queued | Cut::QueuedThenRemove | Cut::Pause | Cut::Paused => {
+                task.creation() == Creation::Ready
+                    && task.desired() == Desired::Paused
+                    && task.latest_selection().is_some()
+                    && task.confirmed_selection().is_none()
+            }
+            Cut::Remove => task.is_released() && task.desired() == Desired::Removed,
+            Cut::Selected | Cut::Confirmed | Cut::Sealed | Cut::Resume => {
+                task.execution().id.get() != barrier.writer
+                    && running(&task)
+                    && client.blocker(receipt.task) == Ok(Some(TaskBlocker::NetworkConfirmation))
+            }
+        }
+    });
+}
+
+fn continue_after_recovery(client: &ProfileClient, cut: Cut, receipt: Receipt, barrier: &Barrier) {
     let task_id = receipt.task;
-    let task = || client.task(task_id).expect("snapshot");
-    let wait = |condition: &dyn Fn(&Task) -> bool| {
-        let deadline = Instant::now() + Duration::from_secs(20);
-        loop {
-            let row = task();
-            if condition(&row) {
-                break;
-            }
-            assert!(
-                Instant::now() < deadline,
-                "{cut:?} did not converge. Observed {row:?}, blocker {:?}",
-                client.blocker(task_id)
-            );
-            std::thread::yield_now();
+    let next = match cut {
+        Cut::Created => client
+            .select(
+                request(client),
+                task_id,
+                receipt.control_version,
+                &[file(2)],
+            )
+            .expect("choose"),
+        Cut::Queued | Cut::Pause | Cut::Paused => client
+            .resume(request(client), task_id, receipt.control_version)
+            .expect("resume"),
+        Cut::QueuedThenRemove => {
+            let removed = client
+                .remove(request(client), task_id, receipt.control_version)
+                .expect("remove before readback");
+            return stabilize(client, Cut::Remove, removed, barrier);
         }
+        Cut::Remove | Cut::Selected | Cut::Confirmed | Cut::Sealed | Cut::Resume => return,
     };
-    match cut {
-        Cut::Created => {
-            assert_eq!(task().creation(), Creation::Ready);
-            assert_eq!(client.blocker(task_id), Ok(Some(TaskBlocker::Selection)));
-            client
-                .select(
-                    request(client),
-                    task_id,
-                    receipt.control_version,
-                    &[file(2)],
-                )
-                .expect("choose");
-        }
-        Cut::Queued | Cut::QueuedThenRemove | Cut::Pause | Cut::Paused => {
-            wait(&|row| row.creation() == Creation::Ready);
-            assert_eq!(task().desired(), Desired::Paused);
-            assert!(task().latest_selection().is_some());
-            assert!(task().confirmed_selection().is_none());
-            if cut == Cut::QueuedThenRemove {
-                client
-                    .remove(request(client), task_id, receipt.control_version)
-                    .expect("remove before readback");
-                wait(&Task::is_released);
-                return;
-            }
-            client
-                .resume(request(client), task_id, receipt.control_version)
-                .expect("resume");
-        }
-        Cut::Remove => {
-            wait(&Task::is_released);
-            assert_eq!(task().desired(), Desired::Removed);
-            return;
-        }
-        Cut::Selected | Cut::Confirmed | Cut::Sealed | Cut::Resume => {}
-    }
-    wait(&|row| row.execution().id.get() != barrier.writer && running(row));
-    assert_eq!(task().latest_selection(), task().confirmed_selection());
-    wait(&|_| client.blocker(task_id) == Ok(Some(TaskBlocker::NetworkConfirmation)));
+    stabilize(client, Cut::Resume, next, barrier);
 }
