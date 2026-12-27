@@ -24,6 +24,8 @@ const INVALID_FIELDS: &[&str] = &[
     "low_battery=-1",
     "paused=2",
     "switching=2",
+    "budget_shares=0",
+    "budget_shares=256",
 ];
 
 pub(in crate::network) fn rejected(db: &Connection, sql: &str) {
@@ -47,6 +49,7 @@ fn sqlite_rejects_invalid_limits_flags_and_nonsequential_or_empty_edits() -> Res
         "UPDATE network_policy SET network_version=2",
         "UPDATE network_policy SET network_version=2, store_epoch=12, paused=1",
         "UPDATE network_policy SET network_version=2, capabilities=1",
+        "UPDATE network_policy SET network_version=2, paused=1, budget_shares=2",
     ] {
         rejected(&db, sql);
     }

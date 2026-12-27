@@ -38,6 +38,7 @@ pub(super) fn run(path: &Path) {
 pub(super) enum Hold {
     Preparation,
     Activation,
+    SharedActivation,
 }
 
 struct HeldSender {
@@ -61,12 +62,12 @@ impl NetworkDriver for HeldSender {
             NetworkStage::HistoricalActivation(..) => panic!("new historical activation"),
             NetworkStage::Prepare(settings) => {
                 assert_eq!(settings, NetworkSettings::CLOSED);
-                if self.hold == Hold::Activation {
+                if self.hold != Hold::Preparation {
                     return;
                 }
             }
             NetworkStage::Activate(_) => {
-                assert_eq!(self.hold, Hold::Activation);
+                assert_ne!(self.hold, Hold::Preparation);
                 assert_ne!(action.settings(), NetworkSettings::CLOSED);
             }
         }
@@ -80,7 +81,7 @@ impl NetworkDriver for HeldSender {
     }
 
     fn inspect_network(&self, action: &NetworkAction) -> NetworkInspection {
-        assert_eq!(self.hold, Hold::Activation);
+        assert_ne!(self.hold, Hold::Preparation);
         assert_eq!(action.stage, NetworkStage::Prepare(NetworkSettings::CLOSED));
         NetworkInspection::Observed(NetworkReadback {
             action: action.clone(),
@@ -119,9 +120,13 @@ pub(super) fn apply(path: &Path, hold: Hold) {
         NetworkLimits::new(8, 65536, 8192).expect("limits"),
     )
     .expect("policy");
-    let policy = worker
-        .configure(&initial, settings, Default::default())
-        .expect("configure");
+    let policy = if hold == Hold::SharedActivation {
+        let shares = std::num::NonZeroU8::new(4).expect("four shares");
+        worker.configure_shared(&initial, settings, Default::default(), shares)
+    } else {
+        worker.configure(&initial, settings, Default::default())
+    }
+    .expect("configure");
     let private = NetworkContext {
         build: NetworkCapabilities::ALL,
         driver: NetworkCapabilities::ALL,
@@ -137,7 +142,7 @@ pub(super) fn apply(path: &Path, hold: Hold) {
     };
     let worker = worker.with_drivers(&sender);
     let drive = || worker.drive(&worker.prepare(&policy, binding).expect("target"), private);
-    if hold == Hold::Activation {
+    if hold != Hold::Preparation {
         assert_eq!(
             drive(),
             Ok(ito_runtime::NetworkProgress::Prepared(

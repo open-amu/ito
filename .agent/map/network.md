@@ -4,7 +4,7 @@
 
 - Domain: [network.rs](../../crates/ito-domain/src/network.rs), [network/effective.rs](../../crates/ito-domain/src/network/effective.rs), [address.rs](../../crates/ito-domain/src/address.rs)
 - Port: [network.rs](../../crates/ito-ports/src/network.rs) and its children
-- Runtime: [network.rs](../../crates/ito-runtime/src/network.rs) (`policy`, `configure`, `assess`), [network/target.rs](../../crates/ito-runtime/src/network/target.rs) (`prepare`), [network/session.rs](../../crates/ito-runtime/src/network/session.rs) (`drive`)
+- Runtime: [network.rs](../../crates/ito-runtime/src/network.rs) (`policy`, `configure`, `configure_shared`, `assess`), [network/target.rs](../../crates/ito-runtime/src/network/target.rs) (`prepare`), [network/session.rs](../../crates/ito-runtime/src/network/session.rs) (`drive`)
 - Planning: [network/session.rs](../../crates/ito-engine/src/network/session.rs)
 - Storage: [network/session.rs](../../adapters/ito-sqlite/src/network/session.rs), widening in [network/session/frontier.rs](../../adapters/ito-sqlite/src/network/session/frontier.rs)
 - Driver: [backend/transfer/network.rs](../../drivers/ito-libtorrent/src/backend/transfer/network.rs), listeners in [backend/listener.rs](../../drivers/ito-libtorrent/src/backend/listener.rs)
@@ -32,6 +32,9 @@ preparation with the safe overlap, then an activation after every participant co
 - A stored policy, a sent action and a visible scope are three facts. Only a physical readback confirms one.
 - A send right exists once per sequence. After that, inspect only.
 - Restrictions apply at once. Widening waits for every participating binding.
+- [Budget shares](../decisions/network-budget-shares.md) follow the policy version into both
+  send slots. The [activation transaction](../../adapters/ito-sqlite/src/network/session/budget.rs)
+  still checks aggregate limits before granting a listener or peer discovery.
 - Switching between direct and proxy routing passes through a fully closed network.
 - Private torrents use their site's HTTPS tracker only. No DHT, PEX or local discovery.
 - One address registry classifies destinations for every path, and it is checked again on use. A candidate is never permission to connect.

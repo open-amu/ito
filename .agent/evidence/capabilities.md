@@ -88,3 +88,12 @@ covered close without a checkpoint, retry after a successful flush, stale identi
 [Exit contracts](../../tests/contracts/selection/checkpoint/shutdown/retirement/exit.rs) exercised
 an unconfirmed change and repeated lost creates. [The killed host](../../tests/faults/managed/process_lock/successor.rs)
 needed a separate grant after retirement. These tests use real files and a controlled driver.
+
+## Network budget shares
+
+2026-12-27, macOS arm64, working tree based on `b65b8eb`. With SQLite and a controlled
+driver, [four simultaneous grants](../../tests/contracts/network/budget.rs) exactly filled
+the profile budget. A fifth consumed no send right. A [kill during activation](../../tests/faults/network/inspection.rs)
+preserved the original share and required inspection. Restoring the backup reset the policy.
+[The v13 upgrade](../../adapters/ito-sqlite/src/open/tests/upgrades/v13/network.rs) kept the
+old grant and retried a failed migration with its backup intact.

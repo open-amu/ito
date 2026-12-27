@@ -16,6 +16,7 @@ decided, why, and what would justify opening it again.
 | [one-disk-worker](one-disk-worker.md) | One serial disk worker, no extra hash thread |
 | [batched-writeback](batched-writeback.md) | macOS starts writeback at a 128 MiB span, Windows flushes in the background every 8 MiB per file |
 | [hosts-wait](hosts-wait.md) | Hosts wait on a hint instead of calling `pump` in a loop |
+| [network-budget-shares](network-budget-shares.md) | Commit a fixed session divisor with each policy and keep aggregate admission checks |
 | [throughput-claims](throughput-claims.md) | No public throughput claim before the judged comparison |
 | [platform-tls-and-proxy](platform-tls-and-proxy.md) | Trackers run in Rust with system certificates, libtorrent has no TLS |
 | [volume-levels](volume-levels.md) | Volumes are classified by probing, weaker guarantees are reported |

@@ -49,6 +49,9 @@ fn exceeds_ceiling(physical: NetworkSettings) -> bool {
 // Only the old rate ceiling differed. Check both directions against
 // the original policy, including the exact activation, before recovery.
 fn historical_target(action: &NetworkAction, target: NetworkSettings) -> Option<NetworkSettings> {
+    if action.policy.budget_shares() != std::num::NonZeroU8::MIN {
+        return None;
+    }
     let requested = action.policy.settings().limits()?;
     let old = i32::MAX as u32 - 1;
     NetworkSettings::new(

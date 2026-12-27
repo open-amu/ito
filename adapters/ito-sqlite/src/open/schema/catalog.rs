@@ -162,9 +162,13 @@ const SCHEMA: &[Migration] = &[
             include_str!("../../../migrations/034_metainfo.sql"),
             include_str!("../../../migrations/035_preselection.sql"),
             include_str!("../../../migrations/036_retirement.sql"),
+            include_str!("../../../migrations/037_network_shares.sql"),
         ],
         before: None,
-        after: Some(|db, _| retirement::validate(db)),
+        after: Some(|db, _| {
+            retirement::validate(db)?;
+            crate::network::validate(db)
+        }),
         validate: Some(retirement::validate),
     },
 ];

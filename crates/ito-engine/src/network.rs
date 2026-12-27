@@ -33,6 +33,23 @@ pub fn plan_configure(
     )?)
 }
 
+/// Divide the aggregate policy across sessions without changing task facts.
+pub fn plan_configure_shared(
+    history: History,
+    current: &NetworkPolicy,
+    settings: NetworkSettings,
+    conditions: NetworkConditions,
+    budget_shares: core::num::NonZeroU8,
+) -> Result<Option<NetworkPlan>, PlanError> {
+    Ok(NetworkPlan::configure_shared(
+        history,
+        current,
+        settings,
+        conditions,
+        budget_shares,
+    )?)
+}
+
 /// Diagnostic decision for one writer. Never send a command on the strength
 /// of this decision. Discard it when the task, conditions or policy change.
 ///

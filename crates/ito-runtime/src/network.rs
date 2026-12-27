@@ -12,7 +12,7 @@ mod tests;
 
 use crate::{WorkerError, delivery::snapshot, scheduler::Scheduler};
 use ito_domain::{Binding, NetworkConditions, NetworkContext, NetworkPolicy, NetworkSettings};
-use ito_engine::network::{NetworkAssessment, assess, plan_configure};
+use ito_engine::network::{NetworkAssessment, assess, plan_configure_shared};
 use ito_ports::{
     delivery::{DeliverySnapshot, DeliveryStore},
     network::{NetworkPlan, NetworkStore},
@@ -110,10 +110,29 @@ impl<S: NetworkStore + ?Sized, R: ?Sized> Network<'_, S, R> {
         settings: NetworkSettings,
         conditions: NetworkConditions,
     ) -> Result<NetworkSnapshot, WorkerError> {
+        self.configure_shared(expected, settings, conditions, std::num::NonZeroU8::MIN)
+    }
+
+    /// Commit the profile limits and divide them across a fixed number of
+    /// shares. Every active session still needs an aggregate budget check.
+    /// Changing the divisor invalidates the previous snapshot.
+    pub fn configure_shared(
+        &self,
+        expected: &NetworkSnapshot,
+        settings: NetworkSettings,
+        conditions: NetworkConditions,
+        budget_shares: std::num::NonZeroU8,
+    ) -> Result<NetworkSnapshot, WorkerError> {
         if self.history != expected.history {
             return Err(StoreFailure::WrongEpoch.into());
         }
-        let plan = plan_configure(self.history, &expected.policy, settings, conditions)?;
+        let plan = plan_configure_shared(
+            self.history,
+            &expected.policy,
+            settings,
+            conditions,
+            budget_shares,
+        )?;
         let bytes = size_of::<NetworkPlan>() + size_of::<NetworkSnapshot>();
         let _permit = if plan.as_ref().is_some_and(NetworkPlan::withdraws_network) {
             self.scheduler.urgent(bytes)?

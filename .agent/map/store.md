@@ -29,9 +29,12 @@ projections, events, receipts and witnesses.
 - Snapshots rebuild through legal transitions. Impossible facts are corruption.
 - Error text never contains SQL, paths or request values.
 
-The last entry of `SCHEMA` is version 14. It combines [metainfo](../../adapters/ito-sqlite/migrations/034_metainfo.sql)
-and [layouts before dispatch](../../adapters/ito-sqlite/migrations/035_preselection.sql)
-with [writer retirement](../../adapters/ito-sqlite/migrations/036_retirement.sql).
+The last entry of `SCHEMA` is version 14. It combines [metainfo](../../adapters/ito-sqlite/migrations/034_metainfo.sql),
+[layouts before dispatch](../../adapters/ito-sqlite/migrations/035_preselection.sql),
+[writer retirement](../../adapters/ito-sqlite/migrations/036_retirement.sql) and
+[network budget shares](../../adapters/ito-sqlite/migrations/037_network_shares.sql).
+[Earlier policies and sends](../../adapters/ito-sqlite/src/open/tests/upgrades/v13/network.rs)
+retain one full share on upgrade.
 [Retirement validation](../../adapters/ito-sqlite/src/open/schema/catalog/retirement.rs)
 checks ownership, revision, retained events and exact selection membership after reopen.
 [Metainfo](../../adapters/ito-sqlite/src/sources/metainfo.rs) validates the inventory on open and

@@ -73,6 +73,9 @@ fn run() {
     if role == "network-activate" {
         return network::apply(&path, network::Hold::Activation);
     }
+    if role == "network-shared" {
+        return network::apply(&path, network::Hold::SharedActivation);
+    }
     if role == "stop-pages" {
         return stop_pages::run(&path);
     }

@@ -1,5 +1,6 @@
 //! An upgrade cannot infer a torrent identity from the recorded file layout.
 
+mod network;
 mod retirement;
 mod supply;
 
