@@ -11,25 +11,16 @@ import sys
 import tempfile
 
 from bench.baseline.stats import latency
-from bench.file_io import counters, diagnostic
+from bench.file_io import batches, counters, diagnostic
+from bench.file_io.batches import ORDER, SCATTERED_ORDER, check, choose
 from tools.windows.fixtures import api
 
 SECOND = 1_000_000_000
 STOP = 70 * SECOND
 MIB = 1 << 20
 BLOCK = MIB // 64
-ROUND = [(arm, 50) for arm in "ABC"] + [(arm, 150) for arm in "CBA"]
-ORDER = ROUND + ROUND[::-1]
-SCATTERED_ROUND = [(arm, rate) for arm, rate in ROUND if arm != "C"]
-SCATTERED_ORDER = SCATTERED_ROUND + SCATTERED_ROUND[::-1]
 # First physical piece for the fixed permutation of 70 * rate pieces.
 FIRST = {50: 1445, 150: 2945}
-LIMIT = 50_000_000
-
-
-def check(valid):
-    if not valid:
-        raise ValueError("invalid writeback measurement")
 
 
 def power():
@@ -54,8 +45,13 @@ def summary(values):
     return [times["p50"], times["p95"], max(values)]
 
 
-def receipt(record, arm, rate, *, scattered=False):
+def receipt(record, arm, rate, *, scattered=False, batch_mib=None):
     check((record["arm"], record["rate"]) == (arm, rate))
+    if batch_mib is None:
+        check("batch_mib" not in record)
+    else:
+        check(scattered and arm == "B" and batch_mib in batches.SIZES)
+        check(type(record.get("batch_mib")) is int and record["batch_mib"] == batch_mib)
     count = record["blocks"]
     integers([count, record["cpu_100ns"], record["process_write_bytes"],
               record["discarded_ns"], record["overlap"]])
@@ -93,7 +89,8 @@ def receipt(record, arm, rate, *, scattered=False):
         last = row[2]
     check(any(previous <= before and recovery <= end <= STOP for _, before, end in reads))
     early = record["early"]
-    check(len(early) == (0 if arm == "A" else count // 8192))
+    batch_blocks = (batch_mib or 128) * MIB // BLOCK
+    check(len(early) == (0 if arm == "A" else count // batch_blocks))
     if arm == "A":
         check(record["overlap"] == 0)
     last = 0
@@ -110,79 +107,69 @@ def receipt(record, arm, rate, *, scattered=False):
     check(all(a <= b for a, b in zip(record["write_ns"], record["wait_ns"])))
     service = summary([end - before for _, before, end in reads])
     waiting = summary([span(row) for row in reads])
-    return dict(arm=arm, rate=rate, blocks=count, mib_s=count / 64 / 70, read_ns=service,
+    size = {} if batch_mib is None else {"batch_mib": batch_mib}
+    return dict(**size, arm=arm, rate=rate, blocks=count, mib_s=count / 64 / 70, read_ns=service,
                 read_wait_ns=waiting, write_ns=record["write_ns"], write_wait_ns=record["wait_ns"],
                 checkpoint_ns=pauses, early_ns=summary([b - a for a, b in early]) if early else [],
                 final_ns=final, cpu_s_gib=record["cpu_100ns"] / 1e7 * (1 << 30) / (count * BLOCK),
                 process_write_bytes=record["process_write_bytes"])
 
 
-def choose(rows, *, scattered=False):
-    order = SCATTERED_ORDER if scattered else ORDER
-    check([(r["arm"], r["rate"]) for r in rows] == order)
-    keep = {"B": True, "C": not scattered}
-    half = len(order) // 2
-    for offset in (0, half):
-        group = rows[offset:offset + half]
-        for row in group:
-            arm = row["arm"]
-            if arm == "A":
-                continue
-            stall = max(row["read_wait_ns"][2], row["write_wait_ns"][2])
-            fence = max(row["checkpoint_ns"])
-            reference = next(r for r in group if r["arm"] == "A" and r["rate"] == row["rate"])
-            if arm == "B":
-                # A runs writes and flushes serially. Its service maximum
-                # excludes time queued behind its own checkpoints.
-                limit = LIMIT
-                if scattered and reference["write_ns"][2] > LIMIT:
-                    limit = reference["write_ns"][2] * 5 // 4
-                keep[arm] &= stall <= limit and fence < LIMIT
-            else:
-                # Equal windows and blocks make the strict 5% boundary exact.
-                keep[arm] &= (max(stall, fence, row["early_ns"][2]) < 100_000_000
-                              and row["blocks"] * 100 > reference["blocks"] * 95)
-    return "B" if keep["B"] else "C" if keep["C"] else "A"
-
-
-def measure(binary, folder, *, scattered=False):
-    report = []
-    written = 0
+def measure(binary, folder, *, scattered=False, compare_batches=False):
+    check(not compare_batches or scattered)
     raw = folder / "arms.jsonl"
+    report = []
+
+    def trial(arm, rate, batch_mib=None):
+        power()
+        planned = rate * MIB * 70
+        check(shutil.disk_usage(folder).free >= planned + 2 * (1 << 30))
+        attempt = dict(index=len(report), arm=arm, rate=rate, planned_bytes=planned)
+        workload = f"{arm} {rate}"
+        if scattered:
+            attempt["scattered"] = True
+            workload += " scattered"
+        if batch_mib is not None:
+            attempt["batch_mib"] = batch_mib
+            workload += f" {batch_mib}"
+        print(json.dumps(attempt), flush=True)
+        output.write(json.dumps(attempt).encode() + b"\n")
+        output.flush()
+        with tempfile.TemporaryDirectory(dir=folder) as scratch:
+            row = counters.run(binary, scratch, workload, command="windows-writeback")
+        output.write(json.dumps(row).encode() + b"\n")
+        output.flush()
+        power()
+        sample = receipt(row, arm, rate, scattered=scattered, batch_mib=batch_mib)
+        report.append(sample)
+        print(json.dumps(sample), flush=True)
+        return sample
+
     with raw.open("xb") as output:
-        for index, (arm, rate) in enumerate(SCATTERED_ORDER if scattered else ORDER):
-            power()
-            planned = rate * MIB * 70
-            check(shutil.disk_usage(folder).free >= planned + 2 * (1 << 30))
-            attempt = dict(index=index, arm=arm, rate=rate, planned_bytes=planned)
-            if scattered:
-                attempt["scattered"] = True
-            print(json.dumps(attempt), flush=True)
-            output.write(json.dumps(attempt).encode() + b"\n")
-            output.flush()
-            with tempfile.TemporaryDirectory(dir=folder) as scratch:
-                workload = f"{arm} {rate}" + (" scattered" if scattered else "")
-                row = counters.run(binary, scratch, workload, command="windows-writeback")
-            output.write(json.dumps(row).encode() + b"\n")
-            output.flush()
-            power()
-            report.append(receipt(row, arm, rate, scattered=scattered))
-            written += row["blocks"] * BLOCK
-            print(json.dumps(report[-1]), flush=True)
-    return dict(choice=choose(report, scattered=scattered), written_bytes=written,
+        if compare_batches:
+            result = batches.compare(trial)
+        else:
+            for arm, rate in (SCATTERED_ORDER if scattered else ORDER):
+                trial(arm, rate)
+            result = dict(choice=choose(report, scattered=scattered))
+    return dict(**result, written_bytes=sum(r["blocks"] for r in report) * BLOCK,
                 sha256=hashlib.sha256(raw.read_bytes()).hexdigest())
 
 
 def main():
-    scattered = sys.argv[1:] == ["--run", "--scattered"]
-    if sys.platform != "win32" or (not scattered and sys.argv[1:] != ["--run"]):
+    args = sys.argv[1:]
+    if sys.platform != "win32" or args not in (["--run"], ["--run", "--scattered"], ["--run", "--batches"]):
         raise ValueError("windows-writeback --run writes up to 84,000 MiB, "
-                         "--run --scattered up to 56,000 MiB")
+                         "--run --scattered up to 56,000 MiB, --run --batches up to 70,000 MiB")
     power()
     binary, parent = diagnostic.prepare()
     folder = Path(tempfile.mkdtemp(prefix="writeback-", dir=parent))
     print(f"Windows writeback diagnostic: {folder.name}", flush=True)
-    print(json.dumps(measure(binary, folder, scattered=scattered)))
+    if args == ["--run", "--batches"]:
+        result = measure(binary, folder, scattered=True, compare_batches=True)
+    else:
+        result = measure(binary, folder, scattered=args == ["--run", "--scattered"])
+    print(json.dumps(result))
 
 
 if __name__ == "__main__":
