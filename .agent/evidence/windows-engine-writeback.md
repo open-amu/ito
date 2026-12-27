@@ -43,7 +43,9 @@ In run 1 the final extra read started after the flush. The slowest regular read
 overlapped that final flush instead. All other final extra reads overlapped.
 These wakeups measure the cost of hitting a flush, not how often it occurs.
 
-Regular reads exclude the extra requests. Times in ms. CPU includes polling by the host and player.
+The [timer](../../bench/network/throughput/running.py) ends at the first progress response
+showing full possession. Count only regular reads completed by then. Times in ms.
+CPU includes polling by the host and player.
 
 | Run | Duration s | MiB/s | Regular reads | Read p50 / p95 / max | CPU s/GiB | Write bytes |
 |---|---:|---:|---:|---|---:|---:|
@@ -108,26 +110,28 @@ and process write bytes cover both directions, startup and teardown. Each row co
 
 | Run | Piece MiB | Mode | Download | Seed | CPU s/GiB | Write bytes |
 |---|---:|---|---|---|---:|---:|
-| 1 | 1 | bare | 281.11 / 307.55 | 455.25 / 455.54 | 11.79 | 198 |
-| 1 | 1 | managed | 326.30 / 347.48 | 223.99 / 248.14 | 14.75 | 205,903,877 |
-| 1 | 4 | bare | 301.33 / 322.25 | 436.57 / 442.26 | 11.63 | 198 |
-| 1 | 4 | managed | 344.24 / 375.88 | 254.38 / 254.90 | 15.33 | 205,903,877 |
-| 2 | 1 | bare | 263.60 / 276.26 | 460.50 / 481.51 | 10.42 | 198 |
-| 2 | 1 | managed | 307.72 / 336.52 | 240.48 / 241.55 | 14.71 | 205,903,876 |
-| 2 | 4 | bare | 262.81 / 269.32 | 416.50 / 442.93 | 10.46 | 198 |
-| 2 | 4 | managed | 355.94 / 407.64 | 252.16 / 256.50 | 15.21 | 205,903,878 |
-| 3 | 1 | bare | 311.51 / 332.06 | 495.75 / 498.68 | 12.71 | 198 |
-| 3 | 1 | managed | 323.67 / 331.68 | 244.78 / 263.28 | 14.58 | 205,903,878 |
-| 3 | 4 | bare | 280.36 / 421.49 | 446.49 / 459.58 | 9.29 | 197 |
-| 3 | 4 | managed | 364.59 / 414.39 | 247.77 / 259.99 | 15.33 | 205,903,876 |
-| 4 | 1 | bare | 282.28 / 395.79 | 433.57 / 458.80 | 11.08 | 198 |
-| 4 | 1 | managed | 343.87 / 364.22 | 231.00 / 237.41 | 15.04 | 205,903,877 |
-| 4 | 4 | bare | 334.98 / 363.50 | 450.11 / 470.10 | 12.04 | 198 |
-| 4 | 4 | managed | 339.67 / 350.58 | 252.41 / 253.65 | 15.33 | 205,903,878 |
+| 1 | 1 | bare | 281.108 / 307.552 | 455.255 / 455.536 | 11.79 | 198 |
+| 1 | 1 | managed | 326.299 / 347.477 | 223.987 / 248.141 | 14.75 | 205,903,877 |
+| 1 | 4 | bare | 301.331 / 322.254 | 436.575 / 442.258 | 11.63 | 198 |
+| 1 | 4 | managed | 344.236 / 375.885 | 254.376 / 254.896 | 15.33 | 205,903,877 |
+| 2 | 1 | bare | 263.595 / 276.259 | 460.499 / 481.510 | 10.42 | 198 |
+| 2 | 1 | managed | 307.723 / 336.520 | 240.481 / 241.554 | 14.71 | 205,903,876 |
+| 2 | 4 | bare | 262.814 / 269.320 | 416.495 / 442.930 | 10.46 | 198 |
+| 2 | 4 | managed | 355.936 / 407.636 | 252.160 / 256.503 | 15.21 | 205,903,878 |
+| 3 | 1 | bare | 311.508 / 332.058 | 495.745 / 498.682 | 12.71 | 198 |
+| 3 | 1 | managed | 323.666 / 331.675 | 244.777 / 263.277 | 14.58 | 205,903,878 |
+| 3 | 4 | bare | 280.361 / 421.488 | 446.492 / 459.583 | 9.29 | 197 |
+| 3 | 4 | managed | 364.586 / 414.395 | 247.769 / 259.987 | 15.33 | 205,903,876 |
+| 4 | 1 | bare | 282.280 / 395.791 | 433.571 / 458.796 | 11.08 | 198 |
+| 4 | 1 | managed | 343.870 / 364.219 | 231.001 / 237.406 | 15.04 | 205,903,877 |
+| 4 | 4 | bare | 334.978 / 363.504 | 450.113 / 470.101 | 12.04 | 198 |
+| 4 | 4 | managed | 339.667 / 350.582 | 252.415 / 253.649 | 15.33 | 205,903,878 |
 
-The short trials include startup and teardown. Neither two visits nor six pairs per
-piece size establish steady-state speed. Results on other volumes, under simultaneous
-downloads and with many small files remain unmeasured.
+The [transfer timer](../../bench/network/throughput/check.py) includes the time to first
+payload. Only the process counters include process startup and teardown.
+Two visits and six pairs per piece size cannot establish steady-state speed.
+Results on other volumes, under simultaneous downloads and with many small files
+remain unmeasured.
 
 ## Receipts
 
