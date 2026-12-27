@@ -16,8 +16,8 @@ pub(super) fn pending(path: &Path) -> PathBuf {
     sibling(path, ".ito-old")
 }
 
-pub(super) fn retained(path: &Path, epoch: StoreEpoch) -> PathBuf {
-    sibling(path, &format!(".before-{}", epoch.get()))
+pub(super) fn retained(path: &Path, store_epoch: StoreEpoch) -> PathBuf {
+    sibling(path, &format!(".before-{}", store_epoch.get()))
 }
 
 fn present(path: &Path) -> Result<bool> {
@@ -45,12 +45,12 @@ pub(super) fn resume(path: &Path) -> Result<()> {
 
 // An interrupted final rename may have split the saved database across
 // two names. Bring it back together before verifying its identity.
-pub(super) fn reunite(path: &Path, epoch: StoreEpoch) -> Result<bool> {
+pub(super) fn reunite(path: &Path, store_epoch: StoreEpoch) -> Result<bool> {
     let previous = pending(path);
     if !present(&previous)? {
         return Ok(false);
     }
-    let destination = retained(path, epoch);
+    let destination = retained(path, store_epoch);
     if present(&destination)? {
         return Err(StoreError::AlreadyExists);
     }
@@ -58,10 +58,10 @@ pub(super) fn reunite(path: &Path, epoch: StoreEpoch) -> Result<bool> {
     Ok(true)
 }
 
-pub(super) fn finish(path: &Path, epoch: StoreEpoch) -> Result<()> {
+pub(super) fn finish(path: &Path, store_epoch: StoreEpoch) -> Result<()> {
     let previous = pending(path);
     if present(&previous)? {
-        let destination = retained(path, epoch);
+        let destination = retained(path, store_epoch);
         journals(&previous, &destination)?;
         rename(&previous, &destination)?;
     }

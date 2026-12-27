@@ -89,9 +89,9 @@ fn copy(db: &Connection, path: &Path, restore: Option<OpenMode>) -> Result<()> {
         // The original backup remains available across upgrades. Recheck its
         // identity and structure in the copied snapshot before any mutation.
         let tx = output.transaction_with_behavior(rusqlite::TransactionBehavior::Immediate)?;
-        let version = schema::preflight(&tx, mode)?;
-        schema::check_objects(&tx, version)?;
-        schema::activate(&tx, mode, version)?;
+        let schema_version = schema::preflight(&tx, mode)?;
+        schema::check_objects(&tx, schema_version)?;
+        schema::activate(&tx, mode, schema_version)?;
         tx.commit()?;
     } else {
         output.pragma_update(None, "application_id", schema::BACKUP)?;

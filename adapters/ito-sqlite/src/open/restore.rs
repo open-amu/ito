@@ -46,17 +46,17 @@ pub(super) fn replace(
         archive::resume(path)?;
         current_history(&pending, profile)?
     };
-    let epoch = next_epoch(saved.epoch, displaced, now)?;
+    let store_epoch = next_epoch(saved.epoch, displaced, now)?;
     let mode = OpenMode::Restore {
         profile,
         previous: saved.epoch,
-        epoch,
+        epoch: store_epoch,
     };
-    let version = schema::preflight(&db, mode)?;
-    schema::check_objects(&db, version)?;
+    let schema_version = schema::preflight(&db, mode)?;
+    schema::check_objects(&db, schema_version)?;
     file::check_integrity(&db)?;
     if displaced.is_some() {
-        file::check_vacant(&archive::retained(path, epoch))?;
+        file::check_vacant(&archive::retained(path, store_epoch))?;
     }
     let mut moving = false;
     let outcome = backup::restore(&db, path, mode, || {
@@ -75,8 +75,11 @@ pub(super) fn replace(
     })?;
     // The new database is already visible. An error here cannot be
     // reported as a rolled-back replacement.
-    archive::finish(path, epoch).map_err(|_| StoreError::OutcomeUnknown)?;
-    Ok(OpenMode::Existing { profile, epoch })
+    archive::finish(path, store_epoch).map_err(|_| StoreError::OutcomeUnknown)?;
+    Ok(OpenMode::Existing {
+        profile,
+        epoch: store_epoch,
+    })
 }
 
 fn current_history(path: &Path, profile: ProfileId) -> Result<Option<History>> {

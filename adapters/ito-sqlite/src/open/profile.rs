@@ -45,8 +45,11 @@ impl Startup<'_> {
         // Both fields must fit in positive signed SQLite integers.
         let raw = getrandom::u64().map_err(|_| StoreError::Configuration)?;
         let profile = ProfileId::new(raw & i64::MAX as u64).ok_or(StoreError::Configuration)?;
-        let epoch = StoreEpoch::new(1).ok_or(StoreError::OutOfRange)?;
-        Ok(Self::Open(OpenMode::Create { profile, epoch }.into()))
+        let mode = OpenMode::Create {
+            profile,
+            epoch: StoreEpoch::new(1).ok_or(StoreError::OutOfRange)?,
+        };
+        Ok(Self::Open(mode.into()))
     }
 
     #[cfg(windows)]
@@ -62,8 +65,11 @@ impl Startup<'_> {
             Self::Open(ProfileIdentity::Explicit(mode)) => Ok(mode),
             Self::Open(ProfileIdentity::Stored(expected)) => {
                 let db = file::read_only(path)?;
-                let History { profile, epoch } = identity(&db, expected, false)?;
-                Ok(OpenMode::Existing { profile, epoch })
+                let history = identity(&db, expected, false)?;
+                Ok(OpenMode::Existing {
+                    profile: history.profile,
+                    epoch: history.epoch,
+                })
             }
             Self::Restore { backup, expected } => {
                 restore::replace(path, backup, expected, clock.now())
@@ -78,7 +84,7 @@ pub(super) fn identity(
     backup: bool,
 ) -> Result<History> {
     schema::read_version(db, backup)?;
-    let (profile, epoch): (u64, u64) = db.query_row(
+    let (profile, store_epoch): (u64, u64) = db.query_row(
         "SELECT profile_id, store_epoch FROM store_meta WHERE singleton=1",
         [],
         |r| Ok((r.get(0)?, r.get(1)?)),
@@ -87,10 +93,13 @@ pub(super) fn identity(
     if expected.is_some_and(|expected| profile != expected) {
         return Err(StoreError::WrongProfile);
     }
-    let epoch = StoreEpoch::new(epoch)
+    let store_epoch = StoreEpoch::new(store_epoch)
         .filter(|value| i32::try_from(value.get()).is_ok())
         .ok_or(StoreError::Corrupt)?;
-    Ok(History { profile, epoch })
+    Ok(History {
+        profile,
+        epoch: store_epoch,
+    })
 }
 
 impl SqliteStore {
@@ -150,9 +159,22 @@ impl SqliteStore {
         let replacement = matches!(startup, Startup::Restore { .. });
         let mode = startup.resolve(&path, &clock)?;
         let history = match mode {
-            OpenMode::Create { profile, epoch }
-            | OpenMode::Existing { profile, epoch }
-            | OpenMode::Restore { profile, epoch, .. } => History { profile, epoch },
+            OpenMode::Create {
+                profile,
+                epoch: store_epoch,
+            }
+            | OpenMode::Existing {
+                profile,
+                epoch: store_epoch,
+            }
+            | OpenMode::Restore {
+                profile,
+                epoch: store_epoch,
+                ..
+            } => History {
+                profile,
+                epoch: store_epoch,
+            },
         };
         let fresh = replacement || !matches!(mode, OpenMode::Existing { .. });
         let result = super::writer(&path, mode)
