@@ -2,6 +2,7 @@
 //! as replay evidence. Admission never guesses an identity from a layout.
 
 mod record;
+mod registration;
 mod supply;
 
 use crate::{Result, SqliteStore, StoreError, authority};
@@ -92,6 +93,18 @@ impl MetainfoStore for SqliteStore {
             record::load(db, task)
         })?;
         // Release the single reader before hashing up to 4 MiB.
+        record.map(Record::verify).transpose().map_err(Into::into)
+    }
+
+    fn registration_metainfo(
+        &self,
+        history: History,
+        owner: ito_domain::Execution,
+    ) -> std::result::Result<Option<MetainfoBytes>, StoreFailure> {
+        let record = self.read(|db| {
+            registration::check_owner(db, history, owner)?;
+            record::load(db, owner.task)
+        })?;
         record.map(Record::verify).transpose().map_err(Into::into)
     }
 

@@ -28,6 +28,21 @@ impl<S: FileStore, F: FileRoot> Files<'_, S, F> {
         Ok(self.store.load_metainfo(scope, task)?)
     }
 
+    /// Reload only the routing-free input for an exact, live registration.
+    /// The host can do this without renewing an absent client's grant.
+    /// Retry Busy later and discard a stale execution before retrying.
+    pub fn registration_metainfo(
+        &self,
+        owner: ito_domain::Execution,
+    ) -> Result<Option<MetainfoBytes>, ServiceError> {
+        if self.root.profile() != self.history.profile {
+            return Err(StoreFailure::Unauthorized.into());
+        }
+        let _permit = self.scheduler.ordinary(size_of::<MetainfoBytes>())?;
+        let _bytes = self.scheduler.metainfo(MAX_METAINFO_BYTES)?;
+        Ok(self.store.registration_metainfo(self.history, owner)?)
+    }
+
     /// Attach one trusted extraction to an upgraded task using the original
     /// manifest ID. Retry the same input on an unknown result. An accepted
     /// attachment cannot be replaced and grants no writer or transfer.

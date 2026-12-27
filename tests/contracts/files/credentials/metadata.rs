@@ -156,6 +156,13 @@ fn the_first_verified_layout_constrains_both_sources_and_selection_in_either_ord
         } else {
             submit(layout.clone()).expect("first supplement");
         }
+        let registered = || {
+            host.store
+                .registration_manifest(host.history, binding.attempt.execution)
+                .expect("registered layout")
+        };
+        let original = Some(layout.manifest_id());
+        assert_eq!(registered(), original);
         let totals = db.totals();
         for changed in [manifest(6, 9), manifest(5, 10)] {
             if select_first {
@@ -174,6 +181,7 @@ fn the_first_verified_layout_constrains_both_sources_and_selection_in_either_ord
         } else {
             select(&layout).expect("matching selection");
         }
+        assert_eq!(registered(), original);
         assert_eq!(files.create(client.create(1, 2, 3), &base), Ok(first));
         assert_eq!(host.store.load_sources(client.scope, first.task), Ok(None));
         vault

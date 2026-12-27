@@ -174,6 +174,15 @@ pub trait MetainfoStore {
         task: TaskId,
     ) -> Result<Option<MetainfoBytes>, StoreFailure>;
 
+    /// Reload a host-owned registration after the client has disconnected.
+    /// Require the exact live execution and claim. No discovery sources,
+    /// user grant or file authority are returned.
+    fn registration_metainfo(
+        &self,
+        history: History,
+        owner: ito_domain::Execution,
+    ) -> Result<Option<MetainfoBytes>, StoreFailure>;
+
     /// Read the identity for this history without copying the envelope.
     /// A grant must recheck the driver's identity in its transaction.
     fn metainfo_status(

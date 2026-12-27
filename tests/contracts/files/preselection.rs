@@ -56,6 +56,47 @@ fn request(client: Client, receipt: Receipt) -> Request {
 }
 
 #[test]
+fn registration_manifest_requires_a_live_claim_in_the_same_history_and_execution() {
+    use ito_ports::store::StoreEpoch;
+    use ito_sqlite::StoreError;
+
+    let (_db, host, client, _dir, root) = setup();
+    let files = host.files(&root);
+    let input = Extraction(1);
+    let created = files
+        .create_with_metainfo(client.create(1, 2, 3), &targets(), &input.bytes())
+        .expect("create");
+    let owner = host.snapshot(client.scope, created.task).execution();
+    let lookup = |history, execution| host.store.registration_manifest(history, execution);
+    assert_eq!(lookup(host.history, owner).expect("no layout"), None);
+    let mut wrong = host.history;
+    wrong.epoch = StoreEpoch::new(wrong.epoch.get() + 1).expect("other history");
+    assert!(matches!(lookup(wrong, owner), Err(StoreError::WrongEpoch)));
+    let mut stale = owner;
+    stale.generation =
+        ito_domain::Generation::new(owner.generation.get() + 1).expect("other owner");
+    assert!(matches!(
+        lookup(host.history, stale),
+        Err(StoreError::StalePlan)
+    ));
+    let selected = files
+        .select(request(client, created), input.select(2))
+        .expect("queued");
+    assert_eq!(
+        lookup(host.history, owner).expect("layout"),
+        ManifestId::new(71)
+    );
+    host.service
+        .submit(client.remove(3, created.task, selected.control_version))
+        .expect("remove");
+    assert_eq!(files.release(created.task), Ok(true));
+    assert!(matches!(
+        lookup(host.history, owner),
+        Err(StoreError::StalePlan)
+    ));
+}
+
+#[test]
 fn a_queued_selection_survives_reopen_and_replays_after_dispatch_with_the_original_provenance() {
     let (db, host, client, _dir, root) = setup();
     let files = host.files(&root);
