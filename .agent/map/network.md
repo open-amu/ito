@@ -50,7 +50,14 @@ per-platform state is in [platforms](../evidence/platforms.md).
 ## Tests
 
 - [network.rs](../../tests/contracts/network.rs) and `tests/contracts/network/`, [libtorrent/network.rs](../../tests/contracts/libtorrent/network.rs)
+- [Competing allocations](../../tests/contracts/network/budget.rs) and
+  [recovery during activation](../../tests/faults/network/inspection.rs)
 - Isolated Linux network: [libtorrent_peer/wan.rs](../../tests/contracts/libtorrent_peer/wan.rs) through `./tools/check.sh network wan`
+- [Managed profile](../../tests/contracts/libtorrent_peer/wan/managed.rs) checks network confirmation
+  after reopen, continuation from verified pieces and cancellation of four silent announcements.
+  [Namespace counters and sockets](../../tests/contracts/libtorrent_peer/wan/managed/tracker.rs)
+  observe connections independently of the engine. [Evidence collection](../../tools/native/wan_evidence.py)
+  requires each managed test to report success in the current isolated run.
 - Crash: [network.rs](../../tests/faults/network.rs), [wan.rs](../../tests/faults/wan.rs)
 - Windows: [synthetic assignments](../../native/ito-lt-sys/tests/native/transport/adapters.hpp),
   [shared group](../../drivers/ito-libtorrent/src/backend/local/sockets/windows.rs),
