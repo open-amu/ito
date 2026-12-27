@@ -2,13 +2,12 @@
 
 use std::{
     fs::File,
-    os::windows::fs::OpenOptionsExt,
     sync::mpsc::{Receiver, SyncSender, sync_channel},
     thread::{Scope, ScopedJoinHandle},
     time::Instant,
 };
 
-use super::{MIB, PAYLOAD, SHARE, Stamp, now};
+use super::{MIB, Stamp, now, pieces::Pieces};
 
 const BATCH: u64 = 128 * MIB as u64;
 
@@ -39,17 +38,18 @@ fn sync(file: &File, epoch: Instant) -> [u64; 2] {
 }
 
 impl<'a> Flushes<'a> {
-    pub(super) fn start<'env>(arm: &str, scope: &'a Scope<'a, 'env>) -> Self {
+    pub(super) fn start<'env>(
+        arm: &str,
+        scope: &'a Scope<'a, 'env>,
+        pieces: &Pieces,
+        file: &File,
+    ) -> Self {
         let route = match arm {
             "A" => Route::None,
             "C" => Route::Owner,
             "B" => {
                 // A duplicate would still serialize with the owner's file object.
-                let other = File::options()
-                    .write(true)
-                    .share_mode(SHARE)
-                    .open(PAYLOAD)
-                    .expect("second open");
+                let other = pieces.reopen(file);
                 let (command, work) = sync_channel(0);
                 let (report, reply) = sync_channel(1);
                 let thread = scope.spawn(move || {

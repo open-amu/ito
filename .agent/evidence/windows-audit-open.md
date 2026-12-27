@@ -119,6 +119,9 @@ The last column counts process write bytes.
 | 3 | 75.650 | 54.14 | 676 | 2.46 / 4.72 / 32.97 | 29.73 | 4,296,575,369 |
 | 4 | 75.423 | 54.31 | 664 | 3.90 / 13.55 / 22.57 | 24.99 | 4,296,574,548 |
 
+The three slowest progress queries took 352, 281 and 253 ms in run 2 and 347, 292 and
+242 ms in run 3, compared with maxima of 23 and 9 ms in runs 1 and 4.
+
 All four running flushes and all six extra reads at `4df53d8` exceeded 50 ms.
 The longest regular read at that revision took 32.97 ms. After switching back, both
 the flushes and the extra reads were under 50 ms. The deliberately timed requests

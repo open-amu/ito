@@ -2,13 +2,15 @@
 
 #[path = "stall/flush.rs"]
 mod flush;
+#[path = "stall/pieces.rs"]
+mod pieces;
 
 use super::BLOCK;
 use flush::Flushes;
+use pieces::Pieces;
 use std::{
-    fs::File,
-    io::{self, Read},
-    os::windows::fs::{FileExt, OpenOptionsExt},
+    io,
+    os::windows::fs::FileExt,
     thread,
     time::{Duration, Instant},
 };
@@ -44,27 +46,9 @@ fn check(bytes: &[u8], first: u64, pattern: &[u8]) {
     }
 }
 
-fn verify(count: u64, pattern: &[u8]) {
-    let mut reader = File::open(PAYLOAD).expect("readback");
-    let mut buffer = vec![0; MIB];
-    for first in (0..count).step_by(MIB / BLOCK) {
-        let size = ((count - first) as usize * BLOCK).min(MIB);
-        reader
-            .read_exact(&mut buffer[..size])
-            .expect("short payload");
-        check(&buffer[..size], first, pattern);
-    }
-    assert_eq!(reader.read(&mut buffer[..1]).expect("end"), 0);
-}
-
-fn run_arm(arm: &str, rate: u64) {
-    let file = File::options()
-        .read(true)
-        .write(true)
-        .share_mode(SHARE)
-        .create_new(true)
-        .open(PAYLOAD)
-        .expect("fresh file");
+fn run_arm(arm: &str, rate: u64, scattered: bool) {
+    let pieces = Pieces::new(rate, scattered);
+    let file = pieces.create();
     let mut block = [0; BLOCK];
     let mut seed = 0x129d_c001_u32;
     for byte in &mut block {
@@ -82,7 +66,7 @@ fn run_arm(arm: &str, rate: u64) {
     let mut skipped = 0;
     let mut count = 0_u64;
     let (last, early) = thread::scope(|scope| {
-        let mut flushes = Flushes::start(arm, scope);
+        let mut flushes = Flushes::start(arm, scope, &pieces, &file);
         let epoch = flushes.clock();
         loop {
             let time = now(epoch);
@@ -96,11 +80,13 @@ fn run_arm(arm: &str, rate: u64) {
             // Catch up each missed read even if a checkpoint spanned many periods.
             if time >= read && read < WINDOW && count >= (MIB / BLOCK) as u64 {
                 let index = (reads.len() as u64 % 16).min(count / (MIB / BLOCK) as u64 - 1);
-                let offset = index * MIB as u64;
+                // Cycle through the first complete arrivals, never through holes.
+                let first = index * (MIB / BLOCK) as u64;
+                let offset = pieces.offset(first);
                 let before = now(epoch);
                 assert_eq!(file.seek_read(&mut buffer, offset).expect("read"), MIB);
                 reads.push([read, before, now(epoch)]);
-                check(&buffer, offset / BLOCK as u64, &block);
+                check(&buffer, first, &block);
                 continue;
             }
             if time >= WINDOW {
@@ -116,12 +102,9 @@ fn run_arm(arm: &str, rate: u64) {
                 continue;
             }
             block[..8].copy_from_slice(&count.to_le_bytes());
+            let offset = pieces.offset(count);
             let before = now(epoch);
-            assert_eq!(
-                file.seek_write(&block, count * BLOCK as u64)
-                    .expect("write"),
-                BLOCK
-            );
+            assert_eq!(file.seek_write(&block, offset).expect("write"), BLOCK);
             count += 1;
             flushes.written(&file, count * BLOCK as u64);
             writes.push([due, before, now(epoch)]);
@@ -131,7 +114,7 @@ fn run_arm(arm: &str, rate: u64) {
         flushes.finish(&file)
     });
     drop(file);
-    verify(count, &block);
+    let layout = pieces.verify(count, &block);
     let service = stats(writes.iter().map(|s| s[2] - s[1]).collect());
     let wait = stats(writes.iter().map(|s| s[2] - s[0]).collect());
     let longest = writes.iter().max_by_key(|s| s[2] - s[0]).expect("sample");
@@ -147,7 +130,7 @@ fn run_arm(arm: &str, rate: u64) {
         }
     }
     println!(
-        r#"{{"arm":"{arm}","rate":{rate},"blocks":{count},"discarded_ns":{skipped},"write_ns":{service:?},"wait_ns":{wait:?},"worst":{longest:?},"recovery":{recovery:?},"overlap":{concurrent},"reads":{reads:?},"checks":{checkpoints:?},"early":{early:?},"end":{last:?}}}"#
+        r#"{{"arm":"{arm}","rate":{rate},"blocks":{count}{layout},"discarded_ns":{skipped},"write_ns":{service:?},"wait_ns":{wait:?},"worst":{longest:?},"recovery":{recovery:?},"overlap":{concurrent},"reads":{reads:?},"checks":{checkpoints:?},"early":{early:?},"end":{last:?}}}"#
     );
 }
 
@@ -155,8 +138,13 @@ pub(super) fn run() {
     assert_eq!(std::env::args().len(), 2);
     let mut command = String::new();
     io::stdin().read_line(&mut command).expect("parent");
-    let (arm, speed) = command.trim_end().split_once(' ').expect("workload");
-    assert!(matches!(arm, "A" | "B" | "C"));
+    let workload = command.trim_end();
+    let prefix = workload.strip_suffix(" scattered");
+    let (arm, speed) = prefix
+        .unwrap_or(workload)
+        .split_once(' ')
+        .expect("workload");
+    assert!(matches!(arm, "A" | "B") || (arm == "C" && prefix.is_none()));
     assert!(matches!(speed, "50" | "150"));
-    run_arm(arm, speed.parse().expect("rate"));
+    run_arm(arm, speed.parse().expect("rate"), prefix.is_some());
 }

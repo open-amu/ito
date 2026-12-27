@@ -59,6 +59,7 @@ steps and evidence in English. `docs/` explains Ito to people in Chinese, starti
 | Windows queue, transfer and playback ratios by piece size | [windows-benchmarks](evidence/windows-benchmarks.md) |
 | Running checkpoint flushes and playback waits on Windows | [windows-checkpoints](evidence/windows-checkpoints.md) |
 | Windows background and synchronous batch flush experiments | [windows-writeback](evidence/windows-writeback.md) |
+| Windows owner and helper flushes on shuffled sparse pieces | [windows-scattered](evidence/windows-scattered.md) |
 | Windows sparse creation, allocation and transfer costs | [windows-sparse](evidence/windows-sparse.md) |
 | Windows temporary audit permissions and paired opens | [windows-audit-open](evidence/windows-audit-open.md) |
 | Windows managed I/O, path audits and per-block call times | [windows-block-costs](evidence/windows-block-costs.md) |

@@ -2,7 +2,8 @@
 
 **Decision.** On macOS the writer asks the system to start writeback (`F_FLUSH_DATA`) once at least
 four writes, or three if all are at most 16 KiB, span 128 MiB or more. On Windows retain cached
-writes and explicit owner flushes. Do not add a periodic helper or synchronous batch flush.
+writes and explicit owner flushes for now. Whether to start writeback earlier is
+[open again](#invariants-and-reconsideration).
 
 ## macOS
 
@@ -34,8 +35,10 @@ Neither bounds the time spent on a 128 MiB trigger.
   during helper flushes at 150 MiB/s in both rounds. The control also had writes lasting 50.03
   and 53.51 ms outside flushes. At 50 MiB/s the helper met every limit in both rounds.
 - Synchronous batches on the owner moved a wait over 100 ms into a write. Both approaches
-  missed the limits set before the experiment. This comparison only appended at EOF. Scattered
-  writes require a new comparison with the file creation policy fixed first.
+  missed the limits set before the experiment. This comparison only appended at EOF.
+- With [shuffled sparse pieces](../evidence/windows-scattered.md), the helper shortened the
+  checkpoints but all four at 150 MiB/s took over 50 ms. The allowance for slower control
+  writes applied only to read and write waits. The isolated experiment did not qualify the helper.
 
 ## Invariants and reconsideration
 
@@ -46,5 +49,9 @@ without promising a second report. Never rely on a retry to recover the first er
 Any helper must use independently verified pins, have at most one flush in flight and finish
 before selection change or retirement.
 
-Reconsider with measured start and end times if another strategy bounds the waits at both
-rates or another device changes the tradeoff. Verify the chosen strategy with real playback.
+Reopen the Windows helper decision. With sparse files and narrower audit rights, all
+four [running checkpoint flushes](../evidence/windows-audit-open.md#playback-at-running-checkpoints)
+took 347–417 ms. Playback reads triggered during those flushes waited 351–423 ms.
+Keep the narrower audit. The isolated helper still missed the original 50 ms limit at
+150 MiB/s. Keep owner flushes while reconsidering how to start writeback earlier.
+Measure both rates and verify the result during real playback before adopting a helper.
