@@ -97,16 +97,16 @@
 
 ### Windows 回环网络
 
-在同一台[候选机](../../.agent/evidence/windows-host.md#environment)上，按[网络对照方法](../guides/performance-testing.md#同一提交的网络对照)测量。裸驱动和 Ito 都用系统写缓存，受限速的对端在连接前获得相同规则计算的启动额度。每次传输 64 MiB，每档三对交错试验。倍数为 Ito 速率中位数除以裸驱动速率中位数，范围取各对倍数的最小值和最大值。
+在同一台[候选机](../../.agent/evidence/windows-host.md#environment)上，按[网络对照方法](../guides/performance-testing.md#同一提交的网络对照)测量。裸驱动和 Ito 都用系统写缓存，受限速的对端在连接前按相同规则获得启动额度。下表取[每 8 MiB 提前刷盘](../../.agent/evidence/windows-engine-writeback.md#throughput)的两次测量，每次传输 64 MiB，每档三对。倍数为六对试验中 Ito 速率中位数除以裸驱动速率中位数，范围取各对倍数的最小值和最大值。
 
 | 分片 | 方向 | 裸驱动（MiB/s） | Ito（MiB/s） | 倍数 | 各对范围 |
 |---|---|---|---|---|---|
-| 1 MiB | 下载 | 242.31 | 201.92 | 0.833 | 0.718–1.130 |
-| 1 MiB | 做种 | 147.66 | 259.42 | 1.757 | 1.546–2.078 |
-| 4 MiB | 下载 | 232.93 | 187.31 | 0.804 | 0.771–0.911 |
-| 4 MiB | 做种 | 158.75 | 264.09 | 1.664 | 1.566–1.665 |
+| 1 MiB | 下载 | 220.14 | 197.88 | 0.899 | 0.783–1.001 |
+| 1 MiB | 做种 | 134.48 | 265.54 | 1.975 | 1.828–2.097 |
+| 4 MiB | 下载 | 233.53 | 177.67 | 0.761 | 0.661–1.214 |
+| 4 MiB | 做种 | 149.08 | 254.69 | 1.708 | 1.518–1.802 |
 
-上表是[减少临时核对句柄权限后的复测](../../.agent/evidence/windows-audit-open.md#transfer)。单独对照同一文件时，临时打开只申请读取属性和核对权限所需的访问权，保留同步标志。两轮完整核对的中位耗时从 5.95 和 6.41 毫秒降至 0.56 和 0.54 毫秒。两版吞吐没有交错测量，两档下载倍数的范围都跨过 0.85。
+两档下载倍数的范围都跨过 0.85。短测包含启动和关闭，不能用来推算长下载速度。[临时核对句柄的权限对照](../../.agent/evidence/windows-audit-open.md#transfer)另有记录。两轮完整核对的中位耗时从 5.95 和 6.41 毫秒降至 0.56 和 0.54 毫秒。
 
 播放诊断在统一对端写入模式前测量，接收端仍用写穿模式。下载上限为 16 MiB/s。按 16 KiB 分片，关闭上传时，64 MiB 下载从 50.78 秒（1.26 MiB/s）缩短到 4.05 秒（15.79 MiB/s）。开启上传时用时 4.03 秒（15.90 MiB/s），下载期间发出 8.02 MiB。三档分片均完成对照。
 
@@ -121,9 +121,9 @@
 | 1 MiB | 常驻 | 7.2 / 41.1 | 43.5 / 73.8 |
 | 4 MiB | 常驻 | 39.0 / 49.3 | 45.2 / 73.4 |
 
-单独一次 [4 GiB 明文回环下载](../../.agent/evidence/windows-benchmarks.md#one-4-gib-download)平均为 151.16 MiB/s。最后 1 GiB 比中间 2 GiB 慢 9.8%，末次查询等待了 443 毫秒。该次没有计时刷新，无法追溯原因。
+单独一次 [4 GiB 明文回环下载](../../.agent/evidence/windows-benchmarks.md#one-4-gib-download)平均为 151.16 MiB/s。最后 1 GiB 比中间 2 GiB 慢 9.8%，末次查询等待了 443 毫秒，未单独计时刷新。另一次限速 56 MiB/s 的 4 GiB 下载中，[检查点刷新](../../.agent/evidence/windows-checkpoints.md)耗时 440 和 429 毫秒。[临时句柄权限对照](../../.agent/evidence/windows-audit-open.md#playback-at-running-checkpoints)表明，早期的短刷新依赖核对时申请读取正文的权限，具体原因仍不清楚。
 
-4 GiB 回环下载限速 56 MiB/s 时，[原先的检查点刷新](../../.agent/evidence/windows-checkpoints.md)耗时 440 和 429 毫秒。[启用稀疏文件后的一次下载](../../.agent/evidence/windows-sparse.md#playback-at-running-checkpoints)测得 6.21 和 7.33 毫秒。[交错对照临时句柄权限](../../.agent/evidence/windows-audit-open.md#playback-at-running-checkpoints)时，两版都使用稀疏文件。核对时申请读取正文权限的两次下载，运行中刷新耗时 4.88–12.86 毫秒。取消该权限后，刷新耗时 346.80–416.59 毫秒，刷新时额外发起的读取等待 351.43–423.21 毫秒。该对照只测量读取与刷新重叠时的影响，无法推算实际卡顿频率。单文件的提前刷盘实验分别测了[连续追加](../../.agent/evidence/windows-writeback.md)和[分散写入](../../.agent/evidence/windows-scattered.md)。
+保留较小的核对权限，按[刷盘批量实验](../../.agent/evidence/windows-writeback-batches.md)选出 8 MiB 后，[在引擎中交错测量四次](../../.agent/evidence/windows-engine-writeback.md#playback)。运行中刷新从 318–372 毫秒缩短到 6.68–11.89 毫秒。与刷新重叠的播放读取从 324–379 毫秒缩短到 10.01–14.89 毫秒。每次下载最慢的进度查询从 300–327 毫秒缩短到 3.86–8.63 毫秒。这里特意在刷新时发起读取，无法推算实际卡顿频率。
 
 ### 与 Mac 对照
 

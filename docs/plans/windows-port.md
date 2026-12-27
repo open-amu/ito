@@ -56,12 +56,12 @@
 - [x] [下载 4 GiB，期间保存检查点并播放](../../.agent/evidence/windows-checkpoints.md)。下载持续 76.77 秒，末次进度查询的等待几乎全部与完成刷新重叠。旧样本缺少刷新时间戳。
 - [x] 用相同的引擎代码补齐 Mac 的三项网络诊断，[按分片大小和负载逐组对照](../../.agent/evidence/mac-windows-ratios.md)。
 - [x] 统一启动额度后在 Windows 重跑 [`network throughput`](../../.agent/evidence/windows-benchmarks.md#transfer)。两档各三对下载倍数都低于 0.85，先处理检查点卡顿。
-- [x] [对照三种刷盘方式](../../.agent/evidence/windows-writeback.md)。高速档后台刷盘时写入等待超过 50 毫秒，写入线程分批刷盘时超过 100 毫秒。保留现有实现。
+- [x] [对照三种刷盘方式](../../.agent/evidence/windows-writeback.md)。连续追加时，高速档按 128 MiB 在后台刷盘，写入等待超过 50 毫秒。由写入线程分批刷盘则超过 100 毫秒。两种做法都未达标。
 - [x] 检查点实验后，[按块统计受管读写的 Windows API 调用次数和耗时](../../.agent/evidence/windows-block-costs.md)。1 MiB 分片另测的完整审计中，重新打开下载文件并核对私有权限最耗时。
 - [x] [在 3 GiB 处写入 16 KiB](../../.agent/evidence/windows-sparse.md)时，普通文件分配约 3 GiB，写入超过 900 毫秒。只对新建载荷和边界文件启用稀疏标志，验证分配量、空洞和播放，复测吞吐与运行中检查点。磁盘满时只核对了错误码映射，未在写满的卷上测试。
 - [x] [比较临时核对句柄的权限](../../.agent/evidence/windows-audit-open.md)。两轮中位耗时均降至原来的 1% 以下。已有数据句柄时，临时打开文件不再申请读取正文的权限。核对项、频率和戳记流读取不变，已验证文件替换、硬链接、共享冲突并复测吞吐。
-- [x] [在稀疏文件上分散写入](../../.agent/evidence/windows-scattered.md)，按[预定条件](../guides/performance-testing.md#windows-分散写入)对照属主刷盘和独立句柄后台刷盘。150 MiB/s 下两轮后台方案的四次检查点都超过 50 毫秒。这一批量未达标，引擎未引入后台线程。
-- [ ] 去掉核对句柄的正文读取权限后，[运行中检查点刷新仍需 347–417 毫秒](../../.agent/evidence/windows-audit-open.md#playback-at-running-checkpoints)。在分散写入实验中只改变后台刷盘的批量，150 MiB/s 下比较 128、32 和 8 MiB，两轮反序。每次检查点须短于 50 毫秒，读写等待不得超过 50 毫秒，不再放宽。选满足条件的最大批量，再在 50 MiB/s 下确认两次。达标后才接入引擎，并交错复测运行中检查点和吞吐。
+- [x] [在稀疏文件上分散写入](../../.agent/evidence/windows-scattered.md)，按[预定条件](../guides/performance-testing.md#windows-分散写入)对照属主刷盘和独立句柄后台刷盘。150 MiB/s 下两轮后台方案的四次检查点都超过 50 毫秒，排除 128 MiB 批量。
+- [x] 去掉核对句柄的正文读取权限后，[运行中检查点刷新仍需 347–417 毫秒](../../.agent/evidence/windows-audit-open.md#playback-at-running-checkpoints)。按[固定的 50 毫秒标准](../guides/performance-testing.md#windows-刷盘批量)在 150 MiB/s 下反序比较 128、32、8 MiB，[仅 8 MiB 通过两轮并在 50 MiB/s 下确认两次](../../.agent/evidence/windows-writeback-batches.md)。接入引擎后[交错复测检查点、播放和吞吐](../../.agent/evidence/windows-engine-writeback.md)，四次运行中刷新均短于 12 毫秒。
 - [ ] 若权限对照仍无法解释每块读写的开销，再用内核事件核对系统调用次数和耗时。
 - [ ] 完成[完整宿主和补充验收](windows-port/tests-and-acceptance.md#完整宿主验收)，包括最终发布包、干净桌面、隔离局域网和受保护目录实测。
 - [ ] 完成[正式验收](#完成标准)后，将 Windows 加入参考设备。完成性能优化后再测正式基线。

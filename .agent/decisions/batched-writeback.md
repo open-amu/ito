@@ -1,9 +1,9 @@
 # Batched writeback
 
 **Decision.** On macOS the writer asks the system to start writeback (`F_FLUSH_DATA`) once at least
-four writes, or three if all are at most 16 KiB, span 128 MiB or more. On Windows retain cached
-writes and explicit owner flushes for now. Whether to start writeback earlier is
-[open again](#invariants-and-reconsideration).
+four writes, or three if all are at most 16 KiB, span 128 MiB or more. On Windows keep cached
+writes and start one background flush per 8 MiB of positioned writes to a file. Keep the
+[owner's flush and audit](#invariants-and-reconsideration) on both platforms.
 
 ## macOS
 
@@ -38,7 +38,18 @@ Neither bounds the time spent on a 128 MiB trigger.
   missed the limits set before the experiment. This comparison only appended at EOF.
 - With [shuffled sparse pieces](../evidence/windows-scattered.md), the helper shortened the
   checkpoints but all four at 150 MiB/s took over 50 ms. The allowance for slower control
-  writes applied only to read and write waits. The isolated experiment did not qualify the helper.
+  writes applied only to read and write waits. This ruled out the 128 MiB trigger.
+- With sparse files and narrower audit rights, all four [running flushes](../evidence/windows-audit-open.md#playback-at-running-checkpoints)
+  took 347–417 ms. Keep the cheaper audit. Granting data access for an unexplained side
+  effect would couple checkpoint latency to the access mask of a temporary handle.
+- The [smaller batch experiment](../evidence/windows-writeback-batches.md) kept the same
+  layout and fixed limits. A 32 MiB trigger still allowed a 56 ms write wait. Only 8 MiB
+  passed both high-rate runs and both low-rate confirmations. In that single-file trial
+  8 MiB took more CPU per GiB than 32 MiB.
+- In [four engine downloads](../evidence/windows-engine-writeback.md) this kept every
+  running flush and overlapping extra read below 15 ms with the narrower audit.
+  The 4 MiB piece trials had a lower median download rate. The paired range includes
+  both gains and losses. Keep the trigger for playback latency and track throughput.
 
 ## Invariants and reconsideration
 
@@ -49,9 +60,14 @@ without promising a second report. Never rely on a retry to recover the first er
 Any helper must use independently verified pins, have at most one flush in flight and finish
 before selection change or retirement.
 
-Reopen the Windows helper decision. With sparse files and narrower audit rights, all
-four [running checkpoint flushes](../evidence/windows-audit-open.md#playback-at-running-checkpoints)
-took 347–417 ms. Playback reads triggered during those flushes waited 351–423 ms.
-Keep the narrower audit. The isolated helper still missed the original 50 ms limit at
-150 MiB/s. Keep owner flushes while reconsidering how to start writeback earlier.
-Measure both rates and verify the result during real playback before adopting a helper.
+The [Windows writer](../../adapters/ito-fs/src/write_handle/positioned.rs) counts successful
+bytes separately for each payload and boundary. The next batch waits for any pending
+[worker](../../adapters/ito-fs/src/write_handle/writeback.rs) reply. Reuse one open only
+for the same volume and file identity while the original pins remain live. A failed
+open after a write, a failed sync or a lost reply permanently fences this writer.
+The owner still visits every pin. Join before retiring or replacing the selection.
+Even cancelling a failed copy must [prove the old pins are usable](../../drivers/ito-libtorrent/src/disk/reselection.rs).
+
+Revisit on slower volumes or workloads spread over many files. Independent file
+objects still share a cache and the threshold bounds neither flush latency nor the
+total dirty bytes across small files.

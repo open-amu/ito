@@ -18,6 +18,10 @@
 Private directories, file identities, exclusive write groups, shared read leases, the drain
 lock that gates release, and macOS writeback batching in
 [os/unix/transfer/writeback.rs](../../adapters/ito-fs/src/os/unix/transfer/writeback.rs).
+On Windows, [positioned writes](../../adapters/ito-fs/src/write_handle/positioned.rs) count
+bytes per file. The [writer](../../adapters/ito-fs/src/write_handle/writeback.rs) owns one
+lazy worker and at most one extra file, independently opened, verified and locked by the
+owner. Only that file may cross the worker channel.
 
 ## Must not break
 
@@ -28,6 +32,7 @@ lock that gates release, and macOS writeback batching in
 - A successful drain lock is required for release, and a busy lock is never evidence of closure or of exit.
 - Read leases last 30 seconds from opening. Expiry stops reads but does not close the descriptor.
 - `request_writeback` only starts writing. It makes no durability promise.
+- A Windows worker failure makes the whole writer uncertain until retirement. Drain before owner flushes, join before retiring any selection and retain the original pins until then.
 - Limits: 256 targets, 32 path components, 1,024 path bytes, 128 ancestor directories. On Windows allow 259 UTF-16 units for the whole visible path, including the generated container.
 - [New names](../../adapters/ito-fs/src/manifest.rs) use a stricter collision check on both platforms. Stored keys and replay inputs retain their original semantics.
 
@@ -42,4 +47,5 @@ and local NTFS on Windows x64 MSVC. ReFS remains disabled. See
 - Unix format compatibility: [v1_unix_records.rs](../../adapters/ito-fs/tests/v1_unix_records.rs) checks the original bytes independently of the reader.
 - Replay after stricter checks: [legacy requests](../../tests/contracts/files/legacy.rs) exercise plain and sourced receipts.
 - [Sparse file checks](../../tests/platform/windows/sparse.rs) cover both creation paths. A [running checkpoint](../../tests/contracts/libtorrent/checkpoint/running.rs) keeps a hole out of playback until verified.
+- [Worker lifecycle](../../adapters/ito-fs/src/write_handle/writeback/tests.rs), [injected sync errors](../../adapters/ito-fs/src/write_handle/tests/writeback.rs) and [exclusive reopen on NTFS](../../tests/platform/windows/writeback.rs)
 - Windows: [platform contracts](../../tests/platform/windows.rs), [directory tests](../../adapters/ito-winfs-sys/src/directory/tests.rs) and [relative opens](../../adapters/ito-winfs-sys/src/open/tests.rs)
