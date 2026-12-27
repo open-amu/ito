@@ -4,6 +4,8 @@
 mod flush;
 #[path = "stall/pieces.rs"]
 mod pieces;
+#[path = "stall/tests.rs"]
+mod tests;
 
 use super::BLOCK;
 use flush::Flushes;
@@ -24,6 +26,32 @@ const INTERVAL: u64 = 30 * SECOND;
 const PERIOD: u64 = SECOND / 20;
 const DEBT: u64 = SECOND / 500;
 type Stamp = [u64; 3];
+
+#[derive(Debug, PartialEq)]
+enum Workload {
+    Append,
+    Scattered,
+    Batch(u64),
+}
+
+fn parse(line: &str) -> Option<(&str, u64, Workload)> {
+    let mut fields = line.splitn(3, ' ');
+    let arm = fields.next()?;
+    let rate = match fields.next()? {
+        "50" => 50,
+        "150" => 150,
+        _ => return None,
+    };
+    let workload = match (arm, fields.next()) {
+        ("A" | "B" | "C", None) => Workload::Append,
+        ("A" | "B", Some("scattered")) => Workload::Scattered,
+        ("B", Some("scattered 128")) => Workload::Batch(128),
+        ("B", Some("scattered 32")) => Workload::Batch(32),
+        ("B", Some("scattered 8")) => Workload::Batch(8),
+        _ => return None,
+    };
+    Some((arm, rate, workload))
+}
 
 fn now(epoch: Instant) -> u64 {
     u64::try_from(epoch.elapsed().as_nanos()).expect("clock")
@@ -46,7 +74,12 @@ fn check(bytes: &[u8], first: u64, pattern: &[u8]) {
     }
 }
 
-fn run_arm(arm: &str, rate: u64, scattered: bool) {
+fn run_arm(arm: &str, rate: u64, workload: Workload) {
+    let (scattered, batch_mib) = match workload {
+        Workload::Append => (false, None),
+        Workload::Scattered => (true, None),
+        Workload::Batch(mib) => (true, Some(mib)),
+    };
     let pieces = Pieces::new(rate, scattered);
     let file = pieces.create();
     let mut block = [0; BLOCK];
@@ -66,7 +99,7 @@ fn run_arm(arm: &str, rate: u64, scattered: bool) {
     let mut skipped = 0;
     let mut count = 0_u64;
     let (last, early) = thread::scope(|scope| {
-        let mut flushes = Flushes::start(arm, scope, &pieces, &file);
+        let mut flushes = Flushes::start(arm, batch_mib.unwrap_or(128), scope, &pieces, &file);
         let epoch = flushes.clock();
         loop {
             let time = now(epoch);
@@ -115,6 +148,7 @@ fn run_arm(arm: &str, rate: u64, scattered: bool) {
     });
     drop(file);
     let layout = pieces.verify(count, &block);
+    let batch = batch_mib.map_or_else(String::new, |mib| format!(r#","batch_mib":{mib}"#));
     let service = stats(writes.iter().map(|s| s[2] - s[1]).collect());
     let wait = stats(writes.iter().map(|s| s[2] - s[0]).collect());
     let longest = writes.iter().max_by_key(|s| s[2] - s[0]).expect("sample");
@@ -130,7 +164,7 @@ fn run_arm(arm: &str, rate: u64, scattered: bool) {
         }
     }
     println!(
-        r#"{{"arm":"{arm}","rate":{rate},"blocks":{count}{layout},"discarded_ns":{skipped},"write_ns":{service:?},"wait_ns":{wait:?},"worst":{longest:?},"recovery":{recovery:?},"overlap":{concurrent},"reads":{reads:?},"checks":{checkpoints:?},"early":{early:?},"end":{last:?}}}"#
+        r#"{{"arm":"{arm}","rate":{rate},"blocks":{count}{layout}{batch},"discarded_ns":{skipped},"write_ns":{service:?},"wait_ns":{wait:?},"worst":{longest:?},"recovery":{recovery:?},"overlap":{concurrent},"reads":{reads:?},"checks":{checkpoints:?},"early":{early:?},"end":{last:?}}}"#
     );
 }
 
@@ -138,13 +172,7 @@ pub(super) fn run() {
     assert_eq!(std::env::args().len(), 2);
     let mut command = String::new();
     io::stdin().read_line(&mut command).expect("parent");
-    let workload = command.trim_end();
-    let prefix = workload.strip_suffix(" scattered");
-    let (arm, speed) = prefix
-        .unwrap_or(workload)
-        .split_once(' ')
-        .expect("workload");
-    assert!(matches!(arm, "A" | "B") || (arm == "C" && prefix.is_none()));
-    assert!(matches!(speed, "50" | "150"));
-    run_arm(arm, speed.parse().expect("rate"), prefix.is_some());
+    let (arm, rate, workload) = parse(command.trim_end()).expect("workload");
+    tests::verify();
+    run_arm(arm, rate, workload);
 }
