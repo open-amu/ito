@@ -51,7 +51,7 @@ See [naming.md](../naming.md) for the rules. "Not" lists what must not be confus
 | 跟踪器、对等发现 | tracker, `tr`, DHT, PEX, LSD | Trackers give candidates. Distributed table, peer exchange and local discovery have separate policies | A candidate is not permission to connect |
 | 跟踪器来源、跟踪器槽位 | `TrackerSources`, `TrackerSlot` | Sources numbered from 1 within the initial or metadata batch | Valid only in that task and batch |
 | 私有种子的当前跟踪器 | `PrivateTracker`, `select_private_tracker`, `private_tracker_failed` | One authenticated slot per writer. A failed announcement permits withdrawal before a switch | A transport grant alone never authorizes a second site |
-| 跟踪器信任配置不可用 | `TrackerError::TrustUnavailable`, `TaskBlocker::TrackerTrust`, `TaskAction::CheckTrust` | Check platform trust and reopen before retrying HTTPS | Neither a site failure nor a policy exclusion |
+| 跟踪器信任配置不可用 | `ito_wintrust_sys::TrustUnavailable`, `TrackerError::TrustUnavailable`, `TaskBlocker::TrackerTrust`, `TaskAction::CheckTrust` | Check platform trust and reopen before retrying HTTPS | Neither a site failure nor a policy exclusion |
 | 公告路径不可用 | `TrackerError::RouteUnavailable` | A local outage or an unconfirmed private timeout. Retry on the same route | No permission to replace a private site |
 | 客户端满载 | `TrackerError::Busy` | Local announcement capacity is occupied. Retry on the same site | No evidence of tracker failure |
 | 跟踪器协议 | `TrackerProtocol`, `Vault::tracker_protocols` | Authenticated transport of each tracker slot in one batch | No endpoint disclosure or permission to send |

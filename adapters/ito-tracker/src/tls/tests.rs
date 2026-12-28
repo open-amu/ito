@@ -7,8 +7,12 @@ use rcgen::{CertificateParams, KeyPair, date_time_ymd};
 use rustls::{RootCertStore, ServerConfig, ServerConnection};
 use std::{io, time::Duration};
 
+mod failures;
 #[cfg(any(target_os = "windows", target_os = "macos", target_os = "linux"))]
 mod platform;
+
+#[cfg(not(windows))]
+pub(super) use failures::TrustUnavailable;
 
 const HOST: &str = "tracker.invalid";
 

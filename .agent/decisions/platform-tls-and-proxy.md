@@ -30,6 +30,12 @@ Only [ito-tracker](../../adapters/ito-tracker/src/tls.rs) may depend on the priv
 [Windows adapter](../../adapters/ito-wintrust-sys/src/lib.rs). This keeps Crypt32 calls out of the
 client and prevents the host from supplying a trust override.
 
+Windows creates the memory certificate store and chain engine during verification.
+Only setup failures at those two calls carry the typed `TrustUnavailable` error through
+rustls. A rejected certificate or unknown verifier error still fails the site check.
+[Handshake tests](../../adapters/ito-tracker/src/tls/tests/failures.rs) check that
+neither the wording of the error nor the presence of an inner error can identify it.
+
 Share the rustls configuration within a client. Open one chain engine per handshake with default
 system roots. An earlier leaf cache entry masked a new revoked staple in the test with a shared
 extra-root engine. Keep the peer chain, stapled response, server name and usage checks.

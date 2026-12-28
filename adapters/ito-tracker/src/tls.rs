@@ -106,12 +106,31 @@ pub(super) fn connect(
     wire: &mut (impl Read + Write),
 ) -> Result<ClientConnection> {
     let name = ServerName::try_from(host.to_owned()).map_err(|_| TrackerError::Invalid)?;
-    let mut conn = ClientConnection::new(config, name).map_err(|_| TrackerError::Unavailable)?;
+    let mut conn =
+        ClientConnection::new(config, name).map_err(|_| TrackerError::RouteUnavailable)?;
     while conn.is_handshaking() {
-        conn.complete_io(wire).map_err(|error| match error.kind() {
-            std::io::ErrorKind::InvalidData => TrackerError::Forbidden,
-            _ => crate::deadline::failure(error),
-        })?;
+        conn.complete_io(wire).map_err(handshake_failure)?;
     }
     Ok(conn)
+}
+
+fn handshake_failure(error: std::io::Error) -> TrackerError {
+    if error.kind() != std::io::ErrorKind::InvalidData {
+        return crate::deadline::failure(error);
+    }
+    // rustls wraps verifier failures in InvalidData. Only the typed setup
+    // error distinguishes unavailable local trust from a rejected chain.
+    #[cfg(windows)]
+    use ito_wintrust_sys::TrustUnavailable;
+    #[cfg(all(test, not(windows)))]
+    use tests::TrustUnavailable;
+    #[cfg(any(windows, test))]
+    if let Some(rustls::Error::Other(cause)) = error
+        .get_ref()
+        .and_then(|e| e.downcast_ref::<rustls::Error>())
+        && cause.0.is::<TrustUnavailable>()
+    {
+        return TrackerError::TrustUnavailable;
+    }
+    TrackerError::Forbidden
 }
