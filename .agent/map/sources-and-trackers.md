@@ -30,6 +30,9 @@ request, the outbound tracker client, and peers found by DHT, PEX or local disco
   observed during [inspection](../../crates/ito-runtime/src/network/session/inspection.rs).
   Recheck the [wire identity](../../crates/ito-runtime/src/network/discovery/request.rs)
   and the active private slot. Waiting for a minimum never establishes a site failure.
+- [Remember](driver.md) only accepted public tracker, DHT and PEX candidates. Never retain
+  local neighbours across networks. A changed proxy discards the old addresses even through
+  a closed intermediate grant. Recheck origin, listener families and public scope before use.
 - A [peer offer](../../crates/ito-runtime/src/network/discovery/offer.rs) may retry local contention
   before delivery. Revalidate the grant and cancellation each time. At most four attempts start
   within 10 ms. Never repeat the announcement or a possibly delivered batch.

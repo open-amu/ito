@@ -123,7 +123,10 @@ impl<W: ManagedWrite> TrackerDriver for Libtorrent<W> {
                 return Ok(());
             }
             match live.native.connect_peers(source, &peers) {
-                Ok(PeerAdmission::Accepted) => Ok(()),
+                Ok(PeerAdmission::Accepted) => {
+                    live.candidates.remember(action.sequence, source, &peers);
+                    Ok(())
+                }
                 Ok(PeerAdmission::Full) => Err(TrackerError::Limit),
                 Err(_) => Err(TrackerError::Unavailable),
             }

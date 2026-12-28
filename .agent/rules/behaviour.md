@@ -1,7 +1,6 @@
 # External behaviour
 
-What a host may rely on. This page decides external behaviour. Code, tests and other pages follow it. How a
-promise is kept is described in the [map](../map/overview.md), why it was chosen in [decisions](../decisions/README.md).
+This page defines host guarantees. See the [map](../map/overview.md) and [decisions](../decisions/README.md).
 
 ## Invariants
 
@@ -104,6 +103,8 @@ promise is kept is described in the [map](../map/overview.md), why it was chosen
 - Network capabilities default to off. Intersect build, driver, source, host and user policy.
 - A private torrent uses one of its own HTTPS trackers at a time. Only failure permits a switch.
   Disconnect all peers and discard queued candidates before contacting the replacement.
+- A public writer may retain up to 128 distinct public candidates in memory. Discard them
+  when the proxy changes. Recheck the [origin and address](../map/driver.md) under the new grant.
 - Report `Tracker` when the current route has a definite failure and no slot's latest result is a success.
   Policy exclusions, deferrals, local contention and stale work supply no tracker result.
 - Report `TrackerInterval` when a prior success delays discovery on a disconnected replacement route.
@@ -146,5 +147,4 @@ A target is never met by switching off verification or durability. Results so fa
 
 ## Changing behaviour
 
-Change this page in the same PR as the code. If a promise becomes weaker, add a page in
-[decisions](../decisions/README.md) with the reason and what replaces the old safeguard. IDs are never reused.
+Change this page with the code. Document any weaker promise, reason and replacement in [decisions](../decisions/README.md). IDs are never reused.

@@ -1,4 +1,4 @@
-//! One isolated endpoint and one outbound connection per test grant.
+//! The same isolated endpoint can serve one connection per grant.
 //! Only a dedicated, payload-free peer negotiates the PEX extension.
 
 #[path = "peer/layout.rs"]
@@ -39,7 +39,7 @@ struct State {
 enum Role {
     Supply(usize),
     Resume(Option<(SyncSender<usize>, Receiver<()>)>),
-    Site,
+    Site(usize),
     Receive,
     Introduce6(u16),
 }
@@ -78,7 +78,7 @@ impl Peer {
     }
 
     pub(super) fn site() -> Self {
-        Self::spawn(NEAR, Role::Site, None)
+        Self::spawn(NEAR, Role::Site(layout::COUNT), None)
     }
 
     pub(super) fn seed6() -> Self {
@@ -101,12 +101,33 @@ impl Peer {
         Self::spawn(NEAR, Role::Supply(PREFIX_PIECES), None)
     }
 
+    // Retain the accept queue across withdrawal. Even a connection that
+    // closes before the next assertion must remain observable.
+    pub(super) fn reconnectable(private: bool) -> (Self, TcpListener) {
+        let listener = TcpListener::bind((NEAR, 0)).expect("isolated peer address");
+        let role = if private {
+            Role::Site(PREFIX_PIECES)
+        } else {
+            Role::Supply(PREFIX_PIECES)
+        };
+        let first = Self::listen(listener.try_clone().expect("same endpoint"), role, None);
+        (first, listener)
+    }
+
+    pub(super) fn resume_on(listener: TcpListener) -> Self {
+        Self::listen(listener, Role::Resume(None), None)
+    }
+
     pub(super) fn leech() -> Self {
         Self::spawn(NEAR, Role::Receive, None)
     }
 
     fn spawn(address: IpAddr, role: Role, gate: Option<Receiver<()>>) -> Self {
         let listener = TcpListener::bind((address, 0)).expect("isolated peer address");
+        Self::listen(listener, role, gate)
+    }
+
+    fn listen(listener: TcpListener, role: Role, gate: Option<Receiver<()>>) -> Self {
         listener.set_nonblocking(true).expect("nonblocking accept");
         let port = listener.local_addr().expect("bound address").port();
         let state = Arc::new(State::default());

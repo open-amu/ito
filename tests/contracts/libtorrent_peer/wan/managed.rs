@@ -4,7 +4,7 @@
 #[path = "managed/private.rs"]
 pub(super) mod private;
 #[path = "managed/reconnect.rs"]
-mod reconnect;
+pub(super) mod reconnect;
 #[path = "managed/tracker.rs"]
 mod tracker;
 
@@ -91,9 +91,13 @@ fn accepted(mut submit: impl FnMut() -> Result<Receipt, ito_profile::ProfileErro
 }
 
 fn select(client: &ProfileClient, tracker: &Tracker) -> Receipt {
-    let (info, mut sources) = Metainfo::extract(&peer::metainfo()).expect("torrent");
+    select_from(client, &peer::metainfo(), &tracker.url())
+}
+
+fn select_from(client: &ProfileClient, metadata: &[u8], endpoint: &str) -> Receipt {
+    let (info, mut sources) = Metainfo::extract(metadata).expect("torrent");
     sources
-        .push(SourceKind::Tracker, 0, &tracker.url())
+        .push(SourceKind::Tracker, 0, endpoint)
         .expect("only source");
     let add = client.request().expect("create key");
     let first = accepted(|| client.create(add, &info, &sources));

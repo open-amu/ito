@@ -17,7 +17,8 @@ from wan_isolation import ADDRESS, verify_target
 TEST = "wan::tls::platform_trust_binds_the_sealed_announce_to_its_origin"
 CERTIFICATE_FAILURES = ("wrong_host", "expired", "unknown_ca")
 MANAGED = ("managed", "managed_redirect", "managed_oversize", "managed_filtered")
-CASES = ("trusted", "private", "switch", *MANAGED, *CERTIFICATE_FAILURES, "redirect", "downgrade")
+CASES = ("trusted", "private", "private_reconnect", "switch", *MANAGED, *CERTIFICATE_FAILURES,
+         "redirect", "downgrade")
 ORIGIN = "tracker.invalid"
 
 
@@ -37,7 +38,8 @@ def answer(peer: ssl.SSLSocket, port: int, sink: int, case: str) -> None:
         require(b"&event=" not in data, "expected an update on the current site")
     else:
         require(b"&event=started HTTP/1.1\r\n" in data, "missing TLS start event")
-    private = case in ("private", "before_private", "switch", "failure", "fallback", *MANAGED)
+    private = case in ("private", "private_reconnect", "before_private", "switch", "failure",
+                       "fallback", *MANAGED)
     digest = ("3f04505adca01d654febeae2a46dffc4cf1ab325" if private else
               "f9f4f96a323829e81498cdfd4fd5092a4846725f")
     escaped = b"".join(b"%%%02X" % byte for byte in bytes.fromhex(digest))
@@ -51,11 +53,13 @@ def answer(peer: ssl.SSLSocket, port: int, sink: int, case: str) -> None:
     elif case == "managed_oversize":
         peer.sendall(b"HTTP/1.1 200 OK\r\nContent-Length: 65537\r\nConnection: close\r\n\r\n")
         return
-    elif case in ("trusted", "private", "switch", "fallback"):
+    elif case in ("trusted", "private", "private_reconnect", "switch", "fallback"):
         seed = int(match[1])
         require(1024 <= seed <= 65535, "unexpected isolated seed port")
         candidate = socket.inet_aton(ADDRESS) + seed.to_bytes(2, "big")
-        body = b"d8:intervali30e5:peers6:" + candidate + b"e"
+        timing = (b"d8:intervali1800e12:min intervali1800e" if case == "private_reconnect"
+                  else b"d8:intervali30e")
+        body = timing + b"5:peers6:" + candidate + b"e"
         status = "200 OK"
     else:
         scheme = "http" if case == "downgrade" else "https"
@@ -113,7 +117,11 @@ def check(binary: Path, root: Path, case: str) -> None:
             try:
                 if case in ("trusted", "private", "wrong_host"):
                     serve(root, origin, sink, "before_private" if case == "private" else "before")
-                if case != "managed_filtered":
+                if case == "private_reconnect":
+                    # One initial announcement per independent pause, switch and limit test.
+                    for _ in range(3):
+                        serve(root, origin, sink, case)
+                elif case != "managed_filtered":
                     serve(root, origin, sink, case)
                 if case == "switch":
                     serve(root, origin, sink, "failure")

@@ -73,6 +73,13 @@ impl Route {
                 || caps.contains(ito_domain::NetworkCapability::UdpTracker))
     }
 
+    pub(super) fn verified(&self) -> Option<&NetworkAction> {
+        let Self::Installed { action, .. } = self else {
+            return None;
+        };
+        self.authorizes(action).then_some(action)
+    }
+
     pub(super) fn discovery(&self) -> Option<ito_domain::NetworkCapabilities> {
         use ito_domain::NetworkCapability::{Dht, Pex};
         let Self::Installed { action, .. } = self else {

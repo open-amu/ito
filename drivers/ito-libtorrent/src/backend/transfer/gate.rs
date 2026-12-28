@@ -11,17 +11,20 @@ impl<W: ManagedWrite> Libtorrent<W> {
     /// Serialize the latest host snapshot with user intent changes. Repeating
     /// this call for an already open gate does not make a second connection.
     pub fn start_transfer(&self, task: &Task) -> Result<()> {
-        let tracked = self.mode.tracked();
+        let mode = self.mode;
         let version = task.control_version();
-        self.with_transfer(task, move |live, transferring| {
-            if tracked && !live.route.may_start(version) {
+        self.with_transfer(task, move |live, snapshot| {
+            if mode.tracked() && !live.route.may_start(version) {
                 return Err(DriverError::Unauthorized);
             }
-            if !transferring {
+            if !snapshot.transferring {
                 live.native.start_transfer()?;
                 live.progress.notify();
             }
             live.restart.retire();
+            if !snapshot.needs_recheck {
+                live.reoffer(mode)?;
+            }
             Ok(())
         })
     }
@@ -63,7 +66,7 @@ impl<W: ManagedWrite> Libtorrent<W> {
     fn with_transfer(
         &self,
         task: &Task,
-        operation: impl FnOnce(&mut Live<W>, bool) -> Result<()> + Send + 'static,
+        operation: impl FnOnce(&mut Live<W>, &ito_lt_sys::TorrentLayout) -> Result<()> + Send + 'static,
     ) -> Result<()> {
         let (Creation::Bound(number, id), Some(SelectionStatus::Confirmed(key))) =
             (task.creation(), task.selection())
@@ -102,7 +105,7 @@ impl<W: ManagedWrite> Libtorrent<W> {
             {
                 return Err(DriverError::Pending);
             }
-            operation(live, snapshot.transferring)
+            operation(live, &snapshot)
         })?
     }
 }

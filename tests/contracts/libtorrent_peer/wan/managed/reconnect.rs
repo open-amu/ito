@@ -1,8 +1,10 @@
-//! A route replacement discards every queued address. Advertise a
-//! different seed only on the next tracker request from the same writer.
+//! A replacement grant may reuse a public endpoint. The station minimum
+//! still binds every writer, including one that has lost its only peer.
 
-use super::*;
+use super::{super::tls::Dns, *};
+use ito_domain::NetworkCapability::HttpsTracker;
 use ito_profile::NetworkConditions;
+use std::{io::ErrorKind, net::TcpListener};
 
 #[test]
 fn isolated_wan_a_managed_writer_reconnects_before_the_regular_tracker_interval() {
@@ -10,43 +12,71 @@ fn isolated_wan_a_managed_writer_reconnects_before_the_regular_tracker_interval(
         return;
     }
     let _slot = slots::Slot::acquire();
-    for change in [
-        Change::Pause,
-        Change::Switch,
-        Change::Limits,
-        Change::LongMinimum,
-    ] {
-        reconnect(change);
+    for change in [Change::Pause, Change::Switch, Change::Limits] {
+        reconnect(change, Candidate::Available);
+        reconnect(change, Candidate::Replace);
     }
+    reconnect(Change::Switch, Candidate::Gone);
     eprintln!("ITO_LINK managed_reconnect=passed");
 }
 
+pub(in crate::wan) fn private(port: u16) {
+    let _slot = slots::Slot::acquire();
+    for change in [Change::Pause, Change::Switch, Change::Limits] {
+        reconnect(change, Candidate::Private(port));
+    }
+}
+
+enum Candidate {
+    Available,
+    Gone,
+    Replace,
+    Private(u16),
+}
+
+#[derive(Clone, Copy)]
 enum Change {
     Pause,
     Switch,
     Limits,
-    LongMinimum,
 }
 
-fn reconnect(change: Change) {
+fn quiet(listener: &TcpListener) {
+    assert!(matches!(listener.accept(), Err(error) if error.kind() == ErrorKind::WouldBlock));
+}
+
+fn reconnect(change: Change, candidate: Candidate) {
     let db = ManagedDir::new().expect("database");
     let root = ManagedDir::new().expect("root");
-    let mut host = ManagedProfile::create(options(&db, &root)).expect("profile");
+    let mut host = ManagedProfile::create(options(&db, &root).resolver(Arc::new(Dns::default())))
+        .expect("profile");
     let app = client(&host);
     let tracker = Tracker::new();
-    let partial = Peer::partial();
-    let selected = select(&app, &tracker);
+    let (partial, listener) = Peer::reconnectable(matches!(candidate, Candidate::Private(_)));
+    let (selected, policy) = if let Candidate::Private(port) = candidate {
+        let endpoint = format!(
+            "https://tracker.invalid:{port}/announce?passkey=synthetic%2Fsealed&fixture={}",
+            partial.port()
+        );
+        let policy = NetworkSettings::new(
+            [OutboundTcp, HttpsTracker].into(),
+            NetworkLimits::new(16, 2_000_000, 1_000_000).expect("rates"),
+        )
+        .expect("private HTTPS");
+        (select_from(&app, &peer::private(), &endpoint), policy)
+    } else {
+        (select(&app, &tracker), network())
+    };
     ready(&app, selected);
     let task = selected.task;
     let before = app.task(task).expect("initial choice");
-    host.configure_network(network(), Default::default())
+    host.configure_network(policy, Default::default())
         .expect("first route");
-    let minimum = if matches!(change, Change::LongMinimum) {
-        1800
-    } else {
-        2
+    let announced = match candidate {
+        Candidate::Private(_) => None,
+        Candidate::Replace => Some(tracker.start_long(&partial, 2)),
+        Candidate::Available | Candidate::Gone => Some(tracker.start_long(&partial, 1800)),
     };
-    let original = tracker.start_long(&partial, minimum);
     let mut reader = app.open_reader(task, file()).expect("prefix");
     let mut bytes = vec![0; peer::payload().len()];
     assert_eq!(
@@ -54,8 +84,21 @@ fn reconnect(change: Change) {
         Ok(ReadStatus::Ready)
     );
     reader.close().expect("close prefix");
-    assert_eq!(partial.peer_id(), Some(original));
+    let original = partial.peer_id().expect("first handshake");
+    if let Some(announced) = announced {
+        assert_eq!(original, announced);
+    }
     assert!(!partial.disconnected());
+    quiet(&listener);
+    let reachable = matches!(candidate, Candidate::Available | Candidate::Private(_));
+    let retained = reachable.then_some(listener);
+    let withdrawn = || {
+        poll("withdrawn", || partial.disconnected().then_some(()));
+        tracker.quiet();
+        if let Some(queue) = &retained {
+            quiet(queue);
+        }
+    };
     let request = || app.request().expect("request");
     let current = match change {
         Change::Pause => {
@@ -68,49 +111,56 @@ fn reconnect(change: Change) {
                     .all_paused()
                     .then_some(())
             });
-            tracker.quiet();
+            withdrawn();
             let resume = request();
             accepted(|| app.resume(resume, task, paused.control_version))
         }
         Change::Switch => {
             host.configure_network(
-                network(),
+                policy,
                 NetworkConditions {
                     switching: true,
                     ..Default::default()
                 },
             )
             .expect("switch");
-            poll("withdrawn", || partial.disconnected().then_some(()));
-            tracker.quiet();
-            host.configure_network(network(), Default::default())
+            withdrawn();
+            host.configure_network(policy, Default::default())
                 .expect("return");
             selected
         }
-        Change::Limits | Change::LongMinimum => {
+        Change::Limits => {
             let limits = NetworkLimits::new(8, 2_000_000, 1_000_000).expect("lower limit");
-            let settings = NetworkSettings::new(network().capabilities(), limits).expect("limits");
+            let settings = NetworkSettings::new(policy.capabilities(), limits).expect("limits");
             host.configure_network(settings, Default::default())
                 .expect("change");
             selected
         }
     };
     poll("old peer detached", || partial.disconnected().then_some(()));
-    let port = partial.port();
     assert_eq!(partial.finish(), PARTIAL);
-    let old = Tracker::bind(port);
-    if matches!(change, Change::LongMinimum) {
-        poll("waiting for the station minimum", || {
-            (app.blocker(task) == Ok(Some(TaskBlocker::TrackerInterval))).then_some(())
-        });
-        assert_eq!(host.close(WAIT), Ok(ShutdownState::Clean));
-        tracker.quiet();
-        old.quiet();
-        return;
-    }
-    let seed = Peer::resume();
-    let next = tracker.update(&seed);
+    let (seed, next) = match candidate {
+        Candidate::Available => (Peer::resume_on(retained.expect("same endpoint")), original),
+        Candidate::Replace => {
+            let seed = Peer::resume();
+            let next = tracker.update(&seed);
+            (seed, next)
+        }
+        Candidate::Private(_) | Candidate::Gone => {
+            poll("waiting for the station minimum", || {
+                (app.blocker(task) == Ok(Some(TaskBlocker::TrackerInterval))).then_some(())
+            });
+            assert_eq!(host.close(WAIT), Ok(ShutdownState::Clean));
+            tracker.quiet();
+            if let Some(queue) = retained {
+                quiet(&queue);
+            }
+            return;
+        }
+    };
+    let started = Instant::now();
     poll("completion without playback or a remaining wait", || {
+        assert!(started.elapsed() < WAIT, "no completion after withdrawal");
         app.completion(task)
             .expect("observation")
             .filter(|value| value.all_verified() && app.blocker(task) == Ok(None))
@@ -127,5 +177,4 @@ fn reconnect(change: Change) {
     assert_eq!(host.close(WAIT), Ok(ShutdownState::Clean));
     assert_eq!(seed.finish_resume(), (bytes.len() - PARTIAL, 0));
     tracker.quiet();
-    old.quiet();
 }

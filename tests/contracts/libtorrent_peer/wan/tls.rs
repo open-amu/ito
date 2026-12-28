@@ -152,6 +152,9 @@ fn platform_trust_binds_the_sealed_announce_to_its_origin() {
         .expect("isolated origin")
         .parse()
         .expect("origin port");
+    if case == "private_reconnect" {
+        return managed::reconnect::private(port);
+    }
     if case
         .to_str()
         .is_some_and(|name| name.starts_with("managed"))

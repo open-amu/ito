@@ -1,6 +1,7 @@
 """One TLS connection may repeat its ClientHello, never change its tracker name."""
 
 from pathlib import Path
+import socket
 import ssl
 import unittest
 from unittest.mock import MagicMock, patch
@@ -9,6 +10,19 @@ import wan_tls
 
 
 class TrackerHandshakeTests(unittest.TestCase):
+    def test_a_private_reconnect_gets_one_candidate_and_a_long_minimum(self):
+        digest = bytes.fromhex("3f04505adca01d654febeae2a46dffc4cf1ab325")
+        wire = MagicMock()
+        wire.recv.return_value = (
+            b"GET /announce?passkey=synthetic%2Fsealed&fixture=12345&info_hash="
+            + b"".join(b"%%%02X" % byte for byte in digest)
+            + b"&peer_id=test&event=started HTTP/1.1\r\nHost: tracker.invalid:4443\r\n\r\n"
+        )
+        wan_tls.answer(wire, 4443, 4444, "private_reconnect")
+        body = wire.sendall.call_args.args[0].split(b"\r\n\r\n", 1)[1]
+        candidate = socket.inet_aton(wan_tls.ADDRESS) + (12345).to_bytes(2, "big")
+        self.assertEqual(body, b"d8:intervali1800e12:min intervali1800e5:peers6:" + candidate + b"e")
+
     def serve(self, names, *, protocol="TLSv1.3", refused=False):
         with (patch.object(ssl, "SSLContext") as context, patch.object(wan_tls, "answer") as answer):
             origin = MagicMock()

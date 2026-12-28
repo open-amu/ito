@@ -53,7 +53,7 @@ impl Wire<'_> {
         let mut buffer = [0u8; 68];
         assert!(self.take(&mut buffer)?, "missing handshake");
         assert_eq!(&buffer[..20], b"\x13BitTorrent protocol");
-        let expected = if matches!(role, Role::Site) {
+        let expected = if matches!(role, Role::Site(_)) {
             SITE_HASH
         } else {
             HASH
@@ -72,19 +72,19 @@ impl Wire<'_> {
             buffer[25] = 16;
         }
         buffer[48..].copy_from_slice(match role {
-            Role::Supply(_) | Role::Site | Role::Resume(_) => b"-ITEST0-abcdefghijkl",
+            Role::Supply(_) | Role::Site(_) | Role::Resume(_) => b"-ITEST0-abcdefghijkl",
             Role::Receive => b"-ITEST0-mnopqrstuvwx",
             Role::Introduce6(_) => b"-ITEST0-pex-only-001",
         });
         self.socket.write_all(&buffer)?;
         match role {
-            Role::Supply(count) => {
+            Role::Supply(count) | Role::Site(count) => {
                 let bits = u16::MAX << (COUNT - count);
                 let [first, last] = bits.to_be_bytes();
                 self.send(&[5, first, last])?;
                 self.send(&[1])
             }
-            Role::Site | Role::Resume(_) => {
+            Role::Resume(_) => {
                 self.send(&[5, 255, 255])?;
                 self.send(&[1])
             }
@@ -206,8 +206,7 @@ pub(super) fn run(
                     frames.push((7, index));
                 }
             }
-            (Role::Supply(count), 6) => wire.serve(&body, *count)?,
-            (Role::Site, 6) => wire.serve(&body, COUNT)?,
+            (Role::Supply(count) | Role::Site(count), 6) => wire.serve(&body, *count)?,
             (Role::Introduce6(port), 20) if body.get(1) == Some(&0) => {
                 wire.introduce6(&body[2..], *port)?;
             }

@@ -25,6 +25,7 @@ See [naming.md](../naming.md) for the rules. "Not" lists what must not be confus
 | 网络等待原因 | `NetworkHold` | Why a verified-closed session is blocked locally and when to sample again | Differs from a policy denial, missing proof or an unavailable driver |
 | 地址范围、地址规则 | `AddressScope`, `AddressRule` | Scope from one registry. Only IPv4-mapped addresses inherit IPv4 rules | A class is not a connection grant |
 | 对端来源 | `PeerOrigin` | The one counted origin chosen from a candidate's valid evidence | WebSeed and inbound handshakes are separate |
+| 公网候选对端 | `PublicCandidates`, `reoffer` | Up to 128 addresses and origins remembered by one verified public writer until its proxy changes or it retires | Separate from the native roster of one grant |
 | 对端地址族 | `PeerFamilies` | Endpoint families usable by this transfer, sharing one candidate budget | The tracker's own family does not decide the peers' |
 | 公网准入 | public network access | Allow public BT transfer per platform, build and policy | Does not open remote management |
 | 原生会话全关回读 | `network::closed_settings`, `network::verify_closed`, `network::verify_idle` | Verify real connections, listeners and settings before opening | A switch alone does not prove that nothing is in use |
