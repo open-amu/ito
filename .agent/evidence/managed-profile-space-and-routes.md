@@ -64,6 +64,10 @@ supplied 192 KiB and the receiver checked all 256 KiB with no duplicate
 blocks. The minimum interval prevented both reconnection and a new request
 in the fourth case. All four profiles closed cleanly.
 
+On macOS arm64 at `1b7e666`, single runs against a public swarm received no
+new byte within 25 seconds of a resume, a connection change or lower limits.
+The trackers still imposed 789 to 966 seconds. This led to an [approved change](../decisions/tracker-renewal.md).
+
 ## Recheck and host API
 
 On macOS arm64, alternate release builds in two ABBA rounds. Reopen

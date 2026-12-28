@@ -25,8 +25,14 @@ at 2,048 slots and refuses new work if none can be evicted.
 **Why.** Withdrawal clears the native roster. A pause, changed conditions or
 even a limit change can leave a live writer waiting hours for another candidate.
 
-**Rejected.** Keeping candidate addresses extends their lifetime across withdrawal.
-Resetting the slot loses completion history and permits rapid repeated requests.
+**Approved on 2026-12-28, not in the code yet.** Keep at most 128 candidates of a
+public torrent in memory across withdrawal. Check each again under the next grant,
+then dial it without contacting the site. Discard them for private torrents and when
+proxy use changes, since dialing the same peers from both exits links them. Never store
+an address. The schedule above stays. This reverses an earlier rejection: [public runs](../evidence/managed-profile-space-and-routes.md#tracker-renewal)
+left 13 to 16 minutes to wait although peers were known.
+
+**Rejected.** Resetting the slot loses completion history and permits rapid repeats.
 
 **Open again when** a driver can keep a verified roster across a limit change.
 Keep [controlled-clock](../../tests/contracts/selection/discovery/reopen.rs) and

@@ -72,6 +72,7 @@
 
 - [路线图](plans/roadmap.md)
 - [受管配置](plans/managed-profile.md)：[分层、接口和命名](plans/managed-profile/design.md)、[推动与关闭](plans/managed-profile/driving.md)、[保存元信息](plans/managed-profile/metainfo.md)、[编号与退出证明](plans/managed-profile/identity-and-exit.md)
+- [任务状态](plans/task-status.md)
 - [Windows 移植](plans/windows-port.md)：[打开、加锁与权限](plans/windows-port/files-and-locks.md)、[身份、落盘与数据库](plans/windows-port/identity-and-durability.md)、[原生构建与网络](plans/windows-port/native-and-network.md)、[测试与真机验收](plans/windows-port/tests-and-acceptance.md)
 - [磁盘支持](plans/volume-support.md)：[三个等级的规定](plans/volume-support/levels.md)
 - [各平台待验收项目](plans/mobile-and-desktop-checks.md)
