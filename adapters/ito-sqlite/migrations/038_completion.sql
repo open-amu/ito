@@ -9,8 +9,10 @@ ALTER TABLE events ADD COLUMN completion TEXT
     CHECK(completion IN ('incomplete','wanted_only','all_verified'))
     CHECK(completion IS NULL OR selection_version IS NOT NULL);
 
--- An inherited record has no version on the replacement writer. An
--- explicit choice there may reuse version one and must drop the record.
+-- The meter can outlive the selection. Only the source's confirmed
+-- choice and latest serial can supply an inherited result. Each handoff
+-- checks its own default members, so any explicit choice in a later
+-- generation breaks inheritance even if it reused version one.
 CREATE VIEW invalid_completions AS
 SELECT t.task_id FROM tasks t LEFT JOIN executions x ON x.task_id=t.task_id AND x.active=1
  LEFT JOIN restarts r ON r.execution_id=x.execution_id
@@ -18,12 +20,27 @@ SELECT t.task_id FROM tasks t LEFT JOIN executions x ON x.task_id=t.task_id AND 
  LEFT JOIN checkpoints c ON c.execution_id=CASE WHEN t.checkpoint_serial IS NOT NULL
     THEN x.execution_id ELSE coalesce(r.checkpoint_execution,p.meter_execution) END
     AND c.serial=coalesce(t.checkpoint_serial,r.serial,p.meter_serial)
+ LEFT JOIN executions source ON source.execution_id=c.execution_id
+ LEFT JOIN selection_heads original ON original.execution_id=c.execution_id
  WHERE t.completion IS NOT NULL AND (
     c.serial IS NULL OR
     (t.checkpoint_serial IS NOT NULL AND t.completion_version IS NOT c.selection_version) OR
     (t.checkpoint_serial IS NULL AND (coalesce(r.manifest_id,p.manifest_id) IS NULL
-       OR EXISTS (SELECT 1 FROM selections s WHERE s.execution_id=x.execution_id
-                  AND s.operation_id IS NOT NULL))));
+       OR source.task_id IS NOT t.task_id OR source.generation>=x.generation
+       OR original.pending_version IS NOT NULL OR original.confirmed_version IS NOT c.selection_version
+       OR EXISTS (SELECT 1 FROM checkpoints newer
+                   WHERE newer.execution_id=c.execution_id AND newer.serial>c.serial)
+       OR EXISTS (
+           SELECT 1 FROM executions step
+             LEFT JOIN selection_heads h ON h.execution_id=step.execution_id
+             LEFT JOIN retirements edge ON edge.origin=step.execution_id
+            WHERE step.task_id=t.task_id AND step.generation>source.generation AND (
+               EXISTS (SELECT 1 FROM selections s WHERE s.execution_id=step.execution_id
+                        AND s.operation_id IS NOT NULL)
+               OR EXISTS (SELECT 1 FROM create_exits e WHERE e.execution_id=step.execution_id
+                           AND e.purpose='restart')
+               OR (edge.execution_id IS NOT NULL AND
+                   (h.confirmed_version IS NULL OR h.pending_version IS NOT NULL)))))));
 
 CREATE TRIGGER guard_completion AFTER UPDATE OF checkpoint_serial,completion,completion_version ON tasks
 WHEN NEW.completion IS NOT NULL AND EXISTS (SELECT 1 FROM invalid_completions WHERE task_id=NEW.task_id)

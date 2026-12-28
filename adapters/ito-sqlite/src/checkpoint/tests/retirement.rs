@@ -1,6 +1,8 @@
 //! Check the transaction below the independent closure proof. Neither
 //! creating a session nor reconstructing one may manufacture a readback.
 
+mod completion;
+
 use super::*;
 use crate::{checkpoint, selection};
 use ito_domain::{Attempt, CreateAttempt, Creation, SelectionStatus};
