@@ -87,7 +87,7 @@ fn run(
         &shared.scheduler,
         &shared.clock,
     );
-    let mut owner = SessionWorker {
+    let owner = SessionWorker {
         shared,
         driver,
         root,

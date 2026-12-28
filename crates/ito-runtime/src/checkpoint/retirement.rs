@@ -43,8 +43,9 @@ impl<'a, S: RetirementStore, R: DriverResolver + ?Sized> Retirements<'a, S, R> {
         }
     }
 
-    /// Pause the original writer, seal its confirmed selection if present,
-    /// close its handles and transfer its claims to an unsent execution.
+    /// Pause and flush the original writer. Seal a confirmed selection
+    /// outside recheck. Discard a partial scan. Close the handles and
+    /// transfer the claims to an unsent execution for a full recheck.
     /// Busy preserves all completed steps. Reread on a conflict or unknown
     /// commit. A removed task requires the ordinary stop and release path.
     pub fn retire<F: FileRoot>(
@@ -85,7 +86,7 @@ impl<'a, S: RetirementStore, R: DriverResolver + ?Sized> Retirements<'a, S, R> {
         if closing.binding() != binding {
             return Err(StoreFailure::Busy.into());
         }
-        if closing.snapshot(worker.store, history)? != task {
+        if closing.retirement_snapshot(worker.store, history)? != task {
             return Err(StoreFailure::StalePlan.into());
         }
         {
@@ -94,16 +95,22 @@ impl<'a, S: RetirementStore, R: DriverResolver + ?Sized> Retirements<'a, S, R> {
                 return Err(StoreFailure::Busy.into());
             }
         }
-        closing.flush(worker.store, history, |binding| {
-            worker.final_capture_in(turn.permit(), binding)
-        })?;
+        if task.rechecking() {
+            closing.flush_recheck(&task, |binding| {
+                worker.flush_recheck(turn.permit(), &task, binding)
+            })?;
+        } else {
+            closing.flush(worker.store, history, |binding| {
+                worker.final_capture_in(turn.permit(), binding)
+            })?;
+        }
         let stopped = {
             let _call = turn.permit().driver_turn(execution.session.instance)?;
             closing.close(worker.drivers, history)?.1
         };
         // The final seal may have advanced the revision. Bind the proof
         // to that exact snapshot and reserve a fresh execution number.
-        let sealed = closing.snapshot(worker.store, history)?;
+        let sealed = closing.retirement_snapshot(worker.store, history)?;
         let (next, commit) = if task == sealed {
             proposal
         } else {

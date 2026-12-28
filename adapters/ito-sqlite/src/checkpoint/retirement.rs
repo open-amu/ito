@@ -17,7 +17,6 @@ fn closed(db: &Connection, history: History, task: &Task, proof: &StoppedWriter)
     if proof.history != history
         || binding.attempt.execution != task.execution()
         || task.creation() != Creation::Bound(binding.attempt.number, binding.id)
-        || task.rechecking()
         || control::pending(db, history, binding)?.is_some()
     {
         return Err(StoreError::StalePlan);
@@ -25,7 +24,12 @@ fn closed(db: &Connection, history: History, task: &Task, proof: &StoppedWriter)
     scope::active(db, binding)?;
     match (task.selection(), task.checkpoint_serial()) {
         (None, None) => Ok(()),
-        (Some(SelectionStatus::Confirmed(_)), Some(serial)) => {
+        (Some(SelectionStatus::Confirmed(_)), None)
+            if task.rechecking() && task.writers().binding_paused(binding) == Some(true) =>
+        {
+            Ok(())
+        }
+        (Some(SelectionStatus::Confirmed(_)), Some(serial)) if !task.rechecking() => {
             verify_shutdown(db, history, task, binding, serial)
         }
         _ => Err(StoreError::StalePlan),

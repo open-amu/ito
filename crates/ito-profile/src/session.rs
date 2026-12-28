@@ -45,7 +45,7 @@ pub(crate) struct SessionWorker<'a> {
 }
 
 impl<'a> SessionWorker<'a> {
-    fn drive(&mut self) -> Result<(), ProfileError> {
+    fn drive(mut self) -> Result<(), ProfileError> {
         let shared = self.shared;
         let mut schedule = DriveSchedule::default();
         let mut previous = None;
@@ -77,20 +77,16 @@ impl<'a> SessionWorker<'a> {
                 return Ok(());
             }
             let work = self.work(&task, binding, pending)?;
-            if let Some(binding) = binding {
-                if closing && task.rechecking() {
-                    return Err(WorkerError::CheckpointRecheckRequired(binding).into());
+            if binding.is_some()
+                && (closing || self.yield_slot(&task))
+                && self.can_retire(&task, &work)
+                && let Ok(_guard) = shared.exclusive(self.task_id)
+            {
+                // A reader could have entered before the edit reservation.
+                if (!closing && !self.yield_slot(&task)) || shared.task(self.task_id)? != task {
+                    continue;
                 }
-                if (closing || self.yield_slot(&task))
-                    && self.can_retire(&task, &work)
-                    && let Ok(_guard) = shared.exclusive(self.task_id)
-                {
-                    // A reader could have entered before the edit reservation.
-                    if (!closing && !self.yield_slot(&task)) || shared.task(self.task_id)? != task {
-                        continue;
-                    }
-                    return self.retire(&task);
-                }
+                return self.retire(&task);
             }
             shared
                 .reports
@@ -151,7 +147,6 @@ impl<'a> SessionWorker<'a> {
     fn can_retire(&self, task: &Task, work: &[DriveAction]) -> bool {
         if task.desired() == Desired::Removed
             || task.is_frozen()
-            || task.rechecking()
             || matches!(
                 task.selection(),
                 Some(ito_domain::SelectionStatus::Pending(_))
@@ -164,13 +159,16 @@ impl<'a> SessionWorker<'a> {
         true
     }
 
-    fn retire(&mut self, task: &Task) -> Result<(), ProfileError> {
+    fn retire(mut self, task: &Task) -> Result<(), ProfileError> {
         let shared = self.shared;
         registration::drain(shared, self.task_id)?;
         self.waiter = None;
         let history = shared.store.history();
         let next =
             ito_runtime::registration_session(history, task, Some(self.driver.session().epoch))?;
+        // Return the interrupted scan's picker reservation before the
+        // final flush needs its own bounded working set.
+        drop(self.checkpoints);
         let mut worker = Retirements::new(
             &*shared.store,
             history,

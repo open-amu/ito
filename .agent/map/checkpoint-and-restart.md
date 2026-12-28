@@ -16,6 +16,9 @@
 `retire` shares the [shutdown fence](../../crates/ito-runtime/src/shutdown/closing.rs).
 Keep the worker across Busy retries. An accepted pause or resume during the drain
 travels with the replacement. Serialize selection and removal with closure.
+An interrupted recheck still drains and flushes the paused picker. Discard
+the partial sample. Only retirement can do this, since its successor must
+scan the entire selection. Direct managed shutdown still requires a seal.
 Both entry points hold an exclusive file lease through the
 [transaction](../../adapters/ito-sqlite/src/checkpoint/retirement.rs).
 

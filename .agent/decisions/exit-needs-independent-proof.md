@@ -58,3 +58,8 @@ either an orderly close or the three conditions above. Under the drain lease a s
 moves the whole claim to an unsent successor. This frees a session without freeing any file.
 Dispatch still requires its own grant, readback and a scan of the entire inherited choice.
 A removed task follows the stop and release path instead.
+
+**Interrupted scan.** Only the original live driver can close in place. Pause, audit and flush its
+selected files even if the scan cannot finish. A partial bitmap would omit unchecked pieces and
+cannot serve as a seal. Transfer the claim without that bitmap and require a full scan next time.
+Requiring process death instead would strand a normal quit on hosts without an exit survey.

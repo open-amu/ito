@@ -1,50 +1,17 @@
 //! Closure can be retried after a lost response. Never lose a successful
 //! fence or treat an independent lock failure as a reason to write again.
 
+mod stamp;
+pub(super) use stamp::Stamp;
+
 use crate::{WorkerError, routing::resolve};
-use ito_domain::{
-    Binding, CheckpointSerial, ControlVersion, Creation, Desired, Revision, SelectionStatus, Task,
-};
+use ito_domain::{Binding, Creation, Desired, SelectionStatus, Task};
 use ito_ports::{
     checkpoint::{Checkpoint, CheckpointStore},
     session::DriverResolver,
     shutdown::{ShutdownDriver, StoppedWriter},
     store::{Claim, History, StoreFailure},
 };
-
-#[derive(Clone, Copy)]
-pub(crate) struct Stamp {
-    pub(super) revision: Revision,
-    pub(super) serial: Option<CheckpointSerial>,
-    control_version: ControlVersion,
-}
-
-impl Stamp {
-    fn from_task(task: &Task) -> Self {
-        Self {
-            revision: task.revision(),
-            serial: task.checkpoint_serial(),
-            control_version: task.control_version(),
-        }
-    }
-
-    // A user pause or resume can arrive while a closed writer waits for
-    // readers to leave. Carry the new intent without replaying a command.
-    // Any intervening observation or checkpoint invalidates the evidence.
-    fn check(&self, task: &Task) -> Result<(), StoreFailure> {
-        let intents = task
-            .control_version()
-            .get()
-            .checked_sub(self.control_version.get())
-            .ok_or(StoreFailure::StalePlan)?;
-        if self.serial != task.checkpoint_serial()
-            || self.revision.get().checked_add(intents) != Some(task.revision().get())
-        {
-            return Err(StoreFailure::StalePlan);
-        }
-        Ok(())
-    }
-}
 
 enum Halt {
     Live,
@@ -75,6 +42,23 @@ impl Closing {
         store: &impl CheckpointStore,
         history: History,
     ) -> Result<Task, WorkerError> {
+        self.inspect(store, history, false)
+    }
+
+    pub(crate) fn retirement_snapshot(
+        &self,
+        store: &impl CheckpointStore,
+        history: History,
+    ) -> Result<Task, WorkerError> {
+        self.inspect(store, history, true)
+    }
+
+    fn inspect(
+        &self,
+        store: &impl CheckpointStore,
+        history: History,
+        retiring: bool,
+    ) -> Result<Task, WorkerError> {
         let view = store.control_snapshot(history, self.binding)?;
         if view.recovery_required {
             return Err(WorkerError::RecoveryRequired);
@@ -89,7 +73,7 @@ impl Closing {
         {
             return Err(StoreFailure::StalePlan.into());
         }
-        if task.rechecking() {
+        if !retiring && task.rechecking() {
             return Err(WorkerError::CheckpointRecheckRequired(self.binding));
         }
         if view.pending.is_some()
@@ -125,6 +109,23 @@ impl Closing {
             self.halt = Halt::Paused;
         }
         Ok(true)
+    }
+
+    // Only retirement transfers the claim to a fresh full scan. The
+    // physical pause and flush still fence the old writer before close.
+    pub(crate) fn flush_recheck(
+        &mut self,
+        task: &Task,
+        flush: impl FnOnce(Binding) -> Result<(), WorkerError>,
+    ) -> Result<(), WorkerError> {
+        if !task.rechecking() || task.checkpoint_serial().is_some() {
+            return Err(StoreFailure::StalePlan.into());
+        }
+        if matches!(self.halt, Halt::Paused) {
+            flush(self.binding)?;
+            self.halt = Halt::Flushed(Stamp::from_task(task));
+        }
+        Ok(())
     }
 
     pub(crate) fn flush(

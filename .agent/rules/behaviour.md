@@ -66,6 +66,8 @@ promise is kept is described in the [map](../map/overview.md), why it was chosen
 - Retirement requires a verified close or independent exit, plus exclusive custody. Transfer the full
   claim to an unsent execution. Preserve the user's latest effective choice, verify its priorities again
   and recheck all selected pieces. Retirement never releases files or grants a create.
+  During a recheck, a managed profile can retire its own paused writer after flushing and verifying
+  closure. Discard the partial scan. Never save it as a checkpoint or require a separate process exit.
 - A checkpoint suggests what to hash. Only pieces that the new session verified count as present. With the same
   driver format, every saved piece inside the selection is hashed again. With another format the saved bitmap is
   ignored and every piece of the selection is hashed.

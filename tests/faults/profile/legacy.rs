@@ -4,6 +4,8 @@
 #[cfg(unix)]
 #[path = "legacy/close.rs"]
 mod close;
+#[path = "legacy/recheck.rs"]
+mod recheck;
 #[path = "legacy/rejected.rs"]
 mod rejected;
 
@@ -193,6 +195,21 @@ fn supply(db: &Database, root: &Path, blocked: Task, info: &Metainfo) {
     assert!(scanned.confirmed_selection().is_some());
     let binding = scanned.writers().bindings().next().expect("new writer");
     assert_eq!(scanned.writers().binding_paused(binding), Some(true));
+    // No independent exit proof is available on a same-process reopen.
+    // This writer cannot finish its recheck, even with unlimited time.
+    assert_eq!(
+        profile.close(Duration::from_secs(20)),
+        Ok(ShutdownState::Clean)
+    );
+    let mut profile = reopen(&db.path(), root);
+    let client = super::client(&profile);
+    eventually(|| client.blocker(task) == Ok(Some(TaskBlocker::MetainfoUnconfirmed)));
+    let again = client.task(task).expect("untrusted replacement");
+    assert_ne!(again.execution(), scanned.execution());
+    assert_eq!(again.control_version(), scanned.control_version());
+    assert_eq!(again.confirmed_selection(), scanned.confirmed_selection());
+    assert!(again.rechecking());
+    assert_eq!(again.checkpoint_serial(), None);
     client
         .remove(request(&client), task, scanned.control_version())
         .expect("remove without trusting the pieces");

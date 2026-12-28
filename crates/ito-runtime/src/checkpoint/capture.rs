@@ -60,6 +60,21 @@ impl<S: CheckpointStore, R: DriverResolver<Driver: CheckpointDriver> + ?Sized>
         self.flush(binding, Fence::Shutdown)
     }
 
+    // Audit and flush the paused group without publishing any candidate
+    // or counter from an interrupted or unconfirmed scan.
+    pub(super) fn flush_recheck(
+        &self,
+        permit: &mut Permit,
+        task: &Task,
+        binding: Binding,
+    ) -> Result<(), WorkerError> {
+        let choice = self.load_selection(permit, task, binding, true)?;
+        let session = task.execution().session;
+        let _turn = permit.driver_turn(session.instance)?;
+        resolve(self.drivers, session)?.capture(self.history, binding, &choice, true)?;
+        Ok(())
+    }
+
     // Single-writer retirement already holds this binding through closure.
     pub(super) fn final_capture_in(
         &self,
