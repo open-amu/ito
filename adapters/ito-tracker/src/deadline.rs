@@ -32,9 +32,10 @@ impl<'a> Deadline<'a> {
         // A short caller deadline may also be the TCP timeout. Preserve
         // the failing phase in that case, but let withdrawal win either way.
         match (self.remaining(), reply) {
-            (Err(TrackerError::Timeout), Err(TrackerError::ConnectTimeout)) => {
-                Err(TrackerError::ConnectTimeout)
-            }
+            (
+                Err(TrackerError::Timeout),
+                Err(error @ (TrackerError::ConnectTimeout | TrackerError::RouteUnavailable)),
+            ) => Err(error),
             (Err(error), _) => Err(error),
             (Ok(_), reply) => reply,
         }
@@ -62,6 +63,9 @@ pub(super) fn retryable(error: &io::Error) -> bool {
 pub(super) fn failure(error: io::Error) -> TrackerError {
     match error.kind() {
         io::ErrorKind::TimedOut | io::ErrorKind::WouldBlock => TrackerError::Timeout,
+        io::ErrorKind::NetworkDown
+        | io::ErrorKind::NetworkUnreachable
+        | io::ErrorKind::AddrNotAvailable => TrackerError::RouteUnavailable,
         io::ErrorKind::UnexpectedEof => TrackerError::Malformed,
         _ => TrackerError::Unavailable,
     }

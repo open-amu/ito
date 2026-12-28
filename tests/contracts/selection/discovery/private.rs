@@ -111,3 +111,56 @@ fn a_private_writer_stays_on_the_healthy_site_through_deferral_and_cancellation(
     assert_eq!(t.driver.peers.get(), 1);
     assert!(!t.driver.inhibited.get());
 }
+
+#[test]
+fn a_short_outage_does_not_authorize_a_private_switch_but_repeat_timeouts_do() {
+    let t = Trial::new();
+    let policy = setup_with(
+        &t,
+        SourcePrivacy::Private,
+        [OutboundTcp, HttpsTracker].into(),
+    );
+    let worker = t.host.network().with_drivers(&t.driver);
+    let mut time = 0;
+    let mut send = |cause| {
+        time += 7200;
+        let client = Site(|_| match cause {
+            Some(error) => Err(error),
+            None => Ok(reply()),
+        });
+        worker.announce(&policy, site(&t, 1), &client, &Clock(time), false)
+    };
+    for cause in [
+        Some(TrackerError::ConnectTimeout),
+        None,
+        Some(TrackerError::Timeout),
+        Some(TrackerError::Busy),
+        Some(TrackerError::RouteUnavailable),
+        Some(TrackerError::TrustUnavailable),
+        Some(TrackerError::ConnectTimeout),
+    ] {
+        let result = send(cause);
+        match cause {
+            Some(TrackerError::Timeout | TrackerError::ConnectTimeout) => {
+                assert_eq!(
+                    result,
+                    Err(WorkerError::Tracker(TrackerError::RouteUnavailable))
+                );
+            }
+            Some(error) => assert_eq!(result, Err(WorkerError::Tracker(error))),
+            None => assert!(matches!(result, Ok(AnnounceProgress::Sent { .. }))),
+        }
+        assert_eq!(t.driver.failed_site.take(), None, "{cause:?}");
+    }
+    assert_eq!(
+        send(Some(TrackerError::Timeout)),
+        Err(WorkerError::Tracker(TrackerError::Timeout))
+    );
+    assert_eq!(t.driver.failed_site.take(), Some(site(&t, 1).slot));
+    assert_eq!(
+        send(Some(TrackerError::Rejected)),
+        Err(WorkerError::Tracker(TrackerError::Rejected))
+    );
+    assert_eq!(t.driver.failed_site.take(), Some(site(&t, 1).slot));
+    assert_eq!(t.driver.peers.get(), 1);
+}

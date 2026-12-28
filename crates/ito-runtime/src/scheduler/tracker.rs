@@ -6,7 +6,7 @@ use crate::{TrackerSlot, WorkerError};
 use ito_domain::Binding;
 use ito_ports::{
     clock::MonotonicClock,
-    network::{TrackerError, TrackerEvent},
+    network::{NetworkSequence, TrackerError, TrackerEvent},
     store::StoreFailure,
 };
 use std::{sync::PoisonError, time::Duration};
@@ -21,6 +21,7 @@ struct Key(Binding, TrackerSlot);
 struct State {
     next: Duration,
     failures: u8,
+    timeout: Option<NetworkSequence>,
     // Remember whether an announced incomplete download still owes completion.
     incomplete: Option<bool>,
 }
@@ -47,6 +48,7 @@ pub(crate) struct Attempt<'a> {
 enum Outcome {
     Skipped,
     Failed,
+    TimedOut(NetworkSequence),
     Sent(TrackerEvent, u32),
 }
 
@@ -116,6 +118,12 @@ impl Attempt<'_> {
         self.result = Outcome::Skipped;
     }
 
+    // A single timeout cannot distinguish a brief outage from a silent site.
+    pub(crate) fn repeat_timeout(&mut self, route: NetworkSequence) -> bool {
+        self.result = Outcome::TimedOut(route);
+        self.previous.timeout == Some(route)
+    }
+
     pub(crate) fn event(&mut self, left: u64, stop: bool, key: u32) -> TrackerEvent {
         self.jitter = key;
         match self.previous.incomplete {
@@ -130,9 +138,7 @@ impl Attempt<'_> {
         if event == TrackerEvent::Started {
             self.previous.incomplete = Some(left != 0);
         }
-        // A slot cannot expire before its next request. Cap retention here
-        // so an excessive interval neither pins a slot indefinitely nor
-        // puts a successful announce on the short failure schedule.
+        // Bound slot retention without putting a success on the failure schedule.
         let seconds = interval.clamp(30, 86_400);
         self.result = Outcome::Sent(event, seconds);
         Duration::from_secs(seconds.into())
@@ -168,12 +174,17 @@ impl Drop for Attempt<'_> {
             }
             Outcome::Sent(event, seconds) => {
                 state.failures = 0;
+                state.timeout = None;
                 if event == TrackerEvent::Completed {
                     state.incomplete = Some(false);
                 }
                 seconds
             }
-            Outcome::Failed => {
+            Outcome::Failed | Outcome::TimedOut(_) => {
+                state.timeout = match self.result {
+                    Outcome::TimedOut(route) => Some(route),
+                    _ => None,
+                };
                 state.failures = (state.failures + 1).min(MAX_FAILURES);
                 let base = if state.failures == MAX_FAILURES {
                     900

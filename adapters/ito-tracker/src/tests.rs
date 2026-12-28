@@ -275,3 +275,48 @@ fn an_ipv6_hint_cannot_widen_an_ipv4_only_proxy_or_udp_tracker() {
         );
     }
 }
+
+#[cfg(not(target_os = "android"))]
+#[test]
+fn a_missing_private_dns_answer_is_not_evidence_against_the_site() {
+    let mut request = sample(TrackerProtocol::Https);
+    request.privacy = ito_domain::SourcePrivacy::Private;
+    let client = Client::new(MAX_TIMEOUT)
+        .expect("client")
+        .with_platform_tls()
+        .expect("TLS")
+        .with_resolver(Arc::new(Answers(Vec::new())));
+    let result = client.announce("https://tracker.invalid/", &request, &|| true);
+    assert_eq!(result.err(), Some(TrackerError::RouteUnavailable));
+}
+
+#[cfg(not(target_os = "android"))]
+#[test]
+fn a_stopped_local_proxy_is_not_evidence_against_the_private_site() {
+    let local = std::net::TcpListener::bind((Ipv4Addr::LOCALHOST, 0)).expect("reserve port");
+    let proxy = ProxyEndpoint::new(local.local_addr().expect("address").port()).expect("proxy");
+    let mut request = sample(TrackerProtocol::Https);
+    request.privacy = ito_domain::SourcePrivacy::Private;
+    request.proxy = Some(proxy);
+    let client = Client::new(Duration::from_secs(3))
+        .expect("client")
+        .with_platform_tls()
+        .expect("TLS")
+        .with_proxy(proxy);
+    drop(local);
+    let result = client.announce("https://11.0.0.1/", &request, &|| true);
+    assert_eq!(result.err(), Some(TrackerError::RouteUnavailable));
+}
+
+#[test]
+fn a_network_outage_is_not_evidence_against_the_private_site() {
+    for kind in [
+        std::io::ErrorKind::NetworkDown,
+        std::io::ErrorKind::NetworkUnreachable,
+    ] {
+        assert_eq!(
+            deadline::failure(kind.into()),
+            TrackerError::RouteUnavailable
+        );
+    }
+}

@@ -42,6 +42,12 @@ impl TrackerDriver for Driver {
         Ok(())
     }
 
+    fn private_tracker_failed(&self, action: &NetworkAction, slot: TrackerSlot) {
+        assert_eq!(action.context.privacy, SourcePrivacy::Private);
+        assert_eq!(self.private_tracker.get(), Some(slot));
+        self.failed_site.set(Some(slot));
+    }
+
     fn tracker_identity(
         &self,
         action: &NetworkAction,

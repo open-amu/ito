@@ -103,6 +103,9 @@ fn tcp_timeouts_remain_distinct_from_response_timeouts_even_at_the_deadline() {
         TrackerError::Unavailable
     );
     let failed = Err::<(), _>(TrackerError::ConnectTimeout);
+    let unavailable = Err::<(), _>(TrackerError::RouteUnavailable);
+    assert_eq!(expired.finish(unavailable), unavailable);
+    assert_eq!(revoked.finish(unavailable), Err(TrackerError::Cancelled));
     assert_eq!(expired.finish(failed), failed);
     assert_eq!(expired.finish(Ok(())), Err(TrackerError::Timeout));
     assert_eq!(revoked.finish(failed), Err(TrackerError::Cancelled));

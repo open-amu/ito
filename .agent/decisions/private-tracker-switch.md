@@ -11,6 +11,13 @@ session, a redirect or an oversized reply can make this particular site unusable
 keeps every check and never follows a redirect. A local refusal, busy worker, locked key,
 cancellation or stale grant cannot establish site failure.
 
+**Ambiguous failures.** A missing trust verifier, unavailable DNS cache, failed proxy
+setup or known local network outage leaves the site pinned. An isolated timeout may
+also be local. Retry on the same slot after backoff. A second consecutive timeout for
+the same writer, slot and network sequence permits a switch. A successful announce or
+a different failure clears that observation. A prolonged silent outage can still look
+like a dead site. Waiting indefinitely would also strand an unreachable private site.
+
 **Rejected.** Round-robin scheduling contacts healthy sites unnecessarily. Keeping the slot
 only in a worker or a bounded schedule loses the restriction on eviction. Discarding new
 offers leaves old connections and queued candidates alive.

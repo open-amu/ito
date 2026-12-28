@@ -32,12 +32,18 @@ pub(super) fn announce(
     let hop = request.proxy.map_or(address, |endpoint| endpoint.address());
     #[cfg(windows)]
     let _winsock = connect::Winsock::start()?;
-    let socket = connect::open(hop, deadline)?;
-    let actual = socket.peer_addr().map_err(failure)?;
+    let first_hop = |error| match request.proxy {
+        Some(_) => crate::route_error(request, error),
+        None => error,
+    };
+    let socket = connect::open(hop, deadline).map_err(first_hop)?;
+    let actual = socket.peer_addr().map_err(failure).map_err(first_hop)?;
     let mut wire = Channel { socket, deadline };
     match request.proxy {
         None => verify_peer(address, actual)?,
-        Some(endpoint) => proxy::connect(&mut wire, actual, endpoint, address)?,
+        Some(endpoint) => {
+            proxy::connect(&mut wire, actual, endpoint, address).map_err(first_hop)?
+        }
     }
     deadline.remaining()?;
     let site = |error| crate::site_error(request, error);

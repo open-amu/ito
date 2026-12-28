@@ -66,6 +66,7 @@ impl AnnounceStatus {
                 TrackerError::TrustUnavailable => Response::TrustUnavailable,
                 TrackerError::Busy | TrackerError::Cancelled | TrackerError::Forbidden => return,
                 TrackerError::Invalid
+                | TrackerError::RouteUnavailable
                 | TrackerError::Unavailable
                 | TrackerError::ConnectTimeout
                 | TrackerError::Timeout

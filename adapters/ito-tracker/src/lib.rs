@@ -136,7 +136,10 @@ impl Client {
         };
         let address = origin
             .resolve(self.resolver.as_deref())
-            .map_err(|error| site_error(request, error))?;
+            .map_err(|error| match error {
+                TrackerError::Forbidden => site_error(request, error),
+                _ => route_error(request, error),
+            })?;
         deadline.remaining()?;
         let reply = match request.protocol {
             TrackerProtocol::Http | TrackerProtocol::Https => {
@@ -146,6 +149,14 @@ impl Client {
         };
         deadline.finish(reply)
     }
+}
+
+// DNS cache and proxy setup failures precede contact with the site.
+fn route_error(request: &Announce, error: TrackerError) -> TrackerError {
+    if request.privacy == ito_domain::SourcePrivacy::Private && error != TrackerError::Cancelled {
+        return TrackerError::RouteUnavailable;
+    }
+    error
 }
 
 // Only an unusable authenticated endpoint or its reply counts here.

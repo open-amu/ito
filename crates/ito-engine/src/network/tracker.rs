@@ -7,7 +7,8 @@ use ito_ports::network::{
     NetworkAction, NetworkSessionSnapshot, PeerFamilies, TrackerError, TrackerProtocol,
 };
 
-/// Only a definite transport failure allows a second private tracker.
+/// Only a site failure allows a second private tracker. The scheduler
+/// first excludes an isolated timeout on the current route.
 /// Local contention, missing authorization and cancellation leave it pinned.
 pub fn tracker_failed(error: TrackerError) -> bool {
     match error {
@@ -18,6 +19,7 @@ pub fn tracker_failed(error: TrackerError) -> bool {
         | TrackerError::Rejected => true,
         TrackerError::Forbidden
         | TrackerError::KeyUnavailable
+        | TrackerError::RouteUnavailable
         | TrackerError::TrustUnavailable
         | TrackerError::Busy
         | TrackerError::Invalid

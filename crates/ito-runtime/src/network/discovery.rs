@@ -135,7 +135,7 @@ impl<S: NetworkSessionStore + MetadataStore, R: DriverResolver<Driver: TrackerDr
             });
         let mut reply = match reply {
             Ok(reply) => reply,
-            Err(error) => {
+            Err(mut error) => {
                 // The driver and scheduler can report similar errors. Only
                 // the authorized transport can establish a tracker failure.
                 if private
@@ -147,7 +147,13 @@ impl<S: NetworkSessionStore + MetadataStore, R: DriverResolver<Driver: TrackerDr
                         if client.is_cancelled() {
                             return Err(TrackerError::Cancelled);
                         }
-                        driver.private_tracker_failed(&grant.action, target.slot);
+                        if matches!(error, TrackerError::Timeout | TrackerError::ConnectTimeout)
+                            && !attempt.repeat_timeout(grant.action.sequence)
+                        {
+                            error = TrackerError::RouteUnavailable;
+                        } else {
+                            driver.private_tracker_failed(&grant.action, target.slot);
+                        }
                         Ok(())
                     })?;
                 }

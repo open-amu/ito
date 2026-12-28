@@ -76,9 +76,7 @@ pub struct Announce {
 pub struct TrackerReply {
     /// Requested interval in seconds, subject to the scheduler's bounds.
     pub interval: u32,
-    /// At most num_want distinct public candidates across eligible families.
-    /// Preserve wire order among the selected records.
-    /// Never logged or persisted.
+    /// At most num_want distinct public peers in wire order. Never log or persist.
     pub peers: Vec<SocketAddr>,
 }
 
@@ -97,6 +95,8 @@ pub enum TrackerError {
     TrustUnavailable,
     /// All local client slots are occupied. Retry this site later.
     Busy,
+    /// Retry this site after backoff. The route cannot establish a site failure.
+    RouteUnavailable,
     /// The tracker transport is unavailable.
     Unavailable,
     /// First TCP hop timed out before sending HTTP. Back off and retry.

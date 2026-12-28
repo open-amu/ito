@@ -85,7 +85,12 @@ impl<'a> Endpoint<'a> {
         }
         let resolver = resolver.ok_or(TrackerError::Unavailable)?;
         let mut addresses = [Ipv4Addr::UNSPECIFIED; MAX_DNS_ANSWERS];
-        let count = resolver.lookup(self.host, &mut addresses)?;
+        let count = resolver
+            .lookup(self.host, &mut addresses)
+            .map_err(|error| match error {
+                TrackerError::Cancelled | TrackerError::Limit => error,
+                _ => TrackerError::Unavailable,
+            })?;
         let answers = addresses.get(..count).ok_or(TrackerError::Limit)?;
         for &ip in answers {
             checked(ip, self.port)?;
