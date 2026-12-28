@@ -80,6 +80,8 @@ fn an_interrupted_replacement_keeps_the_displaced_wal_and_its_larger_epoch() -> 
     let path = file::local_path(&dir.path().join("state.db"))?;
     let copy = path.with_file_name("copy.db");
     interrupt(&path, TEST)?;
+    let original =
+        ["", "-wal", "-shm"].map(|suffix| fs::read(path.with_extension(format!("db{suffix}"))));
     // Replay the exact cut after moving the main file but before moving
     // the first journal. No normal close has checkpointed the user's grant.
     let pending = path.with_extension("db.ito-old");
@@ -93,6 +95,12 @@ fn an_interrupted_replacement_keeps_the_displaced_wal_and_its_larger_epoch() -> 
     restored.close()?;
     assert!(!pending.exists());
     let retained = path.with_extension("db.before-13");
+    for (bytes, suffix) in original.into_iter().zip(["", "-wal", "-shm"]) {
+        assert_eq!(
+            fs::read(path.with_extension(format!("db.before-13{suffix}")))?,
+            bytes?
+        );
+    }
     let count = |path: &Path| -> Result<u64> {
         Ok(file::read_only(path)?.query_row(
             "SELECT count(*) FROM principals WHERE principal_id=31",

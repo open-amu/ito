@@ -6,7 +6,7 @@ use crate::{Result, StoreError};
 use ito_ports::store::StoreEpoch;
 use std::path::{Path, PathBuf};
 
-fn sibling(path: &Path, suffix: &str) -> PathBuf {
+pub(super) fn sibling(path: &Path, suffix: &str) -> PathBuf {
     let mut name = path.as_os_str().to_owned();
     name.push(suffix);
     PathBuf::from(name)
@@ -20,7 +20,7 @@ pub(super) fn retained(path: &Path, store_epoch: StoreEpoch) -> PathBuf {
     sibling(path, &format!(".before-{}", store_epoch.get()))
 }
 
-fn present(path: &Path) -> Result<bool> {
+pub(super) fn present(path: &Path) -> Result<bool> {
     match file::check_file(path) {
         Ok(()) => Ok(true),
         Err(StoreError::Missing) => Ok(false),
@@ -45,17 +45,13 @@ pub(super) fn resume(path: &Path) -> Result<()> {
 
 // An interrupted final rename may have split the saved database across
 // two names. Bring it back together before verifying its identity.
-pub(super) fn reunite(path: &Path, store_epoch: StoreEpoch) -> Result<bool> {
+pub(super) fn reunite(path: &Path, store_epoch: StoreEpoch) -> Result<()> {
     let previous = pending(path);
-    if !present(&previous)? {
-        return Ok(false);
-    }
     let destination = retained(path, store_epoch);
     if present(&destination)? {
         return Err(StoreError::AlreadyExists);
     }
-    journals(&destination, &previous)?;
-    Ok(true)
+    journals(&destination, &previous)
 }
 
 pub(super) fn finish(path: &Path, store_epoch: StoreEpoch) -> Result<()> {
@@ -68,8 +64,18 @@ pub(super) fn finish(path: &Path, store_epoch: StoreEpoch) -> Result<()> {
     Ok(())
 }
 
+const JOURNALS: [&str; 3] = ["-wal", "-shm", "-journal"];
+
+#[cfg(not(windows))]
+pub(super) fn check_journals(path: &Path) -> Result<()> {
+    for suffix in JOURNALS {
+        present(&sibling(path, suffix))?;
+    }
+    Ok(())
+}
+
 fn journals(source: &Path, destination: &Path) -> Result<()> {
-    for suffix in ["-wal", "-shm", "-journal"] {
+    for suffix in JOURNALS {
         let from = sibling(source, suffix);
         if present(&from)? {
             rename(&from, &sibling(destination, suffix))?;

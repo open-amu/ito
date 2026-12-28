@@ -108,6 +108,13 @@ pub(super) fn read_only(path: &Path) -> Result<Connection> {
     Ok(db)
 }
 
+// Only the isolated inspection copy can roll back a hot journal.
+pub(super) fn inspect_copy(path: &Path) -> Result<Connection> {
+    let db = connect(path, OpenFlags::SQLITE_OPEN_READ_WRITE)?;
+    db.execute_batch("PRAGMA query_only = ON;")?;
+    Ok(db)
+}
+
 pub(super) fn write_connection(path: &Path) -> Result<Connection> {
     let db = connect(path, OpenFlags::SQLITE_OPEN_READ_WRITE)?;
     db.execute_batch("PRAGMA journal_mode = WAL; PRAGMA synchronous = FULL;")?;

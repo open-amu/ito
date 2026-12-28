@@ -74,8 +74,7 @@ pub(crate) struct Pins {
 /// its exclusive reservation still has to win after locking.
 pub(in crate::open) fn profile_path(path: &Path, allow_missing: bool) -> Result<(PathBuf, Pins)> {
     let (path, pins) = resolve(path, allow_missing)?;
-    // Reserve three version digits and two attempt digits on the resolved
-    // profile only. The backup itself needs just the usual lock and journals.
+    // Only a profile needs room for the longest upgrade backup name.
     let mut backup = path.as_os_str().to_owned();
     backup.push(".before-v999-99.bak");
     check_names(Path::new(&backup)).map_err(storage_error)?;
@@ -155,9 +154,17 @@ pub(in crate::open) fn reserve(path: &Path) -> Result<()> {
 }
 
 pub(in crate::open) fn check_file(path: &Path) -> Result<()> {
+    read_file(path).map(drop)
+}
+
+pub(in crate::open) fn read_file(path: &Path) -> Result<File> {
     let directory = Directory::open(path)?;
-    existing(&directory.parent, leaf(path)?, Kind::Read)?;
-    Ok(())
+    existing(&directory.parent, leaf(path)?, Kind::Read)
+}
+
+pub(in crate::open) fn create_inspection_file(path: &Path) -> Result<File> {
+    let directory = Directory::open(path)?;
+    create(&directory.parent, leaf(path)?)
 }
 
 pub(in crate::open) fn check_vacant(path: &Path) -> Result<()> {

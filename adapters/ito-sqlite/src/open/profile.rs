@@ -125,6 +125,8 @@ impl SqliteStore {
 
     /// Install a separate backup without consuming it. Preserve the old
     /// database and journals. Rotate history and revoke prior grants.
+    /// Inspect a temporary copy and reject any readable foreign owner.
+    /// If the old epoch is lost, the backup and clock set the lower bound.
     /// After interruption inspect [`Self::open`] first. Retry a missing
     /// installation with the same backup. Each successful restore is new.
     pub fn restore(

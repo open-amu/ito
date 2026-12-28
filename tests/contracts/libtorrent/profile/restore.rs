@@ -10,6 +10,42 @@ use ito_profile::{ProfileError, TaskBlocker};
 
 struct Empty(Option<ito_domain::Session>);
 
+#[test]
+fn a_valid_backup_replaces_a_damaged_profile_and_preserves_the_original_files() {
+    let db = ManagedDir::new().expect("database");
+    let root = ManagedDir::new().expect("root");
+    let path = db.path().join("tasks.db");
+    let backup = db.path().join("backup.db");
+    let opts = ProfileOptions::new(&path, root.path());
+    let mut profile = ManagedProfile::create(opts.clone()).expect("create");
+    let original = client(&profile);
+    let history = original.scope().history();
+    profile.backup(&backup).expect("backup");
+    assert_eq!(
+        profile.close(Duration::from_secs(15)),
+        Ok(ShutdownState::Clean)
+    );
+    std::fs::write(&path, b"damaged database").expect("damage");
+    std::fs::write(path.with_extension("db-wal"), b"old WAL").expect("journal");
+    let mut restored = ManagedProfile::restore(opts, &backup).expect("restore over damage");
+    let current = client(&restored).scope().history();
+    assert_eq!(current.profile, history.profile);
+    assert!(current.epoch.get() > history.epoch.get());
+    let archived = format!("db.before-{}", current.epoch.get());
+    assert_eq!(
+        std::fs::read(path.with_extension(&archived)).expect("old main"),
+        b"damaged database"
+    );
+    assert_eq!(
+        std::fs::read(path.with_extension(format!("{archived}-wal"))).expect("old WAL"),
+        b"old WAL"
+    );
+    assert_eq!(
+        restored.close(Duration::from_secs(15)),
+        Ok(ShutdownState::Clean)
+    );
+}
+
 impl RecoverySurvey for Empty {
     fn survey(&self, history: History) -> Option<ProfileInventory> {
         Some(ProfileInventory {

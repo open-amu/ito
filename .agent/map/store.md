@@ -43,11 +43,14 @@ Steps for a new one: [change-the-database-format](../playbooks/change-the-databa
 
 [Profile discovery](../../adapters/ito-sqlite/src/open/profile.rs) reads identity under the writer lock.
 [Restore](../../adapters/ito-sqlite/src/open/restore.rs) preserves the displaced database and journal
-before activating the backup. Interrupted activation cannot become a fresh create.
+before activating the backup. [Inspect the displaced history](../../adapters/ito-sqlite/src/open/restore/displaced.rs)
+on a private copy so SQLite cannot rewrite the original journals. An identifiable foreign owner
+vetoes replacement even on a newer schema. Interrupted activation cannot become a fresh create.
 
 ## Tests
 
 - Unit tests next to each module, upgrades in `adapters/ito-sqlite/src/open/tests/upgrades/`
+- [Damaged or newer destination](../../adapters/ito-sqlite/src/open/tests/restore/displaced.rs), [managed restore](../../tests/contracts/libtorrent/profile/restore.rs)
 - [Upgrade from v13](../../adapters/ito-sqlite/src/open/tests/upgrades/v13.rs), [metainfo transactions](../../adapters/ito-sqlite/src/commit/tests/sources/metainfo.rs)
 - Contracts and crashes across crates: most of `tests/contracts/` and `tests/faults/`
 - [Windows permissions, links and lock lifetime](../../tests/platform/windows/sqlite.rs)
