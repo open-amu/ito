@@ -1,6 +1,7 @@
 //! A stored policy is never a fresh host confirmation. Always bind a
 //! physical observation to the current settings and control version.
 
+mod reason;
 #[cfg(test)]
 mod tests;
 
@@ -15,7 +16,7 @@ use ito_runtime::{Network, NetworkProgress};
 #[derive(Default)]
 pub(super) struct Route {
     seen: Option<(NetworkVersion, ControlVersion)>,
-    held: bool,
+    blocked: bool,
     // Late announcements cannot update a newer route's observation.
     announcements: Arc<AnnounceStatus>,
     started: Option<(NetworkVersion, ControlVersion)>,
@@ -31,7 +32,17 @@ impl Route {
     pub(super) fn invalidate(&mut self) {
         self.seen = None;
         self.started = None;
-        self.held = true;
+        self.blocked = false;
+    }
+
+    fn blocker(&self, current: (NetworkVersion, ControlVersion)) -> Option<TaskBlocker> {
+        if self.seen != Some(current) {
+            return None;
+        }
+        if self.blocked {
+            return Some(TaskBlocker::NetworkConditions);
+        }
+        self.announcements.blocker()
     }
 
     pub(super) fn confirmed(&self, shared: &Shared) -> Result<bool, ProfileError> {
@@ -55,37 +66,6 @@ impl Route {
 }
 
 impl SessionWorker<'_> {
-    pub(super) fn reason(&self, task: &Task) -> Option<TaskBlocker> {
-        if self.full.is_some() {
-            return Some(TaskBlocker::DiskFull);
-        }
-        if task.desired() == Desired::Removed {
-            return Some(TaskBlocker::Retry);
-        }
-        if task.desired() == Desired::Paused {
-            return self.blocker.filter(|reason| {
-                matches!(
-                    reason,
-                    TaskBlocker::Files | TaskBlocker::MetainfoUnconfirmed
-                )
-            });
-        }
-        if let Some(blocker) = self.blocker {
-            return Some(blocker);
-        }
-        if task.selection().is_none() {
-            return Some(TaskBlocker::Selection);
-        }
-        if !self.network.confirmed(self.shared).unwrap_or(false) {
-            return Some(TaskBlocker::NetworkConfirmation);
-        }
-        if self.network.held {
-            return Some(TaskBlocker::NetworkConditions);
-        }
-        let blocker = self.network.announcements.blocker()?;
-        (self.network.changed(self.shared, task) == Ok(false)).then_some(blocker)
-    }
-
     pub(super) fn network_turn(
         &mut self,
         task: &Task,
@@ -126,13 +106,19 @@ impl SessionWorker<'_> {
         };
         let progress = match network.drive(&target, context) {
             Err(WorkerError::Storage(StoreFailure::QuotaExceeded)) => {
-                self.network.held = true;
+                self.network.blocked = true;
                 return Ok(DriveOutcome::Retry);
             }
             other => other?,
         };
-        self.network.held = progress.settings() == NetworkSettings::CLOSED;
-        if self.network.held || !matches!(progress, NetworkProgress::Ready(_)) {
+        let closed = progress.settings() == NetworkSettings::CLOSED;
+        // A replacement stays paused throughout its recheck. Only the
+        // host policy can tell us if a new configuration would help.
+        self.network.blocked = closed
+            && (!task.rechecking()
+                || (authorised
+                    && policy.policy().evaluate(context).settings() == NetworkSettings::CLOSED));
+        if closed || !matches!(progress, NetworkProgress::Ready(_)) {
             self.network.started = None;
         }
         let result = match progress {
@@ -144,7 +130,7 @@ impl SessionWorker<'_> {
                 // A sibling can lose proof until the next independent review.
                 if action == DriveAction::Network
                     && matches!(progress, NetworkProgress::Ready(_))
-                    && !self.network.held
+                    && !closed
                     && authorised
                     && task.desired() == Desired::Run
                     && task.checkpoint_serial().is_some()
@@ -163,7 +149,7 @@ impl SessionWorker<'_> {
                         }
                         match self.driver.start_transfer(task) {
                             Ok(()) => self.network.started = Some(route_version),
-                            Err(DriverError::Unauthorized) => self.network.held = true,
+                            Err(DriverError::Unauthorized) => self.network.blocked = true,
                             Err(DriverError::Storage(
                                 StoreFailure::Unauthorized | StoreFailure::Unavailable,
                             )) => {
@@ -173,7 +159,7 @@ impl SessionWorker<'_> {
                             Err(error) => return Err(error.into()),
                         }
                     }
-                    if !self.network.held {
+                    if self.network.started == Some(route_version) {
                         match shared.announcers.submit(
                             shared,
                             self.driver,
