@@ -69,6 +69,11 @@ impl<W: ManagedWrite> ManagedDisk<W> {
         self.writer.has_payloads()
     }
 
+    #[cfg(feature = "native")]
+    pub(crate) fn check_pins(&self) -> Result<()> {
+        self.writer.check_pins()
+    }
+
     /// Only a piece intersecting an installed payload can be requested.
     /// The length includes any unselected neighbors and synthetic padding.
     pub(crate) fn selected_piece_length(&self, index: u32) -> Result<usize> {

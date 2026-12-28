@@ -12,6 +12,7 @@ See [naming.md](../naming.md) for the rules. "Not" lists what must not be confus
 | 容器、清单、目标、产物 | `Container`, `Manifest`, `Target`, `Artifact` | The private directory and every file one execution may touch | |
 | 文件占用、写租约、读租约 | `Files`, `WriteLease`, `ReadLease` | Reserve the group per execution and hold handles while authorized | |
 | 写句柄、读句柄 | `WriteHandle`, `ReadHandle` | The driver holds the whole write group. A reader opens one payload | A writer is a binding |
+| 原文件核验 | `check_pins` | Audit the base and installed group against the original pins without transferring data | A successful audit cannot certify closure |
 | 排空、排空租约 | `Drain`, `DrainLease` | Exclusive group lock after every handle is gone. The release commit rechecks group and stop proof | |
 | 等待文件组审计 | `GroupClosure`, `try_close_for_retirement` | After sync and writeback join, retain the original pins for another audit if the root is unavailable | Never grants another transfer or proves closure |
 | 文件组关闭结果 | `ClosedGroup`, `MissingMember`, `ChangedPaths`, `close_for_retirement` | After syncing and closing original pins, distinguish verified, missing and changed names under the original lease | Neither a checkpoint nor a release grant |

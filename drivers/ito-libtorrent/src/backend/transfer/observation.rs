@@ -51,6 +51,23 @@ impl<W: ManagedWrite> Libtorrent<W> {
         })?
     }
 
+    /// Check for a failed disk ticket on this binding. Only an interrupted
+    /// worker audits its original pins. A storage error means keep the
+    /// binding and retry the audit later. False means no such interruption.
+    /// True permits scheduling retirement, never another write or a seal.
+    pub fn interrupted_transfer(&self, binding: Binding) -> Result<bool> {
+        self.call(move |owner| {
+            let live = owner.lifetime.access(binding)?;
+            if !live.lost_access() {
+                return Ok(false);
+            }
+            live.disk
+                .check_pins()
+                .map_err(super::DriverError::Storage)?;
+            Ok(true)
+        })?
+    }
+
     /// Query native possession after verification. Never authorizes a read.
     pub fn have(&self, binding: Binding, index: u32) -> Result<bool> {
         self.call(move |owner| Ok(owner.lifetime.access(binding)?.native.have(index)?))?

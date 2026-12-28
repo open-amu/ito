@@ -32,7 +32,10 @@ and scheduler to every runtime entry. No runtime entry depends on this crate.
    A definite file refusal leaves the session available for another choice or removal.
    Under [slot pressure](scheduler.md) a stalled writer can yield if work has settled.
    Before dispatch a root outage leaves the attempt unused. If a disk ticket
-   interrupts the worker, keep the registration and inhibit transfers until the root returns.
+   interrupts the worker, keep the registration and [limit new work](../../crates/ito-profile/src/session/work.rs)
+   to restriction, inspection, observation and removal. Check the original pins before
+   automatic handoff, even when a [single file](../../crates/ito-profile/src/playback/tests/transfer/interruption.rs)
+   changed under a valid root.
    [Retirement](../../crates/ito-profile/src/session/retirement.rs) can then proceed
    without waiting for slot pressure. A close deadline cannot replace the writer.
    After a confirmed removal stop, a [delayed drain](../../crates/ito-profile/src/coordinator/tests/root/removal.rs)

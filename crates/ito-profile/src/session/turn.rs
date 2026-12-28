@@ -129,9 +129,21 @@ impl SessionWorker<'_> {
                 }
                 return Ok(DriveOutcome::Done);
             }
-            ProfileError::Storage(StoreFailure::Unavailable) if action == DriveAction::Observe => {
-                self.transfer = Transfer::Interrupted;
+            ProfileError::Storage(StoreFailure::Unauthorized | StoreFailure::Unavailable)
+                if action == DriveAction::Observe =>
+            {
                 self.hold_files(binding);
+                let writer = binding.ok_or(StoreFailure::UnmatchedBinding)?;
+                // A failed path audit alone does not stop the disk worker.
+                // Let only the original owner attest the failed ticket.
+                match self.driver.interrupted_transfer(writer) {
+                    Ok(true) => self.transfer = Transfer::Interrupted,
+                    Ok(false) => {}
+                    Err(DriverError::Storage(
+                        StoreFailure::Unauthorized | StoreFailure::Unavailable | StoreFailure::Busy,
+                    )) => self.transfer = Transfer::WaitingForFiles,
+                    Err(cause) => return Err(cause.into()),
+                }
             }
             // A temporary root outage can fail the audit before lookup of
             // any child. Retain the original writer until a fresh audit or
@@ -140,7 +152,6 @@ impl SessionWorker<'_> {
                 if matches!(
                     action,
                     DriveAction::Select
-                        | DriveAction::Observe
                         | DriveAction::Checkpoint
                         | DriveAction::Recheck
                         | DriveAction::Sharing

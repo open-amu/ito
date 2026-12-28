@@ -46,6 +46,10 @@ impl ManagedWrite for WriteHandle {
         self.has_payloads()
     }
 
+    fn check_pins(&self) -> Result<()> {
+        self.audit()
+    }
+
     fn install_payloads(&mut self, payloads: Self::Payload) -> Result<()> {
         self.install_payloads(payloads)
     }

@@ -94,6 +94,14 @@ pub trait ManagedWrite: Send + 'static {
     /// outstanding jobs before reporting a restored writer clean.
     fn has_payloads(&self) -> bool;
 
+    /// Audit the original base and installed group without I/O on their
+    /// contents. Failure withholds automatic replacement of an interrupted
+    /// writer. Retry on the original pins or explicitly retire the writer.
+    /// By default an adapter supplies no such evidence.
+    fn check_pins(&self) -> Result<(), StoreFailure> {
+        Err(StoreFailure::Unauthorized)
+    }
+
     /// Replace the entire selection under the same exclusive writer lock.
     /// Stop transfers first. A failure must leave no selection installed.
     fn install_payloads(&mut self, payloads: Self::Payload) -> Result<(), StoreFailure>;

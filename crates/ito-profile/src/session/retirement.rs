@@ -19,7 +19,6 @@ impl SessionWorker<'_> {
             // grant or unresolved inspection must settle here first.
             && !pending && self.inspection.is_none()
             && (!work.contains(&DriveAction::Control)
-                || self.transfer == Transfer::Interrupted
                 || (self.blocker == Some(TaskBlocker::Files) && task.confirmed_selection().is_some()))
     }
 

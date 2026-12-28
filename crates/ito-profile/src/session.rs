@@ -7,6 +7,7 @@ mod registration;
 mod reserved;
 mod retirement;
 mod turn;
+mod work;
 
 use crate::reading::reread;
 use crate::{Driver, ProfileError, Shared, Task, TaskBlocker, TaskId, coordinator::Signal};
@@ -29,6 +30,7 @@ use std::{
 enum Transfer {
     Idle,
     Active,
+    WaitingForFiles,
     Interrupted,
 }
 
@@ -97,9 +99,13 @@ impl<'a> SessionWorker<'a> {
             }
             let work = self.work(&task, binding, pending)?;
             // A failed ticket ends the native disk worker. Keep servicing
-            // inspection and removal while waiting for the original root.
-            let retiring =
-                closing || (self.transfer == Transfer::Interrupted && self.root.identity().is_ok());
+            // inspection and removal while waiting for the original pins.
+            // A successful audit is for this handoff only. If another
+            // edit wins, wait for a fresh observation of the same pins.
+            let retiring = closing || self.transfer == Transfer::Interrupted;
+            if self.transfer == Transfer::Interrupted {
+                self.transfer = Transfer::WaitingForFiles;
+            }
             if binding.is_some()
                 && (retiring || (!work.contains(&DriveAction::Control) && self.yield_slot(&task)))
                 && self.can_retire(&task, &work, pending)

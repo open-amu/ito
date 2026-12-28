@@ -32,7 +32,9 @@ calls `pump`. The host still pumps to observe progress, discovery and pending ac
   I/O or checkpoint. An issued pause can wait for [its original flush](native-bridge.md)
   on Unavailable. Only native readback confirms it. A denied payload write stays visible
   across polls if that sync succeeds. A failed non-upload ticket retains Unavailable
-  even before selection. Only the original session can [retire](checkpoint-and-restart.md#retire-one-writer)
+  even before selection. [Interrupted transfer](../../drivers/ito-libtorrent/src/backend/transfer/observation.rs)
+  checks the latched failure and the original pins without repeating a write.
+  Only the original session can [retire](checkpoint-and-restart.md#retire-one-writer)
   its failed disk worker. A generic native error supplies no such evidence.
 - Only a motion that failed before native dispatch can report non-execution.
 - [Discovery](../../drivers/ito-libtorrent/src/backend/attachment.rs) and
