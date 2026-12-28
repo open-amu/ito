@@ -38,19 +38,44 @@ fn eight_paused_incomplete_writers_allow_a_ninth_task_and_resume_after_recheck()
         eventually(|| app.task(task).expect("writer").writers().all_paused());
         paused.push((app.task(task).expect("paused"), manifest(task)));
     }
+    // Hold the first writer's drain beyond playback deregistration. The
+    // coordinator must see that retirement in subsequent admission scans.
+    let first = paused[0].0.execution().task;
+    let pin = app
+        .shared
+        .root()
+        .expect("root")
+        .guard_payloads(&paused[0].1)
+        .expect("delay retirement");
     let ninth = add(&app, 2).task;
+    eventually(|| !app.shared.playback.idle(first));
+    let (info, sources) = Metainfo::extract(TORRENT).expect("torrent");
+    for _ in 0..2 {
+        let other = app.create(key(), &info, &sources).expect("another scan");
+        app.remove(key(), other.task, other.control_version)
+            .expect("remove");
+        eventually(|| {
+            app.task(other.task)
+                .expect("scan reached tail")
+                .is_released()
+        });
+    }
+    pin.close();
+    eventually(|| app.task(first).expect("yielded").creation() == Creation::Ready);
     eventually(|| {
         app.task(ninth)
             .expect("ninth")
             .checkpoint_serial()
             .is_some()
     });
-    let (old, files) = paused
+    let yielded: Vec<_> = paused
         .iter()
-        .find(|(row, _)| {
+        .filter(|(row, _)| {
             app.task(row.execution().task).expect("retained").creation() == Creation::Ready
         })
-        .expect("one paused writer yielded");
+        .collect();
+    assert_eq!(yielded.len(), 1, "one waiting task needs one retirement");
+    let (old, files) = yielded[0];
     let task = old.execution().task;
     let retained = app.task(task).expect("owned");
     assert_eq!(retained.desired(), Desired::Paused);

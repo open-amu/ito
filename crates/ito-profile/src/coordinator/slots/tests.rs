@@ -33,10 +33,7 @@ fn a_deferred_task_does_not_consume_capacity_and_a_new_intent_skips_the_delay() 
 fn only_idle_sessions_needed_now_get_a_yield_request() {
     let mut slots = Slots::default();
     let [first, second, third] = [1, 2, 3].map(|key| {
-        let signal = Arc::new(Signal {
-            yield_slot: AtomicBool::new(false),
-            heartbeat: Mutex::new(Instant::now()),
-        });
+        let signal = Arc::new(Signal::new());
         let slot = Slot {
             task_id: TaskId::new(key).expect("task"),
             signal: signal.clone(),
@@ -45,17 +42,63 @@ fn only_idle_sessions_needed_now_get_a_yield_request() {
         slots.active.insert(key, slot);
         signal
     });
-    let marked =
-        || [&first, &second, &third].map(|signal| signal.yield_slot.load(Ordering::Acquire));
+    let marked = || [&first, &second, &third].map(|signal| signal.requested());
     slots.request_capacity(1, |task| task.get() != 1);
     assert_eq!(marked(), [false, true, false]);
     slots.request_capacity(2, |task| task.get() != 2);
     assert_eq!(marked(), [true, false, true]);
     slots.request_capacity(0, |_| true);
     assert_eq!(marked(), [false; 3]);
+    assert!(!first.begin_yield());
+    slots.request_capacity(1, |task| task.get() == 3);
+    assert!(third.begin_yield());
+    // Even a later slot in the map already draining must count before
+    // the first writer is asked. Playback no longer knows the third.
+    slots.request_capacity(1, |task| task.get() != 3);
+    assert_eq!(marked(), [false; 3]);
+    slots.request_capacity(2, |_| true);
+    assert_eq!(marked(), [true, false, false]);
+    slots.request_capacity(0, |_| true);
+    assert_eq!(marked(), [false; 3]);
+    assert!(third.retiring());
     for slot in slots.active.into_values() {
         assert_eq!(slot.worker.join().expect("join"), Ok(()));
     }
+}
+
+#[test]
+fn a_long_retirement_keeps_the_sample_that_allowed_it_to_yield() {
+    let (_temp, client, row) = crate::fixture::unscheduled();
+    let shared = &client.shared;
+    let task = shared.task(row.task).expect("task");
+    let completion = Some(ito_domain::Completion::WantedOnly);
+    shared.reports.set(&task, None, completion);
+    let mut slots = Slots::default();
+    let signal = Arc::new(Signal::new());
+    *signal.heartbeat.lock().expect("age") = Instant::now() - Duration::from_secs(61);
+    assert!(signal.request());
+    assert!(signal.begin_yield());
+    let (release, hold) = std::sync::mpsc::sync_channel(1);
+    let worker = thread::spawn(move || {
+        hold.recv().expect("drain");
+        Ok(())
+    });
+    slots.active.insert(
+        row.task.get(),
+        Slot {
+            task_id: row.task,
+            signal,
+            worker,
+        },
+    );
+    slots.reap(shared).expect("heartbeat");
+    assert_eq!(shared.reports.get(&task), (None, completion));
+    release.send(()).expect("return");
+    shared.stop();
+    slots.join(shared).expect("join");
+    shared.announcers.join().expect("join");
+    shared.store.close().expect("store");
+    shared.lock.cancel_startup().expect("no driver");
 }
 
 #[test]
@@ -66,10 +109,7 @@ fn a_panicked_session_remains_blocked_when_the_user_changes_intent() {
     let mut slots = Slots::default();
     let slot = Slot {
         task_id,
-        signal: Arc::new(Signal {
-            yield_slot: AtomicBool::new(false),
-            heartbeat: Mutex::new(Instant::now()),
-        }),
+        signal: Arc::new(Signal::new()),
         worker: thread::spawn(|| panic!("lost session")),
     };
     slots.finish(slot, shared, None).expect("quarantine");

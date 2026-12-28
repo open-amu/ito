@@ -86,6 +86,7 @@ impl<'a> SessionWorker<'a> {
                 // A reader could have entered before the edit reservation.
                 if (!closing && !self.yield_slot(&task))
                     || reread(shared, || shared.task(self.task_id))? != task
+                    || (!closing && !self.signal.begin_yield())
                 {
                     continue;
                 }
@@ -139,7 +140,7 @@ impl<'a> SessionWorker<'a> {
     }
 
     fn yield_slot(&self, task: &Task) -> bool {
-        self.signal.yield_slot.load(Ordering::Acquire)
+        self.signal.requested()
             && self.shared.playback.idle(self.task_id)
             && self
                 .shared

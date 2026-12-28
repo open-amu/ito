@@ -9,10 +9,7 @@ use ito_ports::store::StoreFailure;
 fn finished(task_id: TaskId, result: Result<(), ProfileError>) -> Slot {
     Slot {
         task_id,
-        signal: Arc::new(Signal {
-            yield_slot: AtomicBool::new(false),
-            heartbeat: Mutex::new(Instant::now()),
-        }),
+        signal: Arc::new(Signal::new()),
         worker: thread::spawn(move || result),
     }
 }

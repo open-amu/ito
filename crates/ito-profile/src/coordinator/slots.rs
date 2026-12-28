@@ -1,6 +1,8 @@
 //! A missed heartbeat is a diagnostic only. A panicked worker never
 //! releases or silently replaces its original registration.
 
+mod signal;
+pub(crate) use signal::Signal;
 #[cfg(test)]
 mod tests;
 
@@ -12,14 +14,8 @@ use ito_domain::ControlVersion;
 use ito_ports::watch::WatchStore;
 use std::{
     collections::{BTreeMap, BTreeSet},
-    sync::{Mutex, atomic::AtomicBool},
     thread::{self, JoinHandle},
 };
-
-pub(crate) struct Signal {
-    pub(crate) yield_slot: AtomicBool,
-    pub(crate) heartbeat: Mutex<Instant>,
-}
 
 struct Slot {
     task_id: TaskId,
@@ -80,10 +76,7 @@ impl Slots {
         shared: &Arc<Shared>,
         task_id: TaskId,
     ) -> Result<(), ProfileError> {
-        let signal = Arc::new(Signal {
-            yield_slot: AtomicBool::new(false),
-            heartbeat: Mutex::new(Instant::now()),
-        });
+        let signal = Arc::new(Signal::new());
         let worker_shared = shared.clone();
         let running = signal.clone();
         let worker = thread::Builder::new()
@@ -107,12 +100,16 @@ impl Slots {
     }
 
     pub(super) fn request_capacity(&self, mut waiting: usize, idle: impl Fn(TaskId) -> bool) {
+        // Withdraw every unclaimed request before offering a different
+        // writer the same place. A claimed one counts until its join.
         for entry in self.active.values() {
-            let requested = waiting > 0 && idle(entry.task_id);
-            if requested {
+            entry.signal.withdraw();
+            waiting = waiting.saturating_sub(usize::from(entry.signal.retiring()));
+        }
+        for entry in self.active.values() {
+            if waiting > 0 && idle(entry.task_id) && entry.signal.request() {
                 waiting -= 1;
             }
-            entry.signal.yield_slot.store(requested, Ordering::Release);
         }
     }
 
@@ -130,6 +127,7 @@ impl Slots {
                 .heartbeat
                 .lock()
                 .is_ok_and(|at| at.elapsed() > Duration::from_secs(60))
+                && !slot.signal.retiring()
                 && let Some(task) = observed(shared.task(slot.task_id))?
             {
                 shared.reports.set(&task, Some(TaskBlocker::Backend), None);

@@ -27,7 +27,9 @@ every entry. It has no threads and never waits for capacity.
 - A stop page continues immediately. An unfinished stop, busy resource or failed call backs off.
 - Only a shortage of session slots can displace idle sessions after selection completion
   or confirmed pause. Recheck reader demand, intent and verification before retirement.
-  Recount after each scan and clear retry deadlines and [reports](../../crates/ito-profile/src/status/reports.rs) on release.
+  [Claimed requests](../../crates/ito-profile/src/coordinator/slots/signal.rs) count until join,
+  even after reader deregistration. Recount after each scan and clear retry deadlines
+  and [reports](../../crates/ito-profile/src/status/reports.rs) on release.
 - One profile, one scheduler. A second one defeats shutdown and sharing of budgets.
 - A full budget returns `Busy`. An impossible reservation returns `OutOfRange`, and waiting cannot help.
 - The urgent reserve always fits one removal and one stop.
