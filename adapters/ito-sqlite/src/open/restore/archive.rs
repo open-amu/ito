@@ -55,13 +55,32 @@ pub(super) fn reunite(path: &Path, store_epoch: StoreEpoch) -> Result<()> {
 }
 
 pub(super) fn finish(path: &Path, store_epoch: StoreEpoch) -> Result<()> {
+    retain(path, &retained(path, store_epoch))
+}
+
+pub(super) fn retain(path: &Path, destination: &Path) -> Result<()> {
     let previous = pending(path);
     if present(&previous)? {
-        let destination = retained(path, store_epoch);
-        journals(&previous, &destination)?;
-        rename(&previous, &destination)?;
+        journals(&previous, destination)?;
+        rename(&previous, destination)?;
     }
     Ok(())
+}
+
+// The installed epoch is unreadable. Never guess which .before-* name
+// owns a journal left behind by the interrupted publication.
+pub(super) fn interrupted_name(path: &Path) -> Result<PathBuf> {
+    let mut attempt = 1_u64;
+    loop {
+        let destination = sibling(&pending(path), &format!("-{attempt}"));
+        match file::check_vacant(&destination) {
+            Ok(()) => return Ok(destination),
+            Err(StoreError::AlreadyExists) => {
+                attempt = attempt.checked_add(1).ok_or(StoreError::OutOfRange)?;
+            }
+            Err(error) => return Err(error),
+        }
+    }
 }
 
 const JOURNALS: [&str; 3] = ["-wal", "-shm", "-journal"];

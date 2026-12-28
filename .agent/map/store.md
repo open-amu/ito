@@ -44,8 +44,10 @@ Steps for a new one: [change-the-database-format](../playbooks/change-the-databa
 [Profile discovery](../../adapters/ito-sqlite/src/open/profile.rs) reads identity under the writer lock.
 [Restore](../../adapters/ito-sqlite/src/open/restore.rs) preserves the displaced database and journal
 before activating the backup. [Inspect the displaced history](../../adapters/ito-sqlite/src/open/restore/displaced.rs)
-on a private copy so SQLite cannot rewrite the original journals. An identifiable foreign owner
-vetoes replacement even on a newer schema. Interrupted activation cannot become a fresh create.
+on a private copy so SQLite cannot rewrite the original journals. The identity check rejects other
+applications and foreign profiles. A confirmed maximum epoch remains exhausted.
+An [interrupted archive](../../adapters/ito-sqlite/src/open/restore/archive.rs) retains both databases
+even if the installed history has since become unreadable. Interrupted activation cannot become a fresh create.
 
 ## Tests
 

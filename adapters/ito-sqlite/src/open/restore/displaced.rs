@@ -1,13 +1,20 @@
 //! Even a read-only SQLite opener can recreate the WAL index. Inspect a
 //! private working copy under the writer lock and archive the originals.
 
+mod identity;
+#[cfg(test)]
+mod tests;
+
 use super::{archive, file, schema};
 use crate::{Result, StoreError};
 use ito_ports::store::{ProfileId, StoreEpoch};
-use rusqlite::{Connection, ErrorCode, Row, types::ValueRef};
+use rusqlite::{Error, ErrorCode};
 #[cfg(not(windows))]
 use std::fs::File;
-use std::{io, path::Path};
+use std::{
+    io::{self, Read},
+    path::Path,
+};
 
 // A missing main file needs no move. A present file without a readable
 // identity still owns its name and every one of its journals.
@@ -41,25 +48,47 @@ pub(super) fn inspect(path: &Path, profile: ProfileId) -> Result<Option<Displace
                 // Check access, but let SQLite rebuild this transient index.
                 read_file(&source)?;
             } else {
-                copy_file(&source, &archive::sibling(&copy, suffix))?;
+                let journal = archive::sibling(&copy, suffix);
+                copy_file(&source, &journal)?;
+                if suffix == "-wal" && unsupported_wal(&journal)? {
+                    // Inspect the last main-file identity. SQLite reports
+                    // CANTOPEN for this format and also for real I/O errors.
+                    std::fs::remove_file(journal)?;
+                }
             }
         }
     }
-    let result = file::inspect_copy(&copy).and_then(|db| read_identity(&db, profile));
+    let result = file::inspect_copy(&copy).and_then(|db| identity::read(&db, profile));
     directory.close()?;
     let store_epoch = match result {
         Ok(value) => value,
-        Err(StoreError::Database(error))
-            if matches!(
-                error.sqlite_error_code(),
-                Some(ErrorCode::DatabaseCorrupt | ErrorCode::NotADatabase)
-            ) =>
-        {
-            None
-        }
+        Err(StoreError::Database(error)) if unreadable(&error) => None,
         Err(error) => return Err(error),
     };
     Ok(Some(Displaced { store_epoch }))
+}
+
+fn unreadable(error: &Error) -> bool {
+    // Schema formats newer than four have no dedicated SQLite result
+    // code. Never suppress other uses of SQLITE_ERROR or CANTOPEN.
+    matches!(
+        error.sqlite_error_code(),
+        Some(ErrorCode::DatabaseCorrupt | ErrorCode::NotADatabase)
+    ) || matches!(error, Error::SqliteFailure(code, Some(reason))
+        if code.extended_code.get() == rusqlite::ffi::SQLITE_ERROR && reason == "unsupported file format")
+}
+
+fn unsupported_wal(path: &Path) -> Result<bool> {
+    let mut wal = read_file(path)?;
+    if wal.metadata()?.len() <= 32 {
+        return Ok(false);
+    }
+    // SQLite WAL header bytes 0..8 are always big-endian. A different
+    // checksum byte order does not change the format number.
+    let mut header = [0; 8];
+    wal.read_exact(&mut header)?;
+    Ok(matches!(header[..4], [0x37, 0x7f, 0x06, 0x82 | 0x83])
+        && header[4..] != 3_007_000_u32.to_be_bytes())
 }
 
 #[cfg(windows)]
@@ -98,46 +127,4 @@ fn copy_file(source: &Path, target: &Path) -> Result<()> {
         return Err(io::Error::from(io::ErrorKind::UnexpectedEof).into());
     }
     Ok(())
-}
-
-fn read_identity(db: &Connection, profile: ProfileId) -> Result<Option<StoreEpoch>> {
-    // A newer schema can still expose either identifier independently.
-    // This observation can veto replacement or raise the floor. It never
-    // authorizes opening the old database as an active store.
-    let application: i32 = db.query_row("PRAGMA application_id", [], |row| row.get(0))?;
-    if application == schema::BACKUP {
-        return Err(StoreError::WrongEpoch);
-    }
-    if !db
-        .prepare(
-            "SELECT 1 FROM sqlite_schema WHERE type='table' AND name='store_meta' COLLATE NOCASE",
-        )?
-        .exists([])?
-    {
-        return Ok(None);
-    }
-    let mut metadata = db.prepare("SELECT * FROM main.store_meta")?;
-    let mut rows = metadata.query([])?;
-    let mut highest = 0;
-    while let Some(row) = rows.next()? {
-        if let Some(owner) = positive(row, "profile_id")?
-            && owner != profile.get()
-        {
-            return Err(StoreError::WrongProfile);
-        }
-        if let Some(value) = positive(row, "store_epoch")? {
-            highest = highest.max(value);
-        }
-    }
-    Ok(StoreEpoch::new(highest))
-}
-
-fn positive(row: &Row<'_>, name: &str) -> Result<Option<u64>> {
-    let Ok(column) = row.as_ref().column_index(name) else {
-        return Ok(None);
-    };
-    Ok(match row.get_ref(column)? {
-        ValueRef::Integer(value) if value > 0 => Some(value as u64),
-        _ => None,
-    })
 }

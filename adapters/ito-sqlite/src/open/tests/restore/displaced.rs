@@ -1,6 +1,8 @@
 //! A damaged or newer destination is evidence to preserve. Only the
 //! replacement must pass the current schema's full activation checks.
 
+mod damage;
+
 use super::*;
 use crate::{SqliteStore, open::tests::profile::Time};
 use std::{fs, path::Path};

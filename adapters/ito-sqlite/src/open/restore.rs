@@ -7,7 +7,7 @@ mod displaced;
 use super::{OpenMode, backup, file, profile::identity, schema};
 use crate::{Result, StoreError, writer};
 use ito_ports::store::{ProfileId, StoreEpoch};
-use std::path::Path;
+use std::path::{Path, PathBuf};
 
 pub(super) fn check_pending(path: &Path) -> Result<()> {
     file::check_vacant(&archive::pending(path))
@@ -36,40 +36,34 @@ pub(super) fn replace(
     let pending = archive::pending(path);
     let _archive_owner = writer::lock(&pending)?;
     let current = displaced::inspect(path, profile)?;
-    let displaced = if let Some(current) = current {
-        // Publication won, but the last rename of the old database
-        // may not have happened before process death.
-        if archive::present(&pending)? {
-            let installed = current.store_epoch.ok_or(StoreError::WrongEpoch)?;
-            archive::reunite(path, installed)?;
-            let earlier = displaced::inspect(&pending, profile)?.ok_or(StoreError::Missing)?;
-            if earlier
-                .store_epoch
-                .is_some_and(|old| old.get() >= installed.get())
-            {
-                return Err(StoreError::WrongEpoch);
-            }
-            archive::finish(path, installed)?;
+    let (previous, unfinished) = match current {
+        Some(current) if archive::present(&pending)? => {
+            interrupted(path, profile, current.store_epoch)?
         }
-        Some(current)
-    } else {
-        // Move all remaining journals before consulting the displaced epoch.
-        archive::resume(path)?;
-        displaced::inspect(&pending, profile)?
+        Some(current) => (current.store_epoch, None),
+        None => {
+            // Move all remaining journals before consulting the displaced epoch.
+            archive::resume(path)?;
+            let earlier = displaced::inspect(&pending, profile)?;
+            (earlier.and_then(|old| old.store_epoch), None)
+        }
     };
-    let store_epoch = next_epoch(saved.epoch, displaced.and_then(|old| old.store_epoch), now)?;
+    let store_epoch = next_epoch(saved.epoch, previous, now)?;
     let mode = OpenMode::Restore {
         profile,
         previous: saved.epoch,
         epoch: store_epoch,
     };
-    if displaced.is_some() {
+    if current.is_some() || archive::present(&pending)? {
         file::check_vacant(&archive::retained(path, store_epoch))?;
     }
     let mut moving = false;
     let outcome = backup::restore(&db, path, mode, || {
         if current.is_some() {
             moving = true;
+            if let Some(destination) = unfinished {
+                archive::retain(path, &destination)?;
+            }
             archive::preserve(path)?;
         }
         Ok(())
@@ -88,6 +82,40 @@ pub(super) fn replace(
         profile,
         epoch: store_epoch,
     })
+}
+
+fn interrupted(
+    path: &Path,
+    profile: ProfileId,
+    installed: Option<StoreEpoch>,
+) -> Result<(Option<StoreEpoch>, Option<PathBuf>)> {
+    // Publication won but the earlier file was not fully archived.
+    if let Some(installed) = installed {
+        archive::reunite(path, installed)?;
+    }
+    let earlier =
+        displaced::inspect(&archive::pending(path), profile)?.ok_or(StoreError::Missing)?;
+    if let Some(installed) = installed {
+        if earlier
+            .store_epoch
+            .is_some_and(|old| old.get() >= installed.get())
+        {
+            return Err(StoreError::WrongEpoch);
+        }
+        return Ok((Some(installed), Some(archive::retained(path, installed))));
+    }
+    // The active file was damaged after publication. Its actual epoch
+    // is unknown but it had to advance past the earlier history.
+    let minimum = earlier
+        .store_epoch
+        .map(|old| {
+            old.get()
+                .checked_add(1)
+                .and_then(StoreEpoch::new)
+                .ok_or(StoreError::OutOfRange)
+        })
+        .transpose()?;
+    Ok((minimum, Some(archive::interrupted_name(path)?)))
 }
 
 fn next_epoch(saved: StoreEpoch, displaced: Option<StoreEpoch>, now: u64) -> Result<StoreEpoch> {

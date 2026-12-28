@@ -115,6 +115,61 @@ fn an_interrupted_replacement_keeps_the_displaced_wal_and_its_larger_epoch() -> 
     reopened.close()
 }
 
+#[test]
+fn damage_after_publication_retains_both_databases_and_their_journals() -> Result<()> {
+    use super::{create_mode, profile::Time};
+    use crate::SqliteStore;
+    const TEST: &str = "damage_after_publication_retains_both_databases_and_their_journals";
+    if let Some(target) = env::var_os(TARGET) {
+        let path = Path::new(&target);
+        let original = writer(path, create_mode())?;
+        backup(&original, &path.with_file_name("copy.db"))?;
+        drop(original);
+        let store = SqliteStore::restore(path, &path.with_file_name("copy.db"), None, Time(1))?;
+        assert_eq!(store.history().epoch, epoch(12));
+        // Replay the cut just before the final archive rename.
+        fs::rename(
+            path.with_extension("db.before-12"),
+            path.with_extension("db.ito-old"),
+        )?;
+        fs::write(path.with_extension("db.ito-old-wal"), b"older log")?;
+        return wait_for_kill();
+    }
+    let dir = crate::fixture::tempdir()?;
+    let path = file::local_path(&dir.path().join("state.db"))?;
+    interrupt(&path, TEST)?;
+    let pending = path.with_extension("db.ito-old");
+    let earlier = fs::read(&pending)?;
+    fs::write(&path, b"damaged")?;
+    fs::write(path.with_extension("db-wal"), b"newer log")?;
+    fs::write(path.with_extension("db.ito-old-1"), b"occupied")?;
+    fs::write(path.with_extension("db.ito-old-2-wal"), b"unrelated")?;
+    let restored = SqliteStore::restore(&path, &path.with_file_name("copy.db"), None, Time(1))?;
+    let installed = restored.history().epoch;
+    assert_eq!(installed, epoch(13));
+    restored.close()?;
+    assert_eq!(fs::read(path.with_extension("db.ito-old-1"))?, b"occupied");
+    assert_eq!(
+        fs::read(path.with_extension("db.ito-old-2-wal"))?,
+        b"unrelated"
+    );
+    assert_eq!(fs::read(path.with_extension("db.ito-old-3"))?, earlier);
+    assert_eq!(
+        fs::read(path.with_extension("db.ito-old-3-wal"))?,
+        b"older log"
+    );
+    let suffix = format!("db.before-{}", installed.get());
+    assert_eq!(fs::read(path.with_extension(&suffix))?, b"damaged");
+    assert_eq!(
+        fs::read(path.with_extension(format!("{suffix}-wal")))?,
+        b"newer log"
+    );
+    assert!(!pending.try_exists()?);
+    let reopened = SqliteStore::open(&path, Some(profile(7)), Time(1))?;
+    assert_eq!(reopened.history(), restored.history());
+    reopened.close()
+}
+
 fn interrupt(path: &Path, test: &str) -> Result<()> {
     let mut child = Command::new(env::current_exe()?)
         .args([
