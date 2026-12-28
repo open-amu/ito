@@ -10,7 +10,7 @@ use current::Current;
 use ito_domain::Binding;
 use ito_ports::{
     network::TrackerSources,
-    sources::{MetadataStore, SourceKind, SourceStore},
+    sources::{MetadataStore, SourceError, SourceKind, SourceStore},
 };
 use ito_runtime::{AnnounceProgress, Network, NetworkSnapshot, TrackerSlot, TrackerTarget};
 pub(crate) use pool::Announcers;
@@ -49,12 +49,15 @@ impl Announcers {
                 &mut cursor,
                 &status,
             );
-            if let Err(error) = &result
-                && Shared::terminal(error)
-            {
-                shared.fail(error.clone());
-            } else if !shared.closing.load(Ordering::Acquire) && !cancel.load(Ordering::Acquire) {
-                status.record(result);
+            if let Err(error) = result {
+                if Shared::terminal(&error) {
+                    shared.fail(error);
+                } else if matches!(error, ProfileError::Source(SourceError::KeyUnavailable))
+                    && !shared.closing.load(Ordering::Acquire)
+                    && !cancel.load(Ordering::Acquire)
+                {
+                    status.locked();
+                }
             }
             cursor
         })
@@ -69,15 +72,15 @@ fn announce(
     cancelled: &AtomicBool,
     cursor: &mut usize,
     status: &AnnounceStatus,
-) -> Result<Option<AnnounceProgress>, ProfileError> {
+) -> Result<(), ProfileError> {
     let running = || !shared.closing.load(Ordering::Acquire) && !cancelled.load(Ordering::Acquire);
     if !running() {
-        return Ok(None);
+        return Ok(());
     }
     let store = &*shared.store;
     let task = binding.attempt.execution.task;
     let Some(scope) = store.owner_scope(policy.history(), task)? else {
-        return Ok(None);
+        return Ok(());
     };
     let mut slots = Vec::new();
     // Authenticate one batch at a time. No sealed batch survives into the
@@ -94,7 +97,7 @@ fn announce(
         }
     }
     if !running() {
-        return Ok(None);
+        return Ok(());
     }
     if let Some(batch) = store.load_metadata_sources(scope, task)?
         && batch
@@ -109,7 +112,7 @@ fn announce(
         }
     }
     if slots.is_empty() || !running() {
-        return Ok(None);
+        return Ok(());
     }
     // Authentication can clear a key warning before the transport returns.
     // It cannot clear an earlier announcement failure.
@@ -132,8 +135,12 @@ fn announce(
         closing: &shared.closing,
         cancelled,
     };
-    let progress = Network::new(store, policy.history(), &shared.scheduler)
+    let result = Network::new(store, policy.history(), &shared.scheduler)
         .with_drivers(driver)
-        .announce(policy, target, &client, &shared.clock, false)?;
-    Ok(Some(progress))
+        .announce(policy, target, &client, &shared.clock, false);
+    if running() {
+        status.record(slot, &result);
+    }
+    result?;
+    Ok(())
 }

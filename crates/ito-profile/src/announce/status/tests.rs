@@ -1,12 +1,67 @@
-//! A skipped slot and a cancelled call give no new evidence. Only a
-//! successful response clears the last failure on this route.
+//! A skipped slot gives no new evidence. One healthy endpoint can
+//! sustain discovery even while another repeatedly times out.
 
 use super::*;
 use ito_ports::{network::TrackerEvent, store::StoreFailure};
-use std::time::Duration;
+use std::{num::NonZeroU16, time::Duration};
 
-fn tracker(cause: TrackerError) -> ProfileError {
-    WorkerError::Tracker(cause).into()
+const FIRST: TrackerSlot = TrackerSlot::Initial(NonZeroU16::MIN);
+
+fn success() -> AnnounceProgress {
+    AnnounceProgress::Sent {
+        event: TrackerEvent::Started,
+        offered: 4,
+        after: Duration::from_secs(1800),
+    }
+}
+
+#[test]
+fn a_second_tracker_timing_out_does_not_hide_success_on_the_current_route() {
+    for second in [
+        TrackerSlot::Initial(NonZeroU16::new(2).expect("second tracker")),
+        TrackerSlot::Metadata(NonZeroU16::MIN),
+    ] {
+        let status = AnnounceStatus::default();
+        let timeout = Err(WorkerError::Tracker(TrackerError::Timeout));
+        status.record(FIRST, &Ok(success()));
+        status.record(second, &timeout);
+        assert_eq!(status.blocker(), None, "{second:?}");
+        for remaining in (1..=1800).rev() {
+            let deferred = Ok(AnnounceProgress::Deferred(Duration::from_secs(remaining)));
+            status.record(FIRST, &deferred);
+            status.record(second, &deferred);
+            assert_eq!(status.blocker(), None);
+        }
+        status.locked();
+        assert_eq!(status.blocker(), Some(TaskBlocker::Keys));
+        status.authenticated();
+        assert_eq!(status.blocker(), None);
+        status.record(FIRST, &timeout);
+        assert_eq!(status.blocker(), Some(TaskBlocker::Tracker));
+        status.record(second, &Ok(success()));
+        status.record(FIRST, &timeout);
+        assert_eq!(status.blocker(), None);
+    }
+}
+
+#[test]
+fn a_policy_exclusion_or_local_contention_is_not_a_failed_announcement() {
+    for cause in [
+        WorkerError::Tracker(TrackerError::Forbidden),
+        StoreFailure::Busy.into(),
+        StoreFailure::StalePlan.into(),
+    ] {
+        let status = AnnounceStatus::default();
+        let ignored = Err(cause);
+        status.record(FIRST, &ignored);
+        assert_eq!(status.blocker(), None);
+        status.record(FIRST, &Ok(success()));
+        status.record(FIRST, &ignored);
+        assert_eq!(status.blocker(), None);
+        status.record(FIRST, &Err(WorkerError::Tracker(TrackerError::Rejected)));
+        status.record(FIRST, &ignored);
+        assert_eq!(status.blocker(), Some(TaskBlocker::Tracker));
+    }
 }
 
 #[test]
@@ -15,36 +70,41 @@ fn deferred_cancelled_and_skipped_attempts_preserve_each_previous_report() {
         for locked in [false, true] {
             let status = AnnounceStatus::default();
             if failed {
-                status.record(Err(tracker(TrackerError::Rejected)));
+                status.record(FIRST, &Err(WorkerError::Tracker(TrackerError::Rejected)));
             }
             if locked {
-                status.record(Err(SourceError::KeyUnavailable.into()));
+                status.locked();
             }
             let previous = failed.then_some(TaskBlocker::Tracker);
             let visible = locked.then_some(TaskBlocker::Keys).or(previous);
             for result in [
-                Ok(None),
-                Ok(Some(AnnounceProgress::Deferred(Duration::from_secs(90)))),
-                Err(tracker(TrackerError::Cancelled)),
-                Err(ProfileError::Closed),
+                Ok(AnnounceProgress::Deferred(Duration::from_secs(90))),
+                Err(WorkerError::Tracker(TrackerError::Cancelled)),
+                Err(StoreFailure::Closed.into()),
             ] {
-                status.record(result);
+                status.record(FIRST, &result);
                 assert_eq!(status.blocker(), visible);
             }
             if locked {
-                status.record(Err(StoreFailure::Busy.into()));
-                status.record(Err(tracker(TrackerError::KeyUnavailable)));
+                status.record(FIRST, &Err(StoreFailure::Busy.into()));
+                status.record(
+                    FIRST,
+                    &Err(WorkerError::Tracker(TrackerError::KeyUnavailable)),
+                );
                 assert_eq!(status.blocker(), Some(TaskBlocker::Keys));
             }
             status.authenticated();
             assert_eq!(status.blocker(), previous);
-            status.record(Err(tracker(TrackerError::Timeout)));
+            status.record(FIRST, &Err(WorkerError::Tracker(TrackerError::Timeout)));
             assert_eq!(status.blocker(), Some(TaskBlocker::Tracker));
-            status.record(Ok(Some(AnnounceProgress::Sent {
-                event: TrackerEvent::Started,
-                offered: 0,
-                after: Duration::from_secs(90),
-            })));
+            status.record(
+                FIRST,
+                &Ok(AnnounceProgress::Sent {
+                    event: TrackerEvent::Started,
+                    offered: 0,
+                    after: Duration::from_secs(90),
+                }),
+            );
             assert_eq!(status.blocker(), None);
         }
     }
@@ -53,8 +113,11 @@ fn deferred_cancelled_and_skipped_attempts_preserve_each_previous_report() {
 #[test]
 fn a_tracker_key_error_outranks_subsequent_failures_until_authentication() {
     let status = AnnounceStatus::default();
-    status.record(Err(tracker(TrackerError::KeyUnavailable)));
-    status.record(Err(tracker(TrackerError::Unavailable)));
+    status.record(
+        FIRST,
+        &Err(WorkerError::Tracker(TrackerError::KeyUnavailable)),
+    );
+    status.record(FIRST, &Err(WorkerError::Tracker(TrackerError::Unavailable)));
     assert_eq!(status.blocker(), Some(TaskBlocker::Keys));
     status.authenticated();
     assert_eq!(status.blocker(), None);

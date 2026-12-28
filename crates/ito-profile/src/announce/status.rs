@@ -1,12 +1,12 @@
-//! The session reads a single sanitized observation for the current route.
-//! Key availability and a successful announcement require separate evidence.
+//! Keep only the last definite result per slot on this route. Key
+//! availability and a successful announcement require separate evidence.
 
 #[cfg(test)]
 mod tests;
 
-use super::{AnnounceProgress, ProfileError};
+use super::{AnnounceProgress, TrackerSlot};
 use crate::TaskBlocker;
-use ito_ports::{network::TrackerError, sources::SourceError};
+use ito_ports::network::TrackerError;
 use ito_runtime::WorkerError;
 use std::sync::{Mutex, PoisonError};
 
@@ -14,60 +14,70 @@ use std::sync::{Mutex, PoisonError};
 pub(crate) struct AnnounceStatus(Mutex<Report>);
 
 #[derive(Default)]
-enum Report {
-    #[default]
-    Clear,
-    Retry,
-    Keys {
-        previous_retry: bool,
-    },
+struct Report {
+    keys_locked: bool,
+    // At most MAX_SOURCES distinct ordinals per authenticated batch.
+    slots: Vec<(TrackerSlot, Response)>,
+}
+
+enum Response {
+    Sent,
+    Failed,
 }
 
 impl AnnounceStatus {
     pub(crate) fn blocker(&self) -> Option<TaskBlocker> {
-        match *self.0.lock().unwrap_or_else(PoisonError::into_inner) {
-            Report::Clear => None,
-            Report::Retry => Some(TaskBlocker::Tracker),
-            Report::Keys { .. } => Some(TaskBlocker::Keys),
+        let report = self.0.lock().unwrap_or_else(PoisonError::into_inner);
+        if report.keys_locked {
+            return Some(TaskBlocker::Keys);
         }
+        let failed = !report.slots.is_empty()
+            && report
+                .slots
+                .iter()
+                .all(|(_, result)| matches!(result, Response::Failed));
+        failed.then_some(TaskBlocker::Tracker)
     }
 
     pub(super) fn authenticated(&self) {
-        let mut report = self.0.lock().unwrap_or_else(PoisonError::into_inner);
-        if let Report::Keys { previous_retry } = *report {
-            *report = if previous_retry {
-                Report::Retry
-            } else {
-                Report::Clear
-            };
-        }
+        self.0
+            .lock()
+            .unwrap_or_else(PoisonError::into_inner)
+            .keys_locked = false;
     }
 
-    pub(super) fn record(&self, result: Result<Option<AnnounceProgress>, ProfileError>) {
+    pub(super) fn locked(&self) {
+        self.0
+            .lock()
+            .unwrap_or_else(PoisonError::into_inner)
+            .keys_locked = true;
+    }
+
+    pub(super) fn record(&self, slot: TrackerSlot, result: &Result<AnnounceProgress, WorkerError>) {
+        let response = match result {
+            Ok(AnnounceProgress::Sent { .. }) => Response::Sent,
+            Err(WorkerError::Tracker(cause)) => match cause {
+                TrackerError::KeyUnavailable => return self.locked(),
+                TrackerError::Cancelled | TrackerError::Forbidden => return,
+                TrackerError::Invalid
+                | TrackerError::Unavailable
+                | TrackerError::ConnectTimeout
+                | TrackerError::Timeout
+                | TrackerError::Limit
+                | TrackerError::Rejected
+                | TrackerError::Malformed => Response::Failed,
+            },
+            // Deferral, a stale grant and local contention give no new evidence.
+            Ok(AnnounceProgress::Deferred(_)) | Err(_) => return,
+        };
         let mut report = self.0.lock().unwrap_or_else(PoisonError::into_inner);
-        match result {
-            Ok(None | Some(AnnounceProgress::Deferred(_)))
-            | Err(
-                ProfileError::Worker(WorkerError::Tracker(TrackerError::Cancelled))
-                | ProfileError::Closed,
-            ) => {}
-            Ok(Some(AnnounceProgress::Sent { .. })) => *report = Report::Clear,
-            Err(error) => {
-                if matches!(*report, Report::Keys { .. }) {
-                    return;
-                }
-                *report = if matches!(
-                    error,
-                    ProfileError::Source(SourceError::KeyUnavailable)
-                        | ProfileError::Worker(WorkerError::Tracker(TrackerError::KeyUnavailable))
-                ) {
-                    Report::Keys {
-                        previous_retry: matches!(*report, Report::Retry),
-                    }
-                } else {
-                    Report::Retry
-                };
-            }
+        if report.keys_locked {
+            return;
+        }
+        if let Some((_, last)) = report.slots.iter_mut().find(|(key, _)| *key == slot) {
+            *last = response;
+        } else {
+            report.slots.push((slot, response));
         }
     }
 }
