@@ -24,7 +24,10 @@ before counting a denied read or write against the member allowance.
 This observation can delay the next attempt. It provides no authority.
 An uncertain write, failed sync or failed writeback join remains final.
 
-**During creation.** A relative save path makes libtorrent resolve
+**During creation.** Even without listeners, interface enumeration can
+fail. Check [worker alerts](../map/native-bridge.md#must-not-break) before
+dispatch or a failed reservation can become an unknown creation.
+A relative save path makes libtorrent resolve
 the working directory after the send grant. On Unix this can need a
 descriptor even though the [managed disk](../map/native-bridge.md)
 ignores the path. Use an absolute placeholder there. A rejection would

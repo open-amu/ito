@@ -54,6 +54,10 @@ and [partial download followed by pause](../../native/ito-lt-sys/tests/native/to
 
 - The ABI version (21 today) changes in `ito_lt.h` and [abi.rs](../../native/ito-lt-sys/src/abi.rs) together, with struct sizes checked on both sides. A mismatched build refuses to open.
 - No C++ exception crosses the ABI. No pointer outlives its call.
+- Both transport setups must finish their synchronous worker checks
+  before [startup alerts](../../native/ito-lt-sys/cpp/torrent/observations.hpp)
+  are read. On failure or a lost batch, join the empty worker and return
+  its [slot](../../native/ito-lt-sys/cpp/session/slots.hpp) without publishing a handle.
 - One disk ticket is lent at a time. [Pause](../../native/ito-lt-sys/src/torrent/disk.rs)
   can defer only a data-free flush. A paused recheck can also defer its own
   read or write. The same transfer block holds the original write bytes.
