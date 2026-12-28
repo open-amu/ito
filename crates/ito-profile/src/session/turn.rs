@@ -57,6 +57,16 @@ impl SessionWorker<'_> {
         self.network.invalidate();
     }
 
+    // A busy store or driver queue alone says nothing about the files.
+    // The registered root can be displaced, or opening its owner marker
+    // can need a free descriptor. Neither case settles a control.
+    fn waiting_for_root(&self) -> bool {
+        matches!(
+            self.root.identity(),
+            Err(StoreFailure::Unavailable | StoreFailure::Busy | StoreFailure::Unauthorized)
+        )
+    }
+
     pub(super) fn turn(
         &mut self,
         action: DriveAction,
@@ -69,7 +79,7 @@ impl SessionWorker<'_> {
         if action == DriveAction::Control
             && !pending
             && self.inspection.is_none()
-            && self.root.identity() == Err(StoreFailure::Unavailable)
+            && self.waiting_for_root()
         {
             self.hold_files(binding);
             return Ok(DriveOutcome::Retry);
@@ -92,9 +102,7 @@ impl SessionWorker<'_> {
                 StoreFailure::Busy | StoreFailure::StalePlan | StoreFailure::OutcomeUnknown,
             ) => {}
             ProfileError::Driver(DriverError::Pending) => {
-                if action == DriveAction::Observe
-                    && self.root.identity() == Err(StoreFailure::Unavailable)
-                {
+                if action == DriveAction::Observe && self.waiting_for_root() {
                     self.hold_files(binding);
                 }
             }

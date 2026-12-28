@@ -3,8 +3,18 @@
 
 use super::*;
 
+#[cfg(any(target_os = "linux", target_os = "macos"))]
+mod descriptors;
 mod removal;
 mod startup;
+
+fn wait_for_file_blocker(app: &crate::ProfileClient, task: crate::TaskId) {
+    // Release the simulated outage even when a regression hides its cause.
+    let limit = std::time::Instant::now() + Duration::from_secs(5);
+    while app.blocker(task) != Ok(Some(TaskBlocker::Files)) && std::time::Instant::now() < limit {
+        std::thread::yield_now();
+    }
+}
 
 #[test]
 fn a_returned_payload_clears_the_file_blocker_before_the_next_periodic_checkpoint() {
@@ -77,6 +87,15 @@ fn selected_file(folder: std::path::PathBuf) -> std::path::PathBuf {
 
 #[test]
 fn an_output_root_returning_after_a_failed_audit_allows_a_clean_close() {
+    pause_without_original_root(false);
+}
+
+#[test]
+fn a_pause_blocked_by_a_replacement_root_reports_files_until_the_original_returns() {
+    pause_without_original_root(true);
+}
+
+fn pause_without_original_root(replace: bool) {
     let (_sessions, temp, mut host, app) = profile();
     let row = add(&app, 2);
     let task_id = row.task;
@@ -89,6 +108,9 @@ fn an_output_root_returning_after_a_failed_audit_allows_a_clean_close() {
     let root = temp.path().join("output");
     let moved = temp.path().join("elsewhere");
     fs::rename(&root, &moved).expect("move output root");
+    if replace {
+        ito_fs::create_private_directory(&root).expect("empty replacement");
+    }
     let paused = app
         .pause(
             app.request().expect("request"),
@@ -96,14 +118,19 @@ fn an_output_root_returning_after_a_failed_audit_allows_a_clean_close() {
             row.control_version,
         )
         .expect("audit paused files");
-    eventually(|| {
-        matches!(
-            app.blocker(task_id),
-            Ok(Some(TaskBlocker::Files | TaskBlocker::Backend))
-        )
-    });
+    wait_for_file_blocker(&app, task_id);
+    let blocker = app.blocker(task_id);
+    let waiting = app.task(task_id).expect("waiting");
+    if replace {
+        fs::remove_dir(&root).expect("replacement stayed empty");
+    }
     fs::rename(&moved, &root).expect("return output root");
-    eventually(|| app.blocker(task_id) != Ok(Some(TaskBlocker::Files)));
+    assert_eq!(blocker, Ok(Some(TaskBlocker::Files)));
+    assert!(!waiting.writers().all_paused());
+    eventually(|| {
+        app.task(task_id).expect("paused").writers().all_paused()
+            && app.blocker(task_id) == Ok(None)
+    });
     let resumed = app
         .resume(
             app.request().expect("request"),
