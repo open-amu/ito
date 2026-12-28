@@ -7,7 +7,7 @@ use super::{
     StoreFailure, WorkerError,
 };
 use crate::routing::resolve;
-use ito_domain::{Generation, Revision};
+use ito_domain::{Generation, Revision, SelectionVersion};
 use ito_engine::checkpoint::plan_recheck;
 use ito_ports::checkpoint::{DriverFormat, Recheck};
 
@@ -71,7 +71,11 @@ impl<S: CheckpointStore, R: DriverResolver<Driver: CheckpointDriver> + ?Sized>
             let (permit, selection) = self.selection(&task, binding, true)?;
             let driver = resolve(self.drivers, owner.session)?;
             let format = driver.format().clone();
-            let candidates = if task.needs_full_recheck() {
+            // Only the original inherited choice can reuse a saved bitmap.
+            // A refusal may have led to files outside that checkpoint.
+            let candidates = if task.needs_full_recheck()
+                || selection.selection_version() != SelectionVersion::INITIAL
+            {
                 ito_engine::checkpoint::plan_full_recheck(&selection)?
             } else {
                 let status = self.store.metainfo_status(self.history, owner.task)?;

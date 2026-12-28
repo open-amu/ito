@@ -112,9 +112,10 @@ fn rejecting_the_inherited_choice_keeps_the_source_until_reselection_has_its_own
     let key = f.task()?.selection().expect("inherited").key();
     commit::selection_unpinned(&f.db, binding, key)?;
     f.replace()?;
-    assert!(!f.task()?.rechecking());
+    assert!(f.task()?.rechecking());
     protected(&f, &source)?;
     let saved = publish(&f, 1)?;
+    assert!(!f.task()?.rechecking());
     assert_eq!(rows(&f)?, [(binding.attempt.execution.id.get(), 1)]);
     assert_eq!(saved.stats().downloaded_bytes(), 2);
     assert_eq!(f.baseline()?.as_ref(), Some(saved.stats()));

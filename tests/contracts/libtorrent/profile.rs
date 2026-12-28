@@ -14,6 +14,8 @@ mod lifecycle;
 mod reader;
 #[path = "profile/restore.rs"]
 mod restore;
+#[path = "profile/survivors.rs"]
+mod survivors;
 use super::{ManagedDir, file, pieces};
 use ito_domain::{Creation, Desired, Task};
 use ito_ports::acceptance::PrincipalId;
