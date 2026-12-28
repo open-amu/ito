@@ -5,6 +5,8 @@ that a denied data request after piece submission could still interrupt
 a choice. These checks compare `77d1ab6` with `2be3d6f`. The probes used
 the managed profile on macOS arm64, local files, a debug build and real
 libtorrent without remote peers. Scenarios cover T05, T09 and T11.
+For descriptor exhaustion and substitution of the registered directory
+or lock, see [managed lease audits](managed-profile-lease-audits.md).
 
 ## Between submission and inspection
 
