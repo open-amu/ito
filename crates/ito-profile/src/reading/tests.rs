@@ -6,6 +6,13 @@ use crate::fixture::unscheduled;
 use ito_ports::store::StoreFailure;
 use std::sync::atomic::Ordering;
 
+fn close_unused(shared: &Shared) {
+    shared.stop();
+    shared.announcers.join().expect("announcers");
+    shared.store.close().expect("store");
+    shared.lock.cancel_startup().expect("no driver");
+}
+
 #[test]
 fn a_busy_or_stale_snapshot_retries_the_read_without_changing_the_task() {
     let (_temp, client, row) = unscheduled();
@@ -18,6 +25,7 @@ fn a_busy_or_stale_snapshot_retries_the_read_without_changing_the_task() {
     });
     assert_eq!(observed, Ok(before.clone()));
     assert_eq!(shared.task(row.task), Ok(before));
+    close_unused(shared);
 }
 
 #[test]
@@ -40,4 +48,5 @@ fn a_terminal_error_or_abandonment_ends_a_read_without_retrying_the_call() {
         assert_eq!(result, Err(cause.into()));
         assert_eq!(calls, 1);
     }
+    close_unused(shared);
 }
