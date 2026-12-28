@@ -68,7 +68,9 @@
 
 [受管宿主](../../tests/faults/profile.rs)覆盖创建、选集、检查点和暂停后改选和控制等十一种强行结束场景。[手动推进的宿主](../../tests/faults/profile/steps.rs)还在六个提交边界停住，包括选集已确认、首个检查点尚未写入时。两组都在强行结束进程后连续打开两次，核对回执、选集、文件占用和用户意图。
 
-[隔离网络用例](../../tests/contracts/libtorrent_peer/wan/managed.rs)用新入口验证重新确认联网条件和续传。移除和关闭各自用四个同时等待的无应答公告验证。底层宿主仍保留独立的协议测试和[性能对照](../../.agent/evidence/host-cpu.md#managed-profile)。
+[隔离网络用例](../../tests/contracts/libtorrent_peer/wan/managed.rs)覆盖重开后确认联网条件、自主续传和边下边播，还模拟了下载请求发出后拖动播放进度条的情况。[私有跟踪器用例](../../tests/contracts/libtorrent_peer/wan/managed/private.rs)从受管入口验证主站不可用时的切换和文件交付。
+
+移除和关闭各自用四个同时等待的无应答公告验证。底层宿主仍保留独立的协议测试和[性能对照](../../.agent/evidence/host-cpu.md#managed-profile)。
 
 [进程寿命锁](../../.agent/evidence/capabilities.md#process-lifetime-lock)只在 arm64 的 macOS 和 Linux 上启用退出证明。其他目标保留占用，不能据此宣称支持自动恢复。
 

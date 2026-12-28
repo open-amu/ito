@@ -2,6 +2,8 @@
 
 2026-12-27, macOS arm64. Changes after `950a875` through `2ef2513`. For the
 earlier host, platform and network results see [capabilities](capabilities.md#managed-profile).
+Later [recovery, concurrent playback and private tracker checks](managed-profile-recovery.md)
+cover directory loss, repeated selection, transport handoff and the extra Linux block.
 
 ## Retirement and exit evidence
 
@@ -115,10 +117,10 @@ earlier host, platform and network results see [capabilities](capabilities.md#ma
   Clippy again after the final driver change.
 - On Linux arm64, [managed reopen](../../tests/contracts/libtorrent_peer/wan/managed.rs)
   at `8d81d2f` once counted 212,992 bytes for a 196,608-byte remainder. This recurred in
-  one of 20 direct runs. Ten instrumented runs showed no duplicate or cancelled block,
-  so the extra block's origin remains unconfirmed. At `1f6aaa4` the test waits for verified
-  completion before adding whole-file playback deadlines and checks both exact peer totals
-  after join. Ten direct repetitions passed. This measures autonomous resumption only.
+  one of 20 direct runs. Ten instrumented runs missed the race. At `1f6aaa4` ten direct
+  repetitions passed with playback delayed until completion. This measured autonomous
+  resumption only. A [replay with frame capture](managed-profile-recovery.md#linux-arm64-resumption)
+  at the original revision reproduced the exact excess and identified the repeated piece.
 - `./tools/check.sh network wan --unshaped` verified 24/24 cases at `1f6aaa4`, including
   both managed contracts. The Linux native peer test target passed Clippy. An unprivileged
   runner used Btrfs and isolated loopback. No public network, shaping or sanitizer run.

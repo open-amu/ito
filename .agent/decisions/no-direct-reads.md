@@ -12,7 +12,7 @@ cancellation of non-critical requests. A peer may already have sent those bytes.
 the queue before the call misses the deferred cancellation. Rank the bounded waiting reads
 by [picker priority](../../native/ito-lt-sys/cpp/torrent/read_deadlines.hpp) instead.
 Once held, request the piece once through libtorrent, including on complete torrents.
-See the [controlled resumption](../evidence/managed-profile.md) for the wire observation.
+See the [controlled resumption](../evidence/managed-profile-recovery.md#linux-arm64-resumption) for the wire observation.
 
 **What was measured.** Most of the time of a 1 MiB read is hashing, which any path has to do. The gap to the bare
 driver is within the target for 1 MiB and close to it for 4 MiB, see
