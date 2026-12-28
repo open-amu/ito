@@ -1,6 +1,9 @@
 //! Re-evaluate the durable snapshot between calls. A retry is an
 //! inspection whenever the original action may have reached the driver.
 
+#[cfg(test)]
+mod tests;
+
 use super::*;
 use ito_domain::SharingPolicy;
 use ito_ports::control::Progress;
@@ -71,14 +74,12 @@ impl SessionWorker<'_> {
                 if self.checkpoints.recheck(writer()?)? {
                     self.blocker = None;
                     Ok(DriveOutcome::Done)
-                } else if self
-                    .checkpoints
-                    .recheck_progress()
-                    .is_some_and(|p| matches!(p.phase, RecheckState::Advancing))
-                {
-                    Ok(DriveOutcome::More)
                 } else {
-                    Ok(DriveOutcome::After(Duration::from_millis(10)))
+                    let progress = self
+                        .checkpoints
+                        .recheck_progress()
+                        .ok_or(StoreFailure::InvalidPlan)?;
+                    unfinished_recheck(progress.phase)
                 }
             }
             DriveAction::Sharing => {
@@ -167,5 +168,17 @@ impl SessionWorker<'_> {
             }
         };
         Ok(DriveOutcome::After(delay))
+    }
+}
+
+fn unfinished_recheck(phase: RecheckState) -> Result<DriveOutcome, ProfileError> {
+    match phase {
+        RecheckState::Advancing => Ok(DriveOutcome::More),
+        // Even a fast hash may need one poll. Keep the yield brief since
+        // store and transfer notifications cannot shorten a deadline.
+        RecheckState::Waiting { .. } => Ok(DriveOutcome::After(Duration::from_millis(1))),
+        RecheckState::Blocked { .. } | RecheckState::Complete => {
+            Err(StoreFailure::InvalidPlan.into())
+        }
     }
 }
