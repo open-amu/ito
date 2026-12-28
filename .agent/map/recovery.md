@@ -19,6 +19,8 @@ whole profile, and a removed task gives up its claim once everything drained.
 - Recovery never issues a create to replace a missing answer.
 - The process lock covers only previously unsettled managed executions. Store closure,
   abandoned guards and inherited descriptors must never create a false exit.
+  An unsupported creation time at startup invalidates all old coverage while
+  keeping exclusive ownership. Reject loss of a qualified identity during use.
   The [successor and custody checks](checkpoint-and-restart.md) remain mandatory.
 - One blocked session does not stall other tasks in the page.
 - Restoring rotates the store epoch. An old epoch cannot confirm anything in the new one.

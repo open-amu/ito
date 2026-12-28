@@ -9,24 +9,43 @@ use std::{
     io::{Seek, Write},
     os::unix::fs::{FileExt, MetadataExt},
     path::{Path, PathBuf},
-    time::UNIX_EPOCH,
+    time::{SystemTime, UNIX_EPOCH},
 };
 
 const SIZE: usize = 8 + 32;
 
-fn identity(metadata: &Metadata) -> Result<[u8; 32]> {
+pub(super) type Identities = [[u8; 32]; 2];
+
+pub(super) fn identities(
+    path: &Path,
+    file: &File,
+    created: fn(&Metadata) -> std::io::Result<SystemTime>,
+) -> Result<Option<Identities>> {
+    let database = path.symlink_metadata()?;
+    let lock = file.metadata()?;
+    let first = identity(&database, created(&database))?;
+    let second = identity(&lock, created(&lock))?;
+    Ok(first.zip(second).map(|(db, held)| [db, held]))
+}
+
+fn identity(metadata: &Metadata, created: std::io::Result<SystemTime>) -> Result<Option<[u8; 32]>> {
     if !metadata.is_file() || metadata.nlink() != 1 {
         return Err(StoreError::Configuration);
     }
-    let created = metadata
-        .created()?
+    // On Linux the filesystem may lack STATX_BTIME. Never substitute
+    // a mutable timestamp or suppress an unrelated metadata error.
+    let created = match created {
+        Err(error) if error.kind() == std::io::ErrorKind::Unsupported => return Ok(None),
+        result => result?,
+    };
+    let created = created
         .duration_since(UNIX_EPOCH)
         .map_err(|_| StoreError::Configuration)?;
     let mut result = [0; 32];
     result[..8].copy_from_slice(&metadata.dev().to_be_bytes());
     result[8..16].copy_from_slice(&metadata.ino().to_be_bytes());
     result[16..].copy_from_slice(&created.as_nanos().to_be_bytes());
-    Ok(result)
+    Ok(Some(result))
 }
 
 pub(super) fn check_file(name: &Path, file: &File) -> Result<()> {
@@ -44,7 +63,6 @@ pub(super) fn check_file(name: &Path, file: &File) -> Result<()> {
 
 pub(super) struct Stamp {
     database: PathBuf,
-    sidecar: PathBuf,
     history: History,
     bytes: [u8; SIZE],
 }
@@ -55,12 +73,10 @@ impl Stamp {
         file: &mut File,
         store: &SqliteStore,
         fresh: bool,
+        physical: Identities,
     ) -> Result<Self> {
-        let mut name = path.as_os_str().to_owned();
-        name.push(super::SUFFIX);
         let mut stamp = Self {
             database: path.to_owned(),
-            sidecar: name.into(),
             history: store.history(),
             bytes: [0; SIZE],
         };
@@ -73,13 +89,13 @@ impl Stamp {
         })?;
         if !fresh && file.metadata()?.len() == SIZE as u64 {
             file.read_exact_at(&mut stamp.bytes, 0)?;
-            if stamp.floor() <= last && stamp.record(file, stamp.floor())? == stamp.bytes {
+            if stamp.floor() <= last && stamp.record(physical, stamp.floor()) == stamp.bytes {
                 return Ok(stamp);
             }
         }
         // Truncation or a torn write loses coverage, never the lower bound.
         // Finish the new record before any registration is possible.
-        stamp.bytes = stamp.record(file, last)?;
+        stamp.bytes = stamp.record(physical, last);
         file.set_len(0)?;
         file.rewind()?;
         file.write_all(&stamp.bytes)?;
@@ -94,25 +110,28 @@ impl Stamp {
         u64::from_be_bytes(value)
     }
 
-    fn record(&self, file: &File, floor: u64) -> Result<[u8; SIZE]> {
-        check_file(&self.sidecar, file)?;
+    fn record(&self, [database, lock]: Identities, floor: u64) -> [u8; SIZE] {
         let digest = Sha256::new()
             .chain_update(b"ito-process-lock-v1")
             .chain_update(self.history.profile.get().to_be_bytes())
             .chain_update(self.history.epoch.get().to_be_bytes())
-            .chain_update(identity(&self.database.symlink_metadata()?)?)
-            .chain_update(identity(&file.metadata()?)?)
+            .chain_update(database)
+            .chain_update(lock)
             .chain_update(floor.to_be_bytes())
             .finalize();
         let mut bytes = [0; SIZE];
         bytes[..8].copy_from_slice(&floor.to_be_bytes());
         bytes[8..].copy_from_slice(&digest);
-        Ok(bytes)
+        bytes
     }
 
     pub(super) fn check(&self, file: &File) -> Result<()> {
         let mut current = [0; SIZE];
-        if file.metadata()?.len() != SIZE as u64 || self.record(file, self.floor())? != self.bytes {
+        let physical =
+            identities(&self.database, file, Metadata::created)?.ok_or(StoreError::Unauthorized)?;
+        if file.metadata()?.len() != SIZE as u64
+            || self.record(physical, self.floor()) != self.bytes
+        {
             return Err(StoreError::Unauthorized);
         }
         file.read_exact_at(&mut current, 0)?;

@@ -101,3 +101,48 @@ fn an_inherited_descriptor_blocks_handoff_after_the_owner_is_killed() -> Result<
     finish(&store);
     lock.close()
 }
+
+#[test]
+fn an_unsupported_birth_time_clears_old_coverage_without_surrendering_the_lock() -> Result<()> {
+    let dir = crate::fixture::tempdir()?;
+    let path = dir.path().join("missing-time.db");
+    let store = SqliteStore::create(&path, Fixed)?;
+    let mut held = reserve(&path, true)?.expect("reservation");
+    let name = dir.path().join("missing-time.db.ito-life");
+    std::fs::write(&name, [0_u8; 40])?;
+    let missing = stamp::identities(&path, held.descriptor()?, |_| {
+        Err(ErrorKind::Unsupported.into())
+    })?;
+    assert!(missing.is_none());
+    held.load_prior(&path, &store, false, missing)?;
+    assert!(held.stamp.is_none());
+    assert_eq!(name.metadata()?.len(), 0);
+    assert!(matches!(reserve(&path, true), Err(StoreError::Busy)));
+    held.check()?;
+    std::fs::write(&name, [1_u8; 40])?;
+    assert!(held.check().is_err(), "coverage must stay invalidated");
+    held.invalidate()?;
+    std::fs::rename(&name, dir.path().join("original"))?;
+    File::create(&name)?;
+    assert!(
+        held.check().is_err(),
+        "a different file cannot hold the lock"
+    );
+    drop(held);
+    store.close()
+}
+
+#[test]
+fn a_birth_time_io_failure_cannot_downgrade_exit_proof() -> Result<()> {
+    let dir = crate::fixture::tempdir()?;
+    let path = dir.path().join("unreadable.db");
+    File::create(&path)?;
+    let held = reserve(&path, true)?.expect("reservation");
+    let observed = stamp::identities(&path, held.descriptor()?, |_| {
+        Err(ErrorKind::PermissionDenied.into())
+    });
+    assert!(
+        matches!(observed, Err(StoreError::Io(error)) if error.kind() == ErrorKind::PermissionDenied)
+    );
+    Ok(())
+}

@@ -107,6 +107,7 @@ impl ProcessLock {
 
     /// Whether forced-kill and inherited-descriptor tests have qualified
     /// this target. Other targets can open but cannot attest an exit here.
+    /// A qualified target still needs file creation times on this volume.
     pub const fn is_supported() -> bool {
         cfg!(all(
             any(target_os = "macos", target_os = "linux"),

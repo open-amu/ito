@@ -28,6 +28,8 @@ pub(crate) struct Reservation {
     file: Option<File>,
     retain: AtomicBool,
     #[cfg(unix)]
+    sidecar: std::path::PathBuf,
+    #[cfg(unix)]
     stamp: Option<stamp::Stamp>,
     #[cfg(windows)]
     directory: Option<crate::open::Directory>,
@@ -71,6 +73,8 @@ pub(crate) fn reserve(path: &Path, managed: bool) -> Result<Option<Reservation>>
     Ok(Some(Reservation {
         file: Some(file),
         retain: AtomicBool::new(false),
+        #[cfg(unix)]
+        sidecar: name.into(),
         #[cfg(unix)]
         stamp: None,
         #[cfg(windows)]
@@ -121,9 +125,27 @@ impl Reservation {
     fn prior(&mut self, _path: &Path, _store: &SqliteStore, _fresh: bool) -> Result<Prior> {
         #[cfg(unix)]
         if ProcessLock::is_supported() {
+            let physical =
+                stamp::identities(_path, self.descriptor()?, std::fs::Metadata::created)?;
+            return self.load_prior(_path, _store, _fresh, physical);
+        }
+        self.invalidate()?;
+        Ok(Prior::default())
+    }
+
+    #[cfg(unix)]
+    fn load_prior(
+        &mut self,
+        path: &Path,
+        store: &SqliteStore,
+        fresh: bool,
+        physical: Option<stamp::Identities>,
+    ) -> Result<Prior> {
+        stamp::check_file(&self.sidecar, self.descriptor()?)?;
+        if let Some(physical) = physical {
             let file = self.file.as_mut().ok_or(StoreError::Closed)?;
-            let stamp = stamp::Stamp::open(_path, file, _store, _fresh)?;
-            let prior = Prior::load(_store, stamp.floor())?;
+            let stamp = stamp::Stamp::open(path, file, store, fresh, physical)?;
+            let prior = Prior::load(store, stamp.floor())?;
             self.stamp = Some(stamp);
             return Ok(prior);
         }
@@ -133,8 +155,12 @@ impl Reservation {
 
     pub(super) fn check(&self) -> Result<()> {
         #[cfg(unix)]
+        stamp::check_file(&self.sidecar, self.descriptor()?)?;
+        #[cfg(unix)]
         if let Some(stamp) = &self.stamp {
             stamp.check(self.descriptor()?)?;
+        } else if self.descriptor()?.metadata()?.len() != 0 {
+            return Err(StoreError::Unauthorized);
         }
         Ok(())
     }
