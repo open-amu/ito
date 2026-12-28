@@ -145,3 +145,5 @@ runs passed the linkage checks and offline managed profile example.
 Cross-target Clippy passed for the same eight MSVC packages as above,
 without linking SQLite C or running on Windows. No Intel Mac, Linux x86-64,
 Android or remote filesystem was exercised.
+
+See [selection and interrupted transfer](managed-profile-selection.md) for the next checks.
