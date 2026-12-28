@@ -24,6 +24,11 @@ A short read and a missing root can both report unavailability. Keep a
 retained piece pending only when an independent audit also cannot reach
 the group. If the audit already succeeds, allow one fresh read to cover
 a return during the audit. An unlimited retry could hide a truncated file.
+Before reset a failed copy leaves the previous picker usable. After
+reset the picker is empty and the installed group belongs to the writer.
+Skip a consumed candidate on a denied or short read and verify the rest.
+Failing the entire action here would also poison a later stop even after
+the writer joined. Keep sync, write and native errors separate.
 A failed write or initial flush ends the native disk worker. Keep its
 cause, join it once and require unsealed retirement or removal. If the
 root vanishes during the last audit, retain the original pins until a

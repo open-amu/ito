@@ -1,21 +1,107 @@
-//! A clean close returns all sessions. A paused successor must accept a
-//! new choice without running, even when the old choice was confirmed.
+//! A paused successor must accept a new choice without running, even
+//! when a previously verified file has become shorter.
 
 use super::*;
-use crate::{ManagedProfile, PrincipalId, ProfileOptions};
+use crate::{ManagedProfile, PrincipalId, ProfileClient, ProfileOptions};
+use ito_domain::Completion;
+
+fn reopen(temp: &tempfile::TempDir) -> (ManagedProfile, ProfileClient) {
+    let options = ProfileOptions::new(temp.path().join("db/tasks.db"), temp.path().join("output"));
+    let host = ManagedProfile::open(options).expect("reopen");
+    let client = host
+        .client(PrincipalId::new(1).expect("principal"))
+        .expect("client");
+    (host, client)
+}
+
+#[test]
+fn a_shortened_piece_can_be_rechecked_then_removed_on_the_same_writer() {
+    recheck_shortened(true);
+}
+
+#[test]
+fn a_shortened_piece_can_be_rechecked_then_closed_while_paused() {
+    recheck_shortened(false);
+}
+
+fn recheck_shortened(remove: bool) {
+    let (_sessions, temp, mut host, app) = profile();
+    let timeout = Duration::from_secs(10);
+    let row = add(&app, 2);
+    let task = row.task;
+    let payload = FileId::new(2).expect("payload");
+    eventually(|| app.completion(task) == Ok(Some(Completion::Incomplete)));
+    let store = &*app.shared.store;
+    let claim = store.manifest(store.history(), task).expect("claim");
+    let path = fs::read_dir(temp.path().join("output").join(claim.name()))
+        .expect("task folder")
+        .map(|entry| entry.expect("member").path())
+        .find(|path| {
+            path.file_name()
+                .expect("name")
+                .to_string_lossy()
+                .starts_with("payload-")
+        })
+        .expect("selected file");
+    assert_eq!(host.close(timeout), Ok(ShutdownState::Clean));
+
+    // Seed the stopped file. Only a fresh native verification can
+    // establish the piece that the next selection will try to retain.
+    fs::write(&path, b"a").expect("complete payload");
+    let (mut host, app) = reopen(&temp);
+    let request = || app.request().expect("request");
+    eventually(|| app.completion(task) == Ok(Some(Completion::AllVerified)));
+    let pause = app
+        .pause(request(), task, row.control_version)
+        .expect("pause");
+    eventually(|| app.task(task).expect("paused").writers().all_paused());
+    let before = app.task(task).expect("confirmed");
+    let binding = before.writers().bindings().next().expect("binding");
+    fs::write(&path, []).expect("shorten the verified payload");
+    let key = request();
+    let choice = app
+        .select(key, task, pause.control_version, &[payload])
+        .expect("same files");
+    let expected = app.task(task).expect("requested").latest_selection();
+    assert!(expected.is_some());
+    assert_ne!(expected, before.confirmed_selection());
+    eventually(|| {
+        app.task(task).expect("rechecked").confirmed_selection() == expected
+            || app.blocker(task) == Ok(Some(TaskBlocker::Files))
+    });
+    let after = app.task(task).expect("settled");
+    assert_eq!(after.execution(), before.execution());
+    assert_eq!(after.writers().binding_paused(binding), Some(true));
+    assert_eq!(after.desired(), Desired::Paused);
+    assert_eq!(after.control_version(), choice.control_version);
+    assert_eq!(app.receipt(key), Ok(Some(choice)));
+    let store = &*app.shared.store;
+    assert!(store.manifest(store.history(), task) == Ok(claim));
+    if !remove {
+        assert_eq!(host.close(timeout), Ok(ShutdownState::Clean));
+    }
+    assert_eq!(after.confirmed_selection(), expected);
+    assert!(after.revision().get() > choice.revision.get());
+    if remove {
+        let resumed = app
+            .resume(request(), task, choice.control_version)
+            .expect("resume");
+        eventually(|| app.completion(task) == Ok(Some(Completion::Incomplete)));
+        app.remove(request(), task, resumed.control_version)
+            .expect("remove");
+        eventually(|| app.task(task).expect("removed").is_released());
+        assert!(matches!(
+            store.manifest(store.history(), task),
+            Err(StoreFailure::StalePlan)
+        ));
+        assert_eq!(host.close(timeout), Ok(ShutdownState::Clean));
+    }
+    assert_eq!(fs::metadata(&path).expect("retained").len(), 0);
+}
 
 #[test]
 fn a_paused_successor_can_queue_a_new_selection_across_clean_reopens() {
     let (_sessions, temp, mut host, app) = profile();
-    let reopen = || {
-        let options =
-            ProfileOptions::new(temp.path().join("db/tasks.db"), temp.path().join("output"));
-        let host = ManagedProfile::open(options).expect("reopen");
-        let client = host
-            .client(PrincipalId::new(1).expect("principal"))
-            .expect("client");
-        (host, client)
-    };
     let timeout = Duration::from_secs(45);
     let row = add(&app, 2);
     let task = row.task;
@@ -31,7 +117,7 @@ fn a_paused_successor_can_queue_a_new_selection_across_clean_reopens() {
         .control_version;
     eventually(|| app.task(task).expect("writer").writers().all_paused());
     assert_eq!(host.close(timeout), Ok(ShutdownState::Clean));
-    let (mut host, app) = reopen();
+    let (mut host, app) = reopen(&temp);
     let before = app.task(task).expect("retained");
     assert_eq!(before.creation(), Creation::Ready);
     assert!(before.latest_selection().is_some());
@@ -71,7 +157,7 @@ fn a_paused_successor_can_queue_a_new_selection_across_clean_reopens() {
     assert_eq!(queued.confirmed_selection(), None);
     assert_eq!(host.close(timeout), Ok(ShutdownState::Clean));
 
-    let (mut host, app) = reopen();
+    let (mut host, app) = reopen(&temp);
     assert_eq!(app.task(task).expect("recovered"), queued);
     assert_eq!(app.select(key, task, paused, &[replacement]), Ok(choice));
     assert_eq!(
@@ -108,7 +194,7 @@ fn a_paused_successor_can_queue_a_new_selection_across_clean_reopens() {
         queued.latest_selection()
     );
     assert_eq!(host.close(timeout), Ok(ShutdownState::Clean));
-    let (mut host, app) = reopen();
+    let (mut host, app) = reopen(&temp);
     assert_eq!(app.select(key, task, paused, &[replacement]), Ok(choice));
     assert_eq!(
         app.select(second_key, task, choice.control_version, &[old]),

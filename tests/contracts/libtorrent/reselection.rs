@@ -1,6 +1,9 @@
 //! The old picker, stale task and physical contents independently fail
 //! to authorize the new mapping. Every surviving piece needs a fresh hash.
 
+#[path = "reselection/unreadable.rs"]
+mod unreadable;
+
 use super::*;
 use ito_domain::SelectionStatus;
 use ito_ports::files::FileStore;
@@ -216,42 +219,6 @@ fn a_failed_copy_before_reset_preserves_the_old_pins_picker_and_retry_path() {
         assert_eq!(t.driver.have(t.binding, index), Ok(true));
     }
     t.driver.close().expect("stop");
-}
-
-#[test]
-fn unreadable_staged_bytes_surface_a_diagnostic_without_claiming_the_change_was_rejected() {
-    use ito_ports::store::StoreFailure;
-
-    let t = Trial::new(pieces::metadata(), 64);
-    let (middle, original, _) = truncate_middle(&t);
-    let choice = middle
-        .replace(
-            middle.manifest_id(),
-            middle.selection_version(),
-            &[file(1), file(2)],
-        )
-        .expect("change");
-    propose(&t, 4, &choice);
-    let pending = t.snapshot();
-    let worker = t.host.controls(&t.driver);
-    let failure = DriverError::Storage(StoreFailure::Unavailable);
-    wait(|| match t.driver.pump(t.binding) {
-        Ok(state) => {
-            assert!(!state.idle && !state.transferring);
-            None
-        }
-        Err(error) => {
-            assert_eq!(error, failure);
-            Some(())
-        }
-    });
-    assert_eq!(worker.drive(t.binding), Ok(Progress::Uncertain));
-    assert_eq!(t.snapshot(), pending);
-    assert_eq!(
-        t.driver.submit_piece(&original, 0, pieces::first()),
-        Err(DriverError::Pending)
-    );
-    assert_eq!(t.driver.close(), Err(failure));
 }
 
 #[test]

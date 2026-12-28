@@ -3,6 +3,7 @@
 
 use super::*;
 use ito_lt_sys::TorrentLayout;
+use ito_ports::store::StoreFailure;
 use std::task::Poll;
 
 // An outage suspends only the read of this piece. Keep the cursor in
@@ -70,11 +71,17 @@ impl<W: ManagedWrite> Live<W> {
         let Some(index) = self.disk.next_staged() else {
             return Ok(Step::Inspect);
         };
-        let Poll::Ready(bytes) = cursor
-            .poll(|| self.disk.try_read_staged(index))
-            .map_err(DriverError::Storage)?
-        else {
-            return Ok(Step::Wait);
+        let bytes = match cursor.poll(|| self.disk.try_read_staged(index)) {
+            Ok(Poll::Ready(bytes)) => bytes,
+            Ok(Poll::Pending) => return Ok(Step::Wait),
+            // The new picker starts empty. A consumed, unreadable
+            // candidate proves nothing about this piece or the priorities.
+            Err(StoreFailure::Unauthorized | StoreFailure::Unavailable)
+                if self.disk.next_staged() != Some(index) =>
+            {
+                return Ok(Step::Continue);
+            }
+            Err(error) => return Err(DriverError::Storage(error)),
         };
         self.native.recheck(index, &bytes)?;
         cursor.position = Some(index);
