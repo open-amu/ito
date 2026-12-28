@@ -1,6 +1,7 @@
 //! A denied native ticket can outlive a granted change. Only a fresh
 //! stop may collect closure evidence, never inspection of that change.
 
+mod ordinary;
 mod pause;
 mod retry;
 mod writer;
@@ -8,8 +9,8 @@ mod writer;
 use super::super::Libtorrent;
 use super::*;
 use ito_domain::{
-    Attempt, CreateAttempt, Download, Execution, ExecutionId, FileId, Generation, InstanceEpoch,
-    InstanceId, ManifestId, OutputId, Session, SourceId, TaskId,
+    Attempt, Binding, CreateAttempt, Download, Execution, ExecutionId, FileId, Generation,
+    InstanceEpoch, InstanceId, ManifestId, OutputId, Session, SourceId, TaskId,
 };
 use ito_ports::{
     control::{Action, ActionKind, ControlDriver, Outcome, SelectionDriver, StopPageRequest},
@@ -38,11 +39,7 @@ fn wait<T>(mut poll: impl FnMut() -> Option<T>) -> T {
     }
 }
 
-fn verified(
-    fault: Fault,
-    metadata: &[u8],
-    piece: &[u8],
-) -> (Libtorrent<Writer>, Action, Selection, Arc<Gate>) {
+fn bound(writer: Writer, metadata: &[u8]) -> (Libtorrent<Writer>, Binding, History) {
     let history = History {
         profile: ProfileId::new(1).expect("profile"),
         epoch: StoreEpoch::new(1).expect("store"),
@@ -65,9 +62,6 @@ fn verified(
         number: Attempt::new(1).expect("attempt"),
     };
     let manifest = ManifestId::new(1).expect("manifest");
-    let piece: Arc<[u8]> = Arc::from(piece);
-    let gate = Arc::new(Gate::default());
-    let writer = Writer::new(fault, Arc::clone(&piece), Arc::clone(&gate));
     // The test binary can run more cases than there are native slots.
     let driver = wait(|| {
         match Libtorrent::new(session, history, download, manifest, metadata.to_vec(), 64) {
@@ -82,6 +76,12 @@ fn verified(
     else {
         panic!("missing binding");
     };
+    driver.shutdown.bind(binding);
+    (driver, binding, history)
+}
+
+fn selected(writer: Writer, metadata: &[u8]) -> (Libtorrent<Writer>, Action, Selection) {
+    let (driver, binding, history) = bound(writer, metadata);
     let action = |number, kind| Action {
         history,
         binding,
@@ -89,15 +89,10 @@ fn verified(
         kind,
         legacy_stop_attempt: None,
     };
-    let settled = || {
-        wait(|| {
-            let observation = driver.pump(binding).expect("pump");
-            (observation.checked && observation.idle).then_some(observation)
-        })
-    };
+    let layout = settled(&driver, binding);
     let first = Selection::new(
-        &settled().manifest,
-        manifest,
+        &layout,
+        layout.manifest_id(),
         &[FileId::new(1).expect("payload")],
     )
     .expect("selection");
@@ -110,6 +105,26 @@ fn verified(
         )
         .then_some(())
     });
+    (driver, action(2, ActionKind::Pause), first)
+}
+
+fn settled(driver: &Libtorrent<Writer>, binding: Binding) -> ito_domain::FileManifest {
+    wait(|| {
+        let observation = driver.pump(binding).expect("pump");
+        (observation.checked && observation.idle).then_some(observation.manifest)
+    })
+}
+
+fn verified(
+    fault: Fault,
+    metadata: &[u8],
+    piece: &[u8],
+) -> (Libtorrent<Writer>, Action, Selection, Arc<Gate>) {
+    let piece: Arc<[u8]> = Arc::from(piece);
+    let gate = Arc::new(Gate::new(2));
+    let writer = Writer::new(fault, Arc::clone(&piece), Arc::clone(&gate));
+    let (driver, pause, first) = selected(writer, metadata);
+    let binding = pause.binding;
     driver
         .call(move |owner| {
             owner
@@ -121,9 +136,9 @@ fn verified(
         })
         .expect("owner")
         .expect("initial piece");
-    settled();
+    settled(&driver, binding);
     assert_eq!(driver.have(binding, 0), Ok(true));
-    (driver, action(2, ActionKind::Pause), first, gate)
+    (driver, pause, first, gate)
 }
 
 fn recheck(fault: Fault, metadata: &[u8], piece: &[u8]) -> (Libtorrent<Writer>, Action, Arc<Gate>) {

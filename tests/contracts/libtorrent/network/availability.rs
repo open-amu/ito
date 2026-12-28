@@ -142,19 +142,21 @@ fn failed_disk(lease: bool) {
             .then_some(())
     });
     let failure = wait(|| t.driver.pump(t.binding).err());
-    assert!(matches!(
-        failure,
-        DriverError::Storage(_) | DriverError::Native
-    ));
-    fs::remove_file(&alias).expect("restore link count");
-    if lease {
-        wait(|| (t.driver.pump(t.binding) == Err(DriverError::Native)).then_some(()));
+    let expected = if lease {
+        StoreFailure::Unavailable
     } else {
-        // The original pins synced under the verified lease. Even after
-        // repair, a denied ticket stays visible until explicit retirement.
-        assert_eq!(failure, DriverError::Storage(StoreFailure::Unauthorized));
-        assert_eq!(t.driver.pump(t.binding), Err(failure));
-    }
+        StoreFailure::Unauthorized
+    };
+    assert_eq!(failure, DriverError::Storage(expected));
+    assert_eq!(
+        t.driver.interrupted_transfer(t.binding),
+        Err(DriverError::Storage(StoreFailure::Unauthorized))
+    );
+    fs::remove_file(&alias).expect("restore link count");
+    // The pins can verify again. The failed worker still cannot
+    // transfer or turn the previous grant into a new activation.
+    assert_eq!(t.driver.interrupted_transfer(t.binding), Ok(true));
+    assert_eq!(t.driver.pump(t.binding), Err(failure));
     let closed = stable_closure(&t, &policy, NetworkHold::Unavailable);
     assert_eq!(closed.sequence.get(), active.sequence.get() + 1);
     assert_eq!(t.snapshot(), task);

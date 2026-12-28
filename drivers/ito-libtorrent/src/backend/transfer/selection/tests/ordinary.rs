@@ -1,0 +1,154 @@
+//! A failed ordinary request ends the disk worker. Only the same
+//! binding can audit its pins and confirm retirement without a seal.
+
+use super::*;
+use ito_ports::shutdown::ShutdownDriver;
+
+fn retire(
+    driver: Libtorrent<Writer>,
+    binding: Binding,
+    history: History,
+    gate: &Gate,
+    first: DriverError,
+    fault: Fault,
+) {
+    let (cause, audit) = match fault {
+        Fault::Ticket(_, StoreFailure::Unauthorized) => {
+            (StoreFailure::Unauthorized, StoreFailure::Unauthorized)
+        }
+        Fault::BusyDuringSync => (StoreFailure::Unavailable, StoreFailure::Busy),
+        Fault::Ticket(_, StoreFailure::Busy | StoreFailure::Unavailable)
+        | Fault::ForeignRoot(_) => (StoreFailure::Unavailable, fault.cause()),
+        _ => panic!("unexpected retirement for {fault:?}"),
+    };
+    let interrupted = DriverError::Storage(cause);
+    assert_eq!(
+        (first, driver.pump(binding).expect_err("second observation")),
+        (interrupted, interrupted)
+    );
+    assert_eq!(
+        driver.interrupted_transfer(binding),
+        Err(DriverError::Storage(audit))
+    );
+    assert_eq!(gate.denials(), 1);
+    gate.release();
+    assert_eq!(driver.interrupted_transfer(binding), Ok(true));
+    assert_eq!(driver.pump(binding), Err(interrupted));
+    // A successful audit cannot restart a worker or certify a pause.
+    let pause = wait(|| driver.pause_for_shutdown(history, binding).err());
+    assert_eq!(pause, StoreFailure::Unauthorized);
+    assert_eq!(
+        driver.close_writer(history, binding),
+        Err(StoreFailure::Unauthorized)
+    );
+    let stopped = wait(|| {
+        let reply = driver.retire_unsealed(history, binding);
+        (reply != Err(StoreFailure::Busy)).then_some(reply)
+    });
+    assert_eq!(stopped, Ok(binding));
+    assert_eq!(driver.retire_unsealed(history, binding), stopped);
+    assert_eq!(driver.close(), Ok(()));
+    assert_eq!((gate.denials(), gate.restored()), (1, 0));
+}
+
+fn initial(fault: Fault) {
+    let gate = Arc::new(Gate::new(0));
+    let writer = Writer::new(fault, Arc::from(&b"a"[..]), Arc::clone(&gate));
+    let (driver, binding, history) = bound(writer, SINGLE_BYTE);
+    // Let the owner drain the initial flush before any host observation.
+    wait(|| (gate.denials() > 0).then_some(()));
+    let first = driver.pump(binding).expect_err("first flush");
+    retire(driver, binding, history, &gate, first, fault);
+}
+
+fn submit(fault: Fault) -> (Libtorrent<Writer>, Action, Arc<Gate>, DriverError) {
+    let gate = Arc::new(Gate::new(1));
+    let writer = Writer::new(fault, Arc::from(&b"a"[..]), Arc::clone(&gate));
+    let (driver, pause, _) = selected(writer, SINGLE_BYTE);
+    let binding = pause.binding;
+    // Keep the owner's turn across submission and service. A synchronous
+    // observer must get the same error as a later poll after a drain.
+    let first = driver
+        .call(move |owner| {
+            let live = owner.lifetime.access(binding).expect("live");
+            live.native.submit_piece(0, b"a").expect("piece");
+            wait(|| live.pump().err())
+        })
+        .expect("owner");
+    (driver, pause, gate, first)
+}
+
+fn running(fault: Fault) {
+    let (driver, pause, gate, first) = submit(fault);
+    retire(driver, pause.binding, pause.history, &gate, first, fault);
+}
+
+#[test]
+fn a_busy_first_flush_keeps_the_unselected_writer_for_retirement() {
+    initial(Fault::Ticket(Ticket::Flush, StoreFailure::Busy));
+}
+
+#[test]
+fn a_foreign_root_during_the_first_flush_requires_the_original_writer_to_retire() {
+    initial(Fault::ForeignRoot(Ticket::Flush));
+}
+
+#[test]
+fn an_unavailable_first_flush_keeps_the_unselected_writer_for_retirement() {
+    initial(Fault::Ticket(Ticket::Flush, StoreFailure::Unavailable));
+}
+
+#[test]
+fn a_busy_read_can_retire_the_original_writer_after_an_audit() {
+    running(Fault::Ticket(Ticket::Read(0), StoreFailure::Busy));
+}
+
+#[test]
+fn a_busy_write_can_retire_the_original_writer_without_repeating_the_write() {
+    running(Fault::Ticket(Ticket::Write, StoreFailure::Busy));
+}
+
+#[test]
+fn a_foreign_root_during_a_read_keeps_the_failed_worker_visible_until_retirement() {
+    running(Fault::ForeignRoot(Ticket::Read(0)));
+}
+
+#[test]
+fn a_foreign_root_during_a_write_keeps_the_failed_worker_visible_until_retirement() {
+    running(Fault::ForeignRoot(Ticket::Write));
+}
+
+#[test]
+fn an_unavailable_read_or_write_still_requires_retirement_after_the_root_returns() {
+    for ticket in [Ticket::Read(0), Ticket::Write] {
+        running(Fault::Ticket(ticket, StoreFailure::Unavailable));
+    }
+}
+
+#[test]
+fn a_busy_lease_check_after_a_denied_write_cannot_hide_the_failed_worker() {
+    running(Fault::BusyDuringSync);
+}
+
+#[test]
+fn a_denied_member_with_a_verified_lease_still_reports_unauthorized() {
+    running(Fault::Ticket(Ticket::Write, StoreFailure::Unauthorized));
+}
+
+#[test]
+fn an_uncertain_write_or_sync_cannot_authorize_automatic_handoff() {
+    for fault in [
+        Fault::Ticket(Ticket::Write, StoreFailure::OutcomeUnknown),
+        Fault::Sync,
+    ] {
+        let (driver, pause, gate, first) = submit(fault);
+        assert_eq!(first, DriverError::Storage(fault.cause()));
+        assert_eq!(driver.interrupted_transfer(pause.binding), Ok(false));
+        assert_eq!(
+            driver.retire_unsealed(pause.history, pause.binding),
+            Err(StoreFailure::Unauthorized)
+        );
+        assert_eq!(driver.close(), Ok(()));
+        assert_eq!((gate.denials(), gate.restored()), (1, 0));
+    }
+}

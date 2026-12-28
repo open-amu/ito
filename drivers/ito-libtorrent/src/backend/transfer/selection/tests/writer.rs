@@ -1,5 +1,5 @@
-//! Refuse native tickets only after the first verified piece. The
-//! original pause and the later selection have distinct flushes.
+//! Refuse one kind of native ticket at the chosen installation count.
+//! The initial flush, original pause and later change are distinct.
 
 use super::{FileId, ManagedPayload, ManagedWrite, StoreFailure};
 use ito_ports::files::GroupClosure;
@@ -22,22 +22,25 @@ pub(super) struct Gate {
     denials: AtomicUsize,
     audits: AtomicUsize,
     restored: AtomicUsize,
-    pause: AtomicBool,
+    installs: AtomicUsize,
     open: AtomicBool,
     retiring: AtomicBool,
 }
 
 impl Gate {
+    pub(super) fn new(installs: usize) -> Self {
+        Self {
+            installs: AtomicUsize::new(installs),
+            ..Self::default()
+        }
+    }
+
     pub(super) fn hold_pause(&self) {
-        self.pause.store(true, Ordering::Release);
+        self.installs.store(1, Ordering::Release);
     }
 
     fn expected_installs(&self) -> usize {
-        if self.pause.load(Ordering::Acquire) {
-            1
-        } else {
-            2
-        }
+        self.installs.load(Ordering::Acquire)
     }
 
     pub(super) fn denials(&self) -> usize {
@@ -69,6 +72,7 @@ pub(super) enum Fault {
     ShortRead,
     RestoredDuringAudit,
     DeniedDuringAudit,
+    BusyDuringSync,
     Sync,
     Close,
 }
@@ -81,7 +85,7 @@ impl Fault {
                 Ticket::Read(0)
             }
             Self::WriteThenRead if denials > 0 => Ticket::Read(0),
-            Self::WriteThenRead | Self::Sync | Self::Close => Ticket::Write,
+            Self::WriteThenRead | Self::BusyDuringSync | Self::Sync | Self::Close => Ticket::Write,
         }
     }
 
@@ -91,9 +95,11 @@ impl Fault {
             Self::ShortRead | Self::RestoredDuringAudit | Self::DeniedDuringAudit => {
                 StoreFailure::Unavailable
             }
-            Self::ForeignRoot(_) | Self::WriteThenRead | Self::Sync | Self::Close => {
-                StoreFailure::Unauthorized
-            }
+            Self::ForeignRoot(_)
+            | Self::WriteThenRead
+            | Self::BusyDuringSync
+            | Self::Sync
+            | Self::Close => StoreFailure::Unauthorized,
         }
     }
 }
@@ -183,8 +189,12 @@ impl ManagedWrite for Writer {
             }
             Fault::DeniedDuringAudit => Err(StoreFailure::Unauthorized),
             Fault::ForeignRoot(_) if self.is_lease_pending() => Err(StoreFailure::Unauthorized),
+            Fault::BusyDuringSync if !self.gate.open.load(Ordering::Acquire) => {
+                Err(StoreFailure::Busy)
+            }
             Fault::Ticket(..)
             | Fault::ForeignRoot(_)
+            | Fault::BusyDuringSync
             | Fault::ShortRead
             | Fault::WriteThenRead
             | Fault::Sync
@@ -236,6 +246,9 @@ impl ManagedWrite for Writer {
     fn sync_pins(&mut self) -> Result<()> {
         if self.fault == Fault::Sync && self.gate.denials() != 0 {
             return Err(StoreFailure::OutcomeUnknown);
+        }
+        if self.fault == Fault::BusyDuringSync && self.gate.denials() != 0 {
+            return self.check_pins();
         }
         // After a denied data request the final lease check fails too.
         if self.is_lease_pending() && self.fault != Fault::ForeignRoot(Ticket::Flush) {

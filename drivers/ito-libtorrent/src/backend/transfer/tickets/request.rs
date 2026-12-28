@@ -1,7 +1,9 @@
 //! Recheck through the installed group before replying to the worker.
 //! Only a completed request may wake observers or record a disk failure.
 
-use super::{Deferred, DriverError, Effect, Instant, Live, ManagedWrite, Result, StoreFailure};
+use super::{
+    Deferred, DriverError, Effect, Instant, Live, ManagedWrite, Result, StoreFailure, TicketPolicy,
+};
 use ito_lt_sys::DiskRequest;
 
 enum Failure {
@@ -82,17 +84,28 @@ impl<W: ManagedWrite> Live<W> {
             if matches!(effect, Effect::Upload) {
                 return Ok(true);
             }
-            // The first flush can fail before any payload is pinned.
-            // Remember the failure, never infer that the lease is valid.
-            if cause == StoreFailure::Unavailable {
-                self.deferred = Some(Deferred::Unavailable);
-            } else if cause == StoreFailure::Unauthorized
-                && self.disk.has_payloads()
-                && self.disk.sync_pins().is_ok()
-            {
-                self.deferred = Some(Deferred::PayloadDenied(effect));
-            }
-            return Err(DriverError::Storage(cause));
+            // Even the first flush can end the worker before any payload
+            // is pinned. The observing turn and later polls must agree
+            // that this writer needs retirement.
+            let ordinary = matches!(self.tickets, TicketPolicy::Ordinary);
+            self.deferred = Some(match cause {
+                StoreFailure::Unavailable | StoreFailure::Busy => Deferred::Unavailable,
+                StoreFailure::Unauthorized if ordinary && self.disk.is_lease_pending() => {
+                    Deferred::Unavailable
+                }
+                StoreFailure::Unauthorized if self.disk.has_payloads() => {
+                    match self.disk.sync_pins() {
+                        Ok(()) => Deferred::PayloadDenied(effect),
+                        // The lease can disappear between the two checks.
+                        Err(StoreFailure::Unavailable | StoreFailure::Busy) if ordinary => {
+                            Deferred::Unavailable
+                        }
+                        Err(_) => return Err(DriverError::Storage(cause)),
+                    }
+                }
+                _ => return Err(DriverError::Storage(cause)),
+            });
+            self.report_deferred()?;
         }
         Ok(true)
     }
