@@ -69,8 +69,14 @@ fn inactive(task: &Task) -> Activity {
     }
     match task.desired() {
         Desired::Removed => Activity::Stopping,
-        Desired::Paused if task.creation() == Creation::Ready => Activity::Idle,
-        Desired::Paused => Activity::Stopping,
+        Desired::Paused => match task.creation() {
+            Creation::Ready | Creation::Rejected(..) => Activity::Idle,
+            Creation::Dispatching(_)
+            | Creation::Uncertain(_)
+            | Creation::Bound(..)
+            | Creation::Superseded
+            | Creation::Quarantined { .. } => Activity::Stopping,
+        },
         Desired::Run if task.selection().is_none() => Activity::Blocked(TaskBlocker::Selection),
         Desired::Run
             if task.creation() == Creation::Ready

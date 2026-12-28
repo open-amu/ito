@@ -45,6 +45,36 @@ fn an_uncertain_grant_without_a_writer_reports_the_missing_exit_across_intent_ch
 }
 
 #[test]
+fn a_pause_settles_after_creation_was_rejected_but_not_while_delivery_is_unresolved() {
+    let (_temp, client, row) = fixture::unscheduled();
+    let ready = client.task(row.task).expect("ready");
+    let attempt = CreateAttempt {
+        execution: ready.execution(),
+        number: Attempt::new(1).expect("first"),
+    };
+    let sent = ready.dispatch(attempt).expect("dispatch");
+    let uncertain = sent.mark_uncertain(attempt).expect("no reply");
+    let rejected = sent
+        .reject_create(ito_domain::CreateRejection {
+            attempt,
+            reason: ito_domain::RejectionCode::new(1).expect("reason"),
+        })
+        .expect("refusal");
+    for (task, expected) in [
+        (ready, Activity::Idle),
+        (sent, Activity::Stopping),
+        (uncertain, Activity::Stopping),
+        (rejected, Activity::Idle),
+    ] {
+        let paused = task.pause(row.task, task.control_version()).expect("pause");
+        assert!(paused.writers().is_empty());
+        assert_eq!(inactive(&paused), expected, "{:?}", paused.creation());
+    }
+    client.shared.stop();
+    client.shared.announcers.join().expect("join");
+}
+
+#[test]
 fn a_pending_driver_recommends_waiting_for_retry() {
     let pending = ProfileError::Driver(ito_libtorrent::DriverError::Pending);
     let (_temp, client, row) = fixture::unscheduled();
