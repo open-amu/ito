@@ -28,6 +28,14 @@ Before reset a failed copy leaves the previous picker usable. After
 reset the picker is empty and the installed group belongs to the writer.
 For a busy read after reset, keep the candidate fenced and back off.
 The read has no write or native submission to repeat.
+After reset a temporarily moved or hard-linked payload can deny every
+remaining read before the name returns. Keep the [current piece](../map/selection.md)
+fenced for up to seven retries on the original pins. With uninterrupted
+[backoff](../../drivers/ito-libtorrent/src/backend/audit.rs) this spans
+just over a second. Share the allowance across the entire choice so a
+permanent loss cannot impose a delay per piece. Each retry reads from
+scratch and the failed pin must pass a fresh identity check. Removal
+can supersede the change while waiting.
 Skip a consumed candidate on a denied or short read and verify the rest.
 Failing the entire action here would also poison a later stop even after
 the writer joined. Keep sync, write and native errors separate.

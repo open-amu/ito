@@ -49,6 +49,7 @@ pub(super) struct Writer {
     pub(super) reads: Vec<(File, u64, usize)>,
     pub(super) fail_write: Option<File>,
     pub(super) fail_read: Option<File>,
+    pub(super) denied_read: Option<File>,
     pub(super) root: Root,
     pub(super) busy_stamp: Option<File>,
     pub(super) fail_install: bool,
@@ -105,6 +106,9 @@ impl Writer {
         }
         if self.busy_stamp == Some(file) {
             return Err(StoreFailure::Busy);
+        }
+        if self.denied_read == Some(file) {
+            return Err(StoreFailure::Unauthorized);
         }
         if self.fail_read == Some(file) {
             return Err(StoreFailure::Unavailable);

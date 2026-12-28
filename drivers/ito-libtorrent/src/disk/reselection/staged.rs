@@ -18,9 +18,13 @@ pub(in crate::disk) struct Staged {
     selection: Selection,
     pieces: Vec<u64>,
     cursor: usize,
+    path_retries: u8,
 }
 
 const BITS: u64 = u64::BITS as u64;
+// With the owner's 10 ms exponential backoff, seven retries span
+// just over a second. A missing file must not cost this per piece.
+const PATH_RETRIES: u8 = 7;
 
 impl Staged {
     pub(super) fn new(previous: Routes, selection: &Selection) -> Self {
@@ -30,6 +34,7 @@ impl Staged {
             selection: selection.clone(),
             pieces: vec![0; count.div_ceil(BITS) as usize],
             cursor: 0,
+            path_retries: PATH_RETRIES,
         }
     }
 
@@ -117,6 +122,15 @@ impl Staged {
         // After reset this turn only reads. Contention can wait under
         // the same fence without repeating a copy or native submission.
         if matches!(read, Ok(Poll::Pending) | Err(StoreFailure::Busy)) {
+            return Ok(Poll::Pending);
+        }
+        // A move or an extra link can deny every remaining piece.
+        // Retry the same read on the original pins, which must check
+        // identity again after the failure. Never reuse partial bytes.
+        if matches!(read, Err(StoreFailure::Unauthorized))
+            && let Some(left) = self.path_retries.checked_sub(1)
+        {
+            self.path_retries = left;
             return Ok(Poll::Pending);
         }
         self.pieces[(index / BITS) as usize] &= !(1 << (index % BITS));

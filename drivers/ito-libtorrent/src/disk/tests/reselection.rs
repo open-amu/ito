@@ -2,6 +2,7 @@
 //! neighbors. The move alone never establishes coverage or a valid hash.
 
 mod failures;
+mod paths;
 mod permutations;
 
 use std::sync::atomic::Ordering;

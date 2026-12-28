@@ -41,6 +41,10 @@ the confirmation by a full priority readback from the live writer.
   on either side of reset. Never repeat a failed boundary write or a native submission.
 - A [busy read after reset](../../drivers/ito-libtorrent/src/disk/tests/reselection/failures.rs)
   keeps the same candidate fenced until a later owner turn.
+- A [temporary path change](../../drivers/ito-libtorrent/src/disk/tests/reselection/paths.rs)
+  can defer the same post-reset read under the owner's audit backoff.
+  All pieces share one retry budget. The [failed pin](../../adapters/ito-fs/src/pin.rs)
+  must pass a new audit before the piece can reach native verification.
 - Before reset, a failed copy can still preserve the old picker. After reset,
   an [unreadable candidate](../../tests/contracts/libtorrent/reselection/unreadable.rs)
   loses only that piece. Continue verifying later pieces and require the
