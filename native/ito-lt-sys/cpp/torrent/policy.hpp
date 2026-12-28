@@ -173,8 +173,14 @@ inline lt::add_torrent_params admission(std::shared_ptr<lt::torrent_info> metada
     params.extensions.emplace_back([](lt::torrent_handle const&, lt::client_data_t) {
         return std::make_shared<DownloadOnly>();
     });
-    // Required by libtorrent. Only ManagedDisk sees this inert placeholder.
+    // ManagedDisk ignores this required placeholder. On Unix a relative
+    // path makes libtorrent call getcwd during admission, which can fail
+    // after the grant when no file descriptor is available.
+#ifdef _WIN32
     params.save_path = ".";
+#else
+    params.save_path = "/";
+#endif
     params.flags = flag::duplicate_is_error | flag::apply_ip_filter | flag::upload_mode
         | flag::default_dont_download | flag::disable_pex | flag::disable_dht | flag::disable_lsd
         | flag::override_trackers | flag::override_web_seeds;
