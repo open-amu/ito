@@ -42,15 +42,15 @@ impl TicketPolicy {
     pub(super) fn ready(&self, now: Instant) -> bool {
         match self {
             Self::Ordinary | Self::Pause => true,
-            Self::Recheck(state) => state
+            Self::Recheck(recheck) => recheck
                 .wait
                 .is_none_or(|(_, retry)| retry.next(now).is_some()),
         }
     }
 
     pub(super) fn completed(&mut self) {
-        if let Self::Recheck(state) = self {
-            state.wait = None;
+        if let Self::Recheck(recheck) = self {
+            recheck.wait = None;
         }
     }
 
@@ -63,7 +63,7 @@ impl TicketPolicy {
         match self {
             Self::Ordinary => false,
             Self::Pause => matches!(effect, Effect::Flush) && cause == StoreFailure::Unavailable,
-            Self::Recheck(state) => state.defer(effect, cause, audit),
+            Self::Recheck(recheck) => recheck.defer(effect, cause, audit),
         }
     }
 }
