@@ -110,8 +110,8 @@ impl<W: ManagedWrite> Attachment<W> {
             } => {
                 let count = writer.base_count();
                 let joined = native.close().map_err(DriverError::from);
-                let closed = writer.close().map_err(DriverError::Storage);
-                Retirement::complete(joined.and(closed).map(|_| count))
+                let closed = writer.close_for_retirement().map_err(DriverError::Storage);
+                Retirement::complete(joined.and(closed).map(|group| (count, group)))
             }
             Self::Ready(live) => live.retire(),
             Self::Failed(error) => Retirement::complete(Err(error)),

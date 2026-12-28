@@ -3,6 +3,8 @@
 
 #[path = "../faults/checkpoint.rs"]
 mod checkpoint;
+#[path = "libtorrent_peer/discovery.rs"]
+mod discovery;
 #[path = "libtorrent_peer/layout.rs"]
 mod layout;
 #[path = "libtorrent_peer/seed.rs"]
@@ -265,32 +267,4 @@ impl Trial {
         self.drain();
         self.release();
     }
-}
-
-#[test]
-fn an_unresponsive_peer_cannot_prevent_pause_resume_or_removal_before_metadata() {
-    let listener = TcpListener::bind((Ipv4Addr::LOCALHOST, 0)).expect("silent loopback peer");
-    let peer = LoopbackPeer::new(listener.local_addr().expect("peer").port()).expect("port");
-    let trial = Trial::new(
-        peer,
-        format!("magnet:?xt=urn:btih:{}", "ab".repeat(20)),
-        256,
-    );
-    let pending = || assert_eq!(trial.driver.pump(trial.binding), Err(DriverError::Pending));
-    assert!(matches!(
-        trial.driver.transfer_waiter(trial.binding),
-        Err(DriverError::Pending)
-    ));
-    pending();
-    let task = trial.task();
-    let task_id = task.execution().task;
-    let paused = trial.motion(trial.client.pause(2, task_id, task.control_version()), true);
-    pending();
-    trial.motion(
-        trial.client.resume(3, task_id, paused.control_version()),
-        false,
-    );
-    pending();
-    layout::check_empty(&trial.directory, 0);
-    trial.retire();
 }

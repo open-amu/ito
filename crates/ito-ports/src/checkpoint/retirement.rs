@@ -9,7 +9,7 @@ use crate::{
 use alloc::vec::Vec;
 use ito_domain::{Binding, Selection, Task};
 
-/// A joined writer whose payload audit could not authorize a checkpoint.
+/// A joined writer whose file audit could not authorize a checkpoint.
 /// This can only transfer claims. It cannot supply a shutdown watermark.
 ///
 /// ```
@@ -59,7 +59,7 @@ impl UnsealedWriter {
 pub enum RetirementProof {
     /// The original writer stopped after flushing any confirmed selection.
     Stopped(StoppedWriter),
-    /// Payload identity failed the final audit. No checkpoint may be inferred.
+    /// The final file audit failed. No checkpoint may be inferred.
     Unsealed(UnsealedWriter),
     /// An independent survey covers the old writer or unanswered create.
     Exited(SessionExit),

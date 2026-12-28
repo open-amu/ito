@@ -9,7 +9,7 @@ pub(super) use fence::Fence;
 use fence::Phase;
 use ito_domain::Binding;
 use ito_ports::{
-    files::ManagedWrite,
+    files::{ClosedGroup, ManagedWrite},
     shutdown::{ShutdownDriver, StoppedWriter},
     store::{History, StoreFailure},
 };
@@ -112,13 +112,14 @@ impl<W: ManagedWrite> Owner<W> {
                 self.lifetime.retire_unsealed(binding)?;
                 self.shutdown.publish(Phase::Retired);
             }
-            Phase::Closing => {
-                self.lifetime.stop(binding)?;
-                self.shutdown.publish(Phase::Closed);
-            }
+            Phase::Closing => self.shutdown.publish(match self.lifetime.stop(binding)? {
+                ClosedGroup::Verified => Phase::Closed,
+                ClosedGroup::MissingContainer => Phase::MissingContainer,
+            }),
             Phase::Open
             | Phase::Paused
             | Phase::PauseAuditFailed
+            | Phase::MissingContainer
             | Phase::AuditFailed
             | Phase::Retired
             | Phase::Flushed

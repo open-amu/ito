@@ -1,11 +1,13 @@
 //! A reservation can produce one binding. Retirement preserves the exact
 //! creation evidence, even after all native and descriptor resources are gone.
 
+mod retirement;
+
 use super::{
     DriverError, Result,
     attachment::Attachment,
     delivery::{Registration, reject},
-    transfer::{Live, Retirement, Sealed},
+    transfer::{Live, Retirement},
 };
 use ito_domain::{Binding, BindingId, CreateAttempt, Download};
 use ito_ports::{delivery::CreateEvidence, files::ManagedWrite};
@@ -154,47 +156,6 @@ impl<W: ManagedWrite> Lifetime<W> {
             Stage::Bound(..) | Stage::Retiring(..) | Stage::Retired(..) | Stage::Registered(_) => {
                 Err(DriverError::Unauthorized)
             }
-        }
-    }
-
-    pub(super) fn stop(&mut self, binding: Binding) -> Result<()> {
-        self.seal(binding, Sealed::confirm)?.confirm()
-    }
-
-    pub(super) fn stop_writes(&mut self, binding: Binding) -> Result<usize> {
-        Ok(self.seal(binding, Sealed::confirm_stop)?.writers)
-    }
-
-    pub(super) fn retire_unsealed(&mut self, binding: Binding) -> Result<()> {
-        self.seal(binding, Sealed::confirm_stop)?.confirm_stop()
-    }
-
-    fn seal(&mut self, binding: Binding, confirm: fn(Sealed) -> Result<()>) -> Result<Sealed> {
-        let evidence = CreateEvidence::Bound(binding);
-        if self.owns(binding) {
-            let retired = Stage::Retired(evidence, Err(DriverError::Native));
-            let Stage::Bound(_, live) = std::mem::replace(&mut self.0, retired) else {
-                return Err(DriverError::Closed);
-            };
-            self.0 = Stage::Retiring(binding, live.retire());
-        }
-        let Stage::Retiring(current, retirement) = &mut self.0 else {
-            return Err(DriverError::Unauthorized);
-        };
-        if *current != binding {
-            return Err(DriverError::Unauthorized);
-        }
-        let result = retirement.poll().ok_or(DriverError::Pending)?;
-        self.0 = Stage::Retired(evidence, result.and_then(confirm));
-        result
-    }
-
-    pub(super) fn close(self) -> Result<()> {
-        match self.0 {
-            Stage::Registered(registration) => registration.close(),
-            Stage::Retired(_, result) => result,
-            Stage::Bound(_, live) => live.retire().finish(),
-            Stage::Retiring(_, retirement) => retirement.finish(),
         }
     }
 }

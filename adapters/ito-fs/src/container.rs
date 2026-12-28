@@ -1,10 +1,12 @@
 //! The writer lock excludes competing write handles. The independent
 //! group guard outlives every pinned file, including across subtree moves.
 
+mod payload;
+
 use std::{fs::File, sync::Arc};
 
 use ito_ports::{
-    files::{Artifact, FileId, FileKind, Manifest, Payload},
+    files::{Artifact, FileId, FileKind, Manifest},
     store::StoreFailure,
 };
 
@@ -13,12 +15,9 @@ use crate::{
     guard::Guard,
     manifest::{Parents, resolve},
     object::Object,
-    os::{
-        OpenMode, check_identity, check_private, create_artifact, directory, entry_exists,
-        identity, open_file, sync_directory, sync_file,
-    },
+    os::{OpenMode, check_identity, check_private, directory, entry_exists, identity, open_file},
     root::Anchor,
-    stamp::{self, Stamp},
+    stamp::Stamp,
 };
 
 pub(super) struct Container {
@@ -107,60 +106,10 @@ impl Container {
         Ok(!entry_exists(self.guard.check()?, &self.name)?)
     }
 
-    /// Extensions share the original drain lock. They never take the exclusive
-    /// writer lock away from the writer that already owns the base.
-    pub(super) fn extension(
-        anchor: Arc<Anchor>,
-        base: &Manifest,
-        payloads: &[Payload],
-    ) -> Result<Self> {
-        Payload::check_group(base, payloads)?;
-        #[cfg(windows)]
-        for payload in payloads {
-            anchor.check_target(&payload.artifact.target)?;
-        }
-        let container = Self::open(anchor, base, Access::Read)?;
-        for (index, artifact) in base.artifacts.iter().enumerate() {
-            container.lookup(Member::Base(index), artifact, Access::Read)?;
-        }
-        container.check()?;
-        Ok(container)
-    }
-
     pub(super) fn check_same(&self, other: &Self) -> Result<()> {
         self.check()?;
         other.check()?;
         check_identity(&other.directory, self.object)
-    }
-
-    pub(super) fn prepare_payloads(
-        anchor: Arc<Anchor>,
-        base: &Manifest,
-        missing: &[FileId],
-    ) -> Result<Vec<Payload>> {
-        Payload::check_missing(base, missing)?;
-        let payloads = missing
-            .iter()
-            .map(|&file_id| stamp::issue().map(|token| Payload::new(file_id, token)))
-            .collect::<Result<Vec<_>>>()?;
-        let container = Self::extension(anchor, base, &payloads)?;
-        for payload in &payloads {
-            container.create_payload(payload)?;
-        }
-        container.check()?;
-        Ok(payloads)
-    }
-
-    // The name has been checked against the object's random token. Exclusive
-    // creation prevents a prior failed reservation from granting write access.
-    fn create_payload(&self, payload: &Payload) -> Result<()> {
-        let artifact = &payload.artifact;
-        let file = create_artifact(&self.directory, &artifact.target.path, artifact.target.kind)?;
-        Stamp::payload(&self.name, payload.file_id, artifact).install(&file)?;
-        sync_file(&file)?;
-        sync_directory(&self.directory)?;
-        let current = self.lookup(Member::Payload(payload.file_id), artifact, Access::Read)?;
-        check_identity(&current, identity(&file)?)
     }
 
     pub(super) fn lookup(

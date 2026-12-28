@@ -43,14 +43,28 @@ impl Closing {
             }
             Err(error) => return Err(error),
         }
+        // The visible group can disappear after capture or before the
+        // first selection. Only the original driver can attest to that.
+        if let Halt::Flushed(stamp) = self.halt {
+            match self.close(drivers, history) {
+                Ok((_, proof)) => return Ok(RetirementProof::Stopped(proof)),
+                Err(WorkerError::Storage(StoreFailure::Unauthorized)) => {
+                    self.halt = Halt::Unsealed(stamp);
+                }
+                Err(error) => return Err(error),
+            }
+        }
         if let Halt::Unsealed(stamp) = self.halt {
             let driver = resolve(drivers, self.binding.attempt.execution.session)?;
             let proof = UnsealedWriter::verify(driver, history, self.binding)?;
             self.halt = Halt::Retired(stamp, proof);
         }
-        if let Halt::Retired(_, proof) = self.halt {
-            return Ok(RetirementProof::Unsealed(proof));
+        match self.halt {
+            Halt::Retired(_, proof) => Ok(RetirementProof::Unsealed(proof)),
+            Halt::Closed(_, proof) => Ok(RetirementProof::Stopped(proof)),
+            Halt::Live | Halt::Paused | Halt::Flushed(_) | Halt::Unsealed(_) => {
+                Err(StoreFailure::InvalidPlan.into())
+            }
         }
-        Ok(RetirementProof::Stopped(self.close(drivers, history)?.1))
     }
 }

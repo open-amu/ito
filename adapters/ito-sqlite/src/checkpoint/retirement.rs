@@ -76,7 +76,8 @@ fn retire(
         RetirementProof::Unsealed(writer) => {
             check_writer(db, history, task, writer.history(), writer.binding())?;
             if task.confirmed_selection().is_none() {
-                return Err(StoreError::StalePlan);
+                // Losing a base-only group cannot excuse a stray seal.
+                closed(db, history, task, writer.binding())?;
             }
         }
         RetirementProof::Exited(exit) => {

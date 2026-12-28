@@ -194,6 +194,11 @@ fn a_close_error_never_turns_into_a_stopped_receipt_on_retry() {
     fs::remove_file(alias).expect("repair after retirement");
     assert_eq!(close(&t), Err(StoreFailure::Unauthorized));
     assert_eq!(
+        ito_ports::checkpoint::UnsealedWriter::verify(&t.driver, t.host.history, t.binding)
+            .expect_err("a late alias is not a lost group"),
+        StoreFailure::Unauthorized
+    );
+    assert_eq!(
         t.driver.close(),
         Err(DriverError::Storage(StoreFailure::Unauthorized))
     );

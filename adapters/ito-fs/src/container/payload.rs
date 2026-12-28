@@ -1,0 +1,64 @@
+//! Extend a verified group under its original drain lock. Check the
+//! existing base pins before minting any new payload file.
+
+use super::{Access, Container, Member};
+use crate::{
+    Result,
+    os::{check_identity, create_artifact, identity, sync_directory, sync_file},
+    root::Anchor,
+    stamp::{self, Stamp},
+};
+use ito_ports::files::{FileId, Manifest, Payload};
+use std::sync::Arc;
+
+impl Container {
+    /// Extensions share the original drain lock. They never take the exclusive
+    /// writer lock away from the writer that already owns the base.
+    pub(crate) fn extension(
+        anchor: Arc<Anchor>,
+        base: &Manifest,
+        payloads: &[Payload],
+    ) -> Result<Self> {
+        Payload::check_group(base, payloads)?;
+        #[cfg(windows)]
+        for payload in payloads {
+            anchor.check_target(&payload.artifact.target)?;
+        }
+        let container = Self::open(anchor, base, Access::Read)?;
+        for (index, artifact) in base.artifacts.iter().enumerate() {
+            container.lookup(Member::Base(index), artifact, Access::Read)?;
+        }
+        container.check()?;
+        Ok(container)
+    }
+
+    pub(crate) fn prepare_payloads(
+        anchor: Arc<Anchor>,
+        base: &Manifest,
+        missing: &[FileId],
+    ) -> Result<Vec<Payload>> {
+        Payload::check_missing(base, missing)?;
+        let payloads = missing
+            .iter()
+            .map(|&file_id| stamp::issue().map(|token| Payload::new(file_id, token)))
+            .collect::<Result<Vec<_>>>()?;
+        let container = Self::extension(anchor, base, &payloads)?;
+        for payload in &payloads {
+            container.create_payload(payload)?;
+        }
+        container.check()?;
+        Ok(payloads)
+    }
+
+    // The name has been checked against the object's random token. Exclusive
+    // creation prevents a prior failed reservation from granting write access.
+    fn create_payload(&self, payload: &Payload) -> Result<()> {
+        let artifact = &payload.artifact;
+        let file = create_artifact(&self.directory, &artifact.target.path, artifact.target.kind)?;
+        Stamp::payload(&self.name, payload.file_id, artifact).install(&file)?;
+        sync_file(&file)?;
+        sync_directory(&self.directory)?;
+        let current = self.lookup(Member::Payload(payload.file_id), artifact, Access::Read)?;
+        check_identity(&current, identity(&file)?)
+    }
+}

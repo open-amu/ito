@@ -9,7 +9,7 @@ use std::{thread, time::Duration};
 pub(in crate::backend) struct Retirement {
     cleanup: Cleanup,
     result: Result<usize>,
-    audit: Result<()>,
+    audit: Result<ClosedGroup>,
 }
 
 enum Cleanup {
@@ -23,12 +23,20 @@ enum Cleanup {
 pub(in crate::backend) struct Sealed {
     pub(in crate::backend) writers: usize,
     gateway: GatewayReceipt,
-    audit: Result<()>,
+    audit: Result<ClosedGroup>,
 }
 
 impl Sealed {
-    pub(in crate::backend) fn confirm(self) -> Result<()> {
-        self.audit.and(self.gateway.confirm())
+    pub(in crate::backend) fn group(self) -> Result<ClosedGroup> {
+        self.gateway.confirm()?;
+        self.audit
+    }
+
+    fn confirm(self) -> Result<()> {
+        match self.group()? {
+            ClosedGroup::Verified => Ok(()),
+            ClosedGroup::MissingContainer => Err(DriverError::Storage(StoreFailure::Unauthorized)),
+        }
     }
 
     // Only removal or an unsealed retirement can discard a failed
@@ -57,10 +65,8 @@ impl<W: ManagedWrite> Live<W> {
             Err(error) => Err(error),
         });
         let audit = match closed {
-            Ok(ClosedGroup::MissingContainer) => {
-                Err(DriverError::Storage(StoreFailure::Unauthorized))
-            }
-            Ok(ClosedGroup::Verified) | Err(_) => audit,
+            Ok(ClosedGroup::Verified) => audit.map(|()| ClosedGroup::Verified),
+            Ok(ClosedGroup::MissingContainer) | Err(_) => closed,
         };
         let cleanup = match cleanup {
             Err(DriverError::Pending) => Cleanup::Waiting(Box::new(self.ingress)),
@@ -75,11 +81,11 @@ impl<W: ManagedWrite> Live<W> {
 }
 
 impl Retirement {
-    pub(in crate::backend) fn complete(result: Result<usize>) -> Self {
+    pub(in crate::backend) fn complete(result: Result<(usize, ClosedGroup)>) -> Self {
         Self {
             cleanup: Cleanup::Done(Ok(GatewayReceipt::Cleared)),
-            result,
-            audit: Ok(()),
+            result: result.map(|(count, _)| count),
+            audit: result.map(|(_, group)| group),
         }
     }
 

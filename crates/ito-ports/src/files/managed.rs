@@ -94,8 +94,9 @@ pub trait ManagedWrite: Send + 'static {
 
     /// Sync the original descriptors for a native flush request, including
     /// a temporary pause. Never grants further I/O or checkpoint authority.
-    /// The next transfer must verify the payload paths again. A sync error
-    /// leaves durability unknown and must fail the native request.
+    /// If the container is absent under the verified root and lease, the
+    /// original pins can still sync. A replacement or a sync error must
+    /// fail the request. The next transfer must verify its paths again.
     fn sync_pins(&mut self) -> Result<(), StoreFailure> {
         self.flush()
     }
