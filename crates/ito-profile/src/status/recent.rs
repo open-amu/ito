@@ -1,7 +1,7 @@
 //! Keep at most one observation per task and 64 per profile. Publishing
 //! never touches the store or wakes sessions. Readers have independent clocks.
 
-use super::{Discovery, TaskStatus, reason};
+use super::{Activity, Discovery, TaskBlocker, TaskStatus, reason};
 use crate::{Task, TaskId, coordinator::Report};
 use ito_ports::watch::{STATUS_ROWS, StatusKey};
 use std::{
@@ -26,15 +26,16 @@ pub struct StatusUpdate {
 pub(crate) struct Latest {
     pub(crate) key: StatusKey,
     status: TaskStatus,
-    sampled: Instant,
+    published: Instant,
+    traffic_sampled: Option<Instant>,
     sequence: u64,
 }
 
 impl Latest {
     pub(crate) fn at(self, now: Instant) -> StatusUpdate {
-        let mut status = self.status;
+        let mut status = with_current_traffic(self.status, self.traffic_sampled, now);
         if let Discovery::Waiting(delay) = status.discovery {
-            let remaining = delay.saturating_sub(now.saturating_duration_since(self.sampled));
+            let remaining = delay.saturating_sub(now.saturating_duration_since(self.published));
             status.discovery = if remaining == Duration::ZERO {
                 Discovery::Active
             } else {
@@ -47,6 +48,30 @@ impl Latest {
             status,
         }
     }
+}
+
+// Expire rates and peers after three missed one-second measurements.
+// A writer blocked on files or space loses its live rates immediately.
+// Progress and cumulative counters remain valid in both cases.
+pub(super) fn with_current_traffic(
+    mut status: TaskStatus,
+    sampled: Option<Instant>,
+    now: Instant,
+) -> TaskStatus {
+    let blocked = matches!(
+        status.activity,
+        Activity::Blocked(TaskBlocker::Files | TaskBlocker::DiskFull)
+    );
+    let expired =
+        sampled.is_none_or(|at| now.saturating_duration_since(at) >= Duration::from_secs(3));
+    if let Some(traffic) = &mut status.traffic
+        && (blocked || expired)
+    {
+        traffic.download_bytes_per_second = 0;
+        traffic.upload_bytes_per_second = 0;
+        traffic.peers = None;
+    }
+    status
 }
 
 /// One profile owns the newest 64 reports. Replacement or release
@@ -64,10 +89,6 @@ impl Recent {
             execution: task.execution().id,
             control_version: task.control_version(),
         };
-        self.push(key, reason::status(task, report, now), now);
-    }
-
-    fn push(&mut self, key: StatusKey, status: TaskStatus, sampled: Instant) {
         self.forget(key.task);
         // On counter exhaustion reject the disposable update. A stale
         // value must never appear new again, even to a very slow reader.
@@ -78,10 +99,14 @@ impl Recent {
             self.entries.pop_front();
         }
         self.sequence = sequence;
+        // Route updates change the countdown, not the age of an earlier
+        // measurement by the same writer.
+        let (status, traffic_sampled) = reason::project(task, report, now);
         self.entries.push_back(Latest {
             key,
             status,
-            sampled,
+            published: now,
+            traffic_sampled,
             sequence,
         });
     }

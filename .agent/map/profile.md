@@ -14,7 +14,9 @@ and scheduler to every runtime entry. No runtime entry depends on this crate.
 [Task view](../../crates/ito-profile/src/status.rs) joins an [authorized projection](watch.md)
 to the session's [latest observation](../../crates/ito-profile/src/session/observation.rs).
 [Interpret activity and discovery separately](../../crates/ito-profile/src/status/reason.rs).
-An old execution supplies no rates. A pause on a live writer must have settled every grant.
+An old execution supplies no rates. Both a query and [subscription delivery](../../crates/ito-profile/src/status/recent.rs)
+drop speeds and peers on a file or space blocker, or three seconds after the original traffic sample.
+A pause on a live writer must have settled every grant.
 The [picker](../../crates/ito-runtime/src/checkpoint/picker.rs) counts distinct logical pieces,
 including boundaries and padding. Rates use monotonic time between samples from one writer, selection and intent.
 

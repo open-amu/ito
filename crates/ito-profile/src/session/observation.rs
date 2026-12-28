@@ -8,7 +8,7 @@ use ito_runtime::{PickerSample, VerifiedBytes};
 
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
 pub(crate) struct Flow {
-    at: Instant,
+    pub(crate) at: Instant,
     pub(crate) sample: PickerSample,
     pub(crate) received: u64,
     pub(crate) sent: u64,
@@ -77,19 +77,41 @@ impl SessionWorker<'_> {
 mod tests {
     use super::*;
 
-    #[test]
-    fn rates_use_elapsed_time_and_never_count_the_initial_baseline() {
-        let t = Instant::now();
-        let sample = PickerSample {
+    impl Observation {
+        pub(crate) fn transferring(execution: ExecutionId, at: Instant) -> Self {
+            Self {
+                execution,
+                flow: Some(Flow {
+                    at,
+                    sample: initial(),
+                    received: 1024,
+                    sent: 64,
+                    peers: Some(2),
+                }),
+                checking: None,
+                sharing: false,
+                pending: false,
+            }
+        }
+    }
+
+    fn initial() -> PickerSample {
+        PickerSample {
             completion: Completion::Incomplete,
             verified: VerifiedBytes {
                 bytes: 0,
-                wanted: 8,
+                wanted: 1,
             },
             downloaded_bytes: 8192,
             uploaded_bytes: 128,
             needs_recheck: false,
-        };
+        }
+    }
+
+    #[test]
+    fn rates_use_elapsed_time_and_never_count_the_initial_baseline() {
+        let t = Instant::now();
+        let sample = initial();
         let first = Flow::next(None, t, sample, None);
         assert_eq!((first.received, first.sent), (0, 0));
         let current = PickerSample {

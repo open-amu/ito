@@ -14,6 +14,12 @@ use std::time::Instant;
 mod tests;
 
 pub(super) fn status(task: &Task, report: Report, now: Instant) -> TaskStatus {
+    let (status, sampled) = project(task, report, now);
+    recent::with_current_traffic(status, sampled, now)
+}
+
+pub(super) fn project(task: &Task, report: Report, now: Instant) -> (TaskStatus, Option<Instant>) {
+    let mut sampled = None;
     let mut status = TaskStatus {
         activity: Activity::Starting,
         discovery: Discovery::Off,
@@ -26,21 +32,15 @@ pub(super) fn status(task: &Task, report: Report, now: Instant) -> TaskStatus {
         Report::Waiting(cause) => waiting(task, cause),
         Report::Live(hold, route, observation) => {
             if observation.execution != task.execution().id {
-                if let Some(cause) = local_reason(task, hold) {
-                    return TaskStatus {
-                        activity: Activity::Blocked(cause),
-                        ..status
-                    };
-                }
-                return TaskStatus {
-                    activity: inactive(task),
-                    ..status
-                };
+                status.activity =
+                    local_reason(task, hold).map_or_else(|| inactive(task), Activity::Blocked);
+                return (status, None);
             }
             if task.desired() == Desired::Run {
                 status.discovery = discovery(route, now);
             }
             if let Some(flow) = observation.flow {
+                sampled = Some(flow.at);
                 status.verified = Some(flow.sample.verified);
                 status.traffic = Some(Traffic {
                     downloaded_bytes: flow.sample.downloaded_bytes,
@@ -53,7 +53,7 @@ pub(super) fn status(task: &Task, report: Report, now: Instant) -> TaskStatus {
             live(task, hold, route, observation)
         }
     };
-    status
+    (status, sampled)
 }
 
 fn inactive(task: &Task) -> Activity {

@@ -101,6 +101,8 @@ impl DiscoveryIssue {
 
 /// Payload counters include previous writers and can be lower bounds
 /// after a crash. Speeds are measured between observations on this writer.
+/// When files or space block the task, or the sample is at least three
+/// seconds old at delivery, speeds are zero and the peer count is absent.
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
 #[non_exhaustive]
 pub struct Traffic {

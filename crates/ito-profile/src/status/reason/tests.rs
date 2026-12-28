@@ -1,6 +1,8 @@
 //! A replacement without an acknowledged writer can only inventory the
 //! old grant. No network setting proves whether the writer exited.
 
+mod traffic;
+
 use super::*;
 use crate::{TaskAction, fixture};
 use ito_domain::{Attempt, CreateAttempt};
@@ -124,13 +126,10 @@ fn a_tracker_failure_and_a_countdown_can_coexist_with_a_transfer() {
     assert_eq!(discovery(waiting, until), Discovery::Active);
 }
 
-#[test]
-fn the_current_writer_must_confirm_pause_and_verify_before_sharing() {
+fn confirmed() -> (Task, Task, ito_domain::Binding) {
     use ito_domain::{
-        Binding, BindingId, CheckpointSerial, FileId, FileManifest, LayoutEntry, ManifestId,
-        Selection,
+        Binding, BindingId, FileId, FileManifest, LayoutEntry, ManifestId, Selection,
     };
-    use ito_runtime::VerifiedBytes;
     let (_temp, client, row) = fixture::unscheduled();
     let task = client.task(row.task).expect("ready");
     let attempt = CreateAttempt {
@@ -162,6 +161,16 @@ fn the_current_writer_must_confirm_pause_and_verify_before_sharing() {
         .confirm_selection(writer, &proof)
         .expect("writer")
         .expect("confirmed");
+    client.shared.stop();
+    client.shared.announcers.join().expect("join");
+    (selected, running, writer)
+}
+
+#[test]
+fn the_current_writer_must_confirm_pause_and_verify_before_sharing() {
+    use ito_domain::CheckpointSerial;
+    use ito_runtime::VerifiedBytes;
+    let (selected, running, writer) = confirmed();
     let route = RouteFact::Active(Some(AnnounceResult::Failed));
     let mut facts = Observation {
         execution: running.execution().id,
@@ -198,7 +207,7 @@ fn the_current_writer_must_confirm_pause_and_verify_before_sharing() {
     let done = running
         .checkpoint(
             writer,
-            choice.key(),
+            running.confirmed_selection().expect("confirmed"),
             CheckpointSerial::new(1).expect("serial"),
             Completion::AllVerified,
         )
@@ -206,7 +215,9 @@ fn the_current_writer_must_confirm_pause_and_verify_before_sharing() {
     assert_eq!(activity(&done, facts), Activity::Idle);
     facts.sharing = true;
     assert_eq!(activity(&done, facts), Activity::Sharing);
-    let requested = done.pause(row.task, done.control_version()).expect("pause");
+    let requested = done
+        .pause(done.execution().task, done.control_version())
+        .expect("pause");
     assert_eq!(activity(&requested, facts), Activity::Stopping);
     let paused = requested
         .observed_pause(writer, true)
@@ -222,6 +233,4 @@ fn the_current_writer_must_confirm_pause_and_verify_before_sharing() {
         Activity::Stopping
     );
     assert_eq!(activity(&paused, facts), Activity::Idle);
-    client.shared.stop();
-    client.shared.announcers.join().expect("join");
 }
