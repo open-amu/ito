@@ -1,4 +1,3 @@
-//! The client gets only the wire fields of a bounded public announce.
 //! Neither replies nor errors may carry a URL, passkey or a server message.
 
 use super::{NetworkAction, NetworkDriver, PeerFamilies};
@@ -10,6 +9,15 @@ use ito_domain::SelectionKey;
 /// Maximum candidates requested or delivered per announce. The client
 /// must charge the entire wire reply to its own parsing and size limits.
 pub const MAX_TRACKER_PEERS: usize = 128;
+
+/// One-based position in a single writer's authenticated batch.
+#[derive(Clone, Copy, Debug, Eq, PartialEq)]
+pub enum TrackerSlot {
+    /// First-occurrence order at acceptance.
+    Initial(NonZeroU16),
+    /// Later verified outer metainfo.
+    Metadata(NonZeroU16),
+}
 
 /// Each transport requires its own permission and source evidence.
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
@@ -85,6 +93,8 @@ pub enum TrackerError {
     Cancelled,
     /// The profile key must be unlocked before trying again.
     KeyUnavailable,
+    /// All local client slots are occupied. Retry this site later.
+    Busy,
     /// The tracker transport is unavailable.
     Unavailable,
     /// The first TCP hop did not connect in time. Back off before retrying
@@ -132,6 +142,22 @@ pub trait TrackerDriver: NetworkDriver {
         action: &NetworkAction,
         selection: SelectionKey,
     ) -> Result<TrackerIdentity, TrackerError>;
+
+    /// Pin a private writer to one slot until a definite failure. Refuse
+    /// other slots while healthy. A switch must withdraw all connections
+    /// and queued peers and return Cancelled for a fresh network grant.
+    /// Drivers without this guarantee cannot serve private announcements.
+    fn select_private_tracker(
+        &self,
+        _action: &NetworkAction,
+        _slot: TrackerSlot,
+    ) -> Result<(), TrackerError> {
+        Err(TrackerError::Forbidden)
+    }
+
+    /// Allow a subsequent switch only on the matching current route.
+    /// A missed notice keeps the current tracker for its next retry.
+    fn private_tracker_failed(&self, _action: &NetworkAction, _slot: TrackerSlot) {}
 
     /// Recheck the exact route, selection, protocol, addresses and resource
     /// limits at use. Withdrawal must also discard queued candidates.

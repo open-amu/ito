@@ -1,0 +1,113 @@
+//! Two authenticated slots must never overlap on a private writer, even
+//! across clones of the host scheduler or after a deferred update.
+
+use super::*;
+use ito_domain::NetworkCapability::HttpsTracker;
+use ito_ports::store::StoreFailure;
+use std::cell::RefCell;
+
+struct Site<F>(F);
+
+impl<F: Fn(u16) -> Result<TrackerReply, TrackerError>> TrackerClient for Site<F> {
+    fn announce(
+        &self,
+        batch: TrackerSources<'_>,
+        ordinal: u16,
+        request: &Announce,
+        current: &dyn Fn() -> bool,
+    ) -> Result<TrackerReply, TrackerError> {
+        assert!(matches!(batch, TrackerSources::Metadata(_)));
+        assert!(current());
+        assert_eq!(request.protocol, TrackerProtocol::Https);
+        (self.0)(ordinal)
+    }
+}
+
+fn site(t: &Trial, ordinal: u16) -> TrackerTarget {
+    TrackerTarget {
+        slot: TrackerSlot::Metadata(NonZeroU16::new(ordinal).expect("ordinal")),
+        protocol: TrackerProtocol::Https,
+        ..target(t)
+    }
+}
+
+#[test]
+fn a_private_writer_cannot_contact_a_second_site_during_an_announcement() {
+    let t = Trial::new();
+    let policy = setup_with(
+        &t,
+        SourcePrivacy::Private,
+        [OutboundTcp, HttpsTracker].into(),
+    );
+    let worker = t.host.network().with_drivers(&t.driver);
+    let calls = RefCell::new(Vec::new());
+    let nested = Site(|slot| {
+        calls.borrow_mut().push(slot);
+        Ok(reply())
+    });
+    let client = Site(|slot| {
+        calls.borrow_mut().push(slot);
+        let other = t.host.network().with_drivers(&t.driver);
+        assert_eq!(
+            other.announce(&policy, site(&t, 2), &nested, &Clock(0), false),
+            Err(WorkerError::Storage(StoreFailure::Busy))
+        );
+        Ok(reply())
+    });
+    let result = worker.announce(&policy, site(&t, 1), &client, &Clock(0), false);
+    assert!(matches!(
+        result,
+        Ok(AnnounceProgress::Sent { offered: 1, .. })
+    ));
+    assert_eq!(calls.into_inner(), [1]);
+    assert_eq!(t.driver.peers.get(), 1);
+    assert_eq!(t.host.scheduler.usage(), Ok(Default::default()));
+}
+
+#[test]
+fn a_private_writer_stays_on_the_healthy_site_through_deferral_and_cancellation() {
+    let t = Trial::new();
+    let policy = setup_with(
+        &t,
+        SourcePrivacy::Private,
+        [OutboundTcp, HttpsTracker].into(),
+    );
+    let worker = t.host.network().with_drivers(&t.driver);
+    let calls = RefCell::new(Vec::new());
+    let send = |slot, time, response: Result<TrackerReply, TrackerError>| {
+        let result = RefCell::new(Some(response));
+        worker.announce(
+            &policy,
+            site(&t, slot),
+            &Site(|ordinal| {
+                calls.borrow_mut().push(ordinal);
+                result.borrow_mut().take().expect("single announcement")
+            }),
+            &Clock(time),
+            false,
+        )
+    };
+    assert!(matches!(
+        send(1, 0, Ok(reply())),
+        Ok(AnnounceProgress::Sent { .. })
+    ));
+    assert!(matches!(
+        send(1, 1, Ok(reply())),
+        Ok(AnnounceProgress::Deferred(_))
+    ));
+    assert_eq!(
+        send(2, 2, Ok(reply())),
+        Err(WorkerError::Tracker(TrackerError::Forbidden))
+    );
+    assert_eq!(
+        send(1, 7200, Err(TrackerError::Cancelled)),
+        Err(WorkerError::Tracker(TrackerError::Cancelled))
+    );
+    assert_eq!(
+        send(2, 7201, Ok(reply())),
+        Err(WorkerError::Tracker(TrackerError::Forbidden))
+    );
+    assert_eq!(calls.into_inner(), [1, 1]);
+    assert_eq!(t.driver.peers.get(), 1);
+    assert!(!t.driver.inhibited.get());
+}

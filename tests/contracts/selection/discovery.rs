@@ -21,6 +21,8 @@ use std::{net::SocketAddr, num::NonZeroU16, time::Duration};
 mod limits;
 #[path = "discovery/driver.rs"]
 mod observed;
+#[path = "discovery/private.rs"]
+mod private;
 
 struct Clock(u64);
 impl MonotonicClock for Clock {
@@ -82,9 +84,22 @@ fn setup(t: &Trial, privacy: SourcePrivacy) -> NetworkSnapshot {
 fn setup_with(t: &Trial, privacy: SourcePrivacy, caps: NetworkCapabilities) -> NetworkSnapshot {
     let selected = choice(&[file(7)]);
     let mut sources = SourceList::new();
-    sources
-        .push(SourceKind::Tracker, 0, "http://tracker.invalid/announce")
-        .expect("tracker");
+    if privacy == SourcePrivacy::Private
+        && caps.contains(ito_domain::NetworkCapability::HttpsTracker)
+    {
+        for (tier, endpoint) in [
+            (0, "https://first.invalid/announce"),
+            (1, "https://second.invalid/announce"),
+        ] {
+            sources
+                .push(SourceKind::Tracker, tier, endpoint)
+                .expect("site");
+        }
+    } else {
+        sources
+            .push(SourceKind::Tracker, 0, "http://tracker.invalid/announce")
+            .expect("tracker");
+    }
     let metadata = MetadataInput::new(
         t.binding,
         t.snapshot().download().source,

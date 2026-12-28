@@ -16,7 +16,7 @@ from wan_isolation import ADDRESS, verify_target
 
 TEST = "wan::tls::platform_trust_binds_the_sealed_announce_to_its_origin"
 CERTIFICATE_FAILURES = ("wrong_host", "expired", "unknown_ca")
-CASES = ("trusted", "private", *CERTIFICATE_FAILURES, "redirect", "downgrade")
+CASES = ("trusted", "private", "switch", *CERTIFICATE_FAILURES, "redirect", "downgrade")
 ORIGIN = "tracker.invalid"
 
 
@@ -27,12 +27,16 @@ def answer(peer: ssl.SSLSocket, port: int, sink: int, case: str) -> None:
         chunk = peer.recv(2048)
         require(chunk and len(data) + len(chunk) <= 8192, "incomplete or oversized TLS announce")
         data.extend(chunk)
-    match = re.match(rb"GET /announce\?passkey=synthetic%2Fsealed&fixture=([0-9]{1,5})&info_hash=", data)
+    credential = b"secondary" if case == "fallback" else b"synthetic%2Fsealed"
+    match = re.match(rb"GET /announce\?passkey=" + credential + rb"&fixture=([0-9]{1,5})&info_hash=", data)
     require(match is not None and data.count(b"passkey=") == 1 and b"unrelated" not in data,
             "incorrect credential or request target at TLS origin")
     require(f"\r\nHost: {ORIGIN}:{port}\r\n".encode() in data, "TLS authority changed")
-    require(b"&event=started HTTP/1.1\r\n" in data, "missing TLS start event")
-    private = case in ("private", "before_private")
+    if case == "failure":
+        require(b"&event=" not in data, "expected an update on the current site")
+    else:
+        require(b"&event=started HTTP/1.1\r\n" in data, "missing TLS start event")
+    private = case in ("private", "before_private", "switch", "failure", "fallback")
     digest = ("3f04505adca01d654febeae2a46dffc4cf1ab325" if private else
               "f9f4f96a323829e81498cdfd4fd5092a4846725f")
     escaped = b"".join(b"%%%02X" % byte for byte in bytes.fromhex(digest))
@@ -40,7 +44,10 @@ def answer(peer: ssl.SSLSocket, port: int, sink: int, case: str) -> None:
     if case in ("before", "before_private"):
         body = b"d8:intervali30e5:peers0:e"
         status = "200 OK"
-    elif case in ("trusted", "private"):
+    elif case == "failure":
+        body = b""
+        status = "503 Unavailable"
+    elif case in ("trusted", "private", "switch", "fallback"):
         seed = int(match[1])
         require(1024 <= seed <= 65535, "unexpected isolated seed port")
         candidate = socket.inet_aton(ADDRESS) + seed.to_bytes(2, "big")
@@ -94,6 +101,7 @@ def check(binary: Path, root: Path, case: str) -> None:
         for key in ("SSL_CERT_DIR", "SSLKEYLOGFILE", "ITO_WAN_NETEM"):
             env.pop(key, None)
         env.update(ITO_ISOLATED_WAN="1", ITO_WAN_TLS_CASE=case,
+                   ITO_WAN_TLS_SECOND=str(sink.getsockname()[1]),
                    ITO_WAN_TLS_PORT=str(origin.getsockname()[1]), SSL_CERT_FILE=str(root / f"{ca}.pem"))
         with subprocess.Popen([str(binary), "--exact", TEST, "--quiet"], cwd=ROOT / "tests",
                               env=env, umask=0o077, stdin=subprocess.DEVNULL,
@@ -102,6 +110,9 @@ def check(binary: Path, root: Path, case: str) -> None:
                 if case in ("trusted", "private", "wrong_host"):
                     serve(root, origin, sink, "before_private" if case == "private" else "before")
                 serve(root, origin, sink, case)
+                if case == "switch":
+                    serve(root, origin, sink, "failure")
+                    serve(root, sink, origin, "fallback")
                 require(client.wait(timeout=75) == 0, f"isolated HTTPS check failed ({case})")
             finally:
                 if client.poll() is None:

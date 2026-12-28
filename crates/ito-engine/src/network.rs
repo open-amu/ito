@@ -4,7 +4,7 @@
 mod session;
 mod tracker;
 pub use session::{NetworkProgress, plan_session, progress};
-pub use tracker::{tracker_families, tracker_selection};
+pub use tracker::{tracker_failed, tracker_families, tracker_selection};
 
 #[cfg(test)]
 mod tests;

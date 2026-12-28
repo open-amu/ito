@@ -4,15 +4,19 @@
 mod current;
 mod pool;
 mod status;
+#[cfg(test)]
+mod tests;
 
 use crate::{Driver, ProfileError, Shared};
 use current::Current;
-use ito_domain::Binding;
+use ito_domain::{Binding, SourcePrivacy};
 use ito_ports::{
-    network::TrackerSources,
+    network::{NetworkDriver, TrackerError, TrackerProtocol, TrackerSources},
     sources::{MetadataStore, SourceError, SourceKind, SourceStore},
 };
-use ito_runtime::{AnnounceProgress, Network, NetworkSnapshot, TrackerSlot, TrackerTarget};
+use ito_runtime::{
+    AnnounceProgress, Network, NetworkSnapshot, TrackerSlot, TrackerTarget, WorkerError,
+};
 pub(crate) use pool::Announcers;
 pub(crate) use status::AnnounceStatus;
 use std::sync::{
@@ -111,17 +115,18 @@ fn announce(
             slots.push((TrackerSlot::Metadata(ordinal), protocol));
         }
     }
+    let private = driver.accepts_network_source(SourcePrivacy::Private);
+    if private {
+        slots.retain(|(_, protocol)| *protocol == TrackerProtocol::Https);
+    }
     if slots.is_empty() || !running() {
         return Ok(());
     }
     // Authentication can clear a key warning before the transport returns.
     // It cannot clear an earlier announcement failure.
     status.authenticated();
-    // A disabled, failing or deferred slot must not starve the next one.
-    // Network::announce owns the per-slot interval and retry schedule.
     let index = *cursor % slots.len();
     let (slot, protocol) = slots[index];
-    *cursor = (index + 1) % slots.len();
     let target = TrackerTarget {
         scope,
         binding,
@@ -140,7 +145,22 @@ fn announce(
         .announce(policy, target, &client, &shared.clock, false);
     if running() {
         status.record(slot, &result);
+        if rotate(private, &result) {
+            *cursor = (index + 1) % slots.len();
+        }
     }
     result?;
     Ok(())
+}
+
+// A private cursor is a hint. The writer independently rejects every
+// other slot until failure and a verified withdrawal of the old roster.
+fn rotate(private: bool, result: &Result<AnnounceProgress, WorkerError>) -> bool {
+    if !private {
+        return true;
+    }
+    let Err(WorkerError::Tracker(error)) = result else {
+        return false;
+    };
+    *error == TrackerError::Forbidden || ito_engine::network::tracker_failed(*error)
 }

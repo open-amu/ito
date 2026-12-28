@@ -221,7 +221,7 @@ fn empty_or_oversized_requests_and_exhausted_call_slots_never_start_discovery() 
         .collect();
     assert_eq!(
         Slot::acquire(&client.active).err(),
-        Some(TrackerError::Unavailable)
+        Some(TrackerError::Busy)
     );
     drop(slots);
     assert_eq!(client.active.load(Ordering::Relaxed), 0);

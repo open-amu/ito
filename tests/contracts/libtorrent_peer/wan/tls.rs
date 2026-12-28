@@ -1,6 +1,9 @@
 //! A sealed HTTPS tracker is the sole discovery source. Certificate and
 //! redirect failures must reach neither a second origin nor the peer.
 
+#[path = "tls/switch.rs"]
+mod switch;
+
 use super::*;
 use ito_domain::NetworkCapability::{HttpsTracker, OutboundTcp};
 use ito_ports::{
@@ -33,6 +36,16 @@ impl Resolver for Dns {
 }
 
 fn enroll(port: u16, seed: &Peer, private: bool) -> (Profile, ito_domain::TaskId) {
+    let fallback = format!("https://other.invalid:{port}/announce?passkey=unrelated");
+    enroll_pair(port, seed.port(), &fallback, private)
+}
+
+fn enroll_pair(
+    port: u16,
+    first: u16,
+    fallback: &str,
+    private: bool,
+) -> (Profile, ito_domain::TaskId) {
     let storage = Profile {
         database: Database::temporary(),
         _workspace: tempfile::tempdir().expect("isolated files"),
@@ -42,15 +55,13 @@ fn enroll(port: u16, seed: &Peer, private: bool) -> (Profile, ito_domain::TaskId
     let root = Root::register(storage._workspace.path(), host.history.profile).expect("root");
     let mut sources = SourceList::new();
     let endpoint = format!(
-        "https://tracker.invalid:{port}/announce?passkey=synthetic%2Fsealed&fixture={}",
-        seed.port()
+        "https://tracker.invalid:{port}/announce?passkey=synthetic%2Fsealed&fixture={first}"
     );
     sources
         .push(SourceKind::Tracker, 0, &endpoint)
         .expect("primary");
-    let fallback = format!("https://other.invalid:{port}/announce?passkey=unrelated");
     sources
-        .push(SourceKind::Tracker, 1, &fallback)
+        .push(SourceKind::Tracker, 1, fallback)
         .expect("independent credential");
     let metadata = if private {
         peer::private()
@@ -141,6 +152,9 @@ fn platform_trust_binds_the_sealed_announce_to_its_origin() {
         .expect("isolated origin")
         .parse()
         .expect("origin port");
+    if case == "switch" {
+        return switch::on_failure(port);
+    }
     let private = case == "private";
     let seed = if private { Peer::site() } else { Peer::seed() };
     let (storage, task) = enroll(port, &seed, private);

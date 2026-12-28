@@ -151,7 +151,7 @@ impl<'a> Slot<'a> {
             .try_update(Ordering::Relaxed, Ordering::Relaxed, |used| {
                 used.checked_add(1).filter(|n| *n <= MAX_CALLS)
             })
-            .map_err(|_| TrackerError::Unavailable)?;
+            .map_err(|_| TrackerError::Busy)?;
         Ok(Self(active))
     }
 }

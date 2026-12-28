@@ -25,6 +25,23 @@ impl NetworkDriver for Driver {
 }
 
 impl TrackerDriver for Driver {
+    fn select_private_tracker(
+        &self,
+        action: &NetworkAction,
+        slot: TrackerSlot,
+    ) -> Result<(), TrackerError> {
+        assert_eq!(action.context.privacy, SourcePrivacy::Private);
+        if self
+            .private_tracker
+            .get()
+            .is_some_and(|active| active != slot)
+        {
+            return Err(TrackerError::Forbidden);
+        }
+        self.private_tracker.set(Some(slot));
+        Ok(())
+    }
+
     fn tracker_identity(
         &self,
         action: &NetworkAction,

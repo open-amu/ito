@@ -58,7 +58,7 @@ impl AnnounceStatus {
             Ok(AnnounceProgress::Sent { .. }) => Response::Sent,
             Err(WorkerError::Tracker(cause)) => match cause {
                 TrackerError::KeyUnavailable => return self.locked(),
-                TrackerError::Cancelled | TrackerError::Forbidden => return,
+                TrackerError::Busy | TrackerError::Cancelled | TrackerError::Forbidden => return,
                 TrackerError::Invalid
                 | TrackerError::Unavailable
                 | TrackerError::ConnectTimeout

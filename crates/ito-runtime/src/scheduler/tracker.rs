@@ -40,8 +40,14 @@ pub(crate) struct Attempt<'a> {
     clock: &'a dyn MonotonicClock,
     key: Key,
     previous: State,
-    result: Option<(TrackerEvent, u32)>,
+    result: Outcome,
     jitter: u32,
+}
+
+enum Outcome {
+    Skipped,
+    Failed,
+    Sent(TrackerEvent, u32),
 }
 
 impl Scheduler {
@@ -51,11 +57,21 @@ impl Scheduler {
         binding: Binding,
         slot: TrackerSlot,
         stop: bool,
+        private: bool,
     ) -> Result<Due<'a>, WorkerError> {
         let key = Key(binding, slot);
         let now = clock.elapsed();
         let mut schedule = self.0.trackers.lock().map_err(|_| StoreFailure::Closed)?;
         let table = &mut schedule.0;
+        // Private announcements exclude every other slot on the writer.
+        // This reservation spans the reply and its entire peer handoff.
+        if private
+            && table
+                .iter()
+                .any(|Entry(Key(owner, _), state)| *owner == binding && state.is_none())
+        {
+            return Err(StoreFailure::Busy.into());
+        }
         let previous = if let Some(entry) = table.iter_mut().find(|x| x.0 == key) {
             let state = entry.1.ok_or(StoreFailure::Busy)?;
             if stop && state.incomplete.is_none() {
@@ -87,13 +103,19 @@ impl Scheduler {
             clock,
             key,
             previous,
-            result: None,
+            result: Outcome::Failed,
             jitter: 0,
         }))
     }
 }
 
 impl Attempt<'_> {
+    // No tracker operation began. Preserve its previous cadence when a
+    // private writer refuses this slot or needs a fresh grant.
+    pub(crate) fn skip(&mut self) {
+        self.result = Outcome::Skipped;
+    }
+
     pub(crate) fn event(&mut self, left: u64, stop: bool, key: u32) -> TrackerEvent {
         self.jitter = key;
         match self.previous.incomplete {
@@ -112,7 +134,7 @@ impl Attempt<'_> {
         // so an excessive interval neither pins a slot indefinitely nor
         // puts a successful announce on the short failure schedule.
         let seconds = interval.clamp(30, 86_400);
-        self.result = Some((event, seconds));
+        self.result = Outcome::Sent(event, seconds);
         Duration::from_secs(seconds.into())
     }
 }
@@ -132,18 +154,26 @@ impl Drop for Attempt<'_> {
         };
         let mut state = self.previous;
         let delay = match self.result {
-            Some((TrackerEvent::Stopped, _)) => {
+            Outcome::Skipped => {
+                if state.next.is_zero() {
+                    table.swap_remove(index);
+                } else {
+                    table[index].1 = Some(state);
+                }
+                return;
+            }
+            Outcome::Sent(TrackerEvent::Stopped, _) => {
                 table.swap_remove(index);
                 return;
             }
-            Some((event, seconds)) => {
+            Outcome::Sent(event, seconds) => {
                 state.failures = 0;
                 if event == TrackerEvent::Completed {
                     state.incomplete = Some(false);
                 }
                 seconds
             }
-            None => {
+            Outcome::Failed => {
                 state.failures = (state.failures + 1).min(MAX_FAILURES);
                 let base = if state.failures == MAX_FAILURES {
                     900

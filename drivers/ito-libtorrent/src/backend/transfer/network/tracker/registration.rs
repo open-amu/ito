@@ -1,9 +1,24 @@
 //! Registration fixes the verified privacy class for the life of the worker.
 
 use super::{
-    Download, DriverError, History, Libtorrent, ManagedWrite, ManifestId, NetworkCapabilities,
-    NetworkCapability, Registration, Session, Source, SourcePrivacy, TorrentSlot,
+    Download, DriverError, History, Libtorrent, ManagedWrite, ManifestId, Mode,
+    NetworkCapabilities, NetworkCapability, Registration, Session, Source, SourcePrivacy,
+    TorrentSlot,
 };
+
+impl Mode {
+    pub(in crate::backend) fn tracked(self) -> bool {
+        matches!(self, Self::Trackers(_))
+    }
+
+    pub(in crate::backend::transfer::network) fn accepts(self, privacy: SourcePrivacy) -> bool {
+        match self {
+            Self::Metainfo => true,
+            Self::Trackers(registered) => privacy == registered,
+            Self::Loopback => false,
+        }
+    }
+}
 
 impl<W: ManagedWrite> Libtorrent<W> {
     /// Reserve a closed worker for authenticated public v1 or hybrid metainfo.

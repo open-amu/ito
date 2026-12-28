@@ -33,3 +33,23 @@ fn only_matching_observations_can_reach_a_compatible_tracker() {
         }
     }
 }
+
+#[test]
+fn only_a_definite_site_failure_permits_private_failover() {
+    use ito_ports::network::TrackerError::*;
+    for (cause, failed) in [
+        (Forbidden, false),
+        (Cancelled, false),
+        (Invalid, false),
+        (KeyUnavailable, false),
+        (Busy, false),
+        (Limit, false),
+        (Rejected, true),
+        (Unavailable, true),
+        (ConnectTimeout, true),
+        (Timeout, true),
+        (Malformed, true),
+    ] {
+        assert_eq!(super::tracker_failed(cause), failed, "{cause:?}");
+    }
+}

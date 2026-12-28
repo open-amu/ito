@@ -48,6 +48,7 @@ fn a_second_tracker_timing_out_does_not_hide_success_on_the_current_route() {
 fn a_policy_exclusion_or_local_contention_is_not_a_failed_announcement() {
     for cause in [
         WorkerError::Tracker(TrackerError::Forbidden),
+        WorkerError::Tracker(TrackerError::Busy),
         StoreFailure::Busy.into(),
         StoreFailure::StalePlan.into(),
     ] {
