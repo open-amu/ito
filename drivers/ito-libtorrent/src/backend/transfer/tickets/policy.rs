@@ -22,7 +22,7 @@ pub(in crate::backend::transfer) struct RecheckTickets {
 enum Reason {
     Path,
     Root,
-    ShortRead,
+    FreshRead,
 }
 
 impl TicketPolicy {
@@ -84,11 +84,16 @@ impl RecheckTickets {
                 Reason::Path
             }
             (Effect::Write | Effect::Flush, StoreFailure::Unavailable) => Reason::Root,
-            // The root can return before this audit. Allow one fresh
-            // read on healthy pins, without hiding a truncated file.
+            // The root can return before this audit. A different
+            // member may now be denied. Let one fresh read check the
+            // contributing pins, without hiding a truncated file.
             (Effect::Read, StoreFailure::Unavailable) => match audit() {
                 Err(StoreFailure::Unavailable) => Reason::Root,
-                Ok(()) if !matches!(self.wait, Some((Reason::ShortRead, _))) => Reason::ShortRead,
+                Ok(()) | Err(StoreFailure::Unauthorized)
+                    if !matches!(self.wait, Some((Reason::FreshRead, _))) =>
+                {
+                    Reason::FreshRead
+                }
                 Ok(()) | Err(_) => return false,
             },
             _ => return false,

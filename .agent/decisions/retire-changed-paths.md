@@ -56,8 +56,10 @@ During paused verification, keep [one request](../map/native-bridge.md)
 pending on the installed pins across owner turns. Wait out an unavailable
 root without spending the separate seven retries shared by denied native
 reads and writes. For an unavailable read, audit the group as for the
-retained read. Only one fresh read follows a healthy audit. A failed
-write syscall or sync has an unknown result and cannot wait this way.
+retained read. If the root has returned, the group audit can still
+report a denied member. Allow one fresh read after either a successful
+or a denied audit. A denial on the read itself spends the path allowance.
+A failed write syscall or sync has an unknown result and cannot wait this way.
 
 If the path denial persists, keep the failure visible and the selection
 unanswered. When the ticket was denied and

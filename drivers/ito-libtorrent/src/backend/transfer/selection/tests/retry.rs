@@ -69,6 +69,26 @@ fn a_root_restored_during_the_audit_allows_a_fresh_native_read() {
 }
 
 #[test]
+fn a_root_returning_with_a_link_during_the_audit_keeps_the_same_native_read() {
+    let (driver, change, gate) = recheck(Fault::DeniedDuringAudit, SINGLE_BYTE, b"a");
+    // Let the next read see the extra link before removing it.
+    wait(|| {
+        let control = driver.call(|owner| owner.control.settled()).expect("owner");
+        assert_eq!(control, Ok(false));
+        (gate.denials() >= 2).then_some(())
+    });
+    gate.release();
+    assert_recovered(
+        driver,
+        change,
+        &gate,
+        Ticket::Read(0),
+        StoreFailure::Unavailable,
+    );
+    assert_eq!(gate.audits(), 1);
+}
+
+#[test]
 fn repeated_short_native_reads_with_healthy_pins_fail_instead_of_waiting() {
     let (driver, change) = interrupt(Fault::ShortRead);
     assert_unsealed(driver, change, StoreFailure::Unavailable);

@@ -54,6 +54,7 @@ pub(super) enum Fault {
     WriteThenRead,
     ShortRead,
     RestoredDuringAudit,
+    DeniedDuringAudit,
     Sync,
     Close,
 }
@@ -62,7 +63,9 @@ impl Fault {
     fn ticket(self, denials: usize) -> Ticket {
         match self {
             Self::Ticket(ticket, _) => ticket,
-            Self::ShortRead | Self::RestoredDuringAudit => Ticket::Read(0),
+            Self::ShortRead | Self::RestoredDuringAudit | Self::DeniedDuringAudit => {
+                Ticket::Read(0)
+            }
             Self::WriteThenRead if denials > 0 => Ticket::Read(0),
             Self::WriteThenRead | Self::Sync | Self::Close => Ticket::Write,
         }
@@ -71,7 +74,9 @@ impl Fault {
     pub(super) fn cause(self) -> StoreFailure {
         match self {
             Self::Ticket(_, cause) => cause,
-            Self::ShortRead | Self::RestoredDuringAudit => StoreFailure::Unavailable,
+            Self::ShortRead | Self::RestoredDuringAudit | Self::DeniedDuringAudit => {
+                StoreFailure::Unavailable
+            }
             Self::WriteThenRead | Self::Sync | Self::Close => StoreFailure::Unauthorized,
         }
     }
@@ -120,7 +125,10 @@ impl Writer {
             self.gate.restored.fetch_add(1, Ordering::Release);
             return Ok(());
         }
-        self.gate.denials.fetch_add(1, Ordering::Release);
+        let prior = self.gate.denials.fetch_add(1, Ordering::Release);
+        if self.fault == Fault::DeniedDuringAudit && prior > 0 {
+            return Err(StoreFailure::Unauthorized);
+        }
         Err(self.fault.cause())
     }
 }
@@ -149,6 +157,7 @@ impl ManagedWrite for Writer {
                 self.gate.release();
                 Ok(())
             }
+            Fault::DeniedDuringAudit => Err(StoreFailure::Unauthorized),
             Fault::Ticket(..)
             | Fault::ShortRead
             | Fault::WriteThenRead
