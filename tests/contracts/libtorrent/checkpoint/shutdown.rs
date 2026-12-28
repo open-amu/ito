@@ -4,6 +4,9 @@
 #[cfg(unix)]
 #[path = "shutdown/deletion.rs"]
 mod deletion;
+#[cfg(unix)]
+#[path = "shutdown/flush.rs"]
+mod flush;
 
 use super::*;
 use ito_domain::InstanceEpoch;

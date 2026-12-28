@@ -31,6 +31,9 @@ pub(super) struct Live<W: ManagedWrite> {
     // Release the host before any potentially blocking native destructor.
     progress: waiter::Progress,
     native: TorrentSession,
+    // Only a pause already sent to the native picker needs its own
+    // flush kept pending. Never infer an observation from a disk reply.
+    awaiting_pause: bool,
     // Fields drop in order: a transfer dropped without retiring closes its
     // session first, which releases the watcher before Drop joins it.
     watch: Watch,
@@ -60,6 +63,7 @@ impl<W: ManagedWrite> Live<W> {
         Self {
             progress: waiter::Progress::default(),
             native,
+            awaiting_pause: false,
             watch: Watch::Unstarted,
             turns: None,
             deferred: None,
@@ -100,6 +104,7 @@ impl<W: ManagedWrite> Live<W> {
             return Err(DriverError::Pending);
         }
         self.native.pause(paused)?;
+        self.awaiting_pause = paused;
         self.progress.notify();
         if !paused {
             self.restart.retire();
@@ -112,7 +117,11 @@ impl<W: ManagedWrite> Live<W> {
         if !snapshot.checked || (!snapshot.idle && !snapshot.transferring) {
             return Err(DriverError::Pending);
         }
-        self.read_pause()
+        let paused = self.read_pause()?;
+        if paused {
+            self.awaiting_pause = false;
+        }
+        Ok(paused)
     }
 
     fn read_pause(&mut self) -> Result<bool> {

@@ -113,33 +113,44 @@ impl<W: ManagedWrite> Live<W> {
         let total = self.layout.total_bytes();
         let disk = &mut self.disk;
         let mut effect = Effect::Observe;
+        let mut waiting = false;
         let operation = self
             .native
-            .service(|request| match request {
-                DiskRequest::UploadRead { offset, bytes } => {
-                    effect = Effect::Upload;
-                    disk.read(offset, bytes)
-                }
-                DiskRequest::Read { offset, bytes } => disk.read(offset, bytes),
-                DiskRequest::Write { offset, bytes } => {
-                    effect = Effect::Write;
-                    disk.write(offset, bytes)
-                }
-                DiskRequest::Clear { offset, length } => {
-                    if !offset.is_multiple_of(width)
-                        || total.checked_sub(offset).map(|n| n.min(width)) != Some(length.into())
-                    {
-                        return Err(ito_ports::store::StoreFailure::OutOfRange);
+            .service_with_flush_retry(
+                |request| match request {
+                    DiskRequest::UploadRead { offset, bytes } => {
+                        effect = Effect::Upload;
+                        disk.read(offset, bytes)
                     }
-                    disk.clear(offset / width)
-                }
-                // A pause ticket waits for durable writes on the original
-                // descriptors. A lost path must not disable the native
-                // session before it can acknowledge that pause. Checkpoints
-                // and final closure separately require the group audit.
-                DiskRequest::Flush => disk.sync_pins(),
-            })
+                    DiskRequest::Read { offset, bytes } => disk.read(offset, bytes),
+                    DiskRequest::Write { offset, bytes } => {
+                        effect = Effect::Write;
+                        disk.write(offset, bytes)
+                    }
+                    DiskRequest::Clear { offset, length } => {
+                        if !offset.is_multiple_of(width)
+                            || total.checked_sub(offset).map(|n| n.min(width))
+                                != Some(length.into())
+                        {
+                            return Err(ito_ports::store::StoreFailure::OutOfRange);
+                        }
+                        disk.clear(offset / width)
+                    }
+                    // A pause ticket waits for durable writes on the original
+                    // descriptors. A lost path must not disable the native
+                    // session before it can acknowledge that pause. Checkpoints
+                    // and final closure separately require the group audit.
+                    DiskRequest::Flush => disk.sync_pins(),
+                },
+                |cause| {
+                    waiting = self.awaiting_pause && *cause == StoreFailure::Unavailable;
+                    waiting
+                },
+            )
             .inspect_err(|_| self.progress.notify())?;
+        if waiting {
+            return Err(DriverError::Pending);
+        }
         let Some(result) = operation else {
             return Ok(false);
         };

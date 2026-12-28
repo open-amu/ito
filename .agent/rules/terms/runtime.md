@@ -47,6 +47,7 @@ See [naming.md](../naming.md) for the rules. "Not" lists what must not be confus
 | 必需的分片层 | `has_required_piece_layers` | Offline loading requires a piece layer for each v2 file spanning multiple pieces | Missing layers leave the content identity intact |
 | 受管种子会话、种子布局 | `TorrentSession`, `TorrentLayout` | One native session per known metadata, read back after setting priorities | Torrent paths never reach the file system |
 | 磁盘请求、受管磁盘 | `DiskRequest`, `ManagedDisk` | Take native disk requests in order, run them on pinned handles, return the result | Coverage is separate from verification |
+| 等待暂停刷盘 | `awaiting_pause`, `service_with_flush_retry` | Keep the original data-free flush ticket while an issued pause awaits a successful sync | Never resend a control or retain a data buffer |
 | 延后报告的磁盘错误 | `tickets::Deferred` | The owner reports a drain error on the next turn. A denied payload ticket with synced pins under the original lease retains its cause through retirement | Failed uploads use the separate recheck path |
 | 磁盘作业预算、接收准入 | `JobBudget`, `ReceiveGate`, `ReceiveLimits` | Credits per job kind, checked before the picker writes, with limits verified at construction | A throttle notice does not guarantee that receiving stops |
 | 受管写入、受管载荷组 | `ManagedWrite`, `ManagedPayload` | The writer installs or drops the whole group and accesses it by identity and offset | The driver depends on no concrete file system |

@@ -1,5 +1,5 @@
-//! A ticket is borrowed for exactly one synchronous Rust operation. Native
-//! completion occurs after the operation has returned and released its slice.
+//! Native completion follows the release of every borrowed slice. Only
+//! a flush has no data and can wait for another turn of the same owner.
 
 use crate::{
     NativeError,
@@ -57,54 +57,83 @@ impl Drop for Ticket<'_> {
     }
 }
 
-pub(super) fn service<E>(
-    handle: &mut Torrent,
-    block: &mut [u8],
-    apply: impl FnOnce(DiskRequest<'_>) -> Result<(), E>,
-) -> Result<Option<Result<(), E>>, NativeError> {
-    let Request {
-        ticket,
-        offset,
-        kind,
-        length,
-    } = handle.poll(block)?;
-    if ticket == 0 {
-        return if (kind, offset, length) == (0, 0, 0) {
-            Ok(None)
-        } else {
-            Err(NativeError::Protocol)
-        };
+impl super::TorrentSession {
+    /// Service at most one disk ticket without waiting. None means no work.
+    /// An operation error is reported to the worker before returning it.
+    /// Unwinding the Rust closure also fails the ticket locally.
+    pub fn service<E>(
+        &mut self,
+        apply: impl FnOnce(DiskRequest<'_>) -> Result<(), E>,
+    ) -> Result<Option<Result<(), E>>, NativeError> {
+        self.service_with_flush_retry(apply, |_| false)
     }
-    let mut guard = Ticket {
-        handle,
-        number: ticket,
-    };
-    let n = length as usize;
-    let request = match kind {
-        1 | 2 | 5 if (1..=MAX_TRANSFER).contains(&n) => {
-            let bytes = block.get_mut(..n).ok_or(NativeError::Protocol)?;
-            if kind == 2 {
-                DiskRequest::Write { offset, bytes }
+
+    /// Service one request as in [Self::service]. On a flush error only,
+    /// return the error but defer the native reply if `retry_flush` agrees.
+    /// The owner must poll again. The next service call receives the same
+    /// flush before any later work, without a new waiter signal. At most
+    /// one ticket is retained, with no data. Close or drop cancels it.
+    /// An unwind fails the ticket. Data requests are never repeated.
+    pub fn service_with_flush_retry<E>(
+        &mut self,
+        apply: impl FnOnce(DiskRequest<'_>) -> Result<(), E>,
+        retry_flush: impl FnOnce(&E) -> bool,
+    ) -> Result<Option<Result<(), E>>, NativeError> {
+        let handle = self.live.as_mut().ok_or(NativeError::Stale)?;
+        let block = &mut self.block;
+        let current = match self.pending_flush.take() {
+            Some(flush) => flush,
+            None => handle.poll(block)?,
+        };
+        let Request {
+            ticket,
+            offset,
+            kind,
+            length,
+        } = current;
+        if ticket == 0 {
+            return if (kind, offset, length) == (0, 0, 0) {
+                Ok(None)
             } else {
-                bytes.fill(0);
-                if kind == 5 {
-                    DiskRequest::UploadRead { offset, bytes }
+                Err(NativeError::Protocol)
+            };
+        }
+        let mut guard = Ticket {
+            handle,
+            number: ticket,
+        };
+        let n = length as usize;
+        let request = match kind {
+            1 | 2 | 5 if (1..=MAX_TRANSFER).contains(&n) => {
+                let bytes = block.get_mut(..n).ok_or(NativeError::Protocol)?;
+                if kind == 2 {
+                    DiskRequest::Write { offset, bytes }
                 } else {
-                    DiskRequest::Read { offset, bytes }
+                    bytes.fill(0);
+                    if kind == 5 {
+                        DiskRequest::UploadRead { offset, bytes }
+                    } else {
+                        DiskRequest::Read { offset, bytes }
+                    }
                 }
             }
+            3 if (1..=MAX_PIECE).contains(&n) => DiskRequest::Clear { offset, length },
+            4 if offset == 0 && length == 0 => DiskRequest::Flush,
+            _ => return Err(NativeError::Protocol),
+        };
+        let result = apply(request);
+        if kind == 4 && result.as_ref().is_err_and(retry_flush) {
+            self.pending_flush = Some(current);
+            guard.number = 0;
+            return Ok(Some(result));
         }
-        3 if (1..=MAX_PIECE).contains(&n) => DiskRequest::Clear { offset, length },
-        4 if offset == 0 && length == 0 => DiskRequest::Flush,
-        _ => return Err(NativeError::Protocol),
-    };
-    let result = apply(request);
-    let response = if matches!(kind, 1 | 5) && result.is_ok() {
-        block.get(..n).ok_or(NativeError::Protocol)?
-    } else {
-        &[]
-    };
-    guard.number = 0;
-    guard.handle.complete(ticket, result.is_ok(), response)?;
-    Ok(Some(result))
+        let response = if matches!(kind, 1 | 5) && result.is_ok() {
+            block.get(..n).ok_or(NativeError::Protocol)?
+        } else {
+            &[]
+        };
+        guard.number = 0;
+        guard.handle.complete(ticket, result.is_ok(), response)?;
+        Ok(Some(result))
+    }
 }

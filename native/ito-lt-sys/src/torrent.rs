@@ -28,7 +28,7 @@ pub use tracker::{
 pub use transport::Transport;
 pub use waiter::DiskWaiter;
 
-/// Only [Self::service] can satisfy disk requests. Close and Drop cancel
+/// The owner services one disk ticket at a time. Close and Drop cancel
 /// remaining requests and synchronously join the worker. Another thread
 /// can learn when a request is waiting, see [Self::disk_waiter].
 ///
@@ -44,6 +44,7 @@ pub struct TorrentSession {
     live: Option<Torrent>,
     files: Vec<File>,
     block: Vec<u8>,
+    pending_flush: Option<crate::ffi::torrent::Request>,
 }
 
 /// One of eight workers, reserved before dispatch authorization.
@@ -85,6 +86,7 @@ impl TorrentSlot {
             live: Some(handle),
             files: vec![File::default(); MAX_FILES],
             block: vec![0; MAX_TRANSFER],
+            pending_flush: None,
         })
     }
 
@@ -164,22 +166,9 @@ impl TorrentSession {
         self.handle()?.post_stats()
     }
 
-    /// Service at most one disk ticket without waiting. None means no work.
-    /// An operation error is reported to the worker before returning it.
-    /// Unwinding the Rust closure also fails the ticket locally.
-    pub fn service<E>(
-        &mut self,
-        apply: impl FnOnce(DiskRequest<'_>) -> Result<(), E>,
-    ) -> Result<Option<Result<(), E>>, NativeError> {
-        disk::service(
-            self.live.as_mut().ok_or(NativeError::Stale)?,
-            &mut self.block,
-            apply,
-        )
-    }
-
     /// Retire the generation once, even if close reports a native failure.
     pub fn close(&mut self) -> Result<(), NativeError> {
+        self.pending_flush = None;
         self.live.take().ok_or(NativeError::Stale)?.close()
     }
 
