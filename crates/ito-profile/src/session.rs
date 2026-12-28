@@ -6,10 +6,12 @@ mod network;
 mod registration;
 mod reserved;
 mod retirement;
+mod transfer;
 mod turn;
 mod work;
 
 pub(crate) use registration::SessionExit;
+use transfer::Transfer;
 
 use crate::reading::reread;
 use crate::{Driver, ProfileError, Shared, Task, TaskBlocker, TaskId, coordinator::Signal};
@@ -27,24 +29,6 @@ use std::{
     sync::{Arc, atomic::Ordering},
     time::{Duration, Instant},
 };
-
-#[derive(Clone, Copy, Eq, PartialEq)]
-enum Transfer {
-    Idle,
-    Active,
-    WaitingForFiles,
-    Interrupted,
-}
-
-impl Transfer {
-    fn observed(sample: &ito_libtorrent::Observation) -> Self {
-        if sample.transferring || !sample.idle || !sample.checked {
-            Self::Active
-        } else {
-            Self::Idle
-        }
-    }
-}
 
 /// The coordinator reserves one of eight slots until this worker returns.
 /// It alone owns the waiter's single hint and its checkpoint cursor. A
@@ -112,7 +96,8 @@ impl<'a> SessionWorker<'a> {
                 && self.root.identity().is_ok();
             // A successful audit is for this handoff only. If another
             // edit wins, wait for a fresh observation of the same pins.
-            let retiring = closing || changing || self.transfer == Transfer::Interrupted;
+            let retiring =
+                closing || changing || self.transfer.retire(task.desired(), self.full.is_some());
             if self.transfer == Transfer::Interrupted {
                 self.transfer = Transfer::WaitingForFiles;
             }

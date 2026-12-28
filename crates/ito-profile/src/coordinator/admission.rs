@@ -125,7 +125,10 @@ fn release(slots: &mut Slots, shared: &Shared, task: &Task) -> Result<(), Profil
             if Shared::terminal(&cause) {
                 return Err(cause);
             }
-            let reason = if cause == ProfileError::Storage(StoreFailure::Full) {
+            let reason = if matches!(
+                cause,
+                ProfileError::Storage(StoreFailure::Full | StoreFailure::OutputFull)
+            ) {
                 TaskBlocker::DiskFull
             } else {
                 TaskBlocker::Files

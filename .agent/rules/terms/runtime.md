@@ -55,6 +55,7 @@ See [naming.md](../naming.md) for the rules. "Not" lists what must not be confus
 | 磁盘作业预算、接收准入 | `JobBudget`, `ReceiveGate`, `ReceiveLimits` | Credits per job kind, checked before the picker writes, with limits verified at construction | A throttle notice does not guarantee that receiving stops |
 | 受管写入、受管载荷组 | `ManagedWrite`, `ManagedPayload` | The writer installs or drops the whole group and accesses it by identity and offset | The driver depends on no concrete file system |
 | 传输中断 | `Transfer::WaitingForFiles`, `Transfer::Interrupted`, `interrupted_transfer` | A failed disk ticket stopped the native worker. Audit the original pins before automatically handing off the same selection. A new unsent choice can leave a missing payload behind | An ordinary retryable file audit leaves the worker usable |
+| 等待释放空间 | `Transfer::WaitingForSpace`, `TaskBlocker::DiskFull` | Preserve the original writer on an output space error. New intent or close can retire it after a fresh sync | A successful path audit alone cannot resume a failed write |
 | 改选中断 | `ActionState::InterruptedSelection` | A denied disk ticket during verification of the installed choice still permits a separately granted stop | Neither confirmation nor refusal of the selection |
 | 分片提交状态、驱动观察 | `PieceState`, `Observation` | Progress of a whole local piece, and alert gaps | Not permission to read |
 | 需要复检 | `needs_recheck` | At least one piece failed its readback in this session. The host schedules a paused recheck | Independent of `checked`. Clearing it does not prove completion |

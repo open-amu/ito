@@ -162,10 +162,16 @@ impl SessionWorker<'_> {
             {
                 self.hold_files(binding);
             }
-            ProfileError::Storage(StoreFailure::Full) => {
+            ProfileError::Storage(cause @ (StoreFailure::Full | StoreFailure::OutputFull)) => {
                 self.full = Some(task.control_version());
                 if let Some(binding) = binding {
                     self.driver.inhibit_network(binding);
+                    if cause == StoreFailure::OutputFull {
+                        self.completion = None;
+                        self.transfer = self
+                            .transfer
+                            .after_output_full(self.driver.interrupted_transfer(binding))?;
+                    }
                 }
                 self.network.invalidate();
             }

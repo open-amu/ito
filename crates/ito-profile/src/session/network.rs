@@ -86,6 +86,7 @@ impl SessionWorker<'_> {
         let authorised = shared.store.owner_scope(history, self.task_id)?.is_some()
             && !shared.closing.load(Ordering::Acquire)
             && self.full.is_none()
+            && self.transfer != Transfer::WaitingForSpace
             && self.blocker != Some(TaskBlocker::Files);
         let caps = self
             .driver

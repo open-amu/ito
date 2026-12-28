@@ -32,13 +32,17 @@ impl SessionWorker<'_> {
         // worker. Existing grants still need inspection on this binding.
         if matches!(
             self.transfer,
-            Transfer::WaitingForFiles | Transfer::Interrupted
+            Transfer::WaitingForFiles | Transfer::Interrupted | Transfer::WaitingForSpace
         ) && task.desired() != Desired::Removed
         {
             if pending || self.inspection.is_some() {
                 ready.push(Control);
             }
-            ready.push(Observe);
+            // A successful path audit cannot prove that capacity has
+            // returned. Wait for new intent before giving up these pins.
+            if self.transfer != Transfer::WaitingForSpace {
+                ready.push(Observe);
+            }
             return Ok(ready);
         }
         let action = task.binding_action(binding);
