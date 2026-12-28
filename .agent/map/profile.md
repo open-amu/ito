@@ -24,6 +24,9 @@ and scheduler to every runtime entry. No runtime entry depends on this crate.
 4. The [session](../../crates/ito-profile/src/session.rs) owns the transfer waiter and
    schedules [one action](../../crates/ito-profile/src/session/actions.rs). On a conflict
    [reload or inspect](../../crates/ito-profile/src/session/turn.rs) on the same driver.
+   A definite file refusal keeps the session for another choice or removal. An outstanding grant
+   bars live [retirement](checkpoint-and-restart.md#retire-one-writer). A paused successor can
+   [replace its inherited selection](selection.md) before a new dispatch.
    A [network review](../../crates/ito-profile/src/session/network.rs) requires fresh host
    [confirmation](../../crates/ito-profile/src/profile/network.rs). See [announcements](sources-and-trackers.md), [playback](playback.md)
    and [subscriptions](watch.md).

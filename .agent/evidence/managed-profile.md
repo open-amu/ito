@@ -67,3 +67,58 @@ earlier host, platform and network results see [capabilities](capabilities.md#ma
 - At `90c2d44` the crash fixtures also [probe the test volume](../../tests/src/crash.rs)
   independently of the lock record. All six process-lock contracts and nine affected
   native lifecycle and crash cases passed again. Both contract configurations passed Clippy.
+
+## Second review
+
+2026-12-27, macOS arm64, changes after `ca848c9` through `8d81d2f`.
+
+- T11. [Five deletion scenarios](../../tests/contracts/libtorrent/profile/deletion.rs) removed
+  the selected file after close or while the writer was live. A pre-send refusal reported
+  `Files`. The old writer remained removable. A close without a seal preserved the claim
+  and user intent. Reopening never recreated the missing file.
+- [Native disk failures](../../tests/contracts/libtorrent/checkpoint/shutdown/deletion.rs)
+  included a denied write before the first checkpoint. The same driver closed without
+  certifying a sample. A motion refused before native dispatch gave no false acknowledgement.
+  [A damaged base](../../tests/contracts/libtorrent/network/availability.rs) still surfaced
+  the native fault and withdrew the route. The same deletion, shutdown, lifecycle and network
+  availability cases passed 21/21 in a macOS copy with process exit proof disabled.
+- T09. [After close](../../crates/ito-profile/src/coordinator/tests/reselection.rs) and
+  [after yielding](../../crates/ito-profile/src/coordinator/tests.rs), a paused task accepted a
+  new selection before dispatch. [Process termination](../../tests/faults/profile.rs) included
+  a kill after replacement and two reopens. [Unsent selections](../../tests/contracts/selection/checkpoint/shutdown/retirement/unsent.rs)
+  preserved the receipt and flushed only an installed picker. A held handle prevented handoff.
+  [Released successors](../../tests/contracts/selection/checkpoint/shutdown/retirement/released.rs)
+  reopened after rejected dispatch. A surplus historical file still failed validation.
+- T07. [Restore over damage](../../adapters/ito-sqlite/src/open/tests/restore/displaced/damage.rs)
+  covered the schema format, unknown WAL version, inconsistent epoch and confirmed exhaustion.
+  Foreign databases stayed intact. An [interrupted archive](../../adapters/ito-sqlite/src/open/tests/interruption.rs)
+  retained both main files and their journals. [Creation time injection](../../adapters/ito-sqlite/src/process_lock/file/tests.rs)
+  excluded both zero and pre-epoch timestamps from proof.
+- T10. [A held retirement](../../crates/ito-profile/src/coordinator/tests.rs) displaced just
+  one session for one waiting task. An [aged heartbeat](../../crates/ito-profile/src/coordinator/slots/tests.rs)
+  preserved the original completion. [Eight terminal negative scans](../../tests/faults/profile/legacy/recheck/capacity.rs)
+  made room for further work while retaining their claims.
+- [Announcement outcomes](../../crates/ito-profile/src/announce/status/tests.rs) separated
+  source batches and slots through 1,800 deferred turns. [Peer delivery](../../crates/ito-runtime/src/network/discovery/offer/tests.rs)
+  covered contention before and after the call, cancellation, a stale route and exhausted retries.
+
+### Verification scope
+
+- On macOS arm64, `./tools/check.sh native` and `./tools/check.sh native --release` each
+  passed the offline example, 18 bridge cases, 44 profile unit tests, 151 libtorrent
+  contracts and 36 peer contracts on the final code.
+- The SQLite crate passed Rust Clippy for `x86_64-pc-windows-msvc` with the SQLite
+  C build skipped. No Windows, Intel Mac or x86-64 Linux runtime was exercised.
+  The zero-time and missing-time cases used injected metadata.
+- Across both ordinary workspaces, `./tools/check.sh` passed 1,318 Rust tests.
+  One Windows-only Python test was skipped. Both workspaces passed formatting and
+  Clippy again after the final driver change.
+- On Linux arm64, [managed reopen](../../tests/contracts/libtorrent_peer/wan/managed.rs)
+  at `8d81d2f` once counted 212,992 bytes for a 196,608-byte remainder. This recurred in
+  one of 20 direct runs. Ten instrumented runs showed no duplicate or cancelled block,
+  so the extra block's origin remains unconfirmed. At `1f6aaa4` the test waits for verified
+  completion before adding whole-file playback deadlines and checks both exact peer totals
+  after join. Ten direct repetitions passed. This measures autonomous resumption only.
+- `./tools/check.sh network wan --unshaped` verified 24/24 cases at `1f6aaa4`, including
+  both managed contracts. The Linux native peer test target passed Clippy. An unprivileged
+  runner used Btrfs and isolated loopback. No public network, shaping or sanitizer run.

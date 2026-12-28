@@ -5,7 +5,7 @@ decided, why, and what would justify opening it again.
 
 | Page | In one line |
 |---|---|
-| [exit-needs-independent-proof](exit-needs-independent-proof.md) | A free lock, a missing process or driver never proves that a writer is gone. One process-lifetime lock is the planned exception |
+| [exit-needs-independent-proof](exit-needs-independent-proof.md) | Only a qualified process-lifetime lock can replace the independent process survey for an in-process writer |
 | [full-recheck-after-restart](full-recheck-after-restart.md) | Every restart hashes all candidate pieces again |
 | [metainfo-with-claim](metainfo-with-claim.md) | Admit routing-free metainfo with the files and bind future writers to the recorded content |
 | [no-direct-reads](no-direct-reads.md) | Playback data comes from libtorrent's read alert only |

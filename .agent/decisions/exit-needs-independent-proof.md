@@ -1,69 +1,40 @@
 # Exit needs independent proof
 
-**Decision.** A task whose writer or create call was never settled gives up its files, or gets a
-successor, only with three proofs at once:
+**Decision.** Replacing or releasing an unsettled writer or create requires three proofs together.
+1. the host's independent survey of this exact old session, including calls, children and handles,
+2. an unused successor registration on the same driver instance with a higher epoch, and
+3. exclusive custody of the entire file group in one lease.
 
-1. the host's own survey says that this exact old session has exited, including its calls, children and
-   handles;
-2. a successor registration on the same driver instance, with a higher epoch, exists and is unused;
-3. this process holds the whole file group exclusively, in one custody lease.
+Bind an unanswered create to the exact `Uncertain` attempt. Store the witness alongside the
+open question. Never infer a reply, binding, rejection or stop page. Isolate late answers.
 
-For an unanswered create the proof is bound to that exact attempt in state `Uncertain`.
+**Why.** A parent can reap its child. A self-restarting host needs equivalent [platform evidence](../evidence/platforms.md).
+**Rejected.** A free lock, absent PID, PID lacking birth and boot identity or `DriverNotBuilt`
+could leave a late create or surviving child writing the same files.
 
-**Why.** A free lock, a dead PID or a missing driver can each be true while a late create still runs or a child
-still holds a handle. Releasing then lets two writers into the same files.
+**In-process exception, 2026-12-27.** On [tested platforms](../evidence/capabilities.md#process-lifetime-lock),
+the [process lock](../../adapters/ito-sqlite/src/process_lock.rs) can supply item 1 alone. Take
+`.ito-life` before any registration. Closing the store releases only `.ito-lock`. Keep the lifetime
+lock until process exit or clean handoff. A failed startup can return its unused reservation after
+store close and preserve the old record only if no session ever registered.
 
-**What it does not do.** An exit witness never invents a reply, a stop page, a binding or a rejection. It is
-stored next to the open question. A late answer is still isolated.
+The lower bound belongs to this storage history, physical database and physical sidecar. Exclude
+this process, external drivers, restores, already drained bindings and executions at or below the bound.
+An ordinary open clears coverage. Start again after the highest existing execution ID. At open,
+if either birth time is unsupported or at or before the Unix epoch, clear coverage but keep the lock.
+An inode can be reused. Other metadata errors or a lost identity during operation prevent certification.
 
-**Not enough on its own.** A free lock, a process ID that no longer exists, a PID without start time and boot
-identity, or `DriverNotBuilt`.
+Preserve coverage for an unsent successor across clean handoff only when every registration returned
+and the [final transaction](../../adapters/ito-sqlite/src/shutdown/proofs.rs) excludes unsettled creates
+and active bindings. A retained binding certified by shutdown invalidates coverage.
 
-**Exception, decided on 2026-12-27.** If the driver runs inside the host process, a lock held for
-the whole life of that process may stand in for the survey in point 1. Points 2 and 3 still apply. The lock has
-its own file, is taken before any backend registers and stays held when the store closes. Only the kernel
-releases it at process end, or Ito after a clean close that took back every backend. It never attests a session
-of the same process, one no newer than its lock file, one from a restored backup, or a driver in another process.
-A platform may rely on it only after [forced-kill tests](../evidence/capabilities.md#process-lifetime-lock).
-The [process lock](../../adapters/ito-sqlite/src/process_lock.rs) uses `.ito-life`. A matching record
-binds its lower bound to the same storage history, database and physical sidecar. An ordinary
-host open discards that record. The next owner starts coverage after the highest existing
-execution ID. Closing the store releases only `.ito-lock`.
+**Live retirement.** The [original driver](../map/checkpoint-and-restart.md#retire-one-writer) can prove
+closure directly. Flush the installed picker, discard partial scans and require separate proof
+after a failed payload audit. Keep all claims on an unsent successor in one transaction under
+exclusive custody. Dispatch still requires a grant, readback and a full scan. Removal requires release.
 
-A clean handoff keeps the valid lower bound only when the [final writer transaction](../../adapters/ito-sqlite/src/shutdown/proofs.rs)
-rules out unsettled creates, finds zero active managed bindings and every registration has
-returned. An unsent successor can then dispatch on the next open and remain covered if its
-host dies before the first checkpoint. An already drained binding cannot qualify even while
-its claim awaits release. If shutdown certified any retained binding, the lock record is
-discarded so the next owner cannot infer that this process died.
+**Open again when** a platform offers a stronger exit guarantee covering in-flight calls.
 
-Failed startup may return the unspent reservation after closing the store if no session ever
-registered. It preserves the earlier record. Returning a registered session cannot undo its
-registration. Losing the physical record during operation stops the host without certification.
-
-If either birth time is unsupported or falls at or before the Unix epoch at open, keep the
-lock and clear its old coverage. A reused inode cannot establish continuity. Losing identity evidence
-mid-session or failing another metadata operation is still an error.
-
-**Limits.** Only hosts with such a survey can use it. A parent process that reaps its child qualifies. An app
-that restarts itself has to show one per platform first, see [platforms](../evidence/platforms.md).
-
-**Open again when** a platform offers a stronger exit guarantee that covers in-flight calls.
-
-Code: [checkpoint/exit.rs](../../crates/ito-ports/src/checkpoint/exit.rs),
-[checkpoint/settlement.rs](../../crates/ito-ports/src/checkpoint/settlement.rs),
-[adapters exit.rs](../../adapters/ito-sqlite/src/checkpoint/exit.rs). Merged as `2b0dd8f` and `ffec0d0`.
-Tests: [offline.rs](../../tests/faults/offline.rs), [successor after a handoff](../../tests/faults/managed/process_lock/successor.rs),
-[excluded executions](../../tests/faults/managed/process_lock/handoff.rs).
-
-**Retiring one writer.** When there is no usable checkpoint, a missing reply cannot justify
-a new create. [Retirements](../../crates/ito-runtime/src/checkpoint/retirement.rs) first proves
-either an orderly close or the three conditions above. Under the drain lease a single transaction
-moves the whole claim to an unsent successor. This frees a session without freeing any file.
-Dispatch still requires its own grant, readback and a scan of the entire inherited choice.
-A removed task follows the stop and release path instead.
-
-**Interrupted scan.** Only the original live driver can close in place. Pause, audit and flush its
-selected files even if the scan cannot finish. A partial bitmap would omit unchecked pieces and
-cannot serve as a seal. Transfer the claim without that bitmap and require a full scan next time.
-Requiring process death instead would strand a normal quit on hosts without an exit survey.
+[Witness](../../crates/ito-ports/src/checkpoint/exit.rs), [settlement](../../crates/ito-ports/src/checkpoint/settlement.rs),
+[store](../../adapters/ito-sqlite/src/checkpoint/exit.rs) (`2b0dd8f`, `ffec0d0`).
+[Kill](../../tests/faults/offline.rs), [successor](../../tests/faults/managed/process_lock/successor.rs), [exclusions](../../tests/faults/managed/process_lock/handoff.rs).
