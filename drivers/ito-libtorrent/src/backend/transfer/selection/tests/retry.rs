@@ -10,12 +10,27 @@ const LARGEST_PIECE: &[u8] =
 fn recover(ticket: Ticket, cause: StoreFailure, metadata: &[u8], piece: &[u8]) {
     let (driver, change, gate) = recheck(Fault::Ticket(ticket, cause), metadata, piece);
     wait(|| (gate.denials() > 0).then_some(()));
+    restore(driver, change, &gate, ticket, cause);
+}
+
+fn restore(
+    driver: Libtorrent<Writer>,
+    change: Action,
+    gate: &Gate,
+    ticket: Ticket,
+    cause: StoreFailure,
+) {
+    assert_eq!(driver.call(|owner| owner.control.settled()), Ok(Ok(false)));
+    assert_eq!(driver.pump(change.binding), Err(DriverError::Pending));
     assert_eq!(
         driver.inspect_control(change, PAGE).outcome,
         Outcome::Unknown
     );
+    if matches!(ticket, Ticket::Read(_) | Ticket::Write) {
+        assert_eq!(driver.have(change.binding, 0), Ok(false));
+    }
     gate.release();
-    assert_recovered(driver, change, &gate, ticket, cause);
+    assert_recovered(driver, change, gate, ticket, cause);
 }
 
 fn assert_recovered(
@@ -105,24 +120,80 @@ fn an_unavailable_native_flush_resumes_verification_before_stop() {
 }
 
 #[test]
+fn a_busy_native_read_resumes_verification_before_stop() {
+    recover(Ticket::Read(0), StoreFailure::Busy, SINGLE_BYTE, b"a");
+}
+
+#[test]
+fn a_busy_native_write_resumes_verification_before_stop() {
+    recover(Ticket::Write, StoreFailure::Busy, SINGLE_BYTE, b"a");
+}
+
+#[test]
+fn a_busy_native_flush_resumes_verification_before_stop() {
+    recover(Ticket::Flush, StoreFailure::Busy, SINGLE_BYTE, b"a");
+}
+
+#[test]
 fn restored_paths_allow_denied_native_reads_and_writes_to_finish() {
     for ticket in [Ticket::Read(0), Ticket::Write] {
         recover(ticket, StoreFailure::Unauthorized, SINGLE_BYTE, b"a");
     }
 }
 
+fn restore_root(ticket: Ticket) {
+    let fault = Fault::ForeignRoot(ticket);
+    let (driver, change, gate) = recheck(fault, SINGLE_BYTE, b"a");
+    // The eighth denial would end a member's seven retries. No such
+    // allowance can be spent until the original lease checks out.
+    wait(|| (gate.denials() >= 8).then_some(()));
+    restore(driver, change, &gate, ticket, fault.cause());
+}
+
+#[test]
+fn a_foreign_root_cannot_exhaust_the_native_read_retries() {
+    restore_root(Ticket::Read(0));
+}
+
+#[test]
+fn a_foreign_root_cannot_exhaust_the_native_write_retries() {
+    restore_root(Ticket::Write);
+}
+
+#[test]
+fn a_native_flush_waits_for_the_original_root_before_verification_finishes() {
+    let ticket = Ticket::Flush;
+    let fault = Fault::ForeignRoot(ticket);
+    let (driver, change, gate) = recheck(fault, SINGLE_BYTE, b"a");
+    wait(|| (gate.denials() > 0).then_some(()));
+    restore(driver, change, &gate, ticket, fault.cause());
+}
+
 #[test]
 fn a_stop_cancels_the_native_ticket_but_waits_for_the_root_before_sealing() {
+    cancel_during_verification(|ticket| Fault::Ticket(ticket, StoreFailure::Unavailable));
+}
+
+#[test]
+fn a_stop_cancels_the_busy_ticket_but_waits_for_the_final_audit() {
+    cancel_during_verification(|ticket| Fault::Ticket(ticket, StoreFailure::Busy));
+}
+
+#[test]
+fn a_stop_cancels_the_ticket_but_cannot_seal_under_a_foreign_root() {
+    cancel_during_verification(Fault::ForeignRoot);
+}
+
+fn cancel_during_verification(fault: impl Fn(Ticket) -> Fault) {
     for ticket in [Ticket::Read(0), Ticket::Write, Ticket::Flush] {
-        let fault = Fault::Ticket(ticket, StoreFailure::Unavailable);
-        let (driver, change, gate) = recheck(fault, SINGLE_BYTE, b"a");
+        let (driver, change, gate) = recheck(fault(ticket), SINGLE_BYTE, b"a");
         wait(|| (gate.denials() > 0).then_some(()));
         assert_eq!(driver.call(|owner| owner.control.settled()), Ok(Ok(false)));
         let stop = request_stop(&driver, change);
         wait(|| gate.retiring().then_some(()));
         assert_eq!(driver.inspect_control(stop, PAGE).outcome, Outcome::Unknown);
         gate.release();
-        assert_sealed_stop(driver, change, stop);
+        assert_sealed_stop(driver, change, stop, 3);
         assert_eq!(gate.restored(), 0);
     }
 }

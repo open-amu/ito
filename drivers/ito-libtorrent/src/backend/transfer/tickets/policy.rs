@@ -21,7 +21,7 @@ pub(in crate::backend::transfer) struct RecheckTickets {
 #[derive(Clone, Copy, PartialEq, Eq)]
 enum Reason {
     Path,
-    Root,
+    Audit,
     FreshRead,
 }
 
@@ -59,11 +59,16 @@ impl TicketPolicy {
         effect: &Effect,
         cause: StoreFailure,
         audit: impl FnOnce() -> Result<(), StoreFailure>,
+        lease_pending: impl FnOnce() -> bool,
     ) -> bool {
         match self {
             Self::Ordinary => false,
-            Self::Pause => matches!(effect, Effect::Flush) && cause == StoreFailure::Unavailable,
-            Self::Recheck(recheck) => recheck.defer(effect, cause, audit),
+            Self::Pause => {
+                matches!(effect, Effect::Flush)
+                    && (matches!(cause, StoreFailure::Busy | StoreFailure::Unavailable)
+                        || (cause == StoreFailure::Unauthorized && lease_pending()))
+            }
+            Self::Recheck(recheck) => recheck.defer(effect, cause, audit, lease_pending),
         }
     }
 }
@@ -74,21 +79,32 @@ impl RecheckTickets {
         effect: &Effect,
         cause: StoreFailure,
         audit: impl FnOnce() -> Result<(), StoreFailure>,
+        lease_pending: impl FnOnce() -> bool,
     ) -> bool {
         let reason = match (effect, cause) {
-            (Effect::Read | Effect::Write, StoreFailure::Unauthorized) => {
-                let Some(left) = self.remaining.checked_sub(1) else {
+            (Effect::Read | Effect::Write | Effect::Flush, StoreFailure::Busy) => Reason::Audit,
+            (Effect::Read | Effect::Write | Effect::Flush, StoreFailure::Unauthorized) => {
+                if lease_pending() {
+                    // A different root or lock cannot consume a member's
+                    // retries. Only the original pins can finish this work.
+                    Reason::Audit
+                } else if matches!(effect, Effect::Flush) {
                     return false;
-                };
-                self.remaining = left;
-                Reason::Path
+                } else {
+                    let Some(left) = self.remaining.checked_sub(1) else {
+                        return false;
+                    };
+                    self.remaining = left;
+                    Reason::Path
+                }
             }
-            (Effect::Write | Effect::Flush, StoreFailure::Unavailable) => Reason::Root,
+            (Effect::Write | Effect::Flush, StoreFailure::Unavailable) => Reason::Audit,
             // The root can return before this audit. A different
             // member may now be denied. Let one fresh read check the
             // contributing pins, without hiding a truncated file.
             (Effect::Read, StoreFailure::Unavailable) => match audit() {
-                Err(StoreFailure::Unavailable) => Reason::Root,
+                Err(StoreFailure::Unavailable | StoreFailure::Busy) => Reason::Audit,
+                Err(StoreFailure::Unauthorized) if lease_pending() => Reason::Audit,
                 Ok(()) | Err(StoreFailure::Unauthorized)
                     if !matches!(self.wait, Some((Reason::FreshRead, _))) =>
                 {

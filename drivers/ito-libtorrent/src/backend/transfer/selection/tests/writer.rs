@@ -1,5 +1,5 @@
-//! Refuse native tickets only after handoff. The staged read and the
-//! first submission must both succeed.
+//! Refuse native tickets only after the first verified piece. The
+//! original pause and the later selection have distinct flushes.
 
 use super::{FileId, ManagedPayload, ManagedWrite, StoreFailure};
 use ito_ports::files::GroupClosure;
@@ -22,11 +22,24 @@ pub(super) struct Gate {
     denials: AtomicUsize,
     audits: AtomicUsize,
     restored: AtomicUsize,
+    pause: AtomicBool,
     open: AtomicBool,
     retiring: AtomicBool,
 }
 
 impl Gate {
+    pub(super) fn hold_pause(&self) {
+        self.pause.store(true, Ordering::Release);
+    }
+
+    fn expected_installs(&self) -> usize {
+        if self.pause.load(Ordering::Acquire) {
+            1
+        } else {
+            2
+        }
+    }
+
     pub(super) fn denials(&self) -> usize {
         self.denials.load(Ordering::Acquire)
     }
@@ -51,6 +64,7 @@ impl Gate {
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub(super) enum Fault {
     Ticket(Ticket, StoreFailure),
+    ForeignRoot(Ticket),
     WriteThenRead,
     ShortRead,
     RestoredDuringAudit,
@@ -62,7 +76,7 @@ pub(super) enum Fault {
 impl Fault {
     fn ticket(self, denials: usize) -> Ticket {
         match self {
-            Self::Ticket(ticket, _) => ticket,
+            Self::Ticket(ticket, _) | Self::ForeignRoot(ticket) => ticket,
             Self::ShortRead | Self::RestoredDuringAudit | Self::DeniedDuringAudit => {
                 Ticket::Read(0)
             }
@@ -77,7 +91,9 @@ impl Fault {
             Self::ShortRead | Self::RestoredDuringAudit | Self::DeniedDuringAudit => {
                 StoreFailure::Unavailable
             }
-            Self::WriteThenRead | Self::Sync | Self::Close => StoreFailure::Unauthorized,
+            Self::ForeignRoot(_) | Self::WriteThenRead | Self::Sync | Self::Close => {
+                StoreFailure::Unauthorized
+            }
         }
     }
 }
@@ -118,7 +134,9 @@ impl Writer {
     }
 
     fn check(&self, ticket: Ticket) -> Result<()> {
-        if self.installs != 2 || ticket != self.fault.ticket(self.gate.denials()) {
+        if self.installs != self.gate.expected_installs()
+            || ticket != self.fault.ticket(self.gate.denials())
+        {
             return Ok(());
         }
         if self.gate.open.load(Ordering::Acquire) {
@@ -146,6 +164,12 @@ impl ManagedWrite for Writer {
         self.group.is_some()
     }
 
+    fn is_lease_pending(&self) -> bool {
+        matches!(self.fault, Fault::ForeignRoot(_))
+            && self.gate.denials() > 0
+            && !self.gate.open.load(Ordering::Acquire)
+    }
+
     fn check_pins(&self) -> Result<()> {
         if self.gate.denials() == 0 {
             return Ok(());
@@ -158,7 +182,9 @@ impl ManagedWrite for Writer {
                 Ok(())
             }
             Fault::DeniedDuringAudit => Err(StoreFailure::Unauthorized),
+            Fault::ForeignRoot(_) if self.is_lease_pending() => Err(StoreFailure::Unauthorized),
             Fault::Ticket(..)
+            | Fault::ForeignRoot(_)
             | Fault::ShortRead
             | Fault::WriteThenRead
             | Fault::Sync
@@ -211,6 +237,10 @@ impl ManagedWrite for Writer {
         if self.fault == Fault::Sync && self.gate.denials() != 0 {
             return Err(StoreFailure::OutcomeUnknown);
         }
+        // After a denied data request the final lease check fails too.
+        if self.is_lease_pending() && self.fault != Fault::ForeignRoot(Ticket::Flush) {
+            return Err(StoreFailure::Unauthorized);
+        }
         self.check(Ticket::Flush)
     }
     fn flush(&mut self) -> Result<()> {
@@ -219,8 +249,11 @@ impl ManagedWrite for Writer {
     fn try_close_for_retirement(self) -> Result<GroupClosure<Self>> {
         // A cancelled ticket no longer owns the native worker. The
         // writer still needs the root before it can prove closure.
-        if matches!(self.fault, Fault::Ticket(_, StoreFailure::Unavailable))
-            && self.check_pins() == Err(StoreFailure::Unavailable)
+        if self.is_lease_pending()
+            || (matches!(
+                self.fault,
+                Fault::Ticket(_, StoreFailure::Unavailable | StoreFailure::Busy)
+            ) && self.check_pins().is_err())
         {
             self.gate.retiring.store(true, Ordering::Release);
             return Ok(GroupClosure::Pending(self));
@@ -228,7 +261,7 @@ impl ManagedWrite for Writer {
         self.close_for_retirement().map(GroupClosure::Closed)
     }
     fn close(self) -> Result<()> {
-        assert_eq!(self.installs, 2);
+        assert_eq!(self.installs, self.gate.expected_installs());
         assert!(!self.has_payloads());
         if self.fault == Fault::Close {
             return Err(StoreFailure::OutcomeUnknown);

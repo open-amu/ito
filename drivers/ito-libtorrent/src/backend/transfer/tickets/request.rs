@@ -51,7 +51,12 @@ impl<W: ManagedWrite> Live<W> {
                         Effect::Write => result.is_err(),
                     };
                     result.map_err(|cause| {
-                        if policy.defer(&effect, cause, || disk.check_pins()) {
+                        if policy.defer(
+                            &effect,
+                            cause,
+                            || disk.check_pins(),
+                            || disk.is_lease_pending(),
+                        ) {
                             Failure::Pending
                         } else {
                             Failure::Failed(effect, cause)

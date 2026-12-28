@@ -64,6 +64,7 @@ pub(super) enum Root {
     #[default]
     Unchecked,
     Missing,
+    Foreign,
     Returning,
     Available,
 }
@@ -135,10 +136,14 @@ impl ManagedWrite for Writer {
 
     fn check_pins(&self) -> Result<()> {
         match self.root {
-            Root::Unchecked => Err(StoreFailure::Unauthorized),
+            Root::Unchecked | Root::Foreign => Err(StoreFailure::Unauthorized),
             Root::Missing | Root::Returning => Err(StoreFailure::Unavailable),
             Root::Available => Ok(()),
         }
+    }
+
+    fn is_lease_pending(&self) -> bool {
+        matches!(self.root, Root::Foreign | Root::Missing)
     }
 
     fn base_count(&self) -> usize {

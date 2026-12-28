@@ -1,6 +1,7 @@
 //! A denied native ticket can outlive a granted change. Only a fresh
 //! stop may collect closure evidence, never inspection of that change.
 
+mod pause;
 mod retry;
 mod writer;
 
@@ -37,7 +38,11 @@ fn wait<T>(mut poll: impl FnMut() -> Option<T>) -> T {
     }
 }
 
-fn recheck(fault: Fault, metadata: &[u8], piece: &[u8]) -> (Libtorrent<Writer>, Action, Arc<Gate>) {
+fn verified(
+    fault: Fault,
+    metadata: &[u8],
+    piece: &[u8],
+) -> (Libtorrent<Writer>, Action, Selection, Arc<Gate>) {
     let history = History {
         profile: ProfileId::new(1).expect("profile"),
         epoch: StoreEpoch::new(1).expect("store"),
@@ -118,12 +123,20 @@ fn recheck(fault: Fault, metadata: &[u8], piece: &[u8]) -> (Libtorrent<Writer>, 
         .expect("initial piece");
     settled();
     assert_eq!(driver.have(binding, 0), Ok(true));
-    let pause = action(2, ActionKind::Pause);
+    (driver, action(2, ActionKind::Pause), first, gate)
+}
+
+fn recheck(fault: Fault, metadata: &[u8], piece: &[u8]) -> (Libtorrent<Writer>, Action, Arc<Gate>) {
+    let (driver, pause, first, gate) = verified(fault, metadata, piece);
     driver.control(pause, PAGE);
     wait(|| (driver.inspect_control(pause, PAGE).outcome == Outcome::Applied).then_some(()));
-    assert!(settled().paused);
+    assert!(driver.pump(pause.binding).expect("paused").paused);
     let next = first.for_recheck(first.key()).expect("recheck");
-    let change = action(3, ActionKind::Select(next.key()));
+    let change = Action {
+        id: NonZeroU64::new(3).expect("action"),
+        kind: ActionKind::Select(next.key()),
+        ..pause
+    };
     assert_eq!(driver.select(change, &next, Pins).outcome, Outcome::Unknown);
     (driver, change, gate)
 }
@@ -199,10 +212,10 @@ fn sealed_stop(ticket: Ticket) {
 
 fn assert_sealed(driver: Libtorrent<Writer>, change: Action) {
     let stop = request_stop(&driver, change);
-    assert_sealed_stop(driver, change, stop);
+    assert_sealed_stop(driver, change, stop, 3);
 }
 
-fn assert_sealed_stop(driver: Libtorrent<Writer>, change: Action, stop: Action) {
+fn assert_sealed_stop(driver: Libtorrent<Writer>, change: Action, stop: Action, expected: usize) {
     // A retired native session can still be waiting for its final audit.
     assert_eq!(settled_control(&driver), Ok(true));
     let receipt = stop_receipt(&driver, change, stop);
@@ -215,7 +228,7 @@ fn assert_sealed_stop(driver: Libtorrent<Writer>, change: Action, stop: Action) 
     else {
         panic!("verified writer closure lost its stop page: {receipt:?}, join: {joined:?}");
     };
-    assert_eq!((total, offset, children.len()), (3, 0, 3));
+    assert_eq!((total, offset, children.len()), (expected, 0, expected));
     assert!(
         children
             .iter()

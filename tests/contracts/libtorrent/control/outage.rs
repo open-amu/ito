@@ -14,30 +14,30 @@ use std::fs;
 
 #[test]
 fn a_granted_selection_waits_for_the_original_root_and_confirms_once() {
-    confirm(Choice::First);
+    confirm(Choice::First, Output::Missing);
 }
 
 #[test]
 fn a_paused_replacement_waits_for_the_root_and_keeps_the_writer_paused() {
-    confirm(Choice::Replacement);
+    confirm(Choice::Replacement, Output::Missing);
 }
 
 #[test]
 fn a_missing_root_before_copying_a_verified_piece_keeps_the_granted_replacement() {
-    confirm(Choice::Verified);
+    confirm(Choice::Verified, Output::Missing);
 }
 
 #[test]
 fn removal_before_the_root_returns_supersedes_the_granted_choice() {
     for choice in [Choice::First, Choice::Replacement, Choice::Verified] {
-        remove(choice, Stop::AfterReturn);
+        remove(choice, Stop::AfterReturn, Output::Missing);
     }
 }
 
 #[test]
 fn a_stop_during_the_outage_waits_for_both_groups_before_releasing_files() {
     for choice in [Choice::First, Choice::Replacement, Choice::Verified] {
-        remove(choice, Stop::WhileAway);
+        remove(choice, Stop::WhileAway, Output::Missing);
     }
 }
 
@@ -45,7 +45,7 @@ fn a_stop_during_the_outage_waits_for_both_groups_before_releasing_files() {
 fn a_stop_can_close_a_deleted_uninstalled_candidate_when_the_original_root_returns() {
     use ito_ports::files::FileStore;
     let t = Trial::new(pieces::metadata(), 64);
-    let outage = interrupt(&t, &Choice::First);
+    let outage = interrupt(&t, &Choice::First, Output::Missing);
     let task = outage.receipt.task;
     let claim = t.host.store.manifest(t.host.history, task).expect("claim");
     let folder = outage.scratch.path().join("output").join(claim.name());
@@ -75,6 +75,25 @@ fn a_stop_can_close_a_deleted_uninstalled_candidate_when_the_original_root_retur
     t.driver.close().expect("join");
 }
 
+#[test]
+fn a_foreign_output_cannot_consume_a_grant_or_a_retained_piece() {
+    for choice in [Choice::First, Choice::Replacement, Choice::Verified] {
+        confirm(choice, Output::Foreign);
+    }
+}
+
+#[test]
+fn an_empty_replacement_cannot_release_the_installed_or_pending_group() {
+    for choice in [Choice::First, Choice::Replacement, Choice::Verified] {
+        remove(choice, Stop::WhileAway, Output::Foreign);
+    }
+}
+
+enum Output {
+    Missing,
+    Foreign,
+}
+
 enum Choice {
     First,
     Replacement,
@@ -93,6 +112,7 @@ const PAGE: StopPageRequest = StopPageRequest {
 
 struct Outage {
     scratch: ManagedDir,
+    output: Output,
     request: Request,
     receipt: Receipt,
     input: SelectionInput,
@@ -101,11 +121,15 @@ struct Outage {
 
 impl Outage {
     fn restore(&self, t: &Trial) {
+        if matches!(self.output, Output::Foreign) {
+            // Only an untouched empty directory can be removed this way.
+            fs::remove_dir(t.dir.path()).expect("replacement still empty");
+        }
         fs::rename(self.scratch.path().join("output"), t.dir.path()).expect("return original root");
     }
 }
 
-fn interrupt(t: &Trial, change: &Choice) -> Outage {
+fn interrupt(t: &Trial, change: &Choice, output: Output) -> Outage {
     let choice = match change {
         Choice::First => t.choose(&[file(2)]),
         Choice::Replacement | Choice::Verified => {
@@ -152,6 +176,9 @@ fn interrupt(t: &Trial, change: &Choice) -> Outage {
     // Move only after the grant. Installation must still audit the original pins.
     let scratch = ManagedDir::new().expect("sibling");
     fs::rename(t.dir.path(), scratch.path().join("output")).expect("move after grant");
+    if matches!(output, Output::Foreign) {
+        ito_contracts::create_private_directory(t.dir.path()).expect("unrelated private directory");
+    }
     let sent = t.driver.select(action, &choice, lease.into_handle());
     assert_eq!(sent.outcome, Outcome::Unknown);
     assert_eq!(
@@ -178,6 +205,7 @@ fn interrupt(t: &Trial, change: &Choice) -> Outage {
     }
     Outage {
         scratch,
+        output,
         request,
         receipt,
         input,
@@ -185,9 +213,9 @@ fn interrupt(t: &Trial, change: &Choice) -> Outage {
     }
 }
 
-fn confirm(change: Choice) {
+fn confirm(change: Choice, output: Output) {
     let t = Trial::new(pieces::metadata(), 64);
-    let outage = interrupt(&t, &change);
+    let outage = interrupt(&t, &change, output);
     let Outage {
         action, receipt, ..
     } = outage;
@@ -270,9 +298,9 @@ fn confirm(change: Choice) {
     t.driver.close().expect("join");
 }
 
-fn remove(change: Choice, stop: Stop) {
+fn remove(change: Choice, stop: Stop, output: Output) {
     let t = Trial::new(pieces::metadata(), 64);
-    let outage = interrupt(&t, &change);
+    let outage = interrupt(&t, &change, output);
     let task = outage.receipt.task;
     let binding = t.binding;
     let controls = t.host.controls(&t.driver);

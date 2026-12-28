@@ -171,12 +171,23 @@ fn read_pinned<W: ManagedWrite, T>(
     writer: &mut W,
     mut read: impl FnMut(&mut W) -> Result<T>,
 ) -> Result<Poll<T>> {
-    match read(writer) {
+    let result = match read(writer) {
         Err(StoreFailure::Unavailable) => match writer.check_pins() {
-            Err(StoreFailure::Unavailable) => Ok(Poll::Pending),
-            Ok(()) => read(writer).map(Poll::Ready),
-            Err(_) => Err(StoreFailure::Unavailable),
+            Err(StoreFailure::Unavailable | StoreFailure::Busy) => return Ok(Poll::Pending),
+            Err(StoreFailure::Unauthorized) if writer.is_lease_pending() => {
+                return Ok(Poll::Pending);
+            }
+            Ok(()) => read(writer),
+            Err(_) => return Err(StoreFailure::Unavailable),
         },
-        result => result.map(Poll::Ready),
+        result => result,
+    };
+    // A displaced root can deny every piece while the group is
+    // intact. Wait on the same candidate on either side of reset.
+    if matches!(result, Err(StoreFailure::Unauthorized | StoreFailure::Busy))
+        && writer.is_lease_pending()
+    {
+        return Ok(Poll::Pending);
     }
+    result.map(Poll::Ready)
 }
