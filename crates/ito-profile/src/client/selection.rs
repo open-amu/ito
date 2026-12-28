@@ -53,7 +53,7 @@ impl ProfileClient {
     /// Replay the same IDs and version after a timeout. A running writer
     /// must pause before a change. After retirement the first choice
     /// before dispatch can replace the inherited files without a writer.
-    /// A queued user choice must settle before accepting another.
+    /// While paused, an unsent choice may be replaced up to the first dispatch.
     pub fn select(
         &self,
         key: ProfileRequest,
@@ -82,7 +82,13 @@ impl ProfileClient {
         let info = self.metainfo(task)?;
         let manifest = manifest(&self.shared, &current)?;
         let input = if current.can_select_before_dispatch() {
-            SelectionInput::before_dispatch(&info, manifest, &members)?
+            let queued = SelectionInput::before_dispatch(&info, manifest, &members)?;
+            match current.latest_selection() {
+                Some(latest) if !current.inherited_selection() => {
+                    queued.replace_before_dispatch(latest)?
+                }
+                Some(_) | None => queued,
+            }
         } else {
             let binding = current
                 .writers()

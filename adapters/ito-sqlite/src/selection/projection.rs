@@ -71,30 +71,24 @@ pub(crate) fn rebuild(
             Err(StoreError::Corrupt)
         };
     };
-    let preselected = super::preselection::preceded_dispatch(db, owner.id)?;
-    // A dispatch revision already includes all commands accepted before
-    // that send. Count the initial choice again only for the head version.
-    let choices = choices
-        .checked_add(u64::from(preselected && task.last_attempt().is_some()))
-        .ok_or(StoreError::Corrupt)?;
+    let queued = super::preselection::queued(db, &task, latest, choices)?;
+    let key = SelectionKey {
+        manifest_id: ManifestId::new(manifest).ok_or(StoreError::Corrupt)?,
+        selection_version: SelectionVersion::new(latest).ok_or(StoreError::Corrupt)?,
+    };
     let Some(writer) = writer else {
         if bound
-            || latest != 1
-            || pending != Some(1)
+            || pending != Some(latest)
             || confirmed.is_some()
             || confirmations != 0
             || rejections != 0
         {
             return Err(StoreError::Corrupt);
         }
-        let key = SelectionKey {
-            manifest_id: ManifestId::new(manifest).ok_or(StoreError::Corrupt)?,
-            selection_version: SelectionVersion::INITIAL,
-        };
-        if retired_sent && inherited == Some(key) && !preselected && choices == 0 {
+        if retired_sent && inherited == Some(key) && queued == 0 && choices == 0 {
             return Ok(task);
         }
-        if !preselected || choices != 1 {
+        if latest != queued {
             return Err(StoreError::Corrupt);
         }
         return task
@@ -102,24 +96,20 @@ pub(crate) fn rebuild(
             .map_err(|_| StoreError::Corrupt);
     };
     let binding_id = BindingId::new(writer).ok_or(StoreError::Corrupt)?;
-    if Some(latest) != choices.checked_add(u64::from(inherited.is_some() && !preselected))
-        || !task
-            .writers()
-            .bindings()
-            .any(|b| b.id == binding_id && Some(b.attempt.number) == task.last_attempt())
+    if !task
+        .writers()
+        .bindings()
+        .any(|b| b.id == binding_id && Some(b.attempt.number) == task.last_attempt())
     {
         return Err(StoreError::Corrupt);
     }
-    let key = SelectionKey {
-        manifest_id: ManifestId::new(manifest).ok_or(StoreError::Corrupt)?,
-        selection_version: SelectionVersion::new(latest).ok_or(StoreError::Corrupt)?,
-    };
-    let history = SelectionHistory::rebuild(
+    let history = SelectionHistory::rebuild_after_preselection(
         key,
         optional_version(pending)?,
         optional_version(confirmed)?,
         confirmations,
         rejections,
+        SelectionVersion::new(queued).unwrap_or(SelectionVersion::INITIAL),
     )
     .map_err(|_| StoreError::Corrupt)?;
     task.rebuild_selection(history, verified_cycles)

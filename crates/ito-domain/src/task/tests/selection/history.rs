@@ -200,6 +200,39 @@ fn only_reachable_selection_histories_rebuild_and_their_revisions_match() {
 }
 
 #[test]
+fn superseded_choices_cannot_supply_a_readback_refusal_or_restore_fallback() {
+    let latest = request(3).key();
+    let rebuild = |pending, confirmed, confirmations, rejections| {
+        SelectionHistory::rebuild_after_preselection(
+            latest,
+            SelectionVersion::new(pending),
+            SelectionVersion::new(confirmed),
+            confirmations,
+            rejections,
+            latest.selection_version,
+        )
+    };
+    for (pending, confirmed, confirmations, rejections) in
+        [(3, 0, 0, 0), (0, 3, 1, 0), (0, 0, 0, 1), (3, 0, 1, 0)]
+    {
+        assert!(rebuild(pending, confirmed, confirmations, rejections).is_ok());
+    }
+    for (pending, confirmed, confirmations, rejections) in [
+        (2, 0, 0, 0),
+        (3, 1, 1, 0),
+        (0, 2, 1, 0),
+        (0, 0, 0, 2),
+        (3, 0, 0, 1),
+        (0, 3, 0, 0),
+    ] {
+        assert_eq!(
+            rebuild(pending, confirmed, confirmations, rejections),
+            Err(DomainError::InvalidSelection)
+        );
+    }
+}
+
+#[test]
 fn outcome_counts_never_wrap_and_a_removed_command_cannot_count_as_a_choice() {
     let key = choice().key();
     assert_eq!(

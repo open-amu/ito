@@ -94,7 +94,9 @@ pub(crate) fn persist(
     } else {
         inserted(db.execute(
             "UPDATE selection_heads SET selection_version=?2,pending_version=?2
-             WHERE execution_id=?1 AND pending_version IS NULL AND selection_version+1=?2",
+             WHERE execution_id=?1 AND selection_version+1=?2 AND
+                (pending_version IS NULL OR EXISTS (
+                    SELECT 1 FROM replaceable_selections WHERE execution_id=?1))",
             [execution, version],
         )?)?;
     }

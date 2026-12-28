@@ -47,17 +47,46 @@ fn a_paused_successor_can_queue_a_new_selection_across_clean_reopens() {
     assert_eq!(queued.last_attempt(), None);
     assert_eq!(queued.confirmed_selection(), None);
     assert_eq!(queued.control_version(), choice.control_version);
-    assert!(!queued.can_select_before_dispatch());
+    let second_key = app.request().expect("second change");
+    let second = app
+        .select(second_key, task, choice.control_version, &[old])
+        .expect("replace an unsent choice while paused");
+    let third_key = app.request().expect("third change");
+    let third = app
+        .select(third_key, task, second.control_version, &[replacement])
+        .expect("choose the new file again");
+    let queued = app.task(task).expect("pending");
+    assert_eq!(
+        queued
+            .latest_selection()
+            .expect("third")
+            .selection_version
+            .get(),
+        3
+    );
+    assert_eq!(queued.revision().get(), before.revision().get() + 3);
+    assert_eq!(queued.control_version(), third.control_version);
+    assert_eq!(queued.last_attempt(), None);
+    assert_eq!(queued.desired(), Desired::Paused);
+    assert_eq!(queued.confirmed_selection(), None);
     assert_eq!(host.close(timeout), Ok(ShutdownState::Clean));
 
     let (mut host, app) = reopen();
     assert_eq!(app.task(task).expect("recovered"), queued);
     assert_eq!(app.select(key, task, paused, &[replacement]), Ok(choice));
     assert_eq!(
+        app.select(second_key, task, choice.control_version, &[old]),
+        Ok(second)
+    );
+    assert_eq!(
+        app.select(third_key, task, second.control_version, &[replacement]),
+        Ok(third)
+    );
+    assert_eq!(
         app.select(key, task, paused, &[old]),
         Err(ProfileError::Storage(StoreFailure::RequestConflict))
     );
-    app.resume(app.request().expect("resume"), task, choice.control_version)
+    app.resume(app.request().expect("resume"), task, third.control_version)
         .expect("resume");
     eventually(|| {
         let current = app.task(task).expect("rechecked");
@@ -74,8 +103,20 @@ fn a_paused_successor_can_queue_a_new_selection_across_clean_reopens() {
         .close()
         .expect("close");
     assert!(app.open_reader(task, old).is_err());
+    assert_eq!(
+        app.task(task).expect("bound").confirmed_selection(),
+        queued.latest_selection()
+    );
     assert_eq!(host.close(timeout), Ok(ShutdownState::Clean));
     let (mut host, app) = reopen();
     assert_eq!(app.select(key, task, paused, &[replacement]), Ok(choice));
+    assert_eq!(
+        app.select(second_key, task, choice.control_version, &[old]),
+        Ok(second)
+    );
+    assert_eq!(
+        app.select(third_key, task, second.control_version, &[replacement]),
+        Ok(third)
+    );
     assert_eq!(host.close(timeout), Ok(ShutdownState::Clean));
 }

@@ -247,7 +247,7 @@ fn retiring_a_writer_preserves_intent_but_never_grants_a_create_or_confirms_a_ch
 }
 
 #[test]
-fn an_unsent_successor_can_replace_its_default_once_without_resuming_or_losing_the_recheck() {
+fn an_unsent_successor_can_replace_its_default_and_a_paused_choice_without_losing_the_recheck() {
     let paused = saved();
     let attempt = replacement(&paused);
     let task_id = attempt.execution.task;
@@ -272,11 +272,32 @@ fn an_unsent_successor_can_replace_its_default_once_without_resuming_or_losing_t
     }
     let uncertain = sent.mark_uncertain(attempt).expect("unknown");
     let bound = sent.bind(binding(&sent)).expect("writer").0;
-    for task in [&queued, &held, &sent, &uncertain, &bound] {
+    let resumed = queued
+        .resume(task_id, queued.control_version())
+        .expect("request run");
+    let frozen = queued.freeze_after_restore().expect("restore");
+    for task in [&resumed, &frozen, &held, &sent, &uncertain, &bound] {
         assert!(!task.can_select_before_dispatch());
         assert_eq!(choose(task), Err(DomainError::NotReady));
     }
     let retry = choice().for_recheck(choice().key()).expect("later version");
+    let replaced = queued
+        .select(task_id, queued.control_version(), &retry)
+        .expect("paused and unsent");
+    assert_eq!(
+        replaced.selection(),
+        Some(crate::SelectionStatus::Pending(retry.key()))
+    );
+    assert_eq!(replaced.confirmed_selection(), None);
+    assert_eq!(
+        replaced.control_version().get(),
+        queued.control_version().get() + 1
+    );
+    assert_eq!(replaced.revision().get(), queued.revision().get() + 1);
+    assert!(replaced.rechecking());
+    assert_eq!(replaced.desired(), Desired::Paused);
+    assert_eq!(replaced.last_attempt(), None);
+    assert_eq!(choose(&replaced), Err(DomainError::SelectionConflict));
     assert_eq!(
         ready.select(task_id, ready.control_version(), &retry),
         Err(DomainError::SelectionConflict)

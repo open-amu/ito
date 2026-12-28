@@ -170,9 +170,11 @@ pub(crate) fn check_replay(
         }
         SelectionOrigin::Writer(binding) => binding,
     };
-    if input.choice().selection_version() == ito_domain::SelectionVersion::INITIAL
-        && super::preselection::preceded_dispatch(db, binding.attempt.execution.id)?
-    {
+    if super::preselection::preceded_dispatch(
+        db,
+        binding.attempt.execution.id,
+        input.choice().selection_version().get(),
+    )? {
         return Err(StoreError::RequestConflict);
     }
     let group = load(db, binding, input.choice().key())?.ok_or(StoreError::RequestConflict)?;

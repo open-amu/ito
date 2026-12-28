@@ -40,6 +40,13 @@ fn check_owner(
         SelectionOrigin::Writer(binding) if task.writers().contains(binding) => Some(binding),
         SelectionOrigin::Metainfo(content) if task.can_select_before_dispatch() => {
             crate::sources::metainfo::check_registration(db, task.execution().task, Some(content))?;
+            if !task.inherited_selection()
+                && let Some(key) = task.latest_selection()
+                && preselection::load(db, task.execution().id, key.selection_version)?.manifest()
+                    != input.choice().manifest()
+            {
+                return Err(StoreError::StalePlan);
+            }
             None
         }
         _ => return Err(StoreError::UnmatchedBinding),

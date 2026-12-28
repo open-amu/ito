@@ -8,7 +8,7 @@ use crate::{
     store::{CommitPlan, StoreFailure},
 };
 use alloc::vec::Vec;
-use ito_domain::{Binding, FileId, ManifestId, Selection, Task};
+use ito_domain::{Binding, FileId, ManifestId, Selection, SelectionKey, Task};
 
 /// Bound memory for a metadata layout and a full priority readback. This
 /// limit counts padding and is independent of the number of open files.
@@ -65,6 +65,20 @@ impl SelectionInput {
         let choice =
             Selection::new(&layout, manifest, files).map_err(|_| StoreFailure::InvalidPlan)?;
         Self::from_choice(SelectionOrigin::Metainfo(bytes.content_id()), choice)
+    }
+
+    /// Prepare the next version of a verified, still unsent choice. Pass
+    /// the prior explicit request, never an inherited default. The task
+    /// and the store recheck the prior version before acceptance.
+    pub fn replace_before_dispatch(self, latest: SelectionKey) -> Result<Self, StoreFailure> {
+        let SelectionOrigin::Metainfo(_) = self.origin else {
+            return Err(StoreFailure::InvalidPlan);
+        };
+        let next = self
+            .choice
+            .for_recheck(latest)
+            .map_err(|_| StoreFailure::InvalidPlan)?;
+        Self::from_choice(self.origin, next)
     }
 
     fn from_choice(origin: SelectionOrigin, choice: Selection) -> Result<Self, StoreFailure> {

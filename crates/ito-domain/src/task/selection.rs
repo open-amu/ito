@@ -101,22 +101,24 @@ impl Head {
         }
     }
 
-    fn request(current: Option<Self>, key: SelectionKey) -> Result<Self, DomainError> {
-        let required = match current {
+    fn request(task: &Task, key: SelectionKey) -> Result<Self, DomainError> {
+        let required = match task.selection {
             None => SelectionVersion::INITIAL,
-            Some(head) => {
-                if head.latest.manifest_id != key.manifest_id {
-                    return Err(DomainError::ManifestChanged);
-                }
-                match head.stage {
-                    Stage::Inherited => SelectionVersion::INITIAL,
-                    Stage::Pending { .. } => return Err(DomainError::NotReady),
-                    Stage::Settled(Some(confirmed)) if confirmed == key.selection_version => {
-                        return Err(DomainError::UnchangedIntent);
-                    }
-                    Stage::Settled(_) => head.latest.selection_version.next()?,
-                }
+            Some(head) if head.latest.manifest_id != key.manifest_id => {
+                return Err(DomainError::ManifestChanged);
             }
+            Some(head) => match head.stage {
+                Stage::Inherited => SelectionVersion::INITIAL,
+                Stage::Pending { .. } if !task.can_select_before_dispatch() => {
+                    return Err(DomainError::NotReady);
+                }
+                Stage::Settled(Some(confirmed)) if confirmed == key.selection_version => {
+                    return Err(DomainError::UnchangedIntent);
+                }
+                Stage::Pending { .. } | Stage::Settled(_) => {
+                    head.latest.selection_version.next()?
+                }
+            },
         };
         if key.selection_version != required {
             return Err(DomainError::SelectionConflict);
@@ -125,7 +127,7 @@ impl Head {
             latest: key,
             stage: Stage::Pending {
                 version: required,
-                previous: current.and_then(Self::confirmed),
+                previous: task.selection.and_then(Self::confirmed),
             },
         })
     }
@@ -143,9 +145,7 @@ impl Task {
         }
     }
 
-    /// Highest accepted request, including rejected and superseded choices.
-    /// Until an unsent successor accepts a choice its inherited files are
-    /// the default for version one.
+    /// Highest accepted request or the inherited default before the first request.
     pub fn latest_selection(&self) -> Option<SelectionKey> {
         self.selection.map(|head| head.latest)
     }
@@ -157,8 +157,7 @@ impl Task {
         Some(head.key(head.confirmed()?))
     }
 
-    /// Accept a new choice without resuming a paused writer. Serialize
-    /// requests until the earlier choice is confirmed or definitively refused.
+    /// Only a paused, never dispatched execution can replace a pending request.
     pub fn select(
         &self,
         task: TaskId,
@@ -174,21 +173,26 @@ impl Task {
             return Err(DomainError::NotReady);
         }
         Ok(Self {
-            selection: Some(Head::request(self.selection, choice.key())?),
+            selection: Some(Head::request(self, choice.key())?),
             control_version: expected.next().ok_or(DomainError::VersionExhausted)?,
             ..self.next_revision()?
         })
     }
 
-    /// Before the first send, a retired writer's choice is a default.
-    /// Only one explicit initial choice may be queued per execution.
+    /// The retired writer's choice is a default until dispatch or an explicit request.
+    pub fn inherited_selection(&self) -> bool {
+        self.selection
+            .is_some_and(|head| head.stage == Stage::Inherited)
+    }
+
+    /// Only the last queued request can reach the writer.
     /// Storage must also authenticate the file layout against metainfo.
     pub fn can_select_before_dispatch(&self) -> bool {
         self.creation() == Creation::Ready
             && self.last_attempt().is_none()
-            && self
-                .selection
-                .is_none_or(|head| head.stage == Stage::Inherited)
+            && (self.selection.is_none()
+                || self.inherited_selection()
+                || self.desired() == super::Desired::Paused)
             && !self.is_frozen()
     }
 }

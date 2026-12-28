@@ -103,11 +103,22 @@ pub(super) fn commit(database: &Path, root: &Path, cut: Cut) -> ! {
         let ready = app.task(task_id).expect("retained");
         assert_eq!(ready.creation(), Creation::Ready);
         assert!(ready.latest_selection().is_some());
-        let changed = app
-            .select(request(&app), task_id, paused.control_version, &[file(1)])
+        let first = app
+            .select(request(&app), task_id, paused.control_version, &[file(3)])
             .expect("replace inherited choice");
+        let changed = app
+            .select(request(&app), task_id, first.control_version, &[file(1)])
+            .expect("replace the still unsent request");
         let queued = app.task(task_id).expect("queued");
         assert_eq!(queued.last_attempt(), None);
+        assert_eq!(
+            queued
+                .latest_selection()
+                .expect("replacement")
+                .selection_version
+                .get(),
+            2
+        );
         assert_eq!(queued.revision(), changed.revision);
         hold(changed, queued);
     }

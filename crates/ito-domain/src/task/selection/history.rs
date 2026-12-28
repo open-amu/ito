@@ -39,18 +39,45 @@ impl SelectionHistory {
         confirmations: u64,
         rejections: u64,
     ) -> Result<Self, DomainError> {
+        Self::rebuild_after_preselection(
+            latest,
+            pending,
+            confirmed,
+            confirmations,
+            rejections,
+            SelectionVersion::INITIAL,
+        )
+    }
+
+    /// Earlier queued requests were replaced before the first dispatch.
+    /// They consumed commands but could not produce writer observations.
+    pub fn rebuild_after_preselection(
+        latest: SelectionKey,
+        pending: Option<SelectionVersion>,
+        confirmed: Option<SelectionVersion>,
+        confirmations: u64,
+        rejections: u64,
+        first_deliverable: SelectionVersion,
+    ) -> Result<Self, DomainError> {
         let invalid = DomainError::InvalidSelection;
         let high = latest.selection_version.get();
+        let superseded = first_deliverable.get() - 1;
+        if superseded >= high
+            || pending.is_some_and(|v| v.get() <= superseded)
+            || confirmed.is_some_and(|v| v.get() <= superseded)
+        {
+            return Err(invalid);
+        }
         let observations = confirmations.checked_add(rejections).ok_or(invalid)?;
         // A refusal closes one version permanently. Each confirmation beyond
         // the other settled versions required a restore to reopen a choice.
-        let settled = high - u64::from(pending.is_some());
+        let settled = high - superseded - u64::from(pending.is_some());
         let successes = settled.checked_sub(rejections).ok_or(invalid)?;
         let reopened = confirmations.checked_sub(successes).ok_or(invalid)?;
         match (pending, confirmed) {
             (_, Some(active)) => {
                 if successes == 0
-                    || successes > active.get()
+                    || successes > active.get() - superseded
                     || active.get() > high
                     || pending.is_some_and(|v| v.get() != high || active.get() >= high)
                 {
@@ -61,7 +88,7 @@ impl SelectionHistory {
                 // Older choices can only reappear after a restore. Every
                 // subsequent version must have been refused.
                 if open.get() > high
-                    || successes >= open.get()
+                    || successes >= open.get() - superseded
                     || (open.get() < high && reopened == 0)
                 {
                     return Err(invalid);
@@ -89,8 +116,8 @@ impl SelectionHistory {
 }
 
 impl Task {
-    /// Reconstruct the first choice before a writer has answered. Its
-    /// command already advanced both versions. No readback is possible.
+    /// Reconstruct the last queued request before a writer has answered.
+    /// Its commands already advanced both versions. No readback is possible.
     pub fn rebuild_preselection(mut self, key: SelectionKey) -> Result<Self, DomainError> {
         let inherited = match self.last_attempt() {
             None => Head::retired(key.manifest_id),
@@ -101,8 +128,7 @@ impl Task {
             .is_some_and(|head| !self.needs_full_recheck() || head != inherited)
             || (self.execution().generation != crate::Generation::FIRST
                 && !self.needs_full_recheck())
-            || self.control_version == crate::ControlVersion::INITIAL
-            || key.selection_version != SelectionVersion::INITIAL
+            || key.selection_version.get() >= self.control_version.get()
             || matches!(
                 self.creation(),
                 Creation::Bound(..)
@@ -114,7 +140,13 @@ impl Task {
         {
             return Err(DomainError::InvalidSelection);
         }
-        self.selection = Some(Head::request(None, key)?);
+        self.selection = Some(Head {
+            latest: key,
+            stage: Stage::Pending {
+                version: key.selection_version,
+                previous: None,
+            },
+        });
         Ok(self)
     }
 

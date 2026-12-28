@@ -1,6 +1,9 @@
 //! Queued choices hold real files without fabricating a binding. Replaying
 //! the same command after the real writer arrives must still find its receipt.
 
+#[path = "preselection/replacement.rs"]
+mod replacement;
+
 use super::*;
 use ito_contracts::managed::boundary_targets as targets;
 use ito_domain::{FileId, FileManifest, LayoutEntry, ManifestId, RequestId, SelectionStatus};
@@ -44,13 +47,17 @@ impl MetainfoLayout for Extraction {
 }
 
 fn request(client: Client, receipt: Receipt) -> Request {
+    change(client, receipt, 2)
+}
+
+fn change(client: Client, receipt: Receipt, number: u64) -> Request {
     Request {
         scope: client.scope,
         window: client.window,
         command: Command::Select(Select {
             task: receipt.task,
             expected: receipt.control_version,
-            request: RequestId::new(2).expect("request"),
+            request: RequestId::new(number).expect("request"),
         }),
     }
 }
