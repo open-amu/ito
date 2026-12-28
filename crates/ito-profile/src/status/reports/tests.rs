@@ -2,7 +2,9 @@
 //! its control version or releasing the claim must discard that demand.
 
 use super::*;
-use ito_domain::{Download, ExecutionId, InstanceEpoch, InstanceId, OutputId, Session, SourceId};
+use ito_domain::{
+    Desired, Download, ExecutionId, InstanceEpoch, InstanceId, OutputId, Session, SourceId,
+};
 
 fn ready() -> Task {
     Task::new(

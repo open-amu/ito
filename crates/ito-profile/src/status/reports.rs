@@ -1,11 +1,12 @@
 //! Keep one observation per live task. Capacity pressure must not erase
 //! the completion that let a task give up its writer in the first place.
 
+mod parking;
 #[cfg(test)]
 mod tests;
 
 use super::{Completion, TaskBlocker, TaskId};
-use ito_domain::{ControlVersion, Creation, Desired, ExecutionId, SelectionStatus, Task};
+use ito_domain::{ControlVersion, ExecutionId, Task};
 use std::{
     collections::BTreeMap,
     sync::{Mutex, PoisonError},
@@ -38,30 +39,6 @@ struct Observation {
 }
 
 impl Observation {
-    fn idle(task: &Task, blocker: Option<TaskBlocker>, completion: Option<Completion>) -> bool {
-        if !matches!(task.creation(), Creation::Bound(..))
-            || task.is_frozen()
-            || matches!(task.selection(), Some(SelectionStatus::Pending(_)))
-        {
-            return false;
-        }
-        if task.rechecking() {
-            // An active scan also holds its writer paused.
-            return blocker == Some(TaskBlocker::MetainfoUnconfirmed)
-                && task.desired() != Desired::Removed
-                && task.confirmed_selection().is_some()
-                && task.writers().all_paused();
-        }
-        // A refused choice or a writer held on a failed file audit cannot
-        // transfer. Retirement still needs the original writer's proof.
-        let blocked = task.latest_selection().is_some() && blocker == Some(TaskBlocker::Files);
-        match task.desired() {
-            Desired::Run => blocked || completion.is_some_and(Completion::wanted_complete),
-            Desired::Paused => task.writers().all_paused(),
-            Desired::Removed => false,
-        }
-    }
-
     fn reader_pending(&self, now: Instant) -> bool {
         self.reader_requested
             .is_some_and(|at| now.saturating_duration_since(at) < Duration::from_secs(30))
@@ -103,15 +80,7 @@ impl Reports {
             None => None,
         };
         let reader_requested = previous.and_then(|row| row.reader_requested);
-        // A busy read cannot stand in for a successful file audit.
-        let blocker = if task.inherited_selection()
-            && blocker == Some(TaskBlocker::Retry)
-            && previous.is_some_and(|row| row.blocker == Some(TaskBlocker::Files))
-        {
-            Some(TaskBlocker::Files)
-        } else {
-            blocker
-        };
+        let blocker = parking::blocker(task, previous.and_then(|row| row.blocker), blocker);
         let completion = if matches!(blocker, Some(TaskBlocker::Capacity | TaskBlocker::Retry)) {
             completion.or_else(|| previous.and_then(|row| row.completion))
         } else {
@@ -124,7 +93,7 @@ impl Reports {
                 blocker,
                 completion,
                 reader_requested,
-                idle_execution: Observation::idle(task, blocker, completion)
+                idle_execution: parking::idle(task, blocker, completion)
                     .then_some(task.execution().id),
             }),
         );
@@ -168,7 +137,7 @@ impl Reports {
                 row.control_version == task.control_version()
                     && row.idle_execution == Some(task.execution().id)
                     && !row.reader_pending(now)
-                    && Observation::idle(task, blocker, completion)
+                    && parking::idle(task, blocker, completion)
             })
     }
 

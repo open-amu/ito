@@ -25,7 +25,7 @@ every entry. It has no threads and never waits for capacity.
 - A live writer [retries transient reads](../../crates/ito-profile/src/reading.rs)
   on its original driver. A busy or stale read cannot prove closure or authorize a replay.
 - A stop page continues immediately. An unfinished stop, busy resource or failed call backs off.
-- Only a shortage of session slots can displace idle sessions after selection completion
+- Only a shortage of session slots can displace [idle sessions](../../crates/ito-profile/src/status/reports/parking.rs) after selection completion
   or confirmed pause. A [refused choice](../../tests/contracts/libtorrent/profile/capacity.rs)
   can yield with no effective or outstanding selection. Keep its successor parked until a
   change of intent or reopen. An [unfinished writer held on missing files](../../tests/contracts/libtorrent/profile/capacity/folders.rs)
