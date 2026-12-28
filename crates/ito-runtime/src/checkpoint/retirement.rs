@@ -44,15 +44,12 @@ impl<'a, S: RetirementStore, R: DriverResolver + ?Sized> Retirements<'a, S, R> {
         }
     }
 
-    /// Pause and flush the original writer. Seal a confirmed selection
-    /// outside recheck unless a pause still awaits observation. Carry an
-    /// unsent pause or choice without granting it. Flush only the installed
-    /// picker and discard a partial scan. If the file audit fails,
-    /// require independent confirmation from this driver that it joined
-    /// and relinquished the writer without a seal. In either case keep
-    /// the claims on an unsent execution for a full recheck.
-    /// Busy preserves all completed steps. Reread on a conflict or unknown
-    /// commit. A removed task requires the ordinary stop and release path.
+    /// Pause and flush the installed picker. Discard partial scans and
+    /// carry unsent choices or pauses without a grant. Otherwise require a
+    /// seal or the driver's independent proof of closure after audit failure.
+    /// Keep all claims for full recheck. An unreachable root or drain returns
+    /// Busy. Retry on this worker. Reread on conflict or unknown commit.
+    /// Removed tasks require ordinary stop and release.
     pub fn retire<F: FileRoot>(
         &mut self,
         task_id: TaskId,
@@ -82,7 +79,7 @@ impl<'a, S: RetirementStore, R: DriverResolver + ?Sized> Retirements<'a, S, R> {
         let proposal = plan(worker.store, history, &task, successor)?;
         {
             let _slot = permit.file_drain()?;
-            if worker.store.manifest(history, task_id)?.root != root.identity()? {
+            if worker.store.manifest(history, task_id)?.root != root.identity().map_err(custody)? {
                 return Err(StoreFailure::Unauthorized.into());
             }
         }
@@ -126,7 +123,7 @@ impl<'a, S: RetirementStore, R: DriverResolver + ?Sized> Retirements<'a, S, R> {
         };
         let _slot = turn.permit().file_drain()?;
         let group = worker.store.manifest(history, task_id)?;
-        let lease = DrainLease::acquire(root, group)?;
+        let lease = DrainLease::acquire(root, group).map_err(custody)?;
         worker.store.retire(history, commit, proof, &lease)?;
         self.closing = None;
         Ok(next)
@@ -166,6 +163,16 @@ impl<'a, S: RetirementStore, R: DriverResolver + ?Sized> Retirements<'a, S, R> {
             .store
             .retire(history, commit, RetirementProof::Exited(exit), &lease)?;
         Ok(next)
+    }
+}
+
+// The root can return before a second lookup. Only these two file
+// operations are repeatable. Preserve every driver and store failure.
+fn custody(error: StoreFailure) -> StoreFailure {
+    if error == StoreFailure::Unavailable {
+        StoreFailure::Busy
+    } else {
+        error
     }
 }
 

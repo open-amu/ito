@@ -5,6 +5,7 @@ mod actions;
 mod network;
 mod registration;
 mod reserved;
+mod retirement;
 mod turn;
 
 use crate::reading::reread;
@@ -24,6 +25,23 @@ use std::{
     time::{Duration, Instant},
 };
 
+#[derive(Clone, Copy, Eq, PartialEq)]
+enum Transfer {
+    Idle,
+    Active,
+    Interrupted,
+}
+
+impl Transfer {
+    fn observed(sample: &ito_libtorrent::Observation) -> Self {
+        if sample.transferring || !sample.idle || !sample.checked {
+            Self::Active
+        } else {
+            Self::Idle
+        }
+    }
+}
+
 /// The coordinator reserves one of eight slots until this worker returns.
 /// It alone owns the waiter's single hint and its checkpoint cursor. A
 /// stop drains readers and active announcements before joining the driver.
@@ -36,7 +54,7 @@ pub(crate) struct SessionWorker<'a> {
     privacy: SourcePrivacy,
     checkpoints: Checkpoints<'a, SqliteStore, Driver>,
     waiter: Option<TransferWaiter>,
-    transferring: bool,
+    transfer: Transfer,
     completion: Option<Completion>,
     blocker: Option<TaskBlocker>,
     network: network::Route,
@@ -78,15 +96,19 @@ impl<'a> SessionWorker<'a> {
                 return Ok(());
             }
             let work = self.work(&task, binding, pending)?;
+            // A failed ticket ends the native disk worker. Keep servicing
+            // inspection and removal while waiting for the original root.
+            let retiring =
+                closing || (self.transfer == Transfer::Interrupted && self.root.identity().is_ok());
             if binding.is_some()
-                && (closing || (!work.contains(&DriveAction::Control) && self.yield_slot(&task)))
+                && (retiring || (!work.contains(&DriveAction::Control) && self.yield_slot(&task)))
                 && self.can_retire(&task, &work, pending)
                 && let Ok(_guard) = shared.exclusive(self.task_id)
             {
                 // A reader could have entered before the edit reservation.
-                if (!closing && !self.yield_slot(&task))
+                if (!retiring && !self.yield_slot(&task))
                     || reread(shared, || shared.task(self.task_id))? != task
-                    || (!closing && !self.signal.begin_yield())
+                    || (!retiring && !self.signal.begin_yield())
                 {
                     continue;
                 }
@@ -99,7 +121,7 @@ impl<'a> SessionWorker<'a> {
                 &schedule,
                 control_version,
                 shared.clock.elapsed(),
-                self.transferring,
+                self.transfer == Transfer::Active,
                 &work,
             ) {
                 DriveStep::Run(action) => {
@@ -127,7 +149,11 @@ impl<'a> SessionWorker<'a> {
                 }
                 DriveStep::Wait(delay) => {
                     if !delay.is_zero() {
-                        if let Some(waiter) = self.waiter.as_mut().filter(|_| self.transferring) {
+                        if let Some(waiter) = self
+                            .waiter
+                            .as_mut()
+                            .filter(|_| self.transfer == Transfer::Active)
+                        {
                             waiter.wait(delay)?;
                         } else {
                             shared.store.wait(registered, delay)?;
@@ -137,63 +163,5 @@ impl<'a> SessionWorker<'a> {
                 }
             }
         }
-    }
-
-    fn yield_slot(&self, task: &Task) -> bool {
-        let reports = &self.shared.reports;
-        self.signal.requested()
-            && self.shared.playback.idle(self.task_id)
-            && reports.can_yield_current(task, self.blocker, self.completion, Instant::now())
-            && self.root.identity().is_ok()
-    }
-
-    fn can_retire(&self, task: &Task, work: &[DriveAction], pending: bool) -> bool {
-        task.desired() != Desired::Removed
-            && !task.is_frozen()
-            // A requested selection can outlive this session. A send
-            // grant or unresolved inspection must settle here first.
-            && !pending && self.inspection.is_none()
-            && (!work.contains(&DriveAction::Control)
-                || (self.blocker == Some(TaskBlocker::Files) && task.confirmed_selection().is_some()))
-    }
-
-    fn retire(mut self, task: &Task) -> Result<(), ProfileError> {
-        let shared = self.shared;
-        registration::drain(shared, self.task_id)?;
-        self.waiter = None;
-        let history = shared.store.history();
-        let next =
-            ito_runtime::registration_session(history, task, Some(self.driver.session().epoch))?;
-        // Return the interrupted scan's reservation before the final flush.
-        drop(self.checkpoints);
-        let mut worker = Retirements::new(
-            &*shared.store,
-            history,
-            &**self.driver,
-            &shared.scheduler,
-            &shared.clock,
-        );
-        let mut delay = Duration::from_millis(10);
-        while !shared.abandoned.load(Ordering::Acquire) {
-            match worker.retire(self.task_id, next, self.root) {
-                Ok(_) => return Ok(()),
-                Err(WorkerError::Storage(
-                    StoreFailure::Busy | StoreFailure::StalePlan | StoreFailure::OutcomeUnknown,
-                )) => {
-                    let current = reread(shared, || shared.task(self.task_id))?;
-                    if current.execution().session == next {
-                        return Ok(());
-                    }
-                }
-                // The root must be reachable to verify a drain. Hold the
-                // same registration across the caller's close deadline.
-                Err(WorkerError::Storage(StoreFailure::Unavailable))
-                    if self.root.identity() == Err(StoreFailure::Unavailable) => {}
-                Err(error) => return Err(error.into()),
-            }
-            std::thread::park_timeout(delay);
-            delay = delay.saturating_mul(2).min(Duration::from_secs(1));
-        }
-        Ok(())
     }
 }

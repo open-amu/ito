@@ -1,6 +1,11 @@
 //! Native capacity tests share all eight slots under one lock. Tests that
 //! step one registration at a time can also begin without a coordinator.
 
+#[cfg(unix)]
+mod dispatch;
+#[cfg(unix)]
+pub(crate) use dispatch::Dispatch;
+
 use crate::{
     FileId, ManagedProfile, Metainfo, PrincipalId, ProfileClient, ProfileOptions, Receipt, Shared,
 };
@@ -31,15 +36,19 @@ pub(crate) fn add(app: &ProfileClient, file_id: u64) -> Receipt {
         .expect("selection")
 }
 
+pub(crate) fn sessions() -> MutexGuard<'static, ()> {
+    // The capacity test needs every native slot in the process.
+    static SESSIONS: Mutex<()> = Mutex::new(());
+    SESSIONS.lock().unwrap_or_else(PoisonError::into_inner)
+}
+
 pub(crate) fn profile() -> (
     MutexGuard<'static, ()>,
     tempfile::TempDir,
     ManagedProfile,
     ProfileClient,
 ) {
-    // The capacity test needs every native slot in the process.
-    static SESSIONS: Mutex<()> = Mutex::new(());
-    let sessions = SESSIONS.lock().unwrap_or_else(PoisonError::into_inner);
+    let sessions = sessions();
     let temp = tempfile::tempdir().expect("workspace");
     let db = temp.path().join("db");
     let root = temp.path().join("output");

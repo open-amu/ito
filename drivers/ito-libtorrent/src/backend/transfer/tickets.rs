@@ -22,6 +22,7 @@ enum Effect {
 pub(super) enum Deferred {
     Once(DriverError),
     PayloadDenied,
+    Unavailable,
 }
 
 impl<W: ManagedWrite> Live<W> {
@@ -75,11 +76,19 @@ impl<W: ManagedWrite> Live<W> {
     // the cause across observations, including playback and pause turns.
     // A later generic native error gives no evidence about the old pins.
     pub(in crate::backend) fn lost_access(&self) -> bool {
-        matches!(self.deferred, Some(Deferred::PayloadDenied))
+        matches!(
+            self.deferred,
+            Some(Deferred::PayloadDenied | Deferred::Unavailable)
+        )
+    }
+
+    pub(in crate::backend) fn interrupted(&self) -> bool {
+        matches!(self.deferred, Some(Deferred::Unavailable))
     }
 
     pub(super) fn report_deferred(&mut self) -> Result<()> {
         match self.deferred {
+            Some(Deferred::Unavailable) => Err(DriverError::Storage(StoreFailure::Unavailable)),
             Some(Deferred::PayloadDenied) => Err(DriverError::Storage(StoreFailure::Unauthorized)),
             Some(Deferred::Once(error)) => {
                 self.deferred = None;
@@ -162,10 +171,11 @@ impl<W: ManagedWrite> Live<W> {
                 if matches!(effect, Effect::Observe) || result.is_err() {
                     self.progress.notify();
                 }
-                // A changed path can still leave the pins and lease
-                // intact. A lost lease or failed sync cannot.
-                // This never grants a seal, even if the names return.
-                if result == Err(StoreFailure::Unauthorized)
+                // The first flush can fail before any payload is pinned.
+                // Remember the failure, never infer that the lease is valid.
+                if result == Err(StoreFailure::Unavailable) {
+                    self.deferred = Some(Deferred::Unavailable);
+                } else if result == Err(StoreFailure::Unauthorized)
                     && self.disk.has_payloads()
                     && self.disk.sync_pins().is_ok()
                 {

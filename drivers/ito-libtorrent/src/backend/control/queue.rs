@@ -5,6 +5,7 @@ use super::super::transfer::{Change, Step};
 use ito_ports::{
     control::{Action, ActionKind, Outcome},
     files::{ManagedPayload, ManagedWrite},
+    store::StoreFailure,
 };
 use std::{
     sync::mpsc::{Receiver, RecvTimeoutError},
@@ -152,9 +153,9 @@ impl<W: ManagedWrite> Owner<W> {
                     Err(DriverError::Pending) => Ok(Step::Wait),
                     // The failed ticket is observed before native.pause.
                     // A later inspection failure cannot take this path.
-                    Err(DriverError::Storage(ito_ports::store::StoreFailure::Unauthorized))
-                        if self.lifetime.ready().is_some_and(|live| live.lost_access()) =>
-                    {
+                    Err(DriverError::Storage(
+                        StoreFailure::Unauthorized | StoreFailure::Unavailable,
+                    )) if self.lifetime.ready().is_some_and(|live| live.lost_access()) => {
                         Ok(Step::Refused)
                     }
                     Err(error) => Err(error),

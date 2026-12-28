@@ -29,12 +29,19 @@ calls `pump`. The host still pumps to observe progress, discovery and pending ac
 - Only the owner touches the original pins. No lock is held across a native call.
 - A [flush ticket](../../drivers/ito-libtorrent/src/backend/transfer/tickets.rs) syncs the original
   descriptors even after [folder loss](files.md#missing-task-folder). This grants no further
-  I/O or checkpoint. A denied payload write stays visible across polls if that sync succeeds.
+  I/O or checkpoint. An issued pause can wait for [its original flush](native-bridge.md)
+  on Unavailable. Only native readback confirms it. A denied payload write stays visible
+  across polls if that sync succeeds. A failed non-upload ticket retains Unavailable
+  even before selection. Only the original session can [retire](checkpoint-and-restart.md#retire-one-writer)
+  its failed disk worker. A generic native error supplies no such evidence.
 - Only a motion that failed before native dispatch can report non-execution.
 - [Discovery](../../drivers/ito-libtorrent/src/backend/attachment.rs) and
   [active transfers](../../drivers/ito-libtorrent/src/backend/transfer/retirement.rs) must
   join the native session and release all pins. Only removal and unsealed retirement can
-  accept [missing or changed paths](files.md#missing-task-folder). If the audit fails after capture, the
+  accept [missing or changed paths](files.md#missing-task-folder). An unavailable audit
+  during [final capture](../../drivers/ito-libtorrent/src/backend/transfer/checkpoint/capture.rs)
+  leaves the same writer paused for another flush. A [late outage](files.md#missing-task-folder)
+  holds the original pins. For a changed path after capture the
   [owner](../../drivers/ito-libtorrent/src/backend/owner/retirement.rs) keeps the closure
   result for explicit retirement. Ordinary `close_writer` still fails on retry.
 - [Cancelling a staged copy](../../drivers/ito-libtorrent/src/disk/reselection.rs) restores unchanged routes without a second audit. [A busy stamp](../../drivers/ito-libtorrent/src/disk/tests/reselection/failures.rs) can clear. A [latched writeback failure](../../adapters/ito-fs/src/write_handle/tests/writeback.rs) still blocks every transfer and checkpoint.

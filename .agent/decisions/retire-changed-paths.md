@@ -8,15 +8,26 @@ lease and invalidates every transfer audit. A denied final path audit requires a
 fresh check of the original root and group lock before reporting `ChangedPaths`.
 No sync, join, lease or other I/O error qualifies.
 
+**When the root is unavailable.** Keep the registration. A pause already
+sent can wait for its [original flush](../map/native-bridge.md). The same
+request has no data and only a successful sync can acknowledge it.
+A failed write or initial flush ends the native disk worker. Keep its
+cause, join it once and require unsealed retirement or removal. If the
+root vanishes during the last audit, retain the original pins until a
+fresh audit, including the group lease, succeeds. Return the registration
+only after the owner joins. Cancellation supplies no proof.
+
 **Why.** The children of a task directory cannot attest whether the writer is still
 alive. The [driver](../../drivers/ito-libtorrent/src/backend/transfer/retirement.rs)
 must stop the original session and its children and close every handle. The host
 checks the binding and takes the independent exclusive lease before committing.
 A new link cannot keep a stopped writer alive on hosts without process exit proof.
 
-**Rejected.** Treating a changed file as absent loses the distinction needed by
-the file audit. Accepting a generic failure in the driver can hide a failed sync
-or lost lock. Reusing a successful capture after a late path change could certify
+**Rejected.** Retrying a failed write could repeat partial I/O. Completing a
+failed pause flush loses the only way to inspect that grant. Treating a changed
+file as absent loses the distinction needed by the file audit. Accepting a
+generic failure in the driver can hide a failed sync or lost lock. Reusing a
+successful capture after a late path change could certify
 a group that never passed the final audit. Keep ordinary shutdown strict, retain
 the claim on handoff and require fresh admission and a full recheck.
 

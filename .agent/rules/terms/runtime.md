@@ -48,9 +48,10 @@ See [naming.md](../naming.md) for the rules. "Not" lists what must not be confus
 | 受管种子会话、种子布局 | `TorrentSession`, `TorrentLayout` | One native session per known metadata, read back after setting priorities | Torrent paths never reach the file system |
 | 磁盘请求、受管磁盘 | `DiskRequest`, `ManagedDisk` | Take native disk requests in order, run them on pinned handles, return the result | Coverage is separate from verification |
 | 等待暂停刷盘 | `awaiting_pause`, `service_with_flush_retry` | Keep the original data-free flush ticket while an issued pause awaits a successful sync | Never resend a control or retain a data buffer |
-| 延后报告的磁盘错误 | `tickets::Deferred` | The owner reports a drain error on the next turn. A denied payload ticket with synced pins under the original lease retains its cause through retirement | Failed uploads use the separate recheck path |
+| 延后报告的磁盘错误 | `tickets::Deferred` | The owner reports a drain error on the next turn. Denied payloads with synced pins and unavailable disk requests retain their distinct causes through retirement | Failed uploads use the separate recheck path |
 | 磁盘作业预算、接收准入 | `JobBudget`, `ReceiveGate`, `ReceiveLimits` | Credits per job kind, checked before the picker writes, with limits verified at construction | A throttle notice does not guarantee that receiving stops |
 | 受管写入、受管载荷组 | `ManagedWrite`, `ManagedPayload` | The writer installs or drops the whole group and accesses it by identity and offset | The driver depends on no concrete file system |
+| 传输中断 | `Transfer::Interrupted` | A failed disk ticket stopped the native worker. Keep the binding until explicit retirement or removal | An ordinary retryable file audit leaves the worker usable |
 | 分片提交状态、驱动观察 | `PieceState`, `Observation` | Progress of a whole local piece, and alert gaps | Not permission to read |
 | 需要复检 | `needs_recheck` | At least one piece failed its readback in this session. The host schedules a paused recheck | Independent of `checked`. Clearing it does not prove completion |
 | 裸驱动、受管传输、宿主推进 | bare, managed, `pump` | Pinned libtorrent called directly, the same driven by Ito, and the host call that handles notices and returns observations | The owner also serves disk requests alone. "No host pumping" means only that the host never calls `pump` |

@@ -3,6 +3,9 @@
 
 use super::*;
 
+mod removal;
+mod startup;
+
 #[test]
 fn an_output_root_returning_after_a_failed_audit_allows_a_clean_close() {
     let (_sessions, temp, mut host, app) = profile();

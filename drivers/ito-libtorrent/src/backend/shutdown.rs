@@ -73,6 +73,12 @@ impl<W: ManagedWrite> Owner<W> {
             // A pause itself can submit a flush ticket. A failed audit
             // cannot attest a pause. Only joining the owner can now prove
             // closure, with no sample and no ordinary shutdown receipt.
+            Err(DriverError::Storage(StoreFailure::Unavailable))
+                if matches!(self.shutdown.phase(), Phase::Requested | Phase::Pausing)
+                    && self.lifetime.ready().is_some_and(|live| live.interrupted()) =>
+            {
+                self.shutdown.publish(Phase::PauseAuditFailed);
+            }
             Err(DriverError::Storage(StoreFailure::Unauthorized))
                 if matches!(self.shutdown.phase(), Phase::Requested | Phase::Pausing) =>
             {

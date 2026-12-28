@@ -305,3 +305,90 @@ fn a_changed_path_after_flushing_an_unsent_pause_requires_explicit_unsealed_clos
         ]
     );
 }
+
+#[test]
+fn a_failed_initial_flush_requires_separate_closure_before_the_first_picker() {
+    let t = Trial::new();
+    let h = &t.host;
+    let receipt = h
+        .files(&t.root)
+        .select(t.request(2), t.input(choice(&[file(7)])))
+        .expect("request");
+    let before = t.snapshot();
+    let totals = t.db.totals();
+    let counts = t.counts();
+    let sessions = Sessions::new(&t, None);
+    let clock = Clock::default();
+    let mut worker = Retirements::new(h.store.as_ref(), h.history, &sessions, &h.scheduler, &clock);
+    sessions.pause_error.set(Some(StoreFailure::Unauthorized));
+    let mut step = || worker.retire(receipt.task, successor(&t), &t.root);
+    assert_eq!(step(), Err(StoreFailure::Unauthorized.into()));
+    assert_eq!(t.snapshot(), before);
+    assert_eq!(t.db.totals(), totals);
+    assert_eq!(t.counts(), counts);
+    assert_eq!(
+        *sessions.calls.borrow(),
+        [(t.binding, "pause"), (t.binding, "unsealed")]
+    );
+    sessions.changed_paths.set(true);
+    let next = step().expect("driver joined with no sample");
+    assert_eq!(
+        *sessions.calls.borrow(),
+        [
+            (t.binding, "pause"),
+            (t.binding, "unsealed"),
+            (t.binding, "unsealed")
+        ]
+    );
+    check_handoff(&t, &before, totals, next);
+    assert_eq!(t.snapshot().latest_selection(), before.latest_selection());
+    assert!(t.snapshot().needs_full_recheck());
+    h.store.close().expect("close");
+}
+
+#[cfg(unix)]
+#[test]
+fn a_missing_root_delays_custody_without_masking_a_driver_failure() {
+    use std::fs;
+    let t = Trial::new();
+    let h = &t.host;
+    let before = t.snapshot();
+    let task = before.execution().task;
+    let sessions = Sessions::new(&t, None);
+    let clock = Clock::default();
+    let mut worker = Retirements::new(h.store.as_ref(), h.history, &sessions, &h.scheduler, &clock);
+    let mut step = || worker.retire(task, successor(&t), &t.root);
+    let totals = t.db.totals();
+    let away = ito_contracts::ManagedDir::new().expect("scratch");
+    let saved = away.path().join("output");
+    let original = t._dir.path();
+    fs::rename(original, &saved).expect("offline before pause");
+    let blocked = step();
+    fs::rename(&saved, original).expect("back before caller handles failure");
+    assert_eq!(blocked, Err(StoreFailure::Busy.into()));
+    assert!(sessions.calls.borrow().is_empty());
+    sessions.pause_error.set(Some(StoreFailure::Unavailable));
+    assert_eq!(step(), Err(StoreFailure::Unavailable.into()));
+    assert_eq!(t.snapshot(), before);
+    assert_eq!(t.db.totals(), totals);
+    sessions.held.set(true);
+    assert_eq!(step(), Err(StoreFailure::Busy.into()));
+    t.driver.retire();
+    fs::rename(original, &saved).expect("offline after close");
+    let blocked = step();
+    fs::rename(saved, original).expect("return original root");
+    assert_eq!(blocked, Err(StoreFailure::Busy.into()));
+    assert_eq!(t.snapshot(), before);
+    assert_eq!(t.db.totals(), totals);
+    let next = step().expect("retry only custody");
+    assert_eq!(
+        *sessions.calls.borrow(),
+        [
+            (t.binding, "pause"),
+            (t.binding, "pause"),
+            (t.binding, "close")
+        ]
+    );
+    check_handoff(&t, &before, totals, next);
+    h.store.close().expect("close");
+}

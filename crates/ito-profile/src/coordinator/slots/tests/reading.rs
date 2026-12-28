@@ -172,3 +172,44 @@ fn a_stale_result_cannot_excuse_an_unanswered_create() {
         .expect("returned registration");
     finish::certify(shared, &mut slots).expect("no writer");
 }
+
+#[cfg(unix)]
+#[test]
+fn a_missing_root_before_the_grant_leaves_the_attempt_unused_and_allows_close() {
+    use crate::{
+        FileId,
+        coordinator::{Signal, Slots, finish},
+        fixture,
+        fixture::eventually,
+        session::SessionWorker,
+    };
+    use std::fs;
+    let _sessions = fixture::sessions();
+    let (temp, app, row) = fixture::unscheduled();
+    let task = row.task;
+    app.select(
+        app.request().expect("key"),
+        task,
+        row.control_version,
+        &[FileId::new(1).expect("payload")],
+    )
+    .expect("queued");
+    let before = app.task(task).expect("ready");
+    assert_eq!(before.creation(), ito_domain::Creation::Ready);
+    assert_eq!(before.last_attempt(), None);
+    let shared = &app.shared;
+    let root = temp.path().join("output");
+    let moved = temp.path().join("elsewhere");
+    fs::rename(&root, &moved).expect("move before dispatch");
+    let result = std::thread::scope(|scope| {
+        let worker = scope.spawn(|| SessionWorker::run(shared, task, &Signal::new()));
+        eventually(|| worker.is_finished() || app.blocker(task) == Ok(Some(TaskBlocker::Files)));
+        shared.stop();
+        worker.join().expect("joined")
+    });
+    assert_eq!(shared.task(task), Ok(before));
+    fs::rename(moved, root).expect("return original root");
+    shared.announcers.join().expect("announcers");
+    finish::certify(shared, &mut Slots::default()).expect("no writer started");
+    assert_eq!(result, Ok(()));
+}

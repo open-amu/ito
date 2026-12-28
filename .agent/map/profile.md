@@ -28,8 +28,13 @@ and scheduler to every runtime entry. No runtime entry depends on this crate.
    [reload or inspect](../../crates/ito-profile/src/session/turn.rs) on the same driver.
    A definite file refusal leaves the session available for another choice or removal.
    Under [slot pressure](scheduler.md) a stalled writer can yield if work has settled.
-   Keep the session through a transient root outage. A close deadline cannot replace it.
-   An outstanding grant bars live [retirement](checkpoint-and-restart.md#retire-one-writer).
+   Before dispatch a root outage leaves the attempt unused. If a disk ticket
+   interrupts the worker, keep the registration and inhibit transfers until the root returns.
+   [Retirement](../../crates/ito-profile/src/session/retirement.rs) can then proceed
+   without waiting for slot pressure. A close deadline cannot replace the writer.
+   After a confirmed removal stop, a [delayed drain](../../crates/ito-profile/src/coordinator/tests/root/removal.rs)
+   can retry release alone. An outstanding grant still needs inspection
+   and bars live [retirement](checkpoint-and-restart.md#retire-one-writer).
    A paused successor can [change its choice repeatedly](selection.md) until dispatch.
    A [network review](../../crates/ito-profile/src/session/network.rs) requires fresh host
    [confirmation](../../crates/ito-profile/src/profile/network.rs). See [announcements](sources-and-trackers.md), [playback](playback.md)
@@ -50,4 +55,6 @@ and scheduler to every runtime entry. No runtime entry depends on this crate.
 - [Read failures](../../crates/ito-profile/src/coordinator/slots/tests/reading.rs) exercise task isolation and shutdown certification.
 - [Capacity and leases](../../crates/ito-profile/src/coordinator/tests.rs),
   [output root return](../../crates/ito-profile/src/coordinator/tests/root.rs),
+  [initial flush](../../crates/ito-profile/src/coordinator/tests/root/startup.rs),
+  [interrupted transfer](../../crates/ito-profile/src/playback/tests/transfer.rs),
   [changed files and reopening](../../tests/contracts/libtorrent/profile/deletion/changed.rs)

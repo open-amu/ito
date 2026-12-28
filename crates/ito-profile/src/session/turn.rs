@@ -64,7 +64,7 @@ impl SessionWorker<'_> {
         binding: Option<Binding>,
         pending: bool,
     ) -> Result<DriveOutcome, ProfileError> {
-        // A native pause can submit an irreversible flush ticket. Wait
+        // A native pause can submit a flush under the original lease. Wait
         // for the root before a new control, never before inspection.
         if action == DriveAction::Control
             && !pending
@@ -90,8 +90,29 @@ impl SessionWorker<'_> {
         match error {
             ProfileError::Storage(
                 StoreFailure::Busy | StoreFailure::StalePlan | StoreFailure::OutcomeUnknown,
-            )
-            | ProfileError::Driver(DriverError::Pending) => {}
+            ) => {}
+            ProfileError::Driver(DriverError::Pending) => {
+                if action == DriveAction::Observe
+                    && self.root.identity() == Err(StoreFailure::Unavailable)
+                {
+                    self.hold_files(binding);
+                }
+            }
+            // Before the dispatch grant there is no writer to retire.
+            // A fresh snapshot decides whether dispatch is still allowed.
+            ProfileError::Storage(StoreFailure::Unavailable) if action == DriveAction::Dispatch => {
+                self.hold_files(binding);
+            }
+            // A stopped binding has only the exclusive file drain left.
+            // Retry release without inspecting or sending another stop.
+            ProfileError::Storage(StoreFailure::Unavailable)
+                if action == DriveAction::Recover
+                    && binding.is_none()
+                    && task.desired() == Desired::Removed
+                    && matches!(task.creation(), Creation::Bound(..)) =>
+            {
+                return Ok(DriveOutcome::Retry);
+            }
             ProfileError::Storage(StoreFailure::Unauthorized) if action == DriveAction::Select => {
                 // A refused pin advances the projection before any send. Keep
                 // this writer for the next choice or the original stop. Other
@@ -107,6 +128,10 @@ impl SessionWorker<'_> {
                     self.blocker = Some(TaskBlocker::Files);
                 }
                 return Ok(DriveOutcome::Done);
+            }
+            ProfileError::Storage(StoreFailure::Unavailable) if action == DriveAction::Observe => {
+                self.transfer = Transfer::Interrupted;
+                self.hold_files(binding);
             }
             // A temporary root outage can fail the audit before lookup of
             // any child. Retain the original writer until a fresh audit or

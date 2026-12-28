@@ -30,7 +30,11 @@ travels with the replacement. Serialize selection and removal with closure.
   For [unsealed retirement](../../crates/ito-runtime/src/shutdown/closing/retirement.rs),
   the original driver must confirm its own audit failure, join the native session,
   close every handle and verify gateway cleanup. This proof cannot certify a checkpoint
-  or settle an unanswered call.
+  or settle an unanswered call. Even the first flush can fail before picker
+  installation. A pending choice still requires the original driver's proof.
+- In live retirement, an unavailable root lookup or drain lease returns Busy at
+  that operation. A second path lookup can race the return of the directory.
+  Preserve independent driver, sync and transaction failures.
 
 Hold the exclusive group lease through the [transaction](../../adapters/ito-sqlite/src/checkpoint/retirement.rs).
 If no selection was ever confirmed on this writer, reject any checkpoint for it.

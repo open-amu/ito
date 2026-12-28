@@ -2,6 +2,8 @@
 //! or see a refusal. No test depends on the speed of a driver.
 
 mod exit;
+#[cfg(unix)]
+mod transfer;
 
 use super::{wake::PlaybackWake, *};
 use std::time::Duration;

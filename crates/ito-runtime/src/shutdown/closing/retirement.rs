@@ -42,9 +42,10 @@ impl Closing {
         task: &Task,
     ) -> Result<bool, WorkerError> {
         match self.pause(drivers, history) {
-            Err(WorkerError::Storage(StoreFailure::Unauthorized))
-                if task.confirmed_selection().is_some() =>
-            {
+            // Even the first flush can fail before a choice is installed.
+            // This only requests a proof. The driver must still confirm
+            // unsealed closure for this binding and the store checks grants.
+            Err(WorkerError::Storage(StoreFailure::Unauthorized)) => {
                 self.halt = Halt::Unsealed(Stamp::from_task(task));
                 Ok(true)
             }

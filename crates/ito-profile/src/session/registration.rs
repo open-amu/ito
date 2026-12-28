@@ -67,6 +67,8 @@ impl SessionWorker<'_> {
         drain(shared, task_id)?;
         drop(cleanup);
         let owner = Arc::try_unwrap(driver).map_err(|_| ProfileError::Thread)?;
+        // A retryable audit stays with the live worker above. Once close
+        // consumes the owner, an unproven join must keep its reservation.
         owner.close()?;
         shared.lock.retire(session)?;
         result
@@ -101,7 +103,7 @@ fn run(
         full: None,
         inspection: None,
         waiter: None,
-        transferring: false,
+        transfer: Transfer::Idle,
         blocker: None,
         completion: None,
         network: network::Route::default(),

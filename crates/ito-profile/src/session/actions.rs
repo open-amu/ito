@@ -84,7 +84,10 @@ impl SessionWorker<'_> {
         let writer = || binding.ok_or(StoreFailure::UnmatchedBinding);
         match action {
             DriveAction::Dispatch => {
-                Delivery::new(store, history, &**self.driver, &shared.scheduler)
+                let driver = &**self.driver;
+                #[cfg(all(test, unix))]
+                let driver = &crate::fixture::Dispatch(driver, shared);
+                Delivery::new(store, history, driver, &shared.scheduler)
                     .dispatch_files(self.task_id, self.root)?;
                 Ok(DriveOutcome::Done)
             }
@@ -112,7 +115,7 @@ impl SessionWorker<'_> {
                 }
                 let observed = self.driver.pump(binding)?;
                 self.checked = observed.checked;
-                self.transferring = observed.transferring || !observed.idle || !observed.checked;
+                self.transfer = Transfer::observed(&observed);
                 shared.playback.notify(self.task_id);
                 Ok(DriveOutcome::Done)
             }
