@@ -27,10 +27,20 @@ pub(super) fn validate(db: &Connection) -> Result<()> {
          LEFT JOIN content_layouts p ON p.execution_id=r.layout_execution
          WHERE (l.execution_id IS NOT NULL AND p.execution_id IS NOT NULL
                 AND (l.layout!=p.layout OR l.manifest_id!=p.manifest_id))
-            OR (r.selection_execution IS NOT NULL AND (l.execution_id IS NULL OR NOT EXISTS (
-                SELECT 1 FROM selections s WHERE s.execution_id=r.execution_id
-                  AND s.selection_version=1 AND s.operation_id IS NULL)))",
-        "SELECT 1 FROM retirements r WHERE r.selection_execution IS NOT NULL AND (
+            OR (r.selection_execution IS NOT NULL AND l.execution_id IS NULL
+                AND EXISTS (SELECT 1 FROM attempts a WHERE a.execution_id=r.execution_id))",
+        // A new receipt can replace the default only before the first send.
+        "SELECT 1 FROM retirements r JOIN selections s USING(execution_id)
+         JOIN executions x USING(execution_id) LEFT JOIN receipts c USING(operation_id)
+         LEFT JOIN task_metainfo m ON m.task_id=x.task_id
+         WHERE r.selection_execution IS NOT NULL AND s.selection_version=1 AND s.operation_id IS NOT NULL
+           AND (c.task_id IS NOT x.task_id OR c.control_version<=r.control_version
+             OR c.revision<=r.revision OR m.origin IS NULL OR m.origin NOT IN ('admitted','supplied')
+             OR EXISTS(SELECT 1 FROM attempts a WHERE a.execution_id=r.execution_id
+                       AND a.ordinal=1 AND (a.dispatch_control_version<c.control_version
+                                           OR a.dispatch_revision<=c.revision)))",
+        "SELECT 1 FROM retirements r JOIN selections s USING(execution_id)
+         WHERE r.selection_execution IS NOT NULL AND s.selection_version=1 AND s.operation_id IS NULL AND (
             EXISTS (SELECT file_id FROM selection_members WHERE execution_id=r.selection_execution
                      AND selection_version=r.selection_version
                     EXCEPT SELECT file_id FROM selection_members WHERE execution_id=r.execution_id AND selection_version=1)

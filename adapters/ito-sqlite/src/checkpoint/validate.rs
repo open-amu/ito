@@ -87,7 +87,9 @@ pub(crate) fn validate(db: &Connection) -> Result<()> {
            OR p.instance_id!=x.instance_id OR p.instance_epoch>=x.instance_epoch
            OR EXISTS (SELECT 1 FROM bindings WHERE execution_id=p.execution_id AND active=1)"),
         &format!("SELECT 1 FROM selections s LEFT JOIN {handoffs} r USING(execution_id)
-         WHERE (s.operation_id IS NULL)!=(r.manifest_id IS NOT NULL AND s.selection_version=1)"),
+         WHERE (s.operation_id IS NULL AND (r.manifest_id IS NULL OR s.selection_version!=1))
+            OR (s.operation_id IS NOT NULL AND s.selection_version=1
+                AND EXISTS (SELECT 1 FROM restarts WHERE execution_id=s.execution_id))"),
         &format!("SELECT 1 FROM {handoffs} r LEFT JOIN file_manifests f USING(execution_id)
          LEFT JOIN file_manifests p ON p.execution_id=r.origin
          WHERE f.execution_id IS NULL OR p.execution_id IS NULL
@@ -122,7 +124,10 @@ pub(crate) fn validate(db: &Connection) -> Result<()> {
     let mut rows = lookup.query([])?;
     while let Some(row) = rows.next()? {
         let task_id = TaskId::new(row.get(0)?).ok_or(StoreError::Corrupt)?;
-        projection::task(db, task_id)?.ok_or(StoreError::Corrupt)?;
+        let task = projection::task(db, task_id)?.ok_or(StoreError::Corrupt)?;
+        if task.needs_full_recheck() && task.latest_selection().is_some() {
+            crate::selection::validate_default(db, task.execution().id)?;
+        }
     }
     Ok(())
 }

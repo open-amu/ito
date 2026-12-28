@@ -51,7 +51,9 @@ impl ProfileClient {
 
     /// Commit the complete set under the observed control version.
     /// Replay the same IDs and version after a timeout. A running writer
-    /// must pause before a change, and a pending choice must settle first.
+    /// must pause before a change. After retirement the first choice
+    /// before dispatch can replace the inherited files without a writer.
+    /// A queued user choice must settle before accepting another.
     pub fn select(
         &self,
         key: ProfileRequest,

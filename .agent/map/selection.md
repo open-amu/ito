@@ -17,6 +17,10 @@ the confirmation by a full priority readback from the live writer.
 
 - [Queued choices](../../adapters/ito-sqlite/src/selection/preselection.rs) authenticate the stored
   content before pinning and at commit. The initial receipt and first dispatch order survive binding.
+- [Retirement](../../adapters/ito-sqlite/src/checkpoint/restart/retirement.rs) keeps the default
+  in the predecessor and transfers all claims. An unsent successor can commit one explicit
+  choice. Otherwise [dispatch](../../adapters/ito-sqlite/src/projection/apply.rs) copies the
+  default in the same transaction as its grant. Both require a full recheck.
 - A choice counts only after the original writer read back every priority for that exact version.
 - A rejection withdraws the pending choice only. An unknown result is not a rejection.
 - Changing files on a running writer needs a confirmed pause first (`PauseRequired`).
@@ -29,5 +33,7 @@ the confirmation by a full priority readback from the live writer.
 
 - [selection.rs](../../tests/contracts/selection.rs) and `tests/contracts/selection/`
 - [Before dispatch](../../tests/contracts/files/preselection.rs), [kill before dispatch](../../tests/faults/managed/metainfo.rs)
+- [Paused selection after retirement](../../crates/ito-profile/src/coordinator/tests/reselection.rs),
+  [kill after reselection](../../tests/faults/profile/owner.rs)
 - Real driver: [libtorrent/reselection.rs](../../tests/contracts/libtorrent/reselection.rs)
 - Crash: [selection.rs](../../tests/faults/selection.rs), [offline/interruption.rs](../../tests/faults/offline/interruption.rs)

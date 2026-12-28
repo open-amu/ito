@@ -245,3 +245,46 @@ fn retiring_a_writer_preserves_intent_but_never_grants_a_create_or_confirms_a_ch
         );
     }
 }
+
+#[test]
+fn an_unsent_successor_can_replace_its_default_once_without_resuming_or_losing_the_recheck() {
+    let paused = saved();
+    let attempt = replacement(&paused);
+    let task_id = attempt.execution.task;
+    let ready = paused.retire(attempt.execution).expect("retire");
+    let choose = |task: &Task| task.select(task_id, task.control_version(), &choice());
+    let running = ready.resume(task_id, ready.control_version()).expect("run");
+    let sent = running.dispatch(attempt).expect("grant");
+    let held = ready.freeze_after_restore().expect("restore");
+    let queued = choose(&ready).expect("first choice");
+    for task in [&ready, &running] {
+        assert!(task.can_select_before_dispatch());
+        let next = choose(task).expect("replace default");
+        assert_eq!(next.desired(), task.desired());
+        assert_eq!(
+            next.control_version().get(),
+            task.control_version().get() + 1
+        );
+        assert_eq!(next.revision().get(), task.revision().get() + 1);
+        assert_eq!(next.last_attempt(), None);
+        assert_eq!(next.confirmed_selection(), None);
+        assert!(next.rechecking());
+    }
+    let uncertain = sent.mark_uncertain(attempt).expect("unknown");
+    let bound = sent.bind(binding(&sent)).expect("writer").0;
+    for task in [&queued, &held, &sent, &uncertain, &bound] {
+        assert!(!task.can_select_before_dispatch());
+        assert_eq!(choose(task), Err(DomainError::NotReady));
+    }
+    let retry = choice().for_recheck(choice().key()).expect("later version");
+    assert_eq!(
+        ready.select(task_id, ready.control_version(), &retry),
+        Err(DomainError::SelectionConflict)
+    );
+    let removed = ready
+        .remove(task_id, ready.control_version())
+        .expect("removed")
+        .0;
+    assert!(!removed.can_select_before_dispatch());
+    assert_eq!(choose(&removed), Err(DomainError::AlreadyRemoved));
+}

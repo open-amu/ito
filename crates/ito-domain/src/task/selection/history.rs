@@ -92,7 +92,13 @@ impl Task {
     /// Reconstruct the first choice before a writer has answered. Its
     /// command already advanced both versions. No readback is possible.
     pub fn rebuild_preselection(mut self, key: SelectionKey) -> Result<Self, DomainError> {
-        if self.selection.is_some()
+        let inherited = match self.last_attempt() {
+            None => Head::retired(key.manifest_id),
+            Some(_) => Head::restart(key.manifest_id),
+        };
+        if self
+            .selection
+            .is_some_and(|head| !self.needs_full_recheck() || head != inherited)
             || (self.execution().generation != crate::Generation::FIRST
                 && !self.needs_full_recheck())
             || self.control_version == crate::ControlVersion::INITIAL

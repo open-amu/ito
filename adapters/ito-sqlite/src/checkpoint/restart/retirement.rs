@@ -1,7 +1,7 @@
 //! Transfer custody independently of a seal. Preserve the last meter
 //! source without granting picker reuse or inventing an answered create.
 
-use super::{inherit, one, transfer};
+use super::{one, transfer};
 use crate::{Result, StoreError};
 use ito_domain::{Creation, Task};
 use rusqlite::Connection;
@@ -20,6 +20,8 @@ pub(crate) fn retire(db: &Connection, previous: &Task, next: &Task) -> Result<()
             return Err(StoreError::StalePlan);
         }
     }
+    // The immutable pointer keeps the prior choice available. Copy it at
+    // dispatch only if no user choice has occupied version one by then.
     transfer(db, previous, next, || {
         one(db.execute(
             "INSERT INTO retirements(execution_id,origin,revision,control_version,intent,event_seq,
@@ -38,9 +40,5 @@ pub(crate) fn retire(db: &Connection, previous: &Task, next: &Task) -> Result<()
                 next.latest_selection().map(|key| key.manifest_id.get())
             ],
         )?)
-    })?;
-    if next.latest_selection().is_some() {
-        inherit(db, fresh, None)?;
-    }
-    Ok(())
+    })
 }

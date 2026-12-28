@@ -51,7 +51,12 @@ pub(super) fn effects(
             }
             dispatch(db,*attempt,next.revision())
         }
-        Write::Dispatch(attempt) => dispatch(db, *attempt, next.revision()),
+        Write::Dispatch(attempt) => {
+            if previous.can_select_before_dispatch() && previous.latest_selection().is_some() {
+                crate::checkpoint::inherit(db, next.execution().id, None)?;
+            }
+            dispatch(db, *attempt, next.revision())
+        }
         Write::Reconcile(attempt) => {
             let key = [execution, number(attempt.number.get())?];
             required(db.execute(

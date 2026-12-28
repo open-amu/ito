@@ -34,13 +34,17 @@ pub(crate) fn bind(db: &Connection, execution: ExecutionId, writer: BindingId) -
     Ok(())
 }
 
-fn load(db: &Connection, execution: ExecutionId) -> Result<Selection> {
+fn load(
+    db: &Connection,
+    execution: ExecutionId,
+    selection_version: SelectionVersion,
+) -> Result<Selection> {
     let (manifest, layout, count, released, operation) = db.query_row(
         "SELECT l.manifest_id,l.layout,s.member_count,(t.released OR NOT x.active),s.operation_id
          FROM content_layouts l JOIN selections s USING(execution_id,manifest_id)
          JOIN executions x USING(execution_id) JOIN tasks t USING(task_id)
-         WHERE l.execution_id=?1 AND s.selection_version=1",
-        [execution.get()],
+         WHERE l.execution_id=?1 AND s.selection_version=?2",
+        [execution.get(), selection_version.get()],
         |r| {
             Ok((
                 r.get(0)?,
@@ -53,18 +57,34 @@ fn load(db: &Connection, execution: ExecutionId) -> Result<Selection> {
     )?;
     let key = SelectionKey {
         manifest_id: ManifestId::new(manifest).ok_or(StoreError::Corrupt)?,
-        selection_version: SelectionVersion::INITIAL,
+        selection_version,
     };
     Ok(read::group(db, execution, key, layout, count, released, operation)?.choice)
 }
 
+// Until dispatch the only copy of this default is on the previous
+// execution. Decode its exact membership even if the event was pruned.
+pub(crate) fn validate_default(db: &Connection, owner: ExecutionId) -> Result<()> {
+    let (source, selected) = db
+        .prepare_cached(
+            "SELECT selection_execution,selection_version FROM retirements WHERE execution_id=?1",
+        )?
+        .query_row([owner.get()], |row| Ok((row.get(0)?, row.get(1)?)))?;
+    load(
+        db,
+        ExecutionId::new(source).ok_or(StoreError::Corrupt)?,
+        SelectionVersion::new(selected).ok_or(StoreError::Corrupt)?,
+    )?;
+    Ok(())
+}
+
 pub(super) fn validate(db: &Connection, task: &Task) -> Result<()> {
     let owner = task.execution();
-    let choice = load(db, owner.id)?;
+    let choice = load(db, owner.id, SelectionVersion::INITIAL)?;
     if task.latest_selection() != Some(choice.key()) {
         return Err(StoreError::Corrupt);
     }
-    if task.needs_full_recheck() {
+    if task.needs_full_recheck() && !preceded_dispatch(db, owner.id)? {
         // A transferred choice has no operation or new metainfo requirement.
         // Other retained payloads still belong to the predecessor's mapping.
         if db.prepare_cached(
@@ -118,7 +138,7 @@ pub(super) fn replay(
         || metainfo::status(db, receipt.task)?
             .check_registration(Some(content))
             .is_err()
-        || &load(db, execution)? != choice
+        || &load(db, execution, SelectionVersion::INITIAL)? != choice
     {
         return Err(StoreError::RequestConflict);
     }

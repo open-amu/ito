@@ -10,6 +10,8 @@ use ito_ports::{
 };
 use std::{fs, time::Duration};
 
+mod reselection;
+
 #[test]
 fn eight_paused_incomplete_writers_allow_a_ninth_task_and_resume_after_recheck() {
     let (_sessions, _temp, mut host, app) = profile();
@@ -93,8 +95,13 @@ fn eight_paused_incomplete_writers_allow_a_ninth_task_and_resume_after_recheck()
         app.open_reader(task, payload),
         Err(ProfileError::Storage(StoreFailure::StalePlan))
     ));
+    let extra = FileId::new(1).expect("empty file");
+    let replacement = app
+        .select(key(), task, retained.control_version(), &[extra, payload])
+        .expect("change selection without borrowing a ninth session");
+    assert_eq!(app.task(task).expect("queued").desired(), Desired::Paused);
     let resumed = app
-        .resume(key(), task, retained.control_version())
+        .resume(key(), task, replacement.control_version)
         .expect("resume");
     eventually(|| {
         let current = app.task(task).expect("verified");
@@ -113,6 +120,10 @@ fn eight_paused_incomplete_writers_allow_a_ninth_task_and_resume_after_recheck()
     assert!(&manifest(task) == files);
     let reader = app.open_reader(task, payload).expect("same selected file");
     reader.close().expect("release reader");
+    app.open_reader(task, extra)
+        .expect("additional selected file")
+        .close()
+        .expect("release reader");
     assert_eq!(
         host.close(Duration::from_secs(45)),
         Ok(ShutdownState::Clean)

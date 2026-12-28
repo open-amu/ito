@@ -29,13 +29,14 @@ pub(super) fn replay(
             client.select(key, task, prior(), &[file(2)])
         }
         Cut::Pause | Cut::Paused => client.pause(key, task, prior()),
+        Cut::Reselected => client.select(key, task, prior(), &[file(1)]),
         Cut::Resume => client.resume(key, task, prior()),
         Cut::Remove => client.remove(key, task, prior()),
     }
 }
 
 pub(super) fn commit(database: &Path, root: &Path, cut: Cut) -> ! {
-    let profile = ManagedProfile::create(ProfileOptions::new(database, root)).expect("create");
+    let mut profile = ManagedProfile::create(ProfileOptions::new(database, root)).expect("create");
     let client = client(&profile);
     let (info, sources) = Metainfo::extract(&pieces::metadata()).expect("torrent");
     let created = client
@@ -91,6 +92,24 @@ pub(super) fn commit(database: &Path, root: &Path, cut: Cut) -> ! {
     eventually(|| task().writers().binding_paused(writer) == Some(true));
     if cut == Cut::Paused {
         hold(paused, task());
+    }
+    if cut == Cut::Reselected {
+        assert_eq!(
+            profile.close(Duration::from_secs(20)),
+            Ok(ShutdownState::Clean)
+        );
+        let successor = reopen(database, root);
+        let app = super::client(&successor);
+        let ready = app.task(task_id).expect("retained");
+        assert_eq!(ready.creation(), Creation::Ready);
+        assert!(ready.latest_selection().is_some());
+        let changed = app
+            .select(request(&app), task_id, paused.control_version, &[file(1)])
+            .expect("replace inherited choice");
+        let queued = app.task(task_id).expect("queued");
+        assert_eq!(queued.last_attempt(), None);
+        assert_eq!(queued.revision(), changed.revision);
+        hold(changed, queued);
     }
     assert_eq!(cut, Cut::Resume);
     let resumed = client

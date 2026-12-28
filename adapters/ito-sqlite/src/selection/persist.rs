@@ -38,7 +38,8 @@ pub(crate) fn persist(
     let owner = task.execution().id;
     let execution = owner.get();
     let version = choice.selection_version().get();
-    if task.latest_selection().is_none() {
+    let initial = choice.selection_version() == ito_domain::SelectionVersion::INITIAL;
+    if initial {
         let binding = match input.origin() {
             SelectionOrigin::Writer(binding) => Some(binding.id.get()),
             SelectionOrigin::Metainfo(_) => None,
@@ -83,7 +84,7 @@ pub(crate) fn persist(
             params![execution, version, raw],
         )?)?;
     }
-    if task.latest_selection().is_none() {
+    if initial {
         inserted(db.execute(
             "INSERT INTO selection_heads(execution_id,selection_version,pending_version,
                                          confirmed_version,confirmations,rejections)

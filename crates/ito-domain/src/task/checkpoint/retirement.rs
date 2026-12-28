@@ -61,7 +61,7 @@ impl Task {
         }
         Ok(Self {
             writers: Writers::new(owner),
-            selection: manifest.map(Head::restart),
+            selection: manifest.map(Head::retired),
             phase: Phase::Claimed(intent),
             checkpoint: State::Retired,
             revision,

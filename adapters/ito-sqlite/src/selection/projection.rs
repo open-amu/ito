@@ -26,6 +26,7 @@ pub(crate) fn rebuild(
     // Only a restart or a retirement with an effective source supplies
     // an initial head without advancing the user's control version.
     let inherited = task.latest_selection();
+    let retired_sent = task.needs_full_recheck() && task.last_attempt().is_some();
     let bound = matches!(
         task.creation(),
         ito_domain::Creation::Bound(..)
@@ -63,7 +64,7 @@ pub(crate) fn rebuild(
         .optional()?;
     let Some((manifest, writer, latest, pending, confirmed, confirmations, rejections)) = row
     else {
-        let missing = inherited.is_some() && (task.needs_full_recheck() || bound);
+        let missing = inherited.is_some() && (bound || retired_sent);
         return if choices == 0 && !missing {
             Ok(task)
         } else {
@@ -90,7 +91,7 @@ pub(crate) fn rebuild(
             manifest_id: ManifestId::new(manifest).ok_or(StoreError::Corrupt)?,
             selection_version: SelectionVersion::INITIAL,
         };
-        if task.needs_full_recheck() && inherited == Some(key) && !preselected && choices == 0 {
+        if retired_sent && inherited == Some(key) && !preselected && choices == 0 {
             return Ok(task);
         }
         if !preselected || choices != 1 {
@@ -101,7 +102,7 @@ pub(crate) fn rebuild(
             .map_err(|_| StoreError::Corrupt);
     };
     let binding_id = BindingId::new(writer).ok_or(StoreError::Corrupt)?;
-    if Some(latest) != choices.checked_add(u64::from(inherited.is_some()))
+    if Some(latest) != choices.checked_add(u64::from(inherited.is_some() && !preselected))
         || !task
             .writers()
             .bindings()

@@ -25,7 +25,7 @@ use rusqlite::Connection;
 
 pub(crate) use layout::{decode as decode_layout, encode as encode_layout, slot_count};
 pub(crate) use persist::persist;
-pub(crate) use preselection::bind;
+pub(crate) use preselection::{bind, validate_default};
 pub(crate) use projection::{confirm, invalidate, rebuild, reject};
 pub(crate) use read::{check_replay, files, span};
 pub(crate) use validate::validate;
@@ -50,7 +50,7 @@ fn check_owner(
     if task.desired() == Desired::Removed {
         return Err(StoreError::StalePlan);
     }
-    if task.latest_selection().is_none() {
+    if task.latest_selection().is_none() || binding.is_none() {
         crate::sources::check_layout(db, task.execution().task, input.choice().manifest())?;
         if task.needs_full_recheck() && db.prepare_cached(
             "SELECT 1 FROM retirements r JOIN content_layouts l ON l.execution_id=r.layout_execution
@@ -62,6 +62,7 @@ fn check_owner(
         ])? {
             return Err(StoreError::StalePlan);
         }
+        return Ok(());
     }
     // The first rejection can leave no effective priorities. The original
     // layout remains authoritative, but those files can be requested again.

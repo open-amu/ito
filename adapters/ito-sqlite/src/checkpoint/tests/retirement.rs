@@ -95,6 +95,16 @@ fn an_unsealed_retirement_is_pending_until_real_binding_and_priority_readback() 
         ready.selection(),
         Some(SelectionStatus::Pending(_))
     ));
+    assert!(ready.can_select_before_dispatch());
+    assert!(
+        !f.db
+            .prepare("SELECT 1 FROM selections WHERE execution_id=?1")?
+            .exists([ready.execution().id.get()])?
+    );
+    f.db.execute("DELETE FROM events", [])?;
+    assert_eq!(f.task()?, ready);
+    let binding = dispatch(&f, &ready)?;
+    assert!(!f.task()?.can_select_before_dispatch());
     assert!(
         f.db.prepare(
             "SELECT 1 FROM content_layouts l JOIN selections s USING(execution_id)
@@ -102,9 +112,6 @@ fn an_unsealed_retirement_is_pending_until_real_binding_and_priority_readback() 
         )?
         .exists([ready.execution().id.get()])?
     );
-    f.db.execute("DELETE FROM events", [])?;
-    assert_eq!(f.task()?, ready);
-    let binding = dispatch(&f, &ready)?;
     f.bind(binding)?;
     assert_eq!(f.task()?.selection(), ready.selection());
     f.confirm()?;
@@ -127,8 +134,9 @@ fn a_pending_replacement_transfers_both_file_claims_and_only_the_requested_choic
     let fresh = ready.execution().id.get();
     assert!(
         f.db.prepare(
-            "SELECT 1 FROM retirements r JOIN selection_members m USING(execution_id)
-         WHERE r.execution_id=?1 AND r.selection_version=2 AND m.selection_version=1
+            "SELECT 1 FROM retirements r JOIN selection_members m
+              ON m.execution_id=r.selection_execution AND m.selection_version=r.selection_version
+         WHERE r.execution_id=?1 AND r.selection_version=2
            AND m.file_id=x'000000000000000c' AND r.meter_execution=4 AND r.meter_serial=?2
            AND (SELECT count(*) FROM payload_claims WHERE execution_id=?1)=2
            AND NOT EXISTS (SELECT 1 FROM bindings WHERE active=1)",
@@ -176,13 +184,7 @@ fn repeated_unanswered_creates_never_forge_bindings_or_lose_the_original_meter()
 
 #[test]
 fn a_suppressed_retirement_row_or_payload_rolls_back_the_entire_transfer() -> Result<()> {
-    for table in [
-        "retirements",
-        "payloads",
-        "payload_claims",
-        "selection_members",
-        "outbox",
-    ] {
+    for table in ["retirements", "payloads", "payload_claims", "outbox"] {
         let f = Fixture::running()?;
         let prior = f.task()?;
         let plan = plan(&f)?;
@@ -206,6 +208,50 @@ fn a_suppressed_retirement_row_or_payload_rolls_back_the_entire_transfer() -> Re
             )?
             .exists([])?
         );
+    }
+    Ok(())
+}
+
+#[test]
+fn an_unsent_default_still_validates_the_retired_layout_before_dispatch() -> Result<()> {
+    let f = Fixture::running()?;
+    retire(&f)?;
+    f.db.execute_batch(
+        "DROP TRIGGER protect_content_layouts_update;
+         UPDATE content_layouts SET layout=zeroblob(length(layout)) WHERE execution_id=4;",
+    )?;
+    assert!(matches!(
+        checkpoint::validate(&f.db),
+        Err(StoreError::Corrupt)
+    ));
+    Ok(())
+}
+
+#[test]
+fn an_incomplete_copy_of_the_default_selection_cannot_authorize_dispatch() -> Result<()> {
+    for table in [
+        "content_layouts",
+        "selections",
+        "selection_members",
+        "selection_heads",
+    ] {
+        let f = Fixture::running()?;
+        let ready = retire(&f)?;
+        let tx = f.db.unchecked_transaction()?;
+        tx.execute_batch(&format!(
+            "CREATE TEMP TRIGGER skip_copy BEFORE INSERT ON {table}
+             BEGIN SELECT RAISE(IGNORE); END;"
+        ))?;
+        assert!(
+            matches!(dispatch(&f, &ready), Err(StoreError::Corrupt)),
+            "{table}"
+        );
+        tx.rollback()?;
+        assert_eq!(f.task()?, ready);
+        let binding = dispatch(&f, &ready)?;
+        f.bind(binding)?;
+        f.confirm()?;
+        assert_eq!(f.task()?.confirmed_selection(), ready.latest_selection());
     }
     Ok(())
 }

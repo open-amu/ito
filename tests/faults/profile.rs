@@ -32,6 +32,7 @@ enum Cut {
     Sealed,
     Pause,
     Paused,
+    Reselected,
     Resume,
     Remove,
 }
@@ -59,7 +60,7 @@ fn running(task: &Task) -> bool {
 #[test]
 fn a_kill_after_each_commit_preserves_the_last_intent_and_receipt() {
     use Cut::*;
-    let mut cuts = vec![Created, Queued, QueuedThenRemove];
+    let mut cuts = vec![Created, Queued, QueuedThenRemove, Reselected];
     if crash::temp_exit_proof() {
         cuts.extend([Selected, Confirmed, Sealed, Pause, Paused, Resume, Remove]);
     }
@@ -166,7 +167,7 @@ fn stabilize(client: &ProfileClient, cut: Cut, receipt: Receipt, barrier: &Barri
                 task.creation() == Creation::Ready
                     && client.blocker(receipt.task) == Ok(Some(TaskBlocker::Selection))
             }
-            Cut::Queued | Cut::QueuedThenRemove | Cut::Pause | Cut::Paused => {
+            Cut::Queued | Cut::QueuedThenRemove | Cut::Pause | Cut::Paused | Cut::Reselected => {
                 task.creation() == Creation::Ready
                     && task.desired() == Desired::Paused
                     && task.latest_selection().is_some()
@@ -193,7 +194,7 @@ fn continue_after_recovery(client: &ProfileClient, cut: Cut, receipt: Receipt, b
                 &[file(2)],
             )
             .expect("choose"),
-        Cut::Queued | Cut::Pause | Cut::Paused => client
+        Cut::Queued | Cut::Pause | Cut::Paused | Cut::Reselected => client
             .resume(request(client), task_id, receipt.control_version)
             .expect("resume"),
         Cut::QueuedThenRemove => {
@@ -205,4 +206,12 @@ fn continue_after_recovery(client: &ProfileClient, cut: Cut, receipt: Receipt, b
         Cut::Remove | Cut::Selected | Cut::Confirmed | Cut::Sealed | Cut::Resume => return,
     };
     stabilize(client, Cut::Resume, next, barrier);
+    if cut == Cut::Reselected {
+        client
+            .open_reader(task_id, file(1))
+            .expect("new selection")
+            .close()
+            .expect("release reader");
+        assert!(client.open_reader(task_id, file(2)).is_err());
+    }
 }
