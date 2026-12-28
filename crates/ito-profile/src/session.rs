@@ -14,8 +14,8 @@ use ito_engine::drive::{DriveAction, DriveOutcome, DriveSchedule, DriveStep, pla
 use ito_fs::Root;
 use ito_libtorrent::{DriverError, TransferWaiter};
 use ito_ports::{
-    clock::MonotonicClock, control::ControlStore, session::DriverSession, store::StoreFailure,
-    watch::WatchStore,
+    clock::MonotonicClock, control::ControlStore, files::FileRoot, session::DriverSession,
+    store::StoreFailure, watch::WatchStore,
 };
 use ito_runtime::{Checkpoints, Retirements, WorkerError};
 use ito_sqlite::SqliteStore;
@@ -103,7 +103,7 @@ impl<'a> SessionWorker<'a> {
                 &work,
             ) {
                 DriveStep::Run(action) => {
-                    let outcome = self.turn(action, &task, binding)?;
+                    let outcome = self.turn(action, &task, binding, pending)?;
                     // Let the coordinator retry a blocked drain without
                     // occupying a session. During close we still own it.
                     if action == DriveAction::Recover
@@ -165,8 +165,7 @@ impl<'a> SessionWorker<'a> {
         let history = shared.store.history();
         let next =
             ito_runtime::registration_session(history, task, Some(self.driver.session().epoch))?;
-        // Return the interrupted scan's picker reservation before the
-        // final flush needs its own bounded working set.
+        // Return the interrupted scan's reservation before the final flush.
         drop(self.checkpoints);
         let mut worker = Retirements::new(
             &*shared.store,
@@ -186,11 +185,15 @@ impl<'a> SessionWorker<'a> {
                     if current.execution().session == next {
                         return Ok(());
                     }
-                    std::thread::park_timeout(delay);
-                    delay = delay.saturating_mul(2).min(Duration::from_secs(1));
                 }
+                // The root must be reachable to verify a drain. Hold the
+                // same registration across the caller's close deadline.
+                Err(WorkerError::Storage(StoreFailure::Unavailable))
+                    if self.root.identity() == Err(StoreFailure::Unavailable) => {}
                 Err(error) => return Err(error.into()),
             }
+            std::thread::park_timeout(delay);
+            delay = delay.saturating_mul(2).min(Duration::from_secs(1));
         }
         Ok(())
     }

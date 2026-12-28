@@ -16,8 +16,7 @@ use ito_runtime::{Network, NetworkProgress};
 pub(super) struct Route {
     seen: Option<(NetworkVersion, ControlVersion)>,
     held: bool,
-    // A worker may return late. A changed route gets a fresh observation, and
-    // the session remains the only author of the task's progress report.
+    // Late announcements cannot update a newer route's observation.
     announcements: Arc<AnnounceStatus>,
     started: Option<(NetworkVersion, ControlVersion)>,
 }
@@ -142,8 +141,7 @@ impl SessionWorker<'_> {
             NetworkProgress::Ready(_) | NetworkProgress::Deferred(_) => {
                 let route_version = (policy.policy().network_version(), task.control_version());
                 self.network.prepare_announcements(route_version);
-                // While the frontier is changing, a sibling can still lose
-                // proof. Use the next independent review for discovery.
+                // A sibling can lose proof until the next independent review.
                 if action == DriveAction::Network
                     && matches!(progress, NetworkProgress::Ready(_))
                     && !self.network.held
@@ -166,7 +164,9 @@ impl SessionWorker<'_> {
                         match self.driver.start_transfer(task) {
                             Ok(()) => self.network.started = Some(route_version),
                             Err(DriverError::Unauthorized) => self.network.held = true,
-                            Err(DriverError::Storage(StoreFailure::Unauthorized)) => {
+                            Err(DriverError::Storage(
+                                StoreFailure::Unauthorized | StoreFailure::Unavailable,
+                            )) => {
                                 self.hold_files(Some(binding));
                                 return Ok(DriveOutcome::Retry);
                             }

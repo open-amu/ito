@@ -62,7 +62,18 @@ impl SessionWorker<'_> {
         action: DriveAction,
         task: &Task,
         binding: Option<Binding>,
+        pending: bool,
     ) -> Result<DriveOutcome, ProfileError> {
+        // A native pause can submit an irreversible flush ticket. Wait
+        // for the root before a new control, never before inspection.
+        if action == DriveAction::Control
+            && !pending
+            && self.inspection.is_none()
+            && self.root.identity() == Err(StoreFailure::Unavailable)
+        {
+            self.hold_files(binding);
+            return Ok(DriveOutcome::Retry);
+        }
         let error = match self.act(action, task, binding) {
             Ok(result) => {
                 if action == DriveAction::Select {
@@ -97,10 +108,14 @@ impl SessionWorker<'_> {
                 }
                 return Ok(DriveOutcome::Done);
             }
-            ProfileError::Storage(StoreFailure::Unauthorized)
+            // A temporary root outage can fail the audit before lookup of
+            // any child. Retain the original writer until a fresh audit or
+            // a proven retirement. Only the rejection above settles a choice.
+            ProfileError::Storage(StoreFailure::Unauthorized | StoreFailure::Unavailable)
                 if matches!(
                     action,
-                    DriveAction::Observe
+                    DriveAction::Select
+                        | DriveAction::Observe
                         | DriveAction::Checkpoint
                         | DriveAction::Recheck
                         | DriveAction::Sharing
