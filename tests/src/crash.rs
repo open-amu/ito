@@ -39,7 +39,7 @@ pub fn temp_exit_proof() -> bool {
     let probe = tempfile::NamedTempFile::new().expect("probe test volume");
     let metadata = probe.as_file().metadata().expect("probe metadata");
     match metadata.created() {
-        Ok(_) => true,
+        Ok(created) => created > std::time::UNIX_EPOCH,
         Err(error) if error.kind() == std::io::ErrorKind::Unsupported => false,
         Err(error) => panic!("creation time lookup failed: {error}"),
     }

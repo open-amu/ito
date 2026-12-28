@@ -41,8 +41,8 @@ Failed startup may return the unspent reservation after closing the store if no 
 registered. It preserves the earlier record. Returning a registered session cannot undo its
 registration. Losing the physical record during operation stops the host without certification.
 
-If the filesystem reports that either birth time is unsupported at open, keep the lock and
-clear its old coverage. A reused inode cannot establish continuity. Losing identity evidence
+If either birth time is unsupported or falls at or before the Unix epoch at open, keep the
+lock and clear its old coverage. A reused inode cannot establish continuity. Losing identity evidence
 mid-session or failing another metadata operation is still an error.
 
 **Limits.** Only hosts with such a survey can use it. A parent process that reaps its child qualifies. An app

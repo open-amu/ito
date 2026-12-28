@@ -38,9 +38,14 @@ fn identity(metadata: &Metadata, created: std::io::Result<SystemTime>) -> Result
         Err(error) if error.kind() == std::io::ErrorKind::Unsupported => return Ok(None),
         result => result?,
     };
-    let created = created
-        .duration_since(UNIX_EPOCH)
-        .map_err(|_| StoreError::Configuration)?;
+    // A missing birth time can also be reported as a successful zero
+    // timestamp on macOS. Never qualify an identity on that signal.
+    let Ok(created) = created.duration_since(UNIX_EPOCH) else {
+        return Ok(None);
+    };
+    if created.is_zero() {
+        return Ok(None);
+    }
     let mut result = [0; 32];
     result[..8].copy_from_slice(&metadata.dev().to_be_bytes());
     result[8..16].copy_from_slice(&metadata.ino().to_be_bytes());

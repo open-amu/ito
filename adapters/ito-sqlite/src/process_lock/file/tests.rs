@@ -146,3 +146,20 @@ fn a_birth_time_io_failure_cannot_downgrade_exit_proof() -> Result<()> {
     );
     Ok(())
 }
+
+#[test]
+fn a_missing_or_pre_epoch_birth_time_never_qualifies_a_file_identity() -> Result<()> {
+    use std::time::UNIX_EPOCH;
+
+    let dir = crate::fixture::tempdir()?;
+    let path = dir.path().join("zero-time.db");
+    let file = File::create(&path)?;
+    assert!(stamp::identities(&path, &file, |_| Ok(UNIX_EPOCH))?.is_none());
+    assert!(
+        stamp::identities(&path, &file, |_| Ok(UNIX_EPOCH - Duration::from_secs(1)))?.is_none()
+    );
+    assert!(
+        stamp::identities(&path, &file, |_| Ok(UNIX_EPOCH + Duration::from_nanos(1)))?.is_some()
+    );
+    Ok(())
+}
