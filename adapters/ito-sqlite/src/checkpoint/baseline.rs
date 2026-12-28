@@ -52,6 +52,12 @@ fn latest(
     )?;
     let mut rows = lookup.query([binding.attempt.execution.id.get(), binding.id.get()])?;
     let mut row = rows.next()?.ok_or(StoreError::Corrupt)?;
+    // An interrupted restart can retire with the older of two slots.
+    // Skip the displaced head even if repaired. A live writer must still
+    // name its newest slot.
+    if binding.attempt.execution.id != task.execution().id && row.get::<_, u64>(0)? > head.get() {
+        row = rows.next()?.ok_or(StoreError::Corrupt)?;
+    }
     if row.get::<_, u64>(0)? != head.get() {
         return Err(StoreError::Corrupt);
     }

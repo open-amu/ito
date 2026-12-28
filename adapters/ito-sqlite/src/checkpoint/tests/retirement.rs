@@ -156,6 +156,51 @@ fn a_pending_replacement_transfers_both_file_claims_and_only_the_requested_choic
 }
 
 #[test]
+fn retiring_during_a_fallback_recheck_keeps_the_named_meter_until_the_next_seal() -> Result<()> {
+    let f = Fixture::running()?;
+    let source = f.seal_verified(1, vec![false; 3])?;
+    f.seal_verified(2, vec![true; 3])?;
+    let digest: Vec<u8> =
+        f.db.query_row("SELECT digest FROM checkpoints WHERE serial=2", [], |row| {
+            row.get(0)
+        })?;
+    f.db.execute(
+        "UPDATE checkpoints SET digest=zeroblob(32) WHERE serial=2",
+        [],
+    )?;
+    let task = f.task()?;
+    let group = scope::for_restart(&f.db, f.history, &task)?;
+    assert_eq!(group.load(&f.db, f.history, &task)?, source);
+    f.handoff(&source)?;
+    f.confirm()?;
+    assert_eq!(f.baseline()?.as_ref(), Some(source.stats()));
+    let ready = retire(&f)?;
+    assert_eq!(ready.completion(), None);
+    f.bind(dispatch(&f, &ready)?)?;
+    f.confirm()?;
+    let prior = f.baseline().expect("meter from the retired fallback");
+    assert_eq!(prior.as_ref(), Some(source.stats()));
+
+    // The other slot cannot take over the meter even if repaired.
+    f.db.execute("UPDATE checkpoints SET digest=?1 WHERE serial=2", [digest])?;
+    assert_eq!(f.baseline()?.as_ref(), Some(source.stats()));
+    let tx = f.db.unchecked_transaction()?;
+    tx.execute(
+        "UPDATE checkpoints SET digest=zeroblob(32) WHERE serial=1",
+        [],
+    )?;
+    assert!(matches!(f.baseline(), Err(StoreError::Corrupt)));
+    tx.rollback()?;
+    let sealed = f.seal(1)?;
+    assert_eq!(sealed.stats().downloaded_bytes(), 2);
+    assert_eq!(
+        f.task()?.completion(),
+        Some(ito_domain::Completion::WantedOnly)
+    );
+    checkpoint::validate_sources(&f.db)
+}
+
+#[test]
 fn repeated_unanswered_creates_never_forge_bindings_or_lose_the_original_meter() -> Result<()> {
     let f = Fixture::running()?;
     let saved = f.seal(1)?;
