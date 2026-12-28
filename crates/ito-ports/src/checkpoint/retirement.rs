@@ -2,11 +2,12 @@
 
 use super::{SessionExit, SessionExitStore};
 use crate::{
-    files::{DrainLease, FileRoot},
+    files::{DrainLease, FileRoot, Manifest, Payload},
     shutdown::{ShutdownDriver, StoppedWriter},
     store::{CommitPlan, History, StoreFailure},
 };
-use ito_domain::Binding;
+use alloc::vec::Vec;
+use ito_domain::{Binding, Selection, Task};
 
 /// A joined writer whose payload audit could not authorize a checkpoint.
 /// This can only transfer claims. It cannot supply a shutdown watermark.
@@ -66,6 +67,16 @@ pub enum RetirementProof {
 
 /// Advance one task to a fresh execution without granting a writer.
 pub trait RetirementStore: SessionExitStore {
+    /// Load only the installed selection behind an unsent replacement.
+    /// Verify the live writer and absence of outstanding controls. This
+    /// permits a final flush, never a new checkpoint or another send.
+    fn retirement_group(
+        &self,
+        history: History,
+        task: &Task,
+        binding: Binding,
+    ) -> Result<(Selection, Manifest, Vec<Payload>), StoreFailure>;
+
     /// Recheck the revision, claims, session and proof in the same transaction.
     /// Keep all claims and require a new grant before any driver can write.
     fn retire<F: FileRoot>(

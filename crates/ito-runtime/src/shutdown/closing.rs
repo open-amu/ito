@@ -80,7 +80,7 @@ impl Closing {
             return Err(WorkerError::CheckpointRecheckRequired(self.binding));
         }
         if view.pending.is_some()
-            || matches!(task.selection(), Some(SelectionStatus::Pending(_)))
+            || (!retiring && matches!(task.selection(), Some(SelectionStatus::Pending(_))))
             || (matches!(self.halt, Halt::Live | Halt::Paused)
                 && task.desired() == Desired::Paused
                 && task.writers().binding_paused(self.binding) != Some(true))
@@ -124,12 +124,14 @@ impl Closing {
 
     // Only retirement transfers the claim to a fresh full scan. The
     // physical pause and flush still fence the old writer before close.
-    pub(crate) fn flush_recheck(
+    pub(crate) fn flush_for_retirement(
         &mut self,
         task: &Task,
         flush: impl FnOnce(Binding) -> Result<(), WorkerError>,
     ) -> Result<(), WorkerError> {
-        if !task.rechecking() || task.checkpoint_serial().is_some() {
+        if !matches!(task.selection(), Some(SelectionStatus::Pending(_)))
+            && (!task.rechecking() || task.checkpoint_serial().is_some())
+        {
             return Err(StoreFailure::StalePlan.into());
         }
         if matches!(self.halt, Halt::Paused) {

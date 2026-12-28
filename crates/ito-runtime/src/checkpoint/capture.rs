@@ -62,13 +62,34 @@ impl<S: CheckpointStore, R: DriverResolver<Driver: CheckpointDriver> + ?Sized>
 
     // Audit and flush the paused group without publishing any candidate
     // or counter from an interrupted or unconfirmed scan.
-    pub(super) fn flush_recheck(
+    pub(super) fn flush_for_retirement(
         &self,
         permit: &mut Permit,
         task: &Task,
         binding: Binding,
-    ) -> Result<(), WorkerError> {
-        let choice = self.load_selection(permit, task, binding, true)?;
+    ) -> Result<(), WorkerError>
+    where
+        S: ito_ports::checkpoint::RetirementStore,
+    {
+        let choice = if matches!(
+            task.selection(),
+            Some(ito_domain::SelectionStatus::Pending(_))
+        ) {
+            // An unsent replacement has no picker. The preceding selection,
+            // if any, is still installed and must be flushed independently.
+            let Some(prior) = task.confirmed_selection() else {
+                return Ok(());
+            };
+            let group = self.load_workspace(permit, task, || {
+                self.store.retirement_group(self.history, task, binding)
+            })?;
+            if group.choice.key() != prior {
+                return Err(StoreFailure::StalePlan.into());
+            }
+            group.choice
+        } else {
+            self.load_selection(permit, task, binding, true)?
+        };
         let session = task.execution().session;
         let _turn = permit.driver_turn(session.instance)?;
         resolve(self.drivers, session)?.capture(self.history, binding, &choice, true)?;

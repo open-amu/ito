@@ -3,10 +3,10 @@
 
 use super::{exit, restart, scope, verify_shutdown};
 use crate::{Result, SqliteStore, StoreError, commit, control, files, selection};
-use ito_domain::{Binding, Creation, SelectionStatus, Task};
+use ito_domain::{Binding, Creation, Selection, SelectionStatus, Task};
 use ito_ports::{
     checkpoint::{RetirementProof, RetirementStore},
-    files::{DrainLease, FileRoot, Manifest},
+    files::{DrainLease, FileRoot, Manifest, Payload},
     store::{CommitPlan, History, StoreFailure, Write},
 };
 use rusqlite::Connection;
@@ -31,6 +31,13 @@ fn check_writer(
 fn closed(db: &Connection, history: History, task: &Task, binding: Binding) -> Result<()> {
     match (task.selection(), task.checkpoint_serial()) {
         (None, None) => Ok(()),
+        // The current writer never received these priorities. A previous
+        // seal still supplies counters, never a sample for this choice.
+        (Some(SelectionStatus::Pending(_)), serial)
+            if serial.is_none() || task.confirmed_selection().is_some() =>
+        {
+            Ok(())
+        }
         (Some(SelectionStatus::Confirmed(_)), None)
             if task.rechecking() && task.writers().binding_paused(binding) == Some(true) =>
         {
@@ -68,7 +75,7 @@ fn retire(
         }
         RetirementProof::Unsealed(writer) => {
             check_writer(db, history, task, writer.history(), writer.binding())?;
-            if !matches!(task.selection(), Some(SelectionStatus::Confirmed(_))) {
+            if task.confirmed_selection().is_none() {
                 return Err(StoreError::StalePlan);
             }
         }
@@ -83,6 +90,28 @@ fn retire(
 }
 
 impl RetirementStore for SqliteStore {
+    fn retirement_group(
+        &self,
+        history: History,
+        task: &Task,
+        binding: Binding,
+    ) -> std::result::Result<(Selection, Manifest, Vec<Payload>), StoreFailure> {
+        self.read(|db| {
+            scope::verify(db, history, task)?;
+            check_writer(db, history, task, history, binding)?;
+            if task.is_frozen()
+                || task.desired() == ito_domain::Desired::Removed
+                || !matches!(task.selection(), Some(SelectionStatus::Pending(_)))
+            {
+                return Err(StoreError::StalePlan);
+            }
+            let prior = task.confirmed_selection().ok_or(StoreError::StalePlan)?;
+            let group = scope::read(db, binding, prior)?;
+            Ok((group.choice, group.base, group.payloads))
+        })
+        .map_err(Into::into)
+    }
+
     fn retire<F: FileRoot>(
         &self,
         history: History,

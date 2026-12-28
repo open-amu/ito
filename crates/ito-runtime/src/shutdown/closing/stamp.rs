@@ -1,7 +1,7 @@
 //! A closed writer can carry a later pause or resume through retirement.
 //! No other change may reuse the physical evidence for an older revision.
 
-use ito_domain::{CheckpointSerial, ControlVersion, Revision, Task};
+use ito_domain::{CheckpointSerial, ControlVersion, Revision, SelectionKey, Task};
 use ito_ports::store::StoreFailure;
 
 #[derive(Clone, Copy)]
@@ -9,6 +9,7 @@ pub(crate) struct Stamp {
     pub(in crate::shutdown) revision: Revision,
     pub(in crate::shutdown) serial: Option<CheckpointSerial>,
     control_version: ControlVersion,
+    latest: Option<SelectionKey>,
 }
 
 impl Stamp {
@@ -17,6 +18,7 @@ impl Stamp {
             revision: task.revision(),
             serial: task.checkpoint_serial(),
             control_version: task.control_version(),
+            latest: task.latest_selection(),
         }
     }
 
@@ -29,7 +31,8 @@ impl Stamp {
             .get()
             .checked_sub(self.control_version.get())
             .ok_or(StoreFailure::StalePlan)?;
-        if self.serial != task.checkpoint_serial()
+        if self.latest != task.latest_selection()
+            || self.serial != task.checkpoint_serial()
             || self.revision.get().checked_add(intents) != Some(task.revision().get())
         {
             return Err(StoreFailure::StalePlan);

@@ -151,12 +151,9 @@ impl<'a> SessionWorker<'a> {
     fn can_retire(&self, task: &Task, work: &[DriveAction]) -> bool {
         task.desired() != Desired::Removed
             && !task.is_frozen()
-            && !matches!(
-                task.selection(),
-                Some(ito_domain::SelectionStatus::Pending(_))
-            )
+            // A requested selection can outlive this session. A send
+            // grant or unresolved inspection must settle here first.
             && !work.contains(&DriveAction::Control)
-            && !work.contains(&DriveAction::Select)
     }
 
     fn retire(mut self, task: &Task) -> Result<(), ProfileError> {

@@ -7,7 +7,8 @@ use super::{
 };
 use crate::shutdown::Closing;
 use ito_domain::{
-    Binding, CreateAttempt, Creation, DomainError, Execution, Generation, Session, TaskId,
+    Binding, CreateAttempt, Creation, DomainError, Execution, Generation, SelectionStatus, Session,
+    TaskId,
 };
 use ito_engine::{PlanError, checkpoint::plan_retire};
 use ito_ports::{
@@ -44,7 +45,8 @@ impl<'a, S: RetirementStore, R: DriverResolver + ?Sized> Retirements<'a, S, R> {
     }
 
     /// Pause and flush the original writer. Seal a confirmed selection
-    /// outside recheck. Discard a partial scan. If the file audit fails,
+    /// outside recheck. Carry an unsent choice without granting it. Flush
+    /// the installed picker only and discard a partial scan. If the file audit fails,
     /// require independent confirmation from this driver that it joined
     /// and relinquished the writer without a seal. In either case keep
     /// the claims on an unsent execution for a full recheck.
@@ -97,15 +99,16 @@ impl<'a, S: RetirementStore, R: DriverResolver + ?Sized> Retirements<'a, S, R> {
                 return Err(StoreFailure::Busy.into());
             }
         }
-        let flush = if task.rechecking() {
-            closing.flush_recheck(&task, |binding| {
-                worker.flush_recheck(turn.permit(), &task, binding)
-            })
-        } else {
-            closing.flush(worker.store, history, |binding| {
-                worker.final_capture_in(turn.permit(), binding)
-            })
-        };
+        let flush =
+            if task.rechecking() || matches!(task.selection(), Some(SelectionStatus::Pending(_))) {
+                closing.flush_for_retirement(&task, |binding| {
+                    worker.flush_for_retirement(turn.permit(), &task, binding)
+                })
+            } else {
+                closing.flush(worker.store, history, |binding| {
+                    worker.final_capture_in(turn.permit(), binding)
+                })
+            };
         let proof = {
             let _call = turn.permit().driver_turn(execution.session.instance)?;
             closing.retire(worker.drivers, history, &task, flush)?
