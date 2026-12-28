@@ -4,7 +4,7 @@
 mod inherited;
 
 use super::{
-    Arc, Instant, Ordering, PAGE, Parked, ProfileError, Report, Shared, Slots, StoreFailure, Task,
+    Arc, Instant, Ordering, PAGE, Parked, ProfileError, Shared, Slots, StoreFailure, Task,
 };
 use crate::{reading::reread, shared::RegistrationPath};
 use ito_domain::{Creation, Desired};
@@ -46,8 +46,21 @@ pub(super) fn assign(
             }
             // Retirement preserves the control version. Keep a refused
             // choice or failed scan visible until a command or reopen.
-            let (report, completion) = shared.parking.get(task);
+            let report = shared.parking.get(task);
             if task.creation() == Creation::Ready && report.refused(task) {
+                return Ok(None);
+            }
+            // Do not wake the output disk or load metainfo for dormant
+            // tasks. A reader or an unfinished sharing goal needs a picker.
+            if task.creation() == Creation::Ready
+                && task
+                    .completion()
+                    .is_some_and(ito_domain::Completion::wanted_complete)
+                && (task.desired() == Desired::Paused
+                    || (!snapshot.sharing_due
+                        && !shared.demand.reader_pending(task, Instant::now())))
+            {
+                shared.parking.forget(task_id);
                 return Ok(None);
             }
             if matches!(
@@ -57,7 +70,7 @@ pub(super) fn assign(
                 return Ok(Some(Parked::NoMetainfo));
             }
             if task.desired() == Desired::Paused {
-                shared.parking.set(task, Report::Idle, None);
+                shared.parking.forget(task_id);
                 return Ok(None);
             }
             if task.creation() != Creation::Ready {
@@ -65,14 +78,6 @@ pub(super) fn assign(
             }
             if task.selection().is_none() {
                 return Ok(Some(Parked::NoSelection));
-            }
-            if completion.is_some_and(|sample| sample.wanted_complete())
-                && !shared.demand.reader_pending(task, Instant::now())
-            {
-                if report != Report::Idle {
-                    shared.parking.set(task, Report::Idle, completion);
-                }
-                return Ok(None);
             }
             // Reopening clears the file blocker. Probe again before reserving a worker.
             if task.inherited_selection() {

@@ -49,7 +49,7 @@ pub(crate) struct SessionWorker<'a> {
     checkpoints: Checkpoints<'a, SqliteStore, Driver>,
     waiter: Option<TransferWaiter>,
     transfer: Transfer,
-    completion: Option<Completion>,
+    sharing: Option<ito_ports::sharing::SharingReply>,
     hold: Hold,
     network: network::Route,
     checked: bool,
@@ -116,12 +116,10 @@ impl<'a> SessionWorker<'a> {
                 }
                 return self.retire(&task);
             }
-            self.signal
-                .publish(&task, self.hold.idle(&task, self.completion));
+            self.signal.publish(&task, self.idle(&task));
             shared.parking.set(
                 &task,
                 Report::Live(self.hold, self.network.fact(shared, &task)),
-                self.completion,
             );
             match plan_drive(
                 &schedule,

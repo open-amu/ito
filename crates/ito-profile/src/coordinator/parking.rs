@@ -5,7 +5,7 @@
 mod tests;
 use super::{ProfileError, Task, TaskId};
 use crate::session::{Hold, Local, RouteFact};
-use ito_domain::{Completion, ControlVersion};
+use ito_domain::ControlVersion;
 use std::{
     collections::BTreeMap,
     sync::{Mutex, PoisonError},
@@ -54,7 +54,6 @@ enum Entry {
     Intent {
         control_version: ControlVersion,
         report: Report,
-        completion: Option<Completion>,
     },
 }
 
@@ -78,7 +77,7 @@ impl Parking {
             .remove(&task.get());
     }
 
-    pub(crate) fn set(&self, task: &Task, report: Report, mut completion: Option<Completion>) {
+    pub(crate) fn set(&self, task: &Task, report: Report) {
         if task.is_released() {
             return self.forget(task.execution().task);
         }
@@ -90,16 +89,12 @@ impl Parking {
             Some(Entry::Intent {
                 control_version: prior,
                 report: previous,
-                completion: retained,
             }) if *prior == control_version => {
                 if task.inherited_selection()
                     && previous.files()
                     && report == Report::Waiting(Parked::Retry)
                 {
                     return;
-                }
-                if matches!(report, Report::Waiting(Parked::Capacity | Parked::Retry)) {
-                    completion = completion.or(*retained);
                 }
             }
             Some(Entry::Intent { .. }) | None => {}
@@ -109,24 +104,22 @@ impl Parking {
             Entry::Intent {
                 control_version,
                 report,
-                completion,
             },
         );
     }
 
-    pub(crate) fn get(&self, task: &Task) -> (Report, Option<Completion>) {
+    pub(crate) fn get(&self, task: &Task) -> Report {
         if task.is_released() {
-            return (Report::Idle, None);
+            return Report::Idle;
         }
         let entries = self.0.lock().unwrap_or_else(PoisonError::into_inner);
         match entries.get(&task.execution().task.get()) {
-            Some(Entry::LostWorker) => (Report::LostWorker, None),
+            Some(Entry::LostWorker) => Report::LostWorker,
             Some(Entry::Intent {
                 control_version,
                 report,
-                completion,
-            }) if *control_version == task.control_version() => (report.clone(), *completion),
-            Some(Entry::Intent { .. }) | None => (Report::Idle, None),
+            }) if *control_version == task.control_version() => report.clone(),
+            Some(Entry::Intent { .. }) | None => Report::Idle,
         }
     }
 }

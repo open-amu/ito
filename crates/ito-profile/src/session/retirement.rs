@@ -4,11 +4,17 @@
 use super::*;
 
 impl SessionWorker<'_> {
+    pub(super) fn idle(&self, task: &Task) -> bool {
+        // A completed picker can still owe the host an upload turn.
+        let stopped = self.sharing == Some(ito_ports::sharing::SharingReply::Stopped);
+        self.hold.idle(task, task.completion().filter(|_| stopped))
+    }
+
     pub(super) fn yield_slot(&self, task: &Task) -> bool {
         self.signal.requested()
             && self.shared.playback.idle(self.task_id)
             && self.signal.current(task)
-            && self.hold.idle(task, self.completion)
+            && self.idle(task)
             && !self.shared.demand.reader_pending(task, Instant::now())
             && self.root.identity().is_ok()
     }

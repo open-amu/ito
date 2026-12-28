@@ -39,7 +39,8 @@ which re-enters the managed disk and rehashes the whole piece before delivery.
   `ReaderClosed` ends a single lease or open attempt. `Closed` ends profile admission.
 - A queued or live reader prevents a completed session from yielding its slot.
   [Reader demand](../../crates/ito-profile/src/playback/demand.rs) can reschedule a task after it
-  yields. This never authorizes delivery or bypasses selection readback and recheck.
+  yields or after a [restart](../../crates/ito-profile/src/playback/tests/completion.rs).
+  The recorded completion never authorizes delivery or bypasses selection readback and recheck.
 
 Limits: 8 MiB and 1,024 pieces per window, 4 MiB per piece, 64 MiB of delivery buffers per
 profile, 8 native requests and 8 MiB per session, 30 seconds per reader lease.

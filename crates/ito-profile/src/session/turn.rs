@@ -50,7 +50,7 @@ impl SessionWorker<'_> {
 
     pub(super) fn hold_files(&mut self, binding: Option<Binding>) {
         self.hold.set(Local::Files);
-        self.completion = None;
+        self.sharing = None;
         if let Some(binding) = binding {
             self.driver.inhibit_network(binding);
         }
@@ -167,7 +167,7 @@ impl SessionWorker<'_> {
                 if let Some(binding) = binding {
                     self.driver.inhibit_network(binding);
                     if cause == StoreFailure::OutputFull {
-                        self.completion = None;
+                        self.sharing = None;
                         self.transfer = self
                             .transfer
                             .after_output_full(self.driver.interrupted_transfer(binding))?;

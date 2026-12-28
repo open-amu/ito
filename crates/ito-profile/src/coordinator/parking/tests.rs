@@ -4,7 +4,8 @@
 use super::*;
 use crate::{coordinator::Signal, playback::Demand};
 use ito_domain::{
-    Desired, Download, ExecutionId, InstanceEpoch, InstanceId, OutputId, Session, SourceId,
+    Completion, Desired, Download, ExecutionId, InstanceEpoch, InstanceId, OutputId, Session,
+    SourceId,
 };
 use std::time::{Duration, Instant};
 
@@ -228,32 +229,28 @@ fn retrying_a_parked_successor_retains_the_file_blocker_until_its_intent_changes
         .expect("parked");
     let files = Report::Waiting(Parked::Files);
     let retry = Report::Waiting(Parked::Retry);
-    reports.set(&previous, files.clone(), None);
-    reports.set(&parked, retry.clone(), None);
-    assert_eq!(reports.get(&parked), (files, None));
+    reports.set(&previous, files.clone());
+    reports.set(&parked, retry.clone());
+    assert_eq!(reports.get(&parked), files);
     let changed = parked
         .pause(next.task, parked.control_version())
         .expect("pause");
-    reports.set(&changed, retry.clone(), None);
-    assert_eq!(reports.get(&changed), (retry, None));
+    reports.set(&changed, retry.clone());
+    assert_eq!(reports.get(&changed), retry);
 }
 
 #[test]
-fn capacity_preserves_the_completion_sample_and_repeated_reader_demand_is_bounded() {
+fn capacity_reports_do_not_renew_reader_demand() {
     let reports = Parking::default();
     let task = ready();
     let task_id = task.execution().task;
-    let complete = Some(Completion::WantedOnly);
     let start = Instant::now();
     let demand = Demand::default();
-    reports.set(&task, Report::Idle, complete);
+    reports.set(&task, Report::Idle);
     assert!(demand.request_reader(&task, start));
     assert!(!demand.request_reader(&task, start + Duration::from_secs(1)));
-    reports.set(&task, Report::Waiting(Parked::Capacity), None);
-    assert_eq!(
-        reports.get(&task),
-        (Report::Waiting(Parked::Capacity), complete)
-    );
+    reports.set(&task, Report::Waiting(Parked::Capacity));
+    assert_eq!(reports.get(&task), Report::Waiting(Parked::Capacity));
     assert!(demand.reader_pending(&task, start + Duration::from_secs(29)));
     assert!(!demand.reader_pending(&task, start + Duration::from_secs(30)));
     assert!(demand.request_reader(&task, start + Duration::from_secs(31)));
@@ -268,20 +265,17 @@ fn newer_intent_cancels_pending_playback_and_release_forgets_the_report() {
     let task_id = task.execution().task;
     let now = Instant::now();
     let demand = Demand::default();
-    reports.set(&task, Report::Idle, Some(Completion::AllVerified));
+    reports.set(&task, Report::Idle);
     assert!(demand.request_reader(&task, now));
     let (removed, _) = task
         .remove(task_id, task.control_version())
         .expect("remove");
     // The next client can arrive before the coordinator publishes a new report.
     assert!(!demand.reader_pending(&removed, now));
-    reports.set(&removed, Report::Waiting(Parked::Files), None);
+    reports.set(&removed, Report::Waiting(Parked::Files));
     assert!(!demand.reader_pending(&removed, now));
-    assert!(reports.get(&task).1.is_none());
-    assert_eq!(
-        reports.get(&removed),
-        (Report::Waiting(Parked::Files), None)
-    );
+    assert_eq!(reports.get(&task), Report::Idle);
+    assert_eq!(reports.get(&removed), Report::Waiting(Parked::Files));
     demand.forget(task_id);
     reports.forget(task_id);
     assert!(reports.0.lock().expect("reports").is_empty());

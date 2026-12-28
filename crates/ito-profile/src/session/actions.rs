@@ -53,7 +53,7 @@ impl SessionWorker<'_> {
                         before();
                     }
                 }
-                self.completion = None;
+                self.sharing = None;
                 let progress = controls.drive_selection(writer()?, self.root)?;
                 self.files_available();
                 Ok(self.control_progress(task, binding, progress))
@@ -84,10 +84,14 @@ impl SessionWorker<'_> {
             }
             DriveAction::Sharing => {
                 let binding = writer()?;
-                if self.checkpoints.sharing_policy(binding)? != SharingPolicy::Disabled {
-                    self.checkpoints.drive_sharing(binding)?;
-                }
-                self.completion = Some(self.checkpoints.record_completion(binding)?);
+                self.sharing = Some(
+                    if self.checkpoints.sharing_policy(binding)? == SharingPolicy::Disabled {
+                        ito_ports::sharing::SharingReply::Stopped
+                    } else {
+                        self.checkpoints.drive_sharing(binding)?
+                    },
+                );
+                self.checkpoints.record_completion(binding)?;
                 Ok(DriveOutcome::After(Duration::from_secs(1)))
             }
             DriveAction::Network | DriveAction::Restrict => {

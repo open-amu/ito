@@ -24,27 +24,6 @@ const METAINFO: &[u8] = b"d4:infod9:file treed1:ad0:d6:lengthi16384e11:pieces ro
     \xb9\x00\x01\x96\xbf\x26\x2d\x1b\xd8\x52\x1f\x8f\x7f\x3e\xdd\x3f\
     eee12:meta versioni2e4:name1:x12:piece lengthi16384ee12:piece layersdee";
 
-// A predecessor's result is still visible during a replacement scan.
-// A reader or an offline piece requires this writer's own seal and resume.
-fn running(app: &ProfileClient, task: TaskId) -> bool {
-    let current = app.task(task).expect("current writer");
-    current.checkpoint_serial().is_some()
-        && !current.rechecking()
-        && current
-            .writers()
-            .bindings()
-            .any(|binding| current.writers().binding_paused(binding) == Some(false))
-}
-
-fn driver(app: &ProfileClient, task: TaskId) -> Arc<Driver> {
-    let readers = app.shared.playback.0.lock().expect("registrations");
-    readers
-        .get(&task.get())
-        .expect("live session")
-        .driver
-        .clone()
-}
-
 #[test]
 fn a_failed_payload_write_allows_recheck_and_clean_close_after_the_root_returns() {
     write_during_outage(false);

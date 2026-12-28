@@ -20,14 +20,11 @@ impl ProfileClient {
         let current = self.task(task)?;
         let now = Instant::now();
         if current.creation() == Creation::Ready
-            && current.needs_full_recheck()
             && current.desired() == Desired::Run
             && !current.is_frozen()
             && current.selection().is_some()
-            && shared
-                .parking
-                .get(&current)
-                .1
+            && current
+                .completion()
                 .is_some_and(ito_domain::Completion::wanted_complete)
             && shared.demand.request_reader(&current, now)
         {

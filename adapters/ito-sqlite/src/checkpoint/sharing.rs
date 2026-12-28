@@ -14,6 +14,52 @@ use ito_ports::{
 use rusqlite::Connection;
 use setting::Setting;
 
+// Admission considers only the current history's policy. Most finished
+// tasks have no policy, so avoid decoding their old checkpoint entirely.
+pub(crate) fn sharing_due(db: &Connection, history: History, task: &Task) -> Result<bool> {
+    use ito_domain::{Creation, Desired, SharingPolicy};
+    use ito_ports::checkpoint::MeterBaseline;
+    if task.creation() != Creation::Ready || task.desired() != Desired::Run {
+        return Ok(false);
+    }
+    let Some(done) = task.completion().filter(|result| result.wanted_complete()) else {
+        return Ok(false);
+    };
+    let mut stmt =
+        db.prepare_cached("SELECT * FROM sharing_settings WHERE task_id=?1 AND issued_epoch=?2")?;
+    let mut rows = stmt.query([task.execution().task.get(), history.epoch.get()])?;
+    let Some(row) = rows.next()? else {
+        return Ok(false);
+    };
+    let (_, policy) = Setting::read(row)?;
+    match policy {
+        SharingPolicy::Disabled | SharingPolicy::DuringDownload(_) => return Ok(false),
+        SharingPolicy::Seed(_) | SharingPolicy::Always(_) => {}
+    }
+    let manifest = task
+        .selection()
+        .ok_or(StoreError::Corrupt)?
+        .key()
+        .manifest_id;
+    let baseline = if task.needs_full_recheck() {
+        super::baseline::retired(db, history, task, manifest)?.ok_or(StoreError::Corrupt)?
+    } else {
+        // Inventory can return an unanswered restart to Ready. Its
+        // predecessor is still the exact named restart slot.
+        let (source, serial) = super::origin::read(db, task, manifest)?;
+        super::record::exact(db, history, task, &source, serial)?
+            .baseline()
+            .clone()
+    };
+    // A replacement can never recover the unobserved tail. Use the same
+    // lower bounds its first sample will carry, even before registration.
+    let stats = match baseline {
+        MeterBaseline::Open(stats) => stats.with_gap(),
+        MeterBaseline::Drained(stats) => stats,
+    };
+    Ok(policy.permits(&stats, done))
+}
+
 fn status(
     db: &Connection,
     history: History,

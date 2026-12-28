@@ -66,12 +66,11 @@ fn only_idle_sessions_needed_now_get_a_yield_request() {
 }
 
 #[test]
-fn a_long_retirement_keeps_the_sample_that_allowed_it_to_yield() {
+fn a_long_retirement_keeps_the_report_that_allowed_it_to_yield() {
     let (_temp, client, row) = crate::fixture::unscheduled();
     let shared = &client.shared;
     let task = shared.task(row.task).expect("task");
-    let completion = Some(ito_domain::Completion::WantedOnly);
-    shared.parking.set(&task, Report::Idle, completion);
+    shared.parking.set(&task, Report::Idle);
     let mut slots = Slots::default();
     let signal = Arc::new(Signal::new());
     *signal.heartbeat.lock().expect("age") = Instant::now() - Duration::from_secs(61);
@@ -91,7 +90,7 @@ fn a_long_retirement_keeps_the_sample_that_allowed_it_to_yield() {
         },
     );
     slots.reap(shared).expect("heartbeat");
-    assert_eq!(shared.parking.get(&task), (Report::Idle, completion));
+    assert_eq!(shared.parking.get(&task), Report::Idle);
     release.send(()).expect("return");
     shared.stop();
     slots.join(shared).expect("join");

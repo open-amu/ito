@@ -131,7 +131,7 @@ impl Coordinator {
                 if let Some(wait) = &reason {
                     shared
                         .parking
-                        .set(&snapshot.task, Report::Waiting(wait.clone()), None);
+                        .set(&snapshot.task, Report::Waiting(wait.clone()));
                 }
                 Ok(reason)
             }

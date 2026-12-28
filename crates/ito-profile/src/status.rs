@@ -8,7 +8,7 @@ pub(crate) use TaskBlocker::*;
 pub(crate) use reason::network;
 #[cfg(test)]
 pub(crate) fn reported(shared: &crate::Shared, task: &crate::Task) -> Option<TaskBlocker> {
-    reason::blocker(task, shared.parking.get(task).0)
+    reason::blocker(task, shared.parking.get(task))
 }
 
 use crate::{ProfileClient, ProfileError, TaskId};
@@ -141,7 +141,7 @@ impl ProfileClient {
     /// host progresses. No result implies neither completion nor a grant.
     pub fn blocker(&self, task_id: TaskId) -> Result<Option<TaskBlocker>, ProfileError> {
         let task = self.task(task_id)?;
-        let reason = reason::blocker(&task, self.shared.parking.get(&task).0);
+        let reason = reason::blocker(&task, self.shared.parking.get(&task));
         Ok(reason.or_else(|| {
             (task.selection().is_none() && task.desired() == Desired::Run)
                 .then_some(TaskBlocker::Selection)

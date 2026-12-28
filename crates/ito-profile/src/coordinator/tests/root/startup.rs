@@ -22,6 +22,16 @@ fn a_reopened_task_can_finish_after_losing_the_root_before_its_first_flush() {
     startup(true);
 }
 
+// A completed successor has no reason to touch the root until a reader
+// requests its selected file. Keep the startup interruption on that path.
+fn request_session(app: &ProfileClient, task: crate::TaskId) {
+    let file = FileId::new(1).expect("empty file");
+    assert!(matches!(
+        app.open_reader(task, file),
+        Err(ProfileError::Storage(StoreFailure::Busy))
+    ));
+}
+
 fn startup(reopen: bool) {
     let (_sessions, temp, mut host, mut app) = profile();
     let root = temp.path().join("output");
@@ -47,12 +57,15 @@ fn startup(reopen: bool) {
         let retained = app.task(row.task).expect("retired");
         assert!(retained.inherited_selection());
         interrupt(&app, temp.path());
-        app.resume(
-            app.request().expect("key"),
-            row.task,
-            paused.control_version,
-        )
-        .expect("start inherited choice")
+        let resumed = app
+            .resume(
+                app.request().expect("key"),
+                row.task,
+                paused.control_version,
+            )
+            .expect("resume inherited choice");
+        request_session(&app, row.task);
+        resumed
     } else {
         interrupt(&app, temp.path());
         add(&app, 1)
@@ -102,6 +115,14 @@ fn startup(reopen: bool) {
     assert_eq!(host.close(timeout), Ok(ShutdownState::Clean));
     let mut host = ManagedProfile::open(options).expect("no leaked process registration");
     let app = client(&host);
+    let successor = app.task(task).expect("successor");
+    if successor.creation() == Creation::Ready
+        && successor
+            .completion()
+            .is_some_and(|sample| sample.wanted_complete())
+    {
+        request_session(&app, task);
+    }
     eventually(|| {
         let verified = app.task(task).expect("rechecked");
         verified.checkpoint_serial().is_some()

@@ -181,13 +181,18 @@ impl SharingStats {
     /// Restart after a crash or from an unknown initial counter history.
     /// The unobserved tail cannot be reconstructed by later native readings.
     pub fn restart_with_gap(&self, baseline: SharingSample) -> Result<Self, DomainError> {
-        let next = self.restart(baseline)?;
-        Ok(Self {
-            download: next.download.with_gap(),
-            upload: next.upload.with_gap(),
-            active: next.active.with_gap(),
-            ..next
-        })
+        Ok(self.restart(baseline)?.with_gap())
+    }
+
+    /// Treat all totals as lower bounds after an unobserved interval,
+    /// even when admission has yet to assign a new writer.
+    pub fn with_gap(self) -> Self {
+        Self {
+            download: self.download.with_gap(),
+            upload: self.upload.with_gap(),
+            active: self.active.with_gap(),
+            ..self
+        }
     }
 }
 

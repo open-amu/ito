@@ -63,7 +63,7 @@ impl Slots {
         if task.is_released() {
             return self.forget(shared, task_id);
         }
-        shared.parking.set(task, Report::Waiting(reason), None);
+        shared.parking.set(task, Report::Waiting(reason));
         self.retry
             .insert(task_id.get(), (task.control_version(), Instant::now()));
     }
@@ -146,7 +146,7 @@ impl Slots {
                 slot.signal.clear();
                 shared
                     .parking
-                    .set(&task, Report::Waiting(Parked::Unavailable), None);
+                    .set(&task, Report::Waiting(Parked::Unavailable));
             }
         }
         for (key, task) in completed {

@@ -18,7 +18,10 @@ and scheduler to every runtime entry. No runtime entry depends on this crate.
 2. The [coordinator](../../crates/ito-profile/src/coordinator.rs) reads bounded pages.
    [Admission](../../crates/ito-profile/src/coordinator/admission.rs) sees the task and
    restore barrier together. A busy task read leaves the other tasks on that page eligible.
-   Probe the base of an inherited choice and, after [yielding on a file blocker](scheduler.md),
+   Skip a queued [completed choice](../decisions/recorded-completion.md) before inspecting
+   its files unless a [reader](playback.md) or [sharing goal](../../adapters/ito-sqlite/src/checkpoint/sharing.rs)
+   needs a picker. Settle a proven exit first. Without proof the usual restart checks remain.
+   For a task needing a picker, probe the base of an inherited choice and, after [yielding on a file blocker](scheduler.md),
    its selected payloads before reserving a free session. Dispatch still takes a fresh lease.
    [Slots](../../crates/ito-profile/src/coordinator/slots.rs) own session handles and
    keep panicked registrations out of circulation. [Parking records](../../crates/ito-profile/src/coordinator/parking.rs)

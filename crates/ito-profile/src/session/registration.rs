@@ -118,7 +118,7 @@ fn run(
         waiter: None,
         transfer: Transfer::Idle,
         hold: Hold::default(),
-        completion: None,
+        sharing: None,
         network: network::Route::default(),
     };
     if task.execution().session != driver.session() {

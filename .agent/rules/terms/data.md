@@ -83,6 +83,8 @@ See [naming.md](../naming.md) for the rules. "Not" lists what must not be confus
 
 | Chinese | Code | Meaning | Not |
 |---|---|---|---|
+| 分享统计缺口 | `SharingGaps`, `SharingStats::with_gap` | Uncertain intervals for download, upload and time, kept separately | |
+| 待继续分享 | `DeliverySnapshot::sharing_due` | A completed task needs a session because its current policy and last verified totals allow more sharing | Grants neither an upload nor a skipped recheck |
 | 分享目标、分享统计 | `SharingGoal`, `SharingStats` | Stop conditions, and totals and active time attributed to writer sessions | A lower native counter starts a new baseline. Unknown intervals are not counted |
 | 分享条件、分享判断 | `SharingCondition`, `SharingDecision` | One threshold, and the result of evaluating the goal | Advice to stop does not prove the writer stopped |
 | 分享率待核实 | `SharingDecision::HoldForRatio` | No reliable denominator or a gap in history. Hold until an explicit decision | Neither reached nor stopped |

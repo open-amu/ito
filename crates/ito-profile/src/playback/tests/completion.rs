@@ -1,0 +1,181 @@
+//! A seal can spare an idle task a session. Only a new picker can grant
+//! access to its bytes after a clean handoff.
+
+use super::*;
+use crate::{
+    Completion::{self, AllVerified, Incomplete, WantedOnly},
+    Desired, ManagedProfile, PrincipalId, ProfileOptions, ShutdownState,
+    fixture::{TORRENT, add, eventually, profile},
+};
+use ito_domain::Creation;
+use ito_ports::files::FileStore;
+use std::{fs, sync::mpsc::sync_channel};
+
+// Only an offline session accepts a local piece. V1 uses tracked transfer.
+const PIECE: usize = 16_384;
+const SINGLE: &[u8] = b"d4:infod9:file treed1:ad0:d6:lengthi16384e11:pieces root32:\
+    \x1b\xd4\xdb\x45\x0a\xbc\x89\x14\xc2\xfa\xc7\x21\xca\xce\x27\x04\
+    \xff\x4c\x16\x02\x8e\x6d\x07\x29\x31\x54\xda\xd2\x89\x83\x56\x94\
+    eee12:meta versioni2e4:name1:x12:piece lengthi16384ee12:piece layersdee";
+
+const TIMEOUT: Duration = Duration::from_secs(45);
+
+fn reopen(temp: &tempfile::TempDir) -> (ManagedProfile, ProfileClient) {
+    let options = ProfileOptions::new(temp.path().join("db/tasks.db"), temp.path().join("output"));
+    let host = ManagedProfile::open(options).expect("reopen");
+    let app = host
+        .client(PrincipalId::new(1).expect("principal"))
+        .expect("client");
+    (host, app)
+}
+
+fn complete(app: &ProfileClient) -> TaskId {
+    let (info, sources) = crate::Metainfo::extract(SINGLE).expect("one v2 piece");
+    let request = || app.request().expect("request");
+    let row = app.create(request(), &info, &sources).expect("create");
+    let id = row.task;
+    let file = FileId::new(1).expect("one file");
+    app.select(request(), id, row.control_version, &[file])
+        .expect("select");
+    eventually(|| running(app, id));
+    let task = app.task(id).expect("running");
+    assert_eq!(task.completion(), Some(Incomplete));
+    driver(app, id)
+        .submit_piece(&task, 0, vec![b'A'; PIECE])
+        .expect("offline piece");
+    eventually(|| app.completion(id) == Ok(Some(AllVerified)));
+    id
+}
+
+fn parked(app: &ProfileClient, finished: &[(TaskId, Completion)], active: TaskId) {
+    for &(id, result) in finished {
+        let task = app.task(id).expect("parked");
+        assert_eq!(task.desired(), Desired::Run);
+        assert_eq!(task.creation(), Creation::Ready);
+        assert_eq!(task.execution().generation.get(), 2);
+        assert_eq!(task.last_attempt(), None);
+        assert!(task.inherited_selection() && task.writers().is_empty());
+        assert_eq!(task.checkpoint_serial(), None);
+        assert_eq!(task.completion(), Some(result));
+        assert_eq!(app.blocker(id), Ok(None));
+    }
+    let live = app.shared.playback.0.lock().expect("registrations");
+    assert_eq!(live.len(), 1);
+    assert!(live.contains_key(&active.get()));
+}
+
+#[test]
+fn nine_completed_tasks_leave_the_first_slot_to_the_unfinished_download() {
+    let (_sessions, temp, mut host, app) = profile();
+    let first = add(&app, 1).task;
+    eventually(|| app.completion(first) == Ok(Some(WantedOnly)));
+    let mut finished = vec![(first, WantedOnly)];
+    for _ in 1..9 {
+        finished.push((complete(&app), AllVerified));
+    }
+    let last = add(&app, 2).task;
+    eventually(|| running(&app, last));
+    let store = &*app.shared.store;
+    let group = store
+        .manifest(store.history(), finished[1].0)
+        .expect("sealed file group");
+    assert_eq!(host.close(TIMEOUT), Ok(ShutdownState::Clean));
+
+    // Even a probe without a dispatch would observe this missing lease
+    // before the coordinator reaches the tenth task.
+    let lease = temp
+        .path()
+        .join("output")
+        .join(format!(".ito-lease-{}", group.name()));
+    let away = temp.path().join("held");
+    fs::rename(&lease, &away).expect("withhold lease while closed");
+    let (mut host, app) = reopen(&temp);
+    eventually(|| running(&app, last));
+    assert_eq!(app.completion(last), Ok(Some(Incomplete)));
+    parked(&app, &finished, last);
+
+    let request = || app.request().expect("request");
+    let id = finished[1].0;
+    let before = app.task(id).expect("complete");
+    let paused = app
+        .pause(request(), id, before.control_version())
+        .expect("pause");
+    assert_eq!(app.completion(id), Ok(Some(AllVerified)));
+    let resumed = app
+        .resume(request(), id, paused.control_version)
+        .expect("resume");
+
+    // Releasing a later task witnesses another admission scan, without a
+    // clock assumption about how quickly the coordinator handles resume.
+    let (info, sources) = crate::Metainfo::extract(TORRENT).expect("metainfo");
+    let tail = app.create(request(), &info, &sources).expect("later task");
+    app.remove(request(), tail.task, tail.control_version)
+        .expect("remove");
+    eventually(|| app.task(tail.task).expect("tail").is_released());
+    parked(&app, &finished, last);
+    let after = app.task(id).expect("still parked");
+    assert_eq!(after.execution(), before.execution());
+    assert_eq!(after.revision(), resumed.revision);
+    fs::rename(away, lease).expect("return lease");
+    assert_eq!(host.close(TIMEOUT), Ok(ShutdownState::Clean));
+}
+
+#[test]
+fn a_reader_rechecks_a_changed_file_before_it_can_receive_any_bytes() {
+    let (_sessions, temp, mut host, app) = profile();
+    let id = complete(&app);
+    let file = FileId::new(1).expect("one file");
+    let store = &*app.shared.store;
+    let group = store.manifest(store.history(), id).expect("claim");
+    assert_eq!(host.close(TIMEOUT), Ok(ShutdownState::Clean));
+    let path = fs::read_dir(temp.path().join("output").join(group.name()))
+        .expect("group")
+        .map(|entry| entry.expect("member").path())
+        .find(|path| {
+            path.file_name()
+                .expect("member")
+                .to_string_lossy()
+                .starts_with("payload-")
+        })
+        .expect("selected payload");
+    assert_eq!(fs::read(&path).expect("original"), [b'A'; PIECE]);
+    fs::write(&path, [b'B'; PIECE]).expect("same file and length, different content");
+
+    let (mut host, app) = reopen(&temp);
+    let queued = app.task(id).expect("retired");
+    assert_eq!(queued.creation(), Creation::Ready);
+    assert_eq!(queued.completion(), Some(AllVerified));
+    let (started, wait) = sync_channel(0);
+    let (resume, blocked) = sync_channel(0);
+    *app.shared.before_selection.lock().expect("gate") = Some(Box::new(move || {
+        started.send(()).expect("checking");
+        blocked.recv_timeout(TIMEOUT).expect("resume");
+    }));
+    request_reader(&app, id, file);
+    wait.recv_timeout(TIMEOUT)
+        .expect("reader requested a session");
+    let pending = app.task(id).expect("rechecking");
+    assert!(pending.rechecking() && pending.writers().all_paused());
+    assert_eq!(pending.execution(), queued.execution());
+    assert_eq!(pending.completion(), Some(AllVerified));
+    assert_eq!(pending.checkpoint_serial(), None);
+    request_reader(&app, id, file);
+    resume.send(()).expect("continue");
+
+    eventually(|| running(&app, id));
+    let checked = app.task(id).expect("new seal");
+    assert_eq!(checked.execution(), pending.execution());
+    assert_eq!(checked.completion(), Some(Incomplete));
+    assert_eq!(app.completion(id), Ok(Some(Incomplete)));
+    let writer = checked.writers().bindings().next().expect("bound");
+    assert_eq!(driver(&app, id).have(writer, 0), Ok(false));
+    let mut reader = app.open_reader(id, file).expect("reader after recheck");
+    let mut byte = [0x55];
+    assert_eq!(
+        reader.read_at(0, &mut byte, Duration::from_millis(100)),
+        Ok(ReadStatus::TimedOut)
+    );
+    assert_eq!(byte, [0x55]);
+    reader.close().expect("release");
+    assert_eq!(host.close(TIMEOUT), Ok(ShutdownState::Clean));
+}

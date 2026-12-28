@@ -86,7 +86,7 @@ impl Reserved<'_> {
                     return Ok(());
                 }
                 Ok(current) if current == *self.task => {
-                    shared.parking.set(&current, Report::Waiting(reason), None)
+                    shared.parking.set(&current, Report::Waiting(reason))
                 }
                 Ok(_) => return Err(StoreFailure::StalePlan.into()),
                 Err(ProfileError::Storage(StoreFailure::Busy)) => {}

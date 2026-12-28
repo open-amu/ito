@@ -1,7 +1,7 @@
 //! Counters survive a selection change, but a different picker must never
 //! inherit its bits. Rebuild each sample against its original file group.
 
-use super::{Group, origin, record, scope};
+use super::{origin, record, scope};
 use crate::{Result, StoreError};
 use ito_domain::{CheckpointSerial, SelectionKey, SelectionVersion, Task};
 use ito_ports::{
@@ -27,7 +27,7 @@ pub(super) fn load(
         )
         .map(Some),
         None if task.execution().generation.get() == 1 => Ok(None),
-        None if task.needs_full_recheck() => retired(db, history, task, &group),
+        None if task.needs_full_recheck() => retired(db, history, task, group.choice.manifest_id()),
         None => {
             // A rejected inherited choice can leave the replacement without
             // a first sample. Retain the original binding and its fence.
@@ -93,11 +93,11 @@ fn latest(
 
 // The last sealed meter can predate several unanswered creates. Follow
 // the one immutable pointer, never a picker or an inferred file mapping.
-fn retired(
+pub(super) fn retired(
     db: &Connection,
     history: History,
     task: &Task,
-    group: &Group,
+    manifest: ito_domain::ManifestId,
 ) -> Result<Option<MeterBaseline>> {
     use ito_domain::{Attempt, Binding, BindingId, CreateAttempt};
     let owner = task.execution();
@@ -135,5 +135,5 @@ fn retired(
         },
         id: BindingId::new(row.get("binding_id")?).ok_or(StoreError::Corrupt)?,
     };
-    latest(db, history, task, binding, group.choice.manifest_id(), head).map(Some)
+    latest(db, history, task, binding, manifest, head).map(Some)
 }

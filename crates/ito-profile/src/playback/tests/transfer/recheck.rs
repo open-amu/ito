@@ -67,6 +67,7 @@ fn a_root_outage_mid_recheck_after_reopen_preserves_both_verified_pieces() {
     let resumed = app
         .resume(request, task, paused.control_version)
         .expect("resume");
+    request_reader(&app, task, files[0]);
     scheduled.recv_timeout(timeout).expect("gate");
     let before = app.task(task).expect("reopened");
     let binding = before.writers().bindings().next().expect("binding");
@@ -93,6 +94,7 @@ fn a_root_outage_mid_recheck_after_reopen_preserves_both_verified_pieces() {
     }
     let pending = app.task(task).expect("checking");
     assert!(pending.rechecking());
+    request_reader(&app, task, files[0]);
     fs::rename(&root, &away).expect("move root");
     proceed.send(()).expect("continue");
     eventually(|| app.blocker(task) == Ok(Some(crate::status::Files)));
