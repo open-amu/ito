@@ -15,6 +15,7 @@ See [naming.md](../naming.md) for the rules. "Not" lists what must not be confus
 | 原文件核验 | `check_pins` | Audit the base and installed group against the original pins without transferring data | A successful audit cannot certify closure |
 | 排空、排空租约 | `Drain`, `DrainLease` | Exclusive group lock after every handle is gone. The release commit rechecks group and stop proof | |
 | 等待文件组审计 | `GroupClosure`, `try_close_for_retirement` | After sync and writeback join, retain the original pins for another audit if the root is unavailable | Never grants another transfer or proves closure |
+| 等待原文件组锁 | `is_lease_pending` | A failed check of the registered output root or original group lock can suspend work on the same pins | A scheduling hint only. Never authorizes a transfer, seal or release |
 | 文件组关闭结果 | `ClosedGroup`, `MissingMember`, `ChangedPaths`, `close_for_retirement` | After syncing and closing original pins, distinguish verified, missing and changed names under the original lease | Neither a checkpoint nor a release grant |
 | 文件组规模 | `GroupSize` | Counts of support files and layout slots, read before allocating | Grants no file access |
 | 载荷定位读写、边界定位读写 | `read_payload_at`, `write_payload_at`, `read_boundary_at`, `write_boundary_at` | Transfer a full range at an offset on held descriptors | Reading back does not prove the range was verified |

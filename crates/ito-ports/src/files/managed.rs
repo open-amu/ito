@@ -67,6 +67,15 @@ pub trait ManagedWrite: Send + 'static {
         Err(StoreFailure::Unauthorized)
     }
 
+    /// After a path refusal, does the original root or group lock
+    /// itself still need verification? If so, keep the same pins and
+    /// retry the audit later. False is the default for adapters that
+    /// cannot distinguish the lease from the members. Neither answer
+    /// can authorize a transfer, a checkpoint or a release.
+    fn is_lease_pending(&self) -> bool {
+        false
+    }
+
     /// Replace the entire selection under the same exclusive writer lock.
     /// Stop transfers first. A failure must leave no selection installed.
     fn install_payloads(&mut self, payloads: Self::Payload) -> Result<(), StoreFailure>;
@@ -143,7 +152,8 @@ pub trait ManagedWrite: Send + 'static {
     /// a temporary pause. Never grants further I/O or checkpoint authority.
     /// Under the verified root and group lease the original pins can
     /// still sync after a path change. Fail on any sync or lease error.
-    /// The next transfer must verify its paths again.
+    /// The next transfer must verify its paths again. Busy or Unavailable
+    /// may defer a lease audit. Report uncertain syncs as OutcomeUnknown.
     fn sync_pins(&mut self) -> Result<(), StoreFailure> {
         self.flush()
     }
@@ -154,7 +164,7 @@ pub trait ManagedWrite: Send + 'static {
     /// sync as OutcomeUnknown, never as an unavailable path.
     fn flush(&mut self) -> Result<(), StoreFailure>;
 
-    /// Close after native retirement. Only an unavailable audit after
+    /// Close after native retirement. Only a pending audit after a
     /// successful sync and writeback shutdown may return the original
     /// writer for another turn. All other errors are final. The default
     /// implementation consumes the group in one step.

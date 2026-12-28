@@ -97,6 +97,14 @@ impl<W: ManagedWrite> ManagedWrite for Reused<W> {
         self.writer.has_payloads()
     }
 
+    fn check_pins(&self) -> Result<()> {
+        self.writer.check_pins()
+    }
+
+    fn is_lease_pending(&self) -> bool {
+        self.writer.is_lease_pending()
+    }
+
     fn install_payloads(&mut self, payloads: Self::Payload) -> Result<()> {
         if !matches!(self.access, Access::Pending) || !payloads.matches(&[FILE]) {
             let retired = self.writer.detach_payloads().and(payloads.close());

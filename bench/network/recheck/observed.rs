@@ -97,6 +97,14 @@ impl ManagedWrite for Observed {
         self.writer.has_payloads()
     }
 
+    fn check_pins(&self) -> Result<()> {
+        self.writer.check_pins()
+    }
+
+    fn is_lease_pending(&self) -> bool {
+        self.writer.is_lease_pending()
+    }
+
     fn install_payloads(&mut self, payloads: PayloadHandle) -> Result<()> {
         if !self.writer.has_payloads() {
             return self.writer.install_payloads(payloads);

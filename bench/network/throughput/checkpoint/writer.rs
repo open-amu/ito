@@ -59,6 +59,14 @@ impl ManagedWrite for Timed {
         self.files.has_payloads()
     }
 
+    fn check_pins(&self) -> Result<()> {
+        self.files.check_pins()
+    }
+
+    fn is_lease_pending(&self) -> bool {
+        self.files.is_lease_pending()
+    }
+
     fn install_payloads(&mut self, group: PayloadHandle) -> Result<()> {
         self.files.install_payloads(group)
     }
