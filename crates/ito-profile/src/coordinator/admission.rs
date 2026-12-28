@@ -1,6 +1,8 @@
 //! Completed tasks retain their claims while parked. A failed file drain
 //! delays only the affected task unless the whole profile has lost authority.
 
+mod inherited;
+
 use super::{
     Arc, Instant, Ordering, PAGE, ProfileError, Shared, Slots, StoreFailure, Task, TaskBlocker,
 };
@@ -9,7 +11,6 @@ use ito_domain::{Creation, Desired};
 use ito_ports::{
     control::ControlStore,
     delivery::DeliverySnapshot,
-    files::{FileStore, WriteLease},
     recovery::{RecoveryStore, RecoverySurvey},
     sources::{MetainfoStatus, MetainfoStore},
 };
@@ -84,14 +85,7 @@ pub(super) fn assign(
                     let parked = reason == Some(TaskBlocker::Files);
                     return Ok((!parked).then_some(TaskBlocker::Capacity));
                 }
-                let root = shared.root()?;
-                let base = shared.store.manifest(history, task_id)?;
-                // Dispatch still needs its own fresh lease and grant.
-                if let Err(cause) = WriteLease::acquire(&*root, base) {
-                    let error = ProfileError::from(cause);
-                    if Shared::terminal(&error) {
-                        return Err(error);
-                    }
+                if !inherited::available(shared, task, reason)? {
                     slots.defer(shared, task, TaskBlocker::Files);
                     return Ok(None);
                 }

@@ -103,6 +103,15 @@ impl Reports {
             None => None,
         };
         let reader_requested = previous.and_then(|row| row.reader_requested);
+        // A busy read cannot stand in for a successful file audit.
+        let blocker = if task.inherited_selection()
+            && blocker == Some(TaskBlocker::Retry)
+            && previous.is_some_and(|row| row.blocker == Some(TaskBlocker::Files))
+        {
+            Some(TaskBlocker::Files)
+        } else {
+            blocker
+        };
         let completion = if matches!(blocker, Some(TaskBlocker::Capacity | TaskBlocker::Retry)) {
             completion.or_else(|| previous.and_then(|row| row.completion))
         } else {

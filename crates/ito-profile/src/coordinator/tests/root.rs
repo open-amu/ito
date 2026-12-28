@@ -81,6 +81,15 @@ fn close_waits_for_the_original_output_root_and_retries_on_the_same_writer() {
 
 #[test]
 fn a_returning_folder_allows_a_parked_writer_to_recheck_without_a_new_command() {
+    park_missing_group(false);
+}
+
+#[test]
+fn a_parked_writer_waits_for_a_missing_payload_before_dispatching_the_inherited_choice() {
+    park_missing_group(true);
+}
+
+fn park_missing_group(payload_only: bool) {
     let (_sessions, temp, mut host, app) = profile();
     let first = add(&app, 2);
     let task_id = first.task;
@@ -91,9 +100,23 @@ fn a_returning_folder_allows_a_parked_writer_to_recheck_without_a_new_command() 
     }
     let store = &*app.shared.store;
     let base = store.manifest(store.history(), task_id).expect("claim");
-    let group = temp.path().join("output").join(base.name());
+    let folder = temp.path().join("output").join(base.name());
+    let group = if payload_only {
+        fs::read_dir(folder)
+            .expect("task folder")
+            .map(|entry| entry.expect("member").path())
+            .find(|path| {
+                path.file_name()
+                    .expect("member")
+                    .to_string_lossy()
+                    .starts_with("payload-")
+            })
+            .expect("selected file")
+    } else {
+        folder
+    };
     let moved = temp.path().join("elsewhere");
-    fs::rename(&group, &moved).expect("move task folder");
+    fs::rename(&group, &moved).expect("move selected file or folder");
     // Force an audit and let the writer settle the resume before pressure.
     let key = || app.request().expect("key");
     let paused = app
@@ -115,7 +138,7 @@ fn a_returning_folder_allows_a_parked_writer_to_recheck_without_a_new_command() 
     assert!(held.inherited_selection() && held.needs_full_recheck());
     assert_eq!(held.control_version(), resumed.control_version);
     assert_eq!(app.blocker(task_id), Ok(Some(TaskBlocker::Files)));
-    fs::rename(&moved, &group).expect("return task folder");
+    fs::rename(&moved, &group).expect("return original");
     app.remove(key(), ninth.task, ninth.control_version)
         .expect("free slot");
     eventually(|| {

@@ -200,6 +200,27 @@ fn a_blocked_running_choice_can_yield_only_until_the_files_return_or_the_intent_
 }
 
 #[test]
+fn retrying_a_parked_successor_retains_the_file_blocker_until_its_intent_changes() {
+    let reports = Reports::default();
+    let (previous, _, _) = scanning(2);
+    let mut next = previous.execution();
+    next.generation = ito_domain::Generation::new(3).expect("generation");
+    next.session.epoch = InstanceEpoch::new(3).expect("next session");
+    next.id = ExecutionId::new(3).expect("next execution");
+    let parked = previous.retire(next).expect("parked");
+    let files = Some(TaskBlocker::Files);
+    let retry = Some(TaskBlocker::Retry);
+    reports.set(&previous, files, None);
+    reports.set(&parked, retry, None);
+    assert_eq!(reports.get(&parked), (files, None));
+    let changed = parked
+        .pause(next.task, parked.control_version())
+        .expect("pause");
+    reports.set(&changed, retry, None);
+    assert_eq!(reports.get(&changed), (retry, None));
+}
+
+#[test]
 fn capacity_preserves_the_completion_sample_and_repeated_reader_demand_is_bounded() {
     let reports = Reports::default();
     let task = ready();

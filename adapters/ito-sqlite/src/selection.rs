@@ -1,6 +1,7 @@
 //! The current selection is a bounded projection. The physical mappings
 //! and exact operation fingerprints remain immutable across reselection.
 
+mod inherited;
 mod layout;
 mod persist;
 mod preselection;

@@ -34,7 +34,9 @@ resume on its own. Before automatic retirement, require a [fresh audit](../map/p
 of the original pins. Checking the root alone can dispatch the successor
 while a payload is still displaced and cause the inherited choice to be
 rejected. Explicit close, removal and yielding a slot still have their
-own closure requirements.
+own closure requirements. A [parked successor](../map/scheduler.md) that
+still reports the same file blocker checks the inherited payloads before
+dispatch. A fresh profile can still refuse a permanently lost selection.
 
 **Why.** The children of a task directory cannot attest whether the writer is still
 alive. The [driver](../../drivers/ito-libtorrent/src/backend/transfer/retirement.rs)

@@ -30,7 +30,11 @@ every entry. It has no threads and never waits for capacity.
   can yield with no effective or outstanding selection. Keep its successor parked until a
   change of intent or reopen. An [unfinished writer held on missing files](../../tests/contracts/libtorrent/profile/capacity/folders.rs)
   can also yield. If its choice was confirmed, retry the inherited group only with space
-  available. Drop the temporary pin before normal dispatch checks the entire grant.
+  available. While the same file blocker remains, [probe](../../crates/ito-profile/src/coordinator/admission/inherited.rs)
+  both the base and the [inherited payloads](../../adapters/ito-sqlite/src/selection/inherited.rs).
+  A busy read cannot clear the blocker. Drop the temporary pins before normal dispatch.
+  Reopening clears old reports and permits [reselection](../../tests/contracts/libtorrent/profile/survivors.rs)
+  after a permanently missing payload is refused.
   A [terminal negative scan](../../tests/faults/profile/legacy/recheck/capacity.rs)
   can yield while paused. Its successor waits for changed intent or reopen. An advancing scan
   keeps its session. Recheck reader demand, intent and verification before retirement.
