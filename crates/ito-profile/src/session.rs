@@ -7,6 +7,7 @@ mod registration;
 mod reserved;
 mod turn;
 
+use crate::reading::reread;
 use crate::{Driver, ProfileError, Shared, Task, TaskBlocker, TaskId, coordinator::Signal};
 use ito_domain::{Binding, Completion, Creation, Desired, Session, SourcePrivacy};
 use ito_engine::drive::{DriveAction, DriveOutcome, DriveSchedule, DriveStep, plan_drive};
@@ -59,7 +60,7 @@ impl<'a> SessionWorker<'a> {
                 return Ok(());
             }
             let registered = shared.store.register()?;
-            let (task, binding, pending) = self.snapshot(previous)?;
+            let (task, binding, pending) = reread(shared, || self.snapshot(previous.take()))?;
             previous = binding;
             if self
                 .full
@@ -83,7 +84,9 @@ impl<'a> SessionWorker<'a> {
                 && let Ok(_guard) = shared.exclusive(self.task_id)
             {
                 // A reader could have entered before the edit reservation.
-                if (!closing && !self.yield_slot(&task)) || shared.task(self.task_id)? != task {
+                if (!closing && !self.yield_slot(&task))
+                    || reread(shared, || shared.task(self.task_id))? != task
+                {
                     continue;
                 }
                 return self.retire(&task);
@@ -145,18 +148,14 @@ impl<'a> SessionWorker<'a> {
     }
 
     fn can_retire(&self, task: &Task, work: &[DriveAction]) -> bool {
-        if task.desired() == Desired::Removed
-            || task.is_frozen()
-            || matches!(
+        task.desired() != Desired::Removed
+            && !task.is_frozen()
+            && !matches!(
                 task.selection(),
                 Some(ito_domain::SelectionStatus::Pending(_))
             )
-            || work.contains(&DriveAction::Control)
-            || work.contains(&DriveAction::Select)
-        {
-            return false;
-        }
-        true
+            && !work.contains(&DriveAction::Control)
+            && !work.contains(&DriveAction::Select)
     }
 
     fn retire(mut self, task: &Task) -> Result<(), ProfileError> {
@@ -183,7 +182,8 @@ impl<'a> SessionWorker<'a> {
                 Err(WorkerError::Storage(
                     StoreFailure::Busy | StoreFailure::StalePlan | StoreFailure::OutcomeUnknown,
                 )) => {
-                    if shared.task(self.task_id)?.execution().session == next {
+                    let current = reread(shared, || shared.task(self.task_id))?;
+                    if current.execution().session == next {
                         return Ok(());
                     }
                     std::thread::park_timeout(delay);

@@ -14,6 +14,7 @@ mod fixture;
 mod options;
 mod playback;
 mod profile;
+mod reading;
 mod session;
 mod shared;
 mod status;

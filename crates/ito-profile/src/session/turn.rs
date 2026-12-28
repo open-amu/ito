@@ -87,7 +87,8 @@ impl SessionWorker<'_> {
                 return Ok(DriveOutcome::Done);
             }
             ProfileError::Worker(WorkerError::Planning(_))
-                if self.shared.task(self.task_id)?.revision() != task.revision() => {}
+                if reread(self.shared, || self.shared.task(self.task_id))?.revision()
+                    != task.revision() => {}
             error => return Err(error),
         }
         Ok(DriveOutcome::Retry)

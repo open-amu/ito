@@ -22,6 +22,8 @@ every entry. It has no threads and never waits for capacity.
   shortening any retry. A changed control version resets the timers.
 - Withdrawal of network access and control can interrupt the round between calls.
   Observe once and take one maintenance turn per round. Oldest deadlines win and ties rotate.
+- A live writer [retries transient reads](../../crates/ito-profile/src/reading.rs)
+  on its original driver. A busy or stale read cannot prove closure or authorize a replay.
 - A stop page continues immediately. An unfinished stop, busy resource or failed call backs off.
 - Only a shortage of session slots can displace idle sessions after selection completion
   or confirmed pause. Recheck reader demand, intent and verification before retirement.

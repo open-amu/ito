@@ -112,7 +112,7 @@ fn run(
                 Err(WorkerError::Storage(
                     StoreFailure::Busy | StoreFailure::StalePlan | StoreFailure::OutcomeUnknown,
                 )) => {
-                    let current = shared.task(task_id)?;
+                    let current = reread(shared, || shared.task(task_id))?;
                     if current.execution().session == driver.session() {
                         // The grant committed. Recover on this exact driver.
                         break;
