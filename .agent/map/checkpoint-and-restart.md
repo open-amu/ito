@@ -19,7 +19,10 @@ travels with the replacement. Serialize selection and removal with closure.
 An interrupted recheck still drains and flushes the paused picker. Discard
 the partial sample. Only retirement can do this, since its successor must
 scan the entire selection. Direct managed shutdown still requires a seal.
-Both entry points hold an exclusive file lease through the
+An [unsent choice](../../tests/contracts/selection/checkpoint/shutdown/retirement/unsent.rs)
+can travel without a new grant. Flush only the installed picker. A failed payload check
+needs the [separate closure proof](../../crates/ito-runtime/src/shutdown/closing/retirement.rs).
+Neither path can settle an outstanding call. Both entry points hold an exclusive file lease through the
 [transaction](../../adapters/ito-sqlite/src/checkpoint/retirement.rs).
 
 [Task::retire](../../crates/ito-domain/src/task/checkpoint/retirement.rs) keeps the
@@ -46,7 +49,8 @@ and exclusive custody of the whole file group. Details in
 - A checkpoint only suggests what to rehash. Only the new writer's own verification counts as possession.
 - Check the registered content on both restart paths. [Recheck planning](../../crates/ito-engine/src/checkpoint/recheck.rs)
   follows the [candidate rules for supplied metainfo and format changes](../rules/behaviour.md#restart).
-- Before the recheck is sealed, resume and reselection are refused. Removal always works.
+- A live writer under recheck cannot resume or change priorities before sealing. Removal still works.
+  A [choice before dispatch](selection.md) has no live picker yet.
 - A restart keeps task ID, files, control version and long-term intent, and starts selection versions from 1.
 - `restart` returns the last source even across several deaths. A generation that never sealed adds nothing.
 - An exit witness never invents a reply, a stop page, a binding or a rejection. A late reply stays isolated.

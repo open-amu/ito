@@ -31,7 +31,7 @@
 
 ## 正常关闭
 
-有下载任务的程序用 `ManagedShutdown`：
+使用受管配置的程序调用 `profile.close`，会话按[写者退役流程](crash-recovery.md)关闭。自行装配的宿主直接调用 `ManagedShutdown` 时，按以下顺序关停。
 
 1. 宿主先取消订阅，关闭播放。
 2. 停止接受新操作。

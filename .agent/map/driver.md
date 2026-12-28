@@ -27,6 +27,10 @@ calls `pump`. The host still pumps to observe progress, discovery and pending ac
 - One registration serves one execution and one session epoch. A closed epoch is never reused.
 - Registration grants nothing: no binding, no file, no address.
 - Only the owner touches the original pins. No lock is held across a native call.
+- A [flush ticket](../../drivers/ito-libtorrent/src/backend/transfer/tickets.rs) syncs the original
+  descriptors. The next access, a checkpoint and ordinary closure still need path verification.
+  With a verified base, a denied payload operation stays visible until [retirement](../../drivers/ito-libtorrent/src/backend/transfer/retirement.rs).
+  Only a motion that failed before native dispatch can report non-execution.
 - [Cancelling a staged copy](../../drivers/ito-libtorrent/src/disk/reselection.rs) restores unchanged routes without a second audit. [A busy stamp](../../drivers/ito-libtorrent/src/disk/tests/reselection/failures.rs) can clear. A [latched writeback failure](../../adapters/ito-fs/src/write_handle/tests/writeback.rs) still blocks every transfer and checkpoint.
 - Only blocks transferred by this writer count as covered. A sparse hole reads as zero and proves nothing.
 - The driver sees file identities and offsets, never paths.
@@ -35,4 +39,5 @@ calls `pump`. The host still pumps to observe progress, discovery and pending ac
 
 ## Tests
 
+- [Missing payloads and denied writes](../../tests/contracts/libtorrent/checkpoint/shutdown/deletion.rs), [managed removal and close](../../tests/contracts/libtorrent/profile/deletion.rs)
 - [libtorrent.rs](../../tests/contracts/libtorrent.rs) without peers, [libtorrent_peer.rs](../../tests/contracts/libtorrent_peer.rs) with loopback peers. Both run in `./tools/check.sh native`

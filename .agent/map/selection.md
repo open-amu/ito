@@ -24,13 +24,15 @@ the confirmation by a full priority readback from the live writer.
 - A choice counts only after the original writer read back every priority for that exact version.
 - A rejection withdraws the pending choice only. An unknown result is not a rejection.
 - Changing files on a running writer needs a confirmed pause first (`PauseRequired`).
-- Files chosen earlier stay reserved and protected until release.
+- Files chosen earlier stay reserved and protected until release. After release the historical
+  mapping is still checked even if the successor never acquired a binding.
 - A new mapping drops old block coverage. Retained bytes count again only after native verification.
 - Unselected neighbours of a boundary piece go into one sparse boundary file, never into a user file.
 - Limits: 8,192 layout slots, padding included. A magnet has no selection until its metadata is verified.
 
 ## Tests
 
+- [After release](../../tests/contracts/selection/checkpoint/shutdown/retirement/released.rs)
 - [selection.rs](../../tests/contracts/selection.rs) and `tests/contracts/selection/`
 - [Before dispatch](../../tests/contracts/files/preselection.rs), [kill before dispatch](../../tests/faults/managed/metainfo.rs)
 - [Paused selection after retirement](../../crates/ito-profile/src/coordinator/tests/reselection.rs),

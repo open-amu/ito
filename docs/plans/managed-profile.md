@@ -66,7 +66,7 @@
 
 十一项实现均已落地，入口是 [ito-profile](../../crates/ito-profile/src/lib.rs)。[示例](../../crates/ito-profile/examples/managed_profile.rs)随原生检查运行，验证范围见[验收记录](../../.agent/evidence/capabilities.md#managed-profile)。
 
-[受管宿主](../../tests/faults/profile.rs)覆盖创建、选集、检查点和控制等十种强行结束场景。[手动推进的宿主](../../tests/faults/profile/steps.rs)还在六个提交边界停住，包括选集已确认、首个检查点尚未写入时。两组都在强行结束进程后连续打开两次，核对回执、选集、文件占用和用户意图。
+[受管宿主](../../tests/faults/profile.rs)覆盖创建、选集、检查点和暂停后改选和控制等十一种强行结束场景。[手动推进的宿主](../../tests/faults/profile/steps.rs)还在六个提交边界停住，包括选集已确认、首个检查点尚未写入时。两组都在强行结束进程后连续打开两次，核对回执、选集、文件占用和用户意图。
 
 [隔离网络用例](../../tests/contracts/libtorrent_peer/wan/managed.rs)用新入口验证重新确认联网条件和续传。移除和关闭各自用四个同时等待的无应答公告验证。底层宿主仍保留独立的协议测试和[性能对照](../../.agent/evidence/host-cpu.md#managed-profile)。
 

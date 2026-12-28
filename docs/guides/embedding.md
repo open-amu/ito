@@ -28,7 +28,7 @@ cargo run --locked -p ito-profile --no-default-features --features native --exam
 
 1. 用 `Metainfo::extract` 分出[元信息和来源](../design/sources-and-credentials.md#元信息和内容标识)。如果 `has_required_piece_layers()` 返回假，请用户提供完整的种子文件。
 2. 用 `client.create(key, &info, &sources)` 提交。回执里的 `task` 是任务编号，`control_version` 是这次操作后的控制版本。拿到回执说明操作已存盘，实际执行进度要另查。
-3. 从 `client.layout(task)?.entries()` 里取可选文件标识，跳过填充。用新请求调用 `client.select(key, task, control_version, &files)` 提交完整选集。任务还在排队时就能选择。运行后要先确认已暂停再改选。
+3. 从 `client.layout(task)?.entries()` 里取可选文件标识，跳过填充。用新请求调用 `client.select(key, task, control_version, &files)` 提交完整选集。任务还在排队时就能选择。运行后要先确认已暂停再改选。暂停后重开配置或让出会话，仍可直接[替换继承的选集](../design/file-selection.md#改选)，无需先继续任务。
 4. 用 `client.task(task)` 读取最新状态。`pause`、`resume` 和 `remove` 都要传入新请求、任务编号和看到的控制版本。移除任务会等写者停止、读者关闭后放开文件，保留磁盘上的内容。
 
 同一任务正在交接、打开传输或处理另一次操作时，调用可能返回 `Busy`。保留原请求，稍后再试。遇到 `VersionConflict` 时重新读取任务，由用户决定是否提交新操作。

@@ -47,6 +47,8 @@ promise is kept is described in the [map](../map/overview.md), why it was chosen
 - Before the first dispatch, a verified metainfo layout can reserve the initial choice. It remains
   pending through restart and writer creation until the real writer reads back every priority.
 - Once physically paused, an unfrozen writer can accept the pending selection and verify its priorities.
+  A retired execution awaiting dispatch can replace its inherited choice once under the same
+  authorization checks. A new request cannot replace an explicit choice still awaiting readback.
   Selection never resumes a paused writer. Removal still takes precedence.
 - Nothing existing is overwritten. Removing a task keeps its files.
 - Files are released only after every writer stopped, every reader closed and the handles are gone. A timeout, a
@@ -68,6 +70,9 @@ promise is kept is described in the [map](../map/overview.md), why it was chosen
   and recheck all selected pieces. Retirement never releases files or grants a create.
   During a recheck, a managed profile can retire its own paused writer after flushing and verifying
   closure. Discard the partial scan. Never save it as a checkpoint or require a separate process exit.
+  Carry an unsent selection without sending it just to close. An outstanding grant still needs a result
+  or independent exit. A missing payload can prevent a seal. Retirement then needs the original driver
+  to attest its failed file check, join and handle closure. It grants no ordinary shutdown receipt.
 - A checkpoint suggests what to hash. Only pieces that the new session verified count as present. With the same
   driver format, every saved piece inside the selection is hashed again. With another format the saved bitmap is
   ignored and every piece of the selection is hashed.
@@ -99,6 +104,8 @@ promise is kept is described in the [map](../map/overview.md), why it was chosen
 - Every network capability is off by default. The effective set is the intersection of build, driver, source,
   host and user policy.
 - A private torrent uses only its own trackers.
+- Report `Tracker` when the current route has a definite failure and no slot's latest result is a success.
+  Policy exclusions, deferrals, local contention and stale work supply no tracker result.
 - Errors and logs carry no paths, addresses, tracker URLs or keys.
 
 ## Scenario numbers

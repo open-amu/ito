@@ -26,7 +26,9 @@ every entry. It has no threads and never waits for capacity.
   on its original driver. A busy or stale read cannot prove closure or authorize a replay.
 - A stop page continues immediately. An unfinished stop, busy resource or failed call backs off.
 - Only a shortage of session slots can displace idle sessions after selection completion
-  or confirmed pause. Recheck reader demand, intent and verification before retirement.
+  or confirmed pause. A [terminal negative scan](../../tests/faults/profile/legacy/recheck/capacity.rs)
+  can yield while paused. Its successor waits for changed intent or reopen. An advancing scan
+  keeps its session. Recheck reader demand, intent and verification before retirement.
   [Claimed requests](../../crates/ito-profile/src/coordinator/slots/signal.rs) count until join,
   even after reader deregistration. Recount after each scan and clear retry deadlines
   and [reports](../../crates/ito-profile/src/status/reports.rs) on release.
