@@ -1,6 +1,8 @@
 //! A completed task can wait for a reader without a live session. Losing
 //! its control version or releasing the claim must discard that demand.
 
+mod reader;
+
 use super::*;
 use crate::{coordinator::Signal, playback::Demand};
 use ito_domain::{

@@ -98,7 +98,7 @@ impl Coordinator {
                     shared.playback.idle(task_id)
                         && !shared
                             .demand
-                            .pending(task_id, control_version, Instant::now())
+                            .pending(task_id, control_version, shared.demand.now())
                 });
             if self
                 .pruned

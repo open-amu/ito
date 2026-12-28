@@ -15,7 +15,10 @@ impl SessionWorker<'_> {
             && self.shared.playback.idle(self.task_id)
             && self.signal.current(task)
             && self.idle(task)
-            && !self.shared.demand.reader_pending(task, Instant::now())
+            && !self
+                .shared
+                .demand
+                .reader_pending(task, self.shared.demand.now())
             && self.root.identity().is_ok()
     }
 

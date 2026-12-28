@@ -98,6 +98,9 @@ impl<'a> SessionWorker<'a> {
             {
                 return Ok(());
             }
+            shared
+                .demand
+                .serving(&task, self.hold, pending || self.inspection.is_some());
             let work = self.work(&task, binding, pending)?;
             // A failed worker cannot switch files. A new choice can leave
             // damaged payloads behind. Carry it unsent through retirement

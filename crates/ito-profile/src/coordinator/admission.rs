@@ -2,6 +2,8 @@
 //! delays only the affected task unless the whole profile has lost authority.
 
 mod inherited;
+#[cfg(test)]
+mod tests;
 
 use super::{
     Arc, Instant, Ordering, PAGE, Parked, ProfileError, Report, Shared, Slots, StoreFailure, Task,
@@ -38,6 +40,11 @@ pub(super) fn assign(
     if task.is_frozen() {
         return Ok(Some(Parked::Frozen));
     }
+    let complete = task.creation() == Creation::Ready
+        && task
+            .completion()
+            .is_some_and(ito_domain::Completion::wanted_complete);
+    let reader_only = complete && !snapshot.sharing_due;
     match task.creation() {
         Creation::Ready | Creation::Superseded | Creation::Rejected(..) => {
             if task.desired() == Desired::Removed {
@@ -52,13 +59,8 @@ pub(super) fn assign(
             }
             // Do not wake the output disk or load metainfo for dormant
             // tasks. A reader or an unfinished sharing goal needs a picker.
-            if task.creation() == Creation::Ready
-                && task
-                    .completion()
-                    .is_some_and(ito_domain::Completion::wanted_complete)
-                && (task.desired() == Desired::Paused
-                    || (!snapshot.sharing_due
-                        && !shared.demand.reader_pending(task, Instant::now())))
+            if (complete && task.desired() == Desired::Paused)
+                || (reader_only && !shared.demand.reader_pending(task, shared.demand.now()))
             {
                 shared.parking.set(task, Report::Idle);
                 return Ok(None);
@@ -112,8 +114,28 @@ pub(super) fn assign(
     if slots.full() {
         return Ok(Some(Parked::Capacity));
     }
-    slots.spawn(shared, task_id)?;
+    start(slots, shared, task, reader_only)?;
     Ok(None)
+}
+
+fn start(
+    slots: &mut Slots,
+    shared: &Arc<Shared>,
+    task: &Task,
+    reader_only: bool,
+) -> Result<(), ProfileError> {
+    let task_id = task.execution().task;
+    // Looking up metainfo or probing the inherited files can outlast
+    // the slot wait. Claim that request before starting a costly scan.
+    if !shared.demand.admitted(task) && reader_only {
+        shared.parking.set(task, Report::Idle);
+        return Ok(());
+    }
+    if let Err(error) = slots.spawn(shared, task_id) {
+        shared.demand.session_ended(task_id);
+        return Err(error);
+    }
+    Ok(())
 }
 
 fn release(slots: &mut Slots, shared: &Shared, task: &Task) -> Result<(), ProfileError> {

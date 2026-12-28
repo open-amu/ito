@@ -5,6 +5,7 @@
 mod handoff;
 #[cfg(unix)]
 mod readback;
+mod request;
 mod subscription;
 
 use super::*;

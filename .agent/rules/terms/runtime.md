@@ -21,7 +21,7 @@ See [naming.md](../naming.md) for the rules. "Not" lists what must not be confus
 | 会话限制 | `Hold`, `Local` | What the session must resolve before more work, with a space failure scoped to one control version | Independent of the driver's transfer observation |
 | 任务等待安排 | `Parking`, `Parked` | Admission outcome for the current intent or the original worker lost until shutdown | A host-facing reason never drives admission |
 | 联网观察、公告结果汇总 | `RouteFact`, `AnnounceResult` | Current grant conditions and the authenticated results for one route | No permission to send |
-| 播放请求记录 | `Demand` | One time-limited request per task and intent until a reader opens | Not an open reader |
+| 播放请求记录、播放请求等待阶段 | `Demand`, `ReaderWait` | One request per intent, queued for a slot, held through checking, then briefly ready until a reader opens | Not an open reader |
 | 配置线程、会话线程、公告线程 | `Coordinator`, `SessionWorker`, `Announcers` | One admission owner, one pump per live session, and up to four tracker calls per profile | A worker cannot confer writer authority |
 | 会话登记方式 | `RegistrationPath` | Use the current task to choose driver registration, independent exit settlement or neither | This check reserves no epoch and grants no write |
 | 配置启动方式 | `Startup` | Create a new profile, open an existing one or restore a backup | Opening never creates a missing database |

@@ -47,6 +47,9 @@ which re-enters the managed disk and rehashes the whole piece before delivery.
 - A queued or live reader prevents a completed session from yielding its slot.
   [Reader demand](../../crates/ito-profile/src/playback/demand.rs) can reschedule a task after it
   yields or after a [restart](../../crates/ito-profile/src/playback/tests/completion.rs).
+  Admission ends the 30-second queue wait. Only a resumed writer starts the
+  [fresh opening deadline](../../crates/ito-profile/src/playback/tests/completion/request.rs).
+  [Unusable writers](../../crates/ito-profile/src/coordinator/parking/tests/reader.rs) must still yield.
   The recorded completion never authorizes delivery or bypasses selection readback and recheck.
 
 Limits: 8 MiB and 1,024 pieces per window, 4 MiB per piece, 64 MiB of delivery buffers per

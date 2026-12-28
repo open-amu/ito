@@ -92,7 +92,7 @@ fn verify_read(db: &Database, app: &ProfileClient, barrier: &Barrier, expected: 
             return None;
         }
         match app.open_reader(task, file(2)) {
-            Err(ProfileError::Storage(StoreFailure::Busy | StoreFailure::StalePlan)) => None,
+            Err(ProfileError::Storage(StoreFailure::Busy)) => None,
             result => Some(result.expect("reader after fresh verification")),
         }
     });
