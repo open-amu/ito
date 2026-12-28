@@ -26,6 +26,9 @@ the confirmation by a full priority readback from the live writer.
 - The [first confirmation](../../crates/ito-domain/src/task/checkpoint.rs) on a successor
   requires a [recheck](../decisions/full-recheck-after-restart.md) at any version.
 - A choice counts only after the original writer read back every priority for that exact version.
+- Before the grant, [check the registered root](../../crates/ito-runtime/src/control/selection.rs)
+  before pinning and again before rejecting denied pins. An [unavailable root](../../tests/contracts/selection/rejection/pinning.rs)
+  leaves the requested choice intact. A different verified root still fails authorization.
 - Before reset or priority assignment, [prepare the exchange](../../drivers/ito-libtorrent/src/backend/transfer/selection/exchange.rs).
   The [file adapter](../../adapters/ito-fs/src/write_handle/managed.rs) retains the old
   group until acceptance. The [disk](../../drivers/ito-libtorrent/src/disk/reselection/exchange.rs)
@@ -36,7 +39,7 @@ the confirmation by a full priority readback from the live writer.
   requires an unchanged picker and closure of the unused group. Transfer stays
   fenced until readback. A [stop](control.md) may supersede that action.
 - During a paused change, an [unavailable read](../../drivers/ito-libtorrent/src/disk/reselection/staged.rs)
-  waits if the pin audit also reports unavailability. Keep the
+  waits if the pin audit is busy or the lease cannot be verified. Keep the
   [read position](../../drivers/ito-libtorrent/src/backend/transfer/selection/verification.rs)
   on either side of reset. Never repeat a failed boundary write or a native submission.
 - A [busy read after reset](../../drivers/ito-libtorrent/src/disk/tests/reselection/failures.rs)
@@ -47,7 +50,8 @@ the confirmation by a full priority readback from the live writer.
   must pass a new audit on every attempt before native verification.
 - After submission the [ticket policy](../../drivers/ito-libtorrent/src/backend/transfer/tickets/policy.rs)
   has a separate allowance shared by all native reads and writes for the
-  choice. Root loss can also hold a flush. Keep the original request and
+  choice. A busy audit or a displaced root or lock spends neither allowance
+  and can also hold a flush. Keep the original request and
   wait for native verification before inspecting the choice. See
   [changed paths](../decisions/retire-changed-paths.md).
 - Before reset, a failed copy can still preserve the old picker. After reset,

@@ -34,7 +34,9 @@ travels with the replacement. Serialize selection and removal with closure.
   installation. A pending choice still requires the original driver's proof.
 - In live retirement, an unavailable root lookup or drain lease returns Busy at
   that operation. A second path lookup can race the return of the directory.
-  Preserve independent driver, sync and transaction failures.
+  [Root verification](../../crates/ito-runtime/src/files.rs) distinguishes an
+  inaccessible registration from a verified wrong token. Preserve independent
+  driver, sync and transaction failures.
 
 Hold the exclusive group lease through the [transaction](../../adapters/ito-sqlite/src/checkpoint/retirement.rs).
 If no selection was ever confirmed on this writer, reject any checkpoint for it.

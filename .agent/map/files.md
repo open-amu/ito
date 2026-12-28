@@ -39,6 +39,8 @@ checks the original identity on both audit and writeback reopens.
 - A failed write returns `OutcomeUnknown`. Bytes may have changed, so coverage is dropped and pieces are verified again.
 - The [group lease](../../adapters/ito-fs/src/guard.rs) lives outside the task folder.
   Release requires exclusive custody and proof that every writer has stopped, even if the folder is gone.
+  During acquisition a failed registered root check means the lease is unavailable.
+  Check the manifest token first and the original lock record and identity separately.
 - Read leases last 30 seconds from opening. Expiry stops reads but does not close the descriptor.
 - `request_writeback` only starts writing. It makes no durability promise.
 - A Windows worker failure makes the whole writer uncertain until retirement. Drain before owner flushes, join before retiring any selection and retain the original pins until then.
@@ -62,8 +64,10 @@ results. [ChangedPaths](../decisions/retire-changed-paths.md) requires a separat
 of the root and lease after a denied path audit. A sync, join or lease failure rules out all three.
 
 [GroupClosure](../../crates/ito-ports/src/files/managed.rs) keeps the original pins for
-another audit only if sync and writeback shutdown succeeded before the audit became
-unavailable. The [retiring owner](../../drivers/ito-libtorrent/src/backend/transfer/retirement.rs)
+another audit only after sync and writeback shutdown succeed. A [busy audit,
+different root or replaced lease](../../adapters/ito-fs/tests/pending_audits.rs) can
+delay both installed and unused groups. `is_lease_pending` can only defer work.
+The [retiring owner](../../drivers/ito-libtorrent/src/backend/transfer/retirement.rs)
 retries that same group with [backoff](../../drivers/ito-libtorrent/src/backend/transfer/retirement/tests.rs)
 independent of gateway cleanup. Its consuming close reports the failure if the root stays away.
 [Lock checks](../../tests/contracts/libtorrent/checkpoint/shutdown/flush.rs) cover a late outage.

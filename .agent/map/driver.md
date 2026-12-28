@@ -34,7 +34,9 @@ calls `pump`. The host still pumps to observe progress, discovery and pending ac
 - A [flush ticket](../../drivers/ito-libtorrent/src/backend/transfer/tickets/request.rs) syncs the original
   descriptors even after [folder loss](files.md#missing-task-folder). This grants no further
   I/O or checkpoint. An issued pause can wait for [its original flush](native-bridge.md)
-  on Unavailable. Only native readback confirms it. A denied payload write stays visible
+  while the lease is busy or cannot be verified. Only native readback confirms it.
+  [Pause tests](../../drivers/ito-libtorrent/src/backend/transfer/selection/tests/pause.rs)
+  check both the wait and the eventual reply. A denied payload write stays visible
   across polls if that sync succeeds. A failed non-upload ticket retains Unavailable
   even before selection. [Interrupted transfer](../../drivers/ito-libtorrent/src/backend/transfer/observation.rs)
   checks the latched failure and the original pins without repeating a write.

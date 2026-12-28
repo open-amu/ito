@@ -8,6 +8,22 @@ lease and invalidates every transfer audit. A denied final path audit requires a
 fresh check of the original root and group lock before reporting `ChangedPaths`.
 No sync, join, lease or other I/O error qualifies.
 
+**When the root path names another directory.** The original registration
+still owns the group. During a [live operation](../map/profile.md), wait
+if the registered directory cannot verify. A separately registered
+directory with a different token still fails the comparison. Before
+rejecting a choice for denied pins, check the original root again.
+Otherwise changing the root during pinning could reject an intact choice.
+The original directory must also verify when acquiring the final drain.
+
+**When an audit cannot open a file.** A busy lease lookup can follow a
+successful sync if the process has exhausted its file descriptors.
+Keep the original group for a later audit. Reopening the lease can also
+reveal a different root or lock. [Check the lease separately](../map/files.md)
+before counting a denied read or write against the member allowance.
+This observation can delay the next attempt. It provides no authority.
+An uncertain write, failed sync or failed writeback join remains final.
+
 **When the root is unavailable.** Keep the registration. A pause already
 sent can wait for its [original flush](../map/native-bridge.md). The same
 request has no data and only a successful sync can acknowledge it.
@@ -53,12 +69,12 @@ only after the owner joins. Cancellation supplies no proof.
 between a retained read and a native read, write or flush. Answering
 with a failure ends the disk worker before it can inspect the choice.
 During paused verification, keep [one request](../map/native-bridge.md)
-pending on the installed pins across owner turns. Wait out an unavailable
-root without spending the separate seven retries shared by denied native
+pending on the installed pins across owner turns. Wait out a busy audit
+or unverified lease without spending the separate seven retries shared by denied native
 reads and writes. For an unavailable read, audit the group as for the
 retained read. If the root has returned, the group audit can still
 report a denied member. Allow one fresh read after either a successful
-or a denied audit. A denial on the read itself spends the path allowance.
+or a denied member audit. A denied member read spends the path allowance.
 A failed write syscall or sync has an unknown result and cannot wait this way.
 
 If the path denial persists, keep the failure visible and the selection

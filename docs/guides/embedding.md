@@ -22,6 +22,12 @@ cargo run --locked -p ito-profile --no-default-features --features native --exam
 4. 每次启动都要用 `profile.configure_network(settings, conditions)` 确认本次的[联网条件](../design/networking.md)。确认之前只做本地工作。网络发生变化时重新确认，离线可传 `NetworkSettings::CLOSED`。
 5. 应用核实用户身份后调用 `profile.client(principal)`。多个线程要共用同一份授权时复制客户端。对同一用户再次调用 `client` 会使旧授权失效，`profile.revoke(principal)` 可撤销授权。
 
+### 预留文件描述符
+
+写者会为每个选中的文件保持一个打开的句柄。在 macOS 和 Linux 上，每个句柄占用一个文件描述符。暂停后改选时，新旧两组文件会同时打开一段时间。估算峰值时要合计所有会话，还要给数据库、网络连接、工作线程、临时核对文件和宿主自己的操作留出余量。
+
+macOS 桌面应用应在启动时检查本进程的文件描述符软上限（`RLIMIT_NOFILE`）。如果不够，在硬上限允许的范围内调高软上限，或减少同时打开的文件。描述符用尽时，新的选集可能暂时打不开，已经发出的暂停或移除也可能要等到有空闲描述符才能完成。
+
 ## 提交操作
 
 每次创建、选择、暂停、继续或移除前都调用一次 `client.request()`。把 `key.to_bytes()` 返回的 24 字节和用户、操作、完整输入一起存好，再提交。首次提交的期限是 24 小时。

@@ -40,6 +40,8 @@ and scheduler to every runtime entry. No runtime entry depends on this crate.
    If [pause or removal](../../crates/ito-profile/src/coordinator/tests/selection.rs)
    wins before the selection grant, reread on a changed revision only.
    An invalid plan at the same revision still fails.
+   A replacement directory before the grant leaves the original session
+   waiting on [files](selection.md) without advancing the revision.
    A definite file refusal leaves the session available for another choice or removal.
    While periodic capture is deferred, a running writer blocked on files
    can [check them again](driver.md) without moving the checkpoint deadline.
@@ -55,7 +57,8 @@ and scheduler to every runtime entry. No runtime entry depends on this crate.
    [Retirement](../../crates/ito-profile/src/session/retirement.rs) can then proceed
    without waiting for slot pressure. A close deadline cannot replace the writer.
    After a confirmed removal stop, a [delayed drain](../../crates/ito-profile/src/coordinator/tests/root/removal.rs)
-   can retry release alone. An outstanding grant still needs inspection
+   can retry release alone even if another directory occupies the root path.
+   An outstanding grant still needs inspection
    and bars live [retirement](checkpoint-and-restart.md#retire-one-writer).
    A paused successor can [change its choice repeatedly](selection.md) until dispatch.
    A [network review](../../crates/ito-profile/src/session/network.rs) requires fresh host
