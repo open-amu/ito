@@ -50,9 +50,12 @@ impl ProfileClient {
     }
 
     /// Commit the complete set under the observed control version.
-    /// Replay the same IDs and version after a timeout. A running writer
-    /// must pause before a change. After retirement the first choice
-    /// before dispatch can replace the inherited files without a writer.
+    /// Replay the same IDs and version after a timeout. Pause a working
+    /// writer before a change. If a denied write stopped its disk worker,
+    /// a choice of surviving files can pass to the next writer without
+    /// waiting for pause confirmation. A requested pause still holds.
+    /// After retirement the first choice before dispatch can replace
+    /// the inherited files without a writer.
     /// While paused, an unsent choice may be replaced up to the first dispatch.
     pub fn select(
         &self,

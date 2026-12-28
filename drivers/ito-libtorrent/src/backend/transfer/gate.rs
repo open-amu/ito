@@ -48,9 +48,11 @@ impl<W: ManagedWrite> Libtorrent<W> {
     }
 
     /// Check the original files after a path failure on a running task.
-    /// Supply the latest projection as for [Self::start_transfer]. Once the
-    /// paths match, flush and audit them again on the owner. A transient
-    /// failure can retry on this writer. No transfer or checkpoint is issued.
+    /// Match the observed binding and choice against the installed group.
+    /// Once the paths match, flush and audit them again on the owner.
+    /// Retry transient failures on this writer. This issues no transfer
+    /// or checkpoint. Intent can change during the check. Read it again
+    /// before [Self::start_transfer].
     pub fn check_transfer_files(&self, task: &Task) -> Result<()> {
         self.with_transfer(task, |live, _| {
             live.disk.check_pins().map_err(DriverError::Storage)?;

@@ -47,6 +47,8 @@ the confirmation by a full priority readback from the live writer.
   original priority readback. Stop can still supersede the pending choice.
 - A rejection withdraws the pending choice only. An unknown result is not a rejection.
 - Changing files on a running writer needs a confirmed pause first (`PauseRequired`).
+  After a failed disk ticket the [profile](profile.md) can carry a new unsent
+  choice to a different execution without changing the interrupted picker.
 - Files chosen earlier stay reserved and protected until release. After release the historical
   mapping is still checked even if the successor never acquired a binding.
 - A new mapping drops old block coverage. Retained bytes count again only after native verification.
