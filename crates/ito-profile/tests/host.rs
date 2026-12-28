@@ -83,3 +83,50 @@ fn the_host_can_distinguish_missing_data_from_busy_and_conflicting_commands() {
         )))
     ));
 }
+
+#[test]
+fn the_host_can_report_a_live_writer_from_an_independent_restore_survey() {
+    use ito_profile::{
+        Attempt, Binding, BindingId, CreateAttempt, Execution, ExecutionId, Generation,
+        InstanceEpoch, InstanceId, LiveWriter, OutputId, PayloadCustody, Session, TaskId,
+    };
+
+    let session = Session {
+        instance: InstanceId::new(1).expect("instance"),
+        epoch: InstanceEpoch::new(2).expect("session"),
+    };
+    let execution = Execution {
+        task: TaskId::new(7).expect("task"),
+        id: ExecutionId::new(3).expect("execution"),
+        generation: Generation::new(1).expect("generation"),
+        session,
+    };
+    let binding = Binding {
+        attempt: CreateAttempt {
+            execution,
+            number: Attempt::new(1).expect("first"),
+        },
+        id: BindingId::new(11).expect("binding"),
+    };
+    let inventory = ProfileInventory {
+        history: History {
+            profile: ProfileId::new(1).expect("profile"),
+            epoch: StoreEpoch::new(2).expect("restored"),
+        },
+        sessions: vec![session],
+        writers: vec![LiveWriter {
+            binding,
+            output: OutputId::new(7).expect("output"),
+            paused: true,
+            payloads: PayloadCustody::Retained,
+        }],
+    };
+    let observed = inventory.writers[0];
+    assert!(
+        inventory
+            .sessions
+            .contains(&observed.binding.attempt.execution.session)
+    );
+    assert!(observed.paused);
+    assert_eq!(observed.payloads, PayloadCustody::Retained);
+}

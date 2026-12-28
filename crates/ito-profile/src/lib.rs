@@ -24,9 +24,10 @@ pub use client::{ProfileClient, ProfileRequest};
 pub use error::ProfileError;
 pub use ito_credentials::{KeySlot, KeyStore, KeyVersion, SecretKey};
 pub use ito_domain::{
-    Completion, ControlVersion, Desired, DomainError, FileId, FileManifest, LayoutEntry,
-    NetworkCapabilities, NetworkCapability, NetworkConditions, NetworkLimits, NetworkSettings,
-    RequestId, Task, TaskId,
+    Attempt, Binding, BindingId, Completion, ControlVersion, CreateAttempt, Desired, DomainError,
+    Execution, ExecutionId, FileId, FileManifest, Generation, InstanceEpoch, InstanceId,
+    LayoutEntry, NetworkCapabilities, NetworkCapability, NetworkConditions, NetworkLimits,
+    NetworkSettings, OutputId, RequestId, Session, Task, TaskId,
 };
 pub use ito_engine::PlanError;
 pub use ito_fs::create_private_directory;
