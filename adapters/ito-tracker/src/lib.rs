@@ -18,6 +18,7 @@ use std::{
     time::Duration,
 };
 
+use ito_domain::SourcePrivacy;
 use ito_ports::network::{
     Announce, MAX_TRACKER_PEERS, PeerFamilies, ProxyEndpoint, TrackerError, TrackerProtocol,
     TrackerReply,
@@ -138,9 +139,10 @@ impl Client {
             .resolve(self.resolver.as_deref())
             .map_err(|error| match error {
                 TrackerError::Forbidden => site_error(request, error),
-                _ => route_error(request, error),
+                _ => route_error(request.privacy, error),
             })?;
         deadline.remaining()?;
+        let address = address.ok_or(TrackerError::Unavailable)?;
         let reply = match request.protocol {
             TrackerProtocol::Http | TrackerProtocol::Https => {
                 http::announce(&origin, address, request, &deadline, tls)
@@ -152,8 +154,8 @@ impl Client {
 }
 
 // DNS cache and proxy setup failures precede contact with the site.
-fn route_error(request: &Announce, error: TrackerError) -> TrackerError {
-    if request.privacy == ito_domain::SourcePrivacy::Private && error != TrackerError::Cancelled {
+fn route_error(privacy: SourcePrivacy, error: TrackerError) -> TrackerError {
+    if privacy == SourcePrivacy::Private && error != TrackerError::Cancelled {
         return TrackerError::RouteUnavailable;
     }
     error
@@ -162,7 +164,7 @@ fn route_error(request: &Announce, error: TrackerError) -> TrackerError {
 // Only an unusable authenticated endpoint or its reply counts here.
 // Local admission, grant, trust setup and proxy checks keep their errors.
 fn site_error(request: &Announce, error: TrackerError) -> TrackerError {
-    if request.privacy == ito_domain::SourcePrivacy::Private
+    if request.privacy == SourcePrivacy::Private
         && matches!(
             error,
             TrackerError::Forbidden | TrackerError::Limit | TrackerError::Invalid

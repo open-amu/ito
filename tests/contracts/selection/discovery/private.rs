@@ -190,3 +190,64 @@ fn an_older_route_timeout_cannot_confirm_a_failure_on_the_new_grant() {
     );
     assert_eq!(t.driver.failed_site.take(), Some(site(&t, 1).slot));
 }
+
+#[cfg(not(target_os = "android"))]
+#[test]
+fn only_a_complete_empty_answer_reports_the_active_private_site_to_the_writer() {
+    use ito_tracker::{Client, MAX_DNS_ANSWERS, Resolver};
+    use std::{net::Ipv4Addr, sync::Arc};
+
+    struct Cache(Result<usize, TrackerError>);
+    impl Resolver for Cache {
+        fn lookup(
+            &self,
+            host: &str,
+            _: &mut [Ipv4Addr; MAX_DNS_ANSWERS],
+        ) -> Result<usize, TrackerError> {
+            assert_eq!(host, "first.invalid");
+            self.0
+        }
+    }
+
+    let t = Trial::new();
+    let policy = setup_with(
+        &t,
+        SourcePrivacy::Private,
+        [OutboundTcp, HttpsTracker].into(),
+    );
+    let worker = t.host.network().with_drivers(&t.driver);
+    let first = site(&t, 1);
+    for (time, answer) in [
+        (0, Err(TrackerError::Unavailable)),
+        (7200, Err(TrackerError::Unavailable)),
+        (14400, Ok(0)),
+    ] {
+        let client = Client::new(Duration::from_secs(5))
+            .expect("bounded")
+            .with_platform_tls()
+            .expect("TLS")
+            .with_resolver(Arc::new(Cache(answer)));
+        let attempt = ClientFn(|req: &Announce, current: &dyn Fn() -> bool| {
+            client.announce("https://first.invalid/announce", req, current)
+        });
+        let result = worker.announce(&policy, first, &attempt, &Clock(time), false);
+        assert_eq!(t.driver.private_tracker.get(), Some(first.slot));
+        assert_eq!(t.driver.peers.get(), 0);
+        if answer.is_ok() {
+            assert_eq!(result, Err(WorkerError::Tracker(TrackerError::Unavailable)));
+            assert_eq!(t.driver.failed_site.get(), Some(first.slot));
+        } else {
+            assert_eq!(
+                result,
+                Err(WorkerError::Tracker(TrackerError::RouteUnavailable))
+            );
+            assert_eq!(t.driver.failed_site.get(), None);
+            let denied = Site(|_| panic!("a cache miss cannot authorize a switch"));
+            assert_eq!(
+                worker.announce(&policy, site(&t, 2), &denied, &Clock(time + 1), false),
+                Err(WorkerError::Tracker(TrackerError::Forbidden))
+            );
+        }
+    }
+    assert_eq!(t.host.scheduler.usage(), Ok(Default::default()));
+}

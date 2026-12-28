@@ -136,7 +136,10 @@ fn platform_tls_is_explicit_and_never_falls_back_to_plaintext() {
         assert!(!client.tls.expect("enabled").enable_early_data);
     }
     let ip = Endpoint::parse("https://8.8.8.8", Https).expect("url");
-    assert_eq!(ip.resolve(None).expect("literal").port(), 443);
+    assert_eq!(
+        ip.resolve(None).expect("literal").expect("address").port(),
+        443
+    );
     for bad in [
         "http://8.8.8.8",
         "https://8.8.8.8:80",

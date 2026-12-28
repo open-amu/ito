@@ -37,7 +37,10 @@ request, the outbound tracker client, and peers found by DHT, PEX or local disco
   A blocked private endpoint stays blocked even when another slot works.
 - The native session never receives a tracker URL. It gets numeric candidates only.
 - A lost key is never regenerated. Replay and encryption keys are separate slots, inserts never overwrite.
-- One DNS answer set is checked as a whole. One bad address refuses it. Then one address is pinned.
+- [Resolve](../../adapters/ito-tracker/src/endpoint.rs) checks the complete answer set before pinning
+  one address. Keep [an empty set distinct from a cache miss](../../tests/contracts/selection/discovery/private.rs).
+  [SOCKS5](../../adapters/ito-tracker/src/http/proxy.rs) separates destination failures from local
+  proxy failures under the [switching decision](../decisions/private-tracker-switch.md).
 - No redirects, cookies, connection reuse, system proxy or decompression. One deadline covers every step.
 - With a proxy, no path falls back to a direct connection. Select the verifier after checking the final proxy
   binding. Only Windows proxy HTTPS uses the cache-only verifier. Do not retry an incomplete chain online.

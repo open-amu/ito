@@ -11,6 +11,12 @@ session, a redirect or an oversized reply can make this particular site unusable
 keeps every check and never follows a redirect. A local refusal, busy worker, locked key,
 cancellation or stale grant cannot establish site failure.
 
+**Destination failures.** The trusted cache can confirm an empty complete IPv4 set.
+That answer makes the site unusable. A miss supplies no such evidence. For SOCKS5,
+only a complete IPv4 CONNECT reply with host unreachable or connection refused
+attributes the failure to the destination. A network outage, policy refusal or
+partial response keeps the original site.
+
 **Ambiguous failures.** A missing trust verifier, unavailable DNS cache, failed proxy
 setup or known local network outage leaves the site pinned. This includes socket
 creation and readiness polling. A connection refusal from the remote site is distinct. An isolated timeout may

@@ -130,7 +130,10 @@ fn a_single_non_global_answer_blocks_the_whole_origin_before_any_socket_is_opene
         assert_eq!(literal.resolve(None), Err(TrackerError::Forbidden));
     }
     let complete = Answers(vec![global; MAX_DNS_ANSWERS]);
-    let selected = origin.resolve(Some(&complete)).expect("complete answer");
+    let selected = origin
+        .resolve(Some(&complete))
+        .expect("complete answer")
+        .expect("address");
     assert_eq!(selected, SocketAddrV4::new(global, 80));
     assert_eq!(verify_peer(selected, selected.into()), Ok(()));
     for actual in [
@@ -144,12 +147,9 @@ fn a_single_non_global_answer_blocks_the_whole_origin_before_any_socket_is_opene
             Err(TrackerError::Forbidden)
         );
     }
-    for (ips, error) in [
-        (vec![], TrackerError::Unavailable),
-        (vec![global; MAX_DNS_ANSWERS + 1], TrackerError::Limit),
-    ] {
-        assert_eq!(origin.resolve(Some(&Answers(ips))), Err(error));
-    }
+    assert_eq!(origin.resolve(Some(&Answers(vec![]))), Ok(None));
+    let oversized = Answers(vec![global; MAX_DNS_ANSWERS + 1]);
+    assert_eq!(origin.resolve(Some(&oversized)), Err(TrackerError::Limit));
 }
 
 #[test]
@@ -183,7 +183,14 @@ fn origin_and_protocol_checks_cannot_be_skipped_by_decrypted_input() {
         assert!(Endpoint::parse(endpoint, protocol).is_err());
     }
     let valid = Endpoint::parse("UDP://8.8.8.8:1024/announce", Udp).expect("port boundary");
-    assert_eq!(valid.resolve(None).expect("numeric").port(), 1024);
+    assert_eq!(
+        valid
+            .resolve(None)
+            .expect("numeric")
+            .expect("address")
+            .port(),
+        1024
+    );
 }
 
 #[test]
@@ -278,16 +285,36 @@ fn an_ipv6_hint_cannot_widen_an_ipv4_only_proxy_or_udp_tracker() {
 
 #[cfg(not(target_os = "android"))]
 #[test]
-fn a_missing_private_dns_answer_is_not_evidence_against_the_site() {
-    let mut request = sample(TrackerProtocol::Https);
-    request.privacy = ito_domain::SourcePrivacy::Private;
+fn only_a_complete_empty_dns_answer_counts_as_a_private_site_failure() {
+    use TrackerError::{RouteUnavailable, Unavailable};
+    use ito_domain::SourcePrivacy::{Private, Public};
+
+    struct Miss;
+
+    impl Resolver for Miss {
+        fn lookup(&self, _: &str, _: &mut [Ipv4Addr; MAX_DNS_ANSWERS]) -> Result<usize> {
+            Err(Unavailable)
+        }
+    }
+
+    let check = |client: &Client, private, public| {
+        for (privacy, error) in [(Private, private), (Public, public)] {
+            let mut request = sample(TrackerProtocol::Https);
+            request.privacy = privacy;
+            let result = client.announce("https://tracker.invalid/", &request, &|| true);
+            assert_eq!(result.err(), Some(error), "{privacy:?}");
+            assert_eq!(client.active.load(Ordering::Relaxed), 0);
+        }
+    };
     let client = Client::new(MAX_TIMEOUT)
         .expect("client")
         .with_platform_tls()
-        .expect("TLS")
-        .with_resolver(Arc::new(Answers(Vec::new())));
-    let result = client.announce("https://tracker.invalid/", &request, &|| true);
-    assert_eq!(result.err(), Some(TrackerError::RouteUnavailable));
+        .expect("TLS");
+    check(&client, RouteUnavailable, Unavailable);
+    let client = client.with_resolver(Arc::new(Miss));
+    check(&client, RouteUnavailable, Unavailable);
+    let client = client.with_resolver(Arc::new(Answers(Vec::new())));
+    check(&client, Unavailable, Unavailable);
 }
 
 #[cfg(not(target_os = "android"))]
