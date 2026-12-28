@@ -3,6 +3,8 @@
 2026-12-28. Follow-up to the [native ticket checks](managed-profile-recheck-tickets.md)
 for T05, T09 and T11. The final implementation is `05f21f8`. The
 [decision](../decisions/retire-changed-paths.md) explains when an audit can wait.
+For admission and ordinary download requests, see the
+[startup and download checks](managed-profile-downloads.md).
 
 ## Real files and original sessions
 
