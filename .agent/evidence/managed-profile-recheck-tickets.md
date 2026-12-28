@@ -141,3 +141,5 @@ Each native run passed 18 CTest cases, the offline example and the
 linkage checks. All previous native cases ran along with the four
 new regressions. MSVC cross-target Clippy covered eight packages
 without running the Windows tests.
+
+For the next checks see [output space, route renewal and host observations](managed-profile-space-and-routes.md).
