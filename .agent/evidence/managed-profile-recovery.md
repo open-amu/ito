@@ -1,8 +1,8 @@
 # Managed recovery, concurrent playback and private trackers
 
-2026-12-27. The first runs below cover `71b86ec` through `1c5dca0`. See the
-[fourth review](#fourth-review) for `56419dc` through `1026ad5`, and the
-[earlier managed profile runs](managed-profile.md) for the initial work.
+2026-12-27. After the [initial work](managed-profile.md), these runs cover
+`71b86ec` through `1c5dca0` and the [fourth review](#fourth-review) up to `1026ad5`.
+See the [fifth review](managed-profile-retirement.md) for later retirement and tracker changes.
 
 ## Recovery on macOS arm64
 
