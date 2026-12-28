@@ -70,6 +70,7 @@ pub(super) enum Fault {
     ForeignRoot(Ticket),
     WriteThenRead,
     ShortRead,
+    DisplacedDuringRetry,
     RestoredDuringAudit,
     DeniedDuringAudit,
     LeaseDuringSync(Ticket, StoreFailure),
@@ -83,9 +84,10 @@ impl Fault {
             Self::Ticket(ticket, _)
             | Self::ForeignRoot(ticket)
             | Self::LeaseDuringSync(ticket, _) => ticket,
-            Self::ShortRead | Self::RestoredDuringAudit | Self::DeniedDuringAudit => {
-                Ticket::Read(0)
-            }
+            Self::ShortRead
+            | Self::DisplacedDuringRetry
+            | Self::RestoredDuringAudit
+            | Self::DeniedDuringAudit => Ticket::Read(0),
             Self::WriteThenRead if denials > 0 => Ticket::Read(0),
             Self::WriteThenRead | Self::Sync | Self::Close => Ticket::Write,
         }
@@ -94,9 +96,10 @@ impl Fault {
     pub(super) fn cause(self) -> StoreFailure {
         match self {
             Self::Ticket(_, cause) => cause,
-            Self::ShortRead | Self::RestoredDuringAudit | Self::DeniedDuringAudit => {
-                StoreFailure::Unavailable
-            }
+            Self::ShortRead
+            | Self::DisplacedDuringRetry
+            | Self::RestoredDuringAudit
+            | Self::DeniedDuringAudit => StoreFailure::Unavailable,
             Self::ForeignRoot(_)
             | Self::WriteThenRead
             | Self::LeaseDuringSync(..)
@@ -190,6 +193,10 @@ impl ManagedWrite for Writer {
                 Ok(())
             }
             Fault::DeniedDuringAudit => Err(StoreFailure::Unauthorized),
+            Fault::DisplacedDuringRetry if self.gate.denials() == 1 => Ok(()),
+            Fault::DisplacedDuringRetry if !self.gate.open.load(Ordering::Acquire) => {
+                Err(StoreFailure::Unauthorized)
+            }
             Fault::ForeignRoot(_) if self.is_lease_pending() => Err(StoreFailure::Unauthorized),
             Fault::LeaseDuringSync(_, cause) if !self.gate.open.load(Ordering::Acquire) => {
                 Err(cause)
@@ -198,6 +205,7 @@ impl ManagedWrite for Writer {
             | Fault::ForeignRoot(_)
             | Fault::LeaseDuringSync(..)
             | Fault::ShortRead
+            | Fault::DisplacedDuringRetry
             | Fault::WriteThenRead
             | Fault::Sync
             | Fault::Close => Ok(()),
@@ -226,6 +234,10 @@ impl ManagedWrite for Writer {
             self.check(Ticket::Read(offset))
                 .inspect_err(|_| bytes.fill(0))?;
             self.read += bytes.len();
+        } else if self.installs == 1 {
+            // Before the initial picker's first write only restart can
+            // read candidate bytes. Later installations stage their own.
+            self.check(Ticket::Read(offset))?;
         }
         bytes.copy_from_slice(&self.piece[offset as usize..][..bytes.len()]);
         Ok(())

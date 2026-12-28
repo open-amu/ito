@@ -3,6 +3,7 @@
 
 mod ordinary;
 mod pause;
+mod restart;
 mod retry;
 mod writer;
 
