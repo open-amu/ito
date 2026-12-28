@@ -32,7 +32,8 @@ pub struct Observation {
 impl<W: ManagedWrite> Libtorrent<W> {
     /// Service at most 64 requests including initial flushes. Poll again
     /// on a later host step while verification is pending. [crate::DriverError::Pending]
-    /// means discovery has not yet received a complete layout.
+    /// can mean discovery lacks a complete layout or an issued pause
+    /// or recheck still needs its original disk request to finish.
     pub fn pump(&self, binding: Binding) -> Result<Observation> {
         self.call(move |owner| {
             let live = owner.lifetime.access(binding)?;

@@ -2,10 +2,13 @@
 //! host pump or playback turn. A drain never observes the session, so its
 //! first failure waits for the next observation or collection.
 
+mod policy;
+mod request;
+
 use super::{DriverError, Live, ManagedWrite, Result};
 use crate::backend::signal::DiskSignal;
-use ito_lt_sys::DiskRequest;
 use ito_ports::store::StoreFailure;
+pub(super) use policy::TicketPolicy;
 use std::{sync::Arc, time::Instant};
 
 // Tickets per turn before queued controls get a chance to run.
@@ -17,7 +20,8 @@ pub(super) enum Effect {
     Upload,
     Read,
     Write,
-    Observe,
+    Clear,
+    Flush,
 }
 
 pub(super) enum Deferred {
@@ -55,7 +59,7 @@ impl<W: ManagedWrite> Live<W> {
         while batch < PAGE {
             match self.service_ticket() {
                 Ok(true) => batch += 1,
-                Ok(false) => break,
+                Ok(false) | Err(DriverError::Pending) => break,
                 Err(error) => {
                     self.deferred.get_or_insert(Deferred::Once(error));
                     break;
@@ -122,79 +126,5 @@ impl<W: ManagedWrite> Live<W> {
             turns.observe(started, Instant::now(), batch);
         }
         Ok((result, batch > 0))
-    }
-
-    // Service one ticket. False means none was waiting.
-    fn service_ticket(&mut self) -> Result<bool> {
-        let width = self.layout.piece_length();
-        let total = self.layout.total_bytes();
-        let disk = &mut self.disk;
-        let mut effect = Effect::Observe;
-        let mut waiting = false;
-        let operation = self
-            .native
-            .service_with_flush_retry(
-                |request| match request {
-                    DiskRequest::UploadRead { offset, bytes } => {
-                        effect = Effect::Upload;
-                        disk.read(offset, bytes)
-                    }
-                    DiskRequest::Read { offset, bytes } => {
-                        effect = Effect::Read;
-                        disk.read(offset, bytes)
-                    }
-                    DiskRequest::Write { offset, bytes } => {
-                        effect = Effect::Write;
-                        disk.write(offset, bytes)
-                    }
-                    DiskRequest::Clear { offset, length } => {
-                        if !offset.is_multiple_of(width)
-                            || total.checked_sub(offset).map(|n| n.min(width))
-                                != Some(length.into())
-                        {
-                            return Err(ito_ports::store::StoreFailure::OutOfRange);
-                        }
-                        disk.clear(offset / width)
-                    }
-                    // A pause ticket waits for durable writes on the original
-                    // descriptors. A lost path must not disable the native
-                    // session before it can acknowledge that pause. Checkpoints
-                    // and final closure separately require the group audit.
-                    DiskRequest::Flush => disk.sync_pins(),
-                },
-                |cause| {
-                    waiting = self.awaiting_pause && *cause == StoreFailure::Unavailable;
-                    waiting
-                },
-            )
-            .inspect_err(|_| self.progress.notify())?;
-        if waiting {
-            return Err(DriverError::Pending);
-        }
-        let Some(result) = operation else {
-            return Ok(false);
-        };
-        match effect {
-            // The worker revokes the grant and flags a failed upload.
-            // Do not turn a racing pause into an unknown outcome.
-            Effect::Upload => self.progress.notify(),
-            Effect::Read | Effect::Write | Effect::Observe => {
-                if !matches!(effect, Effect::Write) || result.is_err() {
-                    self.progress.notify();
-                }
-                // The first flush can fail before any payload is pinned.
-                // Remember the failure, never infer that the lease is valid.
-                if result == Err(StoreFailure::Unavailable) {
-                    self.deferred = Some(Deferred::Unavailable);
-                } else if result == Err(StoreFailure::Unauthorized)
-                    && self.disk.has_payloads()
-                    && self.disk.sync_pins().is_ok()
-                {
-                    self.deferred = Some(Deferred::PayloadDenied(effect));
-                }
-                result.map_err(DriverError::Storage)?;
-            }
-        }
-        Ok(true)
     }
 }

@@ -40,7 +40,7 @@ impl<P: ManagedPayload> Change<P> {
                     .ok_or(DriverError::Invalid)?;
                 if reset {
                     live.native.reset()?;
-                    live.awaiting_pause = true;
+                    live.tickets = TicketPolicy::Pause;
                 } else {
                     let flags = self
                         .selection
@@ -77,7 +77,7 @@ impl<P: ManagedPayload> Change<P> {
         if reset {
             self.phase = Phase::Resetting(pins);
             live.native.reset()?;
-            live.awaiting_pause = true;
+            live.tickets = TicketPolicy::Pause;
             return Ok(Step::Continue);
         }
         self.phase = Phase::Proposed(pins);
@@ -88,7 +88,7 @@ impl<P: ManagedPayload> Change<P> {
         &mut self,
         live: &mut Live<W>,
     ) -> Result<Step> {
-        live.awaiting_pause = false;
+        live.tickets = TicketPolicy::Ordinary;
         live.native.select(
             &self
                 .selection

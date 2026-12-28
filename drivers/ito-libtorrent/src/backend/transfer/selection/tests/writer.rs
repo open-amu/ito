@@ -1,24 +1,78 @@
-//! Fail the second native verification at a single ticket. The staged
-//! read and the first submission must both succeed.
+//! Refuse native tickets only after handoff. The staged read and the
+//! first submission must both succeed.
 
 use super::{FileId, ManagedPayload, ManagedWrite, StoreFailure};
+use ito_ports::files::GroupClosure;
+use std::sync::{
+    Arc,
+    atomic::{AtomicBool, AtomicUsize, Ordering},
+};
 
 type Result<T> = std::result::Result<T, StoreFailure>;
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
-pub(super) enum Fault {
-    Read,
+pub(super) enum Ticket {
+    Read(u64),
     Write,
-    UncertainWrite,
+    Flush,
+}
+
+#[derive(Default)]
+pub(super) struct Gate {
+    denials: AtomicUsize,
+    audits: AtomicUsize,
+    restored: AtomicUsize,
+    open: AtomicBool,
+    retiring: AtomicBool,
+}
+
+impl Gate {
+    pub(super) fn denials(&self) -> usize {
+        self.denials.load(Ordering::Acquire)
+    }
+
+    pub(super) fn audits(&self) -> usize {
+        self.audits.load(Ordering::Acquire)
+    }
+
+    pub(super) fn release(&self) {
+        self.open.store(true, Ordering::Release);
+    }
+
+    pub(super) fn restored(&self) -> usize {
+        self.restored.load(Ordering::Acquire)
+    }
+
+    pub(super) fn retiring(&self) -> bool {
+        self.retiring.load(Ordering::Acquire)
+    }
+}
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub(super) enum Fault {
+    Ticket(Ticket, StoreFailure),
+    WriteThenRead,
+    ShortRead,
+    RestoredDuringAudit,
     Sync,
     Close,
 }
 
 impl Fault {
+    fn ticket(self, denials: usize) -> Ticket {
+        match self {
+            Self::Ticket(ticket, _) => ticket,
+            Self::ShortRead | Self::RestoredDuringAudit => Ticket::Read(0),
+            Self::WriteThenRead if denials > 0 => Ticket::Read(0),
+            Self::WriteThenRead | Self::Sync | Self::Close => Ticket::Write,
+        }
+    }
+
     pub(super) fn cause(self) -> StoreFailure {
         match self {
-            Self::UncertainWrite => StoreFailure::OutcomeUnknown,
-            Self::Write | Self::Read | Self::Sync | Self::Close => StoreFailure::Unauthorized,
+            Self::Ticket(_, cause) => cause,
+            Self::ShortRead | Self::RestoredDuringAudit => StoreFailure::Unavailable,
+            Self::WriteThenRead | Self::Sync | Self::Close => StoreFailure::Unauthorized,
         }
     }
 }
@@ -37,17 +91,37 @@ impl ManagedPayload for Pins {
 
 pub(super) struct Writer {
     fault: Fault,
+    piece: Arc<[u8]>,
+    gate: Arc<Gate>,
     group: Option<Pins>,
-    writes: usize,
+    installs: usize,
+    written: usize,
+    read: usize,
 }
 
 impl Writer {
-    pub(super) fn new(fault: Fault) -> Self {
+    pub(super) fn new(fault: Fault, piece: Arc<[u8]>, gate: Arc<Gate>) -> Self {
         Self {
             fault,
+            piece,
+            gate,
             group: None,
-            writes: 0,
+            installs: 0,
+            written: 0,
+            read: 0,
         }
+    }
+
+    fn check(&self, ticket: Ticket) -> Result<()> {
+        if self.installs != 2 || ticket != self.fault.ticket(self.gate.denials()) {
+            return Ok(());
+        }
+        if self.gate.open.load(Ordering::Acquire) {
+            self.gate.restored.fetch_add(1, Ordering::Release);
+            return Ok(());
+        }
+        self.gate.denials.fetch_add(1, Ordering::Release);
+        Err(self.fault.cause())
     }
 }
 
@@ -64,9 +138,31 @@ impl ManagedWrite for Writer {
         self.group.is_some()
     }
 
+    fn check_pins(&self) -> Result<()> {
+        if self.gate.denials() == 0 {
+            return Ok(());
+        }
+        self.gate.audits.fetch_add(1, Ordering::Release);
+        match self.fault {
+            Fault::Ticket(_, cause) if !self.gate.open.load(Ordering::Acquire) => Err(cause),
+            Fault::RestoredDuringAudit => {
+                self.gate.release();
+                Ok(())
+            }
+            Fault::Ticket(..)
+            | Fault::ShortRead
+            | Fault::WriteThenRead
+            | Fault::Sync
+            | Fault::Close => Ok(()),
+        }
+    }
+
     fn install_payloads(&mut self, pins: Pins) -> Result<()> {
         self.detach_payloads()?;
         self.group = Some(pins);
+        self.installs += 1;
+        self.written = 0;
+        self.read = 0;
         Ok(())
     }
 
@@ -74,23 +170,26 @@ impl ManagedWrite for Writer {
         self.group.take().map_or(Ok(()), ManagedPayload::close)
     }
 
-    fn read_payload_at(&mut self, _: FileId, _: u64, bytes: &mut [u8]) -> Result<()> {
-        assert!(self.writes > 0);
-        if self.writes == 2 && self.fault == Fault::Read {
-            bytes.fill(0);
-            return Err(self.fault.cause());
+    fn read_payload_at(&mut self, _: FileId, offset: u64, bytes: &mut [u8]) -> Result<()> {
+        // The retained read precedes all writes to the new picker. The
+        // native hash reads must then cover the piece exactly once.
+        if self.written != 0 {
+            assert_eq!(self.written, self.piece.len());
+            assert_eq!(offset, self.read as u64);
+            self.check(Ticket::Read(offset))
+                .inspect_err(|_| bytes.fill(0))?;
+            self.read += bytes.len();
         }
-        bytes.copy_from_slice(b"a");
+        bytes.copy_from_slice(&self.piece[offset as usize..][..bytes.len()]);
         Ok(())
     }
 
-    fn write_payload_at(&mut self, _: FileId, _: u64, bytes: &[u8]) -> Result<()> {
-        assert_eq!(bytes, b"a");
-        self.writes += 1;
-        if self.writes == 1 || self.fault == Fault::Read {
-            return Ok(());
-        }
-        Err(self.fault.cause())
+    fn write_payload_at(&mut self, _: FileId, offset: u64, bytes: &[u8]) -> Result<()> {
+        assert_eq!(offset, self.written as u64);
+        assert_eq!(bytes, &self.piece[self.written..][..bytes.len()]);
+        self.check(Ticket::Write)?;
+        self.written += bytes.len();
+        Ok(())
     }
 
     fn read_boundary_at(&mut self, _: usize, _: u64, _: &mut [u8]) -> Result<()> {
@@ -99,14 +198,28 @@ impl ManagedWrite for Writer {
     fn write_boundary_at(&mut self, _: usize, _: u64, _: &[u8]) -> Result<()> {
         unreachable!()
     }
-    fn flush(&mut self) -> Result<()> {
-        if self.fault == Fault::Sync && self.writes == 2 {
+    fn sync_pins(&mut self) -> Result<()> {
+        if self.fault == Fault::Sync && self.gate.denials() != 0 {
             return Err(StoreFailure::OutcomeUnknown);
         }
+        self.check(Ticket::Flush)
+    }
+    fn flush(&mut self) -> Result<()> {
         Ok(())
     }
+    fn try_close_for_retirement(self) -> Result<GroupClosure<Self>> {
+        // A cancelled ticket no longer owns the native worker. The
+        // writer still needs the root before it can prove closure.
+        if matches!(self.fault, Fault::Ticket(_, StoreFailure::Unavailable))
+            && self.check_pins() == Err(StoreFailure::Unavailable)
+        {
+            self.gate.retiring.store(true, Ordering::Release);
+            return Ok(GroupClosure::Pending(self));
+        }
+        self.close_for_retirement().map(GroupClosure::Closed)
+    }
     fn close(self) -> Result<()> {
-        assert_eq!(self.writes, 2);
+        assert_eq!(self.installs, 2);
         assert!(!self.has_payloads());
         if self.fault == Fault::Close {
             return Err(StoreFailure::OutcomeUnknown);

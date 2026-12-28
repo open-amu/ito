@@ -1,6 +1,7 @@
 //! A denied native ticket can outlive a granted change. Only a fresh
 //! stop may collect closure evidence, never inspection of that change.
 
+mod retry;
 mod writer;
 
 use super::super::Libtorrent;
@@ -14,8 +15,11 @@ use ito_ports::{
     delivery::CreateEvidence,
     store::{History, ProfileId, StoreEpoch, StoreFailure},
 };
-use std::{num::NonZeroU64, time::Duration};
-use writer::{Fault, Pins, Writer};
+use std::{num::NonZeroU64, sync::Arc, time::Duration};
+use writer::{Fault, Gate, Pins, Ticket, Writer};
+
+const SINGLE_BYTE: &[u8] = b"d4:infod6:lengthi1e4:name1:a12:piece lengthi16384e6:pieces20:\
+    \x86\xf7\xe4\x37\xfa\xa5\xa7\xfc\xe1\x5d\x1d\xdc\xb9\xea\xea\xea\x37\x76\x67\xb8ee";
 
 const PAGE: StopPageRequest = StopPageRequest {
     offset: 0,
@@ -33,7 +37,7 @@ fn wait<T>(mut poll: impl FnMut() -> Option<T>) -> T {
     }
 }
 
-fn interrupt(fault: Fault) -> (Libtorrent<Writer>, Action) {
+fn recheck(fault: Fault, metadata: &[u8], piece: &[u8]) -> (Libtorrent<Writer>, Action, Arc<Gate>) {
     let history = History {
         profile: ProfileId::new(1).expect("profile"),
         epoch: StoreEpoch::new(1).expect("store"),
@@ -56,16 +60,19 @@ fn interrupt(fault: Fault) -> (Libtorrent<Writer>, Action) {
         number: Attempt::new(1).expect("attempt"),
     };
     let manifest = ManifestId::new(1).expect("manifest");
-    let metadata = b"d4:infod6:lengthi1e4:name1:a12:piece lengthi16384e6:pieces20:\
-        \x86\xf7\xe4\x37\xfa\xa5\xa7\xfc\xe1\x5d\x1d\xdc\xb9\xea\xea\xea\x37\x76\x67\xb8ee";
-    let driver = Libtorrent::new(session, history, download, manifest, metadata.to_vec(), 64)
-        .expect("registration");
+    let piece: Arc<[u8]> = Arc::from(piece);
+    let gate = Arc::new(Gate::default());
+    let writer = Writer::new(fault, Arc::clone(&piece), Arc::clone(&gate));
+    // The test binary can run more cases than there are native slots.
+    let driver = wait(|| {
+        match Libtorrent::new(session, history, download, manifest, metadata.to_vec(), 64) {
+            Ok(driver) => Some(driver),
+            Err(DriverError::Pending) => None,
+            Err(error) => panic!("registration failed: {error:?}"),
+        }
+    });
     let CreateEvidence::Bound(binding) = driver
-        .call(move |owner| {
-            owner
-                .lifetime
-                .bind(attempt, download, Some(0), Writer::new(fault))
-        })
+        .call(move |owner| owner.lifetime.bind(attempt, download, Some(0), writer))
         .expect("dispatch")
     else {
         panic!("missing binding");
@@ -105,7 +112,7 @@ fn interrupt(fault: Fault) -> (Libtorrent<Writer>, Action) {
                 .access(binding)
                 .expect("live")
                 .native
-                .submit_piece(0, b"a")
+                .submit_piece(0, &piece)
         })
         .expect("owner")
         .expect("initial piece");
@@ -118,14 +125,36 @@ fn interrupt(fault: Fault) -> (Libtorrent<Writer>, Action) {
     let next = first.for_recheck(first.key()).expect("recheck");
     let change = action(3, ActionKind::Select(next.key()));
     assert_eq!(driver.select(change, &next, Pins).outcome, Outcome::Unknown);
-    let error = wait(|| {
-        driver
-            .call(|owner| owner.control.settled().err())
-            .expect("control")
-    });
+    (driver, change, gate)
+}
+
+fn interrupt(fault: Fault) -> (Libtorrent<Writer>, Action) {
+    interrupt_piece(fault, SINGLE_BYTE, b"a")
+}
+
+fn settled_control(driver: &Libtorrent<Writer>) -> Result<bool> {
+    wait(|| {
+        let result = driver
+            .call(|owner| owner.control.settled())
+            .expect("control");
+        (result != Ok(false)).then_some(result)
+    })
+}
+
+fn interrupt_piece(fault: Fault, metadata: &[u8], piece: &[u8]) -> (Libtorrent<Writer>, Action) {
+    let (driver, change, gate) = recheck(fault, metadata, piece);
+    let error = settled_control(&driver).expect_err("terminal ticket failure");
     assert_eq!(error, DriverError::Storage(fault.cause()));
-    if matches!(fault, Fault::Read | Fault::Write | Fault::Close) {
-        assert_eq!(driver.pump(binding), Err(error));
+    if fault.cause() == StoreFailure::OutcomeUnknown {
+        assert_eq!(gate.denials(), 1);
+    } else if fault == Fault::ShortRead {
+        assert_eq!((gate.denials(), gate.audits()), (2, 2));
+    } else {
+        // The choice shares seven retries across all its native data tickets.
+        assert_eq!(gate.denials(), 8);
+        if fault != Fault::Sync {
+            assert_eq!(driver.pump(change.binding), Err(error));
+        }
     }
     assert_eq!(
         driver.inspect_control(change, PAGE).outcome,
@@ -134,14 +163,18 @@ fn interrupt(fault: Fault) -> (Libtorrent<Writer>, Action) {
     (driver, change)
 }
 
-fn stop(driver: &Libtorrent<Writer>, change: Action) -> Outcome {
+fn request_stop(driver: &Libtorrent<Writer>, change: Action) -> Action {
     let stop = Action {
         id: NonZeroU64::new(4).expect("stop"),
         kind: ActionKind::Stop,
         ..change
     };
     driver.control(stop, PAGE);
-    wait(|| (driver.pump(change.binding) == Err(DriverError::Closed)).then_some(()));
+    stop
+}
+
+fn stop_receipt(driver: &Libtorrent<Writer>, change: Action, stop: Action) -> Outcome {
+    assert_eq!(driver.pump(change.binding), Err(DriverError::Closed));
     assert_eq!(
         driver.inspect_control(change, PAGE).outcome,
         Outcome::Unknown
@@ -151,17 +184,28 @@ fn stop(driver: &Libtorrent<Writer>, change: Action) -> Outcome {
 
 #[test]
 fn a_denied_recheck_write_allows_a_separate_stop_to_seal_only_the_installed_children() {
-    sealed_stop(Fault::Write);
+    sealed_stop(Ticket::Write);
 }
 
 #[test]
 fn a_denied_recheck_read_allows_the_same_writer_to_stop() {
-    sealed_stop(Fault::Read);
+    sealed_stop(Ticket::Read(0));
 }
 
-fn sealed_stop(fault: Fault) {
-    let (driver, change) = interrupt(fault);
-    let receipt = stop(&driver, change);
+fn sealed_stop(ticket: Ticket) {
+    let (driver, change) = interrupt(Fault::Ticket(ticket, StoreFailure::Unauthorized));
+    assert_sealed(driver, change);
+}
+
+fn assert_sealed(driver: Libtorrent<Writer>, change: Action) {
+    let stop = request_stop(&driver, change);
+    assert_sealed_stop(driver, change, stop);
+}
+
+fn assert_sealed_stop(driver: Libtorrent<Writer>, change: Action, stop: Action) {
+    // A retired native session can still be waiting for its final audit.
+    assert_eq!(settled_control(&driver), Ok(true));
+    let receipt = stop_receipt(&driver, change, stop);
     let joined = driver.close();
     let Outcome::Stopping {
         total,
@@ -180,9 +224,16 @@ fn sealed_stop(fault: Fault) {
     assert_eq!(joined, Ok(()));
 }
 
+fn assert_unsealed(driver: Libtorrent<Writer>, change: Action, cause: StoreFailure) {
+    let stop = request_stop(&driver, change);
+    assert_eq!(settled_control(&driver), Err(DriverError::Storage(cause)));
+    assert_eq!(stop_receipt(&driver, change, stop), Outcome::Unknown);
+    assert_eq!(driver.close(), Err(DriverError::Storage(cause)));
+}
+
 #[test]
 fn closing_without_a_stop_keeps_the_original_ticket_failure() {
-    let (driver, _) = interrupt(Fault::Write);
+    let (driver, _) = interrupt(Fault::Ticket(Ticket::Write, StoreFailure::Unauthorized));
     assert_eq!(
         driver.close(),
         Err(DriverError::Storage(StoreFailure::Unauthorized))
@@ -190,15 +241,23 @@ fn closing_without_a_stop_keeps_the_original_ticket_failure() {
 }
 
 #[test]
-fn uncertain_writes_and_failed_sync_or_close_cannot_seal_a_stop() {
-    for fault in [Fault::UncertainWrite, Fault::Sync, Fault::Close] {
+fn uncertain_native_writes_and_flushes_are_never_retried_or_sealed() {
+    for ticket in [Ticket::Write, Ticket::Flush] {
+        let fault = Fault::Ticket(ticket, StoreFailure::OutcomeUnknown);
         let (driver, change) = interrupt(fault);
-        assert_eq!(stop(&driver, change), Outcome::Unknown, "{fault:?}");
+        assert_unsealed(driver, change, fault.cause());
+    }
+}
+
+#[test]
+fn failed_sync_or_close_after_a_denied_write_cannot_seal_a_stop() {
+    for fault in [Fault::Sync, Fault::Close] {
+        let (driver, change) = interrupt(fault);
         let cause = if fault == Fault::Close {
             StoreFailure::OutcomeUnknown
         } else {
             fault.cause()
         };
-        assert_eq!(driver.close(), Err(DriverError::Storage(cause)));
+        assert_unsealed(driver, change, cause);
     }
 }

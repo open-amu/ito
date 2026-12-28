@@ -26,14 +26,14 @@ use ito_domain::{Binding, FileManifest, Selection, SelectionKey};
 use ito_lt_sys::{Priorities, TorrentLayout, TorrentSession};
 use ito_ports::files::ManagedWrite;
 use std::rc::Rc;
+use tickets::TicketPolicy;
 
 pub(super) struct Live<W: ManagedWrite> {
     // Release the host before any potentially blocking native destructor.
     progress: waiter::Progress,
     native: TorrentSession,
-    // Only a pause already sent to the native picker needs its own
-    // flush kept pending. Never infer an observation from a disk reply.
-    awaiting_pause: bool,
+    // Drains and host turns service the same outstanding native ticket.
+    tickets: TicketPolicy,
     // Fields drop in order: a transfer dropped without retiring closes its
     // session first, which releases the watcher before Drop joins it.
     watch: Watch,
@@ -63,7 +63,7 @@ impl<W: ManagedWrite> Live<W> {
         Self {
             progress: waiter::Progress::default(),
             native,
-            awaiting_pause: false,
+            tickets: TicketPolicy::Ordinary,
             watch: Watch::Unstarted,
             turns: None,
             deferred: None,
@@ -104,7 +104,11 @@ impl<W: ManagedWrite> Live<W> {
             return Err(DriverError::Pending);
         }
         self.native.pause(paused)?;
-        self.awaiting_pause = paused;
+        self.tickets = if paused {
+            TicketPolicy::Pause
+        } else {
+            TicketPolicy::Ordinary
+        };
         self.progress.notify();
         if !paused {
             self.restart.retire();
@@ -119,7 +123,7 @@ impl<W: ManagedWrite> Live<W> {
         }
         let paused = self.read_pause()?;
         if paused {
-            self.awaiting_pause = false;
+            self.tickets = TicketPolicy::Ordinary;
         }
         Ok(paused)
     }

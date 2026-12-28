@@ -8,7 +8,7 @@ mod refusal;
 mod tests;
 mod verification;
 
-use super::{DriverError, Live, Result, Selection};
+use super::{DriverError, Live, Result, Selection, TicketPolicy};
 use crate::backend::audit::AuditRetry;
 use ito_ports::files::{MAX_TARGETS, ManagedPayload, ManagedWrite};
 use ito_ports::store::StoreFailure;
@@ -90,7 +90,10 @@ impl<P: ManagedPayload> Change<P> {
         live.cancel_reads()?;
         let (snapshot, progress) = match live.service_page() {
             Err(DriverError::Pending)
-                if matches!(self.phase, Phase::Resetting(_) | Phase::Assigning) =>
+                if matches!(
+                    self.phase,
+                    Phase::Resetting(_) | Phase::Assigning | Phase::Verifying(_)
+                ) =>
             {
                 return Ok(Step::Wait);
             }
@@ -109,13 +112,10 @@ impl<P: ManagedPayload> Change<P> {
             }
             result => result?,
         };
-        if !snapshot.checked {
-            return Ok(if progress { Step::Continue } else { Step::Wait });
-        }
-        if snapshot.transferring && matches!(self.phase, Phase::Proposed(_)) {
+        if snapshot.checked && snapshot.transferring && matches!(self.phase, Phase::Proposed(_)) {
             return Ok(Step::PauseRequired);
         }
-        if !snapshot.idle {
+        if !snapshot.checked || !snapshot.idle {
             return Ok(if progress { Step::Continue } else { Step::Wait });
         }
         match &mut self.phase {
@@ -157,7 +157,7 @@ impl<P: ManagedPayload> Change<P> {
                 return self.assign_prepared(live);
             }
             Phase::Resetting(_) if snapshot.paused => {
-                live.awaiting_pause = false;
+                live.tickets = TicketPolicy::Ordinary;
                 return self.assign(live, true);
             }
             Phase::Verifying(previous) if snapshot.paused => {

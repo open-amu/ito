@@ -29,7 +29,22 @@ impl<P: ManagedPayload> Change<P> {
             | Phase::Installing { .. }
             | Phase::Verifying(_)
             | Phase::Consumed => {
-                let reason = match self.advance_picker(live)? {
+                let step = self.advance_picker(live);
+                // Between turns the disk watcher can service the same
+                // request before this action gets another poll.
+                if matches!(self.phase, Phase::Verifying(_)) {
+                    match step {
+                        Ok(Step::Continue | Step::Wait) => live.tickets.begin_recheck(),
+                        Ok(
+                            Step::Inspect
+                            | Step::Refused
+                            | Step::PauseRequired
+                            | Step::InterruptedSelection,
+                        )
+                        | Err(_) => live.tickets = TicketPolicy::Ordinary,
+                    }
+                }
+                let reason = match step? {
                     Step::Refused => Refusal::NotApplied,
                     Step::PauseRequired => Refusal::PauseRequired,
                     step @ (Step::Inspect
