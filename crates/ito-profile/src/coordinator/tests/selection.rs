@@ -51,7 +51,10 @@ fn interrupt_selection(remove: bool) {
     assert_eq!(snapshot.task.confirmed_selection(), None);
     proceed.send(()).expect("second read");
     eventually(|| {
-        let blocker = app.blocker(task).expect("status");
+        let blocker = app
+            .task_view(task)
+            .map(crate::status::obstacle)
+            .expect("status");
         assert!(
             !matches!(
                 blocker,
@@ -111,7 +114,10 @@ fn an_empty_replacement_root_before_the_selection_grant_preserves_the_original_c
     ito_fs::create_private_directory(&root).expect("empty replacement");
     proceed.send(()).expect("second read");
     eventually(|| {
-        let blocker = app.blocker(task).expect("status");
+        let blocker = app
+            .task_view(task)
+            .map(crate::status::obstacle)
+            .expect("status");
         assert!(
             !matches!(
                 blocker,
@@ -132,7 +138,11 @@ fn an_empty_replacement_root_before_the_selection_grant_preserves_the_original_c
     fs::rename(&saved, &root).expect("restore original");
     eventually(|| {
         app.task(task).expect("live writer").confirmed_selection() == before.latest_selection()
-            && app.completion(task).expect("sample").is_some()
+            && app
+                .task_view(task)
+                .map(|view| view.record.completion)
+                .expect("sample")
+                .is_some()
     });
     let after = snapshot();
     assert_eq!(after.task.execution(), before.execution());

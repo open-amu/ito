@@ -4,7 +4,7 @@
 use super::*;
 use ito_domain::Completion;
 use ito_ports::watch::{Filter, Retention};
-use ito_runtime::{ServiceError, Watch};
+use ito_runtime::{PickerSample, ServiceError, VerifiedBytes, Watch};
 use std::num::NonZeroU16;
 
 #[test]
@@ -131,9 +131,16 @@ fn only_a_new_complete_observation_forces_a_running_seal_inside_the_periodic_int
     ));
     let partial = trial.snapshot();
     assert_eq!(partial.completion(), Some(Completion::Incomplete));
+    let sample = |completion, bytes| PickerSample {
+        completion,
+        verified: VerifiedBytes { bytes, wanted: 5 },
+        downloaded_bytes: 5,
+        uploaded_bytes: 0,
+        needs_recheck: false,
+    };
     assert_eq!(
         worker.record_completion(binding),
-        Ok(Completion::Incomplete)
+        Ok(sample(Completion::Incomplete, 4))
     );
     assert_eq!(driver.calls(), 2);
     assert_eq!(partial, trial.snapshot());
@@ -142,7 +149,7 @@ fn only_a_new_complete_observation_forces_a_running_seal_inside_the_periodic_int
     clock.set(1);
     assert_eq!(
         worker.record_completion(binding),
-        Ok(Completion::WantedOnly)
+        Ok(sample(Completion::WantedOnly, 5))
     );
     let done = trial.snapshot();
     assert_eq!(done.completion(), Some(Completion::WantedOnly));
@@ -150,7 +157,7 @@ fn only_a_new_complete_observation_forces_a_running_seal_inside_the_periodic_int
     assert_eq!(driver.calls(), 4);
     assert_eq!(
         worker.record_completion(binding),
-        Ok(Completion::WantedOnly)
+        Ok(sample(Completion::WantedOnly, 5))
     );
     assert_eq!(driver.calls(), 5);
     assert_eq!(
@@ -158,4 +165,167 @@ fn only_a_new_complete_observation_forces_a_running_seal_inside_the_periodic_int
         Ok(Periodic::Deferred(Duration::from_millis(29_999)))
     );
     assert_eq!(trial.snapshot(), done);
+}
+
+#[test]
+fn a_newly_complete_observation_reports_only_the_fenced_picker_and_its_counters() {
+    let trial = installed();
+    let driver = Observer::new(&trial);
+    let worker = trial.host.checkpoints(&driver);
+    driver.before_fence.set(Some(|driver| {
+        driver.sharing.verified.set(Some([true, false, true]));
+        driver.sharing.suspect.set(true);
+        driver.downloaded.set(19);
+        driver.sharing.uploaded.set(7);
+    }));
+    let sample = worker.record_completion(trial.binding).expect("seal");
+    assert_eq!(sample.completion, Completion::Incomplete);
+    assert_eq!(
+        sample.verified,
+        VerifiedBytes {
+            bytes: 1,
+            wanted: 5
+        }
+    );
+    assert_eq!((sample.downloaded_bytes, sample.uploaded_bytes), (19, 7));
+    assert!(sample.needs_recheck);
+    assert_eq!(driver.calls(), 2);
+    assert_eq!(trial.snapshot().completion(), Some(Completion::Incomplete));
+    // No subsequent read can republish the pre-fence observation.
+    assert_eq!(worker.record_completion(trial.binding), Ok(sample));
+    assert_eq!(driver.calls(), 3);
+}
+
+#[test]
+fn inherited_traffic_and_shared_pieces_are_counted_once_across_a_handoff() {
+    use ito_runtime::Checkpoints;
+    let (trial, saved) = restart::prepared();
+    let host = &trial.host;
+    let picker = Picker::replacement(&trial, saved.selection(), "test/2");
+    let binding = restart::handoff(&trial, &picker);
+    let clock = Clock::default();
+    let mut worker = Checkpoints::new(
+        host.store.as_ref(),
+        host.history,
+        &picker,
+        &host.scheduler,
+        &clock,
+    );
+    for _ in 0..6 {
+        assert_eq!(worker.recheck(binding), Ok(false));
+    }
+    assert_eq!(worker.recheck(binding), Ok(true));
+    let task = trial.snapshot();
+    clock.set(100);
+    picker.observation.set(Some((7, 3)));
+    let sample = worker.record_completion(binding).expect("one read");
+    assert_eq!(sample.completion, Completion::Incomplete);
+    // Four verified bytes in piece 1 and one in the last piece.
+    // Both chosen files in the missing piece 2 count just once.
+    assert_eq!(
+        sample.verified,
+        VerifiedBytes {
+            bytes: 5,
+            wanted: 9
+        }
+    );
+    assert_eq!(
+        sample.downloaded_bytes,
+        saved.stats().downloaded_bytes() + 7
+    );
+    assert_eq!(sample.uploaded_bytes, 3);
+    assert!(!sample.needs_recheck);
+    assert_eq!(trial.snapshot(), task);
+}
+
+#[test]
+fn an_empty_choice_counts_nothing_and_boundary_padding_counts_only_once() {
+    let id = ManifestId::new(71).expect("manifest");
+    let member = |n, bytes| LayoutEntry::Payload {
+        file_id: file(n),
+        bytes,
+    };
+    let manifest = FileManifest::new(
+        id,
+        4,
+        &[
+            member(5, 1),
+            member(6, 1),
+            LayoutEntry::Padding { bytes: 2 },
+            member(7, 4),
+            LayoutEntry::Padding { bytes: 4 },
+            member(8, 12),
+            member(9, 0),
+            member(2, 1),
+        ],
+    )
+    .expect("seven pieces");
+    for (files, expected, completion) in [
+        (
+            vec![file(9)],
+            VerifiedBytes {
+                bytes: 0,
+                wanted: 0,
+            },
+            Completion::WantedOnly,
+        ),
+        (
+            vec![file(5), file(6), file(7), file(2)],
+            VerifiedBytes {
+                bytes: 5,
+                wanted: 9,
+            },
+            Completion::Incomplete,
+        ),
+    ] {
+        let trial = Trial::new();
+        let choice = Selection::new(&manifest, id, &files).expect("wanted files");
+        verify_selection(
+            &trial.host,
+            &trial.root,
+            &trial.driver,
+            trial.request(2),
+            trial.input(choice.clone()),
+            Ok,
+        );
+        pause(&trial);
+        assert_eq!(
+            trial.host.controls(&trial.driver).drive(trial.binding),
+            Ok(Progress::Applied)
+        );
+        let mut picker = Picker::source(&trial, &choice);
+        // Pieces 2 and 3 are pure padding or unselected payload.
+        picker.retain_only([true, false, true, true, false, false, true]);
+        let worker = trial.host.checkpoints(&picker);
+        worker.capture(trial.binding).expect("paused seal");
+        picker.observation.set(Some((5, 0)));
+        let sample = worker
+            .record_completion(trial.binding)
+            .expect("observation");
+        assert_eq!(sample.verified, expected);
+        assert_eq!(sample.completion, completion);
+    }
+}
+
+#[test]
+fn an_unfenced_completion_cannot_survive_a_failed_flush_or_an_intent_change() {
+    let trial = installed();
+    let driver = Observer::new(&trial);
+    let worker = trial.host.checkpoints(&driver);
+    let before = trial.snapshot();
+    driver.failure.set(Some(StoreFailure::Busy));
+    assert_eq!(
+        worker.record_completion(trial.binding),
+        Err(WorkerError::Storage(StoreFailure::Busy))
+    );
+    assert_eq!(driver.calls(), 2);
+    assert_eq!(trial.snapshot(), before);
+    driver.intercept(pause);
+    assert_eq!(
+        worker.record_completion(trial.binding),
+        Err(WorkerError::Storage(StoreFailure::StalePlan))
+    );
+    assert_eq!(driver.calls(), 3);
+    assert_eq!(trial.snapshot().completion(), None);
+    assert_eq!(trial.host.scheduler.usage(), Ok(Capacity::default()));
 }

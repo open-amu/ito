@@ -12,6 +12,8 @@
 An authorized view of tasks, its resumable cursor, bounded delivery to slow clients, and
 pruning of old events.
 
+[Current](../../adapters/ito-sqlite/src/watch/read.rs) checks visibility, reads the task and
+rebuilds the projection at its actual update sequence, even after [pruning](../../tests/contracts/watch/current.rs).
 Both events and snapshots carry the [recorded completion](../decisions/recorded-completion.md).
 A [disconnected client](../../tests/contracts/selection/checkpoint/completion.rs) can replay each
 revision or rebuild the latest result after pruning.

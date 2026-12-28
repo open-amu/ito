@@ -130,3 +130,48 @@ fn the_host_can_report_a_live_writer_from_an_independent_restore_survey() {
     assert!(observed.paused);
     assert_eq!(observed.payloads, PayloadCustody::Retained);
 }
+
+#[test]
+fn a_host_can_observe_the_same_record_in_a_task_view_and_a_snapshot_before_selection() {
+    use ito_profile::{
+        Activity, CreationStage, Discovery, Filter, ManagedProfile, Metainfo, PrincipalId,
+        ProfileOptions, Projection, ShutdownState, TaskAction, TaskBlocker, TaskStatus, TaskView,
+        create_private_directory,
+    };
+    use std::time::Duration;
+
+    let workspace = tempfile::tempdir().expect("profile");
+    let db = workspace.path().join("db");
+    let root = workspace.path().join("downloads");
+    create_private_directory(&db).expect("database directory");
+    create_private_directory(&root).expect("download directory");
+    let mut profile =
+        ManagedProfile::create(ProfileOptions::new(db.join("tasks.db"), root)).expect("profile");
+    let app = profile
+        .client(PrincipalId::new(1).expect("owner"))
+        .expect("grant");
+    let (info, sources) = Metainfo::extract(
+        b"d4:infod6:lengthi1e4:name1:x12:piece lengthi16384e6:pieces20:01234567890123456789ee",
+    )
+    .expect("one file");
+    let row = app
+        .create(app.request().expect("request"), &info, &sources)
+        .expect("create");
+    let view: TaskView = app.task_view(row.task).expect("task");
+    let record: Projection = view.record;
+    let status: TaskStatus = view.status;
+    assert_eq!(record.creation, CreationStage::Ready);
+    assert_eq!(record.control_version, row.control_version);
+    assert_eq!(record.sequence, row.sequence);
+    assert_eq!(record.completion, None);
+    let snapshot = app.snapshot(Filter::Task(row.task)).expect("snapshot");
+    assert_eq!(snapshot.rows(), &[record]);
+    assert_eq!(status.activity, Activity::Blocked(TaskBlocker::Selection));
+    assert_eq!(TaskBlocker::Selection.action(), TaskAction::Select);
+    assert_eq!(status.discovery, Discovery::Off);
+    assert!(status.verified.is_none() && status.traffic.is_none());
+    assert_eq!(
+        profile.close(Duration::from_secs(20)),
+        Ok(ShutdownState::Clean)
+    );
+}

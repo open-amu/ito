@@ -188,6 +188,10 @@ impl SessionWorker<'_> {
                 if action == DriveAction::Select
                     && reread(self.shared, || self.shared.task(self.task_id))?.revision()
                         != task.revision() => {}
+            // A counter can advance within the last seal's clock tick.
+            ProfileError::Worker(WorkerError::Planning(ito_engine::PlanError::Domain(
+                ito_domain::DomainError::StaleSample,
+            ))) if action == DriveAction::Sharing => {}
             ProfileError::Worker(WorkerError::Planning(_))
                 if reread(self.shared, || self.shared.task(self.task_id))?.revision()
                     != task.revision() => {}

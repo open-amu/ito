@@ -2,8 +2,9 @@
 //! still binds every writer, including one that has lost its only peer.
 
 use super::{super::tls::Dns, *};
+use ito_contracts::managed::active_execution;
 use ito_domain::NetworkCapability::HttpsTracker;
-use ito_profile::NetworkConditions;
+use ito_profile::{Desired, NetworkConditions};
 use std::{io::ErrorKind, net::TcpListener};
 
 #[test]
@@ -71,7 +72,8 @@ fn reconnect(change: Change, candidate: Candidate) {
     };
     ready(&app, selected);
     let task = selected.task;
-    let before = app.task(task).expect("initial choice");
+    let before = app.task_view(task).expect("initial choice").record;
+    let execution = active_execution(&db.path().join("tasks.db"), task);
     host.configure_network(policy, Default::default())
         .expect("first route");
     let announced = match candidate {
@@ -90,6 +92,11 @@ fn reconnect(change: Change, candidate: Candidate) {
     if let Some(announced) = announced {
         assert_eq!(original, announced);
     }
+    poll("active route and discovery", || {
+        let status = app.task_view(task).expect("connected").status;
+        (status.activity == Activity::Transferring && status.discovery == Discovery::Active)
+            .then_some(())
+    });
     assert!(!partial.disconnected());
     quiet(&listener);
     let reachable = matches!(candidate, Candidate::Available | Candidate::Private(_));
@@ -107,10 +114,8 @@ fn reconnect(change: Change, candidate: Candidate) {
             let pause = request();
             let paused = accepted(|| app.pause(pause, task, selected.control_version));
             poll("confirmed pause", || {
-                app.task(task)
-                    .expect("pause")
-                    .writers()
-                    .all_paused()
+                let view = app.task_view(task).expect("pause");
+                (view.record.desired == Desired::Paused && view.status.activity == Activity::Idle)
                     .then_some(())
             });
             withdrawn();
@@ -155,7 +160,8 @@ fn reconnect(change: Change, candidate: Candidate) {
         }
         Candidate::Private(_) | Candidate::Gone => {
             poll("waiting for the station minimum", || {
-                (app.blocker(task) == Ok(Some(TaskBlocker::TrackerInterval))).then_some(())
+                let view = app.task_view(task).expect("station minimum");
+                matches!(view.status.discovery, Discovery::Waiting(remaining) if !remaining.is_zero()).then_some(())
             });
             assert_eq!(host.close(WAIT), Ok(ShutdownState::Clean));
             tracker.quiet();
@@ -168,19 +174,28 @@ fn reconnect(change: Change, candidate: Candidate) {
     let started = Instant::now();
     poll("completion without playback or a remaining wait", || {
         assert!(started.elapsed() < WAIT, "no completion after withdrawal");
-        app.completion(task)
-            .expect("observation")
-            .filter(|value| value.all_verified() && app.blocker(task) == Ok(None))
+        let view = app.task_view(task).expect("observation");
+        view.record.completion.filter(|value| {
+            value.all_verified()
+                && view.status.activity == Activity::Idle
+                && !matches!(
+                    view.status.discovery,
+                    Discovery::Failed(_) | Discovery::Waiting(_)
+                )
+        })
     });
     let mut reader = app.open_reader(task, file()).expect("read remainder");
     assert_eq!(reader.read_at(0, &mut bytes, WAIT), Ok(ReadStatus::Ready));
     reader.close().expect("release");
     assert_eq!(bytes, peer::payload());
     assert_eq!(seed.peer_id(), Some(next));
-    let after = app.task(task).expect("same writer");
-    assert_eq!(before.execution(), after.execution());
-    assert_eq!(before.confirmed_selection(), after.confirmed_selection());
-    assert_eq!(after.control_version(), current.control_version);
+    let after = app.task_view(task).expect("same writer").record;
+    assert_eq!(
+        active_execution(&db.path().join("tasks.db"), task),
+        execution
+    );
+    assert_eq!(before.selection, after.selection);
+    assert_eq!(after.control_version, current.control_version);
     assert_eq!(host.close(WAIT), Ok(ShutdownState::Clean));
     assert_eq!(seed.finish_resume(), (bytes.len() - PARTIAL, 0));
     tracker.quiet();

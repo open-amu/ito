@@ -83,6 +83,14 @@ fn add_download(profile: &mut ManagedProfile, database: &Path) -> Result<(), Box
     }
     changes.acknowledge(view.cursor())?;
     changes.close();
+
+    // Use one observation for the last sealed result and the current
+    // activity. A fresh selection may still be waiting for its first seal.
+    let task = client.task_view(chosen.task)?;
+    println!(
+        "activity {:?}, discovery {:?}, last completion {:?}",
+        task.status.activity, task.status.discovery, task.record.completion
+    );
     Ok(())
 }
 

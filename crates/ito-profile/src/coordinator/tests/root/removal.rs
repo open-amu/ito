@@ -19,7 +19,12 @@ fn release_without_original_root(replace: bool) {
     let (_sessions, temp, mut host, app) = profile();
     let row = add(&app, 2);
     let task = row.task;
-    eventually(|| app.completion(task).expect("sample").is_some());
+    eventually(|| {
+        app.task_view(task)
+            .map(|view| view.record.completion)
+            .expect("sample")
+            .is_some()
+    });
     let store = &*app.shared.store;
     let history = store.history();
     let binding = app
@@ -44,7 +49,9 @@ fn release_without_original_root(replace: bool) {
     fs::rename(&root, &saved).expect("defer stop");
     let key = app.request().expect("key");
     let removed = app.remove(key, task, row.control_version).expect("remove");
-    eventually(|| app.blocker(task) == Ok(Some(crate::status::Retry)));
+    eventually(|| {
+        app.task_view(task).map(|view| view.status.activity) == Ok(crate::Activity::Stopping)
+    });
     assert!(!snapshot().retired);
     assert_eq!(host.close(Duration::ZERO), Ok(ShutdownState::TimedOut));
     fs::rename(&saved, &root).expect("allow stop");

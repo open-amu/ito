@@ -21,6 +21,7 @@ pub(super) struct Observer<'a> {
     format: DriverFormat,
     reported: Option<DriverFormat>,
     before_reply: Cell<Option<fn(&Trial)>>,
+    pub(super) before_fence: Cell<Option<fn(&Self)>>,
     calls: Cell<u32>,
     pub(super) downloaded: Cell<u64>,
     pub(super) failure: Cell<Option<StoreFailure>>,
@@ -69,6 +70,7 @@ impl<'a> Observer<'a> {
             format: DriverFormat::new("test/1").expect("format"),
             reported: None,
             before_reply: Cell::default(),
+            before_fence: Cell::default(),
             calls: Cell::default(),
             downloaded: Cell::new(5),
             failure: Cell::default(),
@@ -128,6 +130,9 @@ impl CheckpointDriver for Observer<'_> {
         binding: Binding,
         selection: &Selection,
     ) -> Result<Capture, StoreFailure> {
+        if let Some(callback) = self.before_fence.take() {
+            callback(self);
+        }
         let sample = self.capture(history, binding, selection, false)?;
         match self.failure.take() {
             Some(error) => Err(error),

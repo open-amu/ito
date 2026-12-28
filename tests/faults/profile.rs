@@ -9,10 +9,10 @@ mod owner;
 mod steps;
 
 use super::*;
-use ito_contracts::{Database, crash};
-use ito_domain::TaskId;
+use ito_contracts::{Database, crash, managed::active_execution};
+use ito_domain::{Creation, Task, TaskId};
 use ito_ports::{acceptance::WindowId, store::StoreFailure};
-use ito_profile::{ProfileError, ProfileRequest, Receipt, TaskBlocker};
+use ito_profile::{ProfileError, ProfileRequest, Receipt};
 use ito_sqlite::ProcessLock;
 use std::{env, num::NonZeroU64, path::Path};
 
@@ -43,18 +43,6 @@ struct Barrier {
     control: u64,
     sequence: u64,
     writer: u64,
-}
-
-fn running(task: &Task) -> bool {
-    task.desired() == Desired::Run
-        && task.confirmed_selection().is_some()
-        && task.confirmed_selection() == task.latest_selection()
-        && task.checkpoint_serial().is_some()
-        && !task.rechecking()
-        && task
-            .writers()
-            .bindings()
-            .any(|binding| task.writers().binding_paused(binding) == Some(false))
 }
 
 #[test]
@@ -98,9 +86,12 @@ fn verify_recovery(db: &Database, root: &ManagedDir, cut: Cut, barrier: &Barrier
         }
     });
     assert_eq!(db.totals().operations, before.operations);
-    stabilize(&first, cut, receipt, barrier);
-    let settled = first.task(receipt.task).expect("original intent");
-    assert_eq!(settled.control_version(), receipt.control_version);
+    stabilize(db, &first, cut, receipt, barrier);
+    let settled = first
+        .task_view(receipt.task)
+        .expect("original intent")
+        .record;
+    assert_eq!(settled.control_version, receipt.control_version);
     assert_eq!(
         profile.close(Duration::from_secs(20)),
         Ok(ShutdownState::Clean)
@@ -108,15 +99,15 @@ fn verify_recovery(db: &Database, root: &ManagedDir, cut: Cut, barrier: &Barrier
     let mut profile = reopen(&db.path(), root.path());
     let client = client(&profile);
     assert_eq!(verify_receipt(&client, barrier), receipt);
-    stabilize(&client, cut, receipt, barrier);
-    let again = client.task(receipt.task).expect("same intent");
-    assert_eq!(again.desired(), settled.desired());
-    assert_eq!(again.control_version(), settled.control_version());
-    assert_eq!(again.latest_selection(), settled.latest_selection());
-    assert_eq!(again.is_released(), settled.is_released());
+    stabilize(db, &client, cut, receipt, barrier);
+    let again = client.task_view(receipt.task).expect("same intent").record;
+    assert_eq!(again.desired, settled.desired);
+    assert_eq!(again.control_version, settled.control_version);
+    assert_eq!(again.latest_selection, settled.latest_selection);
+    assert_eq!(again.released, settled.released);
     assert_eq!(db.totals().operations, before.operations);
-    assert_eq!(db.totals().claims, u64::from(!settled.is_released()));
-    continue_after_recovery(&client, cut, receipt, barrier);
+    assert_eq!(db.totals().claims, u64::from(!settled.released));
+    continue_after_recovery(db, &client, cut, receipt, barrier);
     assert_eq!(
         db.totals().claims,
         u64::from(!matches!(cut, Cut::Remove | Cut::QueuedThenRemove))
@@ -150,40 +141,48 @@ fn verify_receipt(client: &ProfileClient, barrier: &Barrier) -> Receipt {
     assert_eq!(receipt.task, barrier.task);
     assert_eq!(receipt.control_version.get(), barrier.control);
     assert_eq!(receipt.sequence.get(), barrier.sequence);
-    let task = client.task(receipt.task).expect("snapshot");
-    assert_eq!(task.control_version(), receipt.control_version);
-    assert!(task.revision().get() >= receipt.revision.get());
+    let task = client.task_view(receipt.task).expect("snapshot").record;
+    assert_eq!(task.control_version, receipt.control_version);
+    assert!(task.revision.get() >= receipt.revision.get());
     receipt
 }
 
 // A clean close retires a live writer. On the next open the execution
 // may be different but the intent, claim and original receipt must agree.
-fn stabilize(client: &ProfileClient, cut: Cut, receipt: Receipt, barrier: &Barrier) {
+fn stabilize(db: &Database, client: &ProfileClient, cut: Cut, receipt: Receipt, barrier: &Barrier) {
     eventually(|| {
-        let task = client.task(receipt.task).expect("original task");
-        assert_eq!(task.control_version(), receipt.control_version);
+        let view = client.task_view(receipt.task).expect("original task");
+        let task = &view.record;
+        assert_eq!(task.control_version, receipt.control_version);
         match cut {
             Cut::Created => {
-                task.creation() == Creation::Ready
-                    && client.blocker(receipt.task) == Ok(Some(TaskBlocker::Selection))
+                task.creation == CreationStage::Ready
+                    && view.status.activity == Activity::Blocked(TaskBlocker::Selection)
             }
             Cut::Queued | Cut::QueuedThenRemove | Cut::Pause | Cut::Paused | Cut::Reselected => {
-                task.creation() == Creation::Ready
-                    && task.desired() == Desired::Paused
-                    && task.latest_selection().is_some()
-                    && task.confirmed_selection().is_none()
+                task.creation == CreationStage::Ready
+                    && task.desired == Desired::Paused
+                    && task.latest_selection.is_some()
+                    && matches!(task.selection, Some(SelectionStatus::Pending(_)))
+                    && view.status.activity == Activity::Idle
             }
-            Cut::Remove => task.is_released() && task.desired() == Desired::Removed,
+            Cut::Remove => task.released && task.desired == Desired::Removed,
             Cut::Selected | Cut::Confirmed | Cut::Sealed | Cut::Resume => {
-                task.execution().id.get() != barrier.writer
-                    && running(&task)
-                    && client.blocker(receipt.task) == Ok(Some(TaskBlocker::NetworkConfirmation))
+                running(&view)
+                    && view.status.activity == Activity::Blocked(TaskBlocker::NetworkConfirmation)
+                    && active_execution(&db.path(), receipt.task) != barrier.writer
             }
         }
     });
 }
 
-fn continue_after_recovery(client: &ProfileClient, cut: Cut, receipt: Receipt, barrier: &Barrier) {
+fn continue_after_recovery(
+    db: &Database,
+    client: &ProfileClient,
+    cut: Cut,
+    receipt: Receipt,
+    barrier: &Barrier,
+) {
     let task_id = receipt.task;
     let next = match cut {
         Cut::Created => client
@@ -201,11 +200,11 @@ fn continue_after_recovery(client: &ProfileClient, cut: Cut, receipt: Receipt, b
             let removed = client
                 .remove(request(client), task_id, receipt.control_version)
                 .expect("remove before readback");
-            return stabilize(client, Cut::Remove, removed, barrier);
+            return stabilize(db, client, Cut::Remove, removed, barrier);
         }
         Cut::Remove | Cut::Selected | Cut::Confirmed | Cut::Sealed | Cut::Resume => return,
     };
-    stabilize(client, Cut::Resume, next, barrier);
+    stabilize(db, client, Cut::Resume, next, barrier);
     if cut == Cut::Reselected {
         client
             .open_reader(task_id, file(1))

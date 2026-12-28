@@ -152,7 +152,11 @@ fn commit(database: &Path, path: &Path, step: Step) -> ! {
         owner::hold(selected, confirmed);
     }
     assert_eq!(snapshot().checkpoint_serial().expect("first seal").get(), 1);
-    assert!(running(&snapshot()));
+    let sealed = snapshot();
+    assert_eq!(sealed.desired(), Desired::Run);
+    assert_eq!(sealed.confirmed_selection(), sealed.latest_selection());
+    assert!(!sealed.rechecking());
+    assert_eq!(sealed.writers().binding_paused(binding), Some(false));
     let actor = fresh(&host, chooser);
     if step == Step::Intent(Cut::Remove) {
         let removed = host

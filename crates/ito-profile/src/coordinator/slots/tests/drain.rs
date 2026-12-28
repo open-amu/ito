@@ -31,7 +31,8 @@ fn removing_an_unsent_create_after_registration_returns_the_slot_during_a_busy_d
     // The first report follows registration. No creation can proceed
     // while the exclusive group lock is held.
     fixture::eventually(|| {
-        crate::status::reported(shared, &ready) == Some(crate::status::NetworkConfirmation)
+        crate::status::reported(shared, &ready)
+            == crate::Activity::Blocked(crate::status::NetworkConfirmation)
     });
     assert!(owner.slots.active(task));
     assert_eq!(client.task(task), Ok(ready.clone()));
@@ -57,7 +58,10 @@ fn removing_an_unsent_create_after_registration_returns_the_slot_during_a_busy_d
             owner.admit(shared, shared.delivery_snapshot(task)),
             Ok(None)
         );
-        assert_eq!(client.blocker(task), Ok(Some(crate::status::Files)));
+        assert_eq!(
+            client.task_view(task).map(crate::status::obstacle),
+            Ok(Some(crate::status::Files))
+        );
         assert_eq!(client.task(task), Ok(removed.clone()));
         assert!(!owner.slots.retrying(
             task,

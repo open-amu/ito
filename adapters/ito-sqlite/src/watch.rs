@@ -7,13 +7,13 @@ mod signal;
 
 use std::{num::NonZeroU16, time::Duration};
 
-use ito_domain::TaskId;
+use ito_domain::{Task, TaskId};
 use ito_ports::{
     acceptance::Scope,
     store::{History, StoreFailure},
     watch::{
-        Capacity, Filter, PAGE_ROWS, Pruned, Retention, SNAPSHOT_ROWS, Scan, SnapshotRows,
-        TaskRange, WatchStore,
+        Capacity, Filter, PAGE_ROWS, Projection, Pruned, Retention, SNAPSHOT_ROWS, Scan,
+        SnapshotRows, TaskRange, WatchStore,
     },
 };
 use rusqlite::Connection;
@@ -50,6 +50,18 @@ fn time(now: u64) -> crate::Result<u64> {
 impl WatchStore for SqliteStore {
     fn watch_capacity(&self) -> &Capacity {
         self.watch.capacity()
+    }
+
+    fn current(
+        &self,
+        scope: Scope,
+        task: TaskId,
+    ) -> Result<Option<(Task, Projection)>, StoreFailure> {
+        self.read(|db| {
+            authority::check(db, scope)?;
+            read::current(db, scope, task)
+        })
+        .map_err(Into::into)
     }
 
     fn snapshot(&self, scope: Scope, filter: Filter) -> Result<SnapshotRows, StoreFailure> {

@@ -35,7 +35,7 @@ macOS 桌面应用应在启动时检查本进程的文件描述符软上限（`R
 1. 用 `Metainfo::extract` 分出[元信息和来源](../design/sources-and-credentials.md#元信息和内容标识)。如果 `has_required_piece_layers()` 返回假，请用户提供完整的种子文件。
 2. 用 `client.create(key, &info, &sources)` 提交。回执里的 `task` 是任务编号，`control_version` 是这次操作后的控制版本。拿到回执说明操作已存盘，实际执行进度要另查。
 3. 从 `client.layout(task)?.entries()` 里取可选文件标识，跳过填充。用新请求调用 `client.select(key, task, control_version, &files)` 提交完整选集。任务还在排队时就能选择。正常下载时要先确认已暂停再[改选](../design/file-selection.md#改选)。暂停后重开配置或让出会话，只要新执行尚未派发，就能[多次改选](../design/file-selection.md#排队时选择)。每次都用新请求和最新控制版本，写者只会收到最后一次选择。
-4. 用 `client.task(task)` 读取最新状态。`pause`、`resume` 和 `remove` 都要传入新请求、任务编号和看到的控制版本。移除任务会等写者停止、读者关闭后放开文件，保留磁盘上的内容。
+4. 用 `client.task_view(task)` 读取最新状态。`pause`、`resume` 和 `remove` 都要传入新请求、任务编号和看到的控制版本。移除任务会等写者停止、读者关闭后放开文件，保留磁盘上的内容。
 
 同一任务正在交接、打开传输或处理另一次操作时，调用可能返回 `Busy`。保留原请求，稍后再试。遇到 `VersionConflict` 时重新读取任务，由用户决定是否提交新操作。
 
@@ -43,9 +43,14 @@ macOS 桌面应用应在启动时检查本进程的文件描述符软上限（`R
 
 ## 观察和播放
 
-- **完成状态**用 `client.completion(task)` 读取。它描述最近一次封存检查点时当前选集的结果，重启后仍可读。尚无记录时返回 `None`。文件可能已经变化，播放仍需通过核对。有结果时，`Completion` 区分选集尚未完成、仅选集完成和全部分片已验证。这个接口不提供已下载字节数、速率或对端数量。
-- **任务停滞**时查看 `client.blocker(task)`，用 `action()` 取得建议操作。`TrackerInterval` 表示新线路没有连接，需等到[最短公告间隔](../design/sources-and-credentials.md#最短公告间隔)结束。`DiskFull` 的处理见[输出磁盘写满](../design/running-and-shutdown.md#输出磁盘写满)。缺少元信息的旧任务可用 `client.supply_metainfo(task, &info)` 补上，再等复检。
-- **订阅**先用 `client.snapshot(Filter::All)` 取得画面和游标，再用 `client.subscribe(view.cursor(), limit)` 续接。用 `next_batch(timeout)` 拉取，`view.apply(batch)` 应用后一起保存画面和游标，再调用 `acknowledge(view.cursor())`。快照过大时改用 `partition(None)` 开始分段，见[订阅](../design/subscriptions.md)。
+调用 `client.task_view(task)?` 得到 `TaskView`。原来分开的 `task`、`blocker` 和 `completion` 已由这个接口取代。
+
+- `record` 和快照中的任务记录相同。`record.completion` 描述最近一次封存检查点时当前选集的结果。尚无记录时为 `None`。有记录时区分未完成、选集完成和全部分片已验证。文件后来可能发生变化。
+- `status.activity` 表示当前活动。`Waiting` 会自动重试，`Blocked(reason)` 可以通过 `reason.action()` 取得建议操作。暂停后，先确认 `record.control_version` 与回执一致，且意图是 `Paused`。活动从 `Stopping` 变成 `Idle` 后，暂停才生效。
+- `status.discovery` 单独反映发现对端的情况。跟踪器失败时，已连接的对端仍然可以传输。`Waiting` 给出[最短公告间隔](../design/sources-and-credentials.md#最短公告间隔)的剩余时间。
+- `status.verified` 按分片统计已验证的字节和选集所需的字节。跨文件的分片只计一次，包含边界和填充，所以总量可能与文件大小之和不同。`Checking` 的进度计入已检查的缺失分片。
+- `status.traffic` 给出累计收发字节、两次采样之间的每秒速率和可用时的连接数。首次采样的速率为零，异常退出后的累计值可能偏低。没有当前会话的观测时，进度和流量为 `None`。
+- `DiskFull` 的处理见[输出磁盘写满](../design/running-and-shutdown.md#输出磁盘写满)。缺少元信息的旧任务可用 `client.supply_metainfo(task, &info)` 补上，再等复检。
 - 重启后，已完成且不需要继续分享的任务保留文件占用，不启动会话，也不探测文件。外接盘上的文件若已移走，要到打开读者、重新核对时才能发现。首次打开会申请一个会话，可能返回 `Busy`。等优先级确认和重新核对完成后再试。申请保留 30 秒。
 - **播放**要等选集确认。用 `client.open_reader(task, file)` 打开读者，`read_at(offset, &mut buffer, timeout)` 从文件内指定位置读取。`ReadStatus::Ready` 表示已填满，超时或失败时缓冲区不变。读租约过期需重新打开，详见[播放](../design/playback.md)。
 - 不再使用时分别调用订阅和读者的 `close`。关闭读者会等到读租约释放，不会中止下载。

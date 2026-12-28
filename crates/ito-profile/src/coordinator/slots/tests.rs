@@ -111,11 +111,14 @@ fn a_panicked_session_remains_blocked_when_the_user_changes_intent() {
         worker: thread::spawn(|| panic!("lost session")),
     };
     slots.finish(slot, shared, None).expect("quarantine");
-    assert_eq!(client.blocker(task_id), Ok(Some(crate::status::Worker)));
+    assert_eq!(
+        client.task_view(task_id).map(crate::status::obstacle),
+        Ok(Some(crate::status::Worker))
+    );
     client
         .remove(client.request().expect("key"), task_id, row.control_version)
         .expect("remove");
-    let reason = client.blocker(task_id);
+    let reason = client.task_view(task_id).map(crate::status::obstacle);
     assert!(slots.active(task_id));
     assert_eq!(slots.join(shared), Err(ProfileError::Thread));
     shared.stop();

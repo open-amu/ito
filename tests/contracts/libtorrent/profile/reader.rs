@@ -2,8 +2,8 @@
 //! subscription or wait for a missing piece.
 
 use super::{
-    ManagedDir, ManagedProfile, Metainfo, ProfileOptions, ShutdownState, client, eventually, file,
-    pieces, request,
+    Activity, Desired, ManagedDir, ManagedProfile, Metainfo, ProfileOptions, ShutdownState, client,
+    eventually, file, pieces, request, running,
 };
 use ito_ports::store::StoreFailure;
 use ito_profile::{Filter, PrincipalId, ProfileError, ReadStatus};
@@ -73,8 +73,8 @@ fn pausing_ends_only_the_reader_and_the_same_client_can_resume() {
     let selected = client
         .select(request(&client), row.task, row.control_version, &[file(2)])
         .expect("select");
-    let task = || client.task(row.task).expect("profile remains open");
-    eventually(|| task().checkpoint_serial().is_some() && !task().writers().all_paused());
+    let task = || client.task_view(row.task).expect("profile remains open");
+    eventually(|| running(&task()));
     let mut reader = client.open_reader(row.task, file(2)).expect("reader");
     let paused = client
         .pause(request(&client), row.task, selected.control_version)
@@ -89,11 +89,14 @@ fn pausing_ends_only_the_reader_and_the_same_client_can_resume() {
     });
     assert_eq!(output, [7; 3]);
     reader.close().expect("lease was released");
-    eventually(|| task().writers().all_paused());
+    eventually(|| {
+        let view = task();
+        view.record.desired == Desired::Paused && view.status.activity == Activity::Idle
+    });
     client
         .resume(request(&client), row.task, paused.control_version)
         .expect("resume");
-    eventually(|| !task().writers().all_paused());
+    eventually(|| running(&task()));
     client
         .open_reader(row.task, file(2))
         .expect("new reader")
@@ -133,13 +136,8 @@ fn two_readers_share_a_session_and_close_revokes_the_last_idle_lease() {
         .expect("select");
     let started = Instant::now();
     loop {
-        let task = client.task(first.task).expect("snapshot");
-        if task.checkpoint_serial().is_some()
-            && task
-                .writers()
-                .bindings()
-                .any(|binding| task.writers().binding_paused(binding) == Some(false))
-        {
+        let task = client.task_view(first.task).expect("snapshot");
+        if running(&task) {
             break;
         }
         assert!(

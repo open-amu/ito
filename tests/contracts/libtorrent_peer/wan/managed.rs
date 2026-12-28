@@ -15,9 +15,9 @@ use ito_domain::{
 };
 use ito_ports::sources::{SourceError, SourceKind};
 use ito_profile::{
-    FileId, KeySlot, KeyStore, KeyVersion, ManagedProfile, Metainfo, NetworkSettings, PrincipalId,
-    ProfileClient, ProfileId, ProfileOptions, ReadStatus, Receipt, SecretKey, ShutdownState,
-    TaskBlocker,
+    Activity, CreationStage, Discovery, FileId, KeySlot, KeyStore, KeyVersion, ManagedProfile,
+    Metainfo, NetworkSettings, PrincipalId, ProfileClient, ProfileId, ProfileOptions, ReadStatus,
+    Receipt, SecretKey, SelectionStatus, ShutdownState, TaskBlocker,
 };
 use std::{
     collections::{HashMap, hash_map::Entry},
@@ -107,17 +107,14 @@ fn select_from(client: &ProfileClient, metadata: &[u8], endpoint: &str) -> Recei
 
 fn ready(client: &ProfileClient, accepted: Receipt) {
     poll("local verification without a network grant", || {
-        let task = client.task(accepted.task).expect("task");
-        assert_eq!(task.control_version(), accepted.control_version);
-        (task.confirmed_selection().is_some()
-            && task.checkpoint_serial().is_some()
-            && !task.rechecking()
-            && task
-                .writers()
-                .bindings()
-                .any(|writer| task.writers().binding_paused(writer) == Some(false))
-            && client.blocker(accepted.task).expect("obstacle")
-                == Some(TaskBlocker::NetworkConfirmation))
+        let view = client.task_view(accepted.task).expect("task");
+        let task = view.record;
+        assert_eq!(task.control_version, accepted.control_version);
+        (task.creation == CreationStage::Bound
+            && matches!(task.selection, Some(SelectionStatus::Confirmed(_)))
+            && task.completion.is_some()
+            && !task.paused
+            && view.status.activity == Activity::Blocked(TaskBlocker::NetworkConfirmation))
         .then_some(())
     });
 }
@@ -227,8 +224,10 @@ fn reopen(playback: Playback) {
     } else if matches!(playback, Playback::AfterCompletion) {
         poll("verified completion without playback", || {
             current
-                .completion(accepted.task)
+                .task_view(accepted.task)
                 .expect("observation")
+                .record
+                .completion
                 .filter(|value| value.all_verified())
         });
     }
@@ -290,9 +289,10 @@ fn silent_announces(remove_first: bool) {
         poll("release under four outstanding requests", || {
             assert!(started.elapsed() < WAIT, "removal waited for the tracker");
             owner
-                .task(first.task)
+                .task_view(first.task)
                 .expect("task")
-                .is_released()
+                .record
+                .released
                 .then_some(())
         });
         sockets[0].withdrawn();

@@ -54,6 +54,7 @@ impl SessionWorker<'_> {
                     }
                 }
                 self.sharing = None;
+                self.flow = None;
                 let progress = controls.drive_selection(writer()?, self.root)?;
                 self.files_available();
                 Ok(self.control_progress(task, binding, progress))
@@ -91,7 +92,13 @@ impl SessionWorker<'_> {
                         self.checkpoints.drive_sharing(binding)?
                     },
                 );
-                self.checkpoints.record_completion(binding)?;
+                let sample = self.checkpoints.record_completion(binding)?;
+                let peers = self
+                    .driver
+                    .swarm(binding)
+                    .ok()
+                    .map(|swarm| swarm.encrypted_peers.saturating_add(swarm.plaintext_peers));
+                self.flow = Some(Flow::next(self.flow, Instant::now(), sample, peers));
                 Ok(DriveOutcome::After(Duration::from_secs(1)))
             }
             DriveAction::Network | DriveAction::Restrict => {

@@ -9,6 +9,15 @@ and coordinator. [Startup](../../crates/ito-profile/src/profile/startup.rs) dist
 [Shared state](../../crates/ito-profile/src/shared.rs) lends the same store
 and scheduler to every runtime entry. No runtime entry depends on this crate.
 
+## Read one task
+
+[Task view](../../crates/ito-profile/src/status.rs) joins an [authorized projection](watch.md)
+to the session's [latest observation](../../crates/ito-profile/src/session/observation.rs).
+[Interpret activity and discovery separately](../../crates/ito-profile/src/status/reason.rs).
+An old execution supplies no rates. A pause on a live writer must have settled every grant.
+The [picker](../../crates/ito-runtime/src/checkpoint/picker.rs) counts distinct logical pieces,
+including boundaries and padding. Rates use monotonic time between samples from one selection.
+
 ## Follow one task
 
 1. [Request](../../crates/ito-profile/src/client/request.rs) encodes one window. The

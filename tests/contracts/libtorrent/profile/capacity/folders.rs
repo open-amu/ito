@@ -32,14 +32,15 @@ fn eight_unfinished_tasks_with_missing_folders_let_a_ninth_task_run() {
     for _ in 0..8 {
         let task_id = add(&app).task;
         eventually(|| {
-            app.completion(task_id)
-                .expect("sample")
-                .is_some_and(|sample| !sample.wanted_complete())
+            let view = app.task_view(task_id).expect("sample");
+            running(&view) && view.record.completion == Some(ito_profile::Completion::Incomplete)
         });
-        let task = app.task(task_id).expect("active");
-        assert!(task.checkpoint_serial().is_some());
-        assert!(task.confirmed_selection().is_some());
-        assert_eq!(task.desired(), Desired::Run);
+        let task = app.task_view(task_id).expect("active").record;
+        assert!(matches!(
+            task.selection,
+            Some(SelectionStatus::Confirmed(_))
+        ));
+        assert_eq!(task.desired, Desired::Run);
         tasks.push(task);
     }
     let mut lost = 0;
@@ -54,57 +55,59 @@ fn eight_unfinished_tasks_with_missing_folders_let_a_ninth_task_run() {
     // A periodic checkpoint may be the first call that audits the pins.
     let deadline = Instant::now() + Duration::from_secs(50);
     for task in &tasks {
-        let task_id = task.execution().task;
-        while app.blocker(task_id) != Ok(Some(TaskBlocker::Files)) {
+        let task_id = task.task;
+        while app.task_view(task_id).expect("status").status.activity
+            != Activity::Blocked(TaskBlocker::Files)
+        {
             assert!(
                 Instant::now() < deadline,
                 "audit {:?}",
-                app.blocker(task_id)
+                app.task_view(task_id).expect("audit").status
             );
             std::thread::park_timeout(Duration::from_millis(20));
         }
-        assert_eq!(app.task(task_id).expect("still bound"), *task);
+        assert_eq!(app.task_view(task_id).expect("still bound").record, *task);
     }
     let ninth = add(&app);
     let deadline = Instant::now() + Duration::from_secs(15);
-    while app
-        .task(ninth.task)
-        .expect("ninth")
-        .checkpoint_serial()
-        .is_none()
-    {
+    while !running(&app.task_view(ninth.task).expect("ninth")) {
         assert!(
             Instant::now() < deadline,
             "ninth task stuck at {:?}",
-            app.blocker(ninth.task)
+            app.task_view(ninth.task).expect("ninth").status
         );
         std::thread::yield_now();
     }
     let mut parked = Vec::new();
     for task in &tasks {
-        let task_id = task.execution().task;
-        let current = app.task(task_id).expect("retained");
-        assert_eq!(app.blocker(task_id), Ok(Some(TaskBlocker::Files)));
-        assert_eq!(current.control_version(), task.control_version());
-        assert_eq!(current.desired(), Desired::Run);
-        assert!(!current.is_released());
-        if current.creation() == Creation::Ready {
-            assert_ne!(current.execution(), task.execution());
-            assert!(current.needs_full_recheck());
-            assert_eq!(current.latest_selection(), task.confirmed_selection());
-            assert_eq!(current.checkpoint_serial(), None);
+        let task_id = task.task;
+        let view = app.task_view(task_id).expect("retained");
+        assert_eq!(view.status.activity, Activity::Blocked(TaskBlocker::Files));
+        let current = view.record;
+        assert_eq!(current.control_version, task.control_version);
+        assert_eq!(current.desired, Desired::Run);
+        assert!(!current.released);
+        if current.creation == CreationStage::Ready {
+            assert!(current.revision.get() > task.revision.get());
+            assert!(matches!(
+                current.selection,
+                Some(SelectionStatus::Pending(_))
+            ));
+            assert_eq!(current.latest_selection, task.latest_selection);
+            assert_eq!(current.completion, None);
             parked.push(current);
         } else {
             assert_eq!(current, *task);
         }
     }
     assert_eq!(parked.len(), 1);
+    assert_eq!(db.totals().executions, 10);
     assert_eq!(db.totals().claims, 9);
     let held = &parked[0];
-    let task_id = held.execution().task;
-    app.remove(request(&app), task_id, held.control_version())
+    let task_id = held.task;
+    app.remove(request(&app), task_id, held.control_version)
         .expect("remove parked task");
-    eventually(|| app.task(task_id).expect("removed").is_released());
+    eventually(|| app.task_view(task_id).expect("removed").record.released);
     assert_eq!(db.totals().claims, 8);
     assert_eq!(
         profile.close(Duration::from_secs(10)),

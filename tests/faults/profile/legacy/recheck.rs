@@ -60,25 +60,34 @@ fn a_clean_close_during_recheck_preserves_the_claim_until_verified_playback_and_
     let selected = app
         .select(request(&app), task, accepted.control_version, &[file(1)])
         .expect("select");
-    eventually(|| running(&app.task(task).expect("first writer")));
+    eventually(|| running(&app.task_view(task).expect("first writer")));
     close_twice(&mut profile);
     let payload = legacy_payload(&db, root.path(), task);
     let mut profile = ManagedProfile::open(options.clone()).expect("reopen");
     let app = client(&profile);
-    eventually(|| app.blocker(task) == Ok(Some(TaskBlocker::MissingMetainfo)));
+    eventually(|| {
+        app.task_view(task).expect("status").status.activity
+            == Activity::Blocked(TaskBlocker::MissingMetainfo)
+    });
     app.supply_metainfo(task, &info).expect("attach");
-    eventually(|| app.blocker(task) == Ok(Some(TaskBlocker::MetainfoUnconfirmed)));
-    let paused = app.task(task).expect("waiting for repair");
-    assert!(paused.rechecking() && paused.writers().all_paused());
-    assert!(paused.confirmed_selection().is_some());
-    assert_eq!(paused.checkpoint_serial(), None);
+    eventually(|| {
+        app.task_view(task).expect("status").status.activity
+            == Activity::Blocked(TaskBlocker::MetainfoUnconfirmed)
+    });
+    let paused = app.task_view(task).expect("waiting for repair").record;
+    assert!(paused.paused);
+    assert!(matches!(
+        paused.selection,
+        Some(SelectionStatus::Confirmed(_))
+    ));
+    let original = unsealed(&db, task);
     close_twice(&mut profile);
     let (retired, sealed): (bool, bool) = db
         .reader()
         .query_row(
             "SELECT EXISTS(SELECT 1 FROM retirements WHERE origin=?1),
                 EXISTS(SELECT 1 FROM checkpoints WHERE execution_id=?1)",
-            [paused.execution().id.get()],
+            [original],
             |row| Ok((row.get(0)?, row.get(1)?)),
         )
         .expect("retirement");
@@ -94,10 +103,10 @@ fn a_clean_close_during_recheck_preserves_the_claim_until_verified_playback_and_
     drop(handle);
     let mut profile = ManagedProfile::open(options.clone()).expect("resume");
     let app = client(&profile);
-    eventually(|| running(&app.task(task).expect("verified")));
-    let resumed = app.task(task).expect("continued");
-    assert_ne!(resumed.execution(), paused.execution());
-    assert_eq!(resumed.control_version(), selected.control_version);
+    eventually(|| running(&app.task_view(task).expect("verified")));
+    let resumed = app.task_view(task).expect("continued").record;
+    assert_ne!(active_execution(&db.path(), task), original);
+    assert_eq!(resumed.control_version, selected.control_version);
     let mut reader = app.open_reader(task, file(1)).expect("verified payload");
     let mut byte = [0];
     assert_eq!(
@@ -108,10 +117,16 @@ fn a_clean_close_during_recheck_preserves_the_claim_until_verified_playback_and_
     reader.close().expect("reader");
     app.remove(request(&app), task, selected.control_version)
         .expect("remove");
-    eventually(|| app.task(task).expect("tombstone").is_released());
+    eventually(|| app.task_view(task).expect("tombstone").record.released);
     close_twice(&mut profile);
     let mut last = ManagedProfile::open(options).expect("reopen removed");
-    assert!(client(&last).task(task).expect("removed").is_released());
+    assert!(
+        client(&last)
+            .task_view(task)
+            .expect("removed")
+            .record
+            .released
+    );
     close_twice(&mut last);
     assert_eq!(db.totals().claims, 0);
     assert_eq!(std::fs::read(payload).expect("retained"), b"x");

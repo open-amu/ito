@@ -2,8 +2,8 @@
 //! Drop the result on revision changes, including pause and removal.
 
 use super::{
-    Binding, CheckpointDriver, CheckpointStore, Checkpoints, DriverResolver, Selection,
-    StoreFailure, Task, WorkerError, sample_task_capture,
+    Binding, CheckpointDriver, CheckpointStore, Checkpoints, DriverResolver, PickerSample,
+    Selection, StoreFailure, Task, WorkerError,
 };
 use crate::routing::resolve;
 use ito_domain::{Completion, SharingGoal};
@@ -43,18 +43,31 @@ impl<S: CheckpointStore, R: DriverResolver<Driver: CheckpointDriver> + ?Sized>
     /// Read only the installed priorities and filtered picker on the current
     /// binding. A concurrent change requires another observation.
     pub fn completion(&self, binding: Binding) -> Result<Completion, WorkerError> {
-        self.observe_completion(binding).map(|(current, _)| current)
+        self.observe(binding, |task, choice, actual| {
+            Ok(completion(task, binding, choice, actual)?)
+        })
     }
 
-    pub(super) fn observe_completion(
+    // None requests a fresh fenced capture. Defer accounting and
+    // measurement to that seal so the baseline is loaded only once.
+    pub(super) fn observe_picker(
         &self,
         binding: Binding,
-    ) -> Result<(Completion, Option<Completion>), WorkerError> {
+    ) -> Result<Option<PickerSample>, WorkerError> {
         self.observe(binding, |task, choice, actual| {
-            Ok((
-                completion(task, binding, choice, actual)?,
-                task.completion(),
-            ))
+            let current = completion(task, binding, choice, actual)?;
+            if current.wanted_complete() && Some(current) != task.completion() {
+                return Ok(None);
+            }
+            let stats = self.totals(task, binding, actual, None)?;
+            PickerSample::new(
+                current,
+                choice,
+                &actual.verified,
+                actual.needs_recheck,
+                &stats,
+            )
+            .map(Some)
         })
     }
 
@@ -66,14 +79,7 @@ impl<S: CheckpointStore, R: DriverResolver<Driver: CheckpointDriver> + ?Sized>
         goal: &SharingGoal,
     ) -> Result<SharingAssessment, WorkerError> {
         self.observe(binding, |task, choice, actual| {
-            let baseline = self.store.baseline(self.history, task)?;
-            let stats = sample_task_capture(
-                task,
-                binding,
-                actual,
-                self.sample_tick()?,
-                baseline.as_ref(),
-            )?;
+            let stats = self.totals(task, binding, actual, None)?;
             Ok(assess(task, binding, choice, actual, stats, goal)?)
         })
     }

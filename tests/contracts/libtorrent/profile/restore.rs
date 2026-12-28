@@ -6,7 +6,7 @@ use ito_ports::{
     recovery::{ProfileInventory, RecoverySurvey},
     store::{History, StoreFailure},
 };
-use ito_profile::{ProfileError, TaskBlocker};
+use ito_profile::{InstanceEpoch, InstanceId, ProfileError, Session};
 
 struct Empty(Option<ito_domain::Session>);
 
@@ -70,6 +70,22 @@ fn restoring_an_idle_backup_rotates_grants_and_rejects_requests_from_both_histor
     let old = request(&original);
     let row = original.create(old, &info, &sources).expect("task");
     profile.backup(&backup).expect("backup");
+    // Record the original owner for the later survey. Get its
+    // identity independently of the replacement profile.
+    let covered =
+        rusqlite::Connection::open_with_flags(&backup, rusqlite::OpenFlags::SQLITE_OPEN_READ_ONLY)
+            .expect("backup")
+            .query_row(
+                "SELECT instance_id,instance_epoch FROM executions WHERE task_id=?1 AND active=1",
+                [row.task.get()],
+                |row| {
+                    Ok(Session {
+                        instance: InstanceId::new(row.get(0)?).expect("instance"),
+                        epoch: InstanceEpoch::new(row.get(1)?).expect("epoch"),
+                    })
+                },
+            )
+            .expect("original owner");
     let newer = request(&original);
     original
         .pause(newer, row.task, row.control_version)
@@ -82,7 +98,10 @@ fn restoring_an_idle_backup_rotates_grants_and_rejects_requests_from_both_histor
     let app = client(&restored);
     assert_eq!(profile.profile_id(), restored.profile_id());
     assert_ne!(original.scope().history(), app.scope().history());
-    assert_eq!(original.task(row.task), Err(ProfileError::Closed));
+    assert_eq!(
+        original.task_view(row.task).err(),
+        Some(ProfileError::Closed)
+    );
     for stale in [old, newer] {
         assert_eq!(
             app.receipt(stale),
@@ -93,24 +112,23 @@ fn restoring_an_idle_backup_rotates_grants_and_rejects_requests_from_both_histor
             Err(ProfileError::Storage(StoreFailure::WrongEpoch))
         );
     }
-    eventually(|| app.blocker(row.task) == Ok(Some(TaskBlocker::Restore)));
+    eventually(|| {
+        app.task_view(row.task).expect("status").status.activity
+            == Activity::Blocked(TaskBlocker::Restore)
+    });
     assert!(!restored.verify_restore(&Empty(None)).expect("incomplete"));
-    // The owner never dispatched a writer, and was joined before
-    // activation. Read the session to cover from the restored task.
-    let covered = app
-        .task(row.task)
-        .expect("restored owner")
-        .execution()
-        .session;
     assert!(
         restored
             .verify_restore(&Empty(Some(covered)))
             .expect("independent inventory")
     );
-    assert_eq!(app.task(row.task).expect("visible").desired(), Desired::Run);
+    assert_eq!(
+        app.task_view(row.task).expect("visible").record.desired,
+        Desired::Run
+    );
     app.remove(request(&app), row.task, row.control_version)
         .expect("remove");
-    eventually(|| app.task(row.task).expect("tombstone").is_released());
+    eventually(|| app.task_view(row.task).expect("tombstone").record.released);
     assert_eq!(
         restored.close(Duration::from_secs(15)),
         Ok(ShutdownState::Clean)

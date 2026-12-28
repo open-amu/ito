@@ -40,6 +40,9 @@ pub struct RecheckProgress {
     /// bytes and padding. This is neither physical I/O nor downloaded traffic.
     /// A new worker starts at zero even if the driver has an existing cursor.
     pub checked_bytes: u64,
+    /// Candidate bytes assigned to this worker, including any missing
+    /// pieces. Zero until a candidate set is available.
+    pub wanted_bytes: u64,
     /// Current wait, unresolved failure or progress toward sealing.
     pub phase: RecheckState,
 }
@@ -89,6 +92,7 @@ impl Measurement {
                 binding,
                 elapsed: Duration::ZERO,
                 checked_bytes: 0,
+                wanted_bytes: 0,
                 phase: RecheckState::Advancing,
             },
         }
@@ -118,6 +122,7 @@ impl Measurement {
         binding: Binding,
         start: Duration,
         end: Duration,
+        wanted: u64,
         turn: Result<Turn, WorkerError>,
     ) -> Result<bool, WorkerError> {
         if binding == self.latest.binding
@@ -129,6 +134,9 @@ impl Measurement {
         if self.latest.binding != binding || self.latest.phase == RecheckState::Complete {
             *self = Self::new(binding, start);
         }
+        // Reloading a cursor after an intent edit excludes settled pieces.
+        // Keep the worker's original total through retries and the seal.
+        self.latest.wanted_bytes = self.latest.wanted_bytes.max(wanted);
         self.latest.elapsed = end.saturating_sub(self.start);
         // The cursor can be released on an intent edit or a failed scan.
         // Its contrary evidence must survive until this binding is retired.

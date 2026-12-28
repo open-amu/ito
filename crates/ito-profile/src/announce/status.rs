@@ -10,11 +10,14 @@ pub(crate) enum AnnounceResult {
     Keys,
     Trust,
     Failed,
-    Waiting,
+    Waiting(Instant),
 }
 use ito_ports::network::TrackerError;
 use ito_runtime::WorkerError;
-use std::sync::{Mutex, PoisonError};
+use std::{
+    sync::{Mutex, PoisonError},
+    time::Instant,
+};
 
 #[derive(Default)]
 pub(crate) struct AnnounceStatus(Mutex<Report>);
@@ -30,7 +33,7 @@ enum Response {
     Sent,
     Failed,
     TrustUnavailable,
-    Waiting,
+    Waiting(Instant),
 }
 
 impl AnnounceStatus {
@@ -40,17 +43,19 @@ impl AnnounceStatus {
             return Some(AnnounceResult::Keys);
         }
         let mut failure = None;
-        let mut waiting = false;
+        let mut waiting: Option<Instant> = None;
         for (_, result) in &report.slots {
             match result {
                 Response::Sent => return None,
                 Response::TrustUnavailable => failure = Some(AnnounceResult::Trust),
                 Response::Failed if failure.is_none() => failure = Some(AnnounceResult::Failed),
                 Response::Failed => {}
-                Response::Waiting => waiting = true,
+                Response::Waiting(until) => {
+                    waiting = Some(waiting.map_or(*until, |prior| prior.min(*until)))
+                }
             }
         }
-        failure.or(waiting.then_some(AnnounceResult::Waiting))
+        failure.or(waiting.map(AnnounceResult::Waiting))
     }
 
     pub(super) fn authenticated(&self) {
@@ -70,12 +75,17 @@ impl AnnounceStatus {
     pub(super) fn record(&self, slot: TrackerSlot, result: &Result<AnnounceProgress, WorkerError>) {
         let response = match result {
             Ok(AnnounceProgress::Sent { .. }) => Response::Sent,
-            Ok(AnnounceProgress::WaitingForInterval(_)) => Response::Waiting,
+            Ok(AnnounceProgress::WaitingForInterval(delay)) => {
+                let Some(until) = Instant::now().checked_add(*delay) else {
+                    return;
+                };
+                Response::Waiting(until)
+            }
             Ok(AnnounceProgress::Deferred(_)) => {
                 let mut report = self.0.lock().unwrap_or_else(PoisonError::into_inner);
                 report
                     .slots
-                    .retain(|(key, value)| *key != slot || !matches!(value, Response::Waiting));
+                    .retain(|(key, value)| *key != slot || !matches!(value, Response::Waiting(_)));
                 return;
             }
             Err(WorkerError::Tracker(cause)) => match cause {

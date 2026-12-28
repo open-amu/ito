@@ -11,6 +11,11 @@ See [naming.md](../naming.md) for the rules. "Not" lists what must not be confus
 | 受管配置选项、配置错误 | `ProfileOptions`, `ProfileError` | Host directories, key provider, resolver and the outcome of one blocking call | No session or epoch allocation by the application |
 | 配置请求 | `ProfileRequest` | One durable request key and its original history-bound window | Changing the key may submit a second create |
 | 任务受阻原因、可用操作 | `TaskBlocker`, `TaskAction` | A current obstacle and what the caller can do to resolve it | Not a durable intent change |
+| 任务视图、任务状态 | `TaskView`, `TaskStatus` | One authorized projection and observations for that intent | An observation cannot grant permission |
+| 当前活动、等待原因 | `Activity`, `WaitReason` | Exactly one current activity, including an automatic wait or a blocker | Not a command or a durable phase |
+| 发现状态、发现问题 | `Discovery`, `DiscoveryIssue` | Tracker availability and remaining interval independent of transfer | A discovery failure can coexist with downloading |
+| 流量、流量观测 | `Traffic`, `Flow` | Cumulative transferred bytes, sampled rates and a live peer count | A network limit is not a rate measurement |
+| 当前任务、当前投影 | `Watch::current`, `WatchStore::current` | The caller's authorized task and its public projection at the same committed revision, including that revision's sequence and selection refusal | Never a replay cursor |
 | 会话限制 | `Hold`, `Local` | What the session must resolve before more work, with a space failure scoped to one control version | Independent of the driver's transfer observation |
 | 任务等待安排 | `Parking`, `Parked` | Admission outcome for the current intent or the original worker lost until shutdown | A host-facing reason never drives admission |
 | 联网观察、公告结果汇总 | `RouteFact`, `AnnounceResult` | Current grant conditions and the authenticated results for one route | No permission to send |
@@ -25,7 +30,7 @@ See [naming.md](../naming.md) for the rules. "Not" lists what must not be confus
 | 驱动调用时段 | `DriverTurn` | One instance slot for one call, returned between polls | |
 | 冷记录、槽位预留 | cold record, reservation | A task record without a transfer slot, or the act of taking a native slot at registration | Reserved capacity is not a connection |
 | 会话容量 | session capacity | Transfer sessions held at once, with threads, memory and sockets | Cold records do not count |
-| 会话让位、短暂退避 | `YieldSlot`, `TaskBlocker::Retry` | An idle session can yield under pressure after selection completion or confirmed pause. A request can be withdrawn until retirement starts. Transient failures wait for their own retry deadline | A retry never asks another session to yield |
+| 会话让位、短暂退避 | `YieldSlot`, `WaitReason::Retry` | An idle session can yield under pressure after selection completion or confirmed pause. A request can be withdrawn until retirement starts. Transient failures wait for their own retry deadline | A retry never asks another session to yield |
 | 播放请求 | `request_reader` | A brief request to schedule a completed task again for playback | Does not grant a reader or skip verification |
 | 任务范围、分片快照 | `TaskRange`, `Watch::partition` | Read and resume half-open task ID ranges separately | Each range has its own cursor |
 | 订阅、快照、视图、游标 | `Watch`, `Snapshot`, `View`, `Cursor` | The view a caller may see and where to resume | |

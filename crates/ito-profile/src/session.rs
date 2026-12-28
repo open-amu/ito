@@ -6,6 +6,9 @@ mod hold;
 mod network;
 pub(crate) use hold::{Hold, Local};
 pub(crate) use network::RouteFact;
+mod observation;
+use observation::Flow;
+pub(crate) use observation::Observation;
 mod registration;
 mod reserved;
 mod retirement;
@@ -49,6 +52,7 @@ pub(crate) struct SessionWorker<'a> {
     checkpoints: Checkpoints<'a, SqliteStore, Driver>,
     waiter: Option<TransferWaiter>,
     transfer: Transfer,
+    flow: Option<Flow>,
     sharing: Option<ito_ports::sharing::SharingReply>,
     hold: Hold,
     network: network::Route,
@@ -119,7 +123,11 @@ impl<'a> SessionWorker<'a> {
             self.signal.publish(&task, self.idle(&task));
             shared.parking.set(
                 &task,
-                Report::Live(self.hold, self.network.fact(shared, &task)),
+                Report::Live(
+                    self.hold,
+                    self.network.fact(shared, &task),
+                    self.observation(&task, pending),
+                ),
             );
             match plan_drive(
                 &schedule,

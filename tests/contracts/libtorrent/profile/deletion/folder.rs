@@ -20,10 +20,11 @@ fn running(loss: Loss, removing: bool) {
     let options = ProfileOptions::new(db.path().join("tasks.db"), root.path());
     let mut profile = ManagedProfile::create(options.clone()).expect("create");
     let (task, path) = selected(&profile, &root);
+    let first = checkpoint(&db, task.task).0;
     let folder = path.parent().expect("visible group");
     let moved = root.path().join("trash");
     let edge = folder.join("edge");
-    let checkpoint = folder.join("checkpoint");
+    let control = folder.join("checkpoint");
     let missing: &[&PathBuf] = match loss {
         Loss::Delete => {
             fs::remove_dir_all(folder).expect("delete open group");
@@ -33,10 +34,10 @@ fn running(loss: Loss, removing: bool) {
             fs::rename(folder, &moved).expect("move open group");
             &[]
         }
-        Loss::Contents => &[&edge, &checkpoint, &path],
-        Loss::Base => &[&edge, &checkpoint],
+        Loss::Contents => &[&edge, &control, &path],
+        Loss::Base => &[&edge, &control],
         Loss::Edge | Loss::MoveEdge => &[&edge],
-        Loss::Checkpoint => &[&checkpoint],
+        Loss::Checkpoint => &[&control],
     };
     for member in missing {
         if matches!(loss, Loss::MoveEdge) {
@@ -50,18 +51,22 @@ fn running(loss: Loss, removing: bool) {
     } else {
         close(&mut profile);
         let mut next = ManagedProfile::open(options).expect("reopen");
-        let retained = client(&next).task(task.execution().task).expect("retained");
-        assert_ne!(retained.execution(), task.execution());
-        assert_eq!(retained.control_version(), task.control_version());
-        assert_eq!(retained.desired(), Desired::Run);
-        assert!(!retained.is_released());
-        assert!(retained.needs_full_recheck());
-        assert_eq!(retained.checkpoint_serial(), None);
+        let retained = client(&next).task_view(task.task).expect("retained").record;
+        let (successor, serial) = checkpoint(&db, task.task);
+        assert_ne!(successor, first);
+        assert_eq!(retained.control_version, task.control_version);
+        assert_eq!(retained.desired, Desired::Run);
+        assert!(!retained.released);
+        assert!(matches!(
+            retained.selection,
+            Some(SelectionStatus::Pending(_))
+        ));
+        assert_eq!(serial, None);
         remove(&mut next, &retained);
     }
     assert_eq!(folder.is_dir(), !missing.is_empty());
     if folder.is_dir() {
-        for member in [&edge, &checkpoint, &path] {
+        for member in [&edge, &control, &path] {
             assert_eq!(member.is_file(), !missing.contains(&member));
         }
     }

@@ -25,7 +25,10 @@ fn a_busy_edit_keeps_the_successor_registered_until_the_changed_intent_is_visibl
     let (retained, outcome) = thread::scope(|scope| {
         let worker = scope.spawn(|| settle(shared, &task, session, &root));
         let deadline = Instant::now() + Duration::from_secs(10);
-        while !worker.is_finished() && crate::status::reported(shared, &task).is_none() {
+        while !worker.is_finished()
+            && crate::status::reported(shared, &task)
+                != crate::Activity::Waiting(crate::WaitReason::Retry)
+        {
             assert!(Instant::now() < deadline, "missing retry");
             thread::yield_now();
         }

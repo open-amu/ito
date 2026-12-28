@@ -43,7 +43,7 @@ fn complete(app: &ProfileClient) -> TaskId {
     driver(app, id)
         .submit_piece(&task, 0, vec![b'A'; PIECE])
         .expect("offline piece");
-    eventually(|| app.completion(id) == Ok(Some(AllVerified)));
+    eventually(|| app.task_view(id).map(|view| view.record.completion) == Ok(Some(AllVerified)));
     id
 }
 
@@ -57,7 +57,7 @@ fn parked(app: &ProfileClient, finished: &[(TaskId, Completion)], active: TaskId
         assert!(task.inherited_selection() && task.writers().is_empty());
         assert_eq!(task.checkpoint_serial(), None);
         assert_eq!(task.completion(), Some(result));
-        assert_eq!(app.blocker(id), Ok(None));
+        assert_eq!(app.task_view(id).map(crate::status::obstacle), Ok(None));
     }
     let live = app.shared.playback.0.lock().expect("registrations");
     assert_eq!(live.len(), 1);
@@ -68,7 +68,7 @@ fn parked(app: &ProfileClient, finished: &[(TaskId, Completion)], active: TaskId
 fn nine_completed_tasks_leave_the_first_slot_to_the_unfinished_download() {
     let (_sessions, temp, mut host, app) = profile();
     let first = add(&app, 1).task;
-    eventually(|| app.completion(first) == Ok(Some(WantedOnly)));
+    eventually(|| app.task_view(first).map(|view| view.record.completion) == Ok(Some(WantedOnly)));
     let mut finished = vec![(first, WantedOnly)];
     for _ in 1..9 {
         finished.push((complete(&app), AllVerified));
@@ -91,7 +91,10 @@ fn nine_completed_tasks_leave_the_first_slot_to_the_unfinished_download() {
     fs::rename(&lease, &away).expect("withhold lease while closed");
     let (mut host, app) = reopen(&temp);
     eventually(|| running(&app, last));
-    assert_eq!(app.completion(last), Ok(Some(Incomplete)));
+    assert_eq!(
+        app.task_view(last).map(|view| view.record.completion),
+        Ok(Some(Incomplete))
+    );
     parked(&app, &finished, last);
 
     let request = || app.request().expect("request");
@@ -100,7 +103,10 @@ fn nine_completed_tasks_leave_the_first_slot_to_the_unfinished_download() {
     let paused = app
         .pause(request(), id, before.control_version())
         .expect("pause");
-    assert_eq!(app.completion(id), Ok(Some(AllVerified)));
+    assert_eq!(
+        app.task_view(id).map(|view| view.record.completion),
+        Ok(Some(AllVerified))
+    );
     let resumed = app
         .resume(request(), id, paused.control_version)
         .expect("resume");
@@ -166,7 +172,10 @@ fn a_reader_rechecks_a_changed_file_before_it_can_receive_any_bytes() {
     let checked = app.task(id).expect("new seal");
     assert_eq!(checked.execution(), pending.execution());
     assert_eq!(checked.completion(), Some(Incomplete));
-    assert_eq!(app.completion(id), Ok(Some(Incomplete)));
+    assert_eq!(
+        app.task_view(id).map(|view| view.record.completion),
+        Ok(Some(Incomplete))
+    );
     let writer = checked.writers().bindings().next().expect("bound");
     assert_eq!(driver(&app, id).have(writer, 0), Ok(false));
     let mut reader = app.open_reader(id, file).expect("reader after recheck");

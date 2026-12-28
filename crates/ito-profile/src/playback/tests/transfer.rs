@@ -46,7 +46,12 @@ fn write_during_outage(close_early: bool) {
     let selected = app
         .select(key, task, row.control_version, &[first, second])
         .expect("both");
-    eventually(|| app.completion(task).expect("running").is_some());
+    eventually(|| {
+        app.task_view(task)
+            .map(|view| view.record.completion)
+            .expect("running")
+            .is_some()
+    });
     let original = app.task(task).expect("running");
     let binding = original.writers().bindings().next().expect("bound");
     let store = &*app.shared.store;
@@ -67,7 +72,9 @@ fn write_during_outage(close_early: bool) {
     driver(&app, task)
         .submit_piece(&original, 1, vec![b'B'; PIECE])
         .expect("second");
-    eventually(|| app.blocker(task) == Ok(Some(crate::status::Files)));
+    eventually(|| {
+        app.task_view(task).map(crate::status::obstacle) == Ok(Some(crate::status::Files))
+    });
     if close_early {
         for _ in 0..2 {
             assert_eq!(
@@ -100,7 +107,11 @@ fn write_during_outage(close_early: bool) {
             current.execution() != original.execution()
                 && !current.rechecking()
                 && current.checkpoint_serial().is_some()
-                && app.completion(task).expect("sample").is_some()
+                && app
+                    .task_view(task)
+                    .map(|view| view.record.completion)
+                    .expect("sample")
+                    .is_some()
         });
         let current = app.task(task).expect("recovered");
         assert_eq!(current.control_version(), original.control_version());
@@ -152,7 +163,8 @@ fn write_during_outage(close_early: bool) {
         .submit_piece(&reopened, 1, vec![b'B'; PIECE])
         .expect("retry on successor");
     eventually(|| {
-        app.completion(task)
+        app.task_view(task)
+            .map(|view| view.record.completion)
             .expect("sample")
             .is_some_and(|sample| sample.wanted_complete())
     });

@@ -2,6 +2,8 @@
 
 #[path = "watch/access.rs"]
 mod access;
+#[path = "watch/current.rs"]
+mod current;
 #[path = "watch/limits.rs"]
 mod limits;
 #[path = "watch/partitions.rs"]

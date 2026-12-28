@@ -44,7 +44,8 @@ fn startup(reopen: bool) {
     let row = if reopen {
         let row = add(&app, 1);
         eventually(|| {
-            app.completion(row.task)
+            app.task_view(row.task)
+                .map(|view| view.record.completion)
                 .expect("completion")
                 .is_some_and(|c| c.wanted_complete())
         });
@@ -72,7 +73,10 @@ fn startup(reopen: bool) {
     };
     let task = row.task;
     eventually(|| {
-        let reason = app.blocker(task).expect("blocker");
+        let reason = app
+            .task_view(task)
+            .map(crate::status::obstacle)
+            .expect("blocker");
         assert!(
             !matches!(
                 reason,
@@ -99,7 +103,10 @@ fn startup(reopen: bool) {
     fs::rename(temp.path().join("elsewhere"), &root).expect("return original root");
     if !reopen {
         eventually(|| {
-            let reason = app.blocker(task).expect("blocker");
+            let reason = app
+                .task_view(task)
+                .map(crate::status::obstacle)
+                .expect("blocker");
             assert!(
                 !matches!(
                     reason,
@@ -107,7 +114,8 @@ fn startup(reopen: bool) {
                 ),
                 "{reason:?}"
             );
-            app.completion(task)
+            app.task_view(task)
+                .map(|view| view.record.completion)
                 .expect("completion")
                 .is_some_and(|c| c.wanted_complete())
         });

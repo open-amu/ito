@@ -11,7 +11,9 @@ mod startup;
 fn wait_for_file_blocker(app: &crate::ProfileClient, task: crate::TaskId) {
     // Release the simulated outage even when a regression hides its cause.
     let limit = std::time::Instant::now() + Duration::from_secs(5);
-    while app.blocker(task) != Ok(Some(crate::status::Files)) && std::time::Instant::now() < limit {
+    while app.task_view(task).map(crate::status::obstacle) != Ok(Some(crate::status::Files))
+        && std::time::Instant::now() < limit
+    {
         std::thread::yield_now();
     }
 }
@@ -23,7 +25,12 @@ fn a_returned_payload_clears_the_file_blocker_before_the_next_periodic_checkpoin
     let (_sessions, temp, mut host, app) = profile();
     let row = add(&app, 2);
     let task = row.task;
-    eventually(|| app.completion(task).expect("first sample").is_some());
+    eventually(|| {
+        app.task_view(task)
+            .map(|view| view.record.completion)
+            .expect("first sample")
+            .is_some()
+    });
     let before = app.task(task).expect("running");
     assert!(before.checkpoint_serial().is_some());
     let store = &*app.shared.store;
@@ -35,7 +42,7 @@ fn a_returned_payload_clears_the_file_blocker_before_the_next_periodic_checkpoin
     let pause = app.pause(key(), task, row.control_version).expect("pause");
     eventually(|| {
         app.task(task).expect("paused").writers().all_paused()
-            && app.blocker(task) == Ok(Some(crate::status::Files))
+            && app.task_view(task).map(crate::status::obstacle) == Ok(Some(crate::status::Files))
     });
     let request = key();
     let resume = app
@@ -43,9 +50,12 @@ fn a_returned_payload_clears_the_file_blocker_before_the_next_periodic_checkpoin
         .expect("resume");
     eventually(|| {
         !app.task(task).expect("running").writers().all_paused()
-            && app.blocker(task) == Ok(Some(crate::status::Files))
+            && app.task_view(task).map(crate::status::obstacle) == Ok(Some(crate::status::Files))
     });
-    assert_eq!(app.completion(task), Ok(before.completion()));
+    assert_eq!(
+        app.task_view(task).map(|view| view.record.completion),
+        Ok(before.completion())
+    );
     // Only the payload returns. The initial checkpoint still owns the
     // 30-second interval. Neither an extra sample nor a new writer is needed.
     let running = app.task(task).expect("original binding");
@@ -57,9 +67,13 @@ fn a_returned_payload_clears_the_file_blocker_before_the_next_periodic_checkpoin
             start.elapsed() < timeout,
             "still waiting for the next checkpoint"
         );
-        app.blocker(task) == Ok(Some(crate::status::NetworkConfirmation))
+        app.task_view(task).map(crate::status::obstacle)
+            == Ok(Some(crate::status::NetworkConfirmation))
     });
-    assert_eq!(app.completion(task), Ok(before.completion()));
+    assert_eq!(
+        app.task_view(task).map(|view| view.record.completion),
+        Ok(before.completion())
+    );
     let after = app.task(task).expect("verified");
     assert_eq!(after, running);
     assert_eq!(after.execution(), before.execution());
@@ -100,7 +114,8 @@ fn pause_without_original_root(replace: bool) {
     let row = add(&app, 2);
     let task_id = row.task;
     eventually(|| {
-        app.completion(task_id)
+        app.task_view(task_id)
+            .map(|view| view.record.completion)
             .expect("sample")
             .is_some_and(|sample| !sample.wanted_complete())
     });
@@ -119,7 +134,7 @@ fn pause_without_original_root(replace: bool) {
         )
         .expect("audit paused files");
     wait_for_file_blocker(&app, task_id);
-    let blocker = app.blocker(task_id);
+    let blocker = app.task_view(task_id).map(crate::status::obstacle);
     let waiting = app.task(task_id).expect("waiting");
     if replace {
         fs::remove_dir(&root).expect("replacement stayed empty");
@@ -129,7 +144,7 @@ fn pause_without_original_root(replace: bool) {
     assert!(!waiting.writers().all_paused());
     eventually(|| {
         app.task(task_id).expect("paused").writers().all_paused()
-            && app.blocker(task_id) == Ok(None)
+            && app.task_view(task_id).map(crate::status::obstacle) == Ok(None)
     });
     let resumed = app
         .resume(
@@ -165,7 +180,12 @@ fn close_waits_out_an_empty_replacement_root_on_the_same_writer() {
 fn close_without_original_root(replace: bool) {
     let (_sessions, temp, mut host, app) = profile();
     let row = add(&app, 2);
-    eventually(|| app.completion(row.task).expect("sample").is_some());
+    eventually(|| {
+        app.task_view(row.task)
+            .map(|view| view.record.completion)
+            .expect("sample")
+            .is_some()
+    });
     let root = temp.path().join("output");
     let moved = temp.path().join("elsewhere");
     fs::rename(&root, &moved).expect("move output root");
@@ -202,10 +222,20 @@ fn park_missing_group(payload_only: bool) {
     let (_sessions, temp, mut host, app) = profile();
     let first = add(&app, 2);
     let task_id = first.task;
-    eventually(|| app.completion(task_id).expect("sample").is_some());
+    eventually(|| {
+        app.task_view(task_id)
+            .map(|view| view.record.completion)
+            .expect("sample")
+            .is_some()
+    });
     for _ in 1..8 {
         let row = add(&app, 2);
-        eventually(|| app.completion(row.task).expect("incomplete").is_some());
+        eventually(|| {
+            app.task_view(row.task)
+                .map(|view| view.record.completion)
+                .expect("incomplete")
+                .is_some()
+        });
     }
     let store = &*app.shared.store;
     let base = store.manifest(store.history(), task_id).expect("claim");
@@ -222,22 +252,33 @@ fn park_missing_group(payload_only: bool) {
     let paused = app
         .pause(key(), task_id, first.control_version)
         .expect("pause");
-    eventually(|| app.blocker(task_id) == Ok(Some(crate::status::Files)));
+    eventually(|| {
+        app.task_view(task_id).map(crate::status::obstacle) == Ok(Some(crate::status::Files))
+    });
     let resumed = app
         .resume(key(), task_id, paused.control_version)
         .expect("resume");
     eventually(|| {
         let active = app.task(task_id).expect("running");
-        !active.writers().all_paused() && app.blocker(task_id) == Ok(Some(crate::status::Files))
+        !active.writers().all_paused()
+            && app.task_view(task_id).map(crate::status::obstacle) == Ok(Some(crate::status::Files))
     });
     let ninth = add(&app, 2);
-    eventually(|| app.completion(ninth.task).expect("ninth sample").is_some());
+    eventually(|| {
+        app.task_view(ninth.task)
+            .map(|view| view.record.completion)
+            .expect("ninth sample")
+            .is_some()
+    });
     let held = app.task(task_id).expect("retired");
     assert_eq!(held.creation(), Creation::Ready);
     assert_eq!(held.desired(), Desired::Run);
     assert!(held.inherited_selection() && held.needs_full_recheck());
     assert_eq!(held.control_version(), resumed.control_version);
-    assert_eq!(app.blocker(task_id), Ok(Some(crate::status::Files)));
+    assert_eq!(
+        app.task_view(task_id).map(crate::status::obstacle),
+        Ok(Some(crate::status::Files))
+    );
     fs::rename(&moved, &group).expect("return original");
     app.remove(key(), ninth.task, ninth.control_version)
         .expect("free slot");
@@ -245,7 +286,11 @@ fn park_missing_group(payload_only: bool) {
         let live = app.task(task_id).expect("rechecked");
         !live.rechecking()
             && live.checkpoint_serial().is_some()
-            && app.completion(task_id).expect("sample").is_some()
+            && app
+                .task_view(task_id)
+                .map(|view| view.record.completion)
+                .expect("sample")
+                .is_some()
     });
     let current = app.task(task_id).expect("recovered");
     assert_eq!(current.control_version(), held.control_version());
@@ -288,7 +333,9 @@ fn close_with_unsent_pause(close_early: bool) {
     fs::rename(&root, &moved).expect("move output root");
     let key = app.request().expect("request");
     let paused = app.pause(key, task, row.control_version).expect("pause");
-    eventually(|| app.blocker(task) == Ok(Some(crate::status::Files)));
+    eventually(|| {
+        app.task_view(task).map(crate::status::obstacle) == Ok(Some(crate::status::Files))
+    });
     assert!(!app.task(task).expect("unsent").writers().all_paused());
     if close_early {
         assert_eq!(

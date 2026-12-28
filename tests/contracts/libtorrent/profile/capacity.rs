@@ -6,7 +6,7 @@ mod folders;
 
 use super::*;
 use ito_contracts::Database;
-use ito_profile::{Receipt, TaskBlocker};
+use ito_profile::Receipt;
 use std::{
     env, fs,
     process::{Command, Stdio},
@@ -48,12 +48,7 @@ fn eight_refused_choices_yield_one_writer_for_a_ninth_download() {
     let mut tasks = Vec::new();
     for _ in 0..8 {
         let accepted = add(&app);
-        eventually(|| {
-            app.task(accepted.task)
-                .expect("task")
-                .checkpoint_serial()
-                .is_some()
-        });
+        eventually(|| running(&app.task_view(accepted.task).expect("task")));
         tasks.push(accepted.task);
     }
     assert_eq!(
@@ -76,22 +71,20 @@ fn eight_refused_choices_yield_one_writer_for_a_ninth_download() {
     assert_eq!(deleted, 8);
     let mut profile = ManagedProfile::open(options).expect("reopen");
     let app = client(&profile);
-    let refused = |task| app.blocker(task) == Ok(Some(TaskBlocker::Files));
+    let refused = |task| {
+        app.task_view(task).expect("status").status.activity
+            == Activity::Blocked(TaskBlocker::Files)
+    };
     for &task in &tasks {
         eventually(|| refused(task));
     }
     let ninth = add(&app);
     let deadline = Instant::now() + Duration::from_secs(15);
-    while app
-        .task(ninth.task)
-        .expect("ninth")
-        .checkpoint_serial()
-        .is_none()
-    {
+    while !running(&app.task_view(ninth.task).expect("ninth")) {
         assert!(
             Instant::now() < deadline,
             "ninth task stuck at {:?}",
-            app.blocker(ninth.task)
+            app.task_view(ninth.task).expect("ninth").status
         );
         std::thread::yield_now();
     }
@@ -99,30 +92,25 @@ fn eight_refused_choices_yield_one_writer_for_a_ninth_download() {
         .iter()
         .map(|&task| {
             assert!(refused(task));
-            let held = app.task(task).expect("held");
-            assert_eq!(held.desired(), Desired::Run);
-            assert!(held.selection().is_none() && !held.is_released());
+            let held = app.task_view(task).expect("held").record;
+            assert_eq!(held.desired, Desired::Run);
+            assert!(held.selection.is_none() && !held.released);
             held
         })
-        .filter(|task| task.creation() == Creation::Ready)
+        .filter(|task| task.creation == CreationStage::Ready)
         .collect();
     assert_eq!(parked.len(), 1);
     let held = &parked[0];
-    let task = held.execution().task;
+    let task = held.task;
     assert_eq!(db.totals().claims, 9);
     app.remove(request(&app), ninth.task, ninth.control_version)
         .expect("free slot");
-    eventually(|| app.task(ninth.task).expect("removed").is_released());
-    assert_eq!(app.task(task).as_ref(), Ok(held));
+    eventually(|| app.task_view(ninth.task).expect("removed").record.released);
+    assert_eq!(&app.task_view(task).expect("unchanged").record, held);
     assert!(refused(task));
-    app.select(request(&app), task, held.control_version(), &[file(1)])
+    app.select(request(&app), task, held.control_version, &[file(1)])
         .expect("change intent");
-    eventually(|| {
-        app.task(task)
-            .expect("active")
-            .checkpoint_serial()
-            .is_some()
-    });
+    eventually(|| running(&app.task_view(task).expect("active")));
     assert!(!refused(task));
     assert_eq!(db.totals().claims, 8);
     assert_eq!(

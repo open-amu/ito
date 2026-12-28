@@ -12,18 +12,24 @@ fn a_refused_choice_cannot_erase_the_layout_across_retirement() {
     let accepted = verify_receipt(&client, &first);
     let task = accepted.task;
     if !crash::temp_exit_proof() {
-        eventually(|| client.blocker(task) == Ok(Some(TaskBlocker::ExitProof)));
-        let old = client.task(task).expect("previous writer");
-        assert_eq!(old.execution().id.get(), first.writer);
-        assert!(old.latest_selection().is_some());
-        assert!(old.selection().is_none());
+        eventually(|| {
+            client.task_view(task).expect("status").status.activity
+                == Activity::Blocked(TaskBlocker::ExitProof)
+        });
+        let old = client.task_view(task).expect("previous writer").record;
+        assert_eq!(active_execution(&db.path(), task), first.writer);
+        assert!(old.latest_selection.is_some());
+        assert!(old.selection.is_none());
         return;
     }
-    eventually(|| client.blocker(task) == Ok(Some(TaskBlocker::MissingMetainfo)));
-    let blocked = client.task(task).expect("no effective choice");
-    assert_eq!(blocked.creation(), Creation::Ready);
-    assert_ne!(blocked.execution().id.get(), first.writer);
-    assert!(blocked.latest_selection().is_none());
+    eventually(|| {
+        client.task_view(task).expect("status").status.activity
+            == Activity::Blocked(TaskBlocker::MissingMetainfo)
+    });
+    let blocked = client.task_view(task).expect("no effective choice").record;
+    assert_eq!(blocked.creation, CreationStage::Ready);
+    assert_ne!(active_execution(&db.path(), task), first.writer);
+    assert!(blocked.latest_selection.is_none());
     let before = db.totals();
     for count in [1, 3] {
         let (wrong, _) =
@@ -33,7 +39,7 @@ fn a_refused_choice_cannot_erase_the_layout_across_retirement() {
             Err(ProfileError::Storage(StoreFailure::StalePlan))
         );
     }
-    assert_eq!(client.task(task), Ok(blocked));
+    assert_eq!(client.task_view(task).expect("unchanged").record, blocked);
     assert_eq!(db.totals(), before);
     let (info, _) = Metainfo::extract(&pieces::metadata()).expect("original layout");
     client
@@ -46,11 +52,14 @@ fn a_refused_choice_cannot_erase_the_layout_across_retirement() {
     let selected = client
         .select(request(&client), task, accepted.control_version, &[file(2)])
         .expect("new choice on the old layout");
-    eventually(|| client.blocker(task) == Ok(Some(TaskBlocker::MetainfoUnconfirmed)));
+    eventually(|| {
+        client.task_view(task).expect("status").status.activity
+            == Activity::Blocked(TaskBlocker::MetainfoUnconfirmed)
+    });
     client
         .remove(request(&client), task, selected.control_version)
         .expect("remove");
-    eventually(|| client.task(task).expect("tombstone").is_released());
+    eventually(|| client.task_view(task).expect("tombstone").record.released);
     assert_eq!(db.totals().claims, 0);
     assert_eq!(
         profile.close(Duration::from_secs(20)),

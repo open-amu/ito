@@ -8,11 +8,11 @@ mod subscription;
 
 use std::num::NonZeroU16;
 
-use ito_domain::TaskId;
+use ito_domain::{Task, TaskId};
 use ito_ports::{
     acceptance::Scope,
     store::{History, StoreFailure},
-    watch::{Filter, PAGE_ROWS, Pruned, Retention, TaskRange, WatchStore},
+    watch::{Filter, PAGE_ROWS, Projection, Pruned, Retention, TaskRange, WatchStore},
 };
 
 use crate::ServiceError;
@@ -35,6 +35,17 @@ impl<'a, S: WatchStore> Watch<'a, S> {
     /// Borrow the profile's shared budget independently of command and file traffic.
     pub fn new(store: &'a S) -> Self {
         Self { store }
+    }
+
+    /// Pair a visible task with its exact public revision. The caller can
+    /// match local observations to its execution without publishing the
+    /// execution itself. This read neither issues nor advances a cursor.
+    pub fn current(
+        &self,
+        scope: Scope,
+        task: TaskId,
+    ) -> Result<Option<(Task, Projection)>, ServiceError> {
+        Ok(self.store.current(scope, task)?)
     }
 
     /// Materialize a complete authorized view in a short read transaction.

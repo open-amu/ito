@@ -34,11 +34,14 @@ fn a_lost_seal_reply_discards_a_contradicted_inheritance_only_while_recheck_is_p
     let mut scan = Measurement::new(writer, now);
     assert_eq!(scan.retirement(writer, true), Preserve);
     assert_eq!(
-        scan.record(writer, now, now, Ok(Turn::Missing(4))),
+        scan.record(writer, now, now, 4, Ok(Turn::Missing(4))),
         Ok(false)
     );
     let lost = WorkerError::Storage(StoreFailure::OutcomeUnknown);
-    assert_eq!(scan.record(writer, now, now, Err(lost.clone())), Err(lost));
+    assert_eq!(
+        scan.record(writer, now, now, 4, Err(lost.clone())),
+        Err(lost)
+    );
     // The same worker still reports Blocked in either case. The current
     // task distinguishes an uncommitted seal from one that replaced it.
     assert!(matches!(
@@ -56,7 +59,7 @@ fn a_refused_recheck_drops_the_old_result_only_on_the_contradicted_writer() {
     let mut scan = Measurement::new(writer, now);
     let failed = WorkerError::MetainfoUnconfirmed(writer.attempt.execution.task);
     assert_eq!(
-        scan.record(writer, now, now, Err(failed.clone())),
+        scan.record(writer, now, now, 4, Err(failed.clone())),
         Err(failed)
     );
     assert_eq!(scan.retirement(writer, true), Discard);
@@ -65,6 +68,9 @@ fn a_refused_recheck_drops_the_old_result_only_on_the_contradicted_writer() {
         ..writer
     };
     assert_eq!(scan.retirement(other, true), Preserve);
-    assert_eq!(scan.record(writer, now, now, Ok(Turn::Complete)), Ok(true));
+    assert_eq!(
+        scan.record(writer, now, now, 4, Ok(Turn::Complete)),
+        Ok(true)
+    );
     assert_eq!(scan.retirement(writer, false), Preserve);
 }

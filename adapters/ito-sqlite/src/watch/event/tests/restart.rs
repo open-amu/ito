@@ -7,7 +7,7 @@ use crate::{
     recovery::tests::restart_fixture::{Handoff, handoff},
 };
 use ito_domain::SelectionVersion;
-use ito_ports::store::SelectionRejection;
+use ito_ports::{store::SelectionRejection, watch::WatchStore};
 
 #[test]
 fn replay_and_head_keep_distinct_refusals_of_version_one_across_a_restart() -> Result<()> {
@@ -42,11 +42,16 @@ fn replay_and_head_keep_distinct_refusals_of_version_one_across_a_restart() -> R
         assert_eq!(head.rows, [scan.changes.last().expect("latest").clone()]);
         Ok(head)
     })?;
+    let task_id = current.attempt.execution.task;
+    let visible = store.current(scope, task_id).expect("read").expect("owned");
+    assert_eq!(visible.1, head.rows[0]);
+    assert_eq!(visible.0.execution(), current.attempt.execution);
     store.writer.transact(|db| {
         db.execute("DELETE FROM events", [])?;
         Ok(())
     })?;
     let (rebuilt, _) = store.read(|db| read::snapshot(db, scope, Filter::All, 100, 1))?;
     assert_eq!(rebuilt.rows, head.rows);
+    assert_eq!(store.current(scope, task_id), Ok(Some(visible)));
     store.close()
 }

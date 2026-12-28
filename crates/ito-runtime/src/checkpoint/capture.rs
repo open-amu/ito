@@ -3,7 +3,7 @@
 
 use super::{
     Checkpoint, CheckpointDriver, CheckpointStore, Checkpoints, DriverResolver, DriverSession,
-    Permit, StoreFailure, Task, WorkerError,
+    Permit, PickerSample, StoreFailure, Task, WorkerError,
 };
 use crate::routing::resolve;
 use ito_domain::{Binding, Desired, DomainError};
@@ -33,25 +33,20 @@ impl<S: CheckpointStore, R: DriverResolver<Driver: CheckpointDriver> + ?Sized>
     /// the same binding. Finish [Self::recheck] on a replacement first.
     /// Retry Busy after a competing sharing or control turn ends.
     pub fn capture(&self, binding: Binding) -> Result<Checkpoint, WorkerError> {
-        self.flush(binding, Fence::UserPause)
+        self.flush(binding, Fence::UserPause, Ok)
     }
 
     /// Observe the current picker. Seal a newly complete selection without
     /// waiting for the periodic timer. The flush rechecks the binding and
     /// publishes only the new fenced observation. On contention retry after
     /// rereading intent. A lost commit is resolved by the next observation.
-    pub fn record_completion(
-        &self,
-        binding: Binding,
-    ) -> Result<ito_domain::Completion, WorkerError> {
-        let (current, recorded) = self.observe_completion(binding)?;
-        if current.wanted_complete() && Some(current) != recorded {
-            return self
-                .flush(binding, Fence::Running)?
-                .completion()
-                .map_err(|error| PlanError::from(error).into());
+    pub fn record_completion(&self, binding: Binding) -> Result<PickerSample, WorkerError> {
+        if let Some(sample) = self.observe_picker(binding)? {
+            return Ok(sample);
         }
-        Ok(current)
+        // Discard the first observation entirely. The flush can see
+        // different pieces or counters, including a failed read.
+        self.flush(binding, Fence::Running, PickerSample::sealed)
     }
 
     /// Coalesce timer ticks and progress signals for this binding across
@@ -75,7 +70,7 @@ impl<S: CheckpointStore, R: DriverResolver<Driver: CheckpointDriver> + ?Sized>
     /// A host halt needs its own physical pause fence, never a fabricated
     /// user command or a periodic sample from before shutdown.
     pub(crate) fn final_capture(&self, binding: Binding) -> Result<Checkpoint, WorkerError> {
-        self.flush(binding, Fence::Shutdown)
+        self.flush(binding, Fence::Shutdown, Ok)
     }
 
     // Audit and flush the paused group without publishing any candidate
@@ -130,10 +125,16 @@ impl<S: CheckpointStore, R: DriverResolver<Driver: CheckpointDriver> + ?Sized>
         self.refresh(permit, binding, Fence::Shutdown)
     }
 
-    fn flush(&self, binding: Binding, fence: Fence) -> Result<Checkpoint, WorkerError> {
+    // Keep the picker memory reservation through the final measurement.
+    fn flush<T>(
+        &self,
+        binding: Binding,
+        fence: Fence,
+        report: impl FnOnce(Checkpoint) -> Result<T, WorkerError>,
+    ) -> Result<T, WorkerError> {
         let mut permit = self.scheduler.ordinary(size_of::<Task>())?;
         let mut turn = permit.binding_turn(binding)?;
-        self.refresh(turn.permit(), binding, fence)
+        report(self.refresh(turn.permit(), binding, fence)?)
     }
 
     // Only handoff may reinterpret an incompatible historical layout by

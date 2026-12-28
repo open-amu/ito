@@ -6,11 +6,11 @@ use std::{
 };
 
 use super::*;
-use ito_domain::TaskId;
+use ito_domain::{Task, TaskId};
 use ito_ports::{
     acceptance::Scope,
     store::History,
-    watch::{Capacity, Pruned, Retention, Scan, SnapshotRows, WatchStore},
+    watch::{Capacity, Projection, Pruned, Retention, Scan, SnapshotRows, WatchStore},
 };
 
 enum AtWait<'a> {
@@ -60,6 +60,14 @@ impl WatchStore for WaitProbe<'_> {
                 .expect("revoke"),
         }
         Ok(())
+    }
+
+    fn current(
+        &self,
+        scope: Scope,
+        task: TaskId,
+    ) -> Result<Option<(Task, Projection)>, StoreFailure> {
+        self.host.store.current(scope, task)
     }
 
     fn snapshot(&self, scope: Scope, filter: Filter) -> Result<SnapshotRows, StoreFailure> {

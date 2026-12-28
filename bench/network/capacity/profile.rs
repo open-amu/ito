@@ -6,8 +6,8 @@ pub(super) mod download;
 
 use super::{LIMIT, input, sample};
 use ito_profile::{
-    FileId, ManagedProfile, Metainfo, PrincipalId, ProfileClient, ProfileOptions, ShutdownState,
-    SourceList, TaskBlocker, TaskId,
+    Activity, CreationStage, FileId, ManagedProfile, Metainfo, PrincipalId, ProfileClient,
+    ProfileOptions, SelectionStatus, ShutdownState, SourceList, TaskBlocker, TaskId,
 };
 use std::time::{Duration, Instant};
 
@@ -37,12 +37,12 @@ fn select(client: &ProfileClient, info: &Metainfo, sources: &SourceList) -> Task
 fn ready(client: &ProfileClient, tasks: &[TaskId]) {
     let deadline = Instant::now() + WAIT;
     while !tasks.iter().all(|&task_id| {
-        let task = client.task(task_id).expect("task");
-        task.confirmed_selection().is_some()
-            && task.checkpoint_serial().is_some()
-            && !task.rechecking()
-            && task.writers().bindings().next().is_some()
-            && client.blocker(task_id).expect("status") == Some(TaskBlocker::NetworkConfirmation)
+        let view = client.task_view(task_id).expect("task");
+        view.record.creation == CreationStage::Bound
+            && matches!(view.record.selection, Some(SelectionStatus::Confirmed(_)))
+            && view.record.completion.is_some()
+            && !view.record.paused
+            && view.status.activity == Activity::Blocked(TaskBlocker::NetworkConfirmation)
     }) {
         assert!(Instant::now() < deadline, "writer did not settle");
         std::thread::park_timeout(Duration::from_millis(10));

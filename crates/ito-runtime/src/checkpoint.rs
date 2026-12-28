@@ -7,6 +7,8 @@ mod exit;
 pub use capture::Periodic;
 mod meter;
 mod observe;
+mod picker;
+pub use picker::{PickerSample, VerifiedBytes};
 mod progress;
 pub use progress::{RecheckProgress, RecheckState};
 mod recheck;

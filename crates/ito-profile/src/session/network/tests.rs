@@ -48,7 +48,12 @@ fn a_refused_activation_reports_the_current_limit_until_both_writers_fit() {
     let (_sessions, _temp, mut host, app) = profile();
     let writers = [(); 2].map(|()| {
         let task = add(&app, 2).task;
-        eventually(|| app.completion(task).expect("checkpoint").is_some());
+        eventually(|| {
+            app.task_view(task)
+                .map(|view| view.record.completion)
+                .expect("checkpoint")
+                .is_some()
+        });
         let current = app.task(task).expect("task");
         (task, current.writers().bindings().next().expect("writer"))
     });
@@ -88,7 +93,7 @@ fn a_refused_activation_reports_the_current_limit_until_both_writers_fit() {
                     active += 1;
                     None
                 };
-                if app.blocker(task) != Ok(reason) {
+                if app.task_view(task).map(crate::status::obstacle) != Ok(reason) {
                     return false;
                 }
             }
@@ -130,7 +135,12 @@ fn check_reopened_network(move_root: bool) {
         let (_sessions, temp, mut host, app) = profile();
         let row = add(&app, 2);
         let task = row.task;
-        eventually(|| app.completion(task).expect("ready").is_some());
+        eventually(|| {
+            app.task_view(task)
+                .map(|view| view.record.completion)
+                .expect("ready")
+                .is_some()
+        });
         let paused = app
             .pause(app.request().expect("pause"), task, row.control_version)
             .expect("paused");
@@ -158,8 +168,11 @@ fn check_reopened_network(move_root: bool) {
         let observer = app.clone();
         *app.shared.before_selection.lock().expect("hook") = Some(Box::new(move || {
             let current = observer.task(task).expect("replacement");
-            send.send((current, observer.blocker(task)))
-                .expect("sample");
+            send.send((
+                current,
+                observer.task_view(task).map(crate::status::obstacle),
+            ))
+            .expect("sample");
         }));
         let root = temp.path().join("output");
         let away = temp.path().join("away");
@@ -169,7 +182,9 @@ fn check_reopened_network(move_root: bool) {
         app.resume(app.request().expect("resume"), task, paused.control_version)
             .expect("resume");
         if move_root {
-            eventually(|| app.blocker(task) == Ok(Some(crate::status::Files)));
+            eventually(|| {
+                app.task_view(task).map(crate::status::obstacle) == Ok(Some(crate::status::Files))
+            });
             fs::rename(&away, &root).expect("restore root");
         }
         let (current, reason) = receive.recv_timeout(timeout).expect("selection");

@@ -8,7 +8,7 @@ mod projection;
 use alloc::vec::Vec;
 use core::{num::NonZeroU16, time::Duration};
 
-use ito_domain::TaskId;
+use ito_domain::{Task, TaskId};
 
 use crate::{
     acceptance::Scope,
@@ -78,6 +78,15 @@ pub struct Pruned {
 pub trait WatchStore {
     /// The same counters must serve every endpoint on this profile.
     fn watch_capacity(&self) -> &Capacity;
+
+    /// Read one task and its public projection in the same transaction.
+    /// Missing tasks and tasks owned by another principal both return None.
+    /// The sequence names this revision even after its event was pruned.
+    fn current(
+        &self,
+        scope: Scope,
+        task: TaskId,
+    ) -> Result<Option<(Task, Projection)>, StoreFailure>;
 
     /// Read authorized rows and their high water atomically. Reject the
     /// entire snapshot if its size would exceed [`SNAPSHOT_ROWS`].

@@ -51,7 +51,12 @@ fn interrupt(change: Change) {
     let selection = app
         .select(request, task, row.control_version, &[first, second])
         .expect("select");
-    eventually(|| app.completion(task).expect("running").is_some());
+    eventually(|| {
+        app.task_view(task)
+            .map(|view| view.record.completion)
+            .expect("running")
+            .is_some()
+    });
     let original = app.task(task).expect("bound");
     let binding = original.writers().bindings().next().expect("binding");
     let store = &*app.shared.store;
@@ -91,7 +96,9 @@ fn interrupt(change: Change) {
     driver(&app, task)
         .submit_piece(&original, 1, vec![b'B'; PIECE])
         .expect("second");
-    eventually(|| app.blocker(task) == Ok(Some(crate::status::Files)));
+    eventually(|| {
+        app.task_view(task).map(crate::status::obstacle) == Ok(Some(crate::status::Files))
+    });
     let cursor = app.snapshot(Filter::Task(task)).expect("task").cursor();
     let mut changes = app.subscribe(cursor, NonZeroU16::MIN).expect("watch");
     assert!(
@@ -189,7 +196,8 @@ fn interrupt(change: Change) {
         .submit_piece(&current, 1, vec![b'B'; PIECE])
         .expect("retry");
     eventually(|| {
-        app.completion(task)
+        app.task_view(task)
+            .map(|view| view.record.completion)
             .expect("verified")
             .is_some_and(|progress| progress.wanted_complete())
     });

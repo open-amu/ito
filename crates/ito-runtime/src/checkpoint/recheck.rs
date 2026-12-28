@@ -16,6 +16,7 @@ pub(super) struct Cursor {
     revision: Revision,
     selection: Selection,
     candidates: Vec<bool>,
+    wanted_bytes: u64,
     format: DriverFormat,
     offset: usize,
     permit: Permit,
@@ -48,7 +49,8 @@ impl<S: CheckpointStore, R: DriverResolver<Driver: CheckpointDriver> + ?Sized>
         let measurement = self
             .measurement
             .get_or_insert_with(|| Measurement::new(binding, start));
-        measurement.record(binding, start, self.clock.elapsed(), turn)
+        let wanted = self.cursor.as_ref().map_or(0, |cursor| cursor.wanted_bytes);
+        measurement.record(binding, start, self.clock.elapsed(), wanted, turn)
     }
 
     fn advance(&mut self, binding: Binding) -> Result<Turn, WorkerError> {
@@ -90,7 +92,11 @@ impl<S: CheckpointStore, R: DriverResolver<Driver: CheckpointDriver> + ?Sized>
             if offset > candidates.len() {
                 return Err(StoreFailure::StalePlan.into());
             }
+            // A replacement worker counts only the candidates it can still
+            // settle. Compute the target once when loading the picker.
+            let wanted_bytes = super::picker::total(&selection, &candidates, offset)?;
             self.cursor = Some(Cursor {
+                wanted_bytes,
                 binding,
                 revision: task.revision(),
                 selection,
@@ -119,7 +125,7 @@ impl<S: CheckpointStore, R: DriverResolver<Driver: CheckpointDriver> + ?Sized>
             let _turn = cursor.permit.driver_turn(owner.session.instance)?;
             let piece = u32::try_from(index).map_err(|_| StoreFailure::OutOfRange)?;
             let next = index.checked_add(1).ok_or(StoreFailure::OutOfRange)?;
-            let bytes = logical_bytes(&cursor.selection, piece)?;
+            let bytes = super::picker::logical_bytes(&cursor.selection, piece)?;
             cursor.offset = index;
             let result = driver.restart_piece(self.history, binding, &cursor.selection, piece)?;
             let turn = match result {
@@ -146,20 +152,4 @@ impl<S: CheckpointStore, R: DriverResolver<Driver: CheckpointDriver> + ?Sized>
         self.cursor = None;
         Ok(Turn::Complete)
     }
-}
-
-// Every candidate is checked as one logical piece, including bytes from
-// adjacent files and padding. Only the last piece may be shorter.
-fn logical_bytes(choice: &Selection, piece: u32) -> Result<u64, StoreFailure> {
-    let layout = choice.manifest();
-    let width = layout.piece_length();
-    let offset = u64::from(piece)
-        .checked_mul(width)
-        .ok_or(StoreFailure::OutOfRange)?;
-    layout
-        .total_bytes()
-        .checked_sub(offset)
-        .filter(|remaining| *remaining > 0)
-        .map(|remaining| remaining.min(width))
-        .ok_or(StoreFailure::OutOfRange)
 }

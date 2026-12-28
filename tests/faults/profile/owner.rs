@@ -43,9 +43,17 @@ pub(super) fn commit(database: &Path, root: &Path, cut: Cut) -> ! {
         .create(request(&client), &info, &sources)
         .expect("create task");
     let task_id = created.task;
-    let task = || client.task(task_id).expect("snapshot");
+    let task = || client.task_view(task_id).expect("snapshot");
+    let hold = |receipt, row: Projection| {
+        let writer = if row.creation == CreationStage::Ready {
+            0
+        } else {
+            active_execution(database, row.task)
+        };
+        publish(receipt, writer)
+    };
     if cut == Cut::Created {
-        hold(created, task());
+        hold(created, task().record);
     }
     // Pausing before the first choice makes a pending selection deterministic.
     let queued = matches!(cut, Cut::Queued | Cut::QueuedThenRemove);
@@ -60,38 +68,43 @@ pub(super) fn commit(database: &Path, root: &Path, cut: Cut) -> ! {
         .select(request(&client), task_id, prior.control_version, &[file(2)])
         .expect("select");
     if queued {
-        assert_eq!(task().creation(), Creation::Ready);
-        assert!(task().latest_selection().is_some());
-        assert!(task().confirmed_selection().is_none());
-        hold(selected, task());
+        assert_eq!(task().record.creation, CreationStage::Ready);
+        assert!(task().record.latest_selection.is_some());
+        assert!(matches!(
+            task().record.selection,
+            Some(SelectionStatus::Pending(_))
+        ));
+        hold(selected, task().record);
     }
     if cut == Cut::Selected {
-        hold(selected, task());
+        hold(selected, task().record);
     }
-    eventually(|| task().confirmed_selection().is_some());
+    eventually(|| matches!(task().record.selection, Some(SelectionStatus::Confirmed(_))));
     if cut == Cut::Confirmed {
-        hold(selected, task());
+        hold(selected, task().record);
     }
     eventually(|| running(&task()));
     if cut == Cut::Sealed {
-        hold(selected, task());
+        hold(selected, task().record);
     }
     if cut == Cut::Remove {
         let removed = client
             .remove(request(&client), task_id, selected.control_version)
             .expect("remove");
-        hold(removed, task());
+        hold(removed, task().record);
     }
     let paused = client
         .pause(request(&client), task_id, selected.control_version)
         .expect("pause");
     if cut == Cut::Pause {
-        hold(paused, task());
+        hold(paused, task().record);
     }
-    let writer = task().writers().bindings().next().expect("live writer");
-    eventually(|| task().writers().binding_paused(writer) == Some(true));
+    eventually(|| {
+        let view = task();
+        view.record.desired == Desired::Paused && view.status.activity == Activity::Idle
+    });
     if cut == Cut::Paused {
-        hold(paused, task());
+        hold(paused, task().record);
     }
     if cut == Cut::Reselected {
         assert_eq!(
@@ -100,33 +113,37 @@ pub(super) fn commit(database: &Path, root: &Path, cut: Cut) -> ! {
         );
         let successor = reopen(database, root);
         let app = super::client(&successor);
-        let ready = app.task(task_id).expect("retained");
-        assert_eq!(ready.creation(), Creation::Ready);
-        assert!(ready.latest_selection().is_some());
+        let ready = app.task_view(task_id).expect("retained").record;
+        assert_eq!(ready.creation, CreationStage::Ready);
+        assert!(ready.latest_selection.is_some());
         let first = app
             .select(request(&app), task_id, paused.control_version, &[file(3)])
             .expect("replace inherited choice");
         let changed = app
             .select(request(&app), task_id, first.control_version, &[file(1)])
             .expect("replace the still unsent request");
-        let queued = app.task(task_id).expect("queued");
-        assert_eq!(queued.last_attempt(), None);
+        let queued = app.task_view(task_id).expect("queued").record;
+        assert_eq!(queued.creation, CreationStage::Ready);
+        assert!(matches!(
+            queued.selection,
+            Some(SelectionStatus::Pending(_))
+        ));
         assert_eq!(
             queued
-                .latest_selection()
+                .latest_selection
                 .expect("replacement")
                 .selection_version
                 .get(),
             2
         );
-        assert_eq!(queued.revision(), changed.revision);
+        assert_eq!(queued.revision, changed.revision);
         hold(changed, queued);
     }
     assert_eq!(cut, Cut::Resume);
     let resumed = client
         .resume(request(&client), task_id, paused.control_version)
         .expect("resume");
-    hold(resumed, task())
+    hold(resumed, task().record)
 }
 
 pub(super) fn hold(receipt: Receipt, task: Task) -> ! {
@@ -135,6 +152,10 @@ pub(super) fn hold(receipt: Receipt, task: Task) -> ! {
     } else {
         task.execution().id.get()
     };
+    publish(receipt, writer)
+}
+
+fn publish(receipt: Receipt, writer: u64) -> ! {
     println!(
         "\n{READY}{} {} {} {} {writer}",
         receipt.task.get(),

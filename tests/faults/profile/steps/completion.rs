@@ -84,14 +84,11 @@ fn payload(db: &Database, root: &Path, barrier: &Barrier) -> PathBuf {
     root.join(container).join(format!("payload-{token}"))
 }
 
-fn verify_read(app: &ProfileClient, barrier: &Barrier, expected: Completion) {
+fn verify_read(db: &Database, app: &ProfileClient, barrier: &Barrier, expected: Completion) {
     let task = barrier.task;
     let mut reader = crate::wait(|| {
-        let current = app.task(task).expect("reopened");
-        if current.execution().id.get() == barrier.writer {
-            return None;
-        }
-        if !running(&current) && current.creation() != Creation::Ready {
+        let current = app.task_view(task).expect("reopened");
+        if !running(&current) && current.record.creation != CreationStage::Ready {
             return None;
         }
         match app.open_reader(task, file(2)) {
@@ -99,6 +96,7 @@ fn verify_read(app: &ProfileClient, barrier: &Barrier, expected: Completion) {
             result => Some(result.expect("reader after fresh verification")),
         }
     });
+    assert_ne!(active_execution(&db.path(), task), barrier.writer);
     let mut bytes = [0; 3];
     assert_eq!(
         reader.read_at(0, &mut bytes, Duration::from_secs(5)),
@@ -120,7 +118,7 @@ fn verify_read(app: &ProfileClient, barrier: &Barrier, expected: Completion) {
         assert_eq!(bytes, *b"aaa");
     }
     assert_eq!(
-        app.task(task).expect("new seal").completion(),
+        app.task_view(task).expect("new seal").record.completion,
         Some(expected)
     );
     let view = app.snapshot(Filter::Task(task)).expect("new snapshot");
@@ -159,8 +157,17 @@ fn a_kill_preserves_only_sealed_completion_and_a_changed_file_fails_recheck() {
         let app = client(&profile);
         verify_receipt(&app, &barrier);
         if step == Step::BeforeSeal && !crash::temp_exit_proof() {
-            eventually(|| app.blocker(barrier.task) == Ok(Some(TaskBlocker::ExitProof)));
-            assert_eq!(app.task(barrier.task).expect("blocked").completion(), None);
+            eventually(|| {
+                app.task_view(barrier.task).expect("status").status.activity
+                    == Activity::Blocked(TaskBlocker::ExitProof)
+            });
+            assert_eq!(
+                app.task_view(barrier.task)
+                    .expect("blocked")
+                    .record
+                    .completion,
+                None
+            );
             assert_eq!(
                 profile.close(Duration::from_secs(20)),
                 Err(ProfileError::Storage(StoreFailure::UnmatchedBinding))
@@ -168,7 +175,7 @@ fn a_kill_preserves_only_sealed_completion_and_a_changed_file_fails_recheck() {
             original(&db, &barrier, false);
             continue;
         }
-        verify_read(&app, &barrier, expected);
+        verify_read(&db, &app, &barrier, expected);
         assert_eq!(
             profile.close(Duration::from_secs(20)),
             Ok(ShutdownState::Clean)
@@ -177,7 +184,10 @@ fn a_kill_preserves_only_sealed_completion_and_a_changed_file_fails_recheck() {
         let app = client(&again);
         verify_receipt(&app, &barrier);
         assert_eq!(
-            app.task(barrier.task).expect("second reopen").completion(),
+            app.task_view(barrier.task)
+                .expect("second reopen")
+                .record
+                .completion,
             Some(expected)
         );
         assert_eq!(

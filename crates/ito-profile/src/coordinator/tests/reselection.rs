@@ -30,7 +30,9 @@ fn recheck_shortened(remove: bool) {
     let row = add(&app, 2);
     let task = row.task;
     let payload = FileId::new(2).expect("payload");
-    eventually(|| app.completion(task) == Ok(Some(Completion::Incomplete)));
+    eventually(|| {
+        app.task_view(task).map(|view| view.record.completion) == Ok(Some(Completion::Incomplete))
+    });
     let store = &*app.shared.store;
     let claim = store.manifest(store.history(), task).expect("claim");
     let path = fs::read_dir(temp.path().join("output").join(claim.name()))
@@ -72,7 +74,7 @@ fn recheck_shortened(remove: bool) {
     assert_ne!(expected, before.confirmed_selection());
     eventually(|| {
         app.task(task).expect("rechecked").confirmed_selection() == expected
-            || app.blocker(task) == Ok(Some(crate::status::Files))
+            || app.task_view(task).map(crate::status::obstacle) == Ok(Some(crate::status::Files))
     });
     let after = app.task(task).expect("settled");
     assert_eq!(after.execution(), before.execution());
@@ -91,7 +93,10 @@ fn recheck_shortened(remove: bool) {
         let resumed = app
             .resume(request(), task, choice.control_version)
             .expect("resume");
-        eventually(|| app.completion(task) == Ok(Some(Completion::Incomplete)));
+        eventually(|| {
+            app.task_view(task).map(|view| view.record.completion)
+                == Ok(Some(Completion::Incomplete))
+        });
         app.remove(request(), task, resumed.control_version)
             .expect("remove");
         eventually(|| app.task(task).expect("removed").is_released());

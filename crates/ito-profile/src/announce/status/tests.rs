@@ -25,11 +25,7 @@ fn an_interval_wait_is_separate_from_a_failure_or_a_regular_deferral() {
     assert_eq!(status.result(), None);
     status.record(FIRST, &waiting);
     status.record(second, &ordinary);
-    assert_eq!(status.result(), Some(AnnounceResult::Waiting));
-    assert_eq!(
-        crate::status::TrackerInterval.action(),
-        crate::TaskAction::Wait
-    );
+    assert!(matches!(status.result(), Some(AnnounceResult::Waiting(_))));
     status.locked();
     assert_eq!(status.result(), Some(AnnounceResult::Keys));
     status.authenticated();

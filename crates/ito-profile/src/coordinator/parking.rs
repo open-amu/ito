@@ -4,7 +4,7 @@
 #[cfg(test)]
 mod tests;
 use super::{ProfileError, Task, TaskId};
-use crate::session::{Hold, Local, RouteFact};
+use crate::session::{Hold, Local, Observation, RouteFact};
 use ito_domain::ControlVersion;
 use std::{
     collections::BTreeMap,
@@ -30,7 +30,7 @@ pub(crate) enum Parked {
 pub(crate) enum Report {
     #[default]
     Idle,
-    Live(Hold, RouteFact),
+    Live(Hold, RouteFact, Observation),
     Waiting(Parked),
     LostWorker,
 }
@@ -39,12 +39,12 @@ impl Report {
     pub(super) fn files(&self) -> bool {
         matches!(
             self,
-            Self::Live(Hold::Normal(Local::Files), _) | Self::Waiting(Parked::Files)
+            Self::Live(Hold::Normal(Local::Files), ..) | Self::Waiting(Parked::Files)
         )
     }
 
     pub(super) fn refused(&self, task: &Task) -> bool {
-        matches!(self, Self::Live(Hold::Normal(Local::Metainfo), _))
+        matches!(self, Self::Live(Hold::Normal(Local::Metainfo), ..))
             || (self.files() && task.selection().is_none())
     }
 }
