@@ -62,7 +62,9 @@ pub trait ManagedWrite: Send + 'static {
     /// Audit the original base and installed group without I/O on their
     /// contents. Failure withholds automatic replacement of an interrupted
     /// writer. Retry on the original pins or explicitly retire the writer.
-    /// By default an adapter supplies no such evidence.
+    /// A restart verifier also needs this evidence to distinguish a
+    /// short read from a missing root. The default refuses the audit
+    /// and leaves an unavailable candidate for a later turn.
     fn check_pins(&self) -> Result<(), StoreFailure> {
         Err(StoreFailure::Unauthorized)
     }

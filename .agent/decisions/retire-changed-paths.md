@@ -56,14 +56,14 @@ unused pins. Before a native reset or priority change, the [exchange](../map/sel
 can refuse without losing the old group. A second fallible installation
 audit after acceptance could leave the grant permanently unresolved.
 Failures after the picker changes still cannot prove non-application.
-A short read and a missing root can both report unavailability. In that
-case keep the piece pending only when an independent audit also cannot reach
-the group. If the audit already succeeds, allow one fresh read to cover
-a return during the audit. An unlimited retry could hide a truncated file.
+A short file and a missing root both report unavailability. Audit the
+group and retry once if it verifies. The root may have returned during
+the audit. On [restart](../map/checkpoint-and-restart.md), audit a second
+unavailable read too. Either audit failure keeps the cursor on this piece.
+Further reads on verified pins could hide a truncated file.
 Before reset a failed copy leaves the previous picker usable. After
 reset the picker is empty and the installed group belongs to the writer.
-For a busy read after reset, keep the candidate fenced and back off.
-The read has no write or native submission to repeat.
+After reset, a busy read can back off without repeating a write or submission.
 After reset a temporarily moved or hard-linked payload can deny every
 remaining read before the name returns. Keep the [current piece](../map/selection.md)
 fenced for up to seven retries on the original pins. With uninterrupted
