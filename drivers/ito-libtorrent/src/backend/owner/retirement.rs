@@ -48,7 +48,7 @@ impl<W: ManagedWrite> Lifetime<W> {
             let Stage::Bound(_, live) = std::mem::replace(&mut self.0, retired) else {
                 return Err(DriverError::Closed);
             };
-            self.0 = Stage::Retiring(binding, live.retire());
+            self.0 = Stage::Retiring(binding, Box::new(live.retire()));
         }
         let Stage::Retiring(current, retirement) = &mut self.0 else {
             return Err(DriverError::Unauthorized);

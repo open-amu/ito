@@ -12,7 +12,7 @@ mod store;
 pub use identity::FileIdentity;
 pub use ito_domain::FileId;
 pub use lease::{DrainLease, WriteLease};
-pub use managed::{ClosedGroup, ManagedPayload, ManagedWrite};
+pub use managed::{ClosedGroup, GroupClosure, ManagedPayload, ManagedWrite};
 pub use payload::{Payload, PayloadLease, PayloadRoot};
 pub use selection::{
     MAX_SLOTS, SelectionAdmission, SelectionInput, SelectionOrigin, SelectionStore,

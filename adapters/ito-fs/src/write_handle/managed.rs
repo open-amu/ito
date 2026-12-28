@@ -2,7 +2,7 @@
 //! Keep legacy appends and root attachment outside its capability.
 
 use ito_ports::{
-    files::{ClosedGroup, FileId, ManagedWrite},
+    files::{ClosedGroup, FileId, GroupClosure, ManagedWrite},
     store::StoreFailure,
 };
 
@@ -81,17 +81,29 @@ impl ManagedWrite for WriteHandle {
         self.flush()
     }
 
-    fn close_for_retirement(mut self) -> Result<ClosedGroup> {
+    fn try_close_for_retirement(mut self) -> Result<GroupClosure<Self>> {
         self.sync_all().and(self.stop_writeback())?;
-        match self.inspect_synced() {
+        let audit = match self.inspect_synced() {
             Err(StoreFailure::Unauthorized) => {
                 // A changed user-visible path can deny the seal without
                 // invalidating closure. The lease outside that tree must
                 // still match. Never reinterpret a sync or join failure.
-                self.container.check_lease()?;
-                Ok(ClosedGroup::ChangedPaths)
+                self.container
+                    .check_lease()
+                    .map(|()| ClosedGroup::ChangedPaths)
             }
             result => result,
+        };
+        match audit {
+            Err(StoreFailure::Unavailable) => Ok(GroupClosure::Pending(self)),
+            result => result.map(GroupClosure::Closed),
+        }
+    }
+
+    fn close_for_retirement(self) -> Result<ClosedGroup> {
+        match self.try_close_for_retirement()? {
+            GroupClosure::Pending(_) => Err(StoreFailure::Unavailable),
+            GroupClosure::Closed(group) => Ok(group),
         }
     }
 

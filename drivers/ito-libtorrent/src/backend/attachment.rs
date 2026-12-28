@@ -103,14 +103,16 @@ impl<W: ManagedWrite> Attachment<W> {
         matches!(self, Self::Ready(live) if live.has_selection())
     }
 
-    pub(super) fn retire(self) -> Retirement {
+    pub(super) fn retire(self) -> Retirement<W> {
         match self {
             Self::Discovery {
                 mut native, writer, ..
             } => {
                 let count = writer.base_count();
                 let joined = native.close().map_err(DriverError::from);
-                let closed = writer.close_for_retirement().map_err(DriverError::Storage);
+                let closed = writer
+                    .try_close_for_retirement()
+                    .map_err(DriverError::Storage);
                 Retirement::complete(joined.and(closed).map(|group| (count, group)))
             }
             Self::Ready(live) => live.retire(),

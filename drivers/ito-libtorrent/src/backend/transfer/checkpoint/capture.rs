@@ -41,10 +41,16 @@ impl<W: ManagedWrite> Libtorrent<W> {
             let shutdown = owner.shutdown.clone();
             let result = owner
                 .checkpoint(history, binding, &choice)?
-                .capture(mode, || {
-                    if final_flush {
+                .capture(mode, |error| {
+                    if final_flush && error == StoreFailure::Unauthorized {
                         shutdown.audit_failed();
                     }
+                    // Losing the root during the audit leaves the same
+                    // writer paused. No sample or stop proof exists yet.
+                    if final_flush && error == StoreFailure::Unavailable {
+                        return StoreFailure::Busy;
+                    }
+                    error
                 })?;
             if final_flush {
                 owner.shutdown.flushed();
@@ -75,7 +81,7 @@ impl<W: ManagedWrite> Live<W> {
     fn capture(
         &mut self,
         mode: Mode,
-        audit_failed: impl FnOnce(),
+        flush_error: impl FnOnce(StoreFailure) -> StoreFailure,
     ) -> Result<Capture, StoreFailure> {
         // Always service a bounded page first. A busy transfer can keep the
         // native queue occupied indefinitely, so never drain it in a loop.
@@ -87,11 +93,7 @@ impl<W: ManagedWrite> Live<W> {
             return Err(StoreFailure::Busy);
         }
         if mode != Mode::Observe {
-            self.disk.flush().inspect_err(|error| {
-                if *error == StoreFailure::Unauthorized {
-                    audit_failed();
-                }
-            })?;
+            self.disk.flush().map_err(flush_error)?;
         }
         // Capture can replace the native readback even on a busy result.
         self.authority = None;

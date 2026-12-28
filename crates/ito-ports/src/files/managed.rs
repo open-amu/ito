@@ -34,6 +34,18 @@ pub enum ClosedGroup {
     ChangedPaths,
 }
 
+/// Final audit of one writer after native transfer has stopped. Only
+/// the owner may retry it. No data access is authorized by this result.
+#[must_use]
+pub enum GroupClosure<W> {
+    /// Keep the original pins and lease until another audit. Repeat
+    /// [ManagedWrite::try_close_for_retirement] on this writer only.
+    /// Dropping it abandons the audit without proof of closure.
+    Pending(W),
+    /// All pins are gone. Check the audit before claiming a seal.
+    Closed(ClosedGroup),
+}
+
 /// A single writer owns up to [super::MAX_TARGETS] base descriptors and one
 /// selected group until explicit close. Drop abandons both without reporting
 /// flush errors. Only the original pins transfer bytes, synchronously.
@@ -109,8 +121,21 @@ pub trait ManagedWrite: Send + 'static {
     }
 
     /// Flush and audit all pins without releasing them. A failed flush
-    /// cannot establish durable coverage for a checkpoint.
+    /// cannot establish durable coverage for a checkpoint. An unavailable
+    /// audit may be retried on the same paused writer. Report an uncertain
+    /// sync as OutcomeUnknown, never as an unavailable path.
     fn flush(&mut self) -> Result<(), StoreFailure>;
+
+    /// Close after native retirement. Only an unavailable audit after
+    /// successful sync and writeback shutdown may return the original
+    /// writer for another turn. All other errors are final. The default
+    /// implementation consumes the group in one step.
+    fn try_close_for_retirement(self) -> Result<GroupClosure<Self>, StoreFailure>
+    where
+        Self: Sized,
+    {
+        self.close_for_retirement().map(GroupClosure::Closed)
+    }
 
     /// Give up every handle. Distinguish missing or changed names only
     /// under the original root and group lease, after syncing all pins.

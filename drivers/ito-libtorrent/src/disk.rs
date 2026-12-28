@@ -8,7 +8,7 @@ mod routing;
 
 use ito_domain::{FileManifest, Selection};
 use ito_ports::{
-    files::{ClosedGroup, MAX_SLOTS, MAX_TARGETS, ManagedPayload, ManagedWrite},
+    files::{MAX_SLOTS, MAX_TARGETS, ManagedPayload, ManagedWrite},
     store::StoreFailure,
 };
 
@@ -178,10 +178,18 @@ impl<W: ManagedWrite> ManagedDisk<W> {
         self.writer.flush()
     }
 
-    pub(crate) fn close(self) -> Result<ClosedGroup> {
-        // Audit the installed payloads and base together. Detaching first
-        // would lose the distinction between a missing pin and an alias.
-        self.writer.close_for_retirement()
+    // Audit the installed payloads and base together. Detaching first
+    // would lose the distinction between a missing pin and an alias.
+    pub(crate) fn try_close(self) -> Result<ito_ports::files::GroupClosure<W>> {
+        self.writer.try_close_for_retirement()
+    }
+
+    #[cfg(test)]
+    pub(crate) fn close(self) -> Result<ito_ports::files::ClosedGroup> {
+        match self.try_close()? {
+            ito_ports::files::GroupClosure::Closed(group) => Ok(group),
+            ito_ports::files::GroupClosure::Pending(_) => Err(StoreFailure::Unavailable),
+        }
     }
 }
 

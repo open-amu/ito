@@ -4,6 +4,7 @@
 use std::sync::atomic::Ordering;
 
 use super::*;
+use ito_ports::files::ClosedGroup;
 
 #[test]
 fn default_retirement_detaches_before_close_and_preserves_the_first_error() {

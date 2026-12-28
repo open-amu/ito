@@ -57,6 +57,13 @@ other base and selected member. A changed identity or extra link rules out both 
 results. [ChangedPaths](../decisions/retire-changed-paths.md) requires a separate check
 of the root and lease after a denied path audit. A sync, join or lease failure rules out all three.
 
+[GroupClosure](../../crates/ito-ports/src/files/managed.rs) keeps the original pins for
+another audit only if sync and writeback shutdown succeeded before the audit became
+unavailable. The [retiring owner](../../drivers/ito-libtorrent/src/backend/transfer/retirement.rs)
+retries that same group with [backoff](../../drivers/ito-libtorrent/src/backend/transfer/retirement/tests.rs)
+independent of gateway cleanup. Its consuming close reports the failure if the root stays away.
+[Lock checks](../../tests/contracts/libtorrent/checkpoint/shutdown/flush.rs) cover a late outage.
+
 ## Tests
 
 - [Folder loss, replacement and lease checks](../../tests/contracts/files/folder.rs)

@@ -17,7 +17,7 @@ pub(super) struct Lifetime<W: ManagedWrite>(Stage<W>);
 enum Stage<W: ManagedWrite> {
     Registered(Registration),
     Bound(Binding, Attachment<W>),
-    Retiring(Binding, Retirement),
+    Retiring(Binding, Box<Retirement<W>>),
     Retired(CreateEvidence, Result<()>),
 }
 
