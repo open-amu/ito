@@ -4,6 +4,8 @@
 macOS arm64 debug builds, the real native driver and no remote peers.
 These results extend the [selection checks](managed-profile-selection.md).
 Timings below describe individual runs.
+The [next checks](managed-profile-recheck-tickets.md) cover path loss
+after the retained piece has reached the native picker.
 
 ## A removal before or during registration
 
