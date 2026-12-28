@@ -43,11 +43,12 @@ pub(super) fn assign(
                 release(slots, shared, task)?;
                 return Ok(None);
             }
-            // Retirement preserves the control version. Keep a failed scan
-            // parked until a new intent or a reopen permits another check.
+            // Retirement preserves the control version. Keep a refused
+            // choice or failed scan visible until a command or reopen.
             let (reason, completion) = shared.reports.get(task);
             if task.creation() == Creation::Ready
-                && reason == Some(TaskBlocker::MetainfoUnconfirmed)
+                && (reason == Some(TaskBlocker::MetainfoUnconfirmed)
+                    || (reason == Some(TaskBlocker::Files) && task.selection().is_none()))
             {
                 return Ok(None);
             }

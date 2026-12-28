@@ -38,8 +38,6 @@ struct Observation {
 }
 
 impl Observation {
-    // A pause request can precede its acknowledgement. Conversely, the
-    // restart barrier can pause a writer while the user still wants Run.
     fn idle(task: &Task, blocker: Option<TaskBlocker>, completion: Option<Completion>) -> bool {
         if !matches!(task.creation(), Creation::Bound(..))
             || task.is_frozen()
@@ -48,15 +46,17 @@ impl Observation {
             return false;
         }
         if task.rechecking() {
-            // This is the one terminal scan result that leaves the barrier
-            // in place. An active scan also holds its writer paused.
+            // An active scan also holds its writer paused.
             return blocker == Some(TaskBlocker::MetainfoUnconfirmed)
                 && task.desired() != Desired::Removed
                 && task.confirmed_selection().is_some()
                 && task.writers().all_paused();
         }
+        let refused = task.selection().is_none()
+            && task.latest_selection().is_some()
+            && blocker == Some(TaskBlocker::Files);
         match task.desired() {
-            Desired::Run => completion.is_some_and(Completion::wanted_complete),
+            Desired::Run => refused || completion.is_some_and(Completion::wanted_complete),
             Desired::Paused => task.writers().all_paused(),
             Desired::Removed => false,
         }

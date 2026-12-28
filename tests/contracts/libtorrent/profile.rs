@@ -1,5 +1,7 @@
 //! A caller can leave a profile running without scheduling any driver work.
 
+#[path = "profile/capacity.rs"]
+mod capacity;
 #[path = "profile/deletion.rs"]
 mod deletion;
 #[path = "../../faults/profile.rs"]
