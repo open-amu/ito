@@ -11,7 +11,7 @@ mod work;
 
 use crate::reading::reread;
 use crate::{Driver, ProfileError, Shared, Task, TaskBlocker, TaskId, coordinator::Signal};
-use ito_domain::{Binding, Completion, Creation, Desired, Session, SourcePrivacy};
+use ito_domain::{Binding, Completion, Creation, Desired, SelectionStatus, Session, SourcePrivacy};
 use ito_engine::drive::{DriveAction, DriveOutcome, DriveSchedule, DriveStep, plan_drive};
 use ito_fs::Root;
 use ito_libtorrent::{DriverError, TransferWaiter};
@@ -98,11 +98,16 @@ impl<'a> SessionWorker<'a> {
                 return Ok(());
             }
             let work = self.work(&task, binding, pending)?;
-            // A failed ticket ends the native disk worker. Keep servicing
-            // inspection and removal while waiting for the original pins.
+            // A failed worker cannot switch files. A new choice can leave
+            // damaged payloads behind. Carry it unsent through retirement
+            // instead of requiring those old pins to pass another audit.
+            let changing = self.transfer == Transfer::WaitingForFiles
+                && task.confirmed_selection().is_some()
+                && matches!(task.selection(), Some(SelectionStatus::Pending(_)))
+                && self.root.identity().is_ok();
             // A successful audit is for this handoff only. If another
             // edit wins, wait for a fresh observation of the same pins.
-            let retiring = closing || self.transfer == Transfer::Interrupted;
+            let retiring = closing || changing || self.transfer == Transfer::Interrupted;
             if self.transfer == Transfer::Interrupted {
                 self.transfer = Transfer::WaitingForFiles;
             }

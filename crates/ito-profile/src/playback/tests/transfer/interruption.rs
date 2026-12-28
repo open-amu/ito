@@ -1,8 +1,8 @@
-//! A denied native write ends this disk worker. Keep the original
-//! choice while any pin differs, then recheck on a fresh writer.
+//! A denied native write ends this disk worker. Wait for the original
+//! files or carry a new choice to a fresh writer for recheck.
 
 use super::*;
-use ito_domain::{Creation, Desired};
+use ito_domain::{Completion, Creation, Desired, Task};
 use ito_ports::control::ControlStore;
 
 #[test]
@@ -20,11 +20,23 @@ fn a_pause_after_a_denied_write_survives_the_return_of_the_task_folder() {
     interrupt(Change::Folder);
 }
 
+#[test]
+fn a_denied_write_after_deletion_allows_reselection_without_reopening() {
+    interrupt(Change::Deleted);
+}
+
+#[test]
+fn a_denied_write_after_replacement_keeps_reselection_paused_until_resume() {
+    interrupt(Change::Replaced);
+}
+
 #[derive(Clone, Copy)]
 enum Change {
     Moved,
     Linked,
     Folder,
+    Deleted,
+    Replaced,
 }
 
 fn interrupt(change: Change) {
@@ -72,6 +84,8 @@ fn interrupt(change: Change) {
         Change::Moved => fs::rename(&target, &away),
         Change::Linked => fs::hard_link(&target, &away),
         Change::Folder => fs::rename(&folder, &away),
+        Change::Deleted => fs::remove_file(&target),
+        Change::Replaced => fs::rename(&target, &away).and_then(|()| fs::write(&target, b"other")),
     }
     .expect("interrupt");
     driver(&app, task)
@@ -94,7 +108,7 @@ fn interrupt(change: Change) {
             StoreFailure::Unauthorized
         ))
     );
-    let pause = if matches!(change, Change::Folder) {
+    let pause = if matches!(change, Change::Folder | Change::Replaced) {
         Some(
             app.pause(key(), task, selection.control_version)
                 .expect("pause"),
@@ -112,15 +126,30 @@ fn interrupt(change: Change) {
             .is_none()
     );
     changes.close();
+    let timeout = Duration::from_secs(10);
     let cursor = app.snapshot(Filter::Task(task)).expect("task").cursor();
     let mut changes = app.subscribe(cursor, NonZeroU16::MIN).expect("watch");
     match change {
         Change::Moved => fs::rename(&away, &target),
         Change::Linked => fs::remove_file(&away),
         Change::Folder => fs::rename(&away, &folder),
+        Change::Deleted | Change::Replaced => {
+            reselect(&app, &held, first, second, changes);
+            assert!(claim == manifest());
+            let current = app.task(task).expect("rechecked");
+            app.remove(key(), task, current.control_version())
+                .expect("remove");
+            eventually(|| app.task(task).expect("drain").is_released());
+            if matches!(change, Change::Deleted) {
+                assert!(!target.exists());
+            } else {
+                assert_eq!(fs::read(target).expect("untouched"), b"other");
+            }
+            assert_eq!(host.close(timeout), Ok(ShutdownState::Clean));
+            return;
+        }
     }
     .expect("return originals");
-    let timeout = Duration::from_secs(10);
     assert!(
         (0..10).any(|_| changes
             .next_batch(Duration::from_secs(1))
@@ -168,4 +197,62 @@ fn interrupt(change: Change) {
             .is_some_and(|progress| progress.wanted_complete())
     });
     assert_eq!(host.close(timeout), Ok(ShutdownState::Clean));
+}
+
+fn reselect(
+    app: &ProfileClient,
+    held: &Task,
+    first: FileId,
+    second: FileId,
+    mut changes: crate::Subscription<'_>,
+) {
+    let task = held.execution().task;
+    let key = || app.request().expect("key");
+    let expected = held.control_version();
+    // An accepted pause alone does not authorize a same-group recheck.
+    let same = key();
+    assert_eq!(
+        app.select(same, task, expected, &[first, second]),
+        Err(ProfileError::Storage(StoreFailure::InvalidPlan))
+    );
+    assert_eq!(app.receipt(same), Ok(None));
+    let missing = key();
+    assert_eq!(
+        app.select(missing, task, expected, &[second]),
+        Err(ProfileError::Storage(StoreFailure::Unauthorized))
+    );
+    assert_eq!(app.receipt(missing), Ok(None));
+    assert_eq!(app.task(task).expect("unchanged"), *held);
+
+    let request = key();
+    let accepted = app
+        .select(request, task, expected, &[first])
+        .expect("survivor");
+    assert_eq!(accepted.revision.get(), held.revision().get() + 1);
+    assert!(
+        (0..10).any(|_| {
+            changes
+                .next_batch(Duration::from_secs(1))
+                .expect("progress");
+            app.task(task).expect("successor").execution() != held.execution()
+        }),
+        "no handoff for the unsent choice of surviving files"
+    );
+    changes.close();
+    let successor = app.task(task).expect("successor");
+    assert_eq!(successor.control_version(), accepted.control_version);
+    assert_eq!(successor.desired(), held.desired());
+    if held.desired() == Desired::Paused {
+        assert_eq!(successor.creation(), Creation::Ready);
+        assert!(successor.inherited_selection() && successor.needs_full_recheck());
+        app.resume(key(), task, accepted.control_version)
+            .expect("resume");
+    }
+    eventually(|| app.completion(task) == Ok(Some(Completion::WantedOnly)));
+    let current = app.task(task).expect("confirmed");
+    assert!(current.checkpoint_serial().is_some() && !current.rechecking());
+    let binding = current.writers().bindings().next().expect("new writer");
+    assert_eq!(driver(app, task).have(binding, 0), Ok(true));
+    assert_eq!(driver(app, task).have(binding, 1), Ok(false));
+    assert_eq!(app.select(request, task, expected, &[first]), Ok(accepted));
 }

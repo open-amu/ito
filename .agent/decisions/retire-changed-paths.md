@@ -36,13 +36,21 @@ fresh audit, including the group lease, succeeds. Return the registration
 only after the owner joins. Cancellation supplies no proof.
 
 **Automatic handoff after a denied write.** A failed disk worker cannot
-resume on its own. Before automatic retirement, require a [fresh audit](../map/profile.md)
-of the original pins. Checking the root alone can dispatch the successor
+resume on its own. Before automatically carrying the same selection,
+require a [fresh audit](../map/profile.md) of the original pins.
+Checking the root alone can dispatch the successor
 while a payload is still displaced and cause the inherited choice to be
 rejected. Explicit close, removal and yielding a slot still have their
 own closure requirements. A [parked successor](../map/scheduler.md) that
 still reports the same file blocker checks the inherited payloads before
 dispatch. A fresh profile can still refuse a permanently lost selection.
+
+If the user has already chosen other files, requiring a missing member
+of the previous group to return would strand that new selection. Carry
+an unsent choice through unsealed retirement once the root is available.
+A grant or outstanding inspection must still settle on the original
+binding. Preserve pause and all claims, then check the new selection
+and rehash it on the successor.
 
 **Why.** The children of a task directory cannot attest whether the writer is still
 alive. The [driver](../../drivers/ito-libtorrent/src/backend/transfer/retirement.rs)
