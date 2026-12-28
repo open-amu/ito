@@ -136,6 +136,7 @@ impl Parking {
         let control_version = task.control_version();
         let mut empty = None;
         let previous = entries.get_mut(&key);
+        let had_report = previous.is_some();
         let (prior, same_revision, damage) = match previous {
             Some(Entry::LostWorker) => return,
             Some(Entry::Intent {
@@ -170,7 +171,7 @@ impl Parking {
         if same_revision && prior == Some(&report) {
             return;
         }
-        if report != Report::Idle || prior.is_some() {
+        if report != Report::Idle || had_report {
             self.recent().publish(task, report.clone(), Instant::now());
         }
         // Yielding a repaired, completed session must not reset the window.

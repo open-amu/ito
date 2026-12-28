@@ -22,6 +22,8 @@ revision or rebuild the latest result after pruning.
 
 1. [Parking](../../crates/ito-profile/src/coordinator/parking.rs) publishes the latest observation per task to `status/recent.rs`.
    `Recent` holds at most 64 tasks per profile. Publishing writes no event and calls no store wakeup.
+   Publish the first idle report after a queued pause. On a missing or evicted intent,
+   the [host](../../docs/design/subscriptions.md) can fill the gap with one task view.
 2. [Polling](../../crates/ito-runtime/src/watch/subscription/polling.rs) registers before reading.
    `poll_batch` queues at most one new durable batch. The managed caller caps the wait at
    250 ms with live sessions and one second otherwise. A shorter caller timeout wins.
