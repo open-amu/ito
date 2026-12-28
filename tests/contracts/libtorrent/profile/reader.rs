@@ -2,8 +2,8 @@
 //! subscription or wait for a missing piece.
 
 use super::{
-    ManagedDir, ManagedProfile, Metainfo, ProfileOptions, ShutdownState, client, file, pieces,
-    request,
+    ManagedDir, ManagedProfile, Metainfo, ProfileOptions, ShutdownState, client, eventually, file,
+    pieces, request,
 };
 use ito_ports::store::StoreFailure;
 use ito_profile::{Filter, PrincipalId, ProfileError, ReadStatus};
@@ -57,6 +57,52 @@ fn a_snapshot_replays_a_later_creation_and_close_invalidates_the_stream() {
         Err(ProfileError::Closed)
     ));
     assert_eq!(stream.last_applied(), view.cursor());
+}
+
+#[test]
+fn pausing_ends_only_the_reader_and_the_same_client_can_resume() {
+    let db = ManagedDir::new().expect("private directory");
+    let root = ManagedDir::new().expect("root");
+    let options = ProfileOptions::new(db.path().join("tasks.db"), root.path());
+    let mut profile = ManagedProfile::create(options).expect("create");
+    let client = client(&profile);
+    let (info, sources) = Metainfo::extract(&pieces::metadata()).expect("torrent");
+    let row = client
+        .create(request(&client), &info, &sources)
+        .expect("commit");
+    let selected = client
+        .select(request(&client), row.task, row.control_version, &[file(2)])
+        .expect("select");
+    let task = || client.task(row.task).expect("profile remains open");
+    eventually(|| task().checkpoint_serial().is_some() && !task().writers().all_paused());
+    let mut reader = client.open_reader(row.task, file(2)).expect("reader");
+    let paused = client
+        .pause(request(&client), row.task, selected.control_version)
+        .expect("pause");
+    let mut output = [7; 3];
+    eventually(|| match reader.read_at(0, &mut output, Duration::ZERO) {
+        Ok(ReadStatus::TimedOut) => false,
+        result => {
+            assert_eq!(result, Err(ProfileError::ReaderClosed));
+            true
+        }
+    });
+    assert_eq!(output, [7; 3]);
+    reader.close().expect("lease was released");
+    eventually(|| task().writers().all_paused());
+    client
+        .resume(request(&client), row.task, paused.control_version)
+        .expect("resume");
+    eventually(|| !task().writers().all_paused());
+    client
+        .open_reader(row.task, file(2))
+        .expect("new reader")
+        .close()
+        .expect("release");
+    assert_eq!(
+        profile.close(Duration::from_secs(10)),
+        Ok(ShutdownState::Clean)
+    );
 }
 
 #[test]

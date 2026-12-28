@@ -1,6 +1,8 @@
 //! A reader opening at the idle transition must either wake a live worker
 //! or see a refusal. No test depends on the speed of a driver.
 
+mod exit;
+
 use super::{wake::PlaybackWake, *};
 use std::time::Duration;
 
@@ -42,7 +44,10 @@ fn a_queued_open_prevents_an_idle_exit_and_the_last_close_prevents_new_admission
     drop(calls);
     assert!(waiting.recv().is_err());
     assert!(wake.take(true, Duration::ZERO).is_none());
-    assert!(matches!(wake.open(file), Err(ProfileError::Closed)));
+    assert!(matches!(
+        wake.open(file),
+        Err(ProfileError::Storage(StoreFailure::Busy))
+    ));
 }
 
 #[test]

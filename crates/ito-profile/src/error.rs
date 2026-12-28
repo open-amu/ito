@@ -21,7 +21,10 @@ pub enum ProfileError {
     Driver(DriverError),
     /// No live task visible under this grant. Refresh the authorized view.
     Missing,
-    /// Admission ended. Finish closing the profile before reopening.
+    /// The playback lease or worker ended. Refresh the task and open a
+    /// new reader if playback is still wanted. The profile can remain open.
+    ReaderClosed,
+    /// Profile admission ended. Finish closing the profile before reopening.
     Closed,
     /// A worker failed or could not start. Close and recover the profile.
     Thread,
@@ -92,6 +95,7 @@ impl fmt::Display for ProfileError {
             Self::Source(_) => "source unavailable or invalid",
             Self::Driver(_) => "transfer backend unavailable",
             Self::Missing => "task or metainfo unavailable",
+            Self::ReaderClosed => "playback reader closed",
             Self::Closed => "profile closed",
             Self::Thread => "profile worker unavailable",
             Self::Timeout => "operation timed out",

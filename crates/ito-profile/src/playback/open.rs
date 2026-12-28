@@ -11,7 +11,8 @@ impl ProfileClient {
     /// this task and caller share piece requests. A completed task that gave
     /// up its session requests another slot for thirty seconds and returns
     /// Busy. Retry after selection readback and recheck. Close the reader
-    /// before replacing its selection or retiring the task.
+    /// before replacing its selection or retiring the task. After
+    /// `ReaderClosed`, refresh the task before opening another reader.
     pub fn open_reader(&self, task: TaskId, file: FileId) -> Result<PlaybackReader, ProfileError> {
         let shared = &self.shared;
         shared.ensure_open()?;
@@ -47,8 +48,9 @@ impl ProfileClient {
         };
         let reply = shared.playback.enqueue(shared, group, file)?;
         drop(edit);
-        let reader = reply.recv().map_err(|_| ProfileError::Closed)??;
+        let response = reply.recv();
         shared.ensure_open()?;
+        let reader = response.map_err(|_| ProfileError::ReaderClosed)??;
         shared.reports.reader_opened(task, group.control_version);
         Ok(reader)
     }

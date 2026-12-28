@@ -46,14 +46,16 @@ enum WorkerSlot {
 }
 
 impl WorkerSlot {
-    fn join(self) -> Result<(), ProfileError> {
+    // The outer result certifies the join. A normal return, even an
+    // operation error, means the worker has given back its physical leases.
+    fn join(self) -> Result<Result<(), ProfileError>, ProfileError> {
         match self {
-            Self::Idle => Ok(()),
+            Self::Idle => Ok(Ok(())),
             Self::Stopping => Err(StoreFailure::Busy.into()),
             Self::Failed => Err(ProfileError::Thread),
             Self::Active(worker) => {
                 worker.wake.close();
-                worker.join.join().map_err(|_| ProfileError::Thread)?
+                worker.join.join().map_err(|_| ProfileError::Thread)
             }
         }
     }
@@ -62,8 +64,9 @@ impl WorkerSlot {
         if matches!(self, Self::Active(worker) if worker.join.is_finished()) {
             // A panic must leave this registration unusable even after
             // another client attempts to open a new reader.
-            std::mem::replace(self, Self::Failed).join()?;
+            let result = std::mem::replace(self, Self::Failed).join()?;
             *self = Self::Idle;
+            return result;
         }
         Ok(())
     }
@@ -133,7 +136,13 @@ impl Readers {
             .map_err(|_| ProfileError::Thread)?
             .remove(&task.get());
         drop(retired);
-        result
+        // No reader will reopen on this registration. Playback::close
+        // clears the leases before cancelling native requests. The same
+        // driver still owns any outstanding cancellations through drain.
+        match result? {
+            Err(error) if Shared::terminal(&error) => Err(error),
+            Ok(()) | Err(_) => Ok(()),
+        }
     }
 
     fn enqueue(
@@ -160,13 +169,7 @@ impl Readers {
                         .supersede(worker.group.control_version, group.control_version);
                     return Err(StoreFailure::Busy.into());
                 }
-                worker.wake.open(file).map_err(|error| {
-                    if error == ProfileError::Closed {
-                        StoreFailure::Busy.into()
-                    } else {
-                        error
-                    }
-                })?
+                worker.wake.open(file)?
             }
             WorkerSlot::Idle => {
                 let wake = Arc::new(PlaybackWake::default());

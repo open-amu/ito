@@ -65,7 +65,8 @@ impl PlaybackReader {
 
     /// Read one whole file-local range, at most 8 MiB and 1,024 pieces.
     /// The timeout bounds the wait for a worker reply. A late reply cannot
-    /// reach another call. Reopen after lease expiry or a change of intent.
+    /// reach another call. `ReaderClosed` ends this lease after expiry or
+    /// a change of intent. Refresh the task before reopening.
     pub fn read_at(
         &mut self,
         offset: i64,
@@ -75,7 +76,7 @@ impl PlaybackReader {
         let shared = self.shared.upgrade().ok_or(ProfileError::Closed)?;
         shared.ensure_open()?;
         if self.wake.is_closed() {
-            return Err(ProfileError::Closed);
+            return Err(ProfileError::ReaderClosed);
         }
         if timeout.is_zero() {
             return Ok(ReadStatus::TimedOut);
@@ -85,7 +86,7 @@ impl PlaybackReader {
             .ok_or(StoreFailure::OutOfRange)?;
         let length = i64::try_from(output.len()).map_err(|_| StoreFailure::OutOfRange)?;
         let (reply, result) = mpsc::sync_channel(1);
-        let sender = self.requests.as_ref().ok_or(ProfileError::Closed)?;
+        let sender = self.requests.as_ref().ok_or(ProfileError::ReaderClosed)?;
         match sender.try_send(ReadRequest {
             offset,
             length,
@@ -94,18 +95,21 @@ impl PlaybackReader {
         }) {
             Ok(()) => self.wake.notify(),
             Err(TrySendError::Full(_)) => return Err(StoreFailure::Busy.into()),
-            Err(TrySendError::Disconnected(_)) => return Err(ProfileError::Closed),
+            Err(TrySendError::Disconnected(_)) => {
+                shared.ensure_open()?;
+                return Err(ProfileError::ReaderClosed);
+            }
         }
         let response = result.recv_timeout(deadline.saturating_duration_since(Instant::now()));
         shared.ensure_open()?;
         if self.wake.is_closed() {
-            return Err(ProfileError::Closed);
+            return Err(ProfileError::ReaderClosed);
         }
         let bytes = match response {
             Ok(Ok(Some(bytes))) => bytes,
             Ok(Ok(None)) | Err(RecvTimeoutError::Timeout) => return Ok(ReadStatus::TimedOut),
             Ok(Err(error)) => return Err(error),
-            Err(RecvTimeoutError::Disconnected) => return Err(ProfileError::Closed),
+            Err(RecvTimeoutError::Disconnected) => return Err(ProfileError::ReaderClosed),
         };
         match bytes.copy_to(&*shared.store, output) {
             Ok(()) => Ok(ReadStatus::Ready),
@@ -125,7 +129,16 @@ impl PlaybackReader {
     /// its lease. Other readers and the transfer session remain active.
     pub fn close(mut self) -> Result<(), ProfileError> {
         self.cancel();
-        self.released.recv().map_err(|_| ProfileError::Closed)?
+        match self.released.recv() {
+            Ok(result) => result,
+            Err(_) => {
+                self.shared
+                    .upgrade()
+                    .ok_or(ProfileError::Closed)?
+                    .ensure_open()?;
+                Err(ProfileError::ReaderClosed)
+            }
+        }
     }
 }
 

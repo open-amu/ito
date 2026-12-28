@@ -58,7 +58,8 @@ impl PlaybackWake {
             *inbox = Inbox::Ready(Vec::new());
         }
         let Inbox::Ready(opens) = &mut *inbox else {
-            return Err(ProfileError::Closed);
+            // The old worker is retiring. Retry once its join is visible.
+            return Err(StoreFailure::Busy.into());
         };
         if opens.len() == OPEN_LIMIT {
             return Err(StoreFailure::Busy.into());

@@ -31,6 +31,10 @@ which re-enters the managed disk and rehashes the whole piece before delivery.
   with the bytes. Recheck the original grant again when copying a queued reply.
 - The session retains its transfer waiter. It notifies the playback worker after observation and
   joins it before reclaiming the driver. Idle readers must give up their guards on expiry or closure.
+- The [registration](../../crates/ito-profile/src/playback.rs) reports an ordinary worker error
+  once on the next open. A normal join lets removal or shutdown drain the original driver even
+  when a playback cancellation failed. A panic blocks replacement and clean retirement.
+  `ReaderClosed` ends a single lease or open attempt. `Closed` ends profile admission.
 - A queued or live reader prevents a completed session from yielding its slot.
   [Reader demand](../../crates/ito-profile/src/status/reports.rs) can reschedule a task after it
   yields. This never authorizes delivery or bypasses selection readback and recheck.
@@ -41,6 +45,7 @@ profile, 8 native requests and 8 MiB per session, 30 seconds per reader lease.
 ## Tests
 
 - [Queued replies](../../tests/contracts/selection/windows/owned.rs) and [managed readers](../../tests/contracts/libtorrent/profile/reader.rs)
+- [Worker results during reopen, removal and shutdown](../../crates/ito-profile/src/playback/tests/exit.rs)
 - [selection/playback.rs](../../tests/contracts/selection/playback.rs), [selection/windows.rs](../../tests/contracts/selection/windows.rs) and `tests/contracts/selection/windows/`
 - Real driver: [libtorrent/playback.rs](../../tests/contracts/libtorrent/playback.rs), bridge: [playback.rs](../../native/ito-lt-sys/tests/playback.rs)
 - Crash: [checkpoint/playback.rs](../../tests/faults/checkpoint/playback.rs)

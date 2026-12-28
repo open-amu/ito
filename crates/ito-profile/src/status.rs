@@ -93,6 +93,7 @@ impl TaskBlocker {
             | ProfileError::Worker(_)
             | ProfileError::Source(_)
             | ProfileError::Driver(_)
+            | ProfileError::ReaderClosed
             | ProfileError::Closed
             | ProfileError::Timeout => Self::Backend,
         }
