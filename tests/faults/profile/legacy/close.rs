@@ -11,8 +11,10 @@ use std::fs::{self, File};
 
 const TEST: &str =
     "profile::faults::legacy::close::close_retires_a_proven_old_writer_still_waiting_for_a_slot";
+const UNANSWERED: &str =
+    "profile::faults::legacy::close::close_retires_an_unanswered_create_with_a_proven_exit";
 
-fn old_writers(database: &Path, path: &Path) -> ! {
+fn old_writers(database: &Path, path: &Path, unanswered: bool) -> ! {
     let (store, lock) = ProcessLock::create(database, SystemClock).expect("create");
     let host = Host::from_store(store);
     let root = Root::register(path, host.history.profile).expect("root");
@@ -49,6 +51,9 @@ fn old_writers(database: &Path, path: &Path) -> ! {
             .dispatch_files(host.history, plan, &lease, None)
             .expect("dispatch");
         let (_, writer) = lease.into_handle();
+        if number == 9 && unanswered {
+            owner::hold(receipt, host.snapshot(creator.scope, receipt.task));
+        }
         let bound = host.observe(
             &host.snapshot(creator.scope, receipt.task),
             ito_contracts::writer(attempt, number),
@@ -65,16 +70,25 @@ fn old_writers(database: &Path, path: &Path) -> ! {
 
 #[test]
 fn close_retires_a_proven_old_writer_still_waiting_for_a_slot() {
+    close_with_ninth(TEST, false);
+}
+
+#[test]
+fn close_retires_an_unanswered_create_with_a_proven_exit() {
+    close_with_ninth(UNANSWERED, true);
+}
+
+fn close_with_ninth(test: &str, unanswered: bool) {
     if !ProcessLock::is_supported() {
         return;
     }
     if let Some(database) = env::var_os(DATABASE) {
         let root = env::var_os(ROOT).expect("private root");
-        old_writers(Path::new(&database), Path::new(&root));
+        old_writers(Path::new(&database), Path::new(&root), unanswered);
     }
     let db = Database::temporary();
     let root = ManagedDir::new().expect("root");
-    let last = owner::kill(&db.path(), root.path(), TEST, 0);
+    let last = owner::kill(&db.path(), root.path(), test, 0);
     let before = db.totals();
     assert_eq!(before.claims, 9);
     // Hold every Unix group lock across close admission. The coordinator
@@ -98,10 +112,11 @@ fn close_retires_a_proven_old_writer_still_waiting_for_a_slot() {
     let mut profile = reopen(&db.path(), root.path());
     let app = client(&profile);
     eventually(|| app.blocker(last.task) == Ok(Some(TaskBlocker::Capacity)));
-    assert_eq!(
-        app.task(last.task).expect("old").execution().id.get(),
-        last.writer
-    );
+    let old = app.task(last.task).expect("old");
+    assert_eq!(old.execution().id.get(), last.writer);
+    if unanswered {
+        assert!(matches!(old.creation(), Creation::Uncertain(_)));
+    }
     assert_eq!(profile.close(Duration::ZERO), Ok(ShutdownState::TimedOut));
     drop(guards);
     assert_eq!(
@@ -113,7 +128,12 @@ fn close_retires_a_proven_old_writer_still_waiting_for_a_slot() {
     assert_eq!(after.operations, before.operations);
     assert_eq!(after.receipts, before.receipts);
     assert_eq!(after.executions, before.executions + 9);
-    assert_eq!(after.events, before.events + 9);
+    // Startup publishes the unanswered dispatch as uncertain before the
+    // nine retirement events. The original receipt never changes.
+    assert_eq!(
+        after.events,
+        before.events + if unanswered { 10 } else { 9 }
+    );
     assert_eq!(after.effects, before.effects + 9);
     let mut next = reopen(&db.path(), root.path());
     let app = client(&next);

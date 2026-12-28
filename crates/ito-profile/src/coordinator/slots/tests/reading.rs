@@ -1,0 +1,177 @@
+//! A task read can fail without invalidating unrelated claims. Close still
+//! needs an independently validated writer set, even after a stale admission.
+
+use super::*;
+use crate::coordinator::{Coordinator, finish};
+use crate::fixture::{TORRENT, unscheduled};
+use ito_ports::store::StoreFailure;
+
+fn finished(task_id: TaskId, result: Result<(), ProfileError>) -> Slot {
+    Slot {
+        task_id,
+        signal: Arc::new(Signal {
+            yield_slot: AtomicBool::new(false),
+            heartbeat: Mutex::new(Instant::now()),
+        }),
+        worker: thread::spawn(move || result),
+    }
+}
+
+#[test]
+fn a_busy_task_read_does_not_block_a_sibling_release_and_is_revisited() {
+    for failure in [StoreFailure::Busy, StoreFailure::StalePlan] {
+        let (_temp, client, first) = unscheduled();
+        let shared = &client.shared;
+        let key = || client.request().expect("request");
+        let (info, sources) = crate::Metainfo::extract(TORRENT).expect("torrent");
+        let second = client.create(key(), &info, &sources).expect("sibling");
+        for row in [&first, &second] {
+            client
+                .remove(key(), row.task, row.control_version)
+                .expect("remove");
+        }
+        let mut owner = Coordinator::default();
+        assert_eq!(owner.admit(shared, Err(failure.into())), Ok(None));
+        assert_eq!(
+            owner.admit(shared, shared.delivery_snapshot(second.task)),
+            Ok(None)
+        );
+        assert!(client.task(second.task).expect("sibling").is_released());
+        assert!(!client.task(first.task).expect("still owned").is_released());
+        assert_eq!(
+            owner.admit(shared, shared.delivery_snapshot(first.task)),
+            Ok(None)
+        );
+        assert!(client.task(first.task).expect("retried").is_released());
+        shared.stop();
+        shared.announcers.join().expect("announcers");
+        finish::certify(shared, &mut owner.slots).expect("certified");
+    }
+}
+
+#[test]
+fn a_restore_hold_is_consistent_with_the_task_observed_for_admission() {
+    let (_temp, client, row) = unscheduled();
+    let shared = &client.shared;
+    let mut owner = Coordinator::default();
+    let mut held = shared.delivery_snapshot(row.task).expect("snapshot");
+    held.recovery_required = true;
+    assert_eq!(
+        owner.admit(shared, Ok(held)),
+        Ok(Some(TaskBlocker::Restore))
+    );
+    assert_eq!(client.blocker(row.task), Ok(Some(TaskBlocker::Restore)));
+    assert_eq!(
+        owner.admit(shared, shared.delivery_snapshot(row.task)),
+        Ok(Some(TaskBlocker::Selection))
+    );
+    assert_eq!(client.blocker(row.task), Ok(Some(TaskBlocker::Selection)));
+    shared.stop();
+    shared.announcers.join().expect("announcers");
+    finish::certify(shared, &mut owner.slots).expect("certified");
+}
+
+#[test]
+fn a_stale_unused_reservation_can_reach_final_certification_during_close() {
+    let (_temp, client, row) = unscheduled();
+    let shared = &client.shared;
+    let mut slots = Slots::default();
+    shared.stop();
+    shared.announcers.join().expect("announcers");
+    for failure in [StoreFailure::Busy, StoreFailure::StalePlan] {
+        let slot = finished(row.task, Err(failure.into()));
+        assert_eq!(slots.finish(slot, shared, None), Ok(()));
+    }
+    assert_eq!(finish::certify(shared, &mut slots), Ok(()));
+}
+
+#[test]
+fn terminal_reads_and_uncertain_outcomes_never_become_clean_exits() {
+    let (_temp, client, row) = unscheduled();
+    let shared = &client.shared;
+    let mut slots = Slots::default();
+    for failure in [
+        StoreFailure::Corrupt,
+        StoreFailure::Closed,
+        StoreFailure::WrongEpoch,
+    ] {
+        assert_eq!(
+            Coordinator::default().admit(shared, Err(failure.into())),
+            Err(failure.into())
+        );
+    }
+    shared.stop();
+    for failure in [
+        StoreFailure::Unavailable,
+        StoreFailure::OutcomeUnknown,
+        StoreFailure::Corrupt,
+    ] {
+        let slot = finished(row.task, Err(failure.into()));
+        assert_eq!(slots.finish(slot, shared, None), Err(failure.into()));
+    }
+    shared.announcers.join().expect("announcers");
+    shared.store.close().expect("store");
+    shared.lock.cancel_startup().expect("no driver");
+}
+
+#[test]
+fn a_stale_result_cannot_excuse_an_unanswered_create() {
+    use ito_domain::{CreateAttempt, CreateRejection, RejectionCode};
+    use ito_ports::{
+        delivery::DeliveryStore,
+        files::{FileStore, WriteLease},
+        sources::MetainfoStore,
+        store::CommitPlan,
+    };
+    let (_temp, client, row) = unscheduled();
+    let shared = &client.shared;
+    let store = &*shared.store;
+    let history = store.history();
+    let root = shared.root().expect("root");
+    let current = shared.delivery_snapshot(row.task).expect("ready");
+    shared
+        .lock
+        .register(current.task.execution().session)
+        .expect("registration");
+    let attempt = CreateAttempt {
+        execution: current.task.execution(),
+        number: current.next.expect("attempt"),
+    };
+    let plan = ito_engine::plan_dispatch(&current.task, attempt, current.claim).expect("dispatch");
+    let group = store.manifest(history, row.task).expect("manifest");
+    let lease = WriteLease::acquire(&*root, group).expect("pin");
+    let content = store
+        .registration_metainfo(history, attempt.execution)
+        .expect("read")
+        .expect("registered");
+    store
+        .dispatch_files(history, plan, &lease, Some(content.content_id()))
+        .expect("grant");
+    let (_, writer) = lease.into_handle();
+    let mut slots = Slots::default();
+    shared.stop();
+    shared.announcers.join().expect("announcers");
+    let stale = ProfileError::Storage(StoreFailure::StalePlan);
+    let slot = finished(row.task, Err(stale.clone()));
+    assert_eq!(slots.finish(slot, shared, None), Err(stale));
+    assert_eq!(
+        finish::certify(shared, &mut slots),
+        Err(ito_runtime::WorkerError::RecoveryRequired.into())
+    );
+    drop(writer);
+    let refused = CreateRejection {
+        attempt,
+        reason: RejectionCode::new(1).expect("refusal"),
+    };
+    let rejected =
+        CommitPlan::reject(&shared.task(row.task).expect("pending"), refused).expect("rejected");
+    shared
+        .store
+        .persist(history, rejected, None)
+        .expect("definitive refusal");
+    shared
+        .lock
+        .retire(attempt.execution.session)
+        .expect("returned registration");
+    finish::certify(shared, &mut slots).expect("no writer");
+}

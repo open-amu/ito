@@ -1,6 +1,8 @@
 //! A retry deadline applies only to one intent. Yield requests describe
 //! the current shortage and must be withdrawn as soon as it disappears.
 
+mod reading;
+
 use super::*;
 use ito_domain::ControlVersion;
 
@@ -70,7 +72,7 @@ fn a_panicked_session_remains_blocked_when_the_user_changes_intent() {
         }),
         worker: thread::spawn(|| panic!("lost session")),
     };
-    slots.finish(slot, shared).expect("quarantine");
+    slots.finish(slot, shared, None).expect("quarantine");
     assert_eq!(client.blocker(task_id), Ok(Some(TaskBlocker::Worker)));
     client
         .remove(client.request().expect("key"), task_id, row.control_version)

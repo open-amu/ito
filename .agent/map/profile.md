@@ -13,6 +13,8 @@ and scheduler to every runtime entry. No runtime entry depends on this crate.
    current grant. [Selection](../../crates/ito-profile/src/client/selection.rs) compares
    membership on replay even after handoff or release.
 2. The [coordinator](../../crates/ito-profile/src/coordinator.rs) reads bounded pages.
+   [Admission](../../crates/ito-profile/src/coordinator/admission.rs) sees the task and
+   restore barrier together. A busy task read leaves the other tasks on that page eligible.
    [Slots](../../crates/ito-profile/src/coordinator/slots.rs) own session handles and
    keep panicked registrations out of circulation. [Reports](../../crates/ito-profile/src/status/reports.rs)
    expire with the control version except when a panic strands a session.
@@ -26,7 +28,8 @@ and scheduler to every runtime entry. No runtime entry depends on this crate.
    [confirmation](../../crates/ito-profile/src/profile/network.rs). See [announcements](sources-and-trackers.md), [playback](playback.md)
    and [subscriptions](watch.md).
 5. The coordinator [certifies shutdown](../../crates/ito-profile/src/coordinator/finish.rs)
-   only after sessions and announcement workers have joined. A caller deadline never
+   only after sessions and announcement workers have joined. A stale reservation never
+   substitutes for proof covering a binding or unanswered create. A caller deadline never
    transfers the lock. See [independent exit](../decisions/exit-needs-independent-proof.md).
 
 ## Checks
@@ -36,5 +39,6 @@ and scheduler to every runtime entry. No runtime entry depends on this crate.
   [restore](../../tests/contracts/libtorrent/profile/restore.rs)
 - [Kill after commit](../../tests/faults/profile.rs), [one step at a time](../../tests/faults/profile/steps.rs),
   [legacy layout](../../tests/faults/profile/legacy/rejected.rs)
-- [Shutdown during admission](../../tests/faults/profile/legacy/close.rs) checks both proof refusal and a ninth predecessor.
+- [Shutdown during admission](../../tests/faults/profile/legacy/close.rs) checks proof refusal, a ninth binding and a ninth unanswered create.
+- [Read failures](../../crates/ito-profile/src/coordinator/slots/tests/reading.rs) exercise task isolation and shutdown certification.
 - [Capacity and leases](../../crates/ito-profile/src/coordinator/tests.rs)

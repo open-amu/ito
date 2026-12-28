@@ -6,7 +6,7 @@ mod tests;
 
 use super::{
     Arc, Duration, Instant, Ordering, ProfileError, SessionWorker, Shared, Task, TaskBlocker,
-    TaskId,
+    TaskId, finish, observed,
 };
 use ito_domain::ControlVersion;
 use ito_ports::watch::WatchStore;
@@ -120,44 +120,49 @@ impl Slots {
         let mut completed = Vec::new();
         for (&key, slot) in &self.active {
             if slot.worker.is_finished() {
-                completed.push(key);
+                // A released row can disappear before the next scan. Keep
+                // the bounded handle until this last read can be checked.
+                if let Some(task) = observed(shared.task(slot.task_id))? {
+                    completed.push((key, task));
+                }
             } else if slot
                 .signal
                 .heartbeat
                 .lock()
                 .is_ok_and(|at| at.elapsed() > Duration::from_secs(60))
+                && let Some(task) = observed(shared.task(slot.task_id))?
             {
-                shared.reports.set(
-                    &shared.task(slot.task_id)?,
-                    Some(TaskBlocker::Backend),
-                    None,
-                );
+                shared.reports.set(&task, Some(TaskBlocker::Backend), None);
             }
         }
-        for key in completed {
+        for (key, task) in completed {
             let slot = self.active.remove(&key).ok_or(ProfileError::Thread)?;
-            self.finish(slot, shared)?;
+            self.finish(slot, shared, Some(task))?;
         }
         Ok(())
     }
 
-    fn finish(&mut self, slot: Slot, shared: &Shared) -> Result<(), ProfileError> {
+    fn finish(
+        &mut self,
+        slot: Slot,
+        shared: &Shared,
+        latest: Option<Task>,
+    ) -> Result<(), ProfileError> {
         let task_id = slot.task_id;
         match slot.worker.join() {
             Ok(Ok(())) => {
-                // Released rows disappear from recovery pages. This join
-                // can be the last time the coordinator sees the task.
-                if shared.task(task_id)?.is_released() {
+                if latest.is_some_and(|task| task.is_released()) {
                     self.forget(shared, task_id);
                 }
             }
-            Ok(Err(error))
-                if Shared::terminal(&error) || shared.closing.load(Ordering::Acquire) =>
-            {
-                return Err(error);
+            Ok(Err(error)) if Shared::terminal(&error) => return Err(error),
+            Ok(Err(error)) if shared.closing.load(Ordering::Acquire) => {
+                return finish::check_reservation(shared, task_id, error);
             }
             Ok(Err(error)) => {
-                let task = shared.task(task_id)?;
+                let Some(task) = latest else {
+                    return Err(error);
+                };
                 let reason = TaskBlocker::after_failure(task.desired(), error);
                 self.defer(shared, &task, reason);
             }
@@ -172,7 +177,7 @@ impl Slots {
     pub(super) fn join(&mut self, shared: &Shared) -> Result<(), ProfileError> {
         let mut failure = None;
         while let Some((_, slot)) = self.active.pop_first() {
-            if let Err(error) = self.finish(slot, shared) {
+            if let Err(error) = self.finish(slot, shared, None) {
                 failure.get_or_insert(error);
             }
         }

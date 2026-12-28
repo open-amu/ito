@@ -8,8 +8,11 @@ mod slots;
 mod tests;
 pub(crate) use slots::Signal;
 
-use crate::{ProfileError, Shared, Task, TaskBlocker, TaskId, session::SessionWorker};
+use crate::{
+    ProfileError, Shared, Task, TaskBlocker, TaskId, reading::reread, session::SessionWorker,
+};
 use ito_ports::{
+    delivery::DeliverySnapshot,
     recovery::RecoveryStore,
     store::StoreFailure,
     watch::{Retention, WatchStore},
@@ -23,6 +26,16 @@ use std::{
 };
 
 const PAGE: NonZeroU16 = NonZeroU16::new(64).expect("page size");
+
+// A failed read cannot identify a control version to defer. Revisit just
+// this task on the next scan, without charging it against capacity.
+fn observed<T>(read: Result<T, ProfileError>) -> Result<Option<T>, ProfileError> {
+    match read {
+        Ok(value) => Ok(Some(value)),
+        Err(ProfileError::Storage(StoreFailure::Busy | StoreFailure::StalePlan)) => Ok(None),
+        Err(error) => Err(error),
+    }
+}
 
 /// A profile owns one coordinator. Stop wakes its store wait. Join all
 /// eight or fewer session threads before releasing the store and lock.
@@ -62,7 +75,7 @@ impl Coordinator {
             let mut after = None;
             let mut waiting = 0usize;
             loop {
-                let ids = store.recovery_page(history, after, PAGE)?;
+                let ids = reread(shared, || Ok(store.recovery_page(history, after, PAGE)?))?;
                 if ids.is_empty() {
                     break;
                 }
@@ -74,18 +87,9 @@ impl Coordinator {
                     if self.slots.active(task_id) {
                         continue;
                     }
-                    let task = shared.task(task_id)?;
-                    match admission::assign(&mut self.slots, shared, &task) {
-                        Ok(Some(reason)) => {
-                            waiting = waiting
-                                .saturating_add(usize::from(reason == TaskBlocker::Capacity));
-                            shared.reports.set(&task, Some(reason), None);
-                        }
-                        Ok(None) => {}
-                        Err(ProfileError::Storage(
-                            StoreFailure::Busy | StoreFailure::StalePlan,
-                        )) => self.slots.defer(shared, &task, TaskBlocker::Retry),
-                        Err(error) => return Err(error),
+                    let reason = self.admit(shared, shared.delivery_snapshot(task_id))?;
+                    if reason == Some(TaskBlocker::Capacity) {
+                        waiting = waiting.saturating_add(1);
                     }
                 }
             }
@@ -107,6 +111,31 @@ impl Coordinator {
                 }
             }
             store.wait(registered, Duration::from_secs(1))?;
+        }
+    }
+
+    fn admit(
+        &mut self,
+        shared: &Arc<Shared>,
+        read: Result<DeliverySnapshot, ProfileError>,
+    ) -> Result<Option<TaskBlocker>, ProfileError> {
+        let Some(snapshot) = observed(read)? else {
+            return Ok(None);
+        };
+        match admission::assign(&mut self.slots, shared, &snapshot) {
+            Ok(reason) => {
+                if reason.is_some() {
+                    shared.reports.set(&snapshot.task, reason, None);
+                }
+                Ok(reason)
+            }
+            Err(ProfileError::Storage(
+                StoreFailure::Busy | StoreFailure::StalePlan | StoreFailure::UnmatchedBinding,
+            )) => {
+                self.slots.defer(shared, &snapshot.task, TaskBlocker::Retry);
+                Ok(Some(TaskBlocker::Retry))
+            }
+            Err(error) => Err(error),
         }
     }
 }

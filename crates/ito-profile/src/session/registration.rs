@@ -12,7 +12,9 @@ impl SessionWorker<'_> {
         signal: &Signal,
     ) -> Result<(), ProfileError> {
         let root = shared.root()?;
-        let task = shared.task(task_id)?;
+        // Close can also start this worker to settle a proven old exit.
+        // Keep its slot until the initial read can classify the reservation.
+        let task = reread(shared, || shared.task(task_id))?;
         let history = shared.store.history();
         let session = shared.registration(&task)?;
         if session != task.execution().session

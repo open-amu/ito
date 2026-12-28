@@ -4,9 +4,11 @@
 use super::{
     Arc, Instant, Ordering, PAGE, ProfileError, Shared, Slots, StoreFailure, Task, TaskBlocker,
 };
+use crate::reading::reread;
 use ito_domain::{Creation, Desired};
 use ito_ports::{
     control::ControlStore,
+    delivery::DeliverySnapshot,
     recovery::{RecoveryStore, RecoverySurvey},
     sources::{MetainfoStatus, MetainfoStore},
 };
@@ -14,8 +16,9 @@ use ito_ports::{
 pub(super) fn assign(
     slots: &mut Slots,
     shared: &Arc<Shared>,
-    task: &Task,
+    snapshot: &DeliverySnapshot,
 ) -> Result<Option<TaskBlocker>, ProfileError> {
+    let task = &snapshot.task;
     let owner = task.execution();
     let task_id = owner.task;
     let history = shared.store.history();
@@ -26,7 +29,9 @@ pub(super) fn assign(
     if slots.retrying(task_id, task.control_version(), Instant::now()) {
         return Ok(None);
     }
-    if task.frozen_after_restore() || shared.store.recovery_watermark(history)?.is_some() {
+    // The task and restore barrier came from one transaction. Completing a
+    // survey wakes another scan. Actual sends still need fresh store grants.
+    if task.frozen_after_restore() || snapshot.recovery_required {
         return Ok(Some(TaskBlocker::Restore));
     }
     if task.is_frozen() {
@@ -121,12 +126,14 @@ fn release(slots: &mut Slots, shared: &Shared, task: &Task) -> Result<(), Profil
 // now. Starting a new writer or restarting a checkpoint would widen custody.
 pub(super) fn settle_exits(slots: &mut Slots, shared: &Arc<Shared>) -> Result<(), ProfileError> {
     let history = shared.store.history();
-    if shared.store.recovery_watermark(history)?.is_some() {
+    if reread(shared, || Ok(shared.store.recovery_watermark(history)?))?.is_some() {
         return Ok(());
     }
     let mut after = None;
     loop {
-        let tasks = shared.store.recovery_page(history, after, PAGE)?;
+        let tasks = reread(shared, || {
+            Ok(shared.store.recovery_page(history, after, PAGE)?)
+        })?;
         if tasks.is_empty() {
             return Ok(());
         }
@@ -135,7 +142,7 @@ pub(super) fn settle_exits(slots: &mut Slots, shared: &Arc<Shared>) -> Result<()
                 return Err(ProfileError::Closed);
             }
             after = Some(task_id);
-            let task = shared.task(task_id)?;
+            let task = reread(shared, || shared.task(task_id))?;
             if task.is_frozen()
                 || task.is_released()
                 || !matches!(
@@ -150,7 +157,10 @@ pub(super) fn settle_exits(slots: &mut Slots, shared: &Arc<Shared>) -> Result<()
                 continue;
             }
             if let Some(binding) = task.writers().bindings().next()
-                && shared.store.control_snapshot(history, binding)?.retired
+                && reread(shared, || {
+                    Ok(shared.store.control_snapshot(history, binding)?)
+                })?
+                .retired
             {
                 continue;
             }

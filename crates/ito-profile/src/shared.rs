@@ -12,7 +12,10 @@ use crate::{
 use ito_credentials::{KeyVersion, Vault};
 use ito_fs::Root;
 use ito_ports::{
-    delivery::DeliveryStore, sources::SourceError, store::StoreFailure, watch::WatchStore,
+    delivery::{DeliverySnapshot, DeliveryStore},
+    sources::SourceError,
+    store::StoreFailure,
+    watch::WatchStore,
 };
 use ito_runtime::{
     ElapsedClock, Files, NetworkSnapshot, Service, SystemClock, scheduler::Scheduler,
@@ -104,11 +107,16 @@ impl Shared {
     }
 
     pub(crate) fn task(&self, task_id: TaskId) -> Result<Task, ProfileError> {
-        Ok(self
-            .store
+        Ok(self.delivery_snapshot(task_id)?.task)
+    }
+
+    pub(crate) fn delivery_snapshot(
+        &self,
+        task_id: TaskId,
+    ) -> Result<DeliverySnapshot, ProfileError> {
+        self.store
             .delivery_snapshot(self.store.history(), task_id)?
-            .ok_or(ProfileError::Missing)?
-            .task)
+            .ok_or(ProfileError::Missing)
     }
 
     pub(crate) fn ensure_open(&self) -> Result<(), ProfileError> {
