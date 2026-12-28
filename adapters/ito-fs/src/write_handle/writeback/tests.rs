@@ -91,7 +91,7 @@ fn a_check_collects_an_available_reply_and_latches_a_lost_one() {
         let (command, _requests) = sync_channel(1);
         let (report, reply) = sync_channel(1);
         if success {
-            report.send(open().expect("test file")).expect("reply");
+            report.send(open()).expect("reply");
         }
         drop(report);
         let mut writer = Writeback {
@@ -163,4 +163,19 @@ fn drop_with_a_pending_batch_returns_only_after_the_flush() {
     drop(writer);
     assert_eq!(flushed.try_recv(), Ok(()));
     assert_eq!(flushed.try_recv(), Err(TryRecvError::Disconnected));
+}
+
+#[test]
+fn a_full_early_flush_blocks_io_until_the_owner_drains_the_failed_batch() {
+    let mut writer = Writeback::with_flush(|_| Err(io::ErrorKind::StorageFull.into()));
+    writer.request(Object::new(1, 2), open).expect("submit");
+    let deadline = std::time::Instant::now() + Duration::from_secs(5);
+    while writer.check().is_ok() {
+        assert!(std::time::Instant::now() < deadline, "no flush reply");
+        thread::yield_now();
+    }
+    assert_eq!(writer.check(), Err(OutputFull));
+    assert_eq!(writer.drain(), Err(OutputFull));
+    assert_eq!(writer.check(), Ok(()));
+    writer.stop().expect("join before syncing original pins");
 }

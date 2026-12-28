@@ -120,9 +120,9 @@ impl<K: Copy + Into<Member>> Pin<K> {
             check_range(end, bytes.len()).inspect_err(|_| self.audit = None)?;
             return self.store_at(end, bytes);
         }
-        os::append(&mut self.file, bytes).map_err(|_| {
+        os::append(&mut self.file, bytes).map_err(|error| {
             self.audit = None;
-            StoreFailure::OutcomeUnknown
+            os::write_failure(error)
         })
     }
 
@@ -181,9 +181,9 @@ impl<K: Copy + Into<Member>> Pin<K> {
     }
 
     fn store_at(&mut self, offset: u64, bytes: &[u8]) -> Result<()> {
-        os::write_at(&self.file, offset, bytes).map_err(|_| {
+        os::write_at(&self.file, offset, bytes).map_err(|error| {
             self.audit = None;
-            StoreFailure::OutcomeUnknown
+            os::write_failure(error)
         })
     }
 

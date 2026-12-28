@@ -4,7 +4,7 @@
 mod managed;
 mod payload;
 mod positioned;
-#[cfg(windows)]
+#[cfg(any(windows, test))]
 mod writeback;
 
 pub use payload::PayloadHandle;
@@ -79,7 +79,7 @@ impl WriteHandle {
         Ok(())
     }
 
-    /// Append to a verified target in manifest order. On OutcomeUnknown
+    /// Append to a verified target in manifest order. On OutputFull or OutcomeUnknown
     /// reconcile against the file before deciding whether to append again.
     pub fn write_all(&mut self, index: usize, bytes: &[u8]) -> Result<()> {
         self.check_writeback()?;
@@ -152,9 +152,10 @@ impl WriteHandle {
             .as_mut()
             .map_or(Ok(()), PayloadHandle::sync_pins);
         let base = finish(&mut self.files, Pin::sync);
+        let synced = finish([payloads, base], std::convert::identity);
         #[cfg(windows)]
-        drained?;
-        payloads.and(base)
+        let synced = finish([drained, synced], std::convert::identity);
+        synced
     }
 
     fn audit_base(&self) -> Result<()> {
@@ -181,7 +182,12 @@ fn finish<T>(
 ) -> Result<()> {
     let mut result = Ok(());
     for file in files {
-        result = result.and(flush(file));
+        let next = flush(file);
+        // Only a space failure permits another sync at retirement.
+        // A second, unrelated I/O failure must keep the writer fenced.
+        if result.is_ok() || (result == Err(StoreFailure::OutputFull) && next.is_err()) {
+            result = next;
+        }
     }
     result
 }

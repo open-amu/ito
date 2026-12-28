@@ -1,7 +1,7 @@
 //! Bound small, scattered write batches on Darwin without forcing a
 //! hot working set out to disk on every pass.
 
-use super::{Member, Result, StoreFailure};
+use super::{Member, Result};
 use std::io;
 
 #[cfg(test)]
@@ -85,7 +85,7 @@ impl Writeback {
         match request() {
             Ok(()) => self.0 = State::Clean,
             Err(error) if error.kind() == io::ErrorKind::Unsupported => self.0 = State::Disabled,
-            Err(_) => return Err(StoreFailure::OutcomeUnknown),
+            Err(error) => return Err(crate::os::write_failure(error)),
         }
         Ok(())
     }

@@ -108,8 +108,6 @@ impl ManagedWrite for WriteHandle {
         &mut self,
         payloads: Self::Payload,
     ) -> Result<PayloadInstallation<Self::Payload>> {
-        // Recheck both groups before relinquishing the previous pins.
-        // Neither a failed sync nor a failed join is a retryable audit.
         let stopped = self.stop_writeback();
         let mut previous = self.payloads.take();
         stopped.and(previous.as_mut().map_or(Ok(()), PayloadHandle::sync_pins))?;
@@ -178,8 +176,11 @@ impl ManagedWrite for WriteHandle {
     }
 
     fn try_close_for_retirement(mut self) -> Result<GroupClosure<Self>> {
-        self.sync_all().and(self.stop_writeback())?;
-        // After audit_retirement a denial can only concern the lease.
+        let results = [self.sync_all(), self.stop_writeback()];
+        match super::finish(results, std::convert::identity) {
+            Err(StoreFailure::OutputFull) => return Ok(GroupClosure::Pending(self)),
+            other => other?,
+        }
         match self.audit_retirement() {
             Err(StoreFailure::Unauthorized | StoreFailure::Unavailable | StoreFailure::Busy) => {
                 Ok(GroupClosure::Pending(self))

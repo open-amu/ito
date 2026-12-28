@@ -26,7 +26,7 @@ pub enum ClosedGroup {
 /// the owner may retry it. No data access is authorized by this result.
 #[must_use]
 pub enum GroupClosure<W> {
-    /// Keep the original pins and lease until another audit. Repeat
+    /// Keep the original pins and lease through a space shortage or pending audit. Repeat
     /// [ManagedWrite::try_close_for_retirement] on this writer only.
     /// Dropping it abandons the audit without proof of closure.
     Pending(W),
@@ -155,21 +155,21 @@ pub trait ManagedWrite: Send + 'static {
     /// Under the verified root and group lease the original pins can
     /// still sync after a path change. Fail on any sync or lease error.
     /// The next transfer must verify its paths again. Busy or Unavailable
-    /// may defer a lease audit. Report uncertain syncs as OutcomeUnknown.
+    /// may defer a lease audit. Report space exhaustion as OutputFull
+    /// and other uncertain syncs as OutcomeUnknown.
     fn sync_pins(&mut self) -> Result<(), StoreFailure> {
         self.flush()
     }
 
     /// Flush and audit all pins without releasing them. A failed flush
     /// cannot establish durable coverage for a checkpoint. An unavailable
-    /// audit may be retried on the same paused writer. Report an uncertain
-    /// sync as OutcomeUnknown, never as an unavailable path.
+    /// audit may be retried on the same paused writer. Report uncertain
+    /// syncs as for [Self::sync_pins], never as an unavailable path.
     fn flush(&mut self) -> Result<(), StoreFailure>;
 
-    /// Close after native retirement. Only a pending audit after a
-    /// successful sync and writeback shutdown may return the original
-    /// writer for another turn. All other errors are final. The default
-    /// implementation consumes the group in one step.
+    /// Close after native retirement. With writeback joined, a pending
+    /// audit or OutputFull can retain the original pins for a fresh
+    /// sync and audit. Other errors are final. The default consumes them.
     fn try_close_for_retirement(self) -> Result<GroupClosure<Self>, StoreFailure>
     where
         Self: Sized,

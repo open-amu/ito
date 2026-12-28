@@ -74,9 +74,7 @@ pub(crate) fn written(_pin: &mut PinnedFile, _offset: u64, _length: usize) -> Re
 }
 
 pub(crate) fn sync_writer(pin: &mut PinnedFile) -> Result<()> {
-    pin.file
-        .sync_all()
-        .map_err(|_| StoreFailure::OutcomeUnknown)
+    pin.file.sync_all().map_err(crate::os::write_failure)
 }
 
 pub(crate) fn read_record(file: &mut File, bytes: &mut [u8]) -> Result<()> {

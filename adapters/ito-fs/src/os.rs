@@ -17,6 +17,25 @@ pub(crate) fn read_failure(_: std::io::Error) -> ito_ports::store::StoreFailure 
     ito_ports::store::StoreFailure::Unavailable
 }
 
+// A positioned write may have transferred a prefix. Space pressure
+// explains the interruption but cannot prove an unchanged file.
+pub(crate) fn write_failure(error: std::io::Error) -> ito_ports::store::StoreFailure {
+    use ito_ports::store::StoreFailure;
+    use std::io::ErrorKind;
+
+    let full = matches!(
+        error.kind(),
+        ErrorKind::StorageFull | ErrorKind::QuotaExceeded
+    );
+    #[cfg(windows)]
+    let full = full || windows::failure(error) == StoreFailure::Full;
+    if full {
+        StoreFailure::OutputFull
+    } else {
+        StoreFailure::OutcomeUnknown
+    }
+}
+
 pub(crate) use backend::{
     GROUP_FORMAT, INODE_BYTES, Lineage, PinnedFile, ROOT_FORMAT, VolumeId, append, append_inode,
     check_empty, check_identity, check_private, check_stamp_support, create_directory, create_file,
