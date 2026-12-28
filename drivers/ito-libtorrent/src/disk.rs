@@ -108,7 +108,8 @@ impl<W: ManagedWrite> ManagedDisk<W> {
         Ok(())
     }
 
-    pub(crate) fn detach(&mut self) -> Result<()> {
+    #[cfg(test)]
+    fn detach(&mut self) -> Result<()> {
         self.mapping = Mapping::Detached;
         self.writer.detach_payloads()
     }
@@ -177,13 +178,10 @@ impl<W: ManagedWrite> ManagedDisk<W> {
         self.writer.flush()
     }
 
-    pub(crate) fn close(mut self) -> Result<ClosedGroup> {
-        let payloads = if self.has_payloads() {
-            self.detach()
-        } else {
-            Ok(())
-        };
-        payloads.and(self.writer.close_for_retirement())
+    pub(crate) fn close(self) -> Result<ClosedGroup> {
+        // Audit the installed payloads and base together. Detaching first
+        // would lose the distinction between a missing pin and an alias.
+        self.writer.close_for_retirement()
     }
 }
 

@@ -6,6 +6,27 @@ use std::sync::atomic::Ordering;
 use super::*;
 
 #[test]
+fn default_retirement_detaches_before_close_and_preserves_the_first_error() {
+    for (fail_detach, fail_flush, expected) in [
+        (false, false, Ok(ClosedGroup::Verified)),
+        (false, true, Err(StoreFailure::OutcomeUnknown)),
+        (true, false, Err(StoreFailure::Unavailable)),
+        (true, true, Err(StoreFailure::Unavailable)),
+    ] {
+        let mut disk = installed(BLOCK, &[payload(1, 2)], &[1]);
+        disk.writer.fail_detach = fail_detach;
+        disk.writer.fail_flush = fail_flush;
+        let pins = disk.writer.installed.as_ref().expect("pins").closed.clone();
+        let detached = disk.writer.detached_before_close.clone();
+        let closed = disk.writer.closed.clone();
+        assert_eq!(disk.close(), expected);
+        assert!(pins.load(Ordering::SeqCst));
+        assert!(detached.load(Ordering::SeqCst));
+        assert!(closed.load(Ordering::SeqCst));
+    }
+}
+
+#[test]
 fn replacement_is_atomic_before_writes_and_a_stale_or_wrong_group_never_receives_data() {
     let manifest = layout(BLOCK, &[payload(3, 3), payload(1, 2)]);
     let first = choice(&manifest, &[1]);

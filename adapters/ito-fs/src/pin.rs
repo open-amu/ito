@@ -1,6 +1,8 @@
 //! Only the original pin transfers file contents. A path audit detects
 //! drift but cannot make a namespace lookup atomic with the next syscall.
 
+mod retirement;
+
 use std::{
     fs::File,
     io,

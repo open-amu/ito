@@ -17,7 +17,7 @@ pub trait ManagedPayload: Send + 'static {
 }
 
 /// The original writer has synced and released every remaining descriptor.
-/// Neither result substitutes for a stopped driver or an exclusive drain.
+/// This result cannot substitute for a stopped driver or an exclusive drain.
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
 pub enum ClosedGroup {
     /// The ordinary final group audit succeeded.
@@ -25,6 +25,9 @@ pub enum ClosedGroup {
     /// The registered container is absent under the verified root and lease.
     /// Only removal and retirement without a seal can use this result.
     MissingContainer,
+    /// A member is absent from the verified original folder. All remaining
+    /// pins passed their audits. Only removal or unsealed retirement may proceed.
+    MissingMember,
 }
 
 /// A single writer owns up to [super::MAX_TARGETS] base descriptors and one
@@ -94,7 +97,7 @@ pub trait ManagedWrite: Send + 'static {
 
     /// Sync the original descriptors for a native flush request, including
     /// a temporary pause. Never grants further I/O or checkpoint authority.
-    /// If the container is absent under the verified root and lease, the
+    /// If the folder or a member is absent under the verified root and lease, the
     /// original pins can still sync. A replacement or a sync error must
     /// fail the request. The next transfer must verify its paths again.
     fn sync_pins(&mut self) -> Result<(), StoreFailure> {
@@ -105,14 +108,21 @@ pub trait ManagedWrite: Send + 'static {
     /// cannot establish durable coverage for a checkpoint.
     fn flush(&mut self) -> Result<(), StoreFailure>;
 
-    /// Give up every handle. An adapter may distinguish a lost container
-    /// only after verifying the group lease and syncing the original pins.
+    /// Give up every handle. An adapter may distinguish a lost folder or file
+    /// only after verifying the group lease and syncing all original pins.
     /// A replacement, failed sync or failed join must remain an error.
-    fn close_for_retirement(self) -> Result<ClosedGroup, StoreFailure>
+    /// By default, detach the selection before closing the base and return
+    /// the first failure after attempting both operations.
+    fn close_for_retirement(mut self) -> Result<ClosedGroup, StoreFailure>
     where
         Self: Sized,
     {
-        self.close().map(|()| ClosedGroup::Verified)
+        let detached = if self.has_payloads() {
+            self.detach_payloads()
+        } else {
+            Ok(())
+        };
+        detached.and(self.close()).map(|()| ClosedGroup::Verified)
     }
 
     /// Flush and release both groups even on failure. Inspect errors before

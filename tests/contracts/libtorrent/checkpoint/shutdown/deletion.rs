@@ -6,17 +6,35 @@ use ito_ports::checkpoint::UnsealedWriter;
 
 #[test]
 fn lost_folder_after_the_final_capture_can_only_retire_without_a_seal() {
+    lost_after_capture(|t| {
+        let (payload, _) = paths(t);
+        fs::rename(
+            payload.parent().expect("folder"),
+            t.dir.path().join("moved"),
+        )
+        .expect("move after capture");
+    });
+}
+
+#[test]
+fn lost_members_after_final_capture_can_only_retire_without_a_seal() {
+    lost_after_capture(|t| {
+        let (_, edge) = paths(t);
+        fs::remove_file(edge).expect("unlink edge after capture");
+    });
+    lost_after_capture(|t| {
+        let (payload, _) = paths(t);
+        fs::remove_file(payload).expect("unlink payload after capture");
+    });
+}
+
+fn lost_after_capture(displace: impl FnOnce(&Trial)) {
     let t = Trial::new(pieces::metadata(), 64);
     let choice = t.choose(&[file(2)]);
     t.accept(2, choice.clone());
     pause(&t);
     capture(&t, &choice, true);
-    let (payload, _) = paths(&t);
-    fs::rename(
-        payload.parent().expect("folder"),
-        t.dir.path().join("moved"),
-    )
-    .expect("move after capture");
+    displace(&t);
     assert_eq!(close(&t), Err(StoreFailure::Unauthorized));
     assert_foreign_rejected(&t);
     let proof = wait(

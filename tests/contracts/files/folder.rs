@@ -1,5 +1,5 @@
-//! Only the absence of this container under the original root and lease
-//! can qualify a synced group for retirement without an ordinary close.
+//! A lost file can qualify a synced group for retirement only under the
+//! original root and lease. A replacement cannot inherit that exception.
 
 use ito_contracts::managed_root;
 use ito_ports::{
@@ -44,18 +44,115 @@ fn edge() -> Target {
     }
 }
 
+fn checkpoint() -> Target {
+    Target {
+        path: "checkpoint".into(),
+        kind: FileKind::Control,
+    }
+}
+
 #[test]
-fn a_replacement_link_alias_or_missing_lease_cannot_use_the_lost_folder_exception() {
+fn missing_members_allow_only_unsealed_retirement_after_all_pins_sync() {
+    for moved in [false, true] {
+        for retire in [true, false] {
+            let (temp, root) = managed_root(ProfileId::new(7).expect("profile"));
+            let group = root.prepare(&[edge(), checkpoint()]).expect("group");
+            let folder = temp.path().join(group.name());
+            let mut writer = root.write_handle(&group).expect("writer");
+            writer.write_boundary_at(0, 0, b"original").expect("write");
+            let moved_path = temp.path().join("saved");
+            if moved {
+                fs::rename(folder.join("edge"), &moved_path).expect("move edge");
+            } else {
+                fs::remove_file(folder.join("edge")).expect("unlink edge");
+            }
+            writer.sync_pins().expect("sync original handles");
+            assert_eq!(writer.flush(), Err(StoreFailure::Unauthorized));
+            assert_eq!(
+                writer.write_boundary_at(0, 0, b"x"),
+                Err(StoreFailure::Unauthorized)
+            );
+            assert_eq!(root.drain(&group).err(), Some(StoreFailure::Busy));
+            if retire {
+                let closed = writer.close_for_retirement().expect("retired");
+                assert_eq!(closed, ClosedGroup::MissingMember);
+            } else {
+                assert_eq!(writer.close(), Err(StoreFailure::Unauthorized));
+            }
+            root.drain(&group).expect("lease released").close();
+            assert!(!folder.join("edge").exists());
+            assert!(folder.join("checkpoint").is_file());
+            if moved {
+                assert_eq!(fs::read(moved_path).expect("moved bytes"), b"original");
+            }
+        }
+    }
+}
+
+#[test]
+fn one_missing_member_cannot_hide_a_replacement_an_alias_or_a_lost_lease() {
     enum Change {
         Replace,
         Link,
         Alias,
+        MovedAlias,
         LoseLease,
     }
     for change in [
         Change::Replace,
         Change::Link,
         Change::Alias,
+        Change::MovedAlias,
+        Change::LoseLease,
+    ] {
+        let (temp, root) = managed_root(ProfileId::new(7).expect("profile"));
+        let group = root.prepare(&[edge(), checkpoint()]).expect("group");
+        let mut writer = root.write_handle(&group).expect("writer");
+        let folder = temp.path().join(group.name());
+        let control = folder.join("checkpoint");
+        let saved = temp.path().join("saved");
+        if matches!(change, Change::MovedAlias) {
+            fs::rename(folder.join("edge"), &saved).expect("move first member");
+        } else {
+            fs::remove_file(folder.join("edge")).expect("unlink first member");
+        }
+        match change {
+            Change::Replace => {
+                fs::remove_file(&control).expect("unlink second member");
+                fs::write(&control, b"other").expect("substitute");
+            }
+            Change::Link => {
+                symlink(temp.path().join("absent"), folder.join("edge")).expect("dangling link")
+            }
+            Change::Alias => fs::hard_link(&control, temp.path().join("alias")).expect("alias"),
+            Change::MovedAlias => fs::hard_link(saved, temp.path().join("alias")).expect("alias"),
+            Change::LoseLease => {
+                fs::remove_file(temp.path().join(format!(".ito-lease-{}", group.name())))
+                    .expect("lose lease")
+            }
+        }
+        assert!(writer.sync_pins().is_err());
+        assert!(writer.close_for_retirement().is_err());
+        if matches!(change, Change::Replace) {
+            assert_eq!(fs::read(control).expect("untouched replacement"), b"other");
+        }
+    }
+}
+
+#[test]
+fn a_replacement_link_alias_or_missing_lease_cannot_use_the_lost_folder_exception() {
+    enum Change {
+        Replace,
+        Link,
+        Alias,
+        MovedAlias,
+        LoseLease,
+    }
+    for change in [
+        Change::Replace,
+        Change::Link,
+        Change::Alias,
+        Change::MovedAlias,
         Change::LoseLease,
     ] {
         let (temp, root) = managed_root(ProfileId::new(7).expect("profile"));
@@ -72,6 +169,9 @@ fn a_replacement_link_alias_or_missing_lease_cannot_use_the_lost_folder_exceptio
             Change::Link => symlink(&elsewhere, &original).expect("link"),
             Change::Alias => {
                 fs::hard_link(original.join("edge"), path.join("alias")).expect("alias")
+            }
+            Change::MovedAlias => {
+                fs::hard_link(elsewhere.join("edge"), path.join("alias")).expect("moved alias")
             }
             Change::LoseLease => fs::remove_file(path.join(format!(".ito-lease-{}", group.name())))
                 .expect("lose lease"),

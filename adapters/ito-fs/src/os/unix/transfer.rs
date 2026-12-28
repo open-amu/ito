@@ -4,7 +4,7 @@
 use std::{
     fs::File,
     io::{self, Read, Write},
-    os::unix::fs::FileExt,
+    os::unix::fs::{FileExt, MetadataExt},
 };
 
 use ito_ports::store::StoreFailure;
@@ -21,6 +21,16 @@ pub(crate) struct PinnedFile {
     file: File,
     #[cfg(target_os = "macos")]
     writeback: writeback::Writeback,
+}
+
+impl PinnedFile {
+    pub(crate) fn unlinked(&self) -> Result<bool> {
+        let metadata = self
+            .file
+            .metadata()
+            .map_err(|_| StoreFailure::Unavailable)?;
+        Ok(metadata.nlink() == 0)
+    }
 }
 
 pub(crate) fn pin_file(file: File, _member: Member) -> PinnedFile {

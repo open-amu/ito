@@ -21,7 +21,7 @@ travels with the replacement. Serialize selection and removal with closure.
   sample. Direct `ManagedShutdown` still requires a seal for a confirmed selection.
 - An [unsent choice](../../tests/contracts/selection/checkpoint/shutdown/retirement/unsent.rs)
   can travel without a new grant. Flush only the installed picker.
-- A lost payload or [missing folder](files.md#missing-task-folder) can fail the final audit.
+- A lost base file, payload or [missing folder](files.md#missing-task-folder) can fail the final audit.
   For [unsealed retirement](../../crates/ito-runtime/src/shutdown/closing/retirement.rs),
   the original driver must confirm its own audit failure, join the native session,
   close every handle and verify gateway cleanup. This proof cannot certify a checkpoint

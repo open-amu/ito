@@ -44,12 +44,14 @@ pub(super) struct Writer {
     pub(super) base_count: usize,
     pub(super) installed: Option<Pins>,
     pub(super) closed: Arc<AtomicBool>,
+    pub(super) detached_before_close: Arc<AtomicBool>,
     pub(super) writes: Vec<(File, u64, Vec<u8>)>,
     pub(super) reads: Vec<(File, u64, usize)>,
     pub(super) fail_write: Option<File>,
     pub(super) fail_read: Option<File>,
     pub(super) busy_stamp: Option<File>,
     pub(super) fail_install: bool,
+    pub(super) fail_detach: bool,
     pub(super) fail_flush: bool,
     pub(super) flushes: usize,
 }
@@ -135,7 +137,13 @@ impl ManagedWrite for Writer {
     }
 
     fn detach_payloads(&mut self) -> Result<()> {
-        self.installed.take().map_or(Ok(()), ManagedPayload::close)
+        if let Some(pins) = self.installed.take() {
+            pins.close()?;
+            if self.fail_detach {
+                return Err(StoreFailure::Unavailable);
+            }
+        }
+        Ok(())
     }
 
     fn read_payload_at(&mut self, file_id: FileId, offset: u64, bytes: &mut [u8]) -> Result<()> {
@@ -169,6 +177,8 @@ impl ManagedWrite for Writer {
     }
 
     fn close(mut self) -> Result<()> {
+        self.detached_before_close
+            .store(self.installed.is_none(), Ordering::SeqCst);
         self.closed.store(true, Ordering::SeqCst);
         self.detach_payloads()?;
         self.flush()

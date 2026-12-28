@@ -5,6 +5,26 @@ use ito_ports::files::{ClosedGroup, FileId, ManagedWrite};
 
 use super::{PayloadHandle, Pin, Result, WriteHandle};
 
+impl WriteHandle {
+    // Native flush audits the base paths. Retirement also audits payload
+    // paths. If the folder is gone, always check every remaining descriptor.
+    fn inspect_synced(&self, payloads: Option<&PayloadHandle>) -> Result<ClosedGroup> {
+        if self.container.is_missing()? {
+            self.files.iter().try_for_each(Pin::verify_displaced)?;
+            if let Some(selected) = &self.payloads {
+                selected.verify_displaced()?;
+            }
+            return Ok(ClosedGroup::MissingContainer);
+        }
+        let base_missing = Pin::has_missing_members(&self.files, &self.container)?;
+        let payload_missing = payloads.map_or(Ok(false), PayloadHandle::has_missing_members)?;
+        if base_missing || payload_missing {
+            return Ok(ClosedGroup::MissingMember);
+        }
+        Ok(ClosedGroup::Verified)
+    }
+}
+
 impl ManagedWrite for WriteHandle {
     type Payload = PayloadHandle;
 
@@ -46,10 +66,7 @@ impl ManagedWrite for WriteHandle {
 
     fn sync_pins(&mut self) -> Result<()> {
         self.sync_all()?;
-        if self.container.is_missing()? {
-            return Ok(());
-        }
-        self.audit_base()
+        self.inspect_synced(None).map(|_| ())
     }
 
     fn flush(&mut self) -> Result<()> {
@@ -58,11 +75,7 @@ impl ManagedWrite for WriteHandle {
 
     fn close_for_retirement(mut self) -> Result<ClosedGroup> {
         self.sync_all().and(self.stop_writeback())?;
-        if self.container.is_missing()? {
-            return Ok(ClosedGroup::MissingContainer);
-        }
-        self.audit()?;
-        Ok(ClosedGroup::Verified)
+        self.inspect_synced(self.payloads.as_ref())
     }
 
     fn close(self) -> Result<()> {

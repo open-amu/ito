@@ -20,7 +20,7 @@ pub(super) enum Phase {
     Retired,
     Flushed,
     Closing,
-    MissingContainer,
+    MissingFiles,
     Closed,
     Failed(StoreFailure),
 }
@@ -91,7 +91,7 @@ impl Fence {
     pub(super) fn retire_unsealed(&self) -> Result<bool, StoreFailure> {
         let mut phase = self.phase.lock().map_err(|_| StoreFailure::Closed)?;
         match *phase {
-            Phase::PauseAuditFailed | Phase::AuditFailed | Phase::MissingContainer => {
+            Phase::PauseAuditFailed | Phase::AuditFailed | Phase::MissingFiles => {
                 *phase = Phase::Retiring;
                 Ok(false)
             }
@@ -111,10 +111,9 @@ impl Fence {
             }
             Phase::Closing => Ok(false),
             Phase::Closed => Ok(true),
-            Phase::PauseAuditFailed
-            | Phase::MissingContainer
-            | Phase::Retiring
-            | Phase::Retired => Err(StoreFailure::Unauthorized),
+            Phase::PauseAuditFailed | Phase::MissingFiles | Phase::Retiring | Phase::Retired => {
+                Err(StoreFailure::Unauthorized)
+            }
             Phase::Failed(error) => Err(error),
             Phase::Open
             | Phase::Requested
@@ -142,7 +141,7 @@ impl Fence {
                 | Phase::Closed => {
                     let _ = self.paused.set(());
                 }
-                Phase::PauseAuditFailed | Phase::MissingContainer => {
+                Phase::PauseAuditFailed | Phase::MissingFiles => {
                     let _ = self.failure.set(StoreFailure::Unauthorized);
                 }
                 Phase::Failed(error) => {
@@ -168,7 +167,7 @@ impl Fence {
             Phase::Closing
             | Phase::Closed
             | Phase::PauseAuditFailed
-            | Phase::MissingContainer
+            | Phase::MissingFiles
             | Phase::Retiring
             | Phase::Retired => Err(StoreFailure::Closed),
             Phase::Failed(error) => Err(error),

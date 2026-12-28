@@ -13,7 +13,7 @@ See [naming.md](../naming.md) for the rules. "Not" lists what must not be confus
 | 文件占用、写租约、读租约 | `Files`, `WriteLease`, `ReadLease` | Reserve the group per execution and hold handles while authorized | |
 | 写句柄、读句柄 | `WriteHandle`, `ReadHandle` | The driver holds the whole write group. A reader opens one payload | A writer is a binding |
 | 排空、排空租约 | `Drain`, `DrainLease` | Exclusive group lock after every handle is gone. The release commit rechecks group and stop proof | |
-| 文件组关闭结果 | `ClosedGroup`, `close_for_retirement` | After closing all writer handles, distinguish a verified group from a missing registered container | Neither a checkpoint nor a release grant |
+| 文件组关闭结果 | `ClosedGroup`, `MissingMember`, `close_for_retirement` | After closing all writer handles, distinguish a verified group from a missing registered container or member | Neither a checkpoint nor a release grant |
 | 文件组规模 | `GroupSize` | Counts of support files and layout slots, read before allocating | Grants no file access |
 | 载荷定位读写、边界定位读写 | `read_payload_at`, `write_payload_at`, `read_boundary_at`, `write_boundary_at` | Transfer a full range at an offset on held descriptors | Reading back does not prove the range was verified |
 | 载荷准备锁、载荷持有状态 | `PayloadGuard`, `PayloadCustody` | Exclude directory handover while preparing. After a restore, verify that the writer dropped the old group | A pause does not prove the old group is gone |

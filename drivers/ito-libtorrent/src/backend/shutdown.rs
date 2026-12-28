@@ -114,12 +114,12 @@ impl<W: ManagedWrite> Owner<W> {
             }
             Phase::Closing => self.shutdown.publish(match self.lifetime.stop(binding)? {
                 ClosedGroup::Verified => Phase::Closed,
-                ClosedGroup::MissingContainer => Phase::MissingContainer,
+                ClosedGroup::MissingContainer | ClosedGroup::MissingMember => Phase::MissingFiles,
             }),
             Phase::Open
             | Phase::Paused
             | Phase::PauseAuditFailed
-            | Phase::MissingContainer
+            | Phase::MissingFiles
             | Phase::AuditFailed
             | Phase::Retired
             | Phase::Flushed

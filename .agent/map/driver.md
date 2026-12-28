@@ -46,6 +46,6 @@ calls `pump`. The host still pumps to observe progress, discovery and pending ac
 ## Tests
 
 - [Missing payloads and denied writes](../../tests/contracts/libtorrent/checkpoint/shutdown/deletion.rs), [managed removal and close](../../tests/contracts/libtorrent/profile/deletion.rs)
-- [Deleting or moving a running task's folder](../../tests/contracts/libtorrent/profile/deletion/folder.rs),
+- [Deleting the contents or moving a running task’s folder](../../tests/contracts/libtorrent/profile/deletion/folder.rs),
   [deletion before magnet metadata arrives](../../tests/contracts/libtorrent_peer/discovery.rs)
 - [libtorrent.rs](../../tests/contracts/libtorrent.rs) without peers, [libtorrent_peer.rs](../../tests/contracts/libtorrent_peer.rs) with loopback peers. Both run in `./tools/check.sh native`

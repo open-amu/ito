@@ -12,7 +12,9 @@ cannot. It also lets Ito prove at release time that nobody still holds the files
 - A pause must sync the original handles even when a name is gone. Treating the missing name as
   a failed native flush can destroy the session before it acknowledges the pause. Check names
   again when sealing and detaching. Only a verified stop or [unsealed retirement](../map/checkpoint-and-restart.md#retire-one-writer)
-  can finish without an intact payload path. The base group and gateway must still close.
+  can finish with [missing names](../map/files.md#missing-task-folder) in the base or
+  payload group. Retire them together so losing one name cannot hide an alias on another.
+  The original pins and gateway must still close.
 - Each disk request needs a handover to the owner thread, up to 1 MiB at a time. Waking the owner directly
   (`8751f21`) cut first reads of 1 MiB and 4 MiB pieces to about a tenth and a fifteenth.
 - Only blocks that this writer transferred count as covered. A sparse hole reads as zero and proves nothing.

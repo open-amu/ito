@@ -8,8 +8,7 @@ use std::{thread, time::Duration};
 
 pub(in crate::backend) struct Retirement {
     cleanup: Cleanup,
-    result: Result<usize>,
-    audit: Result<ClosedGroup>,
+    result: Result<(usize, ClosedGroup)>,
 }
 
 enum Cleanup {
@@ -23,24 +22,26 @@ enum Cleanup {
 pub(in crate::backend) struct Sealed {
     pub(in crate::backend) writers: usize,
     gateway: GatewayReceipt,
-    audit: Result<ClosedGroup>,
+    group: ClosedGroup,
 }
 
 impl Sealed {
     pub(in crate::backend) fn group(self) -> Result<ClosedGroup> {
         self.gateway.confirm()?;
-        self.audit
+        Ok(self.group)
     }
 
     fn confirm(self) -> Result<()> {
         match self.group()? {
             ClosedGroup::Verified => Ok(()),
-            ClosedGroup::MissingContainer => Err(DriverError::Storage(StoreFailure::Unauthorized)),
+            ClosedGroup::MissingContainer | ClosedGroup::MissingMember => {
+                Err(DriverError::Storage(StoreFailure::Unauthorized))
+            }
         }
     }
 
-    // Only removal or an unsealed retirement can discard a failed
-    // path check. Native closure and descriptor sync remain mandatory.
+    // Only removal or an unsealed retirement may accept missing names.
+    // Native closure and descriptor sync remain mandatory.
     pub(in crate::backend) fn confirm_stop(self) -> Result<()> {
         self.gateway.confirm()
     }
@@ -54,29 +55,16 @@ impl<W: ManagedWrite> Live<W> {
         let joined = self.native.close().map_err(DriverError::from);
         // Closing released the watcher's wait, so this join is immediate.
         self.watch.stop();
-        let audit = if self.disk.has_payloads() {
-            self.disk.detach().map_err(DriverError::Storage)
-        } else {
-            Ok(())
-        };
         let closed = self.disk.close().map_err(DriverError::Storage);
-        let result = stopped.and(joined).and(closed).and(match audit {
-            Ok(()) | Err(DriverError::Storage(StoreFailure::Unauthorized)) => Ok(self.lifetimes),
-            Err(error) => Err(error),
-        });
-        let audit = match closed {
-            Ok(ClosedGroup::Verified) => audit.map(|()| ClosedGroup::Verified),
-            Ok(ClosedGroup::MissingContainer) | Err(_) => closed,
-        };
+        let result = stopped
+            .and(joined)
+            .and(closed)
+            .map(|group| (self.lifetimes, group));
         let cleanup = match cleanup {
             Err(DriverError::Pending) => Cleanup::Waiting(Box::new(self.ingress)),
             other => Cleanup::Done(other),
         };
-        Retirement {
-            cleanup,
-            result,
-            audit,
-        }
+        Retirement { cleanup, result }
     }
 }
 
@@ -84,8 +72,7 @@ impl Retirement {
     pub(in crate::backend) fn complete(result: Result<(usize, ClosedGroup)>) -> Self {
         Self {
             cleanup: Cleanup::Done(Ok(GatewayReceipt::Cleared)),
-            result: result.map(|(count, _)| count),
-            audit: result.map(|(_, group)| group),
+            result,
         }
     }
 
@@ -98,11 +85,11 @@ impl Retirement {
             Cleanup::Done(receipt) => *receipt,
         };
         self.cleanup = Cleanup::Done(receipt);
-        Some(self.result.and_then(|writers| {
+        Some(self.result.and_then(|(writers, group)| {
             receipt.map(|gateway| Sealed {
                 writers,
                 gateway,
-                audit: self.audit,
+                group,
             })
         }))
     }

@@ -82,6 +82,14 @@ impl PayloadHandle {
         finish(&self.files, |file| file.verify(&self.container))
     }
 
+    pub(super) fn has_missing_members(&self) -> Result<bool> {
+        Pin::has_missing_members(&self.files, &self.container)
+    }
+
+    pub(super) fn verify_displaced(&self) -> Result<()> {
+        self.files.iter().try_for_each(Pin::verify_displaced)
+    }
+
     /// Audit and flush every file and return the first failure before
     /// relinquishing the group lock. Inspect uncertain writes before retrying.
     pub fn close(mut self) -> Result<()> {

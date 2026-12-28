@@ -182,20 +182,73 @@ fn a_user_pause_and_earlier_flush_do_not_replace_the_final_host_flush() {
 
 #[test]
 fn a_close_error_never_turns_into_a_stopped_receipt_on_retry() {
+    failed_close(|_| {});
+}
+
+#[cfg(unix)]
+#[test]
+fn lost_members_cannot_hide_an_alias_on_a_surviving_payload() {
+    failed_close(|edge| fs::remove_file(edge).expect("unlink edge after capture"));
+}
+
+#[cfg(unix)]
+#[test]
+fn a_moved_folder_cannot_hide_an_alias_on_a_surviving_payload() {
+    failed_close(|edge| {
+        let folder = edge.parent().expect("group");
+        fs::rename(folder, folder.with_file_name("moved")).expect("move after capture");
+    });
+}
+
+#[cfg(unix)]
+#[test]
+fn an_empty_replacement_folder_cannot_attest_that_the_original_members_are_missing() {
+    let t = Trial::new(pieces::metadata(), 64);
+    let choice = t.choose(&[file(2)]);
+    let task = t.accept(2, choice.clone());
+    pause(&t);
+    capture(&t, &choice, true);
+    let (payload, _) = paths(&t);
+    let folder = payload.parent().expect("group");
+    let moved = t.dir.path().join("saved");
+    fs::rename(folder, &moved).expect("move original");
+    fs::create_dir(folder).expect("empty replacement");
+    assert_eq!(close(&t), Err(StoreFailure::Unauthorized));
+    assert_eq!(
+        ito_ports::checkpoint::UnsealedWriter::verify(&t.driver, t.host.history, t.binding)
+            .expect_err("folder identity changed"),
+        StoreFailure::Unauthorized
+    );
+    assert_eq!(t.snapshot(), task);
+    assert_eq!(
+        t.driver.close(),
+        Err(DriverError::Storage(StoreFailure::Unauthorized))
+    );
+    assert!(moved.join("edge").is_file());
+    assert!(fs::read_dir(folder).expect("replacement").next().is_none());
+}
+
+fn failed_close(displace: impl FnOnce(&std::path::Path)) {
     let t = Trial::new(pieces::metadata(), 64);
     let choice = t.choose(&[file(2)]);
     t.accept(2, choice.clone());
     pause(&t);
     capture(&t, &choice, true);
-    let (payload, _) = paths(&t);
+    let (payload, edge) = paths(&t);
     let alias = t.dir.path().join("alias");
     fs::hard_link(payload, &alias).expect("extra link");
+    displace(&edge);
     assert_eq!(close(&t), Err(StoreFailure::Unauthorized));
     fs::remove_file(alias).expect("repair after retirement");
     assert_eq!(close(&t), Err(StoreFailure::Unauthorized));
+    let retired = wait(|| {
+        match ito_ports::checkpoint::UnsealedWriter::verify(&t.driver, t.host.history, t.binding) {
+            Err(StoreFailure::Busy) => None,
+            result => Some(result),
+        }
+    });
     assert_eq!(
-        ito_ports::checkpoint::UnsealedWriter::verify(&t.driver, t.host.history, t.binding)
-            .expect_err("a late alias is not a lost group"),
+        retired.expect_err("a late alias is not a lost group"),
         StoreFailure::Unauthorized
     );
     assert_eq!(

@@ -50,8 +50,10 @@ and local NTFS on Windows x64 MSVC. ReFS remains disabled. See
 [Container::is_missing](../../adapters/ito-fs/src/container.rs) checks the original root
 and group lease before testing the name. A replacement or dangling link still occupies it.
 [close_for_retirement](../../adapters/ito-fs/src/write_handle/managed.rs) can report
-`ClosedGroup::MissingContainer` only after syncing the original pins and joining any
-writeback worker. A failed sync or lost lease blocks this result.
+`ClosedGroup::MissingContainer` or `MissingMember` only after syncing the original
+pins and joining any writeback worker. [Displaced pins](../../adapters/ito-fs/src/pin/retirement.rs)
+must have no remaining name or retain their private single-link identity. Check every
+other base and selected member. A failed sync, alias or lost lease blocks this result.
 
 ## Tests
 

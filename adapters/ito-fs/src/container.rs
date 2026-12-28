@@ -106,6 +106,14 @@ impl Container {
         Ok(!entry_exists(self.guard.check()?, &self.name)?)
     }
 
+    // A failed member audit cannot prove absence on its own. Recheck the
+    // registered container and inspect the name without following links.
+    pub(super) fn member_missing(&self, artifact: &Artifact) -> Result<bool> {
+        self.check()?;
+        let (parent, leaf) = resolve(&self.directory, &artifact.target, Parents::Existing)?;
+        Ok(!entry_exists(&parent, leaf)?)
+    }
+
     pub(super) fn check_same(&self, other: &Self) -> Result<()> {
         self.check()?;
         other.check()?;
@@ -133,12 +141,11 @@ impl Container {
         mode: OpenMode,
     ) -> Result<File> {
         let (parent, leaf) = resolve(&self.directory, &artifact.target, Parents::Existing)?;
+        let reserved = matches!(member, Member::Payload(_)) || matches!(mode, OpenMode::Audit);
         let file = match open_file(&parent, leaf, mode) {
-            // A missing reserved payload cannot be replaced or retried under
-            // its old identity. Keep unrelated I/O errors retryable.
-            Err(StoreFailure::Unavailable)
-                if matches!(member, Member::Payload(_)) && !entry_exists(&parent, leaf)? =>
-            {
+            // A moved file can still have one link on the original pin.
+            // Map only confirmed absence, leaving I/O failures retryable.
+            Err(StoreFailure::Unavailable) if reserved && !entry_exists(&parent, leaf)? => {
                 return Err(StoreFailure::Unauthorized);
             }
             result => result?,

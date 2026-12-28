@@ -1,4 +1,4 @@
-//! A missing group can only be acknowledged by explicit retirement.
+//! Missing files can only be acknowledged by explicit retirement.
 //! Keep the completed result available without reopening any handles.
 
 use super::{DriverError, Lifetime, Result, Stage};
@@ -14,8 +14,11 @@ impl<W: ManagedWrite> Lifetime<W> {
         let group = self.poll_retirement(binding)?.group();
         // Keep the completed retirement until the host explicitly gives
         // up the seal. Dropping the owner first still reports the loss.
-        if !matches!(group, Ok(ClosedGroup::MissingContainer)) {
-            self.0 = Stage::Retired(CreateEvidence::Bound(binding), group.map(|_| ()));
+        match group {
+            Ok(ClosedGroup::MissingContainer | ClosedGroup::MissingMember) => {}
+            Ok(ClosedGroup::Verified) | Err(_) => {
+                self.0 = Stage::Retired(CreateEvidence::Bound(binding), group.map(|_| ()));
+            }
         }
         group
     }
