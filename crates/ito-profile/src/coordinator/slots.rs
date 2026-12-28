@@ -15,7 +15,7 @@ use ito_domain::ControlVersion;
 use ito_ports::store::StoreFailure;
 use ito_ports::watch::WatchStore;
 use std::{
-    collections::{BTreeMap, BTreeSet},
+    collections::{BTreeMap, HashMap},
     thread::{self, JoinHandle},
 };
 
@@ -28,13 +28,13 @@ struct Slot {
 #[derive(Default)]
 pub(super) struct Slots {
     active: BTreeMap<u64, Slot>,
-    failed: BTreeSet<u64>,
+    failed: HashMap<TaskId, Option<ControlVersion>>,
     retry: BTreeMap<u64, (ControlVersion, Instant)>,
 }
 
 impl Slots {
     pub(super) fn active(&self, task_id: TaskId) -> bool {
-        self.active.contains_key(&task_id.get()) || self.failed.contains(&task_id.get())
+        self.active.contains_key(&task_id.get()) || self.failed.contains_key(&task_id)
     }
 
     pub(super) fn full(&self) -> bool {
@@ -153,6 +153,17 @@ impl Slots {
             let slot = self.active.remove(&key).ok_or(ProfileError::Thread)?;
             self.finish(slot, shared, Some(task))?;
         }
+        // A command can commit between the last read and join. These
+        // slots skip admission, so refresh their report here once per intent.
+        for (&task_id, reported) in &mut self.failed {
+            if let Some(version) = reported
+                && let Some(task) = observed(shared.task(task_id))?
+                && *version != task.control_version()
+            {
+                shared.parking.lost_worker(task_id, Some(&task));
+                *version = task.control_version();
+            }
+        }
         Ok(())
     }
 
@@ -181,8 +192,9 @@ impl Slots {
             Ok(Err(error)) if closing || Shared::terminal(&error) => return Err(error),
             Ok(Err(error)) => error,
             Err(_) => {
-                self.failed.insert(task_id.get());
-                shared.parking.lost_worker(task_id);
+                self.failed
+                    .insert(task_id, latest.as_ref().map(Task::control_version));
+                shared.parking.lost_worker(task_id, latest.as_ref());
                 return Ok(());
             }
         };

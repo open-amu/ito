@@ -82,10 +82,17 @@ impl Parking {
         self.1.lock().unwrap_or_else(PoisonError::into_inner)
     }
 
-    pub(super) fn lost_worker(&self, task_id: TaskId) {
+    pub(super) fn lost_worker(&self, task_id: TaskId, latest: Option<&Task>) {
         let mut entries = self.0.lock().unwrap_or_else(PoisonError::into_inner);
         entries.insert(task_id.get(), Entry::LostWorker);
-        self.recent().forget(task_id);
+        // During final shutdown admission has already closed and there
+        // is no snapshot. A live subscriber must see the terminal reason.
+        let mut recent = self.recent();
+        if let Some(task) = latest.filter(|task| !task.is_released()) {
+            recent.publish(task, Report::LostWorker, Instant::now());
+        } else {
+            recent.forget(task_id);
+        }
     }
 
     pub(crate) fn forget(&self, task: TaskId) {

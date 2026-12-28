@@ -315,7 +315,7 @@ fn only_three_damaged_writers_in_a_rolling_minute_suspend_the_same_intent() {
             Report::Waiting(Parked::Recheck { .. })
         ));
     }
-    reports.lost_worker(task.execution().task);
+    reports.lost_worker(task.execution().task, Some(&paused));
     reports.damaged(&paused, at(93));
     assert_eq!(reports.get(&paused), Report::LostWorker);
     reports.forget(task.execution().task);

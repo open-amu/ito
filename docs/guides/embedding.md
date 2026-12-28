@@ -46,7 +46,7 @@ macOS 桌面应用应在启动时检查本进程的文件描述符软上限（`R
 查看单个任务时，调用 `client.task_view(task)?` 得到 `TaskView`。持续观察任务列表时，先用 `client.snapshot(Filter::All)?` 取得视图，再从视图的游标开始[订阅](../design/subscriptions.md#正常的用法)。
 
 - `record` 和快照中的任务记录相同。`record.completion` 描述最近一次封存检查点时当前选集的结果。尚无记录时为 `None`。有记录时区分未完成、选集完成和全部分片已验证。文件后来可能发生变化。
-- `status.activity` 表示当前活动。`Waiting` 会自动重试，`Blocked(reason)` 可以通过 `reason.action()` 取得建议操作。暂停后，先确认 `record.control_version` 与回执一致，且意图是 `Paused`。活动从 `Stopping` 变成 `Idle` 后，暂停才生效。
+- `status.activity` 表示当前活动。`Waiting` 会自动重试，`Blocked(reason)` 可以通过 `reason.action()` 取得建议操作。暂停后，先确认 `record.control_version` 与回执一致，且意图是 `Paused`。`Idle` 表示暂停已生效，排队中的任务可能跳过 `Stopping`。订阅中缺少对应版本的状态时，用 `task_view` 补齐。
 - `status.discovery` 单独反映发现对端的情况。跟踪器失败时，已连接的对端仍然可以传输。`Waiting` 给出[最短公告间隔](../design/sources-and-credentials.md#最短公告间隔)的剩余时间。
 - `status.verified` 按分片统计已验证的字节和选集所需的字节。跨文件的分片只计一次，包含边界和填充，所以总量可能与文件大小之和不同。`Checking` 的进度计入已检查的缺失分片。
 - `status.traffic` 给出累计收发字节、两次采样之间的每秒速率和可用时的连接数。首次采样的速率为零，异常退出后的累计值可能偏低。没有当前会话的观测时，进度和流量为 `None`。

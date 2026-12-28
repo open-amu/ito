@@ -35,6 +35,7 @@ including boundaries and padding. Rates use monotonic time between samples from 
    [Slots](../../crates/ito-profile/src/coordinator/slots.rs) own session handles and
    keep panicked registrations out of circulation. [Parking records](../../crates/ito-profile/src/coordinator/parking.rs)
    expire with the control version except when a panic strands a session.
+   Recheck the intent of stranded tasks after joining and publish worker loss once per version.
    The worker publishes [eligibility to yield](../../crates/ito-profile/src/coordinator/slots/signal.rs)
    for its own execution and intent. Recheck both and [reader demand](playback.md) before retirement.
 3. [Registration](../../crates/ito-profile/src/session/registration.rs) checks the actual

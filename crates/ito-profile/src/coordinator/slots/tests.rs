@@ -127,3 +127,112 @@ fn a_panicked_session_remains_blocked_when_the_user_changes_intent() {
     shared.lock.cancel_startup().expect("no driver registered");
     assert_eq!(reason, Ok(Some(crate::status::Worker)));
 }
+
+#[test]
+fn a_subscriber_sees_a_panicked_session_without_a_new_event() {
+    let (_temp, client, row) = crate::fixture::unscheduled();
+    let shared = &client.shared;
+    let task_id = row.task;
+    let cursor = client
+        .snapshot(crate::Filter::Task(task_id))
+        .expect("view")
+        .cursor();
+    let mut stream = client
+        .subscribe(cursor, std::num::NonZeroU16::MIN)
+        .expect("subscribe");
+    let mut slots = Slots::default();
+    let latest = client.task(task_id).expect("task");
+    let slot = Slot {
+        task_id,
+        signal: Arc::new(Signal::new()),
+        worker: thread::spawn(|| panic!("lost session")),
+    };
+    slots
+        .finish(slot, shared, Some(latest))
+        .expect("quarantine");
+    let batch = stream
+        .next_batch(Duration::ZERO)
+        .expect("poll")
+        .expect("worker update");
+    assert!(batch.durable.is_none());
+    let [update] = batch.statuses.as_slice() else {
+        panic!("one final status");
+    };
+    assert_eq!(update.task, task_id);
+    assert_eq!(update.control_version, row.control_version);
+    assert_eq!(
+        update.status.activity,
+        crate::Activity::Blocked(crate::status::Worker)
+    );
+    assert_eq!(stream.last_applied(), cursor);
+    stream.close();
+    assert_eq!(slots.join(shared), Err(ProfileError::Thread));
+    shared.stop();
+    shared.announcers.join().expect("join");
+    shared.store.close().expect("close");
+    shared.lock.cancel_startup().expect("no driver registered");
+}
+
+#[test]
+fn a_pause_between_the_last_read_and_join_gets_one_worker_update_for_its_intent() {
+    let (_temp, client, row) = crate::fixture::unscheduled();
+    let shared = &client.shared;
+    let task_id = row.task;
+    let mut view = client.snapshot(crate::Filter::Task(task_id)).expect("view");
+    let mut stream = client
+        .subscribe(view.cursor(), std::num::NonZeroU16::MIN)
+        .expect("subscribe");
+    let mut slots = Slots::default();
+    let latest = client.task(task_id).expect("last read before join");
+    let paused = client
+        .pause(client.request().expect("key"), task_id, row.control_version)
+        .expect("pause");
+    let batch = stream
+        .next_batch(Duration::ZERO)
+        .expect("poll")
+        .expect("pause");
+    view.apply(batch.durable.expect("pause event"))
+        .expect("apply");
+    assert_eq!(view.rows()[0].revision, paused.revision);
+    stream.acknowledge(view.cursor()).expect("ack");
+    assert_eq!(
+        client.task_view(task_id).map(crate::status::obstacle),
+        Ok(None)
+    );
+
+    let slot = Slot {
+        task_id,
+        signal: Arc::new(Signal::new()),
+        worker: thread::spawn(|| panic!("lost session")),
+    };
+    slots
+        .finish(slot, shared, Some(latest))
+        .expect("quarantine");
+    slots.reap(shared).expect("next scan");
+    let batch = stream
+        .next_batch(Duration::ZERO)
+        .expect("poll")
+        .expect("worker update for the pause");
+    assert!(batch.durable.is_none());
+    let [update] = batch.statuses.as_slice() else {
+        panic!("one worker update");
+    };
+    assert_eq!(update.task, task_id);
+    assert_eq!(update.control_version, paused.control_version);
+    assert_eq!(
+        update.status.activity,
+        crate::Activity::Blocked(crate::status::Worker)
+    );
+    assert_eq!(stream.last_applied(), view.cursor());
+    let mut after = 0;
+    assert_eq!(shared.parking.recent().since(&mut after).len(), 1);
+    slots.reap(shared).expect("unchanged scan");
+    assert!(shared.parking.recent().since(&mut after).is_empty());
+    assert!(slots.active(task_id));
+    stream.close();
+    assert_eq!(slots.join(shared), Err(ProfileError::Thread));
+    shared.stop();
+    shared.announcers.join().expect("join");
+    shared.store.close().expect("close");
+    shared.lock.cancel_startup().expect("no driver registered");
+}
