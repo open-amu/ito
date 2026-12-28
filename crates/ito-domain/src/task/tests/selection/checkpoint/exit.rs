@@ -39,7 +39,12 @@ fn pending() -> (Task, Selection, Selection) {
     let (old, change) = choices();
     let active = confirm(&submit(&bound(), &old), &old);
     let sealed = active
-        .checkpoint(binding(&active), old.key(), serial(1))
+        .checkpoint(
+            binding(&active),
+            old.key(),
+            serial(1),
+            Completion::WantedOnly,
+        )
         .expect("seal");
     (submit(&sealed, &change), old, change)
 }
@@ -57,7 +62,7 @@ fn an_unanswered_change_inherits_only_the_previous_choice_and_requires_a_new_rea
         assert_eq!(task.confirmed_selection(), Some(previous.key()));
         assert_eq!(task.checkpoint_serial(), Some(serial(1)));
         assert_eq!(
-            task.restart(writer, previous.key(), attempt),
+            task.restart(writer, previous.key(), attempt, serial(1)),
             Err(DomainError::NotReady)
         );
         assert_eq!(
@@ -71,6 +76,7 @@ fn an_unanswered_change_inherits_only_the_previous_choice_and_requires_a_new_rea
         let next = task
             .restart_after_exit(writer, previous.key(), attempt)
             .expect("inherit");
+        assert_eq!(next.recorded_completion(), None);
         assert_eq!(next.execution(), attempt.execution);
         assert_eq!(next.revision().get(), task.revision().get() + 1);
         assert_eq!(next.control_version(), task.control_version());
@@ -188,7 +194,10 @@ fn only_an_unanswered_replacement_with_the_same_inherited_source_can_restart_aft
     for blocked in [sent, absent, held, removed, bound] {
         assert!(blocked.restart_after_exit(writer, key, fresh).is_err());
     }
-    assert_eq!(lost.restart(writer, key, fresh), Err(DomainError::NotReady));
+    assert_eq!(
+        lost.restart(writer, key, fresh, serial(1)),
+        Err(DomainError::NotReady)
+    );
     assert_eq!(lost.retry_restart(), Err(DomainError::NotReady));
     assert_eq!(
         lost.restart_after_exit(previous, key, fresh),
@@ -203,6 +212,7 @@ fn only_an_unanswered_replacement_with_the_same_inherited_source_can_restart_aft
     let next = lost
         .restart_after_exit(writer, key, fresh)
         .expect("inherit");
+    assert_eq!(next.recorded_completion(), None);
     assert_eq!(next.execution(), fresh.execution);
     assert_eq!(next.control_version(), lost.control_version());
     assert_eq!(next.revision().get(), lost.revision().get() + 1);
@@ -211,4 +221,57 @@ fn only_an_unanswered_replacement_with_the_same_inherited_source_can_restart_aft
     assert!(next.rechecking() && next.writers().is_empty());
     assert_eq!(next.checkpoint_serial(), None);
     assert_eq!(next.confirmed_selection(), None);
+}
+
+#[test]
+fn a_refusal_restores_the_prior_result_but_a_new_seal_replaces_it() -> Result<(), DomainError> {
+    let (open, old, change) = pending();
+    let writer = binding(&open);
+    let recorded = Some((Completion::WantedOnly, Some(old.selection_version())));
+    assert_eq!(open.recorded_completion(), recorded);
+    assert_eq!(open.completion(), None);
+    let refused = open
+        .reject_selection(writer, change.key())?
+        .expect("refused");
+    assert_eq!(refused.completion(), Some(Completion::WantedOnly));
+    let changed = confirm(&open, &change);
+    assert_eq!(changed.recorded_completion(), recorded);
+    assert_eq!(changed.completion(), None);
+    let next = replacement(&open).execution;
+    for task in [open, changed.clone()] {
+        let retired = task.retire(next, RetirementCompletion::Preserve)?;
+        assert_eq!(retired.recorded_completion(), None);
+    }
+    let sealed = changed.checkpoint(writer, change.key(), serial(2), Completion::Incomplete)?;
+    assert_eq!(sealed.completion(), Some(Completion::Incomplete));
+    assert_eq!(
+        sealed.recorded_completion(),
+        Some((Completion::Incomplete, Some(change.selection_version())))
+    );
+    Ok(())
+}
+
+#[test]
+fn a_new_queued_choice_cannot_reuse_the_previous_result_at_version_one() -> Result<(), DomainError>
+{
+    let (open, old, change) = pending();
+    let settled = open
+        .reject_selection(binding(&open), change.key())?
+        .expect("rejected");
+    let queued = settled.retire(
+        replacement(&settled).execution,
+        RetirementCompletion::Preserve,
+    )?;
+    assert_eq!(queued.completion(), Some(Completion::WantedOnly));
+    let fresh = Selection::new(change.manifest(), change.manifest_id(), change.files())?;
+    assert_eq!(fresh.key(), old.key());
+    assert_ne!(fresh.files(), old.files());
+    let replaced = submit(&queued, &fresh);
+    assert_eq!(replaced.recorded_completion(), None);
+    assert_eq!(replaced.completion(), None);
+    assert_eq!(
+        replaced.rebuild_completion(Completion::WantedOnly, None),
+        Err(DomainError::InvalidSelection)
+    );
+    Ok(())
 }

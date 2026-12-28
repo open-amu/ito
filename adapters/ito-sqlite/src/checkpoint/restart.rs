@@ -131,14 +131,6 @@ fn transfer(
     )?;
     check_payloads(db, owner.id)?;
     one(db.execute(
-        "UPDATE tasks SET checkpoint_serial=NULL
-         WHERE task_id=?1 AND checkpoint_serial IS ?2",
-        rusqlite::params![
-            owner.task.get(),
-            previous.checkpoint_serial().map(CheckpointSerial::get)
-        ],
-    )?)?;
-    one(db.execute(
         "INSERT INTO outbox(execution_id,kind,state) VALUES (?1,'create','ready')",
         [fresh],
     )?)

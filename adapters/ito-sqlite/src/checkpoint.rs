@@ -70,7 +70,7 @@ impl Group {
     }
 
     fn load(&self, db: &Connection, history: History, task: &Task) -> Result<Checkpoint> {
-        record::load(
+        let snapshot = record::load(
             db,
             history,
             task.download(),
@@ -78,6 +78,10 @@ impl Group {
             &self.choice,
             &self.base,
             &self.payloads,
-        )
+        )?;
+        if task.checkpoint_serial() == Some(snapshot.serial()) {
+            record::check_completion(task, &snapshot)?;
+        }
+        Ok(snapshot)
     }
 }

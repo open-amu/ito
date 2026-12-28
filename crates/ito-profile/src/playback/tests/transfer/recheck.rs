@@ -97,10 +97,10 @@ fn a_root_outage_mid_recheck_after_reopen_preserves_both_verified_pieces() {
     proceed.send(()).expect("continue");
     eventually(|| app.blocker(task) == Ok(Some(crate::status::Files)));
     assert_eq!(app.task(task), Ok(pending.clone()));
-    assert_eq!(app.completion(task), Ok(None));
+    assert_eq!(app.completion(task), Ok(Some(Completion::AllVerified)));
     assert!(!root.exists());
     fs::rename(&away, &root).expect("return original");
-    eventually(|| app.completion(task).expect("sample").is_some());
+    eventually(|| running(&app, task) && app.blocker(task) != Ok(Some(crate::status::Files)));
     let confirmed = app.task(task).expect("verified");
     assert_eq!(confirmed.execution(), pending.execution());
     assert_eq!(confirmed.control_version(), resumed.control_version);

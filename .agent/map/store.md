@@ -29,7 +29,10 @@ projections, events, receipts and witnesses.
 - Snapshots rebuild through legal transitions. Impossible facts are corruption.
 - Error text never contains SQL, paths or request values.
 
-The last entry of `SCHEMA` is version 14. It combines [metainfo](../../adapters/ito-sqlite/migrations/034_metainfo.sql),
+The last entry of `SCHEMA` is version 15. [Migration 038](../../adapters/ito-sqlite/migrations/038_completion.sql)
+adds a [completion](../../adapters/ito-sqlite/src/projection/completion.rs) to the task and event.
+The task also retains the selection version of a local seal. Older rows remain unknown.
+Version 14 combines [metainfo](../../adapters/ito-sqlite/migrations/034_metainfo.sql),
 [layouts before dispatch](../../adapters/ito-sqlite/migrations/035_preselection.sql),
 [writer retirement](../../adapters/ito-sqlite/migrations/036_retirement.sql) and
 [network budget shares](../../adapters/ito-sqlite/migrations/037_network_shares.sql).

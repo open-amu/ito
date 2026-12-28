@@ -43,8 +43,18 @@ impl<S: CheckpointStore, R: DriverResolver<Driver: CheckpointDriver> + ?Sized>
     /// Read only the installed priorities and filtered picker on the current
     /// binding. A concurrent change requires another observation.
     pub fn completion(&self, binding: Binding) -> Result<Completion, WorkerError> {
+        self.observe_completion(binding).map(|(current, _)| current)
+    }
+
+    pub(super) fn observe_completion(
+        &self,
+        binding: Binding,
+    ) -> Result<(Completion, Option<Completion>), WorkerError> {
         self.observe(binding, |task, choice, actual| {
-            Ok(completion(task, binding, choice, actual)?)
+            Ok((
+                completion(task, binding, choice, actual)?,
+                task.completion(),
+            ))
         })
     }
 

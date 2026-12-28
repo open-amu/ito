@@ -16,7 +16,7 @@ fn grant() -> Task {
     let writer = binding(&live);
     let key = choice().key();
     let saved = live
-        .checkpoint(writer, key, serial(1))
+        .checkpoint(writer, key, serial(1), Completion::AllVerified)
         .expect("live capture");
     assert_eq!(saved.control_version(), live.control_version());
     assert_eq!(saved.revision().get(), live.revision().get() + 1);
@@ -27,7 +27,7 @@ fn grant() -> Task {
         Err(DomainError::NotReady)
     );
     let next = saved
-        .restart(writer, key, replacement(&saved))
+        .restart(writer, key, replacement(&saved), serial(1))
         .expect("handoff");
     assert_eq!(next.desired(), Desired::Run);
     assert_eq!(next.control_version(), live.control_version());
@@ -73,11 +73,11 @@ fn a_live_handoff_keeps_run_but_never_resumes_before_recheck() {
         Some(ControlEffect::Pause)
     );
     assert_eq!(
-        running_again.checkpoint(writer, key, serial(1)),
+        running_again.checkpoint(writer, key, serial(1), Completion::AllVerified),
         Err(DomainError::NotReady)
     );
     let verified = settled
-        .checkpoint(writer, key, serial(1))
+        .checkpoint(writer, key, serial(1), Completion::AllVerified)
         .expect("rechecked");
     assert_eq!(verified.control_version(), task.control_version());
     assert_eq!(verified.writers().binding_paused(writer), Some(true));
@@ -104,11 +104,11 @@ fn pause_during_recheck_is_not_lost_and_removal_supersedes_the_barrier() {
         .0;
     assert_eq!(removed.binding_action(writer), Some(ControlEffect::Stop));
     assert_eq!(
-        removed.checkpoint(writer, choice().key(), serial(1)),
+        removed.checkpoint(writer, choice().key(), serial(1), Completion::AllVerified),
         Err(DomainError::NotReady)
     );
     let verified = settled
-        .checkpoint(writer, choice().key(), serial(1))
+        .checkpoint(writer, choice().key(), serial(1), Completion::AllVerified)
         .expect("rechecked");
     assert_eq!(verified.desired(), Desired::Paused);
     assert_eq!(verified.binding_action(writer), None);
@@ -158,7 +158,12 @@ fn inherited_rejection_allows_a_fresh_choice_without_resuming_an_empty_picker() 
     assert!(confirmed.rechecking());
     assert_eq!(confirmed.binding_action(writer), None);
     let sealed = confirmed
-        .checkpoint(writer, replacement.key(), serial(1))
+        .checkpoint(
+            writer,
+            replacement.key(),
+            serial(1),
+            Completion::AllVerified,
+        )
         .expect("verified replacement");
     assert!(!sealed.rechecking());
     assert_eq!(sealed.binding_action(writer), Some(ControlEffect::Resume));
@@ -192,22 +197,27 @@ fn a_second_crash_requires_the_original_source_and_a_fresh_execution() {
     next.execution.id = ExecutionId::new(100).expect("third");
     next.execution.generation = Generation::new(3).expect("third");
     next.execution.session.epoch = InstanceEpoch::new(6).expect("third");
-    assert_eq!(task.restart(writer, key, next), Err(DomainError::NotReady));
+    assert_eq!(
+        task.restart(writer, key, next, serial(1)),
+        Err(DomainError::NotReady)
+    );
     let settled = settle(&task);
     let mut other = writer;
     other.attempt.execution.id = ExecutionId::new(55).expect("other");
     assert_eq!(
-        settled.restart(other, key, next),
+        settled.restart(other, key, next, serial(1)),
         Err(DomainError::StaleExecution)
     );
-    let third = settled.restart(writer, key, next).expect("new handoff");
+    let third = settled
+        .restart(writer, key, next, serial(1))
+        .expect("new handoff");
     assert_eq!(third.checkpoint_serial(), None);
     assert_eq!(third.control_version(), settled.control_version());
     assert_eq!(third.revision().get(), settled.revision().get() + 1);
     assert!(settle(&third).rechecking());
     next.execution.id = writer.attempt.execution.id;
     assert_eq!(
-        settled.restart(writer, key, next),
+        settled.restart(writer, key, next, serial(1)),
         Err(DomainError::StaleExecution)
     );
 }
@@ -243,14 +253,16 @@ fn interrupted_inheritance_needs_a_new_session_but_no_fabricated_pause_or_select
         .expect("outcome")
         .expect("declined");
     for blocked in [second, uncertain, frozen, removed, declined] {
-        assert!(blocked.restart(source, key, next).is_err());
+        assert!(blocked.restart(source, key, next, serial(1)).is_err());
     }
     for old in [absent, live, paused] {
-        let fresh = old.restart(source, key, next).expect("inherit again");
+        let fresh = old
+            .restart(source, key, next, serial(1))
+            .expect("inherit again");
         let mut stale = next;
         stale.execution.session = old.execution().session;
         assert_eq!(
-            old.restart(source, key, stale),
+            old.restart(source, key, stale, serial(1)),
             Err(DomainError::StaleExecution)
         );
         assert_eq!(fresh.execution(), next.execution);
@@ -274,17 +286,21 @@ fn only_a_sealed_sample_can_outlive_an_unacknowledged_user_pause() {
             .expect("pause")
     };
     let pending = pause(&live);
-    assert!(pending.restart(writer, key, replacement(&pending)).is_err());
+    assert!(
+        pending
+            .restart(writer, key, replacement(&pending), serial(1))
+            .is_err()
+    );
     let saved = live
-        .checkpoint(writer, key, serial(1))
+        .checkpoint(writer, key, serial(1), Completion::AllVerified)
         .expect("running sample");
     let pending = pause(&saved);
     assert_eq!(
-        pending.checkpoint(writer, key, serial(2)),
+        pending.checkpoint(writer, key, serial(2), Completion::AllVerified),
         Err(DomainError::NotReady)
     );
     let grant = pending
-        .restart(writer, key, replacement(&pending))
+        .restart(writer, key, replacement(&pending), serial(1))
         .expect("retire prior session");
     assert_eq!(grant.desired(), Desired::Paused);
     assert_eq!(grant.control_version(), pending.control_version());
@@ -293,5 +309,9 @@ fn only_a_sealed_sample_can_outlive_an_unacknowledged_user_pause() {
         .remove(pending.execution().task, pending.control_version())
         .expect("remove")
         .0;
-    assert!(removed.restart(writer, key, replacement(&pending)).is_err());
+    assert!(
+        removed
+            .restart(writer, key, replacement(&pending), serial(1))
+            .is_err()
+    );
 }

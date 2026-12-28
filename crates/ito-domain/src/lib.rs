@@ -59,7 +59,7 @@ pub use sharing::{
 };
 pub use task::{
     BindingAction, ControlEffect, CreateOutcome, CreateRejection, Creation, Desired, Download,
-    NonExecution, NonExecutionProof, QuarantineAction, Removal, SelectionHistory, SelectionStatus,
-    Task, Writers,
+    NonExecution, NonExecutionProof, QuarantineAction, Removal, RetirementCompletion,
+    SelectionHistory, SelectionStatus, Task, Writers,
 };
 pub use version::{ControlVersion, Revision};

@@ -9,6 +9,15 @@
 - Storage: [checkpoint.rs](../../adapters/ito-sqlite/src/checkpoint.rs), record format in [checkpoint/record/slot.rs](../../adapters/ito-sqlite/src/checkpoint/record/slot.rs), exits in [checkpoint/exit.rs](../../adapters/ito-sqlite/src/checkpoint/exit.rs)
 - Driver: [backend/transfer/checkpoint.rs](../../drivers/ito-libtorrent/src/backend/transfer/checkpoint.rs)
 
+## Record completion
+
+[Record completion](../../crates/ito-runtime/src/checkpoint/capture.rs) takes a fresh running
+fence when the picker first reports a complete choice that differs from the record.
+[The result](../decisions/recorded-completion.md) travels with a seal or sharing change.
+Transfer the recheck worker into retirement so [contrary evidence](../../crates/ito-runtime/src/checkpoint/progress.rs)
+survives the loss of the cursor. [Check the seal](../../adapters/ito-sqlite/src/checkpoint/record/completion.rs)
+against its original bitmap, even while a pending choice hides the result.
+
 ## Retire one writer
 
 [Retirements](../../crates/ito-runtime/src/checkpoint/retirement.rs) gathers a

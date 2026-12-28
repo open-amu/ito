@@ -1,6 +1,8 @@
 //! Kill the activating process with actual uncommitted WAL frames. Only the
 //! previous history and a separately published backup may survive the cut.
 
+mod v14;
+
 use super::{epoch, existing_mode, fixtures, profile, restore_mode};
 use crate::{
     Result, StoreError,

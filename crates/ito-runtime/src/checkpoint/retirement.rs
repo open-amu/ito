@@ -7,8 +7,8 @@ use super::{
 };
 use crate::shutdown::Closing;
 use ito_domain::{
-    Binding, CreateAttempt, Creation, DomainError, Execution, Generation, SelectionStatus, Session,
-    TaskId,
+    Binding, CreateAttempt, Creation, DomainError, Execution, Generation, RetirementCompletion,
+    SelectionStatus, Session, TaskId,
 };
 use ito_engine::{PlanError, checkpoint::plan_retire};
 use ito_ports::{
@@ -40,6 +40,17 @@ impl<'a, S: RetirementStore, R: DriverResolver + ?Sized> Retirements<'a, S, R> {
     ) -> Self {
         Self {
             checkpoints: Checkpoints::new(store, history, drivers, scheduler, clock),
+            closing: None,
+        }
+    }
+
+    /// Transfer a recheck worker into retirement. Release its scan budget
+    /// before flushing but retain evidence against an inherited completion.
+    /// Use this path for a live scan, including after metainfo refusal.
+    pub fn from_checkpoints(mut checkpoints: Checkpoints<'a, S, R>) -> Self {
+        checkpoints.cursor = None;
+        Self {
+            checkpoints,
             closing: None,
         }
     }
@@ -76,7 +87,15 @@ impl<'a, S: RetirementStore, R: DriverResolver + ?Sized> Retirements<'a, S, R> {
             id: binding_id,
         };
         // Refuse a stale replacement or a foreign root before signalling.
-        let proposal = plan(worker.store, history, &task, successor)?;
+        // A lost seal reply can leave a stale scan on this worker.
+        // Once sealed, its committed result supersedes any partial scan.
+        let completion = worker
+            .measurement
+            .as_ref()
+            .map_or(RetirementCompletion::Preserve, |scan| {
+                scan.retirement(binding, task.rechecking())
+            });
+        let proposal = plan(worker.store, history, &task, successor, completion)?;
         {
             let _slot = permit.file_drain()?;
             let expected = worker.store.manifest(history, task_id)?.root;
@@ -115,10 +134,18 @@ impl<'a, S: RetirementStore, R: DriverResolver + ?Sized> Retirements<'a, S, R> {
         // The final seal may have advanced the revision. Bind the proof
         // to that exact snapshot and reserve a fresh execution number.
         let sealed = closing.retirement_snapshot(worker.store, history)?;
-        let (next, commit) = if task == sealed {
+        let (next, commit) = if matches!(proof, RetirementProof::Unsealed(_)) {
+            plan(
+                worker.store,
+                history,
+                &sealed,
+                successor,
+                RetirementCompletion::Discard,
+            )?
+        } else if task == sealed {
             proposal
         } else {
-            plan(worker.store, history, &sealed, successor)?
+            plan(worker.store, history, &sealed, successor, completion)?
         };
         let _slot = turn.permit().file_drain()?;
         let group = worker.store.manifest(history, task_id)?;
@@ -150,7 +177,13 @@ impl<'a, S: RetirementStore, R: DriverResolver + ?Sized> Retirements<'a, S, R> {
         let permit = worker.scheduler.urgent(size_of::<(TaskId, Session)>())?;
         let _admission = worker.scheduler.begin_admission()?;
         let task = worker.task(task_id)?;
-        let (next, commit) = plan(worker.store, history, &task, successor)?;
+        let (next, commit) = plan(
+            worker.store,
+            history,
+            &task,
+            successor,
+            RetirementCompletion::Preserve,
+        )?;
         let _turn = permit.driver_turn(successor.instance)?;
         let (exit, driver) =
             SessionExit::verify(history, &task, successor, worker.drivers, survey)?;
@@ -180,6 +213,7 @@ fn plan(
     history: History,
     task: &Task,
     successor: Session,
+    completion: RetirementCompletion,
 ) -> Result<(Execution, CommitPlan), WorkerError> {
     let old = task.execution();
     let generation = old
@@ -194,5 +228,5 @@ fn plan(
         generation,
         task: old.task,
     };
-    Ok((next, plan_retire(task, next)?))
+    Ok((next, plan_retire(task, next, completion)?))
 }

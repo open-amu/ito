@@ -145,6 +145,7 @@ pub(crate) fn task(db: &Connection, id: TaskId) -> Result<Option<Task>> {
             ito_domain::CheckpointSerial::new(serial).ok_or(StoreError::Corrupt)?,
         ))?;
     }
+    task = super::completion::rebuild(row, task)?;
     if task.execution() != owner
         || task.revision().get() != row.get::<_, u64>("revision")?
         || task.control_version().get() != row.get::<_, u64>("control_version")?

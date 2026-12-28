@@ -121,13 +121,14 @@ impl<S: CheckpointStore, R: DriverResolver<Driver: CheckpointDriver> + ?Sized>
             let next = index.checked_add(1).ok_or(StoreFailure::OutOfRange)?;
             let bytes = logical_bytes(&cursor.selection, piece)?;
             cursor.offset = index;
-            return match driver.restart_piece(self.history, binding, &cursor.selection, piece)? {
-                Recheck::Pending => Ok(Turn::Waiting(piece)),
-                Recheck::Verified | Recheck::Missing => {
-                    cursor.offset = next;
-                    Ok(Turn::Checked(bytes))
-                }
+            let result = driver.restart_piece(self.history, binding, &cursor.selection, piece)?;
+            let turn = match result {
+                Recheck::Pending => return Ok(Turn::Waiting(piece)),
+                Recheck::Verified => Turn::Checked(bytes),
+                Recheck::Missing => Turn::Missing(bytes),
             };
+            cursor.offset = next;
+            return Ok(turn);
         }
         // No observation exists on the new execution yet. Reload only its
         // inherited accounting baseline, never credit the previous picker.

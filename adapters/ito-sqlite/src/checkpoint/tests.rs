@@ -2,6 +2,7 @@
 //! against the complete migrated schema.
 
 mod baseline;
+mod completion;
 mod handoff;
 mod interrupted;
 mod motion;
@@ -83,6 +84,10 @@ impl Fixture {
     }
 
     fn seal(&self, serial: u64) -> Result<Checkpoint> {
+        self.seal_verified(serial, vec![true, false, false])
+    }
+
+    fn seal_verified(&self, serial: u64, verified: Vec<bool>) -> Result<Checkpoint> {
         let task = self.task()?;
         let group = scope::current(&self.db, self.history, &task)?;
         let start = SharingSample {
@@ -112,7 +117,7 @@ impl Fixture {
             group.choice,
             Capture {
                 format: DriverFormat::new("fixture/1").expect("driver format"),
-                verified: vec![true, false, false],
+                verified,
                 downloaded_bytes: serial,
                 uploaded_bytes: 0,
                 active_ms: 0,
@@ -205,4 +210,10 @@ impl Fixture {
         )?;
         commit::selection_reply(&self.db, &task, binding, &readback)
     }
+}
+
+pub(super) fn sealed_writer() -> Result<(Connection, History, Checkpoint)> {
+    let fixture = Fixture::running()?;
+    let snapshot = fixture.seal(1)?;
+    Ok((fixture.db, fixture.history, snapshot))
 }

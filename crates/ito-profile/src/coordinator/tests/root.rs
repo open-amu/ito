@@ -45,7 +45,7 @@ fn a_returned_payload_clears_the_file_blocker_before_the_next_periodic_checkpoin
         !app.task(task).expect("running").writers().all_paused()
             && app.blocker(task) == Ok(Some(crate::status::Files))
     });
-    assert_eq!(app.completion(task), Ok(None));
+    assert_eq!(app.completion(task), Ok(before.completion()));
     // Only the payload returns. The initial checkpoint still owns the
     // 30-second interval. Neither an extra sample nor a new writer is needed.
     let running = app.task(task).expect("original binding");
@@ -57,9 +57,9 @@ fn a_returned_payload_clears_the_file_blocker_before_the_next_periodic_checkpoin
             start.elapsed() < timeout,
             "still waiting for the next checkpoint"
         );
-        app.completion(task).expect("current sample").is_some()
+        app.blocker(task) == Ok(Some(crate::status::NetworkConfirmation))
     });
-    assert_ne!(app.blocker(task), Ok(Some(crate::status::Files)));
+    assert_eq!(app.completion(task), Ok(before.completion()));
     let after = app.task(task).expect("verified");
     assert_eq!(after, running);
     assert_eq!(after.execution(), before.execution());
@@ -139,11 +139,8 @@ fn pause_without_original_root(replace: bool) {
         )
         .expect("resume");
     eventually(|| {
-        app.task(task_id)
-            .expect("recovered")
-            .checkpoint_serial()
-            .is_some()
-            && app.completion(task_id).expect("new sample").is_some()
+        let current = app.task(task_id).expect("recovered");
+        current.checkpoint_serial().is_some() && !current.writers().all_paused()
     });
     let after = app.task(task_id).expect("live writer");
     assert_eq!(after.control_version(), resumed.control_version);

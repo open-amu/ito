@@ -32,7 +32,7 @@ pub(super) fn load(
             // A rejected inherited choice can leave the replacement without
             // a first sample. Retain the original binding and its fence.
             let (source, serial) = origin::group(db, task, &group)?;
-            let prior = record::exact(db, history, task.download(), &source, serial)?;
+            let prior = record::exact(db, history, task, &source, serial)?;
             Ok(Some(prior.baseline().clone()))
         }
     }
@@ -73,11 +73,16 @@ fn latest(
             selection_version,
         };
         let saved = scope::read(db, binding, key)?;
-        match record::exact(db, original, task.download(), &saved, serial) {
-            Ok(snapshot) if issued != history.epoch => {
-                return Ok(MeterBaseline::Open(snapshot.stats().after_restore()));
+        match record::read(db, original, task.download(), &saved, serial) {
+            Ok(snapshot) => {
+                if serial == head {
+                    record::check_completion(task, &snapshot)?;
+                }
+                if issued != history.epoch {
+                    return Ok(MeterBaseline::Open(snapshot.stats().after_restore()));
+                }
+                return Ok(snapshot.baseline().clone());
             }
-            Ok(snapshot) => return Ok(snapshot.baseline().clone()),
             Err(StoreError::Corrupt | StoreError::StalePlan) => {
                 row = rows.next()?.ok_or(StoreError::Corrupt)?;
             }

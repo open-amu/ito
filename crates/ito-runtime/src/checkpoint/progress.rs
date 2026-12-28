@@ -2,6 +2,7 @@
 //! a driver's cursor is evidence that this worker completed a candidate.
 
 use super::{Binding, Checkpoints, StoreFailure, WorkerError};
+use ito_domain::RetirementCompletion;
 use std::time::Duration;
 
 /// Latest outcome of a recheck turn. A pending driver call is ordinary
@@ -69,24 +70,38 @@ impl<S, R: ?Sized> Checkpoints<'_, S, R> {
 pub(super) enum Turn {
     Waiting(u32),
     Checked(u64),
+    Missing(u64),
     Complete,
 }
 
 pub(super) struct Measurement {
     start: Duration,
     latest: RecheckProgress,
+    retirement: RetirementCompletion,
 }
 
 impl Measurement {
     pub(super) fn new(binding: Binding, start: Duration) -> Self {
         Self {
             start,
+            retirement: RetirementCompletion::Preserve,
             latest: RecheckProgress {
                 binding,
                 elapsed: Duration::ZERO,
                 checked_bytes: 0,
                 phase: RecheckState::Advancing,
             },
+        }
+    }
+
+    pub(super) fn retirement(&self, binding: Binding, rechecking: bool) -> RetirementCompletion {
+        if rechecking
+            && self.latest.binding == binding
+            && self.latest.phase != RecheckState::Complete
+        {
+            self.retirement
+        } else {
+            RetirementCompletion::Preserve
         }
     }
 
@@ -115,6 +130,14 @@ impl Measurement {
             *self = Self::new(binding, start);
         }
         self.latest.elapsed = end.saturating_sub(self.start);
+        // The cursor can be released on an intent edit or a failed scan.
+        // Its contrary evidence must survive until this binding is retired.
+        if matches!(
+            turn,
+            Ok(Turn::Missing(_)) | Err(WorkerError::MetainfoUnconfirmed(_))
+        ) {
+            self.retirement = RetirementCompletion::Discard;
+        }
         match turn.and_then(|result| self.apply(result)) {
             Ok(phase) => {
                 self.latest.phase = phase;
@@ -140,7 +163,7 @@ impl Measurement {
     fn apply(&mut self, turn: Turn) -> Result<RecheckState, WorkerError> {
         match turn {
             Turn::Waiting(piece_index) => Ok(RecheckState::Waiting { piece_index }),
-            Turn::Checked(bytes) => {
+            Turn::Checked(bytes) | Turn::Missing(bytes) => {
                 self.latest.checked_bytes = self
                     .latest
                     .checked_bytes
@@ -152,3 +175,6 @@ impl Measurement {
         }
     }
 }
+
+#[cfg(test)]
+mod tests;

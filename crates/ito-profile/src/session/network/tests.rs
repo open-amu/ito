@@ -179,7 +179,12 @@ fn check_reopened_network(move_root: bool) {
             reason,
             Ok(switching.then_some(crate::status::NetworkConditions))
         );
-        eventually(|| app.completion(task).expect("sealed").is_some());
+        eventually(|| {
+            app.task(task)
+                .expect("sealed")
+                .checkpoint_serial()
+                .is_some()
+        });
         assert_eq!(host.close(timeout), Ok(ShutdownState::Clean));
     }
 }

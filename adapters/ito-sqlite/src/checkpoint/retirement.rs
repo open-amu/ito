@@ -74,6 +74,9 @@ fn retire(
             closed(db, history, task, stopped.binding)?;
         }
         RetirementProof::Unsealed(writer) => {
+            if plan.next().recorded_completion().is_some() {
+                return Err(StoreError::InvalidPlan);
+            }
             check_writer(db, history, task, writer.history(), writer.binding())?;
             if task.confirmed_selection().is_none() {
                 // Losing a base-only group cannot excuse a stray seal.
@@ -136,3 +139,6 @@ impl RetirementStore for SqliteStore {
             .map_err(Into::into)
     }
 }
+
+#[cfg(test)]
+mod tests;

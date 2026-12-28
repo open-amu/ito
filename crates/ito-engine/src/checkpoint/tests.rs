@@ -217,7 +217,8 @@ fn retirement_uses_all_selected_pieces_without_borrowing_an_earlier_bitmap() {
     owner.generation = Generation::new(2).expect("successor");
     owner.id = ExecutionId::new(182).expect("fresh");
     owner.session.epoch = InstanceEpoch::new(88).expect("fresh");
-    let plan = plan_retire(&task, owner).expect("retire");
+    let plan =
+        plan_retire(&task, owner, ito_domain::RetirementCompletion::Preserve).expect("retire");
     assert!(plan.next().rechecking());
     assert!(plan.next().needs_full_recheck());
     assert_eq!(plan_full_recheck(&choice), Ok(std::vec![true, false]));

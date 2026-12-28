@@ -76,7 +76,7 @@ pub(super) fn sealed(
 ) -> Result<(Group, Option<Checkpoint>)> {
     let (group, serial) = previous(db, history, task, exit)?;
     let saved = match serial {
-        Some(serial) => Some(exact(db, history, task.download(), &group, serial)?),
+        Some(serial) => Some(exact(db, history, task, &group, serial)?),
         None => group.latest(db, history, task)?,
     };
     Ok((group, saved))

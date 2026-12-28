@@ -69,6 +69,8 @@ See [naming.md](../naming.md) for the rules. "Not" lists what must not be confus
 | Chinese | Code | Meaning | Not |
 |---|---|---|---|
 | 检查点、检查点驱动、检查点存储 | `Checkpoint`, `CheckpointDriver`, `CheckpointStore` | Candidate bitmap, owner and counters saved by the original execution | Does not prove that a new execution holds a piece |
+| 已记录的内容完成度 | `recorded_completion`, `rebuild_completion`, `Task::completion`, `Checkpoint::completion` | The last seal's result for its selection. A refused change can make the earlier result visible again | Never evidence of current possession, readability or upload eligibility |
+| 交接时的完成度 | `RetirementCompletion` | Preserve the last applicable result through a verified handoff or discard it after a failed audit or a contradicted recheck | No authority to carry a result across an unsealed retirement |
 | 检查点采集、复检候选 | `capture`, `candidates` | Sample possession on the current binding, and read the named record after a handover | Candidates depend on the choice and on the bitmap meaning |
 | 检查点序号、检查点入口 | `CheckpointSerial`, `Checkpoints` | Ordered commits of one execution, and the runtime entry | Not a task revision |
 | 驱动格式指纹 | `DriverFormat` | The driver's name for the bitmap meaning. Decides what a restart rechecks | Separate from the record version, bridge ABI and driver build |

@@ -91,7 +91,7 @@ fn a_pause_waiting_for_a_descriptor_reports_files_until_the_same_writer_pauses()
             drop(held);
             assert_eq!(blocker, Ok(Some(crate::status::Files)));
             assert!(!waiting.writers().all_paused());
-            assert_eq!(completion, Ok(None));
+            assert_eq!(completion, Ok(before.completion()));
             eventually(|| {
                 app.task(task).expect("paused").writers().all_paused()
                     && app.blocker(task) == Ok(None)

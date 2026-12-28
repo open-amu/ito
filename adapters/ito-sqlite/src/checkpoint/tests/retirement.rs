@@ -11,7 +11,10 @@ fn plan(f: &Fixture) -> Result<CommitPlan> {
     next.id = restart::next_execution(&f.db, f.history)?;
     next.generation = Generation::new(next.generation.get() + 1).expect("next generation");
     next.session.epoch = InstanceEpoch::new(next.session.epoch.get() + 1).expect("new session");
-    Ok(CommitPlan::retire(&task, next).expect("retire"))
+    Ok(
+        CommitPlan::retire(&task, next, ito_domain::RetirementCompletion::Preserve)
+            .expect("retire"),
+    )
 }
 
 fn retire(f: &Fixture) -> Result<Task> {
@@ -254,4 +257,40 @@ fn an_incomplete_copy_of_the_default_selection_cannot_authorize_dispatch() -> Re
         assert_eq!(f.task()?.confirmed_selection(), ready.latest_selection());
     }
     Ok(())
+}
+
+#[test]
+fn a_retired_completion_cannot_be_attached_to_an_explicit_version_one() -> Result<()> {
+    let fixture = Fixture::running()?;
+    let saved = fixture.seal(1)?;
+    let ready = retire(&fixture)?;
+    let owner = ready.execution().id.get();
+    assert_eq!(
+        ready.recorded_completion(),
+        Some((ito_domain::Completion::WantedOnly, None))
+    );
+    let tx = fixture.db.unchecked_transaction()?;
+    // Model an archive where a queued command took the inherited version
+    // but the old result remained. The new layout alone cannot justify it.
+    tx.execute("INSERT INTO operations VALUES(3,1,1,'select')", [])?;
+    tx.execute(
+        "INSERT INTO content_layouts SELECT ?1,NULL,manifest_id,layout FROM content_layouts
+         WHERE execution_id=?2",
+        [owner, saved.binding().attempt.execution.id.get()],
+    )?;
+    tx.execute("INSERT INTO selections VALUES(?1,8,1,3,1)", [owner])?;
+    assert!(matches!(
+        projection::completion::validate(&tx),
+        Err(StoreError::Corrupt)
+    ));
+    assert!(
+        tx.execute("UPDATE tasks SET completion='wanted_only'", [])
+            .is_err()
+    );
+    tx.rollback()?;
+    let binding = dispatch(&fixture, &ready)?;
+    fixture.bind(binding)?;
+    fixture.confirm()?;
+    assert_eq!(fixture.task()?.completion(), ready.completion());
+    projection::completion::validate(&fixture.db)
 }

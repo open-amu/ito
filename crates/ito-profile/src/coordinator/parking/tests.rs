@@ -127,6 +127,7 @@ fn a_pause_during_recheck_cannot_yield_until_the_new_writer_has_sealed() {
             writer,
             selection.key(),
             CheckpointSerial::new(1).expect("first"),
+            Completion::AllVerified,
         )
         .expect("verified");
     signal.publish(&verified, Hold::default().idle(&verified, None));
@@ -176,6 +177,7 @@ fn a_blocked_running_choice_can_yield_only_until_the_files_return_or_the_intent_
             writer,
             selection.key(),
             CheckpointSerial::new(1).expect("first"),
+            Completion::AllVerified,
         )
         .expect("verified")
         .observed_pause(writer, false)
@@ -221,7 +223,9 @@ fn retrying_a_parked_successor_retains_the_file_blocker_until_its_intent_changes
     next.generation = ito_domain::Generation::new(3).expect("generation");
     next.session.epoch = InstanceEpoch::new(3).expect("next session");
     next.id = ExecutionId::new(3).expect("next execution");
-    let parked = previous.retire(next).expect("parked");
+    let parked = previous
+        .retire(next, ito_domain::RetirementCompletion::Preserve)
+        .expect("parked");
     let files = Report::Waiting(Parked::Files);
     let retry = Report::Waiting(Parked::Retry);
     reports.set(&previous, files.clone(), None);

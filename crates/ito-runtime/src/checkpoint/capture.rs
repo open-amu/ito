@@ -36,6 +36,24 @@ impl<S: CheckpointStore, R: DriverResolver<Driver: CheckpointDriver> + ?Sized>
         self.flush(binding, Fence::UserPause)
     }
 
+    /// Observe the current picker. Seal a newly complete selection without
+    /// waiting for the periodic timer. The flush rechecks the binding and
+    /// publishes only the new fenced observation. On contention retry after
+    /// rereading intent. A lost commit is resolved by the next observation.
+    pub fn record_completion(
+        &self,
+        binding: Binding,
+    ) -> Result<ito_domain::Completion, WorkerError> {
+        let (current, recorded) = self.observe_completion(binding)?;
+        if current.wanted_complete() && Some(current) != recorded {
+            return self
+                .flush(binding, Fence::Running)?
+                .completion()
+                .map_err(|error| PlanError::from(error).into());
+        }
+        Ok(current)
+    }
+
     /// Coalesce timer ticks and progress signals for this binding across
     /// the profile. Sample immediately, then at most once per 30 seconds.
     /// A competing control or sharing turn defers the sample for one

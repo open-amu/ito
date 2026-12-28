@@ -6,6 +6,8 @@ use super::*;
 mod blocked;
 #[path = "checkpoint/budget.rs"]
 mod budget;
+#[path = "checkpoint/completion.rs"]
+mod completion;
 #[path = "checkpoint/format.rs"]
 mod format;
 #[path = "checkpoint/metainfo.rs"]

@@ -3,7 +3,7 @@
 
 use super::super::{Creation, Desired, Task, Writers, selection::Head};
 use super::{SelectionStatus, State};
-use crate::{Binding, CreateAttempt, DomainError, SelectionKey};
+use crate::{Binding, CheckpointSerial, Completion, CreateAttempt, DomainError, SelectionKey};
 
 impl Task {
     /// Repeated grants must use the same earlier execution. The store
@@ -56,7 +56,7 @@ impl Task {
     ) -> Result<(), DomainError> {
         let source = binding.attempt.execution;
         let owner = self.execution();
-        if self.checkpoint != State::Inherited(source.id)
+        if !matches!(self.checkpoint, State::Inherited(prior, _) if prior == source.id)
             || source.task != owner.task
             || source.session.instance != owner.session.instance
             || source.session.epoch.get() >= owner.session.epoch.get()
@@ -75,19 +75,28 @@ impl Task {
         binding: Binding,
         key: SelectionKey,
         attempt: CreateAttempt,
+        serial: CheckpointSerial,
     ) -> Result<Self, DomainError> {
-        if self.rechecking() {
+        let completion = if self.rechecking() {
             self.check_restart_source(binding, key)?;
+            self.completion()
         } else {
-            // The new grant reuses a prior seal, never a fresh observation.
-            // A user pause may have reached the dead session without a reply.
-            // Storage must still prove exclusive custody before any call.
-            self.check_capture(binding, key, false)?;
-            if self.checkpoint_serial().is_none() {
-                return Err(DomainError::StaleExecution);
+            let head = self.checkpoint_serial().ok_or(DomainError::StaleSample)?;
+            if serial.get() > head.get() {
+                return Err(DomainError::StaleSample);
             }
-        }
-        self.replace_writer(binding, key, attempt)
+            // Storage must prove custody. A pending pause is no obstacle
+            // to reusing an existing seal from the dead writer.
+            self.check_capture(binding, key, false)?;
+            // An earlier intact copy can supply candidates after a damaged
+            // head. The recorded result belongs only to that head.
+            if serial == head {
+                self.completion()
+            } else {
+                None
+            }
+        };
+        self.replace_writer(binding, key, attempt, completion)
     }
 
     /// An unanswered user change is not a confirmation. After an independent
@@ -101,7 +110,7 @@ impl Task {
     ) -> Result<Self, DomainError> {
         if matches!(self.creation(), Creation::Uncertain(_)) {
             self.check_create_exit_source(binding, key)?;
-            return self.replace_writer(binding, key, attempt);
+            return self.replace_writer(binding, key, attempt, None);
         }
         let Some(SelectionStatus::Pending(pending)) = self.selection() else {
             return Err(DomainError::NotReady);
@@ -117,7 +126,7 @@ impl Task {
         {
             return Err(DomainError::NotReady);
         }
-        self.replace_writer(binding, key, attempt)
+        self.replace_writer(binding, key, attempt, None)
     }
 
     fn replace_writer(
@@ -125,6 +134,7 @@ impl Task {
         binding: Binding,
         key: SelectionKey,
         attempt: CreateAttempt,
+        completion: Option<Completion>,
     ) -> Result<Self, DomainError> {
         let old = self.execution();
         let new = attempt.execution;
@@ -141,7 +151,7 @@ impl Task {
         Ok(Self {
             writers: Writers::new(new).dispatch(attempt.number)?,
             selection: Some(Head::restart(key.manifest_id)),
-            checkpoint: State::Inherited(binding.attempt.execution.id),
+            checkpoint: State::Inherited(binding.attempt.execution.id, completion),
             ..self.next_revision()?
         })
     }

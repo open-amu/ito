@@ -57,6 +57,11 @@ impl Task {
             Outcome::Rejected => head.confirmed(),
         };
         Ok(Some(Self {
+            checkpoint: if effective.is_none() {
+                self.checkpoint.after_choice()
+            } else {
+                self.checkpoint
+            },
             selection: Some(Head {
                 stage: Stage::Settled(effective),
                 ..head

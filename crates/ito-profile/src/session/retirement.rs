@@ -27,18 +27,12 @@ impl SessionWorker<'_> {
         let shared = self.shared;
         registration::drain(shared, self.task_id)?;
         self.waiter = None;
-        let history = shared.store.history();
-        let next =
-            ito_runtime::registration_session(history, task, Some(self.driver.session().epoch))?;
-        // Return the interrupted scan's reservation before the final flush.
-        drop(self.checkpoints);
-        let mut worker = Retirements::new(
-            &*shared.store,
-            history,
-            &**self.driver,
-            &shared.scheduler,
-            &shared.clock,
-        );
+        let next = ito_runtime::registration_session(
+            shared.store.history(),
+            task,
+            Some(self.driver.session().epoch),
+        )?;
+        let mut worker = Retirements::from_checkpoints(self.checkpoints);
         let mut delay = Duration::from_millis(10);
         while !shared.abandoned.load(Ordering::Acquire) {
             match worker.retire(self.task_id, next, self.root) {

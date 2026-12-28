@@ -169,12 +169,9 @@ fn interrupt(change: Change) {
         app.resume(key(), task, paused.control_version)
             .expect("resume");
     }
-    eventually(|| {
-        app.completion(task)
-            .expect("rechecked")
-            .is_some_and(|progress| !progress.wanted_complete())
-    });
+    eventually(|| running(&app, task));
     let current = app.task(task).expect("new picker");
+    assert_eq!(current.completion(), Some(Completion::Incomplete));
     assert!(current.checkpoint_serial().is_some() && !current.rechecking());
     assert_eq!(
         current.confirmed_selection(),
@@ -248,8 +245,9 @@ fn reselect(
         app.resume(key(), task, accepted.control_version)
             .expect("resume");
     }
-    eventually(|| app.completion(task) == Ok(Some(Completion::WantedOnly)));
+    eventually(|| running(app, task));
     let current = app.task(task).expect("confirmed");
+    assert_eq!(current.completion(), Some(Completion::WantedOnly));
     assert!(current.checkpoint_serial().is_some() && !current.rechecking());
     let binding = current.writers().bindings().next().expect("new writer");
     assert_eq!(driver(app, task).have(binding, 0), Ok(true));

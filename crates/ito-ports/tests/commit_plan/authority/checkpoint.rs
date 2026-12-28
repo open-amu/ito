@@ -3,9 +3,9 @@
 
 use super::{check, snapshot, writer};
 use ito_domain::{
-    Attempt, Binding, BindingId, CheckpointSerial, Desired, DomainError, ExecutionId, FileId,
-    FileManifest, Generation, InstanceEpoch, InstanceId, LayoutEntry, ManifestId, Selection,
-    SelectionStatus, SharingSample, SharingStats, Task, TaskId,
+    Attempt, Binding, BindingId, CheckpointSerial, Completion, Desired, DomainError, ExecutionId,
+    FileId, FileManifest, Generation, InstanceEpoch, InstanceId, LayoutEntry, ManifestId,
+    RetirementCompletion, Selection, SelectionStatus, SharingSample, SharingStats, Task, TaskId,
 };
 use ito_ports::{
     checkpoint::{Capture, Checkpoint, DriverFormat, MAX_PIECES, MeterBaseline},
@@ -42,11 +42,16 @@ fn observation(binding: Binding, pieces: usize) -> (Capture, SharingStats) {
 }
 
 fn sealed(binding: Binding, serial: u64) -> Checkpoint {
-    let (capture, stats) = observation(binding, 1);
+    seal_choice(binding, serial, choice(1), &[true])
+}
+
+fn seal_choice(binding: Binding, serial: u64, choice: Selection, verified: &[bool]) -> Checkpoint {
+    let (mut capture, stats) = observation(binding, verified.len());
+    capture.verified.copy_from_slice(verified);
     Checkpoint::new(
         CheckpointSerial::new(serial).expect("serial"),
         binding,
-        choice(1),
+        choice,
         capture,
         MeterBaseline::Open(stats),
     )
@@ -63,6 +68,65 @@ fn selected() -> Result<(Task, Binding), DomainError> {
     let confirmed =
         CommitPlan::selection_confirmed(&pending, binding, &proof)?.expect("first confirmation");
     Ok((confirmed.next().clone(), binding))
+}
+
+#[test]
+fn every_wanted_piece_including_the_shared_boundary_counts() -> Result<(), DomainError> {
+    let binding = writer(&snapshot(5));
+    let id = ManifestId::new(7).expect("manifest");
+    let first = FileId::new(8).expect("file");
+    let other = FileId::new(9).expect("other");
+    let manifest = FileManifest::new(
+        id,
+        8,
+        &[
+            LayoutEntry::Payload {
+                file_id: first,
+                bytes: 9,
+            },
+            LayoutEntry::Payload {
+                file_id: other,
+                bytes: 15,
+            },
+        ],
+    )?;
+    let choice = Selection::new(&manifest, id, &[first])?;
+    for (verified, expected) in [
+        ([true, false, true], Completion::Incomplete),
+        ([true, true, false], Completion::WantedOnly),
+        ([true; 3], Completion::AllVerified),
+    ] {
+        let seal = seal_choice(binding, 1, choice.clone(), &verified);
+        assert_eq!(seal.completion()?, expected);
+    }
+    Ok(())
+}
+
+#[test]
+fn projection_hides_a_superseded_seal_until_the_request_is_declined() -> Result<(), DomainError> {
+    use core::num::NonZeroU64;
+    use ito_ports::watch::Projection;
+
+    let (task, binding) = selected()?;
+    let files = choice(1);
+    let save = CommitPlan::checkpoint(&task, sealed(binding, 1))?;
+    let saved = save.next();
+    let change = files.for_recheck(files.key())?;
+    let open = saved.select(saved.execution().task, saved.control_version(), &change)?;
+    let refused = open
+        .reject_selection(binding, change.key())?
+        .expect("reply");
+    let complete = Some(Completion::AllVerified);
+    for (task, expected) in [
+        (&task, None),
+        (saved, complete),
+        (&open, None),
+        (&refused, complete),
+    ] {
+        let projection = Projection::from_task(task, NonZeroU64::MIN);
+        assert_eq!(projection.completion, expected);
+    }
+    Ok(())
 }
 
 #[test]
@@ -213,6 +277,12 @@ fn only_restart_can_grant_a_new_writer_under_the_previous_claim() -> Result<(), 
     assert_eq!(plan.stop_targets().count(), 0);
     assert_eq!(plan.reconciliation_keys().count(), 0);
     let next = plan.next();
+    assert_eq!(next.completion(), Some(Completion::AllVerified));
+    let latest = CommitPlan::checkpoint(current, seal_choice(binding, 2, choice(1), &[false]))?;
+    assert_eq!(latest.next().completion(), Some(Completion::Incomplete));
+    let fallback = CommitPlan::restart(latest.next(), &checkpoint, fresh)?;
+    check(&fallback, &[WriteAuthority::Restart], None);
+    assert_eq!(fallback.next().recorded_completion(), None);
     assert_eq!(next.execution(), fresh.execution);
     assert_eq!(next.desired(), Desired::Paused);
     assert_eq!(next.control_version(), current.control_version());
@@ -260,13 +330,14 @@ fn only_the_sharing_entry_can_seal_a_policy_or_request_an_upload_setting() -> Re
         CommitPlan::authorize_sharing(history, &task, drained, policy.clone()),
         Err(DomainError::NotReady)
     );
-    let config = CommitPlan::configure_sharing(&task, sealed(binding, 1), policy.clone())?;
+    let incomplete = |serial| seal_choice(binding, serial, choice(1), &[false]);
+    let config = CommitPlan::configure_sharing(&task, incomplete(1), policy.clone())?;
     let grant =
         CommitPlan::authorize_sharing(history, config.next(), sealed(binding, 2), policy.clone())?;
     let revoke = CommitPlan::authorize_sharing(
         history,
         grant.next(),
-        sealed(binding, 3),
+        incomplete(3),
         SharingPolicy::Disabled,
     )?;
     for (original, plan, setting) in [
@@ -285,6 +356,7 @@ fn only_the_sharing_entry_can_seal_a_policy_or_request_an_upload_setting() -> Re
             panic!("sharing write")
         };
         assert_eq!(plan.next().checkpoint_serial(), Some(snapshot.serial()));
+        assert_eq!(plan.next().completion(), Some(snapshot.completion()?));
         match directive {
             SharingDirective::Configure(saved) => {
                 assert_eq!(saved, &policy);
@@ -314,7 +386,7 @@ fn retirement_moves_the_claim_without_granting_a_delivery_or_a_release() -> Resu
     next.id = ExecutionId::new(12).expect("fresh");
     next.generation = Generation::new(2).expect("next");
     next.session.epoch = InstanceEpoch::new(6).expect("new");
-    let plan = CommitPlan::retire(&task, next)?;
+    let plan = CommitPlan::retire(&task, next, RetirementCompletion::Preserve)?;
     check(&plan, &[WriteAuthority::Retirement], None);
     assert_eq!(plan.write(), &Write::Retire(next));
     assert_eq!(plan.stop_targets().count(), 0);
@@ -324,5 +396,20 @@ fn retirement_moves_the_claim_without_granting_a_delivery_or_a_release() -> Resu
     assert_eq!(plan.next().execution(), next);
     assert_eq!(plan.next().creation(), ito_domain::Creation::Ready);
     assert!(plan.next().needs_full_recheck());
+    assert_eq!(plan.next().recorded_completion(), None);
+    let saved = CommitPlan::checkpoint(&task, sealed(binding, 1))?;
+    for (decision, expected) in [
+        (
+            RetirementCompletion::Preserve,
+            Some(Completion::AllVerified),
+        ),
+        (RetirementCompletion::Discard, None),
+    ] {
+        let plan = CommitPlan::retire(saved.next(), next, decision)?;
+        check(&plan, &[WriteAuthority::Retirement], None);
+        assert_eq!(plan.write(), &Write::Retire(next));
+        assert_eq!(plan.next().completion(), expected);
+        assert!(plan.next().needs_full_recheck());
+    }
     Ok(())
 }

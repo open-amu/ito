@@ -2,7 +2,9 @@
 
 use core::num::NonZeroU64;
 
-use ito_domain::{ControlVersion, Creation, Desired, Revision, SelectionStatus, Task, TaskId};
+use ito_domain::{
+    Completion, ControlVersion, Creation, Desired, Revision, SelectionStatus, Task, TaskId,
+};
 
 /// Delivery visible to a client. A frozen projection can still have a binding.
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
@@ -58,6 +60,9 @@ pub struct Projection {
     /// Effective content and its confirmation as of this revision.
     /// A missing selection grants no payload access.
     pub selection: Option<SelectionStatus>,
+    /// Last sealed result covering this selection. None means unknown.
+    /// This historical fact cannot grant a read or replace a recheck.
+    pub completion: Option<Completion>,
     /// Only on the revision that declined this version. An older choice
     /// may remain effective, including after backup verification.
     pub selection_rejection: Option<(
@@ -84,6 +89,7 @@ impl Projection {
             creation: task.creation().into(),
             latest_selection: task.latest_selection(),
             selection: task.selection(),
+            completion: task.completion(),
             selection_rejection: None,
             frozen: task.is_frozen(),
             paused: task.writers().all_paused(),

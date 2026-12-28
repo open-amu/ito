@@ -148,9 +148,9 @@ impl ProfileClient {
         }))
     }
 
-    /// Return the most recent verified completion observation in this run.
+    /// Return the last sealed result for this selection, if known.
     /// An observation cannot authorize a read. Open a reader separately.
     pub fn completion(&self, task_id: TaskId) -> Result<Option<Completion>, ProfileError> {
-        Ok(self.shared.parking.get(&self.task(task_id)?).1)
+        Ok(self.task(task_id)?.completion())
     }
 }

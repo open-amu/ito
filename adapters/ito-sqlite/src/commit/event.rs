@@ -76,8 +76,8 @@ pub(super) fn append(db: &Connection, plan: &CommitPlan, seq: i64) -> Result<()>
     let inserted = db.execute(
         "INSERT INTO events(seq,task_id,revision,control_version,kind,desired,creation,frozen,
                             paused,released,manifest_id,selection_version,selection_status,
-                            latest_selection_version,rejected_version)
-         VALUES (?1,?2,?3,?4,?5,?6,?7,?8,?9,?10,?11,?12,?13,?14,?15)",
+                            latest_selection_version,rejected_version,completion)
+         VALUES (?1,?2,?3,?4,?5,?6,?7,?8,?9,?10,?11,?12,?13,?14,?15,?16)",
         params![
             seq,
             projection.task.get(),
@@ -96,6 +96,9 @@ pub(super) fn append(db: &Connection, plan: &CommitPlan, seq: i64) -> Result<()>
                 .latest_selection
                 .map(|key| key.selection_version.get()),
             rejected,
+            projection
+                .completion
+                .map(crate::projection::completion::encode),
         ],
     )?;
     if inserted != 1 {

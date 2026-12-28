@@ -103,9 +103,9 @@ fn startup(reopen: bool) {
     let mut host = ManagedProfile::open(options).expect("no leaked process registration");
     let app = client(&host);
     eventually(|| {
-        app.completion(task)
-            .expect("sample")
-            .is_some_and(|c| c.wanted_complete())
+        let verified = app.task(task).expect("rechecked");
+        verified.checkpoint_serial().is_some()
+            && verified.completion().is_some_and(|c| c.wanted_complete())
     });
     let verified = app.task(task).expect("rechecked");
     assert_ne!(verified.execution(), held.execution());

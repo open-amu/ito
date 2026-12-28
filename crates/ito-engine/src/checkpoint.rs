@@ -57,6 +57,8 @@ pub fn plan_checkpoint(
     let binding = baseline.stats().last_sample().binding;
     task.check_checkpoint(binding, choice.key())?;
     if let Some(saved) = previous
+        // The first seal of an upgraded task supplies the missing result.
+        && task.completion().is_some()
         && Some(saved.serial()) == task.checkpoint_serial()
         && saved.binding() == binding
         && saved.matches(&choice, &capture)
@@ -88,8 +90,12 @@ pub(crate) fn next_snapshot(
 
 /// Plan one retirement without granting a writer. The retirement store
 /// rechecks the original claim, exit or closure and the drained file group.
-pub fn plan_retire(task: &Task, next: Execution) -> Result<CommitPlan, PlanError> {
-    Ok(CommitPlan::retire(task, next)?)
+pub fn plan_retire(
+    task: &Task,
+    next: Execution,
+    completion: ito_domain::RetirementCompletion,
+) -> Result<CommitPlan, PlanError> {
+    Ok(CommitPlan::retire(task, next, completion)?)
 }
 
 /// Retry only in the session covered by the proof of non-execution.

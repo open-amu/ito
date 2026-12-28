@@ -12,6 +12,10 @@
 An authorized view of tasks, its resumable cursor, bounded delivery to slow clients, and
 pruning of old events.
 
+Both events and snapshots carry the [recorded completion](../decisions/recorded-completion.md).
+A [disconnected client](../../tests/contracts/selection/checkpoint/completion.rs) can replay each
+revision or rebuild the latest result after pruning.
+
 ## Must not break
 
 - A snapshot and its cursor come from one transaction, so no event between them is lost.
