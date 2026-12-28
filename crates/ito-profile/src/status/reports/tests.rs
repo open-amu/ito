@@ -49,21 +49,21 @@ fn only_a_confirmed_pause_can_yield_and_a_new_command_cancels_the_request() {
         .expect("pause observed");
     reports.set(&paused, None, None);
     assert!(reports.can_yield(task_id, now));
-    assert!(reports.can_yield_current(&paused, None, now));
-    assert!(!reports.can_yield_current(&requested, None, now));
+    assert!(reports.can_yield_current(&paused, None, None, now));
+    assert!(!reports.can_yield_current(&requested, None, None, now));
     let resumed = paused
         .resume(task_id, paused.control_version())
         .expect("resume");
-    assert!(!reports.can_yield_current(&resumed, complete, now));
+    assert!(!reports.can_yield_current(&resumed, None, complete, now));
     let removed = paused
         .remove(task_id, paused.control_version())
         .expect("remove")
         .0;
-    assert!(!reports.can_yield_current(&removed, None, now));
+    assert!(!reports.can_yield_current(&removed, None, None, now));
     reports.set(&paused, None, complete);
     assert!(reports.request_reader(&paused, now));
     assert!(!reports.can_yield(task_id, now));
-    assert!(!reports.can_yield_current(&paused, complete, now));
+    assert!(!reports.can_yield_current(&paused, None, complete, now));
 }
 
 fn scanning(execution_number: u64) -> (Task, ito_domain::Binding, ito_domain::Selection) {
@@ -126,8 +126,8 @@ fn a_pause_during_recheck_cannot_yield_until_the_new_writer_has_sealed() {
         .expect("verified");
     reports.set(&verified, None, None);
     assert!(reports.can_yield(next.task, now));
-    assert!(!reports.can_yield_current(&requested, None, now));
-    assert!(reports.can_yield_current(&verified, None, now));
+    assert!(!reports.can_yield_current(&requested, None, None, now));
+    assert!(reports.can_yield_current(&verified, None, None, now));
 }
 
 #[test]
@@ -143,17 +143,59 @@ fn a_failed_scan_can_yield_but_cannot_evict_the_next_active_recheck() {
     let failed = Some(TaskBlocker::MetainfoUnconfirmed);
     reports.set(&scanned, failed, None);
     assert!(reports.can_yield(task_id, now));
-    assert!(reports.can_yield_current(&scanned, None, now));
+    assert!(reports.can_yield_current(&scanned, failed, None, now));
     let (later, _, _) = scanning(3);
     assert_eq!(later.control_version(), scanned.control_version());
-    assert!(!reports.can_yield_current(&later, None, now));
+    assert!(!reports.can_yield_current(&later, failed, None, now));
     let paused = scanned
         .pause(task_id, scanned.control_version())
         .expect("pause");
-    assert!(!reports.can_yield_current(&paused, None, now));
+    assert!(!reports.can_yield_current(&paused, failed, None, now));
     reports.set(&paused, failed, None);
-    assert!(reports.can_yield_current(&paused, None, now));
+    assert!(reports.can_yield_current(&paused, failed, None, now));
     reports.set(&paused, None, None);
+    assert!(!reports.can_yield(task_id, now));
+}
+
+#[test]
+fn a_blocked_running_choice_can_yield_only_until_the_files_return_or_the_intent_changes() {
+    use ito_domain::CheckpointSerial;
+    let reports = Reports::default();
+    let (scanned, writer, selection) = scanning(2);
+    let task_id = scanned.execution().task;
+    let now = Instant::now();
+    let running = scanned
+        .checkpoint(
+            writer,
+            selection.key(),
+            CheckpointSerial::new(1).expect("first"),
+        )
+        .expect("verified")
+        .observed_pause(writer, false)
+        .expect("resume");
+    let files = Some(TaskBlocker::Files);
+    for reason in [None, Some(TaskBlocker::Retry), Some(TaskBlocker::Backend)] {
+        reports.set(&running, reason, Some(Completion::Incomplete));
+        assert!(!reports.can_yield(task_id, now));
+    }
+    reports.set(&running, files, None);
+    assert!(reports.can_yield(task_id, now));
+    assert!(reports.can_yield_current(&running, files, None, now));
+    assert!(!reports.can_yield_current(&running, None, None, now));
+    let paused = running
+        .pause(task_id, running.control_version())
+        .expect("pause");
+    assert!(!reports.can_yield_current(&paused, files, None, now));
+    let requested = paused
+        .select(
+            task_id,
+            paused.control_version(),
+            &selection.for_recheck(selection.key()).expect("next"),
+        )
+        .expect("pending");
+    reports.set(&requested, files, None);
+    assert!(!reports.can_yield(task_id, now));
+    reports.set(&running, None, Some(Completion::Incomplete));
     assert!(!reports.can_yield(task_id, now));
 }
 

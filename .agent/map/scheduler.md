@@ -28,7 +28,10 @@ every entry. It has no threads and never waits for capacity.
 - Only a shortage of session slots can displace idle sessions after selection completion
   or confirmed pause. A [refused choice](../../tests/contracts/libtorrent/profile/capacity.rs)
   can yield with no effective or outstanding selection. Keep its successor parked until a
-  change of intent or reopen. A [terminal negative scan](../../tests/faults/profile/legacy/recheck/capacity.rs)
+  change of intent or reopen. An [unfinished writer held on missing files](../../tests/contracts/libtorrent/profile/capacity/folders.rs)
+  can also yield. If its choice was confirmed, retry the inherited group only with space
+  available. Drop the temporary pin before normal dispatch checks the entire grant.
+  A [terminal negative scan](../../tests/faults/profile/legacy/recheck/capacity.rs)
   can yield while paused. Its successor waits for changed intent or reopen. An advancing scan
   keeps its session. Recheck reader demand, intent and verification before retirement.
   [Claimed requests](../../crates/ito-profile/src/coordinator/slots/signal.rs) count until join,

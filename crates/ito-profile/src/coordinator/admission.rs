@@ -9,6 +9,7 @@ use ito_domain::{Creation, Desired};
 use ito_ports::{
     control::ControlStore,
     delivery::DeliverySnapshot,
+    files::{FileStore, WriteLease},
     recovery::{RecoveryStore, RecoverySurvey},
     sources::{MetainfoStatus, MetainfoStore},
 };
@@ -67,6 +68,24 @@ pub(super) fn assign(
             }
             if task.selection().is_none() {
                 return Ok(Some(TaskBlocker::Selection));
+            }
+            if reason == Some(TaskBlocker::Files) && task.inherited_selection() {
+                // A parked file group cannot displace another session.
+                if slots.full() {
+                    return Ok(None);
+                }
+                let root = shared.root()?;
+                let base = shared.store.manifest(history, task_id)?;
+                // Drop the probe here. Dispatch takes a fresh lease and
+                // still needs an independent grant for the new execution.
+                if let Err(cause) = WriteLease::acquire(&*root, base) {
+                    let error = ProfileError::from(cause);
+                    if Shared::terminal(&error) {
+                        return Err(error);
+                    }
+                    slots.defer(shared, task, TaskBlocker::Files);
+                    return Ok(None);
+                }
             }
             if completion.is_some_and(|sample| sample.wanted_complete())
                 && !shared.reports.reader_pending(task, Instant::now())

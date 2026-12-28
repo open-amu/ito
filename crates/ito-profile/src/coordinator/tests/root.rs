@@ -75,3 +75,63 @@ fn close_waits_for_the_original_output_root_and_retries_on_the_same_writer() {
         Ok(ShutdownState::Clean)
     );
 }
+
+#[test]
+fn a_returning_folder_allows_a_parked_writer_to_recheck_without_a_new_command() {
+    let (_sessions, temp, mut host, app) = profile();
+    let first = add(&app, 2);
+    let task_id = first.task;
+    eventually(|| app.completion(task_id).expect("sample").is_some());
+    for _ in 1..8 {
+        let row = add(&app, 2);
+        eventually(|| app.completion(row.task).expect("incomplete").is_some());
+    }
+    let store = &*app.shared.store;
+    let base = store.manifest(store.history(), task_id).expect("claim");
+    let group = temp.path().join("output").join(base.name());
+    let moved = temp.path().join("elsewhere");
+    fs::rename(&group, &moved).expect("move task folder");
+    // Force an audit and let the writer settle the resume before pressure.
+    let key = || app.request().expect("key");
+    let paused = app
+        .pause(key(), task_id, first.control_version)
+        .expect("pause");
+    eventually(|| app.blocker(task_id) == Ok(Some(TaskBlocker::Files)));
+    let resumed = app
+        .resume(key(), task_id, paused.control_version)
+        .expect("resume");
+    eventually(|| {
+        let active = app.task(task_id).expect("running");
+        !active.writers().all_paused() && app.blocker(task_id) == Ok(Some(TaskBlocker::Files))
+    });
+    let ninth = add(&app, 2);
+    eventually(|| app.completion(ninth.task).expect("ninth sample").is_some());
+    let held = app.task(task_id).expect("retired");
+    assert_eq!(held.creation(), Creation::Ready);
+    assert_eq!(held.desired(), Desired::Run);
+    assert!(held.inherited_selection() && held.needs_full_recheck());
+    assert_eq!(held.control_version(), resumed.control_version);
+    assert_eq!(app.blocker(task_id), Ok(Some(TaskBlocker::Files)));
+    fs::rename(&moved, &group).expect("return task folder");
+    app.remove(key(), ninth.task, ninth.control_version)
+        .expect("free slot");
+    eventually(|| {
+        let live = app.task(task_id).expect("rechecked");
+        !live.rechecking()
+            && live.checkpoint_serial().is_some()
+            && app.completion(task_id).expect("sample").is_some()
+    });
+    let current = app.task(task_id).expect("recovered");
+    assert_eq!(current.control_version(), held.control_version());
+    assert_eq!(current.execution(), held.execution());
+    assert_eq!(current.confirmed_selection(), held.latest_selection());
+    assert!(
+        base == store
+            .manifest(store.history(), task_id)
+            .expect("same claim")
+    );
+    assert_eq!(
+        host.close(Duration::from_secs(10)),
+        Ok(ShutdownState::Clean)
+    );
+}

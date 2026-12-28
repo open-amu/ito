@@ -52,11 +52,11 @@ impl Observation {
                 && task.confirmed_selection().is_some()
                 && task.writers().all_paused();
         }
-        let refused = task.selection().is_none()
-            && task.latest_selection().is_some()
-            && blocker == Some(TaskBlocker::Files);
+        // A refused choice or a writer held on a failed file audit cannot
+        // transfer. Retirement still needs the original writer's proof.
+        let blocked = task.latest_selection().is_some() && blocker == Some(TaskBlocker::Files);
         match task.desired() {
-            Desired::Run => refused || completion.is_some_and(Completion::wanted_complete),
+            Desired::Run => blocked || completion.is_some_and(Completion::wanted_complete),
             Desired::Paused => task.writers().all_paused(),
             Desired::Removed => false,
         }
@@ -143,11 +143,11 @@ impl Reports {
             .is_some_and(|row| row.idle_execution.is_some() && !row.reader_pending(now))
     }
 
-    // A capacity request may outlive the command or physical observation
-    // that made this session eligible. Recheck both on the owning thread.
+    // An audit can succeed after the coordinator requests a slot.
     pub(crate) fn can_yield_current(
         &self,
         task: &Task,
+        blocker: Option<TaskBlocker>,
         completion: Option<Completion>,
         now: Instant,
     ) -> bool {
@@ -159,7 +159,7 @@ impl Reports {
                 row.control_version == task.control_version()
                     && row.idle_execution == Some(task.execution().id)
                     && !row.reader_pending(now)
-                    && Observation::idle(task, row.blocker, completion)
+                    && Observation::idle(task, blocker, completion)
             })
     }
 

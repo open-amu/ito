@@ -25,7 +25,8 @@ and scheduler to every runtime entry. No runtime entry depends on this crate.
    schedules [one action](../../crates/ito-profile/src/session/actions.rs). On a conflict
    [reload or inspect](../../crates/ito-profile/src/session/turn.rs) on the same driver.
    A definite file refusal leaves the session available for another choice or removal.
-   Under [slot pressure](scheduler.md) a writer with no effective or pending choice can yield.
+   Under [slot pressure](scheduler.md) a stalled writer can yield if work has settled.
+   Keep the session through a transient root outage. A close deadline cannot replace it.
    An outstanding grant bars live [retirement](checkpoint-and-restart.md#retire-one-writer).
    A paused successor can [change its choice repeatedly](selection.md) until dispatch.
    A [network review](../../crates/ito-profile/src/session/network.rs) requires fresh host
@@ -45,4 +46,5 @@ and scheduler to every runtime entry. No runtime entry depends on this crate.
   [legacy layout](../../tests/faults/profile/legacy/rejected.rs)
 - [Shutdown during admission](../../tests/faults/profile/legacy/close.rs) checks proof refusal, a ninth binding and a ninth unanswered create.
 - [Read failures](../../crates/ito-profile/src/coordinator/slots/tests/reading.rs) exercise task isolation and shutdown certification.
-- [Capacity and leases](../../crates/ito-profile/src/coordinator/tests.rs)
+- [Capacity and leases](../../crates/ito-profile/src/coordinator/tests.rs),
+  [output root return](../../crates/ito-profile/src/coordinator/tests/root.rs)

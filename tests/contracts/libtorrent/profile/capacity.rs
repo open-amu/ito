@@ -1,4 +1,8 @@
-//! A refusal can hold the files while other tasks use the native slots.
+//! A failed file audit can hold the files while other tasks use the native slots.
+
+#[cfg(unix)]
+#[path = "capacity/folders.rs"]
+mod folders;
 
 use super::*;
 use ito_contracts::Database;

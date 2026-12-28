@@ -79,7 +79,7 @@ impl<'a> SessionWorker<'a> {
             }
             let work = self.work(&task, binding, pending)?;
             if binding.is_some()
-                && (closing || self.yield_slot(&task))
+                && (closing || (!work.contains(&DriveAction::Control) && self.yield_slot(&task)))
                 && self.can_retire(&task, &work, pending)
                 && let Ok(_guard) = shared.exclusive(self.task_id)
             {
@@ -140,12 +140,11 @@ impl<'a> SessionWorker<'a> {
     }
 
     fn yield_slot(&self, task: &Task) -> bool {
+        let reports = &self.shared.reports;
         self.signal.requested()
             && self.shared.playback.idle(self.task_id)
-            && self
-                .shared
-                .reports
-                .can_yield_current(task, self.completion, Instant::now())
+            && reports.can_yield_current(task, self.blocker, self.completion, Instant::now())
+            && self.root.identity().is_ok()
     }
 
     fn can_retire(&self, task: &Task, work: &[DriveAction], pending: bool) -> bool {
