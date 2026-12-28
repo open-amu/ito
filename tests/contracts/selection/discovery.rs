@@ -185,6 +185,45 @@ fn only_fresh_global_candidates_arrive_once_and_the_station_interval_is_respecte
 }
 
 #[test]
+fn withdrawal_after_a_reply_discards_the_batch_without_an_early_announcement() {
+    struct CancelAfterReply(std::cell::Cell<usize>);
+    impl TrackerClient for CancelAfterReply {
+        fn is_cancelled(&self) -> bool {
+            self.0.get() != 0
+        }
+
+        fn announce(
+            &self,
+            _: TrackerSources<'_>,
+            _: u16,
+            _: &Announce,
+            current: &dyn Fn() -> bool,
+        ) -> Result<TrackerReply, TrackerError> {
+            assert!(current());
+            self.0.set(self.0.get() + 1);
+            Ok(reply())
+        }
+    }
+
+    let t = Trial::new();
+    let policy = setup(&t, SourcePrivacy::Public);
+    let worker = t.host.network().with_drivers(&t.driver);
+    let client = CancelAfterReply(Default::default());
+    assert_eq!(
+        worker.announce(&policy, target(&t), &client, &Clock(1), false),
+        Err(WorkerError::Tracker(TrackerError::Cancelled))
+    );
+    let fresh = ClientFn(|_: &Announce, _: &dyn Fn() -> bool| panic!("early retry"));
+    assert_eq!(
+        worker.announce(&policy, target(&t), &fresh, &Clock(2), false),
+        Ok(AnnounceProgress::Deferred(Duration::from_secs(7199)))
+    );
+    assert_eq!(client.0.get(), 1);
+    assert_eq!(t.driver.peers.get(), 0);
+    assert_eq!(t.host.scheduler.usage(), Ok(Default::default()));
+}
+
+#[test]
 fn revocation_during_io_can_take_the_binding_turn_and_discards_even_a_successful_reply() {
     let t = Trial::new();
     let policy = setup(&t, SourcePrivacy::Public);

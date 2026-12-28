@@ -69,8 +69,10 @@ fn closing_or_retiring_withdraws_the_next_wait_and_discards_late_replies() {
         };
         let send =
             |grant: bool| client.announce(TrackerSources::Initial(&batch), 1, &request, &|| grant);
+        assert!(!client.is_cancelled());
         assert_eq!(send(false).err(), Some(TrackerError::Cancelled));
         assert_eq!(send(true).err(), Some(TrackerError::Cancelled));
+        assert!(client.is_cancelled());
         assert_eq!(send(true).err(), Some(TrackerError::Cancelled));
     }
 }

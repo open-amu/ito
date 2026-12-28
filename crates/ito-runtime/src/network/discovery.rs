@@ -2,6 +2,7 @@
 //! Authorization is checked on both sides of each external wait.
 
 mod grant;
+mod offer;
 
 use super::{Network, NetworkSnapshot};
 use crate::{WorkerError, routing::resolve, scheduler::Due};
@@ -134,17 +135,23 @@ impl<S: NetworkSessionStore + MetadataStore, R: DriverResolver<Driver: TrackerDr
             .retain(|peer| request.families.allows(*peer) && AddressScope::public_peer(*peer));
         reply.peers.sort_unstable();
         reply.peers.dedup();
-        grant.with_driver(self, driver, &mut permit, || {
-            if !reply.peers.is_empty() {
-                driver.connect_peers(
-                    &grant.action,
-                    grant.selection,
-                    target.protocol,
-                    &reply.peers,
-                )?;
-            }
-            Ok(())
-        })?;
+        if reply.peers.is_empty() {
+            grant.with_driver(self, driver, &mut permit, || Ok(()))?;
+        } else {
+            offer::offer(
+                clock,
+                || client.is_cancelled(),
+                |connect| grant.with_driver(self, driver, &mut permit, connect),
+                || {
+                    driver.connect_peers(
+                        &grant.action,
+                        grant.selection,
+                        target.protocol,
+                        &reply.peers,
+                    )
+                },
+            )?;
+        }
         Ok(AnnounceProgress::Sent {
             event: request.event,
             offered: reply.peers.len(),

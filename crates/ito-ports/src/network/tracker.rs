@@ -155,6 +155,12 @@ pub enum TrackerSources<'a> {
 
 /// Trusted host transport. No plaintext endpoint crosses this port.
 pub trait TrackerClient {
+    /// Non-blocking withdrawal signal for a returned batch that is still
+    /// waiting for a driver turn. This cannot authorize a delivery.
+    fn is_cancelled(&self) -> bool {
+        false
+    }
+
     /// Authenticate the whole batch before using its one-based ordinal.
     /// Consult current before I/O and between bounded waits. Close sockets
     /// before returning and never follow redirects or fall back to direct I/O.
