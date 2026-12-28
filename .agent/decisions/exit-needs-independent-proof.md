@@ -28,6 +28,15 @@ Preserve coverage for an unsent successor across clean handoff only when every r
 and the [final transaction](../../adapters/ito-sqlite/src/shutdown/proofs.rs) excludes unsettled creates
 and active bindings. A retained binding certified by shutdown invalidates coverage.
 
+**Closing during native startup.** A slot can be full or a worker can
+fail before dispatch. Close can begin after the session thread exits
+and before the coordinator joins it. Preserve the [returned reservation](../map/profile.md)
+in that thread's result only after the process registration retires.
+Checking the close flag inside the thread would miss this ordering.
+Treating every native failure as a returned reservation could hide a
+failed join after dispatch. Still require the usual checks on prior
+executions and the final transaction.
+
 **Edits before registration.** An earlier admission scan can still
 start a [session](../map/profile.md) after removal or a change of choice.
 Check again before choosing an epoch. Return the slot on release or

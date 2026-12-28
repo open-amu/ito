@@ -29,8 +29,10 @@ and scheduler to every runtime entry. No runtime entry depends on this crate.
    A worker [already closing](../../crates/ito-profile/src/coordinator/slots/tests/close.rs)
    still owns its drain and can wait for the original root to return.
    Admission and registration both [check the current intent](../../crates/ito-profile/src/shared/admission.rs).
-   If [native startup](native-bridge.md#must-not-break) fails, retire
-   the registration before deferring admission. No creation was granted.
+   A [startup failure](native-bridge.md#must-not-break) or a [full native table](../../crates/ito-profile/src/coordinator/slots/tests/registration.rs)
+   can return an unused registration. Preserve this result through join.
+   Defer admission during normal operation. During close, [check the stored task](../../crates/ito-profile/src/coordinator/finish.rs)
+   before proceeding to certification. A later driver error cannot use this path.
    A [reservation](../../crates/ito-profile/src/session/reserved.rs)
    can settle an old execution under independent evidence without creating a new writer.
    If a [late edit](../../crates/ito-profile/src/coordinator/slots/tests/registration.rs)
