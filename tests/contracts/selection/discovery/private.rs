@@ -164,3 +164,29 @@ fn a_short_outage_does_not_authorize_a_private_switch_but_repeat_timeouts_do() {
     assert_eq!(t.driver.failed_site.take(), Some(site(&t, 1).slot));
     assert_eq!(t.driver.peers.get(), 1);
 }
+
+#[test]
+fn an_older_route_timeout_cannot_confirm_a_failure_on_the_new_grant() {
+    let t = Trial::new();
+    let caps = [OutboundTcp, HttpsTracker].into();
+    let policy = setup_with(&t, SourcePrivacy::Private, caps);
+    let worker = t.host.network().with_drivers(&t.driver);
+    let silent = Site(|_| Err(TrackerError::ConnectTimeout));
+    let timeout =
+        |policy, second| worker.announce(policy, site(&t, 1), &silent, &Clock(second), false);
+    let first = Err(WorkerError::Tracker(TrackerError::RouteUnavailable));
+    assert_eq!(timeout(&policy, 0), first);
+    let changed = configure_route(
+        &t,
+        SourcePrivacy::Private,
+        caps,
+        NetworkLimits::new(5, 65536, 8192).expect("updated limit"),
+    );
+    assert_eq!(timeout(&changed, 60), first);
+    assert_eq!(t.driver.failed_site.take(), None);
+    assert_eq!(
+        timeout(&changed, 120),
+        Err(WorkerError::Tracker(TrackerError::ConnectTimeout))
+    );
+    assert_eq!(t.driver.failed_site.take(), Some(site(&t, 1).slot));
+}

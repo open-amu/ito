@@ -22,7 +22,17 @@ use std::{
 const LIMIT: Duration = Duration::from_secs(8);
 
 pub(super) fn open(hop: SocketAddrV4, deadline: &Deadline<'_>) -> Result<TcpStream> {
-    let stream = socket::nonblocking().map_err(failure)?;
+    dial(socket::nonblocking(), hop, deadline)
+}
+
+fn dial(
+    stream: io::Result<TcpStream>,
+    hop: SocketAddrV4,
+    deadline: &Deadline<'_>,
+) -> Result<TcpStream> {
+    // Setup and poll errors come from this host. Only connect or SO_ERROR
+    // can report a refusal from the selected address.
+    let stream = stream.map_err(|_| TrackerError::RouteUnavailable)?;
     let remaining = deadline.remaining()?;
     let start = Instant::now();
     match rustix::net::connect(&stream, &hop) {
@@ -44,10 +54,15 @@ pub(super) fn open(hop: SocketAddrV4, deadline: &Deadline<'_>) -> Result<TcpStre
     }
     // A refused connection can also wake a writable poll. The caller
     // verifies the connected address before writing any protocol bytes.
-    if let Some(error) = stream.take_error().map_err(failure)? {
+    if let Some(error) = stream
+        .take_error()
+        .map_err(|_| TrackerError::RouteUnavailable)?
+    {
         return Err(tcp_error(error));
     }
-    stream.set_nonblocking(false).map_err(failure)?;
+    stream
+        .set_nonblocking(false)
+        .map_err(|_| TrackerError::RouteUnavailable)?;
     Ok(stream)
 }
 
@@ -76,7 +91,7 @@ fn wait(
             Ok(true) => return Ok(()),
             Ok(false) => {}
             Err(error) if error.kind() == io::ErrorKind::Interrupted => {}
-            Err(error) => return Err(tcp_error(error)),
+            Err(_) => return Err(TrackerError::RouteUnavailable),
         }
     }
 }

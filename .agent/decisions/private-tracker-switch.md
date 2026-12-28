@@ -12,7 +12,8 @@ keeps every check and never follows a redirect. A local refusal, busy worker, lo
 cancellation or stale grant cannot establish site failure.
 
 **Ambiguous failures.** A missing trust verifier, unavailable DNS cache, failed proxy
-setup or known local network outage leaves the site pinned. An isolated timeout may
+setup or known local network outage leaves the site pinned. This includes socket
+creation and readiness polling. A connection refusal from the remote site is distinct. An isolated timeout may
 also be local. Retry on the same slot after backoff. A second consecutive timeout for
 the same writer, slot and network sequence permits a switch. A successful announce or
 a different failure clears that observation. A prolonged silent outage can still look

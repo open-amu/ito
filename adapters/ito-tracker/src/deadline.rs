@@ -29,12 +29,16 @@ impl<'a> Deadline<'a> {
     }
 
     pub(super) fn finish<T>(&self, reply: Result<T>) -> Result<T> {
-        // A short caller deadline may also be the TCP timeout. Preserve
-        // the failing phase in that case, but let withdrawal win either way.
+        // Preserve local failures and the TCP phase even as the deadline
+        // expires. Withdrawal still discards every result.
         match (self.remaining(), reply) {
             (
                 Err(TrackerError::Timeout),
-                Err(error @ (TrackerError::ConnectTimeout | TrackerError::RouteUnavailable)),
+                Err(
+                    error @ (TrackerError::ConnectTimeout
+                    | TrackerError::RouteUnavailable
+                    | TrackerError::TrustUnavailable),
+                ),
             ) => Err(error),
             (Err(error), _) => Err(error),
             (Ok(_), reply) => reply,

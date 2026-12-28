@@ -119,6 +119,20 @@ fn setup_with(t: &Trial, privacy: SourcePrivacy, caps: NetworkCapabilities) -> N
         t.input(selected),
         Ok,
     );
+    configure_route(
+        t,
+        privacy,
+        caps,
+        NetworkLimits::new(4, 65536, 8192).expect("limits"),
+    )
+}
+
+fn configure_route(
+    t: &Trial,
+    privacy: SourcePrivacy,
+    caps: NetworkCapabilities,
+    limits: NetworkLimits,
+) -> NetworkSnapshot {
     let worker = t.host.network().with_drivers(&t.driver);
     let all = NetworkCapabilities::ALL;
     let context = NetworkContext {
@@ -130,8 +144,7 @@ fn setup_with(t: &Trial, privacy: SourcePrivacy, caps: NetworkCapabilities) -> N
         privacy,
         output_authorized: true,
     };
-    let settings = NetworkSettings::new(caps, NetworkLimits::new(4, 65536, 8192).expect("limits"))
-        .expect("settings");
+    let settings = NetworkSettings::new(caps, limits).expect("settings");
     let policy = worker
         .configure(
             &worker.policy().expect("policy"),

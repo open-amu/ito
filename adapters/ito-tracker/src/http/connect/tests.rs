@@ -145,3 +145,32 @@ fn a_cancelled_grant_does_not_connect_and_an_authorized_socket_is_returned_in_bl
     #[cfg(target_vendor = "apple")]
     assert!(rustix::net::sockopt::socket_nosigpipe(&stream).expect("no sigpipe"));
 }
+
+#[test]
+fn local_socket_creation_or_poll_failure_cannot_implicate_a_private_site() {
+    let current = Deadline::new(LIMIT, &|| true).expect("current");
+    let hop = SocketAddrV4::new(Ipv4Addr::LOCALHOST, 1234);
+    let unavailable = io::Error::other("no local descriptors");
+    assert_eq!(
+        dial(Err(unavailable), hop, &current).err(),
+        Some(TrackerError::RouteUnavailable)
+    );
+    assert_eq!(
+        wait(
+            &current,
+            LIMIT,
+            || Duration::ZERO,
+            |_| Err(io::ErrorKind::OutOfMemory.into())
+        ),
+        Err(TrackerError::RouteUnavailable)
+    );
+}
+
+#[test]
+fn a_late_trust_setup_failure_survives_the_deadline_but_not_withdrawal() {
+    let expired = Deadline::new(Duration::ZERO, &|| true).expect("expired");
+    let revoked = Deadline::new(Duration::ZERO, &|| false).expect("revoked");
+    let local = Err::<(), _>(TrackerError::TrustUnavailable);
+    assert_eq!(expired.finish(local), local);
+    assert_eq!(revoked.finish(local), Err(TrackerError::Cancelled));
+}

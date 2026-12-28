@@ -37,7 +37,9 @@ pub(super) fn announce(
         None => error,
     };
     let socket = connect::open(hop, deadline).map_err(first_hop)?;
-    let actual = socket.peer_addr().map_err(failure).map_err(first_hop)?;
+    let actual = socket
+        .peer_addr()
+        .map_err(|_| TrackerError::RouteUnavailable)?;
     let mut wire = Channel { socket, deadline };
     match request.proxy {
         None => verify_peer(address, actual)?,
