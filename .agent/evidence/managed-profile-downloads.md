@@ -113,3 +113,38 @@ The eight supported MSVC packages passed cross-target Clippy with
 warnings denied. This check did not link Windows SQLite or run Windows
 binaries. No physical disk removal, process kill during these probes,
 network share or public tracker was involved.
+
+## Reservation before dispatch
+
+2026-12-28. Compare `09691aa` with `025f8b3` for T05, T10 and T11.
+On macOS arm64 limit the child to 256 descriptors. Constrain only
+[reservation](../../native/ito-lt-sys/tests/admission.rs), then load
+and inspect. Run six children per build, budget and API. Both local
+and tracker workers refused at two free descriptors and worked at
+four and 16. At three, all 12 old workers failed inspection and all
+12 new ones refused reservation. All eight slots remained reusable.
+
+With three free descriptors, [eight starts](../../crates/ito-profile/src/coordinator/tests/root/descriptors.rs)
+left an unanswered creation after 45 seconds on the old bridge.
+Ten runs on the new bridge confirmed every choice on the first
+attempt, released all tasks and reopened in the same process.
+Starting with 24 free descriptors and holding seven reservations
+also reproduced the failure. The new bridge refused the eighth
+before dispatch and all eight later completed.
+
+At `da85aa2` a close between registration return and join failed
+in four cases with two or three descriptors free, with and without
+removal. At `025f8b3` all four closed and reopened, also with process
+proof support disabled in a copy. A [full native table](../../crates/ito-profile/src/coordinator/slots/tests/registration.rs)
+also allowed shutdown. An unanswered grant without exit proof still
+prevented certification.
+
+After a [selection grant](../../crates/ito-profile/src/playback/tests/transfer/selection.rs)
+an empty replacement root now produced Files during inspection.
+Returning the original confirmed the pending choice on the paused
+writer with the same receipt and claim.
+
+At `025f8b3` the default gate passed 1,370 Rust tests. Both macOS
+arm64 native modes passed 567 each and Linux arm64 Btrfs passed 597
+under ASan. Each passed 18 CTest cases. Isolated Linux WAN passed
+24 unshaped contracts and 12 HTTPS cases without external traffic.
