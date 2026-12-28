@@ -226,6 +226,7 @@ try {
     }
     metainfo_requires_bounded_disjoint_storage();
     validate_inputs();
+    a_lost_startup_batch_cannot_certify_an_empty_worker();
     controlled_peers_cannot_expand_the_network();
     a_busy_udp_port_cannot_change_the_approved_tcp_listener();
     saturated_receive_returns_the_block_to_the_surviving_peer();

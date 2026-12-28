@@ -7,6 +7,7 @@
 #include "reads.hpp"
 #include "source.hpp"
 #include <libtorrent/torrent_status.hpp>
+#include <stdexcept>
 #include <utility>
 
 namespace ito::native::torrent {
@@ -75,6 +76,16 @@ public:
     bool incomplete() const { return loss_epoch_ != reconciled_; }
     void verified() { reconciled_ = loss_epoch_; }
     bool diagnostics_pending() const { return stats_ != 0; }
+
+    void verify_startup(lt::session& backend, Source const& source, ManagedDisk const& disk)
+    {
+        // Both transport modes have fenced the worker. Even with no
+        // listeners, interface enumeration can already have failed.
+        // Reject missing evidence while the slot is still unpublished.
+        Notices seen;
+        if (pop(backend, source, disk, seen) == Batch::failed || seen.loss)
+            throw std::runtime_error("unverified worker startup");
+    }
 
     uint32_t post(lt::session& backend)
     {

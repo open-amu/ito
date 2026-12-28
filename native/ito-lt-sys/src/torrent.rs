@@ -63,6 +63,8 @@ pub struct TorrentSlot(Option<Torrent>);
 impl TorrentSlot {
     /// Reserve a worker with alert threshold 1..=1024. On [NativeError::Busy]
     /// wait for an existing owner to retire before registering another.
+    /// A startup failure returns [NativeError::Failed] before authorization
+    /// and releases the slot. Retry reservation once resources are available.
     pub fn reserve(queue_limit: usize) -> Result<Self, NativeError> {
         Ok(Self(Some(Torrent::reserve(queue_limit)?)))
     }

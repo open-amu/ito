@@ -123,3 +123,83 @@ fn a_granted_start_without_descriptors_recovers_its_selection_and_releases() {
         },
     );
 }
+
+#[test]
+fn eight_starts_near_the_descriptor_limit_keep_their_choices_and_release() {
+    isolated(
+        "eight_starts_near_the_descriptor_limit_keep_their_choices_and_release",
+        || {
+            use crate::{ManagedProfile, ProfileOptions};
+
+            let (_sessions, temp, mut host, app) = profile();
+            let key = || app.request().expect("request");
+            let (info, sources) = Metainfo::extract(TORRENT).expect("torrent");
+            let file = FileId::new(1).expect("empty file");
+            // Queue the choices while paused so no worker can open its
+            // native session before all eight tasks are ready to start.
+            let mut starts = Vec::new();
+            for _ in 0..8 {
+                let created = app.create(key(), &info, &sources).expect("create");
+                let task = created.task;
+                let paused = app
+                    .pause(key(), task, created.control_version)
+                    .expect("pause");
+                let row = app
+                    .select(key(), task, paused.control_version, &[file])
+                    .expect("selection");
+                starts.push((key(), row, app.task(task).expect("queued")));
+            }
+            // On macOS three descriptors can let the session open but leave
+            // none for interface enumeration. Other systems can refuse it
+            // earlier. Wait for every task without assuming which layer did.
+            let mut held = exhaust();
+            held.truncate(held.len().checked_sub(3).expect("descriptor budget"));
+            for (request, row, _) in &mut starts {
+                *row = app
+                    .resume(*request, row.task, row.control_version)
+                    .expect("start");
+            }
+            eventually(|| {
+                starts
+                    .iter()
+                    .all(|(_, row, _)| app.blocker(row.task).expect("startup").is_some())
+            });
+            drop(held);
+            let timeout = Duration::from_secs(45);
+            let resumed = std::time::Instant::now();
+            for (_, row, _) in &starts {
+                while !app
+                    .completion(row.task)
+                    .expect("sample")
+                    .is_some_and(|c| c.wanted_complete())
+                {
+                    assert!(
+                        resumed.elapsed() < timeout,
+                        "start stalled at {:?}",
+                        app.task(row.task).expect("stalled").creation()
+                    );
+                    std::thread::yield_now();
+                }
+            }
+            for (request, row, queued) in starts {
+                let after = app.task(row.task).expect("recovered");
+                assert_eq!(after.control_version(), row.control_version);
+                assert_eq!(after.desired(), Desired::Run);
+                assert!(
+                    matches!(after.creation(), Creation::Bound(attempt, _) if attempt.get() == 1)
+                );
+                assert_eq!(after.execution(), queued.execution());
+                assert_eq!(after.confirmed_selection(), queued.latest_selection());
+                assert_eq!(app.receipt(request), Ok(Some(row)));
+                app.remove(key(), row.task, row.control_version)
+                    .expect("remove");
+                eventually(|| app.task(row.task).expect("released").is_released());
+            }
+            assert_eq!(host.close(timeout), Ok(ShutdownState::Clean));
+            let options =
+                ProfileOptions::new(temp.path().join("db/tasks.db"), temp.path().join("output"));
+            let mut reopened = ManagedProfile::open(options).expect("reopen in the same process");
+            assert_eq!(reopened.close(timeout), Ok(ShutdownState::Clean));
+        },
+    );
+}

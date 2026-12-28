@@ -52,6 +52,7 @@ public:
         network_.activate(*backend_);
         if (network_.tracked_transfer()) transport_.register_identity(*backend_);
         if (!network_.loopback()) Transport::initialize(*backend_);
+        observations_.verify_startup(*backend_, source_, disk_);
     }
     ~Owner() { disk_.cancel(); }
 
