@@ -114,7 +114,9 @@ impl Staged {
             return Err(StoreFailure::Unauthorized);
         }
         let read = read_pinned(writer, |writer| self.load(piece, writer, boundary));
-        if matches!(read, Ok(Poll::Pending)) {
+        // After reset this turn only reads. Contention can wait under
+        // the same fence without repeating a copy or native submission.
+        if matches!(read, Ok(Poll::Pending) | Err(StoreFailure::Busy)) {
             return Ok(Poll::Pending);
         }
         self.pieces[(index / BITS) as usize] &= !(1 << (index % BITS));

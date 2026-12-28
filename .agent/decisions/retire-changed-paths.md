@@ -20,12 +20,14 @@ unused pins. Before a native reset or priority change, the [exchange](../map/sel
 can refuse without losing the old group. A second fallible installation
 audit after acceptance could leave the grant permanently unresolved.
 Failures after the picker changes still cannot prove non-application.
-A short read and a missing root can both report unavailability. Keep a
-retained piece pending only when an independent audit also cannot reach
+A short read and a missing root can both report unavailability. In that
+case keep the piece pending only when an independent audit also cannot reach
 the group. If the audit already succeeds, allow one fresh read to cover
 a return during the audit. An unlimited retry could hide a truncated file.
 Before reset a failed copy leaves the previous picker usable. After
 reset the picker is empty and the installed group belongs to the writer.
+For a busy read after reset, keep the candidate fenced and back off.
+The read has no write or native submission to repeat.
 Skip a consumed candidate on a denied or short read and verify the rest.
 Failing the entire action here would also poison a later stop even after
 the writer joined. Keep sync, write and native errors separate.

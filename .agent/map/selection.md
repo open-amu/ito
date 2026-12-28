@@ -35,10 +35,12 @@ the confirmation by a full priority readback from the live writer.
   wait for its own flush. A [refusal](../../drivers/ito-libtorrent/src/backend/transfer/selection/refusal.rs)
   requires an unchanged picker and closure of the unused group. Transfer stays
   fenced until readback. A [stop](control.md) may supersede that action.
-- During a paused change, a failed [read of a retained piece](../../drivers/ito-libtorrent/src/disk/reselection/staged.rs)
-  can wait only if the pin audit also reports unavailability. Keep the
+- During a paused change, an [unavailable read](../../drivers/ito-libtorrent/src/disk/reselection/staged.rs)
+  waits if the pin audit also reports unavailability. Keep the
   [read position](../../drivers/ito-libtorrent/src/backend/transfer/selection/verification.rs)
   on either side of reset. Never repeat a failed boundary write or a native submission.
+- A [busy read after reset](../../drivers/ito-libtorrent/src/disk/tests/reselection/failures.rs)
+  keeps the same candidate fenced until a later owner turn.
 - Before reset, a failed copy can still preserve the old picker. After reset,
   an [unreadable candidate](../../tests/contracts/libtorrent/reselection/unreadable.rs)
   loses only that piece. Continue verifying later pieces and require the

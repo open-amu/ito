@@ -32,6 +32,28 @@ fn a_missing_root_during_recheck_preserves_the_candidate_until_it_can_be_read() 
 }
 
 #[test]
+fn a_busy_read_after_reset_keeps_the_candidate_fenced_for_the_next_turn() {
+    let (mut disk, next) = example();
+    disk.begin_reselection(&next).expect("fenced");
+    assert!(disk.stage_verified(0, &next).expect("saved"));
+    disk.reinstall(&next, Pins::for_selection(&next))
+        .expect("swap");
+    let writes = disk.writer.writes.len();
+    disk.writer.busy_stamp = Some(File::Boundary);
+    for _ in 0..2 {
+        assert_eq!(disk.try_read_staged(0), Ok(std::task::Poll::Pending));
+        assert_eq!(disk.next_staged(), Some(0));
+        assert_eq!(disk.write(0, b"unsafe"), Err(StoreFailure::Unauthorized));
+    }
+    disk.writer.busy_stamp = None;
+    assert_eq!(disk.read_staged(0).expect("original bytes"), b"abcdef");
+    assert_eq!(disk.next_staged(), None);
+    assert_eq!(disk.writer.writes.len(), writes);
+    assert_eq!(disk.read_staged(0), Err(StoreFailure::Unauthorized));
+    disk.close().expect("close");
+}
+
+#[test]
 fn a_root_returning_between_read_and_audit_can_supply_the_same_piece_once() {
     let (mut disk, next) = example();
     disk.begin_reselection(&next).expect("fenced");
