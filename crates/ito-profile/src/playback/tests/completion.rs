@@ -3,6 +3,7 @@
 
 #[cfg(unix)]
 mod readback;
+mod subscription;
 
 use super::*;
 use crate::{

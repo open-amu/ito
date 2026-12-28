@@ -10,8 +10,8 @@ mod limits;
 mod partitions;
 #[path = "watch/retention.rs"]
 mod retention;
-#[path = "watch/sample.rs"]
-mod sample;
+#[path = "watch/status.rs"]
+mod status;
 #[path = "watch/wake.rs"]
 mod wake;
 

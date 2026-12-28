@@ -43,7 +43,7 @@
 [后台程序](background-and-remote/local-service.md)也使用这一层。在 [Kotlin SDK](kotlin-sdk.md) 和正式发布之前，还要按顺序完成以下两项。
 
 - [x] **断开后恢复下载。** 暂停、切换网络或修改上限后，公开种子已知的候选地址留在内存里，最多 128 个。拿到新的联网授权后，逐个重新检查再直接连接，不必等跟踪器的最短公告间隔。私有种子仍然丢弃。开启、关闭或更换代理时也要清空，否则对端可能把前后两个出口联系起来。任何地址都不存盘。理由见[跟踪器公告的决定](../../.agent/decisions/tracker-renewal.md)。验证时把最短公告间隔设为 1,800 秒，跟踪器保持不答复，分别在暂停后继续、切换网络和仅调低上限后完成下载。
-- [ ] **宿主读取任务状态。** “已完成”要存盘，重启后仍然知道。另外把控制状态和显示给宿主的原因分开。步骤见[任务状态](task-status.md)。
+- [x] **宿主读取任务状态。** 重启后仍可看到上次存盘的完成结果，订阅同时提供实时进度和速度。步骤见[任务状态](task-status.md)。
 
 ## 完成标准
 
@@ -67,7 +67,7 @@
 
 ## 当前状态
 
-十一项实现均已落地，入口是 [ito-profile](../../crates/ito-profile/src/lib.rs)。[示例](../../crates/ito-profile/examples/managed_profile.rs)随原生检查运行，验证范围见[验收记录](../../.agent/evidence/capabilities.md#managed-profile)。
+各项功能均已实现，入口是 [ito-profile](../../crates/ito-profile/src/lib.rs)。[示例](../../crates/ito-profile/examples/managed_profile.rs)随原生检查运行，验证范围见[验收记录](../../.agent/evidence/capabilities.md#managed-profile)。
 
 [受管宿主](../../tests/faults/profile.rs)覆盖创建、选集、检查点和暂停后改选和控制等十一种强行结束场景。[手动推进的宿主](../../tests/faults/profile/steps.rs)还在六个提交边界停住，包括选集已确认、首个检查点尚未写入时。两组都在强行结束进程后连续打开两次，核对回执、选集、文件占用和用户意图。
 

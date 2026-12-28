@@ -36,7 +36,11 @@ See [naming.md](../naming.md) for the rules. "Not" lists what must not be confus
 | 播放请求 | `request_reader` | A brief request to schedule a completed task again for playback | Does not grant a reader or skip verification |
 | 任务范围、分片快照 | `TaskRange`, `Watch::partition` | Read and resume half-open task ID ranges separately | Each range has its own cursor |
 | 订阅、快照、视图、游标 | `Watch`, `Snapshot`, `View`, `Cursor` | The view a caller may see and where to resume | |
-| 扫描水位、裁剪下界、采样 | `scanned`, `retained_after`, `Sample` | Scan progress, oldest resumable point, droppable progress | |
+| 扫描水位、裁剪下界 | `scanned`, `retained_after` | Scan progress and oldest resumable point | |
+| 订阅批次、持久变化、状态更新 | `Batch`, `Changes`, `StatusUpdate` | The profile lends one ordered durable batch and returns up to 64 disposable observations | Only durable changes advance a cursor |
+| 最新任务状态 | `Recent`, `Latest`, `Delivery` | Bounded per-profile observations, coalesced by task, rate limited separately for each subscription | No registration, wakeup or database write on publication |
+| 拉取、最近的持久批次 | `poll_batch`, `latest_batch` | Poll and then borrow the latest authorized result after checking transient visibility | No duplicate delivery after timeout |
+| 状态筛选、状态筛选键 | `visible_statuses`, `StatusKey`, `STATUS_ROWS` | At most 64 transient observations checked together against the current grant, subscription range, task, execution and control version | Neither a read grant nor a durable acknowledgment |
 | 关停驱动、已停写声明、关停凭证 | `ShutdownDriver`, `StoppedWriter`, `ShutdownProof` | After the driver confirms closure, the host takes the drain lease itself and checks the last checkpoint | Not a substitute for a removal's stop obligation |
 | 准入检查 | `AdmissionGuard`, `seal_after` | Checks command admission and send grants around the shutdown preflight | A queued reservation is not a right to run |
 | 句柄刷盘 | `sync_pins` | A native flush fence on the original descriptors. Force fresh path checks before further payload I/O | Cannot authorize checkpoints, possession or a clean close |

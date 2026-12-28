@@ -1,6 +1,9 @@
 //! Admission and live observations share a single handoff. A newer
 //! command invalidates the old one except when a worker was lost.
 
+mod damage;
+use crate::status::Recent;
+use damage::DamageWindow;
 #[cfg(test)]
 mod tests;
 use super::{ProfileError, Task, TaskId};
@@ -57,32 +60,11 @@ impl Report {
     }
 }
 
-// The two preceding retirements suffice to detect a third in a rolling
-// minute. Elapsed time alone never unblocks a suspended task.
-#[derive(Clone, Copy, Default, Eq, PartialEq)]
-struct DamageWindow([Option<Instant>; 2]);
-
-impl DamageWindow {
-    fn record(&mut self, now: Instant) -> Report {
-        let [first, last] = self.0;
-        self.0 = [last, Some(now)];
-        if first.is_some_and(|at| now.saturating_duration_since(at) < Duration::from_secs(60)) {
-            Report::Waiting(Parked::Damaged)
-        } else {
-            let repeated =
-                last.is_some_and(|at| now.saturating_duration_since(at) < Duration::from_secs(60));
-            Report::Waiting(Parked::Recheck {
-                since: now,
-                delay: Duration::from_secs(if repeated { 2 } else { 1 }),
-            })
-        }
-    }
-}
-
 enum Entry {
     LostWorker,
     Intent {
         control_version: ControlVersion,
+        revision: ito_domain::Revision,
         report: Report,
         damage: DamageWindow,
     },
@@ -91,21 +73,25 @@ enum Entry {
 /// Keep one row per observed task until release. A worker panic
 /// strands its registration through every command until process exit.
 #[derive(Default)]
-pub(crate) struct Parking(Mutex<BTreeMap<u64, Entry>>);
+pub(crate) struct Parking(Mutex<BTreeMap<u64, Entry>>, Mutex<Recent>);
 
 impl Parking {
+    // Only publishers hold the admission lock first. Subscribers copy
+    // bounded observations before checking the grant with the store.
+    pub(crate) fn recent(&self) -> std::sync::MutexGuard<'_, Recent> {
+        self.1.lock().unwrap_or_else(PoisonError::into_inner)
+    }
+
     pub(super) fn lost_worker(&self, task_id: TaskId) {
-        self.0
-            .lock()
-            .unwrap_or_else(PoisonError::into_inner)
-            .insert(task_id.get(), Entry::LostWorker);
+        let mut entries = self.0.lock().unwrap_or_else(PoisonError::into_inner);
+        entries.insert(task_id.get(), Entry::LostWorker);
+        self.recent().forget(task_id);
     }
 
     pub(crate) fn forget(&self, task: TaskId) {
-        self.0
-            .lock()
-            .unwrap_or_else(PoisonError::into_inner)
-            .remove(&task.get());
+        let mut entries = self.0.lock().unwrap_or_else(PoisonError::into_inner);
+        entries.remove(&task.get());
+        self.recent().forget(task);
     }
 
     pub(crate) fn set(&self, task: &Task, report: Report) {
@@ -123,19 +109,20 @@ impl Parking {
         let mut entries = self.0.lock().unwrap_or_else(PoisonError::into_inner);
         let key = task.execution().task.get();
         let control_version = task.control_version();
-        let (prior, mut damage) = match entries.get(&key) {
+        let (prior, same_revision, mut damage) = match entries.get(&key) {
             Some(Entry::LostWorker) => return,
             Some(Entry::Intent {
                 control_version: previous,
+                revision,
                 report,
                 damage,
             }) if *previous == control_version => {
                 if matches!(report, Report::Waiting(Parked::Damaged)) {
                     return;
                 }
-                (Some(report), *damage)
+                (Some(report), *revision == task.revision(), *damage)
             }
-            Some(Entry::Intent { .. }) | None => (None, DamageWindow::default()),
+            Some(Entry::Intent { .. }) | None => (None, false, DamageWindow::default()),
         };
         let report = next(&mut damage);
         if task.inherited_selection()
@@ -143,6 +130,13 @@ impl Parking {
             && report == Report::Waiting(Parked::Retry)
         {
             return;
+        }
+        // A coordinator scan alone must not refill the status buffer.
+        if same_revision && prior == Some(&report) {
+            return;
+        }
+        if report != Report::Idle || prior.is_some() {
+            self.recent().publish(task, report.clone(), Instant::now());
         }
         // Yielding a repaired, completed session must not reset the window.
         if report == Report::Idle && damage == DamageWindow::default() {
@@ -153,6 +147,7 @@ impl Parking {
             key,
             Entry::Intent {
                 control_version,
+                revision: task.revision(),
                 report,
                 damage,
             },

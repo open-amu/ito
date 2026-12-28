@@ -49,10 +49,10 @@ pub use playback::{PlaybackReader, ReadStatus};
 pub use profile::ManagedProfile;
 use shared::Shared;
 pub use status::{
-    Activity, Discovery, DiscoveryIssue, TaskAction, TaskBlocker, TaskStatus, TaskView, Traffic,
-    WaitReason,
+    Activity, Discovery, DiscoveryIssue, StatusUpdate, TaskAction, TaskBlocker, TaskStatus,
+    TaskView, Traffic, WaitReason,
 };
-pub use subscription::{Batch, Cursor, Filter, Subscription, View};
+pub use subscription::{Batch, Changes, Cursor, Filter, Subscription, View};
 
 const SESSIONS: std::num::NonZeroU8 = std::num::NonZeroU8::new(8).expect("eight sessions");
 

@@ -101,12 +101,7 @@ fn interrupt(change: Change) {
     });
     let cursor = app.snapshot(Filter::Task(task)).expect("task").cursor();
     let mut changes = app.subscribe(cursor, NonZeroU16::MIN).expect("watch");
-    assert!(
-        changes
-            .next_batch(Duration::from_millis(500))
-            .expect("no early retirement")
-            .is_none()
-    );
+    assert!(!durable_change(&mut changes, Duration::from_millis(500)));
     assert_eq!(app.task(task).expect("held"), original);
     assert!(claim == manifest());
     assert_eq!(
@@ -158,10 +153,7 @@ fn interrupt(change: Change) {
     }
     .expect("return originals");
     assert!(
-        (0..10).any(|_| changes
-            .next_batch(Duration::from_secs(1))
-            .expect("handoff")
-            .is_some()),
+        durable_change(&mut changes, timeout),
         "no handoff after the original pins returned"
     );
     changes.close();
@@ -236,9 +228,7 @@ fn reselect(
     assert_eq!(accepted.revision.get(), held.revision().get() + 1);
     assert!(
         (0..10).any(|_| {
-            changes
-                .next_batch(Duration::from_secs(1))
-                .expect("progress");
+            durable_change(&mut changes, Duration::from_secs(1));
             app.task(task).expect("successor").execution() != held.execution()
         }),
         "no handoff for the unsent choice of surviving files"

@@ -43,13 +43,14 @@ macOS 桌面应用应在启动时检查本进程的文件描述符软上限（`R
 
 ## 观察和播放
 
-调用 `client.task_view(task)?` 得到 `TaskView`。原来分开的 `task`、`blocker` 和 `completion` 已由这个接口取代。
+查看单个任务时，调用 `client.task_view(task)?` 得到 `TaskView`。持续观察任务列表时，先用 `client.snapshot(Filter::All)?` 取得视图，再从视图的游标开始[订阅](../design/subscriptions.md#正常的用法)。
 
 - `record` 和快照中的任务记录相同。`record.completion` 描述最近一次封存检查点时当前选集的结果。尚无记录时为 `None`。有记录时区分未完成、选集完成和全部分片已验证。文件后来可能发生变化。
 - `status.activity` 表示当前活动。`Waiting` 会自动重试，`Blocked(reason)` 可以通过 `reason.action()` 取得建议操作。暂停后，先确认 `record.control_version` 与回执一致，且意图是 `Paused`。活动从 `Stopping` 变成 `Idle` 后，暂停才生效。
 - `status.discovery` 单独反映发现对端的情况。跟踪器失败时，已连接的对端仍然可以传输。`Waiting` 给出[最短公告间隔](../design/sources-and-credentials.md#最短公告间隔)的剩余时间。
 - `status.verified` 按分片统计已验证的字节和选集所需的字节。跨文件的分片只计一次，包含边界和填充，所以总量可能与文件大小之和不同。`Checking` 的进度计入已检查的缺失分片。
 - `status.traffic` 给出累计收发字节、两次采样之间的每秒速率和可用时的连接数。首次采样的速率为零，异常退出后的累计值可能偏低。没有当前会话的观测时，进度和流量为 `None`。
+- `next_batch(timeout)?` 返回批次时，先把 `durable` 中的持久变化应用到视图，保存后确认游标。再用 `statuses` 刷新任务编号和控制版本都匹配的状态。只有状态更新时不用确认。
 - `DiskFull` 的处理见[输出磁盘写满](../design/running-and-shutdown.md#输出磁盘写满)。缺少元信息的旧任务可用 `client.supply_metainfo(task, &info)` 补上，再等复检。
 - 重启后，已完成且不需要继续分享的任务保留文件占用，不启动会话，也不探测文件。外接盘上的文件若已移走，要到打开读者、重新核对时才能发现。首次打开会申请一个会话，可能返回 `Busy`。等优先级确认和重新核对完成后再试。申请保留 30 秒。
 - **播放**要等选集确认。用 `client.open_reader(task, file)` 打开读者，`read_at(offset, &mut buffer, timeout)` 从文件内指定位置读取。`ReadStatus::Ready` 表示已填满，超时或失败时缓冲区不变。读租约过期需重新打开，详见[播放](../design/playback.md)。

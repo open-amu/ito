@@ -10,7 +10,7 @@ use ito_domain::{Task, TaskId};
 use ito_ports::{
     acceptance::Scope,
     store::History,
-    watch::{Capacity, Projection, Pruned, Retention, Scan, SnapshotRows, WatchStore},
+    watch::{Capacity, Projection, Pruned, Retention, Scan, SnapshotRows, StatusKey, WatchStore},
 };
 
 enum AtWait<'a> {
@@ -97,8 +97,16 @@ impl WatchStore for WaitProbe<'_> {
         self.host.store.scan(scope, filter, after, limit)
     }
 
-    fn sample_visible(&self, scope: Scope, task: TaskId) -> Result<bool, StoreFailure> {
-        self.host.store.sample_visible(scope, task)
+    fn visible_statuses(
+        &self,
+        scope: Scope,
+        filter: Filter,
+        scanned: u64,
+        keys: &[StatusKey],
+    ) -> Result<Vec<StatusKey>, StoreFailure> {
+        self.host
+            .store
+            .visible_statuses(scope, filter, scanned, keys)
     }
 
     fn prune(&self, history: History, retention: Retention) -> Result<Pruned, StoreFailure> {

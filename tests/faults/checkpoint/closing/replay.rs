@@ -6,7 +6,7 @@ use ito_domain::Desired;
 use ito_ports::{
     acceptance::{EngineService, Scope},
     store::StoreFailure,
-    watch::Retention,
+    watch::{Retention, StatusKey},
 };
 use ito_runtime::{
     ServiceError::Storage,
@@ -79,12 +79,15 @@ pub(super) fn resume(
     let mut stream = watch
         .subscribe(scope, local.cursor(), NonZeroU16::MAX)
         .expect("resume");
-    assert!(
-        stream
-            .samples(scope, Duration::from_secs(1))
-            .expect("new queue")
-            .is_empty()
-    );
+    assert!(stream.latest_batch(scope).expect("authorized").is_none());
+    let old = &local.rows()[0];
+    let prior = StatusKey {
+        task: old.task,
+        execution: host.snapshot(scope, old.task).execution().id,
+        control_version: old.control_version,
+    };
+    assert_eq!(stream.visible_statuses(scope, &[prior]), Ok(Vec::new()));
+    assert_eq!(stream.last_applied(), local.cursor());
     let tail = stream
         .next_batch(scope, Duration::ZERO)
         .expect("scan")

@@ -7,7 +7,7 @@ use crate::{
     fixture::{eventually, profile},
 };
 use ito_ports::files::FileStore;
-use std::{fs, num::NonZeroU16};
+use std::{fs, num::NonZeroU16, time::Instant};
 
 mod interruption;
 mod recheck;
@@ -23,6 +23,26 @@ const METAINFO: &[u8] = b"d4:infod9:file treed1:ad0:d6:lengthi16384e11:pieces ro
     \xdb\x03\x47\x4b\x1b\x90\x65\x7f\x9f\xe7\x42\xb4\xee\xd7\x75\xe8\
     \xb9\x00\x01\x96\xbf\x26\x2d\x1b\xd8\x52\x1f\x8f\x7f\x3e\xdd\x3f\
     eee12:meta versioni2e4:name1:x12:piece lengthi16384ee12:piece layersdee";
+
+// Status updates can arrive throughout an outage. Only a durable
+// change can witness a handoff, and each poll may wait less than requested.
+fn durable_change(changes: &mut crate::Subscription<'_>, timeout: Duration) -> bool {
+    let deadline = Instant::now() + timeout;
+    loop {
+        let wait = deadline.saturating_duration_since(Instant::now());
+        if changes
+            .next_batch(wait)
+            .expect("watch handoff")
+            .and_then(|batch| batch.durable)
+            .is_some()
+        {
+            return true;
+        }
+        if wait.is_zero() {
+            return false;
+        }
+    }
+}
 
 #[test]
 fn a_failed_payload_write_allows_recheck_and_clean_close_after_the_root_returns() {
@@ -90,12 +110,7 @@ fn write_during_outage(close_early: bool) {
             Ok(ShutdownState::TimedOut)
         );
     } else {
-        assert!(
-            changes
-                .next_batch(Duration::from_secs(1))
-                .expect("no handover")
-                .is_none()
-        );
+        assert!(!durable_change(&mut changes, Duration::from_secs(1)));
         changes.close();
         assert_eq!(app.task(task).expect("held"), original);
     }

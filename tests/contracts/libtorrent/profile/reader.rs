@@ -38,8 +38,8 @@ fn a_snapshot_replays_a_later_creation_and_close_invalidates_the_stream() {
     let batch = stream
         .next_batch(Duration::ZERO)
         .expect("poll")
-        .expect("creation");
-    view.apply(batch).expect("apply");
+        .expect("delivery");
+    view.apply(batch.durable.expect("creation")).expect("apply");
     assert_eq!(view.rows()[0].task, accepted.task);
     assert_eq!(stream.last_applied(), cursor);
     stream.acknowledge(view.cursor()).expect("save");
@@ -119,12 +119,9 @@ fn two_readers_share_a_session_and_close_revokes_the_last_idle_lease() {
     let first = client
         .create(request(&client), &info, &sources)
         .expect("commit");
-    let cursor = client
-        .snapshot(Filter::Task(first.task))
-        .expect("view")
-        .cursor();
+    let mut view = client.snapshot(Filter::Task(first.task)).expect("view");
     let mut changes = client
-        .subscribe(cursor, NonZeroU16::MAX)
+        .subscribe(view.cursor(), NonZeroU16::MAX)
         .expect("subscribe");
     client
         .select(
@@ -144,9 +141,13 @@ fn two_readers_share_a_session_and_close_revokes_the_last_idle_lease() {
             started.elapsed() < Duration::from_secs(20),
             "waiting for confirmed selection"
         );
-        if let Some(batch) = changes.next_batch(Duration::from_secs(1)).expect("poll") {
-            let cursor = batch.cursor();
-            changes.acknowledge(cursor).expect("acknowledge");
+        if let Some(durable) = changes
+            .next_batch(Duration::from_secs(1))
+            .expect("poll")
+            .and_then(|batch| batch.durable)
+        {
+            view.apply(durable).expect("apply");
+            changes.acknowledge(view.cursor()).expect("acknowledge");
         }
     }
     let mut first_reader = client.open_reader(first.task, file(2)).expect("reader");

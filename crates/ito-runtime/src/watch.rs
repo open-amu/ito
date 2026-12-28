@@ -2,7 +2,6 @@
 //! neither a read transaction nor a slot in the command scheduler.
 
 mod replay;
-mod sample;
 mod snapshot;
 mod subscription;
 
@@ -17,7 +16,6 @@ use ito_ports::{
 
 use crate::ServiceError;
 pub use replay::{Batch, Cursor, View};
-pub use sample::Sample;
 pub use snapshot::Snapshot;
 pub use subscription::{Cancellation, Subscription};
 

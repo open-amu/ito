@@ -80,6 +80,14 @@ impl WorkerSlot {
 pub(crate) struct Readers(Mutex<BTreeMap<u64, PlaybackRegistration>>);
 
 impl Readers {
+    pub(crate) fn has_sessions(&self) -> bool {
+        !self
+            .0
+            .lock()
+            .unwrap_or_else(PoisonError::into_inner)
+            .is_empty()
+    }
+
     pub(crate) fn idle(&self, task: TaskId) -> bool {
         let sessions = self.0.lock().unwrap_or_else(PoisonError::into_inner);
         match sessions.get(&task.get()).map(|session| &session.worker) {

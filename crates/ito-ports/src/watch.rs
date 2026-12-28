@@ -1,5 +1,5 @@
 //! Authorized snapshots and resumable delivery use one durable sequence.
-//! Samples carry no cursor and cannot change the durable projection.
+//! Transient statuses carry no cursor and cannot change the durable projection.
 
 mod capacity;
 mod filter;
@@ -8,7 +8,7 @@ mod projection;
 use alloc::vec::Vec;
 use core::{num::NonZeroU16, time::Duration};
 
-use ito_domain::{Task, TaskId};
+use ito_domain::{ControlVersion, ExecutionId, Task, TaskId};
 
 use crate::{
     acceptance::Scope,
@@ -31,6 +31,21 @@ const _: () = assert!(SNAPSHOT_ROWS as usize * size_of::<Projection>() <= 1024 *
 
 /// One scan bounds rows examined, including invisible events.
 pub const SCAN_ROWS: u16 = 1024;
+
+/// Maximum number of transient observations checked in a single read.
+pub const STATUS_ROWS: usize = 64;
+
+/// An observation can describe only the current intent on its own writer.
+/// These identifiers alone grant no access and never go into the replay log.
+#[derive(Clone, Copy, Debug, Eq, PartialEq)]
+pub struct StatusKey {
+    /// Task within this profile.
+    pub task: TaskId,
+    /// Execution that supplied the observation.
+    pub execution: ExecutionId,
+    /// Accepted intent when the observation was made.
+    pub control_version: ControlVersion,
+}
 
 /// Fixed retention charge per event, including the task revision index.
 /// This bounds logical log size independently of SQLite page fragmentation.
@@ -115,8 +130,16 @@ pub trait WatchStore {
         limit: NonZeroU16,
     ) -> Result<Scan, StoreFailure>;
 
-    /// Verify current ownership before disclosing transient progress.
-    fn sample_visible(&self, scope: Scope, task: TaskId) -> Result<bool, StoreFailure>;
+    /// Check the grant, retained cursor and up to [`STATUS_ROWS`] keys in
+    /// one read. Return only active executions matching their task, current
+    /// intent, principal and filter. Coalesce by last matching position.
+    fn visible_statuses(
+        &self,
+        scope: Scope,
+        filter: Filter,
+        scanned: u64,
+        keys: &[StatusKey],
+    ) -> Result<Vec<StatusKey>, StoreFailure>;
 
     /// Observe the current generation before reading. No cleanup is needed.
     fn register(&self) -> Result<u64, StoreFailure>;

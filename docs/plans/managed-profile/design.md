@@ -32,12 +32,22 @@
 let mut profile = ManagedProfile::open(options)?;       // 弄清上次停在哪里，不开始传输
 profile.configure_network(settings, conditions)?;       // 本次运行确认之后才传输
 let client = profile.client(principal)?;                // 可以复制，可以交给别的线程
+let mut view = client.snapshot(Filter::All)?;
+let mut subscription = client.subscribe(view.cursor(), NonZeroU16::MAX)?;
 let receipt = client.create(request, &metainfo, &sources)?;  // 返回时已经存盘
 client.select(next_request, receipt.task, receipt.control_version, &files)?;     // 派发之前也可以
 // 等选集确认、复检通过后再打开读者
 let mut reader = client.open_reader(receipt.task, file)?;
 let status = reader.read_at(offset, &mut buffer, timeout)?;
-let batch = subscription.next_batch(timeout)?;          // 由应用拉取，没有回调
+if let Some(batch) = subscription.next_batch(timeout)? {
+    let statuses = batch.statuses;
+    if let Some(durable) = batch.durable {
+        view.apply(durable)?;
+        save(&view)?;                                  // 视图和游标一起保存
+        subscription.acknowledge(view.cursor())?;
+    }
+    display(&view, statuses);                          // 只显示任务和控制版本匹配的状态
+}
 let state = profile.close(timeout)?;                    // 没有完成时可以再次调用
 ```
 

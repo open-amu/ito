@@ -2,6 +2,7 @@
 //! Only ordered acknowledgments release outstanding batches.
 
 mod polling;
+mod status;
 
 use std::{
     collections::VecDeque,
@@ -10,7 +11,6 @@ use std::{
         Arc,
         atomic::{AtomicBool, Ordering},
     },
-    time::Duration,
 };
 
 use ito_ports::{
@@ -19,18 +19,18 @@ use ito_ports::{
     watch::{Projection, SCAN_ROWS, Slot, WatchStore},
 };
 
-use super::{Batch, Cursor, Sample, closed, sample::Samples};
+use super::{Batch, Cursor, closed};
 use crate::ServiceError;
 
 const MAX_BATCHES: usize = 4;
-// Reserve space for a scan in flight and 64 KiB of headers and samples.
+// Reserve space for a scan in flight and 64 KiB of headers and transient statuses.
 const _: () = assert!(
     (MAX_BATCHES + 1) * SCAN_ROWS as usize * size_of::<Projection>() + 65536 <= 1024 * 1024
 );
 
 /// One caller owns this stream. It can hold four unacknowledged batches
-/// and 64 coalesced samples within its 1 MiB reservation. On overload,
-/// cancellation, revocation or expiration it disconnects. Resume with
+/// within its 1 MiB reservation. On overload, cancellation, revocation or
+/// expiration it disconnects. Resume with
 /// [`Self::last_applied`] if the original grant and cursor are still valid.
 /// Explicitly close the handle or drop it to return all resources.
 pub struct Subscription<'a, S> {
@@ -44,8 +44,9 @@ pub struct Subscription<'a, S> {
 
 struct Pending<'a> {
     batches: VecDeque<Batch>,
-    samples: Samples,
-    // Release capacity only after dropping batches and samples.
+    // A timeout must not reissue an older unacknowledged batch.
+    delivered: bool,
+    // Release capacity only after dropping all queued changes.
     _slot: Slot<'a>,
 }
 
@@ -76,7 +77,7 @@ impl<'a, S: WatchStore> Subscription<'a, S> {
             open: Some(Pending {
                 _slot: slot,
                 batches: VecDeque::with_capacity(MAX_BATCHES),
-                samples: Samples::default(),
+                delivered: false,
             }),
         }
     }
@@ -110,11 +111,15 @@ impl<'a, S: WatchStore> Subscription<'a, S> {
         self.applied
     }
 
-    fn authorize(&self, scope: Scope) -> Result<(), ServiceError> {
+    fn check_scope(&self, scope: Scope) -> Result<(), ServiceError> {
         if self.open.is_none() || self.is_cancelled() {
             return Err(closed());
         }
-        self.applied.authorize(scope)?;
+        Ok(self.applied.authorize(scope)?)
+    }
+
+    fn authorize(&self, scope: Scope) -> Result<(), ServiceError> {
+        self.check_scope(scope)?;
         self.store.validate_cursor(scope, self.applied.scanned())?;
         Ok(())
     }
@@ -142,31 +147,6 @@ impl<'a, S: WatchStore> Subscription<'a, S> {
         pending.batches.pop_front();
         self.applied = cursor;
         Ok(())
-    }
-
-    /// Offer a transient host observation. Invisible tasks are discarded.
-    /// Coalesce per task and evict oldest samples before durable changes.
-    pub fn offer(&mut self, scope: Scope, sample: Sample) -> Result<(), ServiceError> {
-        self.validate(scope)?;
-        if !self.applied.filter().includes(sample.task) {
-            return Ok(());
-        }
-        match self.store.sample_visible(scope, sample.task) {
-            Ok(true) => self.open.as_mut().ok_or_else(closed)?.samples.offer(sample),
-            Ok(false) => {}
-            Err(error) => {
-                self.close();
-                return Err(error.into());
-            }
-        }
-        Ok(())
-    }
-
-    /// Transfer at most 64 current samples every 250 ms of host monotonic
-    /// time. Neither this response nor its loss advances the replay cursor.
-    pub fn samples(&mut self, scope: Scope, now: Duration) -> Result<Vec<Sample>, ServiceError> {
-        self.validate(scope)?;
-        Ok(self.open.as_mut().ok_or_else(closed)?.samples.take(now))
     }
 
     /// Release all queued changes and the subscription slot immediately.

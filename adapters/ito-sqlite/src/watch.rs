@@ -4,6 +4,7 @@ mod event;
 mod read;
 mod retention;
 mod signal;
+mod status;
 
 use std::{num::NonZeroU16, time::Duration};
 
@@ -13,7 +14,7 @@ use ito_ports::{
     store::{History, StoreFailure},
     watch::{
         Capacity, Filter, PAGE_ROWS, Projection, Pruned, Retention, SNAPSHOT_ROWS, Scan,
-        SnapshotRows, TaskRange, WatchStore,
+        SnapshotRows, StatusKey, TaskRange, WatchStore,
     },
 };
 use rusqlite::Connection;
@@ -113,10 +114,17 @@ impl WatchStore for SqliteStore {
         .map_err(Into::into)
     }
 
-    fn sample_visible(&self, scope: Scope, task: TaskId) -> Result<bool, StoreFailure> {
+    fn visible_statuses(
+        &self,
+        scope: Scope,
+        filter: Filter,
+        scanned: u64,
+        keys: &[StatusKey],
+    ) -> Result<Vec<StatusKey>, StoreFailure> {
         self.read(|db| {
             authority::check(db, scope)?;
-            authority::owns(db, scope, task)
+            read::validate(db, scanned)?;
+            status::visible_statuses(db, scope, filter, keys)
         })
         .map_err(Into::into)
     }

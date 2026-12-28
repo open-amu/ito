@@ -1,10 +1,60 @@
-//! A materialized page, pending acknowledgment or callback never outlives its authorization.
+//! Neither a materialized page nor a queued batch outlives its authorization.
 
 use super::*;
-use ito_runtime::watch::Sample;
+use ito_ports::watch::{Retention, StatusKey};
 
 #[test]
-fn revocation_disarms_pages_acknowledgments_queued_samples_and_reconnects() {
+fn a_queued_batch_cannot_be_delivered_after_revocation() {
+    let (_db, host, client) = setup();
+    let scope = client.scope;
+    let watch = Watch::new(host.store.as_ref());
+    let cursor = view(&watch, client).cursor();
+    let mut stream = watch.subscribe(scope, cursor, ONE).expect("stream");
+    create(&host, client, 1);
+    assert_eq!(stream.poll_batch(scope, NOW), Ok(true));
+    host.store.revoke(scope.principal).expect("revoke");
+    assert_eq!(
+        stream.latest_batch(scope).err(),
+        Some(Storage(StoreFailure::Unauthorized))
+    );
+    assert_eq!(
+        stream.latest_batch(scope).err(),
+        Some(Storage(StoreFailure::Closed))
+    );
+    assert_eq!(stream.last_applied(), cursor);
+}
+
+#[test]
+fn a_queued_batch_cannot_be_delivered_after_pruning_the_applied_cursor() {
+    let (_db, host, client) = setup();
+    let scope = client.scope;
+    let watch = Watch::new(host.store.as_ref());
+    let cursor = view(&watch, client).cursor();
+    let mut stream = watch.subscribe(scope, cursor, ONE).expect("stream");
+    create(&host, client, 1);
+    assert_eq!(stream.poll_batch(scope, NOW), Ok(true));
+    watch
+        .prune(
+            host.history,
+            Retention {
+                seconds: u64::MAX,
+                bytes: 0,
+            },
+        )
+        .expect("prune");
+    assert_eq!(
+        stream.latest_batch(scope).err(),
+        Some(Storage(StoreFailure::CursorExpired))
+    );
+    assert_eq!(
+        stream.latest_batch(scope).err(),
+        Some(Storage(StoreFailure::Closed))
+    );
+    assert_eq!(stream.last_applied(), cursor);
+}
+
+#[test]
+fn revocation_disarms_pages_acknowledgments_status_reads_and_reconnects() {
     let (_db, host, client) = setup();
     let scope = client.scope;
     let watch = Watch::new(host.store.as_ref());
@@ -21,16 +71,13 @@ fn revocation_disarms_pages_acknowledgments_queued_samples_and_reconnects() {
         .expect("scan")
         .expect("batch")
         .cursor();
-    progress
-        .offer(
-            scope,
-            Sample {
-                task: first.task,
-                bytes_per_second: 1,
-                peers: 1,
-            },
-        )
-        .expect("offer");
+    let key = StatusKey {
+        task: first.task,
+        execution: host.snapshot(scope, first.task).execution().id,
+        control_version: first.control_version,
+    };
+    assert_eq!(progress.visible_statuses(scope, &[key]), Ok(vec![key]));
+    assert_eq!(progress.poll_batch(scope, NOW), Ok(true));
     host.store.revoke(scope.principal).expect("revoke");
 
     let denied = Storage(StoreFailure::Unauthorized);
@@ -42,7 +89,12 @@ fn revocation_disarms_pages_acknowledgments_queued_samples_and_reconnects() {
     assert_eq!(snapshot.next_page(scope, ONE), Err(denied));
     assert_eq!(pending.acknowledge(scope, outstanding), Err(denied));
     assert_eq!(pending.last_applied(), cursor);
-    assert_eq!(progress.samples(scope, NOW), Err(denied));
+    assert_eq!(progress.visible_statuses(scope, &[key]), Err(denied));
+    assert_eq!(
+        progress.latest_batch(scope).err(),
+        Some(Storage(StoreFailure::Closed))
+    );
+    assert_eq!(progress.last_applied(), cursor);
     assert_eq!(watch.subscribe(scope, cursor, ONE).err(), Some(denied));
     assert_eq!(watch.snapshot(scope, Filter::All).err(), Some(denied));
     let replacement = host.client(1);
@@ -72,6 +124,15 @@ fn a_cursor_and_partially_consumed_snapshot_cannot_cross_principals() {
         Some(denied)
     );
     let mut stream = watch.subscribe(scope, cursor, ONE).expect("stream");
+    let mut queued = watch.subscribe(scope, cursor, ONE).expect("stream");
+    create(&host, client, 3);
+    assert_eq!(queued.poll_batch(scope, NOW), Ok(true));
+    assert_eq!(queued.latest_batch(other.scope).err(), Some(denied));
+    assert_eq!(
+        queued.latest_batch(scope).err(),
+        Some(Storage(StoreFailure::Closed))
+    );
+    assert_eq!(queued.last_applied(), cursor);
     assert_eq!(stream.next_batch(other.scope, NOW).err(), Some(denied));
     assert_eq!(stream.last_applied(), cursor);
 }

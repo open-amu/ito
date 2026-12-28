@@ -5,6 +5,8 @@
 pub(super) mod private;
 #[path = "managed/reconnect.rs"]
 pub(super) mod reconnect;
+#[path = "managed/subscription.rs"]
+mod subscription;
 #[path = "managed/tracker.rs"]
 mod tracker;
 
@@ -201,6 +203,8 @@ fn reopen(playback: Playback) {
     assert_eq!(seed.peer_id(), None);
     assert_eq!(seed.bytes(), 0);
     assert_eq!(outbound(), quiet);
+    let updates = matches!(playback, Playback::AfterCompletion)
+        .then(|| subscription::baseline(&current, accepted));
     let fresh = second
         .configure_network(network(), Default::default())
         .expect("confirm again");
@@ -221,7 +225,8 @@ fn reopen(playback: Playback) {
             Ok(ReadStatus::TimedOut)
         );
         release.send(()).expect("release in-flight reply");
-    } else if matches!(playback, Playback::AfterCompletion) {
+    } else if let Some(updates) = updates {
+        subscription::downloaded(updates, accepted, expected.len());
         poll("verified completion without playback", || {
             current
                 .task_view(accepted.task)

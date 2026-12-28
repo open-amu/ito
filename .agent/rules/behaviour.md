@@ -105,9 +105,9 @@ This page defines host guarantees. See the [map](../map/overview.md) and [decisi
   Disconnect all peers and discard queued candidates before contacting the replacement.
 - A public writer may retain up to 128 distinct public candidates in memory. Discard them
   when the proxy changes. Recheck the [origin and address](../map/driver.md) under the new grant.
-- Report `Tracker` when the current route has a definite failure and no slot's latest result is a success.
+- Report `Discovery::Failed` when the current route has a definite failure and no slot's latest result is a success.
   Policy exclusions, deferrals, local contention and stale work supply no tracker result.
-- Report `TrackerInterval` when a prior success delays discovery on a disconnected replacement route.
+- Report `Discovery::Waiting` when a prior success delays discovery on a disconnected replacement route.
 - Errors and logs carry no paths, addresses, tracker URLs or keys.
 
 ## Scenario numbers

@@ -21,6 +21,15 @@ impl<S: WatchStore> Subscription<'_, S> {
         scope: Scope,
         wait: Duration,
     ) -> Result<Option<&Batch>, ServiceError> {
+        self.poll_batch(scope, wait)?;
+        self.queued()
+    }
+
+    /// Queue a new batch and report whether the scan advanced. This lets
+    /// a host check [Self::visible_statuses] before borrowing the same batch
+    /// with [Self::latest_batch]. An empty filtered batch still returns true.
+    /// On an error resume at [Self::last_applied] with a new subscription.
+    pub fn poll_batch(&mut self, scope: Scope, wait: Duration) -> Result<bool, ServiceError> {
         let next = match self.poll(scope, wait) {
             Ok(next) => next,
             Err(error) => {
@@ -28,12 +37,35 @@ impl<S: WatchStore> Subscription<'_, S> {
                 return Err(error);
             }
         };
-        let Some(batch) = next else {
-            return Ok(None);
-        };
         let pending = self.open.as_mut().ok_or_else(closed)?;
-        pending.batches.push_back(batch);
-        Ok(pending.batches.back())
+        pending.delivered = next.is_some();
+        if let Some(batch) = next {
+            pending.batches.push_back(batch);
+        }
+        Ok(pending.delivered)
+    }
+
+    /// Recheck the grant and last acknowledged cursor before borrowing the
+    /// most recent poll result. A timeout or acknowledgment of that batch
+    /// leaves no result. Errors close the stream without advancing the cursor.
+    pub fn latest_batch(&mut self, scope: Scope) -> Result<Option<&Batch>, ServiceError> {
+        self.validate(scope)?;
+        self.queued()
+    }
+
+    // Only the poll itself can deliver under the scan's authorization.
+    // A later borrow must validate again, even for an empty filtered batch.
+    fn queued(&mut self) -> Result<Option<&Batch>, ServiceError> {
+        if self.is_cancelled() {
+            self.close();
+            return Err(closed());
+        }
+        let pending = self.open.as_ref().ok_or_else(closed)?;
+        Ok(if pending.delivered {
+            pending.batches.back()
+        } else {
+            None
+        })
     }
 
     fn poll(&self, scope: Scope, wait: Duration) -> Result<Option<Batch>, ServiceError> {
