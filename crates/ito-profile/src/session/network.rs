@@ -16,7 +16,9 @@ use ito_runtime::{Network, NetworkProgress};
 #[derive(Default)]
 pub(super) struct Route {
     seen: Option<(NetworkVersion, ControlVersion)>,
-    blocked: bool,
+    // A quota refusal describes the current intent before its route
+    // settles. It cannot confirm the route or its announcements.
+    blocked: Option<(NetworkVersion, ControlVersion)>,
     // Late announcements cannot update a newer route's observation.
     announcements: Arc<AnnounceStatus>,
     started: Option<(NetworkVersion, ControlVersion)>,
@@ -32,15 +34,15 @@ impl Route {
     pub(super) fn invalidate(&mut self) {
         self.seen = None;
         self.started = None;
-        self.blocked = false;
+        self.blocked = None;
     }
 
     fn blocker(&self, current: (NetworkVersion, ControlVersion)) -> Option<TaskBlocker> {
+        if self.blocked == Some(current) {
+            return Some(TaskBlocker::NetworkConditions);
+        }
         if self.seen != Some(current) {
             return None;
-        }
-        if self.blocked {
-            return Some(TaskBlocker::NetworkConditions);
         }
         self.announcements.blocker()
     }
@@ -105,20 +107,15 @@ impl SessionWorker<'_> {
                 NetworkCapabilities::NONE
             },
         };
+        let route_version = (policy.policy().network_version(), task.control_version());
         let progress = match network.drive(&target, context) {
             Err(WorkerError::Storage(StoreFailure::QuotaExceeded)) => {
-                self.network.blocked = true;
+                self.network.blocked = Some(route_version);
                 return Ok(DriveOutcome::Retry);
             }
             other => other?,
         };
         let closed = progress.settings() == NetworkSettings::CLOSED;
-        // A replacement stays paused throughout its recheck. Only the
-        // host policy can tell us if a new configuration would help.
-        self.network.blocked = closed
-            && (!task.rechecking()
-                || (authorised
-                    && policy.policy().evaluate(context).settings() == NetworkSettings::CLOSED));
         if closed || !matches!(progress, NetworkProgress::Ready(_)) {
             self.network.started = None;
         }
@@ -126,7 +123,14 @@ impl SessionWorker<'_> {
             NetworkProgress::Pending(_) | NetworkProgress::Restricted(_) => DriveOutcome::Retry,
             NetworkProgress::Prepared(_) => DriveOutcome::More,
             NetworkProgress::Ready(_) | NetworkProgress::Deferred(_) => {
-                let route_version = (policy.policy().network_version(), task.control_version());
+                // A replacement stays paused throughout its recheck. Only the
+                // host policy can tell us if a new configuration would help.
+                let blocked = closed
+                    && (!task.rechecking()
+                        || (authorised
+                            && policy.policy().evaluate(context).settings()
+                                == NetworkSettings::CLOSED));
+                self.network.blocked = blocked.then_some(route_version);
                 self.network.prepare_announcements(route_version);
                 // A sibling can lose proof until the next independent review.
                 if action == DriveAction::Network
@@ -150,7 +154,9 @@ impl SessionWorker<'_> {
                         }
                         match self.driver.start_transfer(task) {
                             Ok(()) => self.network.started = Some(route_version),
-                            Err(DriverError::Unauthorized) => self.network.blocked = true,
+                            Err(DriverError::Unauthorized) => {
+                                self.network.blocked = Some(route_version);
+                            }
                             Err(DriverError::Storage(
                                 StoreFailure::Unauthorized | StoreFailure::Unavailable,
                             )) => {

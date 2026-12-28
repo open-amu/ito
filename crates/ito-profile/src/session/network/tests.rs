@@ -11,7 +11,7 @@ fn only_an_unchanged_route_shares_its_observation_with_an_earlier_worker() {
     for next in [first, new_policy, new_intent] {
         let mut route = Route {
             seen: Some(first),
-            blocked: true,
+            blocked: Some(first),
             ..Route::default()
         };
         let pending = route.announcements.clone();
@@ -21,11 +21,81 @@ fn only_an_unchanged_route_shares_its_observation_with_an_earlier_worker() {
             route.blocker(next),
             (first == next).then_some(TaskBlocker::NetworkConditions)
         );
+        route.blocked = Some(next);
+        assert_eq!(route.blocker(next), Some(TaskBlocker::NetworkConditions));
+        assert_eq!(
+            route.blocker(first),
+            (first == next).then_some(TaskBlocker::NetworkConditions)
+        );
         route.invalidate();
         assert_eq!(route.blocker(first), None);
+        assert_eq!(route.blocker(next), None);
         route.prepare_announcements(first);
         assert!(!Arc::ptr_eq(&pending, &route.announcements));
     }
+}
+
+#[test]
+fn a_refused_activation_reports_the_current_limit_until_both_writers_fit() {
+    use crate::ShutdownState;
+    use crate::fixture::{add, eventually, profile};
+    use ito_domain::{NetworkCapability, NetworkLimits};
+    use ito_ports::network::NetworkSessionStore;
+
+    let (_sessions, _temp, mut host, app) = profile();
+    let writers = [(); 2].map(|()| {
+        let task = add(&app, 2).task;
+        eventually(|| app.completion(task).expect("checkpoint").is_some());
+        let current = app.task(task).expect("task");
+        (task, current.writers().bindings().next().expect("writer"))
+    });
+    let store = &*app.shared.store;
+    for connections in [1, 2] {
+        let settings = NetworkSettings::new(
+            [
+                NetworkCapability::OutboundTcp,
+                NetworkCapability::HttpTracker,
+            ]
+            .into(),
+            NetworkLimits::new(connections, 65_536, 8_192).expect("budget"),
+        )
+        .expect("transport");
+        let policy = host
+            .configure_network(settings, Default::default())
+            .expect("confirm");
+
+        // Either writer may win the first connection. Check the reason
+        // against each original binding's grant, including after recovery.
+        eventually(|| {
+            let mut active = 0;
+            for (task, binding) in writers {
+                let Ok(status) = store.network_status(store.history(), binding) else {
+                    return false;
+                };
+                let Some(record) = &status.latest else {
+                    return false;
+                };
+                if &record.action.policy != policy.policy() || !status.covers(&record.action) {
+                    return false;
+                }
+                let reason = if record.action.needs_activation() {
+                    Some(TaskBlocker::NetworkConditions)
+                } else {
+                    assert_ne!(record.action.settings(), NetworkSettings::CLOSED);
+                    active += 1;
+                    None
+                };
+                if app.blocker(task) != Ok(reason) {
+                    return false;
+                }
+            }
+            active == connections
+        });
+    }
+    assert_eq!(
+        host.close(Duration::from_secs(15)),
+        Ok(ShutdownState::Clean)
+    );
 }
 
 #[test]
