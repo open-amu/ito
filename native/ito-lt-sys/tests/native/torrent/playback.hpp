@@ -11,7 +11,7 @@
 #include <libtorrent/torrent_status.hpp>
 
 namespace contract::torrent {
-inline void waiting_deadlines_reorder_only_the_missing_playback_pieces()
+inline void only_outstanding_deadlines_raise_priority_and_cancellation_restores_it()
 {
     auto settings = ito::native::offline_settings(64);
     settings.disk_io_constructor = lt::disabled_disk_io_constructor;
@@ -42,16 +42,16 @@ inline void waiting_deadlines_reorder_only_the_missing_playback_pieces()
                && levels[1] == lt::download_priority_t{second}
                && levels[2] == lt::download_priority_t{third} && levels[3] == lt::default_priority
                && handle.file_priority(lt::file_index_t{0}) == lt::default_priority,
-               "deadline order or background priority lost");
+               "deadline or background priority lost");
     };
     request(0, INT32_MAX);
-    request(1, 60000);
+    request(1, 30000);
     request(2, 30000);
-    check(5, 6, 7);
+    check(7, 7, 7);
     request(0, 0);
-    check(7, 5, 6);
+    check(7, 7, 7);
     reads.cancel(handle, 1);
-    check(4, 6, 7);
+    check(4, 7, 7);
     reads.cancel(handle);
     check(4, 4, 4);
 }

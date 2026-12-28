@@ -59,11 +59,11 @@ In libtorrent 2.0.16, the first deadline on a missing piece posts
 `torrent::cancel_non_critical`. Forced `peer_connection::cancel_request` returns
 outstanding blocks to the picker even if a reply is already in flight.
 
-At `140640e` [picker priorities](../../native/ito-lt-sys/cpp/torrent/read_deadlines.hpp)
+At `140640e` picker priorities
 replaced time-critical deadlines. The [native contract](../../native/ito-lt-sys/tests/native/torrent/playback.hpp)
-checks ordering, cancellation and ordinary priority. The [managed test](../../tests/contracts/libtorrent_peer/wan/managed.rs)
+then checked ordering, cancellation and ordinary priority. The [managed test](../../tests/contracts/libtorrent_peer/wan/managed.rs)
 covers autonomous resumption, immediate playback and the synchronized seek. Ten consecutive
-runs with the final production logic passed all three paths. The seed sent exactly 196,608
+runs with that revision passed all three paths. The seed sent exactly 196,608
 bytes after reopen each time. The synchronized path verified one request and one send
 per missing piece with zero cancellations. This makes no claim about lossy links,
 multi-peer endgames or B04 latency.

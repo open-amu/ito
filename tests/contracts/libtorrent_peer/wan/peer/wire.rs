@@ -72,7 +72,7 @@ impl Wire<'_> {
             buffer[25] = 16;
         }
         buffer[48..].copy_from_slice(match role {
-            Role::Supply(_) | Role::Site | Role::HoldFirst(..) => b"-ITEST0-abcdefghijkl",
+            Role::Supply(_) | Role::Site | Role::Resume(_) => b"-ITEST0-abcdefghijkl",
             Role::Receive => b"-ITEST0-mnopqrstuvwx",
             Role::Introduce6(_) => b"-ITEST0-pex-only-001",
         });
@@ -84,7 +84,7 @@ impl Wire<'_> {
                 self.send(&[5, first, last])?;
                 self.send(&[1])
             }
-            Role::Site | Role::HoldFirst(..) => {
+            Role::Site | Role::Resume(_) => {
                 self.send(&[5, 255, 255])?;
                 self.send(&[1])
             }
@@ -185,13 +185,15 @@ pub(super) fn run(
             break;
         }
         match (&role, body[0]) {
-            (Role::HoldFirst(requested, release), 6 | 8) => {
+            (Role::Resume(gate), 6 | 8) => {
                 assert_eq!(body.len(), 13);
                 let index = field(&body[1..5]);
                 assert!((PREFIX_PIECES..COUNT).contains(&index));
                 assert_eq!((field(&body[5..9]), field(&body[9..13])), (0, SIZE));
                 assert!(frames.len() < 4 * COUNT);
-                if frames.is_empty() {
+                if frames.is_empty()
+                    && let Some((requested, release)) = gate
+                {
                     assert_eq!(body[0], 6);
                     requested.send(index).expect("publish request");
                     release
@@ -231,18 +233,21 @@ pub(super) fn run(
             outstanding = true;
         }
     }
-    if matches!(role, Role::HoldFirst(..)) {
-        // Compare after the last send. Logging or waiting between frames
-        // changes whether the client sees a late block before requesting it again.
-        let mut expected = Vec::new();
-        for index in PREFIX_PIECES..COUNT {
-            expected.push((6, index));
-            expected.push((7, index));
+    if matches!(role, Role::Resume(_)) {
+        // Check after the last send to keep the timing of late replies intact.
+        // Each piece is exactly one block. A cancel permits one replacement.
+        let mut last = [0; COUNT];
+        let mut repeated = 0;
+        for &(kind, index) in &frames {
+            match (last[index], kind) {
+                (0, 6) | (6, 7) | (7, 8) => {}
+                (8, 6) => repeated += 1,
+                _ => panic!("unpaired block on resume {frames:?}"),
+            }
+            last[index] = kind;
         }
-        let mut actual = frames.clone();
-        actual.sort_unstable();
-        expected.sort_unstable();
-        assert_eq!(actual, expected, "held wire {frames:?}");
+        assert!(last[PREFIX_PIECES..].iter().all(|v| matches!(v, 7 | 8)));
+        state.repeated.set(repeated).expect("single connection");
     }
     Ok(())
 }

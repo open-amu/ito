@@ -31,13 +31,14 @@ pub(super) const NEAR6: Ipv6Addr = Ipv6Addr::new(0x2001, 0x4860, 1, 0, 0, 0, 0, 
 struct State {
     peer_id: OnceLock<[u8; 20]>,
     bytes: AtomicUsize,
+    repeated: OnceLock<usize>,
     disconnected: AtomicBool,
     retire: AtomicBool,
 }
 
 enum Role {
     Supply(usize),
-    HoldFirst(SyncSender<usize>, Receiver<()>),
+    Resume(Option<(SyncSender<usize>, Receiver<()>)>),
     Site,
     Receive,
     Introduce6(u16),
@@ -55,8 +56,18 @@ impl Peer {
     pub(super) fn held_seed() -> (Self, Receiver<usize>, SyncSender<()>) {
         let (publish, requested) = mpsc::sync_channel(1);
         let (release, gate) = mpsc::sync_channel(1);
-        let seed = Self::spawn(NEAR, Role::HoldFirst(publish, gate), None);
+        let seed = Self::spawn(NEAR, Role::Resume(Some((publish, gate))), None);
         (seed, requested, release)
+    }
+
+    pub(super) fn resume() -> Self {
+        Self::spawn(NEAR, Role::Resume(None), None)
+    }
+
+    pub(super) fn finish_resume(self) -> (usize, usize) {
+        let state = Arc::clone(&self.state);
+        let bytes = self.finish();
+        (bytes, *state.repeated.get().expect("complete resume trace"))
     }
 
     pub(super) fn seed() -> Self {

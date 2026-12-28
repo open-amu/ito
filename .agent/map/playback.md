@@ -8,7 +8,7 @@
 - Planning: [playback.rs](../../crates/ito-engine/src/playback.rs) (range limits)
 - Storage: [playback.rs](../../adapters/ito-sqlite/src/playback.rs), reuse of the last decision in [playback/decision.rs](../../adapters/ito-sqlite/src/playback/decision.rs)
 - Driver: [backend/transfer/playback.rs](../../drivers/ito-libtorrent/src/backend/transfer/playback.rs)
-- Bridge: [picker priorities](../../native/ito-lt-sys/cpp/torrent/read_deadlines.hpp), [torrent/reads.hpp](../../native/ito-lt-sys/cpp/torrent/reads.hpp), [torrent/read_reply.hpp](../../native/ito-lt-sys/cpp/torrent/read_reply.hpp), [disk/playback.hpp](../../native/ito-lt-sys/cpp/disk/playback.hpp)
+- Bridge: [torrent/reads.hpp](../../native/ito-lt-sys/cpp/torrent/reads.hpp), [torrent/read_reply.hpp](../../native/ito-lt-sys/cpp/torrent/read_reply.hpp), [disk/playback.hpp](../../native/ito-lt-sys/cpp/disk/playback.hpp)
 
 ## Path of one read
 
@@ -21,8 +21,8 @@ which re-enters the managed disk and rehashes the whole piece before delivery.
 ## Must not break
 
 - Data is delivered from `read_piece_alert` only. Required by [behaviour](../rules/behaviour.md#playback). See [no-direct-reads](../decisions/no-direct-reads.md).
-- Rank outstanding deadlines above ordinary downloads. Reset priority on cancellation or possession.
-  Never cancel unrelated in-flight blocks to hurry a read. Held pieces still use the same alert.
+- A missing piece gets an unflagged deadline. Reset it and restore ordinary priority on
+  cancellation or possession. A held piece uses exactly one explicit read alert.
 - Every delivery rechecks caller, grant, binding, control version, confirmed selection and file.
 - Reused authorization needs the same even writer generation, the same `data_version` in the same read snapshot, and the same scope and coordinates.
 - A cancelled read keeps its native slot until a matching reply, or a full readback proves that the disk drained.
@@ -46,7 +46,7 @@ profile, 8 native requests and 8 MiB per session, 30 seconds per reader lease.
 
 ## Tests
 
-- [Ordering and cancellation](../../native/ito-lt-sys/tests/native/torrent/playback.hpp), [playback during resumption](../../tests/contracts/libtorrent_peer/wan/managed.rs)
+- [Saturated queue](../../native/ito-lt-sys/tests/native/torrent/seek.hpp), [deadlines and cancellation](../../native/ito-lt-sys/tests/native/torrent/playback.hpp), [playback during resumption](../../tests/contracts/libtorrent_peer/wan/managed.rs)
 - [Queued replies](../../tests/contracts/selection/windows/owned.rs) and [managed readers](../../tests/contracts/libtorrent/profile/reader.rs)
 - [Worker results during reopen, removal and shutdown](../../crates/ito-profile/src/playback/tests/exit.rs)
 - [selection/playback.rs](../../tests/contracts/selection/playback.rs), [selection/windows.rs](../../tests/contracts/selection/windows.rs) and `tests/contracts/selection/windows/`

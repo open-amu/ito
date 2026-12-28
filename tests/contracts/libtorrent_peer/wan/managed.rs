@@ -169,7 +169,7 @@ fn reopen(playback: Playback) {
         let (seed, requested, release) = Peer::held_seed();
         (seed, Some((requested, release)))
     } else {
-        (Peer::seed(), None)
+        (Peer::resume(), None)
     };
     let quiet = outbound();
     let mut second = ManagedProfile::open(options.expected(first.profile_id())).expect("reopen");
@@ -206,7 +206,7 @@ fn reopen(playback: Playback) {
     if let Some((requested, release)) = gate {
         // The first ordinary request is on the wire. Seek to a different
         // missing piece with all replies still in flight, then read through
-        // the whole download. Neither read may displace the pending block.
+        // the whole download. A displaced request must have a matching cancel.
         let pending = requested.recv_timeout(WAIT).expect("ordinary request");
         let offset = if pending == peer::PREFIX_PIECES {
             PARTIAL + peer::PIECE_BYTES
@@ -231,7 +231,14 @@ fn reopen(playback: Playback) {
     assert_eq!(seed.peer_id(), Some(announced));
     reader.close().expect("close playback");
     assert_eq!(second.close(WAIT), Ok(ShutdownState::Clean));
-    assert_eq!(seed.finish(), expected.len() - PARTIAL);
+    let (bytes, repeated) = seed.finish_resume();
+    if matches!(playback, Playback::AfterCompletion) {
+        assert_eq!(repeated, 0);
+    }
+    assert_eq!(
+        bytes,
+        expected.len() - PARTIAL + repeated * peer::PIECE_BYTES
+    );
     old_candidate.quiet();
     assert!(outbound().0 > quiet.0);
 }
