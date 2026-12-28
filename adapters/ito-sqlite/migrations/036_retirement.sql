@@ -119,7 +119,6 @@ BEGIN
     SELECT RAISE(ABORT,'missing handoff') WHERE NEW.selection_version!=1 OR NOT EXISTS (
         SELECT 1 FROM execution_handoffs WHERE execution_id=NEW.execution_id AND manifest_id=NEW.manifest_id);
 END;
-DROP TRIGGER guard_preselection;
 CREATE TRIGGER guard_preselection BEFORE INSERT ON content_layouts
 WHEN NEW.binding_id IS NULL AND NOT EXISTS (
     SELECT 1 FROM executions x JOIN claims c USING(execution_id,task_id) JOIN outbox o USING(execution_id)

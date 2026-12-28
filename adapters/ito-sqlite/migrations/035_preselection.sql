@@ -20,15 +20,6 @@ WHEN EXISTS (
     WHERE x.execution_id=NEW.execution_id AND (NEW.manifest_id!=s.manifest_id OR NEW.layout!=s.layout))
 BEGIN SELECT RAISE(ABORT,'supplement layout mismatch'); END;
 
-CREATE TRIGGER guard_preselection BEFORE INSERT ON content_layouts
-WHEN NEW.binding_id IS NULL AND NOT EXISTS (
-    SELECT 1 FROM executions x JOIN task_metainfo m USING(task_id)
-    JOIN claims c USING(execution_id,task_id) JOIN outbox o USING(execution_id)
-    WHERE x.execution_id=NEW.execution_id AND x.generation=1 AND x.active=1
-      AND o.kind='create' AND o.state='ready' AND o.last_attempt IS NULL
-      AND m.origin IN ('admitted','supplied') AND m.envelope IS NOT NULL)
-BEGIN SELECT RAISE(ABORT,'missing metainfo for preselection'); END;
-
 CREATE TRIGGER protect_content_layouts_update BEFORE UPDATE ON content_layouts
 WHEN OLD.binding_id IS NOT NULL OR NEW.binding_id IS NULL
   OR OLD.execution_id!=NEW.execution_id OR OLD.manifest_id!=NEW.manifest_id OR OLD.layout!=NEW.layout
