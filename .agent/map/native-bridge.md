@@ -7,6 +7,10 @@
 - Session of one torrent: [torrent/owner.hpp](../../native/ito-lt-sys/cpp/torrent/owner.hpp), exports in [torrent/api.cpp](../../native/ito-lt-sys/cpp/torrent/api.cpp)
 - [Metainfo inspection](../../native/ito-lt-sys/src/torrent/metainfo.rs) returns full hashes and file slots without a session.
   Share [layout validation](../../native/ito-lt-sys/cpp/torrent/policy.hpp) with loading and check output ranges before copying.
+  On Unix keep the required save path absolute so loading a reserved slot
+  [needs no working directory](../../native/ito-lt-sys/tests/admission.rs).
+  The [managed disk](../../native/ito-lt-sys/cpp/disk/interface.cpp) uses the
+  layout and the host's handles. The placeholder grants no filesystem access.
 - Managed disk: [disk/disk.hpp](../../native/ito-lt-sys/cpp/disk/disk.hpp), [disk/jobs.hpp](../../native/ito-lt-sys/cpp/disk/jobs.hpp), [disk/exchange.hpp](../../native/ito-lt-sys/cpp/disk/exchange.hpp), [disk/hash_buffers.hpp](../../native/ito-lt-sys/cpp/disk/hash_buffers.hpp)
 - Build: [build.rs](../../native/ito-lt-sys/build.rs), [CMakeLists.txt](../../native/ito-lt-sys/CMakeLists.txt), pinned inputs in [sources.lock](../../native/ito-lt-sys/sources.lock)
 

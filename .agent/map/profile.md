@@ -47,6 +47,11 @@ and scheduler to every runtime entry. No runtime entry depends on this crate.
    can [check them again](driver.md) without moving the checkpoint deadline.
    On [return](../../crates/ito-profile/src/coordinator/tests/root.rs) clear
    the blocker and require another network review.
+   A control waits for the registered root when neither an action nor
+   inspection is pending. During observation of a
+   pending pause, [check the root](../../crates/ito-profile/src/session/turn.rs)
+   before attributing a wait to files. Keep inspection available. Queue
+   pressure alone supplies no evidence about the root.
    Under [slot pressure](scheduler.md) a stalled writer can yield if work has settled.
    Before dispatch a root outage leaves the attempt unused. If a disk ticket
    interrupts the worker, keep the registration and [limit new work](../../crates/ito-profile/src/session/work.rs)
@@ -81,5 +86,6 @@ and scheduler to every runtime entry. No runtime entry depends on this crate.
 - [Capacity and leases](../../crates/ito-profile/src/coordinator/tests.rs),
   [output root return](../../crates/ito-profile/src/coordinator/tests/root.rs),
   [initial flush](../../crates/ito-profile/src/coordinator/tests/root/startup.rs),
+  [descriptor exhaustion](../../crates/ito-profile/src/coordinator/tests/root/descriptors.rs),
   [interrupted transfer](../../crates/ito-profile/src/playback/tests/transfer.rs),
   [changed files and reopening](../../tests/contracts/libtorrent/profile/deletion/changed.rs)

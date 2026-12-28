@@ -37,8 +37,11 @@ calls `pump`. The host still pumps to observe progress, discovery and pending ac
   while the lease is busy or cannot be verified. Only native readback confirms it.
   [Pause tests](../../drivers/ito-libtorrent/src/backend/transfer/selection/tests/pause.rs)
   check both the wait and the eventual reply. A denied payload write stays visible
-  across polls if that sync succeeds. A failed non-upload ticket retains Unavailable
-  even before selection. [Interrupted transfer](../../drivers/ito-libtorrent/src/backend/transfer/observation.rs)
+  across polls if that sync succeeds. For an [ordinary request](../../drivers/ito-libtorrent/src/backend/transfer/selection/tests/ordinary.rs)
+  preserve a busy or unavailable audit and a denial with a pending lease
+  as Unavailable, even on the first flush before selection. The first
+  observation and later polls must agree. An uncertain write or sync
+  cannot justify handoff. [Interrupted transfer](../../drivers/ito-libtorrent/src/backend/transfer/observation.rs)
   checks the latched failure and the original pins without repeating a write.
   Only the original session can [retire](checkpoint-and-restart.md#retire-one-writer)
   its failed disk worker. A generic native error supplies no such evidence.

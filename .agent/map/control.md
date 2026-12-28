@@ -22,8 +22,10 @@ and the sealed, paged list of children that a stop has to close.
   candidate until writer closure and a separate audit. [Backoff](../../drivers/ito-libtorrent/src/backend/audit.rs)
   applies to file work alone. Never count an uninstalled group as a writer lifetime.
 - During verification of the installed choice, a [denied data ticket](../../drivers/ito-libtorrent/src/backend/transfer/tickets.rs)
-  with synced pins leaves [selection](selection.md) unresolved. Only a new stop can
-  collect the actual writer closure. Disconnect still reports the failure.
+  leaves [selection](selection.md) unresolved. If the [lease audit must wait](../../drivers/ito-libtorrent/src/backend/transfer/selection/tests/retry.rs)
+  after that denial, only a new stop can sync the installed pins and prove
+  closure under the original lease. An uncertain sync stays final.
+  Disconnect still reports the failure.
 - A stop page belongs to one sealed set. Total and slots never change. Never synthesize a closure.
 - A late reply resolves its own action only. Conflicting replies are archived once.
 - `StopReportTooLarge` and `RetryInspection` keep the original action key.

@@ -24,6 +24,23 @@ before counting a denied read or write against the member allowance.
 This observation can delay the next attempt. It provides no authority.
 An uncertain write, failed sync or failed writeback join remains final.
 
+**During creation.** A relative save path makes libtorrent resolve
+the working directory after the send grant. On Unix this can need a
+descriptor even though the [managed disk](../map/native-bridge.md)
+ignores the path. Use an absolute placeholder there. A rejection would
+end inventory for a creation whose effect is unknown. Keep generic
+load failures uncertain. Only [proof of non-execution](../map/delivery.md)
+can return an uncertain attempt to pending.
+
+**During ordinary transfer.** A refused first flush can end the disk
+worker before it has any selected files. A subsequent generic native
+failure loses the reason for retirement. Preserve the interruption
+on the original binding from the first observation, including a busy
+audit or a denial while the root or group lock cannot be verified.
+Keep a denied member distinct when the lease verifies. A successful
+later audit permits retirement without a seal. It cannot authorize
+another attempt at the original write.
+
 **When the root is unavailable.** Keep the registration. A pause already
 sent can wait for its [original flush](../map/native-bridge.md). The same
 request has no data and only a successful sync can acknowledge it.
@@ -78,9 +95,11 @@ or a denied member audit. A denied member read spends the path allowance.
 A failed write syscall or sync has an unknown result and cannot wait this way.
 
 If the path denial persists, keep the failure visible and the selection
-unanswered. When the ticket was denied and
-the original pins synced, a [separate stop](../map/control.md) can still
-join the writer and collect its actual children. Carrying that denial
+unanswered. A [separate stop](../map/control.md) can still join the writer
+and collect its actual children. Even if the lease becomes unavailable
+after the last denied data request, the stop must sync the installed
+pins and verify closure under the original lease. An uncertain sync
+takes precedence over the earlier denial. Carrying a path denial
 into every stop would discard independent closure evidence. Never
 apply this exception to an unused candidate, uncertain write, failed
 sync or failed closure. Disconnect cannot grant a stop. Request removal
