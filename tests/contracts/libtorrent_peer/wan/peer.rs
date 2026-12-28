@@ -20,6 +20,9 @@ use std::{
 
 pub(super) use layout::{HASH, metainfo, payload, private};
 
+pub(super) const PREFIX_PIECES: usize = 4;
+pub(super) const PIECE_BYTES: usize = layout::SIZE;
+
 const NEAR: IpAddr = IpAddr::V4(Ipv4Addr::new(11, 0, 0, 1));
 pub(super) const LOCAL6: Ipv6Addr = Ipv6Addr::new(0x2001, 0x4860, 1, 0, 0, 0, 0, 1);
 pub(super) const NEAR6: Ipv6Addr = Ipv6Addr::new(0x2001, 0x4860, 1, 0, 0, 0, 0, 2);
@@ -34,6 +37,7 @@ struct State {
 
 enum Role {
     Supply(usize),
+    HoldFirst(SyncSender<usize>, Receiver<()>),
     Site,
     Receive,
     Introduce6(u16),
@@ -46,6 +50,15 @@ pub(super) struct Peer {
 }
 
 impl Peer {
+    // The test receives the first requested index and releases that reply
+    // once. Dropping its sender also unblocks the peer on assertion failure.
+    pub(super) fn held_seed() -> (Self, Receiver<usize>, SyncSender<()>) {
+        let (publish, requested) = mpsc::sync_channel(1);
+        let (release, gate) = mpsc::sync_channel(1);
+        let seed = Self::spawn(NEAR, Role::HoldFirst(publish, gate), None);
+        (seed, requested, release)
+    }
+
     pub(super) fn seed() -> Self {
         Self::spawn(NEAR, Role::Supply(layout::COUNT), None)
     }
@@ -71,7 +84,7 @@ impl Peer {
     }
 
     pub(super) fn partial() -> Self {
-        Self::spawn(NEAR, Role::Supply(4), None)
+        Self::spawn(NEAR, Role::Supply(PREFIX_PIECES), None)
     }
 
     pub(super) fn leech() -> Self {

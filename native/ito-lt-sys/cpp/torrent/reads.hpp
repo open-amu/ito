@@ -2,6 +2,7 @@
 // until a disk and alert fence rules out a late reply.
 #pragma once
 
+#include "read_deadlines.hpp"
 #include "read_reply.hpp"
 #include "ito_lt.h"
 #include <libtorrent/alert_types.hpp>
@@ -12,7 +13,7 @@
 
 namespace ito::native::torrent {
 class Reads {
-    struct Waiting { int deadline; };
+    using Waiting = ReadDeadlines::Waiting;
     struct Reading {};
     struct Draining {
         disk::PlaybackStats::Time start;
@@ -33,12 +34,14 @@ class Reads {
     uint64_t latest_ = 0;
     bool borrowed_ = false;
 
-    static void restore(lt::torrent_handle const& handle, lt::piece_index_t piece)
+    void schedule(lt::torrent_handle const& handle)
     {
-        handle.reset_piece_deadline(piece);
-        // libtorrent drops a time-critical piece to low_priority. All
-        // selected pieces in this bridge start at the default priority.
-        handle.piece_priority(piece, lt::default_priority);
+        ReadDeadlines order;
+        for (auto const& slot : slots_)
+            if (auto const* pending = std::get_if<Waiting>(&slot.phase)) order.consider(*pending);
+        for (auto& slot : slots_)
+            if (auto* pending = std::get_if<Waiting>(&slot.phase))
+                pending->apply(handle, slot.piece, order.priority(*pending));
     }
 
     static bool draining(Slot const& slot)
@@ -65,8 +68,8 @@ public:
                 if (draining(slot)) return ITO_LT_STALE;
                 if (slot.piece != piece) return ITO_LT_INVALID;
                 if (auto* pending = std::get_if<Waiting>(&slot.phase)) {
-                    pending->deadline = deadline;
-                    if (!handle.have_piece(piece)) handle.set_piece_deadline(piece, deadline);
+                    pending->update(deadline);
+                    schedule(handle);
                 }
                 return ITO_LT_OK;
             }
@@ -85,24 +88,22 @@ public:
         }
         slots_.push_back({request, piece, length, Waiting{deadline}});
         latest_ = request;
-        handle.set_piece_deadline(piece, deadline);
         advance(handle);
         return ITO_LT_OK;
     }
 
     void advance(lt::torrent_handle const& handle)
     {
-        if (borrowed_) return;
         for (auto& slot : slots_) {
             auto* pending = std::get_if<Waiting>(&slot.phase);
-            if (!pending || !handle.have_piece(slot.piece)) continue;
-            // Updating a flagged deadline after completion would enqueue
-            // another read. Promote exactly once, after the picker has it.
-            restore(handle, slot.piece);
-            handle.set_piece_deadline(slot.piece, pending->deadline,
-                                      lt::torrent_handle::alert_when_available);
+            if (!pending || borrowed_ || !handle.have_piece(slot.piece)) continue;
+            pending->apply(handle, slot.piece, lt::default_priority);
+            // Request one read_piece_alert. Losing the piece between this
+            // check and the read must not install a time-critical deadline.
+            handle.read_piece(slot.piece);
             slot.phase = Reading{};
         }
+        schedule(handle);
     }
 
     void cancel(lt::torrent_handle const& handle, uint64_t request = 0)
@@ -112,11 +113,13 @@ public:
                 ++it;
                 continue;
             }
-            if (std::holds_alternative<Waiting>(it->phase)) restore(handle, it->piece);
+            if (auto* pending = std::get_if<Waiting>(&it->phase))
+                pending->apply(handle, it->piece, lt::default_priority);
             if (std::holds_alternative<Reading>(it->phase)) it->phase = Draining{stats_.retire()};
             if (draining(*it)) ++it;
             else it = slots_.erase(it);
         }
+        schedule(handle);
     }
 
     // pop_alerts retires the previous batch only on a nonempty pop. Do

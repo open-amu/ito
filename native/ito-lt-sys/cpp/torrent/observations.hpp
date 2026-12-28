@@ -89,7 +89,7 @@ public:
         bool const settled = disk.idle();
         auto const batch = pop(backend, source, disk, carried_);
         if (batch != Batch::replies) return batch;
-        // A deadline may still be queued. Only a fence can prove loss
+        // A piece read may still be queued. Only a fence can prove loss
         // or advance cold reads that need a synchronous picker query.
         if ((settled && reads_.awaiting_reply()) || reads_.needs_advance()
             || health().needs_recheck()) return Batch::changed;

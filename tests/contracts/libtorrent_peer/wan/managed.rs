@@ -23,7 +23,7 @@ use std::{
 use tracker::{Tracker, outbound};
 
 const WAIT: Duration = Duration::from_secs(15);
-const PARTIAL: usize = 4 * 16_384;
+const PARTIAL: usize = peer::PREFIX_PIECES * peer::PIECE_BYTES;
 
 #[derive(Default)]
 struct Keys(Mutex<HashMap<(ProfileId, KeySlot), SecretKey>>);
@@ -120,6 +120,19 @@ fn isolated_wan_managed_reopen_requires_confirmation_before_contacting_the_track
         return;
     }
     let _slot = slots::Slot::acquire();
+    reopen(Playback::AfterCompletion);
+    reopen(Playback::AtAnnouncement);
+    reopen(Playback::DuringRequest);
+    eprintln!("ITO_LINK managed_profile=passed");
+}
+
+enum Playback {
+    AfterCompletion,
+    AtAnnouncement,
+    DuringRequest,
+}
+
+fn reopen(playback: Playback) {
     let db = ManagedDir::new().expect("database directory");
     let root = ManagedDir::new().expect("root");
     let options = options(&db, &root);
@@ -150,7 +163,12 @@ fn isolated_wan_managed_reopen_requires_confirmation_before_contacting_the_track
     let port = partial.port();
     assert_eq!(partial.finish(), PARTIAL);
     let old_candidate = Tracker::bind(port);
-    let seed = Peer::seed();
+    let (seed, gate) = if matches!(playback, Playback::DuringRequest) {
+        let (seed, requested, release) = Peer::held_seed();
+        (seed, Some((requested, release)))
+    } else {
+        (Peer::seed(), None)
+    };
     let quiet = outbound();
     let mut second = ManagedProfile::open(options.expected(first.profile_id())).expect("reopen");
     let current = client(&second);
@@ -183,15 +201,29 @@ fn isolated_wan_managed_reopen_requires_confirmation_before_contacting_the_track
         .expect("confirm again");
     assert_eq!(fresh.policy(), prior.policy());
     let announced = tracker.answer(&seed);
-    // Confirm autonomous resumption before adding playback deadlines.
-    // A first deadline can cancel ordinary requests already on the wire
-    // and cause the peer to send a missing block twice.
-    poll("verified completion", || {
-        current
-            .completion(accepted.task)
-            .expect("observation")
-            .filter(|value| value.all_verified())
-    });
+    if let Some((requested, release)) = gate {
+        // The first ordinary request is on the wire. Seek to a different
+        // missing piece with all replies still in flight, then read through
+        // the whole download. Neither read may displace the pending block.
+        let pending = requested.recv_timeout(WAIT).expect("ordinary request");
+        let offset = if pending == peer::PREFIX_PIECES {
+            PARTIAL + peer::PIECE_BYTES
+        } else {
+            PARTIAL
+        };
+        assert_eq!(
+            reader.read_at(offset as i64, &mut [0], Duration::from_millis(500)),
+            Ok(ReadStatus::TimedOut)
+        );
+        release.send(()).expect("release in-flight reply");
+    } else if matches!(playback, Playback::AfterCompletion) {
+        poll("verified completion without playback", || {
+            current
+                .completion(accepted.task)
+                .expect("observation")
+                .filter(|value| value.all_verified())
+        });
+    }
     assert_eq!(reader.read_at(0, &mut buffer, WAIT), Ok(ReadStatus::Ready));
     assert_eq!(buffer, expected);
     assert_eq!(seed.peer_id(), Some(announced));
@@ -200,7 +232,6 @@ fn isolated_wan_managed_reopen_requires_confirmation_before_contacting_the_track
     assert_eq!(seed.finish(), expected.len() - PARTIAL);
     old_candidate.quiet();
     assert!(outbound().0 > quiet.0);
-    eprintln!("ITO_LINK managed_profile=passed");
 }
 
 #[test]

@@ -4,8 +4,58 @@
 
 #include "../length.hpp"
 #include "recheck.hpp"
+#include "../../../cpp/session/offline.hpp"
+#include "../../../cpp/torrent/policy.hpp"
+#include "../../../cpp/torrent/reads.hpp"
+#include <libtorrent/disabled_disk_io.hpp>
+#include <libtorrent/torrent_status.hpp>
 
 namespace contract::torrent {
+inline void waiting_deadlines_reorder_only_the_missing_playback_pieces()
+{
+    auto settings = ito::native::offline_settings(64);
+    settings.disk_io_constructor = lt::disabled_disk_io_constructor;
+    lt::session backend(settings);
+    auto const raw = "d4:infod6:lengthi65536e4:name1:x12:piece lengthi16384e6:pieces80:"
+        + std::string(80, 'x') + "ee";
+    auto params = ito::native::torrent::admission(ito::native::torrent::parse(
+        reinterpret_cast<uint8_t const*>(raw.data()), contract::abi_length(raw.size())));
+    verify(bool(params.ti), "invalid four-piece torrent");
+    params.file_priorities.front() = lt::default_priority;
+    params.flags &= ~(lt::torrent_flags::upload_mode | lt::torrent_flags::default_dont_download);
+    params.have_pieces.resize(4, false);
+    auto const handle = backend.add_torrent(params);
+    auto const until = std::chrono::steady_clock::now() + std::chrono::seconds(5);
+    while (handle.status({}).state != lt::torrent_status::downloading) {
+        verify(std::chrono::steady_clock::now() < until, "offline picker unavailable");
+        std::this_thread::yield();
+    }
+    ito::native::torrent::Reads reads;
+    auto request = [&](int piece, int deadline) {
+        auto const token = static_cast<uint64_t>(piece) + 1;
+        verify(reads.request(handle, token, lt::piece_index_t{piece}, ITO_LT_BLOCK, deadline)
+               == ITO_LT_OK, "missing piece demand refused");
+    };
+    auto check = [&](uint8_t first, uint8_t second, uint8_t third) {
+        auto const levels = handle.get_piece_priorities();
+        verify(levels.size() == 4 && levels[0] == lt::download_priority_t{first}
+               && levels[1] == lt::download_priority_t{second}
+               && levels[2] == lt::download_priority_t{third} && levels[3] == lt::default_priority
+               && handle.file_priority(lt::file_index_t{0}) == lt::default_priority,
+               "deadline order or background priority lost");
+    };
+    request(0, INT32_MAX);
+    request(1, 60000);
+    request(2, 30000);
+    check(5, 6, 7);
+    request(0, 0);
+    check(7, 5, 6);
+    reads.cancel(handle, 1);
+    check(4, 6, 7);
+    reads.cancel(handle);
+    check(4, 4, 4);
+}
+
 inline void cancelled_disk_work_cannot_complete_a_replacement_read()
 {
     Paused test(true);

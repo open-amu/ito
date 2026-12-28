@@ -252,6 +252,7 @@ try {
     an_upload_fault_can_withdraw_a_verified_reply_until_the_copy();
     cancelled_replies_hold_their_slot_until_a_fenced_drain();
     a_fence_retires_only_replied_reads_while_an_upload_is_pending();
+    waiting_deadlines_reorder_only_the_missing_playback_pieces();
     cancelled_disk_work_cannot_complete_a_replacement_read();
     malformed_reads_cannot_reuse_earlier_possession();
     failed_read_is_consumed_without_overwriting_caller_memory();

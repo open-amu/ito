@@ -2,7 +2,7 @@
 //! Partial reads never lose their position across the cancellation poll.
 
 use super::{
-    Role, State,
+    PREFIX_PIECES, Role, State,
     layout::{COUNT, HASH, SITE_HASH, SIZE},
 };
 use std::{
@@ -72,7 +72,7 @@ impl Wire<'_> {
             buffer[25] = 16;
         }
         buffer[48..].copy_from_slice(match role {
-            Role::Supply(_) | Role::Site => b"-ITEST0-abcdefghijkl",
+            Role::Supply(_) | Role::Site | Role::HoldFirst(..) => b"-ITEST0-abcdefghijkl",
             Role::Receive => b"-ITEST0-mnopqrstuvwx",
             Role::Introduce6(_) => b"-ITEST0-pex-only-001",
         });
@@ -84,7 +84,7 @@ impl Wire<'_> {
                 self.send(&[5, first, last])?;
                 self.send(&[1])
             }
-            Role::Site => {
+            Role::Site | Role::HoldFirst(..) => {
                 self.send(&[5, 255, 255])?;
                 self.send(&[1])
             }
@@ -173,6 +173,7 @@ pub(super) fn run(
     let mut next = 0usize;
     let mut choked = true;
     let mut outstanding = false;
+    let mut frames = Vec::new();
     while wire.take(&mut header)? {
         let length = field(&header);
         if length == 0 {
@@ -184,6 +185,25 @@ pub(super) fn run(
             break;
         }
         match (&role, body[0]) {
+            (Role::HoldFirst(requested, release), 6 | 8) => {
+                assert_eq!(body.len(), 13);
+                let index = field(&body[1..5]);
+                assert!((PREFIX_PIECES..COUNT).contains(&index));
+                assert_eq!((field(&body[5..9]), field(&body[9..13])), (0, SIZE));
+                assert!(frames.len() < 4 * COUNT);
+                if frames.is_empty() {
+                    assert_eq!(body[0], 6);
+                    requested.send(index).expect("publish request");
+                    release
+                        .recv_timeout(Duration::from_secs(15))
+                        .expect("release");
+                }
+                frames.push((body[0], index));
+                if body[0] == 6 {
+                    wire.serve(&body, COUNT)?;
+                    frames.push((7, index));
+                }
+            }
             (Role::Supply(count), 6) => wire.serve(&body, *count)?,
             (Role::Site, 6) => wire.serve(&body, COUNT)?,
             (Role::Introduce6(port), 20) if body.get(1) == Some(&0) => {
@@ -210,6 +230,19 @@ pub(super) fn run(
             wire.send(&request)?;
             outstanding = true;
         }
+    }
+    if matches!(role, Role::HoldFirst(..)) {
+        // Compare after the last send. Logging or waiting between frames
+        // changes whether the client sees a late block before requesting it again.
+        let mut expected = Vec::new();
+        for index in PREFIX_PIECES..COUNT {
+            expected.push((6, index));
+            expected.push((7, index));
+        }
+        let mut actual = frames.clone();
+        actual.sort_unstable();
+        expected.sort_unstable();
+        assert_eq!(actual, expected, "held wire {frames:?}");
     }
     Ok(())
 }
