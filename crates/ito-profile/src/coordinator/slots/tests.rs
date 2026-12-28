@@ -1,6 +1,7 @@
 //! A retry deadline applies only to one intent. Yield requests describe
 //! the current shortage and must be withdrawn as soon as it disappears.
 
+mod drain;
 mod reading;
 mod registration;
 

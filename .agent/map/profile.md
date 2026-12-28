@@ -24,6 +24,9 @@ and scheduler to every runtime entry. No runtime entry depends on this crate.
    content and session. If [removal wins before the first read](../../crates/ito-profile/src/coordinator/slots/tests/reading.rs)
    and creation never took effect, return the slot before reserving an
    epoch. The next admission scan can drain and release the group.
+   If creation is superseded after registration, return the slot on
+   the next turn even with a [busy drain](../../crates/ito-profile/src/coordinator/slots/tests/drain.rs).
+   A worker already closing still owns its drain.
    Admission and registration both [check the current intent](../../crates/ito-profile/src/shared/admission.rs).
    A [reservation](../../crates/ito-profile/src/session/reserved.rs)
    can settle an old execution under independent evidence without creating a new writer.

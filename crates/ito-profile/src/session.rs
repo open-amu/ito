@@ -91,7 +91,10 @@ impl<'a> SessionWorker<'a> {
             }
             let closing = shared.closing.load(Ordering::Acquire);
             let control_version = task.control_version();
+            // A superseded create has no writer to stop. Let the
+            // coordinator retry a busy drain while it is still scanning.
             if task.is_released()
+                || (!closing && task.creation() == Creation::Superseded)
                 || (task.creation() == Creation::Ready
                     && (closing || task.desired() == Desired::Paused || task.selection().is_none()))
             {
