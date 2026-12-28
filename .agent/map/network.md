@@ -57,6 +57,8 @@ per-platform state is in [platforms](../evidence/platforms.md).
 - [Managed profile](../../tests/contracts/libtorrent_peer/wan/managed.rs) checks network confirmation
   after reopen, continuation from verified pieces and cancellation of four silent announcements.
   Test autonomous completion, immediate playback and a seek over outstanding peer requests.
+  [Reconnection](../../tests/contracts/libtorrent_peer/wan/managed/reconnect.rs) replaces the
+  peer after pause, a network switch and a limit change. Check a long station minimum separately.
   Join the [peer](../../tests/contracts/libtorrent_peer/wan/peer.rs) before checking byte totals.
   Never request the verified prefix. Only concurrent playback may repeat a cancelled block.
   [Namespace counters and sockets](../../tests/contracts/libtorrent_peer/wan/managed/tracker.rs)

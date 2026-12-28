@@ -43,6 +43,9 @@ every entry. It has no threads and never waits for capacity.
   and [reports](../../crates/ito-profile/src/status/reports.rs) on release.
 - Serialize all private tracker slots for a writer through peer delivery. A rejected slot or
   a handoff that only closes a route consumes no announcement interval.
+- [Intervals and backoff](../../crates/ito-runtime/src/scheduler/tracker/interval.rs) survive
+  withdrawal. A newer grant with no connections can [renew discovery](../decisions/tracker-renewal.md).
+  The [attempt](../../crates/ito-runtime/src/scheduler/tracker/attempt.rs) reserves the slot through handoff.
 - One profile, one scheduler. A second one defeats shutdown and sharing of budgets.
 - A full budget returns `Busy`. An impossible reservation returns `OutOfRange`, and waiting cannot help.
 - The urgent reserve always fits one removal and one stop.

@@ -20,6 +20,7 @@ decided, why, and what would justify opening it again.
 | [network-budget-shares](network-budget-shares.md) | Commit a fixed session divisor with each policy and keep aggregate admission checks |
 | [throughput-claims](throughput-claims.md) | No public throughput claim before the judged comparison |
 | [private-tracker-switch](private-tracker-switch.md) | Keep one site per private writer through verified withdrawal and a fresh grant |
+| [tracker-renewal](tracker-renewal.md) | A disconnected replacement route can request fresh candidates after the station minimum and a local floor |
 | [platform-tls-and-proxy](platform-tls-and-proxy.md) | Trackers run in Rust with system certificates, libtorrent has no TLS |
 | [volume-levels](volume-levels.md) | Volumes are classified by probing, weaker guarantees are reported |
 | [windows-scope](windows-scope.md) | Windows 11 x64 first, equal guarantees, no platform trait |
