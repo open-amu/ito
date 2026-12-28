@@ -2,7 +2,7 @@
 //! The initial flush, original pause and later change are distinct.
 
 use super::{FileId, ManagedPayload, ManagedWrite, StoreFailure};
-use ito_ports::files::GroupClosure;
+use ito_ports::files::{GroupClosure, PayloadExchange};
 use std::sync::{
     Arc,
     atomic::{AtomicBool, AtomicUsize, Ordering},
@@ -16,6 +16,7 @@ pub(super) enum Ticket {
     Write,
     Flush,
     Checkpoint,
+    Exchange,
 }
 
 #[derive(Default)]
@@ -146,7 +147,7 @@ impl Writer {
     }
 
     fn check(&self, ticket: Ticket) -> Result<()> {
-        if self.installs != self.gate.expected_installs()
+        if self.installs + usize::from(ticket == Ticket::Exchange) != self.gate.expected_installs()
             || ticket != self.fault.ticket(self.gate.denials())
         {
             return Ok(());
@@ -210,6 +211,14 @@ impl ManagedWrite for Writer {
             | Fault::WriteThenRead
             | Fault::Sync
             | Fault::Close => Ok(()),
+        }
+    }
+
+    fn prepare_exchange(&mut self, pins: Pins) -> Result<PayloadExchange<'_, Pins>> {
+        match self.check(Ticket::Exchange) {
+            Ok(()) => Ok(PayloadExchange::Direct(pins)),
+            Err(StoreFailure::OutputFull) => Ok(PayloadExchange::WaitingForSpace(pins)),
+            Err(error) => Err(error),
         }
     }
 

@@ -4,6 +4,7 @@
 mod managed;
 mod payload;
 mod positioned;
+mod retirement;
 #[cfg(any(windows, test))]
 mod writeback;
 

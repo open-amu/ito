@@ -38,6 +38,13 @@ impl<W: ManagedWrite> Libtorrent<W> {
         self.call(move |owner| {
             let live = owner.lifetime.access(binding)?;
             let snapshot = live.pump()?;
+            // A queued exchange still owns both groups. Report its
+            // obstacle without declaring the control settled or failed.
+            if owner.control.waiting_for_space() {
+                return Err(super::DriverError::Storage(
+                    ito_ports::store::StoreFailure::OutputFull,
+                ));
+            }
             Ok(Observation {
                 manifest: live.layout.clone(),
                 checked: snapshot.checked,

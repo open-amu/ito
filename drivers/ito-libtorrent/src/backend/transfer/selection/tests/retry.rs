@@ -161,6 +161,30 @@ fn a_foreign_root_cannot_exhaust_the_native_write_retries() {
 }
 
 #[test]
+fn a_full_exchange_sync_keeps_both_groups_until_the_original_selection_can_finish() {
+    let fault = Fault::Ticket(Ticket::Exchange, StoreFailure::OutputFull);
+    let (driver, change, gate) = recheck(fault, SINGLE_BYTE, b"a");
+    wait(|| (gate.denials() > 0).then_some(()));
+    assert_eq!(
+        driver.inspect_control(change, PAGE).outcome,
+        Outcome::Unknown
+    );
+    assert_eq!(
+        driver.pump(change.binding),
+        Err(DriverError::Storage(StoreFailure::OutputFull))
+    );
+    assert_eq!(driver.interrupted_transfer(change.binding), Ok(false));
+    gate.release();
+    assert_recovered(
+        driver,
+        change,
+        &gate,
+        Ticket::Exchange,
+        StoreFailure::OutputFull,
+    );
+}
+
+#[test]
 fn a_full_installed_write_keeps_the_selection_unknown_but_allows_an_independent_stop() {
     let fault = Fault::Ticket(Ticket::Write, StoreFailure::OutputFull);
     let (driver, change, gate) = recheck(fault, SINGLE_BYTE, b"a");

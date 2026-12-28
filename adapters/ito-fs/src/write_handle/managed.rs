@@ -16,39 +16,6 @@ impl WriteHandle {
         matches!(cause, StoreFailure::Unavailable | StoreFailure::Busy)
             || cause == StoreFailure::Unauthorized && self.is_lease_pending()
     }
-
-    fn audit_retirement(&self) -> Result<ClosedGroup> {
-        match self.inspect_synced() {
-            // A changed name can deny a seal. Only the original lease
-            // can establish closure despite that change.
-            Err(StoreFailure::Unauthorized) => self
-                .container
-                .check_lease()
-                .map(|()| ClosedGroup::ChangedPaths),
-            result => result,
-        }
-    }
-
-    // Classify loss only after checking the other pins. One missing
-    // name cannot conceal a replacement or alias elsewhere in the group.
-    fn inspect_synced(&self) -> Result<ClosedGroup> {
-        if self.container.is_missing()? {
-            self.files.iter().try_for_each(Pin::verify_displaced)?;
-            if let Some(selected) = &self.payloads {
-                selected.verify_displaced()?;
-            }
-            return Ok(ClosedGroup::MissingContainer);
-        }
-        let base_missing = Pin::has_missing_members(&self.files, &self.container)?;
-        let payload_missing = self
-            .payloads
-            .as_ref()
-            .map_or(Ok(false), PayloadHandle::has_missing_members)?;
-        if base_missing || payload_missing {
-            return Ok(ClosedGroup::MissingMember);
-        }
-        Ok(ClosedGroup::Verified)
-    }
 }
 
 impl ManagedWrite for WriteHandle {
@@ -85,9 +52,16 @@ impl ManagedWrite for WriteHandle {
         &mut self,
         payloads: Self::Payload,
     ) -> Result<PayloadExchange<'_, Self::Payload>> {
-        self.stop_writeback()?;
-        if let Some(previous) = &mut self.payloads {
-            previous.sync_pins()?;
+        // No picker mutation yet. Preserve both groups on a full sync.
+        // A lost worker reply or another sync failure still takes priority.
+        let stopped = self.stop_writeback();
+        let synced = self
+            .payloads
+            .as_mut()
+            .map_or(Ok(()), PayloadHandle::sync_pins);
+        match super::finish([stopped, synced], std::convert::identity) {
+            Err(StoreFailure::OutputFull) => return Ok(PayloadExchange::WaitingForSpace(payloads)),
+            other => other?,
         }
         // Keep both groups through the last fallible operation. Only a
         // path refusal with verified candidate closure proves no exchange.

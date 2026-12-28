@@ -84,7 +84,8 @@ pub trait ManagedWrite: Send + 'static {
 
     /// Before changing a picker, prepare an immediate group exchange.
     /// Keep the original group intact through refusal or cancellation.
-    /// Retry only a pending audit. A failed sync requires investigation.
+    /// Retry a pending audit or a sync delayed by space exhaustion.
+    /// A sync with an unknown cause requires investigation.
     /// Adapters without this capability use their existing installation.
     fn prepare_exchange(
         &mut self,

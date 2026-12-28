@@ -35,6 +35,7 @@ enum Phase<P> {
     Saving(P, ReadCursor<u32>),
     Preparing {
         pins: P,
+        full: bool,
         reset: bool,
         retry: AuditRetry,
     },
@@ -181,20 +182,5 @@ impl<P: ManagedPayload> Change<P> {
 
     fn take(&mut self) -> Phase<P> {
         std::mem::replace(&mut self.phase, Phase::Consumed)
-    }
-}
-
-impl<W: ManagedWrite> Live<W> {
-    fn accepts(&self, selection: &Selection, pins: &W::Payload) -> bool {
-        selection.files().len() <= MAX_TARGETS
-            && self
-                .lifetimes
-                .checked_add(selection.files().len())
-                .is_some()
-            && selection.priorities(&self.layout).is_ok()
-            && pins.matches(selection.files())
-            && self.installed.as_ref().is_none_or(|prior| {
-                prior.selection_version().get() < selection.selection_version().get()
-            })
     }
 }

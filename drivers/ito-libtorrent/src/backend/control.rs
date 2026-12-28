@@ -31,6 +31,10 @@ pub(super) enum ActionState {
 }
 
 impl<P> Control<P> {
+    pub(super) fn waiting_for_space(&self) -> bool {
+        matches!(self, Self::Waiting(Queued::Selection(_, change)) if change.waiting_for_space())
+    }
+
     /// Native I/O can be idle between two retained pieces. Report work
     /// still owned by the control thread, including any terminal failure.
     pub(super) fn settled(&self) -> super::Result<bool> {

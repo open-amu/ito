@@ -5,6 +5,12 @@ use super::*;
 use ito_lt_sys::NativeError;
 use ito_ports::files::PayloadExchange;
 
+impl<P> Change<P> {
+    pub(in crate::backend) fn waiting_for_space(&self) -> bool {
+        matches!(self.phase, Phase::Preparing { full: true, .. })
+    }
+}
+
 impl<P: ManagedPayload> Change<P> {
     pub(super) fn prepare<W: ManagedWrite<Payload = P>>(
         &mut self,
@@ -28,7 +34,21 @@ impl<P: ManagedPayload> Change<P> {
             .map_err(DriverError::Storage)?
         {
             PayloadExchange::Pending(pins) => {
-                self.phase = Phase::Preparing { pins, reset, retry };
+                self.phase = Phase::Preparing {
+                    pins,
+                    reset,
+                    retry,
+                    full: false,
+                };
+                return Ok(Step::Wait);
+            }
+            PayloadExchange::WaitingForSpace(pins) => {
+                self.phase = Phase::Preparing {
+                    pins,
+                    reset,
+                    retry,
+                    full: true,
+                };
                 return Ok(Step::Wait);
             }
             PayloadExchange::Refused => None,
@@ -99,5 +119,20 @@ impl<P: ManagedPayload> Change<P> {
         live.installed = Some(self.selection.clone());
         self.phase = Phase::Verifying(Default::default());
         Ok(Step::Wait)
+    }
+}
+
+impl<W: ManagedWrite> Live<W> {
+    pub(super) fn accepts(&self, selection: &Selection, pins: &W::Payload) -> bool {
+        selection.files().len() <= MAX_TARGETS
+            && self
+                .lifetimes
+                .checked_add(selection.files().len())
+                .is_some()
+            && selection.priorities(&self.layout).is_ok()
+            && pins.matches(selection.files())
+            && self.installed.as_ref().is_none_or(|prior| {
+                prior.selection_version().get() < selection.selection_version().get()
+            })
     }
 }

@@ -13,8 +13,8 @@ pub trait ManagedPayload: Send + 'static {
     fn matches(&self, selected: &[FileId]) -> bool;
 
     /// Close an unused candidate before installation. Return
-    /// the original pins only if a fresh audit is needed after successful
-    /// sync. Retry on that group or consume it with [Self::close] on exit.
+    /// the original pins to retry a sync after space exhaustion or an
+    /// unfinished audit. Retry on that group or use [Self::close] on exit.
     /// None confirms release. The default always consumes the group.
     fn try_close_uninstalled(self) -> Result<Option<Self>, StoreFailure>
     where
@@ -49,6 +49,9 @@ pub enum PayloadExchange<'a, P> {
     Direct(P),
     /// No change. Keep this candidate for another audit or a stop.
     Pending(P),
+    /// Sync of the original group ran out of space. Retain both groups
+    /// for a fresh sync before changing the picker or accepting a stop.
+    WaitingForSpace(P),
     /// The unused candidate closed and the original group is unchanged.
     Refused,
     /// Invoke once on native acceptance to swap the audited groups in
