@@ -1,11 +1,9 @@
 //! A host can queue a choice and observe its own commands without scheduling
 //! any driver calls. This example uses only private temporary files.
 
-use ito_domain::LayoutEntry;
-use ito_fs::create_private_directory;
 use ito_profile::{
-    Filter, ManagedProfile, Metainfo, NetworkConditions, NetworkSettings, PrincipalId,
-    ProfileError, ProfileOptions, ProfileRequest, ShutdownState,
+    Filter, LayoutEntry, ManagedProfile, Metainfo, NetworkConditions, NetworkSettings, PrincipalId,
+    ProfileError, ProfileOptions, ProfileRequest, ShutdownState, create_private_directory,
 };
 use std::{
     error::Error,

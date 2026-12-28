@@ -24,17 +24,22 @@ pub use client::{ProfileClient, ProfileRequest};
 pub use error::ProfileError;
 pub use ito_credentials::{KeySlot, KeyStore, KeyVersion, SecretKey};
 pub use ito_domain::{
-    ControlVersion, Desired, FileId, FileManifest, NetworkConditions, NetworkSettings, RequestId,
-    Task, TaskId,
+    Completion, ControlVersion, Desired, DomainError, FileId, FileManifest, LayoutEntry,
+    NetworkCapabilities, NetworkCapability, NetworkConditions, NetworkLimits, NetworkSettings,
+    RequestId, Task, TaskId,
 };
+pub use ito_engine::PlanError;
+pub use ito_fs::create_private_directory;
 pub use ito_libtorrent::sources::Metainfo;
 pub use ito_ports::{
-    acceptance::{PrincipalId, Receipt, WindowId},
-    sources::SourceList,
-    store::ProfileId,
+    acceptance::{PrincipalId, Receipt, Scope, WindowId},
+    network::TrackerError,
+    recovery::{LiveWriter, PayloadCustody, ProfileInventory, RecoverySurvey},
+    sources::{SourceError, SourceKind, SourceList},
+    store::{History, ProfileId, StoreEpoch, StoreFailure},
 };
-pub use ito_runtime::shutdown::ShutdownState;
-pub use ito_tracker::Resolver;
+pub use ito_runtime::{NetworkSnapshot, ServiceError, shutdown::ShutdownState};
+pub use ito_tracker::{MAX_DNS_ANSWERS, Resolver};
 pub use options::ProfileOptions;
 pub use playback::{PlaybackReader, ReadStatus};
 pub use profile::ManagedProfile;
