@@ -2,13 +2,33 @@
 //! outside the limit, including the parent's native workers.
 
 use super::*;
-use std::{env, process::Command, sync::mpsc};
+use std::{env, path::PathBuf, process::Command, sync::mpsc};
 
-fn isolated(case: &str, run: impl FnOnce()) {
+enum Child {
+    Current,
+    NativeStart,
+}
+
+fn test_binary(child: Child) -> PathBuf {
+    // Linux UBSan needs a free descriptor to validate a virtual call during
+    // startup. Only these children start native sessions after exhaustion.
+    if cfg!(target_os = "linux")
+        && option_env!("ITO_LT_SANITIZER") == Some("undefined")
+        && matches!(child, Child::NativeStart)
+    {
+        let Some(binary) = option_env!("ITO_PROFILE_START_TEST") else {
+            panic!("native checks must build the plain startup test");
+        };
+        return binary.into();
+    }
+    env::current_exe().expect("test binary")
+}
+
+fn isolated(case: &str, child: Child, run: impl FnOnce()) {
     const CHILD: &str = "ITO_TEST_LIMITED_FILES";
     if env::var(CHILD).as_deref() == Ok(case) {
         run();
-        println!("verified {case}");
+        println!("\nverified {case}");
         return;
     }
     // Keep a tighter limit inherited from the test runner.
@@ -19,7 +39,7 @@ fi
 exec "$@""#;
     let child = Command::new("/bin/sh")
         .args(["-c", limit, "ito-test"])
-        .arg(env::current_exe().expect("test binary"))
+        .arg(test_binary(child))
         .arg("--exact")
         .arg(format!("coordinator::tests::root::descriptors::{case}"))
         .arg("--nocapture")
@@ -27,7 +47,13 @@ exec "$@""#;
         .output()
         .expect("isolated descriptor limit");
     assert!(child.status.success(), "{child:?}");
-    assert!(String::from_utf8_lossy(&child.stdout).contains(&format!("verified {case}")));
+    let marker = format!("verified {case}");
+    assert!(
+        String::from_utf8_lossy(&child.stdout)
+            .lines()
+            .any(|line| line == marker),
+        "missing {marker}: {child:?}"
+    );
 }
 
 fn exhaust() -> Vec<fs::File> {
@@ -48,6 +74,7 @@ fn exhaust() -> Vec<fs::File> {
 fn a_pause_waiting_for_a_descriptor_reports_files_until_the_same_writer_pauses() {
     isolated(
         "a_pause_waiting_for_a_descriptor_reports_files_until_the_same_writer_pauses",
+        Child::Current,
         || {
             let (_sessions, _temp, mut host, app) = profile();
             let row = add(&app, 2);
@@ -85,6 +112,7 @@ fn a_pause_waiting_for_a_descriptor_reports_files_until_the_same_writer_pauses()
 fn a_granted_start_without_descriptors_recovers_its_selection_and_releases() {
     isolated(
         "a_granted_start_without_descriptors_recovers_its_selection_and_releases",
+        Child::NativeStart,
         || {
             let (_sessions, _temp, mut host, app) = profile();
             let (send, receive) = mpsc::sync_channel(1);
@@ -128,6 +156,7 @@ fn a_granted_start_without_descriptors_recovers_its_selection_and_releases() {
 fn eight_starts_near_the_descriptor_limit_keep_their_choices_and_release() {
     isolated(
         "eight_starts_near_the_descriptor_limit_keep_their_choices_and_release",
+        Child::NativeStart,
         || {
             use crate::{ManagedProfile, ProfileOptions};
 
@@ -209,6 +238,7 @@ fn eight_starts_near_the_descriptor_limit_keep_their_choices_and_release() {
 fn a_worker_refused_before_dispatch_allows_clean_close_and_reopen() {
     isolated(
         "a_worker_refused_before_dispatch_allows_clean_close_and_reopen",
+        Child::Current,
         || {
             use crate::{
                 ManagedProfile, PrincipalId, ProfileOptions,

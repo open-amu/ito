@@ -8,6 +8,11 @@
 
 The [managed profile](../../crates/ito-profile/Cargo.toml) keeps the native driver optional.
 [Native checks](../../tools/native/check.py) test the package with `native` and run its examples.
+On Linux, UBSan needs a free descriptor to check virtual calls during native startup.
+[The runner](../../tools/native/descriptor_tests.py) builds and audits a plain native test
+binary for just the [two startup children](../../crates/ito-profile/src/coordinator/tests/root/descriptors.rs)
+that consume this budget. Their parent and the pause case keep UBSan. Each child must
+exit successfully and print its own completion marker.
 The [offline example](../../crates/ito-profile/examples/managed_profile.rs) uses a temporary profile
 and a source-free torrent. It must run without a host-driven loop or a session identifier.
 Add [profile contracts](../../tests/contracts/libtorrent/profile.rs) to the audited `libtorrent`
@@ -66,6 +71,9 @@ plus Windows file fixtures for the MSVC jobs. Drafts skip macOS. The Windows
 release job requires separate native, local file and elevated file results.
 The address job also requires its native result on pushes to main and manual runs.
 [Gate tests](../../tools/native/test_gate.py) check the event, ref and expected outcomes.
+
+The [iOS store probe](../../tools/network/store_ios.py) allows 240 seconds for the first
+installation on a fresh simulator. A timeout fails the check and discards that device.
 
 [Preparation](../../.github/actions/prepare-windows-native/action.yml) fetches locked inputs.
 Each build uses [VS Ninja](../../tools/windows/msvc.ps1) and a [verified launcher](../../tools/windows/native_cache.py).

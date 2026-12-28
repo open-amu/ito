@@ -8,6 +8,7 @@ import sys
 from pathlib import Path
 
 from compilation import audit as audit_compilation
+from descriptor_tests import suite_environment
 from missing_driver import driver_free_host
 from provenance import archive, bridge_bundle
 from sources import ROOT, require
@@ -40,12 +41,12 @@ def contract_artifacts(messages: list[dict], name: str, *, kind: str = "test",
     return Path(tests[0]["executable"]).resolve(strict=True), build
 
 
-def capture(*args: str) -> str:
-    return subprocess.check_output(args, text=True)
+def capture(*args: str, env=None) -> str:
+    return subprocess.check_output(args, text=True, env=env)
 
 
-def run(*args: str) -> None:
-    subprocess.run(args, check=True)
+def run(*args: str, env=None) -> None:
+    subprocess.run(args, check=True, env=env)
 
 
 def executable_name(name: str) -> str:
@@ -178,8 +179,9 @@ def check(release: bool, sanitizer: str, *, mounted_data=False) -> None:
             path = build / "probe" / executable_name("probe_" + name.lower())
             os.environ["ITO_LT_" + name] = str(path.resolve(strict=True))
         for suite in rust_suites(common, mounted_data):
-            run("cargo", "test", *suite, *harness_arguments(suite))
-            ignored = capture("cargo", "test", *suite, "--", "--ignored", "--list")
+            env = suite_environment(suite)
+            run("cargo", "test", *suite, *harness_arguments(suite), env=env)
+            ignored = capture("cargo", "test", *suite, "--", "--ignored", "--list", env=env)
             require(not any(line.endswith(": test") for line in ignored.splitlines()),
                     "ignored native Rust test")
         run_profile_examples(profile)
