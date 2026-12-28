@@ -16,6 +16,7 @@ fn isolated_wan_a_managed_writer_reconnects_before_the_regular_tracker_interval(
         reconnect(change, Candidate::Available);
         reconnect(change, Candidate::Replace);
     }
+    reconnect(Change::Rates, Candidate::Available);
     reconnect(Change::Switch, Candidate::Gone);
     eprintln!("ITO_LINK managed_reconnect=passed");
 }
@@ -39,6 +40,7 @@ enum Change {
     Pause,
     Switch,
     Limits,
+    Rates,
 }
 
 fn quiet(listener: &TcpListener) {
@@ -129,8 +131,13 @@ fn reconnect(change: Change, candidate: Candidate) {
                 .expect("return");
             selected
         }
-        Change::Limits => {
-            let limits = NetworkLimits::new(8, 2_000_000, 1_000_000).expect("lower limit");
+        Change::Limits | Change::Rates => {
+            let limits = if matches!(change, Change::Rates) {
+                NetworkLimits::new(16, 1_000_000, 500_000)
+            } else {
+                NetworkLimits::new(8, 2_000_000, 1_000_000)
+            }
+            .expect("lower limit");
             let settings = NetworkSettings::new(policy.capabilities(), limits).expect("limits");
             host.configure_network(settings, Default::default())
                 .expect("change");

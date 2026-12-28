@@ -2,7 +2,6 @@
 
 2026-12-28. Compare `13a1ac6` with the changes through `e9ef9cb`. Local
 checks used the native managed profile, test files and isolated peers.
-The final section records a separate public tracker review at `1b7e666`.
 See the [previous file checks](managed-profile-recheck-tickets.md).
 
 ## Full output volume
@@ -63,10 +62,6 @@ completed download, the first peer supplied 64 KiB, the replacement
 supplied 192 KiB and the receiver checked all 256 KiB with no duplicate
 blocks. The minimum interval prevented both reconnection and a new request
 in the fourth case. All four profiles closed cleanly.
-
-On macOS arm64 at `1b7e666`, single runs against a public swarm received no
-new byte within 25 seconds of a resume, a connection change or lower limits.
-The trackers still imposed 789 to 966 seconds. This led to an [approved change](../decisions/tracker-renewal.md).
 
 ## Recheck and host API
 
@@ -139,10 +134,17 @@ runs. Neither case changes production handle sharing.
 
 ## Public tracker observations
 
-An independent macOS arm64 release review at `1b7e666` on 2026-12-28
-traced one public download per trigger. After pause and resume, switching
-networks or lowering limits, each task reported TrackerInterval and Wait.
-None received new bytes during its 25-second observation. The reported
-remaining waits ranged from 789 to 966 seconds. The reviewer stopped
-before expiry. These runs demonstrate the effect of an explicit minimum
-after withdrawal, without establishing when a transfer would resume.
+On macOS arm64 at `1b7e666`, one public release run per trigger received
+no new byte within 25 s of resume, a network switch or lower limits.
+Remaining waits ranged from 789 to 966 seconds. On 2026-12-28 at
+`1b3ff4f1`, a single instrumented debug writer with one initial tracker
+lookup reported the first payload counter increase after 5.129 s on resume
+and 15.422 s after a switch. Lower rates alone yielded none within 25 s.
+Each increase was just 85 bytes. These samples prove neither sustained
+throughput nor a verified piece. The profile closed cleanly.
+
+On isolated Linux arm64, the new [contract](../../tests/contracts/libtorrent_peer/wan/managed/reconnect.rs)
+with the `00859b4b` driver timed out after resume. At `1b3ff4f1`, all
+25 unshaped WAN tests and 13 HTTPS cases passed. With a 1,800 s minimum
+the same public peer completed the remaining 192 KiB after resume, a switch,
+lower connection limits or just lower rates. Private peers stayed disconnected.
