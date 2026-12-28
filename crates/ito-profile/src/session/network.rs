@@ -64,7 +64,12 @@ impl SessionWorker<'_> {
             return Some(TaskBlocker::Retry);
         }
         if task.desired() == Desired::Paused {
-            return self.blocker.filter(|reason| *reason == TaskBlocker::Files);
+            return self.blocker.filter(|reason| {
+                matches!(
+                    reason,
+                    TaskBlocker::Files | TaskBlocker::MetainfoUnconfirmed
+                )
+            });
         }
         if let Some(blocker) = self.blocker {
             return Some(blocker);

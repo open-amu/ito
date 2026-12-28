@@ -66,17 +66,14 @@ fn only_a_confirmed_pause_can_yield_and_a_new_command_cancels_the_request() {
     assert!(!reports.can_yield_current(&paused, complete, now));
 }
 
-#[test]
-fn a_pause_during_recheck_cannot_yield_until_the_new_writer_has_sealed() {
+fn scanning(execution_number: u64) -> (Task, ito_domain::Binding, ito_domain::Selection) {
     use ito_domain::{
-        CheckpointSerial, FileId, FileManifest, Generation, LayoutEntry, ManifestId, Revision,
-        Selection,
+        FileId, FileManifest, Generation, LayoutEntry, ManifestId, Revision, Selection,
     };
-    let reports = Reports::default();
     let initial = ready();
     let mut next = initial.execution();
     next.generation = Generation::new(2).expect("generation");
-    next.id = ExecutionId::new(2).expect("successor");
+    next.id = ExecutionId::new(execution_number).expect("successor");
     next.session.epoch = InstanceEpoch::new(2).expect("successor");
     let manifest_id = ManifestId::new(1).expect("manifest");
     let file_id = FileId::new(1).expect("file");
@@ -104,6 +101,15 @@ fn a_pause_during_recheck_cannot_yield_until_the_new_writer_has_sealed() {
         .confirm_selection(writer, &proof)
         .expect("selection")
         .expect("confirmation");
+    (selected, writer, selection)
+}
+
+#[test]
+fn a_pause_during_recheck_cannot_yield_until_the_new_writer_has_sealed() {
+    use ito_domain::CheckpointSerial;
+    let reports = Reports::default();
+    let (selected, writer, selection) = scanning(2);
+    let next = selected.execution();
     let requested = selected
         .pause(next.task, selected.control_version())
         .expect("pause");
@@ -122,6 +128,33 @@ fn a_pause_during_recheck_cannot_yield_until_the_new_writer_has_sealed() {
     assert!(reports.can_yield(next.task, now));
     assert!(!reports.can_yield_current(&requested, None, now));
     assert!(reports.can_yield_current(&verified, None, now));
+}
+
+#[test]
+fn a_failed_scan_can_yield_but_cannot_evict_the_next_active_recheck() {
+    let reports = Reports::default();
+    let (scanned, _, _) = scanning(2);
+    let task_id = scanned.execution().task;
+    let now = Instant::now();
+    for blocker in [None, Some(TaskBlocker::Files), Some(TaskBlocker::Retry)] {
+        reports.set(&scanned, blocker, None);
+        assert!(!reports.can_yield(task_id, now));
+    }
+    let failed = Some(TaskBlocker::MetainfoUnconfirmed);
+    reports.set(&scanned, failed, None);
+    assert!(reports.can_yield(task_id, now));
+    assert!(reports.can_yield_current(&scanned, None, now));
+    let (later, _, _) = scanning(3);
+    assert_eq!(later.control_version(), scanned.control_version());
+    assert!(!reports.can_yield_current(&later, None, now));
+    let paused = scanned
+        .pause(task_id, scanned.control_version())
+        .expect("pause");
+    assert!(!reports.can_yield_current(&paused, None, now));
+    reports.set(&paused, failed, None);
+    assert!(reports.can_yield_current(&paused, None, now));
+    reports.set(&paused, None, None);
+    assert!(!reports.can_yield(task_id, now));
 }
 
 #[test]

@@ -5,7 +5,7 @@
 mod tests;
 
 use super::{Completion, TaskBlocker, TaskId};
-use ito_domain::{ControlVersion, Creation, Desired, SelectionStatus, Task};
+use ito_domain::{ControlVersion, Creation, Desired, ExecutionId, SelectionStatus, Task};
 use std::{
     collections::BTreeMap,
     sync::{Mutex, PoisonError},
@@ -34,19 +34,26 @@ struct Observation {
     blocker: Option<TaskBlocker>,
     completion: Option<Completion>,
     reader_requested: Option<Instant>,
-    idle: bool,
+    idle_execution: Option<ExecutionId>,
 }
 
 impl Observation {
     // A pause request can precede its acknowledgement. Conversely, the
     // restart barrier can pause a writer while the user still wants Run.
-    fn idle(task: &Task, completion: Option<Completion>) -> bool {
+    fn idle(task: &Task, blocker: Option<TaskBlocker>, completion: Option<Completion>) -> bool {
         if !matches!(task.creation(), Creation::Bound(..))
             || task.is_frozen()
-            || task.rechecking()
             || matches!(task.selection(), Some(SelectionStatus::Pending(_)))
         {
             return false;
+        }
+        if task.rechecking() {
+            // This is the one terminal scan result that leaves the barrier
+            // in place. An active scan also holds its writer paused.
+            return blocker == Some(TaskBlocker::MetainfoUnconfirmed)
+                && task.desired() != Desired::Removed
+                && task.confirmed_selection().is_some()
+                && task.writers().all_paused();
         }
         match task.desired() {
             Desired::Run => completion.is_some_and(Completion::wanted_complete),
@@ -108,7 +115,8 @@ impl Reports {
                 blocker,
                 completion,
                 reader_requested,
-                idle: Observation::idle(task, completion),
+                idle_execution: Observation::idle(task, blocker, completion)
+                    .then_some(task.execution().id),
             }),
         );
     }
@@ -132,7 +140,7 @@ impl Reports {
         entries
             .get(&task.get())
             .and_then(Report::observation)
-            .is_some_and(|row| row.idle && !row.reader_pending(now))
+            .is_some_and(|row| row.idle_execution.is_some() && !row.reader_pending(now))
     }
 
     // A capacity request may outlive the command or physical observation
@@ -149,9 +157,9 @@ impl Reports {
             .and_then(Report::observation)
             .is_some_and(|row| {
                 row.control_version == task.control_version()
-                    && row.idle
+                    && row.idle_execution == Some(task.execution().id)
                     && !row.reader_pending(now)
-                    && Observation::idle(task, completion)
+                    && Observation::idle(task, row.blocker, completion)
             })
     }
 

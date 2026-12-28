@@ -1,6 +1,9 @@
 //! A missing payload keeps a supplied torrent unconfirmed for as long as
 //! needed. Close and reopen in the same process, without any exit survey.
 
+#[path = "recheck/capacity.rs"]
+mod capacity;
+
 use super::*;
 use ito_profile::ReadStatus;
 use std::io::Write;

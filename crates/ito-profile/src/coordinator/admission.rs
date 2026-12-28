@@ -43,6 +43,14 @@ pub(super) fn assign(
                 release(slots, shared, task)?;
                 return Ok(None);
             }
+            // Retirement preserves the control version. Keep a failed scan
+            // parked until a new intent or a reopen permits another check.
+            let (reason, completion) = shared.reports.get(task);
+            if task.creation() == Creation::Ready
+                && reason == Some(TaskBlocker::MetainfoUnconfirmed)
+            {
+                return Ok(None);
+            }
             if matches!(
                 shared.store.metainfo_status(history, task_id)?,
                 MetainfoStatus::Absent | MetainfoStatus::Legacy
@@ -59,7 +67,6 @@ pub(super) fn assign(
             if task.selection().is_none() {
                 return Ok(Some(TaskBlocker::Selection));
             }
-            let (reason, completion) = shared.reports.get(task);
             if completion.is_some_and(|sample| sample.wanted_complete())
                 && !shared.reports.reader_pending(task, Instant::now())
             {
