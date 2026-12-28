@@ -79,9 +79,8 @@ impl<'a, S: RetirementStore, R: DriverResolver + ?Sized> Retirements<'a, S, R> {
         let proposal = plan(worker.store, history, &task, successor)?;
         {
             let _slot = permit.file_drain()?;
-            if worker.store.manifest(history, task_id)?.root != root.identity().map_err(custody)? {
-                return Err(StoreFailure::Unauthorized.into());
-            }
+            let expected = worker.store.manifest(history, task_id)?.root;
+            crate::files::verify_root(root, expected).map_err(custody)?;
         }
         let mut turn = permit.binding_turn(binding)?;
         let closing = self.closing.get_or_insert_with(|| Closing::new(binding));

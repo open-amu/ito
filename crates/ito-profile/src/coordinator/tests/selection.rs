@@ -1,9 +1,9 @@
-//! A user command can change the binding action after scheduling but
-//! before the second read that grants a selection.
+//! Both the user intent and the output root can change after scheduling
+//! but before the second read that grants a selection.
 
 use super::*;
 use ito_ports::control::ControlStore;
-use std::sync::mpsc::sync_channel;
+use std::sync::mpsc::{SyncSender, sync_channel};
 
 #[test]
 fn a_pause_before_the_selection_grant_keeps_the_writer_and_confirms_the_choice_paused() {
@@ -15,17 +15,22 @@ fn removal_before_the_selection_grant_stops_the_writer_without_confirming_the_ch
     interrupt_selection(true);
 }
 
-fn interrupt_selection(remove: bool) {
-    let (_sessions, _temp, mut host, app) = profile();
-    let timeout = Duration::from_secs(10);
+fn before_grant(app: &crate::ProfileClient, timeout: Duration) -> (crate::Receipt, SyncSender<()>) {
     let (ready, scheduled) = sync_channel(0);
     let (proceed, committed) = sync_channel(0);
     *app.shared.before_selection.lock().expect("hook") = Some(Box::new(move || {
         ready.send(()).expect("scheduled");
         committed.recv_timeout(timeout).expect("command");
     }));
-    let row = add(&app, 2);
+    let row = add(app, 2);
     scheduled.recv_timeout(timeout).expect("selection");
+    (row, proceed)
+}
+
+fn interrupt_selection(remove: bool) {
+    let (_sessions, _temp, mut host, app) = profile();
+    let timeout = Duration::from_secs(10);
+    let (row, proceed) = before_grant(&app, timeout);
     let task = row.task;
     let before = app.task(task).expect("bound");
     let binding = before.writers().bindings().next().expect("writer");
@@ -74,5 +79,61 @@ fn interrupt_selection(remove: bool) {
             .expect("remove");
         eventually(|| app.task(task).expect("removed").is_released());
     }
+    assert_eq!(host.close(timeout), Ok(ShutdownState::Clean));
+}
+
+#[cfg(unix)]
+#[test]
+fn an_empty_replacement_root_before_the_selection_grant_preserves_the_original_choice() {
+    let (_sessions, temp, mut host, app) = profile();
+    let timeout = Duration::from_secs(10);
+    let (row, proceed) = before_grant(&app, timeout);
+    let task = row.task;
+    let before = app.task(task).expect("bound");
+    let binding = before.writers().bindings().next().expect("writer");
+    let store = &*app.shared.store;
+    let snapshot = || {
+        store
+            .control_snapshot(store.history(), binding)
+            .expect("control")
+    };
+    let original = snapshot();
+    assert!(before.latest_selection().is_some());
+    assert_eq!(before.confirmed_selection(), None);
+    assert_eq!(original.pending, None);
+
+    let root = temp.path().join("output");
+    let saved = temp.path().join("saved");
+    fs::rename(&root, &saved).expect("move output root");
+    ito_fs::create_private_directory(&root).expect("empty replacement");
+    proceed.send(()).expect("second read");
+    eventually(|| {
+        let blocker = app.blocker(task).expect("status");
+        assert!(
+            !matches!(blocker, Some(TaskBlocker::Backend | TaskBlocker::ExitProof)),
+            "{blocker:?}"
+        );
+        blocker == Some(TaskBlocker::Files)
+    });
+    let held = snapshot();
+    assert_eq!(held.pending, None);
+    assert!(!held.retired);
+    assert_eq!(held.task.revision(), before.revision());
+    assert_eq!(held.task, before);
+    assert_eq!(held.claim, original.claim);
+
+    fs::remove_dir(&root).expect("replacement stayed empty");
+    fs::rename(&saved, &root).expect("restore original");
+    eventually(|| {
+        app.task(task).expect("live writer").confirmed_selection() == before.latest_selection()
+            && app.completion(task).expect("sample").is_some()
+    });
+    let after = snapshot();
+    assert_eq!(after.task.execution(), before.execution());
+    assert_eq!(after.task.control_version(), row.control_version);
+    assert_eq!(after.claim, original.claim);
+    app.remove(app.request().expect("key"), task, row.control_version)
+        .expect("remove");
+    eventually(|| app.task(task).expect("removed").is_released());
     assert_eq!(host.close(timeout), Ok(ShutdownState::Clean));
 }

@@ -7,6 +7,15 @@ use ito_ports::control::ControlStore;
 
 #[test]
 fn losing_the_root_after_a_confirmed_stop_delays_release_and_allows_clean_close() {
+    release_without_original_root(false);
+}
+
+#[test]
+fn an_empty_replacement_root_after_a_confirmed_stop_delays_release_and_allows_clean_close() {
+    release_without_original_root(true);
+}
+
+fn release_without_original_root(replace: bool) {
     let (_sessions, temp, mut host, app) = profile();
     let row = add(&app, 2);
     let task = row.task;
@@ -44,6 +53,9 @@ fn losing_the_root_after_a_confirmed_stop_delays_release_and_allows_clean_close(
     assert!(!stopped.task.is_released());
     assert_eq!(stopped.pending, None);
     fs::rename(&root, &saved).expect("defer release");
+    if replace {
+        ito_fs::create_private_directory(&root).expect("empty replacement");
+    }
     pin.close();
     assert_eq!(
         host.close(Duration::from_secs(1)),
@@ -55,6 +67,9 @@ fn losing_the_root_after_a_confirmed_stop_delays_release_and_allows_clean_close(
     assert_eq!(held.claim, stopped.claim);
     assert_eq!(held.pending, None);
 
+    if replace {
+        fs::remove_dir(&root).expect("replacement stayed empty");
+    }
     fs::rename(saved, &root).expect("permit drain");
     let timeout = Duration::from_secs(10);
     assert_eq!(host.close(timeout), Ok(ShutdownState::Clean));

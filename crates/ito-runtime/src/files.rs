@@ -14,14 +14,29 @@ use ito_engine::PlanError;
 use ito_ports::{
     clock::Clock,
     files::{
-        Artifact, DrainLease, FileRoot, FileStore, MAX_KEY_BYTES, MAX_PATH_BYTES, MAX_TARGETS,
-        Manifest,
+        Artifact, DrainLease, FileIdentity, FileRoot, FileStore, MAX_KEY_BYTES, MAX_PATH_BYTES,
+        MAX_TARGETS, Manifest,
     },
     store::{CommitPlan, History, StoreFailure},
 };
 
 use crate::{WorkerError, delivery::snapshot, routing::Sessions, scheduler::Scheduler};
 pub use reader::ReadLease;
+
+// While driving an accepted task, a failed audit of the registered
+// directory leaves custody unresolved. A verified different identity
+// still means the caller supplied the wrong root.
+pub(crate) fn verify_root(
+    root: &impl FileRoot,
+    expected: FileIdentity,
+) -> Result<(), StoreFailure> {
+    match root.identity() {
+        Ok(current) if current == expected => Ok(()),
+        Ok(_) => Err(StoreFailure::Unauthorized),
+        Err(StoreFailure::Unauthorized) => Err(StoreFailure::Unavailable),
+        Err(error) => Err(error),
+    }
+}
 
 // The group count is immutable. Charge for both paths at their longest
 // accepted spelling before materializing any target, including replay.

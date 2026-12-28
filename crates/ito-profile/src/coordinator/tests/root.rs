@@ -130,17 +130,33 @@ fn an_output_root_returning_after_a_failed_audit_allows_a_clean_close() {
 
 #[test]
 fn close_waits_for_the_original_output_root_and_retries_on_the_same_writer() {
+    close_without_original_root(false);
+}
+
+#[test]
+fn close_waits_out_an_empty_replacement_root_on_the_same_writer() {
+    close_without_original_root(true);
+}
+
+fn close_without_original_root(replace: bool) {
     let (_sessions, temp, mut host, app) = profile();
     let row = add(&app, 2);
     eventually(|| app.completion(row.task).expect("sample").is_some());
     let root = temp.path().join("output");
     let moved = temp.path().join("elsewhere");
     fs::rename(&root, &moved).expect("move output root");
+    if replace {
+        ito_fs::create_private_directory(&root).expect("empty replacement");
+    }
     assert_eq!(
         host.close(Duration::from_secs(1)),
         Ok(ShutdownState::TimedOut)
     );
-    assert!(!root.exists());
+    if replace {
+        fs::remove_dir(&root).expect("replacement stayed empty");
+    } else {
+        assert!(!root.exists());
+    }
     fs::rename(&moved, &root).expect("return output root");
     assert_eq!(
         host.close(Duration::from_secs(10)),

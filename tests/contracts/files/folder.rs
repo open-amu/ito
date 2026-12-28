@@ -217,7 +217,7 @@ fn a_replaced_root_cannot_certify_a_changed_group_or_release_its_lease() {
     ito_contracts::create_private_directory(temp.path()).expect("replacement");
     assert!(writer.sync_pins().is_err());
     assert!(writer.close_for_retirement().is_err());
-    assert!(root.drain(&group).is_err());
+    assert_eq!(root.drain(&group).err(), Some(StoreFailure::Unavailable));
     assert!(
         fs::read_dir(temp.path())
             .expect("replacement")
