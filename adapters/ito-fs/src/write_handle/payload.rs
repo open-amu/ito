@@ -74,6 +74,10 @@ impl PayloadHandle {
         Ok((&mut self.files[slot], &self.container))
     }
 
+    pub(super) fn sync_pins(&mut self) -> Result<()> {
+        finish(&mut self.files, Pin::sync)
+    }
+
     pub(super) fn flush(&mut self) -> Result<()> {
         finish(&mut self.files, |file| file.flush(&self.container))
     }

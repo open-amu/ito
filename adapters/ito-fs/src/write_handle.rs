@@ -138,9 +138,13 @@ impl WriteHandle {
     /// Flush and audit every member, even after a failure. Keep the pins
     /// alive and withhold checkpoints until a successful flush.
     pub fn flush(&mut self) -> Result<()> {
+        self.flush_with(PayloadHandle::flush)
+    }
+
+    fn flush_with(&mut self, sync: fn(&mut PayloadHandle) -> Result<()>) -> Result<()> {
         #[cfg(windows)]
         let drained = self.writeback.drain();
-        let payloads = self.payloads.as_mut().map_or(Ok(()), PayloadHandle::flush);
+        let payloads = self.payloads.as_mut().map_or(Ok(()), sync);
         let base = finish(&mut self.files, |file| file.flush(&self.container));
         #[cfg(windows)]
         drained?;

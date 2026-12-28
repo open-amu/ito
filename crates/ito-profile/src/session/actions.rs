@@ -57,7 +57,10 @@ impl SessionWorker<'_> {
                 }
             } else {
                 ready.push(Checkpoint);
-                if task.checkpoint_serial().is_some() && task.desired() == Desired::Run {
+                if task.checkpoint_serial().is_some()
+                    && task.desired() == Desired::Run
+                    && self.blocker != Some(TaskBlocker::Files)
+                {
                     ready.push(Sharing);
                 }
             }
@@ -168,13 +171,24 @@ impl SessionWorker<'_> {
         }
     }
 
+    pub(super) fn files_available(&mut self) {
+        if self.blocker == Some(TaskBlocker::Files) {
+            self.blocker = None;
+            self.network.invalidate();
+        }
+    }
+
     fn capture(&mut self, task: &Task, binding: Binding) -> Result<DriveOutcome, ProfileError> {
         if task.desired() == Desired::Paused {
             self.checkpoints.capture(binding)?;
+            self.files_available();
             return Ok(DriveOutcome::After(Duration::from_secs(30)));
         }
         let delay = match self.checkpoints.periodic(binding)? {
-            Periodic::Captured(_) => Duration::from_secs(30),
+            Periodic::Captured(_) => {
+                self.files_available();
+                Duration::from_secs(30)
+            }
             Periodic::Deferred(after) => after,
         };
         Ok(DriveOutcome::After(delay))

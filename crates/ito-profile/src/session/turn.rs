@@ -56,8 +56,8 @@ impl SessionWorker<'_> {
     ) -> Result<DriveOutcome, ProfileError> {
         let error = match self.act(action, task, binding) {
             Ok(result) => {
-                if action == DriveAction::Select && self.blocker == Some(TaskBlocker::Files) {
-                    self.blocker = None;
+                if action == DriveAction::Select {
+                    self.files_available();
                 }
                 return Ok(result);
             }
@@ -72,6 +72,35 @@ impl SessionWorker<'_> {
                 StoreFailure::Busy | StoreFailure::StalePlan | StoreFailure::OutcomeUnknown,
             )
             | ProfileError::Driver(DriverError::Pending) => {}
+            ProfileError::Storage(StoreFailure::Unauthorized) if action == DriveAction::Select => {
+                // A refused pin advances the projection before any send. Keep
+                // this writer for the next choice or the original stop. Other
+                // authorization failures must never stand in for a refusal.
+                let latest = reread(self.shared, || self.shared.task(self.task_id))?;
+                if latest.revision() == task.revision() || latest.execution() != task.execution() {
+                    return Err(error);
+                }
+                if task.latest_selection() == latest.latest_selection()
+                    && latest.selection() != task.selection()
+                    && latest.confirmed_selection() == task.confirmed_selection()
+                {
+                    self.blocker = Some(TaskBlocker::Files);
+                }
+                return Ok(DriveOutcome::Done);
+            }
+            ProfileError::Storage(StoreFailure::Unauthorized)
+                if matches!(
+                    action,
+                    DriveAction::Observe | DriveAction::Checkpoint | DriveAction::Recheck
+                ) =>
+            {
+                self.blocker = Some(TaskBlocker::Files);
+                self.completion = None;
+                if let Some(binding) = binding {
+                    self.driver.inhibit_network(binding);
+                }
+                self.network.invalidate();
+            }
             ProfileError::Storage(StoreFailure::Full) => {
                 self.full = Some(task.control_version());
                 if let Some(binding) = binding {

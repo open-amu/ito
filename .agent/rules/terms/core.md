@@ -14,6 +14,7 @@ See [naming.md](../naming.md) for the rules. "Not" lists what must not be confus
 | 派发 | `dispatch` | Commit the right to send, then call create once | |
 | 写者 | `Binding`, `BindingId` | One verified writer lifetime | A native ID is not a writer identity |
 | 退役、退役证明 | `retire`, `Retire`, `RetirementProof` | End one execution after verified shutdown or independent exit. Carry the entire claim to an unsent successor | Never implies release or a create grant |
+| 未封存退役 | `retire_unsealed`, `UnsealedWriter`, `RetirementProof::Unsealed` | Verified closure without a usable final checkpoint. Keep every claim and require full recheck | Cannot certify a checkpoint or an ordinary shutdown proof |
 | 写者退役 | `RetirementStore`, `Retirements` | Atomic retirement under exclusive custody and the worker collecting its proof | Retirement does not confirm a pending choice |
 | 写者集合 | `Writers` | Latest delivery, current, quarantined and historical writers, pause observations and post-restore verification of one execution | An empty set does not prove there is no writer |
 | 占用 | `Claim` | Exclusive reservation of one output | |

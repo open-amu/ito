@@ -57,11 +57,14 @@ impl Route {
 
 impl SessionWorker<'_> {
     pub(super) fn reason(&self, task: &Task) -> Option<TaskBlocker> {
-        if task.desired() != Desired::Run {
-            return None;
-        }
         if self.full.is_some() {
             return Some(TaskBlocker::DiskFull);
+        }
+        if task.desired() == Desired::Removed {
+            return Some(TaskBlocker::Retry);
+        }
+        if task.desired() == Desired::Paused {
+            return self.blocker.filter(|reason| *reason == TaskBlocker::Files);
         }
         if let Some(blocker) = self.blocker {
             return Some(blocker);
@@ -98,7 +101,8 @@ impl SessionWorker<'_> {
         let target = network.prepare(&policy, binding)?;
         let authorised = shared.store.owner_scope(history, self.task_id)?.is_some()
             && !shared.closing.load(Ordering::Acquire)
-            && self.full.is_none();
+            && self.full.is_none()
+            && self.blocker != Some(TaskBlocker::Files);
         let caps = self
             .driver
             .network_capabilities()

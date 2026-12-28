@@ -3,25 +3,32 @@
 
 use super::{exit, restart, scope, verify_shutdown};
 use crate::{Result, SqliteStore, StoreError, commit, control, files, selection};
-use ito_domain::{Creation, SelectionStatus, Task};
+use ito_domain::{Binding, Creation, SelectionStatus, Task};
 use ito_ports::{
     checkpoint::{RetirementProof, RetirementStore},
     files::{DrainLease, FileRoot, Manifest},
-    shutdown::StoppedWriter,
     store::{CommitPlan, History, StoreFailure, Write},
 };
 use rusqlite::Connection;
 
-fn closed(db: &Connection, history: History, task: &Task, proof: &StoppedWriter) -> Result<()> {
-    let binding = proof.binding;
-    if proof.history != history
+fn check_writer(
+    db: &Connection,
+    history: History,
+    task: &Task,
+    original: History,
+    binding: Binding,
+) -> Result<()> {
+    if original != history
         || binding.attempt.execution != task.execution()
         || task.creation() != Creation::Bound(binding.attempt.number, binding.id)
         || control::pending(db, history, binding)?.is_some()
     {
         return Err(StoreError::StalePlan);
     }
-    scope::active(db, binding)?;
+    scope::active(db, binding)
+}
+
+fn closed(db: &Connection, history: History, task: &Task, binding: Binding) -> Result<()> {
     match (task.selection(), task.checkpoint_serial()) {
         (None, None) => Ok(()),
         (Some(SelectionStatus::Confirmed(_)), None)
@@ -55,7 +62,16 @@ fn retire(
     files::check_held(db, old, manifest)?;
     selection::check_claims(db, old)?;
     match proof {
-        RetirementProof::Stopped(stopped) => closed(db, history, task, stopped)?,
+        RetirementProof::Stopped(stopped) => {
+            check_writer(db, history, task, stopped.history, stopped.binding)?;
+            closed(db, history, task, stopped.binding)?;
+        }
+        RetirementProof::Unsealed(writer) => {
+            check_writer(db, history, task, writer.history(), writer.binding())?;
+            if !matches!(task.selection(), Some(SelectionStatus::Confirmed(_))) {
+                return Err(StoreError::StalePlan);
+            }
+        }
         RetirementProof::Exited(exit) => {
             if owner.session != exit.successor() {
                 return Err(StoreError::StalePlan);
@@ -80,6 +96,7 @@ impl RetirementStore for SqliteStore {
         }
         let session = match &proof {
             RetirementProof::Stopped(stopped) => stopped.binding.attempt.execution.session,
+            RetirementProof::Unsealed(writer) => writer.binding().attempt.execution.session,
             RetirementProof::Exited(exit) => exit.successor(),
         };
         self.check_process_registration(session)?;

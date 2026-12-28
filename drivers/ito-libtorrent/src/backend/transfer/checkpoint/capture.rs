@@ -38,7 +38,14 @@ impl<W: ManagedWrite> Libtorrent<W> {
         let choice = selection.clone();
         self.call(move |owner| {
             let final_flush = owner.shutdown.check_capture(mode == Mode::Paused)?;
-            let result = owner.checkpoint(history, binding, &choice)?.capture(mode)?;
+            let shutdown = owner.shutdown.clone();
+            let result = owner
+                .checkpoint(history, binding, &choice)?
+                .capture(mode, || {
+                    if final_flush {
+                        shutdown.audit_failed();
+                    }
+                })?;
             if final_flush {
                 owner.shutdown.flushed();
             } else if owner.shutdown.fenced() {
@@ -65,7 +72,11 @@ impl<W: ManagedWrite> Live<W> {
         Ok(snapshot)
     }
 
-    fn capture(&mut self, mode: Mode) -> Result<Capture, StoreFailure> {
+    fn capture(
+        &mut self,
+        mode: Mode,
+        audit_failed: impl FnOnce(),
+    ) -> Result<Capture, StoreFailure> {
         // Always service a bounded page first. A busy transfer can keep the
         // native queue occupied indefinitely, so never drain it in a loop.
         let before = self.inspect_selection(mode == Mode::Paused)?;
@@ -76,7 +87,11 @@ impl<W: ManagedWrite> Live<W> {
             return Err(StoreFailure::Busy);
         }
         if mode != Mode::Observe {
-            self.disk.flush()?;
+            self.disk.flush().inspect_err(|error| {
+                if *error == StoreFailure::Unauthorized {
+                    audit_failed();
+                }
+            })?;
         }
         // Capture can replace the native readback even on a busy result.
         self.authority = None;

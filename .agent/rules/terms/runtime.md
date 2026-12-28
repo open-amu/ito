@@ -27,6 +27,7 @@ See [naming.md](../naming.md) for the rules. "Not" lists what must not be confus
 | 扫描水位、裁剪下界、采样 | `scanned`, `retained_after`, `Sample` | Scan progress, oldest resumable point, droppable progress | |
 | 关停驱动、已停写声明、关停凭证 | `ShutdownDriver`, `StoppedWriter`, `ShutdownProof` | After the driver confirms closure, the host takes the drain lease itself and checks the last checkpoint | Not a substitute for a removal's stop obligation |
 | 准入检查 | `AdmissionGuard`, `seal_after` | Checks command admission and send grants around the shutdown preflight | A queued reservation is not a right to run |
+| 句柄刷盘 | `sync_pins` | A native flush fence on the original descriptors. Force fresh path checks before further payload I/O | Cannot authorize checkpoints, possession or a clean close |
 | 受管关停 | `ManagedShutdown` | After sealing admission, verify stop, binding and checkpoint per group | Changes no user intent |
 | 单调时钟、时间原点 | `MonotonicClock`, `ElapsedClock`, `TimeOrigin` | Readings from one origin in one process | Never compared across executions |
 | 推动步骤 | `plan_drive`, `DriveStep` | Pick one call or the longest safe wait from a session's current facts and monotonic time | Grants no authority to call a writer |

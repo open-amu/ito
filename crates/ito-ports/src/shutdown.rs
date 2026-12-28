@@ -31,6 +31,14 @@ pub trait ShutdownDriver: CheckpointDriver {
     /// takes precedence over an earlier acknowledgement.
     fn pause_for_shutdown(&self, history: History, binding: Binding) -> Result<bool, StoreFailure>;
 
+    /// Retire a writer after its own pause or final file audit failed.
+    /// Confirm the original binding only after joining and releasing every
+    /// handle. Repeated calls poll that same fence. Unsupported drivers
+    /// must refuse. Never return a shutdown receipt for this operation.
+    fn retire_unsealed(&self, _: History, _: Binding) -> Result<Binding, StoreFailure> {
+        Err(StoreFailure::Unauthorized)
+    }
+
     /// Retire the session and all its handles after a successful flush.
     /// Return the same evidence on retry. Pending closure returns Busy.
     fn close_writer(

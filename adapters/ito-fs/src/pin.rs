@@ -29,8 +29,7 @@ fn check_range(offset: u64, bytes: usize) -> Result<()> {
     Ok(())
 }
 
-// Keep the lookup key and the key used to recheck the stamp identical.
-// Immutable base pins use ordinals. A payload pin carries its stable file ID.
+// Base pins use ordinals. Payloads keep their file IDs for the same stamp check.
 pub(super) struct Pin<K = usize> {
     file: os::PinnedFile,
     object: Object,
@@ -76,16 +75,14 @@ impl<K: Copy + Into<Member>> Pin<K> {
         Ok(length)
     }
 
-    // The original pin keeps sharing protection. A narrower reopen must
-    // still match both the stamp and the original file identity.
+    // An audit reopen must match the stamp and the original pin.
     fn reopen(&self, container: &Container, mode: OpenMode) -> Result<File> {
         let file = container.lookup_mode(self.member.into(), &self.artifact, mode)?;
         os::check_identity(&file, self.object)?;
         Ok(file)
     }
 
-    // Take the permit first. An error leaves the next operation due for a
-    // complete audit. A single oversized transfer always starts with one.
+    // Taking the permit first forces a full audit after any failure.
     fn before(&mut self, container: &Container, bytes: usize) -> Result<u64> {
         let (start, remaining, length) = match self.audit.take() {
             Some((start, remaining))
@@ -103,9 +100,8 @@ impl<K: Copy + Into<Member>> Pin<K> {
     }
 
     pub(super) fn supports_offsets(&self) -> bool {
-        self.member
-            .into()
-            .supports_offsets(self.artifact.target.kind)
+        let target = self.artifact.target.kind;
+        self.member.into().supports_offsets(target)
     }
 
     pub(super) fn append(&mut self, container: &Container, bytes: &[u8]) -> Result<()> {
@@ -189,10 +185,14 @@ impl<K: Copy + Into<Member>> Pin<K> {
         os::read(&mut self.file, bytes).inspect_err(|_| self.audit = None)
     }
 
-    pub(super) fn flush(&mut self, container: &Container) -> Result<()> {
+    pub(super) fn sync(&mut self) -> Result<()> {
         self.audit = None;
+        os::sync_writer(&mut self.file)
+    }
+
+    pub(super) fn flush(&mut self, container: &Container) -> Result<()> {
         // Even a failed sync must run the final ownership audit.
-        os::sync_writer(&mut self.file).and(self.verify(container))
+        self.sync().and(self.verify(container))
     }
 }
 

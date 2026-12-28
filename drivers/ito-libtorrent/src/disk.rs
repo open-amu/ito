@@ -169,6 +169,10 @@ impl<W: ManagedWrite> ManagedDisk<W> {
         Ok(())
     }
 
+    pub(crate) fn sync_pins(&mut self) -> Result<()> {
+        self.writer.sync_pins()
+    }
+
     pub(crate) fn flush(&mut self) -> Result<()> {
         self.writer.flush()
     }

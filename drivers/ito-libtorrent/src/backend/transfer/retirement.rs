@@ -8,6 +8,7 @@ use std::{thread, time::Duration};
 pub(in crate::backend) struct Retirement {
     cleanup: Cleanup,
     result: Result<usize>,
+    audit: Result<()>,
 }
 
 enum Cleanup {
@@ -21,10 +22,17 @@ enum Cleanup {
 pub(in crate::backend) struct Sealed {
     pub(in crate::backend) writers: usize,
     gateway: GatewayReceipt,
+    audit: Result<()>,
 }
 
 impl Sealed {
     pub(in crate::backend) fn confirm(self) -> Result<()> {
+        self.audit.and(self.gateway.confirm())
+    }
+
+    // Only removal or an unsealed retirement can discard a failed
+    // payload path check. Native closure and base custody remain mandatory.
+    pub(in crate::backend) fn confirm_stop(self) -> Result<()> {
         self.gateway.confirm()
     }
 }
@@ -37,13 +45,27 @@ impl<W: ManagedWrite> Live<W> {
         let joined = self.native.close().map_err(DriverError::from);
         // Closing released the watcher's wait, so this join is immediate.
         self.watch.stop();
+        let audit = if self.disk.has_payloads() {
+            self.disk.detach().map_err(DriverError::Storage)
+        } else {
+            Ok(())
+        };
         let closed = self.disk.close().map_err(DriverError::Storage);
-        let result = stopped.and(joined).and(closed).map(|_| self.lifetimes);
+        let result = stopped.and(joined).and(closed).and(match audit {
+            Ok(()) | Err(DriverError::Storage(ito_ports::store::StoreFailure::Unauthorized)) => {
+                Ok(self.lifetimes)
+            }
+            Err(error) => Err(error),
+        });
         let cleanup = match cleanup {
             Err(DriverError::Pending) => Cleanup::Waiting(Box::new(self.ingress)),
             other => Cleanup::Done(other),
         };
-        Retirement { cleanup, result }
+        Retirement {
+            cleanup,
+            result,
+            audit,
+        }
     }
 }
 
@@ -52,6 +74,7 @@ impl Retirement {
         Self {
             cleanup: Cleanup::Done(Ok(GatewayReceipt::Cleared)),
             result,
+            audit: Ok(()),
         }
     }
 
@@ -64,10 +87,13 @@ impl Retirement {
             Cleanup::Done(receipt) => *receipt,
         };
         self.cleanup = Cleanup::Done(receipt);
-        Some(
-            self.result
-                .and_then(|writers| receipt.map(|gateway| Sealed { writers, gateway })),
-        )
+        Some(self.result.and_then(|writers| {
+            receipt.map(|gateway| Sealed {
+                writers,
+                gateway,
+                audit: self.audit,
+            })
+        }))
     }
 
     // Only when joining an owner whose queue has closed. The gateway's

@@ -44,8 +44,10 @@ impl<'a, S: RetirementStore, R: DriverResolver + ?Sized> Retirements<'a, S, R> {
     }
 
     /// Pause and flush the original writer. Seal a confirmed selection
-    /// outside recheck. Discard a partial scan. Close the handles and
-    /// transfer the claims to an unsent execution for a full recheck.
+    /// outside recheck. Discard a partial scan. If the file audit fails,
+    /// require independent confirmation from this driver that it joined
+    /// and relinquished the writer without a seal. In either case keep
+    /// the claims on an unsent execution for a full recheck.
     /// Busy preserves all completed steps. Reread on a conflict or unknown
     /// commit. A removed task requires the ordinary stop and release path.
     pub fn retire<F: FileRoot>(
@@ -91,22 +93,22 @@ impl<'a, S: RetirementStore, R: DriverResolver + ?Sized> Retirements<'a, S, R> {
         }
         {
             let _call = turn.permit().driver_turn(execution.session.instance)?;
-            if !closing.pause(worker.drivers, history)? {
+            if !closing.pause_for_retirement(worker.drivers, history, &task)? {
                 return Err(StoreFailure::Busy.into());
             }
         }
-        if task.rechecking() {
+        let flush = if task.rechecking() {
             closing.flush_recheck(&task, |binding| {
                 worker.flush_recheck(turn.permit(), &task, binding)
-            })?;
+            })
         } else {
             closing.flush(worker.store, history, |binding| {
                 worker.final_capture_in(turn.permit(), binding)
-            })?;
-        }
-        let stopped = {
+            })
+        };
+        let proof = {
             let _call = turn.permit().driver_turn(execution.session.instance)?;
-            closing.close(worker.drivers, history)?.1
+            closing.retire(worker.drivers, history, &task, flush)?
         };
         // The final seal may have advanced the revision. Bind the proof
         // to that exact snapshot and reserve a fresh execution number.
@@ -119,9 +121,7 @@ impl<'a, S: RetirementStore, R: DriverResolver + ?Sized> Retirements<'a, S, R> {
         let _slot = turn.permit().file_drain()?;
         let group = worker.store.manifest(history, task_id)?;
         let lease = DrainLease::acquire(root, group)?;
-        worker
-            .store
-            .retire(history, commit, RetirementProof::Stopped(stopped), &lease)?;
+        worker.store.retire(history, commit, proof, &lease)?;
         self.closing = None;
         Ok(next)
     }

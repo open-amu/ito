@@ -1,13 +1,14 @@
 //! Closure can be retried after a lost response. Never lose a successful
 //! fence or treat an independent lock failure as a reason to write again.
 
+mod retirement;
 mod stamp;
 pub(super) use stamp::Stamp;
 
 use crate::{WorkerError, routing::resolve};
 use ito_domain::{Binding, Creation, Desired, SelectionStatus, Task};
 use ito_ports::{
-    checkpoint::{Checkpoint, CheckpointStore},
+    checkpoint::{Checkpoint, CheckpointStore, UnsealedWriter},
     session::DriverResolver,
     shutdown::{ShutdownDriver, StoppedWriter},
     store::{Claim, History, StoreFailure},
@@ -17,6 +18,8 @@ enum Halt {
     Live,
     Paused,
     Flushed(Stamp),
+    Unsealed(Stamp),
+    Retired(Stamp, UnsealedWriter),
     Closed(Stamp, StoppedWriter),
 }
 
@@ -86,11 +89,19 @@ impl Closing {
             // A newly pending command after sealing invalidates this plan.
             return Err(match self.halt {
                 Halt::Live => StoreFailure::Busy,
-                Halt::Paused | Halt::Flushed(_) | Halt::Closed(..) => StoreFailure::StalePlan,
+                Halt::Paused
+                | Halt::Flushed(_)
+                | Halt::Unsealed(_)
+                | Halt::Retired(..)
+                | Halt::Closed(..) => StoreFailure::StalePlan,
             }
             .into());
         }
-        if let Halt::Flushed(stamp) | Halt::Closed(stamp, _) = self.halt {
+        if let Halt::Flushed(stamp)
+        | Halt::Unsealed(stamp)
+        | Halt::Retired(stamp, _)
+        | Halt::Closed(stamp, _) = self.halt
+        {
             stamp.check(&task)?;
         }
         Ok(task)

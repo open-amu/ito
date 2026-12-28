@@ -81,6 +81,14 @@ pub trait ManagedWrite: Send + 'static {
         bytes: &[u8],
     ) -> Result<(), StoreFailure>;
 
+    /// Sync the original descriptors for a native flush request, including
+    /// a temporary pause. Never grants further I/O or checkpoint authority.
+    /// The next transfer must verify the payload paths again. A sync error
+    /// leaves durability unknown and must fail the native request.
+    fn sync_pins(&mut self) -> Result<(), StoreFailure> {
+        self.flush()
+    }
+
     /// Flush and audit all pins without releasing them. A failed flush
     /// cannot establish durable coverage for a checkpoint.
     fn flush(&mut self) -> Result<(), StoreFailure>;

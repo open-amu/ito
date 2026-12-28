@@ -85,8 +85,7 @@ impl<W: ManagedWrite> Lifetime<W> {
                 };
             }
         };
-        // This driver admits at most one writer per execution. Its durable
-        // number must stay unique across session replacement and restart.
+        // One binding per execution keeps its ID unique across restarts.
         let Some(binding_id) = BindingId::new(attempt.execution.id.get()) else {
             let _ = writer.close();
             return fallback;
@@ -159,14 +158,18 @@ impl<W: ManagedWrite> Lifetime<W> {
     }
 
     pub(super) fn stop(&mut self, binding: Binding) -> Result<()> {
-        self.seal(binding)?.confirm()
+        self.seal(binding, Sealed::confirm)?.confirm()
     }
 
     pub(super) fn stop_writes(&mut self, binding: Binding) -> Result<usize> {
-        Ok(self.seal(binding)?.writers)
+        Ok(self.seal(binding, Sealed::confirm_stop)?.writers)
     }
 
-    fn seal(&mut self, binding: Binding) -> Result<Sealed> {
+    pub(super) fn retire_unsealed(&mut self, binding: Binding) -> Result<()> {
+        self.seal(binding, Sealed::confirm_stop)?.confirm_stop()
+    }
+
+    fn seal(&mut self, binding: Binding, confirm: fn(Sealed) -> Result<()>) -> Result<Sealed> {
         let evidence = CreateEvidence::Bound(binding);
         if self.owns(binding) {
             let retired = Stage::Retired(evidence, Err(DriverError::Native));
@@ -182,7 +185,7 @@ impl<W: ManagedWrite> Lifetime<W> {
             return Err(DriverError::Unauthorized);
         }
         let result = retirement.poll().ok_or(DriverError::Pending)?;
-        self.0 = Stage::Retired(evidence, result.and_then(Sealed::confirm));
+        self.0 = Stage::Retired(evidence, result.and_then(confirm));
         result
     }
 

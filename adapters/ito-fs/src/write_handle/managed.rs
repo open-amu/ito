@@ -44,6 +44,10 @@ impl ManagedWrite for WriteHandle {
         self.write_boundary_at(index, offset, bytes)
     }
 
+    fn sync_pins(&mut self) -> Result<()> {
+        self.flush_with(PayloadHandle::sync_pins)
+    }
+
     fn flush(&mut self) -> Result<()> {
         self.flush()
     }

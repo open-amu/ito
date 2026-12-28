@@ -10,7 +10,7 @@ mod store;
 pub use exit::{ExitTarget, SessionExit, SessionRegistration};
 pub use format::DriverFormat;
 pub use meter::MeterBaseline;
-pub use retirement::{RetirementProof, RetirementStore};
+pub use retirement::{RetirementProof, RetirementStore, UnsealedWriter};
 pub use settlement::SessionExitStore;
 pub use store::{CheckpointStore, GroupSize};
 

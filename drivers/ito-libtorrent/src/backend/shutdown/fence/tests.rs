@@ -70,3 +70,32 @@ fn failure_wins_over_both_a_pending_and_a_previously_confirmed_pause() {
         assert_eq!(fence.close(), Err(StoreFailure::Unavailable));
     }
 }
+
+#[test]
+fn retirement_never_reclassifies_a_failed_pause_as_a_successful_pause_or_flush() {
+    let fence = fence();
+    assert_eq!(fence.retire_unsealed(), Err(StoreFailure::Unauthorized));
+    assert_eq!(fence.signal(), Ok(false));
+    fence.publish(Phase::Pausing);
+    fence.publish(Phase::PauseAuditFailed);
+    assert_eq!(fence.signal(), Err(StoreFailure::Unauthorized));
+    assert_eq!(fence.retire_unsealed(), Ok(false));
+    assert_eq!(fence.retire_unsealed(), Ok(false));
+    fence.publish(Phase::Retired);
+    assert_eq!(fence.retire_unsealed(), Ok(true));
+    assert_eq!(fence.signal(), Err(StoreFailure::Unauthorized));
+    assert_eq!(fence.close(), Err(StoreFailure::Unauthorized));
+    assert_eq!(fence.check_capture(true), Err(StoreFailure::Closed));
+}
+
+#[test]
+fn a_repaired_final_audit_revokes_permission_to_discard_the_seal() {
+    let fence = fence();
+    fence.publish(Phase::Paused);
+    fence.audit_failed();
+    assert_eq!(fence.close(), Err(StoreFailure::Busy));
+    assert_eq!(fence.check_capture(true), Ok(true));
+    fence.flushed();
+    assert_eq!(fence.retire_unsealed(), Err(StoreFailure::Unauthorized));
+    assert_eq!(fence.close(), Ok(false));
+}

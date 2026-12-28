@@ -113,7 +113,11 @@ impl<W: ManagedWrite> Live<W> {
                     }
                     disk.clear(offset / width)
                 }
-                DiskRequest::Flush => disk.flush(),
+                // A pause ticket waits for durable writes on the original
+                // descriptors. A lost path must not disable the native
+                // session before it can acknowledge that pause. Checkpoints
+                // and final closure separately require the group audit.
+                DiskRequest::Flush => disk.sync_pins(),
             })
             .inspect_err(|_| self.progress.notify())?;
         let Some(result) = operation else {

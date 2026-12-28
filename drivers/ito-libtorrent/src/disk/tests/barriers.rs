@@ -160,10 +160,12 @@ fn failures_clear_all_read_output_and_close_releases_every_group_after_a_flush_e
         assert_eq!(disk.writer.reads.last().expect("failed slice").0, file);
     }
     disk.writer.fail_read = None;
+    disk.sync_pins().expect("native flush");
     disk.flush().expect("successful flush");
     disk.writer.fail_flush = true;
+    assert_eq!(disk.sync_pins(), Err(StoreFailure::OutcomeUnknown));
     assert_eq!(disk.flush(), Err(StoreFailure::OutcomeUnknown));
-    assert_eq!(disk.writer.flushes, 2);
+    assert_eq!(disk.writer.flushes, 4);
     assert!(disk.has_payloads());
     let pinned = disk.writer.installed.as_ref().expect("pins").closed.clone();
     let base = disk.writer.closed.clone();
