@@ -35,6 +35,13 @@ root vanishes during the last audit, retain the original pins until a
 fresh audit, including the group lease, succeeds. Return the registration
 only after the owner joins. Cancellation supplies no proof.
 
+**When the disk worker is still running.** A deferred checkpoint says
+nothing about a displaced file. Waiting for the next sample can stall
+the task for thirty seconds. On a blocked running choice let the same
+[owner](../map/driver.md) check the original pins, then flush and audit
+them. Clear the blocker only on success. Preserve the sampling interval
+and require a fresh route review before allowing transfer.
+
 **Automatic handoff after a denied write.** A failed disk worker cannot
 resume on its own. Before automatically carrying the same selection,
 require a [fresh audit](../map/profile.md) of the original pins.

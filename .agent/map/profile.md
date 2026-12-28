@@ -30,6 +30,10 @@ and scheduler to every runtime entry. No runtime entry depends on this crate.
    wins before the selection grant, reread on a changed revision only.
    An invalid plan at the same revision still fails.
    A definite file refusal leaves the session available for another choice or removal.
+   While periodic capture is deferred, a running writer blocked on files
+   can [check them again](driver.md) without moving the checkpoint deadline.
+   On [return](../../crates/ito-profile/src/coordinator/tests/root.rs) clear
+   the blocker and require another network review.
    Under [slot pressure](scheduler.md) a stalled writer can yield if work has settled.
    Before dispatch a root outage leaves the attempt unused. If a disk ticket
    interrupts the worker, keep the registration and [limit new work](../../crates/ito-profile/src/session/work.rs)

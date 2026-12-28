@@ -7,6 +7,75 @@ mod removal;
 mod startup;
 
 #[test]
+fn a_returned_payload_clears_the_file_blocker_before_the_next_periodic_checkpoint() {
+    use std::time::Instant;
+
+    let (_sessions, temp, mut host, app) = profile();
+    let row = add(&app, 2);
+    let task = row.task;
+    eventually(|| app.completion(task).expect("first sample").is_some());
+    let before = app.task(task).expect("running");
+    assert!(before.checkpoint_serial().is_some());
+    let store = &*app.shared.store;
+    let claim = store.manifest(store.history(), task).expect("claim");
+    let payload = selected_file(temp.path().join("output").join(claim.name()));
+    let away = temp.path().join("moved");
+    fs::rename(&payload, &away).expect("move payload");
+    let key = || app.request().expect("request");
+    let pause = app.pause(key(), task, row.control_version).expect("pause");
+    eventually(|| {
+        app.task(task).expect("paused").writers().all_paused()
+            && app.blocker(task) == Ok(Some(TaskBlocker::Files))
+    });
+    let request = key();
+    let resume = app
+        .resume(request, task, pause.control_version)
+        .expect("resume");
+    eventually(|| {
+        !app.task(task).expect("running").writers().all_paused()
+            && app.blocker(task) == Ok(Some(TaskBlocker::Files))
+    });
+    assert_eq!(app.completion(task), Ok(None));
+    // Only the payload returns. The initial checkpoint still owns the
+    // 30-second interval. Neither an extra sample nor a new writer is needed.
+    let running = app.task(task).expect("original binding");
+    fs::rename(&away, &payload).expect("return payload");
+    let timeout = Duration::from_secs(10);
+    let start = Instant::now();
+    eventually(|| {
+        assert!(
+            start.elapsed() < timeout,
+            "still waiting for the next checkpoint"
+        );
+        app.completion(task).expect("current sample").is_some()
+    });
+    assert_ne!(app.blocker(task), Ok(Some(TaskBlocker::Files)));
+    let after = app.task(task).expect("verified");
+    assert_eq!(after, running);
+    assert_eq!(after.execution(), before.execution());
+    assert_eq!(after.confirmed_selection(), before.confirmed_selection());
+    assert_eq!(app.receipt(request), Ok(Some(resume)));
+    assert!(store.manifest(store.history(), task) == Ok(claim));
+    app.remove(key(), task, resume.control_version)
+        .expect("remove");
+    eventually(|| app.task(task).expect("released").is_released());
+    assert_eq!(host.close(timeout), Ok(ShutdownState::Clean));
+}
+
+fn selected_file(folder: std::path::PathBuf) -> std::path::PathBuf {
+    fs::read_dir(folder)
+        .expect("task folder")
+        .map(|entry| entry.expect("member").path())
+        .find(|path| {
+            path.file_name()
+                .expect("member")
+                .to_string_lossy()
+                .starts_with("payload-")
+        })
+        .expect("selected file")
+}
+
+#[test]
 fn an_output_root_returning_after_a_failed_audit_allows_a_clean_close() {
     let (_sessions, temp, mut host, app) = profile();
     let row = add(&app, 2);
@@ -102,16 +171,7 @@ fn park_missing_group(payload_only: bool) {
     let base = store.manifest(store.history(), task_id).expect("claim");
     let folder = temp.path().join("output").join(base.name());
     let group = if payload_only {
-        fs::read_dir(folder)
-            .expect("task folder")
-            .map(|entry| entry.expect("member").path())
-            .find(|path| {
-                path.file_name()
-                    .expect("member")
-                    .to_string_lossy()
-                    .starts_with("payload-")
-            })
-            .expect("selected file")
+        selected_file(folder)
     } else {
         folder
     };

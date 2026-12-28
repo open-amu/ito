@@ -1,6 +1,9 @@
 //! The old picker, stale task and physical contents independently fail
 //! to authorize the new mapping. Every surviving piece needs a fresh hash.
 
+#[cfg(unix)]
+#[path = "reselection/audit.rs"]
+mod audit;
 #[path = "reselection/unreadable.rs"]
 mod unreadable;
 

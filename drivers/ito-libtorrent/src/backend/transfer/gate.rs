@@ -1,5 +1,5 @@
 //! A matching native priority vector cannot substitute for a committed
-//! selection. Both ingress paths require the latest host projection.
+//! selection. Both ingress and file recovery need the latest host projection.
 
 use super::{DriverError, Libtorrent, Live, Result};
 use ito_domain::{Binding, CreateAttempt, Creation, Desired, SelectionStatus, Task};
@@ -13,7 +13,7 @@ impl<W: ManagedWrite> Libtorrent<W> {
     pub fn start_transfer(&self, task: &Task) -> Result<()> {
         let tracked = self.mode.tracked();
         let version = task.control_version();
-        self.admit(task, move |live, transferring| {
+        self.with_transfer(task, move |live, transferring| {
             if tracked && !live.route.may_start(version) {
                 return Err(DriverError::Unauthorized);
             }
@@ -21,6 +21,7 @@ impl<W: ManagedWrite> Libtorrent<W> {
                 live.native.start_transfer()?;
                 live.progress.notify();
             }
+            live.restart.retire();
             Ok(())
         })
     }
@@ -33,21 +34,34 @@ impl<W: ManagedWrite> Libtorrent<W> {
         if !(1..=4 << 20).contains(&data.len()) {
             return Err(DriverError::Invalid);
         }
-        self.admit(task, move |live, _| {
+        self.with_transfer(task, move |live, _| {
             live.native.submit_piece(index, &data).map_err(|error| {
                 if error == NativeError::PieceRecheckRequired {
                     DriverError::Storage(StoreFailure::PieceRecheckRequired { piece_index: index })
                 } else {
                     DriverError::from(error)
                 }
-            })
+            })?;
+            live.restart.retire();
+            Ok(())
         })
     }
 
-    fn admit(
+    /// Check the original files after a path failure on a running task.
+    /// Supply the latest projection as for [Self::start_transfer]. Once the
+    /// paths match, flush and audit them again on the owner. A transient
+    /// failure can retry on this writer. No transfer or checkpoint is issued.
+    pub fn check_transfer_files(&self, task: &Task) -> Result<()> {
+        self.with_transfer(task, |live, _| {
+            live.disk.check_pins().map_err(DriverError::Storage)?;
+            live.disk.flush().map_err(DriverError::Storage)
+        })
+    }
+
+    fn with_transfer(
         &self,
         task: &Task,
-        grant: impl FnOnce(&mut Live<W>, bool) -> Result<()> + Send + 'static,
+        operation: impl FnOnce(&mut Live<W>, bool) -> Result<()> + Send + 'static,
     ) -> Result<()> {
         let (Creation::Bound(number, id), Some(SelectionStatus::Confirmed(key))) =
             (task.creation(), task.selection())
@@ -86,9 +100,7 @@ impl<W: ManagedWrite> Libtorrent<W> {
             {
                 return Err(DriverError::Pending);
             }
-            grant(live, snapshot.transferring)?;
-            live.restart.retire();
-            Ok(())
+            operation(live, snapshot.transferring)
         })?
     }
 }

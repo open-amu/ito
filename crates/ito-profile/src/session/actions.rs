@@ -135,7 +135,15 @@ impl SessionWorker<'_> {
                 self.files_available();
                 Duration::from_secs(30)
             }
-            Periodic::Deferred(after) => after,
+            Periodic::Deferred(after) => {
+                // The cooldown says nothing about file identity. Check
+                // only a blocked writer without advancing its checkpoint.
+                if self.blocker == Some(TaskBlocker::Files) {
+                    self.driver.check_transfer_files(task)?;
+                    self.files_available();
+                }
+                after
+            }
         };
         Ok(DriveOutcome::After(delay))
     }
