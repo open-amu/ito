@@ -1,6 +1,9 @@
 //! A seal can spare an idle task a session. Only a new picker can grant
 //! access to its bytes after a clean handoff.
 
+#[cfg(unix)]
+mod readback;
+
 use super::*;
 use crate::{
     Completion::{self, AllVerified, Incomplete, WantedOnly},
@@ -45,6 +48,21 @@ fn complete(app: &ProfileClient) -> TaskId {
         .expect("offline piece");
     eventually(|| app.task_view(id).map(|view| view.record.completion) == Ok(Some(AllVerified)));
     id
+}
+
+fn payload(app: &ProfileClient, id: TaskId, temp: &tempfile::TempDir) -> std::path::PathBuf {
+    let store = &*app.shared.store;
+    let group = store.manifest(store.history(), id).expect("claim");
+    fs::read_dir(temp.path().join("output").join(group.name()))
+        .expect("group")
+        .map(|entry| entry.expect("member").path())
+        .find(|path| {
+            path.file_name()
+                .expect("member")
+                .to_string_lossy()
+                .starts_with("payload-")
+        })
+        .expect("selected payload")
 }
 
 fn parked(app: &ProfileClient, finished: &[(TaskId, Completion)], active: TaskId) {
@@ -131,19 +149,8 @@ fn a_reader_rechecks_a_changed_file_before_it_can_receive_any_bytes() {
     let (_sessions, temp, mut host, app) = profile();
     let id = complete(&app);
     let file = FileId::new(1).expect("one file");
-    let store = &*app.shared.store;
-    let group = store.manifest(store.history(), id).expect("claim");
+    let path = payload(&app, id, &temp);
     assert_eq!(host.close(TIMEOUT), Ok(ShutdownState::Clean));
-    let path = fs::read_dir(temp.path().join("output").join(group.name()))
-        .expect("group")
-        .map(|entry| entry.expect("member").path())
-        .find(|path| {
-            path.file_name()
-                .expect("member")
-                .to_string_lossy()
-                .starts_with("payload-")
-        })
-        .expect("selected payload");
     assert_eq!(fs::read(&path).expect("original"), [b'A'; PIECE]);
     fs::write(&path, [b'B'; PIECE]).expect("same file and length, different content");
 

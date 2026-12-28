@@ -40,21 +40,34 @@ impl SessionWorker<'_> {
         )?;
         let mut worker = Retirements::from_checkpoints(self.checkpoints);
         let mut delay = Duration::from_millis(10);
-        while !shared.abandoned.load(Ordering::Acquire) {
+        loop {
+            if shared.abandoned.load(Ordering::Acquire) {
+                return Ok(());
+            }
             match worker.retire(self.task_id, next, self.root) {
-                Ok(_) => return Ok(()),
+                Ok(_) => break,
                 Err(WorkerError::Storage(
                     StoreFailure::Busy | StoreFailure::StalePlan | StoreFailure::OutcomeUnknown,
                 )) => {
                     let current = reread(shared, || shared.task(self.task_id))?;
                     if current.execution().session == next {
-                        return Ok(());
+                        break;
                     }
                 }
                 Err(error) => return Err(error.into()),
             }
             std::thread::park_timeout(delay);
             delay = delay.saturating_mul(2).min(Duration::from_secs(1));
+        }
+        // Busy and lost replies count only once, after the successor is
+        // durable. The coordinator cannot admit it before joining us.
+        if self.transfer == Transfer::Damaged {
+            let successor = reread(shared, || shared.task(self.task_id))?;
+            if successor.execution().session == next
+                && successor.control_version() == task.control_version()
+            {
+                shared.parking.damaged(&successor, Instant::now());
+            }
         }
         Ok(())
     }

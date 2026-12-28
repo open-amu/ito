@@ -25,6 +25,18 @@ impl SessionWorker<'_> {
             });
         };
         let mut ready = Vec::with_capacity(6);
+        let action = task.binding_action(binding);
+        // A failed readback can still settle an existing grant or pause.
+        // Do not resume, change the picker or open a route before retirement.
+        if self.transfer == Transfer::Damaged {
+            if pending
+                || self.inspection.is_some()
+                || matches!(action, Some(ControlEffect::Pause | ControlEffect::Stop))
+            {
+                ready.push(Control);
+            }
+            return Ok(ready);
+        }
         if self.network.changed(self.shared, task)? {
             ready.push(Restrict);
         }
@@ -45,7 +57,6 @@ impl SessionWorker<'_> {
             }
             return Ok(ready);
         }
-        let action = task.binding_action(binding);
         if pending
             || self.inspection.is_some()
             || matches!(

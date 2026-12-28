@@ -85,8 +85,9 @@ fn inactive(task: &Task) -> Activity {
 fn waiting(task: &Task, cause: Parked) -> Activity {
     Activity::Blocked(match cause {
         Parked::Capacity => return Activity::Waiting(WaitReason::Capacity),
-        Parked::Retry => return Activity::Waiting(WaitReason::Retry),
+        Parked::Retry | Parked::Recheck { .. } => return Activity::Waiting(WaitReason::Retry),
         Parked::Files => TaskBlocker::Files,
+        Parked::Damaged => TaskBlocker::Damaged,
         Parked::Space => TaskBlocker::DiskFull,
         Parked::Survey => TaskBlocker::Restore,
         Parked::Frozen => TaskBlocker::Frozen,

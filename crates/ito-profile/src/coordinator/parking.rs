@@ -9,6 +9,7 @@ use ito_domain::ControlVersion;
 use std::{
     collections::BTreeMap,
     sync::{Mutex, PoisonError},
+    time::{Duration, Instant},
 };
 
 #[derive(Clone, Debug, Eq, PartialEq)]
@@ -16,6 +17,8 @@ pub(crate) enum Parked {
     Capacity,
     Retry,
     Files,
+    Recheck { since: Instant, delay: Duration },
+    Damaged,
     Space,
     Survey,
     Frozen,
@@ -43,9 +46,36 @@ impl Report {
         )
     }
 
-    pub(super) fn refused(&self, task: &Task) -> bool {
-        matches!(self, Self::Live(Hold::Normal(Local::Metainfo), ..))
-            || (self.files() && task.selection().is_none())
+    pub(super) fn refused(&self, task: &Task, now: Instant) -> bool {
+        if let Self::Waiting(Parked::Recheck { since, delay }) = self {
+            return now.saturating_duration_since(*since) < *delay;
+        }
+        matches!(
+            self,
+            Self::Live(Hold::Normal(Local::Metainfo), ..) | Self::Waiting(Parked::Damaged)
+        ) || (self.files() && task.selection().is_none())
+    }
+}
+
+// The two preceding retirements suffice to detect a third in a rolling
+// minute. Elapsed time alone never unblocks a suspended task.
+#[derive(Clone, Copy, Default, Eq, PartialEq)]
+struct DamageWindow([Option<Instant>; 2]);
+
+impl DamageWindow {
+    fn record(&mut self, now: Instant) -> Report {
+        let [first, last] = self.0;
+        self.0 = [last, Some(now)];
+        if first.is_some_and(|at| now.saturating_duration_since(at) < Duration::from_secs(60)) {
+            Report::Waiting(Parked::Damaged)
+        } else {
+            let repeated =
+                last.is_some_and(|at| now.saturating_duration_since(at) < Duration::from_secs(60));
+            Report::Waiting(Parked::Recheck {
+                since: now,
+                delay: Duration::from_secs(if repeated { 2 } else { 1 }),
+            })
+        }
     }
 }
 
@@ -54,6 +84,7 @@ enum Entry {
     Intent {
         control_version: ControlVersion,
         report: Report,
+        damage: DamageWindow,
     },
 }
 
@@ -78,32 +109,52 @@ impl Parking {
     }
 
     pub(crate) fn set(&self, task: &Task, report: Report) {
+        self.update(task, |_| report);
+    }
+
+    pub(crate) fn damaged(&self, task: &Task, now: Instant) {
+        self.update(task, |damage| damage.record(now));
+    }
+
+    fn update(&self, task: &Task, next: impl FnOnce(&mut DamageWindow) -> Report) {
         if task.is_released() {
             return self.forget(task.execution().task);
         }
         let mut entries = self.0.lock().unwrap_or_else(PoisonError::into_inner);
         let key = task.execution().task.get();
         let control_version = task.control_version();
-        match entries.get(&key) {
+        let (prior, mut damage) = match entries.get(&key) {
             Some(Entry::LostWorker) => return,
             Some(Entry::Intent {
-                control_version: prior,
-                report: previous,
-            }) if *prior == control_version => {
-                if task.inherited_selection()
-                    && previous.files()
-                    && report == Report::Waiting(Parked::Retry)
-                {
+                control_version: previous,
+                report,
+                damage,
+            }) if *previous == control_version => {
+                if matches!(report, Report::Waiting(Parked::Damaged)) {
                     return;
                 }
+                (Some(report), *damage)
             }
-            Some(Entry::Intent { .. }) | None => {}
+            Some(Entry::Intent { .. }) | None => (None, DamageWindow::default()),
+        };
+        let report = next(&mut damage);
+        if task.inherited_selection()
+            && prior.is_some_and(Report::files)
+            && report == Report::Waiting(Parked::Retry)
+        {
+            return;
+        }
+        // Yielding a repaired, completed session must not reset the window.
+        if report == Report::Idle && damage == DamageWindow::default() {
+            entries.remove(&key);
+            return;
         }
         entries.insert(
             key,
             Entry::Intent {
                 control_version,
                 report,
+                damage,
             },
         );
     }
@@ -118,6 +169,7 @@ impl Parking {
             Some(Entry::Intent {
                 control_version,
                 report,
+                ..
             }) if *control_version == task.control_version() => report.clone(),
             Some(Entry::Intent { .. }) | None => Report::Idle,
         }

@@ -64,6 +64,8 @@ pub enum TaskBlocker {
     DiskFull,
     /// A required file is unavailable or held elsewhere.
     Files,
+    /// Repeated failures exhausted the automatic recheck attempts.
+    Damaged,
     /// Current network settings or conditions exclude transfer.
     NetworkConditions,
     /// A missing proof can obstruct network expansion and clean shutdown.
@@ -110,7 +112,7 @@ impl TaskBlocker {
             Self::Selection => TaskAction::Select,
             Self::NetworkConfirmation | Self::NetworkConditions => TaskAction::ConfigureNetwork,
             Self::MissingMetainfo => TaskAction::SupplyMetainfo,
-            Self::MetainfoUnconfirmed => TaskAction::VerifyFiles,
+            Self::MetainfoUnconfirmed | Self::Damaged => TaskAction::VerifyFiles,
             Self::Keys => TaskAction::UnlockKeys,
             Self::Restore => TaskAction::VerifyRestore,
             Self::Files => TaskAction::Wait,

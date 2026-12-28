@@ -27,7 +27,11 @@ which re-enters the managed disk and rehashes the whole piece before delivery.
 - Reused authorization needs the same even writer generation, the same `data_version` in the same read snapshot, and the same scope and coordinates.
 - A cancelled read keeps its native slot until a matching reply, or a full readback proves that the disk drained.
 - A replaced window generation never wakes its old reader. A pause, reselection or revocation ends old readers.
-- A failed rehash marks the piece suspect. Only a reset with a flushed, empty picker clears it.
+- A failed rehash marks the piece suspect. The managed [session](../../crates/ito-profile/src/session/transfer.rs)
+  inhibits its network, settles outstanding controls and retires the picker. A [new writer](../../crates/ito-profile/src/playback/tests/completion/readback.rs)
+  rechecks before accepting playback. [Parking](../../crates/ito-profile/src/coordinator/parking.rs)
+  delays retries for one and two seconds, then suspends this intent after a third damaged
+  retirement in sixty seconds. A new control version or reopen starts a fresh window.
 - Never fill holes with zeros and never expose neighbouring files.
 - [Owned delivery](../../crates/ito-runtime/src/playback/owned.rs) transfers the window's reservation
   with the bytes. Recheck the original grant again when copying a queued reply.

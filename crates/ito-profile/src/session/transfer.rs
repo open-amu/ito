@@ -2,6 +2,7 @@
 //! volume can accept data again or acknowledge a failed write.
 
 use super::*;
+use ito_ports::network::NetworkDriver;
 
 #[cfg(test)]
 mod tests;
@@ -13,6 +14,7 @@ pub(super) enum Transfer {
     WaitingForFiles,
     WaitingForSpace,
     Interrupted,
+    Damaged,
 }
 
 impl Transfer {
@@ -42,6 +44,7 @@ impl Transfer {
         match self {
             Self::Idle | Self::Active | Self::WaitingForFiles => false,
             Self::Interrupted => true,
+            Self::Damaged => desired != Desired::Removed,
             // Removal has a separate stop. A pause can have arrived
             // before we first saw the failure. Carry it to the successor.
             Self::WaitingForSpace => match desired {
@@ -50,5 +53,32 @@ impl Transfer {
                 Desired::Removed => false,
             },
         }
+    }
+}
+
+impl SessionWorker<'_> {
+    pub(super) fn observe(&mut self, binding: Binding) -> Result<(), ProfileError> {
+        if self.waiter.is_none() {
+            self.waiter = Some(self.driver.transfer_waiter(binding)?);
+        }
+        let observed = self.driver.pump(binding)?;
+        self.checked = observed.checked;
+        if observed.needs_recheck {
+            self.damaged(binding);
+        } else {
+            self.transfer = Transfer::observed(&observed);
+        }
+        self.shared.playback.notify(self.task_id);
+        Ok(())
+    }
+
+    // A failed read revokes possession, even if all disk requests settled.
+    // Never reuse this picker or open another route while waiting to drain.
+    pub(super) fn damaged(&mut self, binding: Binding) {
+        self.transfer = Transfer::Damaged;
+        self.driver.inhibit_network(binding);
+        self.network.invalidate();
+        self.sharing = None;
+        self.flow = None;
     }
 }

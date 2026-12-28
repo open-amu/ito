@@ -54,7 +54,8 @@
 | 进度后退 | 某一片读回后发现损坏，需要重新下载。核对磁盘是否正常 |
 | 播放返回 `PlaybackLimit` | 分片超过 4 MiB 或一次读取太多，见[播放](../design/playback.md) |
 | 播放突然失效 | 任务被暂停、改选、移除，或授权已撤销。重新打开读者 |
-| `PieceRecheckRequired` | 先暂停，再重新核对，然后重新请求 |
+| `PieceRecheckRequired` | 关闭旧读者。受管配置会停用当前写者并重新核对，等缺片补回后重新打开读者 |
+| `Damaged`（`VerifyFiles`） | 一分钟内第三次读回损坏，自动重试已停止。检查磁盘、文件和其他写入程序。修复后暂停再继续，或重新打开配置 |
 | 重新打开后很久才能继续 | `Activity::Checking(progress)` 表示正在复检。`progress.bytes` 统计已经检查的字节，包含缺失的分片。复检期间，[任务视图](embedding.md#观察和播放)中的 `status.verified` 为 `None` |
 
 ## 停不下来、放不开文件

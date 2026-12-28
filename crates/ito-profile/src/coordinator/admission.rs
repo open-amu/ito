@@ -4,7 +4,7 @@
 mod inherited;
 
 use super::{
-    Arc, Instant, Ordering, PAGE, Parked, ProfileError, Shared, Slots, StoreFailure, Task,
+    Arc, Instant, Ordering, PAGE, Parked, ProfileError, Report, Shared, Slots, StoreFailure, Task,
 };
 use crate::{reading::reread, shared::RegistrationPath};
 use ito_domain::{Creation, Desired};
@@ -47,7 +47,7 @@ pub(super) fn assign(
             // Retirement preserves the control version. Keep a refused
             // choice or failed scan visible until a command or reopen.
             let report = shared.parking.get(task);
-            if task.creation() == Creation::Ready && report.refused(task) {
+            if task.creation() == Creation::Ready && report.refused(task, Instant::now()) {
                 return Ok(None);
             }
             // Do not wake the output disk or load metainfo for dormant
@@ -60,7 +60,7 @@ pub(super) fn assign(
                     || (!snapshot.sharing_due
                         && !shared.demand.reader_pending(task, Instant::now())))
             {
-                shared.parking.forget(task_id);
+                shared.parking.set(task, Report::Idle);
                 return Ok(None);
             }
             if matches!(
@@ -70,7 +70,7 @@ pub(super) fn assign(
                 return Ok(Some(Parked::NoMetainfo));
             }
             if task.desired() == Desired::Paused {
-                shared.parking.forget(task_id);
+                shared.parking.set(task, Report::Idle);
                 return Ok(None);
             }
             if task.creation() != Creation::Ready {

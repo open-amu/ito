@@ -60,14 +60,7 @@ impl SessionWorker<'_> {
                 Ok(self.control_progress(task, binding, progress))
             }
             DriveAction::Observe => {
-                let binding = writer()?;
-                if self.waiter.is_none() {
-                    self.waiter = Some(self.driver.transfer_waiter(binding)?);
-                }
-                let observed = self.driver.pump(binding)?;
-                self.checked = observed.checked;
-                self.transfer = Transfer::observed(&observed);
-                shared.playback.notify(self.task_id);
+                self.observe(writer()?)?;
                 Ok(DriveOutcome::Done)
             }
             DriveAction::Checkpoint => self.capture(task, writer()?),
@@ -93,6 +86,10 @@ impl SessionWorker<'_> {
                     },
                 );
                 let sample = self.checkpoints.record_completion(binding)?;
+                if sample.needs_recheck {
+                    self.damaged(binding);
+                    return Ok(DriveOutcome::Done);
+                }
                 let peers = self
                     .driver
                     .swarm(binding)
@@ -158,14 +155,17 @@ impl SessionWorker<'_> {
     }
 
     fn capture(&mut self, task: &Task, binding: Binding) -> Result<DriveOutcome, ProfileError> {
-        if task.desired() == Desired::Paused {
-            self.checkpoints.capture(binding)?;
-            self.files_available();
-            return Ok(DriveOutcome::After(Duration::from_secs(30)));
-        }
-        let delay = match self.checkpoints.periodic(binding)? {
-            Periodic::Captured(_) => {
+        let saved = if task.desired() == Desired::Paused {
+            Periodic::Captured(self.checkpoints.capture(binding)?)
+        } else {
+            self.checkpoints.periodic(binding)?
+        };
+        let delay = match saved {
+            Periodic::Captured(checkpoint) => {
                 self.files_available();
+                if checkpoint.needs_recheck() {
+                    self.damaged(binding);
+                }
                 Duration::from_secs(30)
             }
             Periodic::Deferred(after) => {

@@ -280,3 +280,44 @@ fn newer_intent_cancels_pending_playback_and_release_forgets_the_report() {
     reports.forget(task_id);
     assert!(reports.0.lock().expect("reports").is_empty());
 }
+
+#[test]
+fn only_three_damaged_writers_in_a_rolling_minute_suspend_the_same_intent() {
+    let reports = Parking::default();
+    let task = ready();
+    let start = Instant::now();
+    let at = |seconds| start + Duration::from_secs(seconds);
+    // The first writer drops out exactly at sixty seconds. The last
+    // two still count across capacity pressure and another idle handoff.
+    for (second, delay) in [(0, 1), (31, 2), (60, 2)] {
+        reports.damaged(&task, at(second));
+        let retry = reports.get(&task);
+        assert!(retry.refused(&task, at(second + delay) - Duration::from_millis(1)));
+        assert!(!retry.refused(&task, at(second + delay)));
+        reports.set(&task, Report::Waiting(Parked::Capacity));
+        reports.set(&task, Report::Idle);
+    }
+    reports.damaged(&task, at(90));
+    let blocked = Report::Waiting(Parked::Damaged);
+    assert_eq!(reports.get(&task), blocked);
+    assert!(blocked.refused(&task, at(180)));
+    reports.set(&task, Report::Waiting(Parked::Retry));
+    reports.set(&task, Report::Idle);
+    assert_eq!(reports.get(&task), blocked);
+    let paused = task
+        .pause(task.execution().task, task.control_version())
+        .expect("new intent");
+    assert_eq!(reports.get(&paused), Report::Idle);
+    for second in [91, 92] {
+        reports.damaged(&paused, at(second));
+        assert!(matches!(
+            reports.get(&paused),
+            Report::Waiting(Parked::Recheck { .. })
+        ));
+    }
+    reports.lost_worker(task.execution().task);
+    reports.damaged(&paused, at(93));
+    assert_eq!(reports.get(&paused), Report::LostWorker);
+    reports.forget(task.execution().task);
+    assert_eq!(reports.get(&paused), Report::Idle);
+}
