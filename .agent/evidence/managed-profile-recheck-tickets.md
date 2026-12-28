@@ -107,3 +107,37 @@ and the bridge regression. No Rust test was ignored.
 Disabling exit proof exercises only that choice. No Windows, Intel Mac,
 Linux x86-64 or Android runtime was tested. No physical disk eject,
 remote file system, public tracker or throughput measurement.
+
+## Root loss between restart candidates
+
+2026-12-28, macOS arm64. [Close with two verified pieces](../../crates/ito-profile/src/playback/tests/transfer/recheck.rs),
+reopen, pause the scan after the first piece and move the output root.
+Wait for `Files` before returning it. At `4f8a5a7` all five runs ended
+at `Incomplete`. At `0e20390` all ten ended at `AllVerified` with
+the same new writer, receipt and file claim. Both files read back
+exactly, network bytes stayed at zero and close was clean. All ten
+repetitions with process exit evidence disabled passed too.
+
+In a separate probe put an empty directory at the original path
+before releasing the scan. Both revisions waited for the original
+directory and kept both pieces in all ten runs each. The substitute
+stayed empty. This order excludes the gap between moving the original
+and installing its replacement.
+
+All three [driver regressions](../../drivers/ito-libtorrent/src/backend/transfer/selection/tests/restart.rs)
+failed at `4f8a5a7`. At `0e20390` each passed ten times serially
+and ten times with parallel execution enabled. Failure of either
+pin audit kept the same candidate. A return during the first audit
+allowed a fresh copy and native verification. Two short reads with
+verified pins gave one missing result. All 53 checkpoint contracts
+passed, including [damage and truncation](../../tests/contracts/libtorrent/checkpoint.rs).
+
+At `0e20390` both workspaces passed 1,370 Rust tests on macOS arm64.
+All 37 migration checksums matched. One Windows-only Python check
+was skipped. Native debug and release each passed 571 Rust tests.
+Linux arm64 on Btrfs passed 601 Rust tests with address sanitization
+and 52 additional file and root checks. No address or leak report.
+Each native run passed 18 CTest cases, the offline example and the
+linkage checks. All previous native cases ran along with the four
+new regressions. MSVC cross-target Clippy covered eight packages
+without running the Windows tests.
