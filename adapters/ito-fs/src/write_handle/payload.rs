@@ -114,7 +114,9 @@ impl ManagedPayload for PayloadHandle {
             result => result,
         };
         match audit {
-            Err(StoreFailure::Unavailable) => Ok(Some(self)),
+            Err(StoreFailure::Unauthorized | StoreFailure::Unavailable | StoreFailure::Busy) => {
+                Ok(Some(self))
+            }
             result => result.map(|()| None),
         }
     }

@@ -12,6 +12,23 @@ use ito_ports::{
 use super::{PayloadHandle, Pin, Result, WriteHandle};
 
 impl WriteHandle {
+    fn pending_exchange(&self, cause: StoreFailure) -> bool {
+        matches!(cause, StoreFailure::Unavailable | StoreFailure::Busy)
+            || cause == StoreFailure::Unauthorized && self.is_lease_pending()
+    }
+
+    fn audit_retirement(&self) -> Result<ClosedGroup> {
+        match self.inspect_synced() {
+            // A changed name can deny a seal. Only the original lease
+            // can establish closure despite that change.
+            Err(StoreFailure::Unauthorized) => self
+                .container
+                .check_lease()
+                .map(|()| ClosedGroup::ChangedPaths),
+            result => result,
+        }
+    }
+
     // Classify loss only after checking the other pins. One missing
     // name cannot conceal a replacement or alias elsewhere in the group.
     fn inspect_synced(&self) -> Result<ClosedGroup> {
@@ -53,6 +70,13 @@ impl ManagedWrite for WriteHandle {
         self.audit()
     }
 
+    fn is_lease_pending(&self) -> bool {
+        matches!(
+            self.container.check_lease(),
+            Err(StoreFailure::Unauthorized | StoreFailure::Unavailable | StoreFailure::Busy)
+        )
+    }
+
     fn install_payloads(&mut self, payloads: Self::Payload) -> Result<()> {
         self.install_payloads(payloads)
     }
@@ -68,9 +92,7 @@ impl ManagedWrite for WriteHandle {
         // Keep both groups through the last fallible operation. Only a
         // path refusal with verified candidate closure proves no exchange.
         match self.audit().and_then(|()| payloads.check(&self.container)) {
-            Err(StoreFailure::Unavailable | StoreFailure::Busy) => {
-                Ok(PayloadExchange::Pending(payloads))
-            }
+            Err(cause) if self.pending_exchange(cause) => Ok(PayloadExchange::Pending(payloads)),
             Err(StoreFailure::Unauthorized) => match payloads.try_close_uninstalled()? {
                 Some(pins) => Ok(PayloadExchange::Pending(pins)),
                 None => Ok(PayloadExchange::Refused),
@@ -86,26 +108,21 @@ impl ManagedWrite for WriteHandle {
         &mut self,
         payloads: Self::Payload,
     ) -> Result<PayloadInstallation<Self::Payload>> {
+        // Recheck both groups before relinquishing the previous pins.
+        // Neither a failed sync nor a failed join is a retryable audit.
         let stopped = self.stop_writeback();
-        if let Some(mut previous) = self.payloads.take() {
-            // Recheck the original pins before relinquishing them. Neither
-            // a failed sync nor a failed join is a retryable path audit.
-            stopped.and(previous.sync_pins())?;
-            match previous.audit() {
-                Err(StoreFailure::Unavailable) => {
-                    self.payloads = Some(previous);
-                    return Ok(PayloadInstallation::Pending(payloads));
-                }
-                result => result?,
-            }
-        } else {
-            stopped?;
-        }
-        let audit = payloads
-            .check(&self.container)
+        let mut previous = self.payloads.take();
+        stopped.and(previous.as_mut().map_or(Ok(()), PayloadHandle::sync_pins))?;
+        let audit = previous
+            .as_ref()
+            .map_or(Ok(()), PayloadHandle::audit)
+            .and_then(|()| payloads.check(&self.container))
             .and_then(|()| self.audit_base());
         match audit {
-            Err(StoreFailure::Unavailable) => Ok(PayloadInstallation::Pending(payloads)),
+            Err(cause) if self.pending_exchange(cause) => {
+                self.payloads = previous;
+                Ok(PayloadInstallation::Pending(payloads))
+            }
             Err(error) => Err(error),
             Ok(()) => {
                 self.payloads = Some(payloads);
@@ -148,9 +165,12 @@ impl ManagedWrite for WriteHandle {
 
     fn sync_pins(&mut self) -> Result<()> {
         self.sync_all()?;
-        // A native pause must drain even after a path change. Sync
-        // invalidated every cached audit before any future transfer.
-        self.container.check_lease()
+        // Only the lease remains to be checked. A different root or
+        // lock cannot acknowledge the flush on the original pins.
+        match self.container.check_lease() {
+            Err(StoreFailure::Unauthorized) => Err(StoreFailure::Unavailable),
+            result => result,
+        }
     }
 
     fn flush(&mut self) -> Result<()> {
@@ -159,28 +179,18 @@ impl ManagedWrite for WriteHandle {
 
     fn try_close_for_retirement(mut self) -> Result<GroupClosure<Self>> {
         self.sync_all().and(self.stop_writeback())?;
-        let audit = match self.inspect_synced() {
-            Err(StoreFailure::Unauthorized) => {
-                // A changed user-visible path can deny the seal without
-                // invalidating closure. The lease outside that tree must
-                // still match. Never reinterpret a sync or join failure.
-                self.container
-                    .check_lease()
-                    .map(|()| ClosedGroup::ChangedPaths)
+        // After audit_retirement a denial can only concern the lease.
+        match self.audit_retirement() {
+            Err(StoreFailure::Unauthorized | StoreFailure::Unavailable | StoreFailure::Busy) => {
+                Ok(GroupClosure::Pending(self))
             }
-            result => result,
-        };
-        match audit {
-            Err(StoreFailure::Unavailable) => Ok(GroupClosure::Pending(self)),
             result => result.map(GroupClosure::Closed),
         }
     }
 
-    fn close_for_retirement(self) -> Result<ClosedGroup> {
-        match self.try_close_for_retirement()? {
-            GroupClosure::Pending(_) => Err(StoreFailure::Unavailable),
-            GroupClosure::Closed(group) => Ok(group),
-        }
+    fn close_for_retirement(mut self) -> Result<ClosedGroup> {
+        self.sync_all().and(self.stop_writeback())?;
+        self.audit_retirement()
     }
 
     fn close(self) -> Result<()> {
