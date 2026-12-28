@@ -195,3 +195,30 @@ fn a_reader_rechecks_a_changed_file_before_it_can_receive_any_bytes() {
     reader.close().expect("release");
     assert_eq!(host.close(TIMEOUT), Ok(ShutdownState::Clean));
 }
+
+#[test]
+fn pausing_a_live_picker_drops_the_previous_intents_traffic() {
+    let (_sessions, _temp, mut host, app) = profile();
+    let task = complete(&app);
+    eventually(|| {
+        app.task_view(task)
+            .expect("sample")
+            .status
+            .traffic
+            .is_some()
+    });
+    let before = app.task_view(task).expect("complete");
+    assert!(before.status.traffic.is_some());
+    let paused = app
+        .pause(
+            app.request().expect("request"),
+            task,
+            before.record.control_version,
+        )
+        .expect("pause");
+    eventually(|| app.task_view(task).expect("paused").status.activity == crate::Activity::Idle);
+    let after = app.task_view(task).expect("settled");
+    assert_eq!(after.record.control_version, paused.control_version);
+    assert_eq!(after.status.traffic, None);
+    assert_eq!(host.close(TIMEOUT), Ok(ShutdownState::Clean));
+}

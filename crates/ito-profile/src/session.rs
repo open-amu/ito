@@ -65,6 +65,7 @@ impl<'a> SessionWorker<'a> {
         let shared = self.shared;
         let mut schedule = DriveSchedule::default();
         let mut previous = None;
+        let mut previous_intent = None;
         loop {
             *self
                 .signal
@@ -77,11 +78,17 @@ impl<'a> SessionWorker<'a> {
             let registered = shared.store.register()?;
             let (task, binding, pending) = reread(shared, || self.snapshot(previous.take()))?;
             previous = binding;
-            if self.hold.changed(task.control_version()) {
+            // This writer may survive pause and resume. Its last sharing
+            // reply and rate baseline belong to the preceding intent.
+            let control_version = task.control_version();
+            if previous_intent.replace(control_version) != Some(control_version) {
+                self.flow = None;
+                self.sharing = None;
+            }
+            if self.hold.changed(control_version) {
                 self.network.invalidate();
             }
             let closing = shared.closing.load(Ordering::Acquire);
-            let control_version = task.control_version();
             // A superseded create has no writer to stop. Let the
             // coordinator retry a busy drain while it is still scanning.
             if task.is_released()
