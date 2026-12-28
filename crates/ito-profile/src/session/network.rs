@@ -1,25 +1,34 @@
 //! A stored policy is never a fresh host confirmation. Always bind a
 //! physical observation to the current settings and control version.
 
+#[cfg(test)]
+mod tests;
+
 use super::*;
+use crate::announce::AnnounceStatus;
 use ito_domain::{
     ControlVersion, NetworkCapabilities, NetworkContext, NetworkSettings, NetworkVersion,
 };
 use ito_ports::network::NetworkDriver;
 use ito_runtime::{Network, NetworkProgress};
-use std::sync::atomic::AtomicBool;
 
 #[derive(Default)]
 pub(super) struct Route {
     seen: Option<(NetworkVersion, ControlVersion)>,
     held: bool,
-    // A worker may return late. A changed route gets a fresh flag, and
+    // A worker may return late. A changed route gets a fresh observation, and
     // the session remains the only author of the task's progress report.
-    keys_locked: Arc<AtomicBool>,
+    announcements: Arc<AnnounceStatus>,
     started: Option<(NetworkVersion, ControlVersion)>,
 }
 
 impl Route {
+    fn prepare_announcements(&mut self, route_version: (NetworkVersion, ControlVersion)) {
+        if self.seen != Some(route_version) {
+            self.announcements = Arc::default();
+        }
+    }
+
     pub(super) fn invalidate(&mut self) {
         self.seen = None;
         self.started = None;
@@ -66,9 +75,8 @@ impl SessionWorker<'_> {
         if self.network.held {
             return Some(TaskBlocker::NetworkConditions);
         }
-        (self.network.keys_locked.load(Ordering::Acquire)
-            && self.network.changed(self.shared, task) == Ok(false))
-        .then_some(TaskBlocker::Keys)
+        let blocker = self.network.announcements.blocker()?;
+        (self.network.changed(self.shared, task) == Ok(false)).then_some(blocker)
     }
 
     pub(super) fn network_turn(
@@ -124,9 +132,7 @@ impl SessionWorker<'_> {
             NetworkProgress::Prepared(_) => DriveOutcome::More,
             NetworkProgress::Ready(_) | NetworkProgress::Deferred(_) => {
                 let route_version = (policy.policy().network_version(), task.control_version());
-                if self.network.seen != Some(route_version) {
-                    self.network.keys_locked = Arc::default();
-                }
+                self.network.prepare_announcements(route_version);
                 // While the frontier is changing, a sibling can still lose
                 // proof. Use the next independent review for discovery.
                 if action == DriveAction::Network
@@ -161,7 +167,7 @@ impl SessionWorker<'_> {
                             self.driver,
                             binding,
                             &policy,
-                            &self.network.keys_locked,
+                            &self.network.announcements,
                         ) {
                             Ok(()) | Err(ProfileError::Closed) => {}
                             Err(ProfileError::Thread) => self.blocker = Some(TaskBlocker::Worker),

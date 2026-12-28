@@ -22,6 +22,10 @@ request, the outbound tracker client, and peers found by DHT, PEX or local disco
 ## Must not break
 
 - Only the credentials adapter sees plaintext, and hands it straight to the concrete client. No URL, passkey, address or remote text leaves the call.
+- [Managed announcement status](../../crates/ito-profile/src/announce/status.rs) belongs to one
+  [network and control version](../../crates/ito-profile/src/session/network.rs). A failed attempt
+  reports `TaskBlocker::Tracker` while the scheduler owns the retry. Locked keys take precedence.
+  Only `AnnounceProgress::Sent` clears a previous failure on this route.
 - The native session never receives a tracker URL. It gets numeric candidates only.
 - A lost key is never regenerated. Replay and encryption keys are separate slots, inserts never overwrite.
 - One DNS answer set is checked as a whole. One bad address refuses it. Then one address is pinned.
@@ -38,7 +42,8 @@ per announce, 8 seconds for the first TCP hop, 64 KiB per body.
 
 - [files/sources.rs](../../tests/contracts/files/sources.rs), [files/credentials.rs](../../tests/contracts/files/credentials.rs), unit tests in both adapters
 - [Task cancellation and worker failure](../../crates/ito-profile/src/announce/pool/tests.rs), [late tracker response](../../crates/ito-profile/src/announce/current/tests.rs)
-- [Locked and unavailable keys](../../tests/contracts/libtorrent/profile/keys.rs) verifies that only the affected session reports blocked discovery.
+- [Locked keys and a refused lookup](../../tests/contracts/libtorrent/profile/keys.rs) verify that only the affected session reports blocked discovery.
+- [Skipped attempts and retry](../../crates/ito-profile/src/announce/status/tests.rs), [route changes](../../crates/ito-profile/src/session/network/tests.rs)
 - [Admission and replay](../../tests/contracts/files/metainfo.rs), [extraction](../../tests/contracts/libtorrent/sources/metainfo.rs), [killed host](../../tests/faults/managed/metainfo.rs)
 - [Missing legacy metainfo after a kill](../../tests/faults/profile/legacy.rs), [refused choice across retirement](../../tests/faults/profile/legacy/rejected.rs)
 - Crash: [keychain.rs](../../tests/faults/keychain.rs) with rotation, [managed/sources.rs](../../tests/faults/managed/sources.rs)

@@ -142,7 +142,12 @@ fn a_locked_tracker_reports_unlock_until_the_same_keys_are_available_again() {
     assert!(!keys.queried.load(Ordering::Acquire));
     let control_version = app.task(tracked).expect("blocked").control_version();
     keys.locked.store(false, Ordering::Release);
-    eventually(|| keys.queried.load(Ordering::Acquire) && app.blocker(tracked) == Ok(None));
+    eventually(|| keys.queried.load(Ordering::Acquire));
+    // The local resolver always refuses the endpoint. Unlocking the key
+    // alone cannot turn that failed announcement into a successful one.
+    eventually(|| app.blocker(tracked) == Ok(Some(TaskBlocker::Tracker)));
+    assert_eq!(TaskBlocker::Tracker.action(), TaskAction::Wait);
+    assert_eq!(app.blocker(plain), Ok(None));
     assert_eq!(
         app.task(tracked).expect("resumed").control_version(),
         control_version

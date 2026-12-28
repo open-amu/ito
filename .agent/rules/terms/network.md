@@ -52,6 +52,7 @@ See [naming.md](../naming.md) for the rules. "Not" lists what must not be confus
 | 跟踪器来源、跟踪器槽位 | `TrackerSources`, `TrackerSlot` | Sources numbered from 1 within the initial or metadata batch | Valid only in that task and batch |
 | 跟踪器协议 | `TrackerProtocol`, `Vault::tracker_protocols` | Authenticated transport of each tracker slot in one batch | No endpoint disclosure or permission to send |
 | 公告目标、公告、公告结果 | `TrackerTarget`, `Announce`, `TrackerReply`, `AnnounceProgress` | Binding and slot pick the target. The host sees only progress and interval | Never returns an address, URL or remote message |
+| 公告状态、公告失败 | `AnnounceStatus`, `TaskBlocker::Tracker` | The current route needs a later announcement attempt. Locked keys take precedence until authenticated again | A deferred or cancelled attempt proves neither success nor failure |
 | 跟踪器客户端、跟踪器传输驱动 | `TrackerClient`, `TrackerDriver`, `TrackerIdentity` | The client announces as authorized. The driver supplies handshake identity and takes numeric candidates | No credentials on the native interface |
 | 对等协议加密、跟踪器 TLS | peer protocol encryption, HTTPS tracker | Protect peer connections and tracker connections | Verified separately |
 | 发现会话、发现端口 | `DiscoverySession`, `discovery_port` | DHT sessions per address family in one profile and driver instance, and their UDP ports | Hold no task files and no transfer slots |

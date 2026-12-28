@@ -47,6 +47,9 @@ pub enum TaskBlocker {
     MetainfoUnconfirmed,
     /// A credential provider is unavailable.
     Keys,
+    /// Discovery failed on the current route. Wait for the next scheduled
+    /// tracker attempt. Existing transfers may still make progress.
+    Tracker,
     /// A backup still needs an independent survey.
     Restore,
     /// Eight session slots are already reserved.
@@ -108,7 +111,7 @@ impl TaskBlocker {
             Self::MetainfoUnconfirmed => TaskAction::VerifyFiles,
             Self::Keys => TaskAction::UnlockKeys,
             Self::Restore => TaskAction::VerifyRestore,
-            Self::Capacity | Self::Retry | Self::Files => TaskAction::Wait,
+            Self::Capacity | Self::Retry | Self::Files | Self::Tracker => TaskAction::Wait,
             Self::DiskFull => TaskAction::FreeSpace,
             Self::ExitProof | Self::Checkpoint | Self::Worker => TaskAction::VerifyExit,
             Self::Frozen | Self::Backend => TaskAction::Inspect,

@@ -3,16 +3,18 @@
 
 mod current;
 mod pool;
+mod status;
 
 use crate::{Driver, ProfileError, Shared};
 use current::Current;
 use ito_domain::Binding;
 use ito_ports::{
-    network::{TrackerError, TrackerSources},
-    sources::{MetadataStore, SourceError, SourceKind, SourceStore},
+    network::TrackerSources,
+    sources::{MetadataStore, SourceKind, SourceStore},
 };
-use ito_runtime::{Network, NetworkSnapshot, TrackerSlot, TrackerTarget, WorkerError};
+use ito_runtime::{AnnounceProgress, Network, NetworkSnapshot, TrackerSlot, TrackerTarget};
 pub(crate) use pool::Announcers;
+pub(crate) use status::AnnounceStatus;
 use std::sync::{
     Arc,
     atomic::{AtomicBool, Ordering},
@@ -25,7 +27,7 @@ impl Announcers {
         driver: &Arc<Driver>,
         binding: Binding,
         policy: &NetworkSnapshot,
-        locked: &Arc<AtomicBool>,
+        status: &Arc<AnnounceStatus>,
     ) -> Result<(), ProfileError> {
         shared.ensure_open()?;
         // A queued job cannot extend a session lifetime. Stop sees the
@@ -33,7 +35,7 @@ impl Announcers {
         let shared = Arc::downgrade(shared);
         let driver = Arc::downgrade(driver);
         let policy = policy.clone();
-        let locked = locked.clone();
+        let status = status.clone();
         self.enqueue(binding.attempt.execution.task, move |cancel, mut cursor| {
             let (Some(shared), Some(driver)) = (shared.upgrade(), driver.upgrade()) else {
                 return cursor;
@@ -45,18 +47,14 @@ impl Announcers {
                 &policy,
                 cancel,
                 &mut cursor,
-                &locked,
+                &status,
             );
-            if let Err(error) = result {
-                if Shared::terminal(&error) {
-                    shared.fail(error);
-                } else if matches!(
-                    error,
-                    ProfileError::Source(SourceError::KeyUnavailable)
-                        | ProfileError::Worker(WorkerError::Tracker(TrackerError::KeyUnavailable))
-                ) {
-                    locked.store(true, Ordering::Release);
-                }
+            if let Err(error) = &result
+                && Shared::terminal(error)
+            {
+                shared.fail(error.clone());
+            } else if !shared.closing.load(Ordering::Acquire) && !cancel.load(Ordering::Acquire) {
+                status.record(result);
             }
             cursor
         })
@@ -70,16 +68,16 @@ fn announce(
     policy: &NetworkSnapshot,
     cancelled: &AtomicBool,
     cursor: &mut usize,
-    locked: &AtomicBool,
-) -> Result<(), ProfileError> {
+    status: &AnnounceStatus,
+) -> Result<Option<AnnounceProgress>, ProfileError> {
     let running = || !shared.closing.load(Ordering::Acquire) && !cancelled.load(Ordering::Acquire);
     if !running() {
-        return Ok(());
+        return Ok(None);
     }
     let store = &*shared.store;
     let task = binding.attempt.execution.task;
     let Some(scope) = store.owner_scope(policy.history(), task)? else {
-        return Ok(());
+        return Ok(None);
     };
     let mut slots = Vec::new();
     // Authenticate one batch at a time. No sealed batch survives into the
@@ -96,7 +94,7 @@ fn announce(
         }
     }
     if !running() {
-        return Ok(());
+        return Ok(None);
     }
     if let Some(batch) = store.load_metadata_sources(scope, task)?
         && batch
@@ -110,12 +108,12 @@ fn announce(
             slots.push((TrackerSlot::Metadata(ordinal), protocol));
         }
     }
-    // All tracker batches can now be read. Do not make the caller wait
-    // for a slow endpoint before seeing that the keys are available.
-    locked.store(false, Ordering::Release);
     if slots.is_empty() || !running() {
-        return Ok(());
+        return Ok(None);
     }
+    // Authentication can clear a key warning before the transport returns.
+    // It cannot clear an earlier announcement failure.
+    status.authenticated();
     // A disabled, failing or deferred slot must not starve the next one.
     // Network::announce owns the per-slot interval and retry schedule.
     let index = *cursor % slots.len();
@@ -134,8 +132,8 @@ fn announce(
         closing: &shared.closing,
         cancelled,
     };
-    Network::new(store, policy.history(), &shared.scheduler)
+    let progress = Network::new(store, policy.history(), &shared.scheduler)
         .with_drivers(driver)
         .announce(policy, target, &client, &shared.clock, false)?;
-    Ok(())
+    Ok(Some(progress))
 }
