@@ -22,7 +22,7 @@ Keep the original group for a later audit. Reopening the lease can also
 reveal a different root or lock. [Check the lease separately](../map/files.md)
 before counting a denied read or write against the member allowance.
 This observation can delay the next attempt. It provides no authority.
-An uncertain write, failed sync or failed writeback join remains final.
+Keep unknown I/O and join failures final. [Space exhaustion](output-space.md) has its own proof.
 
 **During creation.** Even without listeners, interface enumeration can
 fail. Check [worker alerts](../map/native-bridge.md#must-not-break) before
@@ -95,7 +95,7 @@ reads and writes. For an unavailable read, audit the group as for the
 retained read. If the root has returned, the group audit can still
 report a denied member. Allow one fresh read after either a successful
 or a denied member audit. A denied member read spends the path allowance.
-A failed write syscall or sync has an unknown result and cannot wait this way.
+Never defer a failed write syscall or an unknown sync this way.
 
 If the path denial persists, keep the failure visible and the selection
 unanswered. A [separate stop](../map/control.md) can still join the writer

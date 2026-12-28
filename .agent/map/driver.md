@@ -34,18 +34,22 @@ calls `pump`. The host still pumps to observe progress, discovery and pending ac
 - A [flush ticket](../../drivers/ito-libtorrent/src/backend/transfer/tickets/request.rs) syncs the original
   descriptors even after [folder loss](files.md#missing-task-folder). This grants no further
   I/O or checkpoint. An issued pause can wait for [its original flush](native-bridge.md)
-  while the lease is busy or cannot be verified. Only native readback confirms it.
+  when the volume is full or the lease cannot be verified. Only native readback confirms it.
   [Pause tests](../../drivers/ito-libtorrent/src/backend/transfer/selection/tests/pause.rs)
   check both the wait and the eventual reply. A denied payload write stays visible
   across polls if that sync succeeds. For an [ordinary request](../../drivers/ito-libtorrent/src/backend/transfer/selection/tests/ordinary.rs)
   preserve a busy or unavailable audit and a denial with a pending lease
   as Unavailable, even on the first flush before selection. The first
-  observation and later polls must agree. An uncertain write or sync
-  cannot justify handoff. [Interrupted transfer](../../drivers/ito-libtorrent/src/backend/transfer/observation.rs)
+  observation and later polls must agree. Preserve [space errors](../decisions/output-space.md)
+  even on a checkpoint flush. An unknown cause cannot justify handoff.
+  [Interrupted transfer](../../drivers/ito-libtorrent/src/backend/transfer/observation.rs)
   checks the latched failure and the original pins without repeating a write.
   Only the original session can [retire](checkpoint-and-restart.md#retire-one-writer)
   its failed disk worker. A generic native error supplies no such evidence.
 - Drains and host turns consult the same [ticket policy](../../drivers/ito-libtorrent/src/backend/transfer/tickets/policy.rs).
+  A [full exchange sync](../../drivers/ito-libtorrent/src/backend/transfer/selection/exchange.rs)
+  retains both groups before priorities change. A partial write after installation
+  allows only a [separate stop](../../drivers/ito-libtorrent/src/backend/control/stop.rs).
   An outstanding recheck request can wait across both. The queued selection
   polls again even without a disk wakeup. Retiring cancels the request
   before the owner audits and releases the installed group.

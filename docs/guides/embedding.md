@@ -16,10 +16,10 @@ cargo run --locked -p ito-profile --no-default-features --features native --exam
 
 所有调用都可能阻塞，请放在工作线程里。把 `ManagedProfile` 留给负责启动和关闭的线程，给界面和播放器传递配置客户端。
 
-1. 准备数据库和保存目录的绝对路径。数据库要放在保存目录之外。第一次用的保存目录必须私有且为空。可用 `ito_fs::create_private_directory` 在已有的可信目录下新建最后一级，见[登记目录](../design/file-ownership.md#登记目录)。
+1. 准备数据库和保存目录的绝对路径。数据库要放在保存目录之外。第一次用的保存目录必须私有且为空。可用 `ito_profile::create_private_directory` 在已有的可信目录下新建最后一级，见[登记目录](../design/file-ownership.md#登记目录)。
 2. 调用 `ProfileOptions::new(database, downloads)`。种子带有来源时用 `keys` 提供[密钥库和密钥版本](../design/sources-and-credentials.md)，需要域名时用 `resolver` 提供应用维护的解析缓存。密钥不可用时保留原始来源，等解锁后再试。
 3. 新配置调用 `ManagedProfile::create(options)`，日常启动调用 `ManagedProfile::open(options)`。找不到数据库时 `open` 会报错。配置编号和存储世代由数据库保管，也可用 `options.expected(profile_id)` 核对指定的配置编号。
-4. 每次启动都要用 `profile.configure_network(settings, conditions)` 确认本次的[联网条件](../design/networking.md)。确认之前只做本地工作。网络发生变化时重新确认，离线可传 `NetworkSettings::CLOSED`。
+4. 每次启动都要用 `profile.configure_network(settings, conditions)` 确认本次的[联网条件](../design/networking.md)。确认之前只做本地工作。网络发生变化时重新确认，离线可传 `NetworkSettings::CLOSED`。联网时用 `ito_profile` 导出的 `NetworkCapability` 和 `NetworkLimits` 设置能力和上限。受管配置只通过跟踪器寻找对端，不启用 DHT 或 PEX。
 5. 应用核实用户身份后调用 `profile.client(principal)`。多个线程要共用同一份授权时复制客户端。对同一用户再次调用 `client` 会使旧授权失效，`profile.revoke(principal)` 可撤销授权。
 
 ### 预留文件描述符
@@ -43,7 +43,8 @@ macOS 桌面应用应在启动时检查本进程的文件描述符软上限（`R
 
 ## 观察和播放
 
-- **任务进度**可用 `client.completion(task)` 读取。停滞时查看 `client.blocker(task)`，有受阻原因时用 `action()` 取得建议操作。缺少元信息的旧任务可用 `client.supply_metainfo(task, &info)` 补上，再等复检。
+- **完成状态**用 `client.completion(task)` 读取。尚无观测时返回 `None`。有结果时，`Completion` 区分选集尚未完成、仅选集完成和全部分片已验证。这个接口不提供已下载字节数、速率或对端数量。
+- **任务停滞**时查看 `client.blocker(task)`，用 `action()` 取得建议操作。`TrackerInterval` 表示新线路没有连接，需等到[最短公告间隔](../design/sources-and-credentials.md#最短公告间隔)结束。`DiskFull` 的处理见[输出磁盘写满](../design/running-and-shutdown.md#输出磁盘写满)。缺少元信息的旧任务可用 `client.supply_metainfo(task, &info)` 补上，再等复检。
 - **订阅**先用 `client.snapshot(Filter::All)` 取得画面和游标，再用 `client.subscribe(view.cursor(), limit)` 续接。用 `next_batch(timeout)` 拉取，`view.apply(batch)` 应用后一起保存画面和游标，再调用 `acknowledge(view.cursor())`。快照过大时改用 `partition(None)` 开始分段，见[订阅](../design/subscriptions.md)。
 - **播放**要等选集确认。用 `client.open_reader(task, file)` 打开读者，`read_at(offset, &mut buffer, timeout)` 从文件内指定位置读取。`ReadStatus::Ready` 表示已填满，超时或失败时缓冲区不变。读租约过期需重新打开，详见[播放](../design/playback.md)。
 - 不再使用时分别调用订阅和读者的 `close`。关闭读者会等到读租约释放，不会中止下载。

@@ -36,14 +36,14 @@ checks the original identity on both audit and writeback reopens.
 - Every path component is resolved from a pinned directory. Links and non-regular files are refused.
 - A driver receives the whole verified group or nothing. It never sees a path.
 - First registration needs an empty, locally owned, private directory. A partial or foreign seal is never repaired.
-- A failed write returns `OutcomeUnknown`. Bytes may have changed, so coverage is dropped and pieces are verified again.
+- A failed write can change bytes. Revoke coverage. Report `OutputFull` for space or quota exhaustion and `OutcomeUnknown` for other uncertain writes. Never repeat the write on this evidence.
 - The [group lease](../../adapters/ito-fs/src/guard.rs) lives outside the task folder.
   Release requires exclusive custody and proof that every writer has stopped, even if the folder is gone.
   During acquisition a failed registered root check means the lease is unavailable.
   Check the manifest token first and the original lock record and identity separately.
 - Read leases last 30 seconds from opening. Expiry stops reads but does not close the descriptor.
 - `request_writeback` only starts writing. It makes no durability promise.
-- A Windows worker failure makes the whole writer uncertain until retirement. Drain before owner flushes, join before retiring any selection and retain the original pins until then.
+- On Windows a [full batch](../../adapters/ito-fs/src/write_handle/writeback/worker.rs) blocks I/O until the owner drains it. Join before retiring any selection. A lost reply or join leaves the writer uncertain.
 - Limits: 256 targets, 32 path components, 1,024 path bytes, 128 ancestor directories. On Windows allow 259 UTF-16 units for the whole visible path, including the generated container.
 - [New names](../../adapters/ito-fs/src/manifest.rs) use a stricter collision check on both platforms. Stored keys and replay inputs retain their original semantics.
 
@@ -63,8 +63,10 @@ other base and selected member. A changed identity or extra link rules out both 
 results. [ChangedPaths](../decisions/retire-changed-paths.md) requires a separate check
 of the root and lease after a denied path audit. A sync, join or lease failure rules out all three.
 
-[GroupClosure](../../crates/ito-ports/src/files/managed.rs) keeps the original pins for
-another audit only after sync and writeback shutdown succeed. A [busy audit,
+[GroupClosure](../../crates/ito-ports/src/files/managed.rs) can keep the pins for
+a [new sync after space exhaustion](../decisions/output-space.md). Audit only
+after sync and writeback shutdown succeed. The [final audit](../../adapters/ito-fs/src/write_handle/retirement.rs)
+checks all members before classifying a missing or changed path. A [busy audit,
 different root or replaced lease](../../adapters/ito-fs/tests/pending_audits.rs) can
 delay both installed and unused groups. `is_lease_pending` can only defer work.
 The [retiring owner](../../drivers/ito-libtorrent/src/backend/transfer/retirement.rs)

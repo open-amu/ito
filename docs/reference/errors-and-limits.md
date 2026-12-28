@@ -29,6 +29,7 @@
 | `RecoveryRequired` | 从备份恢复后还没核对 | 先完成 `verify_restore` |
 | `PieceRecheckRequired` | 读回后发现某一片不对 | 暂停，重新核对，再请求 |
 | `Full` | 磁盘满，事务已撤销 | 清理空间后重试 |
+| `OutputFull` | 文件写入或刷盘时空间或配额耗尽，部分数据可能已经写入 | [释放空间](../design/running-and-shutdown.md#输出磁盘写满)，保留原写者，不重发写入 |
 | `Closed` | 正在关闭 | 不再提交 |
 | `Unavailable` | 没有写入就失败了 | 检查磁盘后重试 |
 

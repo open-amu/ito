@@ -1,6 +1,9 @@
 # Managed profile
 
 Use the [example](../../crates/ito-profile/examples/managed_profile.rs) for a complete caller.
+The [host tests](../../crates/ito-profile/tests/host.rs) name settings, file IDs,
+completion and errors and build an independent inventory with live writers
+using the [profile exports](../../crates/ito-profile/src/lib.rs) alone.
 The [profile](../../crates/ito-profile/src/profile.rs) owns one database, root, process lock
 and coordinator. [Startup](../../crates/ito-profile/src/profile/startup.rs) distinguishes create, open and restore.
 [Shared state](../../crates/ito-profile/src/shared.rs) lends the same store
@@ -41,6 +44,11 @@ and scheduler to every runtime entry. No runtime entry depends on this crate.
 4. The [session](../../crates/ito-profile/src/session.rs) owns the transfer waiter and
    schedules [one action](../../crates/ito-profile/src/session/actions.rs). On a conflict
    [reload or inspect](../../crates/ito-profile/src/session/turn.rs) on the same driver.
+   A [pending hash](../../crates/ito-profile/src/session/actions/tests.rs) yields for
+   one millisecond. An advancing cursor can start another round immediately.
+   [Blockers](../../crates/ito-profile/src/session/network/reason.rs) distinguish a
+   missing writer after uncertain delivery from a missing network confirmation.
+   A recheck alone cannot establish that host conditions prevent transfer.
    If [pause or removal](../../crates/ito-profile/src/coordinator/tests/selection.rs)
    wins before the selection grant, reread on a changed revision only.
    An invalid plan at the same revision still fails.
@@ -66,6 +74,9 @@ and scheduler to every runtime entry. No runtime entry depends on this crate.
    verified closure and an exclusive drain for either handoff.
    [Retirement](../../crates/ito-profile/src/session/retirement.rs) can then proceed
    without waiting for slot pressure. A close deadline cannot replace the writer.
+   On [output space exhaustion](../decisions/output-space.md), keep a failed
+   [transfer](../../crates/ito-profile/src/session/transfer.rs) until a command
+   or close. An issued pause can keep inspecting the same pending sync.
    After a confirmed removal stop, a [delayed drain](../../crates/ito-profile/src/coordinator/tests/root/removal.rs)
    can retry release alone even if another directory occupies the root path.
    An outstanding grant still needs inspection
