@@ -133,8 +133,8 @@ impl<W: ManagedWrite> ControlDriver for Libtorrent<W> {
                     if action.kind == ActionKind::Stop {
                         // Always retire the native session, even if a candidate
                         // group cannot prove closure. Both proofs are required.
-                        let pins = owner.control.cancel_pending();
-                        owner.schedule(Queued::Stop(action, pins));
+                        let stop = owner.control.stop();
+                        owner.schedule(Queued::Stop(action, Box::new(stop)));
                     } else {
                         return owner.schedule(Queued::Motion(action));
                     }

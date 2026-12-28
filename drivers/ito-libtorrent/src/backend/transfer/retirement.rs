@@ -2,7 +2,7 @@
 //! audit. A later poll cannot restart a transfer or repeat a completed close.
 
 use super::{DriverError, Live, ManagedWrite, Result, network::Ingress};
-use crate::backend::listener::GatewayReceipt;
+use crate::backend::{audit::AuditRetry, listener::GatewayReceipt};
 use ito_ports::{
     files::{ClosedGroup, GroupClosure},
     store::StoreFailure,
@@ -23,8 +23,7 @@ enum Audit<W> {
     Waiting {
         count: usize,
         writer: W,
-        since: Instant,
-        delay: Duration,
+        retry: AuditRetry,
     },
     Done(Result<(usize, ClosedGroup)>),
 }
@@ -94,7 +93,7 @@ impl<W: ManagedWrite> Retirement<W> {
     fn new(cleanup: Cleanup, result: Result<(usize, GroupClosure<W>)>) -> Self {
         Self {
             cleanup,
-            audit: Audit::new(result, Duration::from_millis(10), Instant::now()),
+            audit: Audit::new(result, AuditRetry::first(Instant::now())),
         }
     }
 
@@ -143,13 +142,12 @@ impl<W: ManagedWrite> Retirement<W> {
 }
 
 impl<W> Audit<W> {
-    fn new(result: Result<(usize, GroupClosure<W>)>, delay: Duration, since: Instant) -> Self {
+    fn new(result: Result<(usize, GroupClosure<W>)>, retry: AuditRetry) -> Self {
         match result {
             Ok((count, GroupClosure::Pending(writer))) => Self::Waiting {
                 count,
                 writer,
-                since,
-                delay,
+                retry,
             },
             Ok((count, GroupClosure::Closed(group))) => Self::Done(Ok((count, group))),
             Err(error) => Self::Done(Err(error)),
@@ -161,28 +159,18 @@ impl<W> Audit<W> {
         now: Instant,
         close: impl FnOnce(W) -> std::result::Result<GroupClosure<W>, StoreFailure>,
     ) {
-        let Self::Waiting { since, delay, .. } = self else {
+        let Self::Waiting { retry, .. } = self else {
             return;
         };
-        if now.saturating_duration_since(*since) < *delay {
+        let Some(next) = retry.next(now) else {
             return;
-        }
+        };
         let previous = std::mem::replace(self, Self::Done(Err(DriverError::Closed)));
-        if let Self::Waiting {
-            count,
-            writer,
-            delay,
-            ..
-        } = previous
-        {
+        if let Self::Waiting { count, writer, .. } = previous {
             let result = close(writer)
                 .map(|group| (count, group))
                 .map_err(DriverError::Storage);
-            *self = Self::new(
-                result,
-                delay.saturating_mul(2).min(Duration::from_secs(1)),
-                now,
-            );
+            *self = Self::new(result, next);
         }
     }
 }

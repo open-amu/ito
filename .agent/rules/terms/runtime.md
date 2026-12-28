@@ -32,6 +32,7 @@ See [naming.md](../naming.md) for the rules. "Not" lists what must not be confus
 | 单调时钟、时间原点 | `MonotonicClock`, `ElapsedClock`, `TimeOrigin` | Readings from one origin in one process | Never compared across executions |
 | 推动步骤 | `plan_drive`, `DriveStep` | Pick one call or the longest safe wait from a session's current facts and monotonic time | Grants no authority to call a writer |
 | 推动动作、推动结果 | `DriveAction`, `DriveOutcome` | One kind of work and its completion, retry, continuation or next interval | Retry includes a busy resource and an unfinished stop |
+| 文件审计退避 | `AuditRetry` | Space repeated audits of the same pins independently of control inspection and gateway cleanup | Does not delay a consuming close |
 | 推动时间表、轮次、退避 | `DriveSchedule`, `Round`, `Backoff` | One session's turn order and earliest retry per action | Notifications start a round without advancing retries |
 | 推动优先级、动作计时、到期时间 | `DrivePriority`, `ActionTimer`, `Due` | How to choose among eligible actions and how long the rest must wait | Longest overdue first within a priority |
 

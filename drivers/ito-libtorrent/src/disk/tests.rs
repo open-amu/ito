@@ -60,3 +60,25 @@ fn denied(disk: &mut ManagedDisk<Writer>, offset: u64, count: usize, error: Stor
     assert_eq!(bytes, vec![0; count]);
     assert_eq!(disk.writer.reads.len(), calls);
 }
+
+// The recording writer always settles in one turn.
+impl ManagedDisk<Writer> {
+    fn install(&mut self, selection: &Selection, pins: Pins) -> Result<()> {
+        let result = self.try_install(selection, pins)?;
+        assert!(matches!(result, PayloadInstallation::Installed));
+        Ok(())
+    }
+
+    fn reinstall(&mut self, selection: &Selection, pins: Pins) -> Result<()> {
+        let result = self.try_reinstall(selection, pins)?;
+        assert!(matches!(result, PayloadInstallation::Installed));
+        Ok(())
+    }
+
+    fn close(self) -> Result<ito_ports::files::ClosedGroup> {
+        match self.try_close()? {
+            ito_ports::files::GroupClosure::Closed(group) => Ok(group),
+            ito_ports::files::GroupClosure::Pending(_) => Err(StoreFailure::Unavailable),
+        }
+    }
+}

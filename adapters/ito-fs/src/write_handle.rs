@@ -12,7 +12,7 @@ pub use payload::PayloadHandle;
 use std::{path::Path, sync::Arc};
 
 use ito_ports::{
-    files::{FileId, Manifest},
+    files::{FileId, ManagedWrite, Manifest, PayloadInstallation},
     store::{ProfileId, StoreFailure},
 };
 
@@ -94,13 +94,14 @@ impl WriteHandle {
     /// the old pins and leaves the payload barrier closed. Inspect before
     /// retrying an uncertain flush.
     pub fn install_payloads(&mut self, payloads: PayloadHandle) -> Result<()> {
-        self.detach_payloads()?;
-        payloads.check(&self.container)?;
-        for file in &self.files {
-            file.verify(&self.container)?;
+        match self.try_install_payloads(payloads)? {
+            PayloadInstallation::Installed => Ok(()),
+            PayloadInstallation::Pending(_) => {
+                // The consuming entry has no owner for a pending audit.
+                self.payloads = None;
+                Err(StoreFailure::Unavailable)
+            }
         }
-        self.payloads = Some(payloads);
-        Ok(())
     }
 
     /// Report local descriptor custody only. A driver must also account for

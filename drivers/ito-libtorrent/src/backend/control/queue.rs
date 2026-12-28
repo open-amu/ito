@@ -9,16 +9,16 @@ use ito_ports::{
 };
 use std::{
     sync::mpsc::{Receiver, RecvTimeoutError},
-    time::Duration,
+    time::{Duration, Instant},
 };
 
 use super::super::{Job, Result};
-use super::{ActionState, Control, DriverError, Owner};
+use super::{ActionState, Control, DriverError, Owner, stop::Stop};
 
 pub(in crate::backend) enum Queued<P> {
     Motion(Action),
     Selection(Action, Box<Change<P>>),
-    Stop(Action, Result<()>),
+    Stop(Action, Box<Stop<P>>),
 }
 
 impl<P: ManagedPayload> Queued<P> {
@@ -31,8 +31,11 @@ impl<P: ManagedPayload> Queued<P> {
     pub(in crate::backend) fn cancel(self) -> Result<()> {
         match self {
             Self::Motion(_) => Ok(()),
-            Self::Selection(_, change) => change.cancel(),
-            Self::Stop(_, pins) => pins,
+            Self::Selection(_, change) => change
+                .into_pins()
+                .map_or(Ok(()), ManagedPayload::close)
+                .map_err(DriverError::Storage),
+            Self::Stop(_, stop) => stop.cancel(),
         }
     }
 }
@@ -52,22 +55,6 @@ impl<P: ManagedPayload> Control<P> {
         }
         !self.blocks_payload()
             || (next.kind == ActionKind::Stop && matches!(previous.kind, ActionKind::Select(_)))
-    }
-
-    pub(super) fn cancel_pending(&mut self) -> Result<()> {
-        match std::mem::replace(self, Self::Idle) {
-            Self::Waiting(command) => command.cancel(),
-            Self::Sent(_, ActionState::Failed(error)) => Err(error),
-            Self::Idle
-            | Self::Sent(
-                _,
-                ActionState::Inspect
-                | ActionState::Applied
-                | ActionState::NotApplied
-                | ActionState::PauseRequired
-                | ActionState::Sealed(_),
-            ) => Ok(()),
-        }
     }
 }
 
@@ -102,7 +89,7 @@ impl<W: ManagedWrite> Owner<W> {
             };
             job(&mut self);
         }
-        self.control.cancel_pending().and(self.lifetime.close())
+        self.control.stop().cancel().and(self.lifetime.close())
     }
 
     // Start the bound transfer's watcher once, then drain the tickets it
@@ -132,17 +119,19 @@ impl<W: ManagedWrite> Owner<W> {
         };
         let action = command.action();
         let result = match &mut command {
-            Queued::Stop(_, pins) => match self.lifetime.stop_writes(action.binding) {
-                Err(DriverError::Pending) => Ok(Step::Wait),
-                result => {
-                    let receipt = match pins.and(result) {
-                        Ok(total) => ActionState::Sealed(total),
-                        Err(error) => ActionState::Failed(error),
-                    };
-                    self.control = Control::Sent(action, receipt);
-                    return (Outcome::Unknown, None);
+            Queued::Stop(_, stop) => {
+                match stop.poll(Instant::now(), || self.lifetime.stop_writes(action.binding)) {
+                    Err(DriverError::Pending) => Ok(Step::Wait),
+                    result => {
+                        let receipt = match result {
+                            Ok(total) => ActionState::Sealed(total),
+                            Err(error) => ActionState::Failed(error),
+                        };
+                        self.control = Control::Sent(action, receipt);
+                        return (Outcome::Unknown, None);
+                    }
                 }
-            },
+            }
             Queued::Motion(action) => {
                 let result = self
                     .lifetime

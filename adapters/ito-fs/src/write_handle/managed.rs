@@ -2,7 +2,7 @@
 //! Keep legacy appends and root attachment outside its capability.
 
 use ito_ports::{
-    files::{ClosedGroup, FileId, GroupClosure, ManagedWrite},
+    files::{ClosedGroup, FileId, GroupClosure, ManagedWrite, PayloadInstallation},
     store::StoreFailure,
 };
 
@@ -48,6 +48,38 @@ impl ManagedWrite for WriteHandle {
 
     fn install_payloads(&mut self, payloads: Self::Payload) -> Result<()> {
         self.install_payloads(payloads)
+    }
+
+    fn try_install_payloads(
+        &mut self,
+        payloads: Self::Payload,
+    ) -> Result<PayloadInstallation<Self::Payload>> {
+        let stopped = self.stop_writeback();
+        if let Some(mut previous) = self.payloads.take() {
+            // Recheck the original pins before relinquishing them. Neither
+            // a failed sync nor a failed join is a retryable path audit.
+            stopped.and(previous.sync_pins())?;
+            match previous.audit() {
+                Err(StoreFailure::Unavailable) => {
+                    self.payloads = Some(previous);
+                    return Ok(PayloadInstallation::Pending(payloads));
+                }
+                result => result?,
+            }
+        } else {
+            stopped?;
+        }
+        let audit = payloads
+            .check(&self.container)
+            .and_then(|()| self.audit_base());
+        match audit {
+            Err(StoreFailure::Unavailable) => Ok(PayloadInstallation::Pending(payloads)),
+            Err(error) => Err(error),
+            Ok(()) => {
+                self.payloads = Some(payloads);
+                Ok(PayloadInstallation::Installed)
+            }
+        }
     }
 
     fn detach_payloads(&mut self) -> Result<()> {

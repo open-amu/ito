@@ -4,8 +4,8 @@
 mod staged;
 
 use super::{
-    BLOCK, MAX_TARGETS, ManagedDisk, ManagedPayload, ManagedWrite, Result, Routes, Selection,
-    StoreFailure,
+    BLOCK, MAX_TARGETS, ManagedDisk, ManagedPayload, ManagedWrite, PayloadInstallation, Result,
+    Routes, Selection, StoreFailure,
 };
 use staged::Staged;
 
@@ -126,7 +126,11 @@ impl<W: ManagedWrite> ManagedDisk<W> {
 
     /// The old picker must already have relinquished all its pieces. An
     /// installation error retires both groups and keeps transfers fenced.
-    pub(crate) fn reinstall(&mut self, selection: &Selection, payloads: W::Payload) -> Result<()> {
+    pub(crate) fn try_reinstall(
+        &mut self,
+        selection: &Selection,
+        payloads: W::Payload,
+    ) -> Result<PayloadInstallation<W::Payload>> {
         let (next, staged) = match std::mem::replace(&mut self.mapping, Mapping::Detached) {
             Mapping::Staging { next, staged }
                 if staged.matches(selection) && payloads.matches(selection.files()) =>
@@ -139,10 +143,15 @@ impl<W: ManagedWrite> ManagedDisk<W> {
                 return Err(StoreFailure::Unauthorized);
             }
         };
-        self.writer.install_payloads(payloads)?;
-        self.coverage = Default::default();
-        self.mapping = Mapping::replay(next, staged);
-        Ok(())
+        let result = self.writer.try_install_payloads(payloads)?;
+        self.mapping = match result {
+            PayloadInstallation::Pending(_) => Mapping::Staging { next, staged },
+            PayloadInstallation::Installed => {
+                self.coverage = Default::default();
+                Mapping::replay(next, staged)
+            }
+        };
+        Ok(result)
     }
 
     pub(crate) fn next_staged(&self) -> Option<u32> {

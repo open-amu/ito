@@ -2,6 +2,7 @@
 //! Registration grants neither a binding nor permission to submit data.
 
 mod attachment;
+mod audit;
 mod control;
 mod delivery;
 mod discovery;

@@ -36,6 +36,8 @@ See [naming.md](../naming.md) for the rules. "Not" lists what must not be confus
 | 选集受理 | `SelectionStore`, `SelectionAdmission` | `Files::select` verifies choice and receipt at the claim boundary | The header alone is not admissible |
 | 改选需暂停 | `PauseRequired` | The old choice stays valid. Confirm a pause, then submit a new version | Only for an explicit refusal |
 | 选集控制 | `SelectionControlStore`, `SelectionDriver` | `Controls::drive_selection` hands pinned payloads to the original writer | `SelectionRequired` is only a scheduling hint |
+| 等待安装载荷组 | `PayloadInstallation`, `try_install_payloads` | The original selection grant retains its candidate pins while path audits are unavailable. No payload access before installation and readback | Never issues another priority change |
+| 取消未安装载荷组 | `try_close_uninstalled` | A superseding stop retains the unused candidate until its own audit and the writer's closure both succeed | Uninstalled pins never add a writer lifetime |
 | 选集确认、内容完成度 | `ConfirmedSelection`, `Completion` | Full priority readback for the current choice, and completeness from verified pieces | A complete selection is not a complete or published download |
 | 字节范围、分片映射、分片切片 | `ByteRange`, `PieceMap`, `PieceSlice` | Half-open byte range and its cuts into pieces | A mapping proves neither verification nor visibility |
 

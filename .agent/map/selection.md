@@ -26,6 +26,10 @@ the confirmation by a full priority readback from the live writer.
 - The [first confirmation](../../crates/ito-domain/src/task/checkpoint.rs) on a successor
   requires a [recheck](../decisions/full-recheck-after-restart.md) at any version.
 - A choice counts only after the original writer read back every priority for that exact version.
+- If the root disappears after a grant, [installation](../../drivers/ito-libtorrent/src/backend/transfer/selection/install.rs)
+  keeps the original candidate. A reset can wait for its own flush. Once the picker
+  accepted priorities, only retry the [pin audit](../../adapters/ito-fs/src/write_handle/managed.rs).
+  Transfer stays fenced until readback. A [stop](control.md) may supersede that action.
 - A rejection withdraws the pending choice only. An unknown result is not a rejection.
 - Changing files on a running writer needs a confirmed pause first (`PauseRequired`).
 - Files chosen earlier stay reserved and protected until release. After release the historical
@@ -44,5 +48,6 @@ the confirmation by a full priority readback from the live writer.
   [kill after reselection](../../tests/faults/profile/owner.rs)
 - [After a refusal](../../tests/contracts/selection/checkpoint/restart.rs),
   [surviving files](../../tests/contracts/libtorrent/profile/survivors.rs)
+- [Root outage after a grant](../../tests/contracts/libtorrent/control/outage.rs)
 - Real driver: [libtorrent/reselection.rs](../../tests/contracts/libtorrent/reselection.rs)
 - Crash: [selection.rs](../../tests/faults/selection.rs), [offline/interruption.rs](../../tests/faults/offline/interruption.rs)

@@ -5,11 +5,7 @@ use super::*;
 #[test]
 fn a_pending_audit_backs_off_to_one_second_and_stops_after_closure() {
     let start = Instant::now();
-    let mut audit = Audit::new(
-        Ok((3, GroupClosure::Pending(0))),
-        Duration::from_millis(10),
-        start,
-    );
+    let mut audit = Audit::new(Ok((3, GroupClosure::Pending(0))), AuditRetry::first(start));
     let mut attempts = Vec::new();
     for ms in 0..=4_000 {
         audit.poll(start + Duration::from_millis(ms), |writer| {

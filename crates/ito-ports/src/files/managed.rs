@@ -11,9 +11,32 @@ pub trait ManagedPayload: Send + 'static {
     /// Require exactly these identities in canonical selection order.
     fn matches(&self, selected: &[FileId]) -> bool;
 
+    /// Close a candidate superseded by a stop before installation. Return
+    /// the original pins only if a fresh audit is needed after successful
+    /// sync. Retry on that group or consume it with [Self::close] on exit.
+    /// None confirms release. The default always consumes the group.
+    fn try_close_uninstalled(self) -> Result<Option<Self>, StoreFailure>
+    where
+        Self: Sized,
+    {
+        self.close()?;
+        Ok(None)
+    }
+
     /// Audit and release every pin, including on failure. Investigate audit
     /// failures before retrying with a newly authorized group.
     fn close(self) -> Result<(), StoreFailure>;
+}
+
+/// One granted selection may hold one candidate group while a file
+/// audit is unavailable. Only its original owner can resume or cancel it.
+#[must_use]
+pub enum PayloadInstallation<P> {
+    /// The candidate has never served I/O. Retry with these same pins
+    /// or close them on cancellation. Do not repeat the priority change.
+    Pending(P),
+    /// The writer took the group. Priority readback is still required.
+    Installed,
 }
 
 /// The original writer has synced and released every remaining descriptor.
@@ -74,6 +97,18 @@ pub trait ManagedWrite: Send + 'static {
     /// Replace the entire selection under the same exclusive writer lock.
     /// Stop transfers first. A failure must leave no selection installed.
     fn install_payloads(&mut self, payloads: Self::Payload) -> Result<(), StoreFailure>;
+
+    /// Attempt the exchange under the existing writer lock. Keep all
+    /// transfers fenced while pending. The previous pins may remain with
+    /// this writer for audit until success or close. The default consumes
+    /// the candidate in one attempt. Never retry an uncertain sync.
+    fn try_install_payloads(
+        &mut self,
+        payloads: Self::Payload,
+    ) -> Result<PayloadInstallation<Self::Payload>, StoreFailure> {
+        self.install_payloads(payloads)?;
+        Ok(PayloadInstallation::Installed)
+    }
 
     /// Revoke all payload access and retain the base. Inspect uncertain
     /// flushes before claiming the previous selection is safely retired.

@@ -11,6 +11,10 @@ No sync, join, lease or other I/O error qualifies.
 **When the root is unavailable.** Keep the registration. A pause already
 sent can wait for its [original flush](../map/native-bridge.md). The same
 request has no data and only a successful sync can acknowledge it.
+A reset can also pause the picker. If a [granted selection](../map/selection.md)
+loses the root during installation, keep the original candidate fenced.
+Reissuing priority changes would repeat the grant. A superseding stop
+must close the uninstalled group before reporting its writer count.
 A failed write or initial flush ends the native disk worker. Keep its
 cause, join it once and require unsealed retirement or removal. If the
 root vanishes during the last audit, retain the original pins until a

@@ -105,6 +105,14 @@ impl ManagedPayload for PayloadHandle {
             .eq(selected.iter().copied())
     }
 
+    fn try_close_uninstalled(mut self) -> Result<Option<Self>> {
+        self.sync_pins()?;
+        match self.audit() {
+            Err(StoreFailure::Unavailable) => Ok(Some(self)),
+            result => result.map(|()| None),
+        }
+    }
+
     fn close(self) -> Result<()> {
         self.close()
     }

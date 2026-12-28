@@ -8,7 +8,7 @@ mod routing;
 
 use ito_domain::{FileManifest, Selection};
 use ito_ports::{
-    files::{MAX_SLOTS, MAX_TARGETS, ManagedPayload, ManagedWrite},
+    files::{MAX_SLOTS, MAX_TARGETS, ManagedPayload, ManagedWrite, PayloadInstallation},
     store::StoreFailure,
 };
 
@@ -86,7 +86,11 @@ impl<W: ManagedWrite> ManagedDisk<W> {
 
     /// Reject malformed transfers before retiring the current selection.
     /// Once installation starts an error leaves neither selection usable.
-    pub(crate) fn install(&mut self, selection: &Selection, payloads: W::Payload) -> Result<()> {
+    pub(crate) fn try_install(
+        &mut self,
+        selection: &Selection,
+        payloads: W::Payload,
+    ) -> Result<PayloadInstallation<W::Payload>> {
         if selection.files().len() > MAX_TARGETS {
             payloads.close()?;
             return Err(StoreFailure::OutOfRange);
@@ -103,9 +107,11 @@ impl<W: ManagedWrite> ManagedDisk<W> {
             }
         };
         self.mapping = Mapping::Detached;
-        self.writer.install_payloads(payloads)?;
-        self.mapping = Mapping::Installed(routes);
-        Ok(())
+        let result = self.writer.try_install_payloads(payloads)?;
+        if matches!(result, PayloadInstallation::Installed) {
+            self.mapping = Mapping::Installed(routes);
+        }
+        Ok(result)
     }
 
     #[cfg(test)]
@@ -182,14 +188,6 @@ impl<W: ManagedWrite> ManagedDisk<W> {
     // would lose the distinction between a missing pin and an alias.
     pub(crate) fn try_close(self) -> Result<ito_ports::files::GroupClosure<W>> {
         self.writer.try_close_for_retirement()
-    }
-
-    #[cfg(test)]
-    pub(crate) fn close(self) -> Result<ito_ports::files::ClosedGroup> {
-        match self.try_close()? {
-            ito_ports::files::GroupClosure::Closed(group) => Ok(group),
-            ito_ports::files::GroupClosure::Pending(_) => Err(StoreFailure::Unavailable),
-        }
     }
 }
 
