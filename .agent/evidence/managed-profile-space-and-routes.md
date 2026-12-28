@@ -1,8 +1,9 @@
 # Managed recovery, discovery and host observations
 
-2026-12-28. Compare `13a1ac6` with the changes through `e9ef9cb`. Scope
-is the native managed profile, local files and isolated peers. No public
-tracker or user payload participated. See the [previous file checks](managed-profile-recheck-tickets.md).
+2026-12-28. Compare `13a1ac6` with the changes through `e9ef9cb`. Local
+checks used the native managed profile, test files and isolated peers.
+The final section records a separate public tracker review at `1b7e666`.
+See the [previous file checks](managed-profile-recheck-tickets.md).
 
 ## Full output volume
 
@@ -131,3 +132,13 @@ Overlaid on `13a1ac6` on
 macOS arm64, both tests falsely reported NetworkConditions on the usable
 network. With the same tests on `1b7e666`, both passed four consecutive
 runs. Neither case changes production handle sharing.
+
+## Public tracker observations
+
+An independent macOS arm64 release review at `1b7e666` on 2026-12-28
+traced one public download per trigger. After pause and resume, switching
+networks or lowering limits, each task reported TrackerInterval and Wait.
+None received new bytes during its 25-second observation. The reported
+remaining waits ranged from 789 to 966 seconds. The reviewer stopped
+before expiry. These runs demonstrate the effect of an explicit minimum
+after withdrawal, without establishing when a transfer would resume.
