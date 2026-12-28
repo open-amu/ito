@@ -26,6 +26,9 @@ and scheduler to every runtime entry. No runtime entry depends on this crate.
 4. The [session](../../crates/ito-profile/src/session.rs) owns the transfer waiter and
    schedules [one action](../../crates/ito-profile/src/session/actions.rs). On a conflict
    [reload or inspect](../../crates/ito-profile/src/session/turn.rs) on the same driver.
+   If [pause or removal](../../crates/ito-profile/src/coordinator/tests/selection.rs)
+   wins before the selection grant, reread on a changed revision only.
+   An invalid plan at the same revision still fails.
    A definite file refusal leaves the session available for another choice or removal.
    Under [slot pressure](scheduler.md) a stalled writer can yield if work has settled.
    Before dispatch a root outage leaves the attempt unused. If a disk ticket

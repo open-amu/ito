@@ -162,6 +162,12 @@ impl SessionWorker<'_> {
                 self.blocker = Some(TaskBlocker::MetainfoUnconfirmed);
                 return Ok(DriveOutcome::Done);
             }
+            // A pause or removal can win between scheduling Select and
+            // the control snapshot. An unchanged invalid plan is fatal.
+            ProfileError::Storage(StoreFailure::InvalidPlan)
+                if action == DriveAction::Select
+                    && reread(self.shared, || self.shared.task(self.task_id))?.revision()
+                        != task.revision() => {}
             ProfileError::Worker(WorkerError::Planning(_))
                 if reread(self.shared, || self.shared.task(self.task_id))?.revision()
                     != task.revision() => {}

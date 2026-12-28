@@ -105,6 +105,13 @@ impl SessionWorker<'_> {
                 Ok(controls.drive(writer()?)?.into())
             }
             DriveAction::Select => {
+                #[cfg(test)]
+                {
+                    let before = shared.before_selection.lock().expect("selection").take();
+                    if let Some(before) = before {
+                        before();
+                    }
+                }
                 self.completion = None;
                 Ok(controls.drive_selection(writer()?, self.root)?.into())
             }

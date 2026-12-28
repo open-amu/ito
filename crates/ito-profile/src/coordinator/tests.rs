@@ -13,6 +13,7 @@ use std::{fs, time::Duration};
 mod reselection;
 #[cfg(unix)]
 mod root;
+mod selection;
 
 #[test]
 fn eight_paused_incomplete_writers_allow_a_ninth_task_and_resume_after_recheck() {

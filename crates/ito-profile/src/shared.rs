@@ -29,6 +29,8 @@ use std::sync::{
 pub(crate) struct Shared {
     #[cfg(all(test, unix))]
     pub(crate) before_create: Mutex<Option<Box<dyn FnOnce() + Send>>>,
+    #[cfg(test)]
+    pub(crate) before_selection: Mutex<Option<Box<dyn FnOnce() + Send>>>,
     pub(crate) store: Arc<SqliteStore>,
     pub(crate) service: Service<SqliteStore>,
     pub(crate) scheduler: Scheduler,
@@ -63,6 +65,8 @@ impl Shared {
         Self {
             #[cfg(all(test, unix))]
             before_create: Mutex::default(),
+            #[cfg(test)]
+            before_selection: Mutex::default(),
             store,
             scheduler,
             lock,
