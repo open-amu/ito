@@ -6,7 +6,7 @@ use crate::coordinator::{Coordinator, finish};
 use crate::fixture::{TORRENT, unscheduled};
 use ito_ports::store::StoreFailure;
 
-fn finished(task_id: TaskId, result: Result<(), ProfileError>) -> Slot {
+fn finished(task_id: TaskId, result: Result<SessionExit, ProfileError>) -> Slot {
     Slot {
         task_id,
         signal: Arc::new(Signal::new()),
@@ -112,7 +112,10 @@ fn removal_before_the_session_first_reads_its_task_returns_the_slot_for_release(
         client.remove(request, task, chosen.control_version),
         Ok(receipt)
     );
-    assert_eq!(SessionWorker::run(shared, task, &Signal::new()), Ok(()));
+    assert_eq!(
+        SessionWorker::run(shared, task, &Signal::new()),
+        Ok(SessionExit::Finished)
+    );
     assert_eq!(client.task(task), Ok(released));
     shared.stop();
     shared.announcers.join().expect("announcers");
@@ -171,6 +174,13 @@ fn terminal_reads_and_uncertain_outcomes_never_become_clean_exits() {
         );
     }
     shared.stop();
+    for error in [
+        ito_libtorrent::DriverError::Native,
+        ito_libtorrent::DriverError::Pending,
+    ] {
+        let slot = finished(row.task, Err(error.into()));
+        assert_eq!(slots.finish(slot, shared, None), Err(error.into()));
+    }
     for failure in [
         StoreFailure::Unavailable,
         StoreFailure::OutcomeUnknown,
@@ -224,6 +234,9 @@ fn a_stale_result_cannot_excuse_an_unanswered_create() {
     let stale = ProfileError::Storage(StoreFailure::StalePlan);
     let slot = finished(row.task, Err(stale.clone()));
     assert_eq!(slots.finish(slot, shared, None), Err(stale));
+    let error = ito_libtorrent::DriverError::Native;
+    let slot = finished(row.task, Ok(SessionExit::Unused(error)));
+    assert_eq!(slots.finish(slot, shared, None), Err(error.into()));
     assert_eq!(
         finish::certify(shared, &mut slots),
         Err(ito_runtime::WorkerError::RecoveryRequired.into())
@@ -284,5 +297,5 @@ fn a_missing_root_before_the_grant_leaves_the_attempt_unused_and_allows_close() 
     fs::rename(moved, root).expect("return original root");
     shared.announcers.join().expect("announcers");
     finish::certify(shared, &mut Slots::default()).expect("no writer started");
-    assert_eq!(result, Ok(()));
+    assert_eq!(result, Ok(SessionExit::Finished));
 }

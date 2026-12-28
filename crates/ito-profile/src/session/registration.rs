@@ -5,25 +5,34 @@ use super::*;
 use crate::{Metainfo, client::manifest, shared::RegistrationPath};
 use ito_ports::sources::ContentId;
 
+// Close can start after the worker exits but before the coordinator
+// joins it. Carry proof of a returned reservation across that gap.
+#[derive(Debug, PartialEq, Eq)]
+pub(crate) enum SessionExit {
+    Finished,
+    Unused(DriverError),
+}
+
 impl SessionWorker<'_> {
     pub(crate) fn run(
         shared: &Arc<Shared>,
         task_id: TaskId,
         signal: &Signal,
-    ) -> Result<(), ProfileError> {
+    ) -> Result<SessionExit, ProfileError> {
         let root = shared.root()?;
         // Close can also start this worker to settle a proven old exit.
         // Keep its slot until the initial read can classify the reservation.
         let task = reread(shared, || shared.task(task_id))?;
         if task.is_released() {
-            return Ok(());
+            return Ok(SessionExit::Finished);
         }
         let session = match shared.registration_path(&task) {
-            RegistrationPath::Skip => return Ok(()),
+            RegistrationPath::Skip => return Ok(SessionExit::Finished),
             RegistrationPath::SettleExit => {
                 let session = shared.registration(&task)?;
                 reserved::settle(shared, &task, session, &root)?;
-                return shared.registered(task_id);
+                shared.registered(task_id)?;
+                return Ok(SessionExit::Finished);
             }
             RegistrationPath::Driver => shared.registration(&task)?,
         };
@@ -61,6 +70,9 @@ impl SessionWorker<'_> {
             Ok(driver) => Arc::new(driver),
             Err(error) => {
                 shared.lock.retire(session)?;
+                if matches!(error, DriverError::Native | DriverError::Pending) {
+                    return Ok(SessionExit::Unused(error));
+                }
                 return Err(error.into());
             }
         };
@@ -73,7 +85,7 @@ impl SessionWorker<'_> {
         // consumes the owner, an unproven join must keep its reservation.
         owner.close()?;
         shared.lock.retire(session)?;
-        result
+        result.map(|()| SessionExit::Finished)
     }
 }
 

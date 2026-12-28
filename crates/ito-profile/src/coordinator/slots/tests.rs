@@ -41,7 +41,7 @@ fn only_idle_sessions_needed_now_get_a_yield_request() {
         let slot = Slot {
             task_id: TaskId::new(key).expect("task"),
             signal: signal.clone(),
-            worker: thread::spawn(|| Ok(())),
+            worker: thread::spawn(|| Ok(SessionExit::Finished)),
         };
         slots.active.insert(key, slot);
         signal
@@ -66,7 +66,7 @@ fn only_idle_sessions_needed_now_get_a_yield_request() {
     assert_eq!(marked(), [false; 3]);
     assert!(third.retiring());
     for slot in slots.active.into_values() {
-        assert_eq!(slot.worker.join().expect("join"), Ok(()));
+        assert_eq!(slot.worker.join().expect("join"), Ok(SessionExit::Finished));
     }
 }
 
@@ -85,7 +85,7 @@ fn a_long_retirement_keeps_the_sample_that_allowed_it_to_yield() {
     let (release, hold) = std::sync::mpsc::sync_channel(1);
     let worker = thread::spawn(move || {
         hold.recv().expect("drain");
-        Ok(())
+        Ok(SessionExit::Finished)
     });
     slots.active.insert(
         row.task.get(),

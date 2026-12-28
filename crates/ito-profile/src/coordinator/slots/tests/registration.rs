@@ -142,3 +142,47 @@ fn change_before_restart(change: impl FnOnce(&ProfileClient, Receipt) -> Receipt
         "edited binding without exit proof held a restart slot"
     );
 }
+
+#[test]
+fn a_full_native_table_before_dispatch_allows_clean_close_after_the_worker_exits() {
+    let _sessions = fixture::sessions();
+    let (_temp, app, _) = fixture::unscheduled();
+    let shared = &app.shared;
+    let store = &*shared.store;
+    let history = store.history();
+    let mut other = Vec::new();
+    // Other reservations own all native slots without dispatching a writer.
+    for _ in 0..8 {
+        let row = fixture::add(&app, 1);
+        let queued = app.task(row.task).expect("queued");
+        other.push(
+            Driver::new(
+                queued.execution().session,
+                history,
+                queued.download(),
+                queued.latest_selection().expect("choice").manifest_id,
+                fixture::TORRENT.to_vec(),
+                64,
+            )
+            .expect("reserve"),
+        );
+    }
+    let task = fixture::add(&app, 1).task;
+    let before = app.task(task).expect("unstarted");
+    let claim = store.manifest(history, task).expect("claim");
+    let mut slots = Slots::default();
+    slots.spawn(shared, task).expect("start");
+    // The failed registration has already returned. Closing wins only
+    // when the coordinator joins this worker before the next scan.
+    fixture::eventually(|| slots.active[&task.get()].worker.is_finished());
+    for owner in other {
+        owner.close().expect("retire unused reservation");
+    }
+    shared.stop();
+    let joined = slots.join(shared);
+    shared.announcers.join().expect("announcers");
+    assert_eq!(shared.task(task), Ok(before));
+    assert!(store.manifest(history, task) == Ok(claim));
+    assert_eq!(joined, Ok(()), "unused reservation prevented shutdown");
+    finish::certify(shared, &mut slots).expect("no active writer");
+}

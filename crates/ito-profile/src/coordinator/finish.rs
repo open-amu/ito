@@ -26,12 +26,6 @@ pub(super) fn check_reservation(
     task_id: TaskId,
     error: ProfileError,
 ) -> Result<(), ProfileError> {
-    if !matches!(
-        error,
-        ProfileError::Storage(StoreFailure::Busy | StoreFailure::StalePlan)
-    ) {
-        return Err(error);
-    }
     let task = reread(shared, || shared.task(task_id))?;
     if task.is_released() {
         return Ok(());

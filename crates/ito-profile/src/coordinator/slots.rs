@@ -10,7 +10,9 @@ use super::{
     Arc, Duration, Instant, Ordering, ProfileError, SessionWorker, Shared, Task, TaskBlocker,
     TaskId, finish, observed,
 };
+use crate::session::SessionExit;
 use ito_domain::ControlVersion;
+use ito_ports::store::StoreFailure;
 use ito_ports::watch::WatchStore;
 use std::{
     collections::{BTreeMap, BTreeSet},
@@ -20,7 +22,7 @@ use std::{
 struct Slot {
     task_id: TaskId,
     signal: Arc<Signal>,
-    worker: JoinHandle<Result<(), ProfileError>>,
+    worker: JoinHandle<Result<SessionExit, ProfileError>>,
 }
 
 #[derive(Default)]
@@ -147,28 +149,37 @@ impl Slots {
         latest: Option<Task>,
     ) -> Result<(), ProfileError> {
         let task_id = slot.task_id;
-        match slot.worker.join() {
-            Ok(Ok(())) => {
+        let joined = slot.worker.join();
+        let closing = shared.closing.load(Ordering::Acquire);
+        let error = match joined {
+            Ok(Ok(SessionExit::Finished)) => {
                 if latest.is_some_and(|task| task.is_released()) {
                     self.forget(shared, task_id);
                 }
+                return Ok(());
             }
-            Ok(Err(error)) if Shared::terminal(&error) => return Err(error),
-            Ok(Err(error)) if shared.closing.load(Ordering::Acquire) => {
-                return finish::check_reservation(shared, task_id, error);
-            }
-            Ok(Err(error)) => {
-                let Some(task) = latest else {
-                    return Err(error);
-                };
-                let reason = TaskBlocker::after_failure(task.desired(), error);
-                self.defer(shared, &task, reason);
-            }
+            // Native failures after a grant or during owner close carry
+            // no such proof, even if the task now looks ready.
+            Ok(Ok(SessionExit::Unused(cause))) => ProfileError::from(cause),
+            Ok(Err(
+                error @ ProfileError::Storage(StoreFailure::Busy | StoreFailure::StalePlan),
+            )) => error,
+            Ok(Err(error)) if closing || Shared::terminal(&error) => return Err(error),
+            Ok(Err(error)) => error,
             Err(_) => {
                 self.failed.insert(task_id.get());
                 shared.reports.lost_worker(task_id);
+                return Ok(());
             }
+        };
+        if closing {
+            return finish::check_reservation(shared, task_id, error);
         }
+        let Some(task) = latest else {
+            return Err(error);
+        };
+        let reason = TaskBlocker::after_failure(task.desired(), error);
+        self.defer(shared, &task, reason);
         Ok(())
     }
 

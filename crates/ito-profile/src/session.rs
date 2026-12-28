@@ -9,6 +9,8 @@ mod retirement;
 mod turn;
 mod work;
 
+pub(crate) use registration::SessionExit;
+
 use crate::reading::reread;
 use crate::{Driver, ProfileError, Shared, Task, TaskBlocker, TaskId, coordinator::Signal};
 use ito_domain::{Binding, Completion, Creation, Desired, SelectionStatus, Session, SourcePrivacy};

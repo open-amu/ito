@@ -203,3 +203,60 @@ fn eight_starts_near_the_descriptor_limit_keep_their_choices_and_release() {
         },
     );
 }
+
+#[cfg(target_os = "macos")]
+#[test]
+fn a_worker_refused_before_dispatch_allows_clean_close_and_reopen() {
+    isolated(
+        "a_worker_refused_before_dispatch_allows_clean_close_and_reopen",
+        || {
+            use crate::{
+                ManagedProfile, PrincipalId, ProfileOptions,
+                coordinator::{Slots, finish},
+                fixture,
+            };
+            let (temp, app, _) = fixture::unscheduled();
+            let row = add(&app, 1);
+            let shared = &app.shared;
+            let task = row.task;
+            let before = shared.task(task).expect("ready");
+            assert_eq!(before.creation(), Creation::Ready);
+            // Let close reach the already scheduled worker before it reads
+            // the root. No dispatch or native load can have begun yet.
+            let mut slots = Slots::default();
+            let gate = shared.root.lock().expect("hold first read");
+            slots.spawn(shared, task).expect("start");
+            let mut held = exhaust();
+            held.truncate(held.len().checked_sub(3).expect("descriptor budget"));
+            shared.stop();
+            drop(gate);
+            let joined = slots.join(shared);
+            drop(held);
+            shared.announcers.join().expect("announcers");
+            assert_eq!(shared.task(task), Ok(before.clone()));
+            assert_eq!(joined, Ok(()), "unused reservation prevented shutdown");
+            finish::certify(shared, &mut slots).expect("no active writer");
+            let mut next = ManagedProfile::open(ProfileOptions::new(
+                temp.path().join("db/tasks.db"),
+                temp.path().join("output"),
+            ))
+            .expect("reopen in the same process");
+            let app = next
+                .client(PrincipalId::new(1).expect("principal"))
+                .expect("client");
+            eventually(|| {
+                app.completion(task)
+                    .expect("sample")
+                    .is_some_and(|c| c.wanted_complete())
+            });
+            let after = app.task(task).expect("running");
+            assert_eq!(after.execution(), before.execution());
+            assert_eq!(after.confirmed_selection(), before.latest_selection());
+            assert!(matches!(after.creation(), Creation::Bound(attempt, _) if attempt.get() == 1));
+            assert_eq!(
+                next.close(Duration::from_secs(10)),
+                Ok(ShutdownState::Clean)
+            );
+        },
+    );
+}
