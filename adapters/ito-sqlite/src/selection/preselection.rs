@@ -90,7 +90,8 @@ pub(super) fn validate(db: &Connection, task: &Task) -> Result<()> {
         if db.prepare_cached(
             "SELECT 1 FROM retirements WHERE execution_id=?1 AND selection_execution IS NOT NULL",
         )?.exists([owner.id.get()])? {
-            return crate::checkpoint::check_payloads(db, owner.id);
+            // load checked claims for a live group. Release keeps only the mapping.
+            return crate::checkpoint::check_payload_mapping(db, owner.id);
         }
     }
     if !matches!(

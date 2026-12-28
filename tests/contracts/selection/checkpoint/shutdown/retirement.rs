@@ -3,6 +3,8 @@
 
 #[path = "retirement/exit.rs"]
 mod exit;
+#[path = "retirement/released.rs"]
+mod released;
 #[path = "retirement/unsent.rs"]
 mod unsent;
 

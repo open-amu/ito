@@ -144,24 +144,24 @@ fn transfer(
     )?)
 }
 
-/// Until a new layout is installed the complete inherited mapping must
-/// match the predecessor in both directions, regardless of selection.
-pub(crate) fn check_payloads(db: &Connection, execution: ExecutionId) -> Result<()> {
-    let intact = db
-        .prepare_cached(
-            "SELECT 1 FROM execution_handoffs r WHERE r.execution_id=?1
+pub(super) fn check_payloads(db: &Connection, execution: ExecutionId) -> Result<()> {
+    check_payload_mapping(db, execution)?;
+    selection::check_claims(db, execution)
+}
+
+/// An inherited layout must match every predecessor mapping even after release.
+pub(crate) fn check_payload_mapping(db: &Connection, execution: ExecutionId) -> Result<()> {
+    let mut mappings = db.prepare_cached(
+        "SELECT 1 FROM execution_handoffs r WHERE r.execution_id=?1
            AND (r.manifest_id IS NULL OR EXISTS (SELECT 1 FROM payloads WHERE execution_id=r.origin))
            AND (SELECT count(*) FROM payloads WHERE execution_id=r.origin)
               =(SELECT count(*) FROM payloads WHERE execution_id=r.execution_id)
            AND NOT EXISTS (
                SELECT file_id,file_token FROM payloads WHERE execution_id=r.origin
                EXCEPT SELECT file_id,file_token FROM payloads WHERE execution_id=r.execution_id)",
-        )?
-        .exists([execution.get()])?;
-    if !intact {
-        return Err(StoreError::Corrupt);
-    }
-    selection::check_claims(db, execution)
+    )?;
+    let intact = mappings.exists([execution.get()])?;
+    intact.then_some(()).ok_or(StoreError::Corrupt)
 }
 
 /// Restart installs a matched binding. A retirement carries only the
