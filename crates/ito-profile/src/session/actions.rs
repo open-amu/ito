@@ -90,6 +90,12 @@ impl SessionWorker<'_> {
                     self.damaged(binding);
                     return Ok(DriveOutcome::Done);
                 }
+                // Only this turn observes a confirmed picker after recheck.
+                self.shared.parking.sampled(
+                    task,
+                    self.hold == Hold::default() && sample.completion.wanted_complete(),
+                    Instant::now(),
+                );
                 let peers = self
                     .driver
                     .swarm(binding)

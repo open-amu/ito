@@ -282,22 +282,39 @@ fn newer_intent_cancels_pending_playback_and_release_forgets_the_report() {
 }
 
 #[test]
-fn only_three_damaged_writers_in_a_rolling_minute_suspend_the_same_intent() {
+fn long_rechecks_cannot_erase_failures_of_the_same_intent() {
+    let task = ready();
+    let start = Instant::now();
+    for period in [30_u64, 60, 600] {
+        let reports = Parking::default();
+        let at = |round: u64| start + Duration::from_secs(round * period);
+        for (round, delay) in [(0, 1), (1, 2)] {
+            reports.damaged(&task, at(round));
+            let retry = reports.get(&task);
+            let due = at(round) + Duration::from_secs(delay);
+            assert!(retry.refused(&task, due - Duration::from_millis(1)));
+            assert!(!retry.refused(&task, due));
+            reports.set(&task, Report::Waiting(Parked::Capacity));
+            reports.set(&task, Report::Idle);
+        }
+        reports.damaged(&task, at(2));
+        assert_eq!(
+            reports.get(&task),
+            Report::Waiting(Parked::Damaged),
+            "{period}s"
+        );
+    }
+}
+
+#[test]
+fn a_suspended_intent_requires_a_new_command_even_after_a_long_wait() {
     let reports = Parking::default();
     let task = ready();
     let start = Instant::now();
     let at = |seconds| start + Duration::from_secs(seconds);
-    // The first writer drops out exactly at sixty seconds. The last
-    // two still count across capacity pressure and another idle handoff.
-    for (second, delay) in [(0, 1), (31, 2), (60, 2)] {
+    for second in [0, 1, 3] {
         reports.damaged(&task, at(second));
-        let retry = reports.get(&task);
-        assert!(retry.refused(&task, at(second + delay) - Duration::from_millis(1)));
-        assert!(!retry.refused(&task, at(second + delay)));
-        reports.set(&task, Report::Waiting(Parked::Capacity));
-        reports.set(&task, Report::Idle);
     }
-    reports.damaged(&task, at(90));
     let blocked = Report::Waiting(Parked::Damaged);
     assert_eq!(reports.get(&task), blocked);
     assert!(blocked.refused(&task, at(180)));
@@ -320,4 +337,41 @@ fn only_three_damaged_writers_in_a_rolling_minute_suspend_the_same_intent() {
     assert_eq!(reports.get(&paused), Report::LostWorker);
     reports.forget(task.execution().task);
     assert_eq!(reports.get(&paused), Report::Idle);
+}
+
+#[test]
+fn a_repaired_writer_earns_fresh_retries_only_after_a_continuous_healthy_minute() {
+    let task = ready();
+    let reports = Parking::default();
+    let start = Instant::now();
+    let at = |seconds| start + Duration::from_secs(seconds);
+    reports.damaged(&task, start);
+    // Long check, then incomplete repairs, a sampling gap and a fresh
+    // run just short of a minute still leave the first failure charged.
+    for second in 600..=660 {
+        reports.sampled(&task, false, at(second));
+    }
+    reports.sampled(&task, true, at(661));
+    for second in 700..=759 {
+        reports.sampled(&task, true, at(second));
+    }
+    reports.damaged(&task, at(760));
+    assert_eq!(
+        reports.get(&task),
+        Report::Waiting(Parked::Recheck {
+            since: at(760),
+            delay: Duration::from_secs(2),
+        })
+    );
+    for second in 900..=960 {
+        reports.sampled(&task, true, at(second));
+    }
+    reports.damaged(&task, at(961));
+    assert_eq!(
+        reports.get(&task),
+        Report::Waiting(Parked::Recheck {
+            since: at(961),
+            delay: Duration::from_secs(1),
+        })
+    );
 }

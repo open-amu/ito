@@ -27,6 +27,7 @@ use ito_ports::{
 pub struct Retirements<'a, S, R: ?Sized> {
     checkpoints: Checkpoints<'a, S, R>,
     closing: Option<Closing>,
+    damaged: Option<Execution>,
 }
 
 impl<'a, S: RetirementStore, R: DriverResolver + ?Sized> Retirements<'a, S, R> {
@@ -41,6 +42,7 @@ impl<'a, S: RetirementStore, R: DriverResolver + ?Sized> Retirements<'a, S, R> {
         Self {
             checkpoints: Checkpoints::new(store, history, drivers, scheduler, clock),
             closing: None,
+            damaged: None,
         }
     }
 
@@ -52,7 +54,15 @@ impl<'a, S: RetirementStore, R: DriverResolver + ?Sized> Retirements<'a, S, R> {
         Self {
             checkpoints,
             closing: None,
+            damaged: None,
         }
+    }
+
+    /// Whether this worker saw a suspect piece at the final seal of
+    /// this execution. The observation survives a busy drain and a lost
+    /// reply. Count it only after verifying the committed successor.
+    pub fn damaged_at_close(&self, execution: Execution) -> bool {
+        self.damaged == Some(execution)
     }
 
     /// Pause and flush the installed picker. Discard partial scans and
@@ -124,7 +134,13 @@ impl<'a, S: RetirementStore, R: DriverResolver + ?Sized> Retirements<'a, S, R> {
             })
         } else {
             closing.flush(worker.store, history, true, |binding| {
-                worker.final_capture_in(turn.permit(), binding)
+                // The last reader may have invalidated a piece between
+                // the session's last sample and the exclusive drain.
+                let saved = worker.final_capture_in(turn.permit(), binding)?;
+                if saved.needs_recheck() {
+                    self.damaged = Some(execution);
+                }
+                Ok(saved)
             })
         };
         let proof = {

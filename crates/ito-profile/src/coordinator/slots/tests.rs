@@ -65,17 +65,13 @@ fn only_idle_sessions_needed_now_get_a_yield_request() {
     }
 }
 
-#[test]
-fn a_long_retirement_keeps_the_report_that_allowed_it_to_yield() {
+fn slow_retirement(check: impl FnOnce(&Shared, &Task, &mut Slots, &Signal)) {
     let (_temp, client, row) = crate::fixture::unscheduled();
     let shared = &client.shared;
     let task = shared.task(row.task).expect("task");
-    shared.parking.set(&task, Report::Idle);
     let mut slots = Slots::default();
     let signal = Arc::new(Signal::new());
     *signal.heartbeat.lock().expect("age") = Instant::now() - Duration::from_secs(61);
-    assert!(signal.request());
-    assert!(signal.begin_yield());
     let (release, hold) = std::sync::mpsc::sync_channel(1);
     let worker = thread::spawn(move || {
         hold.recv().expect("drain");
@@ -85,18 +81,60 @@ fn a_long_retirement_keeps_the_report_that_allowed_it_to_yield() {
         row.task.get(),
         Slot {
             task_id: row.task,
-            signal,
+            signal: signal.clone(),
             worker,
         },
     );
-    slots.reap(shared).expect("heartbeat");
-    assert_eq!(shared.parking.get(&task), Report::Idle);
+    check(shared, &task, &mut slots, &signal);
     release.send(()).expect("return");
     shared.stop();
     slots.join(shared).expect("join");
     shared.announcers.join().expect("join");
     shared.store.close().expect("store");
     shared.lock.cancel_startup().expect("no driver");
+}
+
+#[test]
+fn a_long_retirement_keeps_the_report_that_allowed_it_to_yield() {
+    slow_retirement(|shared, task, slots, signal| {
+        shared.parking.set(task, Report::Idle);
+        assert!(signal.request());
+        assert!(signal.begin_yield());
+        slots.reap(shared).expect("heartbeat");
+        assert_eq!(shared.parking.get(task), Report::Idle);
+    });
+}
+
+#[test]
+fn a_late_heartbeat_cannot_shorten_the_delay_after_a_damaged_retirement() {
+    // The successor is durable, but the old session has not finished
+    // closing its driver. Damage does not claim a capacity request.
+    slow_retirement(|shared, task, slots, _| {
+        for seconds in [1, 2] {
+            let delay = Duration::from_secs(seconds);
+            // Position the observation before and then after the deadline
+            // without relying on the duration of a database read.
+            let since = Instant::now() + Duration::from_secs(60);
+            shared.parking.damaged(task, since);
+            slots.reap(shared).expect("late heartbeat");
+            assert_eq!(
+                shared.parking.get(task),
+                Report::Waiting(Parked::Recheck { since, delay })
+            );
+            shared.parking.set(
+                task,
+                Report::Waiting(Parked::Recheck {
+                    since: Instant::now() - delay,
+                    delay,
+                }),
+            );
+            slots.reap(shared).expect("still stuck");
+            assert_eq!(
+                shared.parking.get(task),
+                Report::Waiting(Parked::Unavailable)
+            );
+        }
+    });
 }
 
 #[test]

@@ -113,6 +113,14 @@ impl<'a> SessionWorker<'a> {
             if self.transfer == Transfer::Interrupted {
                 self.transfer = Transfer::WaitingForFiles;
             }
+            #[cfg(all(test, unix))]
+            if !retiring && self.signal.current(&task) && self.idle(&task) {
+                let gate = shared.before_yield.lock().expect("yield gate").take();
+                if let Some(gate) = gate {
+                    gate.send(()).expect("idle");
+                    crate::fixture::eventually(|| self.signal.requested());
+                }
+            }
             if binding.is_some()
                 && (retiring || (!work.contains(&DriveAction::Control) && self.yield_slot(&task)))
                 && self.can_retire(&task, &work, pending)

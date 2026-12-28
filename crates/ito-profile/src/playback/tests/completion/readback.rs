@@ -67,6 +67,49 @@ fn repair(app: &ProfileClient, current: &Task) {
 }
 
 #[test]
+fn yielding_after_the_last_reader_closes_counts_damage_before_the_next_observation() {
+    use crate::coordinator::{Parked, Report};
+    use ito_ports::watch::WatchStore;
+    use std::time::Instant;
+
+    let (_sessions, temp, mut host, app) = profile();
+    let id = complete(&app);
+    let original = app.task(id).expect("complete");
+    let path = payload(&app, id, &temp);
+    for _ in 1..crate::SESSIONS.get() {
+        let active = add(&app, 2).task;
+        eventually(|| running(&app, active));
+    }
+    let (hold, waiting) = sync_channel(0);
+    *app.shared.before_yield.lock().expect("gate") = Some(hold);
+    app.shared.store.wake();
+    waiting.recv_timeout(TIMEOUT).expect("eligible writer");
+    // Stage two earlier failures while the worker is between samples.
+    let now = Instant::now();
+    app.shared
+        .parking
+        .damaged(&original, now - Duration::from_secs(5));
+    app.shared
+        .parking
+        .damaged(&original, now - Duration::from_secs(3));
+    damage(&app, &original, &path).close().expect("last reader");
+    let ninth = add(&app, 2).task;
+    eventually(|| {
+        app.task(id).expect("handoff").execution() != original.execution()
+            && (running(&app, ninth) || running(&app, id))
+    });
+    let parked = app.task(id).expect("retired");
+    assert_ne!(parked.execution(), original.execution());
+    assert_eq!(parked.completion(), Some(Incomplete));
+    assert_eq!(
+        app.shared.parking.get(&parked),
+        Report::Waiting(Parked::Damaged)
+    );
+    assert!(running(&app, ninth));
+    assert_eq!(host.close(TIMEOUT), Ok(ShutdownState::Clean));
+}
+
+#[test]
 fn a_failed_read_rechecks_without_a_user_command_and_can_finish_again() {
     let (_sessions, temp, mut host, app) = profile();
     let id = complete(&app);

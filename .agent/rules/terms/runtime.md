@@ -17,7 +17,7 @@ See [naming.md](../naming.md) for the rules. "Not" lists what must not be confus
 | 流量、流量观测 | `Traffic`, `Flow` | Cumulative transferred bytes, sampled rates and a live peer count | A network limit is not a rate measurement |
 | 当前任务、当前投影 | `Watch::current`, `WatchStore::current` | The caller's authorized task and its public projection at the same committed revision, including that revision's sequence and selection refusal | Never a replay cursor |
 | 损坏的传输 | `Transfer::Damaged` | A failed piece readback requires a new writer and a paused recheck | Settle issued controls and drain readers before retirement. Removal still uses stop |
-| 连续损坏 | `DamageWindow`, `Parked::Damaged`, `TaskBlocker::Damaged` | The third damaged writer retired in a rolling sixty seconds suspends automatic retries for this intent | Count each retired writer once. A later command or profile reopen starts a new window |
+| 连续损坏、连续健康观测 | `DamageWindow`, `Healthy`, `Parked::Damaged`, `TaskBlocker::Damaged` | The third damaged writer suspends automatic retries for this intent unless a replacement has stayed healthy for one minute | Count each retired writer once. Checking and repairing do not count as healthy time. A later command or profile reopen clears the count |
 | 会话限制 | `Hold`, `Local` | What the session must resolve before more work, with a space failure scoped to one control version | Independent of the driver's transfer observation |
 | 任务等待安排 | `Parking`, `Parked` | Admission outcome for the current intent or the original worker lost until shutdown | A host-facing reason never drives admission |
 | 联网观察、公告结果汇总 | `RouteFact`, `AnnounceResult` | Current grant conditions and the authenticated results for one route | No permission to send |
