@@ -57,10 +57,10 @@ At `f26a829` confirmation, stop while away and stop after return passed
 twice each. Each change sent reset and priorities once. Confirmation
 rechecked the piece once. Removal allowed at most one recheck and
 withheld release until stop. A return during the audit passed too.
-[Truncated files](../../tests/contracts/libtorrent/reselection.rs) still
-caused refusal before reset or a diagnostic with unknown outcome after it.
+At that revision [truncated files](../../tests/contracts/libtorrent/reselection.rs)
+could still cause refusal before reset or a terminal failure after it.
 
-## Final checks
+## Seventh review checks
 
 In an archive of `ced5a53`, seven focused profile cases passed both
 normally and with exit proof support disabled. In each configuration
@@ -84,6 +84,58 @@ verified 1,889 source entries against the commit. All 520 Rust and
 18 C++ tests passed. The linkage checks and managed profile example
 passed without an address or leak report. The Linux and macOS totals
 include different platform cases.
+
+## Retained pieces and new choices
+
+2026-12-28, baseline `9f3f4d8`. T05, T09, T11. After shortening a
+verified file, [choosing it again](../../crates/ito-profile/src/coordinator/tests/reselection.rs)
+left the prior version confirmed and close timed out. At `c96950d`
+the paused writer confirmed the new version and reported the piece
+missing on resume. Removal and closing while paused both completed.
+[Driver contracts](../../tests/contracts/libtorrent/reselection/unreadable.rs)
+also verified a later piece, repaired the first one and stopped before
+the reply without letting a late observation change the result.
+
+An isolated native probe moved or hard-linked the first payload after
+reset and priority assignment. Both reads returned Unauthorized.
+Even after restoration, both baseline stops exceeded twenty seconds.
+At `cc31071` both changes passed with confirmation and with earlier
+removal. Each issued one reset, one priority change and one native
+recheck of the second piece alone. A [busy read](../../drivers/ito-libtorrent/src/disk/tests/reselection/failures.rs)
+at `0872e3b` failed the operation. At `de22e38` two busy reads kept
+the candidate fenced until a successful read, with no further write.
+An Unavailable read followed by a Busy pin audit still consumed the
+candidate without credit. A fresh download can be necessary.
+
+After a denied write, [selecting only the survivor](../../crates/ito-profile/src/playback/tests/transfer/interruption.rs)
+stalled at the baseline for both a deleted and a replaced file.
+At `22d78ba` the successor verified the survivor on the same profile.
+A requested pause held until resume. Removal preserved the replacement.
+
+T10. An isolated profile filled eight sessions, lost one payload per
+task during a write and requested the surviving files. The baseline
+handed off none within twelve seconds. A ninth task reported Capacity.
+At `cc31071` all eight changed execution and the ninth received a
+sample, both normally and with exit proof support disabled. A Busy
+response required retrying the same request. Receipts replayed, all
+claims matched and the missing files stayed absent after handoff.
+
+With a healthy disk worker and a deferred checkpoint, [returning a
+file](../../crates/ito-profile/src/coordinator/tests/root.rs) still left Files
+after ten seconds at `22d78ba`. At `0872e3b` the original writer recovered
+before the next sample with its serial unchanged. The [owner audit](../../tests/contracts/libtorrent/reselection/audit.rs)
+denied a missing or replaced payload and issued no transfer.
+
+## Eighth review checks
+
+At `cc31071` the 23 control, reselection and stop contracts passed.
+Eight focused profile tests passed both normally and with exit proof
+support disabled. The macOS default run passed 1,358 Rust tests with
+one Windows-only Python skip. Each native build, debug and release,
+passed 497 Rust tests, 18 C++ tests, linkage and the offline example.
+On Linux arm64 Btrfs the sanitizer build verified 1,891 source entries.
+All 529 Rust and 18 C++ tests, linkage and the example passed without
+an address or leak report. No Rust case was ignored on either platform.
 
 ## Scope
 
