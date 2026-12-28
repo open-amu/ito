@@ -112,7 +112,7 @@ while a second session confirmed a pause, stopped and released its own files.
 `cdd4997` was checked at `13b191f` in debug and release on macOS. Both ran the
 [offline example](../../crates/ito-profile/examples/managed_profile.rs), 18 bridge tests,
 21 profile unit tests, 136 managed contracts and 36 peer cases. The isolated network
-scenarios require their own runner.
+scenarios require their own runner. See [follow-up checks](managed-profile.md).
 
 - T08. [Subscribers and readers](../../tests/contracts/libtorrent/profile/reader.rs)
   covered a commit after the snapshot, stream invalidation and two readers sharing
