@@ -138,22 +138,19 @@ fn a_lost_refusal_blocks_edits_and_resume_until_the_original_action_is_resolved(
         .files(&t.root)
         .select(t.request(4), t.input(edit.clone()))
         .expect("edit");
-    assert_eq!(
-        worker.drive_selection(t.binding, &t.root),
-        Ok(Progress::Idle)
-    );
-    t.host
-        .service
-        .submit(t.client.resume(5, paused.task, accepted.control_version))
-        .expect("resume");
-    let pending = t.snapshot();
-    assert!(pending.writers().all_paused());
     t.driver.response.replace(Some(Outcome::NotApplied));
     t.driver.lose_reply.set(true);
     assert_eq!(
         worker.drive_selection(t.binding, &t.root),
         Ok(Progress::Uncertain)
     );
+    assert!(t.snapshot().writers().all_paused());
+    t.host
+        .service
+        .submit(t.client.resume(5, paused.task, accepted.control_version))
+        .expect("resume");
+    let pending = t.snapshot();
+    assert!(pending.writers().all_paused());
     let refusal = t.driver.report();
     assert_eq!(
         t.host

@@ -10,6 +10,7 @@ use ito_domain::{ExecutionId, Selection, Task};
 use ito_ports::{
     checkpoint::{Checkpoint, CheckpointStore, GroupSize, MeterBaseline},
     files::{Manifest, Payload, PayloadLease, PayloadRoot, WriteLease},
+    sources::ContentId,
     store::{CommitPlan, History, StoreFailure, Write},
 };
 
@@ -92,7 +93,13 @@ impl CheckpointStore for SqliteStore {
                     return Err(StoreError::InvalidPlan);
                 };
                 let task = plan.expected().ok_or(StoreError::InvalidPlan)?;
-                current(db, history, task)?.save(db, history, task, snapshot)?;
+                let group = current(db, history, task)?;
+                if task.rechecking() {
+                    crate::sources::metainfo::status(db, task.execution().task)?
+                        .check_recheck(snapshot)
+                        .map_err(|_| StoreError::InvalidPlan)?;
+                }
+                group.save(db, history, task, snapshot)?;
                 commit::checkpoint(db, &plan)
             })
             .map_err(Into::into)
@@ -127,8 +134,9 @@ impl CheckpointStore for SqliteStore {
         plan: CommitPlan,
         lease: &WriteLease<F>,
         pins: &PayloadLease<F>,
+        content_id: Option<ContentId>,
     ) -> std::result::Result<(), StoreFailure> {
-        self.grant_restart(history, plan, lease, pins, None)
+        self.grant_restart(history, plan, lease, pins, content_id, None)
     }
 }
 
@@ -139,8 +147,10 @@ impl SqliteStore {
         plan: CommitPlan,
         lease: &WriteLease<F>,
         pins: &PayloadLease<F>,
+        content_id: Option<ContentId>,
         retirement: Option<ito_ports::checkpoint::SessionExit>,
     ) -> std::result::Result<(), StoreFailure> {
+        self.check_process_registration(plan.next().execution().session)?;
         let (profile, base) = lease.verified();
         let (payload_profile, payload_base, payloads) = pins.verified();
         if profile != history.profile || payload_profile != profile || payload_base != base {
@@ -150,6 +160,12 @@ impl SqliteStore {
         let payloads = payloads.to_vec();
         self.writer
             .transact(move |db| {
+                authority::check_history(db, history)?;
+                crate::sources::metainfo::check_registration(
+                    db,
+                    plan.next().execution().task,
+                    content_id,
+                )?;
                 restart::grant(db, history, &plan, &base, &payloads, retirement.as_ref())
             })
             .map_err(Into::into)

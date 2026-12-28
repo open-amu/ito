@@ -16,6 +16,9 @@ pub enum WorkerError {
     /// No checkpoint matches this history and selection. Keep ownership,
     /// obtain a fresh flush from the original writer or stop automatic restart.
     CheckpointMissing(TaskId),
+    /// A legacy task failed every selected piece after a one-time supply.
+    /// Keep the writer paused and ask the user to verify or remove the task.
+    MetainfoUnconfirmed(TaskId),
     /// The replacement writer has no sealed observation yet. Pump
     /// [crate::Checkpoints::recheck] before requesting another capture.
     CheckpointRecheckRequired(Binding),
@@ -103,6 +106,7 @@ impl fmt::Display for WorkerError {
         match self {
             Self::Tracker(error) => write!(f, "tracker operation failed ({error:?})"),
             Self::DriverNotBuilt(_) => f.write_str("original driver session unavailable"),
+            Self::MetainfoUnconfirmed(_) => f.write_str("supplied metainfo requires confirmation"),
             Self::CheckpointMissing(_) => {
                 f.write_str("no checkpoint for the current selection and history")
             }
@@ -137,6 +141,7 @@ impl Error for WorkerError {
             Self::Storage(error) | Self::RetryInspection { cause: error, .. } => Some(error),
             Self::Tracker(_)
             | Self::DriverNotBuilt(_)
+            | Self::MetainfoUnconfirmed(_)
             | Self::CheckpointMissing(_)
             | Self::CheckpointRecheckRequired(_)
             | Self::IncompatibleCheckpoint(_)

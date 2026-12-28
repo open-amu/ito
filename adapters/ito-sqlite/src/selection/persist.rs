@@ -5,7 +5,7 @@ use super::{check_owner, layout, read};
 use crate::{Result, StoreError};
 use ito_ports::{
     acceptance::Receipt,
-    files::{Payload, SelectionInput},
+    files::{Payload, SelectionInput, SelectionOrigin},
     store::{CommitPlan, History},
 };
 use rusqlite::{Connection, params};
@@ -38,13 +38,18 @@ pub(crate) fn persist(
     let owner = task.execution().id;
     let execution = owner.get();
     let version = choice.selection_version().get();
-    if task.latest_selection().is_none() {
+    let initial = choice.selection_version() == ito_domain::SelectionVersion::INITIAL;
+    if initial {
+        let binding = match input.origin() {
+            SelectionOrigin::Writer(binding) => Some(binding.id.get()),
+            SelectionOrigin::Metainfo(_) => None,
+        };
         inserted(db.execute(
             "INSERT INTO content_layouts(execution_id,binding_id,manifest_id,layout)
             VALUES (?1,?2,?3,?4)",
             params![
                 execution,
-                input.binding().id.get(),
+                binding,
                 choice.manifest_id().get(),
                 layout::encode(choice.manifest())
             ],
@@ -79,7 +84,7 @@ pub(crate) fn persist(
             params![execution, version, raw],
         )?)?;
     }
-    if task.latest_selection().is_none() {
+    if initial {
         inserted(db.execute(
             "INSERT INTO selection_heads(execution_id,selection_version,pending_version,
                                          confirmed_version,confirmations,rejections)
@@ -89,7 +94,9 @@ pub(crate) fn persist(
     } else {
         inserted(db.execute(
             "UPDATE selection_heads SET selection_version=?2,pending_version=?2
-             WHERE execution_id=?1 AND pending_version IS NULL AND selection_version+1=?2",
+             WHERE execution_id=?1 AND selection_version+1=?2 AND
+                (pending_version IS NULL OR EXISTS (
+                    SELECT 1 FROM replaceable_selections WHERE execution_id=?1))",
             [execution, version],
         )?)?;
     }

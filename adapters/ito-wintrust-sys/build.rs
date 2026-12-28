@@ -7,7 +7,7 @@ use std::{env, fs, io, path::PathBuf};
 const UPSTREAM: &str = "third_party/rustls-platform-verifier";
 const MODULE: &str = "7bca5f8cc5b80164b52a8290d250f32e5c5e470459d137eec850555efe9a215e";
 const WINDOWS: &str = "6b277079bdd38ddc7d13a813aaeeb0f290905c01e90639f6381d6c96d89f28a2";
-const PATCHED: &str = "038e7b97e961d257719b673042cef60dd1e8771ed4e70aa55604b25bb28c2f62";
+const PATCHED: &str = "d8b4a0c9625d2955314954b2e1399c3d24a0c392154056dee1f7317f4fe77646";
 
 fn check(source: &str, digest: &str) -> io::Result<()> {
     if format!("{:x}", Sha256::digest(source.as_bytes())) != digest {
@@ -40,11 +40,18 @@ fn cache_only(source: &str) -> io::Result<String> {
     fn cache_only(mut config: CERT_CHAIN_ENGINE_CONFIG) -> Result<Self, TlsError> {
         config.dwFlags = windows_sys::Win32::Security::Cryptography::CERT_CHAIN_CACHE_ONLY_URL_RETRIEVAL;"#,
         ),
+        // Only failures creating the empty store and system chain engine
+        // are local. Loading the peer's certificates can fail independently.
+        (
+            "        })?;\n\n        // Use the system's default root store and rules.",
+            "        }).map_err(crate::trust_unavailable)?;\n\n        // Use the system's default root store and rules.",
+        ),
         (
             "        let mut primary_cert = store.add_cert(primary_cert)?;",
             r#"        // Leave hExclusiveRoot null to retain the current user's system trust.
         if store.engine.is_none() {
-            store.engine = Some(CertEngine::cache_only(CERT_CHAIN_ENGINE_CONFIG::zeroed_with_size())?);
+            store.engine = Some(CertEngine::cache_only(CERT_CHAIN_ENGINE_CONFIG::zeroed_with_size())
+                .map_err(crate::trust_unavailable)?);
         }
         let mut primary_cert = store.add_cert(primary_cert)?;"#,
         ),

@@ -13,23 +13,33 @@ use ito_ports::{
     store::StoreFailure,
 };
 
-use crate::{ServiceError, scheduler::Scheduler};
+use crate::{ServiceError, routing::Sessions, scheduler::Scheduler};
 pub use queue::{Queued, Reply};
 
-/// Service bound to one selected backend session. The host owns the store's
+/// Service with one routing policy for new tasks. The host owns the store's
 /// lifetime. Sharing the service never grants access to the administrative port.
 pub struct Service<S> {
     store: Arc<S>,
-    session: Session,
+    sessions: Sessions,
     scheduler: Scheduler,
 }
 
 impl<S: AcceptanceStore> Service<S> {
-    /// Inject the same storage implementation used for all reads and commits.
+    /// Keep the host's fixed backend session for every new task.
     pub fn new(store: Arc<S>, session: Session, scheduler: &Scheduler) -> Self {
         Self {
             store,
-            session,
+            sessions: Sessions::Fixed(session),
+            scheduler: scheduler.clone(),
+        }
+    }
+
+    /// Bind a fresh instance to each newly allocated task. A replay
+    /// retains the existing execution, including a previous host session.
+    pub fn per_task(store: Arc<S>, scheduler: &Scheduler) -> Self {
+        Self {
+            store,
+            sessions: Sessions::PerTask,
             scheduler: scheduler.clone(),
         }
     }
@@ -74,7 +84,7 @@ impl<S: AcceptanceStore> Service<S> {
                     let assignment = Assignment {
                         task,
                         execution,
-                        session: self.session,
+                        session: self.sessions.assign(request.scope.history(), task)?,
                     };
                     plan_create(command, assignment, None, claim)?
                 }

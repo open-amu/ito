@@ -1,6 +1,10 @@
 //! Count calls by backend instance across sessions. Neither a full instance
 //! nor a failed acquisition can consume another backend's capacity.
 
+#[cfg(any(target_os = "linux", target_os = "macos", windows))]
+#[path = "instances/blocked.rs"]
+mod blocked;
+
 use std::{sync::mpsc, thread};
 
 use ito_contracts::Database;
@@ -11,7 +15,7 @@ use ito_ports::{
     session::DriverSession,
     store::StoreFailure,
 };
-use ito_runtime::{Delivery, Service, WorkerError};
+use ito_runtime::{Delivery, Service, WorkerError, registration_session};
 
 use super::{Capacity, scheduler};
 
@@ -39,25 +43,25 @@ fn a_blocked_single_thread_driver_does_not_block_intent_or_a_different_instance(
     let host = db.create();
     let client = host.client(1);
     let scheduler = scheduler(8, 8192, 1);
-    let session = host.session;
+    let tasks = Service::per_task(host.store.clone(), &scheduler);
+    let first = tasks.submit(client.create(1, 10, 20)).expect("first");
+    let session = host.snapshot(client.scope, first.task).execution().session;
+    assert_eq!(session.instance.get(), first.task.get());
     let newer = Session {
         epoch: InstanceEpoch::new(7).expect("new session"),
         ..session
     };
-    let other = Session {
-        instance: InstanceId::new(8).expect("other instance"),
-        ..session
-    };
     let endpoint = |session| Service::new(host.store.clone(), session, &scheduler);
-    let first = endpoint(session)
-        .submit(client.create(1, 10, 20))
-        .expect("first");
     let second = endpoint(newer)
         .submit(client.create(2, 11, 21))
         .expect("same instance");
-    let third = endpoint(other)
-        .submit(client.create(3, 12, 22))
-        .expect("independent");
+    let third = tasks.submit(client.create(3, 12, 22)).expect("independent");
+    let other = host.snapshot(client.scope, third.task).execution().session;
+    assert_eq!(
+        other.instance,
+        InstanceId::new(third.task.get()).expect("task instance")
+    );
+    assert_ne!(other.instance, session.instance);
     let untouched = host.snapshot(client.scope, second.task);
     let store = host.store.as_ref();
     let history = host.history;
@@ -107,4 +111,47 @@ fn a_blocked_single_thread_driver_does_not_block_intent_or_a_different_instance(
     let next = second_worker.dispatch(second.task).expect("slot released");
     assert_eq!(next.number.get(), 1);
     assert_eq!(scheduler.usage(), Ok(Capacity::default()));
+}
+
+#[test]
+fn ready_keeps_the_committed_session_and_successors_exceed_every_known_generation() {
+    let db = Database::temporary();
+    let host = db.create();
+    let client = host.client(1);
+    let request = client.create(1, 10, 20);
+    let accepted = host.service.submit(request).expect("fixed session");
+    let ready = host.snapshot(client.scope, accepted.task);
+    let tasks = Service::per_task(host.store.clone(), &host.scheduler);
+    assert_eq!(tasks.submit(request), Ok(accepted));
+    let largest = InstanceEpoch::new(i64::MAX as u64);
+    assert_eq!(
+        registration_session(host.history, &ready, largest),
+        Ok(host.session)
+    );
+    let (sent, _) = host.dispatch(&ready, 1);
+    let floor = host.history.epoch.get() << 32;
+    for (highest, expected) in [
+        (None, floor + 1),
+        (InstanceEpoch::new(floor + 4), floor + 5),
+    ] {
+        let next = registration_session(host.history, &sent, highest).expect("next");
+        assert_eq!(next.instance, host.session.instance);
+        assert_eq!(next.epoch.get(), expected);
+    }
+    assert_eq!(
+        registration_session(host.history, &sent, largest),
+        Err(StoreFailure::OutOfRange)
+    );
+    let high = Session {
+        epoch: InstanceEpoch::new(floor + 10).expect("durable maximum"),
+        ..host.session
+    };
+    let newer = Service::new(host.store.clone(), high, &host.scheduler)
+        .submit(client.create(2, 11, 21))
+        .expect("fixed session");
+    let (sent, _) = host.dispatch(&host.snapshot(client.scope, newer.task), 1);
+    let next = registration_session(host.history, &sent, None).expect("above durable");
+    assert_eq!(next.epoch.get(), floor + 11);
+    assert_eq!(next.instance, high.instance);
+    assert_eq!(host.snapshot(client.scope, newer.task), sent);
 }

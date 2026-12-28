@@ -8,6 +8,7 @@ use ito_domain::{
 };
 use ito_ports::store::StoreEpoch;
 use rusqlite::{Connection, Row, params};
+use std::num::NonZeroU8;
 
 pub(super) fn flag(row: &Row<'_>, column: &str) -> Result<bool> {
     match row.get::<_, u8>(column)? {
@@ -53,7 +54,15 @@ pub(super) fn decode(row: &Row<'_>) -> Result<NetworkPolicy> {
             "upload_limit",
         ],
     )?;
-    NetworkPolicy::rebuild(network_version, policy_settings, conditions).ok_or(StoreError::Corrupt)
+    // The preflight validator also reads the verified v11–v13 schema
+    // before migration. Only those schemas lack the divisor column.
+    let budget_shares = match row.get::<_, u8>("budget_shares") {
+        Ok(value) => NonZeroU8::new(value).ok_or(StoreError::Corrupt)?,
+        Err(rusqlite::Error::InvalidColumnName(_)) => NonZeroU8::MIN,
+        Err(error) => return Err(error.into()),
+    };
+    NetworkPolicy::rebuild_shared(network_version, policy_settings, conditions, budget_shares)
+        .ok_or(StoreError::Corrupt)
 }
 
 pub(super) fn load(db: &Connection) -> Result<NetworkPolicy> {
@@ -87,7 +96,7 @@ pub(super) fn replace(
     let changed = db.execute(
         "UPDATE network_policy SET store_epoch=?1, network_version=?2, capabilities=?3,
             connection_limit=?4, download_limit=?5, upload_limit=?6,
-            metered=?7, low_battery=?8, paused=?9, switching=?10
+            metered=?7, low_battery=?8, paused=?9, switching=?10, budget_shares=?12
          WHERE singleton=1 AND store_epoch=?11",
         params![
             active.get(),
@@ -101,6 +110,7 @@ pub(super) fn replace(
             conditions.paused,
             conditions.switching,
             previous.get(),
+            policy.budget_shares().get(),
         ],
     )?;
     if changed != 1 || &load(db)? != policy {

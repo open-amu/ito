@@ -9,8 +9,9 @@ use ito_engine::{
 };
 use ito_ports::{
     network::{
-        NetworkAction, NetworkDriver, NetworkInspection, NetworkPhase, NetworkSessionSnapshot,
-        NetworkSessionStore, NetworkStage, NetworkStatus, OtherBindings, SessionPlan,
+        NetworkAction, NetworkConnections, NetworkDriver, NetworkInspection, NetworkPhase,
+        NetworkSessionSnapshot, NetworkSessionStore, NetworkStage, NetworkStatus, OtherBindings,
+        SessionPlan,
     },
     session::DriverResolver,
     store::StoreFailure,
@@ -111,21 +112,21 @@ impl<S: NetworkSessionStore, R: DriverResolver<Driver: NetworkDriver> + ?Sized> 
         expected: &NetworkSnapshot,
         driver: &R::Driver,
         action: &NetworkAction,
-    ) -> Result<(), WorkerError> {
+    ) -> Result<NetworkConnections, WorkerError> {
         // This binding turn still belongs to the observed sequence. Close
         // locally even if recording the loss of proof failed. An unrelated
         // membership change alone only delays candidate ingestion.
         let (snapshot, reply) = self
             .inspect(expected, driver, action, Check::Existing)
             .inspect_err(|_| driver.inhibit_network(action.binding))?;
-        if !matches!(reply, NetworkInspection::Observed(_)) {
+        let NetworkInspection::Observed(observed) = reply else {
             driver.inhibit_network(action.binding);
             return Err(StoreFailure::StalePlan.into());
-        }
+        };
         if !snapshot.status.covers(action) {
             return Err(StoreFailure::StalePlan.into());
         }
-        Ok(())
+        Ok(observed.connections)
     }
 }
 

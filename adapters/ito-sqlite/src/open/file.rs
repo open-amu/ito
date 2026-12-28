@@ -5,7 +5,7 @@ pub(super) mod windows;
 #[cfg(windows)]
 pub(crate) use windows::local_path;
 #[cfg(windows)]
-pub(super) use windows::reserve;
+pub(super) use windows::{check_file, check_vacant, reserve};
 
 use std::path::Path;
 #[cfg(not(windows))]
@@ -65,7 +65,7 @@ pub(super) fn reserve(path: &Path) -> Result<()> {
 }
 
 #[cfg(not(windows))]
-fn check_file(path: &Path) -> Result<()> {
+pub(super) fn check_file(path: &Path) -> Result<()> {
     let metadata = match path.symlink_metadata() {
         Ok(metadata) => metadata,
         Err(e) if e.kind() == ErrorKind::NotFound => return Err(StoreError::Missing),
@@ -104,6 +104,13 @@ fn connect(path: &Path, access: OpenFlags) -> Result<Connection> {
 
 pub(super) fn read_only(path: &Path) -> Result<Connection> {
     let db = connect(path, OpenFlags::SQLITE_OPEN_READ_ONLY)?;
+    db.execute_batch("PRAGMA query_only = ON;")?;
+    Ok(db)
+}
+
+// Only the isolated inspection copy can roll back a hot journal.
+pub(super) fn inspect_copy(path: &Path) -> Result<Connection> {
+    let db = connect(path, OpenFlags::SQLITE_OPEN_READ_WRITE)?;
     db.execute_batch("PRAGMA query_only = ON;")?;
     Ok(db)
 }

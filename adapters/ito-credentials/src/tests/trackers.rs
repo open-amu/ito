@@ -6,8 +6,58 @@ use ito_ports::network::{
 };
 use std::time::Duration;
 
+#[test]
+fn tracker_protocols_require_the_whole_batch_in_its_own_namespace() {
+    use ito_domain::ManifestId;
+    use ito_ports::sources::SealedMetadata;
+    use std::num::NonZeroU16;
+
+    let keys = Keys::default();
+    let vault = Vault::new(&keys, OWNER.profile, VERSION);
+    let mut list = input();
+    list.push(SourceKind::WebSeed, 0, "https://example.invalid/files/")
+        .expect("seed");
+    list.push(SourceKind::Tracker, 1, "HtTp://example.invalid/announce")
+        .expect("http");
+    list.push(SourceKind::Tracker, 2, "UDP://example.invalid:4200")
+        .expect("udp");
+    let protocols = vec![
+        (NonZeroU16::MIN, TrackerProtocol::Https),
+        (NonZeroU16::new(3).expect("third"), TrackerProtocol::Http),
+        (NonZeroU16::new(4).expect("fourth"), TrackerProtocol::Udp),
+    ];
+    let batch = attach(&vault, &list);
+    assert_eq!(
+        vault.tracker_protocols(TrackerSources::Initial(&batch)),
+        Ok(protocols.clone())
+    );
+    let manifest = ManifestId::new(5).expect("manifest");
+    let wrong = SealedMetadata::new(manifest, batch).expect("metadata");
+    assert_eq!(
+        vault.tracker_protocols(TrackerSources::Metadata(&wrong)),
+        Err(REJECT)
+    );
+    let tag = vault.metadata_tag(OWNER, manifest, &list).expect("tag");
+    let sealed = vault.seal_sources(OWNER, &list, tag).expect("seal");
+    let metadata = SealedMetadata::new(manifest, sealed).expect("metadata");
+    assert_eq!(
+        vault.tracker_protocols(TrackerSources::Metadata(&metadata)),
+        Ok(protocols)
+    );
+
+    let stale = vault.tag(OWNER, &input()).expect("different tag");
+    let mixed = vault
+        .seal_sources(OWNER, &list, stale)
+        .expect("valid slots");
+    assert_eq!(
+        vault.tracker_protocols(TrackerSources::Initial(&mixed)),
+        Err(REJECT)
+    );
+}
+
 fn request() -> Announce {
     Announce {
+        privacy: ito_domain::SourcePrivacy::Public,
         port: None,
         proxy: None,
         families: ito_ports::network::PeerFamilies::Ipv4,

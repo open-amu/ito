@@ -1,6 +1,7 @@
 //! An attachment is permanent at first managed acceptance. File and bare
 //! replay paths must never return its receipt for an incomplete request.
 
+mod metainfo;
 mod replay;
 mod seal;
 
@@ -61,8 +62,9 @@ fn managed_replay_binds_the_tag_and_order_but_never_replaces_randomized_cipherte
     let path = directory.path().join("profile.db");
     let binding = owner(request, &plan);
     let store = SqliteStore::open(&path, mode, FixedClock)?;
-    let prepare = || store.prepare_sourced_files(request, root(), vec![target()]);
-    let submit = |sealed| store.commit_sourced_files(request, plan.clone(), manifest(), sealed);
+    let prepare = || store.prepare_sourced_files(request, root(), vec![target()], None);
+    let submit =
+        |sealed| store.commit_sourced_files(request, plan.clone(), manifest(), sealed, None);
     assert!(matches!(prepare(), Ok(Admission::Create {task, ..}) if task == binding.task));
     let receipt = submit(sources(binding, 1, 2)).expect("accept");
     assert_eq!(prepare(), Ok(Admission::Replay(receipt)));
@@ -89,11 +91,11 @@ fn managed_replay_binds_the_tag_and_order_but_never_replaces_randomized_cipherte
         Err(StoreFailure::RequestConflict)
     );
     assert_eq!(
-        store.prepare_files(request, root(), vec![target()]),
+        store.prepare_files(request, root(), vec![target()], None),
         Err(StoreFailure::RequestConflict)
     );
     assert_eq!(
-        store.commit_files(request, plan.clone(), manifest()),
+        store.commit_files(request, plan.clone(), manifest(), None),
         Err(StoreFailure::RequestConflict)
     );
     assert_acceptance(&open::reader(&path)?, 1);
@@ -112,18 +114,27 @@ fn plain_files_cannot_gain_an_attachment_on_early_or_racing_replay() -> Result<(
     let path = directory.path().join("profile.db");
     let store = SqliteStore::open(&path, mode, FixedClock)?;
     let binding = owner(request, &plan);
-    let prepare = || store.prepare_sourced_files(request, root(), vec![target()]);
+    let prepare = || store.prepare_sourced_files(request, root(), vec![target()], None);
     assert!(matches!(prepare(), Ok(Admission::Create { .. })));
     let receipt = store
-        .commit_files(request, plan.clone(), manifest())
+        .commit_files(request, plan.clone(), manifest(), None)
         .expect("plain winner");
     assert_eq!(prepare(), Err(StoreFailure::RequestConflict));
     assert_eq!(
-        store.commit_sourced_files(request, plan.clone(), manifest(), sources(binding, 1, 2)),
+        store.commit_sourced_files(
+            request,
+            plan.clone(),
+            manifest(),
+            sources(binding, 1, 2),
+            None
+        ),
         Err(StoreFailure::RequestConflict)
     );
     assert_eq!(store.load_sources(request.scope, binding.task), Ok(None));
-    assert_eq!(store.commit_files(request, plan, manifest()), Ok(receipt));
+    assert_eq!(
+        store.commit_files(request, plan, manifest(), None),
+        Ok(receipt)
+    );
     Ok(())
 }
 
@@ -148,7 +159,13 @@ fn a_wrong_binding_cannot_consume_a_reservation_or_borrow_a_receipt() -> Result<
         },
     ];
     let submit = |binding| {
-        store.commit_sourced_files(request, plan.clone(), manifest(), sources(binding, 1, 2))
+        store.commit_sourced_files(
+            request,
+            plan.clone(),
+            manifest(),
+            sources(binding, 1, 2),
+            None,
+        )
     };
     for binding in wrong {
         assert_eq!(submit(binding), Err(StoreFailure::InvalidPlan));
@@ -179,7 +196,7 @@ fn a_maximum_set_reopens_in_ordinal_order_only_for_the_authorized_owner() -> Res
         .collect();
     let sealed = SealedSources::new(binding, [0; 32], entries).expect("maximum set");
     store
-        .commit_sourced_files(request, plan, manifest(), sealed)
+        .commit_sourced_files(request, plan, manifest(), sealed, None)
         .expect("accepted");
     store.close()?;
     let store = SqliteStore::open(&path, mode, FixedClock)?;

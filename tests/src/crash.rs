@@ -28,6 +28,23 @@ pub fn hold_until_killed() -> ! {
     panic!("the supervisor must kill the blocked writer")
 }
 
+/// Whether a managed writer in the default temporary directory can leave
+/// process exit evidence. A qualified target can use a volume without file
+/// birth times. Probe an independent file so a missing stamp still fails
+/// the positive handoff cases on a capable filesystem.
+pub fn temp_exit_proof() -> bool {
+    if !ito_sqlite::ProcessLock::is_supported() {
+        return false;
+    }
+    let probe = tempfile::NamedTempFile::new().expect("probe test volume");
+    let metadata = probe.as_file().metadata().expect("probe metadata");
+    match metadata.created() {
+        Ok(created) => created > std::time::UNIX_EPOCH,
+        Err(error) if error.kind() == std::io::ErrorKind::Unsupported => false,
+        Err(error) => panic!("creation time lookup failed: {error}"),
+    }
+}
+
 /// Drain the pipe after the barrier so a normal return cannot pass as a kill.
 #[cfg(all(windows, feature = "native"))]
 pub fn reject_normal_exit(lines: impl Iterator<Item = std::io::Result<String>>) {

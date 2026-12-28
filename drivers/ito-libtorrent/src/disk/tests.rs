@@ -60,3 +60,39 @@ fn denied(disk: &mut ManagedDisk<Writer>, offset: u64, count: usize, error: Stor
     assert_eq!(bytes, vec![0; count]);
     assert_eq!(disk.writer.reads.len(), calls);
 }
+
+// Most recording writer tests complete in one turn.
+impl ManagedDisk<Writer> {
+    fn stage_verified(&mut self, piece: u32, selection: &Selection) -> Result<bool> {
+        match self.try_stage_verified(piece, selection)? {
+            std::task::Poll::Ready(saved) => Ok(saved),
+            std::task::Poll::Pending => panic!("unexpected staging delay"),
+        }
+    }
+
+    fn read_staged(&mut self, piece: u32) -> Result<Vec<u8>> {
+        match self.try_read_staged(piece)? {
+            std::task::Poll::Ready(bytes) => Ok(bytes),
+            std::task::Poll::Pending => panic!("unexpected recheck delay"),
+        }
+    }
+
+    fn install(&mut self, selection: &Selection, pins: Pins) -> Result<()> {
+        let result = self.try_install(selection, pins)?;
+        assert!(matches!(result, PayloadInstallation::Installed));
+        Ok(())
+    }
+
+    fn reinstall(&mut self, selection: &Selection, pins: Pins) -> Result<()> {
+        let result = self.try_reinstall(selection, pins)?;
+        assert!(matches!(result, PayloadInstallation::Installed));
+        Ok(())
+    }
+
+    fn close(self) -> Result<ito_ports::files::ClosedGroup> {
+        match self.try_close()? {
+            ito_ports::files::GroupClosure::Closed(group) => Ok(group),
+            ito_ports::files::GroupClosure::Pending(_) => Err(StoreFailure::Unavailable),
+        }
+    }
+}

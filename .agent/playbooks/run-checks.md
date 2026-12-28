@@ -57,6 +57,12 @@ python3 -B tools/native/verify.py
 After that the native build works offline. It refuses changed sources, extra libtorrent copies
 and unexpected build flags.
 
+The [address sanitizer](../../native/ito-lt-sys/build.rs) requires Linux GCC or Windows MSVC.
+In a Linux container, check the filesystem holding the test directories with `stat -f -c %T`.
+If the default is OverlayFS, set `TMPDIR` to a private writable directory on a
+[supported volume](../../adapters/ito-volume-sys/src/linux.rs) before running the suite.
+Otherwise managed tests fail at root registration before the driver can run.
+
 For Windows use an x64 VS developer shell with Ninja and the x64 AddressSanitizer
 component. Use the active Python for fetch and verification. Set `PYTHON3` to its
 absolute path when calling Cargo directly. The [Windows instructions](../../docs/platforms/windows.md#原生桥)

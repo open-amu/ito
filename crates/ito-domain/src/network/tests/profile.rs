@@ -4,6 +4,58 @@
 use super::*;
 
 #[test]
+fn each_share_is_positive_rounded_down_and_bound_by_the_native_session_ceiling() {
+    let initial = NetworkPolicy::initial();
+    let maximum = i32::MAX as u32;
+    let full = NetworkSettings::new(
+        [NetworkCapability::OutboundTcp].into(),
+        NetworkLimits::new(256, maximum, 7).expect("full budget"),
+    )
+    .expect("request");
+    let shares = NonZeroU8::new(2).expect("two shares");
+    let split = initial
+        .configure_shared(full, initial.conditions(), shares)
+        .expect("advance")
+        .expect("changed");
+    assert_eq!(split.settings(), full);
+    assert_eq!(
+        split.evaluate(context()).settings().limits(),
+        NetworkLimits::new(NetworkLimits::MAX_SESSION_CONNECTIONS, maximum / 2, 3)
+    );
+    assert_eq!(
+        split.configure_shared(full, split.conditions(), shares),
+        Ok(None)
+    );
+    let tiny = split
+        .configure_shared(full, initial.conditions(), NonZeroU8::MAX)
+        .expect("advance")
+        .expect("different shares");
+    assert_eq!(tiny.network_version().get(), 3);
+    assert_eq!(
+        tiny.evaluate(context()).settings().limits(),
+        NetworkLimits::new(1, maximum / 255, 1)
+    );
+    let closed = tiny
+        .configure_shared(initial.settings(), initial.conditions(), shares)
+        .expect("close")
+        .expect("withdrawn");
+    assert_eq!(closed.budget_shares(), NonZeroU8::MIN);
+    assert_eq!(
+        NetworkPolicy::rebuild_shared(
+            closed.network_version(),
+            initial.settings(),
+            initial.conditions(),
+            shares
+        ),
+        None
+    );
+    assert_eq!(
+        initial.configure_shared(initial.settings(), initial.conditions(), shares),
+        Ok(None)
+    );
+}
+
+#[test]
 fn a_new_history_can_only_start_closed_and_its_first_change_cannot_be_a_replay() {
     let first = NetworkPolicy::initial();
     assert_eq!(first.network_version(), NetworkVersion::INITIAL);

@@ -18,10 +18,15 @@ promise is kept is described in the [map](../map/overview.md), why it was chosen
 
 ### Requests
 
+- Only explicit creation mints a profile. Discovery refuses missing data and a mismatched expected owner.
+  Restore preserves the displaced database and advances past both known storage epochs. Per-task
+  registrations preserve an unsent session and advance the same instance after dispatch.
 - A receipt is returned only after the local transaction committed. It says "accepted", never "done".
 - A timeout says nothing about the result. The caller looks up the receipt or repeats the identical request with
   its original window. A missing receipt does not prove that a backend did nothing.
 - Authorization is checked on every access, before replay. The host supplies the caller, a command never does.
+- A managed create records the original metainfo or its deliberate absence with the receipt. Replay compares
+  the original full info-hashes, including both for hybrid torrents. A later supply leaves that request intact.
 
 ### External actions
 
@@ -37,18 +42,43 @@ promise is kept is described in the [map](../map/overview.md), why it was chosen
 - Writing needs all of: an authorized root, exclusive ownership across processes, a claim on every output, the
   current generation, and a driver confined to the output. If one is unknown, no new writer is admitted.
 - Names from torrents, servers and backends are untrusted input.
+- Before dispatch or restart, the registered content must match the task, including absence. Refusal consumes
+  no writer attempt. Releasing the files also erases the stored metainfo bytes while retaining the identity.
+- Before the first dispatch, a verified metainfo layout can reserve the initial choice. It remains
+  pending through restart and writer creation until the real writer reads back every priority.
+- Once physically paused, an unfrozen writer can accept the pending selection and verify its priorities.
+  Before dispatch a paused task can replace its latest choice under the same authorization checks.
+  After dispatch the pending choice must settle before another can replace it.
+  Selection never resumes a paused writer. Removal still takes precedence.
 - Nothing existing is overwritten. Removing a task keeps its files.
 - Files are released only after every writer stopped, every reader closed and the handles are gone. A timeout, a
   free lock or a dead process ID never replaces that proof. The only lock that may count is the process-lifetime
-  lock in [exit-needs-independent-proof](../decisions/exit-needs-independent-proof.md). It is not built yet.
+  lock in [exit-needs-independent-proof](../decisions/exit-needs-independent-proof.md), limited to
+  [qualified platforms](../evidence/capabilities.md#process-lifetime-lock) and in-process drivers.
 
 ### Restart
 
-- Opening a profile starts no transfer. Open questions are settled first.
+- Opening a profile starts no transfer. Open questions are settled first. A managed profile requires
+  fresh host confirmation of network settings and conditions after every open.
+- A managed profile accepts commands through the same durable request and receipt path. A task blocker
+  is a transient observation. A missing exit proof can block both network expansion and clean shutdown.
+- Closing rejects new calls and interrupts subscriptions, readers and announcements. A deadline does
+  not transfer ownership. Retry on the original profile. Drop alone cannot certify shutdown.
 - The same driver resumes with a new session epoch, and only after the old writer is proven to have stopped.
+- Retirement requires a verified close or independent exit, plus exclusive custody. Transfer the full
+  claim to an unsent execution. Preserve the user's latest effective choice, verify its priorities again
+  and recheck all selected pieces. Retirement never releases files or grants a create.
+  During a recheck, a managed profile can retire its own paused writer after flushing and verifying
+  closure. Discard the partial scan. Never save it as a checkpoint or require a separate process exit.
+  Flush the installed picker before carrying unsent choices or pauses. Never infer a user pause.
+  Grants need a result or independent exit. Wait for the root. Missing or changed paths and an interrupted
+  disk worker require [unsealed retirement](../decisions/retire-changed-paths.md), without a shutdown receipt.
 - A checkpoint suggests what to hash. Only pieces that the new session verified count as present. With the same
-  driver format, every saved piece inside the selection is hashed again. With another format the saved bitmap is
-  ignored and every piece of the selection is hashed.
+  driver format and unchanged choice, hash every saved piece inside the selection. A changed format or
+  a replacement choice before the successor's first seal requires hashing the whole selection.
+- A task predating metainfo storage requires a one-time supply matching its confirmed layout. After supply,
+  recheck the whole selection even with the same driver format. If it contains data and no selected piece
+  verifies, keep the writer paused and the files claimed. The host must report the failure to the user.
 - Bounded checkpoint records live in the database and commit together with their counters, serial and event. A
   checkpoint stored as an external file would have to be durable before the database points to it.
 - Restoring a backup rotates the store epoch. Requests and permissions of the old epoch no longer apply.
@@ -71,9 +101,12 @@ promise is kept is described in the [map](../map/overview.md), why it was chosen
 
 ### Network and secrets
 
-- Every network capability is off by default. The effective set is the intersection of build, driver, source,
-  host and user policy.
-- A private torrent uses only its own trackers.
+- Network capabilities default to off. Intersect build, driver, source, host and user policy.
+- A private torrent uses one of its own HTTPS trackers at a time. Only failure permits a switch.
+  Disconnect all peers and discard queued candidates before contacting the replacement.
+- Report `Tracker` when the current route has a definite failure and no slot's latest result is a success.
+  Policy exclusions, deferrals, local contention and stale work supply no tracker result.
+- Report `TrackerInterval` when a prior success delays discovery on a disconnected replacement route.
 - Errors and logs carry no paths, addresses, tracker URLs or keys.
 
 ## Scenario numbers
@@ -89,10 +122,10 @@ Tests and benchmarks name the scenario they cover. "None" means that no test may
 | T05 | Paths and processes: aliases, swapped links, competing profiles, surviving writer | `tests/faults/managed.rs`, `tests/platform/` |
 | T06 | Publishing a file and resuming HTTP, killed around the rename | None |
 | T07 | Restored backup. Switching drivers or machines | `tests/contracts/restore.rs`, the switch: none |
-| T08 | Views: concurrent update, lost wakeup, repeated event, narrowed permission | `tests/contracts/watch.rs` |
+| T08 | Views: concurrent update, lost wakeup, repeated event, narrowed permission | `tests/contracts/watch.rs`, `tests/contracts/libtorrent/profile/reader.rs` |
 | T09 | Pieces and sharing: failed selection, boundary piece, two readers, seek, counter reset | `tests/contracts/selection/`, `tests/contracts/libtorrent_peer/` |
-| T10 | Overload: full queues, slow subscriber, stuck instance | `tests/contracts/limits.rs` |
-| T11 | Lifecycle: kill, clean exit, repeated loading, ABI mismatch | `tests/faults/shutdown.rs`, `native/ito-lt-sys/tests/` |
+| T10 | Overload: full queues, slow subscriber, stuck instance | `tests/contracts/limits.rs`, `crates/ito-profile/src/coordinator/tests.rs` |
+| T11 | Lifecycle: kill, clean exit, repeated loading, ABI mismatch | `tests/faults/shutdown.rs`, `tests/faults/profile.rs`, `native/ito-lt-sys/tests/` |
 | T12 | Security: malformed frames, foreign principal, hostile source, leaked secrets, blocked egress | Principals, sources and egress in `tests/contracts/`, frames: none |
 | T13 | Driver combinations in a build | None |
 | T14 | Choosing SDK artifacts | None |

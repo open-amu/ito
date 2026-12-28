@@ -24,6 +24,8 @@ pub enum WriteAuthority {
     Sharing,
     /// Fresh write lease and matching previous-generation checkpoint.
     Restart,
+    /// Drained group and the old writer's verified shutdown or exit.
+    Retirement,
     /// The transaction activating a backup under a fresh store epoch.
     BackupActivation,
     /// Independent verification of the entire restored profile.
@@ -75,6 +77,7 @@ impl Write {
             Self::Checkpoint(_) => authority == A::Checkpoint,
             Self::Sharing(..) => authority == A::Sharing,
             Self::Restart(..) => authority == A::Restart,
+            Self::Retire(_) => authority == A::Retirement,
             Self::RestoreHold => authority == A::BackupActivation,
             Self::RestoreVerified => authority == A::RestoreSurvey,
             Self::Release => authority == A::Release,

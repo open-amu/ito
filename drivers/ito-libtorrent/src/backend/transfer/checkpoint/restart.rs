@@ -67,10 +67,20 @@ impl<W: ManagedWrite> Live<W> {
     }
 
     fn submit_candidate(&mut self, index: u32) -> Result<Recheck, StoreFailure> {
-        let bytes = match self.disk.read_candidate(index) {
+        // A missing root and a short file both report Unavailable. The
+        // root can return during the audit, so try one fresh copy. Check
+        // the pins again if that copy fails before skipping this piece.
+        let mut read = self.disk.read_candidate(index);
+        if matches!(read, Err(StoreFailure::Unavailable)) {
+            self.disk.check_pins()?;
+            read = self.disk.read_candidate(index);
+        }
+        let bytes = match read {
             Ok(bytes) => bytes,
-            // Short or unreadable file. No bytes have reached the picker.
-            Err(StoreFailure::Unavailable) => return Ok(Recheck::Missing),
+            Err(StoreFailure::Unavailable) => {
+                self.disk.check_pins()?;
+                return Ok(Recheck::Missing);
+            }
             Err(error) => return Err(error),
         };
         self.native

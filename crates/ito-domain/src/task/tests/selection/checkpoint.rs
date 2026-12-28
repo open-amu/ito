@@ -205,3 +205,107 @@ fn rebuilding_an_ordinary_choice_cannot_overwrite_an_existing_pending_head() {
         Err(DomainError::InvalidSelection)
     );
 }
+
+#[test]
+fn retiring_a_writer_preserves_intent_but_never_grants_a_create_or_confirms_a_choice() {
+    let old = bound();
+    let pending = old
+        .select(old.execution().task, old.control_version(), &choice())
+        .expect("queued");
+    let active = confirmed(&pending, binding(&old));
+    for task in [old, pending, active, saved()] {
+        let next = replacement(&task);
+        let fresh = task.retire(next.execution).expect("unsent");
+        assert_eq!(fresh.revision().get(), task.revision().get() + 1);
+        assert_eq!(fresh.control_version(), task.control_version());
+        assert_eq!(fresh.desired(), task.desired());
+        assert_eq!(fresh.execution(), next.execution);
+        assert_eq!(fresh.creation(), crate::Creation::Ready);
+        assert_eq!(fresh.checkpoint_serial(), None);
+        assert_eq!(fresh.writers().bindings().count(), 0);
+        assert_eq!(fresh.confirmed_selection(), None);
+        assert_eq!(fresh.rechecking(), task.selection().is_some());
+        assert_eq!(fresh.latest_selection(), task.latest_selection());
+        assert_eq!(
+            task.retire(task.execution()),
+            Err(DomainError::StaleExecution)
+        );
+        let running = if task.desired() == Desired::Paused {
+            fresh
+                .resume(next.execution.task, fresh.control_version())
+                .expect("resume in queue")
+        } else {
+            fresh
+        };
+        let granted = running.dispatch(next).expect("separate grant");
+        assert_eq!(granted.rechecking(), task.selection().is_some());
+        assert_eq!(
+            granted.retire(replacement(&granted).execution),
+            Err(DomainError::NotReady)
+        );
+    }
+}
+
+#[test]
+fn an_unsent_successor_can_replace_its_default_and_a_paused_choice_without_losing_the_recheck() {
+    let paused = saved();
+    let attempt = replacement(&paused);
+    let task_id = attempt.execution.task;
+    let ready = paused.retire(attempt.execution).expect("retire");
+    let choose = |task: &Task| task.select(task_id, task.control_version(), &choice());
+    let running = ready.resume(task_id, ready.control_version()).expect("run");
+    let sent = running.dispatch(attempt).expect("grant");
+    let held = ready.freeze_after_restore().expect("restore");
+    let queued = choose(&ready).expect("first choice");
+    for task in [&ready, &running] {
+        assert!(task.can_select_before_dispatch());
+        let next = choose(task).expect("replace default");
+        assert_eq!(next.desired(), task.desired());
+        assert_eq!(
+            next.control_version().get(),
+            task.control_version().get() + 1
+        );
+        assert_eq!(next.revision().get(), task.revision().get() + 1);
+        assert_eq!(next.last_attempt(), None);
+        assert_eq!(next.confirmed_selection(), None);
+        assert!(next.rechecking());
+    }
+    let uncertain = sent.mark_uncertain(attempt).expect("unknown");
+    let bound = sent.bind(binding(&sent)).expect("writer").0;
+    let resumed = queued
+        .resume(task_id, queued.control_version())
+        .expect("request run");
+    let frozen = queued.freeze_after_restore().expect("restore");
+    for task in [&resumed, &frozen, &held, &sent, &uncertain, &bound] {
+        assert!(!task.can_select_before_dispatch());
+        assert_eq!(choose(task), Err(DomainError::NotReady));
+    }
+    let retry = choice().for_recheck(choice().key()).expect("later version");
+    let replaced = queued
+        .select(task_id, queued.control_version(), &retry)
+        .expect("paused and unsent");
+    assert_eq!(
+        replaced.selection(),
+        Some(crate::SelectionStatus::Pending(retry.key()))
+    );
+    assert_eq!(replaced.confirmed_selection(), None);
+    assert_eq!(
+        replaced.control_version().get(),
+        queued.control_version().get() + 1
+    );
+    assert_eq!(replaced.revision().get(), queued.revision().get() + 1);
+    assert!(replaced.rechecking());
+    assert_eq!(replaced.desired(), Desired::Paused);
+    assert_eq!(replaced.last_attempt(), None);
+    assert_eq!(choose(&replaced), Err(DomainError::SelectionConflict));
+    assert_eq!(
+        ready.select(task_id, ready.control_version(), &retry),
+        Err(DomainError::SelectionConflict)
+    );
+    let removed = ready
+        .remove(task_id, ready.control_version())
+        .expect("removed")
+        .0;
+    assert!(!removed.can_select_before_dispatch());
+    assert_eq!(choose(&removed), Err(DomainError::AlreadyRemoved));
+}

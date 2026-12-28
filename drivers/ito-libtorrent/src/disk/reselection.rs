@@ -1,13 +1,15 @@
 //! A change of mapping retires the old block coverage. Only the native
 //! verifier may turn retained bytes back into evidence of possession.
 
+mod exchange;
 mod staged;
 
 use super::{
-    BLOCK, MAX_TARGETS, ManagedDisk, ManagedPayload, ManagedWrite, Result, Routes, Selection,
-    StoreFailure,
+    BLOCK, MAX_TARGETS, ManagedDisk, ManagedPayload, ManagedWrite, PayloadInstallation, Result,
+    Routes, Selection, StoreFailure,
 };
 use staged::Staged;
+use std::task::Poll;
 
 pub(super) enum Mapping {
     Detached,
@@ -89,7 +91,11 @@ impl<W: ManagedWrite> ManagedDisk<W> {
 
     /// Called only for an old native `have` observation. Skip pieces with
     /// incomplete physical coverage or no intersection with the next group.
-    pub(crate) fn stage_verified(&mut self, piece: u32, selection: &Selection) -> Result<bool> {
+    pub(crate) fn try_stage_verified(
+        &mut self,
+        piece: u32,
+        selection: &Selection,
+    ) -> Result<Poll<bool>> {
         let Mapping::Staging { next, staged } = &mut self.mapping else {
             return Err(StoreFailure::Unauthorized);
         };
@@ -100,7 +106,7 @@ impl<W: ManagedWrite> ManagedDisk<W> {
             return Err(StoreFailure::OutOfRange);
         }
         if !next.selects(piece.into()) {
-            return Ok(false);
+            return Ok(Poll::Ready(false));
         }
         staged.save(piece, &self.coverage, &mut self.writer, self.boundary_index)
     }
@@ -126,7 +132,11 @@ impl<W: ManagedWrite> ManagedDisk<W> {
 
     /// The old picker must already have relinquished all its pieces. An
     /// installation error retires both groups and keeps transfers fenced.
-    pub(crate) fn reinstall(&mut self, selection: &Selection, payloads: W::Payload) -> Result<()> {
+    pub(crate) fn try_reinstall(
+        &mut self,
+        selection: &Selection,
+        payloads: W::Payload,
+    ) -> Result<PayloadInstallation<W::Payload>> {
         let (next, staged) = match std::mem::replace(&mut self.mapping, Mapping::Detached) {
             Mapping::Staging { next, staged }
                 if staged.matches(selection) && payloads.matches(selection.files()) =>
@@ -139,10 +149,15 @@ impl<W: ManagedWrite> ManagedDisk<W> {
                 return Err(StoreFailure::Unauthorized);
             }
         };
-        self.writer.install_payloads(payloads)?;
-        self.coverage = Default::default();
-        self.mapping = Mapping::replay(next, staged);
-        Ok(())
+        let result = self.writer.try_install_payloads(payloads)?;
+        self.mapping = match result {
+            PayloadInstallation::Pending(_) => Mapping::Staging { next, staged },
+            PayloadInstallation::Installed => {
+                self.coverage = Default::default();
+                Mapping::replay(next, staged)
+            }
+        };
+        Ok(result)
     }
 
     pub(crate) fn next_staged(&self) -> Option<u32> {
@@ -152,9 +167,9 @@ impl<W: ManagedWrite> ManagedDisk<W> {
         }
     }
 
-    /// Consume exactly one old candidate. Its bytes can only be submitted
-    /// to the picker for rehashing. This grants no ordinary read coverage.
-    pub(crate) fn read_staged(&mut self, piece: u32) -> Result<Vec<u8>> {
+    /// A pending read preserves the fence. Only completed bytes can be
+    /// submitted to the picker for rehashing, never for ordinary reads.
+    pub(crate) fn try_read_staged(&mut self, piece: u32) -> Result<Poll<Vec<u8>>> {
         match std::mem::replace(&mut self.mapping, Mapping::Detached) {
             Mapping::Rechecking {
                 current,

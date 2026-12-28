@@ -30,9 +30,11 @@ impl Trial {
     pub(super) fn open(host: Host, path: &Path, scenario: Scenario, stage: Stage) -> Self {
         let root = Root::register(path, host.history.profile).expect("register container");
         let client = host.client(1);
+        let metadata = std::fs::read("recheck.torrent").expect("synthetic metadata");
+        let (info, _) = ito_libtorrent::sources::Metainfo::extract(&metadata).expect("fixture");
         let created = host
             .files(&root)
-            .create(
+            .create_with_metainfo(
                 client.create(1, 2, 3),
                 &[
                     Target {
@@ -44,6 +46,7 @@ impl Trial {
                         kind: FileKind::Control,
                     },
                 ],
+                info.metainfo_bytes(),
             )
             .expect("base group");
         let task = host.snapshot(client.scope, created.task);
@@ -52,7 +55,7 @@ impl Trial {
             host.history,
             task.download(),
             ManifestId::new(71).expect("manifest"),
-            std::fs::read("recheck.torrent").expect("synthetic metadata"),
+            info.into_bytes(),
             256,
         )
         .expect("driver");

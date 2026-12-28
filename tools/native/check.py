@@ -8,6 +8,7 @@ import sys
 from pathlib import Path
 
 from compilation import audit as audit_compilation
+from descriptor_tests import suite_environment
 from missing_driver import driver_free_host
 from provenance import archive, bridge_bundle
 from sources import ROOT, require
@@ -40,12 +41,12 @@ def contract_artifacts(messages: list[dict], name: str, *, kind: str = "test",
     return Path(tests[0]["executable"]).resolve(strict=True), build
 
 
-def capture(*args: str) -> str:
-    return subprocess.check_output(args, text=True)
+def capture(*args: str, env=None) -> str:
+    return subprocess.check_output(args, text=True, env=env)
 
 
-def run(*args: str) -> None:
-    subprocess.run(args, check=True)
+def run(*args: str, env=None) -> None:
+    subprocess.run(args, check=True, env=env)
 
 
 def executable_name(name: str) -> str:
@@ -95,10 +96,23 @@ def prepare(release: bool, sanitizer: str) -> str:
     return host
 
 
-def rust_suites(options, driver, contracts, mounted_data):
+def rust_suites(common, mounted_data):
     """The normal pass runs doctests. Replay only compiled targets on a noexec mount."""
     selection = ["--lib", "--tests"] if mounted_data else []
-    return [*options, *selection], [*driver, *selection], contracts
+    packages = [[*common, "-p", package, *selection]
+                for package in ("ito-lt-sys", "ito-libtorrent", "ito-profile")]
+    contracts = [*common, "--manifest-path", "tests/Cargo.toml",
+                 "--test", "libtorrent", "--test", "libtorrent_peer"]
+    return (*packages, contracts)
+
+
+def run_profile_examples(profile):
+    """Cargo test builds examples without exercising their main functions."""
+    report = capture("cargo", "metadata", "--locked", "--offline", "--no-deps", "--format-version", "1")
+    package, = (p for p in json.loads(report)["packages"] if p["name"] == "ito-profile")
+    for target in package["targets"]:
+        if target["kind"] == ["example"]:
+            run("cargo", "run", *profile, "--example", target["name"])
 
 
 def harness_arguments(suite: list[str]) -> list[str]:
@@ -118,17 +132,13 @@ def check(release: bool, sanitizer: str, *, mounted_data=False) -> None:
               "--features", "native"]
     if release:
         common.append("--release")
-    options = [*common, "-p", "ito-lt-sys"]
-    driver = [*common, "-p", "ito-libtorrent"]
-    contracts = [*common, "--manifest-path", "tests/Cargo.toml",
-                 "--test", "libtorrent", "--test", "libtorrent_peer"]
+    options, driver, profile, contracts = rust_suites(common, False)
     # Keep compilation of the actual probe independent of clippy's artifact tree.
     if not release and not sanitizer:
-        run("cargo", "clippy", *options, "--all-targets", "--", "-D", "warnings")
         os.environ["RUSTDOCFLAGS"] = "-D warnings"
-        run("cargo", "doc", *options, "--no-deps")
-        run("cargo", "clippy", *driver, "--all-targets", "--", "-D", "warnings")
-        run("cargo", "doc", *driver, "--no-deps")
+        for package in (options, driver, profile):
+            run("cargo", "clippy", *package, "--all-targets", "--", "-D", "warnings")
+            run("cargo", "doc", *package, "--no-deps")
         run("cargo", "clippy", *contracts, "--", "-D", "warnings")
     report = capture("cargo", "build", *options, "--example", "abi",
                      "--message-format=json-render-diagnostics")
@@ -168,11 +178,13 @@ def check(release: bool, sanitizer: str, *, mounted_data=False) -> None:
         for name in ("SEED", "ADDRESS"):
             path = build / "probe" / executable_name("probe_" + name.lower())
             os.environ["ITO_LT_" + name] = str(path.resolve(strict=True))
-        for suite in rust_suites(options, driver, contracts, mounted_data):
-            run("cargo", "test", *suite, *harness_arguments(suite))
-            ignored = capture("cargo", "test", *suite, "--", "--ignored", "--list")
+        for suite in rust_suites(common, mounted_data):
+            env = suite_environment(suite)
+            run("cargo", "test", *suite, *harness_arguments(suite), env=env)
+            ignored = capture("cargo", "test", *suite, "--", "--ignored", "--list", env=env)
             require(not any(line.endswith(": test") for line in ignored.splitlines()),
                     "ignored native Rust test")
+        run_profile_examples(profile)
 
 
 if __name__ == "__main__":

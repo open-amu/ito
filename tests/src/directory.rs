@@ -48,29 +48,8 @@ impl ManagedDir {
 }
 
 /// Create one private directory at a fixed location inside a test fixture.
-#[cfg(unix)]
 pub fn create_private_directory(path: &Path) -> io::Result<()> {
-    std::fs::create_dir(path)
-}
-
-/// Create one private directory at a fixed location inside a test fixture.
-#[cfg(windows)]
-pub fn create_private_directory(path: &Path) -> io::Result<()> {
-    use ito_winfs_sys::open::{Kind, child};
-    use std::{fs::File, os::windows::fs::OpenOptionsExt};
-
-    const FILE_FLAG_BACKUP_SEMANTICS: u32 = 0x0200_0000;
-    const FILE_FLAG_OPEN_REPARSE_POINT: u32 = 0x0020_0000;
-    let directory = File::options()
-        .read(true)
-        .custom_flags(FILE_FLAG_BACKUP_SEMANTICS | FILE_FLAG_OPEN_REPARSE_POINT)
-        .open(path.parent().expect("fixture parent"))?;
-    child(
-        &directory,
-        path.file_name().expect("fixture name"),
-        Kind::CreateDirectory,
-    )?;
-    Ok(())
+    ito_fs::create_private_directory(path).map_err(io::Error::other)
 }
 
 /// Register an empty private directory and retain its cleanup guard.

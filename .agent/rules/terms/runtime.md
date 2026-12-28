@@ -6,18 +6,36 @@ See [naming.md](../naming.md) for the rules. "Not" lists what must not be confus
 
 | Chinese | Code | Meaning | Not |
 |---|---|---|---|
+| 配置、受管配置 | profile, `ManagedProfile`, `ito-profile` | One store, its files, credentials and download sessions assembled and driven by Ito | Network settings belong to an individual profile |
+| 配置客户端 | `ProfileClient` | One principal's entry to an open managed profile | The tracker client serves a different role |
+| 受管配置选项、配置错误 | `ProfileOptions`, `ProfileError` | Host directories, key provider, resolver and the outcome of one blocking call | No session or epoch allocation by the application |
+| 配置请求 | `ProfileRequest` | One durable request key and its original history-bound window | Changing the key may submit a second create |
+| 任务受阻原因、可用操作 | `TaskBlocker`, `TaskAction` | A current obstacle and what the caller can do to resolve it | Not a durable intent change |
+| 配置线程、会话线程、公告线程 | `Coordinator`, `SessionWorker`, `Announcers` | One admission owner, one pump per live session, and up to four tracker calls per profile | A worker cannot confer writer authority |
+| 会话登记方式 | `RegistrationPath` | Use the current task to choose driver registration, independent exit settlement or neither | This check reserves no epoch and grants no write |
+| 配置启动方式 | `Startup` | Create a new profile, open an existing one or restore a backup | Opening never creates a missing database |
+| 配置线程归属 | `CoordinatorState` | One join handle until completion, then the final outcome | Timing out leaves the handle with its owner |
 | 调度、预算、关停 | `Scheduler`, `Limits`, `Shutdown` | Resource limits from admission to release, and a timed exit | |
+| 元信息字节预留 | `MetainfoReservation` | Per-profile share of the metainfo byte limit until admission or read completes | Never consumes the stop reserve |
 | 绑定发送时段 | `BindingTurn` | Sharing grant, control send and checkpoint capture of one writer exclude each other | No scheduler lock while waiting outside |
 | 驱动调用时段 | `DriverTurn` | One instance slot for one call, returned between polls | |
 | 冷记录、槽位预留 | cold record, reservation | A task record without a transfer slot, or the act of taking a native slot at registration | Reserved capacity is not a connection |
 | 会话容量 | session capacity | Transfer sessions held at once, with threads, memory and sockets | Cold records do not count |
+| 会话让位、短暂退避 | `YieldSlot`, `TaskBlocker::Retry` | An idle session can yield under pressure after selection completion or confirmed pause. A request can be withdrawn until retirement starts. Transient failures wait for their own retry deadline | A retry never asks another session to yield |
+| 播放请求 | `request_reader` | A brief request to schedule a completed task again for playback | Does not grant a reader or skip verification |
 | 任务范围、分片快照 | `TaskRange`, `Watch::partition` | Read and resume half-open task ID ranges separately | Each range has its own cursor |
 | 订阅、快照、视图、游标 | `Watch`, `Snapshot`, `View`, `Cursor` | The view a caller may see and where to resume | |
 | 扫描水位、裁剪下界、采样 | `scanned`, `retained_after`, `Sample` | Scan progress, oldest resumable point, droppable progress | |
 | 关停驱动、已停写声明、关停凭证 | `ShutdownDriver`, `StoppedWriter`, `ShutdownProof` | After the driver confirms closure, the host takes the drain lease itself and checks the last checkpoint | Not a substitute for a removal's stop obligation |
 | 准入检查 | `AdmissionGuard`, `seal_after` | Checks command admission and send grants around the shutdown preflight | A queued reservation is not a right to run |
+| 句柄刷盘 | `sync_pins` | A native flush fence on the original descriptors. Force fresh path checks before further payload I/O | Cannot authorize checkpoints, possession or a clean close |
 | 受管关停 | `ManagedShutdown` | After sealing admission, verify stop, binding and checkpoint per group | Changes no user intent |
 | 单调时钟、时间原点 | `MonotonicClock`, `ElapsedClock`, `TimeOrigin` | Readings from one origin in one process | Never compared across executions |
+| 推动步骤 | `plan_drive`, `DriveStep` | Pick one call or the longest safe wait from a session's current facts and monotonic time | Grants no authority to call a writer |
+| 推动动作、推动结果 | `DriveAction`, `DriveOutcome` | One kind of work and its completion, retry, continuation or next interval | Retry includes a busy resource and an unfinished stop |
+| 文件审计退避 | `AuditRetry` | Space repeated audits of the same pins independently of control inspection and gateway cleanup | Does not delay a consuming close |
+| 推动时间表、轮次、退避 | `DriveSchedule`, `Round`, `Backoff` | One session's turn order and earliest retry per action | Notifications start a round without advancing retries |
+| 推动优先级、动作计时、到期时间 | `DrivePriority`, `ActionTimer`, `Due` | How to choose among eligible actions and how long the rest must wait | Longest overdue first within a priority |
 
 ## Driver and native bridge
 
@@ -27,10 +45,18 @@ See [naming.md](../naming.md) for the rules. "Not" lists what must not be confus
 | 原生会话、原生告警、告警页 | `NativeSession`, `NativeAlert`, `AlertPage` | One native session in the process, alerts copied by page, loss epochs reported | A handle slot is not a task identity. Hold no upstream borrow |
 | 原生错误 | `NativeError` | Error of one bridge operation, translated by the driver | Never crosses an engine port |
 | 原生槽位 | `TorrentSlot` | Registration holds an empty session. Dispatch loads the torrent into it | No create call without capacity |
+| 种子元信息、内容标识核对 | `TorrentMetainfo`, `TorrentHashes`, `inspect_metainfo` | Native file layout and full info-hashes without creating a session | A tracker topic alone is not a v2 identity |
+| 必需的分片层 | `has_required_piece_layers` | Offline loading requires a piece layer for each v2 file spanning multiple pieces | Missing layers leave the content identity intact |
 | 受管种子会话、种子布局 | `TorrentSession`, `TorrentLayout` | One native session per known metadata, read back after setting priorities | Torrent paths never reach the file system |
 | 磁盘请求、受管磁盘 | `DiskRequest`, `ManagedDisk` | Take native disk requests in order, run them on pinned handles, return the result | Coverage is separate from verification |
+| 等待暂停刷盘 | `TicketPolicy::Pause`, `service_with_flush_retry` | Keep the original data-free flush ticket while an issued pause awaits a successful sync | Never resend a control or retain a data buffer |
+| 重验磁盘请求 | `RecheckTickets`, `service_with_recheck_retry`, `pending_ticket` | The paused picker can wait on one outstanding read, write or flush through the installed pins | Never replay a completed ticket, an uncertain operation or the piece submission |
+| 延后报告的磁盘错误 | `tickets::Deferred` | The owner reports a drain error on the next turn. Denied payloads with synced pins and unavailable disk requests retain their distinct causes through retirement | Failed uploads use the separate recheck path |
 | 磁盘作业预算、接收准入 | `JobBudget`, `ReceiveGate`, `ReceiveLimits` | Credits per job kind, checked before the picker writes, with limits verified at construction | A throttle notice does not guarantee that receiving stops |
 | 受管写入、受管载荷组 | `ManagedWrite`, `ManagedPayload` | The writer installs or drops the whole group and accesses it by identity and offset | The driver depends on no concrete file system |
+| 传输中断 | `Transfer::WaitingForFiles`, `Transfer::Interrupted`, `interrupted_transfer` | A failed disk ticket stopped the native worker. Audit the original pins before automatically handing off the same selection. A new unsent choice can leave a missing payload behind | An ordinary retryable file audit leaves the worker usable |
+| 等待释放空间 | `Transfer::WaitingForSpace`, `TaskBlocker::DiskFull` | Preserve the original writer on an output space error. New intent or close can retire it after a fresh sync | A successful path audit alone cannot resume a failed write |
+| 改选中断 | `ActionState::InterruptedSelection` | A denied disk ticket during verification of the installed choice still permits a separately granted stop | Neither confirmation nor refusal of the selection |
 | 分片提交状态、驱动观察 | `PieceState`, `Observation` | Progress of a whole local piece, and alert gaps | Not permission to read |
 | 需要复检 | `needs_recheck` | At least one piece failed its readback in this session. The host schedules a paused recheck | Independent of `checked`. Clearing it does not prove completion |
 | 裸驱动、受管传输、宿主推进 | bare, managed, `pump` | Pinned libtorrent called directly, the same driven by Ito, and the host call that handles notices and returns observations | The owner also serves disk requests alone. "No host pumping" means only that the host never calls `pump` |

@@ -24,6 +24,8 @@ mod peer;
 mod pieces;
 #[path = "libtorrent/playback.rs"]
 mod playback;
+#[path = "libtorrent/profile.rs"]
+mod profile;
 #[path = "libtorrent/reselection.rs"]
 mod reselection;
 #[path = "libtorrent/sources.rs"]
@@ -115,21 +117,28 @@ struct Trial {
 
 impl Trial {
     fn new(metadata: Vec<u8>, queue: usize) -> Self {
-        Self::registered(|host, task| register(host, task, &metadata, queue))
+        Self::registered(metadata, |host, task, bytes| {
+            register(host, task, bytes, queue)
+        })
     }
 
-    fn registered(register: impl FnOnce(&Host, &Task) -> Libtorrent<WriteHandle>) -> Self {
+    fn registered(
+        metadata: Vec<u8>,
+        register: impl FnOnce(&Host, &Task, &[u8]) -> Libtorrent<WriteHandle>,
+    ) -> Self {
         let db = Database::temporary();
         let host = db.create();
         let client = host.client(1);
         let dir = ManagedDir::new().expect("test directory");
         let root = Root::register(dir.path(), host.history.profile).expect("root");
+        let (info, _) =
+            ito_libtorrent::sources::Metainfo::extract(&metadata).expect("fixture metainfo");
         let first = host
             .files(&root)
-            .create(client.create(1, 2, 3), &targets())
+            .create_with_metainfo(client.create(1, 2, 3), &targets(), info.metainfo_bytes())
             .expect("base claims");
         let task = host.snapshot(client.scope, first.task);
-        let driver = register(&host, &task);
+        let driver = register(&host, &task, info.metainfo_bytes().bytes());
         let (binding, manifest) = dispatch(&host, &driver, &root, client, first.task);
         Self {
             driver,

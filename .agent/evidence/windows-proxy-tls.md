@@ -54,6 +54,15 @@ release tracker passed all 50 tests, including both direct TLS controls.
   the [same private temporary mount](windows-network.md#local-results)
   as the listener checks.
 
+## Setup failures during verification
+
+2026-12-27, `1026ad5`. The [in-memory handshake](../../adapters/ito-tracker/src/tls/tests/failures.rs)
+on macOS arm64 exercised the rustls error wrapper using a test marker for Windows.
+The two failing cases previously implicated the site. Setup now retains it.
+Generic errors with identical text still fail verification. The tracker and
+Windows trust adapter passed Clippy for the MSVC x86-64 target. This was a cross
+build. It did not run Crypt32, change trust inputs or qualify a proxy route.
+
 ## Signed fixture
 
 The [public fixtures](../../adapters/ito-wintrust-sys/src/tests/staple) contain a temporary

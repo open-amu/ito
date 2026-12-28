@@ -32,6 +32,23 @@ fn versions_are_contiguous_and_execute_every_pinned_script_in_order() -> Result<
 }
 
 #[test]
+fn each_version_defines_each_trigger_only_once_across_all_its_scripts() {
+    for (schema_version, scripts) in schema::registered() {
+        let mut triggers = std::collections::BTreeSet::new();
+        for line in scripts.iter().flat_map(|script| script.lines()) {
+            let mut words = line.split_ascii_whitespace();
+            if (words.next(), words.next()) == (Some("CREATE"), Some("TRIGGER")) {
+                let name = words.next().expect("trigger name").to_ascii_lowercase();
+                assert!(
+                    triggers.insert(name.clone()),
+                    "repeated trigger {name} in v{schema_version}"
+                );
+            }
+        }
+    }
+}
+
+#[test]
 fn historical_references_require_objects_from_their_own_version() -> Result<()> {
     let dir = crate::fixture::tempdir()?;
     let root = dir.path();
@@ -83,6 +100,10 @@ fn historical_references_require_objects_from_their_own_version() -> Result<()> 
         (
             fixtures::v12_uncertain_create(&root.join("v12"))?,
             "DROP TRIGGER guard_session_exit",
+        ),
+        (
+            fixtures::v13_released_create(&root.join("v13"))?,
+            "DROP TRIGGER guard_create_exit",
         ),
     ] {
         let schema_version = schema::read_version(&db, false)?;

@@ -1,13 +1,23 @@
 # Full recheck after a restart
 
-**Decision.** After every restart the new writer hashes all candidate pieces before anything counts as
-present. With the same driver format the candidates are the saved pieces inside the choice. With another format
-they are all pieces of the choice.
+**Decision.** After a restart the new writer must recheck its first confirmed choice at any version.
+It may limit the scan to saved pieces inside the choice only when restarting from a checkpoint
+with the inherited choice, the same driver format and the original metainfo. A replacement after
+refusal, a change of format, supplied legacy metainfo or retirement requires a scan of every
+piece in the current choice.
 
-**Why.** Files can change while no process runs, and a killed writer may have lost cached writes. A checkpoint is
-a hint about where to look, not evidence.
+**Why.** Files can change while no process runs, and a killed writer may have lost cached writes.
+A refusal consumes a version without verifying bytes. The next choice can include pieces outside
+the saved bitmap. Only the new writer can establish which pieces are present.
+
+For legacy tasks a matching layout alone cannot identify the old content. Checking only saved pieces
+could miss the sole match. If every selected piece fails after metainfo supply,
+[the restart stays paused](../rules/behaviour.md#restart) to avoid overwriting unrelated data.
 
 **Rejected.**
+- Starting the old picker for each change while paused. Before first dispatch, each authorized
+  replacement reserves its files and preserves earlier claims. The writer needs to confirm
+  priorities and hash the final choice only once.
 - Trusting the saved bitmap, or libtorrent's `seed_mode`, which counts unverified pieces as present.
 - Rechecking in segments while the rest is already usable. It exists only as an experiment under
   [probe/](../../native/ito-lt-sys/probe), because trusting results

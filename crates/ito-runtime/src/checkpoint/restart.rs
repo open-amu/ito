@@ -19,6 +19,8 @@ impl<S: CheckpointStore, R: DriverResolver<Driver: CheckpointDriver> + ?Sized>
 {
     /// Grant a new execution of the *same* task, after the original
     /// process has exited. The live file locks must all be reacquired.
+    /// Register the saved content before retrying an identity mismatch.
+    /// Supply metainfo for an upgraded task before requesting a writer.
     /// Never retry an ambiguous create. Only a conclusive inventory can
     /// return an unbound grant to Ready. The original session retries that
     /// execution. A newer session must take a new generation and fresh pins,
@@ -55,9 +57,16 @@ impl<S: CheckpointStore, R: DriverResolver<Driver: CheckpointDriver> + ?Sized>
             let fresh = self.store.next_execution(self.history)?;
             plan_restart(&task, claim, &saved, fresh, session)?
         };
-        self.handoff(root, driver, workspace, plan, |plan, lease, pins| {
-            self.store.restart(self.history, plan, lease, pins)
-        })
+        self.handoff(
+            root,
+            driver,
+            workspace,
+            plan,
+            |plan, lease, pins, content_id| {
+                self.store
+                    .restart(self.history, plan, lease, pins, content_id)
+            },
+        )
     }
 
     pub(super) fn handoff<F: PayloadRoot>(
@@ -70,6 +79,7 @@ impl<S: CheckpointStore, R: DriverResolver<Driver: CheckpointDriver> + ?Sized>
             ito_ports::store::CommitPlan,
             &WriteLease<F>,
             &PayloadLease<F>,
+            Option<ito_ports::sources::ContentId>,
         ) -> Result<(), StoreFailure>,
     ) -> Result<CreateAttempt, WorkerError>
     where
@@ -81,9 +91,13 @@ impl<S: CheckpointStore, R: DriverResolver<Driver: CheckpointDriver> + ?Sized>
         let Write::Restart(attempt, _) = *plan.write() else {
             return Err(StoreFailure::InvalidPlan.into());
         };
+        let content_id = driver.content_id();
+        self.store
+            .metainfo_status(self.history, attempt.execution.task)?
+            .check_registration(content_id)?;
         let lease = WriteLease::acquire(root, base.clone())?;
         let pins = PayloadLease::acquire(root, base, payloads)?;
-        commit(plan, &lease, &pins)?;
+        commit(plan, &lease, &pins, content_id)?;
         let (manifest, handle) = lease.into_handle();
         let delivery = Delivery::new(self.store, self.history, self.drivers, self.scheduler);
         // The create receives the base only. Normal selection control will

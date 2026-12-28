@@ -14,7 +14,7 @@ use ito_ports::{
 };
 use rusqlite::{Connection, params};
 
-fn check(
+pub(super) fn check(
     db: &Connection,
     history: History,
     task: &Task,
@@ -170,8 +170,9 @@ impl SessionExitStore for SqliteStore {
         exit: SessionExit,
         lease: &WriteLease<F>,
         pins: &PayloadLease<F>,
+        content_id: Option<ito_ports::sources::ContentId>,
     ) -> std::result::Result<(), StoreFailure> {
-        self.grant_restart(history, plan, lease, pins, Some(exit))
+        self.grant_restart(history, plan, lease, pins, content_id, Some(exit))
     }
 
     fn release_after_exit<F: FileRoot>(
@@ -185,6 +186,7 @@ impl SessionExitStore for SqliteStore {
         if profile != history.profile {
             return Err(StoreFailure::Unauthorized);
         }
+        self.check_process_registration(exit.successor())?;
         let manifest = manifest.clone();
         self.writer
             .submit(true, move |db| {

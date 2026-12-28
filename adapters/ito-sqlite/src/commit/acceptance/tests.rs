@@ -49,7 +49,7 @@ fn bound_task(store: &SqliteStore) -> (Request, Binding, CommitPlan) {
     let Admission::Create {
         task, execution, ..
     } = store
-        .prepare_files(request, root, vec![target.clone()])
+        .prepare_files(request, root, vec![target.clone()], None)
         .expect("prepare")
     else {
         panic!("expected fresh assignment")
@@ -77,7 +77,7 @@ fn bound_task(store: &SqliteStore) -> (Request, Binding, CommitPlan) {
         number: Attempt::new(1).expect("attempt"),
     };
     store
-        .commit_files(request, initial.clone(), base.clone())
+        .commit_files(request, initial.clone(), base.clone(), None)
         .expect("accept");
     let sent = CommitPlan::dispatch(initial.next(), attempt).expect("plan dispatch");
     let binding = Binding {
@@ -87,7 +87,7 @@ fn bound_task(store: &SqliteStore) -> (Request, Binding, CommitPlan) {
     let bound = CommitPlan::bind(sent.next(), binding).expect("plan binding");
     store
         .writer
-        .transact(move |db| commit::dispatch_files(db, &sent, &base))
+        .transact(move |db| commit::dispatch_files(db, &sent, &base, None))
         .expect("dispatch");
     store
         .commit_transition(scope.history(), bound.clone())

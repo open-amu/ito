@@ -26,17 +26,20 @@ use ito_domain::{Binding, FileManifest, Selection, SelectionKey};
 use ito_lt_sys::{Priorities, TorrentLayout, TorrentSession};
 use ito_ports::files::ManagedWrite;
 use std::rc::Rc;
+use tickets::TicketPolicy;
 
 pub(super) struct Live<W: ManagedWrite> {
     // Release the host before any potentially blocking native destructor.
     progress: waiter::Progress,
     native: TorrentSession,
+    // Drains and host turns service the same outstanding native ticket.
+    tickets: TicketPolicy,
     // Fields drop in order: a transfer dropped without retiring closes its
     // session first, which releases the watcher before Drop joins it.
     watch: Watch,
     turns: Option<Box<statistics::Accumulator>>,
     // The next pump or playback turn reports an earlier drain failure.
-    deferred: Option<DriverError>,
+    deferred: Option<tickets::Deferred>,
     // Only the owner shares this snapshot. Reads can reuse its file vector
     // after native collection confirms the last inspection still applies.
     authority: Option<Rc<TorrentLayout>>,
@@ -46,6 +49,7 @@ pub(super) struct Live<W: ManagedWrite> {
     reads: playback::Requests,
     sharing: sharing::Grant,
     route: network::Route,
+    private_tracker: network::PrivateTracker,
     cooldown: network::Cooldown,
     ingress: network::Ingress,
     proxy: Option<ito_ports::network::ProxyEndpoint>,
@@ -59,6 +63,7 @@ impl<W: ManagedWrite> Live<W> {
         Self {
             progress: waiter::Progress::default(),
             native,
+            tickets: TicketPolicy::Ordinary,
             watch: Watch::Unstarted,
             turns: None,
             deferred: None,
@@ -70,6 +75,7 @@ impl<W: ManagedWrite> Live<W> {
             reads: playback::Requests::default(),
             sharing: sharing::Grant::default(),
             route: network::Route::default(),
+            private_tracker: network::PrivateTracker::default(),
             cooldown: network::Cooldown::default(),
             ingress: network::Ingress::default(),
             proxy: None,
@@ -83,6 +89,9 @@ impl<W: ManagedWrite> Live<W> {
     }
 
     pub(super) fn pause(&mut self, paused: bool) -> Result<()> {
+        if self.lost_access() {
+            return self.report_deferred();
+        }
         if paused {
             // An unconfirmed gateway deletion bars another route. The
             // local pause still needs every native and discovery fence.
@@ -95,6 +104,11 @@ impl<W: ManagedWrite> Live<W> {
             return Err(DriverError::Pending);
         }
         self.native.pause(paused)?;
+        self.tickets = if paused {
+            TicketPolicy::Pause
+        } else {
+            TicketPolicy::Ordinary
+        };
         self.progress.notify();
         if !paused {
             self.restart.retire();
@@ -107,7 +121,11 @@ impl<W: ManagedWrite> Live<W> {
         if !snapshot.checked || (!snapshot.idle && !snapshot.transferring) {
             return Err(DriverError::Pending);
         }
-        self.read_pause()
+        let paused = self.read_pause()?;
+        if paused {
+            self.tickets = TicketPolicy::Ordinary;
+        }
+        Ok(paused)
     }
 
     fn read_pause(&mut self) -> Result<bool> {

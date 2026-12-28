@@ -21,7 +21,10 @@ impl Task {
         desired: Desired,
     ) -> Result<Self, DomainError> {
         self.check_command(task, expected)?;
-        if desired == Desired::Run && self.rechecking() {
+        if desired == Desired::Run
+            && self.rechecking()
+            && !(self.needs_full_recheck() && self.creation() == super::Creation::Ready)
+        {
             return Err(DomainError::NotReady);
         }
         if self.desired() == desired {

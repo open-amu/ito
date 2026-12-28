@@ -12,7 +12,7 @@ pub(super) use catalog::CURRENT;
 #[cfg(test)]
 pub(super) use catalog::registered;
 
-const ACTIVE: i32 = i32::from_be_bytes(*b"ITO1");
+pub(super) const ACTIVE: i32 = i32::from_be_bytes(*b"ITO1");
 pub(super) const BACKUP: i32 = i32::from_be_bytes(*b"ITOB");
 
 pub(super) fn read_version(db: &Connection, restore: bool) -> Result<i32> {

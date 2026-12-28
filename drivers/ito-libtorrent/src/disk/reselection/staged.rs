@@ -3,6 +3,7 @@
 
 use ito_domain::{FileId, Selection};
 use ito_ports::{files::ManagedWrite, store::StoreFailure};
+use std::task::Poll;
 
 use crate::disk::{
     Result,
@@ -17,9 +18,13 @@ pub(in crate::disk) struct Staged {
     selection: Selection,
     pieces: Vec<u64>,
     cursor: usize,
+    path_retries: u8,
 }
 
 const BITS: u64 = u64::BITS as u64;
+// With the owner's 10 ms exponential backoff, seven retries span
+// just over a second. A missing file must not cost this per piece.
+const PATH_RETRIES: u8 = 7;
 
 impl Staged {
     pub(super) fn new(previous: Routes, selection: &Selection) -> Self {
@@ -29,6 +34,7 @@ impl Staged {
             selection: selection.clone(),
             pieces: vec![0; count.div_ceil(BITS) as usize],
             cursor: 0,
+            path_retries: PATH_RETRIES,
         }
     }
 
@@ -72,7 +78,7 @@ impl Staged {
         coverage: &Coverage,
         writer: &mut impl ManagedWrite,
         boundary: usize,
-    ) -> Result<bool> {
+    ) -> Result<Poll<bool>> {
         let index = u64::from(piece);
         if self.contains(index) {
             return Err(StoreFailure::InvalidPlan);
@@ -80,7 +86,7 @@ impl Staged {
         let transfer = self.previous.piece(piece)?;
         for slice in transfer.slices() {
             if slice.destination != Destination::Padding && !coverage.includes(slice.absolute) {
-                return Ok(false);
+                return Ok(Poll::Ready(false));
             }
         }
         for slice in transfer.slices() {
@@ -88,13 +94,18 @@ impl Staged {
                 && self.removed(file)
             {
                 let mut bytes = vec![0; slice.buffer.len()];
-                writer.read_payload_at(file, slice.offset, &mut bytes)?;
+                let read = read_pinned(writer, |writer| {
+                    writer.read_payload_at(file, slice.offset, &mut bytes)
+                })?;
+                if read.is_pending() {
+                    return Ok(Poll::Pending);
+                }
                 writer.write_boundary_at(boundary, slice.absolute.start, &bytes)?;
             }
         }
         // A failed copy can leave partial bytes but never a candidate.
         self.pieces[(index / BITS) as usize] |= 1 << (index % BITS);
-        Ok(true)
+        Ok(Poll::Ready(true))
     }
 
     pub(super) fn read(
@@ -102,10 +113,25 @@ impl Staged {
         piece: u32,
         writer: &mut impl ManagedWrite,
         boundary: usize,
-    ) -> Result<Vec<u8>> {
+    ) -> Result<Poll<Vec<u8>>> {
         let index = u64::from(piece);
         if !self.contains(index) {
             return Err(StoreFailure::Unauthorized);
+        }
+        let read = read_pinned(writer, |writer| self.load(piece, writer, boundary));
+        // After reset this turn only reads. Contention can wait under
+        // the same fence without repeating a copy or native submission.
+        if matches!(read, Ok(Poll::Pending) | Err(StoreFailure::Busy)) {
+            return Ok(Poll::Pending);
+        }
+        // A move or an extra link can deny every remaining piece.
+        // Retry the same read on the original pins, which must check
+        // identity again after the failure. Never reuse partial bytes.
+        if matches!(read, Err(StoreFailure::Unauthorized))
+            && let Some(left) = self.path_retries.checked_sub(1)
+        {
+            self.path_retries = left;
+            return Ok(Poll::Pending);
         }
         self.pieces[(index / BITS) as usize] &= !(1 << (index % BITS));
         // No insertions are possible after installation. Advance past
@@ -113,20 +139,55 @@ impl Staged {
         while self.pieces.get(self.cursor) == Some(&0) {
             self.cursor += 1;
         }
+        read
+    }
+
+    fn load(&self, piece: u32, writer: &mut impl ManagedWrite, boundary: usize) -> Result<Vec<u8>> {
         let transfer = self.previous.piece(piece)?;
         let mut bytes = vec![0; transfer.len()];
+        // A cached path check could expire on a native disk ticket
+        // after submission. Detect drift while the read can still wait.
         for slice in transfer.slices() {
             let target = &mut bytes[slice.buffer];
             match slice.destination {
                 Destination::Padding => {}
                 Destination::Payload(file) if !self.removed(file) => {
+                    writer.invalidate_payload_audit(file);
                     writer.read_payload_at(file, slice.offset, target)?;
                 }
                 Destination::Payload(_) | Destination::Boundary => {
+                    writer.invalidate_boundary_audit(boundary);
                     writer.read_boundary_at(boundary, slice.absolute.start, target)?;
                 }
             }
         }
         Ok(bytes)
     }
+}
+
+// The root may already have returned by the time we audit. Allow one
+// fresh read in that case. A persistent short read must still fail.
+fn read_pinned<W: ManagedWrite, T>(
+    writer: &mut W,
+    mut read: impl FnMut(&mut W) -> Result<T>,
+) -> Result<Poll<T>> {
+    let result = match read(writer) {
+        Err(StoreFailure::Unavailable) => match writer.check_pins() {
+            Err(StoreFailure::Unavailable | StoreFailure::Busy) => return Ok(Poll::Pending),
+            Err(StoreFailure::Unauthorized) if writer.is_lease_pending() => {
+                return Ok(Poll::Pending);
+            }
+            Ok(()) => read(writer),
+            Err(_) => return Err(StoreFailure::Unavailable),
+        },
+        result => result,
+    };
+    // A displaced root can deny every piece while the group is
+    // intact. Wait on the same candidate on either side of reset.
+    if matches!(result, Err(StoreFailure::Unauthorized | StoreFailure::Busy))
+        && writer.is_lease_pending()
+    {
+        return Ok(Poll::Pending);
+    }
+    result.map(Poll::Ready)
 }

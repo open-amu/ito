@@ -12,6 +12,48 @@ use ito_ports::{
 use ito_runtime::ServiceError::{Planning, Storage};
 
 #[test]
+fn looking_up_a_task_owner_never_renews_a_revoked_grant_or_changes_a_live_one() {
+    use ito_domain::TaskId;
+    use ito_sqlite::StoreError;
+
+    let db = Database::temporary();
+    let host = db.create();
+    let owner = host.client(1);
+    let other = host.client(2);
+    let accepted = host.service.submit(owner.create(10, 20, 30)).expect("task");
+    let current = || {
+        host.store
+            .owner_scope(host.history, accepted.task)
+            .expect("owner scope")
+    };
+    assert_eq!(current(), Some(owner.scope));
+    assert_eq!(current(), Some(owner.scope));
+    let mut wrong = host.history;
+    wrong.epoch = ito_ports::store::StoreEpoch::new(host.history.epoch.get() + 1).expect("history");
+    assert!(matches!(
+        host.store.owner_scope(wrong, accepted.task),
+        Err(StoreError::WrongEpoch)
+    ));
+    let missing = TaskId::new(1).expect("unallocated");
+    assert_eq!(
+        host.store
+            .owner_scope(host.history, missing)
+            .expect("lookup"),
+        None
+    );
+    host.store.revoke(owner.scope.principal).expect("revoke");
+    assert_eq!(current(), None);
+    assert_eq!(host.service.task(other.scope, accepted.task), Ok(None));
+    let renewed = host
+        .store
+        .authorize(owner.scope.principal)
+        .expect("host reauthorized");
+    assert_ne!(renewed, owner.scope);
+    assert_eq!(current(), Some(renewed));
+    assert_eq!(db.totals(), Totals::created(1));
+}
+
+#[test]
 fn principal_scopes_are_independent_and_cannot_control_each_others_tasks() {
     let db = Database::temporary();
     let host = db.create();

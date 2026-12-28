@@ -35,6 +35,7 @@ pub(super) struct Head {
 
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
 enum Stage {
+    Inherited,
     Pending {
         version: SelectionVersion,
         previous: Option<SelectionVersion>,
@@ -52,6 +53,7 @@ impl Head {
 
     fn confirmed(self) -> Option<SelectionVersion> {
         match self.stage {
+            Stage::Inherited => None,
             Stage::Pending { previous, .. } => previous,
             Stage::Settled(version) => version,
         }
@@ -60,7 +62,7 @@ impl Head {
     pub(super) fn inherit(self) -> Self {
         let version = match self.stage {
             Stage::Pending { version, .. } | Stage::Settled(Some(version)) => version,
-            Stage::Settled(None) => return self,
+            Stage::Inherited | Stage::Settled(None) => return self,
         };
         Self {
             stage: Stage::Pending {
@@ -68,6 +70,20 @@ impl Head {
                 previous: None,
             },
             ..self
+        }
+    }
+
+    pub(super) fn retired(manifest_id: crate::ManifestId) -> Self {
+        Self {
+            stage: Stage::Inherited,
+            ..Self::restart(manifest_id)
+        }
+    }
+
+    pub(super) fn dispatched(self) -> Self {
+        match self.stage {
+            Stage::Inherited => Self::restart(self.latest.manifest_id),
+            Stage::Pending { .. } | Stage::Settled(_) => self,
         }
     }
 
@@ -85,21 +101,24 @@ impl Head {
         }
     }
 
-    fn request(current: Option<Self>, key: SelectionKey) -> Result<Self, DomainError> {
-        let required = match current {
+    fn request(task: &Task, key: SelectionKey) -> Result<Self, DomainError> {
+        let required = match task.selection {
             None => SelectionVersion::INITIAL,
-            Some(head) => {
-                if matches!(head.stage, Stage::Pending { .. }) {
+            Some(head) if head.latest.manifest_id != key.manifest_id => {
+                return Err(DomainError::ManifestChanged);
+            }
+            Some(head) => match head.stage {
+                Stage::Inherited => SelectionVersion::INITIAL,
+                Stage::Pending { .. } if !task.can_select_before_dispatch() => {
                     return Err(DomainError::NotReady);
                 }
-                if head.latest.manifest_id != key.manifest_id {
-                    return Err(DomainError::ManifestChanged);
-                }
-                if head.confirmed() == Some(key.selection_version) {
+                Stage::Settled(Some(confirmed)) if confirmed == key.selection_version => {
                     return Err(DomainError::UnchangedIntent);
                 }
-                head.latest.selection_version.next()?
-            }
+                Stage::Pending { .. } | Stage::Settled(_) => {
+                    head.latest.selection_version.next()?
+                }
+            },
         };
         if key.selection_version != required {
             return Err(DomainError::SelectionConflict);
@@ -108,7 +127,7 @@ impl Head {
             latest: key,
             stage: Stage::Pending {
                 version: required,
-                previous: current.and_then(Self::confirmed),
+                previous: task.selection.and_then(Self::confirmed),
             },
         })
     }
@@ -120,12 +139,13 @@ impl Task {
     pub fn selection(&self) -> Option<SelectionStatus> {
         let head = self.selection?;
         match head.stage {
+            Stage::Inherited => Some(SelectionStatus::Pending(head.latest)),
             Stage::Pending { version, .. } => Some(SelectionStatus::Pending(head.key(version))),
             Stage::Settled(version) => version.map(|v| SelectionStatus::Confirmed(head.key(v))),
         }
     }
 
-    /// Highest accepted request, including rejected and superseded choices.
+    /// Highest accepted request or the inherited default before the first request.
     pub fn latest_selection(&self) -> Option<SelectionKey> {
         self.selection.map(|head| head.latest)
     }
@@ -137,8 +157,7 @@ impl Task {
         Some(head.key(head.confirmed()?))
     }
 
-    /// Accept a new choice without resuming a paused writer. Serialize
-    /// requests until the earlier choice is confirmed or definitively refused.
+    /// Only a paused, never dispatched execution can replace a pending request.
     pub fn select(
         &self,
         task: TaskId,
@@ -146,14 +165,34 @@ impl Task {
         choice: &Selection,
     ) -> Result<Self, DomainError> {
         self.check_command(task, expected)?;
-        if self.rechecking() || self.is_frozen() || !matches!(self.creation(), Creation::Bound(..))
+        if !self.can_select_before_dispatch()
+            && (self.is_frozen()
+                || self.rechecking()
+                || !matches!(self.creation(), Creation::Bound(..)))
         {
             return Err(DomainError::NotReady);
         }
         Ok(Self {
-            selection: Some(Head::request(self.selection, choice.key())?),
+            selection: Some(Head::request(self, choice.key())?),
             control_version: expected.next().ok_or(DomainError::VersionExhausted)?,
             ..self.next_revision()?
         })
+    }
+
+    /// The retired writer's choice is a default until dispatch or an explicit request.
+    pub fn inherited_selection(&self) -> bool {
+        self.selection
+            .is_some_and(|head| head.stage == Stage::Inherited)
+    }
+
+    /// Only the last queued request can reach the writer.
+    /// Storage must also authenticate the file layout against metainfo.
+    pub fn can_select_before_dispatch(&self) -> bool {
+        self.creation() == Creation::Ready
+            && self.last_attempt().is_none()
+            && (self.selection.is_none()
+                || self.inherited_selection()
+                || self.desired() == super::Desired::Paused)
+            && !self.is_frozen()
     }
 }

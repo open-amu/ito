@@ -144,6 +144,24 @@ fn inherited_rejection_allows_a_fresh_choice_without_resuming_an_empty_picker() 
         pending.binding_action(writer),
         Some(ControlEffect::Select(replacement.key()))
     );
+    let proof = replacement
+        .confirm(
+            replacement.manifest(),
+            replacement.selection_version(),
+            &[true],
+        )
+        .expect("readback");
+    let confirmed = pending
+        .confirm_selection(writer, &proof)
+        .expect("matching")
+        .expect("first confirmation");
+    assert!(confirmed.rechecking());
+    assert_eq!(confirmed.binding_action(writer), None);
+    let sealed = confirmed
+        .checkpoint(writer, replacement.key(), serial(1))
+        .expect("verified replacement");
+    assert!(!sealed.rechecking());
+    assert_eq!(sealed.binding_action(writer), Some(ControlEffect::Resume));
 }
 
 #[test]

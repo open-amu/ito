@@ -1,0 +1,71 @@
+//! A reader opening at the idle transition must either wake a live worker
+//! or see a refusal. No test depends on the speed of a driver.
+
+mod exit;
+#[cfg(unix)]
+mod transfer;
+
+use super::{wake::PlaybackWake, *};
+use std::time::Duration;
+
+#[test]
+fn delayed_opens_cannot_cancel_a_group_started_by_a_newer_control() {
+    let wake = PlaybackWake::default();
+    let newer = ControlVersion::new(2).expect("second intent");
+    wake.supersede(newer, ControlVersion::INITIAL);
+    assert!(!wake.is_closed());
+    wake.supersede(newer, newer);
+    assert!(!wake.is_closed());
+    wake.supersede(ControlVersion::INITIAL, newer);
+    assert!(wake.is_closed());
+    wake.notify();
+    assert!(wake.take(false, Duration::ZERO).is_none());
+}
+
+#[test]
+fn a_notification_between_collecting_work_and_waiting_is_observed_once() {
+    let wake = PlaybackWake::default();
+    wake.notify();
+    wake.notify();
+    assert!(
+        wake.take(true, Duration::ZERO)
+            .expect("notified")
+            .is_empty()
+    );
+    assert!(wake.take(true, Duration::ZERO).is_none());
+}
+
+#[test]
+fn a_queued_open_prevents_an_idle_exit_and_the_last_close_prevents_new_admission() {
+    let wake = PlaybackWake::default();
+    let file = FileId::new(1).expect("file");
+    let waiting = wake.open(file).expect("open");
+    let calls = wake.take(true, Duration::ZERO).expect("live");
+    assert_eq!(calls.len(), 1);
+    assert_eq!(calls[0].file, file);
+    drop(calls);
+    assert!(waiting.recv().is_err());
+    assert!(wake.take(true, Duration::ZERO).is_none());
+    assert!(matches!(
+        wake.open(file),
+        Err(ProfileError::Storage(StoreFailure::Busy))
+    ));
+}
+
+#[test]
+fn a_full_open_queue_refuses_more_and_shutdown_releases_every_waiter() {
+    let wake = PlaybackWake::default();
+    let file = FileId::new(1).expect("file");
+    let waiting = (0..wake::OPEN_LIMIT)
+        .map(|_| wake.open(file).expect("slot"))
+        .collect::<Vec<_>>();
+    assert!(matches!(
+        wake.open(file),
+        Err(ProfileError::Storage(StoreFailure::Busy))
+    ));
+    wake.close();
+    assert!(wake.take(false, Duration::ZERO).is_none());
+    for pending in waiting {
+        assert!(pending.recv().is_err());
+    }
+}

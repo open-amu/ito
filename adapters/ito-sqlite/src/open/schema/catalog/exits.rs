@@ -32,13 +32,20 @@ pub(super) fn validate(db: &Connection) -> Result<()> {
 // An unanswered create stays uncertain forever. Every closed execution
 // with that result needs its own immutable exit, in both directions.
 pub(super) fn validate_creates(db: &Connection) -> Result<()> {
+    // Before v14 a committed exit was the only way to retire an
+    // unanswered attempt. A retirement now carries its own immutable edge.
+    let retirement = if db.table_exists(Some("main"), "retirements")? {
+        "AND NOT EXISTS (SELECT 1 FROM retirement_links r WHERE r.origin=o.execution_id)"
+    } else {
+        ""
+    };
     for query in [
         "SELECT 1 FROM create_exits e LEFT JOIN committed_create_exits c USING(execution_id,attempt)
          WHERE c.execution_id IS NULL",
-        "SELECT 1 FROM outbox o JOIN executions x USING(execution_id) JOIN tasks t USING(task_id)
+        &format!("SELECT 1 FROM outbox o JOIN executions x USING(execution_id) JOIN tasks t USING(task_id)
           WHERE o.kind='create' AND o.state='uncertain' AND (x.active=0 OR t.released=1)
             AND NOT EXISTS (SELECT 1 FROM create_exits e
-              WHERE e.execution_id=o.execution_id AND e.attempt=o.last_attempt)",
+              WHERE e.execution_id=o.execution_id AND e.attempt=o.last_attempt) {retirement}"),
         "SELECT 1 FROM create_exits e JOIN executions x USING(execution_id) JOIN tasks t USING(task_id)
           JOIN event_cursor w ON w.singleton=1
           WHERE e.purpose='release' AND t.updated_seq>w.retained_after AND NOT EXISTS (

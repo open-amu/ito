@@ -38,6 +38,7 @@ pub struct Subscription<'a, S> {
     applied: Cursor,
     limit: NonZeroU16,
     cancelled: Arc<AtomicBool>,
+    closing: Option<&'a AtomicBool>,
     open: Option<Pending<'a>>,
 }
 
@@ -71,12 +72,29 @@ impl<'a, S: WatchStore> Subscription<'a, S> {
             applied: cursor,
             limit,
             cancelled: Arc::default(),
+            closing: None,
             open: Some(Pending {
                 _slot: slot,
                 batches: VecDeque::with_capacity(MAX_BATCHES),
                 samples: Samples::default(),
             }),
         }
+    }
+
+    /// Tie the stream to the profile lifetime as well as its own cancellation.
+    /// Set the flag before calling [WatchStore::wake]. A poll checks it after
+    /// registration and again on delivery. Idle handles release their slot on
+    /// the next operation, explicit close or drop.
+    pub fn until_close(mut self, closing: &'a AtomicBool) -> Self {
+        self.closing = Some(closing);
+        self
+    }
+
+    fn is_cancelled(&self) -> bool {
+        self.cancelled.load(Ordering::Acquire)
+            || self
+                .closing
+                .is_some_and(|signal| signal.load(Ordering::Acquire))
     }
 
     /// Obtain a cancellation handle before entering a blocking poll.
@@ -93,7 +111,7 @@ impl<'a, S: WatchStore> Subscription<'a, S> {
     }
 
     fn authorize(&self, scope: Scope) -> Result<(), ServiceError> {
-        if self.open.is_none() || self.cancelled.load(Ordering::Acquire) {
+        if self.open.is_none() || self.is_cancelled() {
             return Err(closed());
         }
         self.applied.authorize(scope)?;

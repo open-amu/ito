@@ -1,58 +1,23 @@
 //! Compare observations with the complete task and selection. Even an
 //! intact predecessor supplies candidates only, never new possession.
 
-extern crate alloc;
-
 mod meter;
-pub use meter::{sample, sample_capture};
+mod recheck;
+pub use meter::{sample, sample_capture, sample_task_capture};
+pub use recheck::{plan_full_recheck, plan_recheck, recheck_candidates};
 
 #[cfg(test)]
 mod tests;
 
 use crate::PlanError;
-use alloc::{vec, vec::Vec};
 use ito_domain::{
-    Attempt, Binding, ByteRange, CheckpointSerial, Completion, CreateAttempt, DomainError,
-    Execution, ExecutionId, Generation, PieceMap, Selection, Session, Task,
+    Attempt, Binding, CheckpointSerial, Completion, CreateAttempt, DomainError, Execution,
+    ExecutionId, Generation, Selection, Session, Task,
 };
 use ito_ports::{
-    checkpoint::{Capture, Checkpoint, DriverFormat, MeterBaseline},
+    checkpoint::{Capture, Checkpoint, MeterBaseline},
     store::{Claim, CommitPlan},
 };
-
-/// Reuse bit positions only with matching semantics. On a format change
-/// inspect every piece intersecting a selected payload instead. The selection
-/// version resets across executions, but the layout and file IDs must match.
-/// These bits describe work to schedule and never prove possession.
-pub fn recheck_candidates(
-    saved: &Checkpoint,
-    installed: &Selection,
-    format: &DriverFormat,
-) -> Result<Vec<bool>, PlanError> {
-    let manifest = installed.manifest();
-    if saved.selection().manifest() != manifest {
-        return Err(DomainError::ManifestChanged.into());
-    }
-    if saved.selection().files() != installed.files() {
-        return Err(DomainError::InvalidSelection.into());
-    }
-    let scan_all = saved.format() != format;
-    // Checkpoint construction already bounds the immutable layout's full
-    // piece count. Shared boundary pieces appear once, even for disjoint IDs.
-    let mut candidates = vec![false; saved.verified().len()];
-    for &file_id in installed.files() {
-        let file = manifest.file(file_id)?;
-        if file.length() == 0 {
-            continue;
-        }
-        let range = PieceMap::new(file, ByteRange::new(0, file.length())?)?;
-        for index in range.piece_indices() {
-            let index = usize::try_from(index).map_err(|_| DomainError::RangeOverflow)?;
-            candidates[index] = scan_all || saved.verified()[index];
-        }
-    }
-    Ok(candidates)
-}
 
 /// Use a full, filtered picker observation only for the confirmed writer.
 /// The decision grants no file lease and cannot authorize sharing.
@@ -119,6 +84,12 @@ pub(crate) fn next_snapshot(
     let snapshot = Checkpoint::new(serial, binding, choice, capture, baseline)
         .map_err(|_| DomainError::UnconfirmedSelection)?;
     Ok(snapshot)
+}
+
+/// Plan one retirement without granting a writer. The retirement store
+/// rechecks the original claim, exit or closure and the drained file group.
+pub fn plan_retire(task: &Task, next: Execution) -> Result<CommitPlan, PlanError> {
+    Ok(CommitPlan::retire(task, next)?)
 }
 
 /// Retry only in the session covered by the proof of non-execution.

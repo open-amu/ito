@@ -43,7 +43,8 @@ fn check_count(db: &Connection, provided: usize) -> Result<()> {
     if db
         .prepare_cached(
             "SELECT 1 FROM outbox JOIN file_manifests USING(execution_id)
-          WHERE kind='create' AND state IN ('dispatching','uncertain')
+          JOIN executions USING(execution_id)
+          WHERE executions.active=1 AND kind='create' AND state IN ('dispatching','uncertain')
             AND NOT EXISTS (SELECT 1 FROM committed_create_exits e
                  WHERE e.execution_id=outbox.execution_id AND e.attempt=outbox.last_attempt)",
         )?

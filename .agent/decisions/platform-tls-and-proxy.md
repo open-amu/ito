@@ -9,7 +9,11 @@ client also means one place for address checks, redirects, deadlines and withdra
 updates and company policy without shipping a root list.
 
 **Consequences.**
-- HTTPS needs `Client::with_platform_tls`. Android passes its application context first.
+- A host can require TLS at construction with `Client::with_platform_tls`. On Android the
+  host supplies the application context. [Managed startup](../../crates/ito-profile/src/profile/startup.rs)
+  has no such input. It attempts platform trust on desktop and records unavailable trust
+  separately from policy. Missing roots cannot block local work. An authorized HTTPS slot
+  reports `TrustUnavailable` before DNS or transport and never falls back to HTTP.
 - UDP trackers, DHT, uTP, listening, local discovery and port mapping are off while a proxy is required.
 - The system's certificate check may use the network on its own. Until that is ruled out, a host must not enable a
   forced proxy together with an HTTPS tracker on macOS, iOS, Android or Windows. See [platforms](../evidence/platforms.md).
@@ -25,6 +29,12 @@ Keep the registry version of rustls-platform-verifier on direct connections and 
 Only [ito-tracker](../../adapters/ito-tracker/src/tls.rs) may depend on the private
 [Windows adapter](../../adapters/ito-wintrust-sys/src/lib.rs). This keeps Crypt32 calls out of the
 client and prevents the host from supplying a trust override.
+
+Windows creates the memory certificate store and chain engine during verification.
+Only setup failures at those two calls carry the typed `TrustUnavailable` error through
+rustls. A rejected certificate or unknown verifier error still fails the site check.
+[Handshake tests](../../adapters/ito-tracker/src/tls/tests/failures.rs) check that
+neither the wording of the error nor the presence of an inner error can identify it.
 
 Share the rustls configuration within a client. Open one chain engine per handshake with default
 system roots. An earlier leaf cache entry masked a new revoked staple in the test with a shared

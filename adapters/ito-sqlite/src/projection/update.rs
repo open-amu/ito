@@ -13,7 +13,7 @@ use crate::Result;
 #[derive(Clone, Copy, Eq, PartialEq)]
 pub(crate) enum Change {
     Dispatch,
-    Restart,
+    Handoff,
     Verification,
     PauseObservation,
     PauseRequest,
@@ -25,7 +25,7 @@ pub(crate) enum Change {
 impl Change {
     pub(crate) fn for_write(write: &Write) -> Self {
         match write {
-            Write::Restart(..) => Self::Restart,
+            Write::Restart(..) | Write::Retire(_) => Self::Handoff,
             Write::Dispatch(_) => Self::Dispatch,
             Write::RestoreVerified => Self::Verification,
             Write::ObservedPause(..) => Self::PauseObservation,
@@ -79,12 +79,12 @@ impl Change {
                 number(previous.control_version().get())?,
                 number(previous.revision().get())?,
                 next.frozen_after_restore(),
-                matches!(self,Self::Dispatch|Self::Restart),
+                matches!(self,Self::Dispatch|Self::Handoff),
                 self == Self::Verification,
                 self == Self::PauseObservation,
                 next.is_released(),
                 self == Self::PauseRequest,
-                self == Self::ResumeRequest, self == Self::Restart
+                self == Self::ResumeRequest, self == Self::Handoff
             ],
         )?)
     }

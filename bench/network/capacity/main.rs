@@ -1,6 +1,7 @@
 //! Freeze each stage at a pipe barrier. The external observer and seeders never
 //! contribute their threads, handles or resident bytes to the sampled process.
 
+mod profile;
 mod transfer;
 
 use ito_contracts::{Client, Database, Host};
@@ -58,6 +59,9 @@ fn prepare(host: &mut Host, root: &Root, ordinal: u64) -> (Task, Client) {
 
 fn main() {
     let swarm = match input().as_str() {
+        "idle" => return profile::idle(),
+        #[cfg(target_os = "linux")]
+        mode @ ("manual" | "managed") => return profile::download::run(mode),
         "direct" => false,
         "swarm" => true,
         _ => panic!("unexpected fixture"),

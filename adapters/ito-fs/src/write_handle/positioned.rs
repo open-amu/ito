@@ -17,7 +17,7 @@ impl WriteHandle {
     }
 
     /// Write exactly to a boundary file by its base manifest ordinal.
-    /// On OutcomeUnknown, invalidate coverage and verify before retrying.
+    /// On OutputFull or OutcomeUnknown invalidate coverage and recheck.
     pub fn write_boundary_at(&mut self, index: usize, offset: u64, bytes: &[u8]) -> Result<()> {
         self.check_writeback()?;
         let file = self.files.get_mut(index).ok_or(StoreFailure::OutOfRange)?;
@@ -43,7 +43,7 @@ impl WriteHandle {
     }
 
     /// Write exactly to a currently installed payload at a file-relative
-    /// offset. On OutcomeUnknown, invalidate coverage and verify before retrying.
+    /// offset. On OutputFull or OutcomeUnknown invalidate coverage and recheck.
     pub fn write_payload_at(&mut self, file_id: FileId, offset: u64, bytes: &[u8]) -> Result<()> {
         self.check_writeback()?;
         let (file, container) = Self::selected(&mut self.payloads, file_id)?;

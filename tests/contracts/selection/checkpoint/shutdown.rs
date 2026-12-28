@@ -5,6 +5,8 @@
 mod admission;
 #[path = "shutdown/driver.rs"]
 mod driver;
+#[path = "shutdown/retirement.rs"]
+mod retirement;
 
 use super::*;
 use driver::Sessions;

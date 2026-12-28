@@ -18,6 +18,7 @@ use std::{
     time::Duration,
 };
 
+use ito_domain::SourcePrivacy;
 use ito_ports::network::{
     Announce, MAX_TRACKER_PEERS, PeerFamilies, ProxyEndpoint, TrackerError, TrackerProtocol,
     TrackerReply,
@@ -46,7 +47,7 @@ const MAX_TIMEOUT: Duration = Duration::from_secs(45);
 /// let _ = client.timeout;
 /// ```
 pub struct Client {
-    tls: Option<Arc<rustls::ClientConfig>>,
+    tls: Result<Arc<rustls::ClientConfig>>,
     #[cfg(windows)]
     proxy_tls: std::sync::OnceLock<Result<Arc<rustls::ClientConfig>>>,
     timeout: Duration,
@@ -66,7 +67,7 @@ impl Client {
             return Err(TrackerError::Limit);
         }
         Ok(Self {
-            tls: None,
+            tls: Err(TrackerError::Forbidden),
             #[cfg(windows)]
             proxy_tls: std::sync::OnceLock::new(),
             timeout,
@@ -92,6 +93,8 @@ impl Client {
         self
     }
 
+    /// A blocked private endpoint or unusable reply yields Unavailable.
+    /// Local refusals never justify moving to another private site.
     /// Run one authorized IPv4 announce on a host worker. Both callbacks
     /// must return promptly. Withdrawal blocks further sends and discards
     /// replies. An already sent request cannot be recalled. Return after
@@ -125,14 +128,21 @@ impl Client {
             return Err(TrackerError::Limit);
         }
         let _slot = Slot::acquire(&self.active)?;
-        let origin = Endpoint::parse(endpoint, request.protocol)?;
+        let origin = Endpoint::parse(endpoint, request.protocol)
+            .map_err(|error| site_error(request, error))?;
         deadline.remaining()?;
         let tls = match request.protocol {
             TrackerProtocol::Https => Some(self.https_config()?),
             TrackerProtocol::Http | TrackerProtocol::Udp => None,
         };
-        let address = origin.resolve(self.resolver.as_deref())?;
+        let address = origin
+            .resolve(self.resolver.as_deref())
+            .map_err(|error| match error {
+                TrackerError::Forbidden => site_error(request, error),
+                _ => route_error(request.privacy, error),
+            })?;
         deadline.remaining()?;
+        let address = address.ok_or(TrackerError::Unavailable)?;
         let reply = match request.protocol {
             TrackerProtocol::Http | TrackerProtocol::Https => {
                 http::announce(&origin, address, request, &deadline, tls)
@@ -143,6 +153,28 @@ impl Client {
     }
 }
 
+// DNS cache and proxy setup failures precede contact with the site.
+fn route_error(privacy: SourcePrivacy, error: TrackerError) -> TrackerError {
+    if privacy == SourcePrivacy::Private && error != TrackerError::Cancelled {
+        return TrackerError::RouteUnavailable;
+    }
+    error
+}
+
+// Only an unusable authenticated endpoint or its reply counts here.
+// Local admission, grant, trust setup and proxy checks keep their errors.
+fn site_error(request: &Announce, error: TrackerError) -> TrackerError {
+    if request.privacy == SourcePrivacy::Private
+        && matches!(
+            error,
+            TrackerError::Forbidden | TrackerError::Limit | TrackerError::Invalid
+        )
+    {
+        return TrackerError::Unavailable;
+    }
+    error
+}
+
 struct Slot<'a>(&'a AtomicUsize);
 
 impl<'a> Slot<'a> {
@@ -151,7 +183,7 @@ impl<'a> Slot<'a> {
             .try_update(Ordering::Relaxed, Ordering::Relaxed, |used| {
                 used.checked_add(1).filter(|n| *n <= MAX_CALLS)
             })
-            .map_err(|_| TrackerError::Unavailable)?;
+            .map_err(|_| TrackerError::Busy)?;
         Ok(Self(active))
     }
 }

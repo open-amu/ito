@@ -14,9 +14,9 @@ const INSERT: &str = "INSERT INTO network_sessions(
     build_mask,driver_mask,probe_mask,source_mask,user_mask,privacy,output_authorized,
     decision,overlap_mask,overlap_connections,overlap_download,overlap_upload,
     stage,prepared_sequence,session_mask,session_connections,session_download,session_upload,
-    target_mask,explicit_peers)
+    target_mask,explicit_peers,budget_shares)
     VALUES (?1,?2,?3,?4,'pending',?5,?6,?7,?8,?9,?10,?11,?12,?13,?14,?15,
-            ?16,?17,?18,?19,?20,?21,?22,?23,?24,?25,?26,?27,?28,?29,?30,?31,?32,?33,?34,?35)";
+            ?16,?17,?18,?19,?20,?21,?22,?23,?24,?25,?26,?27,?28,?29,?30,?31,?32,?33,?34,?35,?36)";
 
 const ADVANCE: &str = "UPDATE network_sessions SET
     sequence=?4,phase='pending',task_revision=?5,control_version=?6,
@@ -26,7 +26,7 @@ const ADVANCE: &str = "UPDATE network_sessions SET
     privacy=?21,output_authorized=?22,decision=?23,
     overlap_mask=?24,overlap_connections=?25,overlap_download=?26,overlap_upload=?27,
     stage=?28,prepared_sequence=?29,session_mask=?30,session_connections=?31,
-    session_download=?32,session_upload=?33,target_mask=?34,explicit_peers=?35
+    session_download=?32,session_upload=?33,target_mask=?34,explicit_peers=?35,budget_shares=?36
     WHERE binding_id=?1 AND slot=?2 AND store_epoch=?3";
 
 fn issue(db: &Connection, slot: &str, sql: &str, record: &NetworkRecord) -> Result<()> {
@@ -82,6 +82,7 @@ fn issue(db: &Connection, slot: &str, sql: &str, record: &NetworkRecord) -> Resu
             budgets.map(NetworkLimits::upload),
             effective.settings().capabilities().bits(),
             effective.explicit_peer_denial().is_none(),
+            action.policy.budget_shares().get(),
         ],
     )?;
     if changed != 1 {

@@ -4,11 +4,13 @@
 mod exit;
 mod format;
 mod meter;
+mod retirement;
 mod settlement;
 mod store;
 pub use exit::{ExitTarget, SessionExit, SessionRegistration};
 pub use format::DriverFormat;
 pub use meter::MeterBaseline;
+pub use retirement::{RetirementPause, RetirementProof, RetirementStore, UnsealedWriter};
 pub use settlement::SessionExitStore;
 pub use store::{CheckpointStore, GroupSize};
 
@@ -93,6 +95,8 @@ pub trait CheckpointDriver: DriverSession {
     /// Rehash one selected piece through the new binding's fixed handles.
     /// Submit in increasing order, before the first transfer. A repeated
     /// pending index only observes work already admitted. Retire on loss.
+    /// If the original pins cannot be verified before submission, return
+    /// the audit failure and retry the same candidate on the same binding.
     fn restart_piece(
         &self,
         history: History,

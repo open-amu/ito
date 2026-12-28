@@ -1,7 +1,7 @@
 //! A push can only follow a complete batch of dispersed payload writes.
 
-use super::{LOCAL, Member, SMALL, StoreFailure, Writeback, io};
-use ito_ports::files::FileId;
+use super::{LOCAL, Member, SMALL, Writeback, io};
+use ito_ports::{files::FileId, store::StoreFailure};
 
 fn selected() -> Writeback {
     Writeback::new(Member::Payload(FileId::new(7).expect("file")))
@@ -43,7 +43,7 @@ fn a_local_working_set_can_wrap_without_pushing_until_a_distant_write_arrives() 
     }
     assert_eq!(
         batch.written(0, 1 << 20, || Err(io::ErrorKind::StorageFull.into())),
-        Err(StoreFailure::OutcomeUnknown)
+        Err(StoreFailure::OutputFull)
     );
 }
 
@@ -117,7 +117,7 @@ fn only_batches_of_small_scattered_writes_can_push_on_the_third_write() {
     batch.written(LOCAL, SMALL, unexpected).expect("second");
     assert_eq!(
         batch.written(0, SMALL, || Err(io::ErrorKind::StorageFull.into())),
-        Err(StoreFailure::OutcomeUnknown)
+        Err(StoreFailure::OutputFull)
     );
 }
 

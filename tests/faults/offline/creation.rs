@@ -43,7 +43,9 @@ pub(super) fn hold(host: &Host, path: &Path, task_id: TaskId, case: &str) -> ! {
         let plan = plan_dispatch(&task, attempt, claim).expect("dispatch");
         let group = store.manifest(history, task_id).expect("manifest");
         let lease = WriteLease::acquire(&root, group).expect("base");
-        store.dispatch_files(history, plan, &lease).expect("grant");
+        store
+            .dispatch_files(history, plan, &lease, driver.content_id())
+            .expect("grant");
         (driver, attempt, lease)
     } else {
         let (choice, base, files) = store.restart_group(history, &task).expect("group");
@@ -62,7 +64,9 @@ pub(super) fn hold(host: &Host, path: &Path, task_id: TaskId, case: &str) -> ! {
         };
         let lease = WriteLease::acquire(&root, base.clone()).expect("base");
         let pins = PayloadLease::acquire(&root, base, files).expect("payloads");
-        store.restart(history, plan, &lease, &pins).expect("grant");
+        store
+            .restart(history, plan, &lease, &pins, driver.content_id())
+            .expect("grant");
         pins.into_handle().close().expect("return selection pins");
         (driver, attempt, lease)
     };
@@ -98,7 +102,11 @@ fn kill(case: &str) -> Lost {
     let root = Root::register(dir.path(), history.profile).expect("register");
     let task_id = host
         .files(&root)
-        .create(client.create(1, 2, 3), &targets())
+        .create_with_metainfo(
+            client.create(1, 2, 3),
+            &targets(),
+            extract("change").0.metainfo_bytes(),
+        )
         .expect("claim")
         .task;
     let group = host.store.manifest(history, task_id).expect("base");

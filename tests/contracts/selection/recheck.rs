@@ -55,22 +55,24 @@ fn only_confirmed_pause_allows_a_fresh_check_of_the_same_files() {
         .select(request, t.input(retry.clone()))
         .expect("recheck");
     assert_eq!(
-        controls.drive_selection(t.binding, &t.root),
-        Ok(Progress::Idle)
-    );
-    assert_eq!(
         t.snapshot().selection(),
         Some(SelectionStatus::Pending(retry.key()))
     );
     assert_eq!(t.driver.sends.get(), 1);
-    t.host
-        .service
-        .submit(t.client.resume(5, receipt.task, receipt.control_version))
-        .expect("resume");
     assert_eq!(
         controls.drive_selection(t.binding, &t.root),
         Ok(Progress::Applied)
     );
+    assert_eq!(t.snapshot().confirmed_selection(), Some(retry.key()));
+    assert_eq!(controls.drive(t.binding), Ok(Progress::Idle));
+    assert_eq!(
+        controls.drive_selection(t.binding, &t.root),
+        Ok(Progress::Idle)
+    );
+    t.host
+        .service
+        .submit(t.client.resume(5, receipt.task, receipt.control_version))
+        .expect("resume");
     assert_eq!(t.snapshot().writers().binding_paused(t.binding), Some(true));
     assert_eq!(controls.drive(t.binding), Ok(Progress::Applied));
     assert_eq!(t.driver.sends.get(), 2);

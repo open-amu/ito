@@ -38,7 +38,10 @@ def install(binary, device, folder):
     (app / "Info.plist").write_bytes(plistlib.dumps(info))
     # Ad hoc simulator signature. No provisioning profile or signing identity.
     subprocess.run(["codesign", "--force", "--sign", "-", app], check=True)
-    simulator("install", device, str(app))
+    # A new simulator can still be slow to install its first app after
+    # bootstatus. Allow the boot budget once. A timeout leaves installation
+    # uncertain, so fail and discard this device without repeating the call.
+    simulator("install", device, str(app), timeout=240)
     return identifier
 
 

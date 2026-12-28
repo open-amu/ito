@@ -19,6 +19,19 @@ use crate::{
     stamp,
 };
 
+/// Create only the last component of an absolute path for application state
+/// or a future managed root. Choose a trusted parent outside registered roots.
+/// The new directory starts empty, with owner-only Unix permissions or a
+/// protected Windows ACL. There is no registration, seal or surviving lock.
+/// Existing entries and links are refused. A sync or verification failure
+/// can leave a directory behind. Inspect it before retrying.
+pub fn create_private_directory(path: &Path) -> Result<()> {
+    let lineage = os::create_lineage(path, owner::MARKER)?;
+    let directory = os::verified_root(&lineage)?;
+    check_private(directory, identity(directory)?.device())?;
+    os::check_empty(directory)
+}
+
 /// The host owns one private directory and at most 128 ancestors. Close
 /// or drop releases the host lock. Child leases keep their own pins.
 #[must_use]

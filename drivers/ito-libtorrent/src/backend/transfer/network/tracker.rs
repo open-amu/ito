@@ -12,7 +12,10 @@ use crate::backend::{
 use ito_domain::{AddressScope, Download, ManifestId, SelectionKey, Session, SourcePrivacy};
 use ito_lt_sys::{PeerAdmission, PeerOrigin, TorrentSlot};
 use ito_ports::{
-    network::{MAX_TRACKER_PEERS, TrackerDriver, TrackerError, TrackerIdentity, TrackerProtocol},
+    network::{
+        MAX_TRACKER_PEERS, TrackerDriver, TrackerError, TrackerIdentity, TrackerProtocol,
+        TrackerSlot,
+    },
     store::History,
 };
 use std::net::SocketAddr;
@@ -20,7 +23,9 @@ use std::net::SocketAddr;
 #[cfg(test)]
 mod tests;
 
+mod private;
 mod registration;
+pub(in crate::backend::transfer) use private::PrivateTracker;
 
 impl<W: ManagedWrite> TrackerDriver for Libtorrent<W> {
     fn tracker_identity(
@@ -52,6 +57,21 @@ impl<W: ManagedWrite> TrackerDriver for Libtorrent<W> {
             })
         })
         .map_err(|_| TrackerError::Unavailable)?
+    }
+
+    fn select_private_tracker(
+        &self,
+        action: &NetworkAction,
+        slot: TrackerSlot,
+    ) -> Result<(), TrackerError> {
+        let action = action.clone();
+        self.call(move |owner| owner.select_private_tracker(&action, slot))
+            .map_err(|_| TrackerError::Unavailable)?
+    }
+
+    fn private_tracker_failed(&self, action: &NetworkAction, slot: TrackerSlot) {
+        let action = action.clone();
+        let _ = self.call(move |owner| owner.private_tracker_failed(&action, slot));
     }
 
     fn connect_peers(
@@ -145,20 +165,6 @@ impl<W: ManagedWrite> Owner<W> {
             return Err(TrackerError::Unavailable);
         }
         Ok((live, snapshot.transferring))
-    }
-}
-
-impl Mode {
-    pub(in crate::backend) fn tracked(self) -> bool {
-        matches!(self, Self::Trackers(_))
-    }
-
-    pub(super) fn accepts(self, privacy: SourcePrivacy) -> bool {
-        match self {
-            Self::Metainfo => true,
-            Self::Trackers(registered) => privacy == registered,
-            Self::Loopback => false,
-        }
     }
 }
 

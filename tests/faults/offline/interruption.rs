@@ -80,7 +80,11 @@ fn kill(case: &str) -> Crash {
     let root = Root::register(dir.path(), history.profile).expect("register");
     let task = host
         .files(&root)
-        .create(client.create(1, 2, 3), &targets())
+        .create_with_metainfo(
+            client.create(1, 2, 3),
+            &targets(),
+            extract("change").0.metainfo_bytes(),
+        )
         .expect("claim")
         .task;
     let group = host.store.manifest(history, task).expect("group");

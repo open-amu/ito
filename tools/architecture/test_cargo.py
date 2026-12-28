@@ -139,9 +139,27 @@ class CargoArchitectureTests(unittest.TestCase):
             self.check_edge(peer, "ito-winfs-sys", allowed=False)
             self.check_edge("ito-winfs-sys", peer, allowed=False)
 
-    def test_only_hosts_can_compose_the_vault_with_storage_and_transports(self):
-        for source in ["itod", "ito-ffi"]:
-            self.check_edge(source, "ito-credentials", allowed=True)
+    def test_runtime_cannot_depend_on_the_managed_profile_even_in_tests(self):
+        for kind in ("dependencies", "dev-dependencies"):
+            self.check_edge("ito-runtime", "ito-profile", kind=kind, allowed=False)
+
+    def test_profile_assembles_sessions_without_direct_access_to_native_bridges(self):
+        for dependency in (
+            "ito-domain", "ito-ports", "ito-engine", "ito-runtime", "ito-sqlite",
+            "ito-fs", "ito-tracker", "ito-credentials", "ito-libtorrent",
+        ):
+            self.check_edge("ito-profile", dependency, allowed=True)
+        for bridge in ("ito-lt-sys", "ito-volume-sys", "ito-winfs-sys", "ito-wintrust-sys"):
+            self.check_edge("ito-profile", bridge, allowed=False)
+
+    def test_daemon_and_ffi_delegate_session_assembly_to_the_profile(self):
+        for host in ("itod", "ito-ffi"):
+            self.check_edge(host, "ito-profile", allowed=True)
+            for target in ("ito-runtime", "ito-credentials", "ito-tracker", "ito-sqlite",
+                           "ito-fs", "ito-libtorrent", "ito-aria2", "ito-gopeed"):
+                self.check_edge(host, target, allowed=False)
+
+    def test_the_vault_stays_outside_storage_runtime_and_transfer_drivers(self):
         self.check_edge("ito-credentials", "ito-ports", allowed=True)
         for peer in ["ito-sqlite", "ito-fs", "ito-runtime", "ito-libtorrent", "ito-lt-sys"]:
             self.check_edge(peer, "ito-credentials", allowed=False)
@@ -158,22 +176,20 @@ class CargoArchitectureTests(unittest.TestCase):
             self.check_edge("ito-wintrust-sys", peer, allowed=False)
 
     def test_tracker_transport_stays_outside_the_engine_and_transfer_driver(self):
-        for host in ["itod", "ito-ffi"]:
-            self.check_edge(host, "ito-tracker", allowed=True)
         for peer in ["ito-sqlite", "ito-fs", "ito-runtime", "ito-libtorrent", "ito-lt-sys"]:
             self.check_edge(peer, "ito-tracker", allowed=False)
             self.check_edge("ito-tracker", peer, allowed=False)
         self.check_edge("ito-tracker", "ito-credentials", allowed=False)
         self.check_edge("ito-credentials", "ito-tracker", allowed=True)
 
-    def check_edge(self, source, target, *, allowed):
-        with self.subTest(source=source, target=target), tempfile.TemporaryDirectory() as tmp:
+    def check_edge(self, source, target, *, allowed, kind="dependencies"):
+        with self.subTest(source=source, target=target, kind=kind), tempfile.TemporaryDirectory() as tmp:
             root = Path(tmp)
             (root / "Cargo.toml").write_text(
                 f'[workspace]\nresolver = "3"\nmembers = ["{source}", "{target}"]\n', encoding="utf-8")
             write_crate(root, target, "")
             write_crate(root, source,
-                        f'[dependencies]\n{target} = {{ path = "../{target}" }}')
+                        f'[{kind}]\n{target} = {{ path = "../{target}" }}')
             result = check_workspace(root)
             if allowed:
                 self.assertEqual(result.returncode, 0, result.stderr)

@@ -3,6 +3,7 @@
 
 #[cfg(test)]
 mod tests;
+mod worker;
 
 use std::{
     fs::File,
@@ -14,7 +15,7 @@ use std::{
     thread::{self, JoinHandle},
 };
 
-use ito_ports::store::StoreFailure::OutcomeUnknown;
+use ito_ports::store::StoreFailure::{OutcomeUnknown, OutputFull};
 
 use crate::{Result, object::Object};
 
@@ -41,13 +42,13 @@ enum Phase {
 }
 
 /// The worker and its writer exchange one file through two single-slot
-/// channels. Only success returns the file. A flush error or panic closes
-/// the reply channel. Stop drains the reply, closes the file and command,
+/// channels. Only success returns the file. A panic closes the reply
+/// channel. Stop drains the reply, closes the file and command,
 /// then joins the thread even when the last flush failed.
 struct Worker {
     command: SyncSender<File>,
     // Preserve Sync. Only the writer touches the receiver, through &mut.
-    reply: Mutex<Receiver<File>>,
+    reply: Mutex<Receiver<Result<File>>>,
     thread: JoinHandle<()>,
     slot: Slot,
 }
@@ -56,6 +57,7 @@ enum Slot {
     Empty,
     Cached(Object, File),
     Pending(Object),
+    Full,
     Failed,
 }
 
@@ -119,81 +121,15 @@ impl Writeback {
             Phase::Running(worker) => worker.close()?,
             Phase::Failed => return Err(OutcomeUnknown),
         }
-        result?;
-        self.phase = Phase::Stopped;
-        Ok(())
+        if matches!(result, Ok(()) | Err(OutputFull)) {
+            self.phase = Phase::Stopped;
+        }
+        result
     }
 }
 
 impl Drop for Writeback {
     fn drop(&mut self) {
         let _ = self.stop();
-    }
-}
-
-impl Worker {
-    fn start(flush: impl Fn(&File) -> io::Result<()> + Send + 'static) -> Result<Self> {
-        let (command, requests) = sync_channel::<File>(1);
-        let (report, reply) = sync_channel(1);
-        let thread = thread::Builder::new()
-            .name("ito-writeback".into())
-            .spawn(move || {
-                while let Ok(file) = requests.recv() {
-                    if flush(&file).is_err() || report.send(file).is_err() {
-                        break;
-                    }
-                }
-            })
-            .map_err(|_| OutcomeUnknown)?;
-        Ok(Self {
-            command,
-            reply: Mutex::new(reply),
-            thread,
-            slot: Slot::Empty,
-        })
-    }
-
-    fn submit(&mut self, object: Object, open: impl FnOnce() -> Result<File>) -> Result<()> {
-        let file = match mem::replace(&mut self.slot, Slot::Failed) {
-            Slot::Cached(previous, file) if previous == object => file,
-            Slot::Cached(_, file) => {
-                drop(file);
-                open().map_err(|_| OutcomeUnknown)?
-            }
-            Slot::Empty => open().map_err(|_| OutcomeUnknown)?,
-            Slot::Failed | Slot::Pending(_) => return Err(OutcomeUnknown),
-        };
-        self.command.send(file).map_err(|_| OutcomeUnknown)?;
-        self.slot = Slot::Pending(object);
-        Ok(())
-    }
-
-    fn collect(&mut self, wait: bool) -> Result<()> {
-        let object = match self.slot {
-            Slot::Empty | Slot::Cached(..) => return Ok(()),
-            Slot::Failed => return Err(OutcomeUnknown),
-            Slot::Pending(object) => object,
-        };
-        let file = match self.reply.get_mut() {
-            Err(_) => None,
-            Ok(reply) if wait => reply.recv().ok(),
-            Ok(reply) => match reply.try_recv() {
-                Ok(file) => Some(file),
-                Err(TryRecvError::Empty) => return Ok(()),
-                Err(TryRecvError::Disconnected) => None,
-            },
-        };
-        let Some(file) = file else {
-            self.slot = Slot::Failed;
-            return Err(OutcomeUnknown);
-        };
-        self.slot = Slot::Cached(object, file);
-        Ok(())
-    }
-
-    fn close(self) -> Result<()> {
-        drop(self.slot);
-        drop(self.command);
-        self.thread.join().map_err(|_| OutcomeUnknown)
     }
 }

@@ -44,14 +44,29 @@ pub(super) struct Writer {
     pub(super) base_count: usize,
     pub(super) installed: Option<Pins>,
     pub(super) closed: Arc<AtomicBool>,
+    pub(super) detached_before_close: Arc<AtomicBool>,
     pub(super) writes: Vec<(File, u64, Vec<u8>)>,
     pub(super) reads: Vec<(File, u64, usize)>,
+    pub(super) invalidated: Vec<File>,
     pub(super) fail_write: Option<File>,
     pub(super) fail_read: Option<File>,
+    pub(super) denied_read: Option<File>,
+    pub(super) root: Root,
     pub(super) busy_stamp: Option<File>,
     pub(super) fail_install: bool,
+    pub(super) fail_detach: bool,
     pub(super) fail_flush: bool,
     pub(super) flushes: usize,
+}
+
+#[derive(Default)]
+pub(super) enum Root {
+    #[default]
+    Unchecked,
+    Missing,
+    Foreign,
+    Returning,
+    Available,
 }
 
 impl Writer {
@@ -87,8 +102,15 @@ impl Writer {
         assert!(!bytes.is_empty());
         self.reads.push((file, offset, bytes.len()));
         bytes.fill(0xe5);
+        if matches!(self.root, Root::Returning) {
+            self.root = Root::Available;
+            return Err(StoreFailure::Unavailable);
+        }
         if self.busy_stamp == Some(file) {
             return Err(StoreFailure::Busy);
+        }
+        if self.denied_read == Some(file) {
+            return Err(StoreFailure::Unauthorized);
         }
         if self.fail_read == Some(file) {
             return Err(StoreFailure::Unavailable);
@@ -111,6 +133,18 @@ impl Writer {
 
 impl ManagedWrite for Writer {
     type Payload = Pins;
+
+    fn check_pins(&self) -> Result<()> {
+        match self.root {
+            Root::Unchecked | Root::Foreign => Err(StoreFailure::Unauthorized),
+            Root::Missing | Root::Returning => Err(StoreFailure::Unavailable),
+            Root::Available => Ok(()),
+        }
+    }
+
+    fn is_lease_pending(&self) -> bool {
+        matches!(self.root, Root::Foreign | Root::Missing)
+    }
 
     fn base_count(&self) -> usize {
         self.base_count
@@ -135,7 +169,22 @@ impl ManagedWrite for Writer {
     }
 
     fn detach_payloads(&mut self) -> Result<()> {
-        self.installed.take().map_or(Ok(()), ManagedPayload::close)
+        if let Some(pins) = self.installed.take() {
+            pins.close()?;
+            if self.fail_detach {
+                return Err(StoreFailure::Unavailable);
+            }
+        }
+        Ok(())
+    }
+
+    fn invalidate_payload_audit(&mut self, file_id: FileId) {
+        self.invalidated.push(self.selected(file_id));
+    }
+
+    fn invalidate_boundary_audit(&mut self, index: usize) {
+        assert_eq!(index, EDGE);
+        self.invalidated.push(File::Boundary);
     }
 
     fn read_payload_at(&mut self, file_id: FileId, offset: u64, bytes: &mut [u8]) -> Result<()> {
@@ -169,6 +218,8 @@ impl ManagedWrite for Writer {
     }
 
     fn close(mut self) -> Result<()> {
+        self.detached_before_close
+            .store(self.installed.is_none(), Ordering::SeqCst);
         self.closed.store(true, Ordering::SeqCst);
         self.detach_payloads()?;
         self.flush()

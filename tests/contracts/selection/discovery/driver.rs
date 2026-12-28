@@ -10,13 +10,19 @@ impl NetworkDriver for Driver {
         if self.drift.get() {
             return NetworkInspection::Inconsistent;
         }
+        let active = u32::from(self.connected.get());
         NetworkInspection::Observed(NetworkReadback {
             action: action.clone(),
             actual: action.settings(),
             listening: action.settings().capabilities().contains(Listen),
             dht_running: false,
             port_mapping: false,
-            connections: NetworkConnections::default(),
+            connections: NetworkConnections {
+                tcp_out: active,
+                ipv4: active,
+                http_tracker: active,
+                ..Default::default()
+            },
         })
     }
     fn inhibit_network(&self, _: Binding) {
@@ -25,6 +31,29 @@ impl NetworkDriver for Driver {
 }
 
 impl TrackerDriver for Driver {
+    fn select_private_tracker(
+        &self,
+        action: &NetworkAction,
+        slot: TrackerSlot,
+    ) -> Result<(), TrackerError> {
+        assert_eq!(action.context.privacy, SourcePrivacy::Private);
+        if self
+            .private_tracker
+            .get()
+            .is_some_and(|active| active != slot)
+        {
+            return Err(TrackerError::Forbidden);
+        }
+        self.private_tracker.set(Some(slot));
+        Ok(())
+    }
+
+    fn private_tracker_failed(&self, action: &NetworkAction, slot: TrackerSlot) {
+        assert_eq!(action.context.privacy, SourcePrivacy::Private);
+        assert_eq!(self.private_tracker.get(), Some(slot));
+        self.failed_site.set(Some(slot));
+    }
+
     fn tracker_identity(
         &self,
         action: &NetworkAction,

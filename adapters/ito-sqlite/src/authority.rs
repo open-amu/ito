@@ -56,6 +56,33 @@ pub(crate) fn owns(db: &Connection, scope: Scope, task: TaskId) -> Result<bool> 
 }
 
 impl SqliteStore {
+    /// Resolve the creator's current grant for a trusted profile worker.
+    /// A missing task or inactive principal returns None. This read never
+    /// issues or refreshes a grant. Each later access must recheck it.
+    pub fn owner_scope(&self, history: History, task: TaskId) -> Result<Option<Scope>> {
+        self.read(|db| {
+            check_history(db, history)?;
+            let mut query = db.prepare_cached(
+                "SELECT principal_id,authorization FROM operations JOIN principals USING(principal_id)
+                 WHERE kind='create' AND task_id=?1 AND active=1",
+            )?;
+            let mut rows = query.query([task.get()])?;
+            let Some(row) = rows.next()? else {
+                return Ok(None);
+            };
+            let scope = Scope {
+                profile: history.profile,
+                epoch: history.epoch,
+                principal: PrincipalId::new(row.get(0)?).ok_or(StoreError::Corrupt)?,
+                authorization: Authorization::new(row.get(1)?).ok_or(StoreError::Corrupt)?,
+            };
+            if rows.next()?.is_some() {
+                return Err(StoreError::Corrupt);
+            }
+            Ok(Some(scope))
+        })
+    }
+
     /// Install a grant after host authentication. Every installation invalidates
     /// earlier scopes, including grants held across a revocation.
     pub fn authorize(&self, principal: PrincipalId) -> Result<Scope> {

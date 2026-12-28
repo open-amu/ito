@@ -4,6 +4,9 @@
 
 #![cfg(feature = "native")]
 
+#[path = "waiter/recheck.rs"]
+mod recheck;
+
 use ito_lt_sys::{DiskRequest, NativeError, TorrentSession};
 use std::{
     thread,
@@ -99,4 +102,64 @@ fn closing_releases_a_blocked_waiter_and_retires_its_handle() {
     let mut replacement = selected();
     assert_eq!(waiter.wait(Duration::ZERO), Err(NativeError::Stale));
     replacement.close().expect("close replacement");
+}
+
+fn defer(session: &mut TorrentSession) {
+    let mut waiter = session.disk_waiter().expect("first ticket");
+    assert_eq!(waiter.wait(Duration::from_secs(10)), Ok(true));
+    for _ in 0..2 {
+        let result = session.service_with_flush_retry(
+            |request| {
+                assert!(matches!(request, DiskRequest::Flush));
+                Err("waiting")
+            },
+            |cause| *cause == "waiting",
+        );
+        assert_eq!(result, Ok(Some(Err("waiting"))));
+        assert_eq!(waiter.wait(Duration::ZERO), Ok(false));
+    }
+}
+
+#[test]
+fn a_deferred_flush_can_finish_on_the_original_ticket_or_be_cancelled_by_close() {
+    for cancel in [false, true] {
+        let mut session = TorrentSession::open(64, &metadata()).expect("session");
+        defer(&mut session);
+        if !cancel {
+            assert_eq!(
+                session.service(|request| {
+                    assert!(matches!(request, DiskRequest::Flush));
+                    Ok::<_, ()>(())
+                }),
+                Ok(Some(Ok(())))
+            );
+            settle(&mut session);
+        }
+        session.close().expect("cancel or join");
+        assert_eq!(
+            session.service(|_| Ok::<_, ()>(())),
+            Err(NativeError::Stale)
+        );
+    }
+}
+
+#[test]
+fn a_failed_write_never_asks_for_a_flush_retry_or_returns_its_buffer_twice() {
+    let mut session = selected();
+    let mut waiter = session.disk_waiter().expect("write");
+    session.submit_piece(0, &PIECE).expect("piece");
+    assert_eq!(waiter.wait(Duration::from_secs(10)), Ok(true));
+    let result = session.service_with_flush_retry(
+        |request| {
+            assert!(matches!(request, DiskRequest::Write { .. }));
+            Err("failed")
+        },
+        |_| panic!("must not repeat a failed write"),
+    );
+    assert_eq!(result, Ok(Some(Err("failed"))));
+    assert!(!matches!(
+        session.service::<()>(|_| panic!("no retry")),
+        Ok(Some(_))
+    ));
+    session.close().expect("join");
 }

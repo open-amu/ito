@@ -15,16 +15,71 @@ the confirmation by a full priority readback from the live writer.
 
 ## Must not break
 
+- [Queued choices](../../adapters/ito-sqlite/src/selection/preselection.rs) authenticate the stored
+  content before pinning and at commit. Replacing a pending explicit choice requires a paused
+  task and no dispatch attempt in this execution. [History](../../adapters/ito-sqlite/src/selection/validate/history.rs)
+  checks the receipt and order of each version. Superseded versions have no writer outcome.
+- [Retirement](../../adapters/ito-sqlite/src/checkpoint/restart/retirement.rs) keeps the default
+  in the predecessor and transfers all claims. The first explicit choice starts at version one.
+  [Dispatch](../../adapters/ito-sqlite/src/projection/apply.rs) copies the default with its grant
+  only if the successor has no explicit choice.
+- The [first confirmation](../../crates/ito-domain/src/task/checkpoint.rs) on a successor
+  requires a [recheck](../decisions/full-recheck-after-restart.md) at any version.
 - A choice counts only after the original writer read back every priority for that exact version.
+- Before the grant, [check the registered root](../../crates/ito-runtime/src/control/selection.rs)
+  before pinning and again before rejecting denied pins. An [unavailable root](../../tests/contracts/selection/rejection/pinning.rs)
+  leaves the requested choice intact. A different verified root still fails authorization.
+- Before reset or priority assignment, [prepare the exchange](../../drivers/ito-libtorrent/src/backend/transfer/selection/exchange.rs).
+  The [file adapter](../../adapters/ito-fs/src/write_handle/managed.rs) retains the old
+  group until acceptance. The [disk](../../drivers/ito-libtorrent/src/disk/reselection/exchange.rs)
+  changes pins, routes and coverage together. No path lookup follows acceptance
+  to install these pins. Adapters without preparation use [direct installation](../../drivers/ito-libtorrent/src/backend/transfer/selection/install.rs).
+- A root outage retains the original candidate for another audit. A reset can
+  wait for its own flush. A [refusal](../../drivers/ito-libtorrent/src/backend/transfer/selection/refusal.rs)
+  requires an unchanged picker and closure of the unused group. Transfer stays
+  fenced until readback. A [stop](control.md) may supersede that action.
+- During a paused change, an [unavailable read](../../drivers/ito-libtorrent/src/disk/reselection/staged.rs)
+  waits if the pin audit is busy or the lease cannot be verified. Keep the
+  [read position](../../drivers/ito-libtorrent/src/backend/transfer/selection/verification.rs)
+  on either side of reset. Never repeat a failed boundary write or a native submission.
+- A [busy read after reset](../../drivers/ito-libtorrent/src/disk/tests/reselection/failures.rs)
+  keeps the same candidate fenced until a later owner turn.
+- A [temporary path change](../../drivers/ito-libtorrent/src/disk/tests/reselection/paths.rs)
+  can defer the same post-reset read under the owner's audit backoff.
+  All pieces share one retry budget. Each contributing [pin](files.md)
+  must pass a new audit on every attempt before native verification.
+- After submission the [ticket policy](../../drivers/ito-libtorrent/src/backend/transfer/tickets/policy.rs)
+  has a separate allowance shared by all native reads and writes for the
+  choice. A busy audit or a displaced root or lock spends neither allowance
+  and can also hold a flush. Keep the original request and
+  wait for native verification before inspecting the choice. See
+  [changed paths](../decisions/retire-changed-paths.md).
+- Before reset, a failed copy can still preserve the old picker. After reset,
+  an [unreadable candidate](../../tests/contracts/libtorrent/reselection/unreadable.rs)
+  loses only that piece. Continue verifying later pieces and require the
+  original priority readback. Stop can still supersede the pending choice.
 - A rejection withdraws the pending choice only. An unknown result is not a rejection.
 - Changing files on a running writer needs a confirmed pause first (`PauseRequired`).
-- Files chosen earlier stay reserved and protected until release.
+  After a failed disk ticket the [profile](profile.md) can carry a new unsent
+  choice to a different execution without changing the interrupted picker.
+- Files chosen earlier stay reserved and protected until release. After release the historical
+  mapping is still checked even if the successor never acquired a binding.
 - A new mapping drops old block coverage. Retained bytes count again only after native verification.
 - Unselected neighbours of a boundary piece go into one sparse boundary file, never into a user file.
 - Limits: 8,192 layout slots, padding included. A magnet has no selection until its metadata is verified.
 
 ## Tests
 
+- [After release](../../tests/contracts/selection/checkpoint/shutdown/retirement/released.rs)
 - [selection.rs](../../tests/contracts/selection.rs) and `tests/contracts/selection/`
+- [Before dispatch](../../tests/contracts/files/preselection.rs), [kill before dispatch](../../tests/faults/managed/metainfo.rs)
+- [Replacing a queued choice](../../tests/contracts/files/preselection/replacement.rs)
+- [Paused selection after retirement](../../crates/ito-profile/src/coordinator/tests/reselection.rs),
+  [kill after reselection](../../tests/faults/profile/owner.rs)
+- [After a refusal](../../tests/contracts/selection/checkpoint/restart.rs),
+  [surviving files](../../tests/contracts/libtorrent/profile/survivors.rs)
+- [Root outage after a grant](../../tests/contracts/libtorrent/control/outage.rs)
+- [Outage between native tickets of a single piece](../../drivers/ito-libtorrent/src/backend/transfer/selection/tests/retry.rs)
+- [Candidate deletion after a grant](../../tests/contracts/libtorrent/control/deletion.rs)
 - Real driver: [libtorrent/reselection.rs](../../tests/contracts/libtorrent/reselection.rs)
 - Crash: [selection.rs](../../tests/faults/selection.rs), [offline/interruption.rs](../../tests/faults/offline/interruption.rs)

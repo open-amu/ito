@@ -16,7 +16,10 @@ use ito_ports::{
     session::DriverResolver,
     store::StoreFailure,
 };
-use std::time::{Duration, Instant};
+use std::{
+    sync::Arc,
+    time::{Duration, Instant},
+};
 
 pub(super) struct Reader<G> {
     pub grant: PlaybackGrant,
@@ -24,6 +27,8 @@ pub(super) struct Reader<G> {
     // Cancelling a window must not make its ticket valid on the next seek.
     last_generation: Option<WindowGeneration>,
     pub buffer: Reservation,
+    // The last detached window loses permission on seek or reader close.
+    pub(super) handoff: Option<Arc<PlaybackGrant>>,
     pub expires: Instant,
     _guard: G,
     permit: Permit,
@@ -79,6 +84,7 @@ impl<S: PlaybackStore, F: PayloadRoot, R: DriverResolver<Driver: PlaybackDriver>
                 window: None,
                 last_generation: None,
                 buffer: Reservation::new(self.scheduler),
+                handoff: None,
                 expires: Instant::now() + Duration::from_secs(30),
                 _guard: guard,
                 permit,
@@ -130,6 +136,7 @@ impl<S: PlaybackStore, F: PayloadRoot, R: DriverResolver<Driver: PlaybackDriver>
             .ok_or(StoreFailure::StalePlan)?;
         let ticket = ReadTicket::issue(reader_id, reader.last_generation)?;
         reader.buffer.replace(size, &mut reader.window)?;
+        reader.handoff = None;
         // Withdraw sole interest before installing the next generation.
         // A failed cancellation must not leave the old ticket deliverable.
         if let Err(error) = self.refresh() {

@@ -57,8 +57,8 @@ pub(super) fn existing(
     Ok(found)
 }
 
-struct Group {
-    choice: Selection,
+pub(super) struct Group {
+    pub(super) choice: Selection,
     base: Manifest,
     payloads: Vec<Payload>,
     operation: Option<u64>,
@@ -99,6 +99,18 @@ fn load(db: &Connection, binding: Binding, key: SelectionKey) -> Result<Option<G
     let Some((layout, count, released, operation)) = header else {
         return Ok(None);
     };
+    group(db, owner.id, key, layout, count, released, operation).map(Some)
+}
+
+pub(super) fn group(
+    db: &Connection,
+    execution: ExecutionId,
+    key: SelectionKey,
+    layout: Vec<u8>,
+    count: usize,
+    released: bool,
+    operation: Option<u64>,
+) -> Result<Group> {
     if !(1..=MAX_TARGETS).contains(&count) {
         return Err(StoreError::Corrupt);
     }
@@ -107,7 +119,7 @@ fn load(db: &Connection, binding: Binding, key: SelectionKey) -> Result<Option<G
         "SELECT p.file_id,p.file_token FROM selection_members m JOIN payloads p USING(execution_id,file_id)
          WHERE m.execution_id=?1 AND m.selection_version=?2 ORDER BY p.file_id",
     )?;
-    let mut rows = stmt.query([owner.id.get(), key.selection_version.get()])?;
+    let mut rows = stmt.query([execution.get(), key.selection_version.get()])?;
     let mut payloads = Vec::with_capacity(count);
     let mut ids = Vec::with_capacity(count);
     while let Some(row) = rows.next()? {
@@ -123,18 +135,18 @@ fn load(db: &Connection, binding: Binding, key: SelectionKey) -> Result<Option<G
     }
     let choice = Selection::rebuild(&manifest, key.selection_version, &ids)
         .map_err(|_| StoreError::Corrupt)?;
-    let base = files::load(db, owner.id)?.ok_or(StoreError::Corrupt)?;
+    let base = files::load(db, execution)?.ok_or(StoreError::Corrupt)?;
     Payload::check_group(&base, &payloads).map_err(|_| StoreError::Corrupt)?;
     if !released {
-        files::check_held(db, owner.id, &base)?;
-        super::check_claims(db, owner.id)?;
+        files::check_held(db, execution, &base)?;
+        super::check_claims(db, execution)?;
     }
-    Ok(Some(Group {
+    Ok(Group {
         choice,
         base,
         payloads,
         operation,
-    }))
+    })
 }
 
 pub(crate) fn files(
@@ -151,8 +163,21 @@ pub(crate) fn check_replay(
     receipt: Receipt,
     input: &SelectionInput,
 ) -> Result<()> {
-    let group =
-        load(db, input.binding(), input.choice().key())?.ok_or(StoreError::RequestConflict)?;
+    use ito_ports::files::SelectionOrigin;
+    let binding = match input.origin() {
+        SelectionOrigin::Metainfo(content) => {
+            return super::preselection::replay(db, receipt, content, input.choice());
+        }
+        SelectionOrigin::Writer(binding) => binding,
+    };
+    if super::preselection::preceded_dispatch(
+        db,
+        binding.attempt.execution.id,
+        input.choice().selection_version().get(),
+    )? {
+        return Err(StoreError::RequestConflict);
+    }
+    let group = load(db, binding, input.choice().key())?.ok_or(StoreError::RequestConflict)?;
     if group.operation != Some(receipt.operation.get()) || &group.choice != input.choice() {
         return Err(StoreError::RequestConflict);
     }

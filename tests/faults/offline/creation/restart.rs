@@ -114,3 +114,55 @@ fn a_kill_during_the_replacement_create_can_rehash_the_original_checkpoint_after
     assert_eq!(trial.db.totals(), totals);
     reopened.close();
 }
+
+#[test]
+fn a_proven_exit_cannot_grant_the_same_layout_to_different_content() {
+    let Lost {
+        db,
+        root,
+        host,
+        client,
+        proof,
+        lost,
+        driver,
+        dir,
+    } = kill("restart");
+    let task = lost.attempt.execution.task;
+    let before = host.snapshot(client.scope, task);
+    let totals = db.totals();
+    let successor = Session {
+        epoch: InstanceEpoch::new(driver.session().epoch.get() + 1).expect("later session"),
+        ..driver.session()
+    };
+    driver.close().expect("release unused slot");
+    let different: Libtorrent<WriteHandle> = wait(|| {
+        match Libtorrent::new(
+            successor,
+            host.history,
+            before.download(),
+            ManifestId::new(71).expect("same layout"),
+            pieces::different_content(),
+            64,
+        ) {
+            Ok(driver) => Some(driver),
+            Err(DriverError::Pending) => None,
+            Err(error) => panic!("registration: {error:?}"),
+        }
+    });
+    assert_eq!(
+        host.checkpoints(&different)
+            .restart_after_exit(task, successor, &root, &proof),
+        Err(StoreFailure::Unauthorized.into())
+    );
+    assert_eq!(host.snapshot(client.scope, task), before);
+    assert_eq!(db.totals(), totals);
+    assert_eq!(host.scheduler.usage(), Ok(Default::default()));
+    different.close().expect("no grant");
+    root.close();
+    host.close();
+    let reopened = db.reopen();
+    assert_eq!(reopened.snapshot(client.scope, task), before);
+    assert_eq!(db.totals(), totals);
+    reopened.close();
+    dir.close().expect("retained files");
+}

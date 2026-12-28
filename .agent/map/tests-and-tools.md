@@ -6,6 +6,18 @@
 - [`tests/`](../../tests/Cargo.toml): a separate workspace that assembles runtime, store, files and the real driver. Shared fixtures are in [`tests/src/`](../../tests/src). Every target is declared by hand, so a new top-level test file needs a `[[test]]` entry.
 - [`bench/`](../../bench): measurement programs. The Rust ones are bench targets of the `tests/` workspace, the Python ones drive and judge them.
 
+The [managed profile](../../crates/ito-profile/Cargo.toml) keeps the native driver optional.
+[Native checks](../../tools/native/check.py) test the package with `native` and run its examples.
+On Linux, UBSan needs a free descriptor to check virtual calls during native startup.
+[The runner](../../tools/native/descriptor_tests.py) builds and audits a plain native test
+binary for just the [two startup children](../../crates/ito-profile/src/coordinator/tests/root/descriptors.rs)
+that consume this budget. Their parent and the pause case keep UBSan. Each child must
+exit successfully and print its own completion marker.
+The [offline example](../../crates/ito-profile/examples/managed_profile.rs) uses a temporary profile
+and a source-free torrent. It must run without a host-driven loop or a session identifier.
+Add [profile contracts](../../tests/contracts/libtorrent/profile.rs) to the audited `libtorrent`
+host binary so the portable peer stays independent of platform key stores.
+
 ## Crash tests
 
 A supervisor waits for a barrier, kills the child and checks what survived.
@@ -27,6 +39,8 @@ Use the [crash test playbook](../playbooks/write-a-crash-test.md) for exit evide
 | [Windows file diagnostic](../../bench/file_io/diagnostic.py) | Isolated [MSVC worker](../../bench/file_io/windows.rs) and [child counters](../../bench/file_io/counters.py). [Tests](../../bench/file_io/test_diagnostic.py) enforce the fixed write budget, refusal and cleanup |
 | [contention.py](../../tools/native/contention.py) | Audit the exact host executable from the current Cargo build before timing in-memory playback and upload contention |
 | [network.py](../../tools/native/network.py) | Run the [throughput](../../bench/network/throughput/check.py) and [playback](../../bench/network/playback/process.py) probes against the audited benchmark and a separate static peer. Windows core checks the runner, linkage and both Python suites without starting a transfer |
+| [Profile capacity](../../bench/network/capacity/profile.rs) | The [external observer](../../bench/network/capacity/lifecycle.py) counts descriptors and workers on macOS. [Paired Linux downloads](../../bench/network/capacity/download.py) time identical payloads on isolated loopback. [Tests](../../bench/network/capacity/test_lifecycle.py) reject incomplete pairs and resource leaks |
+| [Profile linkage](../../tools/native/linkage.py) | Only the macOS capacity binary uses `--profile-benchmark`. It must include the swarm and tracker bridges. Its system Security framework must carry no direct Security API imports. [Negative cases](../../tools/native/test_linkage.py) also cover a substituted library path and missing static symbols |
 | [Loopback peers](../../native/ito-lt-sys/probe/fixture/network.cpp) | Match the managed session's OS write cache. The [throughput check](../../native/ito-lt-sys/probe/throughput/limits.hpp) reads the live setting on the source, bare candidate and receiver before transfer. Rate-limited throughput peers get the same [start credit](../../native/ito-lt-sys/probe/throughput/startup.cpp) as Ito. The separate [playback peer](../../native/ito-lt-sys/probe/playback/main.cpp) has no credit. Its [WAN stream](../../bench/network/wan/playback.py) may favor Ito on first frame. The bare role times only completed downloads |
 | [Running checkpoints](../../bench/network/throughput/checkpoint.rs) | The Windows [supervisor](../../bench/network/throughput/running.py) verifies loopback transfers of one or more [payloads](../../bench/network/throughput/peer.py) in manifest order. Time [writer flushes](../../bench/network/throughput/checkpoint/writer.rs), [playback](../../bench/network/throughput/checkpoint/playback.rs) and progress replies on one clock. [Tests](../../bench/network/throughput/test_running.py) reject incomplete traces. [Trace](../../bench/network/throughput/checkpoint/writer.rs) per-file 8 MiB crossings to infer helper switches |
 | [Windows writeback](../../bench/file_io/stalls.py) | An isolated [file worker](../../bench/file_io/stall.rs) and [flush modes](../../bench/file_io/stall/flush.rs) compare synchronous reads during writeback. The [layout](../../bench/file_io/stall/pieces.rs) maps arrivals to append offsets or shuffled sparse pieces and checks the holes. [Tests](../../bench/file_io/test_stalls.py) enforce timing, recovery and budget |
@@ -57,6 +71,9 @@ plus Windows file fixtures for the MSVC jobs. Drafts skip macOS. The Windows
 release job requires separate native, local file and elevated file results.
 The address job also requires its native result on pushes to main and manual runs.
 [Gate tests](../../tools/native/test_gate.py) check the event, ref and expected outcomes.
+
+The [iOS store probe](../../tools/network/store_ios.py) allows 240 seconds for the first
+installation on a fresh simulator. A timeout fails the check and discards that device.
 
 [Preparation](../../.github/actions/prepare-windows-native/action.yml) fetches locked inputs.
 Each build uses [VS Ninja](../../tools/windows/msvc.ps1) and a [verified launcher](../../tools/windows/native_cache.py).

@@ -18,13 +18,15 @@ pub(super) fn sibling(t: &Trial) -> (Driver, Binding) {
         &t.host.scheduler,
         &SystemClock,
     );
+    let (info, _) =
+        ito_libtorrent::sources::Metainfo::extract(&pieces::metadata()).expect("fixture");
     let task = files
-        .create(t.client.create(10, 4, 5), &targets())
+        .create_with_metainfo(t.client.create(10, 4, 5), &targets(), info.metainfo_bytes())
         .expect("second task")
         .task;
     let ready = t.host.snapshot(t.client.scope, task);
     assert_eq!(ready.execution().session, session);
-    let driver = register(&t.host, &ready, &pieces::metadata(), 64);
+    let driver = register(&t.host, &ready, info.metainfo_bytes().bytes(), 64);
     let (binding, _) = dispatch(&t.host, &driver, &t.root, t.client, task);
     (driver, binding)
 }

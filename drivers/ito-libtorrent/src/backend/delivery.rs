@@ -2,33 +2,13 @@
 //! file IDs nor binding IDs are derived from peer names or info hashes.
 
 use super::{DriverError, Libtorrent, Result, attachment::Attachment};
-use ito_domain::{
-    CreateAttempt, CreateRejection, Download, FileId, FileManifest, LayoutEntry, ManifestId,
-    RejectionCode,
-};
-use ito_lt_sys::{TorrentLayout, TorrentSlot};
+use ito_domain::{CreateAttempt, CreateRejection, Download, ManifestId, RejectionCode};
+use ito_lt_sys::{NativeError, TorrentSlot, inspect_metainfo};
 use ito_ports::{
     delivery::{CreateDriver, CreateEvidence, InventoryRetry},
     files::{FileKind, ManagedDriver, ManagedWrite, Manifest},
+    sources::ContentId,
 };
-
-pub(super) fn layout(id: ManifestId, readback: TorrentLayout) -> Result<FileManifest> {
-    let entries = readback
-        .files
-        .into_iter()
-        .enumerate()
-        .map(|(slot, file)| {
-            let bytes = file.bytes;
-            if file.padding {
-                Ok(LayoutEntry::Padding { bytes })
-            } else {
-                let file_id = FileId::new(slot as u64 + 1).ok_or(DriverError::Invalid)?;
-                Ok(LayoutEntry::Payload { file_id, bytes })
-            }
-        })
-        .collect::<Result<Vec<_>>>()?;
-    FileManifest::new(id, readback.piece_length.into(), &entries).map_err(|_| DriverError::Invalid)
-}
 
 pub(super) fn reject(attempt: CreateAttempt) -> CreateEvidence {
     match RejectionCode::new(1) {
@@ -48,6 +28,7 @@ pub(super) enum Source {
     TrackerMetainfo(Vec<u8>, ito_domain::SourcePrivacy),
     ManagedMetainfo(Vec<u8>),
     LoopbackMagnet(String),
+    Rejected,
 }
 
 pub(super) struct Registration {
@@ -76,11 +57,26 @@ impl Registration {
         }
     }
 
-    pub(super) fn mode(&self) -> Mode {
-        match self.source {
-            Source::ManagedMetainfo(_) => Mode::Metainfo,
-            Source::TrackerMetainfo(_, privacy) => Mode::Trackers(privacy),
-            Source::LoopbackMagnet(_) => Mode::Loopback,
+    // A malformed layout used to yield an inspectable rejection at dispatch.
+    // Keep that outcome for a task without metainfo, but discard the input now:
+    // a registration without a content ID must never load a torrent file.
+    pub(super) fn prepare(&mut self) -> Result<(Mode, Option<ContentId>)> {
+        let (mode, bytes) = match &self.source {
+            Source::ManagedMetainfo(bytes) => (Mode::Metainfo, bytes),
+            Source::TrackerMetainfo(bytes, privacy) => (Mode::Trackers(*privacy), bytes),
+            Source::LoopbackMagnet(_) => return Ok((Mode::Loopback, None)),
+            Source::Rejected => return Err(DriverError::Invalid),
+        };
+        match inspect_metainfo(bytes) {
+            // The host can retry with the same identity and complete layers.
+            // Refuse now so the writer grant is still available for that retry.
+            Ok(parsed) if !parsed.has_required_piece_layers => Err(DriverError::Invalid),
+            Ok(parsed) => Ok((mode, Some(crate::sources::content_id(parsed.hashes)))),
+            Err(NativeError::Invalid) => {
+                self.source = Source::Rejected;
+                Ok((mode, None))
+            }
+            Err(error) => Err(error.into()),
         }
     }
 
@@ -105,6 +101,7 @@ impl Registration {
                 self.slot.load(&bytes)
             }
             Source::LoopbackMagnet(uri) => self.slot.load_magnet(&uri),
+            Source::Rejected => self.slot.close().and(Err(NativeError::Invalid)),
         };
         let native = match loaded {
             Ok(native) => native,
@@ -133,6 +130,10 @@ impl<W: ManagedWrite> CreateDriver for Libtorrent<W> {
 }
 
 impl<W: ManagedWrite> ManagedDriver<W> for Libtorrent<W> {
+    fn content_id(&self) -> Option<ContentId> {
+        self.content_id
+    }
+
     fn create_files(
         &self,
         attempt: CreateAttempt,

@@ -11,6 +11,8 @@ mod progress;
 pub use progress::{RecheckProgress, RecheckState};
 mod recheck;
 mod restart;
+mod retirement;
+pub use retirement::Retirements;
 mod sharing;
 
 use crate::{
@@ -22,7 +24,7 @@ use budget::Workspace;
 use ito_domain::{Binding, Selection, Task, TaskId};
 use ito_engine::{
     PlanError,
-    checkpoint::{plan_checkpoint, sample_capture},
+    checkpoint::{plan_checkpoint, sample_task_capture},
 };
 use ito_ports::{
     checkpoint::{Checkpoint, CheckpointDriver, CheckpointStore, MeterBaseline},
@@ -46,9 +48,7 @@ pub struct Checkpoints<'a, S, R: ?Sized> {
     measurement: Option<progress::Measurement>,
 }
 
-impl<'a, S: CheckpointStore, R: DriverResolver<Driver: CheckpointDriver> + ?Sized>
-    Checkpoints<'a, S, R>
-{
+impl<'a, S: CheckpointStore, R: DriverResolver + ?Sized> Checkpoints<'a, S, R> {
     /// Use only the current history and authenticated session registry.
     pub fn new(
         store: &'a S,
@@ -68,14 +68,6 @@ impl<'a, S: CheckpointStore, R: DriverResolver<Driver: CheckpointDriver> + ?Size
         }
     }
 
-    fn sample_tick(&self) -> Result<u64, StoreFailure> {
-        // Zero is the counter origin, before the first observation.
-        u64::try_from(self.clock.elapsed().as_millis())
-            .ok()
-            .and_then(|n| n.checked_add(1))
-            .ok_or(StoreFailure::OutOfRange)
-    }
-
     fn task(&self, task_id: TaskId) -> Result<Task, WorkerError> {
         let facts = snapshot(self.store, self.history, task_id)?;
         if facts.recovery_required {
@@ -85,6 +77,18 @@ impl<'a, S: CheckpointStore, R: DriverResolver<Driver: CheckpointDriver> + ?Size
             return Err(PlanError::OwnershipUnverified.into());
         }
         Ok(facts.task)
+    }
+}
+
+impl<'a, S: CheckpointStore, R: DriverResolver<Driver: CheckpointDriver> + ?Sized>
+    Checkpoints<'a, S, R>
+{
+    fn sample_tick(&self) -> Result<u64, StoreFailure> {
+        // Zero is the counter origin, before the first observation.
+        u64::try_from(self.clock.elapsed().as_millis())
+            .ok()
+            .and_then(|n| n.checked_add(1))
+            .ok_or(StoreFailure::OutOfRange)
     }
 
     fn selection(
@@ -135,6 +139,13 @@ impl<'a, S: CheckpointStore, R: DriverResolver<Driver: CheckpointDriver> + ?Size
         let Write::Checkpoint(saved) = plan.write() else {
             return Err(StoreFailure::InvalidPlan.into());
         };
+        if task.rechecking() {
+            let task_id = task.execution().task;
+            self.store
+                .metainfo_status(self.history, task_id)?
+                .check_recheck(saved)
+                .map_err(|_| WorkerError::MetainfoUnconfirmed(task_id))?;
+        }
         let saved = saved.as_ref().clone();
         self.store.save_checkpoint(self.history, plan)?;
         Ok(saved)

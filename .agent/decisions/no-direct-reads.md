@@ -7,6 +7,13 @@ answer a player faster.
 confirms that the piece is still held, and it keeps cancellation, slot accounting and draining in one place. A
 second path would need its own answers for writes, clears, reselection, pause, lost alerts and upload faults.
 
+**Scheduling.** A picker priority cannot preempt a full request queue. Install an
+unflagged libtorrent deadline for each missing playback piece. It may cancel ordinary
+requests and repeat a block already in flight. Reset the deadline and restore the normal
+priority on cancellation or possession. Request exactly one read alert through libtorrent
+once held, including on complete torrents.
+See the [controlled resumption](../evidence/managed-profile-recovery.md#linux-arm64-resumption) for the wire observation.
+
 **What was measured.** Most of the time of a 1 MiB read is hashing, which any path has to do. The gap to the bare
 driver is within the target for 1 MiB and close to it for 4 MiB, see
 [playback-latency](../evidence/playback-latency.md).

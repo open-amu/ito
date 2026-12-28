@@ -31,7 +31,7 @@ fn ordinary_delivery_and_foreign_leases_cannot_authorize_a_managed_dispatch() {
     let plan = plan_dispatch(&ready, attempt, Claim::held_by(&ready)).expect("eligible");
     let lease = WriteLease::acquire(&root, group).expect("different group");
     assert_eq!(
-        host.store.dispatch_files(host.history, plan, &lease),
+        host.store.dispatch_files(host.history, plan, &lease, None),
         Err(StoreFailure::InvalidPlan)
     );
     assert_eq!(db.totals(), Totals::created(2));
@@ -50,7 +50,7 @@ fn removal_during_pinning_supersedes_the_uncommitted_plan() {
     let lease = WriteLease::acquire(&root, group).expect("pinned");
     remove(&host, client, first);
     assert_eq!(
-        host.store.dispatch_files(host.history, plan, &lease),
+        host.store.dispatch_files(host.history, plan, &lease, None),
         Err(StoreFailure::StalePlan)
     );
     let driver = Driver::new(&host);
@@ -135,7 +135,7 @@ fn a_dispatch_pinned_after_release_is_stale_even_when_original_files_remain() {
     assert_eq!(host.files(&root).release(first.task), Ok(true));
     let stale = WriteLease::acquire(&root, group).expect("retained files");
     assert_eq!(
-        host.store.dispatch_files(host.history, plan, &stale),
+        host.store.dispatch_files(host.history, plan, &stale, None),
         Err(StoreFailure::StalePlan)
     );
     assert_eq!(counts(&db), (1, 2, 0));

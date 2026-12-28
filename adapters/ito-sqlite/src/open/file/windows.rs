@@ -15,7 +15,7 @@ use ito_winfs_sys::{
     open::{self, Kind},
 };
 
-use crate::{OpenMode, Result, StoreError};
+use crate::{Result, StoreError};
 pub(crate) use directory::Directory;
 
 const SIDECARS: [&str; 3] = ["-wal", "-shm", "-journal"];
@@ -72,14 +72,9 @@ pub(crate) struct Pins {
 /// A missing short name may resolve to a long name by the time the
 /// process acquires a lock. Only creation can lock a vacant name, and
 /// its exclusive reservation still has to win after locking.
-pub(crate) fn profile_path(path: &Path, mode: OpenMode) -> Result<(PathBuf, Pins)> {
-    let allow_missing = match mode {
-        OpenMode::Create { .. } => true,
-        OpenMode::Existing { .. } | OpenMode::Restore { .. } => false,
-    };
+pub(in crate::open) fn profile_path(path: &Path, allow_missing: bool) -> Result<(PathBuf, Pins)> {
     let (path, pins) = resolve(path, allow_missing)?;
-    // Reserve three version digits and two attempt digits on the resolved
-    // profile only. The backup itself needs just the usual lock and journals.
+    // Only a profile needs room for the longest upgrade backup name.
     let mut backup = path.as_os_str().to_owned();
     backup.push(".before-v999-99.bak");
     check_names(Path::new(&backup)).map_err(storage_error)?;
@@ -132,9 +127,13 @@ fn resolve(path: &Path, allow_missing: bool) -> Result<(PathBuf, Pins)> {
 /// The caller locks the entire returned file and owns the directory
 /// handles for the lifetime of both connections. Never truncate a lock.
 pub(crate) fn profile_lock(path: &Path) -> Result<(File, Directory)> {
+    sidecar_lock(path, LOCK)
+}
+
+pub(crate) fn sidecar_lock(path: &Path, suffix: &str) -> Result<(File, Directory)> {
     let directory = Directory::open(path)?;
     let mut name = leaf(path)?.to_owned();
-    name.push(LOCK);
+    name.push(suffix);
     let acquire = || existing(&directory.parent, &name, Kind::Positioned);
     let file = match acquire() {
         Err(StoreError::Missing) => match create(&directory.parent, &name) {
@@ -152,6 +151,26 @@ pub(in crate::open) fn reserve(path: &Path) -> Result<()> {
     let flush = open::flush_handle(&directory.parent).map_err(storage_error)?;
     let file = create(&directory.parent, leaf(path)?)?;
     sync_reservation(&file, &flush)
+}
+
+pub(in crate::open) fn check_file(path: &Path) -> Result<()> {
+    read_file(path).map(drop)
+}
+
+pub(in crate::open) fn read_file(path: &Path) -> Result<File> {
+    let directory = Directory::open(path)?;
+    existing(&directory.parent, leaf(path)?, Kind::Read)
+}
+
+pub(in crate::open) fn create_inspection_file(path: &Path) -> Result<File> {
+    let directory = Directory::open(path)?;
+    create(&directory.parent, leaf(path)?)
+}
+
+pub(in crate::open) fn check_vacant(path: &Path) -> Result<()> {
+    Directory::open(path)?
+        .check_vacant(path)
+        .map_err(storage_error)
 }
 
 fn sync_reservation(file: &File, flush: &File) -> Result<()> {

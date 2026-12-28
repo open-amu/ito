@@ -1,15 +1,27 @@
 //! A granted change owns its pins until refusal or handoff. Once old
 //! coverage is withdrawn, no subsequent error can imply non-application.
 
-use super::{DriverError, Live, Result, Selection};
-use ito_lt_sys::{NativeError, TorrentLayout};
+mod exchange;
+mod install;
+mod refusal;
+#[cfg(test)]
+mod tests;
+mod verification;
+
+use super::{DriverError, Live, Result, Selection, TicketPolicy};
+use crate::backend::audit::AuditRetry;
 use ito_ports::files::{MAX_TARGETS, ManagedPayload, ManagedWrite};
+use ito_ports::store::StoreFailure;
+use refusal::Refusal;
+use std::time::Instant;
+use verification::ReadCursor;
 
 pub(in crate::backend) enum Step {
     Continue,
     Wait,
     Refused,
     PauseRequired,
+    InterruptedSelection(StoreFailure),
     Inspect,
 }
 
@@ -20,9 +32,26 @@ pub(in crate::backend) struct Change<P> {
 
 enum Phase<P> {
     Proposed(P),
-    Saving(P, u32),
+    Saving(P, ReadCursor<u32>),
+    Preparing {
+        pins: P,
+        full: bool,
+        reset: bool,
+        retry: AuditRetry,
+    },
     Resetting(P),
-    Verifying(Option<u32>),
+    Assigning,
+    Refusing {
+        pins: P,
+        reason: Refusal,
+        retry: AuditRetry,
+    },
+    Installing {
+        pins: P,
+        reset: bool,
+        retry: AuditRetry,
+    },
+    Verifying(ReadCursor<Option<u32>>),
     Consumed,
 }
 
@@ -34,30 +63,61 @@ impl<P: ManagedPayload> Change<P> {
         }
     }
 
-    pub(in crate::backend) fn cancel(self) -> Result<()> {
+    pub(in crate::backend) fn into_pins(self) -> Option<P> {
         match self.phase {
-            Phase::Proposed(pins) | Phase::Saving(pins, _) | Phase::Resetting(pins) => {
-                pins.close().map_err(DriverError::Storage)
-            }
-            Phase::Verifying(_) | Phase::Consumed => Ok(()),
+            Phase::Proposed(pins)
+            | Phase::Saving(pins, _)
+            | Phase::Preparing { pins, .. }
+            | Phase::Refusing { pins, .. }
+            | Phase::Resetting(pins)
+            | Phase::Installing { pins, .. } => Some(pins),
+            Phase::Assigning | Phase::Verifying(_) | Phase::Consumed => None,
         }
     }
 
-    /// Only the owner may process a retained piece or mutate the picker.
-    pub(in crate::backend) fn advance<W: ManagedWrite<Payload = P>>(
-        &mut self,
-        live: &mut Live<W>,
-    ) -> Result<Step> {
+    fn advance_picker<W: ManagedWrite<Payload = P>>(&mut self, live: &mut Live<W>) -> Result<Step> {
+        // A successful priority change can only resume file installation.
+        // No later turn can send that picker command again.
+        if let Phase::Installing { retry, .. } = &self.phase {
+            let Some(next) = retry.next(Instant::now()) else {
+                return Ok(Step::Wait);
+            };
+            let Phase::Installing { pins, reset, .. } = self.take() else {
+                return Err(DriverError::Native);
+            };
+            return self.install(live, pins, reset, next);
+        }
         live.revoke_sharing()?;
         live.cancel_reads()?;
-        let (snapshot, progress) = live.service_page()?;
-        if !snapshot.checked {
-            return Ok(if progress { Step::Continue } else { Step::Wait });
-        }
-        if snapshot.transferring && matches!(self.phase, Phase::Proposed(_)) {
+        let (snapshot, progress) = match live.service_page() {
+            Err(DriverError::Pending | DriverError::Storage(StoreFailure::OutputFull))
+                if !live.lost_access()
+                    && matches!(
+                        self.phase,
+                        Phase::Resetting(_) | Phase::Assigning | Phase::Verifying(_)
+                    ) =>
+            {
+                return Ok(Step::Wait);
+            }
+            Err(DriverError::Storage(_))
+                if live.lost_access() && matches!(self.phase, Phase::Proposed(_)) =>
+            {
+                return Ok(Step::Refused);
+            }
+            // The writer owns the entire new group. A failed data ticket
+            // proves no selection result. A separate stop must still sync
+            // and close the installed pins, including any pending audit.
+            Err(DriverError::Storage(cause))
+                if matches!(self.phase, Phase::Verifying(_)) && live.interrupted_data_ticket() =>
+            {
+                return Ok(Step::InterruptedSelection(cause));
+            }
+            result => result?,
+        };
+        if snapshot.checked && snapshot.transferring && matches!(self.phase, Phase::Proposed(_)) {
             return Ok(Step::PauseRequired);
         }
-        if !snapshot.idle {
+        if !snapshot.checked || !snapshot.idle {
             return Ok(if progress { Step::Continue } else { Step::Wait });
         }
         match &mut self.phase {
@@ -75,41 +135,45 @@ impl<P: ManagedPayload> Change<P> {
                     let Phase::Proposed(pins) = self.take() else {
                         return Err(DriverError::Native);
                     };
-                    self.phase = Phase::Saving(pins, 0);
+                    self.phase = Phase::Saving(pins, ReadCursor::default());
                 } else {
-                    return self.assign(live, false);
+                    return self.prepare(live, AuditRetry::first(Instant::now()));
                 }
             }
-            Phase::Saving(_, from) => {
+            Phase::Saving(_, cursor) => {
                 if !snapshot.paused {
                     return Err(DriverError::Native);
                 }
-                if let Some(index) = live.disk.next_candidate(*from) {
-                    if live.native.have(index)?
-                        && live.disk.stage_verified(index, &self.selection).is_err()
-                    {
-                        live.disk
-                            .cancel_reselection(&self.selection)
-                            .map_err(DriverError::Storage)?;
-                        return Ok(Step::Refused);
-                    }
-                    *from = index.checked_add(1).ok_or(DriverError::Invalid)?;
-                } else {
-                    live.native.reset()?;
-                    let Phase::Saving(pins, _) = self.take() else {
-                        return Err(DriverError::Native);
-                    };
-                    self.phase = Phase::Resetting(pins);
+                if let Some(step) = live.save(cursor, &self.selection)? {
+                    return Ok(step);
                 }
+                return self.prepare(live, AuditRetry::first(Instant::now()));
             }
-            Phase::Resetting(_) if snapshot.paused => return self.assign(live, true),
+            Phase::Preparing { retry, .. } => {
+                let Some(next) = retry.next(Instant::now()) else {
+                    return Ok(Step::Wait);
+                };
+                return self.prepare(live, next);
+            }
+            Phase::Assigning if snapshot.paused => {
+                return self.assign_prepared(live);
+            }
+            Phase::Resetting(_) if snapshot.paused => {
+                live.tickets = TicketPolicy::Ordinary;
+                return self.assign(live, true);
+            }
             Phase::Verifying(previous) if snapshot.paused => {
                 if !live.selected(self.selection.key(), &snapshot) {
                     return Err(DriverError::Native);
                 }
                 return live.recheck(previous, &snapshot);
             }
-            Phase::Resetting(_) | Phase::Verifying(_) | Phase::Consumed => {
+            Phase::Resetting(_)
+            | Phase::Assigning
+            | Phase::Refusing { .. }
+            | Phase::Installing { .. }
+            | Phase::Verifying(_)
+            | Phase::Consumed => {
                 return Err(DriverError::Native);
             }
         }
@@ -118,79 +182,5 @@ impl<P: ManagedPayload> Change<P> {
 
     fn take(&mut self) -> Phase<P> {
         std::mem::replace(&mut self.phase, Phase::Consumed)
-    }
-
-    fn assign<W: ManagedWrite<Payload = P>>(
-        &mut self,
-        live: &mut Live<W>,
-        reset: bool,
-    ) -> Result<Step> {
-        let selection = &self.selection;
-        let flags = selection
-            .priorities(&live.layout)
-            .map_err(|_| DriverError::Invalid)?;
-        let total = live
-            .lifetimes
-            .checked_add(selection.files().len())
-            .ok_or(DriverError::Invalid)?;
-        match live.native.select(&flags) {
-            Err(NativeError::Invalid | NativeError::Busy) if !reset => return Ok(Step::Refused),
-            Err(error) => return Err(error.into()),
-            Ok(()) => {}
-        }
-        live.progress.notify();
-        if live.installed.take().is_some() {
-            live.restart.retire();
-        }
-        let selection = self.selection.clone();
-        let step = match self.take() {
-            Phase::Proposed(pins) => {
-                live.disk
-                    .install(&selection, pins)
-                    .map_err(DriverError::Storage)?;
-                Step::Inspect
-            }
-            Phase::Resetting(pins) => {
-                live.disk
-                    .reinstall(&selection, pins)
-                    .map_err(DriverError::Storage)?;
-                self.phase = Phase::Verifying(None);
-                Step::Wait
-            }
-            Phase::Saving(..) | Phase::Verifying(_) | Phase::Consumed => {
-                return Err(DriverError::Native);
-            }
-        };
-        live.lifetimes = total;
-        live.installed = Some(selection);
-        Ok(step)
-    }
-}
-
-impl<W: ManagedWrite> Live<W> {
-    fn accepts(&self, selection: &Selection, pins: &W::Payload) -> bool {
-        selection.files().len() <= MAX_TARGETS
-            && self
-                .lifetimes
-                .checked_add(selection.files().len())
-                .is_some()
-            && selection.priorities(&self.layout).is_ok()
-            && pins.matches(selection.files())
-            && self.installed.as_ref().is_none_or(|prior| {
-                prior.selection_version().get() < selection.selection_version().get()
-            })
-    }
-
-    fn recheck(&mut self, previous: &mut Option<u32>, snapshot: &TorrentLayout) -> Result<Step> {
-        if let Some(index) = previous.take() {
-            self.verified_ingest(index, snapshot)?;
-        }
-        let Some(index) = self.disk.next_staged() else {
-            return Ok(Step::Inspect);
-        };
-        let bytes = self.disk.read_staged(index).map_err(DriverError::Storage)?;
-        self.native.recheck(index, &bytes)?;
-        *previous = Some(index);
-        Ok(Step::Continue)
     }
 }

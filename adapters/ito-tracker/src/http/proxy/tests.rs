@@ -37,6 +37,10 @@ fn destination() -> SocketAddrV4 {
 }
 
 fn exchange(input: &[u8]) -> (Result<()>, Fragmented) {
+    reply(input, SourcePrivacy::Public)
+}
+
+fn reply(input: &[u8], privacy: SourcePrivacy) -> (Result<()>, Fragmented) {
     let endpoint = ProxyEndpoint::new(1080).expect("trusted endpoint");
     let mut wire = Fragmented {
         received: io::Cursor::new(input.to_vec()),
@@ -47,6 +51,7 @@ fn exchange(input: &[u8]) -> (Result<()>, Fragmented) {
         endpoint.address().into(),
         endpoint,
         destination(),
+        privacy,
     );
     (result, wire)
 }
@@ -58,10 +63,33 @@ fn a_different_first_hop_receives_nothing_even_if_it_is_another_local_proxy() {
         let mut wire = Fragmented::default();
         let peer = other.parse().expect("fixture");
         assert_eq!(
-            connect(&mut wire, peer, expected, destination()),
+            connect(
+                &mut wire,
+                peer,
+                expected,
+                destination(),
+                SourcePrivacy::Public
+            ),
             Err(TrackerError::Forbidden)
         );
         assert!(wire.sent.is_empty());
+    }
+}
+
+#[test]
+fn an_incomplete_or_invalid_proxy_reply_keeps_the_private_tracker_pinned() {
+    let local = Err(TrackerError::RouteUnavailable);
+    for reason in [4, 5] {
+        let mut bytes = ACCEPT;
+        bytes[3] = reason;
+        for end in 0..bytes.len() {
+            assert_eq!(reply(&bytes[..end], SourcePrivacy::Private).0, local);
+        }
+        for (index, value) in [(1, 2), (2, 4), (4, 1), (5, 3), (5, 4)] {
+            let mut malformed = bytes;
+            malformed[index] = value;
+            assert_eq!(reply(&malformed, SourcePrivacy::Private).0, local);
+        }
     }
 }
 

@@ -4,6 +4,7 @@ mod catalog;
 mod files;
 mod fixtures;
 mod interruption;
+mod profile;
 mod restore;
 mod upgrades;
 mod validation;

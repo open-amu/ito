@@ -41,7 +41,9 @@ impl Task {
         if must_pause && !paused {
             return Some(ControlEffect::Pause);
         }
-        if self.is_frozen() || (must_pause && !self.rechecking()) {
+        // A confirmed pause permits priority readback. Waiting for a resume
+        // would strand a pending choice during an orderly close.
+        if self.is_frozen() {
             return None;
         }
         match self.selection() {

@@ -1,5 +1,7 @@
 //! Backup activation must advance the epoch, revoke grants and freeze inherited tasks atomically.
 
+mod displaced;
+
 use rusqlite::Connection;
 
 use super::{create_mode, epoch, existing_mode, fixtures, profile, restore_mode};

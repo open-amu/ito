@@ -4,7 +4,7 @@
 mod session;
 mod tracker;
 pub use session::{NetworkProgress, plan_session, progress};
-pub use tracker::{tracker_families, tracker_selection};
+pub use tracker::{tracker_failed, tracker_families, tracker_selection};
 
 #[cfg(test)]
 mod tests;
@@ -30,6 +30,23 @@ pub fn plan_configure(
 ) -> Result<Option<NetworkPlan>, PlanError> {
     Ok(NetworkPlan::configure(
         history, current, settings, conditions,
+    )?)
+}
+
+/// Divide the aggregate policy across sessions without changing task facts.
+pub fn plan_configure_shared(
+    history: History,
+    current: &NetworkPolicy,
+    settings: NetworkSettings,
+    conditions: NetworkConditions,
+    budget_shares: core::num::NonZeroU8,
+) -> Result<Option<NetworkPlan>, PlanError> {
+    Ok(NetworkPlan::configure_shared(
+        history,
+        current,
+        settings,
+        conditions,
+        budget_shares,
     )?)
 }
 

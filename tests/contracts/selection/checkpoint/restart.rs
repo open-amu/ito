@@ -90,6 +90,67 @@ pub(super) fn handoff(trial: &Trial, picker: &Picker<'_>) -> Binding {
 }
 
 #[test]
+fn a_refused_restart_rechecks_the_new_choice_even_outside_the_saved_candidates() {
+    let (trial, saved) = prepared();
+    let host = &trial.host;
+    let task = trial.snapshot().execution().task;
+    let initial = Picker::replacement(&trial, saved.selection(), "test/1");
+    host.checkpoints(&initial)
+        .restart(task, initial.session(), &trial.root)
+        .expect("restart");
+    let fresh = trial.snapshot().writers().bindings().next().expect("bound");
+    let controls = host.controls(&trial.driver);
+    assert_eq!(controls.drive(fresh), Ok(Progress::Applied));
+    trial.driver.response.replace(Some(Outcome::NotApplied));
+    assert_eq!(
+        controls.drive_selection(fresh, &trial.root),
+        Ok(Progress::NotApplied)
+    );
+    let rejected = trial.snapshot();
+    assert_eq!(rejected.selection(), None);
+    let selected = Selection::after_rejection(
+        saved.selection().manifest(),
+        rejected.latest_selection().expect("refused choice"),
+        &[file(11)],
+    )
+    .expect("new choice");
+    host.files(&trial.root)
+        .select(
+            trial.request(4),
+            SelectionInput::new(fresh, selected.clone()).expect("input"),
+        )
+        .expect("accept");
+    assert_eq!(
+        controls.drive_selection(fresh, &trial.root),
+        Ok(Progress::Applied)
+    );
+    let confirmed = trial.snapshot();
+    let picker = Picker::replacement(&trial, &selected, "test/1");
+    let mut worker = host.checkpoints(&picker);
+    assert_eq!(
+        worker.capture(fresh),
+        Err(WorkerError::CheckpointRecheckRequired(fresh))
+    );
+    assert_eq!(worker.recheck(fresh), Ok(false));
+    assert_eq!(worker.recheck(fresh), Ok(false));
+    assert_eq!(trial.snapshot(), confirmed);
+    assert_eq!(&*picker.submitted.borrow(), &[5]);
+    assert_eq!(worker.recheck(fresh), Ok(true));
+    let sealed = host
+        .store
+        .checkpoint(host.history, &trial.snapshot())
+        .expect("sample")
+        .expect("sealed");
+    assert_eq!(sealed.selection(), &selected);
+    assert_eq!(
+        sealed.stats().downloaded_bytes(),
+        saved.stats().downloaded_bytes()
+    );
+    assert!(sealed.verified()[5]);
+    assert!(!saved.verified()[5]);
+}
+
+#[test]
 fn a_proven_absent_grant_retries_locally_or_transfers_to_a_new_session() {
     use ito_domain::{Creation, NonExecution, NonExecutionProof};
     use ito_ports::delivery::CreateEvidence;

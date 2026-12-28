@@ -6,6 +6,7 @@ use ito_ports::{
     control::{ControlDriver, ControlStore, Outcome, Proposal, StopPageRequest},
     files::FileStore,
     shutdown::ShutdownDriver,
+    store::StoreFailure,
 };
 use std::fs;
 
@@ -104,6 +105,15 @@ fn a_late_native_pause_blocks_activation_until_the_real_writer_resumes() {
 
 #[test]
 fn a_failed_native_disk_can_still_settle_without_retrying_a_grant() {
+    failed_disk(true);
+}
+
+#[test]
+fn a_denied_boundary_write_keeps_the_file_error_and_withdraws_the_grant() {
+    failed_disk(false);
+}
+
+fn failed_disk(lease: bool) {
     let t = Trial::new(pieces::metadata(), 64);
     let task = t.confirm(&[file(2)]);
     let limits = tcp(8, 65536, 8192);
@@ -117,7 +127,12 @@ fn a_failed_native_disk_can_still_settle_without_retrying_a_grant() {
     let mut host = t.driver.transfer_waiter(t.binding).expect("host");
     assert!(t.driver.pump(t.binding).expect("initial").idle);
     let alias = t.dir.path().join("unexpected-link");
-    fs::hard_link(t.dir.path().join(group.name()).join("edge"), &alias).expect("invalidate pin");
+    let original = if lease {
+        t.dir.path().join(format!(".ito-lease-{}", group.name()))
+    } else {
+        t.dir.path().join(group.name()).join("edge")
+    };
+    fs::hard_link(original, &alias).expect("invalidate pin");
     t.driver
         .submit_piece(&task, 0, pieces::first())
         .expect("submit");
@@ -127,12 +142,21 @@ fn a_failed_native_disk_can_still_settle_without_retrying_a_grant() {
             .then_some(())
     });
     let failure = wait(|| t.driver.pump(t.binding).err());
-    assert!(matches!(
-        failure,
-        DriverError::Storage(_) | DriverError::Native
-    ));
+    let expected = if lease {
+        StoreFailure::Unavailable
+    } else {
+        StoreFailure::Unauthorized
+    };
+    assert_eq!(failure, DriverError::Storage(expected));
+    assert_eq!(
+        t.driver.interrupted_transfer(t.binding),
+        Err(DriverError::Storage(StoreFailure::Unauthorized))
+    );
     fs::remove_file(&alias).expect("restore link count");
-    wait(|| (t.driver.pump(t.binding) == Err(DriverError::Native)).then_some(()));
+    // The pins can verify again. The failed worker still cannot
+    // transfer or turn the previous grant into a new activation.
+    assert_eq!(t.driver.interrupted_transfer(t.binding), Ok(true));
+    assert_eq!(t.driver.pump(t.binding), Err(failure));
     let closed = stable_closure(&t, &policy, NetworkHold::Unavailable);
     assert_eq!(closed.sequence.get(), active.sequence.get() + 1);
     assert_eq!(t.snapshot(), task);

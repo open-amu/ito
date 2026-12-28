@@ -97,6 +97,14 @@ impl<W: ManagedWrite> ManagedWrite for Reused<W> {
         self.writer.has_payloads()
     }
 
+    fn check_pins(&self) -> Result<()> {
+        self.writer.check_pins()
+    }
+
+    fn is_lease_pending(&self) -> bool {
+        self.writer.is_lease_pending()
+    }
+
     fn install_payloads(&mut self, payloads: Self::Payload) -> Result<()> {
         if !matches!(self.access, Access::Pending) || !payloads.matches(&[FILE]) {
             let retired = self.writer.detach_payloads().and(payloads.close());
@@ -113,6 +121,14 @@ impl<W: ManagedWrite> ManagedWrite for Reused<W> {
         self.record(detached)?;
         self.access = Access::Retired;
         Ok(())
+    }
+
+    fn invalidate_payload_audit(&mut self, file_id: FileId) {
+        self.writer.invalidate_payload_audit(file_id);
+    }
+
+    fn invalidate_boundary_audit(&mut self, index: usize) {
+        self.writer.invalidate_boundary_audit(index);
     }
 
     fn read_payload_at(&mut self, file: FileId, offset: u64, bytes: &mut [u8]) -> Result<()> {

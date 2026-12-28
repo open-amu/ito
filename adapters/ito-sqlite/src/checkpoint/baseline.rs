@@ -17,8 +17,17 @@ pub(super) fn load(
 ) -> Result<Option<MeterBaseline>> {
     let group = scope::current(db, history, task)?;
     match task.checkpoint_serial() {
-        Some(head) => latest(db, history, task, &group, head).map(Some),
+        Some(head) => latest(
+            db,
+            history,
+            task,
+            group.binding,
+            group.choice.manifest_id(),
+            head,
+        )
+        .map(Some),
         None if task.execution().generation.get() == 1 => Ok(None),
+        None if task.needs_full_recheck() => retired(db, history, task, &group),
         None => {
             // A rejected inherited choice can leave the replacement without
             // a first sample. Retain the original binding and its fence.
@@ -33,14 +42,15 @@ fn latest(
     db: &Connection,
     history: History,
     task: &Task,
-    group: &Group,
+    binding: ito_domain::Binding,
+    manifest_id: ito_domain::ManifestId,
     head: CheckpointSerial,
 ) -> Result<MeterBaseline> {
     let mut lookup = db.prepare_cached(
         "SELECT serial,selection_version,issued_epoch FROM checkpoints
          WHERE execution_id=?1 AND binding_id=?2 ORDER BY serial DESC LIMIT 2",
     )?;
-    let mut rows = lookup.query([task.execution().id.get(), group.binding.id.get()])?;
+    let mut rows = lookup.query([binding.attempt.execution.id.get(), binding.id.get()])?;
     let mut row = rows.next()?.ok_or(StoreError::Corrupt)?;
     if row.get::<_, u64>(0)? != head.get() {
         return Err(StoreError::Corrupt);
@@ -59,10 +69,10 @@ fn latest(
             ..history
         };
         let key = SelectionKey {
-            manifest_id: group.choice.manifest_id(),
+            manifest_id,
             selection_version,
         };
-        let saved = scope::read(db, group.binding, key)?;
+        let saved = scope::read(db, binding, key)?;
         match record::exact(db, original, task.download(), &saved, serial) {
             Ok(snapshot) if issued != history.epoch => {
                 return Ok(MeterBaseline::Open(snapshot.stats().after_restore()));
@@ -74,4 +84,51 @@ fn latest(
             Err(error) => return Err(error),
         }
     }
+}
+
+// The last sealed meter can predate several unanswered creates. Follow
+// the one immutable pointer, never a picker or an inferred file mapping.
+fn retired(
+    db: &Connection,
+    history: History,
+    task: &Task,
+    group: &Group,
+) -> Result<Option<MeterBaseline>> {
+    use ito_domain::{Attempt, Binding, BindingId, CreateAttempt};
+    let owner = task.execution();
+    let mut statement = db.prepare_cached(
+        "SELECT r.meter_execution,r.meter_serial,x.*,b.binding_id,b.attempt
+           FROM retirements r
+           LEFT JOIN executions x ON x.execution_id=r.meter_execution AND x.active=0
+           LEFT JOIN checkpoints c ON c.execution_id=x.execution_id AND c.serial=r.meter_serial
+           LEFT JOIN bindings b ON b.binding_id=c.binding_id AND b.execution_id=x.execution_id AND b.active=0
+          WHERE r.execution_id=?1"
+    )?;
+    let mut rows = statement.query([owner.id.get()])?;
+    let row = rows.next()?.ok_or(StoreError::Corrupt)?;
+    let source = row.get::<_, Option<u64>>(0)?;
+    let serial = row.get::<_, Option<u64>>(1)?;
+    if source.is_none() && serial.is_none() {
+        return Ok(None);
+    }
+    let head = serial
+        .and_then(CheckpointSerial::new)
+        .ok_or(StoreError::Corrupt)?;
+    let execution = crate::projection::execution(row)?;
+    if source != Some(execution.id.get())
+        || execution.task != owner.task
+        || execution.session.instance != owner.session.instance
+        || execution.session.epoch.get() >= owner.session.epoch.get()
+        || execution.generation.get() >= owner.generation.get()
+    {
+        return Err(StoreError::Corrupt);
+    }
+    let binding = Binding {
+        attempt: CreateAttempt {
+            execution,
+            number: Attempt::new(row.get("attempt")?).ok_or(StoreError::Corrupt)?,
+        },
+        id: BindingId::new(row.get("binding_id")?).ok_or(StoreError::Corrupt)?,
+    };
+    latest(db, history, task, binding, group.choice.manifest_id(), head).map(Some)
 }

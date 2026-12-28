@@ -1,0 +1,182 @@
+//! A late announcement retains the old observation. Neither a fresh
+//! policy nor a new intent can inherit its success or failure.
+
+use super::*;
+
+#[test]
+fn only_an_unchanged_route_shares_its_observation_with_an_earlier_worker() {
+    let first = (NetworkVersion::INITIAL, ControlVersion::INITIAL);
+    let new_policy = (NetworkVersion::new(2).expect("new policy"), first.1);
+    let new_intent = (first.0, ControlVersion::new(2).expect("new intent"));
+    for next in [first, new_policy, new_intent] {
+        let mut route = Route {
+            seen: Some(first),
+            blocked: Some(first),
+            ..Route::default()
+        };
+        let pending = route.announcements.clone();
+        route.prepare_announcements(next);
+        assert_eq!(Arc::ptr_eq(&pending, &route.announcements), first == next);
+        assert_eq!(
+            route.blocker(next),
+            (first == next).then_some(TaskBlocker::NetworkConditions)
+        );
+        route.blocked = Some(next);
+        assert_eq!(route.blocker(next), Some(TaskBlocker::NetworkConditions));
+        assert_eq!(
+            route.blocker(first),
+            (first == next).then_some(TaskBlocker::NetworkConditions)
+        );
+        route.invalidate();
+        assert_eq!(route.blocker(first), None);
+        assert_eq!(route.blocker(next), None);
+        route.prepare_announcements(first);
+        assert!(!Arc::ptr_eq(&pending, &route.announcements));
+    }
+}
+
+#[test]
+fn a_refused_activation_reports_the_current_limit_until_both_writers_fit() {
+    use crate::ShutdownState;
+    use crate::fixture::{add, eventually, profile};
+    use ito_domain::{NetworkCapability, NetworkLimits};
+    use ito_ports::network::NetworkSessionStore;
+
+    let (_sessions, _temp, mut host, app) = profile();
+    let writers = [(); 2].map(|()| {
+        let task = add(&app, 2).task;
+        eventually(|| app.completion(task).expect("checkpoint").is_some());
+        let current = app.task(task).expect("task");
+        (task, current.writers().bindings().next().expect("writer"))
+    });
+    let store = &*app.shared.store;
+    for connections in [1, 2] {
+        let settings = NetworkSettings::new(
+            [
+                NetworkCapability::OutboundTcp,
+                NetworkCapability::HttpTracker,
+            ]
+            .into(),
+            NetworkLimits::new(connections, 65_536, 8_192).expect("budget"),
+        )
+        .expect("transport");
+        let policy = host
+            .configure_network(settings, Default::default())
+            .expect("confirm");
+
+        // Either writer may win the first connection. Check the reason
+        // against each original binding's grant, including after recovery.
+        eventually(|| {
+            let mut active = 0;
+            for (task, binding) in writers {
+                let Ok(status) = store.network_status(store.history(), binding) else {
+                    return false;
+                };
+                let Some(record) = &status.latest else {
+                    return false;
+                };
+                if &record.action.policy != policy.policy() || !status.covers(&record.action) {
+                    return false;
+                }
+                let reason = if record.action.needs_activation() {
+                    Some(TaskBlocker::NetworkConditions)
+                } else {
+                    assert_ne!(record.action.settings(), NetworkSettings::CLOSED);
+                    active += 1;
+                    None
+                };
+                if app.blocker(task) != Ok(reason) {
+                    return false;
+                }
+            }
+            active == connections
+        });
+    }
+    assert_eq!(
+        host.close(Duration::from_secs(15)),
+        Ok(ShutdownState::Clean)
+    );
+}
+
+#[test]
+fn a_recheck_only_reports_network_conditions_when_the_host_excludes_transfer() {
+    check_reopened_network(false);
+}
+
+// Windows pins the registered directory without delete sharing. A live
+// root can only be moved out of the way on Unix.
+#[cfg(unix)]
+#[test]
+fn a_returning_root_does_not_mask_or_invent_a_network_restriction() {
+    check_reopened_network(true);
+}
+
+fn check_reopened_network(move_root: bool) {
+    use crate::fixture::{add, eventually, profile};
+    use crate::{ManagedProfile, PrincipalId, ProfileOptions, ShutdownState};
+    use ito_domain::{NetworkCapability, NetworkConditions, NetworkLimits};
+    use std::{fs, sync::mpsc::sync_channel};
+
+    let timeout = Duration::from_secs(15);
+    let settings = NetworkSettings::new(
+        [NetworkCapability::OutboundTcp].into(),
+        NetworkLimits::new(16, 65_536, 8_192).expect("budget"),
+    )
+    .expect("transport");
+    for switching in [true, false] {
+        let (_sessions, temp, mut host, app) = profile();
+        let row = add(&app, 2);
+        let task = row.task;
+        eventually(|| app.completion(task).expect("ready").is_some());
+        let paused = app
+            .pause(app.request().expect("pause"), task, row.control_version)
+            .expect("paused");
+        eventually(|| app.task(task).expect("paused").writers().all_paused());
+        assert_eq!(host.close(timeout), Ok(ShutdownState::Clean));
+
+        let mut host = ManagedProfile::open(ProfileOptions::new(
+            temp.path().join("db/tasks.db"),
+            temp.path().join("output"),
+        ))
+        .expect("reopen");
+        let app = host
+            .client(PrincipalId::new(1).expect("principal"))
+            .expect("client");
+        let conditions = NetworkConditions {
+            switching,
+            ..Default::default()
+        };
+        host.configure_network(settings, conditions)
+            .expect("confirm");
+
+        // Sample the replacement after route restriction and before
+        // accepting its inherited choice. No polling can miss this turn.
+        let (send, receive) = sync_channel(1);
+        let observer = app.clone();
+        *app.shared.before_selection.lock().expect("hook") = Some(Box::new(move || {
+            let current = observer.task(task).expect("replacement");
+            send.send((current, observer.blocker(task)))
+                .expect("sample");
+        }));
+        let root = temp.path().join("output");
+        let away = temp.path().join("away");
+        if move_root {
+            fs::rename(&root, &away).expect("move root");
+        }
+        app.resume(app.request().expect("resume"), task, paused.control_version)
+            .expect("resume");
+        if move_root {
+            eventually(|| app.blocker(task) == Ok(Some(TaskBlocker::Files)));
+            fs::rename(&away, &root).expect("restore root");
+        }
+        let (current, reason) = receive.recv_timeout(timeout).expect("selection");
+        assert!(current.rechecking());
+        assert!(current.writers().all_paused());
+        assert_eq!(
+            reason,
+            Ok(switching.then_some(TaskBlocker::NetworkConditions))
+        );
+        eventually(|| app.completion(task).expect("sealed").is_some());
+        assert_eq!(host.close(timeout), Ok(ShutdownState::Clean));
+    }
+}

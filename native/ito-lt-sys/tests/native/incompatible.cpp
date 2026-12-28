@@ -2,6 +2,7 @@
 #include "length.hpp"
 #include "ito_lt.h"
 #include "torrent/candidate.hpp"
+#include "torrent/fixture.hpp"
 #include <libtorrent/version.hpp>
 #include <string_view>
 
@@ -45,7 +46,14 @@ int main(int argc, char* argv[])
     }
     uint64_t handle = 123;
     auto const rejected = [&handle] {
+        auto const raw = contract::torrent::metadata();
+        auto const* input = reinterpret_cast<uint8_t const*>(raw.data());
+        ito_lt_metainfo result{};
+        ito_lt_file slot{7, 2, 3};
         return ito_lt_library_version() == 0
+            && ito_lt_torrent_inspect_metainfo(input, contract::abi_length(raw.size()), &result,
+                                               &slot, 1) == ITO_LT_FAILED
+            && result.file_count == 0 && slot.bytes == 7 && slot.padding == 2 && slot.enabled == 3
             && ito_lt_session_open(64, &handle) == ITO_LT_FAILED && handle == 123
             && ito_lt_torrent_open_loopback(64, 1234, &handle) == ITO_LT_FAILED && handle == 123;
     };

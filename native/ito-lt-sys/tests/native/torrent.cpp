@@ -13,6 +13,7 @@
 #include "torrent/listener.hpp"
 #include "torrent/upload.hpp"
 #include "torrent/swarm.hpp"
+#include "torrent/seek.hpp"
 #include "torrent/write_cache.hpp"
 #include <array>
 #include <chrono>
@@ -54,6 +55,7 @@ void validate_inputs()
     link.insert(link.find("6:length"), "4:attr1:l");
     verify(load(current, link) == ITO_LT_INVALID, "symlink accepted");
     only_clean_envelopes_are_admitted(current);
+    metainfo_requires_a_payload_but_identity_does_not_require_piece_layers(current);
 
     ito_lt_file slot{7, 2, 3};
     ito_lt_snapshot snapshot{};
@@ -222,7 +224,9 @@ try {
         else throw std::runtime_error("unknown torrent restart role");
         return 0;
     }
+    metainfo_requires_bounded_disjoint_storage();
     validate_inputs();
+    a_lost_startup_batch_cannot_certify_an_empty_worker();
     controlled_peers_cannot_expand_the_network();
     a_busy_udp_port_cannot_change_the_approved_tcp_listener();
     saturated_receive_returns_the_block_to_the_surviving_peer();
@@ -250,6 +254,8 @@ try {
     an_upload_fault_can_withdraw_a_verified_reply_until_the_copy();
     cancelled_replies_hold_their_slot_until_a_fenced_drain();
     a_fence_retires_only_replied_reads_while_an_upload_is_pending();
+    a_seek_preempts_a_saturated_download_before_the_queue_drains();
+    only_outstanding_deadlines_raise_priority_and_cancellation_restores_it();
     cancelled_disk_work_cannot_complete_a_replacement_read();
     malformed_reads_cannot_reuse_earlier_possession();
     failed_read_is_consumed_without_overwriting_caller_memory();

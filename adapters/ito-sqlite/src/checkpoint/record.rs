@@ -84,9 +84,20 @@ fn predecessor(db: &Connection, execution_id: u64, serial: u64) -> Result<Option
 // with interrupted rechecks never had slots of their own, so one indexed
 // lookup reaches the last writer whose candidates were actually needed.
 fn retire_source(db: &Connection, execution: ExecutionId) -> Result<()> {
+    // A retirement can precede the first observation, including a
+    // create with no reply. Such a handoff owns no earlier meter slot.
+    if db.prepare_cached(
+        "SELECT 1 FROM retirements WHERE execution_id=?1 AND meter_execution IS NULL AND meter_serial IS NULL",
+    )?.exists([execution.get()])? {
+        return Ok(());
+    }
     let (source, count): (u64, usize) = db
         .query_row(
-            "SELECT r.checkpoint_execution,count(*) FROM restarts r
+            "WITH sources(execution_id,checkpoint_execution,serial) AS (
+                SELECT execution_id,checkpoint_execution,serial FROM restarts WHERE execution_id=?1
+                UNION ALL
+                SELECT execution_id,meter_execution,meter_serial FROM retirements WHERE execution_id=?1)
+             SELECT r.checkpoint_execution,count(*) FROM sources r
              JOIN executions x ON x.execution_id=r.execution_id
              JOIN executions p ON p.execution_id=r.checkpoint_execution
              JOIN checkpoints c ON c.execution_id=p.execution_id

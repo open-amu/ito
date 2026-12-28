@@ -10,7 +10,7 @@ mod settings;
 mod tests;
 
 use crate::DomainError;
-use core::num::NonZeroU64;
+use core::num::{NonZeroU8, NonZeroU64};
 
 pub use capability::{NetworkCapabilities, NetworkCapability};
 pub use constraints::NetworkDenial;
@@ -91,6 +91,7 @@ pub struct NetworkPolicy {
     network_version: NetworkVersion,
     settings: NetworkSettings,
     conditions: NetworkConditions,
+    budget_shares: NonZeroU8,
 }
 
 impl NetworkPolicy {
@@ -100,6 +101,7 @@ impl NetworkPolicy {
             network_version: NetworkVersion::INITIAL,
             settings: NetworkSettings::CLOSED,
             conditions: NetworkConditions::default(),
+            budget_shares: NonZeroU8::MIN,
         }
     }
 
@@ -110,6 +112,19 @@ impl NetworkPolicy {
         settings: NetworkSettings,
         conditions: NetworkConditions,
     ) -> Option<Self> {
+        Self::rebuild_shared(network_version, settings, conditions, NonZeroU8::MIN)
+    }
+
+    /// Restore the exact budget division. A closed policy always has one share.
+    pub fn rebuild_shared(
+        network_version: NetworkVersion,
+        settings: NetworkSettings,
+        conditions: NetworkConditions,
+        budget_shares: NonZeroU8,
+    ) -> Option<Self> {
+        if settings == NetworkSettings::CLOSED && budget_shares != NonZeroU8::MIN {
+            return None;
+        }
         let initial =
             settings == NetworkSettings::CLOSED && conditions == NetworkConditions::default();
         match network_version.get() {
@@ -119,6 +134,7 @@ impl NetworkPolicy {
                 network_version,
                 settings,
                 conditions,
+                budget_shares,
             }),
         }
     }
@@ -130,13 +146,33 @@ impl NetworkPolicy {
         settings: NetworkSettings,
         conditions: NetworkConditions,
     ) -> Result<Option<Self>, DomainError> {
-        if self.settings == settings && self.conditions == conditions {
+        self.configure_shared(settings, conditions, NonZeroU8::MIN)
+    }
+
+    /// Divide the requested limits equally before applying the session ceiling.
+    /// A share limits each grant. Aggregate admission still checks every grant.
+    pub fn configure_shared(
+        &self,
+        settings: NetworkSettings,
+        conditions: NetworkConditions,
+        budget_shares: NonZeroU8,
+    ) -> Result<Option<Self>, DomainError> {
+        let budget_shares = if settings == NetworkSettings::CLOSED {
+            NonZeroU8::MIN
+        } else {
+            budget_shares
+        };
+        if self.settings == settings
+            && self.conditions == conditions
+            && self.budget_shares == budget_shares
+        {
             return Ok(None);
         }
         Ok(Some(Self {
             network_version: self.network_version.next()?,
             settings,
             conditions,
+            budget_shares,
         }))
     }
 
@@ -148,6 +184,11 @@ impl NetworkPolicy {
     /// Requested settings before narrowing by other constraints.
     pub const fn settings(&self) -> NetworkSettings {
         self.settings
+    }
+
+    /// Divisor for each connection and rate limit in this policy version.
+    pub const fn budget_shares(&self) -> NonZeroU8 {
+        self.budget_shares
     }
 
     /// Simultaneously active restrictions for this revision of the policy.

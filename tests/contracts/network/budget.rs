@@ -29,6 +29,79 @@ fn tracker(feature: ito_domain::NetworkCapability) -> NetworkContext {
 }
 
 #[test]
+fn four_tracker_sessions_share_one_budget_and_a_fifth_cannot_overdraw_it() {
+    let db = Database::temporary();
+    let host = db.create();
+    let bindings = [
+        bind(&host),
+        bind_task(&host, 2, 11, 21, 8),
+        bind_task(&host, 3, 12, 22, 9),
+        bind_task(&host, 4, 13, 23, 10),
+    ];
+    let last = bind_task(&host, 5, 14, 24, 11);
+    let totals = db.totals();
+    let driver = Driver::new(&host);
+    let worker = host.network().with_drivers(&driver);
+    let initial = worker.policy().expect("initial");
+    let shares = std::num::NonZeroU8::new(4).expect("four shares");
+    let policy = worker
+        .configure_shared(&initial, routes(), Default::default(), shares)
+        .expect("share the profile");
+    assert_eq!(
+        worker.configure_shared(&policy, routes(), Default::default(), shares),
+        Ok(policy.clone())
+    );
+    assert_eq!(policy.policy().settings(), routes());
+    let source = tracker(HttpTracker);
+    let drive = |binding| sample(&worker, &policy, binding, source);
+    for binding in bindings {
+        assert_eq!(drive(binding), Ok(Restricted(NetworkSettings::CLOSED)));
+    }
+    driver::prepare_closed(&worker, &policy, last, source);
+    let share = NetworkSettings::new(
+        [OutboundTcp, HttpTracker].into(),
+        NetworkLimits::new(2, 4096, 1024).expect("one quarter"),
+    )
+    .expect("valid allocation");
+    for binding in bindings {
+        assert_eq!(drive(binding), Ok(Ready(share)));
+    }
+    let sent = driver.actions();
+    let before = status(&host, last);
+    assert_eq!(drive(last), Err(StoreFailure::QuotaExceeded.into()));
+    assert_eq!(status(&host, last), before);
+    assert_eq!(driver.actions(), sent);
+    let allocated: [u32; 3] = rusqlite::Connection::open(db.path())
+        .expect("reader")
+        .query_row(
+            "SELECT sum(session_connections), sum(session_download), sum(session_upload)
+             FROM tracker_allocations",
+            [],
+            |row| Ok([row.get(0)?, row.get(1)?, row.get(2)?]),
+        )
+        .expect("aggregate");
+    assert_eq!(allocated, [8, 16384, 4096]);
+    assert_eq!(db.totals(), totals);
+    host.close();
+
+    let host = db.reopen();
+    assert_eq!(host.network().policy().expect("policy"), policy);
+    for binding in bindings {
+        let latest = status(&host, binding).latest.expect("preserved grant");
+        assert_eq!(latest.phase, NetworkPhase::Unverified);
+        assert_eq!(latest.action.settings(), share);
+        assert_eq!(&latest.action.policy, policy.policy());
+    }
+    let single = configure(&host, routes());
+    assert_eq!(single.policy().budget_shares().get(), 1);
+    assert_eq!(
+        single.policy().network_version().get(),
+        policy.policy().network_version().get() + 1
+    );
+    host.close();
+}
+
+#[test]
 fn competing_tracker_origins_share_one_profile_and_only_a_proven_withdrawal_releases_capacity() {
     competing_sources(HttpTracker, UdpTracker);
 }

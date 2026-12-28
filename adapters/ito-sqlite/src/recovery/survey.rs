@@ -32,7 +32,7 @@ pub(super) fn complete(db: &Connection, survey: &ProfileInventory) -> Result<boo
     let mut original = db.prepare(
         "SELECT DISTINCT x.instance_id,x.instance_epoch
          FROM executions x JOIN tasks t USING(task_id)
-         LEFT JOIN restarts r ON r.origin=x.execution_id
+         LEFT JOIN execution_handoffs r ON r.origin=x.execution_id
          WHERE (t.frozen_after_restore=1 AND (x.active=1 OR r.origin IS NULL))
             OR (t.released=1 AND EXISTS (
                 SELECT 1 FROM quarantines q WHERE q.execution_id=x.execution_id))",

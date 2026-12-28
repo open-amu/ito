@@ -6,12 +6,14 @@ mod commands;
 mod creation;
 mod host;
 mod metadata;
+mod metainfo;
 mod network;
 mod selection;
 mod session;
 mod sharing;
 
 pub use metadata::MetadataGuard;
+pub use metainfo::MetainfoGuard;
 pub use session::SessionGuard;
 
 use ito_domain::{BindingId, CreateAttempt, Creation, Task};
@@ -99,6 +101,7 @@ impl CommitPlan {
             | Write::Checkpoint(_)
             | Write::Sharing(..)
             | Write::Restart(..)
+            | Write::Retire(_)
             | Write::RestoreHold
             | Write::RestoreVerified
             | Write::Select(..)
@@ -146,6 +149,7 @@ impl CommitPlan {
             | Write::Checkpoint(_)
             | Write::Sharing(..)
             | Write::Restart(..)
+            | Write::Retire(_)
             | Write::RestoreHold
             | Write::RestoreVerified
             | Write::Select(..)

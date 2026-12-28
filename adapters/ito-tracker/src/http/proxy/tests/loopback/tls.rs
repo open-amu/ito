@@ -45,14 +45,61 @@ fn server(cert: rcgen::Certificate, key: &rcgen::KeyPair) -> ServerConnection {
 }
 
 fn tunnel(listener: TcpListener) -> TcpStream {
+    connect_reply(listener, &ACCEPT[2..])
+}
+
+fn connect_reply(listener: TcpListener, reply: &[u8]) -> TcpStream {
     let mut socket = accept(listener);
     greeting(&mut socket);
     socket.write_all(&ACCEPT[..2]).expect("method");
     let mut frame = [0; 10];
     socket.read_exact(&mut frame).expect("numeric address");
     assert_eq!(frame, [5, 1, 0, 1, 8, 8, 8, 8, 1, 187]);
-    socket.write_all(&ACCEPT[2..]).expect("tunnel");
+    socket.write_all(reply).expect("proxy reply");
     socket
+}
+
+#[cfg(not(target_os = "android"))]
+#[test]
+fn only_host_unreachable_and_connection_refused_count_against_the_private_tracker() {
+    use TrackerError::{Forbidden, Malformed, RouteUnavailable, Unavailable};
+    use ito_domain::SourcePrivacy::{Private, Public};
+
+    let mut client = Client::new(Duration::from_secs(5))
+        .expect("client")
+        .with_resolver(Arc::new(Cache(false)))
+        .with_platform_tls()
+        .expect("TLS");
+    for (reason, private, public) in [
+        (1, RouteUnavailable, Unavailable),
+        (2, RouteUnavailable, Forbidden),
+        (3, RouteUnavailable, Unavailable),
+        (4, Unavailable, Unavailable),
+        (5, Unavailable, Unavailable),
+        (6, RouteUnavailable, Unavailable),
+        (7, RouteUnavailable, Unavailable),
+        (8, RouteUnavailable, Unavailable),
+        (9, RouteUnavailable, Malformed),
+    ] {
+        for (privacy, expected) in [(Private, private), (Public, public)] {
+            let (listener, endpoint) = local();
+            let server = thread::spawn(move || {
+                let mut reply = ACCEPT;
+                reply[3] = reason;
+                let mut socket = connect_reply(listener, &reply[2..]);
+                let mut bytes = Vec::new();
+                let _ = socket.read_to_end(&mut bytes);
+                assert!(bytes.is_empty());
+            });
+            client = client.with_proxy(endpoint);
+            let mut request = sample(Https);
+            request.proxy = Some(endpoint);
+            request.privacy = privacy;
+            let result = client.announce("https://tracker.invalid/announce", &request, &|| true);
+            server.join().expect("proxy");
+            assert_eq!(result.err(), Some(expected), "{privacy:?} REP {reason}");
+        }
+    }
 }
 
 #[test]
@@ -92,7 +139,7 @@ fn only_a_certificate_for_the_original_hostname_receives_the_announce() {
         let fixture = Arc::new(config);
         #[cfg(windows)]
         client.proxy_tls.set(Ok(fixture.clone())).expect("fixture");
-        client.tls = Some(fixture);
+        client.tls = Ok(fixture);
         let mut request = sample(Https);
         request.proxy = Some(endpoint);
         let result = client.announce("https://tracker.invalid/announce", &request, &|| true);

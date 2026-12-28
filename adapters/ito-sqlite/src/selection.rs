@@ -1,8 +1,10 @@
 //! The current selection is a bounded projection. The physical mappings
 //! and exact operation fingerprints remain immutable across reselection.
 
+mod inherited;
 mod layout;
 mod persist;
+mod preselection;
 mod projection;
 mod read;
 mod validate;
@@ -14,13 +16,17 @@ use crate::{SqliteStore, StoreError, commit, control, files, recovery};
 use ito_domain::{Desired, ExecutionId, SelectionStatus, Task};
 use ito_ports::{
     acceptance::{Admission, Receipt, Request},
-    files::{PayloadLease, PayloadRoot, SelectionAdmission, SelectionInput, SelectionStore},
+    files::{
+        PayloadLease, PayloadRoot, SelectionAdmission, SelectionInput, SelectionOrigin,
+        SelectionStore,
+    },
     store::{CommitPlan, History, StoreFailure},
 };
 use rusqlite::Connection;
 
 pub(crate) use layout::{decode as decode_layout, encode as encode_layout, slot_count};
 pub(crate) use persist::persist;
+pub(crate) use preselection::{bind, validate_default};
 pub(crate) use projection::{confirm, invalidate, rebuild, reject};
 pub(crate) use read::{check_replay, files, span};
 pub(crate) use validate::validate;
@@ -31,23 +37,47 @@ fn check_owner(
     task: &Task,
     input: &SelectionInput,
 ) -> crate::Result<()> {
-    if !task.writers().contains(input.binding()) {
-        return Err(StoreError::UnmatchedBinding);
-    }
+    let binding = match input.origin() {
+        SelectionOrigin::Writer(binding) if task.writers().contains(binding) => Some(binding),
+        SelectionOrigin::Metainfo(content) if task.can_select_before_dispatch() => {
+            crate::sources::metainfo::check_registration(db, task.execution().task, Some(content))?;
+            if !task.inherited_selection()
+                && let Some(key) = task.latest_selection()
+                && preselection::load(db, task.execution().id, key.selection_version)?.manifest()
+                    != input.choice().manifest()
+            {
+                return Err(StoreError::StalePlan);
+            }
+            None
+        }
+        _ => return Err(StoreError::UnmatchedBinding),
+    };
     if !recovery::can_dispatch(db)? || task.is_frozen() {
         return Err(StoreError::RecoveryRequired);
     }
     if task.desired() == Desired::Removed {
         return Err(StoreError::StalePlan);
     }
-    if task.latest_selection().is_none() {
+    if task.latest_selection().is_none() || binding.is_none() {
         crate::sources::check_layout(db, task.execution().task, input.choice().manifest())?;
+        if task.needs_full_recheck() && db.prepare_cached(
+            "SELECT 1 FROM retirements r JOIN content_layouts l ON l.execution_id=r.layout_execution
+             WHERE r.execution_id=?1 AND (l.manifest_id!=?2 OR l.layout!=?3)",
+        )?.exists(rusqlite::params![
+            task.execution().id.get(),
+            input.choice().manifest_id().get(),
+            encode_layout(input.choice().manifest())
+        ])? {
+            return Err(StoreError::StalePlan);
+        }
+        return Ok(());
     }
     // The first rejection can leave no effective priorities. The original
     // layout remains authoritative, but those files can be requested again.
     let effective = task.selection().map(SelectionStatus::key);
     if let Some(key) = effective.or(task.latest_selection()) {
-        let (previous, _, _) = files(db, input.binding(), key)?;
+        let binding = binding.ok_or(StoreError::UnmatchedBinding)?;
+        let (previous, _, _) = files(db, binding, key)?;
         if previous.manifest() != input.choice().manifest() {
             return Err(StoreError::StalePlan);
         }
@@ -60,8 +90,8 @@ fn check_owner(
             let latest = task.latest_selection().ok_or(StoreError::Corrupt)?;
             if task.confirmed_selection() != Some(key)
                 || task.desired() != Desired::Paused
-                || task.writers().binding_paused(input.binding()) != Some(true)
-                || control::pending(db, history, input.binding())?.is_some()
+                || task.writers().binding_paused(binding) != Some(true)
+                || control::pending(db, history, binding)?.is_some()
                 || previous.for_recheck(latest).as_ref() != Ok(input.choice())
             {
                 return Err(StoreError::InvalidPlan);
@@ -134,9 +164,7 @@ impl SelectionStore for SqliteStore {
                     Admission::Intent(None) => return Err(StoreError::Unauthorized),
                     _ => return Err(StoreError::InvalidPlan),
                 };
-                if !task.writers().contains(input.binding()) {
-                    return Err(StoreError::UnmatchedBinding);
-                }
+                check_owner(db, request.scope.history(), &task, &input)?;
                 files::check_held(db, task.execution().id, &pinned.0)?;
                 commit::accept_selection(db, clock.as_ref(), request, &plan, &input, &pinned.1)
             })

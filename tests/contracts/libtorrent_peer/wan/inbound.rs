@@ -213,7 +213,11 @@ fn download(mode: &str) {
     let caps = permissions(mode);
     let ipv6 = caps.contains(Ipv6);
     let discovered = caps.contains(LocalDiscovery);
-    let (storage, task) = profile::create(&[]);
+    let (storage, task) = if mode == "private6" {
+        profile::create_with_metainfo(&[], peer::private())
+    } else {
+        profile::create(&[])
+    };
     cut::kill(&storage, task, mode, port);
     // Reserve both transports at the old advertised peer address. A stale
     // attempt must be observable even if the engine immediately disconnects.

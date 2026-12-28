@@ -36,7 +36,7 @@ fn grant(crash: &Lost, task: &Task) {
     let lease = WriteLease::acquire(root, base.clone()).expect("base");
     let pins = PayloadLease::acquire(root, base, files).expect("payloads");
     store
-        .restart_after_exit(history, plan, exit, &lease, &pins)
+        .restart_after_exit(history, plan, exit, &lease, &pins, driver.content_id())
         .expect("grant");
 }
 
@@ -193,7 +193,7 @@ fn a_second_lost_attempt_releases_after_the_first_was_proved_absent() {
     let group = host.store.manifest(history, id).expect("base");
     let lease = WriteLease::acquire(&root, group).expect("lease");
     host.store
-        .dispatch_files(history, plan, &lease)
+        .dispatch_files(history, plan, &lease, driver.content_id())
         .expect("grant");
     drop(lease);
     driver.close().expect("close");

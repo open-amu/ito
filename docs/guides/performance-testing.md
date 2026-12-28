@@ -35,7 +35,7 @@
 | 上传速度 | `./tools/check.sh network throughput --seeding paired`，多个接收者用 `receivers` |
 | 边下边传、边下边播 | `./tools/check.sh network mixed duplex wait`、`mixed playback wait` |
 | 上传时播放会不会卡 | `./tools/check.sh network contention` |
-| 同时开多个会话 | `./tools/check.sh network capacity` |
+| 同时开多个会话 | `./tools/check.sh network capacity`，另见[受管配置的开销](profile-measurements.md) |
 | 模拟广域网 | `./tools/check.sh network wan --release`，只能在 Linux 上运行 |
 | macOS 写回 | `./tools/check.sh baseline writeback spread`、`baseline managed-writeback` |
 | 参考机检查 | `./tools/check.sh baseline preflight` |

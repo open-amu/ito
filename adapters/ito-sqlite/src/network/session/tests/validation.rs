@@ -39,6 +39,8 @@ fn a_confirmation_can_only_change_the_phase_of_the_exact_latest_action() -> Resu
         "UPDATE network_sessions SET phase='confirmed', output_authorized=0 WHERE slot='latest'",
         "UPDATE network_sessions SET phase='confirmed', decision=zeroblob(15) WHERE slot='latest'",
         "UPDATE network_sessions SET phase='confirmed', user_mask=0 WHERE slot='latest'",
+        "UPDATE network_sessions SET phase='confirmed', budget_shares=2 WHERE slot='latest'",
+        "UPDATE network_sessions SET sequence=2, budget_shares=2 WHERE slot='latest'",
         "UPDATE network_publication SET published=1",
         "INSERT OR REPLACE INTO network_publication SELECT * FROM network_publication",
         "DELETE FROM network_publication",
@@ -52,6 +54,26 @@ fn a_confirmation_can_only_change_the_phase_of_the_exact_latest_action() -> Resu
         "INSERT OR REPLACE INTO bindings SELECT * FROM bindings",
     );
     network::validate(&db)
+}
+
+#[test]
+fn reopening_rejects_a_different_divisor_for_the_same_policy_version() -> Result<()> {
+    let dir = crate::fixture::tempdir()?;
+    let path = dir.path().join("profile.db");
+    pending(&path)?;
+    let db = writer(&path, existing(original()))?;
+    inject(
+        &db,
+        "guard_network_policy",
+        "UPDATE network_policy SET budget_shares=2",
+    )?;
+    assert!(matches!(network::validate(&db), Err(StoreError::Corrupt)));
+    drop(db);
+    assert!(matches!(
+        writer(&path, existing(original())),
+        Err(StoreError::Corrupt)
+    ));
+    Ok(())
 }
 
 #[test]

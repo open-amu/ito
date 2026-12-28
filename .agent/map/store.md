@@ -29,12 +29,33 @@ projections, events, receipts and witnesses.
 - Snapshots rebuild through legal transitions. Impossible facts are corruption.
 - Error text never contains SQL, paths or request values.
 
-The current version is the last entry of `SCHEMA`: 13, from migrations 032 and 033 on top of 11.
+The last entry of `SCHEMA` is version 14. It combines [metainfo](../../adapters/ito-sqlite/migrations/034_metainfo.sql),
+[layouts before dispatch](../../adapters/ito-sqlite/migrations/035_preselection.sql),
+[writer retirement](../../adapters/ito-sqlite/migrations/036_retirement.sql) and
+[network budget shares](../../adapters/ito-sqlite/migrations/037_network_shares.sql).
+[Earlier policies and sends](../../adapters/ito-sqlite/src/open/tests/upgrades/v13/network.rs)
+retain one full share on upgrade.
+[Retirement validation](../../adapters/ito-sqlite/src/open/schema/catalog/retirement.rs)
+checks ownership, revision, retained events and exact selection membership after reopen.
+[Metainfo](../../adapters/ito-sqlite/src/sources/metainfo.rs) validates the inventory on open and
+checks the envelope digest after returning the read connection. [Retain the identity on release](../decisions/metainfo-with-claim.md).
 Steps for a new one: [change-the-database-format](../playbooks/change-the-database-format.md).
+
+[Profile discovery](../../adapters/ito-sqlite/src/open/profile.rs) reads identity under the writer lock.
+[Restore](../../adapters/ito-sqlite/src/open/restore.rs) preserves the displaced database and journal
+before activating the backup. [Inspect the displaced history](../../adapters/ito-sqlite/src/open/restore/displaced.rs)
+on a private copy so SQLite cannot rewrite the original journals.
+[Displaced identity](../../adapters/ito-sqlite/src/open/restore/displaced/identity.rs)
+accepts a damaged application marker with a matching profile row. A known backup marker or any
+foreign owner vetoes replacement. A confirmed maximum epoch remains exhausted.
+An [interrupted archive](../../adapters/ito-sqlite/src/open/restore/archive.rs) retains both databases
+even if the installed history has since become unreadable. Interrupted activation cannot become a fresh create.
 
 ## Tests
 
 - Unit tests next to each module, upgrades in `adapters/ito-sqlite/src/open/tests/upgrades/`
+- [Damaged or newer destination](../../adapters/ito-sqlite/src/open/tests/restore/displaced.rs), [managed restore](../../tests/contracts/libtorrent/profile/restore.rs)
+- [Upgrade from v13](../../adapters/ito-sqlite/src/open/tests/upgrades/v13.rs), [metainfo transactions](../../adapters/ito-sqlite/src/commit/tests/sources/metainfo.rs)
 - Contracts and crashes across crates: most of `tests/contracts/` and `tests/faults/`
 - [Windows permissions, links and lock lifetime](../../tests/platform/windows/sqlite.rs)
 - [Upgrade and restore at the Windows path limit](../../adapters/ito-sqlite/src/open/tests/upgrades/windows.rs)

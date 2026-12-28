@@ -3,19 +3,21 @@
 //!
 //! Use [`Delivery`] for creates and their evidence, [`Controls`] for one
 //! binding, [`Checkpoints`] for durable observations and verified restarts,
+//! [`Retirements`] to replace a writer without dispatching a new one,
 //! and [`Recovery`] for startup, surveys and release. All lookups
 //! use [`ito_ports::session::DriverResolver`] for the original session.
 //! Construct each worker with its store, history and borrowed resolver.
 //! A restore survey uses its own [`ito_ports::recovery::RecoverySurvey`]
 //! in place of a resolver and needs no access to driver calls.
 //!
-//! Construct a [`Service`] with a shared storage port and the active session.
+//! Construct a [`Service`] with a shared storage port and either one session
+//! per new task or the host's fixed session.
 //! Submit a [`ito_ports::acceptance::Request`] using [`ito_ports::acceptance::EngineService`].
 //! An unknown commit outcome must be resolved with the original request ID.
 #![forbid(unsafe_code)]
 
 mod checkpoint;
-pub use checkpoint::{Checkpoints, Periodic, RecheckProgress, RecheckState};
+pub use checkpoint::{Checkpoints, Periodic, RecheckProgress, RecheckState, Retirements};
 mod clock;
 mod control;
 mod delivery;
@@ -41,6 +43,7 @@ pub use control::Controls;
 pub use delivery::Delivery;
 pub use files::{Files, ReadLease, SourceAdmissionError, Sources};
 pub use recovery::{Recovered, Recovery, RecoveryState};
+pub use routing::registration_session;
 pub use service::Service;
 pub use service_error::ServiceError;
 pub use watch::Watch;

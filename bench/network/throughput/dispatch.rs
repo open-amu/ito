@@ -32,6 +32,10 @@ impl<W: ManagedWrite> CreateDriver for Dispatch<'_, W> {
 }
 
 impl<W: ManagedWrite> ManagedDriver<WriteHandle> for Dispatch<'_, W> {
+    fn content_id(&self) -> Option<ito_ports::sources::ContentId> {
+        self.0.content_id()
+    }
+
     fn create_files(
         &self,
         attempt: CreateAttempt,

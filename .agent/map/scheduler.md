@@ -2,24 +2,63 @@
 
 ## Entry
 
+- Managed sessions: [admission](../../crates/ito-profile/src/coordinator/admission.rs) and [slots](../../crates/ito-profile/src/coordinator/slots.rs)
+- Session decisions: [drive.rs](../../crates/ito-engine/src/drive.rs) (`plan_drive`), [drive/schedule.rs](../../crates/ito-engine/src/drive/schedule.rs) (`DriveSchedule`)
 - [scheduler.rs](../../crates/ito-runtime/src/scheduler.rs) (`Scheduler::new`, `usage`), [scheduler/limits.rs](../../crates/ito-runtime/src/scheduler/limits.rs) (`Limits`)
 - Lanes and accounting: [scheduler/ledger.rs](../../crates/ito-runtime/src/scheduler/ledger.rs), [scheduler/permit.rs](../../crates/ito-runtime/src/scheduler/permit.rs)
 - Special ledgers: [scheduler/playback.rs](../../crates/ito-runtime/src/scheduler/playback.rs), [scheduler/tracker.rs](../../crates/ito-runtime/src/scheduler/tracker.rs), [scheduler/cadence.rs](../../crates/ito-runtime/src/scheduler/cadence.rs), [scheduler/admission.rs](../../crates/ito-runtime/src/scheduler/admission.rs)
 
 ## Owns
 
+One schedule per live session decides the next call or wait. The host supplies eligible
+actions and monotonic time, performs the call, records the outcome and reads again.
+
 One budget per open profile for messages, bytes and concurrent calls per instance, shared by
 every entry. It has no threads and never waits for capacity.
 
 ## Must not break
 
+- Arm commit notifications before rereading. A notification starts a round without
+  shortening any retry. A changed control version resets the timers.
+- Withdrawal of network access and control can interrupt the round between calls.
+  Observe once and take one maintenance turn per round. Oldest deadlines win and ties rotate.
+- A live writer [retries transient reads](../../crates/ito-profile/src/reading.rs)
+  on its original driver. A busy or stale read cannot prove closure or authorize a replay.
+- A stop page continues immediately. An unfinished stop, busy resource or failed call backs off.
+- Only a shortage of session slots can displace [idle sessions](../../crates/ito-profile/src/status/reports/parking.rs) after selection completion
+  or confirmed pause. A [refused choice](../../tests/contracts/libtorrent/profile/capacity.rs)
+  can yield with no effective or outstanding selection. Keep its successor parked until a
+  change of intent or reopen. An [unfinished writer held on missing files](../../tests/contracts/libtorrent/profile/capacity/folders.rs)
+  can also yield. If its choice was confirmed, retry the inherited group only with space
+  available. While the same file blocker remains, [probe](../../crates/ito-profile/src/coordinator/admission/inherited.rs)
+  both the base and the [inherited payloads](../../adapters/ito-sqlite/src/selection/inherited.rs).
+  A busy read cannot clear the blocker. Drop the temporary pins before normal dispatch.
+  Reopening clears old reports and permits [reselection](../../tests/contracts/libtorrent/profile/survivors.rs)
+  after a permanently missing payload is refused.
+  A [terminal negative scan](../../tests/faults/profile/legacy/recheck/capacity.rs)
+  can yield while paused. Its successor waits for changed intent or reopen. An advancing scan
+  keeps its session. Recheck reader demand, intent and verification before retirement.
+  [Claimed requests](../../crates/ito-profile/src/coordinator/slots/signal.rs) count until join,
+  even after reader deregistration. Recount after each scan and clear retry deadlines
+  and [reports](../../crates/ito-profile/src/status/reports.rs) on release.
+- Serialize all private tracker slots for a writer through peer delivery. A rejected slot or
+  a handoff that only closes a route consumes no announcement interval.
+- [Intervals and backoff](../../crates/ito-runtime/src/scheduler/tracker/interval.rs) survive
+  withdrawal. A newer grant with no connections can [renew discovery](../decisions/tracker-renewal.md).
+  The [attempt](../../crates/ito-runtime/src/scheduler/tracker/attempt.rs) reserves the slot through handoff.
 - One profile, one scheduler. A second one defeats shutdown and sharing of budgets.
 - A full budget returns `Busy`. An impossible reservation returns `OutOfRange`, and waiting cannot help.
 - The urgent reserve always fits one removal and one stop.
 - Reserve the worst-case reply before calling a driver, and hold it until the reply is handed over.
 - No scheduler lock is held across a store or driver call.
 - Defaults: 1,024 messages with 64 reserved, 8 MiB with 512 KiB reserved, 32 calls per instance. Hosts may lower them.
+- [Metainfo bytes](../../crates/ito-runtime/src/scheduler/metainfo.rs) have a separate shared 4 MiB limit.
+  Return them on every exit from create, supply or load, including failed replay.
 
 ## Tests
 
+- [Drive decisions](../../crates/ito-engine/src/drive/tests.rs) with a controlled monotonic clock
 - [limits.rs](../../tests/contracts/limits.rs) and `tests/contracts/limits/`, unit tests in `crates/ito-runtime/src/scheduler/`
+- [Stopping](../../tests/contracts/control/stopping.rs) counts SQLite commits under repeated wakeups.
+- [Blocked pause](../../tests/contracts/limits/instances/blocked.rs) checks independent stop and file release.
+- [Session pressure](../../crates/ito-profile/src/coordinator/tests.rs), [retry deadlines](../../crates/ito-profile/src/coordinator/slots/tests.rs) and [reader demand](../../crates/ito-profile/src/status/reports/tests.rs)

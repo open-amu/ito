@@ -88,7 +88,7 @@ public:
         return confirmed() ? shareable_pieces(files, expected_) : std::vector<bool>{};
     }
 
-    // Every issued deadline raises the piece priority. Require a
+    // Waiting playback requests raise the piece priority. Require a
     // selected nonempty intersection before making any such change.
     bool covers(lt::file_storage const& files, lt::piece_index_t piece) const
     {

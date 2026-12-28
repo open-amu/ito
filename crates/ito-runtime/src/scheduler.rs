@@ -6,6 +6,7 @@ mod cadence;
 mod control;
 mod ledger;
 mod limits;
+mod metainfo;
 mod permit;
 mod playback;
 mod shutdown;
@@ -49,6 +50,7 @@ struct Shared {
     limits: Limits,
     ledger: Mutex<Ledger>,
     drained: Condvar,
+    metainfo: std::sync::atomic::AtomicUsize,
     file_drain: AtomicBool,
     retiring: AtomicBool,
     media: Mutex<playback::Media>,
@@ -69,7 +71,8 @@ impl Scheduler {
         self.0.ledger.lock().map_err(|_| StoreFailure::Closed)
     }
 
-    /// Outstanding requests and responses across all lanes.
+    /// Outstanding messages and ordinary/urgent bytes. Metainfo has a
+    /// separate 4 MiB profile budget and never consumes the urgent reserve.
     pub fn usage(&self) -> Result<Capacity, StoreFailure> {
         Ok(self.ledger()?.used())
     }
@@ -116,6 +119,13 @@ impl Scheduler {
     pub(crate) fn inventory(&self, instance: InstanceId) -> Result<Permit, StoreFailure> {
         let bytes = size_of::<CreateAttempt>() + size_of::<CreateEvidence>();
         self.acquire(Lane::Urgent, bytes, Some(instance))
+    }
+
+    fn check_open(&self) -> Result<(), StoreFailure> {
+        if self.ledger()?.sealed {
+            return Err(StoreFailure::Closed);
+        }
+        Ok(())
     }
 
     pub(crate) fn seal(&self) -> Result<(), StoreFailure> {

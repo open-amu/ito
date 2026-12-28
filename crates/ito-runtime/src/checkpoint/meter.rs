@@ -3,7 +3,7 @@
 
 use super::{
     Binding, Checkpoint, CheckpointDriver, CheckpointStore, Checkpoints, DriverResolver,
-    DriverSession, MeterBaseline, Selection, Task, WorkerError, sample_capture,
+    DriverSession, MeterBaseline, Selection, Task, WorkerError, sample_task_capture,
 };
 use ito_domain::SharingStats;
 use ito_ports::checkpoint::Capture;
@@ -52,7 +52,8 @@ impl<S: CheckpointStore, R: DriverResolver<Driver: CheckpointDriver> + ?Sized>
             Some(sealed) => Some(sealed.baseline().clone()),
             None => self.store.baseline(self.history, task)?,
         };
-        Ok(sample_capture(
+        Ok(sample_task_capture(
+            task,
             binding,
             actual,
             self.sample_tick()?,

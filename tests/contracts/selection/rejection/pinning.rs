@@ -123,6 +123,61 @@ fn a_missing_or_replaced_payload_retires_the_unsent_choice_and_keeps_its_claim()
     }
 }
 
+#[cfg(unix)]
+#[test]
+fn a_replaced_root_during_pinning_cannot_reject_the_pending_selection() {
+    let t = Trial::new();
+    let first = choice(&[file(7)]);
+    t.host
+        .files(&t.root)
+        .select(t.request(2), t.input(first.clone()))
+        .expect("pending");
+    let pending = t.snapshot();
+    let totals = t.db.totals();
+    let counts = t.counts();
+    let worker = t.host.controls(&t.driver);
+    let original = t._dir.path();
+    let away = ito_contracts::ManagedDir::new().expect("scratch");
+    let saved = away.path().join("saved");
+    for denied in [false, true] {
+        let root = Interleaved {
+            root: &t.root,
+            interrupt: &|point| {
+                assert_eq!(point, SyncPoint::BeforePin);
+                fs::rename(original, &saved).expect("move original");
+                ito_contracts::create_private_directory(original).expect("empty replacement");
+                if denied {
+                    // A later member audit can also fail under this root.
+                    return Err(StoreFailure::Unauthorized);
+                }
+                Ok(())
+            },
+        };
+        let result = worker.drive_selection(t.binding, &root);
+        fs::remove_dir(original).expect("replacement still empty");
+        fs::rename(&saved, original).expect("restore original");
+        let expected = if denied {
+            StoreFailure::Unavailable.into()
+        } else {
+            ito_runtime::WorkerError::PayloadPinUnavailable {
+                binding: t.binding,
+                selection: first.key(),
+            }
+        };
+        assert_eq!(result, Err(expected));
+        assert_eq!(t.snapshot(), pending);
+        assert_eq!(t.db.totals(), totals);
+        assert_eq!(t.counts(), counts);
+        assert_eq!(t.driver.sends.get(), 0);
+    }
+    assert_eq!(
+        worker.drive_selection(t.binding, &t.root),
+        Ok(Progress::Applied)
+    );
+    assert_eq!(t.snapshot().confirmed_selection(), Some(first.key()));
+    assert_eq!(t.driver.sends.get(), 1);
+}
+
 #[test]
 fn transient_pin_errors_and_a_different_root_leave_the_same_choice_eligible() {
     let t = Trial::new();

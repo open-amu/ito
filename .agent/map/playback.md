@@ -2,6 +2,7 @@
 
 ## Entry
 
+- Managed host: [ProfileClient::open_reader](../../crates/ito-profile/src/playback/open.rs), [PlaybackReader::read_at](../../crates/ito-profile/src/playback/reader.rs) and the [per-task worker](../../crates/ito-profile/src/playback/worker.rs)
 - Port: [playback.rs](../../crates/ito-ports/src/playback.rs) (`PlaybackDriver`), [playback/store.rs](../../crates/ito-ports/src/playback/store.rs) (`PlaybackStore`)
 - Runtime: `Files::playback` returns [Playback](../../crates/ito-runtime/src/playback.rs). Calls: `open`, `seek`, `poll`, `cancel`, `close_reader`, `close`. Piece sharing is in [playback/demand.rs](../../crates/ito-runtime/src/playback/demand.rs)
 - Planning: [playback.rs](../../crates/ito-engine/src/playback.rs) (range limits)
@@ -20,18 +21,34 @@ which re-enters the managed disk and rehashes the whole piece before delivery.
 ## Must not break
 
 - Data is delivered from `read_piece_alert` only. Required by [behaviour](../rules/behaviour.md#playback). See [no-direct-reads](../decisions/no-direct-reads.md).
+- A missing piece gets an unflagged deadline. Reset it and restore ordinary priority on
+  cancellation or possession. A held piece uses exactly one explicit read alert.
 - Every delivery rechecks caller, grant, binding, control version, confirmed selection and file.
 - Reused authorization needs the same even writer generation, the same `data_version` in the same read snapshot, and the same scope and coordinates.
 - A cancelled read keeps its native slot until a matching reply, or a full readback proves that the disk drained.
 - A replaced window generation never wakes its old reader. A pause, reselection or revocation ends old readers.
 - A failed rehash marks the piece suspect. Only a reset with a flushed, empty picker clears it.
 - Never fill holes with zeros and never expose neighbouring files.
+- [Owned delivery](../../crates/ito-runtime/src/playback/owned.rs) transfers the window's reservation
+  with the bytes. Recheck the original grant again when copying a queued reply.
+- The session retains its transfer waiter. It notifies the playback worker after observation and
+  joins it before reclaiming the driver. Idle readers must give up their guards on expiry or closure.
+- The [registration](../../crates/ito-profile/src/playback.rs) reports an ordinary worker error
+  once on the next open. A normal join lets removal or shutdown drain the original driver even
+  when a playback cancellation failed. A panic blocks replacement and clean retirement.
+  `ReaderClosed` ends a single lease or open attempt. `Closed` ends profile admission.
+- A queued or live reader prevents a completed session from yielding its slot.
+  [Reader demand](../../crates/ito-profile/src/status/reports.rs) can reschedule a task after it
+  yields. This never authorizes delivery or bypasses selection readback and recheck.
 
 Limits: 8 MiB and 1,024 pieces per window, 4 MiB per piece, 64 MiB of delivery buffers per
 profile, 8 native requests and 8 MiB per session, 30 seconds per reader lease.
 
 ## Tests
 
+- [Saturated queue](../../native/ito-lt-sys/tests/native/torrent/seek.hpp), [deadlines and cancellation](../../native/ito-lt-sys/tests/native/torrent/playback.hpp), [playback during resumption](../../tests/contracts/libtorrent_peer/wan/managed.rs)
+- [Queued replies](../../tests/contracts/selection/windows/owned.rs) and [managed readers](../../tests/contracts/libtorrent/profile/reader.rs)
+- [Worker results during reopen, removal and shutdown](../../crates/ito-profile/src/playback/tests/exit.rs)
 - [selection/playback.rs](../../tests/contracts/selection/playback.rs), [selection/windows.rs](../../tests/contracts/selection/windows.rs) and `tests/contracts/selection/windows/`
 - Real driver: [libtorrent/playback.rs](../../tests/contracts/libtorrent/playback.rs), bridge: [playback.rs](../../native/ito-lt-sys/tests/playback.rs)
 - Crash: [checkpoint/playback.rs](../../tests/faults/checkpoint/playback.rs)

@@ -6,9 +6,58 @@ use ito_engine::PlanError;
 use ito_ports::acceptance::EngineService;
 use ito_runtime::WorkerError;
 
-use super::{driver::Writer, intercept_dispatch};
+use super::{driver::Writer, intercept_dispatch, peer::Peer};
 
 const NOT_READY: WorkerError = WorkerError::Planning(PlanError::Domain(DomainError::NotReady));
+
+#[test]
+fn a_killed_ready_task_dispatches_once_with_its_original_per_task_session() {
+    let db = Database::temporary();
+    let host = db.create();
+    let client = host.client(1);
+    let request = client.create(10, 20, 30);
+    host.close();
+    let mut child = Peer::start("ready", &db.path());
+    let committed = child.request(&format!(
+        "{} {}",
+        client.scope.authorization.get(),
+        client.window.serial
+    ));
+    child.crash();
+    let host = db.reopen_after_kill();
+    let accepted = host
+        .service
+        .receipt(client.scope, request.command.id())
+        .expect("grant")
+        .expect("durable receipt");
+    let ready = host.snapshot(client.scope, accepted.task);
+    assert_eq!(ready.creation(), Creation::Ready);
+    assert_eq!(db.totals(), ito_contracts::Totals::created(1));
+    let session = ito_runtime::registration_session(host.history, &ready, None).expect("register");
+    assert_eq!(session.instance.get(), accepted.task.get());
+    assert_eq!(
+        committed,
+        format!("{} {}", session.instance.get(), session.epoch.get())
+    );
+    let root = tempfile::tempdir().expect("writer directory");
+    let writer = Writer::start(session, root.path());
+    let attempt = host
+        .delivery(&writer)
+        .dispatch(accepted.task)
+        .expect("dispatch");
+    assert_eq!(attempt.execution, ready.execution());
+    assert_eq!(writer.calls(), 1);
+    let bound = host.snapshot(client.scope, accepted.task);
+    assert!(matches!(bound.creation(), Creation::Bound(..)));
+    host.close();
+    let reopened = db.reopen();
+    assert_eq!(reopened.snapshot(client.scope, accepted.task), bound);
+    assert_eq!(
+        reopened.delivery(&writer).dispatch(accepted.task),
+        Err(NOT_READY)
+    );
+    assert_eq!(writer.calls(), 1);
+}
 
 #[test]
 fn removal_before_dispatch_never_contacts_the_writer() {

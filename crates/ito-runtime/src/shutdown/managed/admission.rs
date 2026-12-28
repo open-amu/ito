@@ -54,7 +54,7 @@ impl<
             if root.profile() != history.profile {
                 return Err(StoreFailure::Unauthorized.into());
             }
-            if writers.iter().any(|w| w.binding.id == binding.id) {
+            if writers.iter().any(|w| w.binding().id == binding.id) {
                 return Err(StoreFailure::UnmatchedBinding.into());
             }
             writers.push(Writer::new(binding, root));
@@ -74,7 +74,7 @@ impl<
         self.store.check_history(self.history)?;
         for writer in &self.writers {
             writer.snapshot(self.store, self.history)?;
-            super::resolve(self.drivers, writer.binding.attempt.execution.session)?;
+            super::resolve(self.drivers, writer.binding().attempt.execution.session)?;
         }
         self.check_groups()
     }
@@ -83,7 +83,7 @@ impl<
         let groups = self
             .writers
             .iter()
-            .map(|w| w.root.identity().map(|root| (w.binding, root)))
+            .map(|w| w.root.identity().map(|root| (w.binding(), root)))
             .collect::<Result<Vec<_>, _>>()?;
         self.store.check_writers(self.history, &groups)?;
         Ok(())

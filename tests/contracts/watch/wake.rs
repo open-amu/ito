@@ -1,6 +1,9 @@
 //! Inject a commit at the registration/scan boundary or at timeout without relying on wall time.
 
-use std::cell::Cell;
+use std::{
+    cell::Cell,
+    sync::atomic::{AtomicBool, Ordering},
+};
 
 use super::*;
 use ito_domain::TaskId;
@@ -10,15 +13,16 @@ use ito_ports::{
     watch::{Capacity, Pruned, Retention, Scan, SnapshotRows, WatchStore},
 };
 
-enum AtWait {
+enum AtWait<'a> {
     LostCommit,
     Revoke,
+    Close(&'a AtomicBool),
 }
 
 // Delegate authorization and ordering to the real store. The wait hook
 // models a lost notification by returning a timeout after a durable commit.
 struct WaitProbe<'a> {
-    inject: AtWait,
+    inject: AtWait<'a>,
     host: &'a Host,
     client: Client,
     registered: Cell<Option<u64>>,
@@ -41,6 +45,11 @@ impl WatchStore for WaitProbe<'_> {
         assert_eq!(timeout, Duration::from_secs(1));
         self.waits.set(self.waits.get() + 1);
         match self.inject {
+            AtWait::Close(closing) => {
+                create(self.host, self.client, 1);
+                closing.store(true, Ordering::Release);
+                self.wake();
+            }
             AtWait::LostCommit => {
                 create(self.host, self.client, 1);
             }
@@ -91,6 +100,37 @@ impl WatchStore for WaitProbe<'_> {
     fn wake(&self) {
         self.host.store.wake();
     }
+}
+
+#[test]
+fn closing_the_profile_during_a_poll_discards_its_reply_and_returns_the_subscription_slot() {
+    let (_db, host, client) = setup();
+    let scope = client.scope;
+    let closing = AtomicBool::new(false);
+    let probe = WaitProbe {
+        inject: AtWait::Close(&closing),
+        host: &host,
+        client,
+        registered: Cell::new(None),
+        waits: Cell::new(0),
+    };
+    let cursor = view(&Watch::new(&host.store), client).cursor();
+    let mut stream = Watch::new(&probe)
+        .subscribe(scope, cursor, ONE)
+        .expect("subscribe")
+        .until_close(&closing);
+    let slots = (0..15)
+        .map(|_| probe.watch_capacity().subscription().expect("remaining"))
+        .collect::<Vec<_>>();
+    assert!(probe.watch_capacity().subscription().is_err());
+    assert_eq!(
+        stream.next_batch(scope, Duration::MAX).err(),
+        Some(Storage(StoreFailure::Closed))
+    );
+    assert_eq!(stream.last_applied(), cursor);
+    assert_eq!(probe.waits.get(), 1);
+    assert!(probe.watch_capacity().subscription().is_ok());
+    drop(slots);
 }
 
 #[test]

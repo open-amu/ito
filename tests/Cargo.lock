@@ -476,6 +476,7 @@ dependencies = [
  "ito-fs",
  "ito-libtorrent",
  "ito-ports",
+ "ito-profile",
  "ito-runtime",
  "ito-sqlite",
  "ito-tracker",
@@ -557,6 +558,21 @@ dependencies = [
 ]
 
 [[package]]
+name = "ito-profile"
+version = "0.1.0"
+dependencies = [
+ "ito-credentials",
+ "ito-domain",
+ "ito-engine",
+ "ito-fs",
+ "ito-libtorrent",
+ "ito-ports",
+ "ito-runtime",
+ "ito-sqlite",
+ "ito-tracker",
+]
+
+[[package]]
 name = "ito-runtime"
 version = "0.1.0"
 dependencies = [
@@ -569,6 +585,7 @@ dependencies = [
 name = "ito-sqlite"
 version = "0.1.0"
 dependencies = [
+ "getrandom 0.4.4",
  "ito-domain",
  "ito-ports",
  "ito-winfs-sys",

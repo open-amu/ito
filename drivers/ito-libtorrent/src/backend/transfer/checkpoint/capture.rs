@@ -38,7 +38,23 @@ impl<W: ManagedWrite> Libtorrent<W> {
         let choice = selection.clone();
         self.call(move |owner| {
             let final_flush = owner.shutdown.check_capture(mode == Mode::Paused)?;
-            let result = owner.checkpoint(history, binding, &choice)?.capture(mode)?;
+            let shutdown = owner.shutdown.clone();
+            let result = owner
+                .checkpoint(history, binding, &choice)?
+                .capture(mode, |error| {
+                    if final_flush
+                        && matches!(error, StoreFailure::Unauthorized | StoreFailure::OutputFull)
+                    {
+                        shutdown.audit_failed();
+                        return StoreFailure::Unauthorized;
+                    }
+                    // Losing the root during the audit leaves the same
+                    // writer paused. No sample or stop proof exists yet.
+                    if final_flush && error == StoreFailure::Unavailable {
+                        return StoreFailure::Busy;
+                    }
+                    error
+                })?;
             if final_flush {
                 owner.shutdown.flushed();
             } else if owner.shutdown.fenced() {
@@ -65,7 +81,11 @@ impl<W: ManagedWrite> Live<W> {
         Ok(snapshot)
     }
 
-    fn capture(&mut self, mode: Mode) -> Result<Capture, StoreFailure> {
+    fn capture(
+        &mut self,
+        mode: Mode,
+        flush_error: impl FnOnce(StoreFailure) -> StoreFailure,
+    ) -> Result<Capture, StoreFailure> {
         // Always service a bounded page first. A busy transfer can keep the
         // native queue occupied indefinitely, so never drain it in a loop.
         let before = self.inspect_selection(mode == Mode::Paused)?;
@@ -76,7 +96,7 @@ impl<W: ManagedWrite> Live<W> {
             return Err(StoreFailure::Busy);
         }
         if mode != Mode::Observe {
-            self.disk.flush()?;
+            self.flush_transfer().map_err(flush_error)?;
         }
         // Capture can replace the native readback even on a busy result.
         self.authority = None;

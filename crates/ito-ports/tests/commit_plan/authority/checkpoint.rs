@@ -305,3 +305,24 @@ fn only_the_sharing_entry_can_seal_a_policy_or_request_an_upload_setting() -> Re
     );
     Ok(())
 }
+
+#[test]
+fn retirement_moves_the_claim_without_granting_a_delivery_or_a_release() -> Result<(), DomainError>
+{
+    let (task, binding) = selected()?;
+    let mut next = binding.attempt.execution;
+    next.id = ExecutionId::new(12).expect("fresh");
+    next.generation = Generation::new(2).expect("next");
+    next.session.epoch = InstanceEpoch::new(6).expect("new");
+    let plan = CommitPlan::retire(&task, next)?;
+    check(&plan, &[WriteAuthority::Retirement], None);
+    assert_eq!(plan.write(), &Write::Retire(next));
+    assert_eq!(plan.stop_targets().count(), 0);
+    assert_eq!(plan.reconciliation_keys().count(), 0);
+    assert!(plan.matches(Some(&task), Claim::held_by(&task)));
+    assert!(!plan.matches(Some(&task), Claim::held_by(plan.next())));
+    assert_eq!(plan.next().execution(), next);
+    assert_eq!(plan.next().creation(), ito_domain::Creation::Ready);
+    assert!(plan.next().needs_full_recheck());
+    Ok(())
+}

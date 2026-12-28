@@ -1,10 +1,12 @@
 //! The writer lock excludes competing write handles. The independent
 //! group guard outlives every pinned file, including across subtree moves.
 
+mod payload;
+
 use std::{fs::File, sync::Arc};
 
 use ito_ports::{
-    files::{Artifact, FileId, FileKind, Manifest, Payload},
+    files::{Artifact, FileId, FileKind, Manifest},
     store::StoreFailure,
 };
 
@@ -13,12 +15,9 @@ use crate::{
     guard::Guard,
     manifest::{Parents, resolve},
     object::Object,
-    os::{
-        OpenMode, check_identity, check_private, create_artifact, directory, entry_exists,
-        identity, open_file, sync_directory, sync_file,
-    },
+    os::{OpenMode, check_identity, check_private, directory, entry_exists, identity, open_file},
     root::Anchor,
-    stamp::{self, Stamp},
+    stamp::Stamp,
 };
 
 pub(super) struct Container {
@@ -90,65 +89,41 @@ impl Container {
     }
 
     pub(super) fn check(&self) -> Result<()> {
-        let current = directory(self.guard.check()?, self.name.as_ref())?;
+        let root = self.guard.check()?;
+        let current = match directory(root, self.name.as_ref()) {
+            Err(StoreFailure::Unavailable) if !entry_exists(root, &self.name)? => {
+                return Err(StoreFailure::Unauthorized);
+            }
+            result => result?,
+        };
         check_identity(&current, self.object)?;
         self.stamp.verify(&current)
     }
 
-    /// Extensions share the original drain lock. They never take the exclusive
-    /// writer lock away from the writer that already owns the base.
-    pub(super) fn extension(
-        anchor: Arc<Anchor>,
-        base: &Manifest,
-        payloads: &[Payload],
-    ) -> Result<Self> {
-        Payload::check_group(base, payloads)?;
-        #[cfg(windows)]
-        for payload in payloads {
-            anchor.check_target(&payload.artifact.target)?;
-        }
-        let container = Self::open(anchor, base, Access::Read)?;
-        for (index, artifact) in base.artifacts.iter().enumerate() {
-            container.lookup(Member::Base(index), artifact, Access::Read)?;
-        }
-        container.check()?;
-        Ok(container)
+    // A pause may sync the original descriptors despite changes inside
+    // the group. It must still belong to the registered root and lease.
+    pub(super) fn check_lease(&self) -> Result<()> {
+        self.guard.check().map(drop)
+    }
+
+    // Only a missing child of the original root can bypass its path audit.
+    // A replacement, including a dangling link, still occupies the name.
+    pub(super) fn is_missing(&self) -> Result<bool> {
+        Ok(!entry_exists(self.guard.check()?, &self.name)?)
+    }
+
+    // A failed member audit cannot prove absence on its own. Recheck the
+    // registered container and inspect the name without following links.
+    pub(super) fn member_missing(&self, artifact: &Artifact) -> Result<bool> {
+        self.check()?;
+        let (parent, leaf) = resolve(&self.directory, &artifact.target, Parents::Existing)?;
+        Ok(!entry_exists(&parent, leaf)?)
     }
 
     pub(super) fn check_same(&self, other: &Self) -> Result<()> {
         self.check()?;
         other.check()?;
         check_identity(&other.directory, self.object)
-    }
-
-    pub(super) fn prepare_payloads(
-        anchor: Arc<Anchor>,
-        base: &Manifest,
-        missing: &[FileId],
-    ) -> Result<Vec<Payload>> {
-        Payload::check_missing(base, missing)?;
-        let payloads = missing
-            .iter()
-            .map(|&file_id| stamp::issue().map(|token| Payload::new(file_id, token)))
-            .collect::<Result<Vec<_>>>()?;
-        let container = Self::extension(anchor, base, &payloads)?;
-        for payload in &payloads {
-            container.create_payload(payload)?;
-        }
-        container.check()?;
-        Ok(payloads)
-    }
-
-    // The name has been checked against the object's random token. Exclusive
-    // creation prevents a prior failed reservation from granting write access.
-    fn create_payload(&self, payload: &Payload) -> Result<()> {
-        let artifact = &payload.artifact;
-        let file = create_artifact(&self.directory, &artifact.target.path, artifact.target.kind)?;
-        Stamp::payload(&self.name, payload.file_id, artifact).install(&file)?;
-        sync_file(&file)?;
-        sync_directory(&self.directory)?;
-        let current = self.lookup(Member::Payload(payload.file_id), artifact, Access::Read)?;
-        check_identity(&current, identity(&file)?)
     }
 
     pub(super) fn lookup(
@@ -172,12 +147,11 @@ impl Container {
         mode: OpenMode,
     ) -> Result<File> {
         let (parent, leaf) = resolve(&self.directory, &artifact.target, Parents::Existing)?;
+        let reserved = matches!(member, Member::Payload(_)) || matches!(mode, OpenMode::Audit);
         let file = match open_file(&parent, leaf, mode) {
-            // A missing reserved payload cannot be replaced or retried under
-            // its old identity. Keep unrelated I/O errors retryable.
-            Err(StoreFailure::Unavailable)
-                if matches!(member, Member::Payload(_)) && !entry_exists(&parent, leaf)? =>
-            {
+            // A moved file can still have one link on the original pin.
+            // Map only confirmed absence, leaving I/O failures retryable.
+            Err(StoreFailure::Unavailable) if reserved && !entry_exists(&parent, leaf)? => {
                 return Err(StoreFailure::Unauthorized);
             }
             result => result?,

@@ -2,6 +2,7 @@
 //! batches. Both follow the task across writer handoffs and retire together.
 
 mod metadata;
+pub(crate) mod metainfo;
 mod read;
 
 use crate::{Result, SqliteStore, StoreError, authority};
@@ -9,7 +10,7 @@ use ito_domain::{Task, TaskId};
 use ito_ports::{
     acceptance::{Admission, Receipt, Request, Scope},
     files::{FileIdentity, Manifest, Target},
-    sources::{SealedSources, SourceBinding, SourceKind, SourceStore},
+    sources::{ContentId, MetainfoBytes, SealedSources, SourceBinding, SourceKind, SourceStore},
     store::{CommitPlan, ProfileId, StoreFailure},
 };
 use rusqlite::{Connection, params};
@@ -118,8 +119,9 @@ impl SourceStore for SqliteStore {
         request: Request,
         root: FileIdentity,
         targets: Vec<Target>,
+        content_id: Option<ContentId>,
     ) -> std::result::Result<Admission, StoreFailure> {
-        self.prepare_managed_create(request, root, targets, SourceMode::Sourced)
+        self.prepare_managed_create(request, root, targets, SourceMode::Sourced, content_id)
     }
 
     fn commit_sourced_files(
@@ -128,8 +130,9 @@ impl SourceStore for SqliteStore {
         plan: CommitPlan,
         manifest: Manifest,
         sources: SealedSources,
+        metainfo: Option<MetainfoBytes>,
     ) -> std::result::Result<Receipt, StoreFailure> {
-        self.commit_managed_create(request, plan, manifest, Some(sources))
+        self.commit_managed_create(request, plan, manifest, Some(sources), metainfo)
     }
 
     fn verify_source_replay(

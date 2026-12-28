@@ -7,8 +7,8 @@ use super::{
     StoreFailure, WorkerError,
 };
 use crate::routing::resolve;
-use ito_domain::{Generation, Revision};
-use ito_engine::checkpoint::recheck_candidates;
+use ito_domain::{Generation, Revision, SelectionVersion};
+use ito_engine::checkpoint::plan_recheck;
 use ito_ports::checkpoint::{DriverFormat, Recheck};
 
 pub(super) struct Cursor {
@@ -26,8 +26,10 @@ impl<S: CheckpointStore, R: DriverResolver<Driver: CheckpointDriver> + ?Sized>
 {
     /// Pump one candidate. False means more work, true means the new
     /// checkpoint is sealed. Drive the existing intent after sealing.
-    /// Keep this worker on failure. See [Self::recheck_progress] for the
-    /// current wait or failure. A different binding needs a separate worker.
+    /// Keep this worker on transient failure. On [WorkerError::MetainfoUnconfirmed]
+    /// leave the writer paused for the user. The scan budget is released
+    /// and [Self::recheck_progress] retains the reason for the block.
+    /// A different binding needs a separate worker.
     pub fn recheck(&mut self, binding: Binding) -> Result<bool, WorkerError> {
         if self
             .cursor
@@ -38,6 +40,11 @@ impl<S: CheckpointStore, R: DriverResolver<Driver: CheckpointDriver> + ?Sized>
         }
         let start = self.clock.elapsed();
         let turn = self.advance(binding);
+        // Other tasks need the scan budget while the user decides what
+        // to do with a completed scan that found no matching pieces.
+        if matches!(turn, Err(WorkerError::MetainfoUnconfirmed(_))) {
+            self.cursor = None;
+        }
         let measurement = self
             .measurement
             .get_or_insert_with(|| Measurement::new(binding, start));
@@ -62,10 +69,19 @@ impl<S: CheckpointStore, R: DriverResolver<Driver: CheckpointDriver> + ?Sized>
         }
         if self.cursor.is_none() {
             let (permit, selection) = self.selection(&task, binding, true)?;
-            let original = self.store.candidates(self.history, &task)?;
             let driver = resolve(self.drivers, owner.session)?;
             let format = driver.format().clone();
-            let candidates = recheck_candidates(&original, &selection, &format)?;
+            // Only the original inherited choice can reuse a saved bitmap.
+            // A refusal may have led to files outside that checkpoint.
+            let candidates = if task.needs_full_recheck()
+                || selection.selection_version() != SelectionVersion::INITIAL
+            {
+                ito_engine::checkpoint::plan_full_recheck(&selection)?
+            } else {
+                let status = self.store.metainfo_status(self.history, owner.task)?;
+                let original = self.store.candidates(self.history, &task)?;
+                plan_recheck(&original, &selection, &format, status)?
+            };
             let offset = {
                 let _turn = permit.driver_turn(owner.session.instance)?;
                 usize::try_from(driver.restart_cursor(self.history, binding, &selection)?)

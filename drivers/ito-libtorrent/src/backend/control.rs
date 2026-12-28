@@ -10,6 +10,7 @@ use super::{DriverError, Libtorrent, Owner};
 use ito_ports::{
     control::{Action, ActionKind, ControlDriver, Outcome, Report, StopPageRequest},
     files::ManagedWrite,
+    store::StoreFailure,
 };
 
 pub(super) enum Control<P> {
@@ -25,15 +26,23 @@ pub(super) enum ActionState {
     NotApplied,
     PauseRequired,
     Sealed(usize),
+    InterruptedSelection(StoreFailure),
     Failed(DriverError),
 }
 
 impl<P> Control<P> {
+    pub(super) fn waiting_for_space(&self) -> bool {
+        matches!(self, Self::Waiting(Queued::Selection(_, change)) if change.waiting_for_space())
+    }
+
     /// Native I/O can be idle between two retained pieces. Report work
     /// still owned by the control thread, including any terminal failure.
     pub(super) fn settled(&self) -> super::Result<bool> {
         match self {
             Self::Waiting(_) => Ok(false),
+            Self::Sent(_, ActionState::InterruptedSelection(cause)) => {
+                Err(DriverError::Storage(*cause))
+            }
             Self::Sent(_, ActionState::Failed(error)) => Err(*error),
             Self::Idle
             | Self::Sent(
@@ -57,7 +66,10 @@ impl<P> Control<P> {
             Self::Waiting(_)
             | Self::Sent(
                 _,
-                ActionState::Inspect | ActionState::Sealed(_) | ActionState::Failed(_),
+                ActionState::Inspect
+                | ActionState::Sealed(_)
+                | ActionState::InterruptedSelection(_)
+                | ActionState::Failed(_),
             ) => true,
         }
     }
@@ -82,7 +94,9 @@ impl<W: ManagedWrite> Owner<W> {
         match receipt {
             ActionState::PauseRequired => return Outcome::PauseRequired,
             ActionState::NotApplied => return Outcome::NotApplied,
-            ActionState::Failed(_) => return Outcome::Unknown,
+            ActionState::InterruptedSelection(_) | ActionState::Failed(_) => {
+                return Outcome::Unknown;
+            }
             ActionState::Sealed(total) => return stop::page(total, page),
             ActionState::Applied if !matches!(action.kind, ActionKind::Select(_)) => {
                 return Outcome::Applied;
@@ -133,8 +147,8 @@ impl<W: ManagedWrite> ControlDriver for Libtorrent<W> {
                     if action.kind == ActionKind::Stop {
                         // Always retire the native session, even if a candidate
                         // group cannot prove closure. Both proofs are required.
-                        let pins = owner.control.cancel_pending();
-                        owner.schedule(Queued::Stop(action, pins));
+                        let stop = owner.control.stop();
+                        owner.schedule(Queued::Stop(action, Box::new(stop)));
                     } else {
                         return owner.schedule(Queued::Motion(action));
                     }

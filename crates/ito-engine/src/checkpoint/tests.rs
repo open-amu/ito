@@ -209,3 +209,16 @@ fn a_different_piece_format_never_authorizes_a_changed_layout_or_changed_files()
         );
     }
 }
+
+#[test]
+fn retirement_uses_all_selected_pieces_without_borrowing_an_earlier_bitmap() {
+    let (task, _, choice, _) = observation();
+    let mut owner = task.execution();
+    owner.generation = Generation::new(2).expect("successor");
+    owner.id = ExecutionId::new(182).expect("fresh");
+    owner.session.epoch = InstanceEpoch::new(88).expect("fresh");
+    let plan = plan_retire(&task, owner).expect("retire");
+    assert!(plan.next().rechecking());
+    assert!(plan.next().needs_full_recheck());
+    assert_eq!(plan_full_recheck(&choice), Ok(std::vec![true, false]));
+}

@@ -161,6 +161,7 @@ fn a_live_inventory_ticket_cannot_authorize_commands_backup_actions_or_a_control
     let observed = CommitPlan::observed_pause(bound.next(), binding, true).expect("observed");
     let [select, confirmed, refused, unpinned, checkpoint, restart] =
         selection_plans(bound.next(), binding);
+    let retire = CommitPlan::retire(confirmed.next(), restart.next().execution()).expect("retire");
     let Write::Checkpoint(sample) = checkpoint.write() else {
         panic!("checkpoint fixture")
     };
@@ -182,6 +183,7 @@ fn a_live_inventory_ticket_cannot_authorize_commands_backup_actions_or_a_control
             WriteAuthority::ControlReply,
         ),
         (&grant, WriteAuthority::Sharing, WriteAuthority::Checkpoint),
+        (&retire, WriteAuthority::Retirement, WriteAuthority::Restart),
         (
             &checkpoint,
             WriteAuthority::Checkpoint,
@@ -203,13 +205,13 @@ fn a_live_inventory_ticket_cannot_authorize_commands_backup_actions_or_a_control
             Err(StoreFailure::InvalidPlan)
         );
     }
-    for wrong in [&checkpoint, &dispatch, &confirmed, &restart] {
+    for wrong in [&checkpoint, &dispatch, &confirmed, &retire, &restart] {
         assert_eq!(
             store.save_sharing(history, wrong.clone()),
             Err(StoreFailure::InvalidPlan)
         );
     }
-    for wrong in [&dispatch, &confirmed, &restart, &configure, &grant] {
+    for wrong in [&dispatch, &confirmed, &retire, &restart, &configure, &grant] {
         assert_eq!(
             store.save_checkpoint(history, wrong.clone()),
             Err(StoreFailure::InvalidPlan)
@@ -217,7 +219,7 @@ fn a_live_inventory_ticket_cannot_authorize_commands_backup_actions_or_a_control
     }
     for plan in [
         pause, hold, verified, observed, select, confirmed, refused, unpinned, checkpoint, restart,
-        configure, grant,
+        retire, configure, grant,
     ] {
         assert_eq!(
             store.persist(history, plan.clone(), Some(ticket)),

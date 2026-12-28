@@ -14,8 +14,13 @@ pub(super) enum Phase {
     Requested,
     Pausing,
     Paused,
+    PauseAuditFailed,
+    AuditFailed,
+    Retiring,
+    Retired,
     Flushed,
     Closing,
+    CloseAuditFailed,
     Closed,
     Failed(StoreFailure),
 }
@@ -73,6 +78,30 @@ impl Fence {
         }
     }
 
+    // Only a failed final disk audit can enter this branch. A stale
+    // grant, wrong history or another driver's error can never enable it.
+    pub(in crate::backend) fn audit_failed(&self) {
+        if let Ok(mut phase) = self.phase.lock()
+            && matches!(*phase, Phase::Paused | Phase::Flushed)
+        {
+            *phase = Phase::AuditFailed;
+        }
+    }
+
+    pub(super) fn retire_unsealed(&self) -> Result<bool, StoreFailure> {
+        let mut phase = self.phase.lock().map_err(|_| StoreFailure::Closed)?;
+        match *phase {
+            Phase::PauseAuditFailed | Phase::AuditFailed | Phase::CloseAuditFailed => {
+                *phase = Phase::Retiring;
+                Ok(false)
+            }
+            Phase::Retiring => Ok(false),
+            Phase::Retired => Ok(true),
+            Phase::Failed(error) => Err(error),
+            _ => Err(StoreFailure::Unauthorized),
+        }
+    }
+
     pub(super) fn close(&self) -> Result<bool, StoreFailure> {
         let mut phase = self.phase.lock().map_err(|_| StoreFailure::Closed)?;
         match *phase {
@@ -82,10 +111,16 @@ impl Fence {
             }
             Phase::Closing => Ok(false),
             Phase::Closed => Ok(true),
+            Phase::PauseAuditFailed
+            | Phase::CloseAuditFailed
+            | Phase::Retiring
+            | Phase::Retired => Err(StoreFailure::Unauthorized),
             Phase::Failed(error) => Err(error),
-            Phase::Open | Phase::Requested | Phase::Pausing | Phase::Paused => {
-                Err(StoreFailure::Busy)
-            }
+            Phase::Open
+            | Phase::Requested
+            | Phase::Pausing
+            | Phase::Paused
+            | Phase::AuditFailed => Err(StoreFailure::Busy),
         }
     }
 
@@ -98,8 +133,17 @@ impl Fence {
     pub(super) fn publish(&self, phase: Phase) {
         if let Ok(mut current) = self.phase.lock() {
             match phase {
-                Phase::Paused | Phase::Flushed | Phase::Closing | Phase::Closed => {
+                Phase::Paused
+                | Phase::AuditFailed
+                | Phase::Retiring
+                | Phase::Retired
+                | Phase::Flushed
+                | Phase::Closing
+                | Phase::Closed => {
                     let _ = self.paused.set(());
+                }
+                Phase::PauseAuditFailed | Phase::CloseAuditFailed => {
+                    let _ = self.failure.set(StoreFailure::Unauthorized);
                 }
                 Phase::Failed(error) => {
                     let _ = self.failure.set(error);
@@ -119,16 +163,21 @@ impl Fence {
         match self.phase() {
             Phase::Open => Ok(false),
             Phase::Requested | Phase::Pausing => Err(StoreFailure::Busy),
-            Phase::Paused | Phase::Flushed if flush => Ok(true),
-            Phase::Paused | Phase::Flushed => Err(StoreFailure::StalePlan),
-            Phase::Closing | Phase::Closed => Err(StoreFailure::Closed),
+            Phase::Paused | Phase::AuditFailed | Phase::Flushed if flush => Ok(true),
+            Phase::Paused | Phase::AuditFailed | Phase::Flushed => Err(StoreFailure::StalePlan),
+            Phase::Closing
+            | Phase::Closed
+            | Phase::PauseAuditFailed
+            | Phase::CloseAuditFailed
+            | Phase::Retiring
+            | Phase::Retired => Err(StoreFailure::Closed),
             Phase::Failed(error) => Err(error),
         }
     }
 
     pub(in crate::backend) fn flushed(&self) {
         if let Ok(mut phase) = self.phase.lock()
-            && matches!(*phase, Phase::Paused)
+            && matches!(*phase, Phase::Paused | Phase::AuditFailed)
         {
             *phase = Phase::Flushed;
         }

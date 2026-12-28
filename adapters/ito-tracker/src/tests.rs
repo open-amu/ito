@@ -14,6 +14,7 @@ use std::{
 
 pub(super) fn sample(protocol: TrackerProtocol) -> Announce {
     Announce {
+        privacy: ito_domain::SourcePrivacy::Public,
         port: None,
         proxy: None,
         families: ito_ports::network::PeerFamilies::Ipv4,
@@ -27,6 +28,28 @@ pub(super) fn sample(protocol: TrackerProtocol) -> Announce {
         event: TrackerEvent::Started,
         num_want: 16,
     }
+}
+
+#[test]
+fn private_site_refusal_does_not_reclassify_local_configuration_or_cancellation() {
+    let direct = Client::new(MAX_TIMEOUT).expect("client");
+    let mut request = sample(TrackerProtocol::Https);
+    request.privacy = ito_domain::SourcePrivacy::Private;
+    let blocked = "https://[::1]/announce";
+    let check = |request: &Announce, current| direct.announce(blocked, request, &|| current).err();
+    assert_eq!(check(&request, true), Some(TrackerError::Unavailable));
+    assert_eq!(check(&request, false), Some(TrackerError::Cancelled));
+    assert_eq!(
+        direct
+            .announce("https://tracker.invalid", &request, &|| true)
+            .err(),
+        Some(TrackerError::Forbidden)
+    );
+    request.proxy = ProxyEndpoint::new(1080);
+    assert_eq!(check(&request, true), Some(TrackerError::Forbidden));
+    request.proxy = None;
+    request.num_want = u16::MAX;
+    assert_eq!(check(&request, true), Some(TrackerError::Limit));
 }
 
 struct Answers(Vec<Ipv4Addr>);
@@ -107,7 +130,10 @@ fn a_single_non_global_answer_blocks_the_whole_origin_before_any_socket_is_opene
         assert_eq!(literal.resolve(None), Err(TrackerError::Forbidden));
     }
     let complete = Answers(vec![global; MAX_DNS_ANSWERS]);
-    let selected = origin.resolve(Some(&complete)).expect("complete answer");
+    let selected = origin
+        .resolve(Some(&complete))
+        .expect("complete answer")
+        .expect("address");
     assert_eq!(selected, SocketAddrV4::new(global, 80));
     assert_eq!(verify_peer(selected, selected.into()), Ok(()));
     for actual in [
@@ -121,12 +147,9 @@ fn a_single_non_global_answer_blocks_the_whole_origin_before_any_socket_is_opene
             Err(TrackerError::Forbidden)
         );
     }
-    for (ips, error) in [
-        (vec![], TrackerError::Unavailable),
-        (vec![global; MAX_DNS_ANSWERS + 1], TrackerError::Limit),
-    ] {
-        assert_eq!(origin.resolve(Some(&Answers(ips))), Err(error));
-    }
+    assert_eq!(origin.resolve(Some(&Answers(vec![]))), Ok(None));
+    let oversized = Answers(vec![global; MAX_DNS_ANSWERS + 1]);
+    assert_eq!(origin.resolve(Some(&oversized)), Err(TrackerError::Limit));
 }
 
 #[test]
@@ -160,7 +183,14 @@ fn origin_and_protocol_checks_cannot_be_skipped_by_decrypted_input() {
         assert!(Endpoint::parse(endpoint, protocol).is_err());
     }
     let valid = Endpoint::parse("UDP://8.8.8.8:1024/announce", Udp).expect("port boundary");
-    assert_eq!(valid.resolve(None).expect("numeric").port(), 1024);
+    assert_eq!(
+        valid
+            .resolve(None)
+            .expect("numeric")
+            .expect("address")
+            .port(),
+        1024
+    );
 }
 
 #[test]
@@ -221,7 +251,7 @@ fn empty_or_oversized_requests_and_exhausted_call_slots_never_start_discovery() 
         .collect();
     assert_eq!(
         Slot::acquire(&client.active).err(),
-        Some(TrackerError::Unavailable)
+        Some(TrackerError::Busy)
     );
     drop(slots);
     assert_eq!(client.active.load(Ordering::Relaxed), 0);
@@ -249,6 +279,71 @@ fn an_ipv6_hint_cannot_widen_an_ipv4_only_proxy_or_udp_tracker() {
         assert_eq!(
             proxied.announce(url, &request, &|| true).err(),
             Some(TrackerError::Forbidden)
+        );
+    }
+}
+
+#[cfg(not(target_os = "android"))]
+#[test]
+fn only_a_complete_empty_dns_answer_counts_as_a_private_site_failure() {
+    use TrackerError::{RouteUnavailable, Unavailable};
+    use ito_domain::SourcePrivacy::{Private, Public};
+
+    struct Miss;
+
+    impl Resolver for Miss {
+        fn lookup(&self, _: &str, _: &mut [Ipv4Addr; MAX_DNS_ANSWERS]) -> Result<usize> {
+            Err(Unavailable)
+        }
+    }
+
+    let check = |client: &Client, private, public| {
+        for (privacy, error) in [(Private, private), (Public, public)] {
+            let mut request = sample(TrackerProtocol::Https);
+            request.privacy = privacy;
+            let result = client.announce("https://tracker.invalid/", &request, &|| true);
+            assert_eq!(result.err(), Some(error), "{privacy:?}");
+            assert_eq!(client.active.load(Ordering::Relaxed), 0);
+        }
+    };
+    let client = Client::new(MAX_TIMEOUT)
+        .expect("client")
+        .with_platform_tls()
+        .expect("TLS");
+    check(&client, RouteUnavailable, Unavailable);
+    let client = client.with_resolver(Arc::new(Miss));
+    check(&client, RouteUnavailable, Unavailable);
+    let client = client.with_resolver(Arc::new(Answers(Vec::new())));
+    check(&client, Unavailable, Unavailable);
+}
+
+#[cfg(not(target_os = "android"))]
+#[test]
+fn a_stopped_local_proxy_is_not_evidence_against_the_private_site() {
+    let local = std::net::TcpListener::bind((Ipv4Addr::LOCALHOST, 0)).expect("reserve port");
+    let proxy = ProxyEndpoint::new(local.local_addr().expect("address").port()).expect("proxy");
+    let mut request = sample(TrackerProtocol::Https);
+    request.privacy = ito_domain::SourcePrivacy::Private;
+    request.proxy = Some(proxy);
+    let client = Client::new(Duration::from_secs(3))
+        .expect("client")
+        .with_platform_tls()
+        .expect("TLS")
+        .with_proxy(proxy);
+    drop(local);
+    let result = client.announce("https://11.0.0.1/", &request, &|| true);
+    assert_eq!(result.err(), Some(TrackerError::RouteUnavailable));
+}
+
+#[test]
+fn a_network_outage_is_not_evidence_against_the_private_site() {
+    for kind in [
+        std::io::ErrorKind::NetworkDown,
+        std::io::ErrorKind::NetworkUnreachable,
+    ] {
+        assert_eq!(
+            deadline::failure(kind.into()),
+            TrackerError::RouteUnavailable
         );
     }
 }

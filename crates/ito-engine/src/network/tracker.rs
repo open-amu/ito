@@ -3,7 +3,30 @@
 use ito_domain::{
     NetworkCapabilities, NetworkCapability as Feature, SelectionKey, SelectionStatus, SourcePrivacy,
 };
-use ito_ports::network::{NetworkAction, NetworkSessionSnapshot, PeerFamilies, TrackerProtocol};
+use ito_ports::network::{
+    NetworkAction, NetworkSessionSnapshot, PeerFamilies, TrackerError, TrackerProtocol,
+};
+
+/// Only a site failure allows a second private tracker. The scheduler
+/// first excludes an isolated timeout on the current route.
+/// Local contention, missing authorization and cancellation leave it pinned.
+pub fn tracker_failed(error: TrackerError) -> bool {
+    match error {
+        TrackerError::Unavailable
+        | TrackerError::Timeout
+        | TrackerError::ConnectTimeout
+        | TrackerError::Malformed
+        | TrackerError::Rejected => true,
+        TrackerError::Forbidden
+        | TrackerError::KeyUnavailable
+        | TrackerError::RouteUnavailable
+        | TrackerError::TrustUnavailable
+        | TrackerError::Busy
+        | TrackerError::Invalid
+        | TrackerError::Limit
+        | TrackerError::Cancelled => false,
+    }
+}
 
 /// Require an authenticated site tracker for private metadata, authorized
 /// outbound TCP and an applied selection. Re-evaluate after every external wait.

@@ -16,6 +16,7 @@ use ito_ports::{
     acceptance::{AcceptanceStore, Admission, Command, Receipt, Request, Scope},
     clock::Clock,
     files::Manifest,
+    sources::ContentId,
     store::{CommitPlan, StoreFailure, Write, WriteAuthority},
 };
 use rusqlite::Connection;
@@ -28,7 +29,7 @@ pub(crate) use acceptance::{
 pub(crate) use checked::CheckedWrite;
 pub(crate) use host::{
     checkpoint, control_reply, release, release_retired, release_with_files, restart, restore_hold,
-    restore_verified, selection_not_applied, selection_reply, selection_unpinned, sharing,
+    restore_verified, retire, selection_not_applied, selection_reply, selection_unpinned, sharing,
 };
 
 impl AcceptanceStore for SqliteStore {
@@ -39,7 +40,15 @@ impl AcceptanceStore for SqliteStore {
                 // transaction survives the return to the planner.
                 let clock = Arc::clone(&self.clock);
                 self.writer.transact(move |db| {
-                    prepare_create(db, clock.as_ref(), request, None, &[], SourceMode::Plain)
+                    prepare_create(
+                        db,
+                        clock.as_ref(),
+                        request,
+                        None,
+                        &[],
+                        SourceMode::Plain,
+                        None,
+                    )
                 })
             }
             Command::Pause(_) | Command::Resume(_) | Command::Remove(_) => {
@@ -122,12 +131,14 @@ pub(crate) fn dispatch_files(
     db: &Connection,
     plan: &CommitPlan,
     manifest: &Manifest,
+    content_id: Option<ContentId>,
 ) -> Result<()> {
     if !matches!(plan.write(), Write::Dispatch(_)) {
         return Err(StoreError::InvalidPlan);
     }
     let write = CheckedWrite::new(plan, WriteAuthority::Delivery)?;
     files::check_held(db, plan.next().execution().id, manifest)?;
+    crate::sources::metainfo::check_registration(db, plan.next().execution().task, content_id)?;
     write.record(db)
 }
 

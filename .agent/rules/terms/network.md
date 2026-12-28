@@ -8,6 +8,7 @@ See [naming.md](../naming.md) for the rules. "Not" lists what must not be confus
 |---|---|---|---|
 | 网络策略、网络策略版本 | `NetworkPolicy`, `NetworkVersion` | Profile-wide policy within one store epoch, closed at first. The version also covers changed conditions | Leaves task intent and revisions alone |
 | 网络设置、网络预算、网络条件 | `NetworkSettings`, `NetworkLimits`, `NetworkConditions` | Allowed capabilities, finite limits, and conditions that can only narrow them | Zero never means unlimited |
+| 网络预算份数 | `budget_shares`, `configure_shared` | Equal shares of a profile's connection and transfer limits before applying the session ceiling | Neither a count of active writers nor a reservation |
 | 网络能力、网络能力集 | `NetworkCapability`, `NetworkCapabilities` | A behaviour and its canonical set with fixed durable bits | Compiled in is not authorized |
 | 来源属性、网络约束、有效网络能力、拒绝原因 | `SourcePrivacy`, `NetworkContext`, `EffectiveNetwork`, `NetworkDenial` | Intersection for one task and environment, with reasons per capability | Actual effect needs a session readback |
 | 网络策略提交、网络策略入口 | `NetworkPlan`, `NetworkStore`, `Network` | One change checked against the full policy and store history | Does not borrow task write authority |
@@ -32,6 +33,12 @@ See [naming.md](../naming.md) for the rules. "Not" lists what must not be confus
 
 | Chinese | Code | Meaning | Not |
 |---|---|---|---|
+| 元信息 | `Metainfo`, `MetainfoBytes`, `MAX_METAINFO_BYTES` | Original encoded info and optional piece layers in a bounded, routing-free envelope | Neither discovery endpoints nor a metadata supplement |
+| 内容标识 | `ContentId`, `content_id` | v1 info-hash, v2 info-hash or both for a hybrid torrent | Neither the digest of the envelope nor a host source ID |
+| 元信息布局 | `MetainfoLayout` | Derive the layout and immutable bytes from one trusted extraction for a legacy task | No independent host-supplied file list |
+| 元信息状态、补上元信息 | `MetainfoStatus`, `supply_metainfo`, `MetainfoUnconfirmed` | Distinguish a deliberate omission, an old task, admission and a later one-time supply | Supplying a matching layout does not prove the original content |
+| 补上元信息的计划、前提 | `MetainfoPlan`, `MetainfoGuard` | Bind the original task, owner, root and supplied layout before filling a legacy record | No new command or change of intent |
+| 元信息存储 | `MetainfoStore`, `load_metainfo` | Admission and authorized retrieval of immutable metainfo by task | Released bytes cannot be reloaded |
 | 初始发现来源、来源列表 | `SourceEntry`, `SourceList` | Trackers, web seeds or explicit peers given at admission, by position | `SourceId` is an authorized immutable content version |
 | 来源凭据端口、封存来源 | `SourceVault`, `SealedSources` | The host seals sources per task with profile keys | Grants no network capability |
 | 元数据来源增补 | `MetadataInput`, `MetadataPlan`, `SealedMetadata`, `MetadataStore` | One later batch sealed against a verified layout | Changes neither admission nor network grants |
@@ -43,7 +50,14 @@ See [naming.md](../naming.md) for the rules. "Not" lists what must not be confus
 |---|---|---|---|
 | 跟踪器、对等发现 | tracker, `tr`, DHT, PEX, LSD | Trackers give candidates. Distributed table, peer exchange and local discovery have separate policies | A candidate is not permission to connect |
 | 跟踪器来源、跟踪器槽位 | `TrackerSources`, `TrackerSlot` | Sources numbered from 1 within the initial or metadata batch | Valid only in that task and batch |
+| 私有种子的当前跟踪器 | `PrivateTracker`, `select_private_tracker`, `private_tracker_failed` | One authenticated slot per writer. A failed announcement permits withdrawal before a switch | A transport grant alone never authorizes a second site |
+| 跟踪器信任配置不可用 | `ito_wintrust_sys::TrustUnavailable`, `TrackerError::TrustUnavailable`, `TaskBlocker::TrackerTrust`, `TaskAction::CheckTrust` | Check platform trust and reopen before retrying HTTPS | Neither a site failure nor a policy exclusion |
+| 公告路径不可用 | `TrackerError::RouteUnavailable` | A local outage or an unconfirmed private timeout. Retry on the same route | No permission to replace a private site |
+| 客户端满载 | `TrackerError::Busy` | Local announcement capacity is occupied. Retry on the same site | No evidence of tracker failure |
+| 跟踪器协议 | `TrackerProtocol`, `Vault::tracker_protocols` | Authenticated transport of each tracker slot in one batch | No endpoint disclosure or permission to send |
 | 公告目标、公告、公告结果 | `TrackerTarget`, `Announce`, `TrackerReply`, `AnnounceProgress` | Binding and slot pick the target. The host sees only progress and interval | Never returns an address, URL or remote message |
+| 最短公告间隔、等待重新公告 | `TrackerReply::min_interval`, `AnnounceProgress::WaitingForInterval`, `TaskBlocker::TrackerInterval` | A replacement route with no peers must respect a delay before requesting fresh candidates | Neither a failed site nor an ordinary periodic deferral |
+| 公告状态、公告失败 | `AnnounceStatus`, `TaskBlocker::Tracker` | The latest definite results by slot on this route contain failures and no success. Locked keys take precedence until authenticated again | A deferred or cancelled attempt proves neither success nor failure |
 | 跟踪器客户端、跟踪器传输驱动 | `TrackerClient`, `TrackerDriver`, `TrackerIdentity` | The client announces as authorized. The driver supplies handshake identity and takes numeric candidates | No credentials on the native interface |
 | 对等协议加密、跟踪器 TLS | peer protocol encryption, HTTPS tracker | Protect peer connections and tracker connections | Verified separately |
 | 发现会话、发现端口 | `DiscoverySession`, `discovery_port` | DHT sessions per address family in one profile and driver instance, and their UDP ports | Hold no task files and no transfer slots |

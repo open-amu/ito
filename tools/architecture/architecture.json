@@ -12,6 +12,17 @@
     "ito-ports",
     "ito-engine"
   ],
+  "ito-profile": [
+    "ito-domain",
+    "ito-ports",
+    "ito-engine",
+    "ito-runtime",
+    "ito-credentials",
+    "ito-tracker",
+    "ito-sqlite",
+    "ito-fs",
+    "ito-libtorrent"
+  ],
   "ito-tracker": [
     "ito-domain",
     "ito-ports",
@@ -63,27 +74,13 @@
   "itod": [
     "ito-domain",
     "ito-ports",
-    "ito-runtime",
-    "ito-credentials",
-    "ito-tracker",
-    "ito-sqlite",
-    "ito-fs",
-    "ito-libtorrent",
-    "ito-aria2",
-    "ito-gopeed",
+    "ito-profile",
     "ito-ipc",
     "ito-remote"
   ],
   "ito-ffi": [
     "ito-domain",
     "ito-ports",
-    "ito-runtime",
-    "ito-credentials",
-    "ito-tracker",
-    "ito-sqlite",
-    "ito-fs",
-    "ito-libtorrent",
-    "ito-aria2",
-    "ito-gopeed"
+    "ito-profile"
   ]
 }

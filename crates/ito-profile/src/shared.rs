@@ -1,0 +1,177 @@
+//! Keep admission and observation separate from session ownership. No
+//! backend call or database transaction holds a profile mutex.
+
+mod admission;
+pub(crate) use admission::RegistrationPath;
+#[cfg(test)]
+mod tests;
+use crate::announce::Announcers;
+use crate::{
+    ProfileError, ProfileOptions, Task, TaskId, options::Provider, playback::Readers,
+    status::Reports,
+};
+use ito_credentials::{KeyVersion, Vault};
+use ito_fs::Root;
+use ito_ports::{
+    delivery::{DeliverySnapshot, DeliveryStore},
+    sources::SourceError,
+    store::StoreFailure,
+    watch::WatchStore,
+};
+use ito_runtime::{
+    ElapsedClock, Files, NetworkSnapshot, Service, SystemClock, scheduler::Scheduler,
+};
+use ito_sqlite::{ProcessLock, SqliteStore};
+use std::sync::{
+    Arc, Mutex,
+    atomic::{AtomicBool, Ordering},
+};
+
+pub(crate) struct Shared {
+    #[cfg(all(test, unix))]
+    pub(crate) before_create: Mutex<Option<Box<dyn FnOnce() + Send>>>,
+    #[cfg(test)]
+    pub(crate) before_selection: Mutex<Option<Box<dyn FnOnce() + Send>>>,
+    pub(crate) store: Arc<SqliteStore>,
+    pub(crate) service: Service<SqliteStore>,
+    pub(crate) scheduler: Scheduler,
+    pub(crate) clock: ElapsedClock,
+    pub(crate) lock: ProcessLock,
+    pub(crate) playback: Readers,
+    pub(crate) reports: Reports,
+    pub(crate) closing: AtomicBool,
+    pub(crate) abandoned: AtomicBool,
+    pub(crate) tracker: ito_tracker::Client,
+    pub(crate) network: Mutex<Option<NetworkSnapshot>>,
+    pub(crate) root: Mutex<Option<Arc<Root>>>,
+    pub(crate) failure: Mutex<Option<ProfileError>>,
+    provisional: Mutex<std::collections::BTreeMap<u64, ito_domain::InstanceEpoch>>,
+    editing: Mutex<std::collections::BTreeSet<u64>>,
+    pub(crate) announcers: Announcers,
+    keys: Option<(Provider, KeyVersion)>,
+}
+
+impl Shared {
+    pub(crate) fn new(
+        store: SqliteStore,
+        lock: ProcessLock,
+        root: Root,
+        options: ProfileOptions,
+        tracker: ito_tracker::Client,
+        announcers: Announcers,
+    ) -> Self {
+        let scheduler = Scheduler::default();
+        let store = Arc::new(store);
+        let service = Service::per_task(store.clone(), &scheduler);
+        Self {
+            #[cfg(all(test, unix))]
+            before_create: Mutex::default(),
+            #[cfg(test)]
+            before_selection: Mutex::default(),
+            store,
+            scheduler,
+            lock,
+            service,
+            tracker,
+            provisional: Mutex::default(),
+            editing: Mutex::default(),
+            announcers,
+            root: Mutex::new(Some(Arc::new(root))),
+            keys: options.keys,
+            network: Mutex::new(None),
+            reports: Reports::default(),
+            failure: Mutex::new(None),
+            playback: Readers::default(),
+            closing: AtomicBool::new(false),
+            abandoned: AtomicBool::new(false),
+            clock: ElapsedClock::default(),
+        }
+    }
+
+    pub(crate) fn root(&self) -> Result<Arc<Root>, ProfileError> {
+        self.root
+            .lock()
+            .map_err(|_| ProfileError::Thread)?
+            .clone()
+            .ok_or(ProfileError::Closed)
+    }
+
+    pub(crate) fn vault(&self) -> Result<Vault<'_>, ProfileError> {
+        let (keys, key_version) = self.keys.as_ref().ok_or(SourceError::KeyUnavailable)?;
+        Ok(Vault::new(
+            &**keys,
+            self.store.history().profile,
+            *key_version,
+        ))
+    }
+
+    pub(crate) fn files<'a>(&'a self, root: &'a Root) -> Files<'a, SqliteStore, Root> {
+        Files::per_task(
+            &*self.store,
+            self.store.history(),
+            root,
+            &self.scheduler,
+            &SystemClock,
+        )
+    }
+
+    pub(crate) fn task(&self, task_id: TaskId) -> Result<Task, ProfileError> {
+        Ok(self.delivery_snapshot(task_id)?.task)
+    }
+
+    pub(crate) fn delivery_snapshot(
+        &self,
+        task_id: TaskId,
+    ) -> Result<DeliverySnapshot, ProfileError> {
+        self.store
+            .delivery_snapshot(self.store.history(), task_id)?
+            .ok_or(ProfileError::Missing)
+    }
+
+    pub(crate) fn ensure_open(&self) -> Result<(), ProfileError> {
+        if let Some(cause) = self
+            .failure
+            .lock()
+            .map_err(|_| ProfileError::Thread)?
+            .clone()
+        {
+            return Err(cause);
+        }
+        if self.closing.load(Ordering::Acquire) {
+            return Err(ProfileError::Closed);
+        }
+        self.verify_lock()
+    }
+
+    pub(crate) fn verify_lock(&self) -> Result<(), ProfileError> {
+        self.lock.check().map_err(|cause| {
+            let error = ProfileError::from(cause);
+            self.fail(error.clone());
+            error
+        })
+    }
+
+    pub(crate) fn stop(&self) {
+        self.closing.store(true, Ordering::Release);
+        self.announcers.close();
+        self.playback.close();
+        self.store.wake();
+    }
+
+    pub(crate) fn fail(&self, error: ProfileError) {
+        self.abandoned.store(true, Ordering::Release);
+        if let Ok(mut guard) = self.failure.lock() {
+            guard.get_or_insert(error);
+        }
+        self.stop();
+    }
+
+    pub(crate) fn terminal(error: &ProfileError) -> bool {
+        matches!(
+            error,
+            ProfileError::Storage(
+                StoreFailure::Corrupt | StoreFailure::Closed | StoreFailure::WrongEpoch
+            )
+        )
+    }
+}

@@ -81,10 +81,7 @@ impl Permit {
     }
 
     pub(crate) fn check_open(&self) -> Result<(), StoreFailure> {
-        if self.scheduler.ledger()?.sealed {
-            return Err(StoreFailure::Closed);
-        }
-        Ok(())
+        self.scheduler.check_open()
     }
 
     // Dispatch happens after acceptance. Check the peak of the two phases

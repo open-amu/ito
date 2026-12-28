@@ -23,6 +23,18 @@ pub(crate) fn rebuild(
     resumes: u64,
 ) -> Result<Task> {
     let owner = task.execution();
+    // Only a restart or a retirement with an effective source supplies
+    // an initial head without advancing the user's control version.
+    let inherited = task.latest_selection();
+    let retired_sent = task.needs_full_recheck() && task.last_attempt().is_some();
+    let bound = matches!(
+        task.creation(),
+        ito_domain::Creation::Bound(..)
+            | ito_domain::Creation::Quarantined {
+                recorded: ito_domain::CreateOutcome::Bound(_),
+                ..
+            }
+    );
     let choices = task
         .control_version()
         .get()
@@ -41,10 +53,10 @@ pub(crate) fn rebuild(
         .query_row([owner.id.get()], |row| {
             Ok((
                 row.get(0)?,
-                row.get(1)?,
+                row.get::<_, Option<u64>>(1)?,
                 row.get(2)?,
                 row.get(3)?,
-                row.get(4)?,
+                row.get::<_, Option<u64>>(4)?,
                 row.get(5)?,
                 row.get(6)?,
             ))
@@ -52,40 +64,52 @@ pub(crate) fn rebuild(
         .optional()?;
     let Some((manifest, writer, latest, pending, confirmed, confirmations, rejections)) = row
     else {
-        let inherited = owner.generation != ito_domain::Generation::FIRST
-            && matches!(
-                task.creation(),
-                ito_domain::Creation::Bound(..)
-                    | ito_domain::Creation::Quarantined {
-                        recorded: ito_domain::CreateOutcome::Bound(_),
-                        ..
-                    }
-            );
-        return if choices == 0 && !inherited {
+        let missing = inherited.is_some() && (bound || retired_sent);
+        return if choices == 0 && !missing {
             Ok(task)
         } else {
             Err(StoreError::Corrupt)
         };
     };
-    let binding_id = BindingId::new(writer).ok_or(StoreError::Corrupt)?;
-    if Some(latest) != choices.checked_add(u64::from(owner.generation.get() > 1))
-        || !task
-            .writers()
-            .bindings()
-            .any(|b| b.id == binding_id && Some(b.attempt.number) == task.last_attempt())
-    {
-        return Err(StoreError::Corrupt);
-    }
+    let queued = super::preselection::queued(db, &task, latest, choices)?;
     let key = SelectionKey {
         manifest_id: ManifestId::new(manifest).ok_or(StoreError::Corrupt)?,
         selection_version: SelectionVersion::new(latest).ok_or(StoreError::Corrupt)?,
     };
-    let history = SelectionHistory::rebuild(
+    let Some(writer) = writer else {
+        if bound
+            || pending != Some(latest)
+            || confirmed.is_some()
+            || confirmations != 0
+            || rejections != 0
+        {
+            return Err(StoreError::Corrupt);
+        }
+        if retired_sent && inherited == Some(key) && queued == 0 && choices == 0 {
+            return Ok(task);
+        }
+        if latest != queued {
+            return Err(StoreError::Corrupt);
+        }
+        return task
+            .rebuild_preselection(key)
+            .map_err(|_| StoreError::Corrupt);
+    };
+    let binding_id = BindingId::new(writer).ok_or(StoreError::Corrupt)?;
+    if !task
+        .writers()
+        .bindings()
+        .any(|b| b.id == binding_id && Some(b.attempt.number) == task.last_attempt())
+    {
+        return Err(StoreError::Corrupt);
+    }
+    let history = SelectionHistory::rebuild_after_preselection(
         key,
         optional_version(pending)?,
         optional_version(confirmed)?,
         confirmations,
         rejections,
+        SelectionVersion::new(queued).unwrap_or(SelectionVersion::INITIAL),
     )
     .map_err(|_| StoreError::Corrupt)?;
     task.rebuild_selection(history, verified_cycles)

@@ -23,6 +23,13 @@ pub(super) fn metadata() -> Vec<u8> {
     bytes
 }
 
+pub(super) fn different_content() -> Vec<u8> {
+    let mut bytes = metadata();
+    let last_hash_byte = bytes.len() - 3;
+    bytes[last_hash_byte] ^= 1;
+    bytes
+}
+
 pub(super) fn first() -> Vec<u8> {
     let mut bytes = vec![b'a'; 16384];
     bytes[..3].copy_from_slice(b"XYZ");

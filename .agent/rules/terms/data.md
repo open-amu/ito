@@ -7,13 +7,19 @@ See [naming.md](../naming.md) for the rules. "Not" lists what must not be confus
 | Chinese | Code | Meaning | Not |
 |---|---|---|---|
 | 卷标识 | `VolumeId` | File system UUID and subvolume ID where present | Device numbers only validate the current mount |
+| 创建私有目录 | `create_private_directory` | Create one empty directory for application state or a future managed root | No owner seal or registration |
 | 受管根、对象令牌 | `FileRoot`, `FileIdentity` | A directory the host may manage, and the durable object token | Verify a token with volume, object and ownership stamp |
 | 容器、清单、目标、产物 | `Container`, `Manifest`, `Target`, `Artifact` | The private directory and every file one execution may touch | |
 | 文件占用、写租约、读租约 | `Files`, `WriteLease`, `ReadLease` | Reserve the group per execution and hold handles while authorized | |
 | 写句柄、读句柄 | `WriteHandle`, `ReadHandle` | The driver holds the whole write group. A reader opens one payload | A writer is a binding |
+| 原文件核验 | `check_pins` | Audit the base and installed group against the original pins without transferring data | A successful audit cannot certify closure |
 | 排空、排空租约 | `Drain`, `DrainLease` | Exclusive group lock after every handle is gone. The release commit rechecks group and stop proof | |
+| 等待文件组审计 | `GroupClosure`, `try_close_for_retirement` | After sync and writeback join, retain the original pins for another audit if the root is unavailable | Never grants another transfer or proves closure |
+| 等待原文件组锁 | `is_lease_pending` | A failed check of the registered output root or original group lock can suspend work on the same pins | A scheduling hint only. Never authorizes a transfer, seal or release |
+| 文件组关闭结果 | `ClosedGroup`, `MissingMember`, `ChangedPaths`, `close_for_retirement` | After syncing and closing original pins, distinguish verified, missing and changed names under the original lease | Neither a checkpoint nor a release grant |
 | 文件组规模 | `GroupSize` | Counts of support files and layout slots, read before allocating | Grants no file access |
 | 载荷定位读写、边界定位读写 | `read_payload_at`, `write_payload_at`, `read_boundary_at`, `write_boundary_at` | Transfer a full range at an offset on held descriptors | Reading back does not prove the range was verified |
+| 撤销路径审计缓存 | `invalidate_payload_audit`, `invalidate_boundary_audit` | Discard a single pin's cached path check before reading retained bytes | Never reopens a writer or supplies fresh evidence by itself |
 | 载荷准备锁、载荷持有状态 | `PayloadGuard`, `PayloadCustody` | Exclude directory handover while preparing. After a restore, verify that the writer dropped the old group | A pause does not prove the old group is gone |
 | 载荷目标、载荷租约 | `Payload`, `PayloadLease` | Newly reserved files in the same container, and the pins of the group | The initial support group is never rewritten |
 
@@ -25,11 +31,17 @@ See [naming.md](../naming.md) for the rules. "Not" lists what must not be confus
 | 布局条目、载荷区段 | `LayoutEntry`, `FileSpan` | Payload or padding in content order. Only payload is selectable | Padding takes offsets but has no identity |
 | 选集、选集版本 | `Selection`, `SelectionVersion` | Files chosen from one content manifest and their concurrency version | Separate from control version and revision |
 | 提交选集、选集输入 | `Select`, `SelectionInput` | Command header with a verified layout and target set | Not a driver confirmation |
+| 选集依据、派发前选集 | `SelectionOrigin`, `before_dispatch`, `preselected` | The first choice may use the stored content identity before a binding exists. A bound choice uses the writer's verified layout | Accepting a choice grants neither dispatch nor payload access |
+| 派发前改选 | `replace_before_dispatch`, `superseded` | A paused task can replace an explicit choice before the first dispatch. Earlier versions keep their own receipts and claims but cannot receive priority readback | Neither a rejection nor a confirmation |
+| 继承选集 | `Stage::Inherited` | A retired writer's files remain the default for its unsent successor. Its first explicit choice or first dispatch fixes the new execution's initial version | No new user command or priority readback |
 | 选集状态 | `SelectionStatus`, `SelectionKey` | Pending or confirmed. The key is manifest ID plus version | A `Select` control only sets priorities and cannot open the payload barrier |
 | 选集历史、选集拒绝 | `SelectionHistory`, `SelectionRejection` | Last accepted version and the still valid confirmation. A rejection only withdraws the pending choice | An unknown result is not a rejection |
 | 选集受理 | `SelectionStore`, `SelectionAdmission` | `Files::select` verifies choice and receipt at the claim boundary | The header alone is not admissible |
 | 改选需暂停 | `PauseRequired` | The old choice stays valid. Confirm a pause, then submit a new version | Only for an explicit refusal |
 | 选集控制 | `SelectionControlStore`, `SelectionDriver` | `Controls::drive_selection` hands pinned payloads to the original writer | `SelectionRequired` is only a scheduling hint |
+| 等待安装载荷组 | `PayloadInstallation`, `try_install_payloads` | The original selection grant retains its candidate pins while path audits are unavailable. No payload access before installation and readback | Never issues another priority change |
+| 载荷组交接 | `PayloadExchange`, `prepare_exchange` | Finish fallible audits before the first picker change. The original owner can install the checked pins immediately on acceptance | Neither a readback nor permission to transfer |
+| 取消未安装载荷组 | `try_close_uninstalled`, `Refusal` | A refusal or superseding stop retains the unused candidate until verified closure | Uninstalled pins never add a writer lifetime |
 | 选集确认、内容完成度 | `ConfirmedSelection`, `Completion` | Full priority readback for the current choice, and completeness from verified pieces | A complete selection is not a complete or published download |
 | 字节范围、分片映射、分片切片 | `ByteRange`, `PieceMap`, `PieceSlice` | Half-open byte range and its cuts into pieces | A mapping proves neither verification nor visibility |
 
@@ -40,6 +52,13 @@ See [naming.md](../naming.md) for the rules. "Not" lists what must not be confus
 | 播放授权 | `PlaybackStore`, `PlaybackGrant` | Caller, binding, confirmed choice and file coordinates of one read decision | Recheck before delivery |
 | 播放范围限制 | `PlaybackLimit` | A window exceeds the supported bytes, pieces, piece length or index | Waiting cannot fix it |
 | 播放调度、读者 | `Playback`, `ReaderId` | Readers of one task and caller, sharing piece demand | One window per reader |
+| 播放读者、读取结果 | `PlaybackReader`, `ReadStatus` | One local file lease and the outcome of filling the caller's whole buffer | Timeouts never deliver a prefix |
+| 播放读者已关闭 | `ProfileError::ReaderClosed` | Only this reader or playback group ended. Recheck the task before opening a new reader | The profile can still serve requests |
+| 播放线程、播放读者登记表 | `PlaybackWorker`, `Readers` | At most one playback owner per active task, notified after transfer observation | The session alone waits on its driver |
+| 播放登记、线程状态 | `PlaybackRegistration`, `WorkerSlot` | The original session driver and its idle, live or failed playback worker | A failed thread cannot restart in place |
+| 播放组、播放等待、播放请求 | `Group`, `PlaybackWake`, `ReadRequest` | One caller and selection, its shared wake signal and a single whole range per reader | A request never transfers the application buffer to the worker |
+| 播放交付、交付缓冲区 | `poll_owned`, `OwnedRangeStatus`, `PlaybackBuffer` | Transfer one verified window with its reservation until consumption or drop | Check the original grant again at consumption |
+| 配置订阅 | `ito_profile::Subscription` | One principal's pull stream tied to the client's profile and shutdown signal | No extra polling thread |
 | 播放窗口、读票据 | `WindowGeneration`, `ReadTicket`, `RangeStatus` | One generation of a range and its delivery, gap or timeout | In memory only, not the admission window |
 | 原生片读取 | `PlaybackDriver`, `PieceRequest`, `ReadId` | Native reads shared by piece within one binding and choice. IDs grow within the process | Never exposes neighbouring files |
 | 完整读回、轻量收取 | `readback`, `collect` | The first verifies playback conditions behind a session fence. The second takes alerts and reports whether the last verification still holds | A collection grants nothing |

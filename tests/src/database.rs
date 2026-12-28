@@ -190,25 +190,26 @@ impl Host {
     }
 
     fn try_open(path: &Path, mode: OpenMode, clock: TestClock) -> Result<Self, StoreError> {
-        let history = match mode {
-            OpenMode::Create { profile, epoch }
-            | OpenMode::Existing { profile, epoch }
-            | OpenMode::Restore { profile, epoch, .. } => History { profile, epoch },
-        };
-        let store = Arc::new(SqliteStore::open(path, mode, clock)?);
+        SqliteStore::open(path, mode, clock).map(Self::from_store)
+    }
+
+    /// Use the ordinary fixture assembly with a separately held process lock.
+    pub fn from_store(store: SqliteStore) -> Self {
+        let history = store.history();
+        let store = Arc::new(store);
         let session = Session {
             instance: InstanceId::new(5).expect("instance"),
             epoch: InstanceEpoch::new(6).expect("session"),
         };
         let scheduler = Scheduler::default();
-        Ok(Host {
+        Host {
             history,
             session,
             service: Service::new(Arc::clone(&store), session, &scheduler),
             scheduler,
             elapsed: ito_runtime::ElapsedClock::default(),
             store,
-        })
+        }
     }
 
     /// Authorize a principal and issue a window lasting ten clock seconds.

@@ -2,12 +2,14 @@
 //! A bad endpoint must never change the identity or grant a route.
 
 use super::*;
-use ito_ports::sources::{MAX_SOURCE_BYTES, MAX_SOURCES};
+use ito_ports::sources::{ContentId, MAX_SOURCE_BYTES, MAX_SOURCES};
+
+const INFO: &str = "d6:lengthi3e4:name1:x12:piece lengthi16384e6:pieces20:12345678901234567890e";
 
 #[test]
 fn a_list_without_a_usable_tracker_yields_to_the_single_announce() {
     let raw = format!(
-        "d8:announce{}13:announce-listll0:el{}ee4:infode8:url-list{}e",
+        "d8:announce{}13:announce-listll0:el{}ee4:info{INFO}8:url-list{}e",
         string(SECOND),
         string("wss://a.invalid"),
         string("ftp://a.invalid")
@@ -18,7 +20,7 @@ fn a_list_without_a_usable_tracker_yields_to_the_single_announce() {
     assert_eq!(list.discarded(), 3);
     for empty in ["le", "llee"] {
         let raw = format!(
-            "d8:announce{}13:announce-list{empty}4:infodee",
+            "d8:announce{}13:announce-list{empty}4:info{INFO}e",
             string(SECOND)
         );
         let (_, list) = Metainfo::extract(raw.as_bytes()).expect("empty tiers");
@@ -36,7 +38,7 @@ fn an_eligible_tier_suppresses_the_fallback_and_dropped_tiers_leave_no_gaps() {
     let rejected = string("wss://a.invalid");
     let input = |tiers: &str| {
         format!(
-            "d8:announce{}13:announce-listl{tiers}e4:infodee",
+            "d8:announce{}13:announce-listl{tiers}e4:info{INFO}e",
             string("https://fallback.invalid")
         )
     };
@@ -59,10 +61,11 @@ fn an_eligible_tier_suppresses_the_fallback_and_dropped_tiers_leave_no_gaps() {
 
 #[test]
 fn invalid_seed_bytes_are_counted_before_deduplication_and_never_become_endpoints() {
-    let mut raw = b"d9:httpseedsl1:\xff0:e4:infode8:url-listl".to_vec();
+    let mut raw = b"d9:httpseedsl1:\xff0:e".to_vec();
+    raw.extend_from_slice(format!("4:info{INFO}8:url-listl").as_bytes());
     raw.extend(format!("{}{}ee", string("ftp://a.invalid"), string(SEED)).as_bytes());
     let (info, list) = Metainfo::extract(&raw).expect("binary source");
-    assert_eq!(info.into_bytes(), b"d4:infodee");
+    assert_eq!(info.into_bytes(), format!("d4:info{INFO}e").as_bytes());
     assert_eq!(list.discarded(), 3);
     assert_eq!(list.entries().len(), 1);
     assert_eq!(list.entries()[0].kind(), SourceKind::WebSeed);
@@ -70,7 +73,7 @@ fn invalid_seed_bytes_are_counted_before_deduplication_and_never_become_endpoint
 
     let input = |count: usize, bytes: usize| {
         format!(
-            "d4:infode8:url-listl{}ee",
+            "d4:info{INFO}8:url-listl{}ee",
             string(&"x".repeat(bytes)).repeat(count)
         )
     };
@@ -88,7 +91,7 @@ fn invalid_seed_bytes_are_counted_before_deduplication_and_never_become_endpoint
 
 #[test]
 fn binary_sections_and_the_private_flag_have_one_identity() {
-    let mut clean = b"d4:infod4:name8:announce7:privatei1ee12:piece layersd32:".to_vec();
+    let mut clean = b"d4:infod6:lengthi3e4:name8:announce12:piece lengthi16384e6:pieces20:123456789012345678907:privatei1ee12:piece layersd32:".to_vec();
     clean.extend([255; 32]);
     clean.extend_from_slice(b"64:");
     clean.extend([0; 64]);
@@ -97,31 +100,32 @@ fn binary_sections_and_the_private_flag_have_one_identity() {
     assert!(info.is_private());
     assert_eq!(info.into_bytes(), clean);
     let input = format!(
-        "d8:announce{}4:infod7:privatei0ee5:nodesle8:url-list{}e",
+        "d8:announce{}4:infod6:lengthi3e4:name1:x12:piece lengthi16384e6:pieces20:123456789012345678907:privatei0ee5:nodesle8:url-list{}e",
         string(TRACKER),
         string(SEED)
     );
     let (info, list) = Metainfo::extract(input.as_bytes()).expect("fallback");
     assert!(!info.is_private());
-    assert_eq!(info.into_bytes(), b"d4:infod7:privatei0eee");
+    assert_eq!(info.into_bytes(), b"d4:infod6:lengthi3e4:name1:x12:piece lengthi16384e6:pieces20:123456789012345678907:privatei0eee");
     assert_eq!(list.entries()[0].value(), TRACKER);
     assert_eq!(list.entries()[1].value(), SEED);
 }
 
 #[test]
 fn malformed_tiers_duplicate_keys_and_ambiguous_private_flags_do_not_fall_back() {
+    let fields = INFO.strip_suffix('e').expect("open dictionary");
     for raw in [
-        "d4:infode4:infodee",
-        "d4:infod7:privatei1e7:privatei0eee",
-        "d4:infod7:private1:1ee",
-        "d4:infod7:privatei2eee",
-        "d4:infod8:announce1:aee",
-        "d4:infodeetrailing",
-        "d8:announcei3e4:infodee",
-        "d13:announce-listl1:ae4:infodee",
-        "d4:infode8:url-listli0eee",
-        "d9:httpseedsli0ee4:infodee",
-        "d4:infode12:piece layersd1:a1:bee",
+        format!("d4:info{INFO}4:info{INFO}e"),
+        format!("d4:info{fields}7:privatei1e7:privatei0eee"),
+        format!("d4:info{fields}7:private1:1ee"),
+        format!("d4:info{fields}7:privatei2eee"),
+        format!("d4:infod8:announce1:a{}e", &INFO[1..]),
+        format!("d4:info{INFO}etrailing"),
+        format!("d8:announcei3e4:info{INFO}e"),
+        format!("d13:announce-listl1:ae4:info{INFO}e"),
+        format!("d4:info{INFO}8:url-listli0eee"),
+        format!("d9:httpseedsli0ee4:info{INFO}e"),
+        format!("d4:info{INFO}12:piece layersd1:a1:bee"),
     ] {
         assert_eq!(
             Metainfo::extract(raw.as_bytes()).err(),
@@ -133,11 +137,62 @@ fn malformed_tiers_duplicate_keys_and_ambiguous_private_flags_do_not_fall_back()
 #[test]
 fn tracker_tiers_are_limited_before_duplicate_elimination() {
     let group = format!("l{}e", string(TRACKER));
-    let input = |n| format!("d13:announce-listl{}e4:infodee", group.repeat(n));
+    let input = |n| format!("d13:announce-listl{}e4:info{INFO}e", group.repeat(n));
     let (_, list) = Metainfo::extract(input(MAX_SOURCES).as_bytes()).expect("maximum");
     assert_eq!(list.entries().len(), 1);
     assert_eq!(
         Metainfo::extract(input(MAX_SOURCES + 1).as_bytes()).err(),
         Some(SourceError::Limit)
     );
+}
+
+#[test]
+fn routing_free_dictionary_without_a_layout_cannot_become_durable_metainfo() {
+    assert_eq!(
+        Metainfo::extract(b"d4:infodee").err(),
+        Some(SourceError::Invalid)
+    );
+}
+
+#[test]
+fn original_info_alone_defines_each_hash_even_when_piece_layers_are_absent() {
+    // Independently hashed the exact info dictionaries of these three fixtures.
+    let v1 = ContentId::V1([
+        240, 61, 44, 206, 30, 137, 159, 230, 171, 105, 236, 133, 155, 19, 223, 189, 121, 203, 255,
+        173,
+    ]);
+    let v2 = ContentId::V2([
+        54, 70, 189, 2, 174, 150, 169, 25, 241, 166, 131, 7, 92, 134, 111, 0, 249, 227, 218, 210,
+        123, 59, 156, 124, 14, 48, 98, 242, 252, 230, 241, 69,
+    ]);
+    let hybrid = ContentId::Hybrid {
+        v1: [
+            79, 249, 14, 92, 245, 68, 203, 213, 179, 144, 100, 0, 189, 155, 70, 149, 158, 157, 255,
+            197,
+        ],
+        v2: [
+            249, 131, 194, 118, 245, 155, 207, 95, 227, 118, 184, 10, 52, 194, 48, 72, 137, 167,
+            104, 104, 1, 177, 180, 211, 4, 69, 253, 36, 28, 33, 187, 249,
+        ],
+    };
+    for (bytes, expected) in [
+        (format!("d4:info{INFO}e").into_bytes(), v1),
+        (formats::metadata(formats::Format::V2), v2),
+        (formats::metadata(formats::Format::Hybrid), hybrid),
+    ] {
+        let (original, _) = Metainfo::extract(&enrich(&bytes)).expect("extracted");
+        assert_eq!(original.metainfo_bytes().content_id(), expected);
+        assert_eq!(original.metainfo_bytes().bytes(), bytes);
+        let mut other = bytes
+            .strip_suffix(b"12:piece layersdee")
+            .map_or_else(|| bytes[..bytes.len() - 1].to_vec(), |body| body.to_vec());
+        if expected == v1 {
+            other.extend_from_slice(b"12:piece layersde");
+        }
+        other.push(b'e');
+        assert_ne!(other, bytes);
+        let (equivalent, _) = Metainfo::extract(&other).expect("same info");
+        assert_eq!(equivalent.metainfo_bytes().content_id(), expected);
+        assert_eq!(equivalent.metainfo_bytes().bytes(), other);
+    }
 }

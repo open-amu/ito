@@ -51,6 +51,47 @@ fn a_short_read_discards_partial_data_and_forces_an_audit_before_the_next_transf
 }
 
 #[test]
+fn retained_reads_require_the_original_paths_even_with_warm_pins() {
+    let (temp, root) = registered();
+    let group = base(&root);
+    let selected = file_id(5);
+    let files = root
+        .prepare_payloads(&group, &[selected])
+        .expect("one file");
+    let mut writer = install(&root, &group, &files);
+    writer
+        .write_payload_at(selected, 0, b"ab")
+        .expect("payload");
+    writer.write_boundary_at(0, 0, b"cd").expect("boundary");
+    let payload = Drift::new(&path(&temp, &group, &files[0]), None);
+    let boundary = Drift::new(&temp.path().join(group.name()).join("boundary"), None);
+    let mut bytes = [0xff; 2];
+    writer.invalidate_payload_audit(selected);
+    let first = writer.read_payload_at(selected, 0, &mut bytes);
+    let payload_bytes = bytes;
+    bytes.fill(0xff);
+    writer.invalidate_boundary_audit(0);
+    let second = writer.read_boundary_at(0, 0, &mut bytes);
+    let boundary_bytes = bytes;
+    payload.restore();
+    writer.invalidate_payload_audit(selected);
+    writer
+        .read_payload_at(selected, 0, &mut bytes)
+        .expect("payload returned");
+    assert_eq!(&bytes, b"ab");
+    boundary.restore();
+    writer.invalidate_boundary_audit(0);
+    writer
+        .read_boundary_at(0, 0, &mut bytes)
+        .expect("boundary returned");
+    assert_eq!(&bytes, b"cd");
+    writer.close().expect("original group");
+    root.drain(&group).expect("no leaked pins").close();
+    assert_eq!((first, second), (Err(Unauthorized), Err(Unauthorized)));
+    assert_eq!((payload_bytes, boundary_bytes), ([0; 2], [0; 2]));
+}
+
+#[test]
 fn a_replaced_path_never_redirects_even_a_warm_transfer_and_close_releases_all_pins() {
     let (temp, root) = registered();
     let group = base(&root);

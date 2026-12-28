@@ -3,12 +3,18 @@
 ## Entry
 
 - Port: [files.rs](../../crates/ito-ports/src/files.rs) (`FileRoot`, `ManagedDriver`, `FileStore`), [files/lease.rs](../../crates/ito-ports/src/files/lease.rs), [files/managed.rs](../../crates/ito-ports/src/files/managed.rs) (`ManagedWrite`)
-- Runtime: [files.rs](../../crates/ito-runtime/src/files.rs) (`release`), [files/creation.rs](../../crates/ito-runtime/src/files/creation.rs) (`create`), [files/reader.rs](../../crates/ito-runtime/src/files/reader.rs) (`reader`)
+- Runtime: [files.rs](../../crates/ito-runtime/src/files.rs) (`release`), [files/creation.rs](../../crates/ito-runtime/src/files/creation.rs) (`create`, `create_with_metainfo`), [files/reader.rs](../../crates/ito-runtime/src/files/reader.rs) (`reader`)
+- [files/metainfo.rs](../../crates/ito-runtime/src/files/metainfo.rs) loads a live envelope or attaches one trusted extraction to a legacy claim.
 - Adapter: [root.rs](../../adapters/ito-fs/src/root.rs) (`Root::register`), [guard.rs](../../adapters/ito-fs/src/guard.rs) (`Drain`, `PayloadGuard`), [write_handle.rs](../../adapters/ito-fs/src/write_handle.rs), [pin.rs](../../adapters/ito-fs/src/pin.rs), [stamp.rs](../../adapters/ito-fs/src/stamp.rs)
+- [`create_private_directory`](../../adapters/ito-fs/src/root.rs) creates the last component for application state or a future root. It uses the same pinned ancestors as registration and leaves the child unsealed. The [fixture](../../tests/src/directory.rs) delegates to this entry on both platforms.
 - [os.rs](../../adapters/ito-fs/src/os.rs) selects the backend at compile time. Both backends pin ancestors and recheck names. The [Unix backend](../../adapters/ito-fs/src/os/unix.rs) uses [extended attributes](../../adapters/ito-fs/src/os/unix/attributes.rs).
 - The [Windows backend](../../adapters/ito-fs/src/os/windows.rs) uses [relative opens](../../adapters/ito-winfs-sys/src/open.rs), [protected ACLs](../../adapters/ito-winfs-sys/src/privacy.rs), [identity locks](../../adapters/ito-fs/src/os/windows/locks.rs) and [named streams](../../adapters/ito-winfs-sys/src/open/stream.rs). `Root::create_and_register` creates only the last component.
 - [New Windows artifacts](../../adapters/ito-fs/src/os/windows.rs) use [sparse creation](../../adapters/ito-winfs-sys/src/open/sparse.rs) for payloads and boundaries, before the stamp. The [synchronous call](https://learn.microsoft.com/en-us/windows/win32/api/ioapiset/nf-ioapiset-deviceiocontrol) borrows only the newly created file. Refusal stops preparation. Never convert existing files on open.
 - [Path audits](../../adapters/ito-fs/src/pin.rs) retain the original data pin. Only the temporary Windows member [reopen](../../adapters/ito-fs/src/container.rs) uses [metadata access](../evidence/windows-audit-open.md). The stamp still needs its own data read. Keep initial opens and lock files on their original rights.
+- Before [retained reads](selection.md), discard the cached path check
+  on the affected payload or boundary pin through [ManagedWrite](../../crates/ito-ports/src/files/managed.rs).
+  Wrappers must forward invalidation. [Warm pins](../../tests/platform/roots/payloads/positioned/audit.rs)
+  still require the original name on the next read.
 - Volume identity: [ito-volume-sys](../../adapters/ito-volume-sys/src/lib.rs)
 - Windows directory durability: [flush_directory](../../adapters/ito-winfs-sys/src/directory.rs) borrows the caller's pinned directory. Only the file and SQLite adapters may depend on this crate.
 - Storage: [files.rs](../../adapters/ito-sqlite/src/files.rs)
@@ -30,11 +36,14 @@ checks the original identity on both audit and writeback reopens.
 - Every path component is resolved from a pinned directory. Links and non-regular files are refused.
 - A driver receives the whole verified group or nothing. It never sees a path.
 - First registration needs an empty, locally owned, private directory. A partial or foreign seal is never repaired.
-- A failed write returns `OutcomeUnknown`. Bytes may have changed, so coverage is dropped and pieces are verified again.
-- A successful drain lock is required for release, and a busy lock is never evidence of closure or of exit.
+- A failed write can change bytes. Revoke coverage. Report `OutputFull` for space or quota exhaustion and `OutcomeUnknown` for other uncertain writes. Never repeat the write on this evidence.
+- The [group lease](../../adapters/ito-fs/src/guard.rs) lives outside the task folder.
+  Release requires exclusive custody and proof that every writer has stopped, even if the folder is gone.
+  During acquisition a failed registered root check means the lease is unavailable.
+  Check the manifest token first and the original lock record and identity separately.
 - Read leases last 30 seconds from opening. Expiry stops reads but does not close the descriptor.
 - `request_writeback` only starts writing. It makes no durability promise.
-- A Windows worker failure makes the whole writer uncertain until retirement. Drain before owner flushes, join before retiring any selection and retain the original pins until then.
+- On Windows a [full batch](../../adapters/ito-fs/src/write_handle/writeback/worker.rs) blocks I/O until the owner drains it. Join before retiring any selection. A lost reply or join leaves the writer uncertain.
 - Limits: 256 targets, 32 path components, 1,024 path bytes, 128 ancestor directories. On Windows allow 259 UTF-16 units for the whole visible path, including the generated container.
 - [New names](../../adapters/ito-fs/src/manifest.rs) use a stricter collision check on both platforms. Stored keys and replay inputs retain their original semantics.
 
@@ -42,8 +51,32 @@ Supported today: APFS and journaled HFS+ on macOS, ext4, XFS and Btrfs on Linux,
 and local NTFS on Windows x64 MSVC. ReFS remains disabled. See
 [windows-scope](../decisions/windows-scope.md) and [volume-levels](../decisions/volume-levels.md).
 
+## Missing task folder
+
+[Container::is_missing](../../adapters/ito-fs/src/container.rs) checks the original root
+and group lease before testing the name. A replacement or dangling link still occupies it.
+[close_for_retirement](../../adapters/ito-fs/src/write_handle/managed.rs) can report
+`ClosedGroup::MissingContainer` or `MissingMember` only after syncing the original
+pins and joining any writeback worker. [Displaced pins](../../adapters/ito-fs/src/pin/retirement.rs)
+must have no remaining name or retain their private single-link identity. Check every
+other base and selected member. A changed identity or extra link rules out both missing
+results. [ChangedPaths](../decisions/retire-changed-paths.md) requires a separate check
+of the root and lease after a denied path audit. A sync, join or lease failure rules out all three.
+
+[GroupClosure](../../crates/ito-ports/src/files/managed.rs) can keep the pins for
+a [new sync after space exhaustion](../decisions/output-space.md). Audit only
+after sync and writeback shutdown succeed. The [final audit](../../adapters/ito-fs/src/write_handle/retirement.rs)
+checks all members before classifying a missing or changed path. A [busy audit,
+different root or replaced lease](../../adapters/ito-fs/tests/pending_audits.rs) can
+delay both installed and unused groups. `is_lease_pending` can only defer work.
+The [retiring owner](../../drivers/ito-libtorrent/src/backend/transfer/retirement.rs)
+retries that same group with [backoff](../../drivers/ito-libtorrent/src/backend/transfer/retirement/tests.rs)
+independent of gateway cleanup. Its consuming close reports the failure if the root stays away.
+[Lock checks](../../tests/contracts/libtorrent/checkpoint/shutdown/flush.rs) cover a late outage.
+
 ## Tests
 
+- [Folder loss, replacement and lease checks](../../tests/contracts/files/folder.rs)
 - [files.rs](../../tests/contracts/files.rs), [platform/roots.rs](../../tests/platform/roots.rs), [platform/survivor.rs](../../tests/platform/survivor.rs)
 - Crash: [managed.rs](../../tests/faults/managed.rs), [restart/groups.rs](../../tests/faults/restart/groups.rs)
 - Unix format compatibility: [v1_unix_records.rs](../../adapters/ito-fs/tests/v1_unix_records.rs) checks the original bytes independently of the reader.

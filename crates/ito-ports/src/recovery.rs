@@ -5,7 +5,7 @@ mod store;
 pub use store::RecoveryStore;
 
 use alloc::vec::Vec;
-use ito_domain::{Binding, OutputId, Session};
+use ito_domain::{Binding, Execution, OutputId, Session};
 
 use crate::{control::ControlDriver, delivery::CreateDriver, store::History};
 
@@ -70,5 +70,17 @@ pub trait RecoverySurvey {
     /// Return None without an independent process lifetime guarantee.
     fn after_exit(&self, _history: History, _session: Session) -> Option<ProfileInventory> {
         None
+    }
+
+    /// Attest this execution only. A process-lifetime lock can cover a
+    /// strict subset of a profile's executions, even on the same instance.
+    /// Hosts independently fencing an entire session retain their stronger
+    /// guarantee. This cannot substitute for the profile survey on restore.
+    fn after_execution_exit(
+        &self,
+        history: History,
+        execution: Execution,
+    ) -> Option<ProfileInventory> {
+        self.after_exit(history, execution.session)
     }
 }

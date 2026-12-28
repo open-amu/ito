@@ -1,6 +1,13 @@
 //! A persisted action is the only key for readback, including after
 //! alert loss or an engine restart with the same live backend.
 
+#[cfg(unix)]
+#[path = "control/deletion.rs"]
+mod deletion;
+#[cfg(unix)]
+#[path = "control/outage.rs"]
+mod outage;
+
 use super::*;
 use ito_domain::SelectionStatus;
 use ito_ports::control::{ControlStore, Pending};

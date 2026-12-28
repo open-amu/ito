@@ -5,6 +5,25 @@
 #include "collection.hpp"
 
 namespace contract::torrent {
+inline void a_lost_startup_batch_cannot_certify_an_empty_worker()
+{
+    ito::native::Offline worker(1);
+    ito::native::ManagedDisk disk;
+    ito::native::torrent::Source source;
+    ito::native::torrent::Observations observations;
+    observations.verify_startup(worker.backend, source, disk);
+    // Overflow without a torrent or a timer. An empty inventory alone
+    // cannot tell whether a fatal startup alert was dropped.
+    for (unsigned i = 0; i < ITO_LT_MAX_REQUESTS; ++i) worker.backend.post_session_stats();
+    verify(worker.backend.get_torrents().empty(), "unexpected torrent");
+    try {
+        observations.verify_startup(worker.backend, source, disk);
+    } catch (std::runtime_error const&) {
+        return;
+    }
+    throw std::runtime_error("missing startup evidence accepted");
+}
+
 inline void split_priority_notifications_are_rejected_like_a_single_batch()
 {
     for (bool split : {false, true}) {

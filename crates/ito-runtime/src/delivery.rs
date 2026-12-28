@@ -54,7 +54,9 @@ where
         })
     }
 
-    /// Supply the registered root for this task. Pin every artifact before
+    /// Supply the registered root for this task. A registration mismatch
+    /// returns Unauthorized before opening files or consuming an attempt.
+    /// Register the saved content before retrying. Pin every artifact before
     /// committing permission, then transfer the live group to the driver.
     pub fn dispatch_files<F: FileRoot>(
         &self,
@@ -66,11 +68,16 @@ where
         R::Driver: ManagedDriver<F::WriteHandle>,
     {
         self.issue(task, |driver, attempt, download, plan, permit| {
+            let content_id = driver.content_id();
+            self.store
+                .metainfo_status(self.history, task)?
+                .check_registration(content_id)?;
             let bytes = group_bytes(self.store.target_count(self.history, task)?)?;
             permit.charge(bytes.checked_mul(2).ok_or(StoreFailure::OutOfRange)?)?;
             let manifest = self.store.manifest(self.history, task)?;
             let lease = WriteLease::acquire(root, manifest)?;
-            self.store.dispatch_files(self.history, plan, &lease)?;
+            self.store
+                .dispatch_files(self.history, plan, &lease, content_id)?;
             let (manifest, handle) = lease.into_handle();
             Ok(driver.create_files(attempt, download, &manifest, handle))
         })

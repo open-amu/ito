@@ -28,6 +28,8 @@ mod gateway;
 mod inbound;
 #[path = "wan/interruption.rs"]
 mod interruption;
+#[path = "wan/managed.rs"]
+mod managed;
 #[path = "wan/peer.rs"]
 mod peer;
 #[path = "wan/pex.rs"]

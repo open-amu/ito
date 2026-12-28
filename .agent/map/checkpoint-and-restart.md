@@ -9,15 +9,54 @@
 - Storage: [checkpoint.rs](../../adapters/ito-sqlite/src/checkpoint.rs), record format in [checkpoint/record/slot.rs](../../adapters/ito-sqlite/src/checkpoint/record/slot.rs), exits in [checkpoint/exit.rs](../../adapters/ito-sqlite/src/checkpoint/exit.rs)
 - Driver: [backend/transfer/checkpoint.rs](../../drivers/ito-libtorrent/src/backend/transfer/checkpoint.rs)
 
+## Retire one writer
+
+[Retirements](../../crates/ito-runtime/src/checkpoint/retirement.rs) gathers a
+[RetirementProof](../../crates/ito-ports/src/checkpoint/retirement.rs).
+`retire` shares the [shutdown fence](../../crates/ito-runtime/src/shutdown/closing.rs).
+Keep the worker across `Busy` retries. An accepted pause or resume during the drain
+travels with the replacement. Serialize selection and removal with closure.
+
+- An interrupted recheck still drains and flushes the paused picker. Discard the partial
+  sample. Direct `ManagedShutdown` still requires a seal for a confirmed selection.
+- An [unsent choice](../../tests/contracts/selection/checkpoint/shutdown/retirement/unsent.rs)
+  can travel without a new grant. Flush only the installed picker.
+- For an [unsent pause](../../crates/ito-profile/src/coordinator/tests/root.rs), the shutdown
+  fence still drains the writer. [RetirementPause](../../crates/ito-ports/src/checkpoint/retirement.rs)
+  records why the sample was discarded. A resume while closing or draining can change
+  intent without converting that flush into a seal. Check the original binding,
+  revision and grants before transferring custody.
+- Missing or [changed paths](files.md#missing-task-folder) can fail the final audit.
+  For [unsealed retirement](../../crates/ito-runtime/src/shutdown/closing/retirement.rs),
+  the original driver must confirm its own audit failure, join the native session,
+  close every handle and verify gateway cleanup. This proof cannot certify a checkpoint
+  or settle an unanswered call. Even the first flush can fail before picker
+  installation. A pending choice still requires the original driver's proof.
+- In live retirement, an unavailable root lookup or drain lease returns Busy at
+  that operation. A second path lookup can race the return of the directory.
+  [Root verification](../../crates/ito-runtime/src/files.rs) distinguishes an
+  inaccessible registration from a verified wrong token. Preserve independent
+  driver, sync and transaction failures.
+
+Hold the exclusive group lease through the [transaction](../../adapters/ito-sqlite/src/checkpoint/retirement.rs).
+If no selection was ever confirmed on this writer, reject any checkpoint for it.
+
+[Task::retire](../../crates/ito-domain/src/task/checkpoint/retirement.rs) keeps the
+claims and latest requested files on an unsent execution. While the task is paused, the user can
+[replace a queued choice](../../crates/ito-profile/src/coordinator/tests/reselection.rs)
+again before the first dispatch. The successor must verify priorities and recheck its
+[first effective selection](../../crates/ito-domain/src/task/checkpoint.rs) in full.
+Refusals can consume earlier versions without verifying any data.
+
 ## Which call to use after a process died
 
 | State of the task | Call |
 |---|---|
 | Sealed checkpoint, controls settled or only being inspected | `restart` |
-| Unanswered reselection, or a restart whose create was never answered | `restart_after_exit` |
+| Unanswered reselection, or a restart whose create was never answered | `restart_after_exit` for the previous confirmed files with a seal, `retire_after_exit` to keep the latest request pending |
 | Removed, writer or create never settled | `release_after_exit` |
-| First create never answered, not removed | No restart, there is no checkpoint. Remove, then `release_after_exit` |
-| No intact checkpoint for the choice | No automatic restart. Remove, then release |
+| First create never answered, not removed | `retire_after_exit` |
+| No intact checkpoint for the choice | `retire_after_exit` |
 
 The `*_after_exit` calls need three proofs at once: an independent survey that the exact old
 session exited, an unused successor registration on the same instance with a higher epoch,
@@ -27,8 +66,13 @@ and exclusive custody of the whole file group. Details in
 ## Must not break
 
 - A checkpoint only suggests what to rehash. Only the new writer's own verification counts as possession.
-- With the same `DriverFormat`, recheck the saved pieces inside the choice. With a different one, recheck every piece of the choice.
-- Before the recheck is sealed, resume and reselection are refused. Removal always works.
+- Check the registered content on both restart paths. [Recheck planning](../../crates/ito-engine/src/checkpoint/recheck.rs)
+  follows the [candidate rules for supplied metainfo and format changes](../rules/behaviour.md#restart).
+- If an unavailable [candidate read](../../drivers/ito-libtorrent/src/backend/transfer/checkpoint/restart.rs)
+  also fails the [pin audit](../decisions/retire-changed-paths.md), keep the
+  [cursor](../../crates/ito-runtime/src/checkpoint/recheck.rs) on that piece.
+- A live writer under recheck cannot resume or change priorities before sealing. Removal still works.
+  A [choice before dispatch](selection.md) has no live picker yet.
 - A restart keeps task ID, files, control version and long-term intent, and starts selection versions from 1.
 - `restart` returns the last source even across several deaths. A generation that never sealed adds nothing.
 - An exit witness never invents a reply, a stop page, a binding or a rejection. A late reply stays isolated.
@@ -39,4 +83,9 @@ and exclusive custody of the whole file group. Details in
 ## Tests
 
 - [selection/checkpoint.rs](../../tests/contracts/selection/checkpoint.rs) and its folder, [libtorrent/checkpoint.rs](../../tests/contracts/libtorrent/checkpoint.rs)
+- [Writer retirement](../../tests/contracts/selection/checkpoint/shutdown/retirement.rs), [lost change](../../tests/contracts/selection/checkpoint/shutdown/retirement/exit.rs), [exit during first create](../../tests/faults/managed/process_lock/successor.rs)
+- [Recheck the remaining files after a refused choice](../../tests/contracts/libtorrent/profile/survivors.rs)
+- [Root outage during reopen](../../crates/ito-profile/src/playback/tests/transfer/recheck.rs)
+  and [short reads on the original pins](../../drivers/ito-libtorrent/src/backend/transfer/selection/tests/restart.rs)
+- [Legacy supply](../../tests/contracts/selection/checkpoint/metainfo.rs), [same layout with different content](../../tests/contracts/libtorrent/checkpoint/compatibility.rs)
 - Crash: [checkpoint.rs](../../tests/faults/checkpoint.rs), [offline.rs](../../tests/faults/offline.rs) with `gate`, `removal`, `continued`, `inheritance`, `creation`

@@ -32,11 +32,19 @@ pub struct Observation {
 impl<W: ManagedWrite> Libtorrent<W> {
     /// Service at most 64 requests including initial flushes. Poll again
     /// on a later host step while verification is pending. [crate::DriverError::Pending]
-    /// means discovery has not yet received a complete layout.
+    /// can mean discovery lacks a complete layout or an issued pause
+    /// or recheck still needs its original disk request to finish.
     pub fn pump(&self, binding: Binding) -> Result<Observation> {
         self.call(move |owner| {
             let live = owner.lifetime.access(binding)?;
             let snapshot = live.pump()?;
+            // A queued exchange still owns both groups. Report its
+            // obstacle without declaring the control settled or failed.
+            if owner.control.waiting_for_space() {
+                return Err(super::DriverError::Storage(
+                    ito_ports::store::StoreFailure::OutputFull,
+                ));
+            }
             Ok(Observation {
                 manifest: live.layout.clone(),
                 checked: snapshot.checked,
@@ -48,6 +56,23 @@ impl<W: ManagedWrite> Libtorrent<W> {
                 paused: snapshot.paused,
                 piece: PieceState::observed(snapshot.ingest),
             })
+        })?
+    }
+
+    /// Check for a failed disk ticket on this binding. Only an interrupted
+    /// worker audits its original pins. A storage error means keep the
+    /// binding and retry the audit later. False means no such interruption.
+    /// True permits scheduling retirement, never another write or a seal.
+    pub fn interrupted_transfer(&self, binding: Binding) -> Result<bool> {
+        self.call(move |owner| {
+            let live = owner.lifetime.access(binding)?;
+            if !live.lost_access() {
+                return Ok(false);
+            }
+            live.disk
+                .check_pins()
+                .map_err(super::DriverError::Storage)?;
+            Ok(true)
         })?
     }
 

@@ -17,13 +17,12 @@ use ito_credentials::UserDataProtection as Keychain;
 use ito_libtorrent::sources::Metainfo;
 use ito_ports::sources::SourceList;
 
-fn metainfo() -> (Vec<u8>, SourceList) {
+fn metainfo() -> (Metainfo, SourceList) {
     let clean = pieces::metadata();
     let (validated, extracted) = Metainfo::extract(&sources::enrich(&clean)).expect("separate");
-    let bytes = validated.into_bytes();
-    assert_eq!(bytes, clean);
+    assert_eq!(validated.metainfo_bytes().bytes(), clean);
     assert_eq!(extracted.entries().len(), 4);
-    (bytes, extracted)
+    (validated, extracted)
 }
 
 // The supervisor checks the fixture against the live native layout before
@@ -75,7 +74,12 @@ fn a_killed_rotation_preserves_the_initial_receipt_and_both_source_batches() {
         .expect("original receipt");
     let task = host.snapshot(client.scope, receipt.task);
     let root = crash::register_after_kill(dir.path(), host.history.profile);
-    let driver = register(&host, &task, &metainfo().0, 64);
+    let saved = host
+        .files(&root)
+        .load_metainfo(client.scope, receipt.task)
+        .expect("owner")
+        .expect("stored envelope");
+    let driver = register(&host, &task, saved.bytes(), 64);
     let (binding, manifest) = dispatch(&host, &driver, &root, client, receipt.task);
     assert_eq!(manifest, layout());
     let bound = host.snapshot(client.scope, receipt.task);

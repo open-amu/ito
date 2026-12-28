@@ -11,7 +11,7 @@ extern "C" {
 #endif
 
 /* Compare the linked bridge with this header before any other entry point. */
-enum { ITO_LT_ABI_VERSION = 20 };
+enum { ITO_LT_ABI_VERSION = 21 };
 uint32_t ito_lt_abi_version(void) ITO_LT_NOEXCEPT;
 
 /* The linked libtorrent version in MMmmtt form, or zero on inconsistency. */
@@ -101,6 +101,23 @@ typedef struct ito_lt_file {
     uint32_t padding;
     uint32_t enabled;
 } ito_lt_file;
+
+/* Read the same canonical info and file order as load, without a session.
+ * Missing v2 layers do not affect identity. Load still requires all layers
+ * needed for offline verification. An absent hash is all zero. */
+typedef struct ito_lt_metainfo {
+    uint32_t piece_length;
+    uint32_t file_count;
+    uint8_t v1[20];
+    uint8_t v2[32];
+    uint32_t has_required_piece_layers; /* 1 if all layers needed for offline loading are present. */
+} ito_lt_metainfo;
+
+/* Borrow disjoint buffers only for this call. Capacity counts file slots.
+ * On success copy file_count entries (all disabled). Errors leave outputs intact. */
+uint32_t ito_lt_torrent_inspect_metainfo(uint8_t const* meta, uint32_t length,
+                                         ito_lt_metainfo* result, ito_lt_file* files,
+                                         uint32_t capacity) ITO_LT_NOEXCEPT;
 
 typedef struct ito_lt_snapshot {
     uint64_t loss_epoch;

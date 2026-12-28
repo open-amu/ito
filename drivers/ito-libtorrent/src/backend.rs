@@ -2,6 +2,7 @@
 //! Registration grants neither a binding nor permission to submit data.
 
 mod attachment;
+mod audit;
 mod control;
 mod delivery;
 mod discovery;
@@ -18,7 +19,7 @@ mod transfer;
 
 use ito_domain::{Download, ManifestId, Session};
 use ito_lt_sys::TorrentSlot;
-use ito_ports::{files::ManagedWrite, session::DriverSession, store::History};
+use ito_ports::{files::ManagedWrite, session::DriverSession, sources::ContentId, store::History};
 use std::{
     sync::{
         Arc,
@@ -70,6 +71,7 @@ use error::failure;
 pub struct Libtorrent<W: ManagedWrite> {
     session: Session,
     mode: delivery::Mode,
+    content_id: Option<ContentId>,
     discovery: Option<Arc<DiscoveryConfig>>,
     listener: Option<ListenerConfig>,
     proxy: Option<ito_ports::network::ProxyEndpoint>,
@@ -81,6 +83,7 @@ pub struct Libtorrent<W: ManagedWrite> {
 impl<W: ManagedWrite> Libtorrent<W> {
     /// Bind host-authenticated, routing-free metainfo to immutable source and layout IDs.
     /// Use [crate::sources::Metainfo::extract] before registering an external file.
+    /// Supply all required v2 piece layers before registration.
     /// Use a fresh epoch per registration. Limit metadata to 4 MiB and the
     /// alert threshold to 1..=1024. No torrent is added until managed dispatch.
     pub fn new(
@@ -110,9 +113,15 @@ impl<W: ManagedWrite> Libtorrent<W> {
     fn spawn(
         session: Session,
         history: History,
-        registration: delivery::Registration,
+        mut registration: delivery::Registration,
     ) -> Result<Self> {
-        let mode = registration.mode();
+        let (mode, content_id) = match registration.prepare() {
+            Ok(details) => details,
+            Err(error) => {
+                registration.close()?;
+                return Err(error);
+            }
+        };
         let (sender, receiver) = sync_channel::<Job<W>>(0);
         let sender = Arc::new(sender);
         let disk = signal::DiskSignal::new(&sender);
@@ -134,6 +143,7 @@ impl<W: ManagedWrite> Libtorrent<W> {
         Ok(Self {
             session,
             mode,
+            content_id,
             discovery: None,
             listener: None,
             proxy: None,

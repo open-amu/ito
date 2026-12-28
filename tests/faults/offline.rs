@@ -57,13 +57,12 @@ fn sample(case: &str) -> (Vec<u8>, FileId, Vec<u8>) {
     }
 }
 
-fn extract(case: &str) -> (Vec<u8>, ito_ports::sources::SourceList) {
+fn extract(case: &str) -> (Metainfo, ito_ports::sources::SourceList) {
     let (clean, _, _) = sample(case);
     let (info, list) = Metainfo::extract(&sources::enrich(&clean)).expect("separate sources");
     assert_eq!(list.entries().len(), 4);
-    let bytes = info.into_bytes();
-    assert_eq!(bytes, clean);
-    (bytes, list)
+    assert_eq!(info.metainfo_bytes().bytes(), clean);
+    (info, list)
 }
 
 fn barrier(id: u64) -> ! {
@@ -137,10 +136,16 @@ fn recover(case: &str, lose_successor: bool) {
     let client = host.client(1);
     let root = Root::register(dir.path(), host.history.profile).expect("register");
     let vault = Vault::default();
+    let (info, list) = extract(case);
     let task = host
         .files(&root)
         .sources(&vault)
-        .create(client.create(1, 2, 3), &targets(), &extract(case).1)
+        .create_with_metainfo(
+            client.create(1, 2, 3),
+            &targets(),
+            &list,
+            info.metainfo_bytes(),
+        )
         .expect("create")
         .task;
     root.close();
@@ -181,7 +186,12 @@ fn recover(case: &str, lose_successor: bool) {
     assert_eq!(prior.binding().attempt.execution.generation.get(), 1);
     assert_eq!(prior.serial().get(), serial.get());
     let prior_choice = prior.selection();
-    let (clean, list) = extract(case);
+    let saved = host
+        .files(&root)
+        .load_metainfo(client.scope, task)
+        .expect("owner")
+        .expect("original envelope");
+    assert_eq!(&saved, info.metainfo_bytes());
     let sealed = host
         .store
         .load_sources(client.scope, task)
@@ -202,7 +212,8 @@ fn recover(case: &str, lose_successor: bool) {
     }
     assert_eq!(prior.verified(), [true, false]);
     assert_eq!(db.totals(), held);
-    let (session, driver) = inheritance::successor(&host, &paused, manifest.manifest_id(), &clean);
+    let (session, driver) =
+        inheritance::successor(&host, &paused, manifest.manifest_id(), saved.bytes());
     assert_eq!(prior.format() != driver.format(), case == "legacy");
     let trial = Trial {
         driver,

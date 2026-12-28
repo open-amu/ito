@@ -21,6 +21,8 @@ mod races;
 mod recovery;
 #[path = "control/stop_progress.rs"]
 mod stop_progress;
+#[path = "control/stopping.rs"]
+mod stopping;
 #[path = "control/stops.rs"]
 mod stops;
 

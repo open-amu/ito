@@ -40,18 +40,20 @@ pub(super) fn apply(host: &Host, client: Client, root: &Root, chain: &Keychain, 
     let protected = files.sources(&vault);
     let request = client.create(1, 2, 3);
     let original = list("https://initial.invalid/fixture-1");
+    let (info, batch) = metainfo();
     let receipt = protected
-        .create(request, &targets(), &original)
+        .create_with_metainfo(request, &targets(), &original, info.metainfo_bytes())
         .expect("admit or replay");
     assert_eq!(
         host.service.receipt(scope, request.command.id()),
         Ok(Some(receipt))
     );
     assert_eq!(
-        protected.create(
+        protected.create_with_metainfo(
             request,
             &targets(),
-            &list("https://changed.invalid/fixture-2")
+            &list("https://changed.invalid/fixture-2"),
+            info.metainfo_bytes()
         ),
         Err(SourceAdmissionError::Service(ServiceError::Storage(
             StoreFailure::RequestConflict
@@ -87,7 +89,12 @@ pub(super) fn apply(host: &Host, client: Client, root: &Root, chain: &Keychain, 
             assert_eq!(files.release(receipt.task), Ok(true));
             assert!(initial().is_none() && late().is_none());
             assert_eq!(
-                protected.create(request, &targets(), &original),
+                protected.create_with_metainfo(
+                    request,
+                    &targets(),
+                    &original,
+                    info.metainfo_bytes()
+                ),
                 Ok(receipt)
             );
             return;
@@ -101,7 +108,6 @@ pub(super) fn apply(host: &Host, client: Client, root: &Root, chain: &Keychain, 
         MetadataInput::new(binding, saved.binding().source, layout()).expect("known layout");
     let prior = late();
     assert_eq!(prior.is_none(), role == "supplement");
-    let (_, batch) = metainfo();
     protected
         .supplement(scope, input, &batch)
         .expect("admit or replay metadata");

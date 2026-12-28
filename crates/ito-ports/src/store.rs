@@ -12,7 +12,7 @@ use ito_domain::{
 pub use crate::identity::{History, ProfileId, StoreEpoch};
 pub use claim::Claim;
 pub use failure::StoreFailure;
-pub use plan::{CommitPlan, MetadataGuard, SessionGuard, WriteAuthority};
+pub use plan::{CommitPlan, MetadataGuard, MetainfoGuard, SessionGuard, WriteAuthority};
 
 /// Proof that a choice could not have changed the effective payload set.
 /// Each case requires a different check inside the storage transaction.
@@ -76,6 +76,8 @@ pub enum Write {
     ),
     /// Hand off the paused execution and grant the fresh writer once.
     Restart(CreateAttempt, ito_domain::CheckpointSerial),
+    /// Replace the execution after proven closure, retaining all claims.
+    Retire(ito_domain::Execution),
     /// Freeze an inherited execution during backup activation only.
     RestoreHold,
     /// A complete profile survey accounted for inherited and lost writers.
@@ -102,6 +104,7 @@ impl Write {
             Self::Checkpoint(_)
             | Self::Sharing(..)
             | Self::Restart(..)
+            | Self::Retire(_)
             | Self::RestoreHold
             | Self::RestoreVerified
             | Self::Select(..)
@@ -139,6 +142,7 @@ impl Write {
             Self::Checkpoint(_)
             | Self::Sharing(..)
             | Self::Restart(..)
+            | Self::Retire(_)
             | Self::RestoreHold
             | Self::RestoreVerified
             | Self::Select(..)

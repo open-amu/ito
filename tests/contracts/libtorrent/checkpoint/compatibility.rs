@@ -78,7 +78,12 @@ pub(super) fn save(
 
 // Reacquire the same group with a new native session and a different alert
 // budget. Neither change alters how candidate bits address whole pieces.
-fn restart(mut trial: Trial, choice: &Selection) -> (Trial, Checkpoint) {
+fn restart(trial: Trial, choice: &Selection) -> (Trial, Checkpoint) {
+    let (trial, session) = replacement(trial, choice);
+    handoff(trial, choice, session)
+}
+
+fn replacement(mut trial: Trial, choice: &Selection) -> (Trial, ito_domain::Session) {
     let before = trial.snapshot();
     let old = trial.binding;
     let original = trial.driver.format().clone();
@@ -104,14 +109,10 @@ fn restart(mut trial: Trial, choice: &Selection) -> (Trial, Checkpoint) {
         }
     });
     assert_eq!(trial.driver.format(), &original);
-    handoff(trial, choice, session)
+    (trial, session)
 }
 
-pub(super) fn handoff(
-    mut trial: Trial,
-    choice: &Selection,
-    session: ito_domain::Session,
-) -> (Trial, Checkpoint) {
+fn start_scan(mut trial: Trial, session: ito_domain::Session) -> Trial {
     let before = trial.snapshot();
     let old = trial.binding;
     let host = &trial.host;
@@ -138,7 +139,17 @@ pub(super) fn handoff(
     for index in 0..2 {
         assert_eq!(trial.driver.have(trial.binding, index), Ok(false));
     }
-    let mut worker = host.checkpoints(&trial.driver);
+    trial
+}
+
+pub(super) fn handoff(
+    trial: Trial,
+    choice: &Selection,
+    session: ito_domain::Session,
+) -> (Trial, Checkpoint) {
+    let before = trial.snapshot();
+    let trial = start_scan(trial, session);
+    let mut worker = trial.host.checkpoints(&trial.driver);
     wait(|| worker.recheck(trial.binding).expect("rehash").then_some(()));
     let sealed = trial.snapshot();
     assert!(!sealed.rechecking());
@@ -154,6 +165,76 @@ pub(super) fn handoff(
     assert_eq!(saved.serial().get(), 1);
     drop(worker);
     (trial, saved)
+}
+
+#[test]
+fn retirement_during_native_recheck_drains_the_writer_without_sealing_a_partial_scan() {
+    use ito_ports::store::StoreFailure;
+    use ito_runtime::{ElapsedClock, RecheckState, Retirements, WorkerError};
+
+    let trial = Trial::new(pieces::metadata(), 64);
+    let choice = trial.choose(&[file(2)]);
+    let task = trial.accept(2, choice.clone());
+    trial
+        .driver
+        .submit_piece(&task, 0, pieces::first())
+        .expect("boundary");
+    trial.settle();
+    reselection::pause(&trial, 3);
+    seal(
+        &trial,
+        &choice,
+        DriverFormat::new("fixture/other").expect("force full scan"),
+    );
+    let (trial, session) = replacement(trial, &choice);
+    let trial = start_scan(trial, session);
+    let host = &trial.host;
+    let prior = trial.snapshot();
+    assert!(prior.rechecking());
+    // Stop between submissions, while the first piece is outstanding.
+    let mut scan = host.checkpoints(&trial.driver);
+    assert_eq!(scan.recheck(trial.binding), Ok(false));
+    assert_eq!(
+        scan.recheck_progress().expect("first submission").phase,
+        RecheckState::Waiting { piece_index: 0 }
+    );
+    drop(scan);
+    assert_eq!(trial.snapshot(), prior);
+    let mut shutdown = host
+        .managed_shutdown(&trial.driver, &trial.root, &[trial.binding])
+        .expect("owner");
+    assert_eq!(
+        shutdown.close(std::time::Duration::from_secs(1)),
+        Err(WorkerError::CheckpointRecheckRequired(trial.binding))
+    );
+    drop(shutdown);
+    let next = ito_domain::Session {
+        epoch: InstanceEpoch::new(session.epoch.get() + 1).expect("next"),
+        ..session
+    };
+    let clock = ElapsedClock::default();
+    let mut worker = Retirements::new(
+        &*host.store,
+        host.history,
+        &trial.driver,
+        &host.scheduler,
+        &clock,
+    );
+    let fresh = wait(
+        || match worker.retire(prior.execution().task, next, &trial.root) {
+            Err(WorkerError::Storage(StoreFailure::Busy)) => None,
+            result => Some(result.expect("retire with no exit survey")),
+        },
+    );
+    let ready = trial.snapshot();
+    assert_eq!(ready.execution(), fresh);
+    assert_eq!(ready.control_version(), prior.control_version());
+    assert_eq!(ready.revision().get(), prior.revision().get() + 1);
+    assert_eq!(ready.checkpoint_serial(), None);
+    assert!(ready.needs_full_recheck());
+    assert_eq!(ready.writers().bindings().count(), 0);
+    assert!(!ready.is_released());
+    trial.driver.close().expect("closed");
 }
 
 #[test]
@@ -219,4 +300,53 @@ fn a_foreign_empty_picker_rechecks_the_selected_boundary_and_skips_unrelated_pie
         Ok(1)
     );
     trial.driver.close().expect("close");
+}
+
+#[test]
+fn a_successor_with_the_same_layout_but_different_piece_hashes_gets_no_writer() {
+    let trial = Trial::new(pieces::metadata(), 64);
+    let choice = trial.choose(&[file(2)]);
+    trial.accept(2, choice.clone());
+    reselection::pause(&trial, 3);
+    let saved = seal(&trial, &choice, trial.driver.format().clone());
+    let before = trial.snapshot();
+    let totals = trial.db.totals();
+    let old = before.execution().session;
+    let session = ito_domain::Session {
+        epoch: InstanceEpoch::new(old.epoch.get() + 1).expect("successor"),
+        ..old
+    };
+    trial.driver.close().expect("retire original writer");
+    let changed = pieces::different_content();
+    let replacement: ito_libtorrent::Libtorrent<ito_fs::WriteHandle> = wait(|| {
+        match ito_libtorrent::Libtorrent::new(
+            session,
+            trial.host.history,
+            before.download(),
+            choice.manifest_id(),
+            changed.clone(),
+            64,
+        ) {
+            Ok(driver) => Some(driver),
+            Err(ito_libtorrent::DriverError::Pending) => None,
+            Err(error) => panic!("register successor: {error:?}"),
+        }
+    });
+    let task = before.execution().task;
+    assert_eq!(
+        trial
+            .host
+            .checkpoints(&replacement)
+            .restart(task, session, &trial.root),
+        Err(ito_runtime::WorkerError::Storage(
+            ito_ports::store::StoreFailure::Unauthorized
+        ))
+    );
+    assert_eq!(trial.host.snapshot(trial.client.scope, task), before);
+    assert_eq!(trial.db.totals(), totals);
+    assert_eq!(
+        trial.host.store.checkpoint(trial.host.history, &before),
+        Ok(Some(saved))
+    );
+    replacement.close().expect("unused registration");
 }

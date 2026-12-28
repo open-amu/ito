@@ -16,16 +16,33 @@ pub(crate) use windows::failure as read_failure;
 pub(crate) fn read_failure(_: std::io::Error) -> ito_ports::store::StoreFailure {
     ito_ports::store::StoreFailure::Unavailable
 }
-#[cfg(windows)]
-pub(crate) use windows::create_lineage;
+
+// A positioned write may have transferred a prefix. Space pressure
+// explains the interruption but cannot prove an unchanged file.
+pub(crate) fn write_failure(error: std::io::Error) -> ito_ports::store::StoreFailure {
+    use ito_ports::store::StoreFailure;
+    use std::io::ErrorKind;
+
+    let full = matches!(
+        error.kind(),
+        ErrorKind::StorageFull | ErrorKind::QuotaExceeded
+    );
+    #[cfg(windows)]
+    let full = full || windows::failure(error) == StoreFailure::Full;
+    if full {
+        StoreFailure::OutputFull
+    } else {
+        StoreFailure::OutcomeUnknown
+    }
+}
 
 pub(crate) use backend::{
     GROUP_FORMAT, INODE_BYTES, Lineage, PinnedFile, ROOT_FORMAT, VolumeId, append, append_inode,
     check_empty, check_identity, check_private, check_stamp_support, create_directory, create_file,
-    create_stamp, directory, entry_exists, identity, lock_lease, lock_member, lock_writer,
-    open_file, open_lineage, pin_file, pinned_length, read, read_at, read_record, read_stamp,
-    record_length, registration, reopen_directory, sync_directory, sync_file, sync_writer,
-    verified_root, volume_id, write_at, write_record, written,
+    create_lineage, create_stamp, directory, entry_exists, identity, lock_lease, lock_member,
+    lock_writer, open_file, open_lineage, pin_file, pinned_length, read, read_at, read_record,
+    read_stamp, record_length, registration, reopen_directory, sync_directory, sync_file,
+    sync_writer, verified_root, volume_id, write_at, write_record, written,
 };
 
 #[cfg(unix)]

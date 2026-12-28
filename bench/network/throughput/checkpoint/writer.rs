@@ -59,6 +59,14 @@ impl ManagedWrite for Timed {
         self.files.has_payloads()
     }
 
+    fn check_pins(&self) -> Result<()> {
+        self.files.check_pins()
+    }
+
+    fn is_lease_pending(&self) -> bool {
+        self.files.is_lease_pending()
+    }
+
     fn install_payloads(&mut self, group: PayloadHandle) -> Result<()> {
         self.files.install_payloads(group)
     }
@@ -68,6 +76,14 @@ impl ManagedWrite for Timed {
         self.files.detach_payloads()?;
         self.record("detach", start);
         Ok(())
+    }
+
+    fn invalidate_payload_audit(&mut self, file_id: FileId) {
+        self.files.invalidate_payload_audit(file_id);
+    }
+
+    fn invalidate_boundary_audit(&mut self, index: usize) {
+        self.files.invalidate_boundary_audit(index);
     }
 
     fn read_payload_at(&mut self, id: FileId, at: u64, data: &mut [u8]) -> Result<()> {

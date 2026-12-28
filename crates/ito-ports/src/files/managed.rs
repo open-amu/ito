@@ -1,19 +1,37 @@
 //! A disk worker owns verified descriptors. It can transfer pins between
 //! threads, but cannot manufacture a path or obtain a second write lease.
 
-use super::FileId;
+use super::{FileId, ManagedPayload, PayloadExchange, PayloadInstallation};
 use crate::store::StoreFailure;
 
-/// A pending group of up to [super::MAX_TARGETS] payload pins. The driver
-/// either transfers the entire group once or closes it. Drop abandons the
-/// group without a final audit. The pins alone cannot authorize I/O.
-pub trait ManagedPayload: Send + 'static {
-    /// Require exactly these identities in canonical selection order.
-    fn matches(&self, selected: &[FileId]) -> bool;
+/// The original writer has synced and released every remaining descriptor.
+/// This result cannot substitute for a stopped driver or an exclusive drain.
+#[derive(Clone, Copy, Debug, Eq, PartialEq)]
+pub enum ClosedGroup {
+    /// The ordinary final group audit succeeded.
+    Verified,
+    /// The registered container is absent under the verified root and lease.
+    /// Only removal and retirement without a seal can use this result.
+    MissingContainer,
+    /// A member is absent from the verified original folder. All remaining
+    /// pins passed their audits. Only removal or unsealed retirement may proceed.
+    MissingMember,
+    /// A name or link count failed the final audit under the verified
+    /// root and group lease. Proves neither absence nor file identity.
+    /// Only removal or unsealed retirement may proceed.
+    ChangedPaths,
+}
 
-    /// Audit and release every pin, including on failure. Investigate audit
-    /// failures before retrying with a newly authorized group.
-    fn close(self) -> Result<(), StoreFailure>;
+/// Final audit of one writer after native transfer has stopped. Only
+/// the owner may retry it. No data access is authorized by this result.
+#[must_use]
+pub enum GroupClosure<W> {
+    /// Keep the original pins and lease through a space shortage or pending audit. Repeat
+    /// [ManagedWrite::try_close_for_retirement] on this writer only.
+    /// Dropping it abandons the audit without proof of closure.
+    Pending(W),
+    /// All pins are gone. Check the audit before claiming a seal.
+    Closed(ClosedGroup),
 }
 
 /// A single writer owns up to [super::MAX_TARGETS] base descriptors and one
@@ -41,13 +59,65 @@ pub trait ManagedWrite: Send + 'static {
     /// outstanding jobs before reporting a restored writer clean.
     fn has_payloads(&self) -> bool;
 
+    /// Audit the original base and installed group without I/O on their
+    /// contents. Failure withholds automatic replacement of an interrupted
+    /// writer. Retry on the original pins or explicitly retire the writer.
+    /// A restart verifier also needs this evidence to distinguish a
+    /// short read from a missing root. The default refuses the audit
+    /// and leaves an unavailable candidate for a later turn.
+    fn check_pins(&self) -> Result<(), StoreFailure> {
+        Err(StoreFailure::Unauthorized)
+    }
+
+    /// After a path refusal, does the original root or group lock
+    /// itself still need verification? If so, keep the same pins and
+    /// retry the audit later. False is the default for adapters that
+    /// cannot distinguish the lease from the members. Neither answer
+    /// can authorize a transfer, a checkpoint or a release.
+    fn is_lease_pending(&self) -> bool {
+        false
+    }
+
     /// Replace the entire selection under the same exclusive writer lock.
     /// Stop transfers first. A failure must leave no selection installed.
     fn install_payloads(&mut self, payloads: Self::Payload) -> Result<(), StoreFailure>;
 
+    /// Before changing a picker, prepare an immediate group exchange.
+    /// Keep the original group intact through refusal or cancellation.
+    /// Retry a pending audit or a sync delayed by space exhaustion.
+    /// A sync with an unknown cause requires investigation.
+    /// Adapters without this capability use their existing installation.
+    fn prepare_exchange(
+        &mut self,
+        payloads: Self::Payload,
+    ) -> Result<PayloadExchange<'_, Self::Payload>, StoreFailure> {
+        Ok(PayloadExchange::Direct(payloads))
+    }
+
+    /// Attempt the exchange under the existing writer lock. Keep all
+    /// transfers fenced while pending. The previous pins may remain with
+    /// this writer for audit until success or close. The default consumes
+    /// the candidate in one attempt. Never retry an uncertain sync.
+    fn try_install_payloads(
+        &mut self,
+        payloads: Self::Payload,
+    ) -> Result<PayloadInstallation<Self::Payload>, StoreFailure> {
+        self.install_payloads(payloads)?;
+        Ok(PayloadInstallation::Installed)
+    }
+
     /// Revoke all payload access and retain the base. Inspect uncertain
     /// flushes before claiming the previous selection is safely retired.
     fn detach_payloads(&mut self) -> Result<(), StoreFailure>;
+
+    /// Discard a cached path check for this payload before reading a
+    /// retained piece. The next transfer still needs the original pin.
+    /// Adapters without cached checks have nothing to discard.
+    fn invalidate_payload_audit(&mut self, _file_id: FileId) {}
+
+    /// Discard the boundary pin's cached path check on the same terms
+    /// as [Self::invalidate_payload_audit]. No ownership changes.
+    fn invalidate_boundary_audit(&mut self, _index: usize) {}
 
     /// Read exactly from an installed file at a file-relative offset.
     fn read_payload_at(
@@ -81,9 +151,49 @@ pub trait ManagedWrite: Send + 'static {
         bytes: &[u8],
     ) -> Result<(), StoreFailure>;
 
+    /// Sync the original descriptors for a native flush request, including
+    /// a temporary pause. Never grants further I/O or checkpoint authority.
+    /// Under the verified root and group lease the original pins can
+    /// still sync after a path change. Fail on any sync or lease error.
+    /// The next transfer must verify its paths again. Busy or Unavailable
+    /// may defer a lease audit. Report space exhaustion as OutputFull
+    /// and other uncertain syncs as OutcomeUnknown.
+    fn sync_pins(&mut self) -> Result<(), StoreFailure> {
+        self.flush()
+    }
+
     /// Flush and audit all pins without releasing them. A failed flush
-    /// cannot establish durable coverage for a checkpoint.
+    /// cannot establish durable coverage for a checkpoint. An unavailable
+    /// audit may be retried on the same paused writer. Report uncertain
+    /// syncs as for [Self::sync_pins], never as an unavailable path.
     fn flush(&mut self) -> Result<(), StoreFailure>;
+
+    /// Close after native retirement. With writeback joined, a pending
+    /// audit or OutputFull can retain the original pins for a fresh
+    /// sync and audit. Other errors are final. The default consumes them.
+    fn try_close_for_retirement(self) -> Result<GroupClosure<Self>, StoreFailure>
+    where
+        Self: Sized,
+    {
+        self.close_for_retirement().map(GroupClosure::Closed)
+    }
+
+    /// Give up every handle. Distinguish missing or changed names only
+    /// under the original root and group lease, after syncing all pins.
+    /// A failed sync, writeback join or lease check must remain an error.
+    /// By default, detach the selection before closing the base and return
+    /// the first failure after attempting both operations.
+    fn close_for_retirement(mut self) -> Result<ClosedGroup, StoreFailure>
+    where
+        Self: Sized,
+    {
+        let detached = if self.has_payloads() {
+            self.detach_payloads()
+        } else {
+            Ok(())
+        };
+        detached.and(self.close()).map(|()| ClosedGroup::Verified)
+    }
 
     /// Flush and release both groups even on failure. Inspect errors before
     /// reporting a clean stop.

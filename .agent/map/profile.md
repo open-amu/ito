@@ -1,0 +1,107 @@
+# Managed profile
+
+Use the [example](../../crates/ito-profile/examples/managed_profile.rs) for a complete caller.
+The [host tests](../../crates/ito-profile/tests/host.rs) name settings, file IDs,
+completion and errors and build an independent inventory with live writers
+using the [profile exports](../../crates/ito-profile/src/lib.rs) alone.
+The [profile](../../crates/ito-profile/src/profile.rs) owns one database, root, process lock
+and coordinator. [Startup](../../crates/ito-profile/src/profile/startup.rs) distinguishes create, open and restore.
+[Shared state](../../crates/ito-profile/src/shared.rs) lends the same store
+and scheduler to every runtime entry. No runtime entry depends on this crate.
+
+## Follow one task
+
+1. [Request](../../crates/ito-profile/src/client/request.rs) encodes one window. The
+   [client](../../crates/ito-profile/src/client.rs) submits the original command under a
+   current grant. [Selection](../../crates/ito-profile/src/client/selection.rs) compares
+   membership on replay even after handoff or release.
+2. The [coordinator](../../crates/ito-profile/src/coordinator.rs) reads bounded pages.
+   [Admission](../../crates/ito-profile/src/coordinator/admission.rs) sees the task and
+   restore barrier together. A busy task read leaves the other tasks on that page eligible.
+   Probe the base of an inherited choice and, after [yielding on a file blocker](scheduler.md),
+   its selected payloads before reserving a free session. Dispatch still takes a fresh lease.
+   [Slots](../../crates/ito-profile/src/coordinator/slots.rs) own session handles and
+   keep panicked registrations out of circulation. [Reports](../../crates/ito-profile/src/status/reports.rs)
+   expire with the control version except when a panic strands a session.
+3. [Registration](../../crates/ito-profile/src/session/registration.rs) checks the actual
+   content and session. If [removal wins before the first read](../../crates/ito-profile/src/coordinator/slots/tests/reading.rs)
+   and creation never took effect, return the slot before reserving an
+   epoch. The next admission scan can drain and release the group.
+   If creation is superseded after registration, return the slot on
+   the next turn even with a [busy drain](../../crates/ito-profile/src/coordinator/slots/tests/drain.rs).
+   A worker [already closing](../../crates/ito-profile/src/coordinator/slots/tests/close.rs)
+   still owns its drain and can wait for the original root to return.
+   Admission and registration both [check the current intent](../../crates/ito-profile/src/shared/admission.rs).
+   A [startup failure](native-bridge.md#must-not-break) or a [full native table](../../crates/ito-profile/src/coordinator/slots/tests/registration.rs)
+   can return an unused registration. Preserve this result through join.
+   Defer admission during normal operation. During close, [check the stored task](../../crates/ito-profile/src/coordinator/finish.rs)
+   before proceeding to certification. A later driver error cannot use this path.
+   A [reservation](../../crates/ito-profile/src/session/reserved.rs)
+   can settle an old execution under independent evidence without creating a new writer.
+   If a [late edit](../../crates/ito-profile/src/coordinator/slots/tests/registration.rs)
+   rules out checkpoint restart and proof is missing, yield to the coordinator.
+   It checks for a durable stop before reporting a missing exit proof on removal.
+4. The [session](../../crates/ito-profile/src/session.rs) owns the transfer waiter and
+   schedules [one action](../../crates/ito-profile/src/session/actions.rs). On a conflict
+   [reload or inspect](../../crates/ito-profile/src/session/turn.rs) on the same driver.
+   A [pending hash](../../crates/ito-profile/src/session/actions/tests.rs) yields for
+   one millisecond. An advancing cursor can start another round immediately.
+   [Blockers](../../crates/ito-profile/src/session/network/reason.rs) distinguish a
+   missing writer after uncertain delivery from a missing network confirmation.
+   A recheck alone cannot establish that host conditions prevent transfer.
+   If [pause or removal](../../crates/ito-profile/src/coordinator/tests/selection.rs)
+   wins before the selection grant, reread on a changed revision only.
+   An invalid plan at the same revision still fails.
+   A replacement directory before the grant leaves the original session
+   waiting on [files](selection.md) without advancing the revision.
+   A definite file refusal leaves the session available for another choice or removal.
+   While periodic capture is deferred, a running writer blocked on files
+   can [check them again](driver.md) without moving the checkpoint deadline.
+   On [return](../../crates/ito-profile/src/coordinator/tests/root.rs) clear
+   the blocker and require another network review.
+   A control waits for the registered root when neither an action nor
+   inspection is pending. During observation of a
+   pending pause, [check the root](../../crates/ito-profile/src/session/turn.rs)
+   before attributing a wait to files. For an [unconfirmed choice](../../crates/ito-profile/src/playback/tests/transfer/selection.rs)
+   check after uncertain delivery or inspection. Keep inspection available.
+   Queue pressure alone supplies no evidence about the root.
+   Under [slot pressure](scheduler.md) a stalled writer can yield if work has settled.
+   Before dispatch a root outage leaves the attempt unused. If a disk ticket
+   interrupts the worker, keep the registration and [limit new work](../../crates/ito-profile/src/session/work.rs)
+   to restriction, inspection, observation and removal. Before automatic handoff
+   of the same choice, check the original pins. A [new unsent choice](../../crates/ito-profile/src/playback/tests/transfer/interruption.rs)
+   can instead leave a missing payload behind. Require the original root,
+   verified closure and an exclusive drain for either handoff.
+   [Retirement](../../crates/ito-profile/src/session/retirement.rs) can then proceed
+   without waiting for slot pressure. A close deadline cannot replace the writer.
+   On [output space exhaustion](../decisions/output-space.md), keep a failed
+   [transfer](../../crates/ito-profile/src/session/transfer.rs) until a command
+   or close. An issued pause can keep inspecting the same pending sync.
+   After a confirmed removal stop, a [delayed drain](../../crates/ito-profile/src/coordinator/tests/root/removal.rs)
+   can retry release alone even if another directory occupies the root path.
+   An outstanding grant still needs inspection
+   and bars live [retirement](checkpoint-and-restart.md#retire-one-writer).
+   A paused successor can [change its choice repeatedly](selection.md) until dispatch.
+   A [network review](../../crates/ito-profile/src/session/network.rs) requires fresh host
+   [confirmation](../../crates/ito-profile/src/profile/network.rs). See [announcements](sources-and-trackers.md), [playback](playback.md)
+   and [subscriptions](watch.md).
+5. The coordinator [certifies shutdown](../../crates/ito-profile/src/coordinator/finish.rs)
+   only after sessions and announcement workers have joined. A stale reservation never
+   substitutes for proof covering a binding or unanswered create. A caller deadline never
+   transfers the lock. See [independent exit](../decisions/exit-needs-independent-proof.md).
+
+## Checks
+
+- [Native client operations](../../tests/contracts/libtorrent/profile.rs),
+  [startup and close](../../tests/contracts/libtorrent/profile/lifecycle.rs),
+  [restore](../../tests/contracts/libtorrent/profile/restore.rs)
+- [Kill after commit](../../tests/faults/profile.rs), [one step at a time](../../tests/faults/profile/steps.rs),
+  [legacy layout](../../tests/faults/profile/legacy/rejected.rs)
+- [Shutdown during admission](../../tests/faults/profile/legacy/close.rs) checks proof refusal, a ninth binding and a ninth unanswered create.
+- [Read failures](../../crates/ito-profile/src/coordinator/slots/tests/reading.rs) exercise task isolation and shutdown certification.
+- [Capacity and leases](../../crates/ito-profile/src/coordinator/tests.rs),
+  [output root return](../../crates/ito-profile/src/coordinator/tests/root.rs),
+  [initial flush](../../crates/ito-profile/src/coordinator/tests/root/startup.rs),
+  [descriptor exhaustion](../../crates/ito-profile/src/coordinator/tests/root/descriptors.rs),
+  [interrupted transfer](../../crates/ito-profile/src/playback/tests/transfer.rs),
+  [changed files and reopening](../../tests/contracts/libtorrent/profile/deletion/changed.rs)

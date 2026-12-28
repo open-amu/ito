@@ -95,7 +95,11 @@ fn invalid_intervals_are_rejected_and_surplus_records_do_not_discard_a_valid_rep
         let send = ClientFn(|_: &Announce, _: &dyn Fn() -> bool| {
             let mut peers = Vec::with_capacity(256);
             peers.resize(count, "8.8.8.8:6881".parse().expect("global"));
-            Ok(TrackerReply { interval, peers })
+            Ok(TrackerReply {
+                interval,
+                min_interval: 0,
+                peers,
+            })
         });
         let step = t.host.network().with_drivers(&t.driver).announce(
             &policy,

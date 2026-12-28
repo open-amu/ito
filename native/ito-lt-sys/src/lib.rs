@@ -36,7 +36,7 @@ pub use multicast_windows::MulticastV4;
 pub use session::NativeSession;
 pub use torrent::{
     DiskRequest, DiskStats, DiskWaiter, Ingest, ListenerPolicy, MAX_READ_BYTES, MAX_READ_REQUESTS,
-    PeerAdmission, PeerOrigin, Priorities, SwarmStatus, TorrentFile, TorrentLayout, TorrentSession,
-    TorrentSlot, TrackerIdentity, TrackerPolicy, TrackerRoute, TransferCounts, Transport,
-    tracker_peer_allowed,
+    PeerAdmission, PeerOrigin, Priorities, SwarmStatus, TorrentFile, TorrentHashes, TorrentLayout,
+    TorrentMetainfo, TorrentSession, TorrentSlot, TrackerIdentity, TrackerPolicy, TrackerRoute,
+    TransferCounts, Transport, inspect_metainfo, tracker_peer_allowed,
 };

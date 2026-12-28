@@ -12,7 +12,16 @@
 
 namespace ito::native::torrent {
 class Reads {
-    struct Waiting { int deadline; };
+    struct Waiting {
+        bool scheduled;
+        void restore(lt::torrent_handle const& handle, lt::piece_index_t piece) const
+        {
+            if (!scheduled) return;
+            // Removing a deadline can drop a selected piece to low priority.
+            handle.reset_piece_deadline(piece);
+            handle.piece_priority(piece, lt::default_priority);
+        }
+    };
     struct Reading {};
     struct Draining {
         disk::PlaybackStats::Time start;
@@ -32,14 +41,6 @@ class Reads {
     std::vector<Slot> slots_;
     uint64_t latest_ = 0;
     bool borrowed_ = false;
-
-    static void restore(lt::torrent_handle const& handle, lt::piece_index_t piece)
-    {
-        handle.reset_piece_deadline(piece);
-        // libtorrent drops a time-critical piece to low_priority. All
-        // selected pieces in this bridge start at the default priority.
-        handle.piece_priority(piece, lt::default_priority);
-    }
 
     static bool draining(Slot const& slot)
     {
@@ -65,8 +66,10 @@ public:
                 if (draining(slot)) return ITO_LT_STALE;
                 if (slot.piece != piece) return ITO_LT_INVALID;
                 if (auto* pending = std::get_if<Waiting>(&slot.phase)) {
-                    pending->deadline = deadline;
-                    if (!handle.have_piece(piece)) handle.set_piece_deadline(piece, deadline);
+                    if (!handle.have_piece(piece)) {
+                        handle.set_piece_deadline(piece, deadline);
+                        pending->scheduled = true;
+                    }
                 }
                 return ITO_LT_OK;
             }
@@ -83,24 +86,29 @@ public:
             latest_ = request;
             return ITO_LT_OK;
         }
-        slots_.push_back({request, piece, length, Waiting{deadline}});
+        // Only a deadline can preempt requests already in the peer queue.
+        // An unflagged deadline never posts an unsolicited read on completion.
+        bool const missing = !handle.have_piece(piece);
+        if (missing || borrowed_) {
+            slots_.push_back({request, piece, length, Waiting{missing}});
+            if (missing) handle.set_piece_deadline(piece, deadline);
+        } else {
+            slots_.push_back({request, piece, length, Reading{}});
+            handle.read_piece(piece);
+        }
         latest_ = request;
-        handle.set_piece_deadline(piece, deadline);
-        advance(handle);
         return ITO_LT_OK;
     }
 
     void advance(lt::torrent_handle const& handle)
     {
-        if (borrowed_) return;
         for (auto& slot : slots_) {
             auto* pending = std::get_if<Waiting>(&slot.phase);
-            if (!pending || !handle.have_piece(slot.piece)) continue;
-            // Updating a flagged deadline after completion would enqueue
-            // another read. Promote exactly once, after the picker has it.
-            restore(handle, slot.piece);
-            handle.set_piece_deadline(slot.piece, pending->deadline,
-                                      lt::torrent_handle::alert_when_available);
+            if (!pending || borrowed_ || !handle.have_piece(slot.piece)) continue;
+            pending->restore(handle, slot.piece);
+            // Request one read_piece_alert. Losing the piece between this
+            // check and the read must not install a time-critical deadline.
+            handle.read_piece(slot.piece);
             slot.phase = Reading{};
         }
     }
@@ -112,7 +120,8 @@ public:
                 ++it;
                 continue;
             }
-            if (std::holds_alternative<Waiting>(it->phase)) restore(handle, it->piece);
+            if (auto* pending = std::get_if<Waiting>(&it->phase))
+                pending->restore(handle, it->piece);
             if (std::holds_alternative<Reading>(it->phase)) it->phase = Draining{stats_.retire()};
             if (draining(*it)) ++it;
             else it = slots_.erase(it);

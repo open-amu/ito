@@ -4,7 +4,7 @@
 
 - Domain: [network.rs](../../crates/ito-domain/src/network.rs), [network/effective.rs](../../crates/ito-domain/src/network/effective.rs), [address.rs](../../crates/ito-domain/src/address.rs)
 - Port: [network.rs](../../crates/ito-ports/src/network.rs) and its children
-- Runtime: [network.rs](../../crates/ito-runtime/src/network.rs) (`policy`, `configure`, `assess`), [network/target.rs](../../crates/ito-runtime/src/network/target.rs) (`prepare`), [network/session.rs](../../crates/ito-runtime/src/network/session.rs) (`drive`)
+- Runtime: [network.rs](../../crates/ito-runtime/src/network.rs) (`policy`, `configure`, `configure_shared`, `assess`), [network/target.rs](../../crates/ito-runtime/src/network/target.rs) (`prepare`), [network/session.rs](../../crates/ito-runtime/src/network/session.rs) (`drive`)
 - Planning: [network/session.rs](../../crates/ito-engine/src/network/session.rs)
 - Storage: [network/session.rs](../../adapters/ito-sqlite/src/network/session.rs), widening in [network/session/frontier.rs](../../adapters/ito-sqlite/src/network/session/frontier.rs)
 - Driver: [backend/transfer/network.rs](../../drivers/ito-libtorrent/src/backend/transfer/network.rs), listeners in [backend/listener.rs](../../drivers/ito-libtorrent/src/backend/listener.rs)
@@ -32,8 +32,12 @@ preparation with the safe overlap, then an activation after every participant co
 - A stored policy, a sent action and a visible scope are three facts. Only a physical readback confirms one.
 - A send right exists once per sequence. After that, inspect only.
 - Restrictions apply at once. Widening waits for every participating binding.
+- [Budget shares](../decisions/network-budget-shares.md) follow the policy version into both
+  send slots. The [activation transaction](../../adapters/ito-sqlite/src/network/session/budget.rs)
+  still checks aggregate limits before granting a listener or peer discovery.
 - Switching between direct and proxy routing passes through a fully closed network.
-- Private torrents use their site's HTTPS tracker only. No DHT, PEX or local discovery.
+- Private torrents use one [site tracker](sources-and-trackers.md) at a time. A switch
+  fences the previous action and requires a fresh route. No DHT, PEX or local discovery.
 - One address registry classifies destinations for every path, and it is checked again on use. A candidate is never permission to connect.
 - `NetworkHold` is advice for the next sample, never durable authority.
 - Limits live in [`limits/`](../../limits): 16 connections per session and 1,431,655,764 bytes per second, two thirds of what libtorrent can represent. Rust and C++ include the same files.
@@ -47,7 +51,19 @@ per-platform state is in [platforms](../evidence/platforms.md).
 ## Tests
 
 - [network.rs](../../tests/contracts/network.rs) and `tests/contracts/network/`, [libtorrent/network.rs](../../tests/contracts/libtorrent/network.rs)
+- [Competing allocations](../../tests/contracts/network/budget.rs) and
+  [recovery during activation](../../tests/faults/network/inspection.rs)
 - Isolated Linux network: [libtorrent_peer/wan.rs](../../tests/contracts/libtorrent_peer/wan.rs) through `./tools/check.sh network wan`
+- [Managed profile](../../tests/contracts/libtorrent_peer/wan/managed.rs) checks network confirmation
+  after reopen, continuation from verified pieces and cancellation of four silent announcements.
+  Test autonomous completion, immediate playback and a seek over outstanding peer requests.
+  [Reconnection](../../tests/contracts/libtorrent_peer/wan/managed/reconnect.rs) replaces the
+  peer after pause, a network switch and a limit change. Check a long station minimum separately.
+  Join the [peer](../../tests/contracts/libtorrent_peer/wan/peer.rs) before checking byte totals.
+  Never request the verified prefix. Only concurrent playback may repeat a cancelled block.
+  [Namespace counters and sockets](../../tests/contracts/libtorrent_peer/wan/managed/tracker.rs)
+  observe connections independently of the engine. [Evidence collection](../../tools/native/wan_evidence.py)
+  requires each managed test to report success in the current isolated run.
 - Crash: [network.rs](../../tests/faults/network.rs), [wan.rs](../../tests/faults/wan.rs)
 - Windows: [synthetic assignments](../../native/ito-lt-sys/tests/native/transport/adapters.hpp),
   [shared group](../../drivers/ito-libtorrent/src/backend/local/sockets/windows.rs),

@@ -22,6 +22,16 @@ fn name(token: &str) -> String {
     format!(".ito-lease-{token}")
 }
 
+// While acquiring a lease, the registered root can disappear behind
+// another directory. This cannot establish a member refusal. Keep
+// manifest, lock identity and already held handle checks strict.
+fn lease_root(anchor: &Anchor) -> Result<&File> {
+    match anchor.verified_root() {
+        Err(StoreFailure::Unauthorized) => Err(StoreFailure::Unavailable),
+        result => result,
+    }
+}
+
 // Paths cannot contain line breaks. Compare the entire ordered record,
 // including roles and spelling, without parsing externally supplied bytes.
 fn record(file: &File, manifest: &Manifest) -> Result<Vec<u8>> {
@@ -65,7 +75,7 @@ impl Guard {
         let name = name(&manifest.name());
         #[cfg(windows)]
         anchor.check_lease(&name)?;
-        let mut lock = open_file(anchor.verified_root()?, &name, OpenMode::Read)?;
+        let mut lock = open_file(lease_root(&anchor)?, &name, OpenMode::Read)?;
         lock_lease(&lock, mode)?;
         let expected = record(&lock, manifest)?;
         let mut actual = vec![0; expected.len()];
@@ -79,7 +89,7 @@ impl Guard {
             name,
             anchor,
         };
-        guard.check()?;
+        guard.check_lock(lease_root(&guard.anchor)?)?;
         Ok(guard)
     }
 
@@ -99,9 +109,13 @@ impl Guard {
 
     pub(super) fn check(&self) -> Result<&File> {
         let root = self.anchor.verified_root()?;
-        let current = open_file(root, &self.name, OpenMode::Read)?;
-        check_identity(&current, self.object)?;
+        self.check_lock(root)?;
         Ok(root)
+    }
+
+    fn check_lock(&self, root: &File) -> Result<()> {
+        let current = open_file(root, &self.name, OpenMode::Read)?;
+        check_identity(&current, self.object)
     }
 }
 

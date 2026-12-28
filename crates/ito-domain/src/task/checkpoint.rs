@@ -3,11 +3,10 @@
 
 mod rebuild;
 mod restart;
+mod retirement;
 
 use super::{Creation, Desired, SelectionStatus, Task};
-use crate::{
-    Binding, CheckpointSerial, DomainError, ExecutionId, Revision, SelectionKey, SelectionVersion,
-};
+use crate::{Binding, CheckpointSerial, DomainError, ExecutionId, Revision, SelectionKey};
 
 /// The active execution owns its serials. An older execution can supply
 /// recheck candidates, but never a serial or a possession claim here.
@@ -15,6 +14,7 @@ use crate::{
 pub(super) enum State {
     Empty,
     Inherited(ExecutionId),
+    Retired,
     Sealed(CheckpointSerial),
 }
 
@@ -22,26 +22,22 @@ impl Task {
     /// Last committed checkpoint in this execution. It is never a read grant.
     pub fn checkpoint_serial(&self) -> Option<CheckpointSerial> {
         match self.checkpoint {
-            State::Empty | State::Inherited(_) => None,
+            State::Empty | State::Retired | State::Inherited(_) => None,
             State::Sealed(serial) => Some(serial),
         }
     }
 
-    /// The replacement writer cannot resume until its first selection has
-    /// been rehashed. A rejected choice leaves the user free to change it.
+    /// A successor must rehash its first effective choice before resuming.
+    /// Refusals consume versions without verifying any bytes.
     pub fn rechecking(&self) -> bool {
-        matches!(self.checkpoint, State::Inherited(_))
-            && self
-                .selection()
-                .is_some_and(|s| s.key().selection_version == SelectionVersion::INITIAL)
-            && self.desired() != Desired::Removed
+        self.restart_requires_pause() && self.selection().is_some()
     }
 
     // A refused inherited choice unlocks reselection. Until a new choice
     // exists, Run still cannot lift the replacement's physical pause.
     pub(super) fn restart_requires_pause(&self) -> bool {
-        matches!(self.checkpoint, State::Inherited(_))
-            && (self.selection().is_none() || self.rechecking())
+        matches!(self.checkpoint, State::Retired | State::Inherited(_))
+            && self.desired() != Desired::Removed
     }
 
     /// A flush requires observed quiescence. Restart can impose this pause

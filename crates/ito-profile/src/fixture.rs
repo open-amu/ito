@@ -1,0 +1,98 @@
+//! Native capacity tests share all eight slots under one lock. Tests that
+//! step one registration at a time can also begin without a coordinator.
+
+#[cfg(unix)]
+mod dispatch;
+#[cfg(unix)]
+pub(crate) use dispatch::Dispatch;
+
+use crate::{
+    FileId, ManagedProfile, Metainfo, PrincipalId, ProfileClient, ProfileOptions, Receipt, Shared,
+};
+use ito_fs::create_private_directory;
+use std::{
+    sync::{Arc, Mutex, MutexGuard, PoisonError},
+    time::{Duration, Instant},
+};
+
+pub(crate) const TORRENT: &[u8] = b"d4:infod5:filesld6:lengthi0e4:pathl1:aeed6:lengthi1e4:pathl1:beee4:name1:x12:piece lengthi16384e6:pieces20:\
+    \x86\xf7\xe4\x37\xfa\xa5\xa7\xfc\xe1\x5d\x1d\xdc\xb9\xea\xea\xea\x37\x76\x67\xb8ee";
+
+#[track_caller]
+pub(crate) fn eventually(mut check: impl FnMut() -> bool) {
+    let limit = Instant::now() + Duration::from_secs(45);
+    while !check() {
+        assert!(Instant::now() < limit, "session did not progress");
+        std::thread::yield_now();
+    }
+}
+
+pub(crate) fn add(app: &ProfileClient, file_id: u64) -> Receipt {
+    let (input, sources) = Metainfo::extract(TORRENT).expect("single byte");
+    let new = || app.request().expect("key");
+    let row = app.create(new(), &input, &sources).expect("create");
+    let file = FileId::new(file_id).expect("payload");
+    app.select(new(), row.task, row.control_version, &[file])
+        .expect("selection")
+}
+
+pub(crate) fn sessions() -> MutexGuard<'static, ()> {
+    // The capacity test needs every native slot in the process.
+    static SESSIONS: Mutex<()> = Mutex::new(());
+    SESSIONS.lock().unwrap_or_else(PoisonError::into_inner)
+}
+
+pub(crate) fn profile() -> (
+    MutexGuard<'static, ()>,
+    tempfile::TempDir,
+    ManagedProfile,
+    ProfileClient,
+) {
+    let sessions = sessions();
+    let temp = tempfile::tempdir().expect("workspace");
+    let db = temp.path().join("db");
+    let root = temp.path().join("output");
+    create_private_directory(&db).expect("private database");
+    create_private_directory(&root).expect("private output");
+    let options = ProfileOptions::new(db.join("tasks.db"), root);
+    let host = ManagedProfile::create(options).expect("profile");
+    let app = host
+        .client(PrincipalId::new(1).expect("principal"))
+        .expect("client");
+    (sessions, temp, host, app)
+}
+
+pub(crate) fn unscheduled() -> (tempfile::TempDir, ProfileClient, Receipt) {
+    use crate::announce::Announcers;
+    use ito_fs::Root;
+    use ito_runtime::SystemClock;
+    use ito_sqlite::ProcessLock;
+
+    let temp = tempfile::tempdir().expect("workspace");
+    let db = temp.path().join("db");
+    let root = temp.path().join("output");
+    create_private_directory(&db).expect("database");
+    create_private_directory(&root).expect("output");
+    let database = db.join("tasks.db");
+    let (store, lock) = ProcessLock::create(&database, SystemClock).expect("store");
+    let scope = store
+        .authorize(PrincipalId::new(1).expect("principal"))
+        .expect("grant");
+    let output = Root::register(&root, store.history().profile).expect("register");
+    let shared = Arc::new(Shared::new(
+        store,
+        lock,
+        output,
+        ProfileOptions::new(database, root),
+        ito_tracker::Client::new(Duration::from_secs(1)).expect("tracker"),
+        Announcers::new().expect("announcers"),
+    ));
+    let client = ProfileClient { shared, scope };
+    let input =
+        b"d4:infod6:lengthi1e4:name1:a12:piece lengthi16384e6:pieces20:12345678901234567890ee";
+    let (info, sources) = Metainfo::extract(input).expect("metainfo");
+    let row = client
+        .create(client.request().expect("key"), &info, &sources)
+        .expect("create");
+    (temp, client, row)
+}

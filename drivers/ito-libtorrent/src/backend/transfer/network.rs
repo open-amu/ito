@@ -13,6 +13,7 @@ pub(super) use cooldown::Cooldown;
 pub(super) use discovery::Discovery;
 pub(super) use ingress::Ingress;
 pub(super) use route::Route;
+pub(super) use tracker::PrivateTracker;
 
 use super::{Libtorrent, Live, ManagedWrite, Result};
 use crate::backend::{Owner, delivery::Mode};

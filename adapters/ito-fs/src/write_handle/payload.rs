@@ -74,14 +74,26 @@ impl PayloadHandle {
         Ok((&mut self.files[slot], &self.container))
     }
 
-    pub(super) fn flush(&mut self) -> Result<()> {
-        finish(&mut self.files, |file| file.flush(&self.container))
+    pub(super) fn sync_pins(&mut self) -> Result<()> {
+        finish(&mut self.files, Pin::sync)
+    }
+
+    pub(super) fn audit(&self) -> Result<()> {
+        finish(&self.files, |file| file.verify(&self.container))
+    }
+
+    pub(super) fn has_missing_members(&self) -> Result<bool> {
+        Pin::has_missing_members(&self.files, &self.container)
+    }
+
+    pub(super) fn verify_displaced(&self) -> Result<()> {
+        self.files.iter().try_for_each(Pin::verify_displaced)
     }
 
     /// Audit and flush every file and return the first failure before
     /// relinquishing the group lock. Inspect uncertain writes before retrying.
     pub fn close(mut self) -> Result<()> {
-        self.flush()
+        self.sync_pins().and(self.audit())
     }
 }
 
@@ -91,6 +103,25 @@ impl ManagedPayload for PayloadHandle {
             .iter()
             .map(Pin::member)
             .eq(selected.iter().copied())
+    }
+
+    fn try_close_uninstalled(mut self) -> Result<Option<Self>> {
+        match self.sync_pins() {
+            Err(StoreFailure::OutputFull) => return Ok(Some(self)),
+            other => other?,
+        }
+        // An unused pin never served a transfer. Its name can disappear
+        // without invalidating closure under the original root and lease.
+        let audit = match self.audit() {
+            Err(StoreFailure::Unauthorized) => self.container.check_lease(),
+            result => result,
+        };
+        match audit {
+            Err(StoreFailure::Unauthorized | StoreFailure::Unavailable | StoreFailure::Busy) => {
+                Ok(Some(self))
+            }
+            result => result.map(|()| None),
+        }
     }
 
     fn close(self) -> Result<()> {

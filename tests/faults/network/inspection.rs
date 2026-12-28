@@ -70,6 +70,11 @@ fn a_crash_inside_activation_preserves_its_preparation_and_never_reissues_the_gr
     check_interrupted_send("network-activate");
 }
 
+#[test]
+fn a_killed_sender_preserves_its_share_without_regranting_the_full_budget() {
+    check_interrupted_send("network-shared");
+}
+
 fn check_interrupted_send(role: &str) {
     let db = Database::temporary();
     db.create().close();
@@ -106,9 +111,15 @@ fn check_interrupted_send(role: &str) {
         original.effective().denial(Dht),
         Some(NetworkDenial::Privacy)
     );
+    let shares = if role == "network-shared" { 4 } else { 1 };
+    assert_eq!(u32::from(original.policy.budget_shares().get()), shares);
+    assert_eq!(
+        original.policy.settings().limits(),
+        NetworkLimits::new(8, 65536, 8192)
+    );
     let observed = NetworkSettings::new(
         [OutboundTcp, HttpsTracker].into(),
-        NetworkLimits::new(8, 65536, 8192).expect("limits"),
+        NetworkLimits::new(8 / shares, 65536 / shares, 8192 / shares).expect("limits"),
     )
     .expect("site only");
     assert_eq!(original.effective().settings(), observed);
@@ -132,7 +143,7 @@ fn check_interrupted_send(role: &str) {
             Prepared(range)
         }
         NetworkStage::Activate(prior) => {
-            assert_eq!(role, "network-activate");
+            assert!(matches!(role, "network-activate" | "network-shared"));
             assert_eq!(prior, original.sequence);
             assert_eq!(pending.published, Some(prior));
             assert!(interrupted.sequence > prior);
@@ -182,6 +193,10 @@ fn check_interrupted_send(role: &str) {
     host.store.backup(&backup.path()).expect("backup");
     host.close();
     let restored = backup.restore();
+    assert_eq!(
+        restored.network().policy().expect("reset").policy(),
+        &ito_domain::NetworkPolicy::initial()
+    );
     assert_ne!(restored.history, original.history);
     assert_eq!(
         restored.store.network_origin(original.history, binding),

@@ -14,6 +14,26 @@ use super::windows;
 use super::{payload, profile, registered};
 
 #[test]
+fn a_private_directory_starts_empty_and_never_replaces_an_existing_entry() {
+    let parent = ManagedDir::new().expect("workspace");
+    let path = parent.path().join("private");
+    assert!(ito_fs::create_private_directory(&path.join("child")).is_err());
+    assert!(!path.exists());
+    ito_fs::create_private_directory(&path).expect("private directory");
+    assert_eq!(fs::read_dir(&path).expect("no seal").count(), 0);
+    #[cfg(unix)]
+    {
+        use std::os::unix::fs::PermissionsExt;
+        let mode = path.metadata().expect("directory").permissions().mode();
+        assert_eq!(mode & 0o077, 0);
+    }
+    let root = Root::register(&path, profile(1)).expect("register");
+    let identity = root.identity().expect("new identity");
+    assert!(ito_fs::create_private_directory(&path).is_err());
+    assert_eq!(root.identity(), Ok(identity));
+}
+
+#[test]
 fn competing_hosts_have_one_winner_and_ownership_persists_after_close() {
     let temp = ManagedDir::new().expect("temporary root");
     let gate = Barrier::new(8);
@@ -63,7 +83,9 @@ fn a_child_blocks_its_ancestors_but_allows_siblings_and_rejects_descendants() {
     );
     let other = Root::register(&sibling, profile(2)).expect("sibling root");
     let nested = path.join("nested");
-    create_private_directory(&nested).expect("descendant");
+    assert!(ito_fs::create_private_directory(&nested).is_err());
+    // A different application can still plant an untrusted directory.
+    fs::create_dir(&nested).expect("descendant");
     assert!(Root::register(&nested, profile(3)).is_err());
     child.close();
     other.close();
@@ -87,6 +109,8 @@ fn symlinks_and_untrusted_roots_cannot_be_adopted() {
     symlink(&path, &link).expect("directory link");
     #[cfg(windows)]
     windows::junction(&path, &link);
+    assert!(ito_fs::create_private_directory(&link.join("child")).is_err());
+    assert!(!path.join("child").exists());
     for candidate in [Path::new("/"), Path::new("."), &link, &path.join("../real")] {
         assert!(Root::register(candidate, profile(1)).is_err());
     }

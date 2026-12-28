@@ -8,6 +8,7 @@
 | `ito-ports` | Port traits and values grouped by use case, shared plans, session lookup, clocks | Planning policy, adapter types, `std` |
 | `ito-engine` | Planning and reconciliation: facts in, plan or verdict out | Store connections, threads, driver calls, `std` |
 | `ito-runtime` | Use case entries: read, plan, commit, call the driver | SQL, native types, concrete adapters |
+| `ito-profile` | Assemble runtime entries, adapters and driver sessions for one managed profile | SQL, native bridge calls, independent planning policy |
 | Storage adapters | Transactions, migrations, durable mapping, authority checks per entry | Planning functions, driver calls |
 | Drivers and native bridge | Driver calls, evidence normalization, FFI and memory ownership | Writes to task tables, decisions about intent |
 

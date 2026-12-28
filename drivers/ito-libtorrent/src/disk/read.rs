@@ -6,6 +6,14 @@ use super::{
 };
 
 impl<W: ManagedWrite> ManagedDisk<W> {
+    pub(crate) fn check_pins(&self) -> Result<()> {
+        self.writer.check_pins()
+    }
+
+    pub(crate) fn is_lease_pending(&self) -> bool {
+        self.writer.is_lease_pending()
+    }
+
     /// A request may read part of a block or several blocks of one piece.
     /// A later error must not expose bytes already read from another member.
     pub(crate) fn read(&mut self, offset: u64, bytes: &mut [u8]) -> Result<()> {

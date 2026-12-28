@@ -38,7 +38,7 @@ pub(in crate::http) struct Winsock(());
 #[cfg(windows)]
 impl Winsock {
     pub(in crate::http) fn start() -> crate::Result<Self> {
-        net::wsa_startup().map_err(|_| crate::TrackerError::Unavailable)?;
+        net::wsa_startup().map_err(|_| crate::TrackerError::RouteUnavailable)?;
         Ok(Self(()))
     }
 }

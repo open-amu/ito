@@ -11,7 +11,7 @@ use ito_ports::store::StoreFailure;
 pub(crate) use ito_volume_sys::VolumeId;
 use rustix::fs::{AtFlags, Dir, Stat, fstat, statat};
 
-use super::{directory, entry_exists, failure, lock_error, reopen_directory};
+use super::{create_directory, directory, entry_exists, failure, lock_error, reopen_directory};
 use crate::Result;
 
 const MAX_DIRECTORIES: usize = 128;
@@ -31,6 +31,14 @@ pub(crate) struct Lineage {
 }
 
 pub(crate) fn open_lineage(path: &Path, marker: &str) -> Result<Lineage> {
+    traverse(path, marker, false)
+}
+
+pub(crate) fn create_lineage(path: &Path, marker: &str) -> Result<Lineage> {
+    traverse(path, marker, true)
+}
+
+fn traverse(path: &Path, marker: &str, create: bool) -> Result<Lineage> {
     let mut chain = Vec::new();
     let mut parent = File::open("/").map_err(|_| StoreFailure::Unavailable)?;
     let path = system_path(path);
@@ -46,9 +54,13 @@ pub(crate) fn open_lineage(path: &Path, marker: &str) -> Result<Lineage> {
         if chain.len() >= MAX_DIRECTORIES {
             return Err(StoreFailure::OutOfRange);
         }
+        let last = names.peek().is_none();
+        if last && create {
+            create_directory(&parent, name)?;
+        }
         let child = directory(&parent, name)?;
         let pinned = fstat(&child).map_err(failure)?;
-        if names.peek().is_some() {
+        if !last {
             child.try_lock_shared().map_err(lock_error)?;
             if entry_exists(&child, marker)? {
                 return Err(StoreFailure::Unauthorized);

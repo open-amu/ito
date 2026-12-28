@@ -3,9 +3,11 @@
 
 use super::*;
 use ito_domain::{CreateRejection, Creation};
+use ito_libtorrent::sources::Metainfo;
 use ito_ports::{
     delivery::{CreateDriver, CreateEvidence},
     files::{MAX_SLOTS, MAX_TARGETS},
+    sources::{ContentId, MetainfoLayout, SourceError},
     store::StoreFailure,
 };
 
@@ -17,6 +19,53 @@ pub(super) fn metadata(count: usize) -> Vec<u8> {
     }
     bytes.extend(b"e4:name4:test12:piece lengthi16384e6:pieces20:12345678901234567890ee");
     bytes
+}
+
+#[test]
+fn missing_required_piece_layers_preserve_identity_but_block_registration_and_supply() {
+    let mut bytes = b"d4:infod9:file treed1:yd0:d6:lengthi32768e11:pieces root32:".to_vec();
+    bytes.extend([b'r'; 32]);
+    bytes.extend_from_slice(b"eee12:meta versioni2e4:name1:x12:piece lengthi16384eee");
+    let (info, _) = Metainfo::extract(&bytes).expect("v2 identity");
+    let manifest = ManifestId::new(71).expect("layout");
+    assert!(matches!(
+        info.metainfo_bytes().content_id(),
+        ContentId::V2(_)
+    ));
+    assert_eq!(info.layout(manifest).expect("layout").piece_count(), 2);
+    assert!(!info.has_required_piece_layers());
+
+    let db = Database::temporary();
+    let host = db.create();
+    let client = host.client(1);
+    let dir = ManagedDir::new().expect("directory");
+    let root = Root::register(dir.path(), host.history.profile).expect("root");
+    let receipt = host
+        .files(&root)
+        .create_with_metainfo(client.create(1, 2, 3), &targets(), info.metainfo_bytes())
+        .expect("identity recorded");
+    let task = host.snapshot(client.scope, receipt.task);
+    let before = db.totals();
+    let rejected = wait(|| {
+        match Libtorrent::<WriteHandle>::new(
+            task.execution().session,
+            host.history,
+            task.download(),
+            manifest,
+            bytes.clone(),
+            64,
+        ) {
+            Err(DriverError::Pending) => None,
+            result => Some(result.err()),
+        }
+    });
+    assert_eq!(rejected, Some(DriverError::Invalid));
+    assert_eq!(
+        info.for_manifest(manifest).err(),
+        Some(SourceError::Invalid)
+    );
+    assert_eq!(host.snapshot(client.scope, receipt.task), task);
+    assert_eq!(db.totals(), before);
 }
 
 #[test]

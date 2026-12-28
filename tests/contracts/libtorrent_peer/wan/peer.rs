@@ -20,6 +20,9 @@ use std::{
 
 pub(super) use layout::{HASH, metainfo, payload, private};
 
+pub(super) const PREFIX_PIECES: usize = 4;
+pub(super) const PIECE_BYTES: usize = layout::SIZE;
+
 const NEAR: IpAddr = IpAddr::V4(Ipv4Addr::new(11, 0, 0, 1));
 pub(super) const LOCAL6: Ipv6Addr = Ipv6Addr::new(0x2001, 0x4860, 1, 0, 0, 0, 0, 1);
 pub(super) const NEAR6: Ipv6Addr = Ipv6Addr::new(0x2001, 0x4860, 1, 0, 0, 0, 0, 2);
@@ -28,12 +31,14 @@ pub(super) const NEAR6: Ipv6Addr = Ipv6Addr::new(0x2001, 0x4860, 1, 0, 0, 0, 0, 
 struct State {
     peer_id: OnceLock<[u8; 20]>,
     bytes: AtomicUsize,
+    repeated: OnceLock<usize>,
     disconnected: AtomicBool,
     retire: AtomicBool,
 }
 
 enum Role {
     Supply(usize),
+    Resume(Option<(SyncSender<usize>, Receiver<()>)>),
     Site,
     Receive,
     Introduce6(u16),
@@ -46,6 +51,28 @@ pub(super) struct Peer {
 }
 
 impl Peer {
+    // The test receives the first requested index and releases that reply
+    // once. Dropping its sender also unblocks the peer on assertion failure.
+    pub(super) fn held_seed() -> (Self, Receiver<usize>, SyncSender<()>) {
+        let (publish, requested) = mpsc::sync_channel(1);
+        let (release, gate) = mpsc::sync_channel(1);
+        let seed = Self::spawn(NEAR, Role::Resume(Some((publish, gate))), None);
+        (seed, requested, release)
+    }
+
+    pub(super) fn resume() -> Self {
+        Self::spawn(NEAR, Role::Resume(None), None)
+    }
+
+    pub(super) fn finish_resume(self) -> (usize, usize) {
+        let peer_state = Arc::clone(&self.state);
+        let bytes = self.finish();
+        (
+            bytes,
+            *peer_state.repeated.get().expect("complete resume trace"),
+        )
+    }
+
     pub(super) fn seed() -> Self {
         Self::spawn(NEAR, Role::Supply(layout::COUNT), None)
     }
@@ -71,7 +98,7 @@ impl Peer {
     }
 
     pub(super) fn partial() -> Self {
-        Self::spawn(NEAR, Role::Supply(4), None)
+        Self::spawn(NEAR, Role::Supply(PREFIX_PIECES), None)
     }
 
     pub(super) fn leech() -> Self {
@@ -114,13 +141,16 @@ impl Peer {
         self.state.disconnected.load(Ordering::Acquire)
     }
 
-    pub(super) fn finish(mut self) {
+    // Observe the final byte count after the last send and its accounting
+    // have both finished. A reader completing cannot fence the peer thread.
+    pub(super) fn finish(mut self) -> usize {
         self.thread
             .take()
             .expect("not joined")
             .join()
             .expect("peer exited");
         assert!(self.peer_id().is_some() && self.disconnected());
+        self.bytes()
     }
 }
 

@@ -18,15 +18,15 @@ fn register(host: &Host, task: &Task, data: Vec<u8>) -> Result<Driver, DriverErr
 
 #[test]
 fn only_the_site_can_introduce_private_peers_and_revocation_hides_identity() {
-    let trial = Trial::registered(|host, task| {
+    let mut metadata = pieces::metadata();
+    metadata.truncate(metadata.len() - 2);
+    metadata.extend_from_slice(b"7:privatei1eee");
+    let trial = Trial::registered(metadata, |host, task, bytes| {
         assert!(matches!(
             register(host, task, pieces::metadata()),
             Err(DriverError::Invalid)
         ));
-        let mut metadata = pieces::metadata();
-        metadata.truncate(metadata.len() - 2);
-        metadata.extend_from_slice(b"7:privatei1eee");
-        wait(|| match register(host, task, metadata.clone()) {
+        wait(|| match register(host, task, bytes.to_vec()) {
             Ok(d) => Some(d),
             Err(DriverError::Pending) => None,
             Err(e) => panic!("registration {e:?}"),

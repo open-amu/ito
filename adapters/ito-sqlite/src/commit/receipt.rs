@@ -131,3 +131,48 @@ pub(super) fn save(
     }
     Ok(receipt)
 }
+
+impl crate::SqliteStore {
+    /// A profile caller supplies only the desired file IDs. Compare the
+    /// exact header and original membership even after handoff or release.
+    /// Return None for an unseen command. File admission still repeats the
+    /// full authorization and replay checks in the write transaction.
+    pub fn selection_receipt(
+        &self,
+        request: Request,
+        members: &[ito_domain::FileId],
+    ) -> std::result::Result<Option<Receipt>, ito_ports::store::StoreFailure> {
+        if !matches!(request.command, Command::Select(_)) {
+            return Err(ito_ports::store::StoreFailure::InvalidPlan);
+        }
+        self.read(|db| {
+            let ito_ports::acceptance::Admission::Replay(receipt) =
+                super::admission::prepare(db, self.clock.as_ref(), request)?
+            else {
+                return Ok(None);
+            };
+            let mut query = db.prepare_cached(
+                "SELECT m.file_id,s.member_count FROM selections s JOIN selection_members m
+                   USING(execution_id,selection_version)
+                 WHERE s.operation_id=?1 ORDER BY m.file_id",
+            )?;
+            let mut rows = query.query([receipt.operation.get()])?;
+            if members.is_empty() || members.len() > ito_ports::files::MAX_TARGETS {
+                return Err(StoreError::RequestConflict);
+            }
+            for member in members {
+                let row = rows.next()?.ok_or(StoreError::RequestConflict)?;
+                if row.get::<_, [u8; 8]>(0)? != member.get().to_be_bytes()
+                    || row.get::<_, usize>(1)? != members.len()
+                {
+                    return Err(StoreError::RequestConflict);
+                }
+            }
+            if rows.next()?.is_some() {
+                return Err(StoreError::RequestConflict);
+            }
+            Ok(Some(receipt))
+        })
+        .map_err(Into::into)
+    }
+}

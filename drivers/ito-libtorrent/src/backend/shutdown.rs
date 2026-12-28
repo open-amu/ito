@@ -9,7 +9,7 @@ pub(super) use fence::Fence;
 use fence::Phase;
 use ito_domain::Binding;
 use ito_ports::{
-    files::ManagedWrite,
+    files::{ClosedGroup, ManagedWrite},
     shutdown::{ShutdownDriver, StoppedWriter},
     store::{History, StoreFailure},
 };
@@ -27,6 +27,19 @@ impl<W: ManagedWrite> ShutdownDriver for Libtorrent<W> {
         }
         self.offer_shutdown(binding)?;
         Ok(false)
+    }
+
+    fn retire_unsealed(
+        &self,
+        history: History,
+        binding: Binding,
+    ) -> std::result::Result<Binding, StoreFailure> {
+        self.shutdown.authorize(history, binding)?;
+        if self.shutdown.retire_unsealed()? {
+            return Ok(binding);
+        }
+        self.offer_shutdown(binding)?;
+        Err(StoreFailure::Busy)
     }
 
     fn close_writer(
@@ -57,6 +70,22 @@ impl<W: ManagedWrite> Owner<W> {
     fn advance_shutdown(&mut self, binding: Binding) {
         match self.shutdown_step(binding) {
             Ok(()) | Err(DriverError::Pending) => {}
+            // A pause itself can submit a flush ticket. A failed audit
+            // cannot attest a pause. Only joining the owner can now prove
+            // closure, with no sample and no ordinary shutdown receipt.
+            Err(DriverError::Storage(StoreFailure::Unavailable | StoreFailure::OutputFull))
+                if matches!(self.shutdown.phase(), Phase::Requested | Phase::Pausing)
+                    && self.lifetime.ready().is_some_and(|live| live.interrupted()) =>
+            {
+                self.shutdown.publish(Phase::PauseAuditFailed);
+            }
+            Err(DriverError::Storage(StoreFailure::OutputFull))
+                if matches!(self.shutdown.phase(), Phase::Pausing) => {}
+            Err(DriverError::Storage(StoreFailure::Unauthorized))
+                if matches!(self.shutdown.phase(), Phase::Requested | Phase::Pausing) =>
+            {
+                self.shutdown.publish(Phase::PauseAuditFailed);
+            }
             Err(error) => self.shutdown.publish(Phase::Failed(failure(error))),
         }
     }
@@ -87,11 +116,25 @@ impl<W: ManagedWrite> Owner<W> {
                     });
                 }
             }
-            Phase::Closing => {
-                self.lifetime.stop(binding)?;
-                self.shutdown.publish(Phase::Closed);
+            Phase::Retiring => {
+                self.lifetime.retire_unsealed(binding)?;
+                self.shutdown.publish(Phase::Retired);
             }
-            Phase::Open | Phase::Paused | Phase::Flushed | Phase::Closed | Phase::Failed(_) => {}
+            Phase::Closing => self.shutdown.publish(match self.lifetime.stop(binding)? {
+                ClosedGroup::Verified => Phase::Closed,
+                ClosedGroup::MissingContainer
+                | ClosedGroup::MissingMember
+                | ClosedGroup::ChangedPaths => Phase::CloseAuditFailed,
+            }),
+            Phase::Open
+            | Phase::Paused
+            | Phase::PauseAuditFailed
+            | Phase::CloseAuditFailed
+            | Phase::AuditFailed
+            | Phase::Retired
+            | Phase::Flushed
+            | Phase::Closed
+            | Phase::Failed(_) => {}
         }
         Ok(())
     }

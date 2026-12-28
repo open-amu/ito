@@ -20,6 +20,7 @@ fn long_intervals_and_minimums_are_preserved_for_the_scheduler() {
         let data = format!("d8:intervali{interval}e12:min intervali{minimum}e5:peersl{GOOD}ee");
         let reply = parse(data.as_bytes(), 1, PeerFamilies::Ipv4).expect("positive interval");
         assert_eq!(reply.interval, expected);
+        assert_eq!(reply.min_interval, minimum);
         assert_eq!(reply.peers.len(), 1);
     }
     let overflow = b"d8:intervali18446744073709551616e5:peers0:e";

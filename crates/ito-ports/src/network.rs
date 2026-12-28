@@ -15,7 +15,7 @@ pub use hold::NetworkHold;
 pub use proxy::ProxyEndpoint;
 pub use tracker::{
     Announce, MAX_TRACKER_PEERS, TrackerClient, TrackerDriver, TrackerError, TrackerEvent,
-    TrackerIdentity, TrackerProtocol, TrackerReply, TrackerSources,
+    TrackerIdentity, TrackerProtocol, TrackerReply, TrackerSlot, TrackerSources,
 };
 
 pub use barrier::OtherBindings;

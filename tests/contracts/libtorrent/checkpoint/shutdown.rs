@@ -1,6 +1,13 @@
 //! A final pause is a one-way host fence. It grants no stop evidence until
 //! the native session has joined and all of its file locks have gone away.
 
+#[cfg(unix)]
+#[path = "shutdown/deletion.rs"]
+mod deletion;
+#[cfg(unix)]
+#[path = "shutdown/flush.rs"]
+mod flush;
+
 use super::*;
 use ito_domain::InstanceEpoch;
 use ito_ports::shutdown::{ShutdownDriver, StoppedWriter};
@@ -178,16 +185,83 @@ fn a_user_pause_and_earlier_flush_do_not_replace_the_final_host_flush() {
 
 #[test]
 fn a_close_error_never_turns_into_a_stopped_receipt_on_retry() {
+    failed_close(|_| {});
+}
+
+#[cfg(unix)]
+#[test]
+fn lost_members_cannot_hide_an_alias_on_a_surviving_payload() {
+    failed_close(|edge| fs::remove_file(edge).expect("unlink edge after capture"));
+}
+
+#[cfg(unix)]
+#[test]
+fn a_moved_folder_cannot_hide_an_alias_on_a_surviving_payload() {
+    failed_close(|edge| {
+        let folder = edge.parent().expect("group");
+        fs::rename(folder, folder.with_file_name("moved")).expect("move after capture");
+    });
+}
+
+#[cfg(unix)]
+#[test]
+fn an_empty_replacement_folder_cannot_attest_that_the_original_members_are_missing() {
+    let t = Trial::new(pieces::metadata(), 64);
+    let choice = t.choose(&[file(2)]);
+    let task = t.accept(2, choice.clone());
+    pause(&t);
+    capture(&t, &choice, true);
+    let (payload, _) = paths(&t);
+    let folder = payload.parent().expect("group");
+    let moved = t.dir.path().join("saved");
+    fs::rename(folder, &moved).expect("move original");
+    fs::create_dir(folder).expect("empty replacement");
+    assert_eq!(close(&t), Err(StoreFailure::Unauthorized));
+    confirm_unsealed(&t);
+    assert_eq!(t.snapshot(), task);
+    t.driver.close().expect("explicit retirement");
+    assert!(moved.join("edge").is_file());
+    assert!(fs::read_dir(folder).expect("replacement").next().is_none());
+}
+
+fn failed_close(displace: impl FnOnce(&std::path::Path)) {
+    let t = Trial::new(pieces::metadata(), 64);
+    let choice = t.choose(&[file(2)]);
+    t.accept(2, choice.clone());
+    pause(&t);
+    capture(&t, &choice, true);
+    let (payload, edge) = paths(&t);
+    let alias = t.dir.path().join("alias");
+    fs::hard_link(payload, &alias).expect("extra link");
+    displace(&edge);
+    assert_eq!(close(&t), Err(StoreFailure::Unauthorized));
+    fs::remove_file(alias).expect("repair after retirement");
+    assert_eq!(close(&t), Err(StoreFailure::Unauthorized));
+    confirm_unsealed(&t);
+    t.driver.close().expect("explicit retirement");
+}
+
+fn confirm_unsealed(t: &Trial) {
+    assert_foreign_rejected(t);
+    let retired = wait(|| {
+        match ito_ports::checkpoint::UnsealedWriter::verify(&t.driver, t.host.history, t.binding) {
+            Err(StoreFailure::Busy) => None,
+            result => Some(result.expect("joined original handles")),
+        }
+    });
+    assert_eq!(retired.binding(), t.binding);
+    assert_eq!(close(t), Err(StoreFailure::Unauthorized));
+}
+
+#[test]
+fn an_alias_prevents_an_ordinary_join_without_explicit_retirement() {
     let t = Trial::new(pieces::metadata(), 64);
     let choice = t.choose(&[file(2)]);
     t.accept(2, choice.clone());
     pause(&t);
     capture(&t, &choice, true);
     let (payload, _) = paths(&t);
-    let alias = t.dir.path().join("alias");
-    fs::hard_link(payload, &alias).expect("extra link");
-    assert_eq!(close(&t), Err(StoreFailure::Unauthorized));
-    fs::remove_file(alias).expect("repair after retirement");
+    fs::hard_link(payload, t.dir.path().join("alias")).expect("extra link");
     assert_eq!(close(&t), Err(StoreFailure::Unauthorized));
     assert_eq!(
         t.driver.close(),

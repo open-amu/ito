@@ -7,8 +7,12 @@ use rcgen::{CertificateParams, KeyPair, date_time_ymd};
 use rustls::{RootCertStore, ServerConfig, ServerConnection};
 use std::{io, time::Duration};
 
+mod failures;
 #[cfg(any(target_os = "windows", target_os = "macos", target_os = "linux"))]
 mod platform;
+
+#[cfg(not(windows))]
+pub(super) use failures::TrustUnavailable;
 
 const HOST: &str = "tracker.invalid";
 
@@ -132,7 +136,10 @@ fn platform_tls_is_explicit_and_never_falls_back_to_plaintext() {
         assert!(!client.tls.expect("enabled").enable_early_data);
     }
     let ip = Endpoint::parse("https://8.8.8.8", Https).expect("url");
-    assert_eq!(ip.resolve(None).expect("literal").port(), 443);
+    assert_eq!(
+        ip.resolve(None).expect("literal").expect("address").port(),
+        443
+    );
     for bad in [
         "http://8.8.8.8",
         "https://8.8.8.8:80",
@@ -171,9 +178,12 @@ fn proxy_setup_failure_refuses_https_without_falling_back() {
         .with_proxy(proxy);
     client
         .proxy_tls
-        .set(Err(TrackerError::Unavailable))
+        .set(Err(TrackerError::TrustUnavailable))
         .expect("uninitialized");
-    assert_eq!(client.https_config().err(), Some(TrackerError::Unavailable));
+    assert_eq!(
+        client.https_config().err(),
+        Some(TrackerError::TrustUnavailable)
+    );
     let client = client.with_platform_tls().expect("new TLS configuration");
     assert!(client.https_config().is_ok());
 }

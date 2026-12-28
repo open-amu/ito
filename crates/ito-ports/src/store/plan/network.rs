@@ -13,8 +13,25 @@ impl CommitPlan<NetworkPolicy, History> {
         settings: NetworkSettings,
         conditions: NetworkConditions,
     ) -> Result<Option<Self>, DomainError> {
+        Self::configure_shared(
+            history,
+            current,
+            settings,
+            conditions,
+            core::num::NonZeroU8::MIN,
+        )
+    }
+
+    /// Commit the profile ceiling and its session divisor as one version.
+    pub fn configure_shared(
+        history: History,
+        current: &NetworkPolicy,
+        settings: NetworkSettings,
+        conditions: NetworkConditions,
+        budget_shares: core::num::NonZeroU8,
+    ) -> Result<Option<Self>, DomainError> {
         Ok(current
-            .configure(settings, conditions)?
+            .configure_shared(settings, conditions, budget_shares)?
             .map(|next| Self::update(current, next, history)))
     }
 

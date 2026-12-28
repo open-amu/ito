@@ -22,7 +22,9 @@ pub fn verify_selection<D: SelectionDriver<PayloadHandle>>(
     input: SelectionInput,
     pump: impl FnOnce(Progress) -> Result<Progress, WorkerError>,
 ) -> (Receipt, Task) {
-    let binding = input.binding();
+    let ito_ports::files::SelectionOrigin::Writer(binding) = input.origin() else {
+        panic!("a bound selection requires a writer")
+    };
     let task = binding.attempt.execution.task;
     let key = input.choice().key();
     let before = host.snapshot(request.scope, task);

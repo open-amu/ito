@@ -9,6 +9,7 @@ publish.workspace = true
 workspace = true
 
 [dependencies]
+getrandom.workspace = true
 ito-domain.workspace = true
 ito-ports.workspace = true
 rusqlite.workspace = true

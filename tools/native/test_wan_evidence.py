@@ -35,7 +35,8 @@ CONTRACTS = [b"ITO_LINK dht_download=passed", b"ITO_LINK dht_ipv6=passed", b"ITO
              b"ITO_LINK socks5=passed", b"ITO_LINK mapping_stop=passed",
              b"ITO_LINK mapping_renew=passed", b"ITO_LINK mapping_close=passed",
              b"ITO_LINK mapping_pause=passed", b"ITO_LINK mapping_flush=passed",
-             b"ITO_LINK listener_backoff=passed"]
+             b"ITO_LINK listener_backoff=passed", b"ITO_LINK managed_profile=passed",
+             b"ITO_LINK managed_announce=passed", b"ITO_LINK managed_reconnect=passed"]
 
 
 PLAIN_TESTS = 1 + len(FAULTS) + len(LINKS) + len(CONTRACTS)
@@ -121,6 +122,7 @@ class EvidenceTests(unittest.TestCase):
                         evidence.collect(["fixture"], {}, {"mode": mode, "listed_tests": listed})
 
     def test_failure_exposes_only_known_source_locations(self):
+        self.assertEqual(evidence.locations(b"panicked at wan/managed.rs:12:1:"), " at managed.rs:12")
         raw = b"\n".join([
             b"thread 'secret' panicked at /home/name/tests/contracts/libtorrent_peer/wan/profile.rs:53:9:",
             b"panicked at passkey.rs:2:10:", b"panicked at tracker.rs:0:1:",

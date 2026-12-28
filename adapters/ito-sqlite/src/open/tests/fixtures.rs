@@ -207,3 +207,12 @@ pub(super) fn v12_uncertain_create(path: &Path) -> Result<Connection> {
     tx.commit()?;
     Ok(db)
 }
+
+pub(super) fn v13_released_create(path: &Path) -> Result<Connection> {
+    let db = v12_uncertain_create(path)?;
+    let tx = db.unchecked_transaction()?;
+    tx.execute_batch(include_str!("../../../migrations/033_create_exits.sql"))?;
+    tx.execute_batch(include_str!("fixtures/v13_released_create.sql"))?;
+    tx.commit()?;
+    Ok(db)
+}

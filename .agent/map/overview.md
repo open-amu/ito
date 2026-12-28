@@ -1,7 +1,7 @@
 # Code map: overview
 
-Ito is an embeddable Rust download engine. The host owns the process, the store, the
-drivers and the timers. The engine decides, records and hands out narrow capabilities.
+Ito is an embeddable Rust download engine. The host owns the process. It may delegate the store,
+drivers and timers to a [managed profile](profile.md). The engine decides, records and hands out narrow capabilities.
 The only real driver today is libtorrent v2.0.16 behind a C ABI. There is no daemon,
 UI or remote API in this repository.
 
@@ -13,6 +13,7 @@ UI or remote API in this repository.
 | `crates/ito-ports` | port traits, `CommitPlan`, shared values | `no_std` |
 | `crates/ito-engine` | planning and reconciliation | `no_std` |
 | `crates/ito-runtime` | use case entries, scheduler | calls store and drivers through ports |
+| [crates/ito-profile](../../crates/ito-profile/src/lib.rs) | managed profile assembly | composes runtime and adapters, enables libtorrent with `native` |
 | `adapters/ito-sqlite` | the store | one database per profile |
 | `adapters/ito-fs`, `adapters/ito-volume-sys` | managed files, volume identity | Linux, macOS and Windows x64 on NTFS |
 | `adapters/ito-winfs-sys` | Windows handle operations, ACLs, locks, streams and flushing | file and SQLite adapters only |
@@ -23,6 +24,9 @@ UI or remote API in this repository.
 
 Allowed edges are in [architecture.json](../../tools/architecture/architecture.json). It
 also lists crates that do not exist yet (`itod`, `ito-ffi`, `ito-aria2` and others).
+The daemon and FFI reach the implementation through `ito-profile`.
+[Cargo fixtures](../../tools/architecture/test_cargo.py) reject the reverse dependency
+from `ito-runtime` even when declared only for tests.
 
 ## Runtime entries
 

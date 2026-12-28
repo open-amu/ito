@@ -21,7 +21,10 @@ pub(super) struct Driver {
     session: Session,
     lifetime: BindingId,
     writer: RefCell<Option<WriteHandle>>,
+    pub(super) failed_site: Cell<Option<ito_ports::network::TrackerSlot>>,
+    pub(super) private_tracker: Cell<Option<ito_ports::network::TrackerSlot>>,
     pub(super) peers: Cell<usize>,
+    pub(super) connected: Cell<bool>,
     pub(super) tracker_port: Cell<Option<std::num::NonZeroU16>>,
     pub(super) drift: Cell<bool>,
     pub(super) inhibited: Cell<bool>,
@@ -42,7 +45,10 @@ impl Driver {
             session,
             lifetime,
             writer: RefCell::default(),
+            failed_site: Cell::default(),
+            private_tracker: Cell::default(),
             peers: Cell::default(),
+            connected: Cell::default(),
             tracker_port: Cell::default(),
             drift: Cell::default(),
             inhibited: Cell::default(),
@@ -102,6 +108,10 @@ impl CreateDriver for Driver {
     }
 }
 impl ManagedDriver<WriteHandle> for Driver {
+    fn content_id(&self) -> Option<ito_ports::sources::ContentId> {
+        None
+    }
+
     fn create_files(
         &self,
         attempt: CreateAttempt,

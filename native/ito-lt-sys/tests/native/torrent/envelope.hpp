@@ -5,8 +5,80 @@
 #include "../length.hpp"
 #include "fixture.hpp"
 #include "../../../cpp/torrent/policy.hpp"
+#include <algorithm>
+#include <array>
+#include <cstddef>
 
 namespace contract::torrent {
+
+static_assert(sizeof(ito_lt_metainfo) == 64 && offsetof(ito_lt_metainfo, v1) == 8
+              && offsetof(ito_lt_metainfo, v2) == 28
+              && offsetof(ito_lt_metainfo, has_required_piece_layers) == 60);
+
+inline void metainfo_requires_bounded_disjoint_storage()
+{
+    auto const raw = metadata();
+    auto const* data = reinterpret_cast<uint8_t const*>(raw.data());
+    auto const length = contract::abi_length(raw.size());
+    ito_lt_metainfo result{};
+    result.piece_length = 42;
+    ito_lt_file file{9, 2, 3};
+    for (auto capacity : {0u, ITO_LT_MAX_FILES + 1u, UINT32_MAX})
+        verify(ito_lt_torrent_inspect_metainfo(data, length, &result, &file, capacity) == ITO_LT_INVALID,
+               "invalid metainfo capacity accepted");
+    for (auto size : {0u, length - 1u, ITO_LT_MAX_META + 1u})
+        verify(ito_lt_torrent_inspect_metainfo(data, size, &result, &file, 1) == ITO_LT_INVALID,
+               "invalid metainfo length accepted");
+    alignas(std::max_align_t) std::array<uint8_t, 128> input{};
+    verify(length <= input.size(), "metainfo fixture too long");
+    std::copy(raw.begin(), raw.end(), input.begin());
+    auto const original = input;
+    auto* header = reinterpret_cast<ito_lt_metainfo*>(input.data());
+    auto* slot = reinterpret_cast<ito_lt_file*>(input.data());
+    verify(ito_lt_torrent_inspect_metainfo(input.data(), length, header, &file, 1) == ITO_LT_INVALID
+           && ito_lt_torrent_inspect_metainfo(input.data(), length, &result, slot, 1) == ITO_LT_INVALID
+           && input == original, "metainfo overwritten by its own output");
+    verify(ito_lt_torrent_inspect_metainfo(nullptr, length, &result, &file, 1) == ITO_LT_INVALID
+           && ito_lt_torrent_inspect_metainfo(data, length, nullptr, &file, 1) == ITO_LT_INVALID
+           && ito_lt_torrent_inspect_metainfo(data, length, &result, nullptr, 1) == ITO_LT_INVALID
+           && ito_lt_torrent_inspect_metainfo(data, length, reinterpret_cast<ito_lt_metainfo*>(&file),
+                                               &file, 1) == ITO_LT_INVALID
+           && result.piece_length == 42 && file.bytes == 9 && file.padding == 2 && file.enabled == 3,
+           "invalid metainfo outputs changed");
+    verify(ito_lt_torrent_inspect_metainfo(data, length, &result, &file, 1) == ITO_LT_OK
+           && result.piece_length == ITO_LT_BLOCK && result.file_count == 1
+           && result.has_required_piece_layers == 1 && file.bytes == 3 && !file.padding && !file.enabled,
+           "missing offline layout");
+}
+
+inline void metainfo_requires_a_payload_but_identity_does_not_require_piece_layers(uint64_t session)
+{
+    ito_lt_metainfo result{};
+    ito_lt_file files[2]{};
+    auto const read = [&](std::string const& raw, uint32_t capacity) {
+        return ito_lt_torrent_inspect_metainfo(reinterpret_cast<uint8_t const*>(raw.data()),
+                                               contract::abi_length(raw.size()), &result, files, capacity);
+    };
+    auto const torrent = [](std::string const& entries) {
+        return "d4:infod5:filesl" + entries
+            + "e4:name1:x12:piece lengthi16384e6:pieces20:12345678901234567890ee";
+    };
+    std::string const payload = "d6:lengthi3e4:pathl1:aee";
+    std::string const padding = "d4:attr1:p6:lengthi3e4:pathl1:bee";
+    for (auto const& raw : {torrent(padding), torrent(payload + "d4:attr1:p6:lengthi0e4:pathl1:bee")})
+        verify(read(raw, 2) == ITO_LT_INVALID && load(session, raw) == ITO_LT_INVALID,
+               "invalid padding accepted before or after registration");
+    auto const valid = torrent(payload + padding);
+    verify(read(valid, 1) == ITO_LT_INVALID && !result.file_count && !files[0].bytes
+           && read(valid, 2) == ITO_LT_OK && result.file_count == 2
+           && !files[0].padding && files[1].padding, "layout copied only in part");
+
+    auto const incomplete = std::string("d4:infod9:file treed1:yd0:d6:lengthi32768e11:pieces root32:")
+        + std::string(32, 'r') + "eee12:meta versioni2e4:name1:x12:piece lengthi16384eee";
+    verify(read(incomplete, 2) == ITO_LT_OK && result.file_count == 1 && files[0].bytes == 32768
+           && result.has_required_piece_layers == 0 && load(session, incomplete) == ITO_LT_INVALID,
+           "v2 metainfo identity and offline admission confused");
+}
 
 inline void only_clean_envelopes_are_admitted(uint64_t session)
 {

@@ -11,13 +11,20 @@ bool aligned(Output* pointer) noexcept
     return pointer && reinterpret_cast<uintptr_t>(pointer) % alignof(Output) == 0;
 }
 
+template <class First, class Second>
+bool disjoint(First* first, uint32_t first_count, Second* second, uint32_t second_count) noexcept
+{
+    if (!aligned(first) || !aligned(second)) return false;
+    auto const left = reinterpret_cast<uintptr_t>(first);
+    auto const right = reinterpret_cast<uintptr_t>(second);
+    return left < right ? right - left >= sizeof(First) * first_count
+                        : left - right >= sizeof(Second) * second_count;
+}
+
 template <class Header, class Item>
 bool disjoint(Header* header, Item* items, uint32_t count) noexcept
 {
-    if (!aligned(header) || !aligned(items)) return false;
-    auto const left = reinterpret_cast<uintptr_t>(header);
-    auto const right = reinterpret_cast<uintptr_t>(items);
-    return left < right ? right - left >= sizeof(Header) : left - right >= sizeof(Item) * count;
+    return disjoint(header, 1, items, count);
 }
 
 template <class Item>

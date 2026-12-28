@@ -2,9 +2,13 @@
 //! host pump or playback turn. A drain never observes the session, so its
 //! first failure waits for the next observation or collection.
 
+mod policy;
+mod request;
+
 use super::{DriverError, Live, ManagedWrite, Result};
 use crate::backend::signal::DiskSignal;
-use ito_lt_sys::DiskRequest;
+use ito_ports::store::StoreFailure;
+pub(super) use policy::TicketPolicy;
 use std::{sync::Arc, time::Instant};
 
 // Tickets per turn before queued controls get a chance to run.
@@ -12,10 +16,19 @@ const PAGE: usize = 64;
 
 // Upload failures are delivered through the native recheck path. Ordinary
 // writes can wait for verification before prompting another observation.
-enum Effect {
+pub(super) enum Effect {
     Upload,
+    Read,
     Write,
-    Observe,
+    Clear,
+    Flush,
+}
+
+pub(super) enum Deferred {
+    Once(DriverError),
+    PayloadDenied(Effect),
+    Unavailable,
+    OutputFull,
 }
 
 impl<W: ManagedWrite> Live<W> {
@@ -28,7 +41,7 @@ impl<W: ManagedWrite> Live<W> {
             Err(error) => {
                 // Keep the first failure. A later turn reports it once.
                 if self.deferred.is_none() {
-                    self.deferred = Some(error);
+                    self.deferred = Some(Deferred::Once(error));
                     self.progress.notify();
                 }
                 false
@@ -36,10 +49,8 @@ impl<W: ManagedWrite> Live<W> {
         }
     }
 
-    /// Service published disk tickets between owner jobs without observing
-    /// the session, exactly as the ticket loop of a host pump would. The
-    /// first failure stops draining until the next host turn reports it. True if
-    /// the page filled, so more tickets may be waiting.
+    /// Drain one page without observing the session. Preserve the first
+    /// failure for the host. A full page can leave more tickets waiting.
     pub(in crate::backend) fn drain(&mut self) -> bool {
         if self.deferred.is_some() {
             return false;
@@ -49,9 +60,9 @@ impl<W: ManagedWrite> Live<W> {
         while batch < PAGE {
             match self.service_ticket() {
                 Ok(true) => batch += 1,
-                Ok(false) => break,
+                Ok(false) | Err(DriverError::Pending) => break,
                 Err(error) => {
-                    self.deferred = Some(error);
+                    self.deferred.get_or_insert(Deferred::Once(error));
                     break;
                 }
             }
@@ -65,8 +76,55 @@ impl<W: ManagedWrite> Live<W> {
         batch == PAGE
     }
 
+    // A refused non-upload ticket fails the native disk worker. Preserve
+    // the cause across observations, including playback and pause turns.
+    // A later generic native error gives no evidence about the old pins.
+    pub(in crate::backend) fn lost_access(&self) -> bool {
+        matches!(
+            self.deferred,
+            Some(Deferred::PayloadDenied(_) | Deferred::Unavailable | Deferred::OutputFull)
+        )
+    }
+
+    pub(in crate::backend) fn interrupted(&self) -> bool {
+        matches!(
+            self.deferred,
+            Some(Deferred::Unavailable | Deferred::OutputFull)
+        )
+    }
+
+    // A checkpoint or file audit can discover a delayed write failure
+    // outside a native request. Quiesce this writer just as for a failed
+    // ticket. Only a fresh writer may reuse the bytes after verification.
+    pub(super) fn flush_transfer(&mut self) -> std::result::Result<(), StoreFailure> {
+        self.disk.flush().inspect_err(|cause| {
+            if *cause == StoreFailure::OutputFull {
+                self.deferred = Some(Deferred::OutputFull);
+                self.progress.notify();
+            }
+        })
+    }
+
+    pub(super) fn interrupted_data_ticket(&self) -> bool {
+        matches!(
+            self.deferred,
+            Some(Deferred::PayloadDenied(Effect::Read | Effect::Write) | Deferred::OutputFull)
+        )
+    }
+
     pub(super) fn report_deferred(&mut self) -> Result<()> {
-        self.deferred.take().map_or(Ok(()), Err)
+        match self.deferred {
+            Some(Deferred::Unavailable) => Err(DriverError::Storage(StoreFailure::Unavailable)),
+            Some(Deferred::OutputFull) => Err(DriverError::Storage(StoreFailure::OutputFull)),
+            Some(Deferred::PayloadDenied(_)) => {
+                Err(DriverError::Storage(StoreFailure::Unauthorized))
+            }
+            Some(Deferred::Once(error)) => {
+                self.deferred = None;
+                Err(error)
+            }
+            None => Ok(()),
+        }
     }
 
     // Charge both kinds of host turn for the tickets and the observation
@@ -85,51 +143,5 @@ impl<W: ManagedWrite> Live<W> {
             turns.observe(started, Instant::now(), batch);
         }
         Ok((result, batch > 0))
-    }
-
-    // Service one ticket. False means none was waiting.
-    fn service_ticket(&mut self) -> Result<bool> {
-        let width = self.layout.piece_length();
-        let total = self.layout.total_bytes();
-        let disk = &mut self.disk;
-        let mut effect = Effect::Observe;
-        let operation = self
-            .native
-            .service(|request| match request {
-                DiskRequest::UploadRead { offset, bytes } => {
-                    effect = Effect::Upload;
-                    disk.read(offset, bytes)
-                }
-                DiskRequest::Read { offset, bytes } => disk.read(offset, bytes),
-                DiskRequest::Write { offset, bytes } => {
-                    effect = Effect::Write;
-                    disk.write(offset, bytes)
-                }
-                DiskRequest::Clear { offset, length } => {
-                    if !offset.is_multiple_of(width)
-                        || total.checked_sub(offset).map(|n| n.min(width)) != Some(length.into())
-                    {
-                        return Err(ito_ports::store::StoreFailure::OutOfRange);
-                    }
-                    disk.clear(offset / width)
-                }
-                DiskRequest::Flush => disk.flush(),
-            })
-            .inspect_err(|_| self.progress.notify())?;
-        let Some(result) = operation else {
-            return Ok(false);
-        };
-        match effect {
-            // The worker revokes the grant and flags a failed upload.
-            // Do not turn a racing pause into an unknown outcome.
-            Effect::Upload => self.progress.notify(),
-            Effect::Write | Effect::Observe => {
-                if matches!(effect, Effect::Observe) || result.is_err() {
-                    self.progress.notify();
-                }
-                result.map_err(DriverError::Storage)?;
-            }
-        }
-        Ok(true)
     }
 }

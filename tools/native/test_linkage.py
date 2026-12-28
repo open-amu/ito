@@ -109,7 +109,7 @@ class LinkageTests(unittest.TestCase):
             with self.assertRaises(ValueError):
                 check_linkage(platform, libraries, symbols, managed=True)
             exports = [f"0000000001234567 T {prefix}ito_lt_torrent_{name}\n" for name in (
-                "open", "load", "close", "inspect", "select", "pause", "piece", "have",
+                "open", "load", "inspect_metainfo", "close", "inspect", "select", "pause", "piece", "have",
                 "poll", "complete", "post_stats", "paused", "reset", "recheck",
                 "request_read", "poll_read", "cancel_read", "collect", "configure_transport",
                 "inspect_transport", "open_trackers", "tracker_route", "inspect_route",
@@ -137,6 +137,18 @@ class LinkageTests(unittest.TestCase):
                     check_linkage(platform, chain, peer, managed_peer=True)
                 with self.assertRaisesRegex(ValueError, "unexpected native dependencies"):
                     check_linkage(platform, chain, symbols)
+                with self.assertRaisesRegex(ValueError, "unexpected native dependencies"):
+                    check_linkage(platform, chain, peer, benchmark=True)
+                check_linkage(platform, chain, peer, profile_benchmark=True)
+                for invalid in (peer + "                 U _SecItemCopyMatching\n",
+                                peer + "                 U _SecKeychainOpen\n",
+                                peer.replace("torrent_capture", ""),
+                                peer.replace("torrent_inspect_metainfo", ""),
+                                peer.replace("torrent_open_swarm", "")):
+                    with self.assertRaises(ValueError):
+                        check_linkage(platform, chain, invalid, profile_benchmark=True)
+                with self.assertRaises(ValueError):
+                    check_linkage(platform, macos("/tmp/Security"), peer, profile_benchmark=True)
             check_linkage(platform, libraries, peer, benchmark=True)
             with self.assertRaises(ValueError):
                 check_linkage(platform, libraries, image, benchmark=True)
@@ -150,7 +162,7 @@ class LinkageTests(unittest.TestCase):
         for platform, libraries, symbols, prefix in (
             ("darwin", macos(), MAC_SYMBOLS, "_"), ("linux", linux(), ELF_SYMBOLS, "")
         ):
-            methods = ("open", "load", "piece", "select", "pause", "paused", "inspect",
+            methods = ("open", "load", "inspect_metainfo", "piece", "select", "pause", "paused", "inspect",
                        "poll", "complete", "reset", "recheck", "close")
             exports = [f"0000000001234567 T {prefix}ito_lt_torrent_{method}\n" for method in methods]
             image = symbols + "".join(exports)

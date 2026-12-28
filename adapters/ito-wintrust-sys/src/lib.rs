@@ -8,6 +8,23 @@ use std::sync::Arc;
 
 include!(concat!(env!("OUT_DIR"), "/platform.rs"));
 
+/// The local memory store or chain engine could not be created. Keep the
+/// current site and retry after checking platform trust.
+#[derive(Debug)]
+pub struct TrustUnavailable;
+
+impl std::fmt::Display for TrustUnavailable {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        f.write_str("trust unavailable")
+    }
+}
+
+impl std::error::Error for TrustUnavailable {}
+
+fn trust_unavailable(_: rustls::Error) -> rustls::Error {
+    rustls::Error::Other(rustls::OtherError(Arc::new(TrustUnavailable)))
+}
+
 /// Use Windows system trust, peer certificates, stapled OCSP and local caches.
 /// Each verification owns a single synchronous chain engine until it returns.
 /// If setup fails, abandon the attempt. Never retry with the online verifier.

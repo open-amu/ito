@@ -17,7 +17,7 @@
 ### 有详细计划的
 
 - [x] [Windows 移植](windows-port.md)，支持 Windows 11 x64 的本地 NTFS。
-- [ ] [受管配置](managed-profile.md)：应用不用自己写循环，也是 Kotlin SDK 和后台程序的基础
+- [x] [受管配置](managed-profile.md)已能自行推动任务。接入 Kotlin SDK 前还要处理[断开后续传和任务状态](managed-profile.md#步骤)。
 - [ ] [各平台待验收项目](mobile-and-desktop-checks.md)
 - [ ] [磁盘支持](volume-support.md)：exFAT、FAT32 和网络共享
 - [ ] [导出和删除文件](export-and-delete.md)

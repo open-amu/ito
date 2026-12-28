@@ -44,13 +44,19 @@ pub(super) fn effects(
             "UPDATE tasks SET checkpoint_serial=?1 WHERE task_id=?2 AND coalesce(checkpoint_serial,0)+1=?1",
             [snapshot.serial().get(), next.execution().task.get()],
         )?),
+        Write::Retire(_) => crate::checkpoint::retire(db, previous, next),
         Write::Restart(attempt,serial) => {
             if previous.execution()!=next.execution(){
                 crate::checkpoint::handoff(db,previous,next,*serial)?;
             }
             dispatch(db,*attempt,next.revision())
         }
-        Write::Dispatch(attempt) => dispatch(db, *attempt, next.revision()),
+        Write::Dispatch(attempt) => {
+            if previous.inherited_selection() {
+                crate::checkpoint::inherit(db, next.execution().id, None)?;
+            }
+            dispatch(db, *attempt, next.revision())
+        }
         Write::Reconcile(attempt) => {
             let key = [execution, number(attempt.number.get())?];
             required(db.execute(
@@ -75,8 +81,12 @@ pub(super) fn effects(
             };
             evidence::record(db, next, outcome, sequence)?;
             finish(db, next)?;
-            if let Creation::Bound(_,binding_id)=next.creation() && next.execution().generation != ito_domain::Generation::FIRST {
-                crate::checkpoint::inherit(db,next.execution().id,binding_id)?;
+            if let Creation::Bound(_,binding_id)=next.creation() {
+                if previous.rechecking() && !previous.needs_full_recheck() {
+                    crate::checkpoint::inherit(db,next.execution().id,Some(binding_id))?;
+                } else if previous.latest_selection().is_some() {
+                    crate::selection::bind(db,next.execution().id,binding_id)?;
+                }
             }
             Ok(())
         }

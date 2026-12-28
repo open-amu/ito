@@ -33,11 +33,14 @@ impl NetworkLimits {
     /// The stored profile may request more across several sessions.
     pub const MAX_SESSION_RATE: u32 = include!("../../../../limits/bt_session_rate.inc");
 
-    pub(super) fn for_session(self) -> Self {
+    pub(super) fn for_session(self, budget_shares: core::num::NonZeroU8) -> Self {
+        // Zero means unlimited in some drivers. A tiny budget admits fewer
+        // grants once the aggregate is exhausted.
+        let share = |limit: u32| (limit / u32::from(budget_shares.get())).max(1);
         Self {
-            connections: self.connections.min(Self::MAX_SESSION_CONNECTIONS),
-            download: self.download.min(Self::MAX_SESSION_RATE),
-            upload: self.upload.min(Self::MAX_SESSION_RATE),
+            connections: share(self.connections).min(Self::MAX_SESSION_CONNECTIONS),
+            download: share(self.download).min(Self::MAX_SESSION_RATE),
+            upload: share(self.upload).min(Self::MAX_SESSION_RATE),
         }
     }
 

@@ -117,7 +117,10 @@ impl NetworkPolicy {
         let mut decision = EffectiveNetwork {
             network_version: self.network_version(),
             privacy: context.privacy,
-            limits: self.settings().limits().map(NetworkLimits::for_session),
+            limits: self
+                .settings()
+                .limits()
+                .map(|limits| limits.for_session(self.budget_shares())),
             denials: [Some(NotRequested); NetworkCapability::ALL.len()],
         };
         for feature in NetworkCapability::ALL {

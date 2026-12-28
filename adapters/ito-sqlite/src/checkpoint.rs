@@ -7,6 +7,7 @@ mod exit;
 mod origin;
 mod record;
 mod restart;
+mod retirement;
 mod scope;
 mod sharing;
 pub(crate) use sharing::validate_sharing;
@@ -25,7 +26,7 @@ use ito_ports::{
     store::History,
 };
 pub(crate) use origin::rebuild;
-pub(crate) use restart::{handoff, inherit};
+pub(crate) use restart::{check_payload_mapping, handoff, inherit, retire};
 use rusqlite::Connection;
 pub(crate) use validate::{validate, validate_sources, verify_v8};
 

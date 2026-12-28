@@ -25,7 +25,8 @@ where
     /// inspection only. After removal, schedule [Self::drive] for a new
     /// stop grant. If payload identity verification fails before a send,
     /// reload the projection. The store can reject the choice only while this
-    /// proposal is still eligible. On [WorkerError::PayloadPinUnavailable] back off
+    /// proposal is still eligible. An unavailable registered root leaves
+    /// the choice pending. On [WorkerError::PayloadPinUnavailable] back off
     /// for this selection only. On [WorkerError::SelectionReportTooLarge] correct
     /// the readback before retrying the inspection.
     pub fn drive_selection<F: PayloadRoot>(
@@ -65,14 +66,16 @@ where
         {
             return Err(StoreFailure::InvalidPlan.into());
         }
-        if base.root != root.identity()? {
-            return Err(StoreFailure::Unauthorized.into());
-        }
+        let expected = base.root;
+        crate::files::verify_root(root, expected)?;
         let lease = match PayloadLease::acquire(root, base, payloads) {
             Ok(lease) => lease,
             // Scope and root are already verified. Busy and transient I/O
             // failures leave the choice untouched for a later attempt.
             Err(StoreFailure::Unauthorized) => {
+                // The root can change between admission and the last
+                // pin audit. A refusal requires the original root.
+                crate::files::verify_root(root, expected)?;
                 self.store.reject_unpinned(self.history, proposal)?;
                 return Err(StoreFailure::Unauthorized.into());
             }

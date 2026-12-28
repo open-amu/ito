@@ -41,7 +41,9 @@ impl Task {
         // A replacement inherits intent, independently of its physical pause.
         // Only subsequent user commands contribute to the change counts.
         if self.control_version != ControlVersion::INITIAL
-            || (self.last_attempt().is_none() && at_dispatch != ControlVersion::INITIAL)
+            || (self.last_attempt().is_none()
+                && !self.needs_full_recheck()
+                && at_dispatch != ControlVersion::INITIAL)
             || at_dispatch.get() > self.revision.get()
         {
             return Err(invalid);

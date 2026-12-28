@@ -9,6 +9,7 @@ use ito_ports::{
     delivery::{CreateDriver, CreateEvidence, InventoryRetry},
     files::{ManagedDriver, Manifest},
     session::DriverSession,
+    sources::ContentId,
     store::History,
 };
 use std::cell::{Cell, RefCell};
@@ -17,7 +18,9 @@ pub(super) struct Picker<'a> {
     trial: &'a Trial,
     files: &'a Selection,
     format: DriverFormat,
+    content_id: Option<ContentId>,
     next_label: Cell<Option<DriverFormat>>,
+    available: [bool; 7],
     verified: Cell<[bool; 7]>,
     pending: Cell<Option<u32>>,
     deferred: Cell<Option<Result<Recheck, StoreFailure>>>,
@@ -43,7 +46,9 @@ impl<'a> Picker<'a> {
             trial,
             files,
             format: DriverFormat::new(format).expect("dialect"),
+            content_id: None,
             next_label: Cell::default(),
+            available: [true, true, false, true, true, true, true],
             verified: Cell::default(),
             pending: Cell::default(),
             deferred: Cell::default(),
@@ -52,6 +57,16 @@ impl<'a> Picker<'a> {
             grants: Cell::default(),
             lose_reply: Cell::default(),
         }
+    }
+
+    pub(super) fn registered(mut self, content_id: ContentId) -> Self {
+        self.content_id = Some(content_id);
+        self
+    }
+
+    pub(super) fn retain_only(&mut self, verified: [bool; 7]) {
+        self.available = verified;
+        self.verified.set(verified);
     }
 
     pub(super) fn defer_poll(&self, cause: Option<StoreFailure>) {
@@ -141,7 +156,7 @@ impl CheckpointDriver for Picker<'_> {
         };
         assert_eq!(previous, index);
         self.next.set(index + 1);
-        if index == 2 {
+        if !self.available[index as usize] {
             return Ok(Recheck::Missing);
         }
         let mut bits = self.verified.get();
@@ -162,6 +177,10 @@ impl CreateDriver for Picker<'_> {
 }
 
 impl ManagedDriver<WriteHandle> for Picker<'_> {
+    fn content_id(&self) -> Option<ContentId> {
+        self.content_id
+    }
+
     fn create_files(
         &self,
         attempt: CreateAttempt,

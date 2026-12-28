@@ -7,6 +7,7 @@
 #include "reads.hpp"
 #include "source.hpp"
 #include <libtorrent/torrent_status.hpp>
+#include <stdexcept>
 #include <utility>
 
 namespace ito::native::torrent {
@@ -76,6 +77,16 @@ public:
     void verified() { reconciled_ = loss_epoch_; }
     bool diagnostics_pending() const { return stats_ != 0; }
 
+    void verify_startup(lt::session& backend, Source const& source, ManagedDisk const& disk)
+    {
+        // Both transport modes have fenced the worker. Even with no
+        // listeners, interface enumeration can already have failed.
+        // Reject missing evidence while the slot is still unpublished.
+        Notices seen;
+        if (pop(backend, source, disk, seen) == Batch::failed || seen.loss)
+            throw std::runtime_error("unverified worker startup");
+    }
+
     uint32_t post(lt::session& backend)
     {
         if (stats_ == ITO_LT_MAX_REQUESTS) return ITO_LT_BUSY;
@@ -89,7 +100,7 @@ public:
         bool const settled = disk.idle();
         auto const batch = pop(backend, source, disk, carried_);
         if (batch != Batch::replies) return batch;
-        // A deadline may still be queued. Only a fence can prove loss
+        // A piece read may still be queued. Only a fence can prove loss
         // or advance cold reads that need a synchronous picker query.
         if ((settled && reads_.awaiting_reply()) || reads_.needs_advance()
             || health().needs_recheck()) return Batch::changed;

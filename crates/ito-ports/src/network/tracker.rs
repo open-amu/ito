@@ -1,4 +1,3 @@
-//! The client gets only the wire fields of a bounded public announce.
 //! Neither replies nor errors may carry a URL, passkey or a server message.
 
 use super::{NetworkAction, NetworkDriver, PeerFamilies};
@@ -7,9 +6,17 @@ use alloc::vec::Vec;
 use core::{net::SocketAddr, num::NonZeroU16};
 use ito_domain::SelectionKey;
 
-/// Maximum candidates requested or delivered per announce. The client
-/// must charge the entire wire reply to its own parsing and size limits.
+/// Candidate cap per announce. Enforce separate limits on the whole wire reply.
 pub const MAX_TRACKER_PEERS: usize = 128;
+
+/// One-based position in a single writer's authenticated batch.
+#[derive(Clone, Copy, Debug, Eq, PartialEq)]
+pub enum TrackerSlot {
+    /// First-occurrence order at acceptance.
+    Initial(NonZeroU16),
+    /// Later verified outer metainfo.
+    Metadata(NonZeroU16),
+}
 
 /// Each transport requires its own permission and source evidence.
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
@@ -27,7 +34,7 @@ pub enum TrackerProtocol {
 pub enum TrackerEvent {
     /// Beginning an authorized transfer.
     Started,
-    /// Periodic update.
+    /// Routine update or a request for fresh peers on a replacement route.
     Update,
     /// The whole torrent has completed.
     Completed,
@@ -37,12 +44,13 @@ pub enum TrackerEvent {
 
 /// Transient wire identity and counters, intentionally not printable.
 pub struct Announce {
+    /// Local failure handling only. Never disclose this on the wire.
+    pub privacy: ito_domain::SourcePrivacy,
     /// Verified transfer port. Send zero when absent. A proxy never publishes a port.
     pub port: Option<NonZeroU16>,
     /// Verified first hop for both tracker and peer traffic. None requires a direct transport.
     pub proxy: Option<super::ProxyEndpoint>,
-    /// Apply the shared budget to these candidate families only. This
-    /// is local admission metadata, never a tracker parameter or IP hint.
+    /// Local candidate budget only. Never send an address hint.
     pub families: PeerFamilies,
     /// Must match the decrypted tracker scheme.
     pub protocol: TrackerProtocol,
@@ -68,9 +76,9 @@ pub struct Announce {
 pub struct TrackerReply {
     /// Requested interval in seconds, subject to the scheduler's bounds.
     pub interval: u32,
-    /// At most num_want distinct public candidates across eligible families.
-    /// Preserve wire order among the selected records.
-    /// Never logged or persisted.
+    /// Station minimum in seconds, including on a replacement route. Zero when absent.
+    pub min_interval: u32,
+    /// At most num_want distinct public peers in wire order. Never log or persist.
     pub peers: Vec<SocketAddr>,
 }
 
@@ -85,13 +93,17 @@ pub enum TrackerError {
     Cancelled,
     /// The profile key must be unlocked before trying again.
     KeyUnavailable,
+    /// Repair platform trust and rebuild the client before retrying HTTPS.
+    TrustUnavailable,
+    /// All local client slots are occupied. Retry this site later.
+    Busy,
+    /// Retry this site after backoff. The route cannot establish a site failure.
+    RouteUnavailable,
     /// The tracker transport is unavailable.
     Unavailable,
-    /// The first TCP hop did not connect in time. Back off before retrying
-    /// on the same authorized route. No HTTP request was transmitted.
+    /// First TCP hop timed out before sending HTTP. Back off and retry.
     ConnectTimeout,
-    /// The overall budget expired outside TCP connection establishment.
-    /// Back off before the next authorized request.
+    /// Budget expired outside TCP connect. Back off before retrying.
     Timeout,
     /// A fixed input or response budget was exceeded.
     Limit,
@@ -123,8 +135,7 @@ pub struct TrackerIdentity {
     pub left: u64,
 }
 
-/// Candidate ingestion is separate from network configuration. Never pass
-/// tracker URLs or secrets to a driver, even on failure.
+/// Hand off candidates separately from settings. Never pass URLs or secrets to the driver.
 pub trait TrackerDriver: NetworkDriver {
     /// Require a matching, active, publicly identified torrent and selection.
     fn tracker_identity(
@@ -132,6 +143,22 @@ pub trait TrackerDriver: NetworkDriver {
         action: &NetworkAction,
         selection: SelectionKey,
     ) -> Result<TrackerIdentity, TrackerError>;
+
+    /// Pin a private writer to one slot until a definite failure. Refuse
+    /// other slots while healthy. A switch must withdraw all connections
+    /// and queued peers and return Cancelled for a fresh network grant.
+    /// Drivers without this guarantee cannot serve private announcements.
+    fn select_private_tracker(
+        &self,
+        _action: &NetworkAction,
+        _slot: TrackerSlot,
+    ) -> Result<(), TrackerError> {
+        Err(TrackerError::Forbidden)
+    }
+
+    /// Allow a subsequent switch only on the matching current route.
+    /// A missed notice keeps the current tracker for its next retry.
+    fn private_tracker_failed(&self, _action: &NetworkAction, _slot: TrackerSlot) {}
 
     /// Recheck the exact route, selection, protocol, addresses and resource
     /// limits at use. Withdrawal must also discard queued candidates.
@@ -155,6 +182,11 @@ pub enum TrackerSources<'a> {
 
 /// Trusted host transport. No plaintext endpoint crosses this port.
 pub trait TrackerClient {
+    /// Non-blocking withdrawal before I/O or peer handoff. Cannot authorize delivery.
+    fn is_cancelled(&self) -> bool {
+        false
+    }
+
     /// Authenticate the whole batch before using its one-based ordinal.
     /// Consult current before I/O and between bounded waits. Close sockets
     /// before returning and never follow redirects or fall back to direct I/O.

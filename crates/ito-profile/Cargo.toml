@@ -1,0 +1,31 @@
+[package]
+name = "ito-profile"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+publish.workspace = true
+
+[lints]
+workspace = true
+
+[features]
+default = []
+native = ["dep:ito-libtorrent"]
+
+[dependencies]
+ito-domain.workspace = true
+ito-ports.workspace = true
+ito-engine.workspace = true
+ito-runtime.workspace = true
+ito-credentials.workspace = true
+ito-tracker.workspace = true
+ito-sqlite.workspace = true
+ito-fs.workspace = true
+ito-libtorrent = { workspace = true, features = ["native"], optional = true }
+
+[dev-dependencies]
+tempfile.workspace = true
+
+[[example]]
+name = "managed_profile"
+required-features = ["native"]

@@ -32,23 +32,31 @@ pub(super) fn announce(
     let hop = request.proxy.map_or(address, |endpoint| endpoint.address());
     #[cfg(windows)]
     let _winsock = connect::Winsock::start()?;
-    let socket = connect::open(hop, deadline)?;
-    let actual = socket.peer_addr().map_err(failure)?;
+    let first_hop = |error| match request.proxy {
+        Some(_) => crate::route_error(request.privacy, error),
+        None => error,
+    };
+    let socket = connect::open(hop, deadline).map_err(first_hop)?;
+    let actual = socket
+        .peer_addr()
+        .map_err(|_| TrackerError::RouteUnavailable)?;
     let mut wire = Channel { socket, deadline };
     match request.proxy {
         None => verify_peer(address, actual)?,
-        Some(endpoint) => proxy::connect(&mut wire, actual, endpoint, address)?,
+        Some(endpoint) => proxy::connect(&mut wire, actual, endpoint, address, request.privacy)?,
     }
     deadline.remaining()?;
+    let site = |error| crate::site_error(request, error);
     let body = if let Some(config) = tls {
-        let mut conn = crate::tls::connect(config, origin.host, &mut wire)?;
+        let mut conn = crate::tls::connect(config, origin.host, &mut wire).map_err(site)?;
         deadline.remaining()?;
-        exchange(rustls::Stream::new(&mut conn, &mut wire), bytes.as_bytes())?
+        exchange(rustls::Stream::new(&mut conn, &mut wire), bytes.as_bytes())
     } else {
-        exchange(wire, bytes.as_bytes())?
-    };
+        exchange(wire, bytes.as_bytes())
+    }
+    .map_err(site)?;
     deadline.remaining()?;
-    bencode::parse(&body, request.num_want, request.families)
+    bencode::parse(&body, request.num_want, request.families).map_err(site)
 }
 
 // BufReader may satisfy many small header and body reads from a single
