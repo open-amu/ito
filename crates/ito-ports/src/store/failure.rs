@@ -47,6 +47,10 @@ pub enum StoreFailure {
     Closed,
     /// A transaction was rolled back for lack of storage space.
     Full,
+    /// A file write or sync ran out of space or quota. Bytes may have
+    /// changed. Stop transfer, free space, sync the original pins and
+    /// recheck the data on a fresh writer. Never replay the write.
+    OutputFull,
     /// Persisted invariants failed validation.
     Corrupt,
     /// Storage failed before committing the proposed change.
@@ -78,6 +82,7 @@ impl core::fmt::Display for StoreFailure {
             Self::Busy => "storage busy",
             Self::Closed => "storage closed",
             Self::Full => "storage full",
+            Self::OutputFull => "output full with uncertain data",
             Self::Corrupt => "inconsistent stored facts",
             Self::Unavailable => "storage unavailable",
             Self::OutcomeUnknown => "commit outcome unknown",

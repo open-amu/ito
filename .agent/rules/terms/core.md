@@ -46,5 +46,6 @@ See [naming.md](../naming.md) for the rules. "Not" lists what must not be confus
 | 释放 | `release` | A removed task gives up its claim and keeps a tombstone | |
 | 计划、写入、入口权限 | `CommitPlan`, `Write`, `WriteAuthority` | A change with preconditions, the write that commits with the projection, and the transaction entry allowed to commit it | |
 | 领域错误 | `DomainError` | Why a domain input, evidence or transition was refused. Kept as `PlanError::Domain` by the engine | |
+| 输出空间不足 | `StoreFailure::OutputFull` | A file write or sync ran out of space. Some bytes may have changed | `Full` reports a rolled back store transaction |
 | 其他活跃绑定 | `OtherBindings` | Confirmed, plainly waiting, or physical proof lost | Only "all confirmed" allows a new activation |
 | 回执、请求窗口 | `Receipt`, `WindowId` | The admission record, and the time limit for first admission | |

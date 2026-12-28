@@ -84,7 +84,7 @@ impl TaskBlocker {
             ProfileError::Missing => Self::MissingMetainfo,
             ProfileError::Storage(StoreFailure::Busy | StoreFailure::StalePlan)
             | ProfileError::Driver(ito_libtorrent::DriverError::Pending) => Self::Retry,
-            ProfileError::Storage(StoreFailure::Full) => Self::DiskFull,
+            ProfileError::Storage(StoreFailure::Full | StoreFailure::OutputFull) => Self::DiskFull,
             ProfileError::Storage(StoreFailure::Unauthorized | StoreFailure::Unavailable)
                 if desired == Desired::Removed =>
             {

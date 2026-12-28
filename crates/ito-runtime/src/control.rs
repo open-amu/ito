@@ -170,6 +170,7 @@ fn needs_inspection_retry(cause: StoreFailure) -> bool {
         | F::Busy
         | F::Closed
         | F::Full
+        | F::OutputFull
         | F::Corrupt
         | F::Unavailable
         | F::OutcomeUnknown => true,
