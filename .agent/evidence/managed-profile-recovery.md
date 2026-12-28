@@ -1,7 +1,8 @@
 # Managed recovery, concurrent playback and private trackers
 
-2026-12-27. Baseline `71b86ec`, production code through `1c5dca0`. See also the
-[earlier managed profile runs](managed-profile.md).
+2026-12-27. The first runs below cover `71b86ec` through `1c5dca0`. See the
+[fourth review](#fourth-review) for `56419dc` through `1026ad5`, and the
+[earlier managed profile runs](managed-profile.md) for the initial work.
 
 ## Recovery on macOS arm64
 
@@ -103,3 +104,47 @@ multi-peer endgames or B04 latency.
   workspaces, with zero ignored. One Windows-only Python case was skipped. Ten serial
   repetitions of the four directory-loss cases, capacity, survivors and paused reselection
   passed all 70 checks in the debug binaries.
+
+## Fourth review
+
+- At `56419dc`, [emptying the task folder](../../tests/contracts/libtorrent/profile/deletion/folder.rs)
+  failed all six new cases. `250dcd6` allowed removal and unsealed retirement.
+  A [moved group with an aliased survivor](../../tests/contracts/libtorrent/checkpoint/shutdown.rs)
+  remained blocked. The macOS arm64 copy with exit proof disabled passed 38 cases.
+- [Temporary output root loss](../../crates/ito-profile/src/coordinator/tests/root.rs)
+  previously ended in Busy. At `aae1d24` the same writer closed cleanly, including
+  a retry after TimedOut. [Eight unfinished tasks](../../tests/contracts/libtorrent/profile/capacity/folders.rs)
+  used to strand the ninth at Capacity. At `b79a071` one writer yielded. Nine claims
+  remained. A separate copy without exit proof passed 9 unit and 17 contract tests.
+- On Linux arm64 an empty system trust store broke create, open and restore.
+  At `0e62ca6` all three worked with zero or 149 roots. The [private slot](../../tests/contracts/libtorrent/profile/keys/trust.rs)
+  reported TrackerTrust before DNS. [Local failures and isolated timeouts](../../tests/contracts/selection/discovery/private.rs)
+  kept the site pinned through `1026ad5`. See [Windows coverage](windows-proxy-tls.md#setup-failures-during-verification).
+
+### Seek diagnostics
+
+[One TCP seed](../../native/ito-lt-sys/tests/native/torrent/seek.hpp), 1 MiB/s, 256 KiB
+pieces and at least 2.5 MiB already queued. On macOS arm64 the initial case took
+13,552 ms. At `fbaff9e` the final fixture took 1,008, 999 and 1,004 ms. On Linux
+arm64 the same fixture exceeded two seconds with the old headers and took 1,003 ms
+with deadlines. The clock starts after warm-up and ends at possession, before readback.
+
+A macOS arm64 diagnostic alternated `56419dc` and `1026ad5` Reads with the same
+libtorrent 2.0.16 build, disabled disks, sequential selection and 256 KiB pieces.
+Each row used three pairs, AB, BA, AB. At six seconds all 12 peers were connected
+and the last piece had no outstanding request. Times are milliseconds to possession.
+
+| Loopback layout | Old samples | Deadline samples | Median before → after |
+|---|---|---|---|
+| 12 seeds at 400,000 B/s each | 13017, 12027, 15528 | 1510, 1507, 1514 | 13017 → 1510 |
+| 1 seed and 11 peers holding the latter half at 500,000 B/s each | 26544, 21042, 21039 | 4017, 2005, 2512 | 21042 → 2512 |
+
+These diagnostics cannot judge B04. On Linux arm64 at `b79a071` ten serial repetitions
+of all three managed resumption paths passed. [Block tracing](../../tests/contracts/libtorrent_peer/wan/peer/wire.rs)
+excluded the verified prefix and required a cancellation before each replacement.
+Without concurrent playback the seed still supplied exactly 196,608 bytes.
+
+At `1026ad5` the macOS workspace run passed 1,342 Rust tests. One Windows Python
+test was skipped. Native debug and release each passed 18 bridge and 447 Rust cases.
+Linux arm64 verified 24 unshaped cases and all 12 HTTPS scenarios. Its address
+sanitizer run passed 18 bridge and 479 Rust cases without a memory or leak report.

@@ -19,6 +19,7 @@
 
 - 文件管理支持 ext4、XFS 和 Btrfs，要求内核提供磁盘的唯一编号，内核较旧时会拒绝。
 - 没有解锁的 Secret Service 时，来源不能加密，任务也就不能保存跟踪器。服务器和精简容器通常没有这项服务。
+- 精简镜像即使没有系统根证书也能使用本地任务。HTTPS 公告需要可用的系统信任库，见[来源与凭据](../design/sources-and-credentials.md#向跟踪器发一次请求)。
 - 模拟广域网测试只能在 Linux 上运行，见[性能测试](../guides/performance-testing.md)。
 
 ## 开放一项能力之前
