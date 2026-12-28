@@ -3,9 +3,20 @@
 
 use super::super::{Creation, Desired, Phase, Task, Writers, selection::Head};
 use super::State;
-use crate::{DomainError, Download, Execution, Generation, ManifestId, Revision};
+use crate::{
+    Binding, ControlEffect, DomainError, Download, Execution, Generation, ManifestId, Revision,
+};
 
 impl Task {
+    /// This installed picker lacks the user's pause observation for a seal.
+    /// Retirement still needs its own pause fence and proof that no grant
+    /// is outstanding. An interrupted recheck has a separate pause rule.
+    pub fn awaiting_pause_at_retirement(&self, binding: Binding) -> bool {
+        !self.rechecking()
+            && matches!(self.selection(), Some(super::SelectionStatus::Confirmed(_)))
+            && self.binding_action(binding) == Some(ControlEffect::Pause)
+    }
+
     /// Propose a new owner without authorizing a create. The store must
     /// verify closure or independent exit and exclusive custody at commit.
     /// Reread after a conflict. Removed tasks must use release instead.

@@ -176,3 +176,100 @@ fn a_later_choice_cannot_borrow_closure_observed_before_it_was_requested() {
     assert_eq!(t.db.totals(), totals);
     assert_eq!(sessions.calls.borrow().len(), 2);
 }
+
+#[test]
+fn a_pause_not_yet_sent_retires_the_installed_picker_without_sealing() {
+    retire_paused(false, false);
+}
+
+#[test]
+fn a_resume_while_draining_an_unsent_pause_never_requires_another_seal() {
+    for sampled in [false, true] {
+        retire_paused(true, sampled);
+    }
+}
+
+fn retire_paused(resume: bool, sampled: bool) {
+    let t = installed();
+    let h = &t.host;
+    if sampled {
+        h.checkpoints(&Observer::new(&t))
+            .periodic(t.binding)
+            .expect("running sample");
+    }
+    pause(&t);
+    let before = t.snapshot();
+    assert_eq!(before.desired(), Desired::Paused);
+    assert_eq!(before.writers().binding_paused(t.binding), Some(false));
+    let totals = t.db.totals();
+    let sessions = Sessions::new(&t, None);
+    let clock = Clock::default();
+    let mut worker = Retirements::new(h.store.as_ref(), h.history, &sessions, &h.scheduler, &clock);
+    let task = before.execution().task;
+    let mut step = || worker.retire(task, successor(&t), &t.root);
+    sessions.held.set(true);
+    assert_eq!(step(), Err(StoreFailure::Busy.into()));
+    assert_eq!(t.snapshot(), before);
+    assert_eq!(t.db.totals(), totals);
+    if resume {
+        h.service
+            .submit(t.client.resume(4, task, before.control_version()))
+            .expect("late resume");
+    }
+    let latest = t.snapshot();
+    let totals = t.db.totals();
+    t.driver.retire();
+    let next = step().expect("retry only the drain");
+    check_handoff(&t, &latest, totals, next);
+    assert!(t.snapshot().needs_full_recheck());
+    assert_eq!(
+        t.snapshot().latest_selection(),
+        before.confirmed_selection()
+    );
+    assert_eq!(
+        sessions.calls.borrow().as_slice(),
+        &[
+            (t.binding, "pause"),
+            (t.binding, "flush"),
+            (t.binding, "close")
+        ]
+    );
+}
+
+#[test]
+fn resuming_during_a_busy_close_still_requires_the_original_writer_after_an_unsent_pause() {
+    let t = installed();
+    let h = &t.host;
+    pause(&t);
+    let before = t.snapshot();
+    let task = before.execution().task;
+    let sessions = Sessions::new(&t, None);
+    let clock = Clock::default();
+    let mut worker = Retirements::new(h.store.as_ref(), h.history, &sessions, &h.scheduler, &clock);
+    let mut step = || worker.retire(task, successor(&t), &t.root);
+    sessions.closing.set(true);
+    assert_eq!(step(), Err(StoreFailure::Busy.into()));
+    assert_eq!(t.snapshot(), before);
+    h.service
+        .submit(t.client.resume(4, task, before.control_version()))
+        .expect("resume before closure");
+    let current = t.snapshot();
+    let totals = t.db.totals();
+    sessions.mismatch.set(true);
+    assert_eq!(step(), Err(StoreFailure::UnmatchedBinding.into()));
+    assert_eq!(t.snapshot(), current);
+    assert_eq!(t.db.totals(), totals);
+    let next = step().expect("original writer stopped");
+    check_handoff(&t, &current, totals, next);
+    assert_eq!(t.snapshot().desired(), Desired::Run);
+    assert_eq!(
+        sessions.calls.borrow().as_slice(),
+        &[
+            (t.binding, "pause"),
+            (t.binding, "flush"),
+            (t.binding, "close"),
+            (t.binding, "close"),
+            (t.binding, "close"),
+        ]
+    );
+}

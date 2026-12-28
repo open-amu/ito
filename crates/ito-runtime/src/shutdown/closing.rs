@@ -8,7 +8,7 @@ pub(super) use stamp::Stamp;
 use crate::{WorkerError, routing::resolve};
 use ito_domain::{Binding, Creation, Desired, SelectionStatus, Task};
 use ito_ports::{
-    checkpoint::{Checkpoint, CheckpointStore, UnsealedWriter},
+    checkpoint::{Checkpoint, CheckpointStore, RetirementPause, UnsealedWriter},
     session::DriverResolver,
     shutdown::{ShutdownDriver, StoppedWriter},
     store::{Claim, History, StoreFailure},
@@ -18,6 +18,7 @@ enum Halt {
     Live,
     Paused,
     Flushed(Stamp),
+    DrainedPause(Stamp, RetirementPause),
     Unsealed(Stamp),
     Retired(Stamp, UnsealedWriter),
     Closed(Stamp, StoppedWriter),
@@ -93,6 +94,7 @@ impl Closing {
             return Err(match self.halt {
                 Halt::Live => StoreFailure::Busy,
                 Halt::Paused
+                | Halt::DrainedPause(..)
                 | Halt::Flushed(_)
                 | Halt::Unsealed(_)
                 | Halt::Retired(..)
@@ -101,6 +103,7 @@ impl Closing {
             .into());
         }
         if let Halt::Flushed(stamp)
+        | Halt::DrainedPause(stamp, _)
         | Halt::Unsealed(stamp)
         | Halt::Retired(stamp, _)
         | Halt::Closed(stamp, _) = self.halt
@@ -123,25 +126,6 @@ impl Closing {
             self.halt = Halt::Paused;
         }
         Ok(true)
-    }
-
-    // Only retirement transfers the claim to a fresh full scan. The
-    // physical pause and flush still fence the old writer before close.
-    pub(crate) fn flush_for_retirement(
-        &mut self,
-        task: &Task,
-        flush: impl FnOnce(Binding) -> Result<(), WorkerError>,
-    ) -> Result<(), WorkerError> {
-        if !matches!(task.selection(), Some(SelectionStatus::Pending(_)))
-            && (!task.rechecking() || task.checkpoint_serial().is_some())
-        {
-            return Err(StoreFailure::StalePlan.into());
-        }
-        if matches!(self.halt, Halt::Paused) {
-            flush(self.binding)?;
-            self.halt = Halt::Flushed(Stamp::from_task(task));
-        }
-        Ok(())
     }
 
     pub(crate) fn flush(

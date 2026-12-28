@@ -9,7 +9,49 @@ use crate::{
 use alloc::vec::Vec;
 use ito_domain::{Binding, Selection, Task};
 
-/// A joined writer whose file audit could not authorize a checkpoint.
+/// Keep the reason for discarding a flushed sample across retries. The
+/// user may resume while the driver is closing or the lease is draining.
+///
+/// ```
+/// use ito_ports::checkpoint::RetirementPause;
+/// fn pending(task: &ito_domain::Task, binding: ito_domain::Binding) -> Option<RetirementPause> {
+///     RetirementPause::new(task, binding)
+/// }
+/// ```
+/// ```compile_fail
+/// use ito_ports::checkpoint::RetirementPause;
+/// fn forge(binding: ito_domain::Binding) -> RetirementPause { RetirementPause(binding) }
+/// ```
+#[derive(Clone, Copy, Debug)]
+pub struct RetirementPause(Binding);
+
+impl RetirementPause {
+    /// Record the obligation at the physical flush. The caller serializes
+    /// the binding and checks for outstanding grants before and after it.
+    pub fn new(task: &Task, binding: Binding) -> Option<Self> {
+        task.awaiting_pause_at_retirement(binding)
+            .then_some(Self(binding))
+    }
+
+    /// Require actual closure of that same writer. Poll Busy on this
+    /// driver. A failed audit requires separate unsealed retirement.
+    pub fn close(
+        self,
+        driver: &(impl ShutdownDriver + ?Sized),
+        history: History,
+    ) -> Result<UnsealedWriter, StoreFailure> {
+        let binding = self.0;
+        if driver.session() != binding.attempt.execution.session
+            || driver.close_writer(history, binding)? != (StoppedWriter { history, binding })
+        {
+            return Err(StoreFailure::UnmatchedBinding);
+        }
+        Ok(UnsealedWriter { history, binding })
+    }
+}
+
+/// A joined writer without a usable final sample. A pause was unobserved
+/// at the flush or the driver independently confirmed a failed file audit.
 /// This can only transfer claims. It cannot supply a shutdown watermark.
 ///
 /// ```
@@ -59,7 +101,7 @@ impl UnsealedWriter {
 pub enum RetirementProof {
     /// The original writer stopped after flushing any confirmed selection.
     Stopped(StoppedWriter),
-    /// The final file audit failed. No checkpoint may be inferred.
+    /// The picker closed without a seal. No checkpoint may be inferred.
     Unsealed(UnsealedWriter),
     /// An independent survey covers the old writer or unanswered create.
     Exited(SessionExit),

@@ -88,7 +88,14 @@ impl<S: CheckpointStore, R: DriverResolver<Driver: CheckpointDriver> + ?Sized>
             }
             group.choice
         } else {
-            self.load_selection(permit, task, binding, true)?
+            // Shutdown fenced this picker independently. An unsent pause
+            // authorizes no observation, so discard the flushed sample.
+            self.load_selection(
+                permit,
+                task,
+                binding,
+                !task.awaiting_pause_at_retirement(binding),
+            )?
         };
         let session = task.execution().session;
         let _turn = permit.driver_turn(session.instance)?;

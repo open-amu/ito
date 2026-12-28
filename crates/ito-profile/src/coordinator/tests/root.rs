@@ -135,3 +135,63 @@ fn a_returning_folder_allows_a_parked_writer_to_recheck_without_a_new_command() 
         Ok(ShutdownState::Clean)
     );
 }
+
+#[test]
+fn closing_immediately_after_the_root_returns_preserves_a_pause_accepted_while_away() {
+    close_with_unsent_pause(false);
+}
+
+#[test]
+fn closing_before_the_root_returns_preserves_a_pause_accepted_while_away() {
+    close_with_unsent_pause(true);
+}
+
+fn close_with_unsent_pause(close_early: bool) {
+    use crate::{ManagedProfile, PrincipalId, ProfileOptions};
+
+    let (_sessions, temp, mut host, app) = profile();
+    let row = add(&app, 2);
+    let task = row.task;
+    eventually(|| {
+        let running = app.task(task).expect("running");
+        running.checkpoint_serial().is_some() && !running.writers().all_paused()
+    });
+    let before = app.task(task).expect("original writer");
+    let root = temp.path().join("output");
+    let moved = temp.path().join("elsewhere");
+    fs::rename(&root, &moved).expect("move output root");
+    let key = app.request().expect("request");
+    let paused = app.pause(key, task, row.control_version).expect("pause");
+    eventually(|| app.blocker(task) == Ok(Some(TaskBlocker::Files)));
+    assert!(!app.task(task).expect("unsent").writers().all_paused());
+    if close_early {
+        assert_eq!(
+            host.close(Duration::from_millis(250)),
+            Ok(ShutdownState::TimedOut)
+        );
+        assert!(!root.exists());
+    }
+    fs::rename(&moved, &root).expect("return original root");
+    let timeout = Duration::from_secs(10);
+    assert_eq!(host.close(timeout), Ok(ShutdownState::Clean));
+    let mut host = ManagedProfile::open(ProfileOptions::new(temp.path().join("db/tasks.db"), root))
+        .expect("reopen in the same process");
+    let app = host
+        .client(PrincipalId::new(1).expect("principal"))
+        .expect("client");
+    let held = app.task(task).expect("successor");
+    assert_ne!(held.execution(), before.execution());
+    assert_eq!(held.desired(), Desired::Paused);
+    assert_eq!(held.control_version(), paused.control_version);
+    assert_eq!(held.latest_selection(), before.confirmed_selection());
+    assert!(held.needs_full_recheck());
+    assert_eq!(held.checkpoint_serial(), None);
+    assert_eq!(app.pause(key, task, row.control_version), Ok(paused));
+    app.resume(app.request().expect("resume"), task, held.control_version())
+        .expect("resume");
+    eventually(|| {
+        let running = app.task(task).expect("resumed");
+        running.checkpoint_serial().is_some() && !running.writers().all_paused()
+    });
+    assert_eq!(host.close(timeout), Ok(ShutdownState::Clean));
+}

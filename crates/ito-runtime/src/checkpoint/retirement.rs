@@ -45,8 +45,9 @@ impl<'a, S: RetirementStore, R: DriverResolver + ?Sized> Retirements<'a, S, R> {
     }
 
     /// Pause and flush the original writer. Seal a confirmed selection
-    /// outside recheck. Carry an unsent choice without granting it. Flush
-    /// the installed picker only and discard a partial scan. If the file audit fails,
+    /// outside recheck unless a pause still awaits observation. Carry an
+    /// unsent pause or choice without granting it. Flush only the installed
+    /// picker and discard a partial scan. If the file audit fails,
     /// require independent confirmation from this driver that it joined
     /// and relinquished the writer without a seal. In either case keep
     /// the claims on an unsent execution for a full recheck.
@@ -99,16 +100,18 @@ impl<'a, S: RetirementStore, R: DriverResolver + ?Sized> Retirements<'a, S, R> {
                 return Err(StoreFailure::Busy.into());
             }
         }
-        let flush =
-            if task.rechecking() || matches!(task.selection(), Some(SelectionStatus::Pending(_))) {
-                closing.flush_for_retirement(&task, |binding| {
-                    worker.flush_for_retirement(turn.permit(), &task, binding)
-                })
-            } else {
-                closing.flush(worker.store, history, true, |binding| {
-                    worker.final_capture_in(turn.permit(), binding)
-                })
-            };
+        let flush = if task.rechecking()
+            || task.awaiting_pause_at_retirement(binding)
+            || matches!(task.selection(), Some(SelectionStatus::Pending(_)))
+        {
+            closing.flush_for_retirement(&task, |binding| {
+                worker.flush_for_retirement(turn.permit(), &task, binding)
+            })
+        } else {
+            closing.flush(worker.store, history, true, |binding| {
+                worker.final_capture_in(turn.permit(), binding)
+            })
+        };
         let proof = {
             let _call = turn.permit().driver_turn(execution.session.instance)?;
             closing.retire(worker.drivers, history, &task, flush)?
