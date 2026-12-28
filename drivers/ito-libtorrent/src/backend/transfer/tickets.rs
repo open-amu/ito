@@ -151,8 +151,8 @@ impl<W: ManagedWrite> Live<W> {
                 if matches!(effect, Effect::Observe) || result.is_err() {
                     self.progress.notify();
                 }
-                // A lost container can still sync the original pins. A
-                // replaced base or failed sync gives no such assurance.
+                // A changed path can still leave the pins and lease
+                // intact. A lost lease or failed sync cannot.
                 // This never grants a seal, even if the names return.
                 if result == Err(StoreFailure::Unauthorized)
                     && self.disk.has_payloads()

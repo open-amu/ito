@@ -53,7 +53,9 @@ and group lease before testing the name. A replacement or dangling link still oc
 `ClosedGroup::MissingContainer` or `MissingMember` only after syncing the original
 pins and joining any writeback worker. [Displaced pins](../../adapters/ito-fs/src/pin/retirement.rs)
 must have no remaining name or retain their private single-link identity. Check every
-other base and selected member. A failed sync, alias or lost lease blocks this result.
+other base and selected member. A changed identity or extra link rules out both missing
+results. [ChangedPaths](../decisions/retire-changed-paths.md) requires a separate check
+of the root and lease after a denied path audit. A sync, join or lease failure rules out all three.
 
 ## Tests
 

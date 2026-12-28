@@ -2,6 +2,9 @@
 //! still has to wait for that writer and the independent directory drain.
 
 #[cfg(unix)]
+#[path = "deletion/changed.rs"]
+mod changed;
+#[cfg(unix)]
 #[path = "deletion/folder.rs"]
 mod folder;
 

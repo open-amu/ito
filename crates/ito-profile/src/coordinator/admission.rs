@@ -69,15 +69,24 @@ pub(super) fn assign(
             if task.selection().is_none() {
                 return Ok(Some(TaskBlocker::Selection));
             }
-            if reason == Some(TaskBlocker::Files) && task.inherited_selection() {
+            if completion.is_some_and(|sample| sample.wanted_complete())
+                && !shared.reports.reader_pending(task, Instant::now())
+            {
+                if reason.is_some() {
+                    shared.reports.set(task, None, completion);
+                }
+                return Ok(None);
+            }
+            // Reopening clears the file blocker. Probe again before reserving a worker.
+            if task.inherited_selection() {
                 // A parked file group cannot displace another session.
                 if slots.full() {
-                    return Ok(None);
+                    let parked = reason == Some(TaskBlocker::Files);
+                    return Ok((!parked).then_some(TaskBlocker::Capacity));
                 }
                 let root = shared.root()?;
                 let base = shared.store.manifest(history, task_id)?;
-                // Drop the probe here. Dispatch takes a fresh lease and
-                // still needs an independent grant for the new execution.
+                // Dispatch still needs its own fresh lease and grant.
                 if let Err(cause) = WriteLease::acquire(&*root, base) {
                     let error = ProfileError::from(cause);
                     if Shared::terminal(&error) {
@@ -86,14 +95,6 @@ pub(super) fn assign(
                     slots.defer(shared, task, TaskBlocker::Files);
                     return Ok(None);
                 }
-            }
-            if completion.is_some_and(|sample| sample.wanted_complete())
-                && !shared.reports.reader_pending(task, Instant::now())
-            {
-                if reason.is_some() {
-                    shared.reports.set(task, None, completion);
-                }
-                return Ok(None);
             }
         }
         Creation::Bound(..)

@@ -131,8 +131,17 @@ fn one_missing_member_cannot_hide_a_replacement_an_alias_or_a_lost_lease() {
                     .expect("lose lease")
             }
         }
-        assert!(writer.sync_pins().is_err());
-        assert!(writer.close_for_retirement().is_err());
+        if matches!(change, Change::LoseLease) {
+            assert!(writer.sync_pins().is_err());
+            assert!(writer.close_for_retirement().is_err());
+        } else {
+            writer.sync_pins().expect("original descriptors");
+            assert!(writer.flush().is_err());
+            assert!(writer.write_boundary_at(0, 0, b"x").is_err());
+            assert_eq!(root.drain(&group).err(), Some(StoreFailure::Busy));
+            assert_eq!(writer.close_for_retirement(), Ok(ClosedGroup::ChangedPaths));
+            assert!(root.write_handle(&group).is_err());
+        }
         if matches!(change, Change::Replace) {
             assert_eq!(fs::read(control).expect("untouched replacement"), b"other");
         }
@@ -176,8 +185,17 @@ fn a_replacement_link_alias_or_missing_lease_cannot_use_the_lost_folder_exceptio
             Change::LoseLease => fs::remove_file(path.join(format!(".ito-lease-{}", group.name())))
                 .expect("lose lease"),
         }
-        assert!(writer.sync_pins().is_err());
-        assert!(writer.close_for_retirement().is_err());
+        if matches!(change, Change::LoseLease) {
+            assert!(writer.sync_pins().is_err());
+            assert!(writer.close_for_retirement().is_err());
+        } else {
+            writer.sync_pins().expect("original descriptors");
+            assert!(writer.flush().is_err());
+            assert!(writer.write_boundary_at(0, 0, b"x").is_err());
+            assert_eq!(root.drain(&group).err(), Some(StoreFailure::Busy));
+            assert_eq!(writer.close_for_retirement(), Ok(ClosedGroup::ChangedPaths));
+            assert!(root.write_handle(&group).is_err());
+        }
         if matches!(change, Change::LoseLease) {
             assert!(root.drain(&group).is_err());
         } else {
@@ -186,4 +204,27 @@ fn a_replacement_link_alias_or_missing_lease_cannot_use_the_lost_folder_exceptio
                 .close();
         }
     }
+}
+
+#[test]
+fn a_replaced_root_cannot_certify_a_changed_group_or_release_its_lease() {
+    let (temp, root) = managed_root(ProfileId::new(7).expect("profile"));
+    let group = root.prepare(&[edge()]).expect("group");
+    let mut writer = root.write_handle(&group).expect("writer");
+    let sibling = tempfile::tempdir().expect("same volume");
+    let original = sibling.path().join("original");
+    fs::rename(temp.path(), &original).expect("move root");
+    ito_contracts::create_private_directory(temp.path()).expect("replacement");
+    assert!(writer.sync_pins().is_err());
+    assert!(writer.close_for_retirement().is_err());
+    assert!(root.drain(&group).is_err());
+    assert!(
+        fs::read_dir(temp.path())
+            .expect("replacement")
+            .next()
+            .is_none()
+    );
+    fs::remove_dir(temp.path()).expect("empty replacement");
+    fs::rename(original, temp.path()).expect("return original");
+    root.drain(&group).expect("original group").close();
 }

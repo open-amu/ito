@@ -26,7 +26,7 @@ travels with the replacement. Serialize selection and removal with closure.
   records why the sample was discarded. A resume while closing or draining can change
   intent without converting that flush into a seal. Check the original binding,
   revision and grants before transferring custody.
-- A lost base file, payload or [missing folder](files.md#missing-task-folder) can fail the final audit.
+- Missing or [changed paths](files.md#missing-task-folder) can fail the final audit.
   For [unsealed retirement](../../crates/ito-runtime/src/shutdown/closing/retirement.rs),
   the original driver must confirm its own audit failure, join the native session,
   close every handle and verify gateway cleanup. This proof cannot certify a checkpoint

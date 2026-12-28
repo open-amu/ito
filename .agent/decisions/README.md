@@ -8,6 +8,7 @@ decided, why, and what would justify opening it again.
 | [exit-needs-independent-proof](exit-needs-independent-proof.md) | Only a qualified process-lifetime lock can replace the independent process survey for an in-process writer |
 | [full-recheck-after-restart](full-recheck-after-restart.md) | Every restart hashes all candidate pieces again |
 | [metainfo-with-claim](metainfo-with-claim.md) | Admit routing-free metainfo with the files and bind future writers to the recorded content |
+| [retire-changed-paths](retire-changed-paths.md) | Changed names can deny a seal without keeping a joined writer alive |
 | [no-direct-reads](no-direct-reads.md) | Playback data comes from libtorrent's read alert only |
 | [reads-through-own-handles](reads-through-own-handles.md) | All driver I/O goes through file handles that Ito verified |
 | [playback-decision-reuse](playback-decision-reuse.md) | One successful authorization is reused while the store is unchanged |

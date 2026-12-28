@@ -100,6 +100,12 @@ impl Container {
         self.stamp.verify(&current)
     }
 
+    // A pause may sync the original descriptors despite changes inside
+    // the group. It must still belong to the registered root and lease.
+    pub(super) fn check_lease(&self) -> Result<()> {
+        self.guard.check().map(drop)
+    }
+
     // Only a missing child of the original root can bypass its path audit.
     // A replacement, including a dangling link, still occupies the name.
     pub(super) fn is_missing(&self) -> Result<bool> {

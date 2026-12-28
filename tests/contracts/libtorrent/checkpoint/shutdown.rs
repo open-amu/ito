@@ -214,16 +214,9 @@ fn an_empty_replacement_folder_cannot_attest_that_the_original_members_are_missi
     fs::rename(folder, &moved).expect("move original");
     fs::create_dir(folder).expect("empty replacement");
     assert_eq!(close(&t), Err(StoreFailure::Unauthorized));
-    assert_eq!(
-        ito_ports::checkpoint::UnsealedWriter::verify(&t.driver, t.host.history, t.binding)
-            .expect_err("folder identity changed"),
-        StoreFailure::Unauthorized
-    );
+    confirm_unsealed(&t);
     assert_eq!(t.snapshot(), task);
-    assert_eq!(
-        t.driver.close(),
-        Err(DriverError::Storage(StoreFailure::Unauthorized))
-    );
+    t.driver.close().expect("explicit retirement");
     assert!(moved.join("edge").is_file());
     assert!(fs::read_dir(folder).expect("replacement").next().is_none());
 }
@@ -241,16 +234,32 @@ fn failed_close(displace: impl FnOnce(&std::path::Path)) {
     assert_eq!(close(&t), Err(StoreFailure::Unauthorized));
     fs::remove_file(alias).expect("repair after retirement");
     assert_eq!(close(&t), Err(StoreFailure::Unauthorized));
+    confirm_unsealed(&t);
+    t.driver.close().expect("explicit retirement");
+}
+
+fn confirm_unsealed(t: &Trial) {
+    assert_foreign_rejected(t);
     let retired = wait(|| {
         match ito_ports::checkpoint::UnsealedWriter::verify(&t.driver, t.host.history, t.binding) {
             Err(StoreFailure::Busy) => None,
-            result => Some(result),
+            result => Some(result.expect("joined original handles")),
         }
     });
-    assert_eq!(
-        retired.expect_err("a late alias is not a lost group"),
-        StoreFailure::Unauthorized
-    );
+    assert_eq!(retired.binding(), t.binding);
+    assert_eq!(close(t), Err(StoreFailure::Unauthorized));
+}
+
+#[test]
+fn an_alias_prevents_an_ordinary_join_without_explicit_retirement() {
+    let t = Trial::new(pieces::metadata(), 64);
+    let choice = t.choose(&[file(2)]);
+    t.accept(2, choice.clone());
+    pause(&t);
+    capture(&t, &choice, true);
+    let (payload, _) = paths(&t);
+    fs::hard_link(payload, t.dir.path().join("alias")).expect("extra link");
+    assert_eq!(close(&t), Err(StoreFailure::Unauthorized));
     assert_eq!(
         t.driver.close(),
         Err(DriverError::Storage(StoreFailure::Unauthorized))

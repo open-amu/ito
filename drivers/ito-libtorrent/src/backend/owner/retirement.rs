@@ -1,4 +1,4 @@
-//! Missing files can only be acknowledged by explicit retirement.
+//! Missing or changed names can only be acknowledged by explicit retirement.
 //! Keep the completed result available without reopening any handles.
 
 use super::{DriverError, Lifetime, Result, Stage};
@@ -15,7 +15,11 @@ impl<W: ManagedWrite> Lifetime<W> {
         // Keep the completed retirement until the host explicitly gives
         // up the seal. Dropping the owner first still reports the loss.
         match group {
-            Ok(ClosedGroup::MissingContainer | ClosedGroup::MissingMember) => {}
+            Ok(
+                ClosedGroup::MissingContainer
+                | ClosedGroup::MissingMember
+                | ClosedGroup::ChangedPaths,
+            ) => {}
             Ok(ClosedGroup::Verified) | Err(_) => {
                 self.0 = Stage::Retired(CreateEvidence::Bound(binding), group.map(|_| ()));
             }

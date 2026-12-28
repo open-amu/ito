@@ -15,6 +15,8 @@ and scheduler to every runtime entry. No runtime entry depends on this crate.
 2. The [coordinator](../../crates/ito-profile/src/coordinator.rs) reads bounded pages.
    [Admission](../../crates/ito-profile/src/coordinator/admission.rs) sees the task and
    restore barrier together. A busy task read leaves the other tasks on that page eligible.
+   Probe the base of an inherited choice before reserving a free session, even after
+   reopening has cleared a previous file blocker. Dispatch still takes a fresh lease.
    [Slots](../../crates/ito-profile/src/coordinator/slots.rs) own session handles and
    keep panicked registrations out of circulation. [Reports](../../crates/ito-profile/src/status/reports.rs)
    expire with the control version except when a panic strands a session.
@@ -47,4 +49,5 @@ and scheduler to every runtime entry. No runtime entry depends on this crate.
 - [Shutdown during admission](../../tests/faults/profile/legacy/close.rs) checks proof refusal, a ninth binding and a ninth unanswered create.
 - [Read failures](../../crates/ito-profile/src/coordinator/slots/tests/reading.rs) exercise task isolation and shutdown certification.
 - [Capacity and leases](../../crates/ito-profile/src/coordinator/tests.rs),
-  [output root return](../../crates/ito-profile/src/coordinator/tests/root.rs)
+  [output root return](../../crates/ito-profile/src/coordinator/tests/root.rs),
+  [changed files and reopening](../../tests/contracts/libtorrent/profile/deletion/changed.rs)

@@ -34,13 +34,13 @@ impl Sealed {
     fn confirm(self) -> Result<()> {
         match self.group()? {
             ClosedGroup::Verified => Ok(()),
-            ClosedGroup::MissingContainer | ClosedGroup::MissingMember => {
-                Err(DriverError::Storage(StoreFailure::Unauthorized))
-            }
+            ClosedGroup::MissingContainer
+            | ClosedGroup::MissingMember
+            | ClosedGroup::ChangedPaths => Err(DriverError::Storage(StoreFailure::Unauthorized)),
         }
     }
 
-    // Only removal or an unsealed retirement may accept missing names.
+    // Only removal or an unsealed retirement may accept missing or changed names.
     // Native closure and descriptor sync remain mandatory.
     pub(in crate::backend) fn confirm_stop(self) -> Result<()> {
         self.gateway.confirm()

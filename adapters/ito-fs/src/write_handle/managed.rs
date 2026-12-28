@@ -1,14 +1,17 @@
 //! A disk driver receives only positional transfers on the original pins.
 //! Keep legacy appends and root attachment outside its capability.
 
-use ito_ports::files::{ClosedGroup, FileId, ManagedWrite};
+use ito_ports::{
+    files::{ClosedGroup, FileId, ManagedWrite},
+    store::StoreFailure,
+};
 
 use super::{PayloadHandle, Pin, Result, WriteHandle};
 
 impl WriteHandle {
-    // Native flush audits the base paths. Retirement also audits payload
-    // paths. If the folder is gone, always check every remaining descriptor.
-    fn inspect_synced(&self, payloads: Option<&PayloadHandle>) -> Result<ClosedGroup> {
+    // Classify loss only after checking the other pins. One missing
+    // name cannot conceal a replacement or alias elsewhere in the group.
+    fn inspect_synced(&self) -> Result<ClosedGroup> {
         if self.container.is_missing()? {
             self.files.iter().try_for_each(Pin::verify_displaced)?;
             if let Some(selected) = &self.payloads {
@@ -17,7 +20,10 @@ impl WriteHandle {
             return Ok(ClosedGroup::MissingContainer);
         }
         let base_missing = Pin::has_missing_members(&self.files, &self.container)?;
-        let payload_missing = payloads.map_or(Ok(false), PayloadHandle::has_missing_members)?;
+        let payload_missing = self
+            .payloads
+            .as_ref()
+            .map_or(Ok(false), PayloadHandle::has_missing_members)?;
         if base_missing || payload_missing {
             return Ok(ClosedGroup::MissingMember);
         }
@@ -66,7 +72,9 @@ impl ManagedWrite for WriteHandle {
 
     fn sync_pins(&mut self) -> Result<()> {
         self.sync_all()?;
-        self.inspect_synced(None).map(|_| ())
+        // A native pause must drain even after a path change. Sync
+        // invalidated every cached audit before any future transfer.
+        self.container.check_lease()
     }
 
     fn flush(&mut self) -> Result<()> {
@@ -75,7 +83,16 @@ impl ManagedWrite for WriteHandle {
 
     fn close_for_retirement(mut self) -> Result<ClosedGroup> {
         self.sync_all().and(self.stop_writeback())?;
-        self.inspect_synced(self.payloads.as_ref())
+        match self.inspect_synced() {
+            Err(StoreFailure::Unauthorized) => {
+                // A changed user-visible path can deny the seal without
+                // invalidating closure. The lease outside that tree must
+                // still match. Never reinterpret a sync or join failure.
+                self.container.check_lease()?;
+                Ok(ClosedGroup::ChangedPaths)
+            }
+            result => result,
+        }
     }
 
     fn close(self) -> Result<()> {

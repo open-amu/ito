@@ -273,3 +273,35 @@ fn resuming_during_a_busy_close_still_requires_the_original_writer_after_an_unse
         ]
     );
 }
+
+#[test]
+fn a_changed_path_after_flushing_an_unsent_pause_requires_explicit_unsealed_closure() {
+    let t = installed();
+    let h = &t.host;
+    pause(&t);
+    let before = t.snapshot();
+    let totals = t.db.totals();
+    let sessions = Sessions::new(&t, None);
+    let clock = Clock::default();
+    let mut worker = Retirements::new(h.store.as_ref(), h.history, &sessions, &h.scheduler, &clock);
+    let task = before.execution().task;
+    let mut step = || worker.retire(task, successor(&t), &t.root);
+    sessions.closing.set(true);
+    assert_eq!(step(), Err(StoreFailure::Busy.into()));
+    assert_eq!(t.snapshot(), before);
+    assert_eq!(t.db.totals(), totals);
+    sessions.changed_paths.set(true);
+    let next = step().expect("explicit retirement");
+    check_handoff(&t, &before, totals, next);
+    assert!(t.snapshot().needs_full_recheck());
+    assert_eq!(
+        sessions.calls.borrow().as_slice(),
+        &[
+            (t.binding, "pause"),
+            (t.binding, "flush"),
+            (t.binding, "close"),
+            (t.binding, "close"),
+            (t.binding, "unsealed")
+        ]
+    );
+}

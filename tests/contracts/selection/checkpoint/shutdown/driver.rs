@@ -20,6 +20,7 @@ pub(super) struct Sessions<'a> {
     pub(super) closing: Cell<bool>,
     pub(super) held: Cell<bool>,
     pub(super) mismatch: Cell<bool>,
+    pub(super) changed_paths: Cell<bool>,
     pub(super) failure: Cell<Option<StoreFailure>>,
 }
 
@@ -35,6 +36,7 @@ impl<'a> Sessions<'a> {
             closing: Cell::default(),
             held: Cell::default(),
             mismatch: Cell::default(),
+            changed_paths: Cell::default(),
             failure: Cell::default(),
         }
     }
@@ -85,10 +87,21 @@ impl ShutdownDriver for Sessions<'_> {
                 },
             });
         }
+        if self.changed_paths.get() {
+            return Err(StoreFailure::Unauthorized);
+        }
         if !self.held.take() {
             driver.retire();
         }
         Ok(StoppedWriter { history, binding })
+    }
+    fn retire_unsealed(&self, history: History, binding: Binding) -> Result<Binding, StoreFailure> {
+        let driver = self.record(history, binding, "unsealed");
+        if !self.changed_paths.get() {
+            return Err(StoreFailure::Unauthorized);
+        }
+        driver.retire();
+        Ok(binding)
     }
 }
 

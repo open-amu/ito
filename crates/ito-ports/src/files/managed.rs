@@ -28,6 +28,10 @@ pub enum ClosedGroup {
     /// A member is absent from the verified original folder. All remaining
     /// pins passed their audits. Only removal or unsealed retirement may proceed.
     MissingMember,
+    /// A name or link count failed the final audit under the verified
+    /// root and group lease. Proves neither absence nor file identity.
+    /// Only removal or unsealed retirement may proceed.
+    ChangedPaths,
 }
 
 /// A single writer owns up to [super::MAX_TARGETS] base descriptors and one
@@ -97,9 +101,9 @@ pub trait ManagedWrite: Send + 'static {
 
     /// Sync the original descriptors for a native flush request, including
     /// a temporary pause. Never grants further I/O or checkpoint authority.
-    /// If the folder or a member is absent under the verified root and lease, the
-    /// original pins can still sync. A replacement or a sync error must
-    /// fail the request. The next transfer must verify its paths again.
+    /// Under the verified root and group lease the original pins can
+    /// still sync after a path change. Fail on any sync or lease error.
+    /// The next transfer must verify its paths again.
     fn sync_pins(&mut self) -> Result<(), StoreFailure> {
         self.flush()
     }
@@ -108,9 +112,9 @@ pub trait ManagedWrite: Send + 'static {
     /// cannot establish durable coverage for a checkpoint.
     fn flush(&mut self) -> Result<(), StoreFailure>;
 
-    /// Give up every handle. An adapter may distinguish a lost folder or file
-    /// only after verifying the group lease and syncing all original pins.
-    /// A replacement, failed sync or failed join must remain an error.
+    /// Give up every handle. Distinguish missing or changed names only
+    /// under the original root and group lease, after syncing all pins.
+    /// A failed sync, writeback join or lease check must remain an error.
     /// By default, detach the selection before closing the base and return
     /// the first failure after attempting both operations.
     fn close_for_retirement(mut self) -> Result<ClosedGroup, StoreFailure>

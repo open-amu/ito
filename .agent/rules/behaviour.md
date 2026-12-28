@@ -70,11 +70,9 @@ promise is kept is described in the [map](../map/overview.md), why it was chosen
   and recheck all selected pieces. Retirement never releases files or grants a create.
   During a recheck, a managed profile can retire its own paused writer after flushing and verifying
   closure. Discard the partial scan. Never save it as a checkpoint or require a separate process exit.
-  Carry an unsent selection or pause without sending it just to close. Flush the installed picker
-  behind the shutdown fence. Never infer a user pause observation or seal from that fence alone.
-  An outstanding grant still needs a result
-  or independent exit. A missing payload or task directory can prevent a seal. Retirement then needs
-  the original driver's proof of loss, join and handle closure. It grants no ordinary shutdown receipt.
+  Carry unsent choices and pauses after flushing the installed picker. Never infer a user pause.
+  Outstanding grants still need a result or independent exit. For missing or changed paths, require
+  [unsealed retirement](../decisions/retire-changed-paths.md). It grants no ordinary shutdown receipt.
 - A checkpoint suggests what to hash. Only pieces that the new session verified count as present. With the same
   driver format and unchanged choice, hash every saved piece inside the selection. A changed format or
   a replacement choice before the successor's first seal requires hashing the whole selection.

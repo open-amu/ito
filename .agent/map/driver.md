@@ -34,7 +34,7 @@ calls `pump`. The host still pumps to observe progress, discovery and pending ac
 - [Discovery](../../drivers/ito-libtorrent/src/backend/attachment.rs) and
   [active transfers](../../drivers/ito-libtorrent/src/backend/transfer/retirement.rs) must
   join the native session and release all pins. Only removal and unsealed retirement can
-  accept a missing folder. If it disappears after capture, the
+  accept [missing or changed paths](files.md#missing-task-folder). If the audit fails after capture, the
   [owner](../../drivers/ito-libtorrent/src/backend/owner/retirement.rs) keeps the closure
   result for explicit retirement. Ordinary `close_writer` still fails on retry.
 - [Cancelling a staged copy](../../drivers/ito-libtorrent/src/disk/reselection.rs) restores unchanged routes without a second audit. [A busy stamp](../../drivers/ito-libtorrent/src/disk/tests/reselection/failures.rs) can clear. A [latched writeback failure](../../adapters/ito-fs/src/write_handle/tests/writeback.rs) still blocks every transfer and checkpoint.
