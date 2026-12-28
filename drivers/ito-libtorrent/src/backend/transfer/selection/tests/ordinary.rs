@@ -16,7 +16,7 @@ fn retire(
         Fault::Ticket(_, StoreFailure::Unauthorized) => {
             (StoreFailure::Unauthorized, StoreFailure::Unauthorized)
         }
-        Fault::BusyDuringSync => (StoreFailure::Unavailable, StoreFailure::Busy),
+        Fault::LeaseDuringSync(_, cause) => (StoreFailure::Unavailable, cause),
         Fault::Ticket(_, StoreFailure::Busy | StoreFailure::Unavailable)
         | Fault::ForeignRoot(_) => (StoreFailure::Unavailable, fault.cause()),
         _ => panic!("unexpected retirement for {fault:?}"),
@@ -127,7 +127,7 @@ fn an_unavailable_read_or_write_still_requires_retirement_after_the_root_returns
 
 #[test]
 fn a_busy_lease_check_after_a_denied_write_cannot_hide_the_failed_worker() {
-    running(Fault::BusyDuringSync);
+    running(Fault::LeaseDuringSync(Ticket::Write, StoreFailure::Busy));
 }
 
 #[test]

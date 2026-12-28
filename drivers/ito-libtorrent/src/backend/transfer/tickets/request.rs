@@ -87,31 +87,40 @@ impl<W: ManagedWrite> Live<W> {
             // Even the first flush can end the worker before any payload
             // is pinned. The observing turn and later polls must agree
             // that this writer needs retirement.
-            let ordinary = matches!(self.tickets, TicketPolicy::Ordinary);
             self.deferred = Some(match cause {
                 StoreFailure::Unavailable | StoreFailure::Busy => Deferred::Unavailable,
-                StoreFailure::Unauthorized if ordinary && self.disk.is_lease_pending() => {
-                    Deferred::Unavailable
-                }
-                StoreFailure::Unauthorized if self.disk.has_payloads() => {
-                    match self.disk.sync_pins() {
-                        Ok(()) => Deferred::PayloadDenied(effect),
-                        // The lease can disappear between the two checks.
-                        Err(StoreFailure::Unavailable | StoreFailure::Busy) if ordinary => {
-                            Deferred::Unavailable
-                        }
-                        // Shutdown may be the first observer after a drain.
-                        // A failed sync cannot count as a path denial.
-                        Err(error @ StoreFailure::OutcomeUnknown) => {
-                            return Err(DriverError::Storage(error));
-                        }
-                        Err(_) => return Err(DriverError::Storage(cause)),
-                    }
-                }
+                StoreFailure::Unauthorized => self.denied_ticket(effect)?,
                 _ => return Err(DriverError::Storage(cause)),
             });
             self.report_deferred()?;
         }
         Ok(true)
+    }
+
+    fn denied_ticket(&mut self, effect: Effect) -> Result<Deferred> {
+        if matches!(self.tickets, TicketPolicy::Ordinary) && self.disk.is_lease_pending() {
+            return Ok(Deferred::Unavailable);
+        }
+        let denied = DriverError::Storage(StoreFailure::Unauthorized);
+        if !self.disk.has_payloads() {
+            return Err(denied);
+        }
+        match self.disk.sync_pins() {
+            Ok(()) => Ok(Deferred::PayloadDenied(effect)),
+            // The lease can disappear between the two checks. After the
+            // last denied recheck, keep the member failure for a separate
+            // stop. That stop must sync and close the entire group itself.
+            Err(StoreFailure::Unavailable | StoreFailure::Busy) => match self.tickets {
+                TicketPolicy::Ordinary => Ok(Deferred::Unavailable),
+                TicketPolicy::Recheck(_) if matches!(effect, Effect::Read | Effect::Write) => {
+                    Ok(Deferred::PayloadDenied(effect))
+                }
+                TicketPolicy::Recheck(_) | TicketPolicy::Pause => Err(denied),
+            },
+            // Shutdown may be the first observer after a drain.
+            // A failed sync cannot count as a path denial.
+            Err(error @ StoreFailure::OutcomeUnknown) => Err(DriverError::Storage(error)),
+            Err(_) => Err(denied),
+        }
     }
 }

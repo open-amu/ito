@@ -184,6 +184,42 @@ fn a_stop_cancels_the_ticket_but_cannot_seal_under_a_foreign_root() {
     cancel_during_verification(Fault::ForeignRoot);
 }
 
+#[test]
+fn a_busy_lease_after_the_last_denied_write_can_only_delay_a_separate_stop() {
+    stop_after_denial(Ticket::Write, StoreFailure::Busy);
+}
+
+#[test]
+fn a_lost_root_after_the_last_denied_read_can_only_delay_a_separate_stop() {
+    stop_after_denial(Ticket::Read(0), StoreFailure::Unavailable);
+}
+
+fn stop_after_denial(ticket: Ticket, cause: StoreFailure) {
+    let fault = Fault::LeaseDuringSync(ticket, cause);
+    let (driver, change, gate) = recheck(fault, SINGLE_BYTE, b"a");
+    assert_eq!(
+        settled_control(&driver),
+        Err(DriverError::Storage(StoreFailure::Unauthorized))
+    );
+    assert_eq!(gate.denials(), 8);
+    assert_eq!(
+        driver.interrupted_transfer(change.binding),
+        Err(DriverError::Storage(cause))
+    );
+    // Only an independent stop can close the installed group. It still
+    // has to wait for the lease and may never answer the earlier choice.
+    let stop = request_stop(&driver, change);
+    wait(|| gate.retiring().then_some(()));
+    assert_eq!(driver.inspect_control(stop, PAGE).outcome, Outcome::Unknown);
+    assert_eq!(
+        driver.inspect_control(change, PAGE).outcome,
+        Outcome::Unknown
+    );
+    gate.release();
+    assert_sealed_stop(driver, change, stop, 3);
+    assert_eq!((gate.denials(), gate.restored()), (8, 0));
+}
+
 fn cancel_during_verification(fault: impl Fn(Ticket) -> Fault) {
     for ticket in [Ticket::Read(0), Ticket::Write, Ticket::Flush] {
         let (driver, change, gate) = recheck(fault(ticket), SINGLE_BYTE, b"a");

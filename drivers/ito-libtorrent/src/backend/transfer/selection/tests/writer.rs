@@ -72,7 +72,7 @@ pub(super) enum Fault {
     ShortRead,
     RestoredDuringAudit,
     DeniedDuringAudit,
-    BusyDuringSync,
+    LeaseDuringSync(Ticket, StoreFailure),
     Sync,
     Close,
 }
@@ -80,12 +80,14 @@ pub(super) enum Fault {
 impl Fault {
     fn ticket(self, denials: usize) -> Ticket {
         match self {
-            Self::Ticket(ticket, _) | Self::ForeignRoot(ticket) => ticket,
+            Self::Ticket(ticket, _)
+            | Self::ForeignRoot(ticket)
+            | Self::LeaseDuringSync(ticket, _) => ticket,
             Self::ShortRead | Self::RestoredDuringAudit | Self::DeniedDuringAudit => {
                 Ticket::Read(0)
             }
             Self::WriteThenRead if denials > 0 => Ticket::Read(0),
-            Self::WriteThenRead | Self::BusyDuringSync | Self::Sync | Self::Close => Ticket::Write,
+            Self::WriteThenRead | Self::Sync | Self::Close => Ticket::Write,
         }
     }
 
@@ -97,7 +99,7 @@ impl Fault {
             }
             Self::ForeignRoot(_)
             | Self::WriteThenRead
-            | Self::BusyDuringSync
+            | Self::LeaseDuringSync(..)
             | Self::Sync
             | Self::Close => StoreFailure::Unauthorized,
         }
@@ -189,12 +191,12 @@ impl ManagedWrite for Writer {
             }
             Fault::DeniedDuringAudit => Err(StoreFailure::Unauthorized),
             Fault::ForeignRoot(_) if self.is_lease_pending() => Err(StoreFailure::Unauthorized),
-            Fault::BusyDuringSync if !self.gate.open.load(Ordering::Acquire) => {
-                Err(StoreFailure::Busy)
+            Fault::LeaseDuringSync(_, cause) if !self.gate.open.load(Ordering::Acquire) => {
+                Err(cause)
             }
             Fault::Ticket(..)
             | Fault::ForeignRoot(_)
-            | Fault::BusyDuringSync
+            | Fault::LeaseDuringSync(..)
             | Fault::ShortRead
             | Fault::WriteThenRead
             | Fault::Sync
@@ -247,7 +249,7 @@ impl ManagedWrite for Writer {
         if self.fault == Fault::Sync && self.gate.denials() != 0 {
             return Err(StoreFailure::OutcomeUnknown);
         }
-        if self.fault == Fault::BusyDuringSync && self.gate.denials() != 0 {
+        if matches!(self.fault, Fault::LeaseDuringSync(..)) && self.gate.denials() != 0 {
             return self.check_pins();
         }
         // After a denied data request the final lease check fails too.
@@ -266,6 +268,7 @@ impl ManagedWrite for Writer {
             || (matches!(
                 self.fault,
                 Fault::Ticket(_, StoreFailure::Unavailable | StoreFailure::Busy)
+                    | Fault::LeaseDuringSync(..)
             ) && self.check_pins().is_err())
         {
             self.gate.retiring.store(true, Ordering::Release);

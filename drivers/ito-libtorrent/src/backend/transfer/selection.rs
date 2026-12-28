@@ -103,8 +103,8 @@ impl<P: ManagedPayload> Change<P> {
                 return Ok(Step::Refused);
             }
             // The writer owns the entire new group. A denied data ticket
-            // with synced pins proves no selection result, but leaves no
-            // unused candidate for an independently granted stop to close.
+            // proves no selection result. A separate stop must still sync
+            // and close the installed pins, including any pending audit.
             Err(DriverError::Storage(StoreFailure::Unauthorized))
                 if matches!(self.phase, Phase::Verifying(_)) && live.denied_data_ticket() =>
             {
