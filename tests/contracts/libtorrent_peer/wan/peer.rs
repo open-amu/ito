@@ -114,13 +114,16 @@ impl Peer {
         self.state.disconnected.load(Ordering::Acquire)
     }
 
-    pub(super) fn finish(mut self) {
+    // Observe the final byte count after the last send and its accounting
+    // have both finished. A reader completing cannot fence the peer thread.
+    pub(super) fn finish(mut self) -> usize {
         self.thread
             .take()
             .expect("not joined")
             .join()
             .expect("peer exited");
         assert!(self.peer_id().is_some() && self.disconnected());
+        self.bytes()
     }
 }
 

@@ -55,6 +55,8 @@ per-platform state is in [platforms](../evidence/platforms.md).
 - Isolated Linux network: [libtorrent_peer/wan.rs](../../tests/contracts/libtorrent_peer/wan.rs) through `./tools/check.sh network wan`
 - [Managed profile](../../tests/contracts/libtorrent_peer/wan/managed.rs) checks network confirmation
   after reopen, continuation from verified pieces and cancellation of four silent announcements.
+  Observe autonomous completion before the final playback demand can change picker priorities.
+  Read exact byte totals after joining each [peer](../../tests/contracts/libtorrent_peer/wan/peer.rs).
   [Namespace counters and sockets](../../tests/contracts/libtorrent_peer/wan/managed/tracker.rs)
   observe connections independently of the engine. [Evidence collection](../../tools/native/wan_evidence.py)
   requires each managed test to report success in the current isolated run.

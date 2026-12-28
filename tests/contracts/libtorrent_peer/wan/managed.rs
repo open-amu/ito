@@ -144,12 +144,11 @@ fn isolated_wan_managed_reopen_requires_confirmation_before_contacting_the_track
     assert_eq!(reader.read_at(0, &mut prefix, WAIT), Ok(ReadStatus::Ready));
     assert_eq!(prefix, expected[..PARTIAL]);
     assert_eq!(partial.peer_id(), Some(announced));
-    assert_eq!(partial.bytes(), PARTIAL);
     reader.close().expect("release first reader");
     assert_eq!(first.close(WAIT), Ok(ShutdownState::Clean));
     assert!(outbound().0 > cold.0);
     let port = partial.port();
-    partial.finish();
+    assert_eq!(partial.finish(), PARTIAL);
     let old_candidate = Tracker::bind(port);
     let seed = Peer::seed();
     let quiet = outbound();
@@ -184,19 +183,21 @@ fn isolated_wan_managed_reopen_requires_confirmation_before_contacting_the_track
         .expect("confirm again");
     assert_eq!(fresh.policy(), prior.policy());
     let announced = tracker.answer(&seed);
-    assert_eq!(reader.read_at(0, &mut buffer, WAIT), Ok(ReadStatus::Ready));
-    assert_eq!(buffer, expected);
-    assert_eq!(seed.peer_id(), Some(announced));
-    assert_eq!(seed.bytes(), expected.len() - PARTIAL);
+    // Confirm autonomous resumption before adding playback deadlines.
+    // A first deadline can cancel ordinary requests already on the wire
+    // and cause the peer to send a missing block twice.
     poll("verified completion", || {
         current
             .completion(accepted.task)
             .expect("observation")
             .filter(|value| value.all_verified())
     });
+    assert_eq!(reader.read_at(0, &mut buffer, WAIT), Ok(ReadStatus::Ready));
+    assert_eq!(buffer, expected);
+    assert_eq!(seed.peer_id(), Some(announced));
     reader.close().expect("close playback");
     assert_eq!(second.close(WAIT), Ok(ShutdownState::Clean));
-    seed.finish();
+    assert_eq!(seed.finish(), expected.len() - PARTIAL);
     old_candidate.quiet();
     assert!(outbound().0 > quiet.0);
     eprintln!("ITO_LINK managed_profile=passed");
