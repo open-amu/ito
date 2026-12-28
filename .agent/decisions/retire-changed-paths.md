@@ -33,9 +33,13 @@ remaining read before the name returns. Keep the [current piece](../map/selectio
 fenced for up to seven retries on the original pins. With uninterrupted
 [backoff](../../drivers/ito-libtorrent/src/backend/audit.rs) this spans
 just over a second. Share the allowance across the entire choice so a
-permanent loss cannot impose a delay per piece. Each retry reads from
-scratch and the failed pin must pass a fresh identity check. Removal
-can supersede the change while waiting.
+permanent loss cannot impose a delay per piece. Each attempt reads from
+scratch. Invalidate the cached path check on each contributing pin first.
+Otherwise a displaced file can be readable until the first native write
+or read ticket, when the owner can no longer retry the submission.
+Auditing the entire group here would charge each piece for unrelated
+files and let one absent member hide other readable pieces. Removal can
+supersede the change while waiting.
 Skip a consumed candidate on a denied or short read and verify the rest.
 Failing the entire action here would also poison a later stop even after
 the writer joined. Keep sync, write and native errors separate.

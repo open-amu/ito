@@ -70,6 +70,14 @@ impl ManagedWrite for Timed {
         Ok(())
     }
 
+    fn invalidate_payload_audit(&mut self, file_id: FileId) {
+        self.files.invalidate_payload_audit(file_id);
+    }
+
+    fn invalidate_boundary_audit(&mut self, index: usize) {
+        self.files.invalidate_boundary_audit(index);
+    }
+
     fn read_payload_at(&mut self, id: FileId, at: u64, data: &mut [u8]) -> Result<()> {
         self.files.read_payload_at(id, at, data)
     }

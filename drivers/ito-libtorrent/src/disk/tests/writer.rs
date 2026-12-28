@@ -47,6 +47,7 @@ pub(super) struct Writer {
     pub(super) detached_before_close: Arc<AtomicBool>,
     pub(super) writes: Vec<(File, u64, Vec<u8>)>,
     pub(super) reads: Vec<(File, u64, usize)>,
+    pub(super) invalidated: Vec<File>,
     pub(super) fail_write: Option<File>,
     pub(super) fail_read: Option<File>,
     pub(super) denied_read: Option<File>,
@@ -170,6 +171,15 @@ impl ManagedWrite for Writer {
             }
         }
         Ok(())
+    }
+
+    fn invalidate_payload_audit(&mut self, file_id: FileId) {
+        self.invalidated.push(self.selected(file_id));
+    }
+
+    fn invalidate_boundary_audit(&mut self, index: usize) {
+        assert_eq!(index, EDGE);
+        self.invalidated.push(File::Boundary);
     }
 
     fn read_payload_at(&mut self, file_id: FileId, offset: u64, bytes: &mut [u8]) -> Result<()> {

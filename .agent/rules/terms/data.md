@@ -18,6 +18,7 @@ See [naming.md](../naming.md) for the rules. "Not" lists what must not be confus
 | 文件组关闭结果 | `ClosedGroup`, `MissingMember`, `ChangedPaths`, `close_for_retirement` | After syncing and closing original pins, distinguish verified, missing and changed names under the original lease | Neither a checkpoint nor a release grant |
 | 文件组规模 | `GroupSize` | Counts of support files and layout slots, read before allocating | Grants no file access |
 | 载荷定位读写、边界定位读写 | `read_payload_at`, `write_payload_at`, `read_boundary_at`, `write_boundary_at` | Transfer a full range at an offset on held descriptors | Reading back does not prove the range was verified |
+| 撤销路径审计缓存 | `invalidate_payload_audit`, `invalidate_boundary_audit` | Discard a single pin's cached path check before reading retained bytes | Never reopens a writer or supplies fresh evidence by itself |
 | 载荷准备锁、载荷持有状态 | `PayloadGuard`, `PayloadCustody` | Exclude directory handover while preparing. After a restore, verify that the writer dropped the old group | A pause does not prove the old group is gone |
 | 载荷目标、载荷租约 | `Payload`, `PayloadLease` | Newly reserved files in the same container, and the pins of the group | The initial support group is never rewritten |
 

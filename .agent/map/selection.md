@@ -43,8 +43,8 @@ the confirmation by a full priority readback from the live writer.
   keeps the same candidate fenced until a later owner turn.
 - A [temporary path change](../../drivers/ito-libtorrent/src/disk/tests/reselection/paths.rs)
   can defer the same post-reset read under the owner's audit backoff.
-  All pieces share one retry budget. The [failed pin](../../adapters/ito-fs/src/pin.rs)
-  must pass a new audit before the piece can reach native verification.
+  All pieces share one retry budget. Each contributing [pin](files.md)
+  must pass a new audit on every attempt before native verification.
 - Before reset, a failed copy can still preserve the old picker. After reset,
   an [unreadable candidate](../../tests/contracts/libtorrent/reselection/unreadable.rs)
   loses only that piece. Continue verifying later pieces and require the

@@ -145,14 +145,18 @@ impl Staged {
     fn load(&self, piece: u32, writer: &mut impl ManagedWrite, boundary: usize) -> Result<Vec<u8>> {
         let transfer = self.previous.piece(piece)?;
         let mut bytes = vec![0; transfer.len()];
+        // A cached path check could expire on a native disk ticket
+        // after submission. Detect drift while the read can still wait.
         for slice in transfer.slices() {
             let target = &mut bytes[slice.buffer];
             match slice.destination {
                 Destination::Padding => {}
                 Destination::Payload(file) if !self.removed(file) => {
+                    writer.invalidate_payload_audit(file);
                     writer.read_payload_at(file, slice.offset, target)?;
                 }
                 Destination::Payload(_) | Destination::Boundary => {
+                    writer.invalidate_boundary_audit(boundary);
                     writer.read_boundary_at(boundary, slice.absolute.start, target)?;
                 }
             }

@@ -2,6 +2,8 @@
 //! drift but cannot make a namespace lookup atomic with the next syscall.
 
 mod retirement;
+#[cfg(test)]
+mod tests;
 
 use std::{
     fs::File,
@@ -82,6 +84,10 @@ impl<K: Copy + Into<Member>> Pin<K> {
         let file = container.lookup_mode(self.member.into(), &self.artifact, mode)?;
         os::check_identity(&file, self.object)?;
         Ok(file)
+    }
+
+    pub(super) fn invalidate_audit(&mut self) {
+        self.audit = None;
     }
 
     // Taking the permit first forces a full audit after any failure.
@@ -188,10 +194,7 @@ impl<K: Copy + Into<Member>> Pin<K> {
     }
 
     pub(super) fn sync(&mut self) -> Result<()> {
-        self.audit = None;
+        self.invalidate_audit();
         os::sync_writer(&mut self.file)
     }
 }
-
-#[cfg(test)]
-mod tests;

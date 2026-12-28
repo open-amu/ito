@@ -11,6 +11,10 @@
 - The [Windows backend](../../adapters/ito-fs/src/os/windows.rs) uses [relative opens](../../adapters/ito-winfs-sys/src/open.rs), [protected ACLs](../../adapters/ito-winfs-sys/src/privacy.rs), [identity locks](../../adapters/ito-fs/src/os/windows/locks.rs) and [named streams](../../adapters/ito-winfs-sys/src/open/stream.rs). `Root::create_and_register` creates only the last component.
 - [New Windows artifacts](../../adapters/ito-fs/src/os/windows.rs) use [sparse creation](../../adapters/ito-winfs-sys/src/open/sparse.rs) for payloads and boundaries, before the stamp. The [synchronous call](https://learn.microsoft.com/en-us/windows/win32/api/ioapiset/nf-ioapiset-deviceiocontrol) borrows only the newly created file. Refusal stops preparation. Never convert existing files on open.
 - [Path audits](../../adapters/ito-fs/src/pin.rs) retain the original data pin. Only the temporary Windows member [reopen](../../adapters/ito-fs/src/container.rs) uses [metadata access](../evidence/windows-audit-open.md). The stamp still needs its own data read. Keep initial opens and lock files on their original rights.
+- Before [retained reads](selection.md), discard the cached path check
+  on the affected payload or boundary pin through [ManagedWrite](../../crates/ito-ports/src/files/managed.rs).
+  Wrappers must forward invalidation. [Warm pins](../../tests/platform/roots/payloads/positioned/audit.rs)
+  still require the original name on the next read.
 - Volume identity: [ito-volume-sys](../../adapters/ito-volume-sys/src/lib.rs)
 - Windows directory durability: [flush_directory](../../adapters/ito-winfs-sys/src/directory.rs) borrows the caller's pinned directory. Only the file and SQLite adapters may depend on this crate.
 - Storage: [files.rs](../../adapters/ito-sqlite/src/files.rs)

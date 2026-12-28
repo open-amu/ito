@@ -98,6 +98,15 @@ pub trait ManagedWrite: Send + 'static {
     /// flushes before claiming the previous selection is safely retired.
     fn detach_payloads(&mut self) -> Result<(), StoreFailure>;
 
+    /// Discard a cached path check for this payload before reading a
+    /// retained piece. The next transfer still needs the original pin.
+    /// Adapters without cached checks have nothing to discard.
+    fn invalidate_payload_audit(&mut self, _file_id: FileId) {}
+
+    /// Discard the boundary pin's cached path check on the same terms
+    /// as [Self::invalidate_payload_audit]. No ownership changes.
+    fn invalidate_boundary_audit(&mut self, _index: usize) {}
+
     /// Read exactly from an installed file at a file-relative offset.
     fn read_payload_at(
         &mut self,

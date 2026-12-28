@@ -20,6 +20,29 @@ fn staged_pair() -> ManagedDisk<Writer> {
 }
 
 #[test]
+fn a_retained_piece_rechecks_only_its_boundary_and_payload_pins_on_every_attempt() {
+    let mut disk = installed(BLOCK, &[payload(1, 2), payload(2, 4)], &[1, 2]);
+    disk.write(0, b"abcdef").expect("original piece");
+    let next = choice(&disk.manifest, &[2]);
+    disk.begin_reselection(&next).expect("fenced");
+    assert!(disk.stage_verified(0, &next).expect("copy boundary"));
+    assert!(disk.writer.invalidated.is_empty());
+    disk.reinstall(&next, Pins::for_selection(&next))
+        .expect("new picker");
+    let writes = disk.writer.writes.len();
+    disk.writer.denied_read = Some(File::Payload(2));
+    assert_eq!(disk.try_read_staged(0), Ok(Poll::Pending));
+    assert_eq!(disk.writer.invalidated, [File::Boundary, File::Payload(2)]);
+    disk.writer.invalidated.clear();
+    disk.writer.denied_read = None;
+    assert_eq!(disk.read_staged(0).expect("retry"), b"abcdef");
+    assert_eq!(disk.writer.invalidated, [File::Boundary, File::Payload(2)]);
+    assert_eq!(disk.writer.writes.len(), writes);
+    assert_eq!(disk.next_staged(), None);
+    disk.close().expect("close");
+}
+
+#[test]
 fn a_returning_path_preserves_both_candidates_until_their_own_rechecks() {
     let mut disk = staged_pair();
     let writes = disk.writer.writes.len();

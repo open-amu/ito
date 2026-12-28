@@ -115,6 +115,14 @@ impl<W: ManagedWrite> ManagedWrite for Reused<W> {
         Ok(())
     }
 
+    fn invalidate_payload_audit(&mut self, file_id: FileId) {
+        self.writer.invalidate_payload_audit(file_id);
+    }
+
+    fn invalidate_boundary_audit(&mut self, index: usize) {
+        self.writer.invalidate_boundary_audit(index);
+    }
+
     fn read_payload_at(&mut self, file: FileId, offset: u64, bytes: &mut [u8]) -> Result<()> {
         self.transfer(file, |slots, writer| {
             slots.read(offset, bytes.len(), |at| {

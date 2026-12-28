@@ -118,6 +118,18 @@ impl ManagedWrite for WriteHandle {
         self.detach_payloads()
     }
 
+    fn invalidate_payload_audit(&mut self, file_id: FileId) {
+        if let Ok((pin, _)) = Self::selected(&mut self.payloads, file_id) {
+            pin.invalidate_audit();
+        }
+    }
+
+    fn invalidate_boundary_audit(&mut self, index: usize) {
+        if let Some(pin) = self.files.get_mut(index) {
+            pin.invalidate_audit();
+        }
+    }
+
     fn read_payload_at(&mut self, file_id: FileId, offset: u64, bytes: &mut [u8]) -> Result<()> {
         self.read_payload_at(file_id, offset, bytes)
     }
