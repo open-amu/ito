@@ -107,7 +107,13 @@ impl ManagedPayload for PayloadHandle {
 
     fn try_close_uninstalled(mut self) -> Result<Option<Self>> {
         self.sync_pins()?;
-        match self.audit() {
+        // An unused pin never served a transfer. Its name can disappear
+        // without invalidating closure under the original root and lease.
+        let audit = match self.audit() {
+            Err(StoreFailure::Unauthorized) => self.container.check_lease(),
+            result => result,
+        };
+        match audit {
             Err(StoreFailure::Unavailable) => Ok(Some(self)),
             result => result.map(|()| None),
         }

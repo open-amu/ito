@@ -9,6 +9,35 @@ use std::sync::atomic::Ordering;
 use super::*;
 
 #[test]
+fn a_direct_exchange_neither_proves_access_nor_consumes_the_candidate() {
+    use ito_ports::files::PayloadExchange;
+
+    let mut disk = installed(BLOCK, &[payload(1, 2), payload(2, 4)], &[1]);
+    let next = choice(&disk.manifest, &[2]);
+    let previous = disk
+        .writer
+        .installed
+        .as_ref()
+        .expect("old pins")
+        .closed
+        .clone();
+    let pins = Pins::for_selection(&next);
+    let candidate = pins.closed.clone();
+    assert_eq!(disk.check_pins(), Err(StoreFailure::Unauthorized));
+    let pins = match disk.prepare_exchange(&next, pins, false).expect("granted") {
+        PayloadExchange::Direct(pins) => pins,
+        _ => panic!("an adapter without preparation needs direct installation"),
+    };
+    assert!(!previous.load(Ordering::SeqCst));
+    assert!(!candidate.load(Ordering::SeqCst));
+    disk.install(&next, pins).expect("install once");
+    assert!(previous.load(Ordering::SeqCst));
+    assert!(!candidate.load(Ordering::SeqCst));
+    disk.close().expect("close");
+    assert!(candidate.load(Ordering::SeqCst));
+}
+
+#[test]
 fn only_retiring_slices_move_and_the_new_group_must_rewrite_before_reads() {
     let mut disk = installed(
         BLOCK,

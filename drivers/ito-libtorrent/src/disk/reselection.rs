@@ -1,6 +1,7 @@
 //! A change of mapping retires the old block coverage. Only the native
 //! verifier may turn retained bytes back into evidence of possession.
 
+mod exchange;
 mod staged;
 
 use super::{

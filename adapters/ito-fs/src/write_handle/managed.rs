@@ -2,7 +2,10 @@
 //! Keep legacy appends and root attachment outside its capability.
 
 use ito_ports::{
-    files::{ClosedGroup, FileId, GroupClosure, ManagedWrite, PayloadInstallation},
+    files::{
+        ClosedGroup, FileId, GroupClosure, ManagedPayload, ManagedWrite, PayloadExchange,
+        PayloadInstallation,
+    },
     store::StoreFailure,
 };
 
@@ -52,6 +55,31 @@ impl ManagedWrite for WriteHandle {
 
     fn install_payloads(&mut self, payloads: Self::Payload) -> Result<()> {
         self.install_payloads(payloads)
+    }
+
+    fn prepare_exchange(
+        &mut self,
+        payloads: Self::Payload,
+    ) -> Result<PayloadExchange<'_, Self::Payload>> {
+        self.stop_writeback()?;
+        if let Some(previous) = &mut self.payloads {
+            previous.sync_pins()?;
+        }
+        // Keep both groups through the last fallible operation. Only a
+        // path refusal with verified candidate closure proves no exchange.
+        match self.audit().and_then(|()| payloads.check(&self.container)) {
+            Err(StoreFailure::Unavailable | StoreFailure::Busy) => {
+                Ok(PayloadExchange::Pending(payloads))
+            }
+            Err(StoreFailure::Unauthorized) => match payloads.try_close_uninstalled()? {
+                Some(pins) => Ok(PayloadExchange::Pending(pins)),
+                None => Ok(PayloadExchange::Refused),
+            },
+            Err(error) => Err(error),
+            Ok(()) => Ok(PayloadExchange::Ready(Box::new(move || {
+                self.payloads = Some(payloads);
+            }))),
+        }
     }
 
     fn try_install_payloads(

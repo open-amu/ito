@@ -1,6 +1,7 @@
 //! Managed output contracts carry object identities across the storage
 //! boundary. The driver receives a live write handle only after dispatch commits.
 
+mod exchange;
 mod identity;
 mod lease;
 mod managed;
@@ -9,10 +10,11 @@ mod payload;
 mod selection;
 mod store;
 
+pub use exchange::{ManagedPayload, PayloadExchange, PayloadInstallation};
 pub use identity::FileIdentity;
 pub use ito_domain::FileId;
 pub use lease::{DrainLease, WriteLease};
-pub use managed::{ClosedGroup, GroupClosure, ManagedPayload, ManagedWrite, PayloadInstallation};
+pub use managed::{ClosedGroup, GroupClosure, ManagedWrite};
 pub use payload::{Payload, PayloadLease, PayloadRoot};
 pub use selection::{
     MAX_SLOTS, SelectionAdmission, SelectionInput, SelectionOrigin, SelectionStore,

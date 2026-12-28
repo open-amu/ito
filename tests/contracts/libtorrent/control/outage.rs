@@ -36,6 +36,40 @@ fn a_stop_during_the_outage_waits_for_both_groups_before_releasing_files() {
     }
 }
 
+#[test]
+fn a_stop_can_close_a_deleted_uninstalled_candidate_when_the_original_root_returns() {
+    use ito_ports::files::FileStore;
+    let t = Trial::new(pieces::metadata(), 64);
+    let outage = interrupt(&t, &Choice::First);
+    let task = outage.receipt.task;
+    let claim = t.host.store.manifest(t.host.history, task).expect("claim");
+    let folder = outage.scratch.path().join("output").join(claim.name());
+    let path = fs::read_dir(folder)
+        .expect("folder")
+        .map(|entry| entry.expect("file").path())
+        .find(|path| {
+            path.file_name()
+                .expect("name")
+                .to_string_lossy()
+                .starts_with("payload-")
+        })
+        .expect("candidate");
+    fs::remove_file(path).expect("deleted while away");
+    t.host
+        .service
+        .submit(t.client.remove(6, task, outage.receipt.control_version))
+        .expect("remove");
+    assert_eq!(
+        t.host.controls(&t.driver).drive(t.binding),
+        Ok(Progress::Uncertain)
+    );
+    assert!(!t.snapshot().is_released());
+    outage.restore(&t);
+    assert_eq!(t.drive(), Progress::Drained);
+    assert_eq!(t.host.files(&t.root).release(task), Ok(true));
+    t.driver.close().expect("join");
+}
+
 enum Choice {
     First,
     Replacement,

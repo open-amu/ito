@@ -15,6 +15,11 @@ A reset can also pause the picker. If a [granted selection](../map/selection.md)
 loses the root during installation, keep the original candidate fenced.
 Reissuing priority changes would repeat the grant. A superseding stop
 must close the uninstalled group before reporting its writer count.
+For a changed candidate path, check the root and lease after syncing the
+unused pins. Before a native reset or priority change, the [exchange](../map/selection.md)
+can refuse without losing the old group. A second fallible installation
+audit after acceptance could leave the grant permanently unresolved.
+Failures after the picker changes still cannot prove non-application.
 A failed write or initial flush ends the native disk worker. Keep its
 cause, join it once and require unsealed retirement or removal. If the
 root vanishes during the last audit, retain the original pins until a

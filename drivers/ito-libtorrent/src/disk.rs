@@ -69,7 +69,6 @@ impl<W: ManagedWrite> ManagedDisk<W> {
         self.writer.has_payloads()
     }
 
-    #[cfg(feature = "native")]
     pub(crate) fn check_pins(&self) -> Result<()> {
         self.writer.check_pins()
     }

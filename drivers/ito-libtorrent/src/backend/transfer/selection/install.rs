@@ -30,6 +30,9 @@ impl<P: ManagedPayload> Change<P> {
         let pins = match self.take() {
             Phase::Proposed(pins) | Phase::Resetting(pins) => pins,
             Phase::Saving(..)
+            | Phase::Preparing { .. }
+            | Phase::Refusing { .. }
+            | Phase::Assigning
             | Phase::Installing { .. }
             | Phase::Verifying(_)
             | Phase::Consumed => {

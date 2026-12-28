@@ -1,43 +1,8 @@
 //! A disk worker owns verified descriptors. It can transfer pins between
 //! threads, but cannot manufacture a path or obtain a second write lease.
 
-use super::FileId;
+use super::{FileId, ManagedPayload, PayloadExchange, PayloadInstallation};
 use crate::store::StoreFailure;
-
-/// A pending group of up to [super::MAX_TARGETS] payload pins. The driver
-/// either transfers the entire group once or closes it. Drop abandons the
-/// group without a final audit. The pins alone cannot authorize I/O.
-pub trait ManagedPayload: Send + 'static {
-    /// Require exactly these identities in canonical selection order.
-    fn matches(&self, selected: &[FileId]) -> bool;
-
-    /// Close a candidate superseded by a stop before installation. Return
-    /// the original pins only if a fresh audit is needed after successful
-    /// sync. Retry on that group or consume it with [Self::close] on exit.
-    /// None confirms release. The default always consumes the group.
-    fn try_close_uninstalled(self) -> Result<Option<Self>, StoreFailure>
-    where
-        Self: Sized,
-    {
-        self.close()?;
-        Ok(None)
-    }
-
-    /// Audit and release every pin, including on failure. Investigate audit
-    /// failures before retrying with a newly authorized group.
-    fn close(self) -> Result<(), StoreFailure>;
-}
-
-/// One granted selection may hold one candidate group while a file
-/// audit is unavailable. Only its original owner can resume or cancel it.
-#[must_use]
-pub enum PayloadInstallation<P> {
-    /// The candidate has never served I/O. Retry with these same pins
-    /// or close them on cancellation. Do not repeat the priority change.
-    Pending(P),
-    /// The writer took the group. Priority readback is still required.
-    Installed,
-}
 
 /// The original writer has synced and released every remaining descriptor.
 /// This result cannot substitute for a stopped driver or an exclusive drain.
@@ -105,6 +70,17 @@ pub trait ManagedWrite: Send + 'static {
     /// Replace the entire selection under the same exclusive writer lock.
     /// Stop transfers first. A failure must leave no selection installed.
     fn install_payloads(&mut self, payloads: Self::Payload) -> Result<(), StoreFailure>;
+
+    /// Before changing a picker, prepare an immediate group exchange.
+    /// Keep the original group intact through refusal or cancellation.
+    /// Retry only a pending audit. A failed sync requires investigation.
+    /// Adapters without this capability use their existing installation.
+    fn prepare_exchange(
+        &mut self,
+        payloads: Self::Payload,
+    ) -> Result<PayloadExchange<'_, Self::Payload>, StoreFailure> {
+        Ok(PayloadExchange::Direct(payloads))
+    }
 
     /// Attempt the exchange under the existing writer lock. Keep all
     /// transfers fenced while pending. The previous pins may remain with

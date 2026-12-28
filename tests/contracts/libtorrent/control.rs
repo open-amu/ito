@@ -2,6 +2,9 @@
 //! alert loss or an engine restart with the same live backend.
 
 #[cfg(unix)]
+#[path = "control/deletion.rs"]
+mod deletion;
+#[cfg(unix)]
 #[path = "control/outage.rs"]
 mod outage;
 
