@@ -23,6 +23,8 @@ mod limits;
 mod observed;
 #[path = "discovery/private.rs"]
 mod private;
+#[path = "discovery/reopen.rs"]
+mod reopen;
 
 struct Clock(u64);
 impl MonotonicClock for Clock {
@@ -247,6 +249,36 @@ fn withdrawal_after_a_reply_discards_the_batch_without_an_early_announcement() {
         worker.announce(&policy, target(&t), &fresh, &Clock(2), false),
         Ok(AnnounceProgress::Deferred(Duration::from_secs(7199)))
     );
+    assert_eq!(client.0.get(), 1);
+    assert_eq!(t.driver.peers.get(), 0);
+    let changed = configure_route(
+        &t,
+        SourcePrivacy::Public,
+        [OutboundTcp, HttpTracker].into(),
+        NetworkLimits::new(5, 65536, 8192).expect("updated limit"),
+    );
+    assert_eq!(
+        worker.announce(&changed, target(&t), &client, &Clock(4), false),
+        Err(WorkerError::Tracker(TrackerError::Cancelled))
+    );
+    assert_eq!(
+        worker.announce(&changed, target(&t), &fresh, &Clock(5), false),
+        Ok(AnnounceProgress::WaitingForInterval(Duration::from_secs(1)))
+    );
+    let empty = ClientFn(|_: &Announce, _: &dyn Fn() -> bool| {
+        Ok(TrackerReply {
+            peers: Vec::new(),
+            ..reply()
+        })
+    });
+    assert!(matches!(
+        worker.announce(&changed, target(&t), &empty, &Clock(6), false),
+        Ok(AnnounceProgress::Sent {
+            event: TrackerEvent::Update,
+            offered: 0,
+            ..
+        })
+    ));
     assert_eq!(client.0.get(), 1);
     assert_eq!(t.driver.peers.get(), 0);
     assert_eq!(t.host.scheduler.usage(), Ok(Default::default()));

@@ -11,7 +11,7 @@ use ito_ports::store::StoreFailure;
 /// A safe next step available to the application.
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
 pub enum TaskAction {
-    /// Wait for another session, a file handle or a transient backend call.
+    /// Wait for a scheduled retry, another session or a file handle.
     Wait,
     /// Choose the initial files.
     Select,
@@ -52,6 +52,9 @@ pub enum TaskBlocker {
     /// Discovery failed on the current route. Wait for the next scheduled
     /// tracker attempt. Existing transfers may still make progress.
     Tracker,
+    /// A replacement route has no connections. A prior successful
+    /// announcement sets the earliest time to request fresh peers.
+    TrackerInterval,
     /// The platform verifier is unavailable for HTTPS discovery.
     TrackerTrust,
     /// A backup still needs an independent survey.
@@ -116,7 +119,9 @@ impl TaskBlocker {
             Self::Keys => TaskAction::UnlockKeys,
             Self::TrackerTrust => TaskAction::CheckTrust,
             Self::Restore => TaskAction::VerifyRestore,
-            Self::Capacity | Self::Retry | Self::Files | Self::Tracker => TaskAction::Wait,
+            Self::Capacity | Self::Retry | Self::Files | Self::Tracker | Self::TrackerInterval => {
+                TaskAction::Wait
+            }
             Self::DiskFull => TaskAction::FreeSpace,
             Self::ExitProof | Self::Checkpoint | Self::Worker => TaskAction::VerifyExit,
             Self::Frozen | Self::Backend => TaskAction::Inspect,

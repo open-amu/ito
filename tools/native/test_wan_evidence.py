@@ -36,7 +36,7 @@ CONTRACTS = [b"ITO_LINK dht_download=passed", b"ITO_LINK dht_ipv6=passed", b"ITO
              b"ITO_LINK mapping_renew=passed", b"ITO_LINK mapping_close=passed",
              b"ITO_LINK mapping_pause=passed", b"ITO_LINK mapping_flush=passed",
              b"ITO_LINK listener_backoff=passed", b"ITO_LINK managed_profile=passed",
-             b"ITO_LINK managed_announce=passed"]
+             b"ITO_LINK managed_announce=passed", b"ITO_LINK managed_reconnect=passed"]
 
 
 PLAIN_TESTS = 1 + len(FAULTS) + len(LINKS) + len(CONTRACTS)

@@ -54,7 +54,7 @@ impl Tracker {
         assert!(matches!(self.0.accept(), Err(error) if error.kind() == ErrorKind::WouldBlock));
     }
 
-    fn started(&self) -> Option<(TcpStream, [u8; 20])> {
+    fn request(&self, started: bool) -> Option<(TcpStream, [u8; 20])> {
         let socket = match self.0.accept() {
             Ok((socket, _)) => socket,
             Err(error) if error.kind() == ErrorKind::WouldBlock => return None,
@@ -72,7 +72,11 @@ impl Tracker {
         }
         let line = header.lines().next().expect("request line");
         assert!(line.starts_with("GET /announce?info_hash="));
-        assert!(line.contains("&event=started "));
+        if started {
+            assert!(line.contains("&event=started "));
+        } else {
+            assert!(!line.contains("&event="), "expected a regular update");
+        }
         let identity = line.split_once("&peer_id=").expect("wire identity").1;
         let announced = std::array::from_fn(|index| {
             let start = 3 * index;
@@ -83,8 +87,30 @@ impl Tracker {
     }
 
     pub(super) fn answer(&self, seed: &Peer) -> [u8; 20] {
-        let (mut socket, announced) = poll("managed tracker request", || self.started());
-        let mut body = b"d8:intervali30e5:peers6:".to_vec();
+        let request = poll("managed tracker request", || self.request(true));
+        Self::respond(seed, request, b"d8:intervali30e5:peers6:".to_vec())
+    }
+
+    pub(super) fn start_long(&self, seed: &Peer, minimum: u32) -> [u8; 20] {
+        let request = poll("initial tracker request", || self.request(true));
+        let timing = format!("d8:intervali1800e12:min intervali{minimum}e5:peers6:");
+        Self::respond(seed, request, timing.into_bytes())
+    }
+
+    pub(super) fn update(&self, seed: &Peer) -> [u8; 20] {
+        let begin = std::time::Instant::now();
+        let request = poll("new route request", || {
+            assert!(begin.elapsed() < WAIT, "missing tracker request");
+            self.request(false)
+        });
+        Self::respond(seed, request, b"d8:intervali1800e5:peers6:".to_vec())
+    }
+
+    fn respond(
+        seed: &Peer,
+        (mut socket, announced): (TcpStream, [u8; 20]),
+        mut body: Vec<u8>,
+    ) -> [u8; 20] {
         body.extend([11, 0, 0, 1]);
         body.extend(seed.port().to_be_bytes());
         body.push(b'e');
@@ -107,7 +133,7 @@ impl Tracker {
         poll("four simultaneous announcements", || {
             for (slot, tracker) in active.iter_mut().zip(stations) {
                 if slot.as_ref().is_none_or(|socket| !socket.pending()) {
-                    *slot = tracker.started().map(|(socket, _)| {
+                    *slot = tracker.request(true).map(|(socket, _)| {
                         socket.set_nonblocking(true).expect("check cancellation");
                         Silent(socket)
                     });

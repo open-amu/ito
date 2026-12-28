@@ -1,5 +1,5 @@
-//! Keep only the last definite result per slot on this route. Key
-//! availability and a successful announcement require separate evidence.
+//! A replacement route can wait for fresh peers without any tracker
+//! failure. Preserve definite results across ordinary deferrals.
 
 #[cfg(test)]
 mod tests;
@@ -24,6 +24,7 @@ enum Response {
     Sent,
     Failed,
     TrustUnavailable,
+    Waiting,
 }
 
 impl AnnounceStatus {
@@ -33,15 +34,17 @@ impl AnnounceStatus {
             return Some(TaskBlocker::Keys);
         }
         let mut blocker = None;
+        let mut waiting = false;
         for (_, result) in &report.slots {
             match result {
                 Response::Sent => return None,
                 Response::TrustUnavailable => blocker = Some(TaskBlocker::TrackerTrust),
                 Response::Failed if blocker.is_none() => blocker = Some(TaskBlocker::Tracker),
                 Response::Failed => {}
+                Response::Waiting => waiting = true,
             }
         }
-        blocker
+        blocker.or(waiting.then_some(TaskBlocker::TrackerInterval))
     }
 
     pub(super) fn authenticated(&self) {
@@ -61,6 +64,14 @@ impl AnnounceStatus {
     pub(super) fn record(&self, slot: TrackerSlot, result: &Result<AnnounceProgress, WorkerError>) {
         let response = match result {
             Ok(AnnounceProgress::Sent { .. }) => Response::Sent,
+            Ok(AnnounceProgress::WaitingForInterval(_)) => Response::Waiting,
+            Ok(AnnounceProgress::Deferred(_)) => {
+                let mut report = self.0.lock().unwrap_or_else(PoisonError::into_inner);
+                report
+                    .slots
+                    .retain(|(key, value)| *key != slot || !matches!(value, Response::Waiting));
+                return;
+            }
             Err(WorkerError::Tracker(cause)) => match cause {
                 TrackerError::KeyUnavailable => return self.locked(),
                 TrackerError::TrustUnavailable => Response::TrustUnavailable,
@@ -74,8 +85,8 @@ impl AnnounceStatus {
                 | TrackerError::Rejected
                 | TrackerError::Malformed => Response::Failed,
             },
-            // Deferral, a stale grant and local contention give no new evidence.
-            Ok(AnnounceProgress::Deferred(_)) | Err(_) => return,
+            // A stale grant and local contention give no new evidence.
+            Err(_) => return,
         };
         let mut report = self.0.lock().unwrap_or_else(PoisonError::into_inner);
         if report.keys_locked {

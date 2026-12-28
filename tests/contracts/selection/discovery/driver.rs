@@ -10,13 +10,19 @@ impl NetworkDriver for Driver {
         if self.drift.get() {
             return NetworkInspection::Inconsistent;
         }
+        let active = u32::from(self.connected.get());
         NetworkInspection::Observed(NetworkReadback {
             action: action.clone(),
             actual: action.settings(),
             listening: action.settings().capabilities().contains(Listen),
             dht_running: false,
             port_mapping: false,
-            connections: NetworkConnections::default(),
+            connections: NetworkConnections {
+                tcp_out: active,
+                ipv4: active,
+                http_tracker: active,
+                ..Default::default()
+            },
         })
     }
     fn inhibit_network(&self, _: Binding) {

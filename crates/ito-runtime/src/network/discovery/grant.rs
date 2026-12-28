@@ -7,8 +7,8 @@ use ito_domain::{SelectionKey, SourceId};
 use ito_engine::network::tracker_selection;
 use ito_ports::{
     network::{
-        NetworkAction, NetworkDriver, NetworkSessionStore, TrackerDriver, TrackerError,
-        TrackerSources,
+        NetworkAction, NetworkConnections, NetworkDriver, NetworkSessionStore, TrackerDriver,
+        TrackerError, TrackerSources,
     },
     session::DriverResolver,
     sources::{MetadataStore, SealedMetadata, SealedSources, SourceBinding, SourceKind},
@@ -147,7 +147,7 @@ impl<'a> Grant<'a> {
         worker: &Network<'_, S, R>,
         driver: &R::Driver,
         permit: &mut Permit,
-        operation: impl FnOnce() -> Result<T, TrackerError>,
+        operation: impl FnOnce(NetworkConnections) -> Result<T, TrackerError>,
     ) -> Result<T, WorkerError> {
         let binding = self.target.binding;
         let mut turn = permit.binding_turn(binding)?;
@@ -155,9 +155,9 @@ impl<'a> Grant<'a> {
             .permit()
             .driver_turn(binding.attempt.execution.session.instance)?;
         self.current(worker, driver)?;
-        worker.verify_route(self.expected, driver, &self.action)?;
+        let connections = worker.verify_route(self.expected, driver, &self.action)?;
         self.current(worker, driver)?;
-        let result = operation()?;
+        let result = operation(connections)?;
         self.current(worker, driver)
             .inspect_err(|_| driver.inhibit_network(binding))?;
         Ok(result)

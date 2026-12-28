@@ -16,6 +16,33 @@ fn success() -> AnnounceProgress {
 }
 
 #[test]
+fn an_interval_wait_is_separate_from_a_failure_or_a_regular_deferral() {
+    let status = AnnounceStatus::default();
+    let second = TrackerSlot::Metadata(NonZeroU16::MIN);
+    let waiting = Ok(AnnounceProgress::WaitingForInterval(Duration::from_secs(1)));
+    let ordinary = Ok(AnnounceProgress::Deferred(Duration::from_secs(900)));
+    status.record(FIRST, &ordinary);
+    assert_eq!(status.blocker(), None);
+    status.record(FIRST, &waiting);
+    status.record(second, &ordinary);
+    assert_eq!(status.blocker(), Some(TaskBlocker::TrackerInterval));
+    assert_eq!(
+        TaskBlocker::TrackerInterval.action(),
+        crate::TaskAction::Wait
+    );
+    status.locked();
+    assert_eq!(status.blocker(), Some(TaskBlocker::Keys));
+    status.authenticated();
+    status.record(FIRST, &ordinary);
+    assert_eq!(status.blocker(), None);
+    status.record(FIRST, &waiting);
+    status.record(second, &Err(WorkerError::Tracker(TrackerError::Timeout)));
+    assert_eq!(status.blocker(), Some(TaskBlocker::Tracker));
+    status.record(second, &Ok(success()));
+    assert_eq!(status.blocker(), None);
+}
+
+#[test]
 fn a_second_tracker_timing_out_does_not_hide_success_on_the_current_route() {
     for second in [
         TrackerSlot::Initial(NonZeroU16::new(2).expect("second tracker")),

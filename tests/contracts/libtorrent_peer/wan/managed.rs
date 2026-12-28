@@ -3,6 +3,8 @@
 
 #[path = "managed/private.rs"]
 pub(super) mod private;
+#[path = "managed/reconnect.rs"]
+mod reconnect;
 #[path = "managed/tracker.rs"]
 mod tracker;
 

@@ -113,6 +113,47 @@ fn a_private_writer_stays_on_the_healthy_site_through_deferral_and_cancellation(
 }
 
 #[test]
+fn replacing_a_private_route_refreshes_only_its_active_site() {
+    let t = Trial::new();
+    let caps = [OutboundTcp, HttpsTracker].into();
+    let first = setup_with(&t, SourcePrivacy::Private, caps);
+    let worker = t.host.network().with_drivers(&t.driver);
+    let calls = RefCell::new(Vec::new());
+    let client = Site(|slot| {
+        calls.borrow_mut().push(slot);
+        Ok(reply())
+    });
+    let send =
+        |policy, slot, at| worker.announce(policy, site(&t, slot), &client, &Clock(at), false);
+    assert!(matches!(
+        send(&first, 1, 0),
+        Ok(AnnounceProgress::Sent { .. })
+    ));
+    let changed = configure_route(
+        &t,
+        SourcePrivacy::Private,
+        caps,
+        NetworkLimits::new(5, 65536, 8192).expect("updated limit"),
+    );
+    assert_eq!(
+        send(&changed, 2, 5),
+        Err(WorkerError::Tracker(TrackerError::Forbidden))
+    );
+    assert!(matches!(
+        send(&changed, 1, 5),
+        Ok(AnnounceProgress::Sent {
+            event: TrackerEvent::Update,
+            offered: 1,
+            ..
+        })
+    ));
+    assert_eq!(calls.into_inner(), [1, 1]);
+    assert_eq!(t.driver.failed_site.get(), None);
+    assert_eq!(t.driver.peers.get(), 2);
+    assert_eq!(t.host.scheduler.usage(), Ok(Default::default()));
+}
+
+#[test]
 fn a_short_outage_does_not_authorize_a_private_switch_but_repeat_timeouts_do() {
     let t = Trial::new();
     let policy = setup_with(
