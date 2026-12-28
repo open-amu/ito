@@ -44,7 +44,7 @@ pub struct TorrentSession {
     live: Option<Torrent>,
     files: Vec<File>,
     block: Vec<u8>,
-    pending_flush: Option<crate::ffi::torrent::Request>,
+    pending_ticket: Option<crate::ffi::torrent::Request>,
 }
 
 /// One of eight workers, reserved before dispatch authorization.
@@ -86,7 +86,7 @@ impl TorrentSlot {
             live: Some(handle),
             files: vec![File::default(); MAX_FILES],
             block: vec![0; MAX_TRANSFER],
-            pending_flush: None,
+            pending_ticket: None,
         })
     }
 
@@ -168,7 +168,7 @@ impl TorrentSession {
 
     /// Retire the generation once, even if close reports a native failure.
     pub fn close(&mut self) -> Result<(), NativeError> {
-        self.pending_flush = None;
+        self.pending_ticket = None;
         self.live.take().ok_or(NativeError::Stale)?.close()
     }
 

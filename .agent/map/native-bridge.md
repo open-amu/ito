@@ -50,9 +50,11 @@ and [partial download followed by pause](../../native/ito-lt-sys/tests/native/to
 
 - The ABI version (21 today) changes in `ito_lt.h` and [abi.rs](../../native/ito-lt-sys/src/abi.rs) together, with struct sizes checked on both sides. A mismatched build refuses to open.
 - No C++ exception crosses the ABI. No pointer outlives its call.
-- One disk ticket is lent at a time. [Flush retry](../../native/ito-lt-sys/src/torrent/disk.rs)
-  can retain only the outstanding data-free flush. Poll the owner again without
-  waiting for another signal. Cancelling revokes it and joins the worker before buffers die.
+- One disk ticket is lent at a time. [Pause](../../native/ito-lt-sys/src/torrent/disk.rs)
+  can defer only a data-free flush. A paused recheck can also defer its own
+  read or write. The same transfer block holds the original write bytes.
+  Clear it before each read. Poll again without waiting for another signal.
+  Cancelling revokes the ticket and joins the worker before buffers die.
 - A piece counts only after it was read back through the managed descriptor and hashed. See [reads-through-own-handles](../decisions/reads-through-own-handles.md).
 - Job credits are checked before the picker writes. Defaults: 1,024 writes, 1,024 hashes, 519 read blocks, 1,024 flushes. Peers are throttled at 64 queued write and hash jobs.
 - `seed_mode` counts unverified pieces as present. Never treat it as possession.
@@ -62,4 +64,5 @@ and [partial download followed by pause](../../native/ito-lt-sys/tests/native/to
 
 - [native/ito-lt-sys/tests/](../../native/ito-lt-sys/tests) for Rust, [tests/native/](../../native/ito-lt-sys/tests/native) for CTest
 - [Deferred flush, cancellation and non-repeatable writes](../../native/ito-lt-sys/tests/waiter.rs)
+- [Deferred recheck data and cancellation](../../native/ito-lt-sys/tests/waiter/recheck.rs)
 - Experiments and measurement programs: [probe/](../../native/ito-lt-sys/probe)

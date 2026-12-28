@@ -4,6 +4,9 @@
 
 #![cfg(feature = "native")]
 
+#[path = "waiter/recheck.rs"]
+mod recheck;
+
 use ito_lt_sys::{DiskRequest, NativeError, TorrentSession};
 use std::{
     thread,

@@ -18,6 +18,11 @@ cannot. It also lets Ito prove at release time that nobody still holds the files
 - Each disk request needs a handover to the owner thread, up to 1 MiB at a time. Waking the owner directly
   (`8751f21`) cut first reads of 1 MiB and 4 MiB pieces to about a tenth and a fifteenth.
 - Only blocks that this writer transferred count as covered. A sparse hole reads as zero and proves nothing.
+- A paused recheck may wait on one native request while a path is unavailable.
+  The worker still owns that request. A retry checks the same pins, clears
+  a partial read or writes the identical bytes at the identical offset.
+  An uncertain write must fail. Resubmitting the piece could duplicate a
+  picker operation whose result is still unknown.
 
 **Not open for discussion** as long as other processes may touch the download directory. File ownership
 in [behaviour](../rules/behaviour.md#files) builds on it.

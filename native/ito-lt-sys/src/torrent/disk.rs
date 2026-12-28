@@ -1,5 +1,5 @@
-//! Native completion follows the release of every borrowed slice. Only
-//! a flush has no data and can wait for another turn of the same owner.
+//! Native completion follows the release of every borrowed slice.
+//! A deferred ticket keeps the session's one transfer block until reply.
 
 use crate::{
     NativeError,
@@ -79,10 +79,37 @@ impl super::TorrentSession {
         apply: impl FnOnce(DiskRequest<'_>) -> Result<(), E>,
         retry_flush: impl FnOnce(&E) -> bool,
     ) -> Result<Option<Result<(), E>>, NativeError> {
+        self.service_ticket(apply, |kind, cause| kind == 4 && retry_flush(cause))
+    }
+
+    /// Service one request during a paused recheck. On a read, write or
+    /// flush error, return the error but defer completion if `retry` agrees.
+    /// Agree only if the same range can safely be retried through the
+    /// same pins. Never retry an uncertain write. The next service call
+    /// gets the same ticket without another signal, with a cleared read
+    /// buffer or the original write bytes. Close or drop cancels it.
+    /// An unwind fails the ticket. Uploads and clears always finish once.
+    pub fn service_with_recheck_retry<E>(
+        &mut self,
+        apply: impl FnOnce(DiskRequest<'_>) -> Result<(), E>,
+        retry: impl FnOnce(&E) -> bool,
+    ) -> Result<Option<Result<(), E>>, NativeError> {
+        self.service_ticket(apply, |kind, cause| {
+            matches!(kind, 1 | 2 | 4) && retry(cause)
+        })
+    }
+
+    fn service_ticket<E>(
+        &mut self,
+        apply: impl FnOnce(DiskRequest<'_>) -> Result<(), E>,
+        retry: impl FnOnce(u32, &E) -> bool,
+    ) -> Result<Option<Result<(), E>>, NativeError> {
         let handle = self.live.as_mut().ok_or(NativeError::Stale)?;
         let block = &mut self.block;
-        let current = match self.pending_flush.take() {
-            Some(flush) => flush,
+        // Only poll can replace a write's owned bytes. A repeated read
+        // starts empty even if the previous attempt filled part of it.
+        let current = match self.pending_ticket.take() {
+            Some(request) => request,
             None => handle.poll(block)?,
         };
         let Request {
@@ -122,8 +149,8 @@ impl super::TorrentSession {
             _ => return Err(NativeError::Protocol),
         };
         let result = apply(request);
-        if kind == 4 && result.as_ref().is_err_and(retry_flush) {
-            self.pending_flush = Some(current);
+        if result.as_ref().is_err_and(|cause| retry(kind, cause)) {
+            self.pending_ticket = Some(current);
             guard.number = 0;
             return Ok(Some(result));
         }
