@@ -100,6 +100,11 @@ impl<W: ManagedWrite> Live<W> {
                         Err(StoreFailure::Unavailable | StoreFailure::Busy) if ordinary => {
                             Deferred::Unavailable
                         }
+                        // Shutdown may be the first observer after a drain.
+                        // A failed sync cannot count as a path denial.
+                        Err(error @ StoreFailure::OutcomeUnknown) => {
+                            return Err(DriverError::Storage(error));
+                        }
                         Err(_) => return Err(DriverError::Storage(cause)),
                     }
                 }

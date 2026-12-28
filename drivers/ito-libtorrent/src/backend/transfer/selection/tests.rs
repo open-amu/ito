@@ -172,7 +172,12 @@ fn settled_control(driver: &Libtorrent<Writer>) -> Result<bool> {
 fn interrupt_piece(fault: Fault, metadata: &[u8], piece: &[u8]) -> (Libtorrent<Writer>, Action) {
     let (driver, change, gate) = recheck(fault, metadata, piece);
     let error = settled_control(&driver).expect_err("terminal ticket failure");
-    assert_eq!(error, DriverError::Storage(fault.cause()));
+    let expected = if fault == Fault::Sync {
+        StoreFailure::OutcomeUnknown
+    } else {
+        fault.cause()
+    };
+    assert_eq!(error, DriverError::Storage(expected));
     if fault.cause() == StoreFailure::OutcomeUnknown {
         assert_eq!(gate.denials(), 1);
     } else if fault == Fault::ShortRead {
@@ -281,11 +286,6 @@ fn uncertain_native_writes_and_flushes_are_never_retried_or_sealed() {
 fn failed_sync_or_close_after_a_denied_write_cannot_seal_a_stop() {
     for fault in [Fault::Sync, Fault::Close] {
         let (driver, change) = interrupt(fault);
-        let cause = if fault == Fault::Close {
-            StoreFailure::OutcomeUnknown
-        } else {
-            fault.cause()
-        };
-        assert_unsealed(driver, change, cause);
+        assert_unsealed(driver, change, StoreFailure::OutcomeUnknown);
     }
 }

@@ -142,7 +142,7 @@ fn an_uncertain_write_or_sync_cannot_authorize_automatic_handoff() {
         Fault::Sync,
     ] {
         let (driver, pause, gate, first) = submit(fault);
-        assert_eq!(first, DriverError::Storage(fault.cause()));
+        assert_eq!(first, DriverError::Storage(StoreFailure::OutcomeUnknown));
         assert_eq!(driver.interrupted_transfer(pause.binding), Ok(false));
         assert_eq!(
             driver.retire_unsealed(pause.history, pause.binding),
@@ -151,4 +151,34 @@ fn an_uncertain_write_or_sync_cannot_authorize_automatic_handoff() {
         assert_eq!(driver.close(), Ok(()));
         assert_eq!((gate.denials(), gate.restored()), (1, 0));
     }
+}
+
+#[test]
+fn shutdown_cannot_retire_a_drained_write_with_an_uncertain_sync() {
+    let gate = Arc::new(Gate::new(1));
+    let writer = Writer::new(Fault::Sync, Arc::from(&b"a"[..]), Arc::clone(&gate));
+    let (driver, pause, _) = selected(writer, SINGLE_BYTE);
+    let binding = pause.binding;
+    let history = pause.history;
+    // The owner drains the denial before the host asks to shut down.
+    // No intervening pump may consume the result of the failed sync.
+    driver
+        .call(move |owner| {
+            let live = owner.lifetime.access(binding).expect("live");
+            live.native.submit_piece(0, b"a").expect("piece");
+        })
+        .expect("owner");
+    wait(|| (gate.denials() > 0).then_some(()));
+    assert_eq!(driver.interrupted_transfer(binding), Ok(false));
+    let reason = wait(|| driver.pause_for_shutdown(history, binding).err());
+    let retired = wait(|| {
+        let reply = driver.retire_unsealed(history, binding);
+        (reply != Err(StoreFailure::Busy)).then_some(reply)
+    });
+    let closed = driver.close_writer(history, binding);
+    assert_eq!(driver.close(), Ok(()));
+    let unknown = StoreFailure::OutcomeUnknown;
+    assert_eq!((reason, retired), (unknown, Err(unknown)));
+    assert_eq!(closed, Err(unknown));
+    assert_eq!((gate.denials(), gate.restored()), (1, 0));
 }
