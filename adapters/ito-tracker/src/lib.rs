@@ -92,6 +92,8 @@ impl Client {
         self
     }
 
+    /// A blocked private endpoint or unusable reply yields Unavailable.
+    /// Local refusals never justify moving to another private site.
     /// Run one authorized IPv4 announce on a host worker. Both callbacks
     /// must return promptly. Withdrawal blocks further sends and discards
     /// replies. An already sent request cannot be recalled. Return after
@@ -125,13 +127,16 @@ impl Client {
             return Err(TrackerError::Limit);
         }
         let _slot = Slot::acquire(&self.active)?;
-        let origin = Endpoint::parse(endpoint, request.protocol)?;
+        let origin = Endpoint::parse(endpoint, request.protocol)
+            .map_err(|error| site_error(request, error))?;
         deadline.remaining()?;
         let tls = match request.protocol {
             TrackerProtocol::Https => Some(self.https_config()?),
             TrackerProtocol::Http | TrackerProtocol::Udp => None,
         };
-        let address = origin.resolve(self.resolver.as_deref())?;
+        let address = origin
+            .resolve(self.resolver.as_deref())
+            .map_err(|error| site_error(request, error))?;
         deadline.remaining()?;
         let reply = match request.protocol {
             TrackerProtocol::Http | TrackerProtocol::Https => {
@@ -141,6 +146,20 @@ impl Client {
         };
         deadline.finish(reply)
     }
+}
+
+// Only an unusable authenticated endpoint or its reply counts here.
+// Local admission, grant, trust setup and proxy checks keep their errors.
+fn site_error(request: &Announce, error: TrackerError) -> TrackerError {
+    if request.privacy == ito_domain::SourcePrivacy::Private
+        && matches!(
+            error,
+            TrackerError::Forbidden | TrackerError::Limit | TrackerError::Invalid
+        )
+    {
+        return TrackerError::Unavailable;
+    }
+    error
 }
 
 struct Slot<'a>(&'a AtomicUsize);

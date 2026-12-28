@@ -5,7 +5,7 @@ use super::{super::tls::Dns, *};
 use ito_domain::NetworkCapability::HttpsTracker;
 use std::sync::atomic::Ordering;
 
-pub(in crate::wan) fn on_failure(first: u16) {
+pub(in crate::wan) fn on_failure(first: u16, filtered: bool) {
     let second: u16 = std::env::var("ITO_WAN_TLS_SECOND")
         .expect("second origin")
         .parse()
@@ -21,8 +21,13 @@ pub(in crate::wan) fn on_failure(first: u16) {
     let (info, mut sources) = Metainfo::extract(&peer::private()).expect("private torrent");
     assert!(info.is_private());
     for (tier, port, key) in [(0, first, "synthetic%2Fsealed"), (1, second, "secondary")] {
+        let name = if filtered && tier == 0 {
+            "[::1]"
+        } else {
+            "tracker.invalid"
+        };
         let endpoint = format!(
-            "https://tracker.invalid:{port}/announce?passkey={key}&fixture={}",
+            "https://{name}:{port}/announce?passkey={key}&fixture={}",
             seed.port()
         );
         sources
@@ -58,7 +63,7 @@ pub(in crate::wan) fn on_failure(first: u16) {
         std::thread::yield_now();
     }
     assert_eq!(app.blocker(task.task), Ok(None));
-    assert_eq!(dns.0.load(Ordering::Relaxed), 2);
+    assert_eq!(dns.0.load(Ordering::Relaxed), if filtered { 1 } else { 2 });
     let mut reader = app.open_reader(task.task, file()).expect("reader");
     let expected = peer::payload();
     let mut buffer = vec![0; expected.len()];

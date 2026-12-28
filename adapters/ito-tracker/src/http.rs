@@ -40,15 +40,17 @@ pub(super) fn announce(
         Some(endpoint) => proxy::connect(&mut wire, actual, endpoint, address)?,
     }
     deadline.remaining()?;
+    let site = |error| crate::site_error(request, error);
     let body = if let Some(config) = tls {
-        let mut conn = crate::tls::connect(config, origin.host, &mut wire)?;
+        let mut conn = crate::tls::connect(config, origin.host, &mut wire).map_err(site)?;
         deadline.remaining()?;
-        exchange(rustls::Stream::new(&mut conn, &mut wire), bytes.as_bytes())?
+        exchange(rustls::Stream::new(&mut conn, &mut wire), bytes.as_bytes())
     } else {
-        exchange(wire, bytes.as_bytes())?
-    };
+        exchange(wire, bytes.as_bytes())
+    }
+    .map_err(site)?;
     deadline.remaining()?;
-    bencode::parse(&body, request.num_want, request.families)
+    bencode::parse(&body, request.num_want, request.families).map_err(site)
 }
 
 // BufReader may satisfy many small header and body reads from a single

@@ -6,8 +6,7 @@ use alloc::vec::Vec;
 use core::{net::SocketAddr, num::NonZeroU16};
 use ito_domain::SelectionKey;
 
-/// Maximum candidates requested or delivered per announce. The client
-/// must charge the entire wire reply to its own parsing and size limits.
+/// Candidate cap per announce. Enforce separate limits on the whole wire reply.
 pub const MAX_TRACKER_PEERS: usize = 128;
 
 /// One-based position in a single writer's authenticated batch.
@@ -45,12 +44,13 @@ pub enum TrackerEvent {
 
 /// Transient wire identity and counters, intentionally not printable.
 pub struct Announce {
+    /// Local failure handling only. Never disclose this on the wire.
+    pub privacy: ito_domain::SourcePrivacy,
     /// Verified transfer port. Send zero when absent. A proxy never publishes a port.
     pub port: Option<NonZeroU16>,
     /// Verified first hop for both tracker and peer traffic. None requires a direct transport.
     pub proxy: Option<super::ProxyEndpoint>,
-    /// Apply the shared budget to these candidate families only. This
-    /// is local admission metadata, never a tracker parameter or IP hint.
+    /// Local candidate budget only. Never send an address hint.
     pub families: PeerFamilies,
     /// Must match the decrypted tracker scheme.
     pub protocol: TrackerProtocol,

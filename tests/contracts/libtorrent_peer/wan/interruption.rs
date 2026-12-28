@@ -14,6 +14,7 @@ use std::{
 
 fn request(protocol: TrackerProtocol) -> Announce {
     Announce {
+        privacy: ito_domain::SourcePrivacy::Public,
         families: ito_ports::network::PeerFamilies::Ipv4,
         port: None,
         proxy: None,

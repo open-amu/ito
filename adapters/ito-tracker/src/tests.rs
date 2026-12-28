@@ -14,6 +14,7 @@ use std::{
 
 pub(super) fn sample(protocol: TrackerProtocol) -> Announce {
     Announce {
+        privacy: ito_domain::SourcePrivacy::Public,
         port: None,
         proxy: None,
         families: ito_ports::network::PeerFamilies::Ipv4,
@@ -27,6 +28,28 @@ pub(super) fn sample(protocol: TrackerProtocol) -> Announce {
         event: TrackerEvent::Started,
         num_want: 16,
     }
+}
+
+#[test]
+fn private_site_refusal_does_not_reclassify_local_configuration_or_cancellation() {
+    let direct = Client::new(MAX_TIMEOUT).expect("client");
+    let mut request = sample(TrackerProtocol::Https);
+    request.privacy = ito_domain::SourcePrivacy::Private;
+    let blocked = "https://[::1]/announce";
+    let check = |request: &Announce, current| direct.announce(blocked, request, &|| current).err();
+    assert_eq!(check(&request, true), Some(TrackerError::Unavailable));
+    assert_eq!(check(&request, false), Some(TrackerError::Cancelled));
+    assert_eq!(
+        direct
+            .announce("https://tracker.invalid", &request, &|| true)
+            .err(),
+        Some(TrackerError::Forbidden)
+    );
+    request.proxy = ProxyEndpoint::new(1080);
+    assert_eq!(check(&request, true), Some(TrackerError::Forbidden));
+    request.proxy = None;
+    request.num_want = u16::MAX;
+    assert_eq!(check(&request, true), Some(TrackerError::Limit));
 }
 
 struct Answers(Vec<Ipv4Addr>);

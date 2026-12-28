@@ -104,6 +104,7 @@ impl<S: NetworkSessionStore + MetadataStore, R: DriverResolver<Driver: TrackerDr
             return Err(TrackerError::Forbidden.into());
         }
         let request = Announce {
+            privacy: grant.action.context.privacy,
             port: identity.port,
             proxy: identity.proxy,
             families: tracker_families(caps, target.protocol, identity.families)
@@ -143,6 +144,9 @@ impl<S: NetworkSessionStore + MetadataStore, R: DriverResolver<Driver: TrackerDr
                     && !client.is_cancelled()
                 {
                     grant.with_driver(self, driver, &mut permit, || {
+                        if client.is_cancelled() {
+                            return Err(TrackerError::Cancelled);
+                        }
                         driver.private_tracker_failed(&grant.action, target.slot);
                         Ok(())
                     })?;

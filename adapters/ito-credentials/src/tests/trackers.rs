@@ -57,6 +57,7 @@ fn tracker_protocols_require_the_whole_batch_in_its_own_namespace() {
 
 fn request() -> Announce {
     Announce {
+        privacy: ito_domain::SourcePrivacy::Public,
         port: None,
         proxy: None,
         families: ito_ports::network::PeerFamilies::Ipv4,

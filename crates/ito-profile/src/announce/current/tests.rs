@@ -33,6 +33,7 @@ impl TrackerClient for LateReply<'_> {
 
 fn request() -> Announce {
     Announce {
+        privacy: ito_domain::SourcePrivacy::Public,
         port: None,
         proxy: None,
         families: PeerFamilies::Ipv4,
