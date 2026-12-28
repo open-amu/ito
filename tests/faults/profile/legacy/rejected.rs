@@ -11,7 +11,7 @@ fn a_refused_choice_cannot_erase_the_layout_across_retirement() {
     let client = client(&profile);
     let accepted = verify_receipt(&client, &first);
     let task = accepted.task;
-    if !ProcessLock::is_supported() {
+    if !crash::temp_exit_proof() {
         eventually(|| client.blocker(task) == Ok(Some(TaskBlocker::ExitProof)));
         let old = client.task(task).expect("previous writer");
         assert_eq!(old.execution().id.get(), first.writer);

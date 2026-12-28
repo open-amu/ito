@@ -110,7 +110,7 @@ fn a_missing_torrent_does_not_block_another_writer_or_clean_shutdown() {
     let mut profile = reopen(&db.path(), root.path());
     let client = client(&profile);
     let old = verify_receipt(&client, &first);
-    if !ProcessLock::is_supported() {
+    if !crash::temp_exit_proof() {
         eventually(|| client.blocker(old.task) == Ok(Some(TaskBlocker::ExitProof)));
         assert_eq!(
             client.task(old.task).expect("old").execution().id.get(),

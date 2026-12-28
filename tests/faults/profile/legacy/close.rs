@@ -79,7 +79,7 @@ fn close_retires_an_unanswered_create_with_a_proven_exit() {
 }
 
 fn close_with_ninth(test: &str, unanswered: bool) {
-    if !ProcessLock::is_supported() {
+    if !crash::temp_exit_proof() {
         return;
     }
     if let Some(database) = env::var_os(DATABASE) {
@@ -149,7 +149,7 @@ fn close_with_ninth(test: &str, unanswered: bool) {
 
 #[test]
 fn immediate_close_after_a_kill_requires_the_original_exit_proof() {
-    if !ProcessLock::is_supported() {
+    if !crash::temp_exit_proof() {
         return;
     }
     let test = "profile::faults::legacy::close::immediate_close_after_a_kill_requires_the_original_exit_proof";

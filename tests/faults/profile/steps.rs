@@ -172,7 +172,7 @@ fn a_kill_before_the_next_driver_call_preserves_the_exact_committed_intent() {
         commit(Path::new(&database), Path::new(&root), number);
     }
     for (number, (cut, actions)) in STEPS.into_iter().enumerate() {
-        if actions.is_some() && !ProcessLock::is_supported() {
+        if actions.is_some() && !crash::temp_exit_proof() {
             continue;
         }
         let db = Database::temporary();

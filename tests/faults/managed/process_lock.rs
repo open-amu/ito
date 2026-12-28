@@ -227,7 +227,7 @@ fn a_backend_outlives_database_close_until_the_host_is_killed() {
             target_arch = "aarch64"
         ));
         assert_eq!(ProcessLock::is_supported(), SUPPORTED);
-        let attested = SUPPORTED && matches!(case, "bound" | "uncertain");
+        let attested = crash::temp_exit_proof() && matches!(case, "bound" | "uncertain");
         assert_eq!(
             lock.after_execution_exit(host.history, execution).is_some(),
             attested,

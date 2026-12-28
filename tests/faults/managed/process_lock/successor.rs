@@ -77,7 +77,7 @@ fn retire_after_kill(db: &Database, case: &str, ready: Option<&Task>) -> Task {
         assert_eq!(
             lock.after_execution_exit(host.history, before.execution())
                 .is_some(),
-            ProcessLock::is_supported(),
+            crash::temp_exit_proof(),
             "{case}"
         );
     }
@@ -107,7 +107,7 @@ fn retire_after_kill(db: &Database, case: &str, ready: Option<&Task>) -> Task {
     assert_eq!(retire(&Supervisor(host.history, session)), denied);
     assert_eq!(host.snapshot(client.scope, task), before);
     assert_eq!(db.totals(), totals);
-    let next = if ProcessLock::is_supported() {
+    let next = if crash::temp_exit_proof() {
         retire(&lock)
     } else {
         assert_eq!(retire(&lock), denied);

@@ -60,7 +60,7 @@ fn running(task: &Task) -> bool {
 fn a_kill_after_each_commit_preserves_the_last_intent_and_receipt() {
     use Cut::*;
     let mut cuts = vec![Created, Queued, QueuedThenRemove];
-    if ProcessLock::is_supported() {
+    if crash::temp_exit_proof() {
         cuts.extend([Selected, Confirmed, Sealed, Pause, Paused, Resume, Remove]);
     }
     if let Some(database) = env::var_os(DATABASE) {
