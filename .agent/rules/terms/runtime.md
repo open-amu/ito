@@ -20,7 +20,7 @@ See [naming.md](../naming.md) for the rules. "Not" lists what must not be confus
 | 驱动调用时段 | `DriverTurn` | One instance slot for one call, returned between polls | |
 | 冷记录、槽位预留 | cold record, reservation | A task record without a transfer slot, or the act of taking a native slot at registration | Reserved capacity is not a connection |
 | 会话容量 | session capacity | Transfer sessions held at once, with threads, memory and sockets | Cold records do not count |
-| 会话让位、短暂退避 | `yield_slot`, `TaskBlocker::Retry` | A completed idle session can yield when capacity is full. Transient failures wait for their own retry deadline | A retry never asks another session to yield |
+| 会话让位、短暂退避 | `yield_slot`, `TaskBlocker::Retry` | An idle session can yield under pressure after selection completion or confirmed pause. Transient failures wait for their own retry deadline | A retry never asks another session to yield |
 | 播放请求 | `request_reader` | A brief request to schedule a completed task again for playback | Does not grant a reader or skip verification |
 | 任务范围、分片快照 | `TaskRange`, `Watch::partition` | Read and resume half-open task ID ranges separately | Each range has its own cursor |
 | 订阅、快照、视图、游标 | `Watch`, `Snapshot`, `View`, `Cursor` | The view a caller may see and where to resume | |

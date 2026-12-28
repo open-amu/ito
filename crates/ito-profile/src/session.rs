@@ -81,12 +81,12 @@ impl<'a> SessionWorker<'a> {
                 if closing && task.rechecking() {
                     return Err(WorkerError::CheckpointRecheckRequired(binding).into());
                 }
-                if (closing || self.yield_slot())
+                if (closing || self.yield_slot(&task))
                     && self.can_retire(&task, &work)
                     && let Ok(_guard) = shared.exclusive(self.task_id)
                 {
                     // A reader could have entered before the edit reservation.
-                    if (!closing && !self.yield_slot()) || shared.task(self.task_id)? != task {
+                    if (!closing && !self.yield_slot(&task)) || shared.task(self.task_id)? != task {
                         continue;
                     }
                     return self.retire(&task);
@@ -139,11 +139,13 @@ impl<'a> SessionWorker<'a> {
         }
     }
 
-    fn yield_slot(&self) -> bool {
+    fn yield_slot(&self, task: &Task) -> bool {
         self.signal.yield_slot.load(Ordering::Acquire)
-            && self.completion.is_some_and(Completion::wanted_complete)
             && self.shared.playback.idle(self.task_id)
-            && self.shared.reports.can_yield(self.task_id, Instant::now())
+            && self
+                .shared
+                .reports
+                .can_yield_current(task, self.completion, Instant::now())
     }
 
     fn can_retire(&self, task: &Task, work: &[DriveAction]) -> bool {

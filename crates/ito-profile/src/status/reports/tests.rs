@@ -19,6 +19,111 @@ fn ready() -> Task {
     )
 }
 
+fn register(task: &Task) -> (Task, ito_domain::Binding) {
+    use ito_domain::{Attempt, Binding, BindingId, CreateAttempt};
+    let writer = Binding {
+        id: BindingId::new(1).expect("binding"),
+        attempt: CreateAttempt {
+            execution: task.execution(),
+            number: Attempt::new(1).expect("attempt"),
+        },
+    };
+    let task = task.dispatch(writer.attempt).expect("dispatch");
+    (task.bind(writer).expect("bound").0, writer)
+}
+
+#[test]
+fn only_a_confirmed_pause_can_yield_and_a_new_command_cancels_the_request() {
+    let reports = Reports::default();
+    let (running, writer) = register(&ready());
+    let task_id = running.execution().task;
+    let now = Instant::now();
+    let requested = running
+        .pause(task_id, running.control_version())
+        .expect("pause");
+    let complete = Some(Completion::WantedOnly);
+    reports.set(&requested, None, complete);
+    assert!(!reports.can_yield(task_id, now));
+    let paused = requested
+        .observed_pause(writer, true)
+        .expect("pause observed");
+    reports.set(&paused, None, None);
+    assert!(reports.can_yield(task_id, now));
+    assert!(reports.can_yield_current(&paused, None, now));
+    assert!(!reports.can_yield_current(&requested, None, now));
+    let resumed = paused
+        .resume(task_id, paused.control_version())
+        .expect("resume");
+    assert!(!reports.can_yield_current(&resumed, complete, now));
+    let removed = paused
+        .remove(task_id, paused.control_version())
+        .expect("remove")
+        .0;
+    assert!(!reports.can_yield_current(&removed, None, now));
+    reports.set(&paused, None, complete);
+    assert!(reports.request_reader(&paused, now));
+    assert!(!reports.can_yield(task_id, now));
+    assert!(!reports.can_yield_current(&paused, complete, now));
+}
+
+#[test]
+fn a_pause_during_recheck_cannot_yield_until_the_new_writer_has_sealed() {
+    use ito_domain::{
+        CheckpointSerial, FileId, FileManifest, Generation, LayoutEntry, ManifestId, Revision,
+        Selection,
+    };
+    let reports = Reports::default();
+    let initial = ready();
+    let mut next = initial.execution();
+    next.generation = Generation::new(2).expect("generation");
+    next.id = ExecutionId::new(2).expect("successor");
+    next.session.epoch = InstanceEpoch::new(2).expect("successor");
+    let manifest_id = ManifestId::new(1).expect("manifest");
+    let file_id = FileId::new(1).expect("file");
+    let layout = FileManifest::new(
+        manifest_id,
+        4,
+        &[LayoutEntry::Payload { file_id, bytes: 1 }],
+    )
+    .expect("one file");
+    let selection = Selection::new(&layout, manifest_id, &[file_id]).expect("selected");
+    let proof = selection
+        .confirm(&layout, selection.selection_version(), &[true])
+        .expect("readback");
+    let task = Task::rebuild_retirement(
+        initial.download(),
+        next,
+        Revision::new(5).expect("retired"),
+        Desired::Run,
+        Some(manifest_id),
+    )
+    .expect("successor");
+    let (bound, writer) = register(&task);
+    let held = bound.observed_pause(writer, true).expect("restart barrier");
+    let selected = held
+        .confirm_selection(writer, &proof)
+        .expect("selection")
+        .expect("confirmation");
+    let requested = selected
+        .pause(next.task, selected.control_version())
+        .expect("pause");
+    let now = Instant::now();
+    assert!(requested.rechecking());
+    reports.set(&requested, None, None);
+    assert!(!reports.can_yield(next.task, now));
+    let verified = requested
+        .checkpoint(
+            writer,
+            selection.key(),
+            CheckpointSerial::new(1).expect("first"),
+        )
+        .expect("verified");
+    reports.set(&verified, None, None);
+    assert!(reports.can_yield(next.task, now));
+    assert!(!reports.can_yield_current(&requested, None, now));
+    assert!(reports.can_yield_current(&verified, None, now));
+}
+
 #[test]
 fn capacity_preserves_the_completion_sample_and_repeated_reader_demand_is_bounded() {
     let reports = Reports::default();

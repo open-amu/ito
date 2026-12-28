@@ -1,59 +1,97 @@
 //! Session pressure and failed releases must never displace an active reader
 //! or strand a different task. No data can arrive without a network grant.
 
-use crate::{FileId, ProfileClient, ProfileError, ReadStatus, TaskBlocker};
-use crate::{ManagedProfile, Metainfo, PrincipalId, ProfileOptions, Receipt, ShutdownState};
+use crate::fixture::{TORRENT, add, eventually, profile};
+use crate::{FileId, Metainfo, ProfileError, ReadStatus, ShutdownState, TaskBlocker};
 use ito_domain::{Creation, Desired};
-use ito_fs::create_private_directory;
 use ito_ports::{
     files::{FileStore, PayloadRoot},
     store::StoreFailure,
 };
-use std::fs;
-use std::sync::{Mutex, MutexGuard, PoisonError};
-use std::time::Duration;
-use std::time::Instant;
+use std::{fs, time::Duration};
 
-const TORRENT: &[u8] = b"d4:infod5:filesld6:lengthi0e4:pathl1:aeed6:lengthi1e4:pathl1:beee4:name1:x12:piece lengthi16384e6:pieces20:\
-    \x86\xf7\xe4\x37\xfa\xa5\xa7\xfc\xe1\x5d\x1d\xdc\xb9\xea\xea\xea\x37\x76\x67\xb8ee";
-
-fn eventually(mut check: impl FnMut() -> bool) {
-    let limit = Instant::now() + Duration::from_secs(45);
-    while !check() {
-        assert!(Instant::now() < limit, "session did not progress");
-        std::thread::yield_now();
+#[test]
+fn eight_paused_incomplete_writers_allow_a_ninth_task_and_resume_after_recheck() {
+    let (_sessions, _temp, mut host, app) = profile();
+    let key = || app.request().expect("key");
+    let store = &*app.shared.store;
+    let manifest = |task| {
+        store
+            .manifest(store.history(), task)
+            .expect("claimed files")
+    };
+    let mut paused = Vec::new();
+    for _ in 0..8 {
+        let row = add(&app, 2);
+        let task = row.task;
+        eventually(|| {
+            app.task(task)
+                .expect("sealed")
+                .checkpoint_serial()
+                .is_some()
+                && app
+                    .completion(task)
+                    .expect("sample")
+                    .is_some_and(|c| !c.wanted_complete())
+        });
+        app.pause(key(), task, row.control_version).expect("pause");
+        eventually(|| app.task(task).expect("writer").writers().all_paused());
+        paused.push((app.task(task).expect("paused"), manifest(task)));
     }
-}
-
-fn add(app: &ProfileClient, file_id: u64) -> Receipt {
-    let (input, sources) = Metainfo::extract(TORRENT).expect("single byte");
-    let new = || app.request().expect("key");
-    let row = app.create(new(), &input, &sources).expect("create");
-    let file = FileId::new(file_id).expect("payload");
-    app.select(new(), row.task, row.control_version, &[file])
-        .expect("selection")
-}
-
-fn profile() -> (
-    MutexGuard<'static, ()>,
-    tempfile::TempDir,
-    ManagedProfile,
-    ProfileClient,
-) {
-    // The capacity test needs every native slot in the process.
-    static SESSIONS: Mutex<()> = Mutex::new(());
-    let sessions = SESSIONS.lock().unwrap_or_else(PoisonError::into_inner);
-    let temp = tempfile::tempdir().expect("workspace");
-    let db = temp.path().join("db");
-    let root = temp.path().join("output");
-    create_private_directory(&db).expect("private database");
-    create_private_directory(&root).expect("private output");
-    let options = ProfileOptions::new(db.join("tasks.db"), root);
-    let host = ManagedProfile::create(options).expect("profile");
-    let app = host
-        .client(PrincipalId::new(1).expect("principal"))
-        .expect("client");
-    (sessions, temp, host, app)
+    let ninth = add(&app, 2).task;
+    eventually(|| {
+        app.task(ninth)
+            .expect("ninth")
+            .checkpoint_serial()
+            .is_some()
+    });
+    let (old, files) = paused
+        .iter()
+        .find(|(row, _)| {
+            app.task(row.execution().task).expect("retained").creation() == Creation::Ready
+        })
+        .expect("one paused writer yielded");
+    let task = old.execution().task;
+    let retained = app.task(task).expect("owned");
+    assert_eq!(retained.desired(), Desired::Paused);
+    assert!(!retained.is_released());
+    assert!(&manifest(task) == files);
+    assert_eq!(retained.download(), old.download());
+    assert_eq!(retained.control_version(), old.control_version());
+    assert_ne!(retained.execution(), old.execution());
+    assert!(retained.needs_full_recheck());
+    assert_eq!(retained.checkpoint_serial(), None);
+    assert_eq!(retained.confirmed_selection(), None);
+    assert_eq!(retained.latest_selection(), old.confirmed_selection());
+    let payload = FileId::new(2).expect("selected file");
+    assert!(matches!(
+        app.open_reader(task, payload),
+        Err(ProfileError::Storage(StoreFailure::StalePlan))
+    ));
+    let resumed = app
+        .resume(key(), task, retained.control_version())
+        .expect("resume");
+    eventually(|| {
+        let current = app.task(task).expect("verified");
+        current.checkpoint_serial().is_some()
+            && !current.rechecking()
+            && current
+                .writers()
+                .bindings()
+                .any(|binding| current.writers().binding_paused(binding) == Some(false))
+    });
+    let current = app.task(task).expect("resumed");
+    assert_eq!(current.confirmed_selection(), retained.latest_selection());
+    assert_eq!(current.control_version(), resumed.control_version);
+    assert_eq!(current.execution(), retained.execution());
+    assert!(!current.is_released());
+    assert!(&manifest(task) == files);
+    let reader = app.open_reader(task, payload).expect("same selected file");
+    reader.close().expect("release reader");
+    assert_eq!(
+        host.close(Duration::from_secs(45)),
+        Ok(ShutdownState::Clean)
+    );
 }
 
 #[test]

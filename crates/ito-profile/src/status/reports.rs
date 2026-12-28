@@ -5,7 +5,7 @@
 mod tests;
 
 use super::{Completion, TaskBlocker, TaskId};
-use ito_domain::{ControlVersion, Task};
+use ito_domain::{ControlVersion, Creation, Desired, SelectionStatus, Task};
 use std::{
     collections::BTreeMap,
     sync::{Mutex, PoisonError},
@@ -34,9 +34,27 @@ struct Observation {
     blocker: Option<TaskBlocker>,
     completion: Option<Completion>,
     reader_requested: Option<Instant>,
+    idle: bool,
 }
 
 impl Observation {
+    // A pause request can precede its acknowledgement. Conversely, the
+    // restart barrier can pause a writer while the user still wants Run.
+    fn idle(task: &Task, completion: Option<Completion>) -> bool {
+        if !matches!(task.creation(), Creation::Bound(..))
+            || task.is_frozen()
+            || task.rechecking()
+            || matches!(task.selection(), Some(SelectionStatus::Pending(_)))
+        {
+            return false;
+        }
+        match task.desired() {
+            Desired::Run => completion.is_some_and(Completion::wanted_complete),
+            Desired::Paused => task.writers().all_paused(),
+            Desired::Removed => false,
+        }
+    }
+
     fn reader_pending(&self, now: Instant) -> bool {
         self.reader_requested
             .is_some_and(|at| now.saturating_duration_since(at) < Duration::from_secs(30))
@@ -90,6 +108,7 @@ impl Reports {
                 blocker,
                 completion,
                 reader_requested,
+                idle: Observation::idle(task, completion),
             }),
         );
     }
@@ -113,8 +132,26 @@ impl Reports {
         entries
             .get(&task.get())
             .and_then(Report::observation)
+            .is_some_and(|row| row.idle && !row.reader_pending(now))
+    }
+
+    // A capacity request may outlive the command or physical observation
+    // that made this session eligible. Recheck both on the owning thread.
+    pub(crate) fn can_yield_current(
+        &self,
+        task: &Task,
+        completion: Option<Completion>,
+        now: Instant,
+    ) -> bool {
+        let entries = self.0.lock().unwrap_or_else(PoisonError::into_inner);
+        entries
+            .get(&task.execution().task.get())
+            .and_then(Report::observation)
             .is_some_and(|row| {
-                row.completion.is_some_and(Completion::wanted_complete) && !row.reader_pending(now)
+                row.control_version == task.control_version()
+                    && row.idle
+                    && !row.reader_pending(now)
+                    && Observation::idle(task, completion)
             })
     }
 
