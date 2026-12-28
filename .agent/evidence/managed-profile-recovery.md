@@ -2,7 +2,7 @@
 
 2026-12-27. After the [initial work](managed-profile.md), these runs cover
 `71b86ec` through `1c5dca0` and the [fourth review](#fourth-review) up to `1026ad5`.
-See the [fifth review](managed-profile-retirement.md) for later retirement and tracker changes.
+See the [fifth and sixth reviews](managed-profile-retirement.md) for later retirement and tracker changes.
 
 ## Recovery on macOS arm64
 
