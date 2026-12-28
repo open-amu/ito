@@ -13,15 +13,16 @@ const PAGE: usize = 64;
 
 // Upload failures are delivered through the native recheck path. Ordinary
 // writes can wait for verification before prompting another observation.
-enum Effect {
+pub(super) enum Effect {
     Upload,
+    Read,
     Write,
     Observe,
 }
 
 pub(super) enum Deferred {
     Once(DriverError),
-    PayloadDenied,
+    PayloadDenied(Effect),
     Unavailable,
 }
 
@@ -43,10 +44,8 @@ impl<W: ManagedWrite> Live<W> {
         }
     }
 
-    /// Service published disk tickets between owner jobs without observing
-    /// the session, exactly as the ticket loop of a host pump would. The
-    /// first failure stops draining until the next host turn reports it. True if
-    /// the page filled, so more tickets may be waiting.
+    /// Drain one page without observing the session. Preserve the first
+    /// failure for the host. A full page can leave more tickets waiting.
     pub(in crate::backend) fn drain(&mut self) -> bool {
         if self.deferred.is_some() {
             return false;
@@ -78,7 +77,7 @@ impl<W: ManagedWrite> Live<W> {
     pub(in crate::backend) fn lost_access(&self) -> bool {
         matches!(
             self.deferred,
-            Some(Deferred::PayloadDenied | Deferred::Unavailable)
+            Some(Deferred::PayloadDenied(_) | Deferred::Unavailable)
         )
     }
 
@@ -86,10 +85,19 @@ impl<W: ManagedWrite> Live<W> {
         matches!(self.deferred, Some(Deferred::Unavailable))
     }
 
+    pub(super) fn denied_data_ticket(&self) -> bool {
+        matches!(
+            self.deferred,
+            Some(Deferred::PayloadDenied(Effect::Read | Effect::Write))
+        )
+    }
+
     pub(super) fn report_deferred(&mut self) -> Result<()> {
         match self.deferred {
             Some(Deferred::Unavailable) => Err(DriverError::Storage(StoreFailure::Unavailable)),
-            Some(Deferred::PayloadDenied) => Err(DriverError::Storage(StoreFailure::Unauthorized)),
+            Some(Deferred::PayloadDenied(_)) => {
+                Err(DriverError::Storage(StoreFailure::Unauthorized))
+            }
             Some(Deferred::Once(error)) => {
                 self.deferred = None;
                 Err(error)
@@ -131,7 +139,10 @@ impl<W: ManagedWrite> Live<W> {
                         effect = Effect::Upload;
                         disk.read(offset, bytes)
                     }
-                    DiskRequest::Read { offset, bytes } => disk.read(offset, bytes),
+                    DiskRequest::Read { offset, bytes } => {
+                        effect = Effect::Read;
+                        disk.read(offset, bytes)
+                    }
                     DiskRequest::Write { offset, bytes } => {
                         effect = Effect::Write;
                         disk.write(offset, bytes)
@@ -167,8 +178,8 @@ impl<W: ManagedWrite> Live<W> {
             // The worker revokes the grant and flags a failed upload.
             // Do not turn a racing pause into an unknown outcome.
             Effect::Upload => self.progress.notify(),
-            Effect::Write | Effect::Observe => {
-                if matches!(effect, Effect::Observe) || result.is_err() {
+            Effect::Read | Effect::Write | Effect::Observe => {
+                if !matches!(effect, Effect::Write) || result.is_err() {
                     self.progress.notify();
                 }
                 // The first flush can fail before any payload is pinned.
@@ -179,7 +190,7 @@ impl<W: ManagedWrite> Live<W> {
                     && self.disk.has_payloads()
                     && self.disk.sync_pins().is_ok()
                 {
-                    self.deferred = Some(Deferred::PayloadDenied);
+                    self.deferred = Some(Deferred::PayloadDenied(effect));
                 }
                 result.map_err(DriverError::Storage)?;
             }

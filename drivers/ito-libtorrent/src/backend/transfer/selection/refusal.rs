@@ -32,7 +32,10 @@ impl<P: ManagedPayload> Change<P> {
                 let reason = match self.advance_picker(live)? {
                     Step::Refused => Refusal::NotApplied,
                     Step::PauseRequired => Refusal::PauseRequired,
-                    step @ (Step::Inspect | Step::Continue | Step::Wait) => return Ok(step),
+                    step @ (Step::Inspect
+                    | Step::Continue
+                    | Step::Wait
+                    | Step::InterruptedSelection) => return Ok(step),
                 };
                 (reason, AuditRetry::first(Instant::now()))
             }

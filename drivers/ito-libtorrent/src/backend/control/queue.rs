@@ -89,7 +89,7 @@ impl<W: ManagedWrite> Owner<W> {
             };
             job(&mut self);
         }
-        self.control.stop().cancel().and(self.lifetime.close())
+        self.control.cancel().and(self.lifetime.close())
     }
 
     // Start the bound transfer's watcher once, then drain the tickets it
@@ -167,6 +167,7 @@ impl<W: ManagedWrite> Owner<W> {
                 return (Outcome::Unknown, Some(delay));
             }
             Ok(Step::Inspect) => (ActionState::Inspect, Outcome::Unknown),
+            Ok(Step::InterruptedSelection) => (ActionState::InterruptedSelection, Outcome::Unknown),
             Ok(step @ (Step::Refused | Step::PauseRequired)) => match command.cancel() {
                 Ok(()) if matches!(step, Step::PauseRequired) => {
                     (ActionState::PauseRequired, Outcome::PauseRequired)

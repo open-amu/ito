@@ -98,6 +98,13 @@ pub(super) fn page(total: usize, request: StopPageRequest) -> Outcome {
 }
 
 impl<P: ManagedPayload> Control<P> {
+    // Disconnection grants no stop. Report any latched failure even
+    // when the installed group has no unused candidate to cancel.
+    pub(super) fn cancel(mut self) -> Result<()> {
+        let outcome = self.settled().map(drop);
+        self.stop().cancel().and(outcome)
+    }
+
     pub(super) fn stop(&mut self) -> Stop<P> {
         let pins = match std::mem::replace(self, Self::Idle) {
             Self::Waiting(Queued::Selection(_, change)) => Ok(change.into_pins()),
@@ -109,6 +116,7 @@ impl<P: ManagedPayload> Control<P> {
             | Self::Sent(
                 _,
                 ActionState::Inspect
+                | ActionState::InterruptedSelection
                 | ActionState::Applied
                 | ActionState::NotApplied
                 | ActionState::PauseRequired

@@ -4,11 +4,14 @@
 mod exchange;
 mod install;
 mod refusal;
+#[cfg(test)]
+mod tests;
 mod verification;
 
 use super::{DriverError, Live, Result, Selection};
 use crate::backend::audit::AuditRetry;
 use ito_ports::files::{MAX_TARGETS, ManagedPayload, ManagedWrite};
+use ito_ports::store::StoreFailure;
 use refusal::Refusal;
 use std::time::Instant;
 use verification::ReadCursor;
@@ -18,6 +21,7 @@ pub(in crate::backend) enum Step {
     Wait,
     Refused,
     PauseRequired,
+    InterruptedSelection,
     Inspect,
 }
 
@@ -94,6 +98,14 @@ impl<P: ManagedPayload> Change<P> {
                 if live.lost_access() && matches!(self.phase, Phase::Proposed(_)) =>
             {
                 return Ok(Step::Refused);
+            }
+            // The writer owns the entire new group. A denied data ticket
+            // with synced pins proves no selection result, but leaves no
+            // unused candidate for an independently granted stop to close.
+            Err(DriverError::Storage(StoreFailure::Unauthorized))
+                if matches!(self.phase, Phase::Verifying(_)) && live.denied_data_ticket() =>
+            {
+                return Ok(Step::InterruptedSelection);
             }
             result => result?,
         };

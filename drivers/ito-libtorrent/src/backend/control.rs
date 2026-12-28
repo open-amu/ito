@@ -10,6 +10,7 @@ use super::{DriverError, Libtorrent, Owner};
 use ito_ports::{
     control::{Action, ActionKind, ControlDriver, Outcome, Report, StopPageRequest},
     files::ManagedWrite,
+    store::StoreFailure,
 };
 
 pub(super) enum Control<P> {
@@ -25,6 +26,7 @@ pub(super) enum ActionState {
     NotApplied,
     PauseRequired,
     Sealed(usize),
+    InterruptedSelection,
     Failed(DriverError),
 }
 
@@ -34,6 +36,9 @@ impl<P> Control<P> {
     pub(super) fn settled(&self) -> super::Result<bool> {
         match self {
             Self::Waiting(_) => Ok(false),
+            Self::Sent(_, ActionState::InterruptedSelection) => {
+                Err(DriverError::Storage(StoreFailure::Unauthorized))
+            }
             Self::Sent(_, ActionState::Failed(error)) => Err(*error),
             Self::Idle
             | Self::Sent(
@@ -57,7 +62,10 @@ impl<P> Control<P> {
             Self::Waiting(_)
             | Self::Sent(
                 _,
-                ActionState::Inspect | ActionState::Sealed(_) | ActionState::Failed(_),
+                ActionState::Inspect
+                | ActionState::Sealed(_)
+                | ActionState::InterruptedSelection
+                | ActionState::Failed(_),
             ) => true,
         }
     }
@@ -82,7 +90,7 @@ impl<W: ManagedWrite> Owner<W> {
         match receipt {
             ActionState::PauseRequired => return Outcome::PauseRequired,
             ActionState::NotApplied => return Outcome::NotApplied,
-            ActionState::Failed(_) => return Outcome::Unknown,
+            ActionState::InterruptedSelection | ActionState::Failed(_) => return Outcome::Unknown,
             ActionState::Sealed(total) => return stop::page(total, page),
             ActionState::Applied if !matches!(action.kind, ActionKind::Select(_)) => {
                 return Outcome::Applied;

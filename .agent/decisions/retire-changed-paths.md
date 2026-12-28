@@ -49,6 +49,16 @@ root vanishes during the last audit, retain the original pins until a
 fresh audit, including the group lease, succeeds. Return the registration
 only after the owner joins. Cancellation supplies no proof.
 
+**A denied native ticket after submission.** A path can still change
+between a retained read and a native read or write. During verification
+the installed group already belongs to the writer. Keep the failure
+visible and the selection unanswered. When the ticket was denied and
+the original pins synced, a [separate stop](../map/control.md) can still
+join the writer and collect its actual children. Carrying that denial
+into every stop would discard independent closure evidence. Never
+apply this exception to an unused candidate, uncertain write, failed
+sync or failed closure. Disconnect cannot grant a stop.
+
 **When the disk worker is still running.** A deferred checkpoint says
 nothing about a displaced file. Waiting for the next sample can stall
 the task for thirty seconds. On a blocked running choice let the same
