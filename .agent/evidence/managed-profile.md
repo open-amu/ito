@@ -5,6 +5,9 @@ earlier host, platform and network results see [capabilities](capabilities.md#ma
 Later [recovery, concurrent playback and private tracker checks](managed-profile-recovery.md)
 cover directory loss, repeated selection, transport handoff and the extra Linux block.
 
+See [task status](managed-profile-status.md) for stored completion, admission, damaged
+pieces, live subscriptions and the new idle diagnostics.
+
 ## Retirement and exit evidence
 
 - T11. [A real pending piece](../../tests/contracts/libtorrent/checkpoint/compatibility.rs)

@@ -57,4 +57,4 @@
 
 ## 当前状态
 
-六步已实现。应用从[任务视图](../guides/embedding.md#观察和播放)读取单个任务，用[快照和订阅](../design/subscriptions.md)跟踪任务列表。
+六步已实现。应用从[任务视图](../guides/embedding.md#观察和播放)读取单个任务，用[快照和订阅](../design/subscriptions.md)跟踪任务列表。升级、强行结束、损坏恢复、订阅和空闲测量的范围见[验证记录](../../.agent/evidence/managed-profile-status.md)。
