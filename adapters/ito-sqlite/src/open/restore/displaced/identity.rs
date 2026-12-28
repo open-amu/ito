@@ -11,25 +11,27 @@ pub(super) fn read(db: &Connection, profile: ProfileId) -> Result<Option<StoreEp
     if application == schema::BACKUP {
         return Err(StoreError::WrongEpoch);
     }
+    let mut matching_profile = false;
     let mut highest = 0;
     if has_table(db, "store_meta")? {
         // A newer schema may still expose either identifier independently.
         let mut metadata = db.prepare("SELECT * FROM main.store_meta")?;
         let mut rows = metadata.query([])?;
         while let Some(row) = rows.next()? {
-            if let Some(owner) = positive(row, "profile_id")?
-                && owner != profile.get()
-            {
-                return Err(StoreError::WrongProfile);
+            if let Some(owner) = positive(row, "profile_id")? {
+                if owner != profile.get() {
+                    return Err(StoreError::WrongProfile);
+                }
+                matching_profile = true;
             }
             if let Some(value) = positive(row, "store_epoch")? {
                 highest = highest.max(value);
             }
         }
     }
-    // SQLite accepts a zero-length file as a blank database. A readable
-    // database with actual pages must belong to Ito before we replace it.
-    if application != schema::ACTIVE {
+    // A damaged header can lose the application marker while the table
+    // still identifies this profile. An epoch alone proves no ownership.
+    if application != schema::ACTIVE && !matching_profile {
         let pages: u64 = db.query_row("PRAGMA page_count", [], |row| row.get(0))?;
         if pages != 0 {
             return Err(StoreError::UnsupportedFormat);

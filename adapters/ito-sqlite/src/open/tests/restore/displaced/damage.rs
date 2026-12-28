@@ -200,3 +200,38 @@ fn a_foreign_pending_database_vetoes_restore_over_an_unreadable_main_file() -> R
     assert!(!path.with_extension("db.ito-old-1").try_exists()?);
     Ok(())
 }
+
+#[test]
+fn a_matching_profile_still_identifies_a_displaced_store_with_a_broken_header() -> Result<()> {
+    for damaged in [68..72, 40..100] {
+        for owner in [7, 9] {
+            let dir = crate::fixture::tempdir()?;
+            let path = dir.path().join("state.db");
+            let copy = dir.path().join("copy.db");
+            backup_at(&dir.path().join("source.db"))?;
+            drop(writer(
+                &path,
+                OpenMode::Create {
+                    profile: profile(owner),
+                    epoch: epoch(33),
+                },
+            )?);
+            let mut bytes = fs::read(&path)?;
+            bytes[damaged.clone()].fill(0);
+            fs::write(&path, &bytes)?;
+            assert!(SqliteStore::open(&path, None, Time(1)).is_err());
+            let result = SqliteStore::restore(&path, &copy, None, Time(1));
+            if owner == 9 {
+                assert!(matches!(result, Err(StoreError::WrongProfile)));
+                assert_eq!(fs::read(&path)?, bytes);
+                assert!(!path.with_extension("db.ito-old").try_exists()?);
+            } else {
+                let restored = result?;
+                assert_eq!(restored.history().epoch, epoch(34));
+                restored.close()?;
+                assert_eq!(fs::read(path.with_extension("db.before-34"))?, bytes);
+            }
+        }
+    }
+    Ok(())
+}
