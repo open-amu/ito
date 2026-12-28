@@ -15,6 +15,7 @@ pub(super) enum Ticket {
     Read(u64),
     Write,
     Flush,
+    Checkpoint,
 }
 
 #[derive(Default)]
@@ -271,7 +272,7 @@ impl ManagedWrite for Writer {
         self.check(Ticket::Flush)
     }
     fn flush(&mut self) -> Result<()> {
-        Ok(())
+        self.check(Ticket::Checkpoint)
     }
     fn try_close_for_retirement(self) -> Result<GroupClosure<Self>> {
         // A cancelled ticket no longer owns the native worker. The

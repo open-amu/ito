@@ -42,8 +42,11 @@ impl<W: ManagedWrite> Libtorrent<W> {
             let result = owner
                 .checkpoint(history, binding, &choice)?
                 .capture(mode, |error| {
-                    if final_flush && error == StoreFailure::Unauthorized {
+                    if final_flush
+                        && matches!(error, StoreFailure::Unauthorized | StoreFailure::OutputFull)
+                    {
                         shutdown.audit_failed();
+                        return StoreFailure::Unauthorized;
                     }
                     // Losing the root during the audit leaves the same
                     // writer paused. No sample or stop proof exists yet.
@@ -93,7 +96,7 @@ impl<W: ManagedWrite> Live<W> {
             return Err(StoreFailure::Busy);
         }
         if mode != Mode::Observe {
-            self.disk.flush().map_err(flush_error)?;
+            self.flush_transfer().map_err(flush_error)?;
         }
         // Capture can replace the native readback even on a busy result.
         self.authority = None;

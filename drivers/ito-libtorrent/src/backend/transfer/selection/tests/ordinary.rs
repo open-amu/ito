@@ -17,6 +17,9 @@ fn retire(
             (StoreFailure::Unauthorized, StoreFailure::Unauthorized)
         }
         Fault::LeaseDuringSync(_, cause) => (StoreFailure::Unavailable, cause),
+        Fault::Ticket(_, StoreFailure::OutputFull) => {
+            (StoreFailure::OutputFull, StoreFailure::OutputFull)
+        }
         Fault::Ticket(_, StoreFailure::Busy | StoreFailure::Unavailable)
         | Fault::ForeignRoot(_) => (StoreFailure::Unavailable, fault.cause()),
         _ => panic!("unexpected retirement for {fault:?}"),
@@ -86,6 +89,60 @@ fn running(fault: Fault) {
 #[test]
 fn a_busy_first_flush_keeps_the_unselected_writer_for_retirement() {
     initial(Fault::Ticket(Ticket::Flush, StoreFailure::Busy));
+}
+
+#[test]
+fn a_full_first_flush_preserves_the_cause_until_unsealed_retirement() {
+    initial(Fault::Ticket(Ticket::Flush, StoreFailure::OutputFull));
+}
+
+#[test]
+fn an_output_full_write_keeps_the_failed_ticket_without_replaying_its_bytes() {
+    running(Fault::Ticket(Ticket::Write, StoreFailure::OutputFull));
+}
+
+#[test]
+fn a_full_checkpoint_flush_fences_further_writes_until_unsealed_retirement() {
+    use ito_ports::checkpoint::CheckpointDriver;
+    let fault = Fault::Ticket(Ticket::Checkpoint, StoreFailure::OutputFull);
+    let (driver, pause, first, gate) = verified(fault, SINGLE_BYTE, b"a");
+    gate.hold_pause();
+    let result = driver.capture_running(pause.history, pause.binding, &first);
+    let error = result.expect_err("full flush");
+    retire(
+        driver,
+        pause.binding,
+        pause.history,
+        &gate,
+        DriverError::Storage(error),
+        fault,
+    );
+}
+
+#[test]
+fn a_full_final_flush_refuses_a_checkpoint_and_requires_unsealed_retirement() {
+    use ito_ports::checkpoint::CheckpointDriver;
+    let fault = Fault::Ticket(Ticket::Checkpoint, StoreFailure::OutputFull);
+    let (driver, pause, first, gate) = verified(fault, SINGLE_BYTE, b"a");
+    gate.hold_pause();
+    let (history, binding) = (pause.history, pause.binding);
+    wait(|| {
+        driver
+            .pause_for_shutdown(history, binding)
+            .expect("pause")
+            .then_some(())
+    });
+    assert_eq!(
+        driver.capture(history, binding, &first, true).err(),
+        Some(StoreFailure::Unauthorized)
+    );
+    assert_eq!(
+        driver.close_writer(history, binding),
+        Err(StoreFailure::Busy)
+    );
+    gate.release();
+    wait(|| (driver.retire_unsealed(history, binding) == Ok(binding)).then_some(()));
+    assert_eq!(driver.close(), Ok(()));
 }
 
 #[test]

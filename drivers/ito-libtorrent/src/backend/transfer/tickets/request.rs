@@ -7,7 +7,7 @@ use super::{
 use ito_lt_sys::DiskRequest;
 
 enum Failure {
-    Pending,
+    Pending(StoreFailure),
     Failed(Effect, StoreFailure),
 }
 
@@ -59,20 +59,25 @@ impl<W: ManagedWrite> Live<W> {
                             || disk.check_pins(),
                             || disk.is_lease_pending(),
                         ) {
-                            Failure::Pending
+                            Failure::Pending(cause)
                         } else {
                             Failure::Failed(effect, cause)
                         }
                     })
                 },
-                |failure| matches!(failure, Failure::Pending),
+                |failure| matches!(failure, Failure::Pending(_)),
             )
             .inspect_err(|_| self.progress.notify())?;
         let Some(result) = operation else {
             return Ok(false);
         };
-        if matches!(result, Err(Failure::Pending)) {
-            return Err(DriverError::Pending);
+        if let Err(Failure::Pending(cause)) = result {
+            // An issued pause can wait on its original sync. Tell the
+            // host why, without failing the worker or resending bytes.
+            return Err(match cause {
+                StoreFailure::OutputFull => DriverError::Storage(cause),
+                _ => DriverError::Pending,
+            });
         }
         policy.completed();
         if notify {
@@ -89,6 +94,7 @@ impl<W: ManagedWrite> Live<W> {
             // that this writer needs retirement.
             self.deferred = Some(match cause {
                 StoreFailure::Unavailable | StoreFailure::Busy => Deferred::Unavailable,
+                StoreFailure::OutputFull => Deferred::OutputFull,
                 StoreFailure::Unauthorized => self.denied_ticket(effect)?,
                 _ => return Err(DriverError::Storage(cause)),
             });
@@ -107,6 +113,7 @@ impl<W: ManagedWrite> Live<W> {
         }
         match self.disk.sync_pins() {
             Ok(()) => Ok(Deferred::PayloadDenied(effect)),
+            Err(StoreFailure::OutputFull) => Ok(Deferred::OutputFull),
             // The lease can disappear between the two checks. After the
             // last denied recheck, keep the member failure for a separate
             // stop. That stop must sync and close the entire group itself.

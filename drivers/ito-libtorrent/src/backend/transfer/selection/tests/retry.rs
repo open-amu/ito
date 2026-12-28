@@ -161,6 +161,21 @@ fn a_foreign_root_cannot_exhaust_the_native_write_retries() {
 }
 
 #[test]
+fn a_full_recheck_flush_resumes_only_the_pending_sync_before_verification_finishes() {
+    let ticket = Ticket::Flush;
+    let cause = StoreFailure::OutputFull;
+    let (driver, change, gate) = recheck(Fault::Ticket(ticket, cause), SINGLE_BYTE, b"a");
+    wait(|| (gate.denials() > 0).then_some(()));
+    assert_eq!(driver.call(|owner| owner.control.settled()), Ok(Ok(false)));
+    assert_eq!(
+        driver.inspect_control(change, PAGE).outcome,
+        Outcome::Unknown
+    );
+    gate.release();
+    assert_recovered(driver, change, &gate, ticket, cause);
+}
+
+#[test]
 fn a_native_flush_waits_for_the_original_root_before_verification_finishes() {
     let ticket = Ticket::Flush;
     let fault = Fault::ForeignRoot(ticket);

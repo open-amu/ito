@@ -65,8 +65,10 @@ impl TicketPolicy {
             Self::Ordinary => false,
             Self::Pause => {
                 matches!(effect, Effect::Flush)
-                    && (matches!(cause, StoreFailure::Busy | StoreFailure::Unavailable)
-                        || (cause == StoreFailure::Unauthorized && lease_pending()))
+                    && (matches!(
+                        cause,
+                        StoreFailure::Busy | StoreFailure::Unavailable | StoreFailure::OutputFull
+                    ) || (cause == StoreFailure::Unauthorized && lease_pending()))
             }
             Self::Recheck(recheck) => recheck.defer(effect, cause, audit, lease_pending),
         }
@@ -99,6 +101,7 @@ impl RecheckTickets {
                 }
             }
             (Effect::Write | Effect::Flush, StoreFailure::Unavailable) => Reason::Audit,
+            (Effect::Flush, StoreFailure::OutputFull) => Reason::Audit,
             // The root can return before this audit. A different
             // member may now be denied. Let one fresh read check the
             // contributing pins, without hiding a truncated file.

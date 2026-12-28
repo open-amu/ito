@@ -56,7 +56,7 @@ impl<W: ManagedWrite> Libtorrent<W> {
     pub fn check_transfer_files(&self, task: &Task) -> Result<()> {
         self.with_transfer(task, |live, _| {
             live.disk.check_pins().map_err(DriverError::Storage)?;
-            live.disk.flush().map_err(DriverError::Storage)
+            live.flush_transfer().map_err(DriverError::Storage)
         })
     }
 

@@ -5,9 +5,9 @@ use std::time::Duration;
 
 #[test]
 fn ordinary_work_and_pause_never_retain_data_and_only_pause_can_wait_for_sync() {
-    use StoreFailure::{Busy, OutcomeUnknown, Unauthorized, Unavailable};
+    use StoreFailure::{Busy, OutcomeUnknown, OutputFull, Unauthorized, Unavailable};
     for mut policy in [TicketPolicy::Ordinary, TicketPolicy::Pause] {
-        for cause in [Busy, Unauthorized, Unavailable, OutcomeUnknown] {
+        for cause in [Busy, Unauthorized, Unavailable, OutputFull, OutcomeUnknown] {
             for effect in [Effect::Read, Effect::Write, Effect::Upload, Effect::Clear] {
                 assert!(!policy.defer(
                     &effect,
@@ -23,7 +23,8 @@ fn ordinary_work_and_pause_never_retain_data_and_only_pause_can_wait_for_sync() 
                     || panic!("unexpected audit"),
                     || false
                 ),
-                matches!(policy, TicketPolicy::Pause) && matches!(cause, Busy | Unavailable)
+                matches!(policy, TicketPolicy::Pause)
+                    && matches!(cause, Busy | Unavailable | OutputFull)
             );
         }
     }

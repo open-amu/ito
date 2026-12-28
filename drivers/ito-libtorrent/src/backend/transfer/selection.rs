@@ -89,11 +89,12 @@ impl<P: ManagedPayload> Change<P> {
         live.revoke_sharing()?;
         live.cancel_reads()?;
         let (snapshot, progress) = match live.service_page() {
-            Err(DriverError::Pending)
-                if matches!(
-                    self.phase,
-                    Phase::Resetting(_) | Phase::Assigning | Phase::Verifying(_)
-                ) =>
+            Err(DriverError::Pending | DriverError::Storage(StoreFailure::OutputFull))
+                if !live.lost_access()
+                    && matches!(
+                        self.phase,
+                        Phase::Resetting(_) | Phase::Assigning | Phase::Verifying(_)
+                    ) =>
             {
                 return Ok(Step::Wait);
             }

@@ -143,7 +143,9 @@ impl<W: ManagedWrite> Owner<W> {
                     // The failed ticket is observed before native.pause.
                     // A later inspection failure cannot take this path.
                     Err(DriverError::Storage(
-                        StoreFailure::Unauthorized | StoreFailure::Unavailable,
+                        StoreFailure::Unauthorized
+                        | StoreFailure::Unavailable
+                        | StoreFailure::OutputFull,
                     )) if self.lifetime.ready().is_some_and(|live| live.lost_access()) => {
                         Ok(Step::Refused)
                     }

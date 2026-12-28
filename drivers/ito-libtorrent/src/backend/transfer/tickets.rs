@@ -28,6 +28,7 @@ pub(super) enum Deferred {
     Once(DriverError),
     PayloadDenied(Effect),
     Unavailable,
+    OutputFull,
 }
 
 impl<W: ManagedWrite> Live<W> {
@@ -81,12 +82,27 @@ impl<W: ManagedWrite> Live<W> {
     pub(in crate::backend) fn lost_access(&self) -> bool {
         matches!(
             self.deferred,
-            Some(Deferred::PayloadDenied(_) | Deferred::Unavailable)
+            Some(Deferred::PayloadDenied(_) | Deferred::Unavailable | Deferred::OutputFull)
         )
     }
 
     pub(in crate::backend) fn interrupted(&self) -> bool {
-        matches!(self.deferred, Some(Deferred::Unavailable))
+        matches!(
+            self.deferred,
+            Some(Deferred::Unavailable | Deferred::OutputFull)
+        )
+    }
+
+    // A checkpoint or file audit can discover a delayed write failure
+    // outside a native request. Quiesce this writer just as for a failed
+    // ticket. Only a fresh writer may reuse the bytes after verification.
+    pub(super) fn flush_transfer(&mut self) -> std::result::Result<(), StoreFailure> {
+        self.disk.flush().inspect_err(|cause| {
+            if *cause == StoreFailure::OutputFull {
+                self.deferred = Some(Deferred::OutputFull);
+                self.progress.notify();
+            }
+        })
     }
 
     pub(super) fn denied_data_ticket(&self) -> bool {
@@ -99,6 +115,7 @@ impl<W: ManagedWrite> Live<W> {
     pub(super) fn report_deferred(&mut self) -> Result<()> {
         match self.deferred {
             Some(Deferred::Unavailable) => Err(DriverError::Storage(StoreFailure::Unavailable)),
+            Some(Deferred::OutputFull) => Err(DriverError::Storage(StoreFailure::OutputFull)),
             Some(Deferred::PayloadDenied(_)) => {
                 Err(DriverError::Storage(StoreFailure::Unauthorized))
             }
