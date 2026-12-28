@@ -20,6 +20,9 @@ unused pins. Before a native reset or priority change, the [exchange](../map/sel
 can refuse without losing the old group. A second fallible installation
 audit after acceptance could leave the grant permanently unresolved.
 Failures after the picker changes still cannot prove non-application.
+A short read and a missing root can both report unavailability. Keep a
+retained piece pending only when an independent audit also cannot reach
+the group. Otherwise a truncated file could hide behind a retry forever.
 A failed write or initial flush ends the native disk worker. Keep its
 cause, join it once and require unsealed retirement or removal. If the
 root vanishes during the last audit, retain the original pins until a

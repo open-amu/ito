@@ -11,6 +11,26 @@ fn example() -> (ManagedDisk<Writer>, Selection) {
 }
 
 #[test]
+fn a_missing_root_during_recheck_preserves_the_candidate_until_it_can_be_read() {
+    let (mut disk, next) = example();
+    disk.begin_reselection(&next).expect("fenced");
+    assert!(disk.stage_verified(0, &next).expect("saved"));
+    disk.reinstall(&next, Pins::for_selection(&next))
+        .expect("swap");
+    disk.writer.fail_read = Some(File::Boundary);
+    disk.writer.missing_root = true;
+    assert_eq!(disk.try_read_staged(0), Ok(std::task::Poll::Pending));
+    assert_eq!(disk.next_staged(), Some(0));
+    assert_eq!(disk.write(0, b"unsafe"), Err(StoreFailure::Unauthorized));
+    disk.writer.fail_read = None;
+    disk.writer.missing_root = false;
+    assert_eq!(disk.read_staged(0).expect("original bytes"), b"abcdef");
+    assert_eq!(disk.next_staged(), None);
+    denied(&mut disk, 0, 6, StoreFailure::Unavailable);
+    disk.close().expect("close");
+}
+
+#[test]
 fn only_the_exact_fenced_choice_accepts_staging_or_replacement() {
     let (mut disk, next) = example();
     let changed = choice(&layout(BLOCK, &[payload(1, 3), payload(2, 3)]), &[2]);

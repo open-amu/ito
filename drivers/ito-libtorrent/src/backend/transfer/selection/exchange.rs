@@ -97,7 +97,7 @@ impl<P: ManagedPayload> Change<P> {
         )?;
         live.progress.notify();
         live.installed = Some(self.selection.clone());
-        self.phase = Phase::Verifying(None);
+        self.phase = Phase::Verifying(Default::default());
         Ok(Step::Wait)
     }
 }

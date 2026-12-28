@@ -66,7 +66,7 @@ impl<P: ManagedPayload> Change<P> {
         live.lifetimes = total;
         live.installed = Some(self.selection.clone());
         if reset {
-            self.phase = Phase::Verifying(None);
+            self.phase = Phase::Verifying(Default::default());
             Ok(Step::Wait)
         } else {
             Ok(Step::Inspect)

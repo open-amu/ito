@@ -35,6 +35,10 @@ the confirmation by a full priority readback from the live writer.
   wait for its own flush. A [refusal](../../drivers/ito-libtorrent/src/backend/transfer/selection/refusal.rs)
   requires an unchanged picker and closure of the unused group. Transfer stays
   fenced until readback. A [stop](control.md) may supersede that action.
+- During a paused change, a failed [read of a retained piece](../../drivers/ito-libtorrent/src/disk/reselection/staged.rs)
+  can wait only if the pin audit also reports unavailability. Keep the
+  [read position](../../drivers/ito-libtorrent/src/backend/transfer/selection/verification.rs)
+  on either side of reset. Never repeat a failed boundary write or a native submission.
 - A rejection withdraws the pending choice only. An unknown result is not a rejection.
 - Changing files on a running writer needs a confirmed pause first (`PauseRequired`).
 - Files chosen earlier stay reserved and protected until release. After release the historical

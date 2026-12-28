@@ -3,6 +3,7 @@
 
 use ito_domain::{FileId, Selection};
 use ito_ports::{files::ManagedWrite, store::StoreFailure};
+use std::task::Poll;
 
 use crate::disk::{
     Result,
@@ -72,7 +73,7 @@ impl Staged {
         coverage: &Coverage,
         writer: &mut impl ManagedWrite,
         boundary: usize,
-    ) -> Result<bool> {
+    ) -> Result<Poll<bool>> {
         let index = u64::from(piece);
         if self.contains(index) {
             return Err(StoreFailure::InvalidPlan);
@@ -80,7 +81,7 @@ impl Staged {
         let transfer = self.previous.piece(piece)?;
         for slice in transfer.slices() {
             if slice.destination != Destination::Padding && !coverage.includes(slice.absolute) {
-                return Ok(false);
+                return Ok(Poll::Ready(false));
             }
         }
         for slice in transfer.slices() {
@@ -88,13 +89,17 @@ impl Staged {
                 && self.removed(file)
             {
                 let mut bytes = vec![0; slice.buffer.len()];
-                writer.read_payload_at(file, slice.offset, &mut bytes)?;
+                let read = writer.read_payload_at(file, slice.offset, &mut bytes);
+                if missing_root(&read, writer) {
+                    return Ok(Poll::Pending);
+                }
+                read?;
                 writer.write_boundary_at(boundary, slice.absolute.start, &bytes)?;
             }
         }
         // A failed copy can leave partial bytes but never a candidate.
         self.pieces[(index / BITS) as usize] |= 1 << (index % BITS);
-        Ok(true)
+        Ok(Poll::Ready(true))
     }
 
     pub(super) fn read(
@@ -102,10 +107,14 @@ impl Staged {
         piece: u32,
         writer: &mut impl ManagedWrite,
         boundary: usize,
-    ) -> Result<Vec<u8>> {
+    ) -> Result<Poll<Vec<u8>>> {
         let index = u64::from(piece);
         if !self.contains(index) {
             return Err(StoreFailure::Unauthorized);
+        }
+        let read = self.load(piece, writer, boundary);
+        if missing_root(&read, writer) {
+            return Ok(Poll::Pending);
         }
         self.pieces[(index / BITS) as usize] &= !(1 << (index % BITS));
         // No insertions are possible after installation. Advance past
@@ -113,6 +122,10 @@ impl Staged {
         while self.pieces.get(self.cursor) == Some(&0) {
             self.cursor += 1;
         }
+        read.map(Poll::Ready)
+    }
+
+    fn load(&self, piece: u32, writer: &mut impl ManagedWrite, boundary: usize) -> Result<Vec<u8>> {
         let transfer = self.previous.piece(piece)?;
         let mut bytes = vec![0; transfer.len()];
         for slice in transfer.slices() {
@@ -129,4 +142,11 @@ impl Staged {
         }
         Ok(bytes)
     }
+}
+
+// A short read is also Unavailable. Only an independent failure to
+// reach the pinned group can defer a read. Never retry a failed write.
+fn missing_root<T>(read: &Result<T>, writer: &impl ManagedWrite) -> bool {
+    matches!(read, Err(StoreFailure::Unavailable))
+        && writer.check_pins() == Err(StoreFailure::Unavailable)
 }

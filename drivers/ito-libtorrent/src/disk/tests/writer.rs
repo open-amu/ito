@@ -49,6 +49,7 @@ pub(super) struct Writer {
     pub(super) reads: Vec<(File, u64, usize)>,
     pub(super) fail_write: Option<File>,
     pub(super) fail_read: Option<File>,
+    pub(super) missing_root: bool,
     pub(super) busy_stamp: Option<File>,
     pub(super) fail_install: bool,
     pub(super) fail_detach: bool,
@@ -113,6 +114,14 @@ impl Writer {
 
 impl ManagedWrite for Writer {
     type Payload = Pins;
+
+    fn check_pins(&self) -> Result<()> {
+        if self.missing_root {
+            Err(StoreFailure::Unavailable)
+        } else {
+            Err(StoreFailure::Unauthorized)
+        }
+    }
 
     fn base_count(&self) -> usize {
         self.base_count

@@ -9,6 +9,7 @@ use super::{
     Routes, Selection, StoreFailure,
 };
 use staged::Staged;
+use std::task::Poll;
 
 pub(super) enum Mapping {
     Detached,
@@ -90,7 +91,11 @@ impl<W: ManagedWrite> ManagedDisk<W> {
 
     /// Called only for an old native `have` observation. Skip pieces with
     /// incomplete physical coverage or no intersection with the next group.
-    pub(crate) fn stage_verified(&mut self, piece: u32, selection: &Selection) -> Result<bool> {
+    pub(crate) fn try_stage_verified(
+        &mut self,
+        piece: u32,
+        selection: &Selection,
+    ) -> Result<Poll<bool>> {
         let Mapping::Staging { next, staged } = &mut self.mapping else {
             return Err(StoreFailure::Unauthorized);
         };
@@ -101,7 +106,7 @@ impl<W: ManagedWrite> ManagedDisk<W> {
             return Err(StoreFailure::OutOfRange);
         }
         if !next.selects(piece.into()) {
-            return Ok(false);
+            return Ok(Poll::Ready(false));
         }
         staged.save(piece, &self.coverage, &mut self.writer, self.boundary_index)
     }
@@ -162,9 +167,9 @@ impl<W: ManagedWrite> ManagedDisk<W> {
         }
     }
 
-    /// Consume exactly one old candidate. Its bytes can only be submitted
-    /// to the picker for rehashing. This grants no ordinary read coverage.
-    pub(crate) fn read_staged(&mut self, piece: u32) -> Result<Vec<u8>> {
+    /// A pending read preserves the fence. Only completed bytes can be
+    /// submitted to the picker for rehashing, never for ordinary reads.
+    pub(crate) fn try_read_staged(&mut self, piece: u32) -> Result<Poll<Vec<u8>>> {
         match std::mem::replace(&mut self.mapping, Mapping::Detached) {
             Mapping::Rechecking {
                 current,

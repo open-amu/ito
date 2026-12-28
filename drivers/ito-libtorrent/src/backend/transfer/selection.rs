@@ -11,6 +11,7 @@ use crate::backend::audit::AuditRetry;
 use ito_ports::files::{MAX_TARGETS, ManagedPayload, ManagedWrite};
 use refusal::Refusal;
 use std::time::Instant;
+use verification::ReadCursor;
 
 pub(in crate::backend) enum Step {
     Continue,
@@ -27,7 +28,7 @@ pub(in crate::backend) struct Change<P> {
 
 enum Phase<P> {
     Proposed(P),
-    Saving(P, u32),
+    Saving(P, ReadCursor<u32>),
     Preparing {
         pins: P,
         reset: bool,
@@ -45,7 +46,7 @@ enum Phase<P> {
         reset: bool,
         retry: AuditRetry,
     },
-    Verifying(Option<u32>),
+    Verifying(ReadCursor<Option<u32>>),
     Consumed,
 }
 
@@ -120,28 +121,19 @@ impl<P: ManagedPayload> Change<P> {
                     let Phase::Proposed(pins) = self.take() else {
                         return Err(DriverError::Native);
                     };
-                    self.phase = Phase::Saving(pins, 0);
+                    self.phase = Phase::Saving(pins, ReadCursor::default());
                 } else {
                     return self.prepare(live, AuditRetry::first(Instant::now()));
                 }
             }
-            Phase::Saving(_, from) => {
+            Phase::Saving(_, cursor) => {
                 if !snapshot.paused {
                     return Err(DriverError::Native);
                 }
-                if let Some(index) = live.disk.next_candidate(*from) {
-                    if live.native.have(index)?
-                        && live.disk.stage_verified(index, &self.selection).is_err()
-                    {
-                        live.disk
-                            .cancel_reselection(&self.selection)
-                            .map_err(DriverError::Storage)?;
-                        return Ok(Step::Refused);
-                    }
-                    *from = index.checked_add(1).ok_or(DriverError::Invalid)?;
-                } else {
-                    return self.prepare(live, AuditRetry::first(Instant::now()));
+                if let Some(step) = live.save(cursor, &self.selection)? {
+                    return Ok(step);
                 }
+                return self.prepare(live, AuditRetry::first(Instant::now()));
             }
             Phase::Preparing { retry, .. } => {
                 let Some(next) = retry.next(Instant::now()) else {

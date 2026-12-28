@@ -23,6 +23,11 @@ fn a_paused_replacement_waits_for_the_root_and_keeps_the_writer_paused() {
 }
 
 #[test]
+fn a_missing_root_before_copying_a_verified_piece_keeps_the_granted_replacement() {
+    confirm(Choice::Verified);
+}
+
+#[test]
 fn removal_before_the_root_returns_supersedes_the_granted_choice() {
     for choice in [Choice::First, Choice::Replacement] {
         remove(choice, Stop::AfterReturn);
@@ -73,6 +78,7 @@ fn a_stop_can_close_a_deleted_uninstalled_candidate_when_the_original_root_retur
 enum Choice {
     First,
     Replacement,
+    Verified,
 }
 
 enum Stop {
@@ -102,9 +108,16 @@ impl Outage {
 fn interrupt(t: &Trial, change: &Choice) -> Outage {
     let choice = match change {
         Choice::First => t.choose(&[file(2)]),
-        Choice::Replacement => {
+        Choice::Replacement | Choice::Verified => {
             let first = t.choose(&[file(1)]);
-            t.accept(2, first.clone());
+            let task = t.accept(2, first.clone());
+            if matches!(change, Choice::Verified) {
+                t.driver
+                    .submit_piece(&task, 0, pieces::first())
+                    .expect("first piece");
+                assert_eq!(t.settle().piece, PieceState::Idle);
+                assert_eq!(t.driver.have(t.binding, 0), Ok(true));
+            }
             crate::reselection::pause(t, 3);
             first
                 .replace(first.manifest_id(), first.selection_version(), &[file(2)])
@@ -119,7 +132,7 @@ fn interrupt(t: &Trial, change: &Choice) -> Outage {
     let files = t.host.files(&t.root);
     let request = t.request(4);
     let receipt = files.select(request, input.clone()).expect("requested");
-    if matches!(change, Choice::Replacement) {
+    if matches!(change, Choice::Replacement | Choice::Verified) {
         t.host
             .service
             .submit(t.client.resume(5, receipt.task, receipt.control_version))
@@ -226,8 +239,11 @@ fn confirm(change: Choice) {
         }
     );
 
-    if matches!(change, Choice::Replacement) {
+    if matches!(change, Choice::Replacement | Choice::Verified) {
         assert!(t.settle().paused);
+        if matches!(change, Choice::Verified) {
+            assert_eq!(t.driver.have(binding, 0), Ok(true));
+        }
         assert_eq!(after.task.writers().binding_paused(binding), Some(true));
         assert_eq!(t.drive(), Progress::Applied);
         assert!(!t.settle().paused);
@@ -236,9 +252,11 @@ fn confirm(change: Choice) {
         t.host.controls(&t.driver).drive(binding),
         Ok(Progress::Idle)
     );
-    t.driver
-        .submit_piece(&t.snapshot(), 0, pieces::first())
-        .expect("verified routing");
+    if !matches!(change, Choice::Verified) {
+        t.driver
+            .submit_piece(&t.snapshot(), 0, pieces::first())
+            .expect("verified routing");
+    }
     assert_eq!(t.settle().piece, PieceState::Idle);
     assert_eq!(t.driver.have(binding, 0), Ok(true));
     crate::reselection::pause(&t, 6);
