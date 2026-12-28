@@ -114,3 +114,20 @@ The following runs include the implementation through `e9ef9cb`.
 | macOS arm64, `./tools/check.sh native --release` | 589 Rust tests and 18 CTest cases passed |
 | Linux arm64, Btrfs, `./tools/check.sh native --sanitizer undefined` | 620 Rust tests, 18 CTest cases and seven UBSan linkage checks passed with the two startup children described above |
 | Linux arm64, `./tools/check.sh network wan --unshaped` | 25 of 25 tests verified, including managed reconnection. The plain run took 128.12 s including the isolated prechecks |
+
+## Hosted checks and the Windows recheck fixture
+
+At `1b7e666` the [Linux x86-64 UBSan job](https://github.com/open-amu/ito/actions/runs/52338281268/job/161874784485)
+passed all three descriptor cases. The [iOS simulator step](https://github.com/open-amu/ito/actions/runs/52338281268/job/161874784288)
+passed the keychain and TLS checks. In the [Windows release job](https://github.com/open-amu/ito/actions/runs/52338281268/job/161874784362)
+the test tried to move the registered root. Windows reported sharing
+violation 32 before the observation. The [directory handle](../../adapters/ito-winfs-sys/src/open/native.rs)
+permits concurrent reads and writes but excludes deletion.
+
+The portable reopen and the additional Unix root outage are separate
+cases. Each observes the paused writer before accepting the inherited
+selection, once with a usable network and once during a switch.
+Overlaid on `13a1ac6` on
+macOS arm64, both tests falsely reported NetworkConditions on the usable
+network. With the same tests on `1b7e666`, both passed four consecutive
+runs. Neither case changes production handle sharing.

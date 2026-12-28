@@ -100,6 +100,18 @@ fn a_refused_activation_reports_the_current_limit_until_both_writers_fit() {
 
 #[test]
 fn a_recheck_only_reports_network_conditions_when_the_host_excludes_transfer() {
+    check_reopened_network(false);
+}
+
+// Windows pins the registered directory without delete sharing. A live
+// root can only be moved out of the way on Unix.
+#[cfg(unix)]
+#[test]
+fn a_returning_root_does_not_mask_or_invent_a_network_restriction() {
+    check_reopened_network(true);
+}
+
+fn check_reopened_network(move_root: bool) {
     use crate::fixture::{add, eventually, profile};
     use crate::{ManagedProfile, PrincipalId, ProfileOptions, ShutdownState};
     use ito_domain::{NetworkCapability, NetworkConditions, NetworkLimits};
@@ -148,11 +160,15 @@ fn a_recheck_only_reports_network_conditions_when_the_host_excludes_transfer() {
         }));
         let root = temp.path().join("output");
         let away = temp.path().join("away");
-        fs::rename(&root, &away).expect("move root");
+        if move_root {
+            fs::rename(&root, &away).expect("move root");
+        }
         app.resume(app.request().expect("resume"), task, paused.control_version)
             .expect("resume");
-        eventually(|| app.blocker(task) == Ok(Some(TaskBlocker::Files)));
-        fs::rename(&away, &root).expect("restore root");
+        if move_root {
+            eventually(|| app.blocker(task) == Ok(Some(TaskBlocker::Files)));
+            fs::rename(&away, &root).expect("restore root");
+        }
         let (current, reason) = receive.recv_timeout(timeout).expect("selection");
         assert!(current.rechecking());
         assert!(current.writers().all_paused());
