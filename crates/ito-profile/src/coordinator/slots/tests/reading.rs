@@ -47,6 +47,79 @@ fn a_busy_task_read_does_not_block_a_sibling_release_and_is_revisited() {
 }
 
 #[test]
+fn removal_before_the_session_first_reads_its_task_returns_the_slot_for_release() {
+    use crate::{FileId, fixture::sessions};
+    use ito_domain::Creation;
+    use ito_ports::files::FileStore;
+
+    let _sessions = sessions();
+    let (_temp, client, row) = unscheduled();
+    let shared = &client.shared;
+    let task = row.task;
+    let key = || client.request().expect("request");
+    let chosen = client
+        .select(
+            key(),
+            task,
+            row.control_version,
+            &[FileId::new(1).expect("payload")],
+        )
+        .expect("queued");
+    let ready = shared.delivery_snapshot(task).expect("admission");
+    assert_eq!(ready.task.creation(), Creation::Ready);
+    let store = &*shared.store;
+    let claim = store.manifest(store.history(), task).expect("claim");
+    let request = key();
+    let receipt = client
+        .remove(request, task, chosen.control_version)
+        .expect("remove");
+    let removed = client.task(task).expect("removed");
+    assert_eq!(removed.creation(), Creation::Superseded);
+    assert_eq!(removed.execution(), ready.task.execution());
+    assert_eq!(removed.last_attempt(), None);
+    assert_eq!(removed.revision(), receipt.revision);
+
+    // The coordinator still holds the original Ready snapshot. Only
+    // the new session can see the removal before its first registration.
+    let mut owner = Coordinator::default();
+    assert_eq!(owner.admit(shared, Ok(ready)), Ok(None));
+    assert!(owner.slots.active(task));
+    let deadline = Instant::now() + Duration::from_secs(5);
+    while owner.slots.active(task) && Instant::now() < deadline {
+        owner.slots.reap(shared).expect("reap");
+        thread::yield_now();
+    }
+    if owner.slots.active(task) {
+        shared.stop();
+        owner.slots.join(shared).expect("stop session");
+        shared.announcers.join().expect("announcers");
+        finish::certify(shared, &mut owner.slots).expect("no writer");
+        panic!("superseded task retained its session slot until close");
+    }
+    assert_eq!(client.task(task), Ok(removed.clone()));
+    assert!(store.manifest(store.history(), task) == Ok(claim));
+    assert_eq!(
+        owner.admit(shared, shared.delivery_snapshot(task)),
+        Ok(None)
+    );
+    let released = removed.release().expect("release projection");
+    assert_eq!(client.task(task), Ok(released.clone()));
+    assert!(matches!(
+        store.manifest(store.history(), task),
+        Err(StoreFailure::StalePlan)
+    ));
+    assert_eq!(
+        client.remove(request, task, chosen.control_version),
+        Ok(receipt)
+    );
+    assert_eq!(SessionWorker::run(shared, task, &Signal::new()), Ok(()));
+    assert_eq!(client.task(task), Ok(released));
+    shared.stop();
+    shared.announcers.join().expect("announcers");
+    finish::certify(shared, &mut owner.slots).expect("no writer");
+}
+
+#[test]
 fn a_restore_hold_is_consistent_with_the_task_observed_for_admission() {
     let (_temp, client, row) = unscheduled();
     let shared = &client.shared;

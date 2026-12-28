@@ -15,6 +15,20 @@ impl SessionWorker<'_> {
         // Close can also start this worker to settle a proven old exit.
         // Keep its slot until the initial read can classify the reservation.
         let task = reread(shared, || shared.task(task_id))?;
+        if task.is_released() {
+            return Ok(());
+        }
+        // Removal can win after admission. Return the slot for the
+        // coordinator's file drain unless a writer may still need proof.
+        if task.desired() == Desired::Removed {
+            match task.creation() {
+                Creation::Ready | Creation::Superseded | Creation::Rejected(..) => return Ok(()),
+                Creation::Dispatching(_)
+                | Creation::Uncertain(_)
+                | Creation::Bound(..)
+                | Creation::Quarantined { .. } => {}
+            }
+        }
         let history = shared.store.history();
         let session = shared.registration(&task)?;
         if session != task.execution().session

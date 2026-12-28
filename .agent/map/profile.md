@@ -21,7 +21,10 @@ and scheduler to every runtime entry. No runtime entry depends on this crate.
    keep panicked registrations out of circulation. [Reports](../../crates/ito-profile/src/status/reports.rs)
    expire with the control version except when a panic strands a session.
 3. [Registration](../../crates/ito-profile/src/session/registration.rs) checks the actual
-   content and session. A [reservation](../../crates/ito-profile/src/session/reserved.rs)
+   content and session. If [removal wins before the first read](../../crates/ito-profile/src/coordinator/slots/tests/reading.rs)
+   and creation never took effect, return the slot before reserving an
+   epoch. The next admission scan can drain and release the group.
+   A [reservation](../../crates/ito-profile/src/session/reserved.rs)
    can settle an old execution under independent evidence without creating a new writer.
 4. The [session](../../crates/ito-profile/src/session.rs) owns the transfer waiter and
    schedules [one action](../../crates/ito-profile/src/session/actions.rs). On a conflict
