@@ -49,12 +49,21 @@ pub(super) struct Writer {
     pub(super) reads: Vec<(File, u64, usize)>,
     pub(super) fail_write: Option<File>,
     pub(super) fail_read: Option<File>,
-    pub(super) missing_root: bool,
+    pub(super) root: Root,
     pub(super) busy_stamp: Option<File>,
     pub(super) fail_install: bool,
     pub(super) fail_detach: bool,
     pub(super) fail_flush: bool,
     pub(super) flushes: usize,
+}
+
+#[derive(Default)]
+pub(super) enum Root {
+    #[default]
+    Unchecked,
+    Missing,
+    Returning,
+    Available,
 }
 
 impl Writer {
@@ -90,6 +99,10 @@ impl Writer {
         assert!(!bytes.is_empty());
         self.reads.push((file, offset, bytes.len()));
         bytes.fill(0xe5);
+        if matches!(self.root, Root::Returning) {
+            self.root = Root::Available;
+            return Err(StoreFailure::Unavailable);
+        }
         if self.busy_stamp == Some(file) {
             return Err(StoreFailure::Busy);
         }
@@ -116,10 +129,10 @@ impl ManagedWrite for Writer {
     type Payload = Pins;
 
     fn check_pins(&self) -> Result<()> {
-        if self.missing_root {
-            Err(StoreFailure::Unavailable)
-        } else {
-            Err(StoreFailure::Unauthorized)
+        match self.root {
+            Root::Unchecked => Err(StoreFailure::Unauthorized),
+            Root::Missing | Root::Returning => Err(StoreFailure::Unavailable),
+            Root::Available => Ok(()),
         }
     }
 

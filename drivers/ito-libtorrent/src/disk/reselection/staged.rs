@@ -89,11 +89,12 @@ impl Staged {
                 && self.removed(file)
             {
                 let mut bytes = vec![0; slice.buffer.len()];
-                let read = writer.read_payload_at(file, slice.offset, &mut bytes);
-                if missing_root(&read, writer) {
+                let read = read_pinned(writer, |writer| {
+                    writer.read_payload_at(file, slice.offset, &mut bytes)
+                })?;
+                if read.is_pending() {
                     return Ok(Poll::Pending);
                 }
-                read?;
                 writer.write_boundary_at(boundary, slice.absolute.start, &bytes)?;
             }
         }
@@ -112,8 +113,8 @@ impl Staged {
         if !self.contains(index) {
             return Err(StoreFailure::Unauthorized);
         }
-        let read = self.load(piece, writer, boundary);
-        if missing_root(&read, writer) {
+        let read = read_pinned(writer, |writer| self.load(piece, writer, boundary));
+        if matches!(read, Ok(Poll::Pending)) {
             return Ok(Poll::Pending);
         }
         self.pieces[(index / BITS) as usize] &= !(1 << (index % BITS));
@@ -122,7 +123,7 @@ impl Staged {
         while self.pieces.get(self.cursor) == Some(&0) {
             self.cursor += 1;
         }
-        read.map(Poll::Ready)
+        read
     }
 
     fn load(&self, piece: u32, writer: &mut impl ManagedWrite, boundary: usize) -> Result<Vec<u8>> {
@@ -144,9 +145,18 @@ impl Staged {
     }
 }
 
-// A short read is also Unavailable. Only an independent failure to
-// reach the pinned group can defer a read. Never retry a failed write.
-fn missing_root<T>(read: &Result<T>, writer: &impl ManagedWrite) -> bool {
-    matches!(read, Err(StoreFailure::Unavailable))
-        && writer.check_pins() == Err(StoreFailure::Unavailable)
+// The root may already have returned by the time we audit. Allow one
+// fresh read in that case. A persistent short read must still fail.
+fn read_pinned<W: ManagedWrite, T>(
+    writer: &mut W,
+    mut read: impl FnMut(&mut W) -> Result<T>,
+) -> Result<Poll<T>> {
+    match read(writer) {
+        Err(StoreFailure::Unavailable) => match writer.check_pins() {
+            Err(StoreFailure::Unavailable) => Ok(Poll::Pending),
+            Ok(()) => read(writer).map(Poll::Ready),
+            Err(_) => Err(StoreFailure::Unavailable),
+        },
+        result => result.map(Poll::Ready),
+    }
 }

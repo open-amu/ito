@@ -29,14 +29,14 @@ fn a_missing_root_before_copying_a_verified_piece_keeps_the_granted_replacement(
 
 #[test]
 fn removal_before_the_root_returns_supersedes_the_granted_choice() {
-    for choice in [Choice::First, Choice::Replacement] {
+    for choice in [Choice::First, Choice::Replacement, Choice::Verified] {
         remove(choice, Stop::AfterReturn);
     }
 }
 
 #[test]
 fn a_stop_during_the_outage_waits_for_both_groups_before_releasing_files() {
-    for choice in [Choice::First, Choice::Replacement] {
+    for choice in [Choice::First, Choice::Replacement, Choice::Verified] {
         remove(choice, Stop::WhileAway);
     }
 }

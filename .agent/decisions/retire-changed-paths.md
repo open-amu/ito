@@ -22,7 +22,8 @@ audit after acceptance could leave the grant permanently unresolved.
 Failures after the picker changes still cannot prove non-application.
 A short read and a missing root can both report unavailability. Keep a
 retained piece pending only when an independent audit also cannot reach
-the group. Otherwise a truncated file could hide behind a retry forever.
+the group. If the audit already succeeds, allow one fresh read to cover
+a return during the audit. An unlimited retry could hide a truncated file.
 A failed write or initial flush ends the native disk worker. Keep its
 cause, join it once and require unsealed retirement or removal. If the
 root vanishes during the last audit, retain the original pins until a

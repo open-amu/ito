@@ -2,6 +2,7 @@
 //! authorize either an ordinary read or a subsequent replay of stale bytes.
 
 use super::*;
+use writer::Root;
 
 fn example() -> (ManagedDisk<Writer>, Selection) {
     let mut disk = installed(BLOCK, &[payload(1, 2), payload(2, 4)], &[1]);
@@ -18,15 +19,32 @@ fn a_missing_root_during_recheck_preserves_the_candidate_until_it_can_be_read() 
     disk.reinstall(&next, Pins::for_selection(&next))
         .expect("swap");
     disk.writer.fail_read = Some(File::Boundary);
-    disk.writer.missing_root = true;
+    disk.writer.root = Root::Missing;
     assert_eq!(disk.try_read_staged(0), Ok(std::task::Poll::Pending));
     assert_eq!(disk.next_staged(), Some(0));
     assert_eq!(disk.write(0, b"unsafe"), Err(StoreFailure::Unauthorized));
     disk.writer.fail_read = None;
-    disk.writer.missing_root = false;
+    disk.writer.root = Root::Available;
     assert_eq!(disk.read_staged(0).expect("original bytes"), b"abcdef");
     assert_eq!(disk.next_staged(), None);
     denied(&mut disk, 0, 6, StoreFailure::Unavailable);
+    disk.close().expect("close");
+}
+
+#[test]
+fn a_root_returning_between_read_and_audit_can_supply_the_same_piece_once() {
+    let (mut disk, next) = example();
+    disk.begin_reselection(&next).expect("fenced");
+    let before = disk.writer.writes.len();
+    disk.writer.root = Root::Returning;
+    assert_eq!(disk.stage_verified(0, &next), Ok(true));
+    assert_eq!(disk.writer.writes.len(), before + 1);
+    disk.reinstall(&next, Pins::for_selection(&next))
+        .expect("swap");
+    disk.writer.root = Root::Returning;
+    assert_eq!(disk.read_staged(0).expect("recovered"), b"abcdef");
+    assert_eq!(disk.next_staged(), None);
+    assert_eq!(disk.writer.writes.len(), before + 1);
     disk.close().expect("close");
 }
 
