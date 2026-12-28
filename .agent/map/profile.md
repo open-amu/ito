@@ -21,8 +21,10 @@ and scheduler to every runtime entry. No runtime entry depends on this crate.
    Probe the base of an inherited choice and, after [yielding on a file blocker](scheduler.md),
    its selected payloads before reserving a free session. Dispatch still takes a fresh lease.
    [Slots](../../crates/ito-profile/src/coordinator/slots.rs) own session handles and
-   keep panicked registrations out of circulation. [Reports](../../crates/ito-profile/src/status/reports.rs)
+   keep panicked registrations out of circulation. [Parking records](../../crates/ito-profile/src/coordinator/parking.rs)
    expire with the control version except when a panic strands a session.
+   The worker publishes [eligibility to yield](../../crates/ito-profile/src/coordinator/slots/signal.rs)
+   for its own execution and intent. Recheck both and [reader demand](playback.md) before retirement.
 3. [Registration](../../crates/ito-profile/src/session/registration.rs) checks the actual
    content and session. If [removal wins before the first read](../../crates/ito-profile/src/coordinator/slots/tests/reading.rs)
    and creation never took effect, return the slot before reserving an
@@ -46,7 +48,9 @@ and scheduler to every runtime entry. No runtime entry depends on this crate.
    [reload or inspect](../../crates/ito-profile/src/session/turn.rs) on the same driver.
    A [pending hash](../../crates/ito-profile/src/session/actions/tests.rs) yields for
    one millisecond. An advancing cursor can start another round immediately.
-   [Blockers](../../crates/ito-profile/src/session/network/reason.rs) distinguish a
+   The [session hold](../../crates/ito-profile/src/session/hold.rs) governs file audits, recheck
+   and suspension after a space failure. No control reads the host's status.
+   [Blockers](../../crates/ito-profile/src/status/reason.rs) distinguish a
    missing writer after uncertain delivery from a missing network confirmation.
    A recheck alone cannot establish that host conditions prevent transfer.
    If [pause or removal](../../crates/ito-profile/src/coordinator/tests/selection.rs)

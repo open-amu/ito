@@ -38,7 +38,7 @@ which re-enters the managed disk and rehashes the whole piece before delivery.
   when a playback cancellation failed. A panic blocks replacement and clean retirement.
   `ReaderClosed` ends a single lease or open attempt. `Closed` ends profile admission.
 - A queued or live reader prevents a completed session from yielding its slot.
-  [Reader demand](../../crates/ito-profile/src/status/reports.rs) can reschedule a task after it
+  [Reader demand](../../crates/ito-profile/src/playback/demand.rs) can reschedule a task after it
   yields. This never authorizes delivery or bypasses selection readback and recheck.
 
 Limits: 8 MiB and 1,024 pieces per window, 4 MiB per piece, 64 MiB of delivery buffers per

@@ -25,7 +25,7 @@ every entry. It has no threads and never waits for capacity.
 - A live writer [retries transient reads](../../crates/ito-profile/src/reading.rs)
   on its original driver. A busy or stale read cannot prove closure or authorize a replay.
 - A stop page continues immediately. An unfinished stop, busy resource or failed call backs off.
-- Only a shortage of session slots can displace [idle sessions](../../crates/ito-profile/src/status/reports/parking.rs) after selection completion
+- Only a shortage of session slots can displace [idle sessions](../../crates/ito-profile/src/session/hold.rs) after selection completion
   or confirmed pause. A [refused choice](../../tests/contracts/libtorrent/profile/capacity.rs)
   can yield with no effective or outstanding selection. Keep its successor parked until a
   change of intent or reopen. An [unfinished writer held on missing files](../../tests/contracts/libtorrent/profile/capacity/folders.rs)
@@ -40,7 +40,7 @@ every entry. It has no threads and never waits for capacity.
   keeps its session. Recheck reader demand, intent and verification before retirement.
   [Claimed requests](../../crates/ito-profile/src/coordinator/slots/signal.rs) count until join,
   even after reader deregistration. Recount after each scan and clear retry deadlines
-  and [reports](../../crates/ito-profile/src/status/reports.rs) on release.
+  and [reports](../../crates/ito-profile/src/coordinator/parking.rs) on release.
 - Serialize all private tracker slots for a writer through peer delivery. A rejected slot or
   a handoff that only closes a route consumes no announcement interval.
 - [Intervals and backoff](../../crates/ito-runtime/src/scheduler/tracker/interval.rs) survive
@@ -61,4 +61,4 @@ every entry. It has no threads and never waits for capacity.
 - [limits.rs](../../tests/contracts/limits.rs) and `tests/contracts/limits/`, unit tests in `crates/ito-runtime/src/scheduler/`
 - [Stopping](../../tests/contracts/control/stopping.rs) counts SQLite commits under repeated wakeups.
 - [Blocked pause](../../tests/contracts/limits/instances/blocked.rs) checks independent stop and file release.
-- [Session pressure](../../crates/ito-profile/src/coordinator/tests.rs), [retry deadlines](../../crates/ito-profile/src/coordinator/slots/tests.rs) and [reader demand](../../crates/ito-profile/src/status/reports/tests.rs)
+- [Session pressure](../../crates/ito-profile/src/coordinator/tests.rs), [retry deadlines](../../crates/ito-profile/src/coordinator/slots/tests.rs) and [reader demand](../../crates/ito-profile/src/coordinator/parking/tests.rs)

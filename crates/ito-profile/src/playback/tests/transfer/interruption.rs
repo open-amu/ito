@@ -91,7 +91,7 @@ fn interrupt(change: Change) {
     driver(&app, task)
         .submit_piece(&original, 1, vec![b'B'; PIECE])
         .expect("second");
-    eventually(|| app.blocker(task) == Ok(Some(TaskBlocker::Files)));
+    eventually(|| app.blocker(task) == Ok(Some(crate::status::Files)));
     let cursor = app.snapshot(Filter::Task(task)).expect("task").cursor();
     let mut changes = app.subscribe(cursor, NonZeroU16::MIN).expect("watch");
     assert!(

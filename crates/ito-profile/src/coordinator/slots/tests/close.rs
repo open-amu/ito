@@ -46,7 +46,8 @@ fn a_superseded_create_during_close_waits_for_the_original_root_before_release()
     drop(barrier);
 
     fixture::eventually(|| {
-        worker.is_finished() || shared.reports.get(&removed).0 == Some(TaskBlocker::Retry)
+        worker.is_finished()
+            || crate::status::reported(shared, &removed) == Some(crate::status::Retry)
     });
     let turn = *signal.heartbeat.lock().expect("first turn");
     fixture::eventually(|| {

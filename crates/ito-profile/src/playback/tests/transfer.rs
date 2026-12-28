@@ -3,7 +3,7 @@
 
 use super::*;
 use crate::{
-    Filter, ManagedProfile, Metainfo, PrincipalId, ProfileOptions, ShutdownState, TaskBlocker,
+    Filter, ManagedProfile, Metainfo, PrincipalId, ProfileOptions, ShutdownState,
     fixture::{eventually, profile},
 };
 use ito_ports::files::FileStore;
@@ -76,7 +76,7 @@ fn write_during_outage(close_early: bool) {
     driver(&app, task)
         .submit_piece(&original, 1, vec![b'B'; PIECE])
         .expect("second");
-    eventually(|| app.blocker(task) == Ok(Some(TaskBlocker::Files)));
+    eventually(|| app.blocker(task) == Ok(Some(crate::status::Files)));
     if close_early {
         for _ in 0..2 {
             assert_eq!(

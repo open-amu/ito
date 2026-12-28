@@ -67,14 +67,14 @@ impl SessionWorker<'_> {
             && self.inspection.is_none()
         {
             if task.rechecking() {
-                if self.blocker != Some(TaskBlocker::MetainfoUnconfirmed) {
+                if self.hold.local() != Local::Metainfo {
                     ready.push(Recheck);
                 }
             } else {
                 ready.push(Checkpoint);
                 if task.checkpoint_serial().is_some()
                     && task.desired() == Desired::Run
-                    && self.blocker != Some(TaskBlocker::Files)
+                    && !self.hold.files()
                 {
                     ready.push(Sharing);
                 }

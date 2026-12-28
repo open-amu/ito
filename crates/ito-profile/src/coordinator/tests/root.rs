@@ -11,7 +11,7 @@ mod startup;
 fn wait_for_file_blocker(app: &crate::ProfileClient, task: crate::TaskId) {
     // Release the simulated outage even when a regression hides its cause.
     let limit = std::time::Instant::now() + Duration::from_secs(5);
-    while app.blocker(task) != Ok(Some(TaskBlocker::Files)) && std::time::Instant::now() < limit {
+    while app.blocker(task) != Ok(Some(crate::status::Files)) && std::time::Instant::now() < limit {
         std::thread::yield_now();
     }
 }
@@ -35,7 +35,7 @@ fn a_returned_payload_clears_the_file_blocker_before_the_next_periodic_checkpoin
     let pause = app.pause(key(), task, row.control_version).expect("pause");
     eventually(|| {
         app.task(task).expect("paused").writers().all_paused()
-            && app.blocker(task) == Ok(Some(TaskBlocker::Files))
+            && app.blocker(task) == Ok(Some(crate::status::Files))
     });
     let request = key();
     let resume = app
@@ -43,7 +43,7 @@ fn a_returned_payload_clears_the_file_blocker_before_the_next_periodic_checkpoin
         .expect("resume");
     eventually(|| {
         !app.task(task).expect("running").writers().all_paused()
-            && app.blocker(task) == Ok(Some(TaskBlocker::Files))
+            && app.blocker(task) == Ok(Some(crate::status::Files))
     });
     assert_eq!(app.completion(task), Ok(None));
     // Only the payload returns. The initial checkpoint still owns the
@@ -59,7 +59,7 @@ fn a_returned_payload_clears_the_file_blocker_before_the_next_periodic_checkpoin
         );
         app.completion(task).expect("current sample").is_some()
     });
-    assert_ne!(app.blocker(task), Ok(Some(TaskBlocker::Files)));
+    assert_ne!(app.blocker(task), Ok(Some(crate::status::Files)));
     let after = app.task(task).expect("verified");
     assert_eq!(after, running);
     assert_eq!(after.execution(), before.execution());
@@ -125,7 +125,7 @@ fn pause_without_original_root(replace: bool) {
         fs::remove_dir(&root).expect("replacement stayed empty");
     }
     fs::rename(&moved, &root).expect("return output root");
-    assert_eq!(blocker, Ok(Some(TaskBlocker::Files)));
+    assert_eq!(blocker, Ok(Some(crate::status::Files)));
     assert!(!waiting.writers().all_paused());
     eventually(|| {
         app.task(task_id).expect("paused").writers().all_paused()
@@ -225,13 +225,13 @@ fn park_missing_group(payload_only: bool) {
     let paused = app
         .pause(key(), task_id, first.control_version)
         .expect("pause");
-    eventually(|| app.blocker(task_id) == Ok(Some(TaskBlocker::Files)));
+    eventually(|| app.blocker(task_id) == Ok(Some(crate::status::Files)));
     let resumed = app
         .resume(key(), task_id, paused.control_version)
         .expect("resume");
     eventually(|| {
         let active = app.task(task_id).expect("running");
-        !active.writers().all_paused() && app.blocker(task_id) == Ok(Some(TaskBlocker::Files))
+        !active.writers().all_paused() && app.blocker(task_id) == Ok(Some(crate::status::Files))
     });
     let ninth = add(&app, 2);
     eventually(|| app.completion(ninth.task).expect("ninth sample").is_some());
@@ -240,7 +240,7 @@ fn park_missing_group(payload_only: bool) {
     assert_eq!(held.desired(), Desired::Run);
     assert!(held.inherited_selection() && held.needs_full_recheck());
     assert_eq!(held.control_version(), resumed.control_version);
-    assert_eq!(app.blocker(task_id), Ok(Some(TaskBlocker::Files)));
+    assert_eq!(app.blocker(task_id), Ok(Some(crate::status::Files)));
     fs::rename(&moved, &group).expect("return original");
     app.remove(key(), ninth.task, ninth.control_version)
         .expect("free slot");
@@ -291,7 +291,7 @@ fn close_with_unsent_pause(close_early: bool) {
     fs::rename(&root, &moved).expect("move output root");
     let key = app.request().expect("request");
     let paused = app.pause(key, task, row.control_version).expect("pause");
-    eventually(|| app.blocker(task) == Ok(Some(TaskBlocker::Files)));
+    eventually(|| app.blocker(task) == Ok(Some(crate::status::Files)));
     assert!(!app.task(task).expect("unsent").writers().all_paused());
     if close_early {
         assert_eq!(

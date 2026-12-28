@@ -61,10 +61,13 @@ fn startup(reopen: bool) {
     eventually(|| {
         let reason = app.blocker(task).expect("blocker");
         assert!(
-            !matches!(reason, Some(TaskBlocker::Backend | TaskBlocker::ExitProof)),
+            !matches!(
+                reason,
+                Some(crate::status::Backend | crate::status::ExitProof)
+            ),
             "{reason:?}"
         );
-        reason == Some(TaskBlocker::Files)
+        reason == Some(crate::status::Files)
     });
     let held = app.task(task).expect("bound");
     assert_eq!(held.writers().bindings().count(), 1);
@@ -85,7 +88,10 @@ fn startup(reopen: bool) {
         eventually(|| {
             let reason = app.blocker(task).expect("blocker");
             assert!(
-                !matches!(reason, Some(TaskBlocker::Backend | TaskBlocker::ExitProof)),
+                !matches!(
+                    reason,
+                    Some(crate::status::Backend | crate::status::ExitProof)
+                ),
                 "{reason:?}"
             );
             app.completion(task)

@@ -72,7 +72,7 @@ impl SessionWorker<'_> {
             DriveAction::Checkpoint => self.capture(task, writer()?),
             DriveAction::Recheck => {
                 if self.checkpoints.recheck(writer()?)? {
-                    self.blocker = None;
+                    self.hold.set(Local::Clear);
                     Ok(DriveOutcome::Done)
                 } else {
                     let progress = self
@@ -140,8 +140,8 @@ impl SessionWorker<'_> {
     }
 
     fn files_available(&mut self) {
-        if self.blocker == Some(TaskBlocker::Files) {
-            self.blocker = None;
+        if self.hold.files() {
+            self.hold.set(Local::Clear);
             self.network.invalidate();
         }
     }
@@ -160,7 +160,7 @@ impl SessionWorker<'_> {
             Periodic::Deferred(after) => {
                 // The cooldown says nothing about file identity. Check
                 // only a blocked writer without advancing its checkpoint.
-                if self.blocker == Some(TaskBlocker::Files) {
+                if self.hold.files() {
                     self.driver.check_transfer_files(task)?;
                     self.files_available();
                 }

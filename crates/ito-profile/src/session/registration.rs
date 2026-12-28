@@ -114,11 +114,10 @@ fn run(
         signal,
         checkpoints,
         checked: false,
-        full: None,
         inspection: None,
         waiter: None,
         transfer: Transfer::Idle,
-        blocker: None,
+        hold: Hold::default(),
         completion: None,
         network: network::Route::default(),
     };

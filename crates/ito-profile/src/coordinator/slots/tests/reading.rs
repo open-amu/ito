@@ -129,16 +129,13 @@ fn a_restore_hold_is_consistent_with_the_task_observed_for_admission() {
     let mut owner = Coordinator::default();
     let mut held = shared.delivery_snapshot(row.task).expect("snapshot");
     held.recovery_required = true;
-    assert_eq!(
-        owner.admit(shared, Ok(held)),
-        Ok(Some(TaskBlocker::Restore))
-    );
-    assert_eq!(client.blocker(row.task), Ok(Some(TaskBlocker::Restore)));
+    assert_eq!(owner.admit(shared, Ok(held)), Ok(Some(Parked::Survey)));
+    assert_eq!(client.blocker(row.task), Ok(Some(crate::status::Restore)));
     assert_eq!(
         owner.admit(shared, shared.delivery_snapshot(row.task)),
-        Ok(Some(TaskBlocker::Selection))
+        Ok(Some(Parked::NoSelection))
     );
-    assert_eq!(client.blocker(row.task), Ok(Some(TaskBlocker::Selection)));
+    assert_eq!(client.blocker(row.task), Ok(Some(crate::status::Selection)));
     shared.stop();
     shared.announcers.join().expect("announcers");
     finish::certify(shared, &mut owner.slots).expect("certified");
@@ -289,7 +286,7 @@ fn a_missing_root_before_the_grant_leaves_the_attempt_unused_and_allows_close() 
     fs::rename(&root, &moved).expect("move before dispatch");
     let result = std::thread::scope(|scope| {
         let worker = scope.spawn(|| SessionWorker::run(shared, task, &Signal::new()));
-        eventually(|| worker.is_finished() || app.blocker(task) == Ok(Some(TaskBlocker::Files)));
+        eventually(|| worker.is_finished() || app.blocker(task) == Ok(Some(crate::status::Files)));
         shared.stop();
         worker.join().expect("joined")
     });

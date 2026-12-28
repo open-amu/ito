@@ -24,12 +24,17 @@ impl ProfileClient {
             && current.desired() == Desired::Run
             && !current.is_frozen()
             && current.selection().is_some()
-            && shared.reports.request_reader(&current, now)
+            && shared
+                .parking
+                .get(&current)
+                .1
+                .is_some_and(ito_domain::Completion::wanted_complete)
+            && shared.demand.request_reader(&current, now)
         {
             shared.store.wake();
             return Err(StoreFailure::Busy.into());
         }
-        if shared.reports.reader_pending(&current, now)
+        if shared.demand.reader_pending(&current, now)
             && current.desired() == Desired::Run
             && (current.rechecking()
                 || current.writers().all_paused()
@@ -51,7 +56,7 @@ impl ProfileClient {
         let response = reply.recv();
         shared.ensure_open()?;
         let reader = response.map_err(|_| ProfileError::ReaderClosed)??;
-        shared.reports.reader_opened(task, group.control_version);
+        shared.demand.reader_opened(task, group.control_version);
         Ok(reader)
     }
 }

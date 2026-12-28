@@ -1,20 +1,20 @@
 //! A fresh dispatch can reject a missing payload. After yielding on a
 //! file blocker, wait for the whole selection to return before dispatch.
 
-use super::{ProfileError, Shared, Task, TaskBlocker};
+use super::{ProfileError, Shared, Task};
 use ito_ports::files::{FileStore, PayloadLease, WriteLease};
 
 pub(super) fn available(
     shared: &Shared,
     task: &Task,
-    reason: Option<TaskBlocker>,
+    audit_payloads: bool,
 ) -> Result<bool, ProfileError> {
     let root = shared.root()?;
     let store = &*shared.store;
     let history = store.history();
     // Reopening clears the blocker. A fresh profile must still allow
     // refusal and reselection when a payload has been lost permanently.
-    let (base, selection) = if reason == Some(TaskBlocker::Files) {
+    let (base, selection) = if audit_payloads {
         let (base, payloads) = store.inherited_files(history, task)?;
         (base, Some(payloads))
     } else {

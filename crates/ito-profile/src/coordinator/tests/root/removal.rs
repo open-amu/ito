@@ -44,7 +44,7 @@ fn release_without_original_root(replace: bool) {
     fs::rename(&root, &saved).expect("defer stop");
     let key = app.request().expect("key");
     let removed = app.remove(key, task, row.control_version).expect("remove");
-    eventually(|| app.blocker(task) == Ok(Some(TaskBlocker::Retry)));
+    eventually(|| app.blocker(task) == Ok(Some(crate::status::Retry)));
     assert!(!snapshot().retired);
     assert_eq!(host.close(Duration::ZERO), Ok(ShutdownState::TimedOut));
     fs::rename(&saved, &root).expect("allow stop");

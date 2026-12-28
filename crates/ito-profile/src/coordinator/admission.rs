@@ -4,7 +4,7 @@
 mod inherited;
 
 use super::{
-    Arc, Instant, Ordering, PAGE, ProfileError, Shared, Slots, StoreFailure, Task, TaskBlocker,
+    Arc, Instant, Ordering, PAGE, Parked, ProfileError, Report, Shared, Slots, StoreFailure, Task,
 };
 use crate::{reading::reread, shared::RegistrationPath};
 use ito_domain::{Creation, Desired};
@@ -19,7 +19,7 @@ pub(super) fn assign(
     slots: &mut Slots,
     shared: &Arc<Shared>,
     snapshot: &DeliverySnapshot,
-) -> Result<Option<TaskBlocker>, ProfileError> {
+) -> Result<Option<Parked>, ProfileError> {
     let task = &snapshot.task;
     let task_id = task.execution().task;
     let history = shared.store.history();
@@ -33,10 +33,10 @@ pub(super) fn assign(
     // The task and restore barrier came from one transaction. Completing a
     // survey wakes another scan. Actual sends still need fresh store grants.
     if task.frozen_after_restore() || snapshot.recovery_required {
-        return Ok(Some(TaskBlocker::Restore));
+        return Ok(Some(Parked::Survey));
     }
     if task.is_frozen() {
-        return Ok(Some(TaskBlocker::Frozen));
+        return Ok(Some(Parked::Frozen));
     }
     match task.creation() {
         Creation::Ready | Creation::Superseded | Creation::Rejected(..) => {
@@ -46,34 +46,31 @@ pub(super) fn assign(
             }
             // Retirement preserves the control version. Keep a refused
             // choice or failed scan visible until a command or reopen.
-            let (reason, completion) = shared.reports.get(task);
-            if task.creation() == Creation::Ready
-                && (reason == Some(TaskBlocker::MetainfoUnconfirmed)
-                    || (reason == Some(TaskBlocker::Files) && task.selection().is_none()))
-            {
+            let (report, completion) = shared.parking.get(task);
+            if task.creation() == Creation::Ready && report.refused(task) {
                 return Ok(None);
             }
             if matches!(
                 shared.store.metainfo_status(history, task_id)?,
                 MetainfoStatus::Absent | MetainfoStatus::Legacy
             ) {
-                return Ok(Some(TaskBlocker::MissingMetainfo));
+                return Ok(Some(Parked::NoMetainfo));
             }
             if task.desired() == Desired::Paused {
-                shared.reports.set(task, None, None);
+                shared.parking.set(task, Report::Idle, None);
                 return Ok(None);
             }
             if task.creation() != Creation::Ready {
-                return Ok(Some(TaskBlocker::Backend));
+                return Ok(Some(Parked::Unavailable));
             }
             if task.selection().is_none() {
-                return Ok(Some(TaskBlocker::Selection));
+                return Ok(Some(Parked::NoSelection));
             }
             if completion.is_some_and(|sample| sample.wanted_complete())
-                && !shared.reports.reader_pending(task, Instant::now())
+                && !shared.demand.reader_pending(task, Instant::now())
             {
-                if reason.is_some() {
-                    shared.reports.set(task, None, completion);
+                if report != Report::Idle {
+                    shared.parking.set(task, Report::Idle, completion);
                 }
                 return Ok(None);
             }
@@ -81,11 +78,11 @@ pub(super) fn assign(
             if task.inherited_selection() {
                 // A parked file group cannot displace another session.
                 if slots.full() {
-                    let parked = reason == Some(TaskBlocker::Files);
-                    return Ok((!parked).then_some(TaskBlocker::Capacity));
+                    let parked = report.files();
+                    return Ok((!parked).then_some(Parked::Capacity));
                 }
-                if !inherited::available(shared, task, reason)? {
-                    slots.defer(shared, task, TaskBlocker::Files);
+                if !inherited::available(shared, task, report.files())? {
+                    slots.defer(shared, task, Parked::Files);
                     return Ok(None);
                 }
             }
@@ -101,14 +98,14 @@ pub(super) fn assign(
             return Ok(None);
         }
         Creation::Bound(..) | Creation::Uncertain(_) => match shared.registration_path(task) {
-            RegistrationPath::Skip => return Ok(Some(TaskBlocker::ExitProof)),
+            RegistrationPath::Skip => return Ok(Some(Parked::ExitRequired)),
             RegistrationPath::SettleExit | RegistrationPath::Driver => {}
         },
-        Creation::Quarantined { .. } => return Ok(Some(TaskBlocker::Frozen)),
-        Creation::Dispatching(_) => return Ok(Some(TaskBlocker::ExitProof)),
+        Creation::Quarantined { .. } => return Ok(Some(Parked::Frozen)),
+        Creation::Dispatching(_) => return Ok(Some(Parked::ExitRequired)),
     }
     if slots.full() {
-        return Ok(Some(TaskBlocker::Capacity));
+        return Ok(Some(Parked::Capacity));
     }
     slots.spawn(shared, task_id)?;
     Ok(None)
@@ -119,7 +116,7 @@ fn release(slots: &mut Slots, shared: &Shared, task: &Task) -> Result<(), Profil
     let root = shared.root()?;
     match shared.files(&root).release(task_id) {
         Ok(true) => slots.forget(shared, task_id),
-        Ok(false) => slots.defer(shared, task, TaskBlocker::Files),
+        Ok(false) => slots.defer(shared, task, Parked::Files),
         Err(error) => {
             let cause = ProfileError::from(error);
             if Shared::terminal(&cause) {
@@ -129,9 +126,9 @@ fn release(slots: &mut Slots, shared: &Shared, task: &Task) -> Result<(), Profil
                 cause,
                 ProfileError::Storage(StoreFailure::Full | StoreFailure::OutputFull)
             ) {
-                TaskBlocker::DiskFull
+                Parked::Space
             } else {
-                TaskBlocker::Files
+                Parked::Files
             };
             // An uncertain commit may have already removed the task from
             // the recovery scan. Recheck before installing a retry deadline.

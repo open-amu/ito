@@ -68,7 +68,7 @@ fn a_replaced_root_during_selection_reports_files_until_the_same_choice_is_confi
     // Restore and close the native session before asserting the reason,
     // even if no report arrived.
     let deadline = Instant::now() + timeout;
-    while app.blocker(task) != Ok(Some(TaskBlocker::Files)) && Instant::now() < deadline {
+    while app.blocker(task) != Ok(Some(crate::status::Files)) && Instant::now() < deadline {
         thread::yield_now();
     }
     let reason = app.blocker(task);
@@ -96,5 +96,5 @@ fn a_replaced_root_during_selection_reports_files_until_the_same_choice_is_confi
         .expect("remove");
     eventually(|| app.task(task).expect("removed").is_released());
     assert_eq!(host.close(timeout), Ok(ShutdownState::Clean));
-    assert_eq!(reason, Ok(Some(TaskBlocker::Files)));
+    assert_eq!(reason, Ok(Some(crate::status::Files)));
 }

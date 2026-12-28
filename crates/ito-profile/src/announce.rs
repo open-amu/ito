@@ -18,7 +18,7 @@ use ito_runtime::{
     AnnounceProgress, Network, NetworkSnapshot, TrackerSlot, TrackerTarget, WorkerError,
 };
 pub(crate) use pool::Announcers;
-pub(crate) use status::AnnounceStatus;
+pub(crate) use status::{AnnounceResult, AnnounceStatus};
 use std::sync::{
     Arc,
     atomic::{AtomicBool, Ordering},

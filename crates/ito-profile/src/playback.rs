@@ -1,6 +1,8 @@
 //! A session lends its original driver to at most one playback worker.
 //! Never hold the registration lock while waiting for a read or a thread.
 
+mod demand;
+pub(crate) use demand::Demand;
 mod open;
 mod reader;
 #[cfg(test)]

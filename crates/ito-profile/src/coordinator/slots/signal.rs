@@ -1,6 +1,7 @@
 //! The worker claims a capacity request before dropping its readers.
 //! Cancellation races that claim under one lock, never across I/O.
 
+use ito_domain::{ControlVersion, ExecutionId, Task};
 use std::{
     sync::{Mutex, PoisonError},
     time::Instant,
@@ -15,13 +16,41 @@ enum YieldSlot {
 
 pub(crate) struct Signal {
     yield_slot: Mutex<YieldSlot>,
+    eligible: Mutex<Option<(ControlVersion, ExecutionId)>>,
     pub(crate) heartbeat: Mutex<Instant>,
 }
 
 impl Signal {
-    pub(super) fn new() -> Self {
+    pub(crate) fn publish(&self, task: &Task, idle: bool) {
+        *self.eligible.lock().unwrap_or_else(PoisonError::into_inner) =
+            idle.then_some((task.control_version(), task.execution().id));
+    }
+
+    #[cfg(test)]
+    pub(super) fn publish_initial(&self, execution: ExecutionId) {
+        *self.eligible.lock().expect("idle") = Some((ControlVersion::INITIAL, execution));
+    }
+
+    pub(super) fn clear(&self) {
+        *self.eligible.lock().unwrap_or_else(PoisonError::into_inner) = None;
+    }
+
+    pub(in crate::coordinator) fn eligible(&self) -> Option<ControlVersion> {
+        self.eligible
+            .lock()
+            .unwrap_or_else(PoisonError::into_inner)
+            .map(|(intent, _)| intent)
+    }
+
+    pub(crate) fn current(&self, task: &Task) -> bool {
+        *self.eligible.lock().unwrap_or_else(PoisonError::into_inner)
+            == Some((task.control_version(), task.execution().id))
+    }
+
+    pub(crate) fn new() -> Self {
         Self {
             yield_slot: Mutex::new(YieldSlot::Held),
+            eligible: Mutex::default(),
             heartbeat: Mutex::new(Instant::now()),
         }
     }

@@ -95,7 +95,7 @@ fn a_root_outage_mid_recheck_after_reopen_preserves_both_verified_pieces() {
     assert!(pending.rechecking());
     fs::rename(&root, &away).expect("move root");
     proceed.send(()).expect("continue");
-    eventually(|| app.blocker(task) == Ok(Some(TaskBlocker::Files)));
+    eventually(|| app.blocker(task) == Ok(Some(crate::status::Files)));
     assert_eq!(app.task(task), Ok(pending.clone()));
     assert_eq!(app.completion(task), Ok(None));
     assert!(!root.exists());
@@ -110,7 +110,7 @@ fn a_root_outage_mid_recheck_after_reopen_preserves_both_verified_pieces() {
     assert!(confirmed.checkpoint_serial().is_some());
     assert_ne!(
         app.blocker(task).expect("unblocked"),
-        Some(TaskBlocker::Files)
+        Some(crate::status::Files)
     );
     assert_eq!(app.completion(task), Ok(Some(Completion::AllVerified)));
     assert_eq!(

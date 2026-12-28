@@ -18,18 +18,21 @@ fn only_an_unchanged_route_shares_its_observation_with_an_earlier_worker() {
         route.prepare_announcements(next);
         assert_eq!(Arc::ptr_eq(&pending, &route.announcements), first == next);
         assert_eq!(
-            route.blocker(next),
-            (first == next).then_some(TaskBlocker::NetworkConditions)
+            crate::status::network(route.observed(next)),
+            (first == next).then_some(crate::status::NetworkConditions)
         );
         route.blocked = Some(next);
-        assert_eq!(route.blocker(next), Some(TaskBlocker::NetworkConditions));
         assert_eq!(
-            route.blocker(first),
-            (first == next).then_some(TaskBlocker::NetworkConditions)
+            crate::status::network(route.observed(next)),
+            Some(crate::status::NetworkConditions)
+        );
+        assert_eq!(
+            crate::status::network(route.observed(first)),
+            (first == next).then_some(crate::status::NetworkConditions)
         );
         route.invalidate();
-        assert_eq!(route.blocker(first), None);
-        assert_eq!(route.blocker(next), None);
+        assert_eq!(crate::status::network(route.observed(first)), None);
+        assert_eq!(crate::status::network(route.observed(next)), None);
         route.prepare_announcements(first);
         assert!(!Arc::ptr_eq(&pending, &route.announcements));
     }
@@ -79,7 +82,7 @@ fn a_refused_activation_reports_the_current_limit_until_both_writers_fit() {
                     return false;
                 }
                 let reason = if record.action.needs_activation() {
-                    Some(TaskBlocker::NetworkConditions)
+                    Some(crate::status::NetworkConditions)
                 } else {
                     assert_ne!(record.action.settings(), NetworkSettings::CLOSED);
                     active += 1;
@@ -166,7 +169,7 @@ fn check_reopened_network(move_root: bool) {
         app.resume(app.request().expect("resume"), task, paused.control_version)
             .expect("resume");
         if move_root {
-            eventually(|| app.blocker(task) == Ok(Some(TaskBlocker::Files)));
+            eventually(|| app.blocker(task) == Ok(Some(crate::status::Files)));
             fs::rename(&away, &root).expect("restore root");
         }
         let (current, reason) = receive.recv_timeout(timeout).expect("selection");
@@ -174,7 +177,7 @@ fn check_reopened_network(move_root: bool) {
         assert!(current.writers().all_paused());
         assert_eq!(
             reason,
-            Ok(switching.then_some(TaskBlocker::NetworkConditions))
+            Ok(switching.then_some(crate::status::NetworkConditions))
         );
         eventually(|| app.completion(task).expect("sealed").is_some());
         assert_eq!(host.close(timeout), Ok(ShutdownState::Clean));

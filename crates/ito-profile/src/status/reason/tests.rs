@@ -40,3 +40,11 @@ fn an_uncertain_grant_without_a_writer_reports_the_missing_exit_across_intent_ch
     client.shared.stop();
     client.shared.announcers.join().expect("join");
 }
+
+#[test]
+fn a_pending_driver_recommends_waiting_for_retry() {
+    let pending = ProfileError::Driver(ito_libtorrent::DriverError::Pending);
+    let reason = TaskBlocker::after_failure(Desired::Run, pending);
+    assert_eq!(reason, TaskBlocker::Retry);
+    assert_eq!(reason.action(), TaskAction::Wait);
+}

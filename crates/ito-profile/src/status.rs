@@ -1,8 +1,15 @@
 //! An obstacle describes the current execution only. It is neither stored
 //! as user intent nor permission to operate on a writer.
 
-mod reports;
-pub(crate) use reports::Reports;
+mod reason;
+#[cfg(test)]
+pub(crate) use TaskBlocker::*;
+#[cfg(test)]
+pub(crate) use reason::network;
+#[cfg(test)]
+pub(crate) fn reported(shared: &crate::Shared, task: &crate::Task) -> Option<TaskBlocker> {
+    reason::blocker(task, shared.parking.get(task).0)
+}
 
 use crate::{ProfileClient, ProfileError, TaskId};
 use ito_domain::{Completion, Desired};
@@ -82,7 +89,7 @@ pub enum TaskBlocker {
 }
 
 impl TaskBlocker {
-    pub(crate) fn after_failure(desired: Desired, error: ProfileError) -> Self {
+    fn after_failure(desired: Desired, error: ProfileError) -> Self {
         match error {
             ProfileError::Missing => Self::MissingMetainfo,
             ProfileError::Storage(StoreFailure::Busy | StoreFailure::StalePlan)
@@ -134,7 +141,7 @@ impl ProfileClient {
     /// host progresses. No result implies neither completion nor a grant.
     pub fn blocker(&self, task_id: TaskId) -> Result<Option<TaskBlocker>, ProfileError> {
         let task = self.task(task_id)?;
-        let (reason, _) = self.shared.reports.get(&task);
+        let reason = reason::blocker(&task, self.shared.parking.get(&task).0);
         Ok(reason.or_else(|| {
             (task.selection().is_none() && task.desired() == Desired::Run)
                 .then_some(TaskBlocker::Selection)
@@ -144,6 +151,6 @@ impl ProfileClient {
     /// Return the most recent verified completion observation in this run.
     /// An observation cannot authorize a read. Open a reader separately.
     pub fn completion(&self, task_id: TaskId) -> Result<Option<Completion>, ProfileError> {
-        Ok(self.shared.reports.get(&self.task(task_id)?).1)
+        Ok(self.shared.parking.get(&self.task(task_id)?).1)
     }
 }

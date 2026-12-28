@@ -89,7 +89,7 @@ fn a_pause_waiting_for_a_descriptor_reports_files_until_the_same_writer_pauses()
             let waiting = app.task(task).expect("waiting");
             let completion = app.completion(task);
             drop(held);
-            assert_eq!(blocker, Ok(Some(TaskBlocker::Files)));
+            assert_eq!(blocker, Ok(Some(crate::status::Files)));
             assert!(!waiting.writers().all_paused());
             assert_eq!(completion, Ok(None));
             eventually(|| {
@@ -128,7 +128,7 @@ fn a_granted_start_without_descriptors_recovers_its_selection_and_releases() {
             let blocker = app.blocker(task);
             let before = app.task(task).expect("first binding");
             drop(held);
-            assert_eq!(blocker, Ok(Some(TaskBlocker::Files)));
+            assert_eq!(blocker, Ok(Some(crate::status::Files)));
             assert_eq!(before.writers().bindings().count(), 1);
             assert_eq!(before.confirmed_selection(), None);
             assert_eq!(before.checkpoint_serial(), None);

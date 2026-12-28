@@ -7,8 +7,8 @@ pub(crate) use admission::RegistrationPath;
 mod tests;
 use crate::announce::Announcers;
 use crate::{
-    ProfileError, ProfileOptions, Task, TaskId, options::Provider, playback::Readers,
-    status::Reports,
+    ProfileError, ProfileOptions, Task, TaskId, coordinator::Parking, options::Provider,
+    playback::Demand, playback::Readers,
 };
 use ito_credentials::{KeyVersion, Vault};
 use ito_fs::Root;
@@ -38,7 +38,8 @@ pub(crate) struct Shared {
     pub(crate) clock: ElapsedClock,
     pub(crate) lock: ProcessLock,
     pub(crate) playback: Readers,
-    pub(crate) reports: Reports,
+    pub(crate) parking: Parking,
+    pub(crate) demand: Demand,
     pub(crate) closing: AtomicBool,
     pub(crate) abandoned: AtomicBool,
     pub(crate) tracker: ito_tracker::Client,
@@ -79,7 +80,8 @@ impl Shared {
             root: Mutex::new(Some(Arc::new(root))),
             keys: options.keys,
             network: Mutex::new(None),
-            reports: Reports::default(),
+            parking: Parking::default(),
+            demand: Demand::default(),
             failure: Mutex::new(None),
             playback: Readers::default(),
             closing: AtomicBool::new(false),

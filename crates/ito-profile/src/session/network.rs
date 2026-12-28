@@ -1,12 +1,19 @@
 //! A stored policy is never a fresh host confirmation. Always bind a
 //! physical observation to the current settings and control version.
 
-mod reason;
 #[cfg(test)]
 mod tests;
 
 use super::*;
-use crate::announce::AnnounceStatus;
+use crate::announce::{AnnounceResult, AnnounceStatus};
+
+#[derive(Clone, Copy, Debug, Eq, PartialEq)]
+pub(crate) enum RouteFact {
+    Unconfirmed,
+    Restricted,
+    Pending,
+    Active(Option<AnnounceResult>),
+}
 use ito_domain::{
     ControlVersion, NetworkCapabilities, NetworkContext, NetworkSettings, NetworkVersion,
 };
@@ -37,14 +44,25 @@ impl Route {
         self.blocked = None;
     }
 
-    fn blocker(&self, current: (NetworkVersion, ControlVersion)) -> Option<TaskBlocker> {
+    pub(super) fn fact(&self, shared: &Shared, task: &Task) -> RouteFact {
+        let Ok(policy) = shared.network.lock() else {
+            return RouteFact::Pending;
+        };
+        let Some(current) = policy.as_ref().map(|p| p.policy().network_version()) else {
+            return RouteFact::Unconfirmed;
+        };
+        drop(policy);
+        self.observed((current, task.control_version()))
+    }
+
+    fn observed(&self, current: (NetworkVersion, ControlVersion)) -> RouteFact {
         if self.blocked == Some(current) {
-            return Some(TaskBlocker::NetworkConditions);
+            return RouteFact::Restricted;
         }
         if self.seen != Some(current) {
-            return None;
+            return RouteFact::Pending;
         }
-        self.announcements.blocker()
+        RouteFact::Active(self.announcements.result())
     }
 
     pub(super) fn confirmed(&self, shared: &Shared) -> Result<bool, ProfileError> {
@@ -87,9 +105,9 @@ impl SessionWorker<'_> {
         let target = network.prepare(&policy, binding)?;
         let authorised = shared.store.owner_scope(history, self.task_id)?.is_some()
             && !shared.closing.load(Ordering::Acquire)
-            && self.full.is_none()
+            && !self.hold.full()
             && self.transfer != Transfer::WaitingForSpace
-            && self.blocker != Some(TaskBlocker::Files);
+            && !self.hold.files();
         let caps = self
             .driver
             .network_capabilities()
@@ -175,7 +193,7 @@ impl SessionWorker<'_> {
                             &self.network.announcements,
                         ) {
                             Ok(()) | Err(ProfileError::Closed) => {}
-                            Err(ProfileError::Thread) => self.blocker = Some(TaskBlocker::Worker),
+                            Err(ProfileError::Thread) => self.hold.set(Local::Announcer),
                             Err(error) => return Err(error),
                         }
                     }

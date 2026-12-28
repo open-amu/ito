@@ -53,7 +53,10 @@ fn interrupt_selection(remove: bool) {
     eventually(|| {
         let blocker = app.blocker(task).expect("status");
         assert!(
-            !matches!(blocker, Some(TaskBlocker::Backend | TaskBlocker::ExitProof)),
+            !matches!(
+                blocker,
+                Some(crate::status::Backend | crate::status::ExitProof)
+            ),
             "{blocker:?}"
         );
         let current = app.task(task).expect("current");
@@ -110,10 +113,13 @@ fn an_empty_replacement_root_before_the_selection_grant_preserves_the_original_c
     eventually(|| {
         let blocker = app.blocker(task).expect("status");
         assert!(
-            !matches!(blocker, Some(TaskBlocker::Backend | TaskBlocker::ExitProof)),
+            !matches!(
+                blocker,
+                Some(crate::status::Backend | crate::status::ExitProof)
+            ),
             "{blocker:?}"
         );
-        blocker == Some(TaskBlocker::Files)
+        blocker == Some(crate::status::Files)
     });
     let held = snapshot();
     assert_eq!(held.pending, None);

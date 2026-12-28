@@ -2,7 +2,7 @@
 //! or strand a different task. No data can arrive without a network grant.
 
 use crate::fixture::{TORRENT, add, eventually, profile};
-use crate::{FileId, Metainfo, ProfileError, ReadStatus, ShutdownState, TaskBlocker};
+use crate::{FileId, Metainfo, ProfileError, ReadStatus, ShutdownState};
 use ito_domain::{Creation, Desired};
 use ito_ports::{
     files::{FileStore, PayloadRoot},
@@ -153,7 +153,7 @@ fn a_completed_session_yields_its_slot_to_the_ninth_task_without_losing_its_file
     let mut reader = app.open_reader(first, payload).expect("active reader");
     assert!(!app.shared.playback.idle(first));
     let ninth = add(&app, 2).task;
-    eventually(|| app.blocker(ninth) == Ok(Some(TaskBlocker::Capacity)));
+    eventually(|| app.blocker(ninth) == Ok(Some(crate::status::Capacity)));
     assert_eq!(
         app.task(first).expect("pinned").execution(),
         old.execution()
@@ -187,7 +187,7 @@ fn a_completed_session_yields_its_slot_to_the_ninth_task_without_losing_its_file
         app.open_reader(first, payload),
         Err(ProfileError::Storage(StoreFailure::Busy))
     ));
-    eventually(|| app.blocker(first) == Ok(Some(TaskBlocker::Capacity)));
+    eventually(|| app.blocker(first) == Ok(Some(crate::status::Capacity)));
     assert!(
         app.completion(first)
             .expect("progress")
@@ -206,7 +206,7 @@ fn a_completed_session_yields_its_slot_to_the_ninth_task_without_losing_its_file
         .expect("delay release");
     app.remove(app.request().expect("key"), second, control_version)
         .expect("free a slot");
-    eventually(|| app.blocker(second) == Ok(Some(TaskBlocker::Files)));
+    eventually(|| app.blocker(second) == Ok(Some(crate::status::Files)));
     eventually(|| {
         let task = app.task(first).expect("reopened");
         task.checkpoint_serial().is_some()
@@ -252,7 +252,7 @@ fn a_missing_lease_blocks_only_its_group_until_the_original_file_returns() {
     fs::rename(&lease, &saved).expect("move the lease aside");
     app.remove(app.request().expect("key"), row.task, row.control_version)
         .expect("remove");
-    eventually(|| app.blocker(row.task).expect("profile stays open") == Some(TaskBlocker::Files));
+    eventually(|| app.blocker(row.task).expect("profile stays open") == Some(crate::status::Files));
     assert!(!app.task(row.task).expect("held").is_released());
     let other = add(&app, 2);
     eventually(|| {
@@ -315,15 +315,15 @@ fn a_stopped_writer_can_release_after_its_lease_returns_without_an_exit_survey()
     };
     eventually(|| {
         let reason = app.blocker(row.task).expect("profile stays open");
-        assert_ne!(reason, Some(TaskBlocker::ExitProof));
-        reason == Some(TaskBlocker::Files)
+        assert_ne!(reason, Some(crate::status::ExitProof));
+        reason == Some(crate::status::Files)
     });
     assert!(!app.task(row.task).expect("held").is_released());
     pin.close();
     #[cfg(unix)]
     fs::rename(saved, lease).expect("return original lease");
     eventually(|| {
-        assert_ne!(app.blocker(row.task), Ok(Some(TaskBlocker::ExitProof)));
+        assert_ne!(app.blocker(row.task), Ok(Some(crate::status::ExitProof)));
         app.task(row.task).expect("retired").is_released()
     });
     assert_eq!(

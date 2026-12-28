@@ -49,7 +49,7 @@ impl SessionWorker<'_> {
     }
 
     pub(super) fn hold_files(&mut self, binding: Option<Binding>) {
-        self.blocker = Some(TaskBlocker::Files);
+        self.hold.set(Local::Files);
         self.completion = None;
         if let Some(binding) = binding {
             self.driver.inhibit_network(binding);
@@ -128,7 +128,7 @@ impl SessionWorker<'_> {
                     && latest.selection() != task.selection()
                     && latest.confirmed_selection() == task.confirmed_selection()
                 {
-                    self.blocker = Some(TaskBlocker::Files);
+                    self.hold.set(Local::Files);
                 }
                 return Ok(DriveOutcome::Done);
             }
@@ -163,7 +163,7 @@ impl SessionWorker<'_> {
                 self.hold_files(binding);
             }
             ProfileError::Storage(cause @ (StoreFailure::Full | StoreFailure::OutputFull)) => {
-                self.full = Some(task.control_version());
+                self.hold = Hold::Space(task.control_version(), self.hold.local());
                 if let Some(binding) = binding {
                     self.driver.inhibit_network(binding);
                     if cause == StoreFailure::OutputFull {
@@ -176,10 +176,10 @@ impl SessionWorker<'_> {
                 self.network.invalidate();
             }
             ProfileError::Worker(WorkerError::PayloadPinUnavailable { .. }) => {
-                self.blocker = Some(TaskBlocker::Files);
+                self.hold.set(Local::Files);
             }
             ProfileError::Worker(WorkerError::MetainfoUnconfirmed(_)) => {
-                self.blocker = Some(TaskBlocker::MetainfoUnconfirmed);
+                self.hold.set(Local::Metainfo);
                 return Ok(DriveOutcome::Done);
             }
             // A pause or removal can win between scheduling Select and

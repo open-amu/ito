@@ -22,24 +22,24 @@ fn an_interval_wait_is_separate_from_a_failure_or_a_regular_deferral() {
     let waiting = Ok(AnnounceProgress::WaitingForInterval(Duration::from_secs(1)));
     let ordinary = Ok(AnnounceProgress::Deferred(Duration::from_secs(900)));
     status.record(FIRST, &ordinary);
-    assert_eq!(status.blocker(), None);
+    assert_eq!(status.result(), None);
     status.record(FIRST, &waiting);
     status.record(second, &ordinary);
-    assert_eq!(status.blocker(), Some(TaskBlocker::TrackerInterval));
+    assert_eq!(status.result(), Some(AnnounceResult::Waiting));
     assert_eq!(
-        TaskBlocker::TrackerInterval.action(),
+        crate::status::TrackerInterval.action(),
         crate::TaskAction::Wait
     );
     status.locked();
-    assert_eq!(status.blocker(), Some(TaskBlocker::Keys));
+    assert_eq!(status.result(), Some(AnnounceResult::Keys));
     status.authenticated();
     status.record(FIRST, &ordinary);
-    assert_eq!(status.blocker(), None);
+    assert_eq!(status.result(), None);
     status.record(FIRST, &waiting);
     status.record(second, &Err(WorkerError::Tracker(TrackerError::Timeout)));
-    assert_eq!(status.blocker(), Some(TaskBlocker::Tracker));
+    assert_eq!(status.result(), Some(AnnounceResult::Failed));
     status.record(second, &Ok(success()));
-    assert_eq!(status.blocker(), None);
+    assert_eq!(status.result(), None);
 }
 
 #[test]
@@ -52,22 +52,22 @@ fn a_second_tracker_timing_out_does_not_hide_success_on_the_current_route() {
         let timeout = Err(WorkerError::Tracker(TrackerError::Timeout));
         status.record(FIRST, &Ok(success()));
         status.record(second, &timeout);
-        assert_eq!(status.blocker(), None, "{second:?}");
+        assert_eq!(status.result(), None, "{second:?}");
         for remaining in (1..=1800).rev() {
             let deferred = Ok(AnnounceProgress::Deferred(Duration::from_secs(remaining)));
             status.record(FIRST, &deferred);
             status.record(second, &deferred);
-            assert_eq!(status.blocker(), None);
+            assert_eq!(status.result(), None);
         }
         status.locked();
-        assert_eq!(status.blocker(), Some(TaskBlocker::Keys));
+        assert_eq!(status.result(), Some(AnnounceResult::Keys));
         status.authenticated();
-        assert_eq!(status.blocker(), None);
+        assert_eq!(status.result(), None);
         status.record(FIRST, &timeout);
-        assert_eq!(status.blocker(), Some(TaskBlocker::Tracker));
+        assert_eq!(status.result(), Some(AnnounceResult::Failed));
         status.record(second, &Ok(success()));
         status.record(FIRST, &timeout);
-        assert_eq!(status.blocker(), None);
+        assert_eq!(status.result(), None);
     }
 }
 
@@ -82,13 +82,13 @@ fn a_policy_exclusion_or_local_contention_is_not_a_failed_announcement() {
         let status = AnnounceStatus::default();
         let ignored = Err(cause);
         status.record(FIRST, &ignored);
-        assert_eq!(status.blocker(), None);
+        assert_eq!(status.result(), None);
         status.record(FIRST, &Ok(success()));
         status.record(FIRST, &ignored);
-        assert_eq!(status.blocker(), None);
+        assert_eq!(status.result(), None);
         status.record(FIRST, &Err(WorkerError::Tracker(TrackerError::Rejected)));
         status.record(FIRST, &ignored);
-        assert_eq!(status.blocker(), Some(TaskBlocker::Tracker));
+        assert_eq!(status.result(), Some(AnnounceResult::Failed));
     }
 }
 
@@ -103,15 +103,15 @@ fn deferred_cancelled_and_skipped_attempts_preserve_each_previous_report() {
             if locked {
                 status.locked();
             }
-            let previous = failed.then_some(TaskBlocker::Tracker);
-            let visible = locked.then_some(TaskBlocker::Keys).or(previous);
+            let previous = failed.then_some(AnnounceResult::Failed);
+            let visible = locked.then_some(AnnounceResult::Keys).or(previous);
             for result in [
                 Ok(AnnounceProgress::Deferred(Duration::from_secs(90))),
                 Err(WorkerError::Tracker(TrackerError::Cancelled)),
                 Err(StoreFailure::Closed.into()),
             ] {
                 status.record(FIRST, &result);
-                assert_eq!(status.blocker(), visible);
+                assert_eq!(status.result(), visible);
             }
             if locked {
                 status.record(FIRST, &Err(StoreFailure::Busy.into()));
@@ -119,12 +119,12 @@ fn deferred_cancelled_and_skipped_attempts_preserve_each_previous_report() {
                     FIRST,
                     &Err(WorkerError::Tracker(TrackerError::KeyUnavailable)),
                 );
-                assert_eq!(status.blocker(), Some(TaskBlocker::Keys));
+                assert_eq!(status.result(), Some(AnnounceResult::Keys));
             }
             status.authenticated();
-            assert_eq!(status.blocker(), previous);
+            assert_eq!(status.result(), previous);
             status.record(FIRST, &Err(WorkerError::Tracker(TrackerError::Timeout)));
-            assert_eq!(status.blocker(), Some(TaskBlocker::Tracker));
+            assert_eq!(status.result(), Some(AnnounceResult::Failed));
             status.record(
                 FIRST,
                 &Ok(AnnounceProgress::Sent {
@@ -133,7 +133,7 @@ fn deferred_cancelled_and_skipped_attempts_preserve_each_previous_report() {
                     after: Duration::from_secs(90),
                 }),
             );
-            assert_eq!(status.blocker(), None);
+            assert_eq!(status.result(), None);
         }
     }
 }
@@ -146,9 +146,9 @@ fn a_tracker_key_error_outranks_subsequent_failures_until_authentication() {
         &Err(WorkerError::Tracker(TrackerError::KeyUnavailable)),
     );
     status.record(FIRST, &Err(WorkerError::Tracker(TrackerError::Unavailable)));
-    assert_eq!(status.blocker(), Some(TaskBlocker::Keys));
+    assert_eq!(status.result(), Some(AnnounceResult::Keys));
     status.authenticated();
-    assert_eq!(status.blocker(), None);
+    assert_eq!(status.result(), None);
 }
 
 #[test]
@@ -161,11 +161,11 @@ fn unavailable_trust_survives_other_failures_but_a_working_source_clears_the_blo
             &Err(WorkerError::Tracker(TrackerError::TrustUnavailable)),
         );
         status.record(second, &Err(WorkerError::Tracker(TrackerError::Timeout)));
-        assert_eq!(status.blocker(), Some(TaskBlocker::TrackerTrust));
+        assert_eq!(status.result(), Some(AnnounceResult::Trust));
         status.locked();
-        assert_eq!(status.blocker(), Some(TaskBlocker::Keys));
+        assert_eq!(status.result(), Some(AnnounceResult::Keys));
         status.authenticated();
         status.record(second, &Ok(success()));
-        assert_eq!(status.blocker(), None);
+        assert_eq!(status.result(), None);
     }
 }

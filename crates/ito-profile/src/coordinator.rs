@@ -3,14 +3,14 @@
 
 mod admission;
 mod finish;
+mod parking;
+pub(crate) use parking::{Parked, Parking, Report};
 mod slots;
 #[cfg(test)]
 mod tests;
 pub(crate) use slots::Signal;
 
-use crate::{
-    ProfileError, Shared, Task, TaskBlocker, TaskId, reading::reread, session::SessionWorker,
-};
+use crate::{ProfileError, Shared, Task, TaskId, reading::reread, session::SessionWorker};
 use ito_ports::{
     delivery::DeliverySnapshot,
     recovery::RecoveryStore,
@@ -88,14 +88,18 @@ impl Coordinator {
                         continue;
                     }
                     let reason = self.admit(shared, shared.delivery_snapshot(task_id))?;
-                    if reason == Some(TaskBlocker::Capacity) {
+                    if reason == Some(Parked::Capacity) {
                         waiting = waiting.saturating_add(1);
                     }
                 }
             }
-            self.slots.request_capacity(waiting, |task_id| {
-                shared.reports.can_yield(task_id, Instant::now()) && shared.playback.idle(task_id)
-            });
+            self.slots
+                .request_capacity(waiting, |task_id, control_version| {
+                    shared.playback.idle(task_id)
+                        && !shared
+                            .demand
+                            .pending(task_id, control_version, Instant::now())
+                });
             if self
                 .pruned
                 .is_none_or(|last| last.elapsed() >= Duration::from_secs(60))
@@ -118,22 +122,24 @@ impl Coordinator {
         &mut self,
         shared: &Arc<Shared>,
         read: Result<DeliverySnapshot, ProfileError>,
-    ) -> Result<Option<TaskBlocker>, ProfileError> {
+    ) -> Result<Option<Parked>, ProfileError> {
         let Some(snapshot) = observed(read)? else {
             return Ok(None);
         };
         match admission::assign(&mut self.slots, shared, &snapshot) {
             Ok(reason) => {
-                if reason.is_some() {
-                    shared.reports.set(&snapshot.task, reason, None);
+                if let Some(wait) = &reason {
+                    shared
+                        .parking
+                        .set(&snapshot.task, Report::Waiting(wait.clone()), None);
                 }
                 Ok(reason)
             }
             Err(ProfileError::Storage(
                 StoreFailure::Busy | StoreFailure::StalePlan | StoreFailure::UnmatchedBinding,
             )) => {
-                self.slots.defer(shared, &snapshot.task, TaskBlocker::Retry);
-                Ok(Some(TaskBlocker::Retry))
+                self.slots.defer(shared, &snapshot.task, Parked::Retry);
+                Ok(Some(Parked::Retry))
             }
             Err(error) => Err(error),
         }

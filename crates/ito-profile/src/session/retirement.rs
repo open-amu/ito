@@ -5,10 +5,11 @@ use super::*;
 
 impl SessionWorker<'_> {
     pub(super) fn yield_slot(&self, task: &Task) -> bool {
-        let reports = &self.shared.reports;
         self.signal.requested()
             && self.shared.playback.idle(self.task_id)
-            && reports.can_yield_current(task, self.blocker, self.completion, Instant::now())
+            && self.signal.current(task)
+            && self.hold.idle(task, self.completion)
+            && !self.shared.demand.reader_pending(task, Instant::now())
             && self.root.identity().is_ok()
     }
 
@@ -19,7 +20,7 @@ impl SessionWorker<'_> {
             // grant or unresolved inspection must settle here first.
             && !pending && self.inspection.is_none()
             && (!work.contains(&DriveAction::Control)
-                || (self.blocker == Some(TaskBlocker::Files) && task.confirmed_selection().is_some()))
+                || (self.hold.files() && task.confirmed_selection().is_some()))
     }
 
     pub(super) fn retire(mut self, task: &Task) -> Result<(), ProfileError> {
