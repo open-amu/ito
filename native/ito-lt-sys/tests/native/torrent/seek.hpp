@@ -5,6 +5,7 @@
 #include "upload.hpp"
 #include "../../../cpp/torrent/reads.hpp"
 #include <libtorrent/peer_info.hpp>
+#include <iostream>
 
 namespace contract::torrent {
 inline void a_seek_preempts_a_saturated_download_before_the_queue_drains()

@@ -65,9 +65,12 @@ impl Peer {
     }
 
     pub(super) fn finish_resume(self) -> (usize, usize) {
-        let state = Arc::clone(&self.state);
+        let peer_state = Arc::clone(&self.state);
         let bytes = self.finish();
-        (bytes, *state.repeated.get().expect("complete resume trace"))
+        (
+            bytes,
+            *peer_state.repeated.get().expect("complete resume trace"),
+        )
     }
 
     pub(super) fn seed() -> Self {
