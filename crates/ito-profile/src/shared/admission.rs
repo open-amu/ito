@@ -1,18 +1,53 @@
 //! An accepted client edit cannot race the final snapshot of a retirement.
 //! The set is locked only to reserve or return a key, never across I/O.
 
-use super::{ProfileError, Shared, StoreFailure, TaskId};
+use super::{ProfileError, Shared, StoreFailure, Task, TaskId};
+use ito_domain::{Creation, Desired};
+use ito_ports::recovery::RecoverySurvey;
 use std::sync::PoisonError;
 
 pub(crate) struct Edit<'a>(&'a Shared, TaskId);
 
+#[derive(Clone, Copy, Eq, PartialEq)]
+pub(crate) enum RegistrationPath {
+    Driver,
+    SettleExit,
+    Skip,
+}
+
 impl Shared {
+    // A removal or pending selection can invalidate a checkpoint between
+    // admission and the worker's first read. Exit proof remains independent.
+    pub(crate) fn registration_path(&self, task: &Task) -> RegistrationPath {
+        match task.creation() {
+            Creation::Ready if task.desired() != Desired::Removed => RegistrationPath::Driver,
+            Creation::Bound(..) | Creation::Uncertain(_) => {
+                if self
+                    .lock
+                    .after_execution_exit(self.store.history(), task.execution())
+                    .is_some()
+                {
+                    return RegistrationPath::SettleExit;
+                }
+                if task.desired() == Desired::Removed
+                    || task.checkpoint_serial().is_none()
+                    || task.confirmed_selection() != task.latest_selection()
+                {
+                    return RegistrationPath::Skip;
+                }
+                RegistrationPath::Driver
+            }
+            Creation::Ready
+            | Creation::Superseded
+            | Creation::Rejected(..)
+            | Creation::Dispatching(_)
+            | Creation::Quarantined { .. } => RegistrationPath::Skip,
+        }
+    }
+
     // Only non-Ready registrations can get ahead of the durable execution.
     // A failed reservation may skip an epoch but must never rewind one.
-    pub(crate) fn registration(
-        &self,
-        task: &super::Task,
-    ) -> Result<ito_domain::Session, ProfileError> {
+    pub(crate) fn registration(&self, task: &Task) -> Result<ito_domain::Session, ProfileError> {
         let key = task.execution().task.get();
         let mut epochs = self.provisional.lock().map_err(|_| ProfileError::Thread)?;
         let session = ito_runtime::registration_session(

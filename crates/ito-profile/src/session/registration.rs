@@ -2,8 +2,8 @@
 //! the replacement driver. A registration alone confers no transfer rights.
 
 use super::*;
-use crate::{Metainfo, client::manifest};
-use ito_ports::{recovery::RecoverySurvey, sources::ContentId};
+use crate::{Metainfo, client::manifest, shared::RegistrationPath};
+use ito_ports::sources::ContentId;
 
 impl SessionWorker<'_> {
     pub(crate) fn run(
@@ -18,28 +18,16 @@ impl SessionWorker<'_> {
         if task.is_released() {
             return Ok(());
         }
-        // Removal can win after admission. Return the slot for the
-        // coordinator's file drain unless a writer may still need proof.
-        if task.desired() == Desired::Removed {
-            match task.creation() {
-                Creation::Ready | Creation::Superseded | Creation::Rejected(..) => return Ok(()),
-                Creation::Dispatching(_)
-                | Creation::Uncertain(_)
-                | Creation::Bound(..)
-                | Creation::Quarantined { .. } => {}
+        let session = match shared.registration_path(&task) {
+            RegistrationPath::Skip => return Ok(()),
+            RegistrationPath::SettleExit => {
+                let session = shared.registration(&task)?;
+                reserved::settle(shared, &task, session, &root)?;
+                return shared.registered(task_id);
             }
-        }
+            RegistrationPath::Driver => shared.registration(&task)?,
+        };
         let history = shared.store.history();
-        let session = shared.registration(&task)?;
-        if session != task.execution().session
-            && shared
-                .lock
-                .after_execution_exit(history, task.execution())
-                .is_some()
-        {
-            reserved::settle(shared, &task, session, &root)?;
-            return shared.registered(task_id);
-        }
         let bytes = shared
             .files(&root)
             .registration_metainfo(task.execution())?

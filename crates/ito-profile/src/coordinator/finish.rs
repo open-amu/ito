@@ -2,9 +2,11 @@
 //! The store must still confirm an empty writer set before sealing.
 
 use super::{Arc, Slots, admission};
-use crate::{Driver, ProfileError, Shared, ShutdownState, TaskId, reading::reread};
+use crate::{
+    Driver, ProfileError, Shared, ShutdownState, TaskId, reading::reread, shared::RegistrationPath,
+};
 use ito_domain::{Creation, Session};
-use ito_ports::{recovery::RecoverySurvey, session::DriverResolver, store::StoreFailure};
+use ito_ports::{session::DriverResolver, store::StoreFailure};
 use ito_runtime::{WorkerError, shutdown::ManagedShutdown};
 use std::{sync::atomic::Ordering, time::Duration};
 
@@ -37,10 +39,7 @@ pub(super) fn check_reservation(
     match task.creation() {
         Creation::Ready | Creation::Rejected(..) | Creation::Superseded => Ok(()),
         Creation::Bound(..) | Creation::Uncertain(_)
-            if shared
-                .lock
-                .after_execution_exit(shared.store.history(), task.execution())
-                .is_some() =>
+            if shared.registration_path(&task) == RegistrationPath::SettleExit =>
         {
             Ok(())
         }

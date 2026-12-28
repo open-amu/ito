@@ -2,6 +2,7 @@
 //! the current shortage and must be withdrawn as soon as it disappears.
 
 mod reading;
+mod registration;
 
 use super::*;
 use ito_domain::ControlVersion;

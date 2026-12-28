@@ -28,11 +28,14 @@ Preserve coverage for an unsent successor across clean handoff only when every r
 and the [final transaction](../../adapters/ito-sqlite/src/shutdown/proofs.rs) excludes unsettled creates
 and active bindings. A retained binding certified by shutdown invalidates coverage.
 
-**Removal before registration.** An earlier admission scan can still
-start a [session](../map/profile.md) after removal. The fresh snapshot
-may show release or a removed task with no possible writer. Return that
-slot before choosing an epoch. Restart would keep retrying an obsolete
-plan. Only the coordinator's usual drain can release the claim.
+**Edits before registration.** An earlier admission scan can still
+start a [session](../map/profile.md) after removal or a change of choice.
+Check again before choosing an epoch. Return the slot on release or
+removal without a writer. A checkpoint from a bound writer cannot authorize
+restart after removal or with an unconfirmed choice. Retrying the same
+plan would hold a slot indefinitely. Keep the independent settlement
+path when proof exists. Otherwise return the slot so the coordinator
+can drain a confirmed stop on removal or report the missing proof.
 
 **Live retirement.** The [original driver](../map/checkpoint-and-restart.md#retire-one-writer) can prove
 closure directly. Flush the installed picker, discard partial scans and require separate proof

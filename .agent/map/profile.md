@@ -24,8 +24,12 @@ and scheduler to every runtime entry. No runtime entry depends on this crate.
    content and session. If [removal wins before the first read](../../crates/ito-profile/src/coordinator/slots/tests/reading.rs)
    and creation never took effect, return the slot before reserving an
    epoch. The next admission scan can drain and release the group.
+   Admission and registration both [check the current intent](../../crates/ito-profile/src/shared/admission.rs).
    A [reservation](../../crates/ito-profile/src/session/reserved.rs)
    can settle an old execution under independent evidence without creating a new writer.
+   If a [late edit](../../crates/ito-profile/src/coordinator/slots/tests/registration.rs)
+   rules out checkpoint restart and proof is missing, yield to the coordinator.
+   It checks for a durable stop before reporting a missing exit proof on removal.
 4. The [session](../../crates/ito-profile/src/session.rs) owns the transfer waiter and
    schedules [one action](../../crates/ito-profile/src/session/actions.rs). On a conflict
    [reload or inspect](../../crates/ito-profile/src/session/turn.rs) on the same driver.

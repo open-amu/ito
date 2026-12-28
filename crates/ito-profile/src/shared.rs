@@ -2,6 +2,7 @@
 //! backend call or database transaction holds a profile mutex.
 
 mod admission;
+pub(crate) use admission::RegistrationPath;
 #[cfg(test)]
 mod tests;
 use crate::announce::Announcers;

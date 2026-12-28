@@ -6,12 +6,12 @@ mod inherited;
 use super::{
     Arc, Instant, Ordering, PAGE, ProfileError, Shared, Slots, StoreFailure, Task, TaskBlocker,
 };
-use crate::reading::reread;
+use crate::{reading::reread, shared::RegistrationPath};
 use ito_domain::{Creation, Desired};
 use ito_ports::{
     control::ControlStore,
     delivery::DeliverySnapshot,
-    recovery::{RecoveryStore, RecoverySurvey},
+    recovery::RecoveryStore,
     sources::{MetainfoStatus, MetainfoStore},
 };
 
@@ -21,8 +21,7 @@ pub(super) fn assign(
     snapshot: &DeliverySnapshot,
 ) -> Result<Option<TaskBlocker>, ProfileError> {
     let task = &snapshot.task;
-    let owner = task.execution();
-    let task_id = owner.task;
+    let task_id = task.execution().task;
     let history = shared.store.history();
     if task.is_released() {
         slots.forget(shared, task_id);
@@ -101,15 +100,10 @@ pub(super) fn assign(
             release(slots, shared, task)?;
             return Ok(None);
         }
-        Creation::Bound(..) | Creation::Uncertain(_) => {
-            if shared.lock.after_execution_exit(history, owner).is_none()
-                && (task.desired() == Desired::Removed
-                    || task.checkpoint_serial().is_none()
-                    || task.confirmed_selection() != task.latest_selection())
-            {
-                return Ok(Some(TaskBlocker::ExitProof));
-            }
-        }
+        Creation::Bound(..) | Creation::Uncertain(_) => match shared.registration_path(task) {
+            RegistrationPath::Skip => return Ok(Some(TaskBlocker::ExitProof)),
+            RegistrationPath::SettleExit | RegistrationPath::Driver => {}
+        },
         Creation::Quarantined { .. } => return Ok(Some(TaskBlocker::Frozen)),
         Creation::Dispatching(_) => return Ok(Some(TaskBlocker::ExitProof)),
     }
@@ -167,14 +161,7 @@ pub(super) fn settle_exits(slots: &mut Slots, shared: &Arc<Shared>) -> Result<()
             let task = reread(shared, || shared.task(task_id))?;
             if task.is_frozen()
                 || task.is_released()
-                || !matches!(
-                    task.creation(),
-                    Creation::Bound(..) | Creation::Uncertain(_)
-                )
-                || shared
-                    .lock
-                    .after_execution_exit(history, task.execution())
-                    .is_none()
+                || shared.registration_path(&task) != RegistrationPath::SettleExit
             {
                 continue;
             }

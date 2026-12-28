@@ -12,6 +12,7 @@ See [naming.md](../naming.md) for the rules. "Not" lists what must not be confus
 | 配置请求 | `ProfileRequest` | One durable request key and its original history-bound window | Changing the key may submit a second create |
 | 任务受阻原因、可用操作 | `TaskBlocker`, `TaskAction` | A current obstacle and what the caller can do to resolve it | Not a durable intent change |
 | 配置线程、会话线程、公告线程 | `Coordinator`, `SessionWorker`, `Announcers` | One admission owner, one pump per live session, and up to four tracker calls per profile | A worker cannot confer writer authority |
+| 会话登记方式 | `RegistrationPath` | Use the current task to choose driver registration, independent exit settlement or neither | This check reserves no epoch and grants no write |
 | 配置启动方式 | `Startup` | Create a new profile, open an existing one or restore a backup | Opening never creates a missing database |
 | 配置线程归属 | `CoordinatorState` | One join handle until completion, then the final outcome | Timing out leaves the handle with its owner |
 | 调度、预算、关停 | `Scheduler`, `Limits`, `Shutdown` | Resource limits from admission to release, and a timed exit | |
