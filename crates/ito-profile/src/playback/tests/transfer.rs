@@ -10,6 +10,7 @@ use ito_ports::files::FileStore;
 use std::{fs, num::NonZeroU16};
 
 mod interruption;
+mod selection;
 
 // Two v2 payloads, one leaf each. The second has no cached audit from
 // the first. Offline submission goes through the native disk worker.

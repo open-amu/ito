@@ -3,6 +3,7 @@
 
 use super::*;
 use ito_domain::SharingPolicy;
+use ito_ports::control::Progress;
 use ito_runtime::{Controls, Delivery, Periodic, RecheckState, Recovery};
 use std::num::NonZeroU16;
 
@@ -38,7 +39,8 @@ impl SessionWorker<'_> {
                     self.inspection = None;
                     return Ok(result.into());
                 }
-                Ok(controls.drive(writer()?)?.into())
+                let progress = controls.drive(writer()?)?;
+                Ok(self.control_progress(task, binding, progress))
             }
             DriveAction::Select => {
                 #[cfg(test)]
@@ -49,7 +51,9 @@ impl SessionWorker<'_> {
                     }
                 }
                 self.completion = None;
-                Ok(controls.drive_selection(writer()?, self.root)?.into())
+                let progress = controls.drive_selection(writer()?, self.root)?;
+                self.files_available();
+                Ok(self.control_progress(task, binding, progress))
             }
             DriveAction::Observe => {
                 let binding = writer()?;
@@ -117,7 +121,24 @@ impl SessionWorker<'_> {
         }
     }
 
-    pub(super) fn files_available(&mut self) {
+    fn control_progress(
+        &mut self,
+        task: &Task,
+        binding: Option<Binding>,
+        progress: Progress,
+    ) -> DriveOutcome {
+        // A granted choice can wait for its original pins. Check after
+        // delivery or inspection so an outage never blocks a readback.
+        if progress == Progress::Uncertain
+            && matches!(task.selection(), Some(SelectionStatus::Pending(_)))
+            && self.waiting_for_root()
+        {
+            self.hold_files(binding);
+        }
+        progress.into()
+    }
+
+    fn files_available(&mut self) {
         if self.blocker == Some(TaskBlocker::Files) {
             self.blocker = None;
             self.network.invalidate();
