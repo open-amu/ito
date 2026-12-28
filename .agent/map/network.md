@@ -36,7 +36,8 @@ preparation with the safe overlap, then an activation after every participant co
   send slots. The [activation transaction](../../adapters/ito-sqlite/src/network/session/budget.rs)
   still checks aggregate limits before granting a listener or peer discovery.
 - Switching between direct and proxy routing passes through a fully closed network.
-- Private torrents use their site's HTTPS tracker only. No DHT, PEX or local discovery.
+- Private torrents use one [site tracker](sources-and-trackers.md) at a time. A switch
+  fences the previous action and requires a fresh route. No DHT, PEX or local discovery.
 - One address registry classifies destinations for every path, and it is checked again on use. A candidate is never permission to connect.
 - `NetworkHold` is advice for the next sample, never durable authority.
 - Limits live in [`limits/`](../../limits): 16 connections per session and 1,431,655,764 bytes per second, two thirds of what libtorrent can represent. Rust and C++ include the same files.
@@ -55,7 +56,7 @@ per-platform state is in [platforms](../evidence/platforms.md).
 - Isolated Linux network: [libtorrent_peer/wan.rs](../../tests/contracts/libtorrent_peer/wan.rs) through `./tools/check.sh network wan`
 - [Managed profile](../../tests/contracts/libtorrent_peer/wan/managed.rs) checks network confirmation
   after reopen, continuation from verified pieces and cancellation of four silent announcements.
-  Observe autonomous completion before the final playback demand can change picker priorities.
+  Test autonomous completion, immediate playback and a seek over outstanding peer requests.
   Read exact byte totals after joining each [peer](../../tests/contracts/libtorrent_peer/wan/peer.rs).
   [Namespace counters and sockets](../../tests/contracts/libtorrent_peer/wan/managed/tracker.rs)
   observe connections independently of the engine. [Evidence collection](../../tools/native/wan_evidence.py)

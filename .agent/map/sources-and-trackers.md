@@ -9,6 +9,7 @@
 - Vault: [sources.rs](../../adapters/ito-credentials/src/sources.rs) (`Vault`), [keys.rs](../../adapters/ito-credentials/src/keys.rs) (`KeyStore`), one file per platform store
 - Transport handoff: [trackers.rs](../../adapters/ito-credentials/src/trackers.rs) (`Vault::tracker_protocols`, `Trackers::announce`)
 - Managed announcements: [slot rotation](../../crates/ito-profile/src/announce.rs), [bounded workers](../../crates/ito-profile/src/announce/pool.rs), [shutdown checks](../../crates/ito-profile/src/announce/current.rs)
+- Private handoff: [per-writer tracker](../../drivers/ito-libtorrent/src/backend/transfer/network/tracker/private.rs), [failure classification](../../crates/ito-engine/src/network/tracker.rs)
 - Client: [ito-tracker](../../adapters/ito-tracker/src/lib.rs) (`Client::announce`)
 - HTTPS: [TLS selection](../../adapters/ito-tracker/src/tls.rs), [Windows proxy trust](../../adapters/ito-wintrust-sys/src/lib.rs) and its [checked patch](../../adapters/ito-wintrust-sys/build.rs)
 - Extraction from user input: [magnet.rs](../../drivers/ito-libtorrent/src/sources/magnet.rs), [metainfo.rs](../../drivers/ito-libtorrent/src/sources/metainfo.rs)
@@ -28,6 +29,10 @@ request, the outbound tracker client, and peers found by DHT, PEX or local disco
 - A [peer offer](../../crates/ito-runtime/src/network/discovery/offer.rs) may retry local contention
   before delivery. Revalidate the grant and cancellation each time. At most four attempts start
   within 10 ms. Never repeat the announcement or a possibly delivered batch.
+- The [private slot](../decisions/private-tracker-switch.md) outlives the managed cursor.
+  Revalidate a site failure on the current grant. Verify withdrawal and a newer grant before
+  another site can receive a request. Desktop [startup](../../crates/ito-profile/src/profile/startup.rs)
+  enables platform trust. A blocked private endpoint stays blocked even when another slot works.
 - The native session never receives a tracker URL. It gets numeric candidates only.
 - A lost key is never regenerated. Replay and encryption keys are separate slots, inserts never overwrite.
 - One DNS answer set is checked as a whole. One bad address refuses it. Then one address is pinned.
@@ -43,6 +48,7 @@ per announce, 8 seconds for the first TCP hop, 64 KiB per body.
 ## Tests
 
 - [files/sources.rs](../../tests/contracts/files/sources.rs), [files/credentials.rs](../../tests/contracts/files/credentials.rs), unit tests in both adapters
+- [Concurrent and healthy slots](../../tests/contracts/selection/discovery/private.rs), [socket withdrawal](../../tests/contracts/libtorrent_peer/wan/tls/switch.rs) and [managed failover](../../tests/contracts/libtorrent_peer/wan/managed/private.rs)
 - [Task cancellation and worker failure](../../crates/ito-profile/src/announce/pool/tests.rs), [late tracker response](../../crates/ito-profile/src/announce/current/tests.rs)
 - [Locked keys and a refused lookup](../../tests/contracts/libtorrent/profile/keys.rs) verify that only the affected session reports blocked discovery.
 - [Skipped attempts and retry](../../crates/ito-profile/src/announce/status/tests.rs), [route changes](../../crates/ito-profile/src/session/network/tests.rs)

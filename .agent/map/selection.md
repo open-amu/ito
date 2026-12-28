@@ -16,11 +16,15 @@ the confirmation by a full priority readback from the live writer.
 ## Must not break
 
 - [Queued choices](../../adapters/ito-sqlite/src/selection/preselection.rs) authenticate the stored
-  content before pinning and at commit. The initial receipt and first dispatch order survive binding.
+  content before pinning and at commit. Replacing a pending explicit choice requires a paused
+  task and no dispatch attempt in this execution. [History](../../adapters/ito-sqlite/src/selection/validate/history.rs)
+  checks the receipt and order of each version. Superseded versions have no writer outcome.
 - [Retirement](../../adapters/ito-sqlite/src/checkpoint/restart/retirement.rs) keeps the default
-  in the predecessor and transfers all claims. An unsent successor can commit one explicit
-  choice. Otherwise [dispatch](../../adapters/ito-sqlite/src/projection/apply.rs) copies the
-  default in the same transaction as its grant. Both require a full recheck.
+  in the predecessor and transfers all claims. The first explicit choice starts at version one.
+  [Dispatch](../../adapters/ito-sqlite/src/projection/apply.rs) copies the default with its grant
+  only if the successor has no explicit choice.
+- The [first confirmation](../../crates/ito-domain/src/task/checkpoint.rs) on a successor
+  requires a [recheck](../decisions/full-recheck-after-restart.md) at any version.
 - A choice counts only after the original writer read back every priority for that exact version.
 - A rejection withdraws the pending choice only. An unknown result is not a rejection.
 - Changing files on a running writer needs a confirmed pause first (`PauseRequired`).
@@ -35,7 +39,10 @@ the confirmation by a full priority readback from the live writer.
 - [After release](../../tests/contracts/selection/checkpoint/shutdown/retirement/released.rs)
 - [selection.rs](../../tests/contracts/selection.rs) and `tests/contracts/selection/`
 - [Before dispatch](../../tests/contracts/files/preselection.rs), [kill before dispatch](../../tests/faults/managed/metainfo.rs)
+- [Replacing a queued choice](../../tests/contracts/files/preselection/replacement.rs)
 - [Paused selection after retirement](../../crates/ito-profile/src/coordinator/tests/reselection.rs),
   [kill after reselection](../../tests/faults/profile/owner.rs)
+- [After a refusal](../../tests/contracts/selection/checkpoint/restart.rs),
+  [surviving files](../../tests/contracts/libtorrent/profile/survivors.rs)
 - Real driver: [libtorrent/reselection.rs](../../tests/contracts/libtorrent/reselection.rs)
 - Crash: [selection.rs](../../tests/faults/selection.rs), [offline/interruption.rs](../../tests/faults/offline/interruption.rs)

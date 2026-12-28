@@ -9,7 +9,8 @@ client also means one place for address checks, redirects, deadlines and withdra
 updates and company policy without shipping a root list.
 
 **Consequences.**
-- HTTPS needs `Client::with_platform_tls`. Android passes its application context first.
+- HTTPS needs `Client::with_platform_tls`. [Managed startup](../../crates/ito-profile/src/profile/startup.rs)
+  enables it on desktop. Android requires a host-provided application context.
 - UDP trackers, DHT, uTP, listening, local discovery and port mapping are off while a proxy is required.
 - The system's certificate check may use the network on its own. Until that is ruled out, a host must not enable a
   forced proxy together with an HTTPS tracker on macOS, iOS, Android or Windows. See [platforms](../evidence/platforms.md).

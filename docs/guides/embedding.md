@@ -28,7 +28,7 @@ cargo run --locked -p ito-profile --no-default-features --features native --exam
 
 1. 用 `Metainfo::extract` 分出[元信息和来源](../design/sources-and-credentials.md#元信息和内容标识)。如果 `has_required_piece_layers()` 返回假，请用户提供完整的种子文件。
 2. 用 `client.create(key, &info, &sources)` 提交。回执里的 `task` 是任务编号，`control_version` 是这次操作后的控制版本。拿到回执说明操作已存盘，实际执行进度要另查。
-3. 从 `client.layout(task)?.entries()` 里取可选文件标识，跳过填充。用新请求调用 `client.select(key, task, control_version, &files)` 提交完整选集。任务还在排队时就能选择。运行后要先确认已暂停再改选。暂停后重开配置或让出会话，仍可直接[替换继承的选集](../design/file-selection.md#改选)，无需先继续任务。
+3. 从 `client.layout(task)?.entries()` 里取可选文件标识，跳过填充。用新请求调用 `client.select(key, task, control_version, &files)` 提交完整选集。任务还在排队时就能选择。运行后要先确认已暂停再改选。暂停后重开配置或让出会话，只要新执行尚未派发，就能[多次改选](../design/file-selection.md#排队时选择)。每次都用新请求和最新控制版本，写者只会收到最后一次选择。
 4. 用 `client.task(task)` 读取最新状态。`pause`、`resume` 和 `remove` 都要传入新请求、任务编号和看到的控制版本。移除任务会等写者停止、读者关闭后放开文件，保留磁盘上的内容。
 
 同一任务正在交接、打开传输或处理另一次操作时，调用可能返回 `Busy`。保留原请求，稍后再试。遇到 `VersionConflict` 时重新读取任务，由用户决定是否提交新操作。
@@ -89,7 +89,7 @@ arm64 的 macOS 和 Linux 支持用进程寿命锁证明上次的进程已经退
 6. 用 `Network::configure` 保存联网策略，`prepare` 和 `drive` 下发并核对。
 7. 用数据库里最新的任务调用 `start_transfer`，再用 `Network::announce` 向跟踪器要地址。
 
-只有不带元信息的输入才使用 `Files::create` 或 `Sources::create`。自行封装后端时，`ManagedDriver::content_id` 必须转发实际登记的内容标识。第 7 步必须在选集和联网都确认之后。提前调用会返回 `Unauthorized`。
+只有不带元信息的输入才使用 `Files::create` 或 `Sources::create`。自行封装后端时，`ManagedDriver::content_id` 必须转发实际登记的内容标识。第 7 步必须在选集和联网都确认之后。提前调用会返回 `Unauthorized`。私有种子有多个跟踪器时，见[切换步骤](../design/sources-and-credentials.md#私有种子的备用跟踪器)。
 
 ### 主循环
 

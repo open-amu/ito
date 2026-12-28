@@ -33,7 +33,8 @@ checks the original identity on both audit and writeback reopens.
 - A driver receives the whole verified group or nothing. It never sees a path.
 - First registration needs an empty, locally owned, private directory. A partial or foreign seal is never repaired.
 - A failed write returns `OutcomeUnknown`. Bytes may have changed, so coverage is dropped and pieces are verified again.
-- A successful drain lock is required for release, and a busy lock is never evidence of closure or of exit.
+- The [group lease](../../adapters/ito-fs/src/guard.rs) lives outside the task folder.
+  Release requires exclusive custody and proof that every writer has stopped, even if the folder is gone.
 - Read leases last 30 seconds from opening. Expiry stops reads but does not close the descriptor.
 - `request_writeback` only starts writing. It makes no durability promise.
 - A Windows worker failure makes the whole writer uncertain until retirement. Drain before owner flushes, join before retiring any selection and retain the original pins until then.
@@ -44,8 +45,17 @@ Supported today: APFS and journaled HFS+ on macOS, ext4, XFS and Btrfs on Linux,
 and local NTFS on Windows x64 MSVC. ReFS remains disabled. See
 [windows-scope](../decisions/windows-scope.md) and [volume-levels](../decisions/volume-levels.md).
 
+## Missing task folder
+
+[Container::is_missing](../../adapters/ito-fs/src/container.rs) checks the original root
+and group lease before testing the name. A replacement or dangling link still occupies it.
+[close_for_retirement](../../adapters/ito-fs/src/write_handle/managed.rs) can report
+`ClosedGroup::MissingContainer` only after syncing the original pins and joining any
+writeback worker. A failed sync or lost lease blocks this result.
+
 ## Tests
 
+- [Folder loss, replacement and lease checks](../../tests/contracts/files/folder.rs)
 - [files.rs](../../tests/contracts/files.rs), [platform/roots.rs](../../tests/platform/roots.rs), [platform/survivor.rs](../../tests/platform/survivor.rs)
 - Crash: [managed.rs](../../tests/faults/managed.rs), [restart/groups.rs](../../tests/faults/restart/groups.rs)
 - Unix format compatibility: [v1_unix_records.rs](../../adapters/ito-fs/tests/v1_unix_records.rs) checks the original bytes independently of the reader.

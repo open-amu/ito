@@ -26,12 +26,16 @@ every entry. It has no threads and never waits for capacity.
   on its original driver. A busy or stale read cannot prove closure or authorize a replay.
 - A stop page continues immediately. An unfinished stop, busy resource or failed call backs off.
 - Only a shortage of session slots can displace idle sessions after selection completion
-  or confirmed pause. A [terminal negative scan](../../tests/faults/profile/legacy/recheck/capacity.rs)
+  or confirmed pause. A [refused choice](../../tests/contracts/libtorrent/profile/capacity.rs)
+  can yield with no effective or outstanding selection. Keep its successor parked until a
+  change of intent or reopen. A [terminal negative scan](../../tests/faults/profile/legacy/recheck/capacity.rs)
   can yield while paused. Its successor waits for changed intent or reopen. An advancing scan
   keeps its session. Recheck reader demand, intent and verification before retirement.
   [Claimed requests](../../crates/ito-profile/src/coordinator/slots/signal.rs) count until join,
   even after reader deregistration. Recount after each scan and clear retry deadlines
   and [reports](../../crates/ito-profile/src/status/reports.rs) on release.
+- Serialize all private tracker slots for a writer through peer delivery. A rejected slot or
+  a handoff that only closes a route consumes no announcement interval.
 - One profile, one scheduler. A second one defeats shutdown and sharing of budgets.
 - A full budget returns `Busy`. An impossible reservation returns `OutOfRange`, and waiting cannot help.
 - The urgent reserve always fits one removal and one stop.

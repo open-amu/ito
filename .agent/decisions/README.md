@@ -18,6 +18,7 @@ decided, why, and what would justify opening it again.
 | [hosts-wait](hosts-wait.md) | Hosts wait on a hint instead of calling `pump` in a loop |
 | [network-budget-shares](network-budget-shares.md) | Commit a fixed session divisor with each policy and keep aggregate admission checks |
 | [throughput-claims](throughput-claims.md) | No public throughput claim before the judged comparison |
+| [private-tracker-switch](private-tracker-switch.md) | Keep one site per private writer through verified withdrawal and a fresh grant |
 | [platform-tls-and-proxy](platform-tls-and-proxy.md) | Trackers run in Rust with system certificates, libtorrent has no TLS |
 | [volume-levels](volume-levels.md) | Volumes are classified by probing, weaker guarantees are reported |
 | [windows-scope](windows-scope.md) | Windows 11 x64 first, equal guarantees, no platform trait |

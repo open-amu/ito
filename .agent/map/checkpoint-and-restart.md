@@ -14,20 +14,28 @@
 [Retirements](../../crates/ito-runtime/src/checkpoint/retirement.rs) gathers a
 [RetirementProof](../../crates/ito-ports/src/checkpoint/retirement.rs).
 `retire` shares the [shutdown fence](../../crates/ito-runtime/src/shutdown/closing.rs).
-Keep the worker across Busy retries. An accepted pause or resume during the drain
+Keep the worker across `Busy` retries. An accepted pause or resume during the drain
 travels with the replacement. Serialize selection and removal with closure.
-An interrupted recheck still drains and flushes the paused picker. Discard
-the partial sample. Only retirement can do this, since its successor must
-scan the entire selection. Direct managed shutdown still requires a seal.
-An [unsent choice](../../tests/contracts/selection/checkpoint/shutdown/retirement/unsent.rs)
-can travel without a new grant. Flush only the installed picker. A failed payload check
-needs the [separate closure proof](../../crates/ito-runtime/src/shutdown/closing/retirement.rs).
-Neither path can settle an outstanding call. Both entry points hold an exclusive file lease through the
-[transaction](../../adapters/ito-sqlite/src/checkpoint/retirement.rs).
+
+- An interrupted recheck still drains and flushes the paused picker. Discard the partial
+  sample. Direct `ManagedShutdown` still requires a seal for a confirmed selection.
+- An [unsent choice](../../tests/contracts/selection/checkpoint/shutdown/retirement/unsent.rs)
+  can travel without a new grant. Flush only the installed picker.
+- A lost payload or [missing folder](files.md#missing-task-folder) can fail the final audit.
+  For [unsealed retirement](../../crates/ito-runtime/src/shutdown/closing/retirement.rs),
+  the original driver must confirm its own audit failure, join the native session,
+  close every handle and verify gateway cleanup. This proof cannot certify a checkpoint
+  or settle an unanswered call.
+
+Hold the exclusive group lease through the [transaction](../../adapters/ito-sqlite/src/checkpoint/retirement.rs).
+If no selection was ever confirmed on this writer, reject any checkpoint for it.
 
 [Task::retire](../../crates/ito-domain/src/task/checkpoint/retirement.rs) keeps the
-claims and latest requested files on an unsent execution. Dispatch separately.
-The replacement must confirm priorities and recheck the entire selection.
+claims and latest requested files on an unsent execution. While the task is paused, the user can
+[replace a queued choice](../../crates/ito-profile/src/coordinator/tests/reselection.rs)
+again before the first dispatch. The successor must verify priorities and recheck its
+[first effective selection](../../crates/ito-domain/src/task/checkpoint.rs) in full.
+Refusals can consume earlier versions without verifying any data.
 
 ## Which call to use after a process died
 
@@ -62,5 +70,6 @@ and exclusive custody of the whole file group. Details in
 
 - [selection/checkpoint.rs](../../tests/contracts/selection/checkpoint.rs) and its folder, [libtorrent/checkpoint.rs](../../tests/contracts/libtorrent/checkpoint.rs)
 - [Writer retirement](../../tests/contracts/selection/checkpoint/shutdown/retirement.rs), [lost change](../../tests/contracts/selection/checkpoint/shutdown/retirement/exit.rs), [exit during first create](../../tests/faults/managed/process_lock/successor.rs)
+- [Recheck the remaining files after a refused choice](../../tests/contracts/libtorrent/profile/survivors.rs)
 - [Legacy supply](../../tests/contracts/selection/checkpoint/metainfo.rs), [same layout with different content](../../tests/contracts/libtorrent/checkpoint/compatibility.rs)
 - Crash: [checkpoint.rs](../../tests/faults/checkpoint.rs), [offline.rs](../../tests/faults/offline.rs) with `gate`, `removal`, `continued`, `inheritance`, `creation`
