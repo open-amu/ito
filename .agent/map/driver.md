@@ -31,7 +31,7 @@ calls `pump`. The host still pumps to observe progress, discovery and pending ac
   uses the running binding and confirmed choice. Check the original pins before
   flushing and auditing them on the owner. This [audit](../../tests/contracts/libtorrent/reselection/audit.rs)
   grants no transfer, checkpoint or restart authority.
-- A [flush ticket](../../drivers/ito-libtorrent/src/backend/transfer/tickets.rs) syncs the original
+- A [flush ticket](../../drivers/ito-libtorrent/src/backend/transfer/tickets/request.rs) syncs the original
   descriptors even after [folder loss](files.md#missing-task-folder). This grants no further
   I/O or checkpoint. An issued pause can wait for [its original flush](native-bridge.md)
   on Unavailable. Only native readback confirms it. A denied payload write stays visible
@@ -40,6 +40,10 @@ calls `pump`. The host still pumps to observe progress, discovery and pending ac
   checks the latched failure and the original pins without repeating a write.
   Only the original session can [retire](checkpoint-and-restart.md#retire-one-writer)
   its failed disk worker. A generic native error supplies no such evidence.
+- Drains and host turns consult the same [ticket policy](../../drivers/ito-libtorrent/src/backend/transfer/tickets/policy.rs).
+  An outstanding recheck request can wait across both. The queued selection
+  polls again even without a disk wakeup. Retiring cancels the request
+  before the owner audits and releases the installed group.
 - Only a motion that failed before native dispatch can report non-execution.
 - [Discovery](../../drivers/ito-libtorrent/src/backend/attachment.rs) and
   [active transfers](../../drivers/ito-libtorrent/src/backend/transfer/retirement.rs) must

@@ -45,6 +45,11 @@ the confirmation by a full priority readback from the live writer.
   can defer the same post-reset read under the owner's audit backoff.
   All pieces share one retry budget. Each contributing [pin](files.md)
   must pass a new audit on every attempt before native verification.
+- After submission the [ticket policy](../../drivers/ito-libtorrent/src/backend/transfer/tickets/policy.rs)
+  has a separate allowance shared by all native reads and writes for the
+  choice. Root loss can also hold a flush. Keep the original request and
+  wait for native verification before inspecting the choice. See
+  [changed paths](../decisions/retire-changed-paths.md).
 - Before reset, a failed copy can still preserve the old picker. After reset,
   an [unreadable candidate](../../tests/contracts/libtorrent/reselection/unreadable.rs)
   loses only that piece. Continue verifying later pieces and require the
@@ -70,6 +75,7 @@ the confirmation by a full priority readback from the live writer.
 - [After a refusal](../../tests/contracts/selection/checkpoint/restart.rs),
   [surviving files](../../tests/contracts/libtorrent/profile/survivors.rs)
 - [Root outage after a grant](../../tests/contracts/libtorrent/control/outage.rs)
+- [Outage between native tickets of a single piece](../../drivers/ito-libtorrent/src/backend/transfer/selection/tests/retry.rs)
 - [Candidate deletion after a grant](../../tests/contracts/libtorrent/control/deletion.rs)
 - Real driver: [libtorrent/reselection.rs](../../tests/contracts/libtorrent/reselection.rs)
 - Crash: [selection.rs](../../tests/faults/selection.rs), [offline/interruption.rs](../../tests/faults/offline/interruption.rs)

@@ -49,15 +49,24 @@ root vanishes during the last audit, retain the original pins until a
 fresh audit, including the group lease, succeeds. Return the registration
 only after the owner joins. Cancellation supplies no proof.
 
-**A denied native ticket after submission.** A path can still change
-between a retained read and a native read or write. During verification
-the installed group already belongs to the writer. Keep the failure
-visible and the selection unanswered. When the ticket was denied and
+**A pending native ticket after submission.** A path can still change
+between a retained read and a native read, write or flush. Answering
+with a failure ends the disk worker before it can inspect the choice.
+During paused verification, keep [one request](../map/native-bridge.md)
+pending on the installed pins across owner turns. Wait out an unavailable
+root without spending the separate seven retries shared by denied native
+reads and writes. For an unavailable read, audit the group as for the
+retained read. Only one fresh read follows a healthy audit. A failed
+write syscall or sync has an unknown result and cannot wait this way.
+
+If the path denial persists, keep the failure visible and the selection
+unanswered. When the ticket was denied and
 the original pins synced, a [separate stop](../map/control.md) can still
 join the writer and collect its actual children. Carrying that denial
 into every stop would discard independent closure evidence. Never
 apply this exception to an unused candidate, uncertain write, failed
-sync or failed closure. Disconnect cannot grant a stop.
+sync or failed closure. Disconnect cannot grant a stop. Request removal
+before closing the profile, since close accepts no new commands.
 
 **When the disk worker is still running.** A deferred checkpoint says
 nothing about a displaced file. Waiting for the next sample can stall
