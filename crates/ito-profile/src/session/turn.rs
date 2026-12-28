@@ -103,13 +103,13 @@ impl SessionWorker<'_> {
             ProfileError::Storage(StoreFailure::Unavailable) if action == DriveAction::Dispatch => {
                 self.hold_files(binding);
             }
-            // A stopped binding has only the exclusive file drain left.
-            // Retry release without inspecting or sending another stop.
+            // A stopped binding or superseded create only needs the
+            // exclusive drain. During close no coordinator can retry it.
             ProfileError::Storage(StoreFailure::Unavailable)
                 if action == DriveAction::Recover
                     && binding.is_none()
                     && task.desired() == Desired::Removed
-                    && matches!(task.creation(), Creation::Bound(..)) =>
+                    && matches!(task.creation(), Creation::Bound(..) | Creation::Superseded) =>
             {
                 return Ok(DriveOutcome::Retry);
             }
