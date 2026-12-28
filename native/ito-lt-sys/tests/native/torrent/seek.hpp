@@ -38,33 +38,34 @@ inline void a_seek_preempts_a_saturated_download_before_the_queue_drains()
     params.flags &= ~lt::torrent_flags::upload_mode;
     params.flags |= lt::torrent_flags::sequential_download;
     auto const download = client.add_torrent(params);
-    auto until = steady_clock::now() + seconds(30);
-    auto wait = [&](auto ready) {
+    auto const until = steady_clock::now() + seconds(30);
+    auto wait = [&](auto ready, steady_clock::time_point limit, char const* failure) {
         while (!ready()) {
-            verify(steady_clock::now() < until, "loopback seek fixture stalled");
+            verify(steady_clock::now() < limit, failure);
             client.wait_for_alert(milliseconds(10));
             std::vector<lt::alert*> alerts;
             client.pop_alerts(&alerts);
         }
     };
     wait([&] { return seed.listen_port() && publisher.status({}).is_seeding
-                       && download.status({}).state == lt::torrent_status::downloading; });
+                       && download.status({}).state == lt::torrent_status::downloading; },
+         until, "loopback seed failed to start");
     download.connect_peer({local, seed.listen_port()});
     std::vector<lt::peer_info> peers;
     wait([&] {
         download.get_peer_info(peers);
         return peers.size() == 1 && peers.front().queue_bytes >= 5 * rate / 2
             && download.status({}).num_pieces >= 4;
-    });
+    }, until, "ordinary download did not saturate the queue");
     lt::piece_index_t const target{count - 1};
     verify(!download.have_piece(target), "seek fixture already complete");
     for (auto const& piece : download.get_download_queue())
         verify(piece.piece_index != target, "seek target already in flight");
     ito::native::torrent::Reads reads;
     auto const start = steady_clock::now();
-    until = start + seconds(16);
     verify(reads.request(download, 1, target, size, 0) == ITO_LT_OK, "seek refused");
-    wait([&] { return download.have_piece(target); });
+    wait([&] { return download.have_piece(target); }, start + seconds(2),
+         "seek waited for ordinary download requests");
     auto const elapsed = steady_clock::now() - start;
     std::cout << "seek queue bytes " << peers.front().queue_bytes << " held after "
               << duration_cast<milliseconds>(elapsed).count() << " ms\n";
