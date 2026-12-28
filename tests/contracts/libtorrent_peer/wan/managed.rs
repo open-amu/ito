@@ -1,6 +1,8 @@
 //! Only the application confirms the current network. The profile drives
 //! transfer, verification, announcement, cancellation and clean closure.
 
+#[path = "managed/private.rs"]
+pub(super) mod private;
 #[path = "managed/tracker.rs"]
 mod tracker;
 

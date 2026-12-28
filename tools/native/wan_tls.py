@@ -16,7 +16,7 @@ from wan_isolation import ADDRESS, verify_target
 
 TEST = "wan::tls::platform_trust_binds_the_sealed_announce_to_its_origin"
 CERTIFICATE_FAILURES = ("wrong_host", "expired", "unknown_ca")
-CASES = ("trusted", "private", "switch", *CERTIFICATE_FAILURES, "redirect", "downgrade")
+CASES = ("trusted", "private", "switch", "managed", *CERTIFICATE_FAILURES, "redirect", "downgrade")
 ORIGIN = "tracker.invalid"
 
 
@@ -36,7 +36,7 @@ def answer(peer: ssl.SSLSocket, port: int, sink: int, case: str) -> None:
         require(b"&event=" not in data, "expected an update on the current site")
     else:
         require(b"&event=started HTTP/1.1\r\n" in data, "missing TLS start event")
-    private = case in ("private", "before_private", "switch", "failure", "fallback")
+    private = case in ("private", "before_private", "switch", "failure", "fallback", "managed")
     digest = ("3f04505adca01d654febeae2a46dffc4cf1ab325" if private else
               "f9f4f96a323829e81498cdfd4fd5092a4846725f")
     escaped = b"".join(b"%%%02X" % byte for byte in bytes.fromhex(digest))
@@ -44,7 +44,7 @@ def answer(peer: ssl.SSLSocket, port: int, sink: int, case: str) -> None:
     if case in ("before", "before_private"):
         body = b"d8:intervali30e5:peers0:e"
         status = "200 OK"
-    elif case == "failure":
+    elif case in ("failure", "managed"):
         body = b""
         status = "503 Unavailable"
     elif case in ("trusted", "private", "switch", "fallback"):
@@ -112,6 +112,7 @@ def check(binary: Path, root: Path, case: str) -> None:
                 serve(root, origin, sink, case)
                 if case == "switch":
                     serve(root, origin, sink, "failure")
+                if case in ("switch", "managed"):
                     serve(root, sink, origin, "fallback")
                 require(client.wait(timeout=75) == 0, f"isolated HTTPS check failed ({case})")
             finally:

@@ -18,7 +18,7 @@ use std::sync::{
 };
 
 #[derive(Default)]
-struct Dns(AtomicUsize);
+pub(super) struct Dns(pub(super) AtomicUsize);
 
 impl Resolver for Dns {
     fn lookup(
@@ -152,6 +152,9 @@ fn platform_trust_binds_the_sealed_announce_to_its_origin() {
         .expect("isolated origin")
         .parse()
         .expect("origin port");
+    if case == "managed" {
+        return managed::private::on_failure(port);
+    }
     if case == "switch" {
         return switch::on_failure(port);
     }

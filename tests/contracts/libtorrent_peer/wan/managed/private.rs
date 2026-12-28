@@ -1,0 +1,70 @@
+//! The application supplies only a cache, two sealed sites and policy.
+//! Session recovery, site replacement and peer discovery run autonomously.
+
+use super::{super::tls::Dns, *};
+use ito_domain::NetworkCapability::HttpsTracker;
+use std::sync::atomic::Ordering;
+
+pub(in crate::wan) fn on_failure(first: u16) {
+    let second: u16 = std::env::var("ITO_WAN_TLS_SECOND")
+        .expect("second origin")
+        .parse()
+        .expect("port");
+    let _slot = slots::Slot::acquire();
+    let db = ManagedDir::new().expect("database");
+    let root = ManagedDir::new().expect("root");
+    let dns = Arc::new(Dns::default());
+    let mut profile =
+        ManagedProfile::create(options(&db, &root).resolver(dns.clone())).expect("create");
+    let app = client(&profile);
+    let seed = Peer::site();
+    let (info, mut sources) = Metainfo::extract(&peer::private()).expect("private torrent");
+    assert!(info.is_private());
+    for (tier, port, key) in [(0, first, "synthetic%2Fsealed"), (1, second, "secondary")] {
+        let endpoint = format!(
+            "https://tracker.invalid:{port}/announce?passkey={key}&fixture={}",
+            seed.port()
+        );
+        sources
+            .push(SourceKind::Tracker, tier, &endpoint)
+            .expect("site");
+    }
+    let add = app.request().expect("create key");
+    let created = accepted(|| app.create(add, &info, &sources));
+    let choose = app.request().expect("select key");
+    let task = accepted(|| app.select(choose, created.task, created.control_version, &[file()]));
+    ready(&app, task);
+    assert_eq!(dns.0.load(Ordering::Relaxed), 0);
+    let policy = NetworkSettings::new(
+        [OutboundTcp, HttpsTracker].into(),
+        NetworkLimits::new(16, 2_000_000, 1_000_000).expect("rates"),
+    )
+    .expect("private HTTPS");
+    profile
+        .configure_network(policy, Default::default())
+        .expect("confirm network");
+    let deadline = Instant::now() + WAIT;
+    while !app
+        .completion(task.task)
+        .expect("completion")
+        .is_some_and(|sample| sample.all_verified())
+    {
+        assert!(
+            Instant::now() < deadline,
+            "private task stalled after {} lookups at {:?}",
+            dns.0.load(Ordering::Relaxed),
+            app.blocker(task.task)
+        );
+        std::thread::yield_now();
+    }
+    assert_eq!(app.blocker(task.task), Ok(None));
+    assert_eq!(dns.0.load(Ordering::Relaxed), 2);
+    let mut reader = app.open_reader(task.task, file()).expect("reader");
+    let expected = peer::payload();
+    let mut buffer = vec![0; expected.len()];
+    assert_eq!(reader.read_at(0, &mut buffer, WAIT), Ok(ReadStatus::Ready));
+    assert_eq!(buffer, expected);
+    reader.close().expect("reader closed");
+    assert_eq!(profile.close(WAIT), Ok(ShutdownState::Clean));
+    assert_eq!(seed.finish(), expected.len());
+}
