@@ -110,7 +110,7 @@ impl Task {
     ) -> Result<Self, DomainError> {
         if matches!(self.creation(), Creation::Uncertain(_)) {
             self.check_create_exit_source(binding, key)?;
-            return self.replace_writer(binding, key, attempt, None);
+            return self.replace_writer(binding, key, attempt, self.completion());
         }
         let Some(SelectionStatus::Pending(pending)) = self.selection() else {
             return Err(DomainError::NotReady);

@@ -65,18 +65,24 @@ fn a_handoff_never_invents_a_result_or_reuses_local_versions() -> Result<(), Dom
 fn an_interrupted_recheck_preserves_only_an_uncontradicted_seal() -> Result<(), DomainError> {
     let sent = restarted();
     let writer = binding(&sent);
-    let waiting = sent.bind(writer)?.0.observed_pause(writer, true)?;
+    let lost = sent.mark_uncertain(writer.attempt)?;
+    let bound = sent.bind(writer)?.0;
+    let waiting = bound.observed_pause(writer, true)?;
     let active = confirmed(&waiting, writer);
     let mut next = sent.execution();
     next.id = ExecutionId::new(100).expect("third");
     next.generation = Generation::new(3).expect("next");
     next.session.epoch = InstanceEpoch::new(6).expect("new session");
-    assert_eq!(waiting.retire(next, Preserve)?.completion(), None);
-    assert_eq!(
-        active.retire(next, Preserve)?.completion(),
-        Some(AllVerified)
-    );
-    assert_eq!(active.retire(next, Discard)?.completion(), None);
+    for prior in [&lost, &bound, &waiting, &active] {
+        let retired = prior.retire(next, Preserve)?;
+        assert_eq!(retired.completion(), Some(AllVerified));
+        assert_eq!(retired.control_version(), prior.control_version());
+        assert_eq!(retired.revision().get(), prior.revision().get() + 1);
+        assert_eq!(retired.checkpoint_serial(), None);
+        assert_eq!(retired.confirmed_selection(), None);
+        assert!(retired.rechecking() && retired.writers().is_empty());
+        assert_eq!(prior.retire(next, Discard)?.recorded_completion(), None);
+    }
     let sealed = active.checkpoint(writer, choice().key(), serial(1), Incomplete)?;
     assert_eq!(sealed.completion(), Some(Incomplete));
     assert!(!sealed.rechecking());

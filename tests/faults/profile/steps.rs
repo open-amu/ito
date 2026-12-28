@@ -3,6 +3,8 @@
 
 #[path = "steps/completion.rs"]
 mod completion;
+#[path = "steps/inheritance.rs"]
+mod inheritance;
 
 use super::*;
 use ito_contracts::{Client, Host, managed};
@@ -52,6 +54,7 @@ enum Step {
     Intent(Cut),
     BeforeSeal,
     AfterSeal,
+    Inherited,
 }
 
 fn commit(database: &Path, path: &Path, step: Step) -> ! {
@@ -136,7 +139,7 @@ fn commit(database: &Path, path: &Path, step: Step) -> ! {
     if step == Step::Intent(Cut::Confirmed) {
         owner::hold(selected, confirmed);
     }
-    if matches!(step, Step::BeforeSeal | Step::AfterSeal) {
+    if matches!(step, Step::BeforeSeal | Step::AfterSeal | Step::Inherited) {
         completion::transfer(&host, &driver, binding, &manifest, &confirmed);
         if step == Step::BeforeSeal {
             owner::hold(selected, confirmed);
@@ -147,6 +150,9 @@ fn commit(database: &Path, path: &Path, step: Step) -> ! {
         .periodic(binding)
         .expect("capture");
     assert!(matches!(sample, Periodic::Captured(_)));
+    if step == Step::Inherited {
+        inheritance::dispatch(&host, &root, &lock, creator, driver, selected);
+    }
     if step == Step::AfterSeal {
         // The barrier only needs the original task and writer identities.
         owner::hold(selected, confirmed);

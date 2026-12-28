@@ -205,12 +205,20 @@ fn retiring_during_a_fallback_recheck_keeps_the_named_meter_until_the_next_seal(
 #[test]
 fn repeated_unanswered_creates_never_forge_bindings_or_lose_the_original_meter() -> Result<()> {
     let f = Fixture::running()?;
-    let saved = f.seal(1)?;
+    f.replace()?;
+    let saved = f.seal_verified(1, vec![true; 3])?;
+    assert_eq!(saved.selection().selection_version().get(), 2);
     let mut binding = f.grant(&saved)?;
     for _ in 0..2 {
         let uncertain = CommitPlan::uncertain(&f.task()?, binding.attempt).expect("lost answer");
         commit::transition(&f.db, &uncertain, None)?;
         let ready = retire(&f)?;
+        assert_eq!(
+            ready.completion(),
+            Some(ito_domain::Completion::AllVerified)
+        );
+        assert_eq!(ready.confirmed_selection(), None);
+        projection::completion::validate(&f.db)?;
         assert!(
             f.db.prepare(
                 "SELECT 1 FROM retirements r JOIN inventories i ON i.execution_id=r.origin

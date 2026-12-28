@@ -24,6 +24,9 @@ use ito_ports::{
 /// work with retirement. A pause or resume during the final drain follows
 /// the task to the successor. Keep this worker across Busy retries so that
 /// a successful close never triggers another flush.
+///
+/// An inherited choice can keep its completion while awaiting readback.
+/// The successor still has to confirm priorities and recheck the files.
 pub struct Retirements<'a, S, R: ?Sized> {
     checkpoints: Checkpoints<'a, S, R>,
     closing: Option<Closing>,

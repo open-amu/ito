@@ -212,7 +212,10 @@ fn only_an_unanswered_replacement_with_the_same_inherited_source_can_restart_aft
     let next = lost
         .restart_after_exit(writer, key, fresh)
         .expect("inherit");
-    assert_eq!(next.recorded_completion(), None);
+    assert_eq!(
+        next.recorded_completion(),
+        Some((Completion::AllVerified, None))
+    );
     assert_eq!(next.execution(), fresh.execution);
     assert_eq!(next.control_version(), lost.control_version());
     assert_eq!(next.revision().get(), lost.revision().get() + 1);

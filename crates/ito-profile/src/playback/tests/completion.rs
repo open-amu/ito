@@ -2,6 +2,8 @@
 //! access to its bytes after a clean handoff.
 
 #[cfg(unix)]
+mod handoff;
+#[cfg(unix)]
 mod readback;
 mod subscription;
 

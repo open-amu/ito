@@ -11,8 +11,8 @@ use crate::{
 /// The retirement transaction independently checks the closure or exit proof.
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
 pub enum RetirementCompletion {
-    /// Keep only a seal that covers the confirmed choice. An unfinished
-    /// scan without contrary evidence cannot invalidate that statement.
+    /// Keep a seal for a confirmed choice or its inherited default, even
+    /// while the next writer has yet to read back that default.
     Preserve,
     /// Discard the result after an unsealed closure or a contradicted scan.
     Discard,
@@ -57,9 +57,12 @@ impl Task {
             return Err(DomainError::StaleExecution);
         }
         let manifest = self.selection().map(|status| status.key().manifest_id);
+        // An explicit request clears the inherited result in after_choice.
+        // A local seal still needs confirmation of its exact version.
         let carried = match completion {
             RetirementCompletion::Preserve
-                if matches!(self.selection(), Some(super::SelectionStatus::Confirmed(_))) =>
+                if self.rechecking()
+                    || matches!(self.selection(), Some(super::SelectionStatus::Confirmed(_))) =>
             {
                 self.completion()
             }

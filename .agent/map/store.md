@@ -32,6 +32,8 @@ projections, events, receipts and witnesses.
 The last entry of `SCHEMA` is version 15. [Migration 038](../../adapters/ito-sqlite/migrations/038_completion.sql)
 adds a [completion](../../adapters/ito-sqlite/src/projection/completion.rs) to the task and event.
 The task also retains the selection version of a local seal. Older rows remain unknown.
+For an [inherited result](../decisions/recorded-completion.md), validate every intermediate
+default and the selection named on each retirement, including unanswered creates.
 Version 14 combines [metainfo](../../adapters/ito-sqlite/migrations/034_metainfo.sql),
 [layouts before dispatch](../../adapters/ito-sqlite/migrations/035_preselection.sql),
 [writer retirement](../../adapters/ito-sqlite/migrations/036_retirement.sql) and

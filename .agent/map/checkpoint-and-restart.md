@@ -16,7 +16,9 @@ fence when the picker first reports a complete choice that differs from the reco
 [The result](../decisions/recorded-completion.md) travels with a seal or sharing change.
 Transfer the recheck worker into retirement so [contrary evidence](../../crates/ito-runtime/src/checkpoint/progress.rs)
 survives the loss of the cursor. [Check the seal](../../adapters/ito-sqlite/src/checkpoint/record/completion.rs)
-against its original bitmap, even while a pending choice hides the result.
+against its original bitmap, even while a pending replacement hides the result.
+An [interrupted default](../../tests/faults/profile/steps/inheritance.rs) can carry the
+result through another handoff without transferring the previous writer's permissions.
 
 ## Retire one writer
 

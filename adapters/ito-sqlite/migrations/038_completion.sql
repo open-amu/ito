@@ -12,7 +12,9 @@ ALTER TABLE events ADD COLUMN completion TEXT
 -- The meter can outlive the selection. Only the source's confirmed
 -- choice and latest serial can supply an inherited result. Each handoff
 -- checks its own default members, so any explicit choice in a later
--- generation breaks inheritance even if it reused version one.
+-- generation breaks inheritance even if it reused version one. A default
+-- may still await readback. An unanswered restart has no local head and
+-- passes on the original selection directly.
 CREATE VIEW invalid_completions AS
 SELECT t.task_id FROM tasks t LEFT JOIN executions x ON x.task_id=t.task_id AND x.active=1
  LEFT JOIN restarts r ON r.execution_id=x.execution_id
@@ -37,10 +39,11 @@ SELECT t.task_id FROM tasks t LEFT JOIN executions x ON x.task_id=t.task_id AND 
             WHERE step.task_id=t.task_id AND step.generation>source.generation AND (
                EXISTS (SELECT 1 FROM selections s WHERE s.execution_id=step.execution_id
                         AND s.operation_id IS NOT NULL)
-               OR EXISTS (SELECT 1 FROM create_exits e WHERE e.execution_id=step.execution_id
-                           AND e.purpose='restart')
-               OR (edge.execution_id IS NOT NULL AND
-                   (h.confirmed_version IS NULL OR h.pending_version IS NOT NULL)))))));
+               OR (h.execution_id IS NOT NULL AND
+                   (h.selection_version<>1 OR coalesce(h.pending_version,h.confirmed_version) IS NOT 1))
+               OR (edge.execution_id IS NOT NULL AND (
+                   edge.selection_execution IS NOT coalesce(h.execution_id,c.execution_id)
+                   OR edge.selection_version IS NOT coalesce(h.selection_version,c.selection_version))))))));
 
 CREATE TRIGGER guard_completion AFTER UPDATE OF checkpoint_serial,completion,completion_version ON tasks
 WHEN NEW.completion IS NOT NULL AND EXISTS (SELECT 1 FROM invalid_completions WHERE task_id=NEW.task_id)

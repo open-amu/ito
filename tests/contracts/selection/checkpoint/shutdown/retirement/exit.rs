@@ -2,7 +2,7 @@
 //! custody cover the same execution. Recheck the latest requested files.
 
 use super::*;
-use ito_domain::Download;
+use ito_domain::{Completion, Download};
 use ito_ports::{
     checkpoint::SessionRegistration,
     recovery::{ProfileInventory, RecoverySurvey},
@@ -37,6 +37,54 @@ impl RecoverySurvey for Survey {
             writers: Vec::new(),
         })
     }
+}
+
+#[test]
+fn exit_after_dispatch_before_priority_readback_preserves_the_seal_without_a_read_grant() {
+    let t = installed();
+    let h = &t.host;
+    let clock = Clock::default();
+    let sessions = Sessions::new(&t, None);
+    let mut live = Retirements::new(h.store.as_ref(), h.history, &sessions, &h.scheduler, &clock);
+    let task = t.snapshot().execution().task;
+    let next = live.retire(task, successor(&t), &t.root).expect("retire");
+    let sealed = t.snapshot();
+    assert_eq!(sealed.completion(), Some(Completion::WantedOnly));
+    let driver = Driver::with_writer(next.session, BindingId::new(42).expect("replacement"));
+    let grant = h
+        .delivery(&driver)
+        .dispatch_files(task, &t.root)
+        .expect("dispatch");
+    assert_eq!(grant.execution, next);
+    pause(&t);
+    let pending = t.snapshot();
+    assert!(matches!(pending.creation(), Creation::Bound(..)));
+    assert_eq!(
+        pending.selection(),
+        Some(SelectionStatus::Pending(choice(&[file(7)]).key()))
+    );
+    assert_eq!(pending.completion(), sealed.completion());
+    assert_eq!(pending.desired(), Desired::Paused);
+    assert_eq!(driver.probe(file(7)), Err(StoreFailure::Unauthorized));
+    let totals = t.db.totals();
+    driver.retire();
+    let fresh = next_session(next.session);
+    let observer = Observer::for_session(&t, fresh);
+    let worker = Retirements::new(h.store.as_ref(), h.history, &observer, &h.scheduler, &clock);
+    let new = worker
+        .retire_after_exit(task, fresh, &t.root, &Survey(Some(next.session)))
+        .expect("independent exit");
+    check_handoff(&t, &pending, totals, new);
+    let retired = t.snapshot();
+    assert_eq!(retired.completion(), sealed.completion());
+    assert_eq!(retired.selection(), pending.selection());
+    assert_eq!(retired.confirmed_selection(), None);
+    assert!(retired.rechecking());
+    assert_eq!(observer.calls(), 0);
+    h.store.close().expect("close");
+    let reopened = t.db.reopen();
+    assert_eq!(reopened.snapshot(t.client.scope, task), retired);
+    reopened.close();
 }
 
 #[test]

@@ -59,14 +59,44 @@ fn changing_an_intermediate_choice_breaks_the_chain_even_after_another_retiremen
 }
 
 #[test]
-fn retiring_before_inherited_priority_readback_cannot_restore_the_original_result() -> Result<()> {
+fn repeated_retirement_before_priority_readback_keeps_only_the_inherited_result() -> Result<()> {
     let f = Fixture::running()?;
     let saved = f.seal(1)?;
     f.handoff(&saved)?;
-    let ready = retire(&f)?;
-    f.bind(dispatch(&f, &ready)?)?;
+    for _ in 0..3 {
+        let prior = f.task()?;
+        assert_eq!(prior.confirmed_selection(), None);
+        let ready = retire(&f)?;
+        assert_eq!(ready.completion(), Some(Completion::WantedOnly));
+        assert_eq!(ready.control_version(), prior.control_version());
+        assert_eq!(ready.selection(), prior.selection());
+        assert_eq!(ready.confirmed_selection(), None);
+        assert!(
+            f.db.prepare(
+                "SELECT 1 FROM events e JOIN tasks t ON t.updated_seq=e.seq
+             WHERE e.kind='retire' AND e.completion='wanted_only' AND e.selection_version=1",
+            )?
+            .exists([])?
+        );
+        f.db.execute("DELETE FROM events", [])?;
+        assert_eq!(f.task()?, ready);
+        projection::completion::validate(&f.db)?;
+        f.bind(dispatch(&f, &ready)?)?;
+    }
     f.confirm()?;
-    retire(&f)?;
+    assert_eq!(f.task()?.completion(), Some(Completion::WantedOnly));
+    assert_eq!(f.baseline()?.as_ref(), Some(saved.stats()));
+    projection::completion::validate(&f.db)
+}
+
+#[test]
+fn a_refused_inherited_choice_cannot_recover_the_result_from_the_meter() -> Result<()> {
+    let f = Fixture::running()?;
+    let saved = f.seal(1)?;
+    let binding = f.handoff(&saved)?;
+    let key = f.task()?.selection().expect("inherited").key();
+    commit::selection_unpinned(&f.db, binding, key)?;
+    assert_eq!(f.task()?.selection(), None);
     rejects_old_result(&f)
 }
 
