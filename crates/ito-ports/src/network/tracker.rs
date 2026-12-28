@@ -34,7 +34,7 @@ pub enum TrackerProtocol {
 pub enum TrackerEvent {
     /// Beginning an authorized transfer.
     Started,
-    /// Periodic update.
+    /// Routine update or a request for fresh peers on a replacement route.
     Update,
     /// The whole torrent has completed.
     Completed,
@@ -76,6 +76,8 @@ pub struct Announce {
 pub struct TrackerReply {
     /// Requested interval in seconds, subject to the scheduler's bounds.
     pub interval: u32,
+    /// Station minimum in seconds, including on a replacement route. Zero when absent.
+    pub min_interval: u32,
     /// At most num_want distinct public peers in wire order. Never log or persist.
     pub peers: Vec<SocketAddr>,
 }
@@ -133,8 +135,7 @@ pub struct TrackerIdentity {
     pub left: u64,
 }
 
-/// Candidate ingestion is separate from network configuration. Never pass
-/// tracker URLs or secrets to a driver, even on failure.
+/// Hand off candidates separately from settings. Never pass URLs or secrets to the driver.
 pub trait TrackerDriver: NetworkDriver {
     /// Require a matching, active, publicly identified torrent and selection.
     fn tracker_identity(
@@ -181,8 +182,7 @@ pub enum TrackerSources<'a> {
 
 /// Trusted host transport. No plaintext endpoint crosses this port.
 pub trait TrackerClient {
-    /// Non-blocking withdrawal signal for a returned batch that is still
-    /// waiting for a driver turn. This cannot authorize a delivery.
+    /// Non-blocking withdrawal before I/O or peer handoff. Cannot authorize delivery.
     fn is_cancelled(&self) -> bool {
         false
     }

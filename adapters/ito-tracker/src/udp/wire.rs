@@ -77,5 +77,5 @@ pub(super) fn reply(payload: &[u8], want: u16) -> Result<TrackerReply> {
     let interval = u32::from_be_bytes([header[0], header[1], header[2], header[3]]);
     let mut peers = Peers::new(want, crate::PeerFamilies::Ipv4);
     peers.compact_v4(data)?;
-    peers.finish(interval)
+    peers.finish(interval, 0)
 }

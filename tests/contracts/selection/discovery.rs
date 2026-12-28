@@ -51,6 +51,7 @@ impl<F: Fn(&Announce, &dyn Fn() -> bool) -> Result<TrackerReply, TrackerError>> 
 fn reply() -> TrackerReply {
     TrackerReply {
         interval: 7200,
+        min_interval: 0,
         peers: [
             "127.0.0.1:6881",
             "8.8.8.8:6881",

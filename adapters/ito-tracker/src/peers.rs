@@ -90,12 +90,13 @@ impl Peers {
         self.accepted.push(peer);
     }
 
-    pub(super) fn finish(self, interval: u32) -> Result<TrackerReply> {
+    pub(super) fn finish(self, interval: u32, min_interval: u32) -> Result<TrackerReply> {
         if interval == 0 {
             return Err(TrackerError::Malformed);
         }
         Ok(TrackerReply {
-            interval: interval.max(30),
+            interval: interval.max(min_interval).max(30),
+            min_interval,
             peers: self.accepted,
         })
     }

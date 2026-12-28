@@ -26,6 +26,7 @@ impl TrackerClient for LateReply<'_> {
         assert!(!current());
         Ok(TrackerReply {
             interval: 75,
+            min_interval: 0,
             peers: Vec::new(),
         })
     }

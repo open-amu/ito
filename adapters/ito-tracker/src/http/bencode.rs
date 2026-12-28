@@ -45,7 +45,7 @@ pub(super) fn parse(data: &[u8], want: u16, families: PeerFamilies) -> Result<Tr
     let interval = interval
         .filter(|value| *value > 0)
         .ok_or(TrackerError::Malformed)?;
-    peers.finish(interval.max(minimum))
+    peers.finish(interval, minimum)
 }
 
 fn seconds(value: &mut Cursor<'_>) -> Result<u32> {
