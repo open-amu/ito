@@ -1,6 +1,10 @@
 //! Losing a file cannot supply a checkpoint or strand a writer. Removal
 //! still has to wait for that writer and the independent directory drain.
 
+#[cfg(unix)]
+#[path = "deletion/folder.rs"]
+mod folder;
+
 use super::*;
 use ito_profile::TaskBlocker;
 use std::{fs, path::PathBuf};

@@ -3,6 +3,7 @@
 
 use super::{DriverError, Live, ManagedWrite, Result, network::Ingress};
 use crate::backend::listener::GatewayReceipt;
+use ito_ports::{files::ClosedGroup, store::StoreFailure};
 use std::{thread, time::Duration};
 
 pub(in crate::backend) struct Retirement {
@@ -31,7 +32,7 @@ impl Sealed {
     }
 
     // Only removal or an unsealed retirement can discard a failed
-    // payload path check. Native closure and base custody remain mandatory.
+    // path check. Native closure and descriptor sync remain mandatory.
     pub(in crate::backend) fn confirm_stop(self) -> Result<()> {
         self.gateway.confirm()
     }
@@ -52,11 +53,15 @@ impl<W: ManagedWrite> Live<W> {
         };
         let closed = self.disk.close().map_err(DriverError::Storage);
         let result = stopped.and(joined).and(closed).and(match audit {
-            Ok(()) | Err(DriverError::Storage(ito_ports::store::StoreFailure::Unauthorized)) => {
-                Ok(self.lifetimes)
-            }
+            Ok(()) | Err(DriverError::Storage(StoreFailure::Unauthorized)) => Ok(self.lifetimes),
             Err(error) => Err(error),
         });
+        let audit = match closed {
+            Ok(ClosedGroup::MissingContainer) => {
+                Err(DriverError::Storage(StoreFailure::Unauthorized))
+            }
+            Ok(ClosedGroup::Verified) | Err(_) => audit,
+        };
         let cleanup = match cleanup {
             Err(DriverError::Pending) => Cleanup::Waiting(Box::new(self.ingress)),
             other => Cleanup::Done(other),

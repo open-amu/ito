@@ -10,6 +10,9 @@ mod credentials;
 mod dispatch;
 #[path = "files/displaced.rs"]
 mod displaced;
+#[cfg(unix)]
+#[path = "files/folder.rs"]
+mod folder;
 #[path = "files/identity.rs"]
 mod identity;
 #[path = "files/leases.rs"]

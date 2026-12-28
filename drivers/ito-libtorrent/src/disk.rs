@@ -8,7 +8,7 @@ mod routing;
 
 use ito_domain::{FileManifest, Selection};
 use ito_ports::{
-    files::{MAX_SLOTS, MAX_TARGETS, ManagedPayload, ManagedWrite},
+    files::{ClosedGroup, MAX_SLOTS, MAX_TARGETS, ManagedPayload, ManagedWrite},
     store::StoreFailure,
 };
 
@@ -177,13 +177,13 @@ impl<W: ManagedWrite> ManagedDisk<W> {
         self.writer.flush()
     }
 
-    pub(crate) fn close(mut self) -> Result<()> {
+    pub(crate) fn close(mut self) -> Result<ClosedGroup> {
         let payloads = if self.has_payloads() {
             self.detach()
         } else {
             Ok(())
         };
-        payloads.and(self.writer.close())
+        payloads.and(self.writer.close_for_retirement())
     }
 }
 

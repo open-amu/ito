@@ -151,9 +151,9 @@ impl<W: ManagedWrite> Live<W> {
                 if matches!(effect, Effect::Observe) || result.is_err() {
                     self.progress.notify();
                 }
-                // A base failure must still surface as terminal. This
-                // barrier audits the base and syncs the pinned payloads.
-                // It grants no seal, even if the names return later.
+                // A lost container can still sync the original pins. A
+                // replaced base or failed sync gives no such assurance.
+                // This never grants a seal, even if the names return.
                 if result == Err(StoreFailure::Unauthorized)
                     && self.disk.has_payloads()
                     && self.disk.sync_pins().is_ok()

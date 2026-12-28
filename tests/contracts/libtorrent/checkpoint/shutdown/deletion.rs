@@ -53,13 +53,27 @@ fn only_an_actual_failed_file_audit_can_authorize_retirement_without_a_seal() {
 
 #[test]
 fn a_failed_write_to_a_deleted_file_stays_visible_until_unsealed_retirement() {
+    failed_write(false);
+}
+
+#[test]
+fn a_failed_write_to_a_moved_group_stays_visible_until_unsealed_retirement() {
+    failed_write(true);
+}
+
+fn failed_write(move_group: bool) {
     let t = Trial::new(pieces::metadata(), 64);
     let choice = t.choose(&[file(2)]);
     let task = t.accept(2, choice);
     let history = t.host.history;
     let binding = t.binding;
     let (payload, _) = paths(&t);
-    fs::remove_file(payload).expect("unlink before write");
+    if move_group {
+        fs::rename(payload.parent().expect("group"), t.dir.path().join("moved"))
+            .expect("move before write");
+    } else {
+        fs::remove_file(payload).expect("unlink before write");
+    }
     t.driver
         .submit_piece(&task, 0, pieces::first())
         .expect("piece");

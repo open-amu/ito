@@ -1,7 +1,7 @@
 //! A disk driver receives only positional transfers on the original pins.
 //! Keep legacy appends and root attachment outside its capability.
 
-use ito_ports::files::{FileId, ManagedWrite};
+use ito_ports::files::{ClosedGroup, FileId, ManagedWrite};
 
 use super::{PayloadHandle, Pin, Result, WriteHandle};
 
@@ -45,11 +45,24 @@ impl ManagedWrite for WriteHandle {
     }
 
     fn sync_pins(&mut self) -> Result<()> {
-        self.flush_with(PayloadHandle::sync_pins)
+        self.sync_all()?;
+        if self.container.is_missing()? {
+            return Ok(());
+        }
+        self.audit_base()
     }
 
     fn flush(&mut self) -> Result<()> {
         self.flush()
+    }
+
+    fn close_for_retirement(mut self) -> Result<ClosedGroup> {
+        self.sync_all().and(self.stop_writeback())?;
+        if self.container.is_missing()? {
+            return Ok(ClosedGroup::MissingContainer);
+        }
+        self.audit()?;
+        Ok(ClosedGroup::Verified)
     }
 
     fn close(self) -> Result<()> {

@@ -189,11 +189,6 @@ impl<K: Copy + Into<Member>> Pin<K> {
         self.audit = None;
         os::sync_writer(&mut self.file)
     }
-
-    pub(super) fn flush(&mut self, container: &Container) -> Result<()> {
-        // Even a failed sync must run the final ownership audit.
-        self.sync().and(self.verify(container))
-    }
 }
 
 #[cfg(test)]

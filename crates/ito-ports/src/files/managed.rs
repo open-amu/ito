@@ -16,6 +16,17 @@ pub trait ManagedPayload: Send + 'static {
     fn close(self) -> Result<(), StoreFailure>;
 }
 
+/// The original writer has synced and released every remaining descriptor.
+/// Neither result substitutes for a stopped driver or an exclusive drain.
+#[derive(Clone, Copy, Debug, Eq, PartialEq)]
+pub enum ClosedGroup {
+    /// The ordinary final group audit succeeded.
+    Verified,
+    /// The registered container is absent under the verified root and lease.
+    /// Only removal and retirement without a seal can use this result.
+    MissingContainer,
+}
+
 /// A single writer owns up to [super::MAX_TARGETS] base descriptors and one
 /// selected group until explicit close. Drop abandons both without reporting
 /// flush errors. Only the original pins transfer bytes, synchronously.
@@ -92,6 +103,16 @@ pub trait ManagedWrite: Send + 'static {
     /// Flush and audit all pins without releasing them. A failed flush
     /// cannot establish durable coverage for a checkpoint.
     fn flush(&mut self) -> Result<(), StoreFailure>;
+
+    /// Give up every handle. An adapter may distinguish a lost container
+    /// only after verifying the group lease and syncing the original pins.
+    /// A replacement, failed sync or failed join must remain an error.
+    fn close_for_retirement(self) -> Result<ClosedGroup, StoreFailure>
+    where
+        Self: Sized,
+    {
+        self.close().map(|()| ClosedGroup::Verified)
+    }
 
     /// Flush and release both groups even on failure. Inspect errors before
     /// reporting a clean stop.

@@ -78,14 +78,14 @@ impl PayloadHandle {
         finish(&mut self.files, Pin::sync)
     }
 
-    pub(super) fn flush(&mut self) -> Result<()> {
-        finish(&mut self.files, |file| file.flush(&self.container))
+    pub(super) fn audit(&self) -> Result<()> {
+        finish(&self.files, |file| file.verify(&self.container))
     }
 
     /// Audit and flush every file and return the first failure before
     /// relinquishing the group lock. Inspect uncertain writes before retrying.
     pub fn close(mut self) -> Result<()> {
-        self.flush()
+        self.sync_pins().and(self.audit())
     }
 }
 

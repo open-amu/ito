@@ -138,17 +138,33 @@ impl WriteHandle {
     /// Flush and audit every member, even after a failure. Keep the pins
     /// alive and withhold checkpoints until a successful flush.
     pub fn flush(&mut self) -> Result<()> {
-        self.flush_with(PayloadHandle::flush)
+        self.sync_all().and(self.audit())
     }
 
-    fn flush_with(&mut self, sync: fn(&mut PayloadHandle) -> Result<()>) -> Result<()> {
+    // Sync errors must take precedence over any missing path, including
+    // a later file whose sync failed after an earlier one was unlinked.
+    fn sync_all(&mut self) -> Result<()> {
         #[cfg(windows)]
         let drained = self.writeback.drain();
-        let payloads = self.payloads.as_mut().map_or(Ok(()), sync);
-        let base = finish(&mut self.files, |file| file.flush(&self.container));
+        let payloads = self
+            .payloads
+            .as_mut()
+            .map_or(Ok(()), PayloadHandle::sync_pins);
+        let base = finish(&mut self.files, Pin::sync);
         #[cfg(windows)]
         drained?;
         payloads.and(base)
+    }
+
+    fn audit_base(&self) -> Result<()> {
+        finish(&self.files, |file| file.verify(&self.container))
+    }
+
+    fn audit(&self) -> Result<()> {
+        self.payloads
+            .as_ref()
+            .map_or(Ok(()), PayloadHandle::audit)
+            .and(self.audit_base())
     }
 
     /// Flush and audit every member, even after a failure. Report the first

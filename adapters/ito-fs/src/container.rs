@@ -90,9 +90,21 @@ impl Container {
     }
 
     pub(super) fn check(&self) -> Result<()> {
-        let current = directory(self.guard.check()?, self.name.as_ref())?;
+        let root = self.guard.check()?;
+        let current = match directory(root, self.name.as_ref()) {
+            Err(StoreFailure::Unavailable) if !entry_exists(root, &self.name)? => {
+                return Err(StoreFailure::Unauthorized);
+            }
+            result => result?,
+        };
         check_identity(&current, self.object)?;
         self.stamp.verify(&current)
+    }
+
+    // Only a missing child of the original root can bypass its path audit.
+    // A replacement, including a dangling link, still occupies the name.
+    pub(super) fn is_missing(&self) -> Result<bool> {
+        Ok(!entry_exists(self.guard.check()?, &self.name)?)
     }
 
     /// Extensions share the original drain lock. They never take the exclusive
