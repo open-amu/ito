@@ -46,7 +46,7 @@ const MAX_TIMEOUT: Duration = Duration::from_secs(45);
 /// let _ = client.timeout;
 /// ```
 pub struct Client {
-    tls: Option<Arc<rustls::ClientConfig>>,
+    tls: Result<Arc<rustls::ClientConfig>>,
     #[cfg(windows)]
     proxy_tls: std::sync::OnceLock<Result<Arc<rustls::ClientConfig>>>,
     timeout: Duration,
@@ -66,7 +66,7 @@ impl Client {
             return Err(TrackerError::Limit);
         }
         Ok(Self {
-            tls: None,
+            tls: Err(TrackerError::Forbidden),
             #[cfg(windows)]
             proxy_tls: std::sync::OnceLock::new(),
             timeout,

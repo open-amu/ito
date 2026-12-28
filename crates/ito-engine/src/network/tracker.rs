@@ -18,6 +18,7 @@ pub fn tracker_failed(error: TrackerError) -> bool {
         | TrackerError::Rejected => true,
         TrackerError::Forbidden
         | TrackerError::KeyUnavailable
+        | TrackerError::TrustUnavailable
         | TrackerError::Busy
         | TrackerError::Invalid
         | TrackerError::Limit

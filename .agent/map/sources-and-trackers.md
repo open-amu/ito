@@ -32,7 +32,8 @@ request, the outbound tracker client, and peers found by DHT, PEX or local disco
 - The [private slot](../decisions/private-tracker-switch.md) outlives the managed cursor.
   Revalidate a site failure on the current grant. Verify withdrawal and a newer grant before
   another site can receive a request. Desktop [startup](../../crates/ito-profile/src/profile/startup.rs)
-  enables platform trust. A blocked private endpoint stays blocked even when another slot works.
+  attempts platform trust. Missing roots block HTTPS alone. See the [Linux test](../../tests/contracts/libtorrent/profile/keys/trust.rs).
+  A blocked private endpoint stays blocked even when another slot works.
 - The native session never receives a tracker URL. It gets numeric candidates only.
 - A lost key is never regenerated. Replay and encryption keys are separate slots, inserts never overwrite.
 - One DNS answer set is checked as a whole. One bad address refuses it. Then one address is pinned.

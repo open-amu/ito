@@ -93,15 +93,15 @@ pub enum TrackerError {
     Cancelled,
     /// The profile key must be unlocked before trying again.
     KeyUnavailable,
+    /// Repair platform trust and rebuild the client before retrying HTTPS.
+    TrustUnavailable,
     /// All local client slots are occupied. Retry this site later.
     Busy,
     /// The tracker transport is unavailable.
     Unavailable,
-    /// The first TCP hop did not connect in time. Back off before retrying
-    /// on the same authorized route. No HTTP request was transmitted.
+    /// First TCP hop timed out before sending HTTP. Back off and retry.
     ConnectTimeout,
-    /// The overall budget expired outside TCP connection establishment.
-    /// Back off before the next authorized request.
+    /// Budget expired outside TCP connect. Back off before retrying.
     Timeout,
     /// A fixed input or response budget was exceeded.
     Limit,

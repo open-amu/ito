@@ -1,6 +1,10 @@
 //! A locked vault blocks discovery for its own tracker only. The cache
 //! never supplies an address, including after the original key is unlocked.
 
+#[cfg(target_os = "linux")]
+#[path = "keys/trust.rs"]
+mod trust;
+
 use super::*;
 use ito_domain::{
     NetworkCapability::{HttpTracker, OutboundTcp},

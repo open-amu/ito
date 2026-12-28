@@ -171,9 +171,12 @@ fn proxy_setup_failure_refuses_https_without_falling_back() {
         .with_proxy(proxy);
     client
         .proxy_tls
-        .set(Err(TrackerError::Unavailable))
+        .set(Err(TrackerError::TrustUnavailable))
         .expect("uninitialized");
-    assert_eq!(client.https_config().err(), Some(TrackerError::Unavailable));
+    assert_eq!(
+        client.https_config().err(),
+        Some(TrackerError::TrustUnavailable)
+    );
     let client = client.with_platform_tls().expect("new TLS configuration");
     assert!(client.https_config().is_ok());
 }

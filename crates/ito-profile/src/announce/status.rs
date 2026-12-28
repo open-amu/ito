@@ -23,6 +23,7 @@ struct Report {
 enum Response {
     Sent,
     Failed,
+    TrustUnavailable,
 }
 
 impl AnnounceStatus {
@@ -31,12 +32,16 @@ impl AnnounceStatus {
         if report.keys_locked {
             return Some(TaskBlocker::Keys);
         }
-        let failed = !report.slots.is_empty()
-            && report
-                .slots
-                .iter()
-                .all(|(_, result)| matches!(result, Response::Failed));
-        failed.then_some(TaskBlocker::Tracker)
+        let mut blocker = None;
+        for (_, result) in &report.slots {
+            match result {
+                Response::Sent => return None,
+                Response::TrustUnavailable => blocker = Some(TaskBlocker::TrackerTrust),
+                Response::Failed if blocker.is_none() => blocker = Some(TaskBlocker::Tracker),
+                Response::Failed => {}
+            }
+        }
+        blocker
     }
 
     pub(super) fn authenticated(&self) {
@@ -58,6 +63,7 @@ impl AnnounceStatus {
             Ok(AnnounceProgress::Sent { .. }) => Response::Sent,
             Err(WorkerError::Tracker(cause)) => match cause {
                 TrackerError::KeyUnavailable => return self.locked(),
+                TrackerError::TrustUnavailable => Response::TrustUnavailable,
                 TrackerError::Busy | TrackerError::Cancelled | TrackerError::Forbidden => return,
                 TrackerError::Invalid
                 | TrackerError::Unavailable

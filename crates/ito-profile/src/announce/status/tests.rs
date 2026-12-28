@@ -123,3 +123,22 @@ fn a_tracker_key_error_outranks_subsequent_failures_until_authentication() {
     status.authenticated();
     assert_eq!(status.blocker(), None);
 }
+
+#[test]
+fn unavailable_trust_survives_other_failures_but_a_working_source_clears_the_blocker() {
+    let other = TrackerSlot::Metadata(NonZeroU16::MIN);
+    for (first, second) in [(FIRST, other), (other, FIRST)] {
+        let status = AnnounceStatus::default();
+        status.record(
+            first,
+            &Err(WorkerError::Tracker(TrackerError::TrustUnavailable)),
+        );
+        status.record(second, &Err(WorkerError::Tracker(TrackerError::Timeout)));
+        assert_eq!(status.blocker(), Some(TaskBlocker::TrackerTrust));
+        status.locked();
+        assert_eq!(status.blocker(), Some(TaskBlocker::Keys));
+        status.authenticated();
+        status.record(second, &Ok(success()));
+        assert_eq!(status.blocker(), None);
+    }
+}

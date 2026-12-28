@@ -92,7 +92,7 @@ fn only_a_certificate_for_the_original_hostname_receives_the_announce() {
         let fixture = Arc::new(config);
         #[cfg(windows)]
         client.proxy_tls.set(Ok(fixture.clone())).expect("fixture");
-        client.tls = Some(fixture);
+        client.tls = Ok(fixture);
         let mut request = sample(Https);
         request.proxy = Some(endpoint);
         let result = client.announce("https://tracker.invalid/announce", &request, &|| true);

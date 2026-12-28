@@ -16,6 +16,7 @@ fn only_public_rotation_skips_deferred_busy_or_successful_sites() {
         Ok(AnnounceProgress::Deferred(Duration::from_secs(29))),
         Err(WorkerError::Tracker(TrackerError::Cancelled)),
         Err(WorkerError::Tracker(TrackerError::Busy)),
+        Err(WorkerError::Tracker(TrackerError::TrustUnavailable)),
         Err(WorkerError::Tracker(TrackerError::KeyUnavailable)),
         Err(StoreFailure::Busy.into()),
         Err(StoreFailure::StalePlan.into()),

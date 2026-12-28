@@ -40,13 +40,8 @@ impl ManagedProfile {
 
     fn start(mut options: ProfileOptions, startup: Startup<'_>) -> Result<Self, ProfileError> {
         let tracker = ito_tracker::Client::new(Duration::from_secs(45))
-            .map_err(|_| StoreFailure::Unavailable)?;
-        // The desktop host owns platform trust. Android needs an explicit
-        // application context and cannot infer that grant at startup.
-        #[cfg(not(target_os = "android"))]
-        let tracker = tracker
-            .with_platform_tls()
-            .map_err(|_| StoreFailure::Unavailable)?;
+            .map_err(|_| StoreFailure::Unavailable)?
+            .with_profile_tls();
         let tracker = match options.resolver.take() {
             Some(resolver) => tracker.with_resolver(resolver),
             None => tracker,

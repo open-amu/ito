@@ -43,6 +43,7 @@ fn only_a_definite_site_failure_permits_private_failover() {
         (Invalid, false),
         (KeyUnavailable, false),
         (Busy, false),
+        (TrustUnavailable, false),
         (Limit, false),
         (Rejected, true),
         (Unavailable, true),

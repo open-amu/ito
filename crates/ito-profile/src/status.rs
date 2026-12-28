@@ -23,6 +23,8 @@ pub enum TaskAction {
     VerifyFiles,
     /// Unlock the original credential provider.
     UnlockKeys,
+    /// Check platform trust support and reopen after repairing it.
+    CheckTrust,
     /// Complete an independent inventory of the restored profile.
     VerifyRestore,
     /// Free space and request progress again.
@@ -50,6 +52,8 @@ pub enum TaskBlocker {
     /// Discovery failed on the current route. Wait for the next scheduled
     /// tracker attempt. Existing transfers may still make progress.
     Tracker,
+    /// The platform verifier is unavailable for HTTPS discovery.
+    TrackerTrust,
     /// A backup still needs an independent survey.
     Restore,
     /// Eight session slots are already reserved.
@@ -110,6 +114,7 @@ impl TaskBlocker {
             Self::MissingMetainfo => TaskAction::SupplyMetainfo,
             Self::MetainfoUnconfirmed => TaskAction::VerifyFiles,
             Self::Keys => TaskAction::UnlockKeys,
+            Self::TrackerTrust => TaskAction::CheckTrust,
             Self::Restore => TaskAction::VerifyRestore,
             Self::Capacity | Self::Retry | Self::Files | Self::Tracker => TaskAction::Wait,
             Self::DiskFull => TaskAction::FreeSpace,
