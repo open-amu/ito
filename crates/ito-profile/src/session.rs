@@ -80,7 +80,7 @@ impl<'a> SessionWorker<'a> {
             let work = self.work(&task, binding, pending)?;
             if binding.is_some()
                 && (closing || self.yield_slot(&task))
-                && self.can_retire(&task, &work)
+                && self.can_retire(&task, &work, pending)
                 && let Ok(_guard) = shared.exclusive(self.task_id)
             {
                 // A reader could have entered before the edit reservation.
@@ -148,12 +148,14 @@ impl<'a> SessionWorker<'a> {
                 .can_yield_current(task, self.completion, Instant::now())
     }
 
-    fn can_retire(&self, task: &Task, work: &[DriveAction]) -> bool {
+    fn can_retire(&self, task: &Task, work: &[DriveAction], pending: bool) -> bool {
         task.desired() != Desired::Removed
             && !task.is_frozen()
             // A requested selection can outlive this session. A send
             // grant or unresolved inspection must settle here first.
-            && !work.contains(&DriveAction::Control)
+            && !pending && self.inspection.is_none()
+            && (!work.contains(&DriveAction::Control)
+                || (self.blocker == Some(TaskBlocker::Files) && task.confirmed_selection().is_some()))
     }
 
     fn retire(mut self, task: &Task) -> Result<(), ProfileError> {

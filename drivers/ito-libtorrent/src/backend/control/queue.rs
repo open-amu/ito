@@ -150,6 +150,13 @@ impl<W: ManagedWrite> Owner<W> {
                 match result {
                     Ok(()) => Ok(Step::Inspect),
                     Err(DriverError::Pending) => Ok(Step::Wait),
+                    // The failed ticket is observed before native.pause.
+                    // A later inspection failure cannot take this path.
+                    Err(DriverError::Storage(ito_ports::store::StoreFailure::Unauthorized))
+                        if self.lifetime.ready().is_some_and(|live| live.lost_access()) =>
+                    {
+                        Ok(Step::Refused)
+                    }
                     Err(error) => Err(error),
                 }
             }

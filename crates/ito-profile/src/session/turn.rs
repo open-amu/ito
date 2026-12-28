@@ -48,6 +48,15 @@ impl SessionWorker<'_> {
         Err(failure.unwrap_or(ProfileError::Thread))
     }
 
+    pub(super) fn hold_files(&mut self, binding: Option<Binding>) {
+        self.blocker = Some(TaskBlocker::Files);
+        self.completion = None;
+        if let Some(binding) = binding {
+            self.driver.inhibit_network(binding);
+        }
+        self.network.invalidate();
+    }
+
     pub(super) fn turn(
         &mut self,
         action: DriveAction,
@@ -91,15 +100,13 @@ impl SessionWorker<'_> {
             ProfileError::Storage(StoreFailure::Unauthorized)
                 if matches!(
                     action,
-                    DriveAction::Observe | DriveAction::Checkpoint | DriveAction::Recheck
+                    DriveAction::Observe
+                        | DriveAction::Checkpoint
+                        | DriveAction::Recheck
+                        | DriveAction::Sharing
                 ) =>
             {
-                self.blocker = Some(TaskBlocker::Files);
-                self.completion = None;
-                if let Some(binding) = binding {
-                    self.driver.inhibit_network(binding);
-                }
-                self.network.invalidate();
+                self.hold_files(binding);
             }
             ProfileError::Storage(StoreFailure::Full) => {
                 self.full = Some(task.control_version());

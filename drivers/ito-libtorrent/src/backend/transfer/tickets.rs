@@ -5,6 +5,7 @@
 use super::{DriverError, Live, ManagedWrite, Result};
 use crate::backend::signal::DiskSignal;
 use ito_lt_sys::DiskRequest;
+use ito_ports::store::StoreFailure;
 use std::{sync::Arc, time::Instant};
 
 // Tickets per turn before queued controls get a chance to run.
@@ -18,6 +19,11 @@ enum Effect {
     Observe,
 }
 
+pub(super) enum Deferred {
+    Once(DriverError),
+    PayloadDenied,
+}
+
 impl<W: ManagedWrite> Live<W> {
     /// Start offering this transfer's disk requests to the owner, once.
     /// True on the call that started it, so the owner drains at once. The
@@ -28,7 +34,7 @@ impl<W: ManagedWrite> Live<W> {
             Err(error) => {
                 // Keep the first failure. A later turn reports it once.
                 if self.deferred.is_none() {
-                    self.deferred = Some(error);
+                    self.deferred = Some(Deferred::Once(error));
                     self.progress.notify();
                 }
                 false
@@ -51,7 +57,7 @@ impl<W: ManagedWrite> Live<W> {
                 Ok(true) => batch += 1,
                 Ok(false) => break,
                 Err(error) => {
-                    self.deferred = Some(error);
+                    self.deferred.get_or_insert(Deferred::Once(error));
                     break;
                 }
             }
@@ -65,8 +71,22 @@ impl<W: ManagedWrite> Live<W> {
         batch == PAGE
     }
 
+    // A refused non-upload ticket fails the native disk worker. Preserve
+    // the cause across observations, including playback and pause turns.
+    // A later generic native error gives no evidence about the old pins.
+    pub(in crate::backend) fn lost_access(&self) -> bool {
+        matches!(self.deferred, Some(Deferred::PayloadDenied))
+    }
+
     pub(super) fn report_deferred(&mut self) -> Result<()> {
-        self.deferred.take().map_or(Ok(()), Err)
+        match self.deferred {
+            Some(Deferred::PayloadDenied) => Err(DriverError::Storage(StoreFailure::Unauthorized)),
+            Some(Deferred::Once(error)) => {
+                self.deferred = None;
+                Err(error)
+            }
+            None => Ok(()),
+        }
     }
 
     // Charge both kinds of host turn for the tickets and the observation
@@ -130,6 +150,15 @@ impl<W: ManagedWrite> Live<W> {
             Effect::Write | Effect::Observe => {
                 if matches!(effect, Effect::Observe) || result.is_err() {
                     self.progress.notify();
+                }
+                // A base failure must still surface as terminal. This
+                // barrier audits the base and syncs the pinned payloads.
+                // It grants no seal, even if the names return later.
+                if result == Err(StoreFailure::Unauthorized)
+                    && self.disk.has_payloads()
+                    && self.disk.sync_pins().is_ok()
+                {
+                    self.deferred = Some(Deferred::PayloadDenied);
                 }
                 result.map_err(DriverError::Storage)?;
             }

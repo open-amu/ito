@@ -81,7 +81,10 @@ impl Closing {
         }
         if view.pending.is_some()
             || (!retiring && matches!(task.selection(), Some(SelectionStatus::Pending(_))))
-            || (matches!(self.halt, Halt::Live | Halt::Paused)
+            // An unsent intent can travel to the replacement. Its own
+            // retirement fence still needs physical proof of closure.
+            || (!retiring
+                && matches!(self.halt, Halt::Live | Halt::Paused)
                 && task.desired() == Desired::Paused
                 && task.writers().binding_paused(self.binding) != Some(true))
         {
@@ -145,13 +148,17 @@ impl Closing {
         &mut self,
         store: &impl CheckpointStore,
         history: History,
+        retiring: bool,
         capture: impl FnOnce(Binding) -> Result<Checkpoint, WorkerError>,
     ) -> Result<(), WorkerError> {
         if matches!(self.halt, Halt::Paused) {
-            let task = self.snapshot(store, history)?;
+            let task = self.inspect(store, history, retiring)?;
+            if task.rechecking() || matches!(task.selection(), Some(SelectionStatus::Pending(_))) {
+                return Err(StoreFailure::StalePlan.into());
+            }
             let stamp = if task.confirmed_selection().is_some() {
                 let saved = capture(self.binding)?;
-                let next = self.snapshot(store, history)?;
+                let next = self.inspect(store, history, retiring)?;
                 if next.checkpoint_serial() != Some(saved.serial())
                     || next.confirmed_selection() != Some(saved.selection().key())
                     || task.control_version() != next.control_version()

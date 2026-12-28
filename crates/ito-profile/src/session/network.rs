@@ -151,8 +151,7 @@ impl SessionWorker<'_> {
                     && task.desired() == Desired::Run
                     && task.checkpoint_serial().is_some()
                 {
-                    // A confirmed restricted route may allow outbound TCP
-                    // without any authorized form of peer discovery.
+                    // Outbound TCP alone need not allow discovery.
                     if self.network.started != Some(route_version) {
                         let _edit = shared.exclusive(self.task_id)?;
                         if shared.task(self.task_id)? != *task
@@ -167,6 +166,10 @@ impl SessionWorker<'_> {
                         match self.driver.start_transfer(task) {
                             Ok(()) => self.network.started = Some(route_version),
                             Err(DriverError::Unauthorized) => self.network.held = true,
+                            Err(DriverError::Storage(StoreFailure::Unauthorized)) => {
+                                self.hold_files(Some(binding));
+                                return Ok(DriveOutcome::Retry);
+                            }
                             Err(error) => return Err(error.into()),
                         }
                     }

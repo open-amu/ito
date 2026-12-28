@@ -105,7 +105,7 @@ impl<'a, S: RetirementStore, R: DriverResolver + ?Sized> Retirements<'a, S, R> {
                     worker.flush_for_retirement(turn.permit(), &task, binding)
                 })
             } else {
-                closing.flush(worker.store, history, |binding| {
+                closing.flush(worker.store, history, true, |binding| {
                     worker.final_capture_in(turn.permit(), binding)
                 })
             };

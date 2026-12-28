@@ -36,7 +36,7 @@ pub(super) struct Live<W: ManagedWrite> {
     watch: Watch,
     turns: Option<Box<statistics::Accumulator>>,
     // The next pump or playback turn reports an earlier drain failure.
-    deferred: Option<DriverError>,
+    deferred: Option<tickets::Deferred>,
     // Only the owner shares this snapshot. Reads can reuse its file vector
     // after native collection confirms the last inspection still applies.
     authority: Option<Rc<TorrentLayout>>,
@@ -83,6 +83,9 @@ impl<W: ManagedWrite> Live<W> {
     }
 
     pub(super) fn pause(&mut self, paused: bool) -> Result<()> {
+        if self.lost_access() {
+            return self.report_deferred();
+        }
         if paused {
             // An unconfirmed gateway deletion bars another route. The
             // local pause still needs every native and discovery fence.

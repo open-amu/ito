@@ -67,7 +67,9 @@ impl<'a, F: FileRoot> Writer<'a, F> {
         let Custody::Closing(writer) = &mut self.custody else {
             return Ok(true);
         };
-        writer.flush(store, history, |binding| worker.final_capture(binding))?;
+        writer.flush(store, history, false, |binding| {
+            worker.final_capture(binding)
+        })?;
         if Instant::now() >= deadline {
             return Ok(false);
         }

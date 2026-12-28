@@ -1,6 +1,10 @@
 //! A final pause is a one-way host fence. It grants no stop evidence until
 //! the native session has joined and all of its file locks have gone away.
 
+#[cfg(unix)]
+#[path = "shutdown/deletion.rs"]
+mod deletion;
+
 use super::*;
 use ito_domain::InstanceEpoch;
 use ito_ports::shutdown::{ShutdownDriver, StoppedWriter};
@@ -205,54 +209,4 @@ fn a_writer_without_a_selection_closes_only_the_base_group() {
     assert_eq!(proof.history, t.host.history);
     assert_eq!(t.snapshot(), snapshot);
     t.driver.close().expect("join");
-}
-
-#[cfg(unix)]
-#[test]
-fn only_an_actual_failed_file_audit_can_authorize_retirement_without_a_seal() {
-    use ito_ports::checkpoint::UnsealedWriter;
-
-    let t = Trial::new(pieces::metadata(), 64);
-    let choice = t.choose(&[file(2)]);
-    t.accept(2, choice.clone());
-    let history = t.host.history;
-    let binding = t.binding;
-    let retire = || UnsealedWriter::verify(&t.driver, history, binding);
-    assert_eq!(
-        retire().expect_err("no audit failure"),
-        StoreFailure::Unauthorized
-    );
-    pause(&t);
-    let other = t.choose(&[file(1)]);
-    assert_eq!(
-        t.driver.capture(history, binding, &other, true),
-        Err(StoreFailure::Unauthorized)
-    );
-    assert_eq!(
-        retire().expect_err("no audit failure"),
-        StoreFailure::Unauthorized
-    );
-    let (payload, _) = paths(&t);
-    fs::remove_file(&payload).expect("unlink open file");
-    assert_eq!(
-        t.driver.capture(history, binding, &choice, true),
-        Err(StoreFailure::Unauthorized)
-    );
-    assert_eq!(
-        t.driver.close_writer(history, binding),
-        Err(StoreFailure::Busy)
-    );
-    let proof = wait(|| match retire() {
-        Err(StoreFailure::Busy) => None,
-        result => Some(result.expect("retired")),
-    });
-    assert_eq!(proof.binding(), binding);
-    assert_eq!(proof.history(), history);
-    assert_eq!(retire().expect("same proof").binding(), binding);
-    assert_eq!(
-        t.driver.close_writer(history, binding),
-        Err(StoreFailure::Unauthorized)
-    );
-    assert_eq!(t.driver.pump(binding), Err(DriverError::Closed));
-    t.driver.close().expect("joined");
 }
