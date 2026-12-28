@@ -4,6 +4,8 @@
 The [preceding checks](managed-profile-retirement.md) covered output
 root outages. These cases also exercise a single missing payload,
 capacity pressure and a selection retaining verified bytes.
+The [next checks](managed-profile-registration.md) cover stale admission,
+temporary path changes and a denied native ticket during verification.
 
 ## Before the grant
 
