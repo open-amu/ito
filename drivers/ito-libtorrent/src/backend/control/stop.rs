@@ -116,7 +116,7 @@ impl<P: ManagedPayload> Control<P> {
             | Self::Sent(
                 _,
                 ActionState::Inspect
-                | ActionState::InterruptedSelection
+                | ActionState::InterruptedSelection(_)
                 | ActionState::Applied
                 | ActionState::NotApplied
                 | ActionState::PauseRequired

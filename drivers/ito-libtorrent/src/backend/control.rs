@@ -26,7 +26,7 @@ pub(super) enum ActionState {
     NotApplied,
     PauseRequired,
     Sealed(usize),
-    InterruptedSelection,
+    InterruptedSelection(StoreFailure),
     Failed(DriverError),
 }
 
@@ -36,8 +36,8 @@ impl<P> Control<P> {
     pub(super) fn settled(&self) -> super::Result<bool> {
         match self {
             Self::Waiting(_) => Ok(false),
-            Self::Sent(_, ActionState::InterruptedSelection) => {
-                Err(DriverError::Storage(StoreFailure::Unauthorized))
+            Self::Sent(_, ActionState::InterruptedSelection(cause)) => {
+                Err(DriverError::Storage(*cause))
             }
             Self::Sent(_, ActionState::Failed(error)) => Err(*error),
             Self::Idle
@@ -64,7 +64,7 @@ impl<P> Control<P> {
                 _,
                 ActionState::Inspect
                 | ActionState::Sealed(_)
-                | ActionState::InterruptedSelection
+                | ActionState::InterruptedSelection(_)
                 | ActionState::Failed(_),
             ) => true,
         }
@@ -90,7 +90,9 @@ impl<W: ManagedWrite> Owner<W> {
         match receipt {
             ActionState::PauseRequired => return Outcome::PauseRequired,
             ActionState::NotApplied => return Outcome::NotApplied,
-            ActionState::InterruptedSelection | ActionState::Failed(_) => return Outcome::Unknown,
+            ActionState::InterruptedSelection(_) | ActionState::Failed(_) => {
+                return Outcome::Unknown;
+            }
             ActionState::Sealed(total) => return stop::page(total, page),
             ActionState::Applied if !matches!(action.kind, ActionKind::Select(_)) => {
                 return Outcome::Applied;

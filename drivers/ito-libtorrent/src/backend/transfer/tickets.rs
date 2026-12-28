@@ -105,10 +105,10 @@ impl<W: ManagedWrite> Live<W> {
         })
     }
 
-    pub(super) fn denied_data_ticket(&self) -> bool {
+    pub(super) fn interrupted_data_ticket(&self) -> bool {
         matches!(
             self.deferred,
-            Some(Deferred::PayloadDenied(Effect::Read | Effect::Write))
+            Some(Deferred::PayloadDenied(Effect::Read | Effect::Write) | Deferred::OutputFull)
         )
     }
 

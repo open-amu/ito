@@ -161,6 +161,22 @@ fn a_foreign_root_cannot_exhaust_the_native_write_retries() {
 }
 
 #[test]
+fn a_full_installed_write_keeps_the_selection_unknown_but_allows_an_independent_stop() {
+    let fault = Fault::Ticket(Ticket::Write, StoreFailure::OutputFull);
+    let (driver, change, gate) = recheck(fault, SINGLE_BYTE, b"a");
+    let reason = DriverError::Storage(StoreFailure::OutputFull);
+    assert_eq!(settled_control(&driver), Err(reason));
+    assert_eq!(driver.pump(change.binding), Err(reason));
+    assert_eq!(
+        driver.inspect_control(change, PAGE).outcome,
+        Outcome::Unknown
+    );
+    gate.release();
+    assert_sealed(driver, change);
+    assert_eq!((gate.denials(), gate.restored()), (1, 0));
+}
+
+#[test]
 fn a_full_recheck_flush_resumes_only_the_pending_sync_before_verification_finishes() {
     let ticket = Ticket::Flush;
     let cause = StoreFailure::OutputFull;

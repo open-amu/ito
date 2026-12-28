@@ -39,7 +39,7 @@ impl<P: ManagedPayload> Change<P> {
                             Step::Inspect
                             | Step::Refused
                             | Step::PauseRequired
-                            | Step::InterruptedSelection,
+                            | Step::InterruptedSelection(_),
                         )
                         | Err(_) => live.tickets = TicketPolicy::Ordinary,
                     }
@@ -50,7 +50,7 @@ impl<P: ManagedPayload> Change<P> {
                     step @ (Step::Inspect
                     | Step::Continue
                     | Step::Wait
-                    | Step::InterruptedSelection) => return Ok(step),
+                    | Step::InterruptedSelection(_)) => return Ok(step),
                 };
                 (reason, AuditRetry::first(Instant::now()))
             }

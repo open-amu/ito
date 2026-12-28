@@ -21,7 +21,7 @@ pub(in crate::backend) enum Step {
     Wait,
     Refused,
     PauseRequired,
-    InterruptedSelection,
+    InterruptedSelection(StoreFailure),
     Inspect,
 }
 
@@ -103,13 +103,13 @@ impl<P: ManagedPayload> Change<P> {
             {
                 return Ok(Step::Refused);
             }
-            // The writer owns the entire new group. A denied data ticket
+            // The writer owns the entire new group. A failed data ticket
             // proves no selection result. A separate stop must still sync
             // and close the installed pins, including any pending audit.
-            Err(DriverError::Storage(StoreFailure::Unauthorized))
-                if matches!(self.phase, Phase::Verifying(_)) && live.denied_data_ticket() =>
+            Err(DriverError::Storage(cause))
+                if matches!(self.phase, Phase::Verifying(_)) && live.interrupted_data_ticket() =>
             {
-                return Ok(Step::InterruptedSelection);
+                return Ok(Step::InterruptedSelection(cause));
             }
             result => result?,
         };
