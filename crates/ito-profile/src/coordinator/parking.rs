@@ -53,6 +53,25 @@ impl Report {
         if let Self::Waiting(Parked::Recheck { since, delay }) = self {
             return now.saturating_duration_since(*since) < *delay;
         }
+        self.stopped(task)
+    }
+
+    // Delayed retries still serve the reader. Missing metainfo needs the
+    // host, but admission must keep checking for a newly supplied copy.
+    pub(crate) fn refuses_reader(&self, task: &Task) -> bool {
+        self.stopped(task)
+            || matches!(
+                self,
+                Self::LostWorker
+                    | Self::Waiting(
+                        Parked::NoMetainfo
+                            | Parked::ExitRequired
+                            | Parked::Failed(ProfileError::Missing)
+                    )
+            )
+    }
+
+    fn stopped(&self, task: &Task) -> bool {
         matches!(
             self,
             Self::Live(Hold::Normal(Local::Metainfo), ..) | Self::Waiting(Parked::Damaged)

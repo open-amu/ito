@@ -9,7 +9,8 @@ impl ProfileClient {
     /// Open a confirmed selected file for up to thirty seconds. Readers of
     /// this task and caller share piece requests. A parked completion
     /// requests a slot for thirty seconds. Retry Busy through selection
-    /// readback and recheck. Once the writer resumes, the caller has a
+    /// readback and automatic rechecks. On StalePlan, refresh the task
+    /// and resolve its blocker. Once the writer resumes, the caller has a
     /// fresh thirty seconds to open before the session can yield. Close
     /// the reader before replacing its selection or retiring the task. After
     /// `ReaderClosed`, refresh the task before opening another reader.
@@ -18,6 +19,11 @@ impl ProfileClient {
         shared.ensure_open()?;
         let edit = shared.exclusive(task)?;
         let current = self.task(task)?;
+        if matches!(current.creation(), Creation::Rejected(..))
+            || shared.parking.get(&current).refuses_reader(&current)
+        {
+            return Err(StoreFailure::StalePlan.into());
+        }
         let now = shared.demand.now();
         if current.creation() == Creation::Ready
             && current.desired() == Desired::Run

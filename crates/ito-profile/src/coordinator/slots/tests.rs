@@ -4,6 +4,7 @@
 #[cfg(unix)]
 mod close;
 mod drain;
+mod reader;
 mod reading;
 mod registration;
 

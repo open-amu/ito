@@ -186,6 +186,18 @@ fn a_third_failed_read_pauses_automatic_retries_until_a_new_intent() {
     });
     assert_eq!(app.shared.task(id), Ok(parked.clone()));
     assert!(blocked());
+    let file = FileId::new(1).expect("single file");
+    assert_eq!(
+        app.open_reader(id, file).err(),
+        Some(ProfileError::Storage(StoreFailure::StalePlan))
+    );
+    assert!(
+        !app.shared
+            .demand
+            .reader_pending(&parked, app.shared.demand.now())
+    );
+    assert_eq!(app.shared.task(id), Ok(parked.clone()));
+    assert!(blocked());
     let pause = app
         .pause(request(), id, parked.control_version())
         .expect("pause");
