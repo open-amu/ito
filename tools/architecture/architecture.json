@@ -36,6 +36,8 @@
   "ito-sqlite": [
     "ito-domain",
     "ito-ports",
+    "ito-process-sys",
+    "ito-volume-sys",
     "ito-winfs-sys"
   ],
   "ito-fs": [
@@ -44,6 +46,7 @@
     "ito-volume-sys",
     "ito-winfs-sys"
   ],
+  "ito-process-sys": [],
   "ito-volume-sys": [],
   "ito-winfs-sys": [],
   "ito-wintrust-sys": [],

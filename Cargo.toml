@@ -9,6 +9,7 @@ members = [
     "adapters/ito-tracker",
     "adapters/ito-sqlite",
     "adapters/ito-fs",
+    "adapters/ito-process-sys",
     "adapters/ito-volume-sys",
     "adapters/ito-winfs-sys",
     "adapters/ito-wintrust-sys",
@@ -36,6 +37,7 @@ ito-domain = { path = "crates/ito-domain" }
 ito-ports = { path = "crates/ito-ports" }
 ito-engine = { path = "crates/ito-engine" }
 ito-runtime = { path = "crates/ito-runtime" }
+ito-process-sys = { path = "adapters/ito-process-sys" }
 ito-volume-sys = { path = "adapters/ito-volume-sys" }
 ito-winfs-sys = { path = "adapters/ito-winfs-sys" }
 ito-wintrust-sys = { path = "adapters/ito-wintrust-sys" }

@@ -623,6 +623,14 @@ dependencies = [
 ]
 
 [[package]]
+name = "ito-process-sys"
+version = "0.1.0"
+dependencies = [
+ "libc",
+ "rustix",
+]
+
+[[package]]
 name = "ito-profile"
 version = "0.1.0"
 dependencies = [
@@ -654,6 +662,8 @@ dependencies = [
  "getrandom 0.4.4",
  "ito-domain",
  "ito-ports",
+ "ito-process-sys",
+ "ito-volume-sys",
  "ito-winfs-sys",
  "rusqlite",
  "sha2 0.10.9",

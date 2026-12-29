@@ -16,5 +16,9 @@ rusqlite.workspace = true
 tempfile.workspace = true
 sha2.workspace = true
 
+[target.'cfg(unix)'.dependencies]
+ito-process-sys.workspace = true
+ito-volume-sys.workspace = true
+
 [target.'cfg(windows)'.dependencies]
 ito-winfs-sys.workspace = true

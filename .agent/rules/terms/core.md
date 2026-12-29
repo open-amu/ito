@@ -35,7 +35,7 @@ See [naming.md](../naming.md) for the rules. "Not" lists what must not be confus
 | 进程寿命锁 | `ProcessLock`, `after_execution_exit` | An in-process backend's host holds a separate lock across store closure. Only executions covered by the same lock file since its creation can qualify for an exit survey | `ProfileLock` guards the open database only |
 | 锁记录、覆盖下界 | `Stamp`, `floor` | Persist the last excluded execution number and the identities of the profile, volume and both files | A new proof must cover the exact execution |
 | 随机标记 | `mark`, `process_lock` | A random value shared by the database and its lifetime lock for one continuous range of covered executions | File numbers can be reused |
-| 进程身份、系统启动标识 | `ProcessIdentity`, `boot`, `pid`, `start`, `pid_namespace` | A process in one boot and process ID namespace, with its start time | Never identify a process by its number alone |
+| 进程身份、系统启动标识 | `ProcessIdentity`, `boot`, `pid`, `start`, `pid_namespace`, `time_namespace` | A process in one boot and process ID namespace, with its start time | Never identify a process by its number alone |
 | 持有者状态、已释放 | `OwnerState`, `Released`, `Alive`, `Gone`, `Unknown` | A live owner prevents open. An indeterminate observation precludes proof. Release requires an orderly handoff or cancelled startup | Losing a descriptor does not prove exit |
 | 退出对象 | `ExitTarget` | What the exit covers: a confirmed binding or an unrecorded create attempt | An exit does not prove that the create had no effect |
 | 查询 | `inspect` | Read-only lookup of one control action | |

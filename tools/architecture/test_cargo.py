@@ -117,17 +117,15 @@ class CargoArchitectureTests(unittest.TestCase):
             self.assertEqual(result.returncode, 0, result.stderr)
             self.assertIn("workspace (2 members, 1 internal declarations)", result.stdout)
 
-    def test_only_filesystem_adapter_may_use_the_volume_bridge(self):
-        # The native call has no engine responsibilities. Neither storage
-        # nor runtime may bypass root ownership checks through the bridge.
-        for source, target in [
-            ("ito-fs", "ito-volume-sys"),
-            ("ito-runtime", "ito-volume-sys"),
-            ("ito-sqlite", "ito-volume-sys"),
-            ("ito-volume-sys", "ito-fs"),
-            ("ito-volume-sys", "ito-domain"),
-        ]:
-            self.check_edge(source, target, allowed=source == "ito-fs")
+    def test_only_the_lock_and_root_owners_can_observe_the_volume(self):
+        for peer in ("ito-fs", "ito-sqlite", "ito-runtime", "ito-domain", "ito-libtorrent"):
+            self.check_edge(peer, "ito-volume-sys", allowed=peer in {"ito-fs", "ito-sqlite"})
+            self.check_edge("ito-volume-sys", peer, allowed=False)
+
+    def test_process_identity_is_private_to_the_lifetime_lock_owner(self):
+        for peer in ("ito-sqlite", "ito-fs", "ito-runtime", "ito-libtorrent", "ito-volume-sys"):
+            self.check_edge(peer, "ito-process-sys", allowed=peer == "ito-sqlite")
+            self.check_edge("ito-process-sys", peer, allowed=False)
 
     def test_only_filesystem_and_sqlite_adapters_may_use_the_windows_file_bridge(self):
         for adapter in ["ito-fs", "ito-sqlite"]:
@@ -149,7 +147,7 @@ class CargoArchitectureTests(unittest.TestCase):
             "ito-fs", "ito-tracker", "ito-credentials", "ito-libtorrent",
         ):
             self.check_edge("ito-profile", dependency, allowed=True)
-        for bridge in ("ito-lt-sys", "ito-volume-sys", "ito-winfs-sys", "ito-wintrust-sys"):
+        for bridge in ("ito-lt-sys", "ito-volume-sys", "ito-process-sys", "ito-winfs-sys", "ito-wintrust-sys"):
             self.check_edge("ito-profile", bridge, allowed=False)
 
     def test_daemon_and_ffi_delegate_session_assembly_to_the_profile(self):
