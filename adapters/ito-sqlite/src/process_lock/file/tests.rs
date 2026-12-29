@@ -1,6 +1,8 @@
 //! Pass the same open file description through exec. The inheritor keeps
 //! an otherwise idle descriptor until the supervisor explicitly lets it go.
 
+mod reopen;
+
 use super::super::tests::{Fixed, finish};
 use super::*;
 use std::{

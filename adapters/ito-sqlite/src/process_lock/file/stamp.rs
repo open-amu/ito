@@ -28,6 +28,14 @@ pub(super) fn identities(
     Ok(first.zip(second).map(|(db, held)| [db, held]))
 }
 
+fn device(metadata: &Metadata) -> u64 {
+    #[cfg(test)]
+    if std::env::var_os("ITO_TEST_REMOUNT_DEVICE").is_some() {
+        return metadata.dev() ^ 1;
+    }
+    metadata.dev()
+}
+
 fn identity(metadata: &Metadata, created: std::io::Result<SystemTime>) -> Result<Option<[u8; 32]>> {
     if !metadata.is_file() || metadata.nlink() != 1 {
         return Err(StoreError::Configuration);
@@ -47,7 +55,7 @@ fn identity(metadata: &Metadata, created: std::io::Result<SystemTime>) -> Result
         return Ok(None);
     }
     let mut result = [0; 32];
-    result[..8].copy_from_slice(&metadata.dev().to_be_bytes());
+    result[..8].copy_from_slice(&device(metadata).to_be_bytes());
     result[8..16].copy_from_slice(&metadata.ino().to_be_bytes());
     result[16..].copy_from_slice(&created.as_nanos().to_be_bytes());
     Ok(Some(result))
@@ -59,7 +67,7 @@ pub(super) fn check_file(name: &Path, file: &File) -> Result<()> {
     if !held.is_file()
         || held.nlink() != 1
         || !named.is_file()
-        || (named.dev(), named.ino()) != (held.dev(), held.ino())
+        || (device(&named), named.ino()) != (device(&held), held.ino())
     {
         return Err(StoreError::Configuration);
     }
