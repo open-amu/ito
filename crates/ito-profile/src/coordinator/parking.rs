@@ -149,28 +149,38 @@ impl Parking {
     }
 
     pub(crate) fn get(&self, task: &Task) -> Report {
-        if task.is_released() {
-            return Report::Idle;
-        }
+        self.observe(task.execution().task)(task)
+    }
+
+    // Copy only the report before reading the store, never the damage
+    // history. Resolve it against the authorized task after the read.
+    pub(crate) fn observe(&self, task_id: TaskId) -> impl FnOnce(&Task) -> Report + use<> {
         let entries = self.0.lock().unwrap_or_else(PoisonError::into_inner);
-        match entries.get(&task.execution().task.get()) {
-            Some(Entry::LostWorker) => Report::LostWorker,
+        let (intent, report) = match entries.get(&task_id.get()) {
+            Some(Entry::LostWorker) => (None, Report::LostWorker),
             Some(Entry::Intent {
                 control_version,
                 report,
                 ..
-            }) if *control_version == task.control_version() => report.clone(),
+            }) => (Some(*control_version), report.clone()),
+            None => (None, Report::Idle),
+        };
+        move |task| {
+            if task.is_released() || task.execution().task != task_id {
+                return Report::Idle;
+            }
+            if intent.is_none_or(|control| control == task.control_version()) {
+                return report;
+            }
             // A command can commit before the worker sees it. Carry only the
             // current writer's verified bytes through that interval.
-            Some(Entry::Intent {
-                report: Report::Live(_, _, observation),
-                ..
-            }) => observation
-                .flow
-                .as_ref()
-                .and_then(|flow| flow.verified(task))
-                .map_or(Report::Idle, Report::Retained),
-            Some(Entry::Intent { .. }) | None => Report::Idle,
+            if let Report::Live(_, _, observation) = report
+                && let Some(flow) = observation.flow
+                && let Some(verified) = flow.verified(task)
+            {
+                return Report::Retained(verified);
+            }
+            Report::Idle
         }
     }
 }

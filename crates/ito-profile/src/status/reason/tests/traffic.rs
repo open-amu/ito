@@ -128,6 +128,16 @@ fn a_pause_keeps_the_newer_sample_until_the_writer_seals_it() {
             ito_domain::SelectionProgress::new(Completion::Incomplete, 40, 100).expect("sealed"),
         )
         .expect("pause seal");
+    let crossing = crate::status::read_view(&parking, paused.execution().task, || {
+        let record = crate::Projection::from_task(&paused, std::num::NonZeroU64::MIN);
+        // The store has already returned the paused 38/100 snapshot when
+        // the writer seals 40/100 and removes its report.
+        parking.set(&sealed, Report::Idle);
+        Ok((paused.clone(), record))
+    })
+    .expect("pause crosses a seal");
+    assert_eq!(crossing.status.verified, Some(newer));
+    assert_eq!(crossing.status.traffic, None);
     for stage in [&paused, &stopped, &sealed] {
         parking.set(
             stage,

@@ -132,13 +132,13 @@ impl ProfileClient {
     /// concurrent change. A status never grants file or network access.
     pub fn task_view(&self, task_id: TaskId) -> Result<TaskView, ProfileError> {
         self.shared.ensure_open()?;
-        let (task, record) = ito_runtime::Watch::new(&*self.shared.store)
-            .current(self.scope, task_id)?
-            .ok_or(ProfileError::Missing)?;
-        let report = self.shared.parking.get(&task);
-        let status = reason::status(&task, report, std::time::Instant::now());
+        let view = read_view(&self.shared.parking, task_id, || {
+            ito_runtime::Watch::new(&*self.shared.store)
+                .current(self.scope, task_id)?
+                .ok_or(ProfileError::Missing)
+        })?;
         self.shared.ensure_open()?;
-        Ok(TaskView { record, status })
+        Ok(view)
     }
 }
 
@@ -148,4 +148,17 @@ pub(crate) fn obstacle(view: TaskView) -> Option<TaskBlocker> {
         return Some(reason);
     }
     None
+}
+
+fn read_view(
+    parking: &crate::coordinator::Parking,
+    task_id: TaskId,
+    current: impl FnOnce() -> Result<(crate::Task, crate::Projection), ProfileError>,
+) -> Result<TaskView, ProfileError> {
+    // A pause seal can replace the old record and retire its live sample
+    // during the read. Snapshot the sample first so at least one survives.
+    let report = parking.observe(task_id);
+    let (task, record) = current()?;
+    let status = reason::status(&task, report(&task), std::time::Instant::now());
+    Ok(TaskView { record, status })
 }
