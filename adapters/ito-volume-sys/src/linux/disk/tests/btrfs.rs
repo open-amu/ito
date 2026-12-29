@@ -9,7 +9,8 @@ const UUID: [u8; 16] = [
 
 fn info(count: u64) -> FilesystemInfo {
     FilesystemInfo {
-        devices: [97, count],
+        max_id: 97,
+        num_devices: count,
         uuid: UUID,
         remaining: [0; 992],
     }
@@ -42,11 +43,16 @@ fn two_partitions_on_one_disk_and_another_disk_form_one_sorted_set() -> io::Resu
     let sys = tree.sysfs()?;
     let id = sys.observe(BTRFS, 42, Some(&info(3))).expect("all devices");
     assert_eq!(id.devices(), &[(0x801, 15), (0x802, 15), (0x810, 14)]);
+    // After reattachment the first partition has a new number. The
+    // membership directory still enumerates the same links in its own order.
+    let block = tree.0.path().join("dev/block");
+    fs::rename(block.join("8:1"), block.join("259:256"))?;
+    fs::write(disk.join("sda1/dev"), "259:256\n")?;
     fs::write(disk.join("diskseq"), "16\n")?;
     let next = sys
         .observe(BTRFS, 99, Some(&info(3)))
         .expect("changed parent");
-    assert_eq!(next.devices(), &[(0x801, 16), (0x802, 16), (0x810, 14)]);
+    assert_eq!(next.devices(), &[(0x802, 16), (0x810, 14), (0x11_0300, 16)]);
     Ok(())
 }
 
@@ -86,6 +92,35 @@ fn invalid_filesystem_counts_are_rejected_before_enumeration() {
     for count in [0, 65_536, u64::MAX] {
         assert_eq!(device_count(count), None);
     }
+}
+
+#[test]
+fn a_changed_filesystem_header_invalidates_the_device_walk() {
+    let original = info(2);
+    assert!(same_header(&original, &info(2)));
+    assert!(!same_header(&original, &info(1)));
+    let mut replaced = info(2);
+    replaced.max_id += 1;
+    assert!(!same_header(&original, &replaced));
+    let mut other = info(2);
+    other.uuid[0] ^= 1;
+    assert!(!same_header(&original, &other));
+}
+
+#[test]
+fn a_zero_uuid_cannot_select_even_a_complete_device_list() -> io::Result<()> {
+    let tree = Tree::new()?;
+    let dir = members(&tree)?;
+    let disk = tree.node("sda", "8:0")?;
+    fs::write(disk.join("diskseq"), "1\n")?;
+    symlink(disk, dir.join("sda"))?;
+    let empty = "00000000-0000-0000-0000-000000000000";
+    let parent = dir.parent().expect("filesystem");
+    fs::rename(parent, parent.with_file_name(empty))?;
+    let mut missing = info(1);
+    missing.uuid = [0; 16];
+    assert!(tree.sysfs()?.observe(BTRFS, 42, Some(&missing)).is_none());
+    Ok(())
 }
 
 #[test]

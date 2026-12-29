@@ -1,6 +1,7 @@
 //! Select one stable UUID source per filesystem across kernel upgrades.
 //! In particular XFS statfs returns the encoded block device in f_fsid.
 
+pub(super) mod disk;
 #[cfg(test)]
 mod tests;
 
@@ -96,11 +97,12 @@ fn ext4(file: &File) -> io::Result<VolumeId> {
     reply.decode()
 }
 
-// linux/btrfs.h defines fixed size replies. Only the UUID and the tree ID
-// are needed. Keep unused fields zeroed, including all input feature flags.
+// linux/btrfs.h defines fixed size replies. Keep unused fields zeroed,
+// including all input feature flags.
 #[repr(C)]
 struct FilesystemInfo {
-    devices: [u64; 2],
+    max_id: u64,
+    num_devices: u64,
     uuid: [u8; 16],
     remaining: [u8; 992],
 }
@@ -111,29 +113,38 @@ struct SubvolumeInfo {
     remaining: [u8; 496],
 }
 
-fn btrfs(file: &File) -> io::Result<VolumeId> {
+fn filesystem_info(file: &File) -> io::Result<FilesystemInfo> {
     const FS_INFO: Opcode = opcode::read::<FilesystemInfo>(0x94, 31);
-    const SUBVOL_INFO: Opcode = opcode::read::<SubvolumeInfo>(0x94, 60);
     let mut fs = FilesystemInfo {
-        devices: [0; 2],
+        max_id: 0,
+        num_devices: 0,
         uuid: [0; 16],
         remaining: [0; 992],
     };
+    // SAFETY: The caller lends a live descriptor. BTRFS_IOC_FS_INFO
+    // borrows this aligned UAPI reply exclusively until ioctl returns.
+    #[expect(
+        unsafe_code,
+        reason = "read the Btrfs filesystem UUID and device count"
+    )]
+    unsafe {
+        ioctl(file, Updater::<FS_INFO, _>::new(&mut fs)).map_err(ioctl_error)?;
+    }
+    Ok(fs)
+}
+
+fn btrfs(file: &File) -> io::Result<VolumeId> {
+    const SUBVOL_INFO: Opcode = opcode::read::<SubvolumeInfo>(0x94, 60);
+    let fs = filesystem_info(file)?;
     let mut subvolume = SubvolumeInfo {
         tree: 0,
         remaining: [0; 496],
     };
-    // SAFETY: The caller lends the same directory to both queries.
-    // Each opcode receives its own aligned C buffer of the exact UAPI size.
-    // The kernel borrows each output exclusively for the duration of ioctl.
-    #[expect(
-        unsafe_code,
-        reason = "read the Btrfs filesystem and subvolume identities"
-    )]
+    // SAFETY: The caller lends the same directory to both queries. The
+    // kernel borrows the exact UAPI output exclusively during ioctl.
+    #[expect(unsafe_code, reason = "read the Btrfs subvolume identity")]
     unsafe {
-        ioctl(file, Updater::<FS_INFO, _>::new(&mut fs))
-            .and_then(|()| ioctl(file, Updater::<SUBVOL_INFO, _>::new(&mut subvolume)))
-            .map_err(ioctl_error)?;
+        ioctl(file, Updater::<SUBVOL_INFO, _>::new(&mut subvolume)).map_err(ioctl_error)?;
     }
     let tree = NonZeroU64::new(subvolume.tree).ok_or(io::ErrorKind::InvalidData)?;
     VolumeId::new(fs.uuid, Some(tree))

@@ -12,6 +12,9 @@ mod windows;
 
 use std::{fs::File, io, num::NonZeroU64};
 
+#[cfg(target_os = "linux")]
+pub use linux::disk::{DiskIdentity, disk_identity};
+
 /// Ask Darwin to start writing dirty data on this open file. The call can
 /// take time and success does not promise completion or durability. Keep
 /// the normal sync and close operations. No handle is retained.

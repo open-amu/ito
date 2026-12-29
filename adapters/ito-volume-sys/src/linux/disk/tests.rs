@@ -83,6 +83,10 @@ fn missing_wrong_or_unreadable_attributes_cannot_identify_a_disk() -> io::Result
     fs::create_dir(&seq)?;
     missing();
     fs::remove_dir(&seq)?;
+    fs::write(disk.join("other"), "19\n")?;
+    symlink("other", &seq)?;
+    missing();
+    fs::remove_file(&seq)?;
     fs::write(&seq, "19\n")?;
     fs::write(disk.join("dev"), "8:1\n")?;
     missing();
@@ -102,7 +106,7 @@ fn an_attribute_must_be_a_complete_bounded_kernel_value() -> io::Result<()> {
         "+1\n",
         "01\n",
         " 1\n",
-        "1",
+        "12",
         "1\n2\n",
         "18446744073709551616\n",
         "1\n                                 ",
@@ -110,6 +114,9 @@ fn an_attribute_must_be_a_complete_bounded_kernel_value() -> io::Result<()> {
         fs::write(disk.join("diskseq"), bad)?;
         assert!(sys.observe(XFS, 0x800, None).is_none(), "{bad:?}");
     }
+    let seq = disk.join("diskseq");
+    fs::write(&seq, format!("{}\n", "1".repeat(32)))?;
+    assert!(sys.attribute(&seq).is_none());
     Ok(())
 }
 
