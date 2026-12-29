@@ -1,8 +1,7 @@
 # Exit proof across a remount
 
 2026-12-29. The [decision](../decisions/exit-needs-independent-proof.md) gives the assumptions.
-Production code at `5e7a217d`. The two subsequent test commits through `7e48b481` exercise
-individual constraints, process namespaces and sync failures. All results below are local.
+Latest code at `868e85a8`. All results below are local. Rust 1.99.1, debug builds.
 
 ## Reproductions
 
@@ -17,9 +16,32 @@ The parent waited at a pipe barrier and verified the child's termination by SIGK
 
 ## macOS arm64
 
+### Reused PID and record replacement
+
+At `2218c537`, a [non-root observer](../../adapters/ito-process-sys/src/darwin/tests.rs)
+used its own boot and start time with PID 1. That PID was occupied by launchd, which belongs
+to another user and started earlier. The old lookup gave `Unknown`. A separate
+[SQLite case](../../adapters/ito-sqlite/src/process_lock/file/tests/reopen/coverage.rs)
+killed a child with an unsealed binding and supplied the same simulated reuse in a valid
+record. The first reopen lost exit proof. No kernel PID wrap was needed.
+
+Both tests passed after `f58db8e0`. The ordinary user read the distinct start time through
+`KERN_PROC_PID` and classified the old owner as `Gone`. Two reopens retained both proof
+and the original mark. The SDK's 64-bit `kinfo_proc` was 648 bytes, with start time at 0,
+status at 36 and PID at 40. At `868e85a8` all 12 process tests passed. Each of 12
+independent changes to decoding or classification caused the expected failure.
+
+Before `864093e6`, killing an opener immediately before the write left zero bytes.
+After the change, a full 132-byte record survived this cut. A kill just before publishing
+release during startup cancellation also kept proof usable on two reopens. Short and long
+records were repaired without reviving coverage. All six interruption cases passed.
+
+### Remounts and crash tests
+
 The [image supervisor](../../tools/ci/remount_macos.py) and [probe](../../tests/src/bin/remount_probe/process_lock.rs)
 used debug builds and disposable images. One run per cell at `cf6e5398` with the probe added
-and one per cell at `5e7a217d`. All six old cases failed. All six new cases passed.
+and one per cell at each of `5e7a217d` and `868e85a8`. All six old cases failed.
+All six passed at each of the two later commits.
 
 | Owner at detach | Device on return | APFS | Journaled HFS+ |
 |---|---|---|---|
@@ -33,13 +55,20 @@ the successor obtained exclusive custody and retired the unsealed binding. The t
 in the next generation, with the same file claim and an identical snapshot on a further open.
 
 The [seven kill points](../../adapters/ito-sqlite/src/process_lock/file/tests/reopen/interruptions.rs)
-separated activation, recovery, mark commit, truncation, write, file sync and directory sync
+separated activation, recovery, mark commit, record preparation, write, file sync and directory sync
 from registration. No excluded execution gained proof on either subsequent open. Separate tests
 forced each sync to fail. We did not cut power. The [v15 upgrade](../../adapters/ito-sqlite/src/open/tests/upgrades/v15.rs)
 preserved four claims including a bound execution and an unanswered create. A
 [kill during activation](../../adapters/ito-sqlite/src/open/tests/interruption/v15.rs) left a restorable backup.
 
-Both `./tools/check.sh` and `./tools/check.sh native` passed. They started at `5e7a217d`
+### Full checks
+
+At `868e85a8`, `./tools/check.sh` passed with 1,502 passing Rust tests including 372
+SQLite cases. A Windows-only Python test was skipped on macOS. `./tools/check.sh native`
+passed all 18 bridge cases, 160 profile tests, 200 managed contracts, 38 peer tests
+and the offline example.
+
+Both checks also passed in the run that started at `5e7a217d`
 before the extra SQLite tests. The ordinary check reported 1,492 passing Rust tests and
 skipped a Windows-only Python test. At `7e48b481` the complete SQLite library suite passed
 368 cases, up from 364. The filters `process_lock v15 open::tests::catalog` passed 35 cases.
@@ -51,10 +80,25 @@ tests and the offline example.
 
 ## Linux arm64
 
-Debian bookworm-slim container, temporary Btrfs volume. The SQLite filters `process_lock v15`
+At `868e85a8` in a Debian bookworm-slim container, 20 [process tests](../../adapters/ito-process-sys/src/linux/tests.rs)
+passed. The live kernel reported zero offset and matching time namespaces for the reader and
+its children. Two tests using different namespace numbers and equal offsets gave `Unknown`
+at `2218c537`. With the fix, injected comparable clocks distinguished a live process,
+a reused PID and an absent PID. A 1 ns difference, a different PID namespace or unusable
+offsets withheld proof. Tests for a kernel without time namespaces used injected observations.
+Removing each of 12 checks independently triggered its expected failure.
+
+**Container limit.** A restart within one boot can change the PID namespace. An open then
+ends earlier coverage and may leave a task killed before its first seal permanently blocked.
+The [decision](../decisions/exit-needs-independent-proof.md) explains the deployment choices.
+No killed profile was recovered across an actual container restart. Neither a system with
+hidden processes nor a sandboxed macOS app was exercised.
+
+On a temporary Btrfs volume the SQLite filters `process_lock v15` passed 33 cases at
+`868e85a8` (27 lock and six upgrade cases). Two are environment-driven entry points.
+Earlier runs of the same filters
 passed 26 cases at `5e7a217d` and 30 at `7e48b481` with the extra tests for failed syncs and
-schema checks. The latter comprised 24 lock cases and six v15 cases, including two
-environment-driven entry points.
+schema checks.
 The [remount entry](../../adapters/ito-sqlite/src/process_lock/file/tests/reopen/remount.rs)
 also ran separately with both FIFOs active. Both owner states passed on the same mount.
 The child closed the descriptor in the live case. Device changes were simulated in unit tests.
