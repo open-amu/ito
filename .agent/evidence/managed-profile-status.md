@@ -22,7 +22,7 @@ For the earlier public and isolated reconnect results see
   timed out after 45 seconds on `d27f651d`. A damaged piece now leads to a new writer,
   a recheck and a successful repair. Repeated damage stops the automatic retries.
   The [clock tests](../../crates/ito-profile/src/coordinator/parking/tests.rs) cover the
-  rolling minute and the new intent that clears it.
+  healthy interval and the new intent that clears a suspended task.
 
 ## Delivery
 
@@ -43,10 +43,49 @@ For the earlier public and isolated reconnect results see
   showed zero offline speed, then positive download speed and all wanted bytes through
   the same subscription. No shaped link was measured.
 
+## Review regressions
+
+2026-12-28, compared with `2e4fe9b5`. The following failures were reproduced before the fixes.
+
+- At 30 seconds per cycle, the third failure still scheduled a retry. At `041ebb43`
+  [30, 60 and 600 second cycles](../../crates/ito-profile/src/coordinator/parking/tests.rs)
+  all wait one second, then two, then stop. A fresh writer needs a full minute of
+  uninterrupted complete samples to earn new retries. A [late heartbeat](../../crates/ito-profile/src/coordinator/slots/tests.rs)
+  cannot shorten a delay. With eight slots occupied, a last reader closing on bad
+  bytes before the next observation used to start another scan. The final seal now
+  counts the failure and the ninth task runs.
+- In the [600-second recheck](../../crates/ito-profile/src/playback/tests/completion/request.rs)
+  an open returned `StalePlan`. With a waiting ninth task the request was already gone
+  29 seconds after resume. At `d952dc29` the retry returns `Busy`, opening at 29 seconds
+  delivers the original bytes, and an abandoned request yields at 30. The clock is
+  controlled. The writer, file, reader and competing sessions are real.
+- At `ac0d7d17` a [pause or close](../../crates/ito-profile/src/playback/tests/completion/handoff.rs)
+  and a [separate process kill](../../tests/faults/profile/steps/inheritance.rs) after dispatch
+  but before priority readback preserve the original seal. Previously the result became
+  unknown. An explicit replacement, a refused default or a contradicted recheck
+  prevents inheritance. The guard changed in unreleased version 15 only.
+- At `074c3fc8`, [both delivery paths](../../crates/ito-profile/src/status/reason/tests/traffic.rs)
+  retain totals but clear speeds and peers on missing files and full disks. A delayed
+  sample keeps its rates at 2,999 ms and loses them at 3,000 ms. A later tracker
+  publication does not refresh it.
+- A [panicked worker](../../crates/ito-profile/src/coordinator/slots/tests.rs) or
+  [queued pause](../../crates/ito-profile/src/coordinator/tests/selection.rs) previously
+  left an existing subscriber without a terminal update. At `54e3e715` and `f5018abc`
+  the current intent receives `Blocked(Worker)` or `Idle` without advancing the cursor
+  for a status. At `9a41690c` [a rejected creation](../../crates/ito-profile/src/status/reason/tests.rs)
+  settles a pause immediately. Dispatch and uncertain delivery still require settlement.
+
+All seven fixes built in sequence on Linux arm64. Each step compiled the managed profile
+unit tests, the selection contracts and the native transfer contracts, and checked the 38
+migration digests. Each passed both workspace format checks and document validation.
+At `06c3d0cb` the isolated Linux build passed 58 targeted profile tests and three process
+kill tests. The unshaped WAN rerun passed 25 of 25 listed tests, with all 13 HTTPS scenarios
+verified. No public network, faulting storage device or upload setting was used.
+
 ## Local checks and idle cost
 
-On macOS arm64 at `6612876a`, `./tools/check.sh` passed both workspaces (1,433 Rust
-tests). `./tools/check.sh native` passed 614 Rust tests, 18 CTest cases, the managed
+On macOS arm64 at `06c3d0cb`, `./tools/check.sh` passed both workspaces (1,435 Rust
+tests). `./tools/check.sh native` passed 635 Rust tests, 18 CTest cases, the managed
 example and native provenance checks. This does not cover Windows, mobile or sanitizers.
 
 The first idle run stopped at the old zero-import check. The final capacity image used
@@ -56,7 +95,7 @@ system Security and one Apple verifier. The native bridge still cannot import Se
 The next run stopped at `Storage(Busy)` while admitting eight tasks. The benchmark now
 retries the original request before the measurement. Native Clippy passed again.
 
-At `a8884b48`, `./tools/check.sh network capacity --profile idle` passed in release mode.
+At `06c3d0cb`, `./tools/check.sh network capacity --profile idle` passed in release mode.
 [The observer](../../docs/guides/profile-measurements.md) measured 11 two-second intervals
 per group. All 22 closes returned to one thread, three descriptors and zero sockets.
 CPU percentages refer to one core. The idle application waits on the test pipe.
@@ -64,5 +103,5 @@ The subscriber's wait policy is checked separately by the clock tests above.
 
 | Tasks | Threads | Descriptors | Sockets | Median CPU | Peak CPU |
 |---|---:|---:|---:|---:|---:|
-| 1 | 12 | 32 | 0 | 0.339% | 0.356% |
-| 8 | 47 | 102 | 0 | 1.801% | 1.937% |
+| 1 | 12 | 32 | 0 | 0.342% | 0.371% |
+| 8 | 47 | 102 | 0 | 1.797% | 2.015% |
