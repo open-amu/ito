@@ -2,6 +2,7 @@
 //! previous history and a separately published backup may survive the cut.
 
 mod v14;
+mod v15;
 
 use super::{epoch, existing_mode, fixtures, profile, restore_mode};
 use crate::{

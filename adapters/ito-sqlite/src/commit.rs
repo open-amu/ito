@@ -1,6 +1,8 @@
 //! Transactional acceptance and projection changes. User command planning stays outside the writer.
 
 mod acceptance;
+#[cfg(all(test, unix))]
+pub(crate) use acceptance::bound_task;
 mod admission;
 mod allocation;
 mod checked;

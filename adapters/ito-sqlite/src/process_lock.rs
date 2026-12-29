@@ -21,7 +21,28 @@ use std::{
 };
 
 pub(super) use authority::Authority;
+#[cfg(all(test, unix))]
+pub(crate) use file::cut;
 pub(crate) use file::reserve;
+
+// Losing coverage is part of the transaction that admits an ordinary
+// host or retains a shutdown-certified writer, even if the sidecar is gone.
+pub(crate) fn clear(db: &rusqlite::Connection) -> Result<()> {
+    if db.execute("UPDATE process_lock SET mark=NULL WHERE singleton=1", [])? != 1 {
+        return Err(StoreError::Corrupt);
+    }
+    Ok(())
+}
+
+fn qualified() -> bool {
+    // A separate unit-test binary exercises the remount protocol on Linux
+    // CI without granting the host API any new platform capability.
+    #[cfg(all(test, target_os = "linux", target_arch = "x86_64"))]
+    if std::env::var("ITO_REMOUNT_PROOF").as_deref() == Ok("1") {
+        return true;
+    }
+    ProcessLock::is_supported()
+}
 
 /// Open a private local database before registering any in-process backend.
 /// Register each session before constructing its driver. Retire it only
@@ -58,7 +79,7 @@ struct Owner {
 enum Store {
     Open,
     Closed,
-    Certified { bindings: usize },
+    Certified,
 }
 
 impl ProcessLock {
@@ -107,7 +128,7 @@ impl ProcessLock {
 
     /// Whether forced-kill and inherited-descriptor tests have qualified
     /// this target. Other targets can open but cannot attest an exit here.
-    /// A qualified target still needs file creation times on this volume.
+    /// A qualified target still needs a stable volume identity and an independent lock conflict.
     pub const fn is_supported() -> bool {
         cfg!(all(
             any(target_os = "macos", target_os = "linux"),

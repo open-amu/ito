@@ -2,9 +2,15 @@
 //! under the database lock before reading or replacing the database itself.
 
 #[cfg(unix)]
+mod identity;
+#[cfg(unix)]
+mod record;
+#[cfg(unix)]
 mod stamp;
 #[cfg(all(test, unix))]
 mod tests;
+#[cfg(all(test, unix))]
+pub(crate) use tests::cut;
 
 use super::{Authority, Owner, ProcessLock, Store, survey::Prior};
 use crate::{Result, SqliteStore, StoreError};
@@ -29,6 +35,8 @@ pub(crate) struct Reservation {
     retain: AtomicBool,
     #[cfg(unix)]
     sidecar: std::path::PathBuf,
+    #[cfg(unix)]
+    previous: Option<record::Record>,
     #[cfg(unix)]
     stamp: Option<stamp::Stamp>,
     #[cfg(windows)]
@@ -69,12 +77,18 @@ pub(crate) fn reserve(path: &Path, managed: bool) -> Result<Option<Reservation>>
         TryLockError::Error(error) => StoreError::Io(error),
     })?;
     #[cfg(unix)]
-    stamp::check_file(name, &file)?;
+    identity::check_file(name, &file)?;
+    // Inspect even for restore and ordinary opens. Neither may mutate
+    // the current profile or erase evidence while its owner is alive.
+    #[cfg(unix)]
+    let previous = record::Record::previous(&file)?;
     Ok(Some(Reservation {
         file: Some(file),
         retain: AtomicBool::new(false),
         #[cfg(unix)]
         sidecar: name.into(),
+        #[cfg(unix)]
+        previous,
         #[cfg(unix)]
         stamp: None,
         #[cfg(windows)]
@@ -98,7 +112,6 @@ impl Reservation {
         path: &Path,
         store: &mut SqliteStore,
         managed: bool,
-        fresh: bool,
     ) -> Result<Option<ProcessLock>> {
         // An ordinary host can attach out-of-process writers. Even a later
         // managed opener must not certify any of those executions.
@@ -106,7 +119,7 @@ impl Reservation {
             self.invalidate()?;
             return Ok(None);
         }
-        let prior = self.prior(path, store, fresh)?;
+        let prior = self.prior(path, store)?;
         let lock = ProcessLock {
             history: store.history(),
             owner_pid: process::id(),
@@ -122,40 +135,51 @@ impl Reservation {
         Ok(Some(lock))
     }
 
-    fn prior(&mut self, _path: &Path, _store: &SqliteStore, _fresh: bool) -> Result<Prior> {
+    fn prior(&mut self, _path: &Path, store: &SqliteStore) -> Result<Prior> {
         #[cfg(unix)]
-        if ProcessLock::is_supported() {
-            let physical =
-                stamp::identities(_path, self.descriptor()?, std::fs::Metadata::created)?;
-            return self.load_prior(_path, _store, _fresh, physical);
+        if super::qualified()
+            && let Some(owner) = ito_process_sys::ProcessIdentity::current()
+        {
+            identity::check_file(&self.sidecar, self.descriptor()?)?;
+            let previous = self.previous.take();
+            let (stamp, prior) =
+                stamp::Stamp::install(_path, self.descriptor()?, store, previous, owner)?;
+            self.stamp = Some(stamp);
+            return Ok(prior);
         }
+        store.writer.transact(super::clear)?;
         self.invalidate()?;
         Ok(Prior::default())
     }
 
-    #[cfg(unix)]
-    fn load_prior(
-        &mut self,
-        path: &Path,
-        store: &SqliteStore,
-        fresh: bool,
-        physical: Option<stamp::Identities>,
-    ) -> Result<Prior> {
-        stamp::check_file(&self.sidecar, self.descriptor()?)?;
-        if let Some(physical) = physical {
-            let file = self.file.as_mut().ok_or(StoreError::Closed)?;
-            let stamp = stamp::Stamp::open(path, file, store, fresh, physical)?;
-            let prior = Prior::load(store, stamp.floor())?;
-            self.stamp = Some(stamp);
-            return Ok(prior);
+    pub(super) fn release(&self) -> Result<()> {
+        self.check()?;
+        #[cfg(unix)]
+        if let Some(stamp) = &self.stamp {
+            return stamp.release(self.descriptor()?);
         }
-        self.invalidate()?;
-        Ok(Prior::default())
+        Ok(())
+    }
+
+    pub(super) fn conflicts(&self) -> Result<bool> {
+        #[cfg(unix)]
+        {
+            let independent = File::options().read(true).write(true).open(&self.sidecar)?;
+            identity::check_file(&self.sidecar, self.descriptor()?)?;
+            identity::check_file(&self.sidecar, &independent)?;
+            match independent.try_lock() {
+                Ok(()) => Ok(false),
+                Err(TryLockError::WouldBlock) => Ok(true),
+                Err(TryLockError::Error(error)) => Err(error.into()),
+            }
+        }
+        #[cfg(not(unix))]
+        Ok(false)
     }
 
     pub(super) fn check(&self) -> Result<()> {
         #[cfg(unix)]
-        stamp::check_file(&self.sidecar, self.descriptor()?)?;
+        identity::check_file(&self.sidecar, self.descriptor()?)?;
         #[cfg(unix)]
         if let Some(stamp) = &self.stamp {
             stamp.check(self.descriptor()?)?;

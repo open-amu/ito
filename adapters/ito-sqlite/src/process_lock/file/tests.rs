@@ -1,6 +1,8 @@
 //! Pass the same open file description through exec. The inheritor keeps
 //! an otherwise idle descriptor until the supervisor explicitly lets it go.
 
+mod reopen;
+
 use super::super::tests::{Fixed, finish};
 use super::*;
 use std::{
@@ -102,64 +104,26 @@ fn an_inherited_descriptor_blocks_handoff_after_the_owner_is_killed() -> Result<
     lock.close()
 }
 
-#[test]
-fn an_unsupported_birth_time_clears_old_coverage_without_surrendering_the_lock() -> Result<()> {
-    let dir = crate::fixture::tempdir()?;
-    let path = dir.path().join("missing-time.db");
-    let store = SqliteStore::create(&path, Fixed)?;
-    let mut held = reserve(&path, true)?.expect("reservation");
-    let name = dir.path().join("missing-time.db.ito-life");
-    std::fs::write(&name, [0_u8; 40])?;
-    let missing = stamp::identities(&path, held.descriptor()?, |_| {
-        Err(ErrorKind::Unsupported.into())
-    })?;
-    assert!(missing.is_none());
-    held.load_prior(&path, &store, false, missing)?;
-    assert!(held.stamp.is_none());
-    assert_eq!(name.metadata()?.len(), 0);
-    assert!(matches!(reserve(&path, true), Err(StoreError::Busy)));
-    held.check()?;
-    std::fs::write(&name, [1_u8; 40])?;
-    assert!(held.check().is_err(), "coverage must stay invalidated");
-    held.invalidate()?;
-    std::fs::rename(&name, dir.path().join("original"))?;
-    File::create(&name)?;
-    assert!(
-        held.check().is_err(),
-        "a different file cannot hold the lock"
-    );
-    drop(held);
-    store.close()
+pub(crate) fn cut(point: &str) {
+    if env::var("ITO_EXIT_CUT").as_deref() == Ok(point) {
+        println!("\n{READY}");
+        io::stdout().flush().expect("barrier");
+        let _ = io::stdin().read_exact(&mut [0]);
+        panic!("expected SIGKILL");
+    }
 }
 
-#[test]
-fn a_birth_time_io_failure_cannot_downgrade_exit_proof() -> Result<()> {
-    let dir = crate::fixture::tempdir()?;
-    let path = dir.path().join("unreadable.db");
-    File::create(&path)?;
-    let held = reserve(&path, true)?.expect("reservation");
-    let observed = stamp::identities(&path, held.descriptor()?, |_| {
-        Err(ErrorKind::PermissionDenied.into())
-    });
-    assert!(
-        matches!(observed, Err(StoreError::Io(error)) if error.kind() == ErrorKind::PermissionDenied)
-    );
-    Ok(())
+// SIGKILL alone cannot detect a missing sync. At the selected write,
+// let the real sync syscall fail on a pipe after the bytes have landed.
+thread_local! {
+    static FAIL_SYNC: std::cell::Cell<Option<&'static str>> = const { std::cell::Cell::new(None) };
 }
 
-#[test]
-fn a_missing_or_pre_epoch_birth_time_never_qualifies_a_file_identity() -> Result<()> {
-    use std::time::UNIX_EPOCH;
-
-    let dir = crate::fixture::tempdir()?;
-    let path = dir.path().join("zero-time.db");
-    let file = File::create(&path)?;
-    assert!(stamp::identities(&path, &file, |_| Ok(UNIX_EPOCH))?.is_none());
-    assert!(
-        stamp::identities(&path, &file, |_| Ok(UNIX_EPOCH - Duration::from_secs(1)))?.is_none()
-    );
-    assert!(
-        stamp::identities(&path, &file, |_| Ok(UNIX_EPOCH + Duration::from_nanos(1)))?.is_some()
-    );
-    Ok(())
+pub(super) fn sync_target(file: &File, point: &str) -> io::Result<File> {
+    if FAIL_SYNC.get() == Some(point) {
+        FAIL_SYNC.set(None);
+        let (read, _) = io::pipe()?;
+        return Ok(std::os::fd::OwnedFd::from(read).into());
+    }
+    file.try_clone()
 }

@@ -178,6 +178,13 @@ const SCHEMA: &[Migration] = &[
         after: Some(|db, _| crate::projection::completion::validate(db)),
         validate: Some(crate::projection::completion::validate),
     },
+    Migration {
+        schema_version: 16,
+        scripts: &[include_str!("../../../migrations/039_process_lock.sql")],
+        before: None,
+        after: Some(|db, _| hooks::check_process_lock(db)),
+        validate: Some(hooks::check_process_lock),
+    },
 ];
 
 pub(in crate::open) const CURRENT: i32 = SCHEMA[SCHEMA.len() - 1].schema_version;

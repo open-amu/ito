@@ -14,6 +14,14 @@ case "$2" in
 esac
 owner=$(id -u)
 group=$(id -g)
+# Use only the private unit-test executable for the proof experiment.
+# The production adapter remains unqualified on Linux x64.
+proof=$(cargo test --locked --offline -p ito-sqlite --lib --no-run --message-format=json-render-diagnostics |
+    python3 -I -c '
+import json, sys
+binary, = (item["executable"] for line in sys.stdin if (item := json.loads(line)).get("executable"))
+print(binary)')
+test -x "$proof"
 
 admin() {
     if [ "$owner" -eq 0 ]; then
@@ -39,14 +47,49 @@ cleanup() {
     status=$?
     trap - EXIT
     trap '' HUP INT TERM
+    if [ -n "$check_pid" ]; then
+        exec 3>&- 4<&-
+        wait "$check_pid" || :
+    fi
     if ! disconnect; then
         echo "Unable to detach test devices, preserving $work" >&2
         exit 1
     fi
     # Never recurse into a mount, including after a failed probe.
     rm -f -- "$work"/*.img "$work"/*.manifest
+    rm -f -- "$work/resume" "$work/ready"
     rmdir -- "$volume" "$work"
     exit "$status"
+}
+
+start_proof() {
+    profiles=$volume/profiles
+    if [ "$fs" = btrfs ]; then
+        profiles=$volume/source/profiles
+    fi
+    admin install -d -m 0700 -o "$owner" -g "$group" "$profiles"
+    (
+        unset ITO_REMOUNT_SNAPSHOT
+        if [ "$fs" = btrfs ]; then
+            export ITO_REMOUNT_SNAPSHOT=$volume/copy/profiles
+        fi
+        export ITO_REMOUNT_PROOF=1 ITO_REMOUNT_PROFILES="$profiles"
+        exec timeout 120 "$proof" --exact --nocapture \
+            process_lock::file::tests::reopen::remount::only_the_original_volume_can_recover_a_killed_owner_after_remount
+    ) <"$work/resume" >"$work/ready" &
+    check_pid=$!
+    exec 3>"$work/resume" 4<"$work/ready"
+    # An absent or renamed test cannot pass by running zero cases.
+    timeout 75 grep -qx 'READY FOR REMOUNT' <&4
+}
+
+finish_proof() {
+    printf '\001' >&3
+    exec 3>&-
+    cat <&4
+    exec 4<&-
+    wait "$check_pid"
+    check_pid=
 }
 
 attach() {
@@ -65,11 +108,13 @@ volume=$work/volume
 root=$volume/downloads
 device=
 mounted=no
+check_pid=
 trap cleanup EXIT
 trap 'exit 129' HUP
 trap 'exit 130' INT
 trap 'exit 143' TERM
 mkdir "$volume"
+mkfifo "$work/resume" "$work/ready"
 for fs in xfs ext4 btrfs; do
     image=$work/$fs.img
     manifest=$work/$fs.manifest
@@ -90,6 +135,7 @@ for fs in xfs ext4 btrfs; do
     first_number=$number
     admin install -d -m 0700 -o "$owner" -g "$group" "$root"
     "$probe" first "$root" "$manifest" "$uuid"
+    start_proof
     # Find the next slot while the first is still taken. Lazy detach can
     # otherwise free the original slot just in time for --find to reuse it.
     second_device=$(admin losetup --find)
@@ -105,6 +151,11 @@ for fs in xfs ext4 btrfs; do
         exit 1
     fi
     "$probe" again "$root" "$manifest" "$uuid"
+    if [ "$fs" = btrfs ]; then
+        # Snapshot before any opener replaces the killed owner's record.
+        admin btrfs subvolume snapshot "$volume/source" "$volume/copy"
+    fi
+    finish_proof
     # Use a private sibling, never the sealed tree that is compared below.
     # Run compiled tests here without writing executables to the noexec mount.
     scratch=$volume/contracts
@@ -119,7 +170,6 @@ for fs in xfs ext4 btrfs; do
     if [ "$fs" = btrfs ]; then
         # A snapshot copies tokens, object numbers and the filesystem UUID,
         # but it must never inherit the registered subvolume's authority.
-        admin btrfs subvolume snapshot "$volume/source" "$volume/copy"
         copy=$volume/copy/downloads
         test "$(stat -c %i "$root")" = "$(stat -c %i "$copy")"
         test "$(stat -c %i "$root/.ito-owner")" = "$(stat -c %i "$copy/.ito-owner")"

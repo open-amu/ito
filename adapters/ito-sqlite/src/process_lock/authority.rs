@@ -31,9 +31,9 @@ impl Authority {
         action(held.as_mut().ok_or(StoreError::Closed)?)
     }
 
-    pub(crate) fn certified(&self, bindings: usize) {
+    pub(crate) fn certified(&self) {
         let _ = self.with_owner(|owner| {
-            owner.store = Store::Certified { bindings };
+            owner.store = Store::Certified;
             Ok(())
         });
     }

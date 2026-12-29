@@ -15,7 +15,10 @@
   on the affected payload or boundary pin through [ManagedWrite](../../crates/ito-ports/src/files/managed.rs).
   Wrappers must forward invalidation. [Warm pins](../../tests/platform/roots/payloads/positioned/audit.rs)
   still require the original name on the next read.
-- Volume identity: [ito-volume-sys](../../adapters/ito-volume-sys/src/lib.rs)
+- [ito-volume-sys](../../adapters/ito-volume-sys/src/lib.rs) identifies volumes for root registration
+  and for the [process lifetime lock](recovery.md#process-lifetime-lock) on Unix.
+  [Linux probes](../../adapters/ito-volume-sys/src/linux.rs) report an unavailable ioctl as
+  `Unsupported` and preserve [I/O and access errors](../../adapters/ito-volume-sys/src/linux/tests.rs).
 - Windows directory durability: [flush_directory](../../adapters/ito-winfs-sys/src/directory.rs) borrows the caller's pinned directory. Only the file and SQLite adapters may depend on this crate.
 - Storage: [files.rs](../../adapters/ito-sqlite/src/files.rs)
 

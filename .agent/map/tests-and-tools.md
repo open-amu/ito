@@ -30,6 +30,24 @@ Use the [crash test playbook](../playbooks/write-a-crash-test.md) for exit evide
 | `libtorrent` (includes `faults/checkpoint`, `offline`, `lost_writer`, `keychain`, `network/physical`) | yes | Host and writer death, key rotation with macOS Keychain or Windows DPAPI |
 | `libtorrent_peer` (includes `faults/wan`) | yes | Transfers, Linux-only network namespaces |
 
+## Remount probes
+
+Build the [probe](../../tests/src/bin/remount_probe.rs) with
+`cargo build --locked --manifest-path tests/Cargo.toml --bin remount_probe`.
+Use [process lock evidence](../evidence/capabilities.md#process-lifetime-lock) for the verified scope.
+
+- The [Linux harness](../../tools/ci/remount.sh) moves XFS, ext4 and Btrfs images between loop
+  devices. The [SQLite fixture](../../adapters/ito-sqlite/src/process_lock/file/tests/reopen/remount.rs)
+  kills one owner and has another close its descriptor so the volume can unmount while that process
+  stays alive. Both opens must return `Busy` without changing the record until that owner dies.
+  On Btrfs the fixture checks matching UUID, inodes and contents before testing that only the
+  original subvolume gets proof. Linux x64 runs this only in the unit-test binary.
+- On macOS arm64 run `python3 -I tools/ci/remount_macos.py tests/target/debug/remount_probe`.
+  The [supervisor](../../tools/ci/remount_macos.py) uses disposable APFS and journaled HFS+ images.
+  It can force a detach while the [bound writer](../../tests/src/bin/remount_probe/process_lock.rs)
+  still holds its descriptor. Check `Busy` and an unchanged record while it lives, then verify
+  retirement of the unsealed writer and the same file claim on a second open after SIGKILL.
+
 ## Tools
 
 | Path | Purpose |

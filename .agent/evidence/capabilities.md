@@ -41,15 +41,16 @@ Open platform work is listed in [platforms](platforms.md).
 
 ## Process lifetime lock
 
-2026-12-27, macOS arm64 and Linux arm64 (Debian container, Btrfs), based on `7592c48`. The two
-[managed process tests](../../tests/faults/managed/process_lock.rs) used local files and a
-simulated backend holding real writer handles. A live thread blocked both open paths after
-store close and guard abandonment. After SIGKILL a new owner settled a bound writer and an
-unanswered create only with an unused successor and exclusive custody. Replacement,
-deletion, truncation, an ordinary host, restore and local registration withheld coverage.
-The [inherited descriptor](../../adapters/ito-sqlite/src/process_lock/file/tests.rs)
-kept the lock after SIGKILL until the inheritor exited. The [shutdown tests](../../adapters/ito-sqlite/src/process_lock/tests.rs)
-also required the final registration to return. No other target is enabled for this proof.
+2026-12-29. Only macOS arm64 and Linux arm64 are enabled. Local checks at `868e85a8`. See the
+[tests and limits](engine-exit-proof.md) and [assumptions](../decisions/exit-needs-independent-proof.md).
+
+- macOS arm64 passed six real remounts on APFS and journaled HFS+. A living owner blocked
+  both opens after losing its lock. An ordinary user retained proof across two opens with
+  the old PID occupied by a process of another user in a simulated reuse.
+- Linux arm64 passed 20 process and 33 SQLite cases in a Debian container on one mount. Injected equal
+  boot clock offsets allowed comparison. A new PID namespace can permanently block an unsealed task.
+- Linux x64 [CI at `d9590f66`](engine-exit-proof.md#linux-x64-ci) passed six loop remounts on XFS,
+  ext4 and Btrfs. Both writable snapshots lacked proof. Linux x64 and Windows x64 remain unqualified.
 
 ## Managed metainfo
 

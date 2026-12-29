@@ -8,6 +8,7 @@ use std::{fs::File, io, num::NonZeroU64};
 
 use rustix::{
     fs::fstatfs,
+    io::Errno,
     ioctl::{Opcode, Updater, ioctl, opcode},
 };
 
@@ -28,6 +29,15 @@ pub(super) fn identify(file: &File) -> io::Result<VolumeId> {
     }
 }
 
+// An older kernel can recognize the filesystem but lack its UUID or
+// subvolume request. Do not hide errors while reading a supported volume.
+fn ioctl_error(error: Errno) -> io::Error {
+    match error {
+        Errno::NOTTY => io::ErrorKind::Unsupported.into(),
+        _ => error.into(),
+    }
+}
+
 // xfs_fsop_geom_v1 in fs/xfs/libxfs/xfs_fs.h. Preserve the native u64
 // alignment, which also determines the size encoded in the ioctl number.
 #[repr(C)]
@@ -42,11 +52,11 @@ struct Geometry {
 fn xfs(file: &File) -> io::Result<VolumeId> {
     const GEOMETRY_V1: Opcode = opcode::read::<Geometry>(b'X', 100);
     let mut geometry = Geometry::default();
-    // SAFETY: The caller lends a live XFS directory. XFS_IOC_FSGEOMETRY_V1
+    // SAFETY: The caller lends a live directory. XFS_IOC_FSGEOMETRY_V1
     // writes one C-layout geometry into this exclusive, synchronous borrow.
     #[expect(unsafe_code, reason = "read the XFS superblock UUID by descriptor")]
     unsafe {
-        ioctl(file, Updater::<GEOMETRY_V1, _>::new(&mut geometry))?;
+        ioctl(file, Updater::<GEOMETRY_V1, _>::new(&mut geometry)).map_err(ioctl_error)?;
     }
     VolumeId::new(geometry.uuid, None)
 }
@@ -81,7 +91,7 @@ fn ext4(file: &File) -> io::Result<VolumeId> {
     // buffer. EXT4_IOC_GETFSUUID does not retain the pointer after return.
     #[expect(unsafe_code, reason = "read the ext4 superblock UUID by descriptor")]
     unsafe {
-        ioctl(file, Updater::<GET_UUID, _>::new(&mut reply))?;
+        ioctl(file, Updater::<GET_UUID, _>::new(&mut reply)).map_err(ioctl_error)?;
     }
     reply.decode()
 }
@@ -113,7 +123,7 @@ fn btrfs(file: &File) -> io::Result<VolumeId> {
         tree: 0,
         remaining: [0; 496],
     };
-    // SAFETY: The caller lends the same Btrfs directory to both queries.
+    // SAFETY: The caller lends the same directory to both queries.
     // Each opcode receives its own aligned C buffer of the exact UAPI size.
     // The kernel borrows each output exclusively for the duration of ioctl.
     #[expect(
@@ -121,8 +131,9 @@ fn btrfs(file: &File) -> io::Result<VolumeId> {
         reason = "read the Btrfs filesystem and subvolume identities"
     )]
     unsafe {
-        ioctl(file, Updater::<FS_INFO, _>::new(&mut fs))?;
-        ioctl(file, Updater::<SUBVOL_INFO, _>::new(&mut subvolume))?;
+        ioctl(file, Updater::<FS_INFO, _>::new(&mut fs))
+            .and_then(|()| ioctl(file, Updater::<SUBVOL_INFO, _>::new(&mut subvolume)))
+            .map_err(ioctl_error)?;
     }
     let tree = NonZeroU64::new(subvolume.tree).ok_or(io::ErrorKind::InvalidData)?;
     VolumeId::new(fs.uuid, Some(tree))

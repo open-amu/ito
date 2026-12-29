@@ -29,19 +29,17 @@ pub fn hold_until_killed() -> ! {
 }
 
 /// Whether a managed writer in the default temporary directory can leave
-/// process exit evidence. A qualified target can use a volume without file
-/// birth times. Probe an independent file so a missing stamp still fails
-/// the positive handoff cases on a capable filesystem.
+/// process exit evidence. Probe the directory independently so that a
+/// missing stamp cannot make the positive handoff cases vacuously pass.
 pub fn temp_exit_proof() -> bool {
     if !ito_sqlite::ProcessLock::is_supported() {
         return false;
     }
-    let probe = tempfile::NamedTempFile::new().expect("probe test volume");
-    let metadata = probe.as_file().metadata().expect("probe metadata");
-    match metadata.created() {
-        Ok(created) => created > std::time::UNIX_EPOCH,
+    let parent = std::fs::File::open(std::env::temp_dir()).expect("test volume");
+    match ito_volume_sys::volume_id(&parent) {
+        Ok(_) => true,
         Err(error) if error.kind() == std::io::ErrorKind::Unsupported => false,
-        Err(error) => panic!("creation time lookup failed: {error}"),
+        Err(error) => panic!("volume identity lookup failed: {error}"),
     }
 }
 

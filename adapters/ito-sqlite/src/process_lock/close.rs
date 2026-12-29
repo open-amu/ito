@@ -17,10 +17,9 @@ impl ProcessLock {
         if owner.registered || !matches!(owner.store, Store::Closed) {
             return Err(StoreError::Busy);
         }
-        let unused = held.take();
+        let unused = held.take().ok_or(StoreError::Closed)?;
         drop(held);
-        drop(unused);
-        Ok(())
+        unused.file.release()
     }
 
     /// After successful [`ito_ports::shutdown::ShutdownStore`] finalization,
@@ -34,7 +33,7 @@ impl ProcessLock {
         let Some(owner) = held.as_ref() else {
             return Ok(());
         };
-        let Store::Certified { bindings } = owner.store else {
+        let Store::Certified = owner.store else {
             return Err(StoreError::Busy);
         };
         if !owner.active.is_empty() {
@@ -42,12 +41,7 @@ impl ProcessLock {
         }
         let file = Arc::clone(&owner.file);
         drop(held);
-        file.check()?;
-        // A stopped writer with a retained binding could otherwise appear
-        // to have died on a subsequent open in this very process.
-        if bindings != 0 {
-            file.invalidate()?;
-        }
+        file.release()?;
         *self.held.lock().map_err(|_| StoreError::Closed)? = None;
         Ok(())
     }

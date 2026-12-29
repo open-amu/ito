@@ -24,7 +24,7 @@ impl Clock for FixedClock {
     }
 }
 
-fn bound_task(store: &SqliteStore) -> (Request, Binding, CommitPlan) {
+pub(crate) fn bound_task(store: &SqliteStore) -> (Request, Binding, CommitPlan) {
     let scope = store
         .authorize(PrincipalId::new(1).expect("owner"))
         .expect("grant");

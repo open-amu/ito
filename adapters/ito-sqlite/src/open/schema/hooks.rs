@@ -162,3 +162,17 @@ pub(super) fn verify_v6(db: &Connection) -> Result<()> {
     }
     Ok(())
 }
+
+pub(super) fn check_process_lock(db: &Connection) -> Result<()> {
+    let valid: bool = db.query_row(
+        "SELECT count(*)=1 AND coalesce(min(singleton=1 AND (mark IS NULL OR
+           (typeof(mark)='blob' AND length(mark)=16 AND mark!=zeroblob(16)))),0)
+         FROM process_lock",
+        [],
+        |row| row.get(0),
+    )?;
+    if !valid {
+        return Err(StoreError::Corrupt);
+    }
+    Ok(())
+}

@@ -70,6 +70,7 @@ impl SqliteStore {
         db: Connection,
         owner: writer::ProfileLock,
         history: History,
+        keep_coverage: bool,
         clock: impl Clock + Send + Sync + 'static,
     ) -> Result<Self> {
         let mut db = writer::WriteConnection::new(db)?;
@@ -77,6 +78,9 @@ impl SqliteStore {
         let previous_clean = db.transaction(
             |db| {
                 let clean = shutdown::begin(db)?;
+                if !keep_coverage {
+                    process_lock::clear(db)?;
+                }
                 recovery::restart(db)?;
                 watch::stamp(db, clock.now())?;
                 Ok(clean)

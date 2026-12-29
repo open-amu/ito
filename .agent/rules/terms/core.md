@@ -33,6 +33,11 @@ See [naming.md](../naming.md) for the rules. "Not" lists what must not be confus
 | 会话登记 | `SessionRegistration`, `Reserved` | Exclusive custody of an unused successor identity for the exact history, download and manifest | Attests neither the predecessor’s exit nor the ability to start a writer |
 | 会话退出证明 | `SessionExit` | An independent survey confirms that the original session exited and covers every writer. Bound to the store history, one original writer or the exact unanswered attempt, and a higher epoch of the same instance. Custody and claim are rechecked at commit | |
 | 进程寿命锁 | `ProcessLock`, `after_execution_exit` | An in-process backend's host holds a separate lock across store closure. Only executions covered by the same lock file since its creation can qualify for an exit survey | `ProfileLock` guards the open database only |
+| 锁记录、覆盖下界 | `Stamp`, `floor` | Persist the last excluded execution number and the identities of the profile, volume and both files | A new proof must cover the exact execution |
+| 随机标记 | `mark`, `process_lock` | A random value shared by the database and its lifetime lock for one continuous range of covered executions | File numbers can be reused |
+| 进程身份、系统启动标识 | `ProcessIdentity`, `boot`, `pid`, `start`, `pid_namespace` | A process in one boot and process ID namespace, with its start time | Never identify a process by its number alone |
+| 启动时钟偏移 | `boottime_offset_ns` | Signed nanoseconds added to the Linux boot clock in the observer's time namespace | Only compare process start ticks at equal offsets |
+| 持有者状态、已释放 | `OwnerState`, `Released`, `Alive`, `Gone`, `Unknown` | A live owner prevents open. An indeterminate observation precludes proof. Release requires an orderly handoff or cancelled startup | Losing a descriptor does not prove exit |
 | 退出对象 | `ExitTarget` | What the exit covers: a confirmed binding or an unrecorded create attempt | An exit does not prove that the create had no effect |
 | 查询 | `inspect` | Read-only lookup of one control action | |
 | 隔离 | `Quarantined`, `quarantine` | Contradictory writer evidence for one attempt | |
