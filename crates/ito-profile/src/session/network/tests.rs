@@ -1,6 +1,8 @@
 //! A late announcement retains the old observation. Neither a fresh
 //! policy nor a new intent can inherit its success or failure.
 
+mod start;
+
 use super::*;
 
 #[test]
