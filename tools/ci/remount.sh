@@ -47,6 +47,8 @@ cleanup() {
     status=$?
     trap - EXIT
     trap '' HUP INT TERM
+    # Release the lazy mount even if a lock assertion failed.
+    exec 5>&-
     if [ -n "$check_pid" ]; then
         exec 3>&- 4<&-
         wait "$check_pid" || :
@@ -92,15 +94,61 @@ finish_proof() {
     check_pid=
 }
 
+mount_loop() {
+    admin mount -t "$fs" -o nodev,nosuid,noexec "$device" "$volume"
+    mounted=yes
+    number=$(stat -c %d "$volume")
+    # Btrfs reports a synthetic st_dev. Query the loop block device itself.
+    block=$(stat -c '%Hr:%Lr' "$device")
+    diskseq=$(cat "/sys/dev/block/$block/diskseq")
+    case "$diskseq" in
+        ''|0*|*[!0-9]*) echo "$fs invalid diskseq for $device" >&2; return 1 ;;
+    esac
+    printf '%s UUID=%s loop=%s st_dev=%s diskseq=%s\n' "$fs" "$uuid" "$device" "$number" "$diskseq"
+}
+
 attach() {
     # Do not claim the slot for cleanup until losetup succeeds. A competing
     # process may have taken it since --find, in which case the job fails.
     admin losetup "$1" "$image"
     device=$1
-    admin mount -t "$fs" -o nodev,nosuid,noexec "$device" "$volume"
-    mounted=yes
-    number=$(stat -c %d "$volume")
-    printf '%s UUID=%s loop=%s st_dev=%s\n' "$fs" "$uuid" "$device" "$number"
+    mount_loop
+}
+
+require_conflict() {
+    # The contender must open the name independently. Only flock's explicit
+    # conflict status counts, never a missing file or another I/O error.
+    result=0
+    flock -x -n -E 42 6 5>&- 6<"$1" || result=$?
+    if [ "$result" -ne 42 ]; then
+        echo "$fs expected a lock conflict, got status $result" >&2
+        return 1
+    fi
+}
+
+check_lazy_unmount() {
+    lock=$volume/lifetime.lock
+    admin install -m 0600 -o "$owner" -g "$group" /dev/null "$lock"
+    # The supervisor keeps this open file description after flock exits.
+    exec 5<>"$lock"
+    flock -x -n 5
+    require_conflict "$lock"
+    before_lazy=$diskseq
+    mounted=no
+    admin umount --lazy -- "$volume"
+    if mountpoint -q -- "$volume"; then
+        echo "$fs mount still visible after lazy unmount" >&2
+        return 1
+    fi
+    mount_loop
+    if [ "$diskseq" != "$before_lazy" ]; then
+        echo "$fs diskseq changed across a lazy unmount" >&2
+        return 1
+    fi
+    require_conflict "$lock"
+    exec 5>&-
+    flock -x -n 6 6<"$lock"
+    echo "$fs lock survived lazy unmount and became available after close"
 }
 
 work=$(mktemp -d "${TMPDIR:-/tmp}/ito-remount.XXXXXXXX")
@@ -127,11 +175,20 @@ for fs in xfs ext4 btrfs; do
     uuid=$(blkid -p -s UUID -o value "$image")
     test -n "$uuid"
     attach "$(admin losetup --find)"
+    first_device=$device
+    check_lazy_unmount
+    original_diskseq=$diskseq
+    disconnect
+    attach "$first_device"
+    if [ "$diskseq" = "$original_diskseq" ]; then
+        echo "$fs retained diskseq after reattaching $first_device" >&2
+        exit 1
+    fi
+    first_diskseq=$diskseq
     if [ "$fs" = btrfs ]; then
         admin btrfs subvolume create "$volume/source"
         root=$volume/source/downloads
     fi
-    first_device=$device
     first_number=$number
     admin install -d -m 0700 -o "$owner" -g "$group" "$root"
     "$probe" first "$root" "$manifest" "$uuid"
@@ -145,6 +202,10 @@ for fs in xfs ext4 btrfs; do
     fi
     disconnect
     attach "$second_device"
+    if [ "$diskseq" = "$first_diskseq" ] || [ "$diskseq" = "$original_diskseq" ]; then
+        echo "$fs reused diskseq after switching loop devices" >&2
+        exit 1
+    fi
     # Btrfs assigns a synthetic st_dev per subvolume, independent of the loop.
     if [ "$fs" != btrfs ] && [ "$number" = "$first_number" ]; then
         echo "$fs retained st_dev $number across different loop devices" >&2
