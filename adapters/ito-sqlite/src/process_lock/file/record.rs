@@ -6,16 +6,33 @@ use ito_process_sys::{OwnerState, ProcessIdentity};
 use sha2::{Digest, Sha256};
 use std::{fs::File, os::unix::fs::FileExt};
 
+#[cfg(target_os = "linux")]
+mod linux;
+
 pub(super) type Mark = [u8; 16];
-const SIZE: usize = 8 + 16 + 32 + 44 + 32;
 const OWNER: usize = 56;
-const CHECK: usize = SIZE - 32;
+const OWNER_END: usize = OWNER + 44;
+const CHECK: usize = OWNER_END + if cfg!(target_os = "linux") { 32 } else { 0 };
+const SIZE: usize = CHECK + 32;
 
 #[derive(Eq, PartialEq)]
 pub(super) struct Record([u8; SIZE]);
 
 impl Record {
-    pub(super) fn new(floor: u64, mark: Mark, binding: [u8; 32], owner: ProcessIdentity) -> Self {
+    pub(super) fn disk(_file: &File) -> Option<[u8; 32]> {
+        #[cfg(target_os = "linux")]
+        return linux::disk(_file);
+        #[cfg(not(target_os = "linux"))]
+        None
+    }
+
+    pub(super) fn new(
+        floor: u64,
+        mark: Mark,
+        binding: [u8; 32],
+        owner: ProcessIdentity,
+        _disk: Option<[u8; 32]>,
+    ) -> Self {
         let mut bytes = [0; SIZE];
         bytes[..8].copy_from_slice(&floor.to_be_bytes());
         bytes[8..24].copy_from_slice(&mark);
@@ -24,13 +41,22 @@ impl Record {
         bytes[72..76].copy_from_slice(&owner.pid.to_be_bytes());
         bytes[76..84].copy_from_slice(&owner.start.to_be_bytes());
         bytes[84..92].copy_from_slice(&owner.pid_namespace.to_be_bytes());
-        bytes[92..CHECK].copy_from_slice(&owner.boottime_offset_ns.to_be_bytes());
+        bytes[92..OWNER_END].copy_from_slice(&owner.boottime_offset_ns.to_be_bytes());
+        #[cfg(target_os = "linux")]
+        if let Some(disk) = _disk {
+            bytes[OWNER_END..CHECK].copy_from_slice(&disk);
+        }
         Self::seal(bytes)
     }
 
     fn seal(mut bytes: [u8; SIZE]) -> Self {
+        let format = if cfg!(target_os = "linux") {
+            b"ito-process-lock-v3"
+        } else {
+            b"ito-process-lock-v2"
+        };
         let digest = Sha256::new()
-            .chain_update(b"ito-process-lock-v2")
+            .chain_update(format)
             .chain_update(&bytes[..CHECK])
             .finalize();
         bytes[CHECK..].copy_from_slice(&digest);
@@ -59,7 +85,7 @@ impl Record {
             return Ok(None);
         };
         let bytes = &record.0;
-        if bytes[OWNER..CHECK] == [0; 44] {
+        if bytes[OWNER..CHECK].iter().all(|&byte| byte == 0) {
             return Ok(Some(record));
         }
         let identity = ProcessIdentity {
@@ -72,7 +98,7 @@ impl Record {
                 bytes[84..92].try_into().map_err(|_| StoreError::Corrupt)?,
             ),
             boottime_offset_ns: i64::from_be_bytes(
-                bytes[92..CHECK]
+                bytes[92..OWNER_END]
                     .try_into()
                     .map_err(|_| StoreError::Corrupt)?,
             ),
@@ -80,6 +106,17 @@ impl Record {
         match identity.observe() {
             OwnerState::Alive => Err(StoreError::Busy),
             OwnerState::Gone => Ok(Some(record)),
+            #[cfg(target_os = "linux")]
+            OwnerState::Unknown
+                if linux::continuous(
+                    &identity,
+                    &bytes[OWNER_END..CHECK],
+                    ProcessIdentity::current(),
+                    || Self::disk(file),
+                ) =>
+            {
+                Ok(Some(record))
+            }
             OwnerState::Unknown => Ok(None),
         }
     }

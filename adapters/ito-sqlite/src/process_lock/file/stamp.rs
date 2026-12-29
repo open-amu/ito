@@ -71,12 +71,18 @@ impl Stamp {
             Some(binding) => {
                 let (mark, floor) = coverage(store, previous, binding)?;
                 let prior = Prior::load(store, floor)?;
-                (Record::new(floor, mark, binding, owner), prior)
+                (
+                    Record::new(floor, mark, binding, owner, Record::disk(file)),
+                    prior,
+                )
             }
             None => {
                 // Still record liveness. An unsupported volume never attests an exit.
                 store.writer.transact(crate::process_lock::clear)?;
-                (Record::new(0, [0; 16], [0; 32], owner), Prior::default())
+                (
+                    Record::new(0, [0; 16], [0; 32], owner, None),
+                    Prior::default(),
+                )
             }
         };
         let stamp = Self {
