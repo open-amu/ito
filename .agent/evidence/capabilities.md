@@ -41,15 +41,16 @@ Open platform work is listed in [platforms](platforms.md).
 
 ## Process lifetime lock
 
-2026-12-27, macOS arm64 and Linux arm64 (Debian container, Btrfs), based on `7592c48`. The two
-[managed process tests](../../tests/faults/managed/process_lock.rs) used local files and a
-simulated backend holding real writer handles. A live thread blocked both open paths after
-store close and guard abandonment. After SIGKILL a new owner settled a bound writer and an
-unanswered create only with an unused successor and exclusive custody. Replacement,
-deletion, truncation, an ordinary host, restore and local registration withheld coverage.
-The [inherited descriptor](../../adapters/ito-sqlite/src/process_lock/file/tests.rs)
-kept the lock after SIGKILL until the inheritor exited. The [shutdown tests](../../adapters/ito-sqlite/src/process_lock/tests.rs)
-also required the final registration to return. No other target is enabled for this proof.
+2026-12-29, `5e7a217d`. Only macOS arm64 and Linux arm64 are enabled.
+See the [test cases, earlier checks and limits](engine-exit-proof.md) and the
+[assumptions](../decisions/exit-needs-independent-proof.md).
+
+- macOS arm64 passed six real remounts on APFS and journaled HFS+. A living owner blocked
+  both opens after losing its lock, even with a reused device number. After SIGKILL the next
+  generation kept the claim. All six cases failed with the old protocol at `cf6e5398`.
+- Linux arm64 passed the SQLite lock and v15 upgrade tests on Btrfs in a Debian container.
+  The owner probe ran on one mount. Linux loop-device remounts and the writable Btrfs
+  snapshot still need CI verification. Linux x64 and Windows x64 remain unqualified.
 
 ## Managed metainfo
 
