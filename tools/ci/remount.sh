@@ -237,6 +237,7 @@ for fs in xfs ext4 btrfs; do
     if [ "$lane" = core ]; then
         # The payload is on the selected filesystem, the executable is not.
         (cd "$scratch" && timeout 120 "$work/late-writes" 200 && timeout 15 "$work/late-writes" 1 control)
+        python3 -I tools/ci/container_restart.py "$probe" --image ubuntu:26.04 --bind "$scratch"
         ITO_TEST_DISK_FILE="$volume/lifetime.lock" ITO_TEST_DISKSEQ="$diskseq" \
             TMPDIR="$scratch" cargo test --locked --workspace --lib --tests
         TMPDIR="$scratch" cargo test --locked --workspace --manifest-path tests/Cargo.toml --lib --tests

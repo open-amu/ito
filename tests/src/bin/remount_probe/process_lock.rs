@@ -85,7 +85,7 @@ pub(super) fn check(step: &OsStr, dir: &Path) {
     assert!(
         lock.after_execution_exit(host.history, prior.execution())
             .is_some(),
-        "exit proof lost after remount"
+        "exit proof lost after owner death"
     );
     let group = host.store.manifest(host.history, id).expect("claim");
     let root = Root::register(&files, host.history.profile).expect("original root");
@@ -107,7 +107,7 @@ pub(super) fn check(step: &OsStr, dir: &Path) {
         retired.generation.get(),
         prior.execution().generation.get() + 1
     );
-    assert!(host.store.manifest(host.history, id) == Ok(group));
+    assert!(host.store.manifest(host.history, id).as_ref() == Ok(&group));
     lock.retire(session).expect("joined");
     assert_eq!(
         host.store
@@ -115,9 +115,12 @@ pub(super) fn check(step: &OsStr, dir: &Path) {
         Ok(true)
     );
     lock.close().expect("clean handoff");
-    let again = Host::from_store(SqliteStore::open(&database, None, SystemClock).expect("reopen"));
+    let (store, next) = ProcessLock::open(&database, None, SystemClock).expect("reopen");
+    let again = Host::from_store(store);
     assert_eq!(again.snapshot(again.client(1).scope, id), ready);
+    assert!(again.store.manifest(again.history, id) == Ok(group));
     again.close();
+    next.cancel_startup().expect("return unused reservation");
 }
 
 struct Replacement(Session, History, Download);
