@@ -34,7 +34,16 @@ fn a_lost_seal_reply_discards_a_contradicted_inheritance_only_while_recheck_is_p
     let mut scan = Measurement::new(writer, now);
     assert_eq!(scan.retirement(writer, true), Preserve);
     assert_eq!(
-        scan.record(writer, now, now, 4, Ok(Turn::Missing(4))),
+        scan.record(
+            writer,
+            now,
+            now,
+            4,
+            Ok(Turn::Missing {
+                bytes: 4,
+                allowance: 0
+            })
+        ),
         Ok(false)
     );
     let lost = WorkerError::Storage(StoreFailure::OutcomeUnknown);

@@ -17,6 +17,7 @@ pub(super) struct Cursor {
     selection: Selection,
     candidates: Vec<bool>,
     wanted_bytes: u64,
+    missing_allowance: u64,
     format: DriverFormat,
     offset: usize,
     permit: Permit,
@@ -92,11 +93,21 @@ impl<S: CheckpointStore, R: DriverResolver<Driver: CheckpointDriver> + ?Sized>
             if offset > candidates.len() {
                 return Err(StoreFailure::StalePlan.into());
             }
-            // A replacement worker counts only the candidates it can still
-            // settle. Compute the target once when loading the picker.
-            let wanted_bytes = super::picker::total(&selection, &candidates, offset)?;
+            // Display only this worker's remaining candidates. The seal
+            // covers the original scan, including pieces before the cursor.
+            // A saved bitmap leaves no allowance for a missing candidate.
+            let total = |start| {
+                selection
+                    .total(&candidates, start)
+                    .map_err(|_| StoreFailure::OutOfRange)
+            };
+            let all = total(0)?;
+            let wanted_bytes = if offset == 0 { all } else { total(offset)? };
+            let verified = task.progress().map_or(0, |saved| saved.verified_bytes());
+            let missing_allowance = all.checked_sub(verified).ok_or(StoreFailure::Corrupt)?;
             self.cursor = Some(Cursor {
                 wanted_bytes,
+                missing_allowance,
                 binding,
                 revision: task.revision(),
                 selection,
@@ -125,13 +136,19 @@ impl<S: CheckpointStore, R: DriverResolver<Driver: CheckpointDriver> + ?Sized>
             let _turn = cursor.permit.driver_turn(owner.session.instance)?;
             let piece = u32::try_from(index).map_err(|_| StoreFailure::OutOfRange)?;
             let next = index.checked_add(1).ok_or(StoreFailure::OutOfRange)?;
-            let bytes = super::picker::logical_bytes(&cursor.selection, piece)?;
+            let bytes = cursor
+                .selection
+                .logical_bytes(piece)
+                .map_err(|_| StoreFailure::OutOfRange)?;
             cursor.offset = index;
             let result = driver.restart_piece(self.history, binding, &cursor.selection, piece)?;
             let turn = match result {
                 Recheck::Pending => return Ok(Turn::Waiting(piece)),
                 Recheck::Verified => Turn::Checked(bytes),
-                Recheck::Missing => Turn::Missing(bytes),
+                Recheck::Missing => Turn::Missing {
+                    bytes,
+                    allowance: cursor.missing_allowance,
+                },
             };
             cursor.offset = next;
             return Ok(turn);

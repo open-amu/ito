@@ -1,6 +1,9 @@
 //! A driver retains an in-flight verification across host workers. One
 //! poll settles it, including a failed rehash that must not be retried.
 
+#[path = "picker/retirement.rs"]
+mod retirement;
+
 use super::{Binding, Selection, Session, StoreFailure, Trial};
 use ito_domain::{CreateAttempt, Download};
 use ito_fs::WriteHandle;

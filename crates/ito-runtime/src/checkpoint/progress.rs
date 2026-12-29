@@ -73,13 +73,14 @@ impl<S, R: ?Sized> Checkpoints<'_, S, R> {
 pub(super) enum Turn {
     Waiting(u32),
     Checked(u64),
-    Missing(u64),
+    Missing { bytes: u64, allowance: u64 },
     Complete,
 }
 
 pub(super) struct Measurement {
     start: Duration,
     latest: RecheckProgress,
+    missing_bytes: u64,
     retirement: RetirementCompletion,
 }
 
@@ -87,6 +88,7 @@ impl Measurement {
     pub(super) fn new(binding: Binding, start: Duration) -> Self {
         Self {
             start,
+            missing_bytes: 0,
             retirement: RetirementCompletion::Preserve,
             latest: RecheckProgress {
                 binding,
@@ -140,10 +142,7 @@ impl Measurement {
         self.latest.elapsed = end.saturating_sub(self.start);
         // The cursor can be released on an intent edit or a failed scan.
         // Its contrary evidence must survive until this binding is retired.
-        if matches!(
-            turn,
-            Ok(Turn::Missing(_)) | Err(WorkerError::MetainfoUnconfirmed(_))
-        ) {
+        if matches!(turn, Err(WorkerError::MetainfoUnconfirmed(_))) {
             self.retirement = RetirementCompletion::Discard;
         }
         match turn.and_then(|result| self.apply(result)) {
@@ -171,12 +170,22 @@ impl Measurement {
     fn apply(&mut self, turn: Turn) -> Result<RecheckState, WorkerError> {
         match turn {
             Turn::Waiting(piece_index) => Ok(RecheckState::Waiting { piece_index }),
-            Turn::Checked(bytes) | Turn::Missing(bytes) => {
-                self.latest.checked_bytes = self
+            Turn::Checked(bytes) | Turn::Missing { bytes, .. } => {
+                let checked = self
                     .latest
                     .checked_bytes
                     .checked_add(bytes)
                     .ok_or(StoreFailure::OutOfRange)?;
+                if let Turn::Missing { allowance, .. } = turn {
+                    self.missing_bytes = self
+                        .missing_bytes
+                        .checked_add(bytes)
+                        .ok_or(StoreFailure::OutOfRange)?;
+                    if self.missing_bytes > allowance {
+                        self.retirement = RetirementCompletion::Discard;
+                    }
+                }
+                self.latest.checked_bytes = checked;
                 Ok(RecheckState::Advancing)
             }
             Turn::Complete => Ok(RecheckState::Complete),
