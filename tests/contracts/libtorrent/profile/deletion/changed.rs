@@ -31,7 +31,8 @@ fn finish_changed(change: Change, finish: Finish) {
     let (before, payload) = selected(&profile, &root);
     let folder = payload.parent().expect("task folder");
     let moved = root.path().join("saved");
-    let task_id = before.execution().task;
+    let task_id = before.task;
+    let first = checkpoint(&db, task_id);
     let edge = folder.join("edge");
     let protected = match change {
         Change::Payload => {
@@ -62,50 +63,49 @@ fn finish_changed(change: Change, finish: Finish) {
             close(&mut profile);
             let mut next = ManagedProfile::open(options).expect("reopen");
             let app = client(&next);
-            eventually(|| app.blocker(task_id) == Ok(Some(TaskBlocker::Files)));
-            let held = app.task(task_id).expect("retained");
-            assert_ne!(held.execution(), before.execution());
-            assert_eq!(held.control_version(), before.control_version());
-            assert_eq!(held.desired(), Desired::Run);
-            assert!(!held.is_released());
-            assert_eq!(held.checkpoint_serial(), None);
-            assert_eq!(held.confirmed_selection(), None);
-            assert!(held.latest_selection().is_some());
+            eventually(|| {
+                app.task_view(task_id).expect("status").status.activity
+                    == Activity::Blocked(TaskBlocker::Files)
+            });
+            let held = app.task_view(task_id).expect("retained").record;
+            let (writer, serial) = checkpoint(&db, task_id);
+            assert_ne!(writer, first.0);
+            assert_eq!(held.control_version, before.control_version);
+            assert_eq!(held.desired, Desired::Run);
+            assert!(!held.released);
+            assert_eq!(serial, None);
+            assert!(!matches!(
+                held.selection,
+                Some(SelectionStatus::Confirmed(_))
+            ));
+            assert!(held.latest_selection.is_some());
             match change {
                 Change::Edge | Change::Folder => {
-                    assert_eq!(held.creation(), Creation::Ready);
-                    assert!(held.inherited_selection());
-                    assert_eq!(held.last_attempt(), None);
-                    assert_eq!(held.writers().bindings().count(), 0);
+                    assert_eq!(held.creation, CreationStage::Ready);
+                    assert!(matches!(held.selection, Some(SelectionStatus::Pending(_))));
                 }
                 Change::Payload | Change::Alias => {
-                    assert!(matches!(held.creation(), Creation::Bound(..)));
-                    assert_eq!(held.selection(), None);
-                    assert_eq!(held.writers().bindings().count(), 1);
+                    assert!(matches!(held.creation, CreationStage::Bound));
+                    assert_eq!(held.selection, None);
                 }
             }
             remove(&mut next, &held);
         }
         Finish::PauseThenRemove => {
             let app = client(&profile);
-            app.pause(request(&app), task_id, before.control_version())
+            app.pause(request(&app), task_id, before.control_version)
                 .expect("pause");
             eventually(|| {
-                let reason = app.blocker(task_id).expect("blocker");
+                let view = app.task_view(task_id).expect("blocker");
                 assert!(!matches!(
-                    reason,
-                    Some(TaskBlocker::Backend | TaskBlocker::ExitProof)
+                    view.status.activity,
+                    Activity::Blocked(TaskBlocker::Backend | TaskBlocker::ExitProof)
                 ));
-                reason == Some(TaskBlocker::Files)
-                    && app
-                        .task(task_id)
-                        .expect("observed pause")
-                        .writers()
-                        .all_paused()
+                view.status.activity == Activity::Blocked(TaskBlocker::Files) && view.record.paused
             });
-            let paused = app.task(task_id).expect("paused");
-            assert_eq!(paused.execution(), before.execution());
-            assert_eq!(paused.checkpoint_serial(), before.checkpoint_serial());
+            let paused = app.task_view(task_id).expect("paused").record;
+            assert_eq!(checkpoint(&db, task_id), first);
+            assert_eq!(paused.completion(), before.completion());
             remove(&mut profile, &paused);
         }
     }

@@ -51,7 +51,12 @@ fn interrupt(change: Change) {
     let selection = app
         .select(request, task, row.control_version, &[first, second])
         .expect("select");
-    eventually(|| app.completion(task).expect("running").is_some());
+    eventually(|| {
+        app.task_view(task)
+            .map(|view| view.record.completion())
+            .expect("running")
+            .is_some()
+    });
     let original = app.task(task).expect("bound");
     let binding = original.writers().bindings().next().expect("binding");
     let store = &*app.shared.store;
@@ -91,15 +96,12 @@ fn interrupt(change: Change) {
     driver(&app, task)
         .submit_piece(&original, 1, vec![b'B'; PIECE])
         .expect("second");
-    eventually(|| app.blocker(task) == Ok(Some(TaskBlocker::Files)));
+    eventually(|| {
+        app.task_view(task).map(crate::status::obstacle) == Ok(Some(crate::status::Files))
+    });
     let cursor = app.snapshot(Filter::Task(task)).expect("task").cursor();
     let mut changes = app.subscribe(cursor, NonZeroU16::MIN).expect("watch");
-    assert!(
-        changes
-            .next_batch(Duration::from_millis(500))
-            .expect("no early retirement")
-            .is_none()
-    );
+    assert!(!durable_change(&mut changes, Duration::from_millis(500)));
     assert_eq!(app.task(task).expect("held"), original);
     assert!(claim == manifest());
     assert_eq!(
@@ -151,10 +153,7 @@ fn interrupt(change: Change) {
     }
     .expect("return originals");
     assert!(
-        (0..10).any(|_| changes
-            .next_batch(Duration::from_secs(1))
-            .expect("handoff")
-            .is_some()),
+        durable_change(&mut changes, timeout),
         "no handoff after the original pins returned"
     );
     changes.close();
@@ -169,12 +168,9 @@ fn interrupt(change: Change) {
         app.resume(key(), task, paused.control_version)
             .expect("resume");
     }
-    eventually(|| {
-        app.completion(task)
-            .expect("rechecked")
-            .is_some_and(|progress| !progress.wanted_complete())
-    });
+    eventually(|| running(&app, task));
     let current = app.task(task).expect("new picker");
+    assert_eq!(current.completion(), Some(Completion::Incomplete));
     assert!(current.checkpoint_serial().is_some() && !current.rechecking());
     assert_eq!(
         current.confirmed_selection(),
@@ -192,7 +188,8 @@ fn interrupt(change: Change) {
         .submit_piece(&current, 1, vec![b'B'; PIECE])
         .expect("retry");
     eventually(|| {
-        app.completion(task)
+        app.task_view(task)
+            .map(|view| view.record.completion())
             .expect("verified")
             .is_some_and(|progress| progress.wanted_complete())
     });
@@ -231,9 +228,7 @@ fn reselect(
     assert_eq!(accepted.revision.get(), held.revision().get() + 1);
     assert!(
         (0..10).any(|_| {
-            changes
-                .next_batch(Duration::from_secs(1))
-                .expect("progress");
+            durable_change(&mut changes, Duration::from_secs(1));
             app.task(task).expect("successor").execution() != held.execution()
         }),
         "no handoff for the unsent choice of surviving files"
@@ -248,8 +243,9 @@ fn reselect(
         app.resume(key(), task, accepted.control_version)
             .expect("resume");
     }
-    eventually(|| app.completion(task) == Ok(Some(Completion::WantedOnly)));
+    eventually(|| running(app, task));
     let current = app.task(task).expect("confirmed");
+    assert_eq!(current.completion(), Some(Completion::WantedOnly));
     assert!(current.checkpoint_serial().is_some() && !current.rechecking());
     let binding = current.writers().bindings().next().expect("new writer");
     assert_eq!(driver(app, task).have(binding, 0), Ok(true));

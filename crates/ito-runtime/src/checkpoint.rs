@@ -1,5 +1,5 @@
 //! A durable candidate requires a driver fence, a flush and a live claim.
-//! Completion is a separate, transient observation, never a read grant.
+//! A recorded completion describes that seal and never grants a read.
 
 mod budget;
 mod capture;
@@ -7,6 +7,8 @@ mod exit;
 pub use capture::Periodic;
 mod meter;
 mod observe;
+mod picker;
+pub use picker::{PickerSample, VerifiedBytes};
 mod progress;
 pub use progress::{RecheckProgress, RecheckState};
 mod recheck;

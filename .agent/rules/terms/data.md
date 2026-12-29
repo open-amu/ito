@@ -42,7 +42,8 @@ See [naming.md](../naming.md) for the rules. "Not" lists what must not be confus
 | 等待安装载荷组 | `PayloadInstallation`, `try_install_payloads` | The original selection grant retains its candidate pins while path audits are unavailable. No payload access before installation and readback | Never issues another priority change |
 | 载荷组交接 | `PayloadExchange`, `prepare_exchange` | Finish fallible audits before the first picker change. The original owner can install the checked pins immediately on acceptance | Neither a readback nor permission to transfer |
 | 取消未安装载荷组 | `try_close_uninstalled`, `Refusal` | A refusal or superseding stop retains the unused candidate until verified closure | Uninstalled pins never add a writer lifetime |
-| 选集确认、内容完成度 | `ConfirmedSelection`, `Completion` | Full priority readback for the current choice, and completeness from verified pieces | A complete selection is not a complete or published download |
+| 选集确认、内容完成度 | `ConfirmedSelection`, `Completion` | Full priority readback for the current choice, and the verdict on its pieces and the whole manifest | A complete selection can still omit pieces of the download |
+| 选集进度 | `SelectionProgress`, `progress` | One completion verdict with verified and wanted logical bytes for the same selection and bitmap | Includes each selected piece once, even across file boundaries |
 | 字节范围、分片映射、分片切片 | `ByteRange`, `PieceMap`, `PieceSlice` | Half-open byte range and its cuts into pieces | A mapping proves neither verification nor visibility |
 
 ## Playback
@@ -69,6 +70,10 @@ See [naming.md](../naming.md) for the rules. "Not" lists what must not be confus
 | Chinese | Code | Meaning | Not |
 |---|---|---|---|
 | 检查点、检查点驱动、检查点存储 | `Checkpoint`, `CheckpointDriver`, `CheckpointStore` | Candidate bitmap, owner and counters saved by the original execution | Does not prove that a new execution holds a piece |
+| 选集采样 | `PickerSample` | Completion, filtered piece coverage, read health and cumulative network payload from one observation | Never a read or sharing grant |
+| 已核验字节、目标字节 | `VerifiedBytes`, `verified_bytes`, `wanted_bytes` | Live or last sealed coverage in whole pieces including padding. The separate recheck count includes missing candidates | Independent of network traffic |
+| 已记录的选集进度 | `recorded_progress`, `rebuild_selection_progress`, `Task::progress`, `Checkpoint::progress` | The last seal's selection progress. A refused change can reveal it again. `Task::completion` and `Checkpoint::completion` return the verdict alone | Never evidence of current possession, readability or upload eligibility |
+| 交接时的完成度 | `RetirementCompletion` | Preserve the last applicable result through a verified handoff or discard it after a failed audit or a contradicted recheck | No authority to carry a result across an unsealed retirement |
 | 检查点采集、复检候选 | `capture`, `candidates` | Sample possession on the current binding, and read the named record after a handover | Candidates depend on the choice and on the bitmap meaning |
 | 检查点序号、检查点入口 | `CheckpointSerial`, `Checkpoints` | Ordered commits of one execution, and the runtime entry | Not a task revision |
 | 驱动格式指纹 | `DriverFormat` | The driver's name for the bitmap meaning. Decides what a restart rechecks | Separate from the record version, bridge ABI and driver build |
@@ -81,6 +86,8 @@ See [naming.md](../naming.md) for the rules. "Not" lists what must not be confus
 
 | Chinese | Code | Meaning | Not |
 |---|---|---|---|
+| 分享统计缺口 | `SharingGaps`, `SharingStats::with_gap` | Uncertain intervals for download, upload and time, kept separately | |
+| 待继续分享 | `DeliverySnapshot::sharing_due` | A completed task needs a session because its current policy and last verified totals allow more sharing | Grants neither an upload nor a skipped recheck |
 | 分享目标、分享统计 | `SharingGoal`, `SharingStats` | Stop conditions, and totals and active time attributed to writer sessions | A lower native counter starts a new baseline. Unknown intervals are not counted |
 | 分享条件、分享判断 | `SharingCondition`, `SharingDecision` | One threshold, and the result of evaluating the goal | Advice to stop does not prove the writer stopped |
 | 分享率待核实 | `SharingDecision::HoldForRatio` | No reliable denominator or a gap in history. Hold until an explicit decision | Neither reached nor stopped |

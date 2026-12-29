@@ -62,7 +62,7 @@ pub(super) fn waiting(
     task: &Task,
 ) -> Result<(Group, Checkpoint)> {
     let (source, serial) = waiting_group(db, history, task)?;
-    let snapshot = record::exact(db, history, task.download(), &source, serial)?;
+    let snapshot = record::exact(db, history, task, &source, serial)?;
     Ok((source, snapshot))
 }
 

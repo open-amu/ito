@@ -7,7 +7,7 @@ pub(crate) use signal::Signal;
 mod tests;
 
 use super::{
-    Arc, Duration, Instant, Ordering, ProfileError, SessionWorker, Shared, Task, TaskBlocker,
+    Arc, Duration, Instant, Ordering, Parked, ProfileError, Report, SessionWorker, Shared, Task,
     TaskId, finish, observed,
 };
 use crate::session::SessionExit;
@@ -15,7 +15,7 @@ use ito_domain::ControlVersion;
 use ito_ports::store::StoreFailure;
 use ito_ports::watch::WatchStore;
 use std::{
-    collections::{BTreeMap, BTreeSet},
+    collections::{BTreeMap, HashMap},
     thread::{self, JoinHandle},
 };
 
@@ -28,13 +28,13 @@ struct Slot {
 #[derive(Default)]
 pub(super) struct Slots {
     active: BTreeMap<u64, Slot>,
-    failed: BTreeSet<u64>,
+    failed: HashMap<TaskId, Option<ControlVersion>>,
     retry: BTreeMap<u64, (ControlVersion, Instant)>,
 }
 
 impl Slots {
     pub(super) fn active(&self, task_id: TaskId) -> bool {
-        self.active.contains_key(&task_id.get()) || self.failed.contains(&task_id.get())
+        self.active.contains_key(&task_id.get()) || self.failed.contains_key(&task_id)
     }
 
     pub(super) fn full(&self) -> bool {
@@ -58,19 +58,20 @@ impl Slots {
         false
     }
 
-    pub(super) fn defer(&mut self, shared: &Shared, task: &Task, reason: TaskBlocker) {
+    pub(super) fn defer(&mut self, shared: &Shared, task: &Task, reason: Parked) {
         let task_id = task.execution().task;
         if task.is_released() {
             return self.forget(shared, task_id);
         }
-        shared.reports.set(task, Some(reason), None);
+        shared.parking.set(task, Report::Waiting(reason));
         self.retry
             .insert(task_id.get(), (task.control_version(), Instant::now()));
     }
 
     pub(super) fn forget(&mut self, shared: &Shared, task_id: TaskId) {
         self.retry.remove(&task_id.get());
-        shared.reports.forget(task_id);
+        shared.parking.forget(task_id);
+        shared.demand.forget(task_id);
     }
 
     pub(super) fn spawn(
@@ -101,7 +102,11 @@ impl Slots {
         Ok(())
     }
 
-    pub(super) fn request_capacity(&self, mut waiting: usize, idle: impl Fn(TaskId) -> bool) {
+    pub(super) fn request_capacity(
+        &self,
+        mut waiting: usize,
+        idle: impl Fn(TaskId, ControlVersion) -> bool,
+    ) {
         // Withdraw every unclaimed request before offering a different
         // writer the same place. A claimed one counts until its join.
         for entry in self.active.values() {
@@ -109,7 +114,13 @@ impl Slots {
             waiting = waiting.saturating_sub(usize::from(entry.signal.retiring()));
         }
         for entry in self.active.values() {
-            if waiting > 0 && idle(entry.task_id) && entry.signal.request() {
+            if waiting > 0
+                && entry
+                    .signal
+                    .eligible()
+                    .is_some_and(|intent| idle(entry.task_id, intent))
+                && entry.signal.request()
+            {
                 waiting -= 1;
             }
         }
@@ -132,12 +143,26 @@ impl Slots {
                 && !slot.signal.retiring()
                 && let Some(task) = observed(shared.task(slot.task_id))?
             {
-                shared.reports.set(&task, Some(TaskBlocker::Backend), None);
+                slot.signal.clear();
+                shared
+                    .parking
+                    .set(&task, Report::Waiting(Parked::Unavailable));
             }
         }
         for (key, task) in completed {
             let slot = self.active.remove(&key).ok_or(ProfileError::Thread)?;
             self.finish(slot, shared, Some(task))?;
+        }
+        // A command can commit between the last read and join. These
+        // slots skip admission, so refresh their report here once per intent.
+        for (&task_id, reported) in &mut self.failed {
+            if let Some(version) = reported
+                && let Some(task) = observed(shared.task(task_id))?
+                && *version != task.control_version()
+            {
+                shared.parking.lost_worker(task_id, Some(&task));
+                *version = task.control_version();
+            }
         }
         Ok(())
     }
@@ -167,8 +192,9 @@ impl Slots {
             Ok(Err(error)) if closing || Shared::terminal(&error) => return Err(error),
             Ok(Err(error)) => error,
             Err(_) => {
-                self.failed.insert(task_id.get());
-                shared.reports.lost_worker(task_id);
+                self.failed
+                    .insert(task_id, latest.as_ref().map(Task::control_version));
+                shared.parking.lost_worker(task_id, latest.as_ref());
                 return Ok(());
             }
         };
@@ -178,7 +204,11 @@ impl Slots {
         let Some(task) = latest else {
             return Err(error);
         };
-        let reason = TaskBlocker::after_failure(task.desired(), error);
+        let reason = match error {
+            ProfileError::Storage(StoreFailure::Busy | StoreFailure::StalePlan)
+            | ProfileError::Driver(ito_libtorrent::DriverError::Pending) => Parked::Retry,
+            error => Parked::Failed(error),
+        };
         self.defer(shared, &task, reason);
         Ok(())
     }

@@ -2,8 +2,8 @@
 //! Reselecting the surviving files must recover them without another restart.
 
 use super::*;
+use ito_contracts::managed::active_execution;
 use ito_domain::Completion;
-use ito_profile::TaskBlocker;
 use std::fs;
 
 fn independent_files() -> Vec<u8> {
@@ -41,12 +41,7 @@ fn a_live_choice_after_a_missing_file_rechecks_the_remaining_pieces_before_seali
             &[file(1), file(2), file(3)],
         )
         .expect("all files");
-    eventually(|| {
-        app.task(task)
-            .expect("snapshot")
-            .checkpoint_serial()
-            .is_some()
-    });
+    eventually(|| running(&app.task_view(task).expect("snapshot")));
     let timeout = Duration::from_secs(10);
     assert_eq!(profile.close(timeout), Ok(ShutdownState::Clean));
 
@@ -78,10 +73,14 @@ fn a_live_choice_after_a_missing_file_rechecks_the_remaining_pieces_before_seali
         .expect("delete third");
     let mut profile = ManagedProfile::open(options).expect("reopen");
     let app = client(&profile);
-    eventually(|| app.blocker(task) == Ok(Some(TaskBlocker::Files)));
-    let refused = app.task(task).expect("refused");
-    assert_eq!(refused.selection(), None);
-    assert_eq!(refused.checkpoint_serial(), None);
+    eventually(|| {
+        app.task_view(task).expect("status").status.activity
+            == Activity::Blocked(TaskBlocker::Files)
+    });
+    let refused = app.task_view(task).expect("refused").record;
+    assert_eq!(refused.selection, None);
+    assert_eq!(refused.completion(), None);
+    let execution = active_execution(&path, task);
     let next = app
         .select(
             request(&app),
@@ -91,23 +90,14 @@ fn a_live_choice_after_a_missing_file_rechecks_the_remaining_pieces_before_seali
         )
         .expect("survivors");
     eventually(|| {
-        app.task(task)
-            .expect("snapshot")
-            .checkpoint_serial()
-            .is_some()
-            && app.completion(task).expect("completion").is_some()
+        let view = app.task_view(task).expect("snapshot");
+        view.record.completion() == Some(Completion::WantedOnly)
     });
-    let sealed = app.task(task).expect("sealed");
-    assert_eq!(sealed.execution(), refused.execution());
-    assert_eq!(sealed.control_version(), next.control_version);
-    assert_eq!(
-        sealed
-            .confirmed_selection()
-            .expect("accepted")
-            .selection_version
-            .get(),
-        2
+    let sealed = app.task_view(task).expect("sealed").record;
+    assert_eq!(active_execution(&path, task), execution);
+    assert_eq!(sealed.control_version, next.control_version);
+    assert!(
+        matches!(sealed.selection, Some(SelectionStatus::Confirmed(key)) if key.selection_version.get() == 2)
     );
-    assert_eq!(app.completion(task), Ok(Some(Completion::WantedOnly)));
     assert_eq!(profile.close(timeout), Ok(ShutdownState::Clean));
 }

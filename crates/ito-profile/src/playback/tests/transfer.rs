@@ -3,11 +3,11 @@
 
 use super::*;
 use crate::{
-    Filter, ManagedProfile, Metainfo, PrincipalId, ProfileOptions, ShutdownState, TaskBlocker,
+    Filter, ManagedProfile, Metainfo, PrincipalId, ProfileOptions, ShutdownState,
     fixture::{eventually, profile},
 };
 use ito_ports::files::FileStore;
-use std::{fs, num::NonZeroU16};
+use std::{fs, num::NonZeroU16, time::Instant};
 
 mod interruption;
 mod recheck;
@@ -24,13 +24,24 @@ const METAINFO: &[u8] = b"d4:infod9:file treed1:ad0:d6:lengthi16384e11:pieces ro
     \xb9\x00\x01\x96\xbf\x26\x2d\x1b\xd8\x52\x1f\x8f\x7f\x3e\xdd\x3f\
     eee12:meta versioni2e4:name1:x12:piece lengthi16384ee12:piece layersdee";
 
-fn driver(app: &ProfileClient, task: TaskId) -> Arc<Driver> {
-    let readers = app.shared.playback.0.lock().expect("registrations");
-    readers
-        .get(&task.get())
-        .expect("live session")
-        .driver
-        .clone()
+// Status updates can arrive throughout an outage. Only a durable
+// change can witness a handoff, and each poll may wait less than requested.
+fn durable_change(changes: &mut crate::Subscription<'_>, timeout: Duration) -> bool {
+    let deadline = Instant::now() + timeout;
+    loop {
+        let wait = deadline.saturating_duration_since(Instant::now());
+        if changes
+            .next_batch(wait)
+            .expect("watch handoff")
+            .and_then(|batch| batch.durable)
+            .is_some()
+        {
+            return true;
+        }
+        if wait.is_zero() {
+            return false;
+        }
+    }
 }
 
 #[test]
@@ -55,7 +66,12 @@ fn write_during_outage(close_early: bool) {
     let selected = app
         .select(key, task, row.control_version, &[first, second])
         .expect("both");
-    eventually(|| app.completion(task).expect("running").is_some());
+    eventually(|| {
+        app.task_view(task)
+            .map(|view| view.record.completion())
+            .expect("running")
+            .is_some()
+    });
     let original = app.task(task).expect("running");
     let binding = original.writers().bindings().next().expect("bound");
     let store = &*app.shared.store;
@@ -76,7 +92,9 @@ fn write_during_outage(close_early: bool) {
     driver(&app, task)
         .submit_piece(&original, 1, vec![b'B'; PIECE])
         .expect("second");
-    eventually(|| app.blocker(task) == Ok(Some(TaskBlocker::Files)));
+    eventually(|| {
+        app.task_view(task).map(crate::status::obstacle) == Ok(Some(crate::status::Files))
+    });
     if close_early {
         for _ in 0..2 {
             assert_eq!(
@@ -92,12 +110,7 @@ fn write_during_outage(close_early: bool) {
             Ok(ShutdownState::TimedOut)
         );
     } else {
-        assert!(
-            changes
-                .next_batch(Duration::from_secs(1))
-                .expect("no handover")
-                .is_none()
-        );
+        assert!(!durable_change(&mut changes, Duration::from_secs(1)));
         changes.close();
         assert_eq!(app.task(task).expect("held"), original);
     }
@@ -109,7 +122,11 @@ fn write_during_outage(close_early: bool) {
             current.execution() != original.execution()
                 && !current.rechecking()
                 && current.checkpoint_serial().is_some()
-                && app.completion(task).expect("sample").is_some()
+                && app
+                    .task_view(task)
+                    .map(|view| view.record.completion())
+                    .expect("sample")
+                    .is_some()
         });
         let current = app.task(task).expect("recovered");
         assert_eq!(current.control_version(), original.control_version());
@@ -127,12 +144,12 @@ fn write_during_outage(close_early: bool) {
     let app = host
         .client(PrincipalId::new(1).expect("principal"))
         .expect("client");
-    eventually(|| {
-        app.completion(task)
-            .expect("sample")
-            .is_some_and(|sample| !sample.wanted_complete())
-    });
+    eventually(|| running(&app, task));
     let reopened = app.task(task).expect("rechecked");
+    assert_eq!(
+        reopened.completion(),
+        Some(ito_domain::Completion::Incomplete)
+    );
     assert_eq!(
         reopened.confirmed_selection(),
         original.confirmed_selection()
@@ -161,7 +178,8 @@ fn write_during_outage(close_early: bool) {
         .submit_piece(&reopened, 1, vec![b'B'; PIECE])
         .expect("retry on successor");
     eventually(|| {
-        app.completion(task)
+        app.task_view(task)
+            .map(|view| view.record.completion())
             .expect("sample")
             .is_some_and(|sample| sample.wanted_complete())
     });

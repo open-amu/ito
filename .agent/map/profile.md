@@ -9,6 +9,22 @@ and coordinator. [Startup](../../crates/ito-profile/src/profile/startup.rs) dist
 [Shared state](../../crates/ito-profile/src/shared.rs) lends the same store
 and scheduler to every runtime entry. No runtime entry depends on this crate.
 
+## Read one task
+
+[Task view](../../crates/ito-profile/src/status.rs) joins an [authorized projection](watch.md)
+to the session's [latest observation](../../crates/ito-profile/src/session/observation.rs).
+[Copy the report](../../crates/ito-profile/src/coordinator/parking.rs) before reading the
+projection. A pause can seal and retire the worker during the read. Resolve the copy
+against the authorized task after releasing the report lock.
+[Interpret activity and discovery separately](../../crates/ito-profile/src/status/reason.rs).
+An old execution supplies no rates. Both a query and [subscription delivery](../../crates/ito-profile/src/status/recent.rs)
+drop speeds and peers on a file or space blocker, or three seconds after the original traffic sample.
+A pause on a live writer must have settled every grant.
+[Picker samples](../../crates/ito-runtime/src/checkpoint/picker.rs) carry the observed checkpoint
+serial. Show their verified bytes for the same writer and confirmed selection until a new
+seal, even across an intent change before the worker wakes. Fall back to recorded progress
+during recheck or without a live sample. Rates require the same intent too.
+
 ## Follow one task
 
 1. [Request](../../crates/ito-profile/src/client/request.rs) encodes one window. The
@@ -18,11 +34,17 @@ and scheduler to every runtime entry. No runtime entry depends on this crate.
 2. The [coordinator](../../crates/ito-profile/src/coordinator.rs) reads bounded pages.
    [Admission](../../crates/ito-profile/src/coordinator/admission.rs) sees the task and
    restore barrier together. A busy task read leaves the other tasks on that page eligible.
-   Probe the base of an inherited choice and, after [yielding on a file blocker](scheduler.md),
+   Skip a queued [completed choice](../decisions/recorded-completion.md) before inspecting
+   its files unless a [reader](playback.md) or [sharing goal](../../adapters/ito-sqlite/src/checkpoint/sharing.rs)
+   needs a picker. Settle a proven exit first. Without proof the usual restart checks remain.
+   For a task needing a picker, probe the base of an inherited choice and, after [yielding on a file blocker](scheduler.md),
    its selected payloads before reserving a free session. Dispatch still takes a fresh lease.
    [Slots](../../crates/ito-profile/src/coordinator/slots.rs) own session handles and
-   keep panicked registrations out of circulation. [Reports](../../crates/ito-profile/src/status/reports.rs)
+   keep panicked registrations out of circulation. [Parking records](../../crates/ito-profile/src/coordinator/parking.rs)
    expire with the control version except when a panic strands a session.
+   Recheck the intent of stranded tasks after joining and publish worker loss once per version.
+   The worker publishes [eligibility to yield](../../crates/ito-profile/src/coordinator/slots/signal.rs)
+   for its own execution and intent. Recheck both and [reader demand](playback.md) before retirement.
 3. [Registration](../../crates/ito-profile/src/session/registration.rs) checks the actual
    content and session. If [removal wins before the first read](../../crates/ito-profile/src/coordinator/slots/tests/reading.rs)
    and creation never took effect, return the slot before reserving an
@@ -46,7 +68,9 @@ and scheduler to every runtime entry. No runtime entry depends on this crate.
    [reload or inspect](../../crates/ito-profile/src/session/turn.rs) on the same driver.
    A [pending hash](../../crates/ito-profile/src/session/actions/tests.rs) yields for
    one millisecond. An advancing cursor can start another round immediately.
-   [Blockers](../../crates/ito-profile/src/session/network/reason.rs) distinguish a
+   The [session hold](../../crates/ito-profile/src/session/hold.rs) governs file audits, recheck
+   and suspension after a space failure. No control reads the host's status.
+   [Blockers](../../crates/ito-profile/src/status/reason.rs) distinguish a
    missing writer after uncertain delivery from a missing network confirmation.
    A recheck alone cannot establish that host conditions prevent transfer.
    If [pause or removal](../../crates/ito-profile/src/coordinator/tests/selection.rs)

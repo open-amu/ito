@@ -32,6 +32,7 @@ fn count_whole_boundaries_a_failed_candidate_and_the_short_tail_once_each() {
             let report = observe(&worker);
             assert_eq!(report.binding, binding);
             assert_eq!(report.checked_bytes, checked_bytes);
+            assert_eq!(report.wanted_bytes, 9);
             assert_eq!(report.phase, expected);
             assert_eq!(report.blocked_for(), None);
         }
@@ -48,6 +49,7 @@ fn count_whole_boundaries_a_failed_candidate_and_the_short_tail_once_each() {
         binding,
         elapsed: Duration::from_millis(450),
         checked_bytes: 9,
+        wanted_bytes: 9,
         phase: RecheckState::Complete,
     };
     assert_eq!(observe(&worker), final_sample);
@@ -82,6 +84,7 @@ fn a_continuous_block_has_one_start_until_the_cause_changes_or_the_driver_progre
         let report = observe(&worker);
         assert_eq!(report.elapsed, Duration::from_millis(time + 1 - 10));
         assert_eq!(report.checked_bytes, 0);
+        assert_eq!(report.wanted_bytes, 5);
         assert_eq!(
             report.phase,
             RecheckState::Blocked {
@@ -141,12 +144,15 @@ fn a_foreign_call_cannot_drop_the_active_permit_or_steal_the_measurement() {
     assert_eq!(successor.recheck_progress(), None);
     assert_eq!(successor.recheck(binding), Ok(false));
     assert_eq!(observe(&successor).checked_bytes, 1);
+    assert_eq!(observe(&successor).wanted_bytes, 1);
     assert_eq!(successor.recheck(binding), Ok(true));
     assert_eq!(observe(&successor).checked_bytes, 1);
+    assert_eq!(observe(&successor).wanted_bytes, 1);
     assert_eq!(&*picker.submitted.borrow(), &[2, 6]);
     let mut observer = h.checkpoints(&picker);
     assert_eq!(observer.recheck(binding), Ok(true));
     assert_eq!(observe(&observer).checked_bytes, 0);
+    assert_eq!(observe(&observer).wanted_bytes, 0);
 }
 
 #[test]
@@ -168,6 +174,7 @@ fn readback_and_seal_failures_are_observable_even_without_a_candidate_to_poll() 
         }
     );
     assert_eq!(blocked.checked_bytes, 0);
+    assert_eq!(blocked.wanted_bytes, 0);
     clock.set(250);
     for _ in 0..6 {
         assert_eq!(worker.recheck(binding), Ok(false));
@@ -187,6 +194,7 @@ fn readback_and_seal_failures_are_observable_even_without_a_candidate_to_poll() 
     assert_eq!(worker.recheck(binding), Ok(true));
     let complete = observe(&worker);
     assert_eq!(complete.checked_bytes, 9);
+    assert_eq!(complete.wanted_bytes, 9);
     assert_eq!(complete.phase, RecheckState::Complete);
     assert_eq!(complete.elapsed, Duration::from_millis(25));
     assert_eq!(&*picker.submitted.borrow(), &[1, 2, 6]);

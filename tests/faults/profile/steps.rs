@@ -1,6 +1,11 @@
 //! A manual owner makes no further calls after the chosen commit. The
 //! supervisor can kill it without racing an automatic delivery or seal.
 
+#[path = "steps/completion.rs"]
+mod completion;
+#[path = "steps/inheritance.rs"]
+mod inheritance;
+
 use super::*;
 use ito_contracts::{Client, Host, managed};
 use ito_domain::{ControlEffect, ManifestId};
@@ -43,8 +48,16 @@ fn key(client: Client) -> u64 {
         .get()
 }
 
-fn commit(database: &Path, path: &Path, number: usize) -> ! {
-    let (cut, actions) = STEPS[number];
+#[derive(Clone, Copy, Debug, Eq, PartialEq)]
+enum Step {
+    BeforeDispatch,
+    Intent(Cut),
+    BeforeSeal,
+    AfterSeal,
+    Inherited,
+}
+
+fn commit(database: &Path, path: &Path, step: Step) -> ! {
     let (store, lock) = ProcessLock::create(database, SystemClock).expect("create");
     let host = Host::from_store(store);
     let root = Root::register(path, host.history.profile).expect("root");
@@ -82,13 +95,13 @@ fn commit(database: &Path, path: &Path, number: usize) -> ! {
     assert_eq!(ready.creation(), Creation::Ready);
     assert_eq!(ready.latest_selection(), Some(choice));
     assert_eq!(ready.confirmed_selection(), None);
-    if actions.is_none() {
+    if step == Step::BeforeDispatch {
         owner::hold(selected, ready);
     }
     lock.register(ready.execution().session)
         .expect("register before construction");
     let driver = crate::register(&host, &ready, info.metainfo_bytes().bytes(), 64);
-    let (binding, _) = crate::dispatch(&host, &driver, &root, creator, task_id);
+    let (binding, manifest) = crate::dispatch(&host, &driver, &root, creator, task_id);
     let unsent = |receipt: Receipt, effect: ControlEffect| {
         let facts = host
             .store
@@ -98,7 +111,7 @@ fn commit(database: &Path, path: &Path, number: usize) -> ! {
         assert!(facts.pending.is_none());
         assert_eq!(facts.task.control_version(), receipt.control_version);
         assert_eq!(facts.task.binding_action(binding), Some(effect));
-        if cut != Cut::Selected {
+        if step != Step::Intent(Cut::Selected) {
             assert_eq!(facts.task.revision(), receipt.revision);
         }
         owner::hold(receipt, facts.task)
@@ -106,7 +119,7 @@ fn commit(database: &Path, path: &Path, number: usize) -> ! {
     let pending = snapshot();
     assert_eq!(pending.confirmed_selection(), None);
     assert_eq!(pending.checkpoint_serial(), None);
-    if cut == Cut::Selected {
+    if step == Step::Intent(Cut::Selected) {
         unsent(selected, ControlEffect::Select(choice));
     }
     let controls = host.controls(&driver);
@@ -123,18 +136,35 @@ fn commit(database: &Path, path: &Path, number: usize) -> ! {
     assert_eq!(confirmed.revision().get(), pending.revision().get() + 1);
     assert_eq!(confirmed.confirmed_selection(), Some(choice));
     assert_eq!(confirmed.checkpoint_serial(), None);
-    if cut == Cut::Confirmed {
+    if step == Step::Intent(Cut::Confirmed) {
         owner::hold(selected, confirmed);
+    }
+    if matches!(step, Step::BeforeSeal | Step::AfterSeal | Step::Inherited) {
+        completion::transfer(&host, &driver, binding, &manifest, &confirmed);
+        if step == Step::BeforeSeal {
+            owner::hold(selected, confirmed);
+        }
     }
     let sample = host
         .checkpoints(&driver)
         .periodic(binding)
         .expect("capture");
     assert!(matches!(sample, Periodic::Captured(_)));
+    if step == Step::Inherited {
+        inheritance::dispatch(&host, &root, &lock, creator, driver, selected);
+    }
+    if step == Step::AfterSeal {
+        // The barrier only needs the original task and writer identities.
+        owner::hold(selected, confirmed);
+    }
     assert_eq!(snapshot().checkpoint_serial().expect("first seal").get(), 1);
-    assert!(running(&snapshot()));
+    let sealed = snapshot();
+    assert_eq!(sealed.desired(), Desired::Run);
+    assert_eq!(sealed.confirmed_selection(), sealed.latest_selection());
+    assert!(!sealed.rechecking());
+    assert_eq!(sealed.writers().binding_paused(binding), Some(false));
     let actor = fresh(&host, chooser);
-    if cut == Cut::Remove {
+    if step == Step::Intent(Cut::Remove) {
         let removed = host
             .service
             .submit(actor.remove(key(actor), task_id, selected.control_version))
@@ -145,10 +175,10 @@ fn commit(database: &Path, path: &Path, number: usize) -> ! {
         .service
         .submit(actor.pause(key(actor), task_id, selected.control_version))
         .expect("pause");
-    if cut == Cut::Pause {
+    if step == Step::Intent(Cut::Pause) {
         unsent(paused, ControlEffect::Pause);
     }
-    assert_eq!(cut, Cut::Resume);
+    assert_eq!(step, Step::Intent(Cut::Resume));
     let progress = crate::wait(|| {
         let progress = controls.drive(binding).expect("pause writer");
         (progress != Progress::Uncertain).then_some(progress)
@@ -168,8 +198,10 @@ fn commit(database: &Path, path: &Path, number: usize) -> ! {
 fn a_kill_before_the_next_driver_call_preserves_the_exact_committed_intent() {
     if let Some(database) = env::var_os(DATABASE) {
         let root = env::var_os(ROOT).expect("root");
-        let number = env::var(CASE).expect("cut").parse().expect("index");
-        commit(Path::new(&database), Path::new(&root), number);
+        let number: usize = env::var(CASE).expect("cut").parse().expect("index");
+        let (cut, actions) = STEPS[number];
+        let step = actions.map_or(Step::BeforeDispatch, |_| Step::Intent(cut));
+        commit(Path::new(&database), Path::new(&root), step);
     }
     for (number, (cut, actions)) in STEPS.into_iter().enumerate() {
         if actions.is_some() && !crash::temp_exit_proof() {

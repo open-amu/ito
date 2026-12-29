@@ -1,6 +1,9 @@
 //! A driver retains an in-flight verification across host workers. One
 //! poll settles it, including a failed rehash that must not be retried.
 
+#[path = "picker/retirement.rs"]
+mod retirement;
+
 use super::{Binding, Selection, Session, StoreFailure, Trial};
 use ito_domain::{CreateAttempt, Download};
 use ito_fs::WriteHandle;
@@ -23,6 +26,7 @@ pub(super) struct Picker<'a> {
     available: [bool; 7],
     verified: Cell<[bool; 7]>,
     pending: Cell<Option<u32>>,
+    pub(super) observation: Cell<Option<(u64, u64)>>,
     deferred: Cell<Option<Result<Recheck, StoreFailure>>>,
     next: Cell<u32>,
     pub(super) submitted: RefCell<Vec<u32>>,
@@ -51,6 +55,7 @@ impl<'a> Picker<'a> {
             available: [true, true, false, true, true, true, true],
             verified: Cell::default(),
             pending: Cell::default(),
+            observation: Cell::default(),
             deferred: Cell::default(),
             next: Cell::default(),
             submitted: RefCell::default(),
@@ -109,7 +114,11 @@ impl CheckpointDriver for Picker<'_> {
         flush: bool,
     ) -> Result<Capture, StoreFailure> {
         self.check(history, binding, selection);
-        assert!(flush);
+        let (downloaded_bytes, uploaded_bytes) = if flush {
+            (if binding == self.trial.binding { 5 } else { 0 }, 0)
+        } else {
+            self.observation.take().expect("expected a fenced capture")
+        };
         assert_eq!(self.pending.get(), None);
         Ok(Capture {
             format: self
@@ -117,8 +126,8 @@ impl CheckpointDriver for Picker<'_> {
                 .take()
                 .unwrap_or_else(|| self.format.clone()),
             verified: self.verified.get().to_vec(),
-            downloaded_bytes: if binding == self.trial.binding { 5 } else { 0 },
-            uploaded_bytes: 0,
+            downloaded_bytes,
+            uploaded_bytes,
             active_ms: 0,
             needs_recheck: false,
         })

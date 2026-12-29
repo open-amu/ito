@@ -1,4 +1,4 @@
-//! Snapshot reads, replay and samples must agree on range boundaries even
+//! Snapshot reads, replay and statuses must agree on range boundaries even
 //! when tasks become visible out of allocation order.
 
 use ito_domain::TaskId;

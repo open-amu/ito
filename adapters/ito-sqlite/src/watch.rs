@@ -4,16 +4,17 @@ mod event;
 mod read;
 mod retention;
 mod signal;
+mod status;
 
 use std::{num::NonZeroU16, time::Duration};
 
-use ito_domain::TaskId;
+use ito_domain::{Task, TaskId};
 use ito_ports::{
     acceptance::Scope,
     store::{History, StoreFailure},
     watch::{
-        Capacity, Filter, PAGE_ROWS, Pruned, Retention, SNAPSHOT_ROWS, Scan, SnapshotRows,
-        TaskRange, WatchStore,
+        Capacity, Filter, PAGE_ROWS, Projection, Pruned, Retention, SNAPSHOT_ROWS, Scan,
+        SnapshotRows, StatusKey, TaskRange, WatchStore,
     },
 };
 use rusqlite::Connection;
@@ -50,6 +51,18 @@ fn time(now: u64) -> crate::Result<u64> {
 impl WatchStore for SqliteStore {
     fn watch_capacity(&self) -> &Capacity {
         self.watch.capacity()
+    }
+
+    fn current(
+        &self,
+        scope: Scope,
+        task: TaskId,
+    ) -> Result<Option<(Task, Projection)>, StoreFailure> {
+        self.read(|db| {
+            authority::check(db, scope)?;
+            read::current(db, scope, task)
+        })
+        .map_err(Into::into)
     }
 
     fn snapshot(&self, scope: Scope, filter: Filter) -> Result<SnapshotRows, StoreFailure> {
@@ -101,10 +114,17 @@ impl WatchStore for SqliteStore {
         .map_err(Into::into)
     }
 
-    fn sample_visible(&self, scope: Scope, task: TaskId) -> Result<bool, StoreFailure> {
+    fn visible_statuses(
+        &self,
+        scope: Scope,
+        filter: Filter,
+        scanned: u64,
+        keys: &[StatusKey],
+    ) -> Result<Vec<StatusKey>, StoreFailure> {
         self.read(|db| {
             authority::check(db, scope)?;
-            authority::owns(db, scope, task)
+            read::validate(db, scanned)?;
+            status::visible_statuses(db, scope, filter, keys)
         })
         .map_err(Into::into)
     }

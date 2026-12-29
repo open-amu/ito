@@ -96,3 +96,44 @@ pub(crate) fn unscheduled() -> (tempfile::TempDir, ProfileClient, Receipt) {
         .expect("create");
     (temp, client, row)
 }
+
+pub(crate) fn confirmed(bytes: u64) -> (crate::Task, crate::Task, ito_domain::Binding) {
+    use ito_domain::{
+        Attempt, Binding, BindingId, CreateAttempt, FileManifest, LayoutEntry, ManifestId,
+        Selection,
+    };
+    let (_temp, client, row) = unscheduled();
+    let task = client.task(row.task).expect("ready");
+    let attempt = CreateAttempt {
+        execution: task.execution(),
+        number: Attempt::new(1).expect("first"),
+    };
+    let writer = Binding {
+        id: BindingId::new(1).expect("binding"),
+        attempt,
+    };
+    let bound = task
+        .dispatch(attempt)
+        .expect("dispatch")
+        .bind(writer)
+        .expect("binding")
+        .0;
+    let file_id = FileId::new(1).expect("file");
+    let id = ManifestId::new(1).expect("manifest");
+    let layout =
+        FileManifest::new(id, 1, &[LayoutEntry::Payload { file_id, bytes }]).expect("layout");
+    let choice = Selection::new(&layout, id, &[file_id]).expect("selected");
+    let selected = bound
+        .select(row.task, bound.control_version(), &choice)
+        .expect("choice");
+    let proof = choice
+        .confirm(&layout, choice.selection_version(), &[true])
+        .expect("selection");
+    let running = selected
+        .confirm_selection(writer, &proof)
+        .expect("writer")
+        .expect("confirmed");
+    client.shared.stop();
+    client.shared.announcers.join().expect("join");
+    (selected, running, writer)
+}

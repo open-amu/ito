@@ -72,16 +72,15 @@
 
 ## 输出磁盘写满
 
-下载写入或刷盘时，空间或配额耗尽会让任务显示 `DiskFull`，建议操作是 `FreeSpace`。Ito 会停止接收数据，保留文件占用。即使只写入了部分数据，也不能直接重发这次写入。
+下载写入或刷盘时，空间或配额耗尽会让任务显示 `Activity::Blocked(TaskBlocker::DiskFull)`，建议操作是 `FreeSpace`。Ito 会停止接收数据，保留文件占用。即使只写入了部分数据，也不能直接重发这次写入。
 
 腾出空间后，若任务仍要求运行，请提交暂停。若已提交暂停，等原写者完成刷盘或退役即可。暂停期间即使刷盘已成功，`DiskFull` 也可能保留到下一条命令。
 
-用 `client.task(id)` 读取最新任务。先核对 `task.control_version()` 与暂停回执一致、`task.desired() == Desired::Paused`，再判断暂停是否生效。
+用 `client.task_view(id)?` 读取任务视图 `view`。先核对 `view.record.control_version` 与暂停回执一致，且 `view.record.desired == Desired::Paused`，再看 `view.status.activity`。`Activity::Idle` 表示暂停已生效，`Activity::Stopping` 表示还在处理。
 
-- 仍有写者时，等 `task.writers().all_paused()` 返回真。
-- 原写者退役后，若 `task.writers().is_empty()` 和 `task.can_select_before_dispatch()` 同时为真，新的执行尚未派发，暂停已经生效。此时 `all_paused()` 会一直返回假。仅凭写者为空无法排除创建结果未知的情况。
+不能单凭 `view.record.paused` 判断暂停是否生效。它为真时，写者可能还在处理先前的继续命令。写者退役后，即使任务仍处于暂停状态，这个字段也会变回假。
 
-仍有写者处理改选时，等它确认后再继续。若新的执行尚未派发，按[排队时选择](file-selection.md#排队时选择)处理，继续后由接手的写者确认选集。失效的写者退役前必须重新同步并关闭原句柄。接手的写者会完整复检，保留验证通过的分片，只下载缺失的部分。
+仍有写者处理改选时，等它确认后再继续。若 `view.record.creation == CreationStage::Ready`，新的执行尚未派发，按[排队时选择](file-selection.md#排队时选择)处理，继续后由接手的写者确认选集。失效的写者退役前必须重新同步并关闭原句柄。接手的写者会完整复检，保留验证通过的分片，只下载缺失的部分。
 
 普通下载写满时也可以直接调用 `profile.close`。若尚未腾出空间，关闭可能返回 `TimedOut`，此时请保留原对象，释放空间后再次调用。若在改选复检中写满，且改选一直待确认，请先看[改选后已有的数据](file-selection.md#改选后已有的数据)，再决定是否关闭。若创建结果未知且没有可核对的写者，`ExitProof` 表示还缺少[退出证明](crash-recovery.md#旧写者和宿主一起消失时)。
 
@@ -100,7 +99,7 @@
 
 超时不能证明写者已经停下，所以不会因为等得够久就放开文件。创建没有答复时，受管配置会核对旧会话是否已有退出证明。没有证据确认它已经结束，就不能算正常关闭。
 
-正常关闭过的任务，下次打开仍要重新核对分片，因为文件可能在关闭期间被改动。复检途中如何关闭见[崩溃恢复](crash-recovery.md)。
+正常关闭后，写者下次接手时仍要重新核对分片，因为文件可能在关闭期间被改动。受管任务的 `Activity::Checking` 显示复检进度。已完成任务何时启动会话见[观察和播放](../guides/embedding.md#观察和播放)，复检途中如何关闭见[崩溃恢复](crash-recovery.md#正常关闭)。
 
 ## 想继续了解
 

@@ -19,7 +19,12 @@ fn a_root_outage_mid_recheck_after_reopen_preserves_both_verified_pieces() {
     let choice = app
         .select(key(), task, row.control_version, &files)
         .expect("both");
-    eventually(|| app.completion(task).expect("ready").is_some());
+    eventually(|| {
+        app.task_view(task)
+            .map(|view| view.record.completion())
+            .expect("ready")
+            .is_some()
+    });
     let original = app.task(task).expect("active");
     let first = original.writers().bindings().next().expect("bound");
     let group = app
@@ -67,6 +72,7 @@ fn a_root_outage_mid_recheck_after_reopen_preserves_both_verified_pieces() {
     let resumed = app
         .resume(request, task, paused.control_version)
         .expect("resume");
+    request_reader(&app, task, files[0]);
     scheduled.recv_timeout(timeout).expect("gate");
     let before = app.task(task).expect("reopened");
     let binding = before.writers().bindings().next().expect("binding");
@@ -93,14 +99,23 @@ fn a_root_outage_mid_recheck_after_reopen_preserves_both_verified_pieces() {
     }
     let pending = app.task(task).expect("checking");
     assert!(pending.rechecking());
+    request_reader(&app, task, files[0]);
     fs::rename(&root, &away).expect("move root");
     proceed.send(()).expect("continue");
-    eventually(|| app.blocker(task) == Ok(Some(TaskBlocker::Files)));
+    eventually(|| {
+        app.task_view(task).map(crate::status::obstacle) == Ok(Some(crate::status::Files))
+    });
     assert_eq!(app.task(task), Ok(pending.clone()));
-    assert_eq!(app.completion(task), Ok(None));
+    assert_eq!(
+        app.task_view(task).map(|view| view.record.completion()),
+        Ok(Some(Completion::AllVerified))
+    );
     assert!(!root.exists());
     fs::rename(&away, &root).expect("return original");
-    eventually(|| app.completion(task).expect("sample").is_some());
+    eventually(|| {
+        running(&app, task)
+            && app.task_view(task).map(crate::status::obstacle) != Ok(Some(crate::status::Files))
+    });
     let confirmed = app.task(task).expect("verified");
     assert_eq!(confirmed.execution(), pending.execution());
     assert_eq!(confirmed.control_version(), resumed.control_version);
@@ -109,10 +124,15 @@ fn a_root_outage_mid_recheck_after_reopen_preserves_both_verified_pieces() {
     assert!(!confirmed.rechecking());
     assert!(confirmed.checkpoint_serial().is_some());
     assert_ne!(
-        app.blocker(task).expect("unblocked"),
-        Some(TaskBlocker::Files)
+        app.task_view(task)
+            .map(crate::status::obstacle)
+            .expect("unblocked"),
+        Some(crate::status::Files)
     );
-    assert_eq!(app.completion(task), Ok(Some(Completion::AllVerified)));
+    assert_eq!(
+        app.task_view(task).map(|view| view.record.completion()),
+        Ok(Some(Completion::AllVerified))
+    );
     assert_eq!(
         driver(&app, task)
             .pump(binding)

@@ -17,7 +17,8 @@
 ### 有详细计划的
 
 - [x] [Windows 移植](windows-port.md)，支持 Windows 11 x64 的本地 NTFS。
-- [x] [受管配置](managed-profile.md)已能自行推动任务。接入 Kotlin SDK 前还要处理[断开后续传和任务状态](managed-profile.md#步骤)。
+- [x] [受管配置](managed-profile.md)已能自行推动任务，公开种子断开后可以重新连接已知对端。
+- [x] [任务状态](task-status.md)保留上次存盘的选集进度，也能显示实时进度、速度和等待原因。
 - [ ] [各平台待验收项目](mobile-and-desktop-checks.md)
 - [ ] [磁盘支持](volume-support.md)：exFAT、FAT32 和网络共享
 - [ ] [导出和删除文件](export-and-delete.md)

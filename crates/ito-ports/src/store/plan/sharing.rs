@@ -7,7 +7,7 @@ use crate::{
     sharing::{SharingAction, SharingDirective},
     store::History,
 };
-use ito_domain::{Desired, DomainError, SharingPolicy, Task};
+use ito_domain::{Desired, DomainError, SelectionProgress, SharingPolicy, Task};
 
 impl CommitPlan {
     /// Store a host policy without granting any external action. Changes
@@ -20,7 +20,12 @@ impl CommitPlan {
         if task.rechecking() {
             return Err(DomainError::NotReady);
         }
-        Self::sharing(task, snapshot, SharingDirective::Configure(policy))
+        Self::sharing(
+            task,
+            snapshot.progress()?,
+            snapshot,
+            SharingDirective::Configure(policy),
+        )
     }
 
     /// Evaluate a verified sample and propose the corresponding absolute
@@ -31,12 +36,18 @@ impl CommitPlan {
         snapshot: Checkpoint,
         policy: SharingPolicy,
     ) -> Result<Self, DomainError> {
-        let action = SharingAction::propose(history, task, &snapshot, &policy)?;
-        Self::sharing(task, snapshot, SharingDirective::Authorize(policy, action))
+        let (action, progress) = SharingAction::propose(history, task, &snapshot, &policy)?;
+        Self::sharing(
+            task,
+            progress,
+            snapshot,
+            SharingDirective::Authorize(policy, action),
+        )
     }
 
     fn sharing(
         task: &Task,
+        progress: SelectionProgress,
         snapshot: Checkpoint,
         directive: SharingDirective,
     ) -> Result<Self, DomainError> {
@@ -51,6 +62,7 @@ impl CommitPlan {
             snapshot.binding(),
             snapshot.selection().key(),
             snapshot.serial(),
+            progress,
         )?;
         Ok(Self::update(
             task,

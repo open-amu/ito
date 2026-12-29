@@ -17,7 +17,9 @@
 #![forbid(unsafe_code)]
 
 mod checkpoint;
-pub use checkpoint::{Checkpoints, Periodic, RecheckProgress, RecheckState, Retirements};
+pub use checkpoint::{
+    Checkpoints, Periodic, PickerSample, RecheckProgress, RecheckState, Retirements, VerifiedBytes,
+};
 mod clock;
 mod control;
 mod delivery;

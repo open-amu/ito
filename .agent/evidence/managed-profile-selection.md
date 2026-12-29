@@ -32,7 +32,7 @@ T10. With eight occupied slots, [a ninth task](../../crates/ito-profile/src/coor
 could cause the parked first writer to lose its inherited choice while
 a single payload was missing. At `a191af0` both the missing payload and
 missing directory cases retained that choice until return and an
-available slot. A [busy read](../../crates/ito-profile/src/status/reports/tests.rs)
+available slot. A [busy read](../../crates/ito-profile/src/coordinator/parking/tests.rs)
 kept Files for the same intent. A [fresh profile](../../tests/contracts/libtorrent/profile/survivors.rs)
 could still reject a permanently lost selection.
 

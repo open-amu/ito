@@ -16,8 +16,8 @@ use ito_ports::{
     store::StoreFailure,
 };
 use ito_profile::{
-    KeySlot, KeyStore, KeyVersion, ProfileError, ProfileId, Receipt, Resolver, SecretKey,
-    TaskAction, TaskBlocker,
+    Discovery, DiscoveryIssue, KeySlot, KeyStore, KeyVersion, ProfileError, ProfileId, Receipt,
+    Resolver, SecretKey, TaskAction,
 };
 use std::{
     collections::{HashMap, hash_map::Entry},
@@ -125,11 +125,9 @@ fn a_locked_tracker_reports_unlock_until_the_same_keys_are_available_again() {
     let confirm = |profile: &mut ManagedProfile, app: &ProfileClient| {
         for task_id in [tracked, plain] {
             eventually(|| {
-                app.task(task_id)
-                    .expect("task")
-                    .checkpoint_serial()
-                    .is_some()
-                    && app.blocker(task_id) == Ok(Some(TaskBlocker::NetworkConfirmation))
+                let view = app.task_view(task_id).expect("task");
+                running(&view)
+                    && view.status.activity == Activity::Blocked(TaskBlocker::NetworkConfirmation)
             });
         }
         profile
@@ -140,20 +138,45 @@ fn a_locked_tracker_reports_unlock_until_the_same_keys_are_available_again() {
     confirm(&mut profile, &app);
     // A subsequent turn has already had a chance to report the first failure.
     eventually(|| keys.refused.load(Ordering::Acquire) >= 2);
-    assert_eq!(app.blocker(tracked), Ok(Some(TaskBlocker::Keys)));
+    assert_eq!(
+        app.task_view(tracked)
+            .expect("vault locked")
+            .status
+            .discovery,
+        Discovery::Failed(DiscoveryIssue::Keys)
+    );
+    assert_eq!(DiscoveryIssue::Keys.action(), TaskAction::UnlockKeys);
     assert_eq!(TaskBlocker::Keys.action(), TaskAction::UnlockKeys);
-    eventually(|| app.blocker(plain) == Ok(None));
+    eventually(|| {
+        app.task_view(plain).expect("plain route").status.activity == Activity::Transferring
+    });
     assert!(!keys.queried.load(Ordering::Acquire));
-    let control_version = app.task(tracked).expect("blocked").control_version();
+    let control_version = app
+        .task_view(tracked)
+        .expect("blocked")
+        .record
+        .control_version;
     keys.locked.store(false, Ordering::Release);
     eventually(|| keys.queried.load(Ordering::Acquire));
     // The local resolver always refuses the endpoint. Unlocking the key
     // alone cannot turn that failed announcement into a successful one.
-    eventually(|| app.blocker(tracked) == Ok(Some(TaskBlocker::Tracker)));
-    assert_eq!(TaskBlocker::Tracker.action(), TaskAction::Wait);
-    assert_eq!(app.blocker(plain), Ok(None));
+    eventually(|| {
+        app.task_view(tracked)
+            .expect("site rejected")
+            .status
+            .discovery
+            == Discovery::Failed(DiscoveryIssue::Site)
+    });
+    assert_eq!(DiscoveryIssue::Site.action(), TaskAction::Wait);
     assert_eq!(
-        app.task(tracked).expect("resumed").control_version(),
+        app.task_view(plain).expect("plain route").status.activity,
+        Activity::Transferring
+    );
+    assert_eq!(
+        app.task_view(tracked)
+            .expect("resumed")
+            .record
+            .control_version,
         control_version
     );
     assert_eq!(
@@ -164,8 +187,16 @@ fn a_locked_tracker_reports_unlock_until_the_same_keys_are_available_again() {
     let mut reopened = ManagedProfile::open(options).expect("no provider");
     let app = client(&reopened);
     confirm(&mut reopened, &app);
-    eventually(|| app.blocker(tracked) == Ok(Some(TaskBlocker::Keys)));
-    eventually(|| app.blocker(plain) == Ok(None));
+    eventually(|| {
+        app.task_view(tracked)
+            .expect("provider missing")
+            .status
+            .discovery
+            == Discovery::Failed(DiscoveryIssue::Keys)
+    });
+    eventually(|| {
+        app.task_view(plain).expect("plain route").status.activity == Activity::Transferring
+    });
     assert_eq!(
         reopened.close(Duration::from_secs(20)),
         Ok(ShutdownState::Clean)
@@ -181,13 +212,10 @@ fn changing_conditions_withdraw_and_restore_both_routes_without_editing_either_t
     let app = client(&profile);
     let tasks = [create(&app, false), create(&app, false)];
     let snapshots = tasks.map(|task_id| {
-        eventually(|| {
-            app.task(task_id)
-                .expect("initial task")
-                .checkpoint_serial()
-                .is_some()
-        });
-        app.task(task_id).expect("bound")
+        eventually(|| running(&app.task_view(task_id).expect("initial task")));
+        let execution =
+            ito_contracts::managed::active_execution(&db.path().join("profile.db"), task_id);
+        (app.task_view(task_id).expect("bound").record, execution)
     });
     let settings = NetworkSettings::new(
         [OutboundTcp, HttpTracker].into(),
@@ -203,14 +231,21 @@ fn changing_conditions_withdraw_and_restore_both_routes_without_editing_either_t
             .configure_network(settings, conditions)
             .expect("change route");
         assert_eq!(applied.policy().conditions(), conditions);
-        for original in &snapshots {
-            let task_id = original.execution().task;
-            let expected = switching.then_some(TaskBlocker::NetworkConditions);
-            eventually(|| app.blocker(task_id) == Ok(expected));
-            let observed = app.task(task_id).expect("same task");
-            assert_eq!(observed.execution(), original.execution());
-            assert_eq!(observed.control_version(), original.control_version());
-            assert_eq!(observed.desired(), Desired::Run);
+        for (original, execution) in &snapshots {
+            let task_id = original.task;
+            let expected = if switching {
+                Activity::Blocked(TaskBlocker::NetworkConditions)
+            } else {
+                Activity::Transferring
+            };
+            eventually(|| app.task_view(task_id).expect("route").status.activity == expected);
+            let observed = app.task_view(task_id).expect("same task").record;
+            assert_eq!(
+                ito_contracts::managed::active_execution(&db.path().join("profile.db"), task_id),
+                *execution
+            );
+            assert_eq!(observed.control_version, original.control_version);
+            assert_eq!(observed.desired, Desired::Run);
         }
     }
     assert_eq!(

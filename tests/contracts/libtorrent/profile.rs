@@ -17,9 +17,10 @@ mod restore;
 #[path = "profile/survivors.rs"]
 mod survivors;
 use super::{ManagedDir, file, pieces};
-use ito_domain::{Creation, Desired, Task};
-use ito_ports::acceptance::PrincipalId;
-use ito_profile::{ManagedProfile, Metainfo, ProfileClient, ProfileOptions, ShutdownState};
+use ito_profile::{
+    Activity, CreationStage, Desired, ManagedProfile, Metainfo, PrincipalId, ProfileClient,
+    ProfileOptions, Projection, SelectionStatus, ShutdownState, TaskBlocker, TaskView,
+};
 use std::time::{Duration, Instant};
 
 fn eventually(mut check: impl FnMut() -> bool) {
@@ -28,6 +29,24 @@ fn eventually(mut check: impl FnMut() -> bool) {
         assert!(Instant::now() < deadline, "profile did not converge");
         std::thread::yield_now();
     }
+}
+
+// A previous completion can survive retirement. A reader still needs
+// this writer to confirm its selection and finish its own check.
+fn running(view: &TaskView) -> bool {
+    let record = &view.record;
+    record.creation == CreationStage::Bound
+        && record.desired == Desired::Run
+        && !record.paused
+        && matches!(record.selection, Some(SelectionStatus::Confirmed(key)) if Some(key) == record.latest_selection)
+        && record.completion().is_some()
+        && matches!(
+            view.status.activity,
+            Activity::Transferring
+                | Activity::Sharing
+                | Activity::Blocked(TaskBlocker::NetworkConfirmation)
+                | Activity::Idle
+        )
 }
 
 fn client(profile: &ManagedProfile) -> ProfileClient {
@@ -50,15 +69,13 @@ fn the_profile_drives_a_queued_choice_pause_resume_and_removal_without_host_turn
     let (info, sources) = Metainfo::extract(&pieces::metadata()).expect("torrent");
     let create = request(&client);
     let first = client.create(create, &info, &sources).expect("commit");
-    let task = || client.task(first.task).expect("snapshot");
+    let task = || client.task_view(first.task).expect("snapshot");
     let choose = request(&client);
     let accepted = client
         .select(choose, first.task, first.control_version, &[file(2)])
         .expect("queued");
-    eventually(|| task().checkpoint_serial().is_some());
-    let running: Task = task();
-    assert!(matches!(running.creation(), Creation::Bound(..)));
-    assert!(running.confirmed_selection().is_some());
+    eventually(|| running(&task()));
+    assert_eq!(task().record.creation, CreationStage::Bound);
     assert_eq!(
         client.create(create, &info, &sources).expect("replay"),
         first
@@ -77,20 +94,21 @@ fn the_profile_drives_a_queued_choice_pause_resume_and_removal_without_host_turn
     let paused = client
         .pause(request(&client), first.task, accepted.control_version)
         .expect("pause");
-    let binding = running.writers().bindings().next().expect("writer");
-    eventually(|| task().writers().binding_paused(binding) == Some(true));
-    assert_eq!(task().desired(), Desired::Paused);
+    eventually(|| {
+        let view = task();
+        view.record.desired == Desired::Paused && view.status.activity == Activity::Idle
+    });
     let resumed = client
         .resume(request(&client), first.task, paused.control_version)
         .expect("resume");
-    eventually(|| task().writers().binding_paused(binding) == Some(false));
+    eventually(|| running(&task()));
     client
         .remove(request(&client), first.task, resumed.control_version)
         .expect("remove");
-    eventually(|| task().is_released());
+    eventually(|| task().record.released);
     assert_eq!(
         profile.close(Duration::from_secs(10)).expect("close"),
         ShutdownState::Clean
     );
-    assert!(client.task(first.task).is_err());
+    assert!(client.task_view(first.task).is_err());
 }

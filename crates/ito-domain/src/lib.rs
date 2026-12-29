@@ -52,14 +52,16 @@ pub use network::{
     SourcePrivacy,
 };
 pub use range::{ByteRange, PieceMap, PieceSlice};
-pub use selection::{Completion, ConfirmedSelection, Selection, SelectionKey, SelectionVersion};
+pub use selection::{
+    Completion, ConfirmedSelection, Selection, SelectionKey, SelectionProgress, SelectionVersion,
+};
 pub use sharing::{
     SharingCondition, SharingDecision, SharingGaps, SharingGoal, SharingInterval, SharingPolicy,
     SharingRule, SharingSample, SharingStats,
 };
 pub use task::{
     BindingAction, ControlEffect, CreateOutcome, CreateRejection, Creation, Desired, Download,
-    NonExecution, NonExecutionProof, QuarantineAction, Removal, SelectionHistory, SelectionStatus,
-    Task, Writers,
+    NonExecution, NonExecutionProof, QuarantineAction, Removal, RetirementCompletion,
+    SelectionHistory, SelectionStatus, Task, Writers,
 };
 pub use version::{ControlVersion, Revision};

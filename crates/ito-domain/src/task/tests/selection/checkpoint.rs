@@ -1,15 +1,26 @@
 //! Only a verified writer can hand off. No earlier grant, pause,
 //! priority observation or verified byte is valid in a fresh session.
 
+mod completion;
+mod coverage;
 mod exit;
 mod running;
 
 use super::{binding, bound, choice};
 use crate::{
-    Binding, CheckpointSerial, ControlEffect, ControlVersion, CreateAttempt, Desired, DomainError,
-    ExecutionId, Generation, InstanceEpoch, NonExecution, NonExecutionProof, SelectionHistory,
-    Task, TaskId,
+    Binding, CheckpointSerial, Completion, ControlEffect, ControlVersion, CreateAttempt, Desired,
+    DomainError, ExecutionId, Generation, InstanceEpoch, NonExecution, NonExecutionProof,
+    RetirementCompletion, SelectionHistory, Task, TaskId,
 };
+
+fn progress(completion: Completion) -> crate::SelectionProgress {
+    let (bytes, wanted) = match completion {
+        Completion::AllVerified => (1, 1),
+        Completion::WantedOnly => (4, 4),
+        Completion::Incomplete => (0, 4),
+    };
+    crate::SelectionProgress::new(completion, bytes, wanted).expect("consistent seal")
+}
 
 fn serial(value: u64) -> CheckpointSerial {
     CheckpointSerial::new(value).expect("serial")
@@ -37,7 +48,12 @@ fn paused() -> Task {
         .pause(task_id, active.control_version())
         .expect("pause");
     assert_eq!(
-        paused.checkpoint(writer, choice().key(), serial(1)),
+        paused.checkpoint(
+            writer,
+            choice().key(),
+            serial(1),
+            progress(Completion::AllVerified)
+        ),
         Err(DomainError::NotReady)
     );
     paused.observed_pause(writer, true).expect("quiescent")
@@ -54,14 +70,24 @@ fn replacement(task: &Task) -> CreateAttempt {
 fn saved() -> Task {
     let paused = paused();
     paused
-        .checkpoint(binding(&paused), choice().key(), serial(1))
+        .checkpoint(
+            binding(&paused),
+            choice().key(),
+            serial(1),
+            progress(Completion::AllVerified),
+        )
         .expect("seal")
 }
 
 fn restarted() -> Task {
     let task = saved();
-    task.restart(binding(&task), choice().key(), replacement(&task))
-        .expect("grant")
+    task.restart(
+        binding(&task),
+        choice().key(),
+        replacement(&task),
+        serial(1),
+    )
+    .expect("grant")
 }
 
 #[test]
@@ -71,11 +97,18 @@ fn a_serial_is_contiguous_and_a_handoff_requires_exactly_the_next_generation_and
     let key = choice().key();
     for value in [1, 3] {
         assert_eq!(
-            task.checkpoint(writer, key, serial(value)),
+            task.checkpoint(
+                writer,
+                key,
+                serial(value),
+                progress(Completion::AllVerified)
+            ),
             Err(DomainError::StaleSample)
         );
     }
-    let second = task.checkpoint(writer, key, serial(2)).expect("next");
+    let second = task
+        .checkpoint(writer, key, serial(2), progress(Completion::AllVerified))
+        .expect("next");
     assert_eq!(second.revision().get(), task.revision().get() + 1);
     assert_eq!(second.control_version(), task.control_version());
     let attempt = replacement(&task);
@@ -86,15 +119,15 @@ fn a_serial_is_contiguous_and_a_handoff_requires_exactly_the_next_generation_and
     wrong[3].execution.task = TaskId::new(99).expect("other");
     for invalid in wrong {
         assert_eq!(
-            task.restart(writer, key, invalid),
+            task.restart(writer, key, invalid, serial(1)),
             Err(DomainError::StaleExecution)
         );
     }
-    assert!(paused().restart(writer, key, attempt).is_err());
+    assert!(paused().restart(writer, key, attempt, serial(1)).is_err());
     assert!(
         task.freeze_after_restore()
             .expect("held")
-            .restart(writer, key, attempt)
+            .restart(writer, key, attempt, serial(1))
             .is_err()
     );
 }
@@ -121,6 +154,7 @@ fn the_new_writer_must_pause_confirm_and_rehash_before_any_resume_or_reselection
     );
     let confirmed = confirmed(&paused, writer);
     for stage in [&task, &bound, &paused, &confirmed] {
+        assert_eq!(stage.progress(), Some(progress(Completion::AllVerified)));
         assert_eq!(
             stage.resume(task_id, control_version),
             Err(DomainError::NotReady)
@@ -138,7 +172,12 @@ fn the_new_writer_must_pause_confirm_and_rehash_before_any_resume_or_reselection
         );
     }
     let verified = confirmed
-        .checkpoint(writer, choice().key(), serial(1))
+        .checkpoint(
+            writer,
+            choice().key(),
+            serial(1),
+            progress(Completion::AllVerified),
+        )
         .expect("new checkpoint");
     assert!(!verified.rechecking());
     assert_eq!(
@@ -153,6 +192,7 @@ fn the_new_writer_must_pause_confirm_and_rehash_before_any_resume_or_reselection
         .expect("rejection")
         .expect("changed");
     assert!(!refused.rechecking());
+    assert_eq!(refused.recorded_progress(), None);
     assert!(refused.resume(task_id, control_version).is_ok());
 }
 
@@ -215,7 +255,9 @@ fn retiring_a_writer_preserves_intent_but_never_grants_a_create_or_confirms_a_ch
     let active = confirmed(&pending, binding(&old));
     for task in [old, pending, active, saved()] {
         let next = replacement(&task);
-        let fresh = task.retire(next.execution).expect("unsent");
+        let fresh = task
+            .retire(next.execution, RetirementCompletion::Preserve)
+            .expect("unsent");
         assert_eq!(fresh.revision().get(), task.revision().get() + 1);
         assert_eq!(fresh.control_version(), task.control_version());
         assert_eq!(fresh.desired(), task.desired());
@@ -227,7 +269,7 @@ fn retiring_a_writer_preserves_intent_but_never_grants_a_create_or_confirms_a_ch
         assert_eq!(fresh.rechecking(), task.selection().is_some());
         assert_eq!(fresh.latest_selection(), task.latest_selection());
         assert_eq!(
-            task.retire(task.execution()),
+            task.retire(task.execution(), RetirementCompletion::Preserve),
             Err(DomainError::StaleExecution)
         );
         let running = if task.desired() == Desired::Paused {
@@ -240,7 +282,10 @@ fn retiring_a_writer_preserves_intent_but_never_grants_a_create_or_confirms_a_ch
         let granted = running.dispatch(next).expect("separate grant");
         assert_eq!(granted.rechecking(), task.selection().is_some());
         assert_eq!(
-            granted.retire(replacement(&granted).execution),
+            granted.retire(
+                replacement(&granted).execution,
+                RetirementCompletion::Preserve
+            ),
             Err(DomainError::NotReady)
         );
     }
@@ -251,7 +296,9 @@ fn an_unsent_successor_can_replace_its_default_and_a_paused_choice_without_losin
     let paused = saved();
     let attempt = replacement(&paused);
     let task_id = attempt.execution.task;
-    let ready = paused.retire(attempt.execution).expect("retire");
+    let ready = paused
+        .retire(attempt.execution, RetirementCompletion::Preserve)
+        .expect("retire");
     let choose = |task: &Task| task.select(task_id, task.control_version(), &choice());
     let running = ready.resume(task_id, ready.control_version()).expect("run");
     let sent = running.dispatch(attempt).expect("grant");

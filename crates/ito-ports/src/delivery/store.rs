@@ -18,6 +18,9 @@ pub struct DeliverySnapshot {
     pub next: Option<Attempt>,
     /// An independent survey must account for the lost history first.
     pub recovery_required: bool,
+    /// A finished queued task still needs a picker for a sharing goal.
+    /// A fresh verified grant is always required before uploading.
+    pub sharing_due: bool,
 }
 
 /// Storage responsibilities for transaction B, transaction C and read-only inventory.

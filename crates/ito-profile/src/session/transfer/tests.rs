@@ -6,7 +6,14 @@ use super::*;
 #[test]
 fn only_a_failed_worker_waits_for_new_intent_after_output_space_runs_out() {
     use Transfer::*;
-    for before in [Idle, Active, WaitingForFiles, WaitingForSpace, Interrupted] {
+    for before in [
+        Idle,
+        Active,
+        WaitingForFiles,
+        WaitingForSpace,
+        Interrupted,
+        Damaged,
+    ] {
         assert_eq!(before.after_output_full(Ok(false)), Ok(before));
         assert_eq!(
             before.after_output_full(Err(DriverError::Closed)),
@@ -27,8 +34,20 @@ fn only_a_failed_worker_waits_for_new_intent_after_output_space_runs_out() {
         }
         if before != WaitingForSpace {
             for full in [false, true] {
-                assert_eq!(before.retire(Desired::Run, full), before == Interrupted);
+                assert_eq!(
+                    before.retire(Desired::Run, full),
+                    matches!(before, Interrupted | Damaged)
+                );
             }
         }
+    }
+}
+
+#[test]
+fn a_damaged_picker_must_retire_except_on_removal_which_still_requires_a_stop() {
+    for full in [false, true] {
+        assert!(Transfer::Damaged.retire(Desired::Run, full));
+        assert!(Transfer::Damaged.retire(Desired::Paused, full));
+        assert!(!Transfer::Damaged.retire(Desired::Removed, full));
     }
 }

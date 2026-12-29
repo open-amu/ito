@@ -17,6 +17,7 @@ use crate::{
     Session, SourceId, TaskId,
 };
 
+pub use checkpoint::RetirementCompletion;
 pub use control::ControlEffect;
 pub use create::{BindingAction, Creation};
 pub use outcome::{CreateOutcome, CreateRejection, NonExecution, NonExecutionProof};

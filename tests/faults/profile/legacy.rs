@@ -104,6 +104,22 @@ fn kill_legacy(test: &str, reject: bool) -> (Database, ManagedDir, Barrier) {
     (db, root, first)
 }
 
+// A handoff can preserve an earlier result. Check that the current
+// writer never sealed the failed scan as a fresh observation.
+fn unsealed(db: &Database, task: TaskId) -> u64 {
+    let execution = active_execution(&db.path(), task);
+    let count: u64 = db
+        .reader()
+        .query_row(
+            "SELECT count(*) FROM checkpoints WHERE execution_id=?1",
+            [execution],
+            |row| row.get(0),
+        )
+        .expect("current seals");
+    assert_eq!(count, 0);
+    execution
+}
+
 #[test]
 fn a_missing_torrent_does_not_block_another_writer_or_clean_shutdown() {
     let (db, root, first) = kill_legacy(LEGACY, false);
@@ -111,24 +127,30 @@ fn a_missing_torrent_does_not_block_another_writer_or_clean_shutdown() {
     let client = client(&profile);
     let old = verify_receipt(&client, &first);
     if !crash::temp_exit_proof() {
-        eventually(|| client.blocker(old.task) == Ok(Some(TaskBlocker::ExitProof)));
-        assert_eq!(
-            client.task(old.task).expect("old").execution().id.get(),
-            first.writer
-        );
+        eventually(|| {
+            client.task_view(old.task).expect("status").status.activity
+                == Activity::Blocked(TaskBlocker::ExitProof)
+        });
+        assert_eq!(active_execution(&db.path(), old.task), first.writer);
         assert_eq!(db.totals().claims, 1);
         return;
     }
-    eventually(|| client.blocker(old.task) == Ok(Some(TaskBlocker::MissingMetainfo)));
+    eventually(|| {
+        client.task_view(old.task).expect("status").status.activity
+            == Activity::Blocked(TaskBlocker::MissingMetainfo)
+    });
     assert_eq!(
         TaskBlocker::MissingMetainfo.action(),
         TaskAction::SupplyMetainfo
     );
-    let blocked = client.task(old.task).expect("old");
-    assert_eq!(blocked.creation(), Creation::Ready);
-    assert_ne!(blocked.execution().id.get(), first.writer);
-    assert!(blocked.latest_selection().is_some());
-    assert!(blocked.confirmed_selection().is_none());
+    let blocked = client.task_view(old.task).expect("old").record;
+    assert_eq!(blocked.creation, CreationStage::Ready);
+    assert_ne!(active_execution(&db.path(), old.task), first.writer);
+    assert!(blocked.latest_selection.is_some());
+    assert!(!matches!(
+        blocked.selection,
+        Some(SelectionStatus::Confirmed(_))
+    ));
     let (info, sources) = Metainfo::extract(&pieces::metadata()).expect("other torrent");
     let second = client
         .create(request(&client), &info, &sources)
@@ -141,7 +163,7 @@ fn a_missing_torrent_does_not_block_another_writer_or_clean_shutdown() {
             &[file(1)],
         )
         .expect("choose");
-    eventually(|| running(&client.task(second.task).expect("independent writer")));
+    eventually(|| running(&client.task_view(second.task).expect("independent writer")));
     // Permit only outbound TCP. This torrent has no endpoint, tracker or
     // discovery mechanism. Require a real confirmed activation on the sibling.
     assert!(sources.entries().is_empty());
@@ -166,7 +188,10 @@ fn a_missing_torrent_does_not_block_another_writer_or_clean_shutdown() {
     assert!(!opened.exists([old.task.get()]).expect("old writer retired"));
     drop(opened);
     drop(reader);
-    assert_eq!(client.task(old.task), Ok(blocked.clone()));
+    assert_eq!(
+        client.task_view(old.task).expect("retained").record,
+        blocked
+    );
     assert_eq!(db.totals().claims, 2);
     assert_eq!(
         profile.close(Duration::from_secs(20)),
@@ -175,26 +200,30 @@ fn a_missing_torrent_does_not_block_another_writer_or_clean_shutdown() {
     supply(&db, root.path(), blocked, &info);
 }
 
-fn supply(db: &Database, root: &Path, blocked: Task, info: &Metainfo) {
+fn supply(db: &Database, root: &Path, blocked: Projection, info: &Metainfo) {
     let mut profile = reopen(&db.path(), root);
     let client = client(&profile);
-    let task = blocked.execution().task;
+    let task = blocked.task;
     let (wrong, _) = Metainfo::extract(&crate::admission::metadata(1)).expect("other layout");
     assert_eq!(
         client.supply_metainfo(task, &wrong),
         Err(ProfileError::Storage(StoreFailure::StalePlan))
     );
-    assert_eq!(client.task(task), Ok(blocked.clone()));
+    assert_eq!(client.task_view(task).expect("unchanged").record, blocked);
     assert_eq!(client.supply_metainfo(task, info), Ok(()));
-    eventually(|| client.blocker(task) == Ok(Some(TaskBlocker::MetainfoUnconfirmed)));
+    eventually(|| {
+        client.task_view(task).expect("status").status.activity
+            == Activity::Blocked(TaskBlocker::MetainfoUnconfirmed)
+    });
     assert_eq!(client.supply_metainfo(task, info), Ok(()));
-    let scanned = client.task(task).expect("empty payload");
-    assert_eq!(scanned.control_version(), blocked.control_version());
-    assert!(scanned.rechecking());
-    assert_eq!(scanned.checkpoint_serial(), None);
-    assert!(scanned.confirmed_selection().is_some());
-    let binding = scanned.writers().bindings().next().expect("new writer");
-    assert_eq!(scanned.writers().binding_paused(binding), Some(true));
+    let scanned = client.task_view(task).expect("empty payload").record;
+    assert_eq!(scanned.control_version, blocked.control_version);
+    let original = unsealed(db, task);
+    assert!(matches!(
+        scanned.selection,
+        Some(SelectionStatus::Confirmed(_))
+    ));
+    assert!(scanned.paused);
     // No independent exit proof is available on a same-process reopen.
     // This writer cannot finish its recheck, even with unlimited time.
     assert_eq!(
@@ -203,17 +232,22 @@ fn supply(db: &Database, root: &Path, blocked: Task, info: &Metainfo) {
     );
     let mut profile = reopen(&db.path(), root);
     let client = super::client(&profile);
-    eventually(|| client.blocker(task) == Ok(Some(TaskBlocker::MetainfoUnconfirmed)));
-    let again = client.task(task).expect("untrusted replacement");
-    assert_ne!(again.execution(), scanned.execution());
-    assert_eq!(again.control_version(), scanned.control_version());
-    assert_eq!(again.confirmed_selection(), scanned.confirmed_selection());
-    assert!(again.rechecking());
-    assert_eq!(again.checkpoint_serial(), None);
+    eventually(|| {
+        client.task_view(task).expect("status").status.activity
+            == Activity::Blocked(TaskBlocker::MetainfoUnconfirmed)
+    });
+    let again = client
+        .task_view(task)
+        .expect("untrusted replacement")
+        .record;
+    assert_ne!(unsealed(db, task), original);
+    assert_eq!(again.control_version, scanned.control_version);
+    assert_eq!(again.selection, scanned.selection);
+    assert!(again.paused);
     client
-        .remove(request(&client), task, scanned.control_version())
+        .remove(request(&client), task, scanned.control_version)
         .expect("remove without trusting the pieces");
-    eventually(|| client.task(task).expect("tombstone").is_released());
+    eventually(|| client.task_view(task).expect("tombstone").record.released);
     assert_eq!(db.totals().claims, 1);
     assert_eq!(
         profile.close(Duration::from_secs(20)),

@@ -1,6 +1,8 @@
 //! A failed ordinary request ends the disk worker. Only the same
 //! binding can audit its pins and confirm retirement without a seal.
 
+mod unreadable;
+
 use super::*;
 use ito_ports::shutdown::ShutdownDriver;
 
@@ -37,9 +39,22 @@ fn retire(
     gate.release();
     assert_eq!(driver.interrupted_transfer(binding), Ok(true));
     assert_eq!(driver.pump(binding), Err(interrupted));
+    close_interrupted(driver, binding, history, false);
+    assert_eq!((gate.denials(), gate.restored()), (1, 0));
+}
+
+fn close_interrupted(
+    driver: Libtorrent<Writer>,
+    binding: Binding,
+    history: History,
+    unreadable: bool,
+) {
+    let execution = binding.attempt.execution;
+    assert!(!driver.unreadable_at_close(execution));
     // A successful audit cannot restart a worker or certify a pause.
     let pause = wait(|| driver.pause_for_shutdown(history, binding).err());
     assert_eq!(pause, StoreFailure::Unauthorized);
+    assert_eq!(driver.unreadable_at_close(execution), unreadable);
     assert_eq!(
         driver.close_writer(history, binding),
         Err(StoreFailure::Unauthorized)
@@ -50,8 +65,16 @@ fn retire(
     });
     assert_eq!(stopped, Ok(binding));
     assert_eq!(driver.retire_unsealed(history, binding), stopped);
+    assert_eq!(driver.unreadable_at_close(execution), unreadable);
+    let mut foreign = [execution; 4];
+    foreign[0].task = TaskId::new(2).expect("other task");
+    foreign[1].id = ExecutionId::new(2).expect("other execution");
+    foreign[2].generation = Generation::new(2).expect("next generation");
+    foreign[3].session.epoch = InstanceEpoch::new(2).expect("next session");
+    for other in foreign {
+        assert!(!driver.unreadable_at_close(other));
+    }
     assert_eq!(driver.close(), Ok(()));
-    assert_eq!((gate.denials(), gate.restored()), (1, 0));
 }
 
 fn initial(fault: Fault) {
@@ -201,6 +224,7 @@ fn an_uncertain_write_or_sync_cannot_authorize_automatic_handoff() {
         let (driver, pause, gate, first) = submit(fault);
         assert_eq!(first, DriverError::Storage(StoreFailure::OutcomeUnknown));
         assert_eq!(driver.interrupted_transfer(pause.binding), Ok(false));
+        assert!(!driver.unreadable_at_close(pause.binding.attempt.execution));
         assert_eq!(
             driver.retire_unsealed(pause.history, pause.binding),
             Err(StoreFailure::Unauthorized)

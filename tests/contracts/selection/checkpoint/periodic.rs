@@ -6,6 +6,8 @@ use ito_domain::Desired;
 use ito_ports::checkpoint::Checkpoint;
 use ito_runtime::{Checkpoints, Periodic};
 
+#[path = "periodic/progress.rs"]
+mod progress;
 #[path = "periodic/wal.rs"]
 mod wal;
 

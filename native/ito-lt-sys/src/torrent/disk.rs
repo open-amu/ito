@@ -17,8 +17,9 @@ pub enum DiskRequest<'a> {
         bytes: &'a mut [u8],
     },
     /// An outbound peer read that fills part of one piece, possibly several
-    /// blocks. Failure closes the native upload gate and marks the piece
-    /// suspect. It must not fail an unrelated control.
+    /// blocks. Failure closes the native upload gate. A failed read
+    /// through verified pins marks the piece suspect. Neither outcome
+    /// fails an unrelated control.
     UploadRead {
         /// Byte offset within the torrent.
         offset: u64,
@@ -79,7 +80,11 @@ impl super::TorrentSession {
         apply: impl FnOnce(DiskRequest<'_>) -> Result<(), E>,
         retry_flush: impl FnOnce(&E) -> bool,
     ) -> Result<Option<Result<(), E>>, NativeError> {
-        self.service_ticket(apply, |kind, cause| kind == 4 && retry_flush(cause))
+        self.service_ticket(
+            apply,
+            |kind, cause| kind == 4 && retry_flush(cause),
+            |_| false,
+        )
     }
 
     /// Service one request during a paused recheck. On a read, write or
@@ -94,15 +99,31 @@ impl super::TorrentSession {
         apply: impl FnOnce(DiskRequest<'_>) -> Result<(), E>,
         retry: impl FnOnce(&E) -> bool,
     ) -> Result<Option<Result<(), E>>, NativeError> {
-        self.service_ticket(apply, |kind, cause| {
-            matches!(kind, 1 | 2 | 4) && retry(cause)
-        })
+        self.service_with_upload_refusal(apply, retry, |_| false)
+    }
+
+    /// Service as in [Self::service_with_recheck_retry]. For a failed
+    /// upload read only, `refused` can report that the original file pins
+    /// could not be verified. Withdraw the grant before rejecting that
+    /// request. A short read through verified pins still requires recheck.
+    pub fn service_with_upload_refusal<E>(
+        &mut self,
+        apply: impl FnOnce(DiskRequest<'_>) -> Result<(), E>,
+        retry: impl FnOnce(&E) -> bool,
+        refused: impl FnOnce(&E) -> bool,
+    ) -> Result<Option<Result<(), E>>, NativeError> {
+        self.service_ticket(
+            apply,
+            |kind, cause| matches!(kind, 1 | 2 | 4) && retry(cause),
+            refused,
+        )
     }
 
     fn service_ticket<E>(
         &mut self,
         apply: impl FnOnce(DiskRequest<'_>) -> Result<(), E>,
         retry: impl FnOnce(u32, &E) -> bool,
+        refused: impl FnOnce(&E) -> bool,
     ) -> Result<Option<Result<(), E>>, NativeError> {
         let handle = self.live.as_mut().ok_or(NativeError::Stale)?;
         let block = &mut self.block;
@@ -153,6 +174,9 @@ impl super::TorrentSession {
             self.pending_ticket = Some(current);
             guard.number = 0;
             return Ok(Some(result));
+        }
+        if kind == 5 && result.as_ref().is_err_and(refused) {
+            guard.handle.set_upload(false)?;
         }
         let response = if matches!(kind, 1 | 5) && result.is_ok() {
             block.get(..n).ok_or(NativeError::Protocol)?

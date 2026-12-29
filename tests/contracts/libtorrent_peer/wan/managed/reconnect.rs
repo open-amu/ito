@@ -1,8 +1,11 @@
-//! A route replacement discards every queued address. Advertise a
-//! different seed only on the next tracker request from the same writer.
+//! A replacement grant may reuse a public endpoint. The station minimum
+//! still binds every writer, including one that has lost its only peer.
 
-use super::*;
-use ito_profile::NetworkConditions;
+use super::{super::tls::Dns, *};
+use ito_contracts::managed::active_execution;
+use ito_domain::NetworkCapability::HttpsTracker;
+use ito_profile::{Desired, NetworkConditions};
+use std::{io::ErrorKind, net::TcpListener};
 
 #[test]
 fn isolated_wan_a_managed_writer_reconnects_before_the_regular_tracker_interval() {
@@ -10,43 +13,74 @@ fn isolated_wan_a_managed_writer_reconnects_before_the_regular_tracker_interval(
         return;
     }
     let _slot = slots::Slot::acquire();
-    for change in [
-        Change::Pause,
-        Change::Switch,
-        Change::Limits,
-        Change::LongMinimum,
-    ] {
-        reconnect(change);
+    for change in [Change::Pause, Change::Switch, Change::Limits] {
+        reconnect(change, Candidate::Available);
+        reconnect(change, Candidate::Replace);
     }
+    reconnect(Change::Rates, Candidate::Available);
+    reconnect(Change::Switch, Candidate::Gone);
     eprintln!("ITO_LINK managed_reconnect=passed");
 }
 
+pub(in crate::wan) fn private(port: u16) {
+    let _slot = slots::Slot::acquire();
+    for change in [Change::Pause, Change::Switch, Change::Limits] {
+        reconnect(change, Candidate::Private(port));
+    }
+}
+
+enum Candidate {
+    Available,
+    Gone,
+    Replace,
+    Private(u16),
+}
+
+#[derive(Clone, Copy)]
 enum Change {
     Pause,
     Switch,
     Limits,
-    LongMinimum,
+    Rates,
 }
 
-fn reconnect(change: Change) {
+fn quiet(listener: &TcpListener) {
+    assert!(matches!(listener.accept(), Err(error) if error.kind() == ErrorKind::WouldBlock));
+}
+
+fn reconnect(change: Change, candidate: Candidate) {
     let db = ManagedDir::new().expect("database");
     let root = ManagedDir::new().expect("root");
-    let mut host = ManagedProfile::create(options(&db, &root)).expect("profile");
+    let mut host = ManagedProfile::create(options(&db, &root).resolver(Arc::new(Dns::default())))
+        .expect("profile");
     let app = client(&host);
     let tracker = Tracker::new();
-    let partial = Peer::partial();
-    let selected = select(&app, &tracker);
+    let (partial, listener) = Peer::reconnectable(matches!(candidate, Candidate::Private(_)));
+    let (selected, policy) = if let Candidate::Private(port) = candidate {
+        let endpoint = format!(
+            "https://tracker.invalid:{port}/announce?passkey=synthetic%2Fsealed&fixture={}",
+            partial.port()
+        );
+        let policy = NetworkSettings::new(
+            [OutboundTcp, HttpsTracker].into(),
+            NetworkLimits::new(16, 2_000_000, 1_000_000).expect("rates"),
+        )
+        .expect("private HTTPS");
+        (select_from(&app, &peer::private(), &endpoint), policy)
+    } else {
+        (select(&app, &tracker), network())
+    };
     ready(&app, selected);
     let task = selected.task;
-    let before = app.task(task).expect("initial choice");
-    host.configure_network(network(), Default::default())
+    let before = app.task_view(task).expect("initial choice").record;
+    let execution = active_execution(&db.path().join("tasks.db"), task);
+    host.configure_network(policy, Default::default())
         .expect("first route");
-    let minimum = if matches!(change, Change::LongMinimum) {
-        1800
-    } else {
-        2
+    let announced = match candidate {
+        Candidate::Private(_) => None,
+        Candidate::Replace => Some(tracker.start_long(&partial, 2)),
+        Candidate::Available | Candidate::Gone => Some(tracker.start_long(&partial, 1800)),
     };
-    let original = tracker.start_long(&partial, minimum);
     let mut reader = app.open_reader(task, file()).expect("prefix");
     let mut bytes = vec![0; peer::payload().len()];
     assert_eq!(
@@ -54,78 +88,115 @@ fn reconnect(change: Change) {
         Ok(ReadStatus::Ready)
     );
     reader.close().expect("close prefix");
-    assert_eq!(partial.peer_id(), Some(original));
+    let original = partial.peer_id().expect("first handshake");
+    if let Some(announced) = announced {
+        assert_eq!(original, announced);
+    }
+    poll("active route and discovery", || {
+        let status = app.task_view(task).expect("connected").status;
+        (status.activity == Activity::Transferring && status.discovery == Discovery::Active)
+            .then_some(())
+    });
     assert!(!partial.disconnected());
+    quiet(&listener);
+    let reachable = matches!(candidate, Candidate::Available | Candidate::Private(_));
+    let retained = reachable.then_some(listener);
+    let withdrawn = || {
+        poll("withdrawn", || partial.disconnected().then_some(()));
+        tracker.quiet();
+        if let Some(queue) = &retained {
+            quiet(queue);
+        }
+    };
     let request = || app.request().expect("request");
     let current = match change {
         Change::Pause => {
             let pause = request();
             let paused = accepted(|| app.pause(pause, task, selected.control_version));
             poll("confirmed pause", || {
-                app.task(task)
-                    .expect("pause")
-                    .writers()
-                    .all_paused()
+                let view = app.task_view(task).expect("pause");
+                (view.record.desired == Desired::Paused && view.status.activity == Activity::Idle)
                     .then_some(())
             });
-            tracker.quiet();
+            withdrawn();
             let resume = request();
             accepted(|| app.resume(resume, task, paused.control_version))
         }
         Change::Switch => {
             host.configure_network(
-                network(),
+                policy,
                 NetworkConditions {
                     switching: true,
                     ..Default::default()
                 },
             )
             .expect("switch");
-            poll("withdrawn", || partial.disconnected().then_some(()));
-            tracker.quiet();
-            host.configure_network(network(), Default::default())
+            withdrawn();
+            host.configure_network(policy, Default::default())
                 .expect("return");
             selected
         }
-        Change::Limits | Change::LongMinimum => {
-            let limits = NetworkLimits::new(8, 2_000_000, 1_000_000).expect("lower limit");
-            let settings = NetworkSettings::new(network().capabilities(), limits).expect("limits");
+        Change::Limits | Change::Rates => {
+            let limits = if matches!(change, Change::Rates) {
+                NetworkLimits::new(16, 1_000_000, 500_000)
+            } else {
+                NetworkLimits::new(8, 2_000_000, 1_000_000)
+            }
+            .expect("lower limit");
+            let settings = NetworkSettings::new(policy.capabilities(), limits).expect("limits");
             host.configure_network(settings, Default::default())
                 .expect("change");
             selected
         }
     };
     poll("old peer detached", || partial.disconnected().then_some(()));
-    let port = partial.port();
     assert_eq!(partial.finish(), PARTIAL);
-    let old = Tracker::bind(port);
-    if matches!(change, Change::LongMinimum) {
-        poll("waiting for the station minimum", || {
-            (app.blocker(task) == Ok(Some(TaskBlocker::TrackerInterval))).then_some(())
-        });
-        assert_eq!(host.close(WAIT), Ok(ShutdownState::Clean));
-        tracker.quiet();
-        old.quiet();
-        return;
-    }
-    let seed = Peer::resume();
-    let next = tracker.update(&seed);
+    let (seed, next) = match candidate {
+        Candidate::Available => (Peer::resume_on(retained.expect("same endpoint")), original),
+        Candidate::Replace => {
+            let seed = Peer::resume();
+            let next = tracker.update(&seed);
+            (seed, next)
+        }
+        Candidate::Private(_) | Candidate::Gone => {
+            poll("waiting for the station minimum", || {
+                let view = app.task_view(task).expect("station minimum");
+                matches!(view.status.discovery, Discovery::Waiting(remaining) if !remaining.is_zero()).then_some(())
+            });
+            assert_eq!(host.close(WAIT), Ok(ShutdownState::Clean));
+            tracker.quiet();
+            if let Some(queue) = retained {
+                quiet(&queue);
+            }
+            return;
+        }
+    };
+    let started = Instant::now();
     poll("completion without playback or a remaining wait", || {
-        app.completion(task)
-            .expect("observation")
-            .filter(|value| value.all_verified() && app.blocker(task) == Ok(None))
+        assert!(started.elapsed() < WAIT, "no completion after withdrawal");
+        let view = app.task_view(task).expect("observation");
+        view.record.completion().filter(|value| {
+            value.all_verified()
+                && view.status.activity == Activity::Idle
+                && !matches!(
+                    view.status.discovery,
+                    Discovery::Failed(_) | Discovery::Waiting(_)
+                )
+        })
     });
     let mut reader = app.open_reader(task, file()).expect("read remainder");
     assert_eq!(reader.read_at(0, &mut bytes, WAIT), Ok(ReadStatus::Ready));
     reader.close().expect("release");
     assert_eq!(bytes, peer::payload());
     assert_eq!(seed.peer_id(), Some(next));
-    let after = app.task(task).expect("same writer");
-    assert_eq!(before.execution(), after.execution());
-    assert_eq!(before.confirmed_selection(), after.confirmed_selection());
-    assert_eq!(after.control_version(), current.control_version);
+    let after = app.task_view(task).expect("same writer").record;
+    assert_eq!(
+        active_execution(&db.path().join("tasks.db"), task),
+        execution
+    );
+    assert_eq!(before.selection, after.selection);
+    assert_eq!(after.control_version, current.control_version);
     assert_eq!(host.close(WAIT), Ok(ShutdownState::Clean));
     assert_eq!(seed.finish_resume(), (bytes.len() - PARTIAL, 0));
     tracker.quiet();
-    old.quiet();
 }

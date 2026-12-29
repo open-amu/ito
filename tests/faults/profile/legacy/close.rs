@@ -111,11 +111,14 @@ fn close_with_ninth(test: &str, unanswered: bool) {
     assert_eq!(guards.len(), 9);
     let mut profile = reopen(&db.path(), root.path());
     let app = client(&profile);
-    eventually(|| app.blocker(last.task) == Ok(Some(TaskBlocker::Capacity)));
-    let old = app.task(last.task).expect("old");
-    assert_eq!(old.execution().id.get(), last.writer);
+    eventually(|| {
+        app.task_view(last.task).expect("status").status.activity
+            == Activity::Waiting(ito_profile::WaitReason::Capacity)
+    });
+    let old = app.task_view(last.task).expect("old").record;
+    assert_eq!(active_execution(&db.path(), last.task), last.writer);
     if unanswered {
-        assert!(matches!(old.creation(), Creation::Uncertain(_)));
+        assert!(matches!(old.creation, CreationStage::Uncertain));
     }
     assert_eq!(profile.close(Duration::ZERO), Ok(ShutdownState::TimedOut));
     drop(guards);
@@ -138,9 +141,9 @@ fn close_with_ninth(test: &str, unanswered: bool) {
     let mut next = reopen(&db.path(), root.path());
     let app = client(&next);
     verify_receipt(&app, &last);
-    let current = app.task(last.task).expect("retired");
-    assert_eq!(current.creation(), Creation::Ready);
-    assert_ne!(current.execution().id.get(), last.writer);
+    let current = app.task_view(last.task).expect("retired").record;
+    assert_eq!(current.creation, CreationStage::Ready);
+    assert_ne!(active_execution(&db.path(), last.task), last.writer);
     assert_eq!(
         next.close(Duration::from_secs(20)),
         Ok(ShutdownState::Clean)
@@ -178,10 +181,13 @@ fn immediate_close_after_a_kill_requires_the_original_exit_proof() {
         let mut next = reopen(&db.path(), root.path());
         let app = client(&next);
         verify_receipt(&app, &last);
-        let task = app.task(last.task).expect("still owned");
-        assert_eq!(task.creation(), Creation::Ready);
-        assert!(task.latest_selection().is_some());
-        assert!(task.confirmed_selection().is_none());
+        let task = app.task_view(last.task).expect("still owned").record;
+        assert_eq!(task.creation, CreationStage::Ready);
+        assert!(task.latest_selection.is_some());
+        assert!(!matches!(
+            task.selection,
+            Some(SelectionStatus::Confirmed(_))
+        ));
         assert_eq!(db.totals().claims, before.claims);
         assert_eq!(
             next.close(Duration::from_secs(20)),

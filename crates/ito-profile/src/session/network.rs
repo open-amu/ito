@@ -1,7 +1,7 @@
 //! A stored policy is never a fresh host confirmation. Always bind a
 //! physical observation to the current settings and control version.
 
-mod reason;
+mod review;
 #[cfg(test)]
 mod tests;
 
@@ -12,58 +12,68 @@ use ito_domain::{
 };
 use ito_ports::network::NetworkDriver;
 use ito_runtime::{Network, NetworkProgress};
+use review::Review;
+pub(crate) use review::RouteFact;
+
+type RouteVersion = (NetworkVersion, ControlVersion);
 
 #[derive(Default)]
 pub(super) struct Route {
-    seen: Option<(NetworkVersion, ControlVersion)>,
-    // A quota refusal describes the current intent before its route
-    // settles. It cannot confirm the route or its announcements.
-    blocked: Option<(NetworkVersion, ControlVersion)>,
+    review: Option<(RouteVersion, Review)>,
     // Late announcements cannot update a newer route's observation.
     announcements: Arc<AnnounceStatus>,
-    started: Option<(NetworkVersion, ControlVersion)>,
+    started: Option<RouteVersion>,
 }
 
 impl Route {
-    fn prepare_announcements(&mut self, route_version: (NetworkVersion, ControlVersion)) {
-        if self.seen != Some(route_version) {
+    fn current(&self, route_version: RouteVersion) -> Option<Review> {
+        self.review
+            .filter(|(observed, _)| *observed == route_version)
+            .map(|(_, review)| review)
+    }
+
+    fn settled(&self, route_version: RouteVersion) -> bool {
+        self.current(route_version).is_some_and(Review::settled)
+    }
+
+    fn prepare_announcements(&mut self, route_version: RouteVersion) {
+        if !self.settled(route_version) {
             self.announcements = Arc::default();
         }
     }
 
     pub(super) fn invalidate(&mut self) {
-        self.seen = None;
+        self.review = None;
         self.started = None;
-        self.blocked = None;
     }
 
-    fn blocker(&self, current: (NetworkVersion, ControlVersion)) -> Option<TaskBlocker> {
-        if self.blocked == Some(current) {
-            return Some(TaskBlocker::NetworkConditions);
-        }
-        if self.seen != Some(current) {
-            return None;
-        }
-        self.announcements.blocker()
+    pub(super) fn fact(&self, shared: &Shared, task: &Task) -> RouteFact {
+        let Ok(policy) = shared.network.lock() else {
+            return RouteFact::Pending;
+        };
+        let Some(current) = policy.as_ref().map(|p| p.policy().network_version()) else {
+            return RouteFact::Unconfirmed;
+        };
+        drop(policy);
+        self.observed((current, task.control_version()))
+    }
+
+    fn observed(&self, current: RouteVersion) -> RouteFact {
+        self.current(current).map_or(RouteFact::Pending, |review| {
+            review.fact(&self.announcements)
+        })
     }
 
     pub(super) fn confirmed(&self, shared: &Shared) -> Result<bool, ProfileError> {
-        Ok(shared
-            .network
-            .lock()
-            .map_err(|_| ProfileError::Thread)?
-            .is_some())
+        let policy = shared.network.lock().map_err(|_| ProfileError::Thread)?;
+        Ok(policy.is_some())
     }
 
     pub(super) fn changed(&self, shared: &Shared, task: &Task) -> Result<bool, ProfileError> {
-        Ok(shared
-            .network
-            .lock()
-            .map_err(|_| ProfileError::Thread)?
+        let policy = shared.network.lock().map_err(|_| ProfileError::Thread)?;
+        Ok(policy
             .as_ref()
-            .is_some_and(|p| {
-                self.seen != Some((p.policy().network_version(), task.control_version()))
-            }))
+            .is_some_and(|p| !self.settled((p.policy().network_version(), task.control_version()))))
     }
 }
 
@@ -87,9 +97,9 @@ impl SessionWorker<'_> {
         let target = network.prepare(&policy, binding)?;
         let authorised = shared.store.owner_scope(history, self.task_id)?.is_some()
             && !shared.closing.load(Ordering::Acquire)
-            && self.full.is_none()
+            && !self.hold.full()
             && self.transfer != Transfer::WaitingForSpace
-            && self.blocker != Some(TaskBlocker::Files);
+            && !self.hold.files();
         let caps = self
             .driver
             .network_capabilities()
@@ -110,7 +120,7 @@ impl SessionWorker<'_> {
         let route_version = (policy.policy().network_version(), task.control_version());
         let progress = match network.drive(&target, context) {
             Err(WorkerError::Storage(StoreFailure::QuotaExceeded)) => {
-                self.network.blocked = Some(route_version);
+                self.network.review = Some((route_version, Review::QuotaExceeded));
                 return Ok(DriveOutcome::Retry);
             }
             other => other?,
@@ -119,75 +129,70 @@ impl SessionWorker<'_> {
         if closed || !matches!(progress, NetworkProgress::Ready(_)) {
             self.network.started = None;
         }
-        let result = match progress {
-            NetworkProgress::Pending(_) | NetworkProgress::Restricted(_) => DriveOutcome::Retry,
-            NetworkProgress::Prepared(_) => DriveOutcome::More,
-            NetworkProgress::Ready(_) | NetworkProgress::Deferred(_) => {
-                // A replacement stays paused throughout its recheck. Only the
-                // host policy can tell us if a new configuration would help.
-                let blocked = closed
-                    && (!task.rechecking()
-                        || (authorised
-                            && policy.policy().evaluate(context).settings()
-                                == NetworkSettings::CLOSED));
-                self.network.blocked = blocked.then_some(route_version);
-                self.network.prepare_announcements(route_version);
-                // A sibling can lose proof until the next independent review.
-                if action == DriveAction::Network
-                    && matches!(progress, NetworkProgress::Ready(_))
-                    && !closed
-                    && authorised
-                    && task.desired() == Desired::Run
-                    && task.checkpoint_serial().is_some()
+        let mut review = match progress {
+            NetworkProgress::Pending(_) | NetworkProgress::Restricted(_) => {
+                return Ok(DriveOutcome::Retry);
+            }
+            NetworkProgress::Prepared(_) => return Ok(DriveOutcome::More),
+            NetworkProgress::Deferred(hold) => Review::deferred(hold),
+            NetworkProgress::Ready(_) if closed => {
+                Review::closed(&target, authorised, policy.policy(), context)
+            }
+            NetworkProgress::Ready(_) => Review::Open,
+        };
+        self.network.prepare_announcements(route_version);
+        // A sibling can lose proof until the next independent review.
+        if action == DriveAction::Network
+            && review == Review::Open
+            && authorised
+            && task.desired() == Desired::Run
+            && task.checkpoint_serial().is_some()
+        {
+            // Outbound TCP alone need not allow discovery.
+            if self.network.started != Some(route_version) {
+                let _edit = shared.exclusive(self.task_id)?;
+                if shared.task(self.task_id)? != *task
+                    || network.policy()? != policy
+                    || shared.store.owner_scope(history, self.task_id)?.is_none()
+                    || shared.closing.load(Ordering::Acquire)
                 {
-                    // Outbound TCP alone need not allow discovery.
-                    if self.network.started != Some(route_version) {
-                        let _edit = shared.exclusive(self.task_id)?;
-                        if shared.task(self.task_id)? != *task
-                            || network.policy()? != policy
-                            || shared.store.owner_scope(history, self.task_id)?.is_none()
-                            || shared.closing.load(Ordering::Acquire)
-                        {
-                            self.driver.inhibit_network(binding);
-                            self.network.invalidate();
-                            return Ok(DriveOutcome::Retry);
-                        }
-                        match self.driver.start_transfer(task) {
-                            Ok(()) => self.network.started = Some(route_version),
-                            Err(DriverError::Unauthorized) => {
-                                self.network.blocked = Some(route_version);
-                            }
-                            Err(DriverError::Storage(
-                                StoreFailure::Unauthorized | StoreFailure::Unavailable,
-                            )) => {
-                                self.hold_files(Some(binding));
-                                return Ok(DriveOutcome::Retry);
-                            }
-                            Err(error) => return Err(error.into()),
-                        }
-                    }
-                    if self.network.started == Some(route_version) {
-                        match shared.announcers.submit(
-                            shared,
-                            self.driver,
-                            binding,
-                            &policy,
-                            &self.network.announcements,
-                        ) {
-                            Ok(()) | Err(ProfileError::Closed) => {}
-                            Err(ProfileError::Thread) => self.blocker = Some(TaskBlocker::Worker),
-                            Err(error) => return Err(error),
-                        }
-                    }
+                    self.driver.inhibit_network(binding);
+                    self.network.invalidate();
+                    return Ok(DriveOutcome::Retry);
                 }
-                self.network.seen = Some(route_version);
-                match action {
-                    DriveAction::Restrict => DriveOutcome::Done,
-                    DriveAction::Network => DriveOutcome::After(Duration::from_secs(1)),
-                    _ => return Err(StoreFailure::InvalidPlan.into()),
+                match self.driver.start_transfer(task) {
+                    Ok(()) => self.network.started = Some(route_version),
+                    Err(DriverError::Unauthorized) => {
+                        review = Review::Restricted;
+                    }
+                    Err(DriverError::Storage(
+                        StoreFailure::Unauthorized | StoreFailure::Unavailable,
+                    )) => {
+                        self.hold_files(Some(binding));
+                        return Ok(DriveOutcome::Retry);
+                    }
+                    Err(error) => return Err(error.into()),
                 }
             }
-        };
-        Ok(result)
+            if self.network.started == Some(route_version) {
+                match shared.announcers.submit(
+                    shared,
+                    self.driver,
+                    binding,
+                    &policy,
+                    &self.network.announcements,
+                ) {
+                    Ok(()) | Err(ProfileError::Closed) => {}
+                    Err(ProfileError::Thread) => self.hold.set(Local::Announcer),
+                    Err(error) => return Err(error),
+                }
+            }
+        }
+        self.network.review = Some((route_version, review));
+        match action {
+            DriveAction::Restrict => Ok(DriveOutcome::Done),
+            DriveAction::Network => Ok(DriveOutcome::After(Duration::from_secs(1))),
+            _ => Err(StoreFailure::InvalidPlan.into()),
+        }
     }
 }

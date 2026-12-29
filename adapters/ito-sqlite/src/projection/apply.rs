@@ -30,6 +30,8 @@ pub(super) fn effects(
             crate::selection::reject(db, previous, *key, *reason)
         }
         Write::Select(..)
+        | Write::Checkpoint(_)
+        | Write::Sharing(..)
         | Write::Release
         | Write::Pause(_)
         | Write::Resume(_)
@@ -40,16 +42,12 @@ pub(super) fn effects(
             | Removal::Quarantine(_)
             | Removal::Reconcile(_),
         ) => Ok(()),
-        Write::Checkpoint(snapshot) | Write::Sharing(snapshot, _) => required(db.execute(
-            "UPDATE tasks SET checkpoint_serial=?1 WHERE task_id=?2 AND coalesce(checkpoint_serial,0)+1=?1",
-            [snapshot.serial().get(), next.execution().task.get()],
-        )?),
         Write::Retire(_) => crate::checkpoint::retire(db, previous, next),
-        Write::Restart(attempt,serial) => {
-            if previous.execution()!=next.execution(){
-                crate::checkpoint::handoff(db,previous,next,*serial)?;
+        Write::Restart(attempt, serial) => {
+            if previous.execution() != next.execution() {
+                crate::checkpoint::handoff(db, previous, next, *serial)?;
             }
-            dispatch(db,*attempt,next.revision())
+            dispatch(db, *attempt, next.revision())
         }
         Write::Dispatch(attempt) => {
             if previous.inherited_selection() {
@@ -81,11 +79,11 @@ pub(super) fn effects(
             };
             evidence::record(db, next, outcome, sequence)?;
             finish(db, next)?;
-            if let Creation::Bound(_,binding_id)=next.creation() {
+            if let Creation::Bound(_, binding_id) = next.creation() {
                 if previous.rechecking() && !previous.needs_full_recheck() {
-                    crate::checkpoint::inherit(db,next.execution().id,Some(binding_id))?;
+                    crate::checkpoint::inherit(db, next.execution().id, Some(binding_id))?;
                 } else if previous.latest_selection().is_some() {
-                    crate::selection::bind(db,next.execution().id,binding_id)?;
+                    crate::selection::bind(db, next.execution().id, binding_id)?;
                 }
             }
             Ok(())

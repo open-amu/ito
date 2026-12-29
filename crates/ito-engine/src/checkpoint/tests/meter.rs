@@ -21,7 +21,10 @@ fn only_an_unsealed_retirement_can_start_a_later_meter_without_predecessor_total
     let (task, original, choice, mut capture) = observation();
     let writer = replacement(2);
     let bound = task
-        .retire(writer.attempt.execution)
+        .retire(
+            writer.attempt.execution,
+            ito_domain::RetirementCompletion::Discard,
+        )
         .expect("retire")
         .dispatch(writer.attempt)
         .expect("dispatch")
@@ -58,6 +61,7 @@ fn only_an_unsealed_retirement_can_start_a_later_meter_without_predecessor_total
             writer,
             choice.key(),
             CheckpointSerial::new(1).expect("serial"),
+            ito_domain::SelectionProgress::new(Completion::WantedOnly, 4, 4).expect("progress"),
         )
         .expect("sealed");
     assert_eq!(
@@ -74,6 +78,7 @@ fn only_an_unsealed_retirement_can_start_a_later_meter_without_predecessor_total
             original,
             choice.key(),
             CheckpointSerial::new(1).expect("serial"),
+            ito_domain::SelectionProgress::new(Completion::WantedOnly, 4, 4).expect("progress"),
         )
         .expect("original seal");
     assert_eq!(

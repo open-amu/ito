@@ -46,7 +46,10 @@ fn an_empty_payload_has_no_pieces_and_does_not_complete_its_neighbor() {
     let ack = choice
         .confirm(&manifest, version, &[true, false])
         .expect("selected");
-    assert_eq!(ack.completion(key, version, &[false]), Ok(WantedOnly));
+    assert_eq!(
+        ack.progress(key, version, &[false]),
+        SelectionProgress::new(WantedOnly, 0, 0)
+    );
 }
 
 #[test]
@@ -79,9 +82,20 @@ fn every_small_selection_and_verification_mask_matches_the_actual_bytes() {
                 .expect("exact slots");
             for flags in 0..1 << pieces {
                 let bits: Vec<_> = (0..pieces).map(|i| flags & (1 << i) != 0).collect();
-                let result = ack
-                    .completion(key, version, &bits)
-                    .expect("exact bit count");
+                let progress = ack.progress(key, version, &bits).expect("exact bit count");
+                let result = progress.completion();
+                let mut verified_bytes = 0;
+                let mut wanted_bytes = 0;
+                for (index, chunk) in owners.chunks(width).enumerate() {
+                    if chunk.iter().any(|owner| owner & mask != 0) {
+                        wanted_bytes += chunk.len() as u64;
+                        if bits[index] {
+                            verified_bytes += chunk.len() as u64;
+                        }
+                    }
+                }
+                assert_eq!(progress.verified_bytes(), verified_bytes);
+                assert_eq!(progress.wanted_bytes(), wanted_bytes);
                 let missing = owners
                     .iter()
                     .enumerate()
@@ -94,4 +108,48 @@ fn every_small_selection_and_verification_mask_matches_the_actual_bytes() {
             }
         }
     }
+}
+
+#[test]
+fn progress_accepts_exactly_the_counts_consistent_with_each_verdict() {
+    for verdict in [Incomplete, WantedOnly, AllVerified] {
+        for (bytes, wanted) in [(0, 0), (1, 1), (0, 1), (1, 2), (2, 1), (u64::MAX, 0)] {
+            let progress = SelectionProgress::new(verdict, bytes, wanted);
+            if (verdict == Incomplete && bytes < wanted)
+                || (verdict != Incomplete && bytes == wanted)
+            {
+                let value = progress.expect("consistent");
+                assert_eq!(
+                    (
+                        value.completion(),
+                        value.verified_bytes(),
+                        value.wanted_bytes()
+                    ),
+                    (verdict, bytes, wanted)
+                );
+            } else {
+                assert_eq!(progress, Err(InvalidSelection));
+            }
+        }
+    }
+}
+
+#[test]
+fn the_last_piece_can_end_at_the_maximum_logical_length() -> Result<(), DomainError> {
+    let key = manifest_id(1);
+    let manifest = FileManifest::new(key, u64::MAX - 1, &[payload(1, u64::MAX)])?;
+    let selection = request(&manifest, &[id(1)]);
+    let version = selection.selection_version();
+    let observed = selection.confirm(&manifest, version, &[true])?;
+    assert_eq!(
+        observed.progress(key, version, &[false, true]),
+        SelectionProgress::new(Incomplete, 1, u64::MAX)
+    );
+    assert_eq!(selection.total(&[true, true], 0), Ok(u64::MAX));
+    assert_eq!(selection.total(&[true, true], 1), Ok(1));
+    assert_eq!(selection.total(&[true, true], 3), Err(RangeOverflow));
+    assert_eq!(selection.total(&[true], 0), Err(RangeOverflow));
+    assert_eq!(selection.logical_bytes(2), Err(RangeOverflow));
+    assert_eq!(selection.wanted_pieces(1), Err(RangeOverflow));
+    Ok(())
 }

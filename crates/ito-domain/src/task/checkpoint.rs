@@ -1,29 +1,79 @@
-//! Restart inherits only the requested files. Possession, priority readback
-//! and pause evidence must all be established by the new execution.
+//! SelectionProgress describes a seal. The new execution must independently
+//! establish possession, priority readback and physical pause.
 
 mod rebuild;
 mod restart;
 mod retirement;
+pub use retirement::RetirementCompletion;
 
 use super::{Creation, Desired, SelectionStatus, Task};
-use crate::{Binding, CheckpointSerial, DomainError, ExecutionId, Revision, SelectionKey};
+use crate::{
+    Binding, CheckpointSerial, DomainError, ExecutionId, Revision, SelectionKey, SelectionProgress,
+    SelectionVersion,
+};
 
 /// The active execution owns its serials. An older execution can supply
 /// recheck candidates, but never a serial or a possession claim here.
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
 pub(super) enum State {
     Empty,
-    Inherited(ExecutionId),
-    Retired,
-    Sealed(CheckpointSerial),
+    Inherited(ExecutionId, Option<SelectionProgress>),
+    Retired(Option<SelectionProgress>),
+    Sealed {
+        serial: CheckpointSerial,
+        // Upgraded seals have neither a result nor its selection version.
+        progress: Option<(SelectionProgress, SelectionVersion)>,
+    },
+}
+
+impl State {
+    // On a handoff the inherited default and the first explicit choice
+    // can both have version one. Only a local seal has a stable version.
+    pub(super) fn after_choice(self) -> Self {
+        match self {
+            Self::Empty | Self::Sealed { .. } => self,
+            Self::Retired(_) => Self::Retired(None),
+            Self::Inherited(source, _) => Self::Inherited(source, None),
+        }
+    }
 }
 
 impl Task {
     /// Last committed checkpoint in this execution. It is never a read grant.
     pub fn checkpoint_serial(&self) -> Option<CheckpointSerial> {
         match self.checkpoint {
-            State::Empty | State::Retired | State::Inherited(_) => None,
-            State::Sealed(serial) => Some(serial),
+            State::Empty | State::Retired(_) | State::Inherited(..) => None,
+            State::Sealed { serial, .. } => Some(serial),
+        }
+    }
+
+    /// Derive the completion verdict for admission and sharing.
+    pub fn completion(&self) -> Option<crate::Completion> {
+        self.progress().map(SelectionProgress::completion)
+    }
+
+    /// The last seal covering the current choice, including a predecessor's
+    /// result across handoff. None means unknown. Never skip verification
+    /// or authorize reads or sharing on this historical observation.
+    pub fn progress(&self) -> Option<SelectionProgress> {
+        let choice = self.selection()?.key();
+        let (progress, selection) = self.recorded_progress()?;
+        selection
+            .is_none_or(|v| v == choice.selection_version)
+            .then_some(progress)
+    }
+
+    /// Durable result including a superseded seal. Storage keeps its local
+    /// version so a refused change can make the previous result visible.
+    /// An inherited result has no version in the successor's namespace.
+    pub fn recorded_progress(&self) -> Option<(SelectionProgress, Option<SelectionVersion>)> {
+        match self.checkpoint {
+            State::Empty => None,
+            State::Retired(value) | State::Inherited(_, value) => Some((value?, None)),
+            State::Sealed { progress, .. } => {
+                let (value, selection) = progress?;
+                Some((value, Some(selection)))
+            }
         }
     }
 
@@ -36,7 +86,7 @@ impl Task {
     // A refused inherited choice unlocks reselection. Until a new choice
     // exists, Run still cannot lift the replacement's physical pause.
     pub(super) fn restart_requires_pause(&self) -> bool {
-        matches!(self.checkpoint, State::Retired | State::Inherited(_))
+        matches!(self.checkpoint, State::Retired(_) | State::Inherited(..))
             && self.desired() != Desired::Removed
     }
 
@@ -76,6 +126,7 @@ impl Task {
         binding: Binding,
         key: SelectionKey,
         serial: CheckpointSerial,
+        progress: SelectionProgress,
     ) -> Result<Self, DomainError> {
         self.check_checkpoint(binding, key)?;
         if self
@@ -87,7 +138,10 @@ impl Task {
             return Err(DomainError::StaleSample);
         }
         Ok(Self {
-            checkpoint: State::Sealed(serial),
+            checkpoint: State::Sealed {
+                serial,
+                progress: Some((progress, key.selection_version)),
+            },
             ..self.next_revision()?
         })
     }
@@ -103,7 +157,10 @@ impl Task {
             .checked_add(serial.get())
             .and_then(Revision::new)
             .ok_or(DomainError::VersionExhausted)?;
-        self.checkpoint = State::Sealed(serial);
+        self.checkpoint = State::Sealed {
+            serial,
+            progress: None,
+        };
         Ok(self)
     }
 }

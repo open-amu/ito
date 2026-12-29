@@ -4,11 +4,21 @@
 use super::*;
 
 impl SessionWorker<'_> {
+    pub(super) fn idle(&self, task: &Task) -> bool {
+        // A completed picker can still owe the host an upload turn.
+        let stopped = self.sharing == Some(ito_ports::sharing::SharingReply::Stopped);
+        self.hold.idle(task, task.completion().filter(|_| stopped))
+    }
+
     pub(super) fn yield_slot(&self, task: &Task) -> bool {
-        let reports = &self.shared.reports;
         self.signal.requested()
             && self.shared.playback.idle(self.task_id)
-            && reports.can_yield_current(task, self.blocker, self.completion, Instant::now())
+            && self.signal.current(task)
+            && self.idle(task)
+            && !self
+                .shared
+                .demand
+                .reader_pending(task, self.shared.demand.now())
             && self.root.identity().is_ok()
     }
 
@@ -19,41 +29,51 @@ impl SessionWorker<'_> {
             // grant or unresolved inspection must settle here first.
             && !pending && self.inspection.is_none()
             && (!work.contains(&DriveAction::Control)
-                || (self.blocker == Some(TaskBlocker::Files) && task.confirmed_selection().is_some()))
+                || (self.hold.files() && task.confirmed_selection().is_some()))
     }
 
     pub(super) fn retire(mut self, task: &Task) -> Result<(), ProfileError> {
         let shared = self.shared;
         registration::drain(shared, self.task_id)?;
         self.waiter = None;
-        let history = shared.store.history();
-        let next =
-            ito_runtime::registration_session(history, task, Some(self.driver.session().epoch))?;
-        // Return the interrupted scan's reservation before the final flush.
-        drop(self.checkpoints);
-        let mut worker = Retirements::new(
-            &*shared.store,
-            history,
-            &**self.driver,
-            &shared.scheduler,
-            &shared.clock,
-        );
+        let next = ito_runtime::registration_session(
+            shared.store.history(),
+            task,
+            Some(self.driver.session().epoch),
+        )?;
+        let mut worker = Retirements::from_checkpoints(self.checkpoints);
         let mut delay = Duration::from_millis(10);
-        while !shared.abandoned.load(Ordering::Acquire) {
+        loop {
+            if shared.abandoned.load(Ordering::Acquire) {
+                return Ok(());
+            }
             match worker.retire(self.task_id, next, self.root) {
-                Ok(_) => return Ok(()),
+                Ok(_) => break,
                 Err(WorkerError::Storage(
                     StoreFailure::Busy | StoreFailure::StalePlan | StoreFailure::OutcomeUnknown,
                 )) => {
                     let current = reread(shared, || shared.task(self.task_id))?;
                     if current.execution().session == next {
-                        return Ok(());
+                        break;
                     }
                 }
                 Err(error) => return Err(error.into()),
             }
             std::thread::park_timeout(delay);
             delay = delay.saturating_mul(2).min(Duration::from_secs(1));
+        }
+        // Busy and lost replies count only once, after the successor is
+        // durable. The coordinator cannot admit it before joining us.
+        if self.transfer == Transfer::Damaged
+            || worker.damaged_at_close(task.execution())
+            || self.driver.unreadable_at_close(task.execution())
+        {
+            let successor = reread(shared, || shared.task(self.task_id))?;
+            if successor.execution().session == next
+                && successor.control_version() == task.control_version()
+            {
+                shared.parking.damaged(&successor, Instant::now());
+            }
         }
         Ok(())
     }

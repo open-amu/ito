@@ -15,7 +15,10 @@ use ito_ports::{files::FileStore, shutdown::ShutdownStore};
 use ito_runtime::Retirements;
 
 fn successor(t: &Trial) -> Session {
-    let old = t.binding.attempt.execution.session;
+    next_session(t.binding.attempt.execution.session)
+}
+
+fn next_session(old: Session) -> Session {
     Session {
         epoch: InstanceEpoch::new(old.epoch.get() + 1).expect("fresh session"),
         ..old
@@ -32,7 +35,7 @@ fn check_handoff(t: &Trial, before: &Task, totals: Totals, next: Execution) {
         before.execution().generation.get() + 1
     );
     assert_eq!(next.task, before.execution().task);
-    assert_eq!(next.session, successor(t));
+    assert_eq!(next.session, next_session(before.execution().session));
     assert_eq!(task.control_version(), before.control_version());
     assert_eq!(task.desired(), before.desired());
     assert_eq!(task.revision().get(), before.revision().get() + 1);

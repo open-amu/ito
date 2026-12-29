@@ -105,6 +105,7 @@ fn retire(t: &Trial, request: Request, selected: Selection) {
     check_handoff(t, &before, totals, next);
     let retired = t.snapshot();
     assert!(retired.needs_full_recheck());
+    assert_eq!(retired.recorded_progress(), None);
     assert_eq!(retired.confirmed_selection(), None);
     assert!(matches!(
         retired.selection(),

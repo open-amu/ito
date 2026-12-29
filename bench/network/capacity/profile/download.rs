@@ -118,8 +118,10 @@ fn managed(work: Workload) {
         .expect("grant");
     let deadline = Instant::now() + WAIT;
     while !owner
-        .completion(task_id)
+        .task_view(task_id)
         .expect("completion")
+        .record
+        .completion()
         .is_some_and(|c| c.all_verified())
     {
         assert!(Instant::now() < deadline, "incomplete transfer");

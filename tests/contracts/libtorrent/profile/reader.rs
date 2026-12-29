@@ -2,8 +2,8 @@
 //! subscription or wait for a missing piece.
 
 use super::{
-    ManagedDir, ManagedProfile, Metainfo, ProfileOptions, ShutdownState, client, eventually, file,
-    pieces, request,
+    Activity, Desired, ManagedDir, ManagedProfile, Metainfo, ProfileOptions, ShutdownState, client,
+    eventually, file, pieces, request, running,
 };
 use ito_ports::store::StoreFailure;
 use ito_profile::{Filter, PrincipalId, ProfileError, ReadStatus};
@@ -38,8 +38,8 @@ fn a_snapshot_replays_a_later_creation_and_close_invalidates_the_stream() {
     let batch = stream
         .next_batch(Duration::ZERO)
         .expect("poll")
-        .expect("creation");
-    view.apply(batch).expect("apply");
+        .expect("delivery");
+    view.apply(batch.durable.expect("creation")).expect("apply");
     assert_eq!(view.rows()[0].task, accepted.task);
     assert_eq!(stream.last_applied(), cursor);
     stream.acknowledge(view.cursor()).expect("save");
@@ -73,8 +73,8 @@ fn pausing_ends_only_the_reader_and_the_same_client_can_resume() {
     let selected = client
         .select(request(&client), row.task, row.control_version, &[file(2)])
         .expect("select");
-    let task = || client.task(row.task).expect("profile remains open");
-    eventually(|| task().checkpoint_serial().is_some() && !task().writers().all_paused());
+    let task = || client.task_view(row.task).expect("profile remains open");
+    eventually(|| running(&task()));
     let mut reader = client.open_reader(row.task, file(2)).expect("reader");
     let paused = client
         .pause(request(&client), row.task, selected.control_version)
@@ -89,11 +89,14 @@ fn pausing_ends_only_the_reader_and_the_same_client_can_resume() {
     });
     assert_eq!(output, [7; 3]);
     reader.close().expect("lease was released");
-    eventually(|| task().writers().all_paused());
+    eventually(|| {
+        let view = task();
+        view.record.desired == Desired::Paused && view.status.activity == Activity::Idle
+    });
     client
         .resume(request(&client), row.task, paused.control_version)
         .expect("resume");
-    eventually(|| !task().writers().all_paused());
+    eventually(|| running(&task()));
     client
         .open_reader(row.task, file(2))
         .expect("new reader")
@@ -116,12 +119,9 @@ fn two_readers_share_a_session_and_close_revokes_the_last_idle_lease() {
     let first = client
         .create(request(&client), &info, &sources)
         .expect("commit");
-    let cursor = client
-        .snapshot(Filter::Task(first.task))
-        .expect("view")
-        .cursor();
+    let mut view = client.snapshot(Filter::Task(first.task)).expect("view");
     let mut changes = client
-        .subscribe(cursor, NonZeroU16::MAX)
+        .subscribe(view.cursor(), NonZeroU16::MAX)
         .expect("subscribe");
     client
         .select(
@@ -133,22 +133,21 @@ fn two_readers_share_a_session_and_close_revokes_the_last_idle_lease() {
         .expect("select");
     let started = Instant::now();
     loop {
-        let task = client.task(first.task).expect("snapshot");
-        if task.checkpoint_serial().is_some()
-            && task
-                .writers()
-                .bindings()
-                .any(|binding| task.writers().binding_paused(binding) == Some(false))
-        {
+        let task = client.task_view(first.task).expect("snapshot");
+        if running(&task) {
             break;
         }
         assert!(
             started.elapsed() < Duration::from_secs(20),
             "waiting for confirmed selection"
         );
-        if let Some(batch) = changes.next_batch(Duration::from_secs(1)).expect("poll") {
-            let cursor = batch.cursor();
-            changes.acknowledge(cursor).expect("acknowledge");
+        if let Some(durable) = changes
+            .next_batch(Duration::from_secs(1))
+            .expect("poll")
+            .and_then(|batch| batch.durable)
+        {
+            view.apply(durable).expect("apply");
+            changes.acknowledge(view.cursor()).expect("acknowledge");
         }
     }
     let mut first_reader = client.open_reader(first.task, file(2)).expect("reader");

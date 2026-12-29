@@ -12,7 +12,7 @@ mod tests;
 use crate::PlanError;
 use ito_domain::{
     Attempt, Binding, CheckpointSerial, Completion, CreateAttempt, DomainError, Execution,
-    ExecutionId, Generation, Selection, Session, Task,
+    ExecutionId, Generation, Selection, SelectionProgress, Session, Task,
 };
 use ito_ports::{
     checkpoint::{Capture, Checkpoint, MeterBaseline},
@@ -27,6 +27,16 @@ pub fn completion(
     selection: &Selection,
     capture: &Capture,
 ) -> Result<Completion, PlanError> {
+    Ok(progress(task, binding, selection, capture)?.completion())
+}
+
+/// Measure the live selection and its verdict from the same filtered picker.
+pub fn progress(
+    task: &Task,
+    binding: Binding,
+    selection: &Selection,
+    capture: &Capture,
+) -> Result<SelectionProgress, PlanError> {
     task.check_capture(binding, selection.key(), false)?;
     if capture.needs_recheck && capture.verified.iter().all(|v| *v) {
         return Err(DomainError::UnconfirmedSelection.into());
@@ -38,7 +48,7 @@ pub fn completion(
         selection_version,
         &selection.priorities(manifest)?,
     )?;
-    Ok(choice.completion(
+    Ok(choice.progress(
         selection.manifest_id(),
         selection_version,
         &capture.verified,
@@ -57,6 +67,8 @@ pub fn plan_checkpoint(
     let binding = baseline.stats().last_sample().binding;
     task.check_checkpoint(binding, choice.key())?;
     if let Some(saved) = previous
+        // The first seal of an upgraded task supplies the missing result.
+        && task.completion().is_some()
         && Some(saved.serial()) == task.checkpoint_serial()
         && saved.binding() == binding
         && saved.matches(&choice, &capture)
@@ -88,8 +100,12 @@ pub(crate) fn next_snapshot(
 
 /// Plan one retirement without granting a writer. The retirement store
 /// rechecks the original claim, exit or closure and the drained file group.
-pub fn plan_retire(task: &Task, next: Execution) -> Result<CommitPlan, PlanError> {
-    Ok(CommitPlan::retire(task, next)?)
+pub fn plan_retire(
+    task: &Task,
+    next: Execution,
+    completion: ito_domain::RetirementCompletion,
+) -> Result<CommitPlan, PlanError> {
+    Ok(CommitPlan::retire(task, next, completion)?)
 }
 
 /// Retry only in the session covered by the proof of non-execution.

@@ -8,6 +8,8 @@ use ito_lt_sys::DiskRequest;
 
 enum Failure {
     Pending(StoreFailure),
+    Unreadable,
+    Refused,
     Failed(Effect, StoreFailure),
 }
 
@@ -23,14 +25,31 @@ impl<W: ManagedWrite> Live<W> {
         let mut notify = false;
         let operation = self
             .native
-            .service_with_recheck_retry(
+            .service_with_upload_refusal(
                 |request| {
                     let (effect, result) = match request {
                         DiskRequest::UploadRead { offset, bytes } => {
-                            (Effect::Upload, disk.read(offset, bytes))
+                            let read = disk.read(offset, bytes);
+                            if let Err(cause) = read
+                                && super::policy::refuse_upload(cause, || {
+                                    disk.read_failure_persists(offset, bytes)
+                                })
+                            {
+                                notify = true;
+                                return Err(Failure::Refused);
+                            }
+                            (Effect::Upload, read)
                         }
                         DiskRequest::Read { offset, bytes } => {
-                            (Effect::Read, disk.read(offset, bytes))
+                            let read = disk.read(offset, bytes);
+                            if read == Err(StoreFailure::Unavailable)
+                                && matches!(policy, TicketPolicy::Ordinary)
+                                && disk.read_failure_persists(offset, bytes)
+                            {
+                                notify = true;
+                                return Err(Failure::Unreadable);
+                            }
+                            (Effect::Read, read)
                         }
                         DiskRequest::Write { offset, bytes } => {
                             (Effect::Write, disk.write(offset, bytes))
@@ -66,40 +85,39 @@ impl<W: ManagedWrite> Live<W> {
                     })
                 },
                 |failure| matches!(failure, Failure::Pending(_)),
+                |failure| matches!(failure, Failure::Refused),
             )
             .inspect_err(|_| self.progress.notify())?;
         let Some(result) = operation else {
             return Ok(false);
         };
-        if let Err(Failure::Pending(cause)) = result {
-            // An issued pause can wait on its original sync. Tell the
-            // host why, without failing the worker or resending bytes.
-            return Err(match cause {
-                StoreFailure::OutputFull => DriverError::Storage(cause),
-                _ => DriverError::Pending,
-            });
-        }
-        policy.completed();
-        if notify {
-            self.progress.notify();
-        }
-        if let Err(Failure::Failed(effect, cause)) = result {
-            // The worker revokes the grant and flags a failed upload.
-            // Do not turn a racing pause into an unknown outcome.
-            if matches!(effect, Effect::Upload) {
-                return Ok(true);
+        if !matches!(result, Err(Failure::Pending(_))) {
+            policy.completed();
+            if notify {
+                self.progress.notify();
             }
-            // Even the first flush can end the worker before any payload
-            // is pinned. The observing turn and later polls must agree
-            // that this writer needs retirement.
-            self.deferred = Some(match cause {
+        }
+        self.deferred = Some(match result {
+            Err(Failure::Pending(cause)) => {
+                // An issued pause can wait on its original sync. Tell the
+                // host why, without failing the worker or resending bytes.
+                return Err(match cause {
+                    StoreFailure::OutputFull => DriverError::Storage(cause),
+                    _ => DriverError::Pending,
+                });
+            }
+            // Both upload failures close the grant. Only a failed read under
+            // a live grant implicates data. Neither interrupts a racing pause.
+            Ok(()) | Err(Failure::Refused | Failure::Failed(Effect::Upload, _)) => return Ok(true),
+            Err(Failure::Unreadable) => Deferred::Unreadable,
+            Err(Failure::Failed(effect, cause)) => match cause {
                 StoreFailure::Unavailable | StoreFailure::Busy => Deferred::Unavailable,
                 StoreFailure::OutputFull => Deferred::OutputFull,
                 StoreFailure::Unauthorized => self.denied_ticket(effect)?,
                 _ => return Err(DriverError::Storage(cause)),
-            });
-            self.report_deferred()?;
-        }
+            },
+        });
+        self.report_deferred()?;
         Ok(true)
     }
 

@@ -70,10 +70,33 @@ fn add_download(profile: &mut ManagedProfile, database: &Path) -> Result<(), Box
         return Err("missing selection receipt".into());
     }
 
-    let batch = changes
-        .next_batch(Duration::from_secs(1))?
-        .ok_or(ProfileError::Timeout)?;
-    view.apply(batch)?;
+    // A receipt sets our goal. Only a batch from the log can advance
+    // the saved cursor, even when the batch has no visible rows.
+    while view.cursor().scanned() < chosen.sequence.get() {
+        let batch = changes
+            .next_batch(Duration::from_secs(1))?
+            .ok_or(ProfileError::Timeout)?;
+        let statuses = batch.statuses;
+        if let Some(durable) = batch.durable {
+            view.apply(durable)?;
+            changes.acknowledge(view.cursor())?;
+        }
+        // A live update can be ahead of this replica during catch-up.
+        for update in statuses {
+            if view.rows().iter().any(|row| {
+                row.task == update.task
+                    && row.control_version == update.control_version
+                    && !row.released
+            }) {
+                println!(
+                    "task {} verified {:?}, traffic {:?}",
+                    update.task.get(),
+                    update.status.verified,
+                    update.status.traffic
+                );
+            }
+        }
+    }
     if view
         .rows()
         .first()
@@ -81,8 +104,17 @@ fn add_download(profile: &mut ManagedProfile, database: &Path) -> Result<(), Box
     {
         return Err("creation absent from the view".into());
     }
-    changes.acknowledge(view.cursor())?;
     changes.close();
+
+    // Use one observation for the last sealed result and the current
+    // activity. A fresh selection may still be waiting for its first seal.
+    let task = client.task_view(chosen.task)?;
+    println!(
+        "activity {:?}, discovery {:?}, last completion {:?}",
+        task.status.activity,
+        task.status.discovery,
+        task.record.completion()
+    );
     Ok(())
 }
 

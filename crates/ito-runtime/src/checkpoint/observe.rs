@@ -2,13 +2,13 @@
 //! Drop the result on revision changes, including pause and removal.
 
 use super::{
-    Binding, CheckpointDriver, CheckpointStore, Checkpoints, DriverResolver, Selection,
-    StoreFailure, Task, WorkerError, sample_task_capture,
+    Binding, CheckpointDriver, CheckpointStore, Checkpoints, DriverResolver, PickerSample,
+    Selection, StoreFailure, Task, WorkerError,
 };
 use crate::routing::resolve;
 use ito_domain::{Completion, SharingGoal};
 use ito_engine::{
-    checkpoint::completion,
+    checkpoint::{completion, progress},
     sharing::{SharingAssessment, assess},
 };
 use ito_ports::checkpoint::Capture;
@@ -48,6 +48,29 @@ impl<S: CheckpointStore, R: DriverResolver<Driver: CheckpointDriver> + ?Sized>
         })
     }
 
+    // None requests a fresh fenced capture. Defer accounting and
+    // measurement to that seal so the baseline is loaded only once.
+    pub(super) fn observe_picker(
+        &self,
+        binding: Binding,
+    ) -> Result<Option<PickerSample>, WorkerError> {
+        self.observe(binding, |task, choice, actual| {
+            let progress = progress(task, binding, choice, actual)?;
+            // Byte deltas alone must not bypass the periodic seal interval.
+            let current = progress.completion();
+            if current.wanted_complete() && Some(current) != task.completion() {
+                return Ok(None);
+            }
+            let stats = self.totals(task, binding, actual, None)?;
+            Ok(Some(PickerSample::new(
+                progress,
+                task.checkpoint_serial(),
+                actual.needs_recheck,
+                &stats,
+            )))
+        })
+    }
+
     /// Inspect eligibility without changing the task, its counters or the
     /// driver's upload policy. Retry Busy on a later scheduler turn.
     pub fn sharing(
@@ -56,14 +79,7 @@ impl<S: CheckpointStore, R: DriverResolver<Driver: CheckpointDriver> + ?Sized>
         goal: &SharingGoal,
     ) -> Result<SharingAssessment, WorkerError> {
         self.observe(binding, |task, choice, actual| {
-            let baseline = self.store.baseline(self.history, task)?;
-            let stats = sample_task_capture(
-                task,
-                binding,
-                actual,
-                self.sample_tick()?,
-                baseline.as_ref(),
-            )?;
+            let stats = self.totals(task, binding, actual, None)?;
             Ok(assess(task, binding, choice, actual, stats, goal)?)
         })
     }

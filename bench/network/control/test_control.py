@@ -89,7 +89,8 @@ class SlowConsumer(TestCase):
                          mode, True)
             self.assertLessEqual(set(data), FIELDS)
             self.assertEqual(data["rebuilt"], int(mode == "trimmed"))
-            self.assertEqual(data["progress_offered"], 1000)
+            self.assertEqual(data["progress_updates"], 1000)
+            self.assertEqual(data["statuses"], 0 if mode == "trimmed" else 64)
             self.assertEqual(data["accepted_ns"], [1] * 200)
 
     def test_a_short_pause_or_overflow_cannot_replace_a_slow_consumer_observation(self):

@@ -8,6 +8,23 @@ import unittest
 from linkage import check_linkage, check_session_plugins
 
 
+# The pinned Apple verifier is part of the actual managed capacity image.
+APPLE_VERIFY = ("0000000001234567 T <rustls_platform_verifier::verification::apple::Verifier "
+                "as rustls::verify::ServerCertVerifier>::verify_server_cert\n")
+APPLE_IMPORTS = """                 U _SecCertificateCopySubjectSummary
+                 U _SecCertificateCreateWithData
+                 U _SecCopyErrorMessageString
+                 U _SecPolicyCreateSSL
+                 U _SecTrustCreateWithCertificates
+                 U _SecTrustEvaluateWithError
+                 U _SecTrustSetAnchorCertificates
+                 U _SecTrustSetAnchorCertificatesOnly
+                 U _SecTrustSetOCSPResponse
+                 U _SecTrustSetVerifyDate
+"""
+APPLE_BINDINGS = "".join(f"  (undefined) external {line.split()[1]} (from Security)\n"
+                         for line in APPLE_IMPORTS.splitlines())
+
 MAC_SYMBOLS = """0000000100005000 T _ito_lt_abi_version
 0000000100005010 t libtorrent::version()
 0000000100005020 t libtorrent::session::session()
@@ -60,6 +77,11 @@ class SessionPluginTests(unittest.TestCase):
                  + self.PARAMS + "libtorrent::v2::session_params&&)\n")
         check_session_plugins("session.cpp.o:\n" + "".join(
             "                 U " + symbol + "\n" for symbol in linux.splitlines()))
+
+    def test_only_the_rust_verifier_can_link_apple_trust_functions(self):
+        for symbol in ("_SecTrustEvaluateWithError", "_kSecClass", "  U _SecKeychainOpen"):
+            with self.assertRaisesRegex(ValueError, "Security API"):
+                check_session_plugins(self.BRIDGE + symbol + "\n")
 
     def test_smart_ban_and_implicit_defaults_are_rejected_even_alongside_valid_sessions(self):
         for call in (
@@ -139,16 +161,31 @@ class LinkageTests(unittest.TestCase):
                     check_linkage(platform, chain, symbols)
                 with self.assertRaisesRegex(ValueError, "unexpected native dependencies"):
                     check_linkage(platform, chain, peer, benchmark=True)
-                check_linkage(platform, chain, peer, profile_benchmark=True)
-                for invalid in (peer + "                 U _SecItemCopyMatching\n",
-                                peer + "                 U _SecKeychainOpen\n",
-                                peer.replace("torrent_capture", ""),
-                                peer.replace("torrent_inspect_metainfo", ""),
-                                peer.replace("torrent_open_swarm", "")):
+                capacity = peer + APPLE_VERIFY + APPLE_IMPORTS
+
+                def audit(binary, deps=chain, bindings=APPLE_BINDINGS):
+                    check_linkage(platform, deps, binary, profile_benchmark=True, bindings=bindings)
+
+                audit(capacity)
+                for invalid in (peer, peer + APPLE_VERIFY, peer + APPLE_IMPORTS,
+                                capacity + APPLE_VERIFY,
+                                capacity + "                 U _SecItemCopyMatching\n",
+                                capacity + "                 U _SecKeychainOpen\n",
+                                capacity + "                 U _kSecClass\n",
+                                capacity + "                 U _SecTrustSetPolicies\n",
+                                capacity.replace("_SecTrustEvaluateWithError", "_Other"),
+                                capacity.replace("torrent_capture", ""),
+                                capacity.replace("torrent_inspect_metainfo", ""),
+                                capacity.replace("torrent_open_swarm", "")):
                     with self.assertRaises(ValueError):
-                        check_linkage(platform, chain, invalid, profile_benchmark=True)
-                with self.assertRaises(ValueError):
-                    check_linkage(platform, macos("/tmp/Security"), peer, profile_benchmark=True)
+                        audit(invalid)
+                for bad in (macos("/tmp/Security"), macos()):
+                    with self.assertRaises(ValueError):
+                        audit(capacity, deps=bad)
+                for bad in ("", APPLE_BINDINGS.replace("(from Security)", "(from libSystem)", 1),
+                            APPLE_BINDINGS + "  (undefined) external _Other (from Security)\n"):
+                    with self.assertRaises(ValueError):
+                        audit(capacity, bindings=bad)
             check_linkage(platform, libraries, peer, benchmark=True)
             with self.assertRaises(ValueError):
                 check_linkage(platform, libraries, image, benchmark=True)

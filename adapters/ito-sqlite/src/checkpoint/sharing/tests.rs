@@ -1,5 +1,7 @@
 //! A changed policy encoding cannot quietly weaken a compound goal.
 
+mod admission;
+
 use super::policy::{decode, encode};
 use crate::StoreError;
 use ito_domain::{SharingCondition::*, SharingGoal, SharingPolicy::*};

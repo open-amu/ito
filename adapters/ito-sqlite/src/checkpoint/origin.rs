@@ -54,7 +54,7 @@ pub(super) fn candidates(
     if task.rechecking() {
         restart::check_payloads(db, task.execution().id)?;
     }
-    record::exact(db, history, task.download(), &source, serial)
+    record::exact(db, history, task, &source, serial)
 }
 
 pub(super) fn group(

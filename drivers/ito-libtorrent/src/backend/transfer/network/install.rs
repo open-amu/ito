@@ -94,6 +94,9 @@ impl<W: ManagedWrite> Live<W> {
                 .activate(settings.capabilities(), discovery, listener)
                 .is_ok()
         {
+            if settings != NetworkSettings::CLOSED {
+                self.candidates.install(mode, self.proxy);
+            }
             self.route.install(action);
         } else {
             // Only back off a locally attempted opening. Never delay

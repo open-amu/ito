@@ -105,7 +105,7 @@ fn change_before_restart(change: impl FnOnce(&ProfileClient, Receipt) -> Receipt
         assert_eq!(shared.task(task), Ok(edited.clone()));
         assert_eq!(
             owner.admit(shared, shared.delivery_snapshot(task)),
-            Ok(Some(TaskBlocker::ExitProof))
+            Ok(Some(Parked::ExitRequired))
         );
         assert!(store.manifest(history, task) == Ok(claim));
         assert_eq!(shared.files(&root).release(task), Ok(false));

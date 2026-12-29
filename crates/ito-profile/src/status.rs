@@ -1,8 +1,20 @@
 //! An obstacle describes the current execution only. It is neither stored
 //! as user intent nor permission to operate on a writer.
 
-mod reports;
-pub(crate) use reports::Reports;
+mod model;
+mod reason;
+mod recent;
+#[cfg(test)]
+pub(crate) use TaskBlocker::*;
+pub use model::{Activity, Discovery, DiscoveryIssue, TaskStatus, TaskView, Traffic, WaitReason};
+#[cfg(test)]
+pub(crate) use reason::network;
+pub use recent::StatusUpdate;
+pub(crate) use recent::{Latest, Recent};
+#[cfg(test)]
+pub(crate) fn reported(shared: &crate::Shared, task: &crate::Task) -> Activity {
+    reason::status(task, shared.parking.get(task), std::time::Instant::now()).activity
+}
 
 use crate::{ProfileClient, ProfileError, TaskId};
 use ito_domain::{Completion, Desired};
@@ -49,24 +61,14 @@ pub enum TaskBlocker {
     MetainfoUnconfirmed,
     /// A credential provider is unavailable.
     Keys,
-    /// Discovery failed on the current route. Wait for the next scheduled
-    /// tracker attempt. Existing transfers may still make progress.
-    Tracker,
-    /// A replacement route has no connections. A prior successful
-    /// announcement sets the earliest time to request fresh peers.
-    TrackerInterval,
-    /// The platform verifier is unavailable for HTTPS discovery.
-    TrackerTrust,
     /// A backup still needs an independent survey.
     Restore,
-    /// Eight session slots are already reserved.
-    Capacity,
-    /// A busy resource or stale observation delayed this task alone.
-    Retry,
     /// Local storage has no free space.
     DiskFull,
     /// A required file is unavailable or held elsewhere.
     Files,
+    /// Repeated failures exhausted the automatic recheck attempts.
+    Damaged,
     /// Current network settings or conditions exclude transfer.
     NetworkConditions,
     /// A missing proof can obstruct network expansion and clean shutdown.
@@ -82,11 +84,9 @@ pub enum TaskBlocker {
 }
 
 impl TaskBlocker {
-    pub(crate) fn after_failure(desired: Desired, error: ProfileError) -> Self {
+    fn after_failure(desired: Desired, error: ProfileError) -> Self {
         match error {
             ProfileError::Missing => Self::MissingMetainfo,
-            ProfileError::Storage(StoreFailure::Busy | StoreFailure::StalePlan)
-            | ProfileError::Driver(ito_libtorrent::DriverError::Pending) => Self::Retry,
             ProfileError::Storage(StoreFailure::Full | StoreFailure::OutputFull) => Self::DiskFull,
             ProfileError::Storage(StoreFailure::Unauthorized | StoreFailure::Unavailable)
                 if desired == Desired::Removed =>
@@ -115,13 +115,10 @@ impl TaskBlocker {
             Self::Selection => TaskAction::Select,
             Self::NetworkConfirmation | Self::NetworkConditions => TaskAction::ConfigureNetwork,
             Self::MissingMetainfo => TaskAction::SupplyMetainfo,
-            Self::MetainfoUnconfirmed => TaskAction::VerifyFiles,
+            Self::MetainfoUnconfirmed | Self::Damaged => TaskAction::VerifyFiles,
             Self::Keys => TaskAction::UnlockKeys,
-            Self::TrackerTrust => TaskAction::CheckTrust,
             Self::Restore => TaskAction::VerifyRestore,
-            Self::Capacity | Self::Retry | Self::Files | Self::Tracker | Self::TrackerInterval => {
-                TaskAction::Wait
-            }
+            Self::Files => TaskAction::Wait,
             Self::DiskFull => TaskAction::FreeSpace,
             Self::ExitProof | Self::Checkpoint | Self::Worker => TaskAction::VerifyExit,
             Self::Frozen | Self::Backend => TaskAction::Inspect,
@@ -130,20 +127,38 @@ impl TaskBlocker {
 }
 
 impl ProfileClient {
-    /// Get the last obstacle for this intent. Retry the lookup as the
-    /// host progresses. No result implies neither completion nor a grant.
-    pub fn blocker(&self, task_id: TaskId) -> Result<Option<TaskBlocker>, ProfileError> {
-        let task = self.task(task_id)?;
-        let (reason, _) = self.shared.reports.get(&task);
-        Ok(reason.or_else(|| {
-            (task.selection().is_none() && task.desired() == Desired::Run)
-                .then_some(TaskBlocker::Selection)
-        }))
+    /// Read one authorized revision and the observations for that intent.
+    /// Missing and invisible IDs are indistinguishable. Refresh after a
+    /// concurrent change. A status never grants file or network access.
+    pub fn task_view(&self, task_id: TaskId) -> Result<TaskView, ProfileError> {
+        self.shared.ensure_open()?;
+        let view = read_view(&self.shared.parking, task_id, || {
+            ito_runtime::Watch::new(&*self.shared.store)
+                .current(self.scope, task_id)?
+                .ok_or(ProfileError::Missing)
+        })?;
+        self.shared.ensure_open()?;
+        Ok(view)
     }
+}
 
-    /// Return the most recent verified completion observation in this run.
-    /// An observation cannot authorize a read. Open a reader separately.
-    pub fn completion(&self, task_id: TaskId) -> Result<Option<Completion>, ProfileError> {
-        Ok(self.shared.reports.get(&self.task(task_id)?).1)
+#[cfg(test)]
+pub(crate) fn obstacle(view: TaskView) -> Option<TaskBlocker> {
+    if let Activity::Blocked(reason) = view.status.activity {
+        return Some(reason);
     }
+    None
+}
+
+fn read_view(
+    parking: &crate::coordinator::Parking,
+    task_id: TaskId,
+    current: impl FnOnce() -> Result<(crate::Task, crate::Projection), ProfileError>,
+) -> Result<TaskView, ProfileError> {
+    // A pause seal can replace the old record and retire its live sample
+    // during the read. Snapshot the sample first so at least one survives.
+    let report = parking.observe(task_id);
+    let (task, record) = current()?;
+    let status = reason::status(&task, report(&task), std::time::Instant::now());
+    Ok(TaskView { record, status })
 }

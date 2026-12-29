@@ -168,3 +168,21 @@ fn shutdown_cannot_confirm_an_open_grant_or_hide_a_failed_withdrawal() {
         );
     }
 }
+
+#[test]
+fn a_replacement_cannot_reoffer_before_readback_or_after_inhibition() {
+    let mut route = Route::default();
+    let mut action = query(2);
+    action.stage = NetworkStage::Activate(query(1).sequence);
+    route.install(action.clone());
+    assert!(route.verified().is_none());
+    route.inspect(
+        action.clone(),
+        Some(open()),
+        false,
+        NetworkConnections::default(),
+    );
+    assert_eq!(route.verified(), Some(&action));
+    assert!(route.inhibit());
+    assert!(route.verified().is_none());
+}

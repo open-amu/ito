@@ -171,6 +171,13 @@ const SCHEMA: &[Migration] = &[
         }),
         validate: Some(retirement::validate),
     },
+    Migration {
+        schema_version: 15,
+        scripts: &[include_str!("../../../migrations/038_completion.sql")],
+        before: None,
+        after: Some(|db, _| crate::projection::completion::validate(db)),
+        validate: Some(crate::projection::completion::validate),
+    },
 ];
 
 pub(in crate::open) const CURRENT: i32 = SCHEMA[SCHEMA.len() - 1].schema_version;

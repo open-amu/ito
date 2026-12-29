@@ -27,7 +27,12 @@ fn the_unsent_successor_survives_event_pruning_but_not_a_damaged_retirement_link
         Generation::new(successor.generation.get() + 1).expect("next generation");
     successor.session.epoch =
         InstanceEpoch::new(successor.session.epoch.get() + 1).expect("new session");
-    let plan = CommitPlan::retire(&prior, successor).expect("unreleased task");
+    let plan = CommitPlan::retire(
+        &prior,
+        successor,
+        ito_domain::RetirementCompletion::Preserve,
+    )
+    .expect("unreleased task");
     let tx = db.transaction()?;
     commit::retire(&tx, &plan)?;
     tx.commit()?;

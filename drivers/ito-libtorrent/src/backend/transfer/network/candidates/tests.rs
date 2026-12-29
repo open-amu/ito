@@ -1,0 +1,142 @@
+//! Record offers without a socket so denied origins, lost families and
+//! busy batches can be checked separately from connection timing.
+
+use super::*;
+use std::net::{Ipv4Addr, Ipv6Addr};
+
+const PUBLIC: Mode = Mode::Trackers(SourcePrivacy::Public);
+fn sequence(value: u64) -> NetworkSequence {
+    NetworkSequence::new(value).expect("grant")
+}
+fn peer(port: u16) -> SocketAddr {
+    (Ipv4Addr::new(8, 8, 8, 8), port).into()
+}
+
+fn offered(
+    list: &mut PublicCandidates,
+    grant: u64,
+    caps: NetworkCapabilities,
+    families: PeerFamilies,
+) -> Vec<SocketAddr> {
+    let mut offered = Vec::new();
+    list.offer(sequence(grant), caps, families, |_, peers| {
+        offered.extend_from_slice(peers);
+        Ok(PeerAdmission::Accepted)
+    })
+    .expect("observed grant");
+    offered
+}
+
+#[test]
+fn newest_128_distinct_candidates_survive_and_are_offered_once_per_grant() {
+    let mut list = PublicCandidates::default();
+    list.install(PUBLIC, None);
+    let peers: Vec<_> = (1024..1153).map(peer).collect();
+    list.remember(sequence(1), PeerOrigin::Http, &peers[..128]);
+    list.remember(sequence(1), PeerOrigin::Http, &[peers[0], peers[128]]);
+    let grant = |list: &mut PublicCandidates, number| {
+        offered(list, number, NetworkCapabilities::ALL, PeerFamilies::Ipv4)
+    };
+    assert!(grant(&mut list, 1).is_empty());
+    let actual = grant(&mut list, 2);
+    assert_eq!(actual.len(), 128);
+    assert_eq!(actual[..2], [peers[128], peers[0]]);
+    assert!(!actual.contains(&peers[1]));
+    assert!(grant(&mut list, 2).is_empty());
+    assert_eq!(grant(&mut list, 3), actual);
+}
+
+#[test]
+fn private_and_unverified_writers_and_multicast_never_supply_a_replacement() {
+    for privacy in [
+        SourcePrivacy::Private,
+        SourcePrivacy::Unknown,
+        SourcePrivacy::DeclaredPublic,
+        SourcePrivacy::Public,
+    ] {
+        let mut list = PublicCandidates::default();
+        list.install(Mode::Trackers(privacy), None);
+        if privacy != SourcePrivacy::Public {
+            list.remember(sequence(1), PeerOrigin::Https, &[peer(2400)]);
+        }
+        list.remember(sequence(1), PeerOrigin::Multicast, &[peer(2401)]);
+        list.install(PUBLIC, None);
+        assert!(offered(&mut list, 2, NetworkCapabilities::ALL, PeerFamilies::Ipv4).is_empty());
+    }
+}
+
+#[test]
+fn each_change_of_proxy_drops_every_old_candidate_even_after_withdrawal() {
+    let a = ProxyEndpoint::new(1080);
+    let b = ProxyEndpoint::new(1081);
+    for (from, to) in [(None, a), (a, None), (a, b), (a, a)] {
+        let mut list = PublicCandidates::default();
+        list.install(PUBLIC, from);
+        list.remember(sequence(1), PeerOrigin::Https, &[peer(2400)]);
+        list.install(PUBLIC, to);
+        let actual = offered(&mut list, 2, NetworkCapabilities::ALL, PeerFamilies::Ipv4);
+        assert_eq!(actual.len(), usize::from(from == to));
+    }
+}
+
+#[test]
+fn every_offer_rechecks_origin_address_and_both_family_limits() {
+    use NetworkCapability::*;
+    let mut list = PublicCandidates::default();
+    list.install(PUBLIC, None);
+    let v6: SocketAddr = (
+        Ipv6Addr::new(0x2606, 0x4700, 0x4700, 0, 0, 0, 0, 0x1111),
+        2048,
+    )
+        .into();
+    list.remember(sequence(1), PeerOrigin::Https, &[peer(2048), peer(1), v6]);
+    list.remember(sequence(1), PeerOrigin::Dht, &[peer(2049)]);
+    list.remember(sequence(1), PeerOrigin::Pex, &[peer(2050)]);
+    let tracker = [HttpsTracker].into();
+    assert_eq!(
+        offered(&mut list, 2, tracker, PeerFamilies::Dual),
+        [peer(2048)]
+    );
+    assert_eq!(
+        offered(
+            &mut list,
+            3,
+            [HttpsTracker, Ipv6].into(),
+            PeerFamilies::Ipv4
+        ),
+        [peer(2048)]
+    );
+    assert_eq!(
+        offered(&mut list, 4, NetworkCapabilities::ALL, PeerFamilies::Ipv6),
+        [v6]
+    );
+    assert_eq!(
+        offered(&mut list, 5, [Dht, Pex].into(), PeerFamilies::Dual),
+        [peer(2049), peer(2050)]
+    );
+}
+
+#[test]
+fn busy_retries_only_the_undelivered_batch() {
+    let mut list = PublicCandidates::default();
+    list.install(PUBLIC, None);
+    list.remember(sequence(1), PeerOrigin::Https, &[peer(2048)]);
+    list.remember(sequence(1), PeerOrigin::Http, &[peer(2049)]);
+    let result = list.offer(
+        sequence(2),
+        NetworkCapabilities::ALL,
+        PeerFamilies::Dual,
+        |source, _| {
+            if matches!(source, PeerOrigin::Https) {
+                Ok(PeerAdmission::Accepted)
+            } else {
+                Err(DriverError::Pending)
+            }
+        },
+    );
+    assert_eq!(result, Err(DriverError::Pending));
+    assert_eq!(
+        offered(&mut list, 2, NetworkCapabilities::ALL, PeerFamilies::Dual),
+        [peer(2049)]
+    );
+}

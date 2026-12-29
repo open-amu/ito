@@ -14,6 +14,7 @@ pub(super) enum Request {
     Plaintext,
     Blocked,
     Boundary,
+    Refused,
     Corrupt,
     CorruptNeighbor,
     Interior,
@@ -89,7 +90,7 @@ pub(super) fn request<D>(trial: &Trial<D>, kind: Request, expected: u64) {
     });
     let purpose = match kind {
         Request::Plaintext => "clear",
-        Request::Blocked | Request::Corrupt => "blocked",
+        Request::Blocked | Request::Refused | Request::Corrupt => "blocked",
         Request::CorruptNeighbor => "blocked-next",
         Request::Boundary => "boundary",
         Request::Interior => "piece",
@@ -102,6 +103,7 @@ pub(super) fn request<D>(trial: &Trial<D>, kind: Request, expected: u64) {
         let now = snapshot();
         let denial = match kind {
             Request::Corrupt | Request::CorruptNeighbor => now.upload_fault,
+            Request::Refused => before.upload_enabled && !now.upload_enabled,
             Request::Blocked | Request::Boundary => now.upload_rejected > before.upload_rejected,
             Request::Plaintext | Request::Interior | Request::Complete => false,
         };
@@ -127,10 +129,9 @@ pub(super) fn request<D>(trial: &Trial<D>, kind: Request, expected: u64) {
             assert_eq!(result.trim(), "0");
             assert!(snapshot().upload_rejected > before.upload_rejected);
         }
-        Request::Corrupt | Request::CorruptNeighbor => {
+        Request::Refused | Request::Corrupt | Request::CorruptNeighbor => {
             assert_eq!(result.trim(), "0");
-            let now = snapshot();
-            assert!(now.upload_fault && !now.upload_enabled);
+            assert!(!snapshot().upload_enabled);
         }
         Request::Interior | Request::Complete => {
             assert_eq!(
@@ -157,5 +158,8 @@ pub(super) fn request<D>(trial: &Trial<D>, kind: Request, expected: u64) {
     });
     let damaged = matches!(kind, Request::Corrupt | Request::CorruptNeighbor);
     assert_eq!(after.upload_fault, damaged);
-    assert_eq!(after.upload_enabled, before.upload_enabled && !damaged);
+    assert_eq!(
+        after.upload_enabled,
+        before.upload_enabled && !damaged && !matches!(kind, Request::Refused)
+    );
 }

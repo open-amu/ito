@@ -67,11 +67,11 @@ impl Reserved<'_> {
                             StoreFailure::Busy
                             | StoreFailure::StalePlan
                             | StoreFailure::OutcomeUnknown,
-                        )) => TaskBlocker::Files,
+                        )) => crate::coordinator::Parked::Files,
                         Err(error) => return Err(error),
                     }
                 }
-                Err(ProfileError::Storage(StoreFailure::Busy)) => TaskBlocker::Retry,
+                Err(ProfileError::Storage(StoreFailure::Busy)) => crate::coordinator::Parked::Retry,
                 Err(error) => return Err(error),
             };
             // The edit or a commit with an unknown outcome can supersede
@@ -86,7 +86,7 @@ impl Reserved<'_> {
                     return Ok(());
                 }
                 Ok(current) if current == *self.task => {
-                    shared.reports.set(&current, Some(reason), None)
+                    shared.parking.set(&current, Report::Waiting(reason))
                 }
                 Ok(_) => return Err(StoreFailure::StalePlan.into()),
                 Err(ProfileError::Storage(StoreFailure::Busy)) => {}

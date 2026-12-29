@@ -2,6 +2,8 @@
 //! No old bitmap grants possession, even after every checksum matches.
 
 mod bitmap;
+mod completion;
+pub(super) use completion::{check_completion, exact};
 mod context;
 mod counters;
 mod fence;
@@ -20,9 +22,9 @@ use ito_ports::{
 use rusqlite::{Connection, OptionalExtension, params};
 use slot::Slot;
 
-// A restart receipt names one exact serial, even if a newer copy is
-// repaired later. Never substitute a different bitmap or counter sample.
-pub(super) fn exact(
+// Decode one serial only. The caller determines if this is the
+// designated head or an older slot usable as a meter fallback.
+pub(super) fn read(
     db: &Connection,
     history: History,
     download: Download,

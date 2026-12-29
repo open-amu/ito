@@ -49,7 +49,7 @@ impl ProfileClient {
     }
 
     /// Read one visible task. Missing and unauthorized task IDs are indistinguishable.
-    pub fn task(&self, task: TaskId) -> Result<Task, ProfileError> {
+    pub(crate) fn task(&self, task: TaskId) -> Result<Task, ProfileError> {
         self.shared.ensure_open()?;
         self.shared
             .service

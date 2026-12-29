@@ -4,8 +4,8 @@
 extern crate alloc;
 
 use crate::PlanError;
-use alloc::{vec, vec::Vec};
-use ito_domain::{ByteRange, DomainError, PieceMap, Selection};
+use alloc::vec::Vec;
+use ito_domain::{DomainError, Selection};
 use ito_ports::{
     checkpoint::{Checkpoint, DriverFormat},
     sources::MetainfoStatus,
@@ -52,23 +52,14 @@ pub fn plan_full_recheck(installed: &Selection) -> Result<Vec<bool>, PlanError> 
 }
 
 fn candidates(installed: &Selection, previous: Option<&[bool]>) -> Result<Vec<bool>, PlanError> {
-    let manifest = installed.manifest();
-    let count = usize::try_from(manifest.piece_count()).map_err(|_| DomainError::RangeOverflow)?;
-    if count > ito_ports::checkpoint::MAX_PIECES || previous.is_some_and(|bits| bits.len() != count)
-    {
-        return Err(DomainError::RangeOverflow.into());
-    }
-    let mut candidates = vec![false; count];
-    for &file_id in installed.files() {
-        let file = manifest.file(file_id)?;
-        if file.length() == 0 {
-            continue;
+    let mut wanted = installed.wanted_pieces(ito_ports::checkpoint::MAX_PIECES)?;
+    if let Some(saved) = previous {
+        if saved.len() != wanted.len() {
+            return Err(DomainError::RangeOverflow.into());
         }
-        let range = PieceMap::new(file, ByteRange::new(0, file.length())?)?;
-        for index in range.piece_indices() {
-            let index = usize::try_from(index).map_err(|_| DomainError::RangeOverflow)?;
-            candidates[index] = previous.is_none_or(|bits| bits[index]);
+        for (candidate, &present) in wanted.iter_mut().zip(saved) {
+            *candidate &= present;
         }
     }
-    Ok(candidates)
+    Ok(wanted)
 }

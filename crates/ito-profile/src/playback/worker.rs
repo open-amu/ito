@@ -80,6 +80,11 @@ pub(super) fn run(
             let reader =
                 Lease::open(&mut owner, &shared, &wake, open.file).map(|(lease, reader)| {
                     leases.push(lease);
+                    // A late client reply could otherwise consume a request
+                    // for a successor that kept this same control version.
+                    shared
+                        .demand
+                        .reader_opened(group.task, group.control_version);
                     reader
                 });
             let _ = open.reply.try_send(reader);

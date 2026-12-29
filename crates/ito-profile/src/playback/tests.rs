@@ -1,12 +1,57 @@
 //! A reader opening at the idle transition must either wake a live worker
 //! or see a refusal. No test depends on the speed of a driver.
 
+mod completion;
 mod exit;
 #[cfg(unix)]
 mod transfer;
 
 use super::{wake::PlaybackWake, *};
 use std::time::Duration;
+
+// A predecessor's result is still visible during a replacement scan.
+// A reader or an offline piece requires this writer's own seal and resume.
+fn running(app: &ProfileClient, task: TaskId) -> bool {
+    let current = app.task(task).expect("current writer");
+    current.checkpoint_serial().is_some()
+        && !current.rechecking()
+        && current
+            .writers()
+            .bindings()
+            .any(|binding| current.writers().binding_paused(binding) == Some(false))
+}
+
+// A seal can populate task_view before the worker has served pending
+// readers or published that revision. Inspect the buffer without polling
+// the subscriber whose first delivery the test needs to observe.
+fn published_picker(app: &ProfileClient, task: TaskId) -> Option<crate::TaskStatus> {
+    let current = app.task(task).expect("current writer");
+    let key = ito_ports::watch::StatusKey::from(&current);
+    app.shared
+        .parking
+        .recent()
+        .since(&mut 0)
+        .into_iter()
+        .find(|entry| entry.key == key)
+        .map(|entry| entry.at(std::time::Instant::now()).status)
+        .filter(|status| status.traffic.is_some())
+}
+
+fn driver(app: &ProfileClient, task: TaskId) -> Arc<Driver> {
+    let readers = app.shared.playback.0.lock().expect("registrations");
+    readers
+        .get(&task.get())
+        .expect("live session")
+        .driver
+        .clone()
+}
+
+fn request_reader(app: &ProfileClient, task: TaskId, file: FileId) {
+    assert!(matches!(
+        app.open_reader(task, file),
+        Err(ProfileError::Storage(StoreFailure::Busy))
+    ));
+}
 
 #[test]
 fn delayed_opens_cannot_cancel_a_group_started_by_a_newer_control() {

@@ -9,6 +9,11 @@
 - Storage: [network/session.rs](../../adapters/ito-sqlite/src/network/session.rs), widening in [network/session/frontier.rs](../../adapters/ito-sqlite/src/network/session/frontier.rs)
 - Driver: [backend/transfer/network.rs](../../drivers/ito-libtorrent/src/backend/transfer/network.rs), listeners in [backend/listener.rs](../../drivers/ito-libtorrent/src/backend/listener.rs)
 
+[Route review](../../crates/ito-profile/src/session/network/review.rs) distinguishes open, waiting
+and restricted routes. A selection or control hold waits. For a closed writer use the
+opening permission sampled by `NetworkTarget` and the host policy. Only an open route
+reports active discovery. A quota refusal remains visible but needs another activation.
+
 ## Windows listeners
 
 The [native check](../../native/ito-lt-sys/cpp/torrent/tracker/listener/adapters.hpp)
@@ -58,7 +63,8 @@ per-platform state is in [platforms](../evidence/platforms.md).
   after reopen, continuation from verified pieces and cancellation of four silent announcements.
   Test autonomous completion, immediate playback and a seek over outstanding peer requests.
   [Reconnection](../../tests/contracts/libtorrent_peer/wan/managed/reconnect.rs) replaces the
-  peer after pause, a network switch and a limit change. Check a long station minimum separately.
+  peer after pause, a network switch and a limit change. At a long station minimum
+  reuse a reachable public peer, wait for a lost peer and exclude private peers.
   Join the [peer](../../tests/contracts/libtorrent_peer/wan/peer.rs) before checking byte totals.
   Never request the verified prefix. Only concurrent playback may repeat a cancelled block.
   [Namespace counters and sockets](../../tests/contracts/libtorrent_peer/wan/managed/tracker.rs)

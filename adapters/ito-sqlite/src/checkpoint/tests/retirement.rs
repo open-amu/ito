@@ -1,6 +1,8 @@
 //! Check the transaction below the independent closure proof. Neither
 //! creating a session nor reconstructing one may manufacture a readback.
 
+mod completion;
+
 use super::*;
 use crate::{checkpoint, selection};
 use ito_domain::{Attempt, CreateAttempt, Creation, SelectionStatus};
@@ -11,7 +13,10 @@ fn plan(f: &Fixture) -> Result<CommitPlan> {
     next.id = restart::next_execution(&f.db, f.history)?;
     next.generation = Generation::new(next.generation.get() + 1).expect("next generation");
     next.session.epoch = InstanceEpoch::new(next.session.epoch.get() + 1).expect("new session");
-    Ok(CommitPlan::retire(&task, next).expect("retire"))
+    Ok(
+        CommitPlan::retire(&task, next, ito_domain::RetirementCompletion::Preserve)
+            .expect("retire"),
+    )
 }
 
 fn retire(f: &Fixture) -> Result<Task> {
@@ -153,14 +158,67 @@ fn a_pending_replacement_transfers_both_file_claims_and_only_the_requested_choic
 }
 
 #[test]
+fn retiring_during_a_fallback_recheck_keeps_the_named_meter_until_the_next_seal() -> Result<()> {
+    let f = Fixture::running()?;
+    let source = f.seal_verified(1, vec![false; 3])?;
+    f.seal_verified(2, vec![true; 3])?;
+    let digest: Vec<u8> =
+        f.db.query_row("SELECT digest FROM checkpoints WHERE serial=2", [], |row| {
+            row.get(0)
+        })?;
+    f.db.execute(
+        "UPDATE checkpoints SET digest=zeroblob(32) WHERE serial=2",
+        [],
+    )?;
+    let task = f.task()?;
+    let group = scope::for_restart(&f.db, f.history, &task)?;
+    assert_eq!(group.load(&f.db, f.history, &task)?, source);
+    f.handoff(&source)?;
+    f.confirm()?;
+    assert_eq!(f.baseline()?.as_ref(), Some(source.stats()));
+    let ready = retire(&f)?;
+    assert_eq!(ready.completion(), None);
+    f.bind(dispatch(&f, &ready)?)?;
+    f.confirm()?;
+    let prior = f.baseline().expect("meter from the retired fallback");
+    assert_eq!(prior.as_ref(), Some(source.stats()));
+
+    // The other slot cannot take over the meter even if repaired.
+    f.db.execute("UPDATE checkpoints SET digest=?1 WHERE serial=2", [digest])?;
+    assert_eq!(f.baseline()?.as_ref(), Some(source.stats()));
+    let tx = f.db.unchecked_transaction()?;
+    tx.execute(
+        "UPDATE checkpoints SET digest=zeroblob(32) WHERE serial=1",
+        [],
+    )?;
+    assert!(matches!(f.baseline(), Err(StoreError::Corrupt)));
+    tx.rollback()?;
+    let sealed = f.seal(1)?;
+    assert_eq!(sealed.stats().downloaded_bytes(), 2);
+    assert_eq!(
+        f.task()?.completion(),
+        Some(ito_domain::Completion::WantedOnly)
+    );
+    checkpoint::validate_sources(&f.db)
+}
+
+#[test]
 fn repeated_unanswered_creates_never_forge_bindings_or_lose_the_original_meter() -> Result<()> {
     let f = Fixture::running()?;
-    let saved = f.seal(1)?;
+    f.replace()?;
+    let saved = f.seal_verified(1, vec![true; 3])?;
+    assert_eq!(saved.selection().selection_version().get(), 2);
     let mut binding = f.grant(&saved)?;
     for _ in 0..2 {
         let uncertain = CommitPlan::uncertain(&f.task()?, binding.attempt).expect("lost answer");
         commit::transition(&f.db, &uncertain, None)?;
         let ready = retire(&f)?;
+        assert_eq!(
+            ready.completion(),
+            Some(ito_domain::Completion::AllVerified)
+        );
+        assert_eq!(ready.confirmed_selection(), None);
+        projection::completion::validate(&f.db)?;
         assert!(
             f.db.prepare(
                 "SELECT 1 FROM retirements r JOIN inventories i ON i.execution_id=r.origin
@@ -254,4 +312,40 @@ fn an_incomplete_copy_of_the_default_selection_cannot_authorize_dispatch() -> Re
         assert_eq!(f.task()?.confirmed_selection(), ready.latest_selection());
     }
     Ok(())
+}
+
+#[test]
+fn a_retired_completion_cannot_be_attached_to_an_explicit_version_one() -> Result<()> {
+    let fixture = Fixture::running()?;
+    let saved = fixture.seal(1)?;
+    let ready = retire(&fixture)?;
+    let owner = ready.execution().id.get();
+    assert_eq!(
+        ready.recorded_progress(),
+        Some((saved.progress().expect("seal"), None))
+    );
+    let tx = fixture.db.unchecked_transaction()?;
+    // Model an archive where a queued command took the inherited version
+    // but the old result remained. The new layout alone cannot justify it.
+    tx.execute("INSERT INTO operations VALUES(3,1,1,'select')", [])?;
+    tx.execute(
+        "INSERT INTO content_layouts SELECT ?1,NULL,manifest_id,layout FROM content_layouts
+         WHERE execution_id=?2",
+        [owner, saved.binding().attempt.execution.id.get()],
+    )?;
+    tx.execute("INSERT INTO selections VALUES(?1,8,1,3,1)", [owner])?;
+    assert!(matches!(
+        projection::completion::validate(&tx),
+        Err(StoreError::Corrupt)
+    ));
+    assert!(
+        tx.execute("UPDATE tasks SET completion='wanted_only'", [])
+            .is_err()
+    );
+    tx.rollback()?;
+    let binding = dispatch(&fixture, &ready)?;
+    fixture.bind(binding)?;
+    fixture.confirm()?;
+    assert_eq!(fixture.task()?.completion(), ready.completion());
+    projection::completion::validate(&fixture.db)
 }

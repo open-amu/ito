@@ -112,6 +112,7 @@ pub(super) fn decode(row: &Row<'_>) -> Result<Projection> {
     }
     Ok(Projection {
         selection_rejection,
+        progress: crate::projection::completion::decode(row)?,
         sequence: NonZeroU64::new(row.get("seq")?).ok_or(StoreError::Corrupt)?,
         task: TaskId::new(row.get("task_id")?).ok_or(StoreError::Corrupt)?,
         revision: Revision::new(row.get("revision")?).ok_or(StoreError::Corrupt)?,

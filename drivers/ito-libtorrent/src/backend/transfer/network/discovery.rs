@@ -124,7 +124,12 @@ impl<W: ManagedWrite> Live<W> {
         peers.dedup();
         if !peers.is_empty() {
             match self.native.connect_peers(origin, &peers)? {
-                PeerAdmission::Accepted | PeerAdmission::Full => {}
+                PeerAdmission::Accepted => {
+                    if let Some(action) = self.route.verified() {
+                        self.candidates.remember(action.sequence, origin, &peers);
+                    }
+                }
+                PeerAdmission::Full => {}
             }
         }
         Ok(())

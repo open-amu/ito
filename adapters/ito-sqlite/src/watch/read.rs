@@ -2,12 +2,12 @@
 
 use std::num::{NonZeroU16, NonZeroU64};
 
-use ito_domain::TaskId;
+use ito_domain::{Task, TaskId};
 use ito_ports::{
     acceptance::Scope,
     watch::{Filter, Projection, SCAN_ROWS, Scan, SnapshotRows},
 };
-use rusqlite::{Connection, params};
+use rusqlite::{Connection, Row, params};
 
 use super::event;
 use crate::{Result, StoreError, projection};
@@ -26,6 +26,59 @@ pub(super) fn validate(db: &Connection, scanned: u64) -> Result<u64> {
         return Err(StoreError::CursorExpired);
     }
     Ok(high_water)
+}
+
+// Selection versions restart with the execution. Resolve the refusal
+// by its unique sequence, then check the owner even for a pruned head.
+const HEADS: &str =
+    "SELECT t.task_id AS owner,t.updated_seq,e.*,
+            r.selection_version AS declined,r.reason AS refusal FROM operations o JOIN tasks t USING(task_id)
+     LEFT JOIN events e ON e.seq=t.updated_seq AND e.task_id=t.task_id AND e.revision=t.revision
+         AND e.control_version=t.control_version AND e.desired=t.desired AND e.released=t.released
+     LEFT JOIN selection_rejections r ON r.event_seq=t.updated_seq
+        AND EXISTS (SELECT 1 FROM executions x
+                    WHERE x.execution_id=r.execution_id AND x.task_id=t.task_id)
+     WHERE o.principal_id=?1 AND o.kind='create' AND o.task_id BETWEEN ?2 AND ?3
+     ORDER BY o.task_id LIMIT ?4 + 1";
+
+fn sequence(row: &Row<'_>, high_water: u64) -> Result<NonZeroU64> {
+    NonZeroU64::new(row.get("updated_seq")?)
+        .filter(|value| value.get() <= high_water)
+        .ok_or(StoreError::Corrupt)
+}
+
+fn rebuild(
+    db: &Connection,
+    row: &Row<'_>,
+    task_id: TaskId,
+    sequence: NonZeroU64,
+) -> Result<(Task, Projection)> {
+    let task = projection::task(db, task_id)?.ok_or(StoreError::Corrupt)?;
+    let mut record = Projection::from_task(&task, sequence);
+    record.selection_rejection = event::rejection(row)?;
+    Ok((task, record))
+}
+
+pub(super) fn current(
+    db: &Connection,
+    scope: Scope,
+    task: TaskId,
+) -> Result<Option<(Task, Projection)>> {
+    let (retained_after, high_water) = bounds(db)?;
+    let mut query = db.prepare_cached(HEADS)?;
+    let mut results = query.query(params![scope.principal.get(), task.get(), task.get(), 1])?;
+    let Some(row) = results.next()? else {
+        return Ok(None);
+    };
+    let sequence = sequence(row, high_water)?;
+    let (task, record) = rebuild(db, row, task, sequence)?;
+    if sequence.get() > retained_after && event::decode(row)? != record {
+        return Err(StoreError::Corrupt);
+    }
+    if results.next()?.is_some() {
+        return Err(StoreError::Corrupt);
+    }
+    Ok(Some((task, record)))
 }
 
 pub(super) fn snapshot(
@@ -50,19 +103,7 @@ pub(super) fn snapshot(
             (first, last)
         }
     };
-    // Selection versions restart with the execution. Resolve the refusal
-    // by its unique sequence, then check the owner even for a pruned head.
-    let mut query = db.prepare_cached(
-        "SELECT t.task_id AS owner,t.updated_seq,e.*,
-                r.selection_version AS declined,r.reason AS refusal FROM operations o JOIN tasks t USING(task_id)
-         LEFT JOIN events e ON e.seq=t.updated_seq AND e.task_id=t.task_id AND e.revision=t.revision
-             AND e.control_version=t.control_version AND e.desired=t.desired AND e.released=t.released
-         LEFT JOIN selection_rejections r ON r.event_seq=t.updated_seq
-            AND EXISTS (SELECT 1 FROM executions x
-                        WHERE x.execution_id=r.execution_id AND x.task_id=t.task_id)
-         WHERE o.principal_id=?1 AND o.kind='create' AND o.task_id BETWEEN ?2 AND ?3
-         ORDER BY o.task_id LIMIT ?4 + 1",
-    )?;
+    let mut query = db.prepare_cached(HEADS)?;
     let mut results = query.query(params![scope.principal.get(), first, last, limit])?;
     let mut rows = Vec::new();
     let mut excluded = None;
@@ -74,19 +115,13 @@ pub(super) fn snapshot(
             excluded = Some(task_id);
             break;
         }
-        let sequence = NonZeroU64::new(row.get(1)?).ok_or(StoreError::Corrupt)?;
-        if sequence.get() > high_water {
-            return Err(StoreError::Corrupt);
-        }
+        let sequence = sequence(row, high_water)?;
         // The matching head event already carries these exact public facts.
         // Only a pruned head requires rebuilding the private writer history.
         let head = if sequence.get() > retained_after {
             event::decode(row)?
         } else {
-            let task = projection::task(db, task_id)?.ok_or(StoreError::Corrupt)?;
-            let mut projection = Projection::from_task(&task, sequence);
-            projection.selection_rejection = event::rejection(row)?;
-            projection
+            rebuild(db, row, task_id, sequence)?.1
         };
         // A version watermark makes the byte ceiling fall between powers
         // of two. Do not double the last allocation beyond that ceiling.

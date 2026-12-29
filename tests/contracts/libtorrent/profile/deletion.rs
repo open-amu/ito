@@ -9,17 +9,27 @@ mod changed;
 mod folder;
 
 use super::*;
-use ito_profile::TaskBlocker;
+use ito_profile::TaskId;
 use std::{fs, path::PathBuf};
 
-fn selected(profile: &ManagedProfile, root: &ManagedDir) -> (Task, PathBuf) {
+// A failed flush must preserve the exact seal, even when a second
+// checkpoint would describe the same incomplete file.
+fn checkpoint(db: &ManagedDir, task: TaskId) -> (u64, Option<u64>) {
+    rusqlite::Connection::open_with_flags(db.path().join("tasks.db"), rusqlite::OpenFlags::SQLITE_OPEN_READ_ONLY)
+        .expect("observer").query_row(
+            "SELECT execution_id,checkpoint_serial FROM tasks JOIN executions USING(task_id) WHERE task_id=?1 AND active=1",
+            [task.get()], |row| Ok((row.get(0)?, row.get(1)?))
+        ).expect("current execution")
+}
+
+fn selected(profile: &ManagedProfile, root: &ManagedDir) -> (Projection, PathBuf) {
     let app = client(profile);
     let (info, sources) = Metainfo::extract(&pieces::metadata()).expect("torrent");
     let first = app.create(request(&app), &info, &sources).expect("task");
     app.select(request(&app), first.task, first.control_version, &[file(2)])
         .expect("selection");
-    let snapshot = || app.task(first.task).expect("task");
-    eventually(|| snapshot().checkpoint_serial().is_some());
+    let snapshot = || app.task_view(first.task).expect("task");
+    eventually(|| running(&snapshot()));
     let path = fs::read_dir(root.path())
         .expect("groups")
         .map(|entry| entry.expect("group").path())
@@ -33,7 +43,7 @@ fn selected(profile: &ManagedProfile, root: &ManagedDir) -> (Task, PathBuf) {
                 .starts_with("payload-")
         })
         .expect("selected payload");
-    (snapshot(), path)
+    (snapshot().record, path)
 }
 
 fn close(profile: &mut ManagedProfile) {
@@ -43,41 +53,48 @@ fn close(profile: &mut ManagedProfile) {
     );
 }
 
-fn remove(profile: &mut ManagedProfile, task: &Task) {
+fn remove(profile: &mut ManagedProfile, task: &Projection) {
     let app = client(profile);
-    let task_id = task.execution().task;
+    let task_id = task.task;
     let accepted = app
-        .remove(request(&app), task_id, task.control_version())
+        .remove(request(&app), task_id, task.control_version)
         .expect("remove");
-    eventually(|| app.task(task_id).expect("task").is_released());
-    let released = app.task(task_id).expect("released");
-    assert_eq!(released.control_version(), accepted.control_version);
-    assert_eq!(released.desired(), Desired::Removed);
-    assert_eq!(app.blocker(task_id), Ok(None));
+    let released = crate::wait(|| {
+        let view = app.task_view(task_id).expect("release");
+        view.record.released.then_some(view)
+    });
+    assert_eq!(released.record.control_version, accepted.control_version);
+    assert_eq!(released.record.desired, Desired::Removed);
+    assert_eq!(released.status.activity, Activity::Idle);
     close(profile);
 }
 
-fn reopen(options: ProfileOptions, before: &Task) {
+fn reopen(db: &ManagedDir, options: ProfileOptions, before: &Projection, original: u64) {
     let mut profile = ManagedProfile::open(options).expect("reopen");
     let app = client(&profile);
-    let task_id = before.execution().task;
+    let task_id = before.task;
     eventually(|| {
-        let reason = app.blocker(task_id).expect("blocker");
+        let reason = app.task_view(task_id).expect("blocker").status.activity;
         assert!(
-            !matches!(reason, Some(TaskBlocker::Backend | TaskBlocker::ExitProof)),
+            !matches!(
+                reason,
+                Activity::Blocked(TaskBlocker::Backend | TaskBlocker::ExitProof)
+            ),
             "{reason:?}"
         );
-        reason == Some(TaskBlocker::Files)
+        reason == Activity::Blocked(TaskBlocker::Files)
     });
-    let task = app.task(task_id).expect("refused");
-    assert_eq!(task.control_version(), before.control_version());
-    assert_eq!(task.desired(), Desired::Run);
-    assert_eq!(task.selection(), None);
-    assert!(task.latest_selection().is_some());
-    assert!(task.checkpoint_serial().is_none());
-    assert_ne!(task.execution(), before.execution());
-    assert!(matches!(task.creation(), Creation::Bound(..)));
-    assert!(!task.is_released());
+    let task = app.task_view(task_id).expect("refused").record;
+    assert_eq!(task.control_version, before.control_version);
+    assert_eq!(task.desired, Desired::Run);
+    assert_eq!(task.selection, None);
+    assert!(task.latest_selection.is_some());
+    assert_eq!(task.completion(), None);
+    let (successor, serial) = checkpoint(db, task_id);
+    assert_ne!(successor, original);
+    assert_eq!(serial, None);
+    assert!(matches!(task.creation, CreationStage::Bound));
+    assert!(!task.released);
     remove(&mut profile, &task);
 }
 
@@ -88,9 +105,10 @@ fn deletion_after_close_refuses_the_unsent_selection_and_keeps_removal_available
     let options = ProfileOptions::new(db.path().join("tasks.db"), root.path());
     let mut profile = ManagedProfile::create(options.clone()).expect("create");
     let (task, path) = selected(&profile, &root);
+    let original = checkpoint(&db, task.task).0;
     close(&mut profile);
     fs::remove_file(&path).expect("delete while closed");
-    reopen(options, &task);
+    reopen(&db, options, &task, original);
     assert!(!path.exists());
 }
 
@@ -115,9 +133,10 @@ fn deletion_before_close_retires_without_a_false_checkpoint_and_preserves_intent
     let options = ProfileOptions::new(db.path().join("tasks.db"), root.path());
     let mut profile = ManagedProfile::create(options.clone()).expect("create");
     let (task, path) = selected(&profile, &root);
+    let original = checkpoint(&db, task.task).0;
     fs::remove_file(&path).expect("unlink open payload");
     close(&mut profile);
-    reopen(options, &task);
+    reopen(&db, options, &task, original);
     assert!(!path.exists());
 }
 
@@ -128,21 +147,27 @@ fn closing_after_a_refused_choice_keeps_the_claim_until_the_next_removal() {
     let options = ProfileOptions::new(db.path().join("tasks.db"), root.path());
     let mut profile = ManagedProfile::create(options.clone()).expect("create");
     let (task, path) = selected(&profile, &root);
-    let task_id = task.execution().task;
+    let task_id = task.task;
     close(&mut profile);
     fs::remove_file(&path).expect("delete after close");
     let mut refused = ManagedProfile::open(options.clone()).expect("reopen");
     let app = client(&refused);
-    eventually(|| app.blocker(task_id) == Ok(Some(TaskBlocker::Files)));
+    eventually(|| {
+        app.task_view(task_id).expect("status").status.activity
+            == Activity::Blocked(TaskBlocker::Files)
+    });
     close(&mut refused);
     let mut ready = ManagedProfile::open(options).expect("open without the original choice");
     let app = client(&ready);
-    let next = app.task(task_id).expect("retained");
-    assert!(!next.is_released());
-    assert_eq!(next.creation(), Creation::Ready);
-    assert_eq!(next.control_version(), task.control_version());
-    assert_eq!(next.selection(), None);
-    assert_eq!(app.blocker(task_id), Ok(Some(TaskBlocker::Selection)));
+    let next = app.task_view(task_id).expect("retained").record;
+    assert!(!next.released);
+    assert_eq!(next.creation, CreationStage::Ready);
+    assert_eq!(next.control_version, task.control_version);
+    assert_eq!(next.selection, None);
+    assert_eq!(
+        app.task_view(task_id).expect("status").status.activity,
+        Activity::Blocked(TaskBlocker::Selection)
+    );
     remove(&mut ready, &next);
     assert!(!path.exists());
 }
@@ -155,23 +180,27 @@ fn deletion_before_pause_keeps_the_writer_available_for_removal() {
     let options = ProfileOptions::new(db.path().join("tasks.db"), root.path());
     let mut profile = ManagedProfile::create(options).expect("create");
     let (task, path) = selected(&profile, &root);
-    let task_id = task.execution().task;
+    let task_id = task.task;
     let app = client(&profile);
+    let original = checkpoint(&db, task_id);
     fs::remove_file(&path).expect("unlink open file");
-    app.pause(request(&app), task_id, task.control_version())
+    app.pause(request(&app), task_id, task.control_version)
         .expect("pause");
     eventually(|| {
-        let reason = app.blocker(task_id).expect("reason");
+        let reason = app.task_view(task_id).expect("reason").status.activity;
         assert!(
-            !matches!(reason, Some(TaskBlocker::Backend | TaskBlocker::ExitProof)),
+            !matches!(
+                reason,
+                Activity::Blocked(TaskBlocker::Backend | TaskBlocker::ExitProof)
+            ),
             "{reason:?}"
         );
-        reason == Some(TaskBlocker::Files)
+        reason == Activity::Blocked(TaskBlocker::Files)
     });
-    let paused = app.task(task_id).expect("retained");
-    assert_eq!(paused.execution(), task.execution());
-    assert_eq!(paused.checkpoint_serial(), task.checkpoint_serial());
-    assert_eq!(paused.desired(), Desired::Paused);
-    assert!(!paused.is_released());
+    let paused = app.task_view(task_id).expect("retained").record;
+    assert_eq!(checkpoint(&db, task_id), original);
+    assert_eq!(paused.completion(), task.completion());
+    assert_eq!(paused.desired, Desired::Paused);
+    assert!(!paused.released);
     remove(&mut profile, &paused);
 }

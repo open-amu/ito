@@ -19,6 +19,7 @@ impl SessionWorker<'_> {
         task_id: TaskId,
         signal: &Signal,
     ) -> Result<SessionExit, ProfileError> {
+        let cleanup = Cleanup(shared, task_id);
         let root = shared.root()?;
         // Close can also start this worker to settle a proven old exit.
         // Keep its slot until the initial read can classify the reservation.
@@ -76,7 +77,6 @@ impl SessionWorker<'_> {
                 return Err(error.into());
             }
         };
-        let cleanup = Cleanup(shared, task_id);
         let result = run(shared, &task, signal, &driver, &root, privacy);
         drain(shared, task_id)?;
         drop(cleanup);
@@ -114,12 +114,12 @@ fn run(
         signal,
         checkpoints,
         checked: false,
-        full: None,
         inspection: None,
         waiter: None,
         transfer: Transfer::Idle,
-        blocker: None,
-        completion: None,
+        hold: Hold::default(),
+        sharing: None,
+        flow: None,
         network: network::Route::default(),
     };
     if task.execution().session != driver.session() {
@@ -154,6 +154,7 @@ struct Cleanup<'a>(&'a Shared, TaskId);
 
 impl Drop for Cleanup<'_> {
     fn drop(&mut self) {
+        self.0.demand.session_ended(self.1);
         if std::thread::panicking() {
             let _ = self.0.announcers.stop(self.1);
             let _ = self.0.playback.stop(self.1);

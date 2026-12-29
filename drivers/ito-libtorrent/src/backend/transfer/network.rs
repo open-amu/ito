@@ -1,6 +1,7 @@
 //! A transport grant belongs to one managed writer. The owner orders
 //! native operations with control and always samples the actual session.
 
+mod candidates;
 mod cooldown;
 mod discovery;
 mod ingress;
@@ -9,6 +10,7 @@ mod measurement;
 mod route;
 mod tracker;
 
+pub(super) use candidates::PublicCandidates;
 pub(super) use cooldown::Cooldown;
 pub(super) use discovery::Discovery;
 pub(super) use ingress::Ingress;

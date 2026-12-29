@@ -127,3 +127,10 @@ impl RecheckTickets {
         true
     }
 }
+
+// An explicit refusal cannot be reversed by an audit made after the
+// directory returned. Only Unavailable can also mean a short read.
+pub(super) fn refuse_upload(cause: StoreFailure, persists: impl FnOnce() -> bool) -> bool {
+    matches!(cause, StoreFailure::Busy | StoreFailure::Unauthorized)
+        || (cause == StoreFailure::Unavailable && !persists())
+}

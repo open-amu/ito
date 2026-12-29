@@ -61,6 +61,7 @@ fn facts(task: Task) -> DeliverySnapshot {
         task,
         next: None,
         recovery_required: false,
+        sharing_due: false,
     }
 }
 

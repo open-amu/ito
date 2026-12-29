@@ -2,12 +2,14 @@
 //! A requested selection still needs a correlated priority readback.
 
 mod confirmation;
+mod progress;
 mod version;
 
 use alloc::{sync::Arc, vec, vec::Vec};
 
 use crate::{DomainError, FileId, FileManifest, ManifestId};
 pub use confirmation::{Completion, ConfirmedSelection};
+pub use progress::SelectionProgress;
 pub use version::{SelectionKey, SelectionVersion};
 
 /// Immutable requested payload set in canonical file identity order.

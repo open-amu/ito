@@ -30,7 +30,9 @@ bool fill(State& state, Jobs& jobs, Exchange& host, Layout const& layout,
         if (!current()) return false;
         int const count = std::min<int>(ITO_LT_MAX_TRANSFER, size - offset);
         if (!host.read(layout.start(piece) + offset, count, data.data() + offset, true)) {
-            upload.fault(piece, hint);
+            // A refused pin audit revokes this grant before the empty
+            // reply. Only a failed read under a live grant implicates data.
+            if (upload.valid(held)) upload.fault(piece, hint);
             return false;
         }
         jobs.serve_foreground();

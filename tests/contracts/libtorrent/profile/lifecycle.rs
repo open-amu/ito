@@ -1,7 +1,7 @@
 //! A clean close returns all custody, even while stale client handles live.
 
 use super::*;
-use ito_profile::{ProfileError, TaskBlocker};
+use ito_profile::ProfileError;
 
 fn options(db: &ManagedDir, root: &ManagedDir) -> ProfileOptions {
     ProfileOptions::new(db.path().join("profile.db"), root.path())
@@ -32,15 +32,10 @@ fn shutdown_before_or_after_first_confirmation_keeps_the_same_receipts_and_inten
             .select(key, task_id, create.control_version, &[file(2)])
             .expect("select");
         if wait {
-            eventually(|| {
-                old.task(task_id)
-                    .expect("snapshot")
-                    .checkpoint_serial()
-                    .is_some()
-            });
+            eventually(|| running(&old.task_view(task_id).expect("snapshot")));
         }
         close(&mut first);
-        assert_eq!(old.task(task_id), Err(ProfileError::Closed));
+        assert_eq!(old.task_view(task_id).err(), Some(ProfileError::Closed));
         for _ in 0..2 {
             let mut next = ManagedProfile::open(opts.clone()).expect("reopen");
             let current = client(&next);
@@ -50,19 +45,10 @@ fn shutdown_before_or_after_first_confirmation_keeps_the_same_receipts_and_inten
                 Ok(selected)
             );
             eventually(|| {
-                current
-                    .task(task_id)
-                    .expect("task")
-                    .checkpoint_serial()
-                    .is_some()
+                let view = current.task_view(task_id).expect("checked");
+                running(&view)
+                    && view.status.activity == Activity::Blocked(TaskBlocker::NetworkConfirmation)
             });
-            let task = current.task(task_id).expect("checked");
-            assert_eq!(task.desired(), Desired::Run);
-            assert!(task.confirmed_selection().is_some());
-            assert_eq!(
-                current.blocker(task_id),
-                Ok(Some(TaskBlocker::NetworkConfirmation))
-            );
             close(&mut next);
         }
     }
@@ -88,33 +74,36 @@ fn a_paused_reselection_is_delivered_without_a_resume_and_survives_close() {
     let (info, sources) = Metainfo::extract(&pieces::metadata()).expect("torrent");
     let first = app.create(request(&app), &info, &sources).expect("task");
     let task_id = first.task;
-    let task = || app.task(task_id).expect("snapshot");
+    let task = || app.task_view(task_id).expect("snapshot");
     let selected = app
         .select(request(&app), task_id, first.control_version, &[file(2)])
         .expect("choose");
-    eventually(|| task().checkpoint_serial().is_some());
-    let binding = task().writers().bindings().next().expect("writer");
+    eventually(|| running(&task()));
     let pause = app
         .pause(request(&app), task_id, selected.control_version)
         .expect("pause");
-    eventually(|| task().writers().binding_paused(binding) == Some(true));
+    eventually(|| {
+        let view = task();
+        view.record.desired == Desired::Paused && view.status.activity == Activity::Idle
+    });
     let changed = app
         .select(request(&app), task_id, pause.control_version, &[file(1)])
         .expect("change");
-    eventually(|| task().confirmed_selection() == task().latest_selection());
-    assert_eq!(task().desired(), Desired::Paused);
+    eventually(|| {
+        let record = task().record;
+        matches!(record.selection, Some(SelectionStatus::Confirmed(key)) if Some(key) == record.latest_selection)
+    });
+    assert_eq!(task().record.desired, Desired::Paused);
     close(&mut profile);
     let mut reopened = ManagedProfile::open(opts).expect("open again");
     let app = client(&reopened);
-    assert_eq!(app.task(task_id).expect("task").desired(), Desired::Paused);
+    assert_eq!(
+        app.task_view(task_id).expect("task").record.desired,
+        Desired::Paused
+    );
     app.resume(request(&app), task_id, changed.control_version)
         .expect("resume");
-    eventually(|| {
-        app.task(task_id)
-            .expect("checked")
-            .checkpoint_serial()
-            .is_some()
-    });
+    eventually(|| running(&app.task_view(task_id).expect("checked")));
     close(&mut reopened);
 }
 

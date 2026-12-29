@@ -7,6 +7,17 @@ use crate::{
     Binding, ControlEffect, DomainError, Download, Execution, Generation, ManifestId, Revision,
 };
 
+/// What the final writer observation permits carrying into an unsent task.
+/// The retirement transaction independently checks the closure or exit proof.
+#[derive(Clone, Copy, Debug, Eq, PartialEq)]
+pub enum RetirementCompletion {
+    /// Keep a seal for a confirmed choice or its inherited default, even
+    /// while the next writer has yet to read back that default.
+    Preserve,
+    /// Discard the result after an unsealed closure or a contradicted scan.
+    Discard,
+}
+
 impl Task {
     /// This installed picker lacks the user's pause observation for a seal.
     /// Retirement still needs its own pause fence and proof that no grant
@@ -20,7 +31,11 @@ impl Task {
     /// Propose a new owner without authorizing a create. The store must
     /// verify closure or independent exit and exclusive custody at commit.
     /// Reread after a conflict. Removed tasks must use release instead.
-    pub fn retire(&self, next: Execution) -> Result<Self, DomainError> {
+    pub fn retire(
+        &self,
+        next: Execution,
+        completion: RetirementCompletion,
+    ) -> Result<Self, DomainError> {
         if self.is_frozen() || self.desired() == Desired::Removed {
             return Err(DomainError::NotReady);
         }
@@ -42,7 +57,19 @@ impl Task {
             return Err(DomainError::StaleExecution);
         }
         let manifest = self.selection().map(|status| status.key().manifest_id);
+        // An explicit request clears the inherited result in after_choice.
+        // A local seal still needs confirmation of its exact version.
+        let carried = match completion {
+            RetirementCompletion::Preserve
+                if self.rechecking()
+                    || matches!(self.selection(), Some(super::SelectionStatus::Confirmed(_))) =>
+            {
+                self.progress()
+            }
+            RetirementCompletion::Preserve | RetirementCompletion::Discard => None,
+        };
         Ok(Self {
+            checkpoint: State::Retired(carried),
             control_version: self.control_version,
             ..Self::rebuild_retirement(
                 self.download,
@@ -74,7 +101,7 @@ impl Task {
             writers: Writers::new(owner),
             selection: manifest.map(Head::retired),
             phase: Phase::Claimed(intent),
-            checkpoint: State::Retired,
+            checkpoint: State::Retired(None),
             revision,
             ..Self::new(owner.task, owner.id, owner.session, download)
         })
@@ -83,6 +110,6 @@ impl Task {
     /// This execution has no predecessor bitmap to trust. Until the
     /// first seal, verify the entire inherited choice on the new picker.
     pub fn needs_full_recheck(&self) -> bool {
-        self.checkpoint == State::Retired
+        matches!(self.checkpoint, State::Retired(_))
     }
 }

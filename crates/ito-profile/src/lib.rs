@@ -23,15 +23,17 @@ mod subscription;
 pub use client::{ProfileClient, ProfileRequest};
 pub use error::ProfileError;
 pub use ito_credentials::{KeySlot, KeyStore, KeyVersion, SecretKey};
+use ito_domain::Task;
 pub use ito_domain::{
     Attempt, Binding, BindingId, Completion, ControlVersion, CreateAttempt, Desired, DomainError,
     Execution, ExecutionId, FileId, FileManifest, Generation, InstanceEpoch, InstanceId,
     LayoutEntry, NetworkCapabilities, NetworkCapability, NetworkConditions, NetworkLimits,
-    NetworkSettings, OutputId, RequestId, Session, Task, TaskId,
+    NetworkSettings, OutputId, RequestId, SelectionProgress, SelectionStatus, Session, TaskId,
 };
 pub use ito_engine::PlanError;
 pub use ito_fs::create_private_directory;
 pub use ito_libtorrent::sources::Metainfo;
+pub use ito_ports::watch::{CreationStage, Projection};
 pub use ito_ports::{
     acceptance::{PrincipalId, Receipt, Scope, WindowId},
     network::TrackerError,
@@ -39,14 +41,18 @@ pub use ito_ports::{
     sources::{SourceError, SourceKind, SourceList},
     store::{History, ProfileId, StoreEpoch, StoreFailure},
 };
+pub use ito_runtime::VerifiedBytes;
 pub use ito_runtime::{NetworkSnapshot, ServiceError, shutdown::ShutdownState};
 pub use ito_tracker::{MAX_DNS_ANSWERS, Resolver};
 pub use options::ProfileOptions;
 pub use playback::{PlaybackReader, ReadStatus};
 pub use profile::ManagedProfile;
 use shared::Shared;
-pub use status::{TaskAction, TaskBlocker};
-pub use subscription::{Batch, Cursor, Filter, Subscription, View};
+pub use status::{
+    Activity, Discovery, DiscoveryIssue, StatusUpdate, TaskAction, TaskBlocker, TaskStatus,
+    TaskView, Traffic, WaitReason,
+};
+pub use subscription::{Batch, Changes, Cursor, Filter, Subscription, View};
 
 const SESSIONS: std::num::NonZeroU8 = std::num::NonZeroU8::new(8).expect("eight sessions");
 

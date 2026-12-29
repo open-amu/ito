@@ -79,22 +79,27 @@ fn a_pause_waiting_for_a_descriptor_reports_files_until_the_same_writer_pauses()
             let (_sessions, _temp, mut host, app) = profile();
             let row = add(&app, 2);
             let task = row.task;
-            eventually(|| app.completion(task).expect("sample").is_some());
+            eventually(|| {
+                app.task_view(task)
+                    .map(|view| view.record.completion())
+                    .expect("sample")
+                    .is_some()
+            });
             let before = app.task(task).expect("running");
             let key = app.request().expect("request");
             let held = exhaust();
             let paused = app.pause(key, task, row.control_version).expect("pause");
             wait_for_file_blocker(&app, task);
-            let blocker = app.blocker(task);
+            let blocker = app.task_view(task).map(crate::status::obstacle);
             let waiting = app.task(task).expect("waiting");
-            let completion = app.completion(task);
+            let completion = app.task_view(task).map(|view| view.record.completion());
             drop(held);
-            assert_eq!(blocker, Ok(Some(TaskBlocker::Files)));
+            assert_eq!(blocker, Ok(Some(crate::status::Files)));
             assert!(!waiting.writers().all_paused());
-            assert_eq!(completion, Ok(None));
+            assert_eq!(completion, Ok(before.completion()));
             eventually(|| {
                 app.task(task).expect("paused").writers().all_paused()
-                    && app.blocker(task) == Ok(None)
+                    && app.task_view(task).map(crate::status::obstacle) == Ok(None)
             });
             let after = app.task(task).expect("same writer");
             assert_eq!(after.execution(), before.execution());
@@ -125,15 +130,16 @@ fn a_granted_start_without_descriptors_recovers_its_selection_and_releases() {
                 .recv_timeout(Duration::from_secs(10))
                 .expect("grant");
             wait_for_file_blocker(&app, task);
-            let blocker = app.blocker(task);
+            let blocker = app.task_view(task).map(crate::status::obstacle);
             let before = app.task(task).expect("first binding");
             drop(held);
-            assert_eq!(blocker, Ok(Some(TaskBlocker::Files)));
+            assert_eq!(blocker, Ok(Some(crate::status::Files)));
             assert_eq!(before.writers().bindings().count(), 1);
             assert_eq!(before.confirmed_selection(), None);
             assert_eq!(before.checkpoint_serial(), None);
             eventually(|| {
-                app.completion(task)
+                app.task_view(task)
+                    .map(|view| view.record.completion())
                     .expect("sample")
                     .is_some_and(|c| c.wanted_complete())
             });
@@ -189,16 +195,20 @@ fn eight_starts_near_the_descriptor_limit_keep_their_choices_and_release() {
                     .expect("start");
             }
             eventually(|| {
-                starts
-                    .iter()
-                    .all(|(_, row, _)| app.blocker(row.task).expect("startup").is_some())
+                starts.iter().all(|(_, row, _)| {
+                    app.task_view(row.task)
+                        .map(crate::status::obstacle)
+                        .expect("startup")
+                        .is_some()
+                })
             });
             drop(held);
             let timeout = Duration::from_secs(45);
             let resumed = std::time::Instant::now();
             for (_, row, _) in &starts {
                 while !app
-                    .completion(row.task)
+                    .task_view(row.task)
+                    .map(|view| view.record.completion())
                     .expect("sample")
                     .is_some_and(|c| c.wanted_complete())
                 {
@@ -275,7 +285,8 @@ fn a_worker_refused_before_dispatch_allows_clean_close_and_reopen() {
                 .client(PrincipalId::new(1).expect("principal"))
                 .expect("client");
             eventually(|| {
-                app.completion(task)
+                app.task_view(task)
+                    .map(|view| view.record.completion())
                     .expect("sample")
                     .is_some_and(|c| c.wanted_complete())
             });

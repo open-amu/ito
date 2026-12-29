@@ -6,7 +6,7 @@ use crate::{
     checkpoint::{Checkpoint, CheckpointStore},
     store::{CommitPlan, History, StoreFailure},
 };
-use ito_domain::{Binding, CheckpointSerial, DomainError, SharingPolicy, Task};
+use ito_domain::{Binding, CheckpointSerial, DomainError, SelectionProgress, SharingPolicy, Task};
 
 /// Host configuration is not a send right. Each physical transition needs
 /// its own durable checkpoint and can be inspected after a lost response.
@@ -74,7 +74,7 @@ impl SharingAction {
         task: &Task,
         snapshot: &Checkpoint,
         policy: &SharingPolicy,
-    ) -> Result<Self, DomainError> {
+    ) -> Result<(Self, SelectionProgress), DomainError> {
         let binding = snapshot.binding();
         let choice = snapshot.selection();
         let selection = choice.key();
@@ -82,33 +82,25 @@ impl SharingAction {
         if task.rechecking() {
             return Err(DomainError::NotReady);
         }
-        let manifest = choice.manifest();
-        let completion = choice
-            .confirm(
-                manifest,
-                choice.selection_version(),
-                &choice.priorities(manifest)?,
-            )?
-            .completion(
-                choice.manifest_id(),
-                choice.selection_version(),
-                snapshot.verified(),
-            )?;
+        let progress = snapshot.progress()?;
         let enabled = policy.enabled(
             task,
             binding,
             snapshot.stats(),
-            completion,
+            progress.completion(),
             snapshot.needs_recheck(),
         );
-        Ok(Self {
-            history,
-            binding,
-            selection,
-            serial: snapshot.serial(),
-            enabled,
-            needs_recheck: snapshot.needs_recheck(),
-        })
+        Ok((
+            Self {
+                history,
+                binding,
+                selection,
+                serial: snapshot.serial(),
+                enabled,
+                needs_recheck: snapshot.needs_recheck(),
+            },
+            progress,
+        ))
     }
 }
 

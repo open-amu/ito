@@ -1,7 +1,34 @@
 //! A late announcement retains the old observation. Neither a fresh
 //! policy nor a new intent can inherit its success or failure.
 
+mod start;
+
 use super::*;
+
+#[test]
+fn only_selection_and_control_holds_wait_for_the_writer() {
+    use ito_ports::network::NetworkHold;
+
+    let current = (NetworkVersion::INITIAL, ControlVersion::INITIAL);
+    for (hold, expected) in [
+        (NetworkHold::Selection, RouteFact::Pending),
+        (NetworkHold::Control, RouteFact::Pending),
+        (
+            NetworkHold::Cooldown(Duration::from_secs(1)),
+            RouteFact::Restricted,
+        ),
+        (NetworkHold::ListenerCleanupFailed, RouteFact::Restricted),
+        (NetworkHold::Unavailable, RouteFact::Restricted),
+        (NetworkHold::Shutdown, RouteFact::Restricted),
+    ] {
+        let route = Route {
+            review: Some((current, Review::deferred(hold))),
+            ..Route::default()
+        };
+        assert_eq!(route.observed(current), expected);
+        assert!(route.settled(current));
+    }
+}
 
 #[test]
 fn only_an_unchanged_route_shares_its_observation_with_an_earlier_worker() {
@@ -10,26 +37,29 @@ fn only_an_unchanged_route_shares_its_observation_with_an_earlier_worker() {
     let new_intent = (first.0, ControlVersion::new(2).expect("new intent"));
     for next in [first, new_policy, new_intent] {
         let mut route = Route {
-            seen: Some(first),
-            blocked: Some(first),
+            review: Some((first, Review::Restricted)),
             ..Route::default()
         };
         let pending = route.announcements.clone();
         route.prepare_announcements(next);
         assert_eq!(Arc::ptr_eq(&pending, &route.announcements), first == next);
         assert_eq!(
-            route.blocker(next),
-            (first == next).then_some(TaskBlocker::NetworkConditions)
+            crate::status::network(route.observed(next)),
+            (first == next).then_some(crate::status::NetworkConditions)
         );
-        route.blocked = Some(next);
-        assert_eq!(route.blocker(next), Some(TaskBlocker::NetworkConditions));
+        route.review = Some((next, Review::QuotaExceeded));
+        assert!(!route.settled(next));
         assert_eq!(
-            route.blocker(first),
-            (first == next).then_some(TaskBlocker::NetworkConditions)
+            crate::status::network(route.observed(next)),
+            Some(crate::status::NetworkConditions)
+        );
+        assert_eq!(
+            crate::status::network(route.observed(first)),
+            (first == next).then_some(crate::status::NetworkConditions)
         );
         route.invalidate();
-        assert_eq!(route.blocker(first), None);
-        assert_eq!(route.blocker(next), None);
+        assert_eq!(crate::status::network(route.observed(first)), None);
+        assert_eq!(crate::status::network(route.observed(next)), None);
         route.prepare_announcements(first);
         assert!(!Arc::ptr_eq(&pending, &route.announcements));
     }
@@ -45,7 +75,12 @@ fn a_refused_activation_reports_the_current_limit_until_both_writers_fit() {
     let (_sessions, _temp, mut host, app) = profile();
     let writers = [(); 2].map(|()| {
         let task = add(&app, 2).task;
-        eventually(|| app.completion(task).expect("checkpoint").is_some());
+        eventually(|| {
+            app.task_view(task)
+                .map(|view| view.record.completion())
+                .expect("checkpoint")
+                .is_some()
+        });
         let current = app.task(task).expect("task");
         (task, current.writers().bindings().next().expect("writer"))
     });
@@ -79,13 +114,13 @@ fn a_refused_activation_reports_the_current_limit_until_both_writers_fit() {
                     return false;
                 }
                 let reason = if record.action.needs_activation() {
-                    Some(TaskBlocker::NetworkConditions)
+                    Some(crate::status::NetworkConditions)
                 } else {
                     assert_ne!(record.action.settings(), NetworkSettings::CLOSED);
                     active += 1;
                     None
                 };
-                if app.blocker(task) != Ok(reason) {
+                if app.task_view(task).map(crate::status::obstacle) != Ok(reason) {
                     return false;
                 }
             }
@@ -127,7 +162,12 @@ fn check_reopened_network(move_root: bool) {
         let (_sessions, temp, mut host, app) = profile();
         let row = add(&app, 2);
         let task = row.task;
-        eventually(|| app.completion(task).expect("ready").is_some());
+        eventually(|| {
+            app.task_view(task)
+                .map(|view| view.record.completion())
+                .expect("ready")
+                .is_some()
+        });
         let paused = app
             .pause(app.request().expect("pause"), task, row.control_version)
             .expect("paused");
@@ -155,8 +195,11 @@ fn check_reopened_network(move_root: bool) {
         let observer = app.clone();
         *app.shared.before_selection.lock().expect("hook") = Some(Box::new(move || {
             let current = observer.task(task).expect("replacement");
-            send.send((current, observer.blocker(task)))
-                .expect("sample");
+            send.send((
+                current,
+                observer.task_view(task).map(crate::status::obstacle),
+            ))
+            .expect("sample");
         }));
         let root = temp.path().join("output");
         let away = temp.path().join("away");
@@ -166,7 +209,9 @@ fn check_reopened_network(move_root: bool) {
         app.resume(app.request().expect("resume"), task, paused.control_version)
             .expect("resume");
         if move_root {
-            eventually(|| app.blocker(task) == Ok(Some(TaskBlocker::Files)));
+            eventually(|| {
+                app.task_view(task).map(crate::status::obstacle) == Ok(Some(crate::status::Files))
+            });
             fs::rename(&away, &root).expect("restore root");
         }
         let (current, reason) = receive.recv_timeout(timeout).expect("selection");
@@ -174,9 +219,14 @@ fn check_reopened_network(move_root: bool) {
         assert!(current.writers().all_paused());
         assert_eq!(
             reason,
-            Ok(switching.then_some(TaskBlocker::NetworkConditions))
+            Ok(switching.then_some(crate::status::NetworkConditions))
         );
-        eventually(|| app.completion(task).expect("sealed").is_some());
+        eventually(|| {
+            app.task(task)
+                .expect("sealed")
+                .checkpoint_serial()
+                .is_some()
+        });
         assert_eq!(host.close(timeout), Ok(ShutdownState::Clean));
     }
 }

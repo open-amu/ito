@@ -9,6 +9,7 @@ import sys
 from pathlib import Path
 from typing import Optional
 
+import apple_trust
 import coff
 import pe
 
@@ -74,6 +75,8 @@ def check_session_plugins(imports: str) -> None:
     """Inspect only the bridge's imports. The upstream archive always defines
     smart_ban, whose force_copy reads would enter our peer upload path.
     """
+    if re.search(r"^\s*(?:U\s+)?_k?Sec\S+$", imports, re.MULTILINE):
+        raise ValueError("unexpected Security API in native bridge")
     if "::create_smart_ban_plugin(" in imports or "::read_session_params(" in imports:
         raise ValueError("bridge can load the smart_ban plugin")
     if "::create_ut_pex_plugin(" in imports:
@@ -96,9 +99,7 @@ def unix_libraries(platform: str, libraries: str, functions: Counter,
         dependencies = macos_libraries(libraries)
         permitted = MACOS
         if managed:
-            # The profile links the platform verifier. Its capacity image
-            # must still have no Security API imports (checked below).
-            permitted = permitted | {"/System/Library/Frameworks/Security.framework/Versions/A/Security"}
+            permitted = permitted | {apple_trust.FRAMEWORK}
     elif platform == "linux":
         needed = linux_libraries(libraries)
         dependencies = set(needed)
@@ -134,15 +135,13 @@ def check_linkage(platform: str, libraries: str, symbols: str,
                   benchmark: bool = False, profile_benchmark: bool = False,
                   disk: bool = False, discovery: bool = False,
                   offline_benchmark: bool = False, image: Optional[pe.Image] = None,
-                  bridge_bundle: Optional[Path] = None) -> set[str]:
+                  bridge_bundle: Optional[Path] = None, bindings: str = "") -> set[str]:
     """Return the verified direct dependencies, or fail on a mismatched build."""
     if offline_benchmark and any((peer, managed, managed_peer, benchmark, disk, discovery)):
         raise ValueError("ambiguous offline benchmark role")
     if profile_benchmark:
         if platform != "darwin" or any((peer, managed, managed_peer, benchmark, disk, discovery, offline_benchmark)):
             raise ValueError("unexpected profile capacity image")
-        if re.search(r"\bU\s+_k?Sec[A-Za-z0-9_]+", symbols):
-            raise ValueError("unexpected Security API in profile capacity image")
     if platform == "win32":
         if image is None or (bridge_bundle and peer) or (benchmark and not bridge_bundle):
             raise ValueError("missing PE evidence or inconsistent archive role")
@@ -153,6 +152,8 @@ def check_linkage(platform: str, libraries: str, symbols: str,
     else:
         functions = definitions(symbols)
         dependencies = unix_libraries(platform, libraries, functions, sanitizer, managed or profile_benchmark)
+        if profile_benchmark:
+            apple_trust.check(dependencies, functions, symbols, bindings)
 
     prefix = "_" if platform == "darwin" else ""
     session = any(name.startswith("libtorrent::session::session(") for name in functions)
@@ -255,8 +256,9 @@ def main() -> None:
         import v2_leaf
         required = args.managed or args.managed_peer or args.disk or args.benchmark or args.binary.name == "probe_client"
         v2_leaf.check_image(symbols, inspect("nm", "-D", binary), required)
+    bindings = inspect("nm", "-um", binary) if sys.platform == "darwin" and args.profile_benchmark else ""
     dependencies = check_linkage(sys.platform, libraries, symbols,
-                                 args.sanitizer, peer=args.peer, managed=args.managed,
+                                 args.sanitizer, bindings=bindings, peer=args.peer, managed=args.managed,
                                  managed_peer=args.managed_peer, benchmark=args.benchmark,
                                  profile_benchmark=args.profile_benchmark,
                                  offline_benchmark=args.offline_benchmark, disk=args.disk,

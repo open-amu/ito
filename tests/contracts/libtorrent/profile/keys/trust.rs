@@ -61,7 +61,7 @@ fn missing_system_roots_block_only_the_task_that_needs_https() {
     let select = request(&app);
     let picked = accept(|| app.select(select, row.task, row.control_version, &[file(2)]));
     for task in [plain, row.task] {
-        eventually(|| app.task(task).expect("task").checkpoint_serial().is_some());
+        eventually(|| running(&app.task_view(task).expect("task")));
     }
     let policy = NetworkSettings::new(
         [OutboundTcp, HttpsTracker].into(),
@@ -71,13 +71,19 @@ fn missing_system_roots_block_only_the_task_that_needs_https() {
     profile
         .configure_network(policy, Default::default())
         .expect("confirm");
-    eventually(|| app.blocker(plain) == Ok(None));
-    eventually(|| app.blocker(row.task) == Ok(Some(TaskBlocker::TrackerTrust)));
-    assert_eq!(TaskBlocker::TrackerTrust.action(), TaskAction::CheckTrust);
+    eventually(|| app.task_view(plain).expect("plain").status.activity == Activity::Transferring);
+    eventually(|| {
+        app.task_view(row.task)
+            .expect("private tracker")
+            .status
+            .discovery
+            == Discovery::Failed(DiscoveryIssue::Trust)
+    });
+    assert_eq!(DiscoveryIssue::Trust.action(), TaskAction::CheckTrust);
     assert!(!keys.queried.load(Ordering::Acquire));
     let remove = request(&app);
     accept(|| app.remove(remove, row.task, picked.control_version));
-    eventually(|| app.task(row.task).expect("task").is_released());
+    eventually(|| app.task_view(row.task).expect("task").record.released);
     assert_eq!(
         profile.close(Duration::from_secs(20)),
         Ok(ShutdownState::Clean)

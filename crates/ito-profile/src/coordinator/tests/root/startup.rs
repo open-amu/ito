@@ -22,6 +22,16 @@ fn a_reopened_task_can_finish_after_losing_the_root_before_its_first_flush() {
     startup(true);
 }
 
+// A completed successor has no reason to touch the root until a reader
+// requests its selected file. Keep the startup interruption on that path.
+fn request_session(app: &ProfileClient, task: crate::TaskId) {
+    let file = FileId::new(1).expect("empty file");
+    assert!(matches!(
+        app.open_reader(task, file),
+        Err(ProfileError::Storage(StoreFailure::Busy))
+    ));
+}
+
 fn startup(reopen: bool) {
     let (_sessions, temp, mut host, mut app) = profile();
     let root = temp.path().join("output");
@@ -34,7 +44,8 @@ fn startup(reopen: bool) {
     let row = if reopen {
         let row = add(&app, 1);
         eventually(|| {
-            app.completion(row.task)
+            app.task_view(row.task)
+                .map(|view| view.record.completion())
                 .expect("completion")
                 .is_some_and(|c| c.wanted_complete())
         });
@@ -47,24 +58,33 @@ fn startup(reopen: bool) {
         let retained = app.task(row.task).expect("retired");
         assert!(retained.inherited_selection());
         interrupt(&app, temp.path());
-        app.resume(
-            app.request().expect("key"),
-            row.task,
-            paused.control_version,
-        )
-        .expect("start inherited choice")
+        let resumed = app
+            .resume(
+                app.request().expect("key"),
+                row.task,
+                paused.control_version,
+            )
+            .expect("resume inherited choice");
+        request_session(&app, row.task);
+        resumed
     } else {
         interrupt(&app, temp.path());
         add(&app, 1)
     };
     let task = row.task;
     eventually(|| {
-        let reason = app.blocker(task).expect("blocker");
+        let reason = app
+            .task_view(task)
+            .map(crate::status::obstacle)
+            .expect("blocker");
         assert!(
-            !matches!(reason, Some(TaskBlocker::Backend | TaskBlocker::ExitProof)),
+            !matches!(
+                reason,
+                Some(crate::status::Backend | crate::status::ExitProof)
+            ),
             "{reason:?}"
         );
-        reason == Some(TaskBlocker::Files)
+        reason == Some(crate::status::Files)
     });
     let held = app.task(task).expect("bound");
     assert_eq!(held.writers().bindings().count(), 1);
@@ -83,12 +103,19 @@ fn startup(reopen: bool) {
     fs::rename(temp.path().join("elsewhere"), &root).expect("return original root");
     if !reopen {
         eventually(|| {
-            let reason = app.blocker(task).expect("blocker");
+            let reason = app
+                .task_view(task)
+                .map(crate::status::obstacle)
+                .expect("blocker");
             assert!(
-                !matches!(reason, Some(TaskBlocker::Backend | TaskBlocker::ExitProof)),
+                !matches!(
+                    reason,
+                    Some(crate::status::Backend | crate::status::ExitProof)
+                ),
                 "{reason:?}"
             );
-            app.completion(task)
+            app.task_view(task)
+                .map(|view| view.record.completion())
                 .expect("completion")
                 .is_some_and(|c| c.wanted_complete())
         });
@@ -96,10 +123,18 @@ fn startup(reopen: bool) {
     assert_eq!(host.close(timeout), Ok(ShutdownState::Clean));
     let mut host = ManagedProfile::open(options).expect("no leaked process registration");
     let app = client(&host);
+    let successor = app.task(task).expect("successor");
+    if successor.creation() == Creation::Ready
+        && successor
+            .completion()
+            .is_some_and(|sample| sample.wanted_complete())
+    {
+        request_session(&app, task);
+    }
     eventually(|| {
-        app.completion(task)
-            .expect("sample")
-            .is_some_and(|c| c.wanted_complete())
+        let verified = app.task(task).expect("rechecked");
+        verified.checkpoint_serial().is_some()
+            && verified.completion().is_some_and(|c| c.wanted_complete())
     });
     let verified = app.task(task).expect("rechecked");
     assert_ne!(verified.execution(), held.execution());

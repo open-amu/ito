@@ -1,6 +1,7 @@
 //! Map an already checked plan to durable facts in the caller's write transaction.
 
 mod apply;
+pub(crate) mod completion;
 mod evidence;
 mod history;
 mod inventory;
@@ -42,6 +43,7 @@ fn apply_plan(db: &Connection, plan: &CommitPlan, sequence: i64) -> Result<()> {
     let change = Change::for_write(write);
     change.persist(db, previous, next, sequence)?;
     apply::effects(db, previous, next, write, sequence)?;
+    completion::persist(db, previous, next)?;
     inventory::register(db, plan, change == Change::RenewInventory)?;
     for target in plan.stop_targets() {
         // A previously dispatched or confirmed stop must retain its progress.

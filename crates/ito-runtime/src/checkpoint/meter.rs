@@ -48,6 +48,18 @@ impl<S: CheckpointStore, R: DriverResolver<Driver: CheckpointDriver> + ?Sized>
         if &actual.format != driver.format() {
             return Err(WorkerError::IncompatibleCheckpoint(driver.session()));
         }
+        self.totals(task, binding, actual, previous)
+    }
+
+    // Both an observation and a committed seal need the same binding
+    // lineage. A caller holding its prior seal can avoid loading it again.
+    pub(super) fn totals(
+        &self,
+        task: &Task,
+        binding: Binding,
+        actual: &Capture,
+        previous: Option<&Checkpoint>,
+    ) -> Result<SharingStats, WorkerError> {
         let baseline = match previous {
             Some(sealed) => Some(sealed.baseline().clone()),
             None => self.store.baseline(self.history, task)?,

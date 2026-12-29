@@ -93,6 +93,15 @@ inline void no_stale_or_suspect_bytes_can_reach_a_peer()
     verify(gate.revoke() && !gate.enable(grant()), "old callback retained authorization");
     f.next();
     verify(f.host.idle() && !f.host.failed() && gate.status().suspect < 0, "revocation faulted");
+    // A refused pin audit withdraws the grant before returning no data.
+    verify(gate.enable(grant()), "grant before refusal");
+    request();
+    auto const denied = f.take(ITO_LT_UPLOAD_READ, 2 * block, 9);
+    verify(gate.revoke() && !gate.enable(grant()), "refusal lost its fence");
+    verify(f.host.complete(denied, 0, nullptr, 0) == ITO_LT_OK, "refusal rejected");
+    f.next();
+    verify(f.host.idle() && !f.host.failed() && gate.status().suspect < 0
+           && !gate.status().enabled, "refused upload diagnosed corruption");
     for (bool const io : {false, true}) {
         verify(gate.enable(grant()), "grant failed after recheck");
         request();

@@ -16,6 +16,8 @@ pub(super) struct Cursor {
     revision: Revision,
     selection: Selection,
     candidates: Vec<bool>,
+    wanted_bytes: u64,
+    missing_allowance: u64,
     format: DriverFormat,
     offset: usize,
     permit: Permit,
@@ -48,7 +50,8 @@ impl<S: CheckpointStore, R: DriverResolver<Driver: CheckpointDriver> + ?Sized>
         let measurement = self
             .measurement
             .get_or_insert_with(|| Measurement::new(binding, start));
-        measurement.record(binding, start, self.clock.elapsed(), turn)
+        let wanted = self.cursor.as_ref().map_or(0, |cursor| cursor.wanted_bytes);
+        measurement.record(binding, start, self.clock.elapsed(), wanted, turn)
     }
 
     fn advance(&mut self, binding: Binding) -> Result<Turn, WorkerError> {
@@ -90,7 +93,21 @@ impl<S: CheckpointStore, R: DriverResolver<Driver: CheckpointDriver> + ?Sized>
             if offset > candidates.len() {
                 return Err(StoreFailure::StalePlan.into());
             }
+            // Display only this worker's remaining candidates. The seal
+            // covers the original scan, including pieces before the cursor.
+            // A saved bitmap leaves no allowance for a missing candidate.
+            let total = |start| {
+                selection
+                    .total(&candidates, start)
+                    .map_err(|_| StoreFailure::OutOfRange)
+            };
+            let all = total(0)?;
+            let wanted_bytes = if offset == 0 { all } else { total(offset)? };
+            let verified = task.progress().map_or(0, |saved| saved.verified_bytes());
+            let missing_allowance = all.checked_sub(verified).ok_or(StoreFailure::Corrupt)?;
             self.cursor = Some(Cursor {
+                wanted_bytes,
+                missing_allowance,
                 binding,
                 revision: task.revision(),
                 selection,
@@ -119,15 +136,22 @@ impl<S: CheckpointStore, R: DriverResolver<Driver: CheckpointDriver> + ?Sized>
             let _turn = cursor.permit.driver_turn(owner.session.instance)?;
             let piece = u32::try_from(index).map_err(|_| StoreFailure::OutOfRange)?;
             let next = index.checked_add(1).ok_or(StoreFailure::OutOfRange)?;
-            let bytes = logical_bytes(&cursor.selection, piece)?;
+            let bytes = cursor
+                .selection
+                .logical_bytes(piece)
+                .map_err(|_| StoreFailure::OutOfRange)?;
             cursor.offset = index;
-            return match driver.restart_piece(self.history, binding, &cursor.selection, piece)? {
-                Recheck::Pending => Ok(Turn::Waiting(piece)),
-                Recheck::Verified | Recheck::Missing => {
-                    cursor.offset = next;
-                    Ok(Turn::Checked(bytes))
-                }
+            let result = driver.restart_piece(self.history, binding, &cursor.selection, piece)?;
+            let turn = match result {
+                Recheck::Pending => return Ok(Turn::Waiting(piece)),
+                Recheck::Verified => Turn::Checked(bytes),
+                Recheck::Missing => Turn::Missing {
+                    bytes,
+                    allowance: cursor.missing_allowance,
+                },
             };
+            cursor.offset = next;
+            return Ok(turn);
         }
         // No observation exists on the new execution yet. Reload only its
         // inherited accounting baseline, never credit the previous picker.
@@ -145,20 +169,4 @@ impl<S: CheckpointStore, R: DriverResolver<Driver: CheckpointDriver> + ?Sized>
         self.cursor = None;
         Ok(Turn::Complete)
     }
-}
-
-// Every candidate is checked as one logical piece, including bytes from
-// adjacent files and padding. Only the last piece may be shorter.
-fn logical_bytes(choice: &Selection, piece: u32) -> Result<u64, StoreFailure> {
-    let layout = choice.manifest();
-    let width = layout.piece_length();
-    let offset = u64::from(piece)
-        .checked_mul(width)
-        .ok_or(StoreFailure::OutOfRange)?;
-    layout
-        .total_bytes()
-        .checked_sub(offset)
-        .filter(|remaining| *remaining > 0)
-        .map(|remaining| remaining.min(width))
-        .ok_or(StoreFailure::OutOfRange)
 }

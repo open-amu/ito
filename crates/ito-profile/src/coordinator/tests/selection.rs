@@ -51,9 +51,15 @@ fn interrupt_selection(remove: bool) {
     assert_eq!(snapshot.task.confirmed_selection(), None);
     proceed.send(()).expect("second read");
     eventually(|| {
-        let blocker = app.blocker(task).expect("status");
+        let blocker = app
+            .task_view(task)
+            .map(crate::status::obstacle)
+            .expect("status");
         assert!(
-            !matches!(blocker, Some(TaskBlocker::Backend | TaskBlocker::ExitProof)),
+            !matches!(
+                blocker,
+                Some(crate::status::Backend | crate::status::ExitProof)
+            ),
             "{blocker:?}"
         );
         let current = app.task(task).expect("current");
@@ -108,12 +114,18 @@ fn an_empty_replacement_root_before_the_selection_grant_preserves_the_original_c
     ito_fs::create_private_directory(&root).expect("empty replacement");
     proceed.send(()).expect("second read");
     eventually(|| {
-        let blocker = app.blocker(task).expect("status");
+        let blocker = app
+            .task_view(task)
+            .map(crate::status::obstacle)
+            .expect("status");
         assert!(
-            !matches!(blocker, Some(TaskBlocker::Backend | TaskBlocker::ExitProof)),
+            !matches!(
+                blocker,
+                Some(crate::status::Backend | crate::status::ExitProof)
+            ),
             "{blocker:?}"
         );
-        blocker == Some(TaskBlocker::Files)
+        blocker == Some(crate::status::Files)
     });
     let held = snapshot();
     assert_eq!(held.pending, None);
@@ -126,7 +138,11 @@ fn an_empty_replacement_root_before_the_selection_grant_preserves_the_original_c
     fs::rename(&saved, &root).expect("restore original");
     eventually(|| {
         app.task(task).expect("live writer").confirmed_selection() == before.latest_selection()
-            && app.completion(task).expect("sample").is_some()
+            && app
+                .task_view(task)
+                .map(|view| view.record.completion())
+                .expect("sample")
+                .is_some()
     });
     let after = snapshot();
     assert_eq!(after.task.execution(), before.execution());
@@ -136,4 +152,50 @@ fn an_empty_replacement_root_before_the_selection_grant_preserves_the_original_c
         .expect("remove");
     eventually(|| app.task(task).expect("removed").is_released());
     assert_eq!(host.close(timeout), Ok(ShutdownState::Clean));
+}
+
+#[test]
+fn pausing_a_queued_task_delivers_idle_for_the_new_intent_once() {
+    use crate::{
+        Activity, Filter,
+        coordinator::{Parked, Report, Slots, admission},
+    };
+    let (_temp, app, row) = crate::fixture::unscheduled();
+    let shared = &app.shared;
+    let task = row.task;
+    let mut slots = Slots::default();
+    slots.defer(shared, &app.task(task).expect("waiting"), Parked::Capacity);
+    let mut view = app.snapshot(Filter::Task(task)).expect("baseline");
+    let mut stream = app
+        .subscribe(view.cursor(), std::num::NonZeroU16::MIN)
+        .expect("subscribe");
+    let paused = app
+        .pause(app.request().expect("key"), task, row.control_version)
+        .expect("pause");
+    let next = shared.delivery_snapshot(task).expect("new intent");
+    assert_eq!(admission::assign(&mut slots, shared, &next), Ok(None));
+    assert_eq!(shared.parking.get(&next.task), Report::Idle);
+    let batch = stream
+        .next_batch(Duration::ZERO)
+        .expect("poll")
+        .expect("pause");
+    view.apply(batch.durable.expect("new revision"))
+        .expect("apply");
+    let [update] = batch.statuses.as_slice() else {
+        panic!("one idle update");
+    };
+    assert_eq!(update.task, task);
+    assert_eq!(update.control_version, paused.control_version);
+    assert_eq!(update.status.activity, Activity::Idle);
+    assert_eq!(view.rows()[0].revision, paused.revision);
+    stream.acknowledge(view.cursor()).expect("ack");
+    let mut after = 0;
+    assert_eq!(shared.parking.recent().since(&mut after).len(), 1);
+    assert_eq!(admission::assign(&mut slots, shared, &next), Ok(None));
+    assert!(shared.parking.recent().since(&mut after).is_empty());
+    stream.close();
+    shared.stop();
+    shared.announcers.join().expect("join");
+    shared.store.close().expect("close");
+    shared.lock.cancel_startup().expect("no driver registered");
 }

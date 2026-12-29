@@ -8,6 +8,20 @@ use ito_sqlite::SqliteStore;
 
 use crate::Host;
 
+/// Independently observe a handoff when two executions could produce
+/// identical task views. No driver identity crosses the managed API.
+#[cfg(feature = "native")]
+pub fn active_execution(path: &std::path::Path, task: ito_domain::TaskId) -> u64 {
+    rusqlite::Connection::open_with_flags(path, rusqlite::OpenFlags::SQLITE_OPEN_READ_ONLY)
+        .expect("independent observer")
+        .query_row(
+            "SELECT execution_id FROM executions WHERE task_id=?1 AND active=1",
+            [task.get()],
+            |row| row.get(0),
+        )
+        .expect("one active execution")
+}
+
 /// Claim a real base group before submitting metadata without a live backend.
 /// The caller keeps the physical writer until stop or process termination.
 pub fn bind(

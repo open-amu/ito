@@ -18,7 +18,7 @@ pub(crate) fn verify_shutdown(
     if group.binding != binding || task.checkpoint_serial() != Some(serial) {
         return Err(StoreError::StalePlan);
     }
-    let saved = record::exact(db, history, task.download(), &group, serial)?;
+    let saved = record::exact(db, history, task, &group, serial)?;
     if !matches!(saved.baseline(), MeterBaseline::Drained(_)) {
         return Err(StoreError::StalePlan);
     }

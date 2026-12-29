@@ -13,7 +13,7 @@ RAW = ("lag_ns", "pause", "accepted_ns", "applied_ns", "notified_ns", "outcome")
 FIELDS = set(RAW) | {
     "stop_ns", "records", "active", "offered", "accepted", "completed", "rejected", "timeouts",
     "cancelled", "arrival_ns", "admission_deadline_ns", "events", "slow_events", "admission_pass",
-    "changes", "progress_offered", "samples", "batch_peak", "rebuilt", "pause_ns", "catchup_ns",
+    "changes", "progress_updates", "statuses", "batch_peak", "rebuilt", "pause_ns", "catchup_ns",
     "smoke", "ipc",
 } | {f"{group}_p{rank}_ns" for group in ("accepted", "paused", "resumed", "notified", "stop")
      for rank in (50, 95, 99)}
@@ -92,11 +92,11 @@ def watch(source, mode, smoke):
         ordinal, elapsed = line(source, b"change", 2)
         check(ordinal == index and elapsed > 0)
         accepted.append(elapsed)
-    changes, offers, samples, peak, rebuilt, paused, resumed = line(source, b"watch", 7)
-    check((changes, offers) == (expected, 5 * expected))
+    changes, updates, statuses, peak, rebuilt, paused, resumed = line(source, b"watch", 7)
+    check((changes, updates) == (expected, 5 * expected))
     check(paused >= expected * 10_000_000 and resumed > 0)
-    check((samples, peak, rebuilt) == ((0, 0, 1) if mode == "trimmed" else (64, 128, 0)))
-    return dict(changes=changes, progress_offered=offers, samples=samples, batch_peak=peak,
+    check((statuses, peak, rebuilt) == ((0, 0, 1) if mode == "trimmed" else (64, 128, 0)))
+    return dict(changes=changes, progress_updates=updates, statuses=statuses, batch_peak=peak,
                 rebuilt=rebuilt, pause_ns=paused, catchup_ns=resumed, accepted_ns=accepted,
                 **percentiles("accepted", accepted))
 

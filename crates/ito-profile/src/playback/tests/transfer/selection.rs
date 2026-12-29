@@ -21,7 +21,12 @@ fn a_replaced_root_during_selection_reports_files_until_the_same_choice_is_confi
     let original = app
         .select(key(), task, row.control_version, &[first])
         .expect("select");
-    eventually(|| app.completion(task).expect("checked").is_some());
+    eventually(|| {
+        app.task_view(task)
+            .map(|view| view.record.completion())
+            .expect("checked")
+            .is_some()
+    });
     let paused = app
         .pause(key(), task, original.control_version)
         .expect("pause");
@@ -68,10 +73,12 @@ fn a_replaced_root_during_selection_reports_files_until_the_same_choice_is_confi
     // Restore and close the native session before asserting the reason,
     // even if no report arrived.
     let deadline = Instant::now() + timeout;
-    while app.blocker(task) != Ok(Some(TaskBlocker::Files)) && Instant::now() < deadline {
+    while app.task_view(task).map(crate::status::obstacle) != Ok(Some(crate::status::Files))
+        && Instant::now() < deadline
+    {
         thread::yield_now();
     }
-    let reason = app.blocker(task);
+    let reason = app.task_view(task).map(crate::status::obstacle);
     let held = snapshot();
     fs::remove_dir(&root).expect("replacement empty");
     fs::rename(&saved, &root).expect("restore original");
@@ -83,7 +90,7 @@ fn a_replaced_root_during_selection_reports_files_until_the_same_choice_is_confi
 
     eventually(|| {
         app.task(task).expect("applied").confirmed_selection() == before.latest_selection()
-            && app.blocker(task) == Ok(None)
+            && app.task_view(task).map(crate::status::obstacle) == Ok(None)
     });
     let after = snapshot();
     assert_eq!(after.task.execution(), before.execution());
@@ -96,5 +103,5 @@ fn a_replaced_root_during_selection_reports_files_until_the_same_choice_is_confi
         .expect("remove");
     eventually(|| app.task(task).expect("removed").is_released());
     assert_eq!(host.close(timeout), Ok(ShutdownState::Clean));
-    assert_eq!(reason, Ok(Some(TaskBlocker::Files)));
+    assert_eq!(reason, Ok(Some(crate::status::Files)));
 }

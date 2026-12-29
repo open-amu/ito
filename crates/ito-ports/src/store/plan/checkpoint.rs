@@ -3,13 +3,22 @@
 
 use super::{CommitPlan, Write};
 use crate::checkpoint::{Checkpoint, ExitTarget, SessionExit};
-use ito_domain::{CreateAttempt, DomainError, Task};
+use ito_domain::{CreateAttempt, DomainError, Execution, RetirementCompletion, Task};
 
 impl CommitPlan {
     /// Hand the whole claim to an unsent successor. This plan alone
     /// proves neither backend closure nor exclusive file custody.
-    pub fn retire(task: &Task, next: ito_domain::Execution) -> Result<Self, DomainError> {
-        Ok(Self::update(task, task.retire(next)?, Write::Retire(next)))
+    /// The transaction must reject a carried result on unsealed closure.
+    pub fn retire(
+        task: &Task,
+        next: Execution,
+        completion: RetirementCompletion,
+    ) -> Result<Self, DomainError> {
+        Ok(Self::update(
+            task,
+            task.retire(next, completion)?,
+            Write::Retire(next),
+        ))
     }
 
     /// Seal the exact frozen candidate set in this task revision.
@@ -18,6 +27,7 @@ impl CommitPlan {
             checkpoint.binding(),
             checkpoint.selection().key(),
             checkpoint.serial(),
+            checkpoint.progress()?,
         )?;
         Ok(Self::update(
             task,
@@ -45,14 +55,12 @@ impl CommitPlan {
         checkpoint: &Checkpoint,
         attempt: CreateAttempt,
     ) -> Result<Self, DomainError> {
-        if !task.rechecking()
-            && task
-                .checkpoint_serial()
-                .is_none_or(|s| s.get() < checkpoint.serial().get())
-        {
-            return Err(DomainError::StaleSample);
-        }
-        let next = task.restart(checkpoint.binding(), checkpoint.selection().key(), attempt)?;
+        let next = task.restart(
+            checkpoint.binding(),
+            checkpoint.selection().key(),
+            attempt,
+            checkpoint.serial(),
+        )?;
         Ok(Self::update(
             task,
             next,

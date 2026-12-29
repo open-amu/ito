@@ -8,14 +8,9 @@ use ito_ports::{
     files::{FileRoot, FileStore},
     shutdown::ShutdownParticipant,
     store::StoreFailure,
-    watch::{EVENT_BYTES, Retention},
+    watch::{EVENT_BYTES, Retention, StatusKey},
 };
-use ito_runtime::{
-    ServiceError::Storage,
-    Watch,
-    shutdown::Shutdown,
-    watch::{Cancellation, Sample},
-};
+use ito_runtime::{ServiceError::Storage, Watch, shutdown::Shutdown, watch::Cancellation};
 use ito_sqlite::SqliteStore;
 use std::{num::NonZeroU16, time::Duration};
 
@@ -80,25 +75,8 @@ pub(super) fn interrupt(trial: &Trial<()>) -> ! {
         1
     );
     barrier("acknowledged");
-    let sample = Sample {
-        task: id,
-        bytes_per_second: 471,
-        peers: 1,
-    };
-    stream.offer(scope, sample).expect("visible");
-    assert_eq!(
-        stream.samples(scope, Duration::ZERO).expect("first sample"),
-        [sample]
-    );
-    stream
-        .offer(
-            scope,
-            Sample {
-                bytes_per_second: 472,
-                ..sample
-            },
-        )
-        .expect("pending sample");
+    let status = StatusKey::from(&paused);
+    assert_eq!(stream.visible_statuses(scope, &[status]), Ok(vec![status]));
     host.service
         .submit(client.remove(3, id, paused.control_version()))
         .expect("remove");
@@ -110,9 +88,11 @@ pub(super) fn interrupt(trial: &Trial<()>) -> ! {
     assert_eq!(trial.driver.pump(trial.binding), Err(DriverError::Closed));
     assert!(matches!(trial.root.drain(&group), Err(StoreFailure::Busy)));
     assert_eq!(files.release(id), Ok(false));
+    assert_eq!(stream.poll_batch(scope, Duration::ZERO), Ok(true));
+    assert_eq!(stream.visible_statuses(scope, &[status]), Ok(Vec::new()));
     let unseen = stream
-        .next_batch(scope, Duration::ZERO)
-        .expect("scan")
+        .latest_batch(scope)
+        .expect("authorized")
         .expect("stop");
     assert!(unseen.cursor().scanned() > local.cursor().scanned());
     assert_eq!(stream.last_applied(), local.cursor());

@@ -216,3 +216,19 @@ pub(super) fn v13_released_create(path: &Path) -> Result<Connection> {
     tx.commit()?;
     Ok(db)
 }
+
+pub(super) fn v14_checkpoints(path: &Path) -> Result<Connection> {
+    let db = v13_released_create(path)?;
+    let tx = db.unchecked_transaction()?;
+    for sql in [
+        include_str!("../../../migrations/034_metainfo.sql"),
+        include_str!("../../../migrations/035_preselection.sql"),
+        include_str!("../../../migrations/036_retirement.sql"),
+        include_str!("../../../migrations/037_network_shares.sql"),
+        include_str!("fixtures/v14_checkpoints.sql"),
+    ] {
+        tx.execute_batch(sql)?;
+    }
+    tx.commit()?;
+    Ok(db)
+}

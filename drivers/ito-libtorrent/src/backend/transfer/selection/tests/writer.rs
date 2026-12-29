@@ -69,6 +69,7 @@ impl Gate {
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub(super) enum Fault {
     Ticket(Ticket, StoreFailure),
+    IntactPins(Ticket, StoreFailure),
     ForeignRoot(Ticket),
     WriteThenRead,
     ShortRead,
@@ -84,6 +85,7 @@ impl Fault {
     fn ticket(self, denials: usize) -> Ticket {
         match self {
             Self::Ticket(ticket, _)
+            | Self::IntactPins(ticket, _)
             | Self::ForeignRoot(ticket)
             | Self::LeaseDuringSync(ticket, _) => ticket,
             Self::ShortRead
@@ -97,7 +99,7 @@ impl Fault {
 
     pub(super) fn cause(self) -> StoreFailure {
         match self {
-            Self::Ticket(_, cause) => cause,
+            Self::Ticket(_, cause) | Self::IntactPins(_, cause) => cause,
             Self::ShortRead
             | Self::DisplacedDuringRetry
             | Self::RestoredDuringAudit
@@ -194,7 +196,9 @@ impl ManagedWrite for Writer {
                 self.gate.release();
                 Ok(())
             }
-            Fault::DeniedDuringAudit => Err(StoreFailure::Unauthorized),
+            Fault::DeniedDuringAudit if !self.gate.open.load(Ordering::Acquire) => {
+                Err(StoreFailure::Unauthorized)
+            }
             Fault::DisplacedDuringRetry if self.gate.denials() == 1 => Ok(()),
             Fault::DisplacedDuringRetry if !self.gate.open.load(Ordering::Acquire) => {
                 Err(StoreFailure::Unauthorized)
@@ -204,6 +208,8 @@ impl ManagedWrite for Writer {
                 Err(cause)
             }
             Fault::Ticket(..)
+            | Fault::IntactPins(..)
+            | Fault::DeniedDuringAudit
             | Fault::ForeignRoot(_)
             | Fault::LeaseDuringSync(..)
             | Fault::ShortRead

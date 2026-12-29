@@ -7,7 +7,7 @@ mod fence;
 use super::{DriverError, Libtorrent, Owner, Result, failure};
 pub(super) use fence::Fence;
 use fence::Phase;
-use ito_domain::Binding;
+use ito_domain::{Binding, Execution};
 use ito_ports::{
     files::{ClosedGroup, ManagedWrite},
     shutdown::{ShutdownDriver, StoppedWriter},
@@ -57,6 +57,13 @@ impl<W: ManagedWrite> ShutdownDriver for Libtorrent<W> {
 }
 
 impl<W: ManagedWrite> Libtorrent<W> {
+    /// True once shutdown observed an ordinary piece read failure with
+    /// verified paths on this execution. Count it only after a durable
+    /// handoff. This observation neither proves closure nor permits I/O.
+    pub fn unreadable_at_close(&self, execution: Execution) -> bool {
+        self.shutdown.unreadable(execution)
+    }
+
     fn offer_shutdown(&self, binding: Binding) -> std::result::Result<(), StoreFailure> {
         let sender = self.sender.as_ref().ok_or(StoreFailure::Closed)?;
         match sender.try_send(Box::new(move |owner| owner.advance_shutdown(binding))) {
@@ -77,6 +84,9 @@ impl<W: ManagedWrite> Owner<W> {
                 if matches!(self.shutdown.phase(), Phase::Requested | Phase::Pausing)
                     && self.lifetime.ready().is_some_and(|live| live.interrupted()) =>
             {
+                if self.lifetime.ready().is_some_and(|live| live.unreadable()) {
+                    self.shutdown.record_unreadable();
+                }
                 self.shutdown.publish(Phase::PauseAuditFailed);
             }
             Err(DriverError::Storage(StoreFailure::OutputFull))

@@ -23,6 +23,7 @@ fn cursor(scanned: u64) -> Cursor {
 
 fn row(task: u64, sequence: u64, revision: u64, creation: CreationStage) -> Projection {
     Projection {
+        progress: None,
         sequence: NonZeroU64::new(sequence).expect("sequence"),
         task: TaskId::new(task).expect("task"),
         control_version: ControlVersion::INITIAL,

@@ -49,20 +49,28 @@ pub(in crate::wan) fn on_failure(first: u16, filtered: bool) {
         .configure_network(policy, Default::default())
         .expect("confirm network");
     let deadline = Instant::now() + WAIT;
-    while !app
-        .completion(task.task)
-        .expect("completion")
-        .is_some_and(|sample| sample.all_verified())
-    {
+    loop {
+        let view = app.task_view(task.task).expect("transfer");
+        if view
+            .record
+            .completion()
+            .is_some_and(|sample| sample.all_verified())
+            && view.status.activity == Activity::Idle
+            && !matches!(
+                view.status.discovery,
+                Discovery::Failed(_) | Discovery::Waiting(_)
+            )
+        {
+            break;
+        }
         assert!(
             Instant::now() < deadline,
             "private task stalled after {} lookups at {:?}",
             dns.0.load(Ordering::Relaxed),
-            app.blocker(task.task)
+            view.status
         );
         std::thread::yield_now();
     }
-    assert_eq!(app.blocker(task.task), Ok(None));
     assert_eq!(dns.0.load(Ordering::Relaxed), if filtered { 1 } else { 2 });
     let mut reader = app.open_reader(task.task, file()).expect("reader");
     let expected = peer::payload();

@@ -27,7 +27,16 @@ which re-enters the managed disk and rehashes the whole piece before delivery.
 - Reused authorization needs the same even writer generation, the same `data_version` in the same read snapshot, and the same scope and coordinates.
 - A cancelled read keeps its native slot until a matching reply, or a full readback proves that the disk drained.
 - A replaced window generation never wakes its old reader. A pause, reselection or revocation ends old readers.
-- A failed rehash marks the piece suspect. Only a reset with a flushed, empty picker clears it.
+- A failed rehash marks the piece suspect. The managed [session](../../crates/ito-profile/src/session/transfer.rs)
+  inhibits its network, settles outstanding controls and retires the picker. A [new writer](../../crates/ito-profile/src/playback/tests/completion/readback.rs)
+  rechecks before accepting playback. Check the [final seal](../../crates/ito-runtime/src/checkpoint/retirement.rs)
+  too. The last reader can discover damage and close before a capacity handoff without
+  another transfer observation. An [unsealed handoff](../../crates/ito-profile/src/session/retirement.rs)
+  also counts a [failed ordinary read](../../crates/ito-profile/src/playback/tests/completion/readback/unreadable.rs)
+  if the original pins passed audit at failure. [Parking](../../crates/ito-profile/src/coordinator/parking.rs)
+  delays retries for one and two seconds, then suspends this intent after a third damaged
+  retirement. Only one minute of healthy, complete samples from the same writer clears
+  earlier failures. Slow checks and repairs do not count. A new intent or reopen resets the limit.
 - Never fill holes with zeros and never expose neighbouring files.
 - [Owned delivery](../../crates/ito-runtime/src/playback/owned.rs) transfers the window's reservation
   with the bytes. Recheck the original grant again when copying a queued reply.
@@ -38,8 +47,15 @@ which re-enters the managed disk and rehashes the whole piece before delivery.
   when a playback cancellation failed. A panic blocks replacement and clean retirement.
   `ReaderClosed` ends a single lease or open attempt. `Closed` ends profile admission.
 - A queued or live reader prevents a completed session from yielding its slot.
-  [Reader demand](../../crates/ito-profile/src/status/reports.rs) can reschedule a task after it
-  yields. This never authorizes delivery or bypasses selection readback and recheck.
+  [Reader demand](../../crates/ito-profile/src/playback/demand.rs) can reschedule a task after it
+  yields or after a [restart](../../crates/ito-profile/src/playback/tests/completion.rs).
+  Check the [parked report](../../crates/ito-profile/src/coordinator/parking.rs) before registering demand.
+  A [blocked open](../../crates/ito-profile/src/coordinator/slots/tests/reader.rs) that needs host action returns
+  `StalePlan`. An automatic retry still returns `Busy`.
+  Admission ends the 30-second queue wait. Only a resumed writer starts the
+  [fresh opening deadline](../../crates/ito-profile/src/playback/tests/completion/request.rs).
+  [Unusable writers](../../crates/ito-profile/src/coordinator/parking/tests/reader.rs) must still yield.
+  The recorded completion never authorizes delivery or bypasses selection readback and recheck.
 
 Limits: 8 MiB and 1,024 pieces per window, 4 MiB per piece, 64 MiB of delivery buffers per
 profile, 8 native requests and 8 MiB per session, 30 seconds per reader lease.

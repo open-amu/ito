@@ -2,7 +2,13 @@
 //! registration remains reserved on an unproven exit or panic.
 
 mod actions;
+mod hold;
 mod network;
+pub(crate) use hold::{Hold, Local};
+pub(crate) use network::RouteFact;
+mod observation;
+use observation::Flow;
+pub(crate) use observation::Observation;
 mod registration;
 mod reserved;
 mod retirement;
@@ -14,7 +20,10 @@ pub(crate) use registration::SessionExit;
 use transfer::Transfer;
 
 use crate::reading::reread;
-use crate::{Driver, ProfileError, Shared, Task, TaskBlocker, TaskId, coordinator::Signal};
+use crate::{
+    Driver, ProfileError, Shared, Task, TaskId,
+    coordinator::{Report, Signal},
+};
 use ito_domain::{Binding, Completion, Creation, Desired, SelectionStatus, Session, SourcePrivacy};
 use ito_engine::drive::{DriveAction, DriveOutcome, DriveSchedule, DriveStep, plan_drive};
 use ito_fs::Root;
@@ -43,12 +52,13 @@ pub(crate) struct SessionWorker<'a> {
     checkpoints: Checkpoints<'a, SqliteStore, Driver>,
     waiter: Option<TransferWaiter>,
     transfer: Transfer,
-    completion: Option<Completion>,
-    blocker: Option<TaskBlocker>,
+    // One sample shared with the latest report until a new observation or seal.
+    flow: Option<Arc<Flow>>,
+    sharing: Option<ito_ports::sharing::SharingReply>,
+    hold: Hold,
     network: network::Route,
     checked: bool,
     inspection: Option<ito_ports::control::Action>,
-    full: Option<ito_domain::ControlVersion>,
 }
 
 impl<'a> SessionWorker<'a> {
@@ -56,6 +66,7 @@ impl<'a> SessionWorker<'a> {
         let shared = self.shared;
         let mut schedule = DriveSchedule::default();
         let mut previous = None;
+        let mut previous_intent = None;
         loop {
             *self
                 .signal
@@ -68,15 +79,17 @@ impl<'a> SessionWorker<'a> {
             let registered = shared.store.register()?;
             let (task, binding, pending) = reread(shared, || self.snapshot(previous.take()))?;
             previous = binding;
-            if self
-                .full
-                .is_some_and(|control_version| control_version != task.control_version())
-            {
-                self.full = None;
+            // This writer may survive pause and resume. Its last sharing
+            // reply and rate baseline belong to the preceding intent.
+            let control_version = task.control_version();
+            if previous_intent.replace(control_version) != Some(control_version) {
+                self.sharing = None;
+            }
+            self.retain_sample(&task);
+            if self.hold.changed(control_version) {
                 self.network.invalidate();
             }
             let closing = shared.closing.load(Ordering::Acquire);
-            let control_version = task.control_version();
             // A superseded create has no writer to stop. Let the
             // coordinator retry a busy drain while it is still scanning.
             if task.is_released()
@@ -86,6 +99,9 @@ impl<'a> SessionWorker<'a> {
             {
                 return Ok(());
             }
+            shared
+                .demand
+                .serving(&task, self.hold, pending || self.inspection.is_some());
             let work = self.work(&task, binding, pending)?;
             // A failed worker cannot switch files. A new choice can leave
             // damaged payloads behind. Carry it unsent through retirement
@@ -97,9 +113,17 @@ impl<'a> SessionWorker<'a> {
             // A successful audit is for this handoff only. If another
             // edit wins, wait for a fresh observation of the same pins.
             let retiring =
-                closing || changing || self.transfer.retire(task.desired(), self.full.is_some());
+                closing || changing || self.transfer.retire(task.desired(), self.hold.full());
             if self.transfer == Transfer::Interrupted {
                 self.transfer = Transfer::WaitingForFiles;
+            }
+            #[cfg(all(test, unix))]
+            if !retiring && self.signal.current(&task) && self.idle(&task) {
+                let gate = shared.before_yield.lock().expect("yield gate").take();
+                if let Some(gate) = gate {
+                    gate.send(()).expect("idle");
+                    crate::fixture::eventually(|| self.signal.requested());
+                }
             }
             if binding.is_some()
                 && (retiring || (!work.contains(&DriveAction::Control) && self.yield_slot(&task)))
@@ -115,9 +139,15 @@ impl<'a> SessionWorker<'a> {
                 }
                 return self.retire(&task);
             }
-            shared
-                .reports
-                .set(&task, self.reason(&task), self.completion);
+            self.signal.publish(&task, self.idle(&task));
+            shared.parking.set(
+                &task,
+                Report::Live(
+                    self.hold,
+                    self.network.fact(shared, &task),
+                    self.observation(&task, pending),
+                ),
+            );
             match plan_drive(
                 &schedule,
                 control_version,

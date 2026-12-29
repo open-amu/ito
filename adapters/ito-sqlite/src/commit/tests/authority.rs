@@ -3,8 +3,8 @@
 
 use ito_domain::{
     Attempt, Binding, BindingId, CheckpointSerial, CreateAttempt, ExecutionId, FileId,
-    FileManifest, Generation, LayoutEntry, ManifestId, NonExecution, NonExecutionProof, Selection,
-    SharingSample, SharingStats,
+    FileManifest, Generation, LayoutEntry, ManifestId, NonExecution, NonExecutionProof,
+    RetirementCompletion, Selection, SharingSample, SharingStats,
 };
 use ito_ports::{
     acceptance::{Pause, Select},
@@ -161,7 +161,16 @@ fn a_live_inventory_ticket_cannot_authorize_commands_backup_actions_or_a_control
     let observed = CommitPlan::observed_pause(bound.next(), binding, true).expect("observed");
     let [select, confirmed, refused, unpinned, checkpoint, restart] =
         selection_plans(bound.next(), binding);
-    let retire = CommitPlan::retire(confirmed.next(), restart.next().execution()).expect("retire");
+    let retirement = |carry| {
+        CommitPlan::retire(checkpoint.next(), restart.next().execution(), carry).expect("retire")
+    };
+    let retire = retirement(RetirementCompletion::Preserve);
+    let discard = retirement(RetirementCompletion::Discard);
+    assert_eq!(
+        retire.next().completion(),
+        Some(ito_domain::Completion::AllVerified)
+    );
+    assert_eq!(discard.next().completion(), None);
     let Write::Checkpoint(sample) = checkpoint.write() else {
         panic!("checkpoint fixture")
     };
@@ -185,6 +194,11 @@ fn a_live_inventory_ticket_cannot_authorize_commands_backup_actions_or_a_control
         (&grant, WriteAuthority::Sharing, WriteAuthority::Checkpoint),
         (&retire, WriteAuthority::Retirement, WriteAuthority::Restart),
         (
+            &discard,
+            WriteAuthority::Retirement,
+            WriteAuthority::Checkpoint,
+        ),
+        (
             &checkpoint,
             WriteAuthority::Checkpoint,
             WriteAuthority::Restart,
@@ -205,13 +219,22 @@ fn a_live_inventory_ticket_cannot_authorize_commands_backup_actions_or_a_control
             Err(StoreFailure::InvalidPlan)
         );
     }
-    for wrong in [&checkpoint, &dispatch, &confirmed, &retire, &restart] {
+    for wrong in [
+        &checkpoint,
+        &dispatch,
+        &confirmed,
+        &retire,
+        &discard,
+        &restart,
+    ] {
         assert_eq!(
             store.save_sharing(history, wrong.clone()),
             Err(StoreFailure::InvalidPlan)
         );
     }
-    for wrong in [&dispatch, &confirmed, &retire, &restart, &configure, &grant] {
+    for wrong in [
+        &dispatch, &confirmed, &retire, &discard, &restart, &configure, &grant,
+    ] {
         assert_eq!(
             store.save_checkpoint(history, wrong.clone()),
             Err(StoreFailure::InvalidPlan)
@@ -219,7 +242,7 @@ fn a_live_inventory_ticket_cannot_authorize_commands_backup_actions_or_a_control
     }
     for plan in [
         pause, hold, verified, observed, select, confirmed, refused, unpinned, checkpoint, restart,
-        retire, configure, grant,
+        retire, discard, configure, grant,
     ] {
         assert_eq!(
             store.persist(history, plan.clone(), Some(ticket)),

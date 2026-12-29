@@ -6,8 +6,9 @@ pub(super) mod download;
 
 use super::{LIMIT, input, sample};
 use ito_profile::{
-    FileId, ManagedProfile, Metainfo, PrincipalId, ProfileClient, ProfileOptions, ShutdownState,
-    SourceList, TaskBlocker, TaskId,
+    Activity, CreationStage, FileId, ManagedProfile, Metainfo, PrincipalId, ProfileClient,
+    ProfileError, ProfileOptions, SelectionStatus, ShutdownState, SourceList, StoreFailure,
+    TaskBlocker, TaskId,
 };
 use std::time::{Duration, Instant};
 
@@ -19,30 +20,39 @@ fn client(profile: &ManagedProfile) -> ProfileClient {
         .expect("client")
 }
 
+// Concurrent session starts can exhaust the admission budget. Only retry
+// Busy, keeping the original request outside the submission loop.
+fn admitted<T>(mut submit: impl FnMut() -> Result<T, ProfileError>) -> T {
+    let start = Instant::now();
+    loop {
+        match submit() {
+            Ok(result) => return result,
+            Err(ProfileError::Storage(StoreFailure::Busy)) if start.elapsed() < WAIT => {
+                std::thread::park_timeout(Duration::from_millis(10));
+            }
+            Err(error) => panic!("profile admission failed: {error:?}"),
+        }
+    }
+}
+
 fn select(client: &ProfileClient, info: &Metainfo, sources: &SourceList) -> TaskId {
-    let first = client
-        .create(client.request().expect("request"), info, sources)
-        .expect("add");
-    client
-        .select(
-            client.request().expect("select key"),
-            first.task,
-            first.control_version,
-            &[FileId::new(1).expect("file")],
-        )
-        .expect("whole file");
+    let create = admitted(|| client.request());
+    let first = admitted(|| client.create(create, info, sources));
+    let select = admitted(|| client.request());
+    let file = FileId::new(1).expect("file");
+    admitted(|| client.select(select, first.task, first.control_version, &[file]));
     first.task
 }
 
 fn ready(client: &ProfileClient, tasks: &[TaskId]) {
     let deadline = Instant::now() + WAIT;
     while !tasks.iter().all(|&task_id| {
-        let task = client.task(task_id).expect("task");
-        task.confirmed_selection().is_some()
-            && task.checkpoint_serial().is_some()
-            && !task.rechecking()
-            && task.writers().bindings().next().is_some()
-            && client.blocker(task_id).expect("status") == Some(TaskBlocker::NetworkConfirmation)
+        let view = client.task_view(task_id).expect("task");
+        view.record.creation == CreationStage::Bound
+            && matches!(view.record.selection, Some(SelectionStatus::Confirmed(_)))
+            && view.record.completion().is_some()
+            && !view.record.paused
+            && view.status.activity == Activity::Blocked(TaskBlocker::NetworkConfirmation)
     }) {
         assert!(Instant::now() < deadline, "writer did not settle");
         std::thread::park_timeout(Duration::from_millis(10));
