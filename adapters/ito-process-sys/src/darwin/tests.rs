@@ -3,6 +3,22 @@
 
 use super::*;
 
+#[test]
+#[ignore = "proc_pidinfo denies observation of a PID reused by another user"]
+fn a_pid_now_owned_by_launchd_with_a_different_start_is_gone_for_an_ordinary_user() {
+    // SAFETY: geteuid takes no arguments and borrows no memory.
+    #[expect(
+        unsafe_code,
+        reason = "root can already inspect other users' processes"
+    )]
+    if unsafe { libc::geteuid() } == 0 {
+        return;
+    }
+    let current = ProcessIdentity::current().expect("the caller's boot and start");
+    let reused = ProcessIdentity { pid: 1, ..current };
+    assert_eq!(reused.observe(), crate::OwnerState::Gone);
+}
+
 fn stopped() -> libc::proc_bsdinfo {
     let mut info = buffer();
     info.pbi_pid = 42;

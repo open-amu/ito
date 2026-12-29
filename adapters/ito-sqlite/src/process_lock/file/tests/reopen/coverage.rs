@@ -54,6 +54,27 @@ fn a_cancelled_startup_keeps_the_mark_and_prior_coverage_across_two_reopens() ->
 }
 
 #[test]
+#[cfg(target_os = "macos")]
+#[ignore = "proc_pidinfo denies observation of a PID reused by another user"]
+fn a_pid_now_owned_by_launchd_preserves_exit_proof_across_reopens() -> Result<()> {
+    if !ProcessLock::is_supported() {
+        return Ok(());
+    }
+    let dir = crate::fixture::tempdir()?;
+    let path = dir.path().join("reused.db");
+    let owner = ito_process_sys::ProcessIdentity {
+        pid: 1,
+        ..ito_process_sys::ProcessIdentity::current().expect("process")
+    };
+    let saved = bound_with_owner(&path, owner)?;
+    for _ in 0..2 {
+        recovered(&path)?;
+        assert_eq!(mark(&path)?, Some(saved));
+    }
+    Ok(())
+}
+
+#[test]
 fn an_unknown_owner_cannot_pass_coverage_to_a_later_open() -> Result<()> {
     if !ProcessLock::is_supported() {
         return Ok(());
@@ -69,32 +90,32 @@ fn an_unknown_owner_cannot_pass_coverage_to_a_later_open() -> Result<()> {
             ..owner
         },
     ] {
-        exclude_unknown(other)?;
+        let dir = crate::fixture::tempdir()?;
+        let path = dir.path().join("unknown.db");
+        let saved = bound_with_owner(&path, other)?;
+        excluded(&path)?;
+        assert_ne!(mark(&path)?, Some(saved));
+        excluded(&path)?;
     }
     Ok(())
 }
 
-fn exclude_unknown(owner: ito_process_sys::ProcessIdentity) -> Result<()> {
-    let dir = crate::fixture::tempdir()?;
-    let path = dir.path().join("unknown.db");
-    killed(&path, "ITO_TEST_REMOUNT_DEVICE", || Ok(()))?;
-    let (store, lock) = ProcessLock::open(&path, None, Fixed)?;
+fn bound_with_owner(path: &Path, owner: ito_process_sys::ProcessIdentity) -> Result<record::Mark> {
+    killed(path, "ITO_TEST_REMOUNT_DEVICE", || Ok(()))?;
+    let (store, lock) = ProcessLock::open(path, None, Fixed)?;
     let history = store.history();
     store.close()?;
     lock.cancel_startup()?;
-    let saved = mark(&path)?.expect("paired");
+    let saved = mark(path)?.expect("paired");
     let file = File::options()
         .write(true)
         .open(path.with_extension("db.ito-life"))?;
-    let binding = identity::Pair::read(&path, &file)?
-        .binding(&File::open(dir.path())?, history)?
+    let binding = identity::Pair::read(path, &file)?
+        .binding(&File::open(path.parent().expect("directory"))?, history)?
         .expect("known volume");
     let record = record::Record::new(0, saved, binding, owner);
     record.write(&file)?;
-    drop(file);
-    excluded(&path)?;
-    assert_ne!(mark(&path)?, Some(saved));
-    excluded(&path)
+    Ok(saved)
 }
 
 #[test]
