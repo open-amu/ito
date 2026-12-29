@@ -51,7 +51,7 @@ fn killed(path: &Path, mode: &str, check: impl FnOnce() -> Result<()>) -> Result
     let mut command = Command::new(env::current_exe()?);
     if let Some(point) = mode.strip_prefix("cut-") {
         command.env("ITO_EXIT_CUT", point);
-    } else {
+    } else if !mode.is_empty() {
         command.env(mode, "1");
     }
     let mut owner = command

@@ -54,7 +54,7 @@ fn only_the_original_volume_can_recover_a_killed_owner_after_remount() -> Result
     let Some(location) = env::var_os("ITO_REMOUNT_PROFILES") else {
         return Ok(());
     };
-    assert_eq!(env::var("ITO_REMOUNT_PROOF").as_deref(), Ok("1"));
+    assert!(ProcessLock::is_supported());
     let source = PathBuf::from(location);
     let owner = ProcessIdentity::current().expect("process observation");
     fs::write(source.join("boot"), owner.boot)?;
@@ -70,7 +70,7 @@ fn remount(source: &Path) -> Result<()> {
     let dead = source.join("dead.db");
     let live = source.join("live.db");
     let record = source.join("live.db.ito-life");
-    killed(&dead, "ITO_REMOUNT_PROOF", || Ok(()))?;
+    killed(&dead, "", || Ok(()))?;
     // A normal Linux unmount needs every descriptor closed. Use the
     // original process, boot and start time across this deliberate loss.
     killed(&live, "ITO_TEST_LOSE_DESCRIPTOR", || {

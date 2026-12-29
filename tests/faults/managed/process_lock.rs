@@ -222,9 +222,12 @@ fn a_backend_outlives_database_close_until_the_host_is_killed() {
             lock.retire(execution.session)
                 .expect("registration returned");
         }
-        const SUPPORTED: bool = cfg!(all(
-            any(target_os = "macos", target_os = "linux"),
-            target_arch = "aarch64"
+        const SUPPORTED: bool = cfg!(any(
+            all(target_os = "macos", target_arch = "aarch64"),
+            all(
+                target_os = "linux",
+                any(target_arch = "aarch64", target_arch = "x86_64")
+            )
         ));
         assert_eq!(ProcessLock::is_supported(), SUPPORTED);
         let attested = crash::temp_exit_proof() && matches!(case, "bound" | "uncertain");

@@ -137,7 +137,7 @@ impl Reservation {
 
     fn prior(&mut self, _path: &Path, store: &SqliteStore) -> Result<Prior> {
         #[cfg(unix)]
-        if super::qualified()
+        if ProcessLock::is_supported()
             && let Some(owner) = ito_process_sys::ProcessIdentity::current()
         {
             identity::check_file(&self.sidecar, self.descriptor()?)?;

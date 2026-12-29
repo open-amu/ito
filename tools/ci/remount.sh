@@ -14,8 +14,7 @@ case "$2" in
 esac
 owner=$(id -u)
 group=$(id -g)
-# Use only the private unit-test executable for the proof experiment.
-# The production adapter remains unqualified on Linux x64.
+# The fixture needs a private test hook to drop a registered writer's lock.
 proof=$(cargo test --locked --offline -p ito-sqlite --lib --no-run --message-format=json-render-diagnostics |
     python3 -I -c '
 import json, sys
@@ -75,7 +74,7 @@ start_proof() {
         if [ "$fs" = btrfs ]; then
             export ITO_REMOUNT_SNAPSHOT=$volume/copy/profiles
         fi
-        export ITO_REMOUNT_PROOF=1 ITO_REMOUNT_PROFILES="$profiles"
+        export ITO_REMOUNT_PROFILES="$profiles"
         exec timeout 120 "$proof" --exact --nocapture \
             process_lock::file::tests::reopen::remount::only_the_original_volume_can_recover_a_killed_owner_after_remount
     ) <"$work/resume" >"$work/ready" &
@@ -89,7 +88,7 @@ finish_proof() {
     # The hidden owner stays at its barrier while an observer in a fresh
     # PID namespace tries the now free lock. Drop privileges before the test.
     admin unshare --pid --fork --mount-proc setpriv --reuid="$owner" --regid="$group" \
-        --clear-groups --no-new-privs env ITO_HIDDEN_OWNER="$profiles" ITO_REMOUNT_PROOF=1 \
+        --clear-groups --no-new-privs env ITO_HIDDEN_OWNER="$profiles" \
         timeout 45 "$proof" --exact --nocapture \
         process_lock::file::tests::reopen::remount::a_live_owner_hidden_after_a_disk_change_cannot_pass_coverage \
         > "$work/hidden"

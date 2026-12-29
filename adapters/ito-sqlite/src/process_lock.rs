@@ -34,16 +34,6 @@ pub(crate) fn clear(db: &rusqlite::Connection) -> Result<()> {
     Ok(())
 }
 
-fn qualified() -> bool {
-    // A separate unit-test binary exercises the remount protocol on Linux
-    // CI without granting the host API any new platform capability.
-    #[cfg(all(test, target_os = "linux", target_arch = "x86_64"))]
-    if std::env::var("ITO_REMOUNT_PROOF").as_deref() == Ok("1") {
-        return true;
-    }
-    ProcessLock::is_supported()
-}
-
 /// Open a private local database before registering any in-process backend.
 /// Register each session before constructing its driver. Retire it only
 /// after joining all calls, threads and handles. External or independently
@@ -126,13 +116,16 @@ impl ProcessLock {
         Ok((store, lock.ok_or(StoreError::Configuration)?))
     }
 
-    /// Whether forced-kill and inherited-descriptor tests have qualified
-    /// this target. Other targets can open but cannot attest an exit here.
-    /// A qualified target still needs a stable volume identity and an independent lock conflict.
+    /// Whether the in-process exit survey is enabled on this target.
+    /// Each proof still needs a stable volume and an independent lock conflict.
+    /// Other targets can open a profile but cannot attest an exit here.
     pub const fn is_supported() -> bool {
-        cfg!(all(
-            any(target_os = "macos", target_os = "linux"),
-            target_arch = "aarch64"
+        cfg!(any(
+            all(target_os = "macos", target_arch = "aarch64"),
+            all(
+                target_os = "linux",
+                any(target_arch = "aarch64", target_arch = "x86_64")
+            )
         ))
     }
 
