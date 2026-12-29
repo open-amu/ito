@@ -28,6 +28,8 @@
 
 ## 接口示意
 
+这是现在的接口。接下来的改动见[宿主接口](../host-interface/calls.md)。
+
 ```rust
 let mut profile = ManagedProfile::open(options)?;       // 弄清上次停在哪里，不开始传输
 profile.configure_network(settings, conditions)?;       // 本次运行确认之后才传输

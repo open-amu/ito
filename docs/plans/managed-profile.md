@@ -75,7 +75,7 @@
 
 移除和关闭各自用四个同时等待的无应答公告验证。底层宿主仍保留独立的协议测试和[性能对照](../../.agent/evidence/host-cpu.md#managed-profile)。
 
-[进程寿命锁](../../.agent/evidence/capabilities.md#process-lifetime-lock)只在 arm64 的 macOS 和 Linux 上启用退出证明。其他目标保留占用，不能据此宣称支持自动恢复。
+[进程寿命锁](../../.agent/evidence/capabilities.md#process-lifetime-lock)只在 arm64 的 macOS 和 Linux 上启用退出证明。其他目标保留占用，不能据此宣称支持自动恢复。外接盘的设备编号改变后，证明也会失效，修法见[重新打开](host-interface/reopening.md#退出证明)。
 
 还没有验证的事：
 
