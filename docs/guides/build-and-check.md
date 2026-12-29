@@ -62,7 +62,9 @@ python3 -B tools/native/fetch.py
 
 `tests/` 是独立的工程。新增顶层测试文件时，要在 [tests/Cargo.toml](../../tests/Cargo.toml) 里登记。
 
-隔离网络测试在没有外网的 Linux 网络空间里，用假的公网地址搭出完整的跟踪器、节点和网关，不会接触真实网络。磁盘重新挂载测试由 [tools/ci/remount.sh](../../tools/ci/remount.sh) 在 Linux 上运行，需要管理员权限。
+隔离网络测试在没有外网的 Linux 网络空间里，用假的公网地址搭出完整的跟踪器、节点和网关，不会接触真实网络。
+
+Linux 持续集成用 [remount.sh](../../tools/ci/remount.sh) 在 XFS、ext4 和 Btrfs 上检查重新挂载，需要管理员权限。核心检查还会在每种文件系统上[换容器恢复任务](../../tools/ci/container_restart.py)，并检查[交接锁后的写入](../../adapters/ito-volume-sys/tests/late-writes.c)。单独运行 `cargo test` 不会创建回环设备或容器。
 
 ## 持续集成
 

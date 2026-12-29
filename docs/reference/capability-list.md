@@ -10,7 +10,8 @@
 |---|---|---|---|
 | 添加、暂停、继续、移除、重复提交 | 已测 | 已测 | [restart.rs](../../tests/faults/restart.rs)、[intent.rs](../../tests/contracts/intent.rs) |
 | 答复丢失后查询，不重复创建 | 已测 | 已测 | [lost_reply.rs](../../tests/faults/lost_reply.rs)、[delivery.rs](../../tests/contracts/delivery.rs) |
-| 程序与后端同时死亡 | 已测，需要退出证明 | 已测 | [lost_writer.rs](../../tests/faults/lost_writer.rs)、[offline.rs](../../tests/faults/offline.rs) |
+| 程序与后端同时死亡 | 已测，需要[退出证明](../platforms/README.md#进程退出证明) | 已测 | [lost_writer.rs](../../tests/faults/lost_writer.rs)、[offline.rs](../../tests/faults/offline.rs) |
+| 另一个 Linux 容器接手尚未封存的任务 | 用测试后端核对任务和文件占用 | 已测 Linux arm64 的 Btrfs | [容器测试](../../tools/ci/container_restart.py)、[接手和再次打开](../../tests/src/bin/remount_probe/process_lock.rs) |
 | 停止写者，分批确认，放开文件 | 已测 | 已测 | [libtorrent/stop.rs](../../tests/contracts/libtorrent/stop.rs) |
 | 发现多个写者时冻结 | 已测 | 已测 | [lost_writer/historical.rs](../../tests/faults/lost_writer/historical.rs) |
 | 提交一半时死亡 | 不涉及 | 已测 | [atomicity.rs](../../tests/faults/atomicity.rs) |

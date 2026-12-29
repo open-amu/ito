@@ -17,10 +17,21 @@
 
 ## Linux
 
-- 文件管理支持 ext4、XFS 和 Btrfs，要求内核提供磁盘的唯一编号，内核较旧时会拒绝。
+- 文件管理支持本地 ext4、XFS 和 Btrfs，要求内核能提供文件系统的唯一标识（UUID）。[容器重启](../guides/troubleshooting.md#停不下来放不开文件)时还可能用到磁盘序号（`diskseq`），它用来区分同一块磁盘的不同接入。
 - 没有解锁的 Secret Service 时，来源不能加密，任务也就不能保存跟踪器。服务器和精简容器通常没有这项服务。
 - 精简镜像即使没有系统根证书也能使用本地任务。HTTPS 公告需要可用的系统信任库，见[来源与凭据](../design/sources-and-credentials.md#向跟踪器发一次请求)。
 - 模拟广域网测试只能在 Linux 上运行，见[性能测试](../guides/performance-testing.md)。
+
+## 进程退出证明
+
+后端和宿主在同一进程时，受管配置可以用[进程寿命锁和持有者记录](../design/crash-recovery.md#旧写者和宿主一起消失时)核实旧写者是否已退出。`ProcessLock::is_supported()` 只说明代码已在该目标启用。每次恢复还要核实原卷、文件和写者。
+
+| 平台 | 代码状态 | 实测范围 |
+|---|---|---|
+| macOS arm64 | 已启用 | APFS 和日志式 HFS+，包括[重新挂载](../../.agent/evidence/engine-exit-proof.md) |
+| Linux arm64 | 已启用 | Docker 中的 Btrfs，含[强行结束后换容器](../../.agent/evidence/linux-exit-proof.md)，未实测换盘 |
+| Linux x64（x86-64） | 已启用 | 容器恢复和启用后的整套检查均未验证，见[验收条件](../plans/host-interface/reopening.md#容器重启) |
+| 其他平台，包括 Windows x64 | 未启用 | 不能靠这把锁证明退出 |
 
 ## 开放一项能力之前
 
@@ -33,7 +44,7 @@
 | 强制代理，同时使用 HTTPS 跟踪器 | macOS、iOS、Android、Windows | 需要在[受控网关上核对整机出站](../plans/mobile-and-desktop-checks.md#代理与证书检查)。[Windows 回环测试](windows.md#跟踪器与凭据)无法覆盖所有系统服务 |
 | 本地发现 | iOS、Android | 需要系统授权，没有真机结果 |
 | 监听端口 | 使用防火墙的桌面 | 没有观察过首次监听的系统提示，绑定成功不代表外面连得进来 |
-| 进程和后端同时死亡后的自动恢复 | 全部 | 需要宿主自己证明旧进程已退出，见[崩溃恢复](../design/crash-recovery.md) |
+| 宿主与后端同时死亡后自动接管未封存的任务 | 未验证[进程退出证明](#进程退出证明)的平台，或后端在另一进程时 | 宿主须另行核实旧写者已退出。证据不足时保留占用 |
 
 验收步骤在[各平台待验收项目](../plans/mobile-and-desktop-checks.md)。
 
