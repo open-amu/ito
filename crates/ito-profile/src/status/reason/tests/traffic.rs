@@ -18,9 +18,9 @@ fn traffic(received: u64, sent: u64, peers: Option<u32>) -> Traffic {
 
 #[test]
 fn a_missing_file_or_full_disk_hides_even_fresh_rates_and_peer_counts() {
-    let (_, task, _) = confirmed();
+    let (_, task, writer) = fixture::confirmed(1);
     let now = Instant::now();
-    let observation = Observation::transferring(task.execution().id, now);
+    let observation = Observation::transferring(&task, writer, now);
     let mut recent = Recent::default();
     for (hold, reason) in [
         (Hold::Normal(Local::Files), TaskBlocker::Files),
@@ -29,7 +29,7 @@ fn a_missing_file_or_full_disk_hides_even_fresh_rates_and_peer_counts() {
             TaskBlocker::DiskFull,
         ),
     ] {
-        let report = Report::Live(hold, RouteFact::Active(None), observation);
+        let report = Report::Live(hold, RouteFact::Active(None), observation.clone());
         let direct = status(&task, report.clone(), now);
         recent.publish(&task, report, now);
         let update = recent.since(&mut 0)[0].at(now);
@@ -48,13 +48,13 @@ fn a_missing_file_or_full_disk_hides_even_fresh_rates_and_peer_counts() {
 
 #[test]
 fn rates_expire_from_the_original_sample_on_both_queries_and_delayed_delivery() {
-    let (_, task, _) = confirmed();
+    let (_, task, writer) = fixture::confirmed(1);
     let sampled = Instant::now();
-    let observation = Observation::transferring(task.execution().id, sampled);
+    let observation = Observation::transferring(&task, writer, sampled);
     let mut recent = Recent::default();
     recent.publish(
         &task,
-        Report::Live(Hold::default(), RouteFact::Pending, observation),
+        Report::Live(Hold::default(), RouteFact::Pending, observation.clone()),
         sampled,
     );
     let until = sampled + Duration::from_secs(5);
@@ -77,4 +77,98 @@ fn rates_expire_from_the_original_sample_on_both_queries_and_delayed_delivery() 
         );
         assert_eq!(direct, delayed);
     }
+}
+
+#[test]
+fn a_pause_keeps_the_newer_sample_until_the_writer_seals_it() {
+    use crate::coordinator::Parking;
+    use ito_domain::CheckpointSerial;
+    let (_, task, writer) = fixture::confirmed(100);
+    let key = task.confirmed_selection().expect("selection");
+    let running = task
+        .checkpoint(
+            writer,
+            key,
+            CheckpointSerial::new(1).expect("serial"),
+            ito_domain::SelectionProgress::new(Completion::Incomplete, 38, 100).expect("record"),
+        )
+        .expect("seal");
+    let now = Instant::now();
+    let mut observation = Observation::transferring(&running, writer, now);
+    let newer = VerifiedBytes {
+        bytes: 40,
+        wanted: 100,
+    };
+    std::sync::Arc::make_mut(observation.flow.as_mut().expect("sample"))
+        .sample
+        .progress =
+        ito_domain::SelectionProgress::new(Completion::Incomplete, 40, 100).expect("live");
+    let parking = Parking::default();
+    parking.set(
+        &running,
+        Report::Live(
+            Hold::default(),
+            RouteFact::Active(None),
+            observation.clone(),
+        ),
+    );
+    let read = |task| status(task, parking.get(task), now);
+    assert_eq!(read(&running).verified, Some(newer));
+    let paused = running
+        .pause(running.execution().task, running.control_version())
+        .expect("pause");
+    assert_eq!(read(&paused).traffic, None);
+    assert_eq!(read(&paused).verified, Some(newer));
+    let stopped = paused.observed_pause(writer, true).expect("stopped");
+    let sealed = stopped
+        .checkpoint(
+            writer,
+            key,
+            CheckpointSerial::new(2).expect("next"),
+            ito_domain::SelectionProgress::new(Completion::Incomplete, 40, 100).expect("sealed"),
+        )
+        .expect("pause seal");
+    for stage in [&paused, &stopped, &sealed] {
+        parking.set(
+            stage,
+            Report::Live(Hold::default(), RouteFact::Pending, observation.clone()),
+        );
+        let current = read(stage);
+        assert_eq!(current.traffic, None);
+        assert_eq!(current.verified, Some(newer));
+        let update = parking.recent().since(&mut 0)[0].at(now);
+        assert_eq!(update.status, current);
+    }
+    parking.set(&sealed, Report::Idle);
+    assert_eq!(read(&sealed).verified, Some(newer));
+    assert_eq!(
+        parking.recent().since(&mut 0)[0].at(now).status.verified,
+        Some(newer)
+    );
+}
+
+#[test]
+fn a_new_seal_replaces_the_old_picker_even_before_the_next_report() {
+    let (_, task, writer) = fixture::confirmed(100);
+    let now = Instant::now();
+    let report = Report::Live(
+        Hold::default(),
+        RouteFact::Pending,
+        Observation::transferring(&task, writer, now),
+    );
+    let sealed = task
+        .checkpoint(
+            writer,
+            task.confirmed_selection().expect("selected"),
+            ito_domain::CheckpointSerial::new(1).expect("serial"),
+            ito_domain::SelectionProgress::new(Completion::Incomplete, 23, 100).expect("seal"),
+        )
+        .expect("saved");
+    assert_eq!(
+        status(&sealed, report, now).verified,
+        Some(VerifiedBytes {
+            bytes: 23,
+            wanted: 100
+        })
+    );
 }

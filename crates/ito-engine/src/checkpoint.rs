@@ -12,7 +12,7 @@ mod tests;
 use crate::PlanError;
 use ito_domain::{
     Attempt, Binding, CheckpointSerial, Completion, CreateAttempt, DomainError, Execution,
-    ExecutionId, Generation, Selection, Session, Task,
+    ExecutionId, Generation, Selection, SelectionProgress, Session, Task,
 };
 use ito_ports::{
     checkpoint::{Capture, Checkpoint, MeterBaseline},
@@ -27,6 +27,16 @@ pub fn completion(
     selection: &Selection,
     capture: &Capture,
 ) -> Result<Completion, PlanError> {
+    Ok(progress(task, binding, selection, capture)?.completion())
+}
+
+/// Measure the live selection and its verdict from the same filtered picker.
+pub fn progress(
+    task: &Task,
+    binding: Binding,
+    selection: &Selection,
+    capture: &Capture,
+) -> Result<SelectionProgress, PlanError> {
     task.check_capture(binding, selection.key(), false)?;
     if capture.needs_recheck && capture.verified.iter().all(|v| *v) {
         return Err(DomainError::UnconfirmedSelection.into());
@@ -38,7 +48,7 @@ pub fn completion(
         selection_version,
         &selection.priorities(manifest)?,
     )?;
-    Ok(choice.completion(
+    Ok(choice.progress(
         selection.manifest_id(),
         selection_version,
         &capture.verified,

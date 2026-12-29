@@ -19,15 +19,18 @@ pub(super) fn status(task: &Task, report: Report, now: Instant) -> TaskStatus {
 }
 
 pub(super) fn project(task: &Task, report: Report, now: Instant) -> (TaskStatus, Option<Instant>) {
-    let mut sampled = None;
     let mut status = TaskStatus {
         activity: Activity::Starting,
         discovery: Discovery::Off,
-        verified: None,
+        verified: task.progress().map(Into::into),
         traffic: None,
     };
     status.activity = match report {
         Report::Idle => inactive(task),
+        Report::Retained(verified) => {
+            status.verified = Some(verified);
+            inactive(task)
+        }
         Report::LostWorker => Activity::Blocked(TaskBlocker::Worker),
         Report::Waiting(cause) => waiting(task, cause),
         Report::Live(hold, route, observation) => {
@@ -39,21 +42,19 @@ pub(super) fn project(task: &Task, report: Report, now: Instant) -> (TaskStatus,
             if task.desired() == Desired::Run {
                 status.discovery = discovery(route, now);
             }
-            if let Some(flow) = observation.flow {
-                sampled = Some(flow.at);
-                status.verified = Some(flow.sample.verified);
-                status.traffic = Some(Traffic {
-                    downloaded_bytes: flow.sample.downloaded_bytes,
-                    uploaded_bytes: flow.sample.uploaded_bytes,
-                    download_bytes_per_second: flow.received,
-                    upload_bytes_per_second: flow.sent,
-                    peers: flow.peers,
-                });
-            }
-            live(task, hold, route, observation)
+            status.verified = observation
+                .flow
+                .as_ref()
+                .and_then(|flow| flow.verified(task))
+                .or(status.verified);
+            let current = observation.flow.as_ref().filter(|flow| flow.current(task));
+            status.traffic = current.map(|flow| flow.traffic());
+            let sampled = current.map(|flow| flow.at);
+            status.activity = live(task, hold, route, observation);
+            return (status, sampled);
         }
     };
-    (status, sampled)
+    (status, None)
 }
 
 fn inactive(task: &Task) -> Activity {

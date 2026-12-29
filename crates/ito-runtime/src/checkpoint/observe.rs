@@ -8,7 +8,7 @@ use super::{
 use crate::routing::resolve;
 use ito_domain::{Completion, SharingGoal};
 use ito_engine::{
-    checkpoint::completion,
+    checkpoint::{completion, progress},
     sharing::{SharingAssessment, assess},
 };
 use ito_ports::checkpoint::Capture;
@@ -55,19 +55,19 @@ impl<S: CheckpointStore, R: DriverResolver<Driver: CheckpointDriver> + ?Sized>
         binding: Binding,
     ) -> Result<Option<PickerSample>, WorkerError> {
         self.observe(binding, |task, choice, actual| {
-            let current = completion(task, binding, choice, actual)?;
+            let progress = progress(task, binding, choice, actual)?;
+            // Byte deltas alone must not bypass the periodic seal interval.
+            let current = progress.completion();
             if current.wanted_complete() && Some(current) != task.completion() {
                 return Ok(None);
             }
             let stats = self.totals(task, binding, actual, None)?;
-            PickerSample::new(
-                current,
-                choice,
-                &actual.verified,
+            Ok(Some(PickerSample::new(
+                progress,
+                task.checkpoint_serial(),
                 actual.needs_recheck,
                 &stats,
-            )
-            .map(Some)
+            )))
         })
     }
 

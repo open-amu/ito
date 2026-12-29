@@ -143,8 +143,8 @@ fn only_a_new_complete_observation_forces_a_running_seal_inside_the_periodic_int
     let partial = trial.snapshot();
     assert_eq!(partial.completion(), Some(Completion::Incomplete));
     let sample = |completion, bytes| PickerSample {
-        completion,
-        verified: VerifiedBytes { bytes, wanted: 5 },
+        serial: trial.snapshot().checkpoint_serial(),
+        progress: SelectionProgress::new(completion, bytes, 5).expect("coverage"),
         downloaded_bytes: 5,
         uploaded_bytes: 0,
         needs_recheck: false,
@@ -190,9 +190,9 @@ fn a_newly_complete_observation_reports_only_the_fenced_picker_and_its_counters(
         driver.sharing.uploaded.set(7);
     }));
     let sample = worker.record_completion(trial.binding).expect("seal");
-    assert_eq!(sample.completion, Completion::Incomplete);
+    assert_eq!(sample.progress.completion(), Completion::Incomplete);
     assert_eq!(
-        sample.verified,
+        VerifiedBytes::from(sample.progress),
         VerifiedBytes {
             bytes: 1,
             wanted: 5
@@ -230,11 +230,11 @@ fn inherited_traffic_and_shared_pieces_are_counted_once_across_a_handoff() {
     clock.set(100);
     picker.observation.set(Some((7, 3)));
     let sample = worker.record_completion(binding).expect("one read");
-    assert_eq!(sample.completion, Completion::Incomplete);
+    assert_eq!(sample.progress.completion(), Completion::Incomplete);
     // Four verified bytes in piece 1 and one in the last piece.
     // Both chosen files in the missing piece 2 count just once.
     assert_eq!(
-        sample.verified,
+        VerifiedBytes::from(sample.progress),
         VerifiedBytes {
             bytes: 5,
             wanted: 9
@@ -313,8 +313,8 @@ fn an_empty_choice_counts_nothing_and_boundary_padding_counts_only_once() {
         let sample = worker
             .record_completion(trial.binding)
             .expect("observation");
-        assert_eq!(sample.verified, expected);
-        assert_eq!(sample.completion, completion);
+        assert_eq!(VerifiedBytes::from(sample.progress), expected);
+        assert_eq!(sample.progress.completion(), completion);
     }
 }
 

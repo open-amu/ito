@@ -126,51 +126,11 @@ fn a_tracker_failure_and_a_countdown_can_coexist_with_a_transfer() {
     assert_eq!(discovery(waiting, until), Discovery::Active);
 }
 
-fn confirmed() -> (Task, Task, ito_domain::Binding) {
-    use ito_domain::{
-        Binding, BindingId, FileId, FileManifest, LayoutEntry, ManifestId, Selection,
-    };
-    let (_temp, client, row) = fixture::unscheduled();
-    let task = client.task(row.task).expect("ready");
-    let attempt = CreateAttempt {
-        execution: task.execution(),
-        number: Attempt::new(1).expect("first"),
-    };
-    let writer = Binding {
-        id: BindingId::new(1).expect("binding"),
-        attempt,
-    };
-    let bound = task
-        .dispatch(attempt)
-        .expect("dispatch")
-        .bind(writer)
-        .expect("binding")
-        .0;
-    let file_id = FileId::new(1).expect("file");
-    let id = ManifestId::new(1).expect("manifest");
-    let layout =
-        FileManifest::new(id, 4, &[LayoutEntry::Payload { file_id, bytes: 1 }]).expect("layout");
-    let choice = Selection::new(&layout, id, &[file_id]).expect("selected");
-    let selected = bound
-        .select(row.task, bound.control_version(), &choice)
-        .expect("choice");
-    let proof = choice
-        .confirm(&layout, choice.selection_version(), &[true])
-        .expect("selection");
-    let running = selected
-        .confirm_selection(writer, &proof)
-        .expect("writer")
-        .expect("confirmed");
-    client.shared.stop();
-    client.shared.announcers.join().expect("join");
-    (selected, running, writer)
-}
-
 #[test]
 fn the_current_writer_must_confirm_pause_and_verify_before_sharing() {
     use ito_domain::CheckpointSerial;
     use ito_runtime::VerifiedBytes;
-    let (selected, running, writer) = confirmed();
+    let (selected, running, writer) = fixture::confirmed(1);
     let route = RouteFact::Active(Some(AnnounceResult::Failed));
     let mut facts = Observation {
         execution: running.execution().id,
@@ -180,8 +140,8 @@ fn the_current_writer_must_confirm_pause_and_verify_before_sharing() {
         pending: false,
     };
     let activity = |task: &Task, observation| live(task, Hold::default(), route, observation);
-    assert_eq!(activity(&selected, facts), Activity::Starting);
-    assert_eq!(activity(&running, facts), Activity::Transferring);
+    assert_eq!(activity(&selected, facts.clone()), Activity::Starting);
+    assert_eq!(activity(&running, facts.clone()), Activity::Transferring);
     let bytes = VerifiedBytes {
         bytes: 0,
         wanted: 1,
@@ -191,7 +151,7 @@ fn the_current_writer_must_confirm_pause_and_verify_before_sharing() {
             &running,
             Observation {
                 checking: Some(bytes),
-                ..facts
+                ..facts.clone()
             }
         ),
         Activity::Checking(bytes)
@@ -212,13 +172,13 @@ fn the_current_writer_must_confirm_pause_and_verify_before_sharing() {
             ito_domain::SelectionProgress::new(Completion::AllVerified, 1, 1).expect("complete"),
         )
         .expect("seal");
-    assert_eq!(activity(&done, facts), Activity::Idle);
+    assert_eq!(activity(&done, facts.clone()), Activity::Idle);
     facts.sharing = true;
-    assert_eq!(activity(&done, facts), Activity::Sharing);
+    assert_eq!(activity(&done, facts.clone()), Activity::Sharing);
     let requested = done
         .pause(done.execution().task, done.control_version())
         .expect("pause");
-    assert_eq!(activity(&requested, facts), Activity::Stopping);
+    assert_eq!(activity(&requested, facts.clone()), Activity::Stopping);
     let paused = requested
         .observed_pause(writer, true)
         .expect("pause confirmed");
@@ -227,10 +187,10 @@ fn the_current_writer_must_confirm_pause_and_verify_before_sharing() {
             &paused,
             Observation {
                 pending: true,
-                ..facts
+                ..facts.clone()
             }
         ),
         Activity::Stopping
     );
-    assert_eq!(activity(&paused, facts), Activity::Idle);
+    assert_eq!(activity(&paused, facts.clone()), Activity::Idle);
 }

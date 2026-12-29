@@ -228,3 +228,70 @@ fn pausing_a_live_picker_drops_the_previous_intents_traffic() {
     assert_eq!(after.status.traffic, None);
     assert_eq!(host.close(TIMEOUT), Ok(ShutdownState::Clean));
 }
+
+#[test]
+fn reopening_a_paused_task_preserves_verified_bytes_without_a_session() {
+    let (_sessions, temp, mut host, app) = profile();
+    let task = complete(&app);
+    let before = app.task_view(task).expect("complete");
+    app.pause(
+        app.request().expect("pause request"),
+        task,
+        before.record.control_version,
+    )
+    .expect("pause");
+    eventually(|| app.task_view(task).expect("paused").status.activity == crate::Activity::Idle);
+    assert_eq!(host.close(TIMEOUT), Ok(ShutdownState::Clean));
+    let (mut host, app) = reopen(&temp);
+    let paused = app.task_view(task).expect("paused task");
+    assert!(app.task(task).expect("retired").writers().is_empty());
+    assert_eq!(paused.status.traffic, None);
+    assert_eq!(
+        paused.status.verified,
+        Some(crate::VerifiedBytes {
+            bytes: PIECE as u64,
+            wanted: PIECE as u64
+        })
+    );
+    assert_eq!(host.close(TIMEOUT), Ok(ShutdownState::Clean));
+}
+
+#[test]
+fn an_unfinished_task_keeps_its_seal_after_reopen_while_waiting_for_a_slot() {
+    let (_sessions, temp, mut host, app) = profile();
+    let row = add(&app, 2);
+    let task = row.task;
+    eventually(|| running(&app, task));
+    let paused = app
+        .pause(app.request().expect("request"), task, row.control_version)
+        .expect("pause");
+    eventually(|| app.task_view(task).expect("paused").status.activity == crate::Activity::Idle);
+    assert_eq!(host.close(TIMEOUT), Ok(ShutdownState::Clean));
+
+    let (mut host, app) = reopen(&temp);
+    let check = || {
+        let view = app.task_view(task).expect("waiting");
+        let saved = crate::SelectionProgress::new(Incomplete, 0, 1).expect("missing piece");
+        assert_eq!(view.record.progress, Some(saved));
+        assert_eq!(view.status.verified, Some(saved.into()));
+        assert_eq!(view.status.traffic, None);
+        assert!(app.task(task).expect("no writer").writers().is_empty());
+    };
+    check();
+    for _ in 0..crate::SESSIONS.get() {
+        let active = add(&app, 2).task;
+        eventually(|| running(&app, active));
+    }
+    app.resume(
+        app.request().expect("request"),
+        task,
+        paused.control_version,
+    )
+    .expect("resume");
+    eventually(|| {
+        app.task_view(task).expect("queued").status.activity
+            == crate::Activity::Waiting(crate::WaitReason::Capacity)
+    });
+    check();
+    assert_eq!(host.close(TIMEOUT), Ok(ShutdownState::Clean));
+}

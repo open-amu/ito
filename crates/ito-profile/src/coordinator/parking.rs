@@ -1,9 +1,11 @@
 //! Admission and live observations share a single handoff. A newer
-//! command invalidates the old one except when a worker was lost.
+//! command supersedes earlier rates while verified bytes can still apply.
 
 mod damage;
+mod report;
 use crate::status::Recent;
 use damage::DamageWindow;
+pub(crate) use report::{Parked, Report};
 #[cfg(test)]
 mod tests;
 use super::{ProfileError, Task, TaskId};
@@ -12,72 +14,8 @@ use ito_domain::ControlVersion;
 use std::{
     collections::BTreeMap,
     sync::{Mutex, PoisonError},
-    time::{Duration, Instant},
+    time::Instant,
 };
-
-#[derive(Clone, Debug, Eq, PartialEq)]
-pub(crate) enum Parked {
-    Capacity,
-    Retry,
-    Files,
-    Recheck { since: Instant, delay: Duration },
-    Damaged,
-    Space,
-    Survey,
-    Frozen,
-    NoMetainfo,
-    NoSelection,
-    ExitRequired,
-    Unavailable,
-    Failed(ProfileError),
-}
-
-#[derive(Clone, Debug, Default, Eq, PartialEq)]
-pub(crate) enum Report {
-    #[default]
-    Idle,
-    Live(Hold, RouteFact, Observation),
-    Waiting(Parked),
-    LostWorker,
-}
-
-impl Report {
-    pub(super) fn files(&self) -> bool {
-        matches!(
-            self,
-            Self::Live(Hold::Normal(Local::Files), ..) | Self::Waiting(Parked::Files)
-        )
-    }
-
-    pub(super) fn refused(&self, task: &Task, now: Instant) -> bool {
-        if let Self::Waiting(Parked::Recheck { since, delay }) = self {
-            return now.saturating_duration_since(*since) < *delay;
-        }
-        self.stopped(task)
-    }
-
-    // Delayed retries still serve the reader. Missing metainfo needs the
-    // host, but admission must keep checking for a newly supplied copy.
-    pub(crate) fn refuses_reader(&self, task: &Task) -> bool {
-        self.stopped(task)
-            || matches!(
-                self,
-                Self::LostWorker
-                    | Self::Waiting(
-                        Parked::NoMetainfo
-                            | Parked::ExitRequired
-                            | Parked::Failed(ProfileError::Missing)
-                    )
-            )
-    }
-
-    fn stopped(&self, task: &Task) -> bool {
-        matches!(
-            self,
-            Self::Live(Hold::Normal(Local::Metainfo), ..) | Self::Waiting(Parked::Damaged)
-        ) || (self.files() && task.selection().is_none())
-    }
-}
 
 enum Entry {
     LostWorker,
@@ -222,6 +160,16 @@ impl Parking {
                 report,
                 ..
             }) if *control_version == task.control_version() => report.clone(),
+            // A command can commit before the worker sees it. Carry only the
+            // current writer's verified bytes through that interval.
+            Some(Entry::Intent {
+                report: Report::Live(_, _, observation),
+                ..
+            }) => observation
+                .flow
+                .as_ref()
+                .and_then(|flow| flow.verified(task))
+                .map_or(Report::Idle, Report::Retained),
             Some(Entry::Intent { .. }) | None => Report::Idle,
         }
     }

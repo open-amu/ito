@@ -32,14 +32,14 @@ pub(super) fn dispatch(
         .expect("release reservation");
     let ready = snapshot();
     assert_eq!(ready.execution().session, next);
-    assert_eq!(ready.completion(), sealed.completion());
+    assert_eq!(ready.progress(), sealed.progress());
     lock.register(next).expect("register successor");
     let replacement = crate::register(host, &ready, &pieces::metadata(), 64);
     crate::dispatch(host, &replacement, root, creator, task);
     let pending = snapshot();
     assert!(pending.rechecking());
     assert_eq!(pending.confirmed_selection(), None);
-    assert_eq!(pending.completion(), sealed.completion());
+    assert_eq!(pending.progress(), sealed.progress());
     owner::hold(selected, pending)
 }
 
@@ -66,6 +66,12 @@ fn killing_the_new_writer_before_selection_readback_keeps_the_original_seal() {
         eventually(|| {
             let view = app.task_view(task).expect("inherited view");
             assert_eq!(view.record.completion(), Some(Completion::AllVerified));
+            let exact = ito_profile::VerifiedBytes {
+                bytes: 16_391,
+                wanted: 16_391,
+            };
+            assert_eq!(view.status.verified, Some(exact));
+            assert_eq!(view.record.progress.map(Into::into), Some(exact));
             view.record.creation == CreationStage::Ready && view.status.activity == Activity::Idle
         });
         let view = app.snapshot(Filter::Task(task)).expect("snapshot");

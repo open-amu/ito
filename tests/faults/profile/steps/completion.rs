@@ -51,7 +51,8 @@ fn original(db: &Database, barrier: &Barrier, sealed: bool) {
             "SELECT t.revision,t.completion,t.completion_version,t.checkpoint_serial,e.completion,
                 (SELECT count(*) FROM events WHERE kind='checkpoint'),
                 (SELECT count(*) FROM checkpoints WHERE execution_id=?2),
-                (SELECT verified FROM checkpoints WHERE execution_id=?2 AND serial=1)
+                (SELECT verified FROM checkpoints WHERE execution_id=?2 AND serial=1),
+                t.verified_bytes,t.wanted_bytes,e.verified_bytes,e.wanted_bytes
          FROM tasks t JOIN events e ON e.seq=t.updated_seq AND e.revision=t.revision
          WHERE t.task_id=?1",
             [barrier.task.get(), barrier.writer],
@@ -65,6 +66,10 @@ fn original(db: &Database, barrier: &Barrier, sealed: bool) {
                 assert_eq!(row.get::<_, u64>(5)?, u64::from(sealed));
                 assert_eq!(row.get::<_, u64>(6)?, u64::from(sealed));
                 assert_eq!(row.get::<_, Option<Vec<u8>>>(7)?, sealed.then(|| vec![3]));
+                // Both pieces include bytes of unselected neighbors.
+                for column in 8..=11 {
+                    assert_eq!(row.get::<_, Option<u64>>(column)?, sealed.then_some(16_391));
+                }
                 Ok(())
             },
         )
@@ -122,7 +127,16 @@ fn verify_read(db: &Database, app: &ProfileClient, barrier: &Barrier, expected: 
         Some(expected)
     );
     let view = app.snapshot(Filter::Task(task)).expect("new snapshot");
-    assert_eq!(view.rows()[0].completion(), Some(expected));
+    let bytes = if expected == Completion::Incomplete {
+        16_384
+    } else {
+        16_391
+    };
+    let exact = ito_domain::SelectionProgress::new(expected, bytes, 16_391).expect("sealed");
+    assert_eq!(view.rows()[0].progress, Some(exact));
+    let current = app.task_view(task).expect("rechecked");
+    assert_eq!(current.record.progress, Some(exact));
+    assert_eq!(current.status.verified, Some(exact.into()));
     reader.close().expect("release reader");
 }
 

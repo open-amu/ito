@@ -52,7 +52,8 @@ pub(crate) struct SessionWorker<'a> {
     checkpoints: Checkpoints<'a, SqliteStore, Driver>,
     waiter: Option<TransferWaiter>,
     transfer: Transfer,
-    flow: Option<Flow>,
+    // One sample shared with the latest report until a new observation or seal.
+    flow: Option<Arc<Flow>>,
     sharing: Option<ito_ports::sharing::SharingReply>,
     hold: Hold,
     network: network::Route,
@@ -82,9 +83,9 @@ impl<'a> SessionWorker<'a> {
             // reply and rate baseline belong to the preceding intent.
             let control_version = task.control_version();
             if previous_intent.replace(control_version) != Some(control_version) {
-                self.flow = None;
                 self.sharing = None;
             }
+            self.retain_sample(&task);
             if self.hold.changed(control_version) {
                 self.network.invalidate();
             }

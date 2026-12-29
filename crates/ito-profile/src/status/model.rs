@@ -23,8 +23,8 @@ pub struct TaskStatus {
     pub activity: Activity,
     /// Discovery on the current route, independent of active transfers.
     pub discovery: Discovery,
-    /// Whole wanted pieces verified by this picker, including boundaries
-    /// and padding. Absent before a sample or after the session ends.
+    /// Live verified pieces, otherwise the last seal for this selection.
+    /// Absent only while unknown. Recheck work is counted in Activity::Checking.
     pub verified: Option<VerifiedBytes>,
     /// Latest traffic measurement on this writer.
     pub traffic: Option<Traffic>,

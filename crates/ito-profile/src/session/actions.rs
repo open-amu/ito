@@ -93,7 +93,7 @@ impl SessionWorker<'_> {
                 // Only this turn observes a confirmed picker after recheck.
                 self.shared.parking.sampled(
                     task,
-                    self.hold == Hold::default() && sample.completion.wanted_complete(),
+                    self.hold == Hold::default() && sample.progress.completion().wanted_complete(),
                     Instant::now(),
                 );
                 let peers = self
@@ -101,7 +101,14 @@ impl SessionWorker<'_> {
                     .swarm(binding)
                     .ok()
                     .map(|swarm| swarm.encrypted_peers.saturating_add(swarm.plaintext_peers));
-                self.flow = Some(Flow::next(self.flow, Instant::now(), sample, peers));
+                self.flow = Some(Arc::new(Flow::next(
+                    task,
+                    binding,
+                    self.flow.as_deref(),
+                    Instant::now(),
+                    sample,
+                    peers,
+                )?));
                 Ok(DriveOutcome::After(Duration::from_secs(1)))
             }
             DriveAction::Network | DriveAction::Restrict => {

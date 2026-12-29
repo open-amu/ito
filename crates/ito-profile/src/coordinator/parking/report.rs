@@ -1,0 +1,70 @@
+//! Slot admission and reader demand share the same interpretation of a
+//! parked task. A retained byte count grants neither a slot nor a lease.
+
+use super::{Hold, Instant, Local, Observation, ProfileError, RouteFact, Task};
+use std::time::Duration;
+
+#[derive(Clone, Debug, Eq, PartialEq)]
+pub(crate) enum Parked {
+    Capacity,
+    Retry,
+    Files,
+    Recheck { since: Instant, delay: Duration },
+    Damaged,
+    Space,
+    Survey,
+    Frozen,
+    NoMetainfo,
+    NoSelection,
+    ExitRequired,
+    Unavailable,
+    Failed(ProfileError),
+}
+
+#[derive(Clone, Debug, Default, Eq, PartialEq)]
+pub(crate) enum Report {
+    #[default]
+    Idle,
+    Retained(ito_runtime::VerifiedBytes),
+    Live(Hold, RouteFact, Observation),
+    Waiting(Parked),
+    LostWorker,
+}
+
+impl Report {
+    pub(in crate::coordinator) fn files(&self) -> bool {
+        matches!(
+            self,
+            Self::Live(Hold::Normal(Local::Files), ..) | Self::Waiting(Parked::Files)
+        )
+    }
+
+    pub(in crate::coordinator) fn refused(&self, task: &Task, now: Instant) -> bool {
+        if let Self::Waiting(Parked::Recheck { since, delay }) = self {
+            return now.saturating_duration_since(*since) < *delay;
+        }
+        self.stopped(task)
+    }
+
+    // Delayed retries still serve the reader. Missing metainfo needs the
+    // host, but admission must keep checking for a newly supplied copy.
+    pub(crate) fn refuses_reader(&self, task: &Task) -> bool {
+        self.stopped(task)
+            || matches!(
+                self,
+                Self::LostWorker
+                    | Self::Waiting(
+                        Parked::NoMetainfo
+                            | Parked::ExitRequired
+                            | Parked::Failed(ProfileError::Missing)
+                    )
+            )
+    }
+
+    fn stopped(&self, task: &Task) -> bool {
+        matches!(
+            self,
+            Self::Live(Hold::Normal(Local::Metainfo), ..) | Self::Waiting(Parked::Damaged)
+        ) || (self.files() && task.selection().is_none())
+    }
+}

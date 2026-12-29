@@ -110,6 +110,13 @@ fn sample(switching: bool) -> Samples {
         );
         eventually(|| controls.drive(binding).expect("pause") == Progress::Applied);
         worker.checkpoints.capture(binding).expect("seal pause");
+        let saved = app
+            .task_view(task)
+            .expect("pause seal")
+            .record
+            .progress
+            .expect("coverage");
+        assert_eq!((saved.verified_bytes(), saved.wanted_bytes()), (0, 1));
         app.resume(key(), task, pause.control_version)
             .expect("resume");
         assert!(app.task(task).expect("paused").writers().all_paused());
@@ -117,6 +124,10 @@ fn sample(switching: bool) -> Samples {
         eventually(|| controls.drive(binding).expect("resume") == Progress::Applied);
         assert!(!app.task(task).expect("running").writers().all_paused());
         let resumed = status(&app, worker, binding);
+        assert_eq!(
+            app.task_view(task).expect("resumed").status.verified,
+            Some(saved.into())
+        );
         (selecting, selected, resuming, resumed)
     });
     let (inherited, checking) = writer(&app, task, |worker, binding| {
@@ -132,6 +143,15 @@ fn sample(switching: bool) -> Samples {
         select(worker, binding);
         assert_eq!(worker.checkpoints.recheck(binding), Ok(false));
         let checking = status(&app, worker, binding);
+        let view = app.task_view(task).expect("checking");
+        assert_eq!(
+            view.status.verified,
+            Some(crate::VerifiedBytes {
+                bytes: 0,
+                wanted: 1
+            })
+        );
+        assert_eq!(view.status.traffic, None);
         eventually(|| worker.checkpoints.recheck(binding).expect("finish recheck"));
         (inherited, checking)
     });
