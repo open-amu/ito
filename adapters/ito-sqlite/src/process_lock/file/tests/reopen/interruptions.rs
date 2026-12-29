@@ -1,8 +1,72 @@
 //! The kill points separate the two SQLite commits, mark replacement,
-//! truncation, publication and both syncs from the first registration.
+//! record preparation, publication and both syncs from the first registration.
 
 use super::*;
 use std::fs;
+
+#[test]
+fn a_kill_before_replacing_the_owner_keeps_the_previous_exit_proof() -> Result<()> {
+    if !ProcessLock::is_supported() {
+        return Ok(());
+    }
+    let dir = crate::fixture::tempdir()?;
+    let path = dir.path().join("open.db");
+    killed(&path, "ITO_TEST_REMOUNT_DEVICE", || Ok(()))?;
+    let sidecar = path.with_extension("db.ito-life");
+    let saved = fs::read(&sidecar)?;
+    assert!(!saved.is_empty());
+    killed(&path, "cut-before-write", || Ok(()))?;
+    assert_eq!(fs::read(sidecar)?, saved);
+    recovered(&path)?;
+    recovered(&path)
+}
+
+#[test]
+fn a_kill_before_cancelling_startup_keeps_the_current_owner_and_exit_proof() -> Result<()> {
+    if !ProcessLock::is_supported() {
+        return Ok(());
+    }
+    let dir = crate::fixture::tempdir()?;
+    let path = dir.path().join("cancel.db");
+    killed(&path, "ITO_TEST_REMOUNT_DEVICE", || Ok(()))?;
+    let sidecar = path.with_extension("db.ito-life");
+    killed(&path, "cut-before-release", || {
+        let file = File::open(&sidecar)?;
+        assert!(matches!(
+            record::Record::previous(&file),
+            Err(StoreError::Busy)
+        ));
+        Ok(())
+    })?;
+    recovered(&path)?;
+    recovered(&path)
+}
+
+#[test]
+fn a_wrong_length_record_is_cleared_and_repaired_without_exit_proof() -> Result<()> {
+    if !ProcessLock::is_supported() {
+        return Ok(());
+    }
+    for longer in [false, true] {
+        let dir = crate::fixture::tempdir()?;
+        let path = dir.path().join("size.db");
+        killed(&path, "ITO_TEST_REMOUNT_DEVICE", || Ok(()))?;
+        let sidecar = path.with_extension("db.ito-life");
+        let file = File::options().write(true).open(&sidecar)?;
+        let size = file.metadata()?.len();
+        file.set_len(if longer { size + 1 } else { size - 1 })?;
+        drop(file);
+        killed(&path, "cut-before-write", || Ok(()))?;
+        assert!(fs::read(&sidecar)?.is_empty());
+        let (store, lock) = ProcessLock::open(&path, None, Fixed)?;
+        assert!(!proof(&store, &lock)?);
+        store.close()?;
+        lock.cancel_startup()?;
+        assert_eq!(sidecar.metadata()?.len(), size);
+        assert!(record::Record::read(&File::open(sidecar)?)?.is_some());
+    }
+    Ok(())
+}
 
 #[test]
 fn a_failed_sync_during_open_cannot_leave_a_live_reservation() -> Result<()> {
@@ -40,7 +104,7 @@ fn a_kill_between_any_two_open_writes_cannot_admit_an_excluded_execution() -> Re
         "activation",
         "restart",
         "mark",
-        "truncate",
+        "before-write",
         "write",
         "sync",
         "directory",
@@ -57,8 +121,7 @@ fn a_kill_between_any_two_open_writes_cannot_admit_an_excluded_execution() -> Re
         killed(&path, &format!("cut-{point}"), || Ok(()))?;
         let after = fs::read(&sidecar)?;
         match point {
-            "activation" | "restart" | "mark" => assert_eq!(after, old),
-            "truncate" => assert!(after.is_empty()),
+            "activation" | "restart" | "mark" | "before-write" => assert_eq!(after, old),
             _ => assert!(!after.is_empty() && after != old),
         }
         for _ in 0..2 {

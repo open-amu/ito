@@ -18,9 +18,13 @@ fn hold_until_killed() -> Result<()> {
     let Some(path) = env::var_os(PATH) else {
         return Ok(());
     };
-    if env::var_os("ITO_EXIT_CUT").is_some() {
-        let _opened = ProcessLock::open(Path::new(&path), None, Fixed)?;
-        panic!("missed opening cut");
+    if let Some(point) = env::var_os("ITO_EXIT_CUT") {
+        let (store, lock) = ProcessLock::open(Path::new(&path), None, Fixed)?;
+        if point == "before-release" {
+            store.close()?;
+            lock.cancel_startup()?;
+        }
+        panic!("missed requested cut");
     }
     let (store, lock) = ProcessLock::create(Path::new(&path), Fixed)?;
     lock.register(Session {

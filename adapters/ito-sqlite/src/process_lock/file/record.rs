@@ -90,9 +90,17 @@ impl Record {
     }
 
     pub(super) fn write(&self, file: &File) -> Result<()> {
-        file.set_len(0)?;
+        // Keep a complete record until the replacement reaches the file.
+        // The checksum rejects torn overwrites.
+        if file.metadata()?.len() != SIZE as u64 {
+            file.set_len(0)?;
+        }
         #[cfg(test)]
-        super::tests::cut("truncate");
+        super::tests::cut(if *self == self.released() {
+            "before-release"
+        } else {
+            "before-write"
+        });
         file.write_all_at(&self.0, 0)?;
         #[cfg(test)]
         super::tests::cut("write");
