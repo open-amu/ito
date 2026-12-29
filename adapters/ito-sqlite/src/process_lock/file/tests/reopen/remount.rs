@@ -3,6 +3,7 @@
 
 use super::*;
 use ito_process_sys::ProcessIdentity;
+use record::Record;
 use std::{fs, os::unix::fs::MetadataExt, path::PathBuf};
 
 #[test]
@@ -17,9 +18,16 @@ fn a_live_owner_hidden_after_a_disk_change_cannot_pass_coverage() -> Result<()> 
         fs::read(source.join("namespace"))?,
         observer.pid_namespace.to_be_bytes()
     );
-    File::open(source.join("hidden.db.ito-life"))?
-        .try_lock()
-        .expect("the lock must actually be free");
+    {
+        let path = source.join("hidden.db.ito-life");
+        let file = File::open(&path)?;
+        file.try_lock().expect("the lock must actually be free");
+        // An unreadable disk or a damaged record would also withhold proof.
+        assert!(Record::read(&file)?.is_some());
+        assert_eq!(fs::read(path)?, fs::read(source.join("before"))?);
+        let disk = Record::disk(&file).expect("disk identity after remount");
+        assert_ne!(fs::read(source.join("disk"))?, disk);
+    }
     for _ in 0..2 {
         let (store, lock) = ProcessLock::open(&source.join("hidden.db"), None, Fixed)?;
         assert!(!proof(&store, &lock)?, "a live owner gained exit proof");
@@ -67,6 +75,14 @@ fn only_the_original_volume_can_recover_a_killed_owner_after_remount() -> Result
 }
 
 fn remount(source: &Path) -> Result<()> {
+    {
+        let path = source.join("hidden.db.ito-life");
+        let file = File::open(&path)?;
+        assert!(matches!(Record::previous(&file), Err(StoreError::Busy)));
+        let disk = Record::disk(&file).expect("disk identity before remount");
+        fs::write(source.join("disk"), disk)?;
+        fs::write(source.join("before"), fs::read(path)?)?;
+    }
     let dead = source.join("dead.db");
     let live = source.join("live.db");
     let record = source.join("live.db.ito-life");

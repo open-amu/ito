@@ -38,7 +38,15 @@ disconnect() {
     fi
     if [ -n "$device" ]; then
         admin losetup --detach "$device" || return 1
+        detached=$device
         device=
+        # A udev reader can delay destruction. Never detach a slot again
+        # once it might belong to someone else.
+        admin udevadm settle --timeout=10 || return 1
+        if [ -e "/sys/class/block/${detached##*/}/loop/backing_file" ]; then
+            echo "$detached is still attached" >&2
+            return 1
+        fi
     fi
 }
 
