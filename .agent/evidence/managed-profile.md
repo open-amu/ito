@@ -5,8 +5,22 @@ earlier host, platform and network results see [capabilities](capabilities.md#ma
 Later [recovery, concurrent playback and private tracker checks](managed-profile-recovery.md)
 cover directory loss, repeated selection, transport handoff and the extra Linux block.
 
-See [task status](managed-profile-status.md) for stored completion, admission, damaged
+See [task status](managed-profile-status.md) for sealed selection progress, admission, damaged
 pieces, live subscriptions and the new idle diagnostics.
+
+## Public downloads before stored progress
+
+On 2026-12-29 a macOS arm64 release host at `d3a865a2` used the public profile API
+with a 730 MiB Kali netinst image. The final SHA-256 matched after a full download,
+a process kill followed by restart, and repair of 16 KiB overwritten after completion.
+Pausing, switching networks and temporarily moving the download directory each allowed
+transfer to resume. Every explicit close returned `Clean`.
+
+All six starts and both resumes briefly reported a network restriction. Pausing and
+reopening a paused task lost the verified byte count. The [regressions](managed-profile-status.md#selection-progress-and-routing)
+use controlled routes and checkpoints. The public run predates those fixes.
+Concurrent downloads shared a connection. A second public tracker returned a single
+address per request, so these observations establish no throughput bound.
 
 ## Retirement and exit evidence
 

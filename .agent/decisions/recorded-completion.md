@@ -1,16 +1,22 @@
-# Record completion with the seal
+# Record selection progress with the seal
 
 The [task](../../crates/ito-domain/src/task/checkpoint.rs) retains what the last sealed bitmap
-proved for its selection. Events carry the effective result at that revision. An inherited value
+proved for its selection. [SelectionProgress](../../crates/ito-domain/src/selection/progress.rs)
+binds completion to verified and wanted bytes. Paused and queued tasks have no live picker to
+supply those counts. An event carries the effective result at its revision. An inherited value
 never authorizes reading, sharing or skipping a [restart check](full-recheck-after-restart.md).
 
 ## Why store a result of a calculation?
 
 After [unsealed retirement](retire-changed-paths.md), the saved bitmap is a counter baseline.
 It cannot tell whether the retiring writer still had that content. An interrupted recheck may
-already have found a missing wanted piece without publishing a new bitmap. Neither fact can be
+already have found more missing bytes than the previous seal allows. Neither fact can be
 reconstructed from the old seal. Computing snapshots by decoding every layout and bitmap
 (up to 128 KiB per task) would also hold the read transaction through thousands of old tasks.
+
+Compute the three values once per observation from distinct logical pieces. Only a change
+to a complete verdict calls for an immediate running seal. Ordinary byte deltas do not write
+an event. Rates, peer counts and peer addresses cannot be reconstructed from a seal.
 
 Keep the local selection version with the result. A pending replacement hides the local seal.
 Refusing the replacement restores that seal. Retiring with the replacement still pending

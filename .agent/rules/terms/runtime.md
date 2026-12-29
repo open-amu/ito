@@ -20,7 +20,7 @@ See [naming.md](../naming.md) for the rules. "Not" lists what must not be confus
 | 连续损坏、连续健康观测 | `DamageWindow`, `Healthy`, `Parked::Damaged`, `TaskBlocker::Damaged` | The third damaged writer suspends automatic retries for this intent unless a replacement has stayed healthy for one minute | Count each retired writer once. Checking and repairing do not count as healthy time. A later command or profile reopen clears the count |
 | 会话限制 | `Hold`, `Local` | What the session must resolve before more work, with a space failure scoped to one control version | Independent of the driver's transfer observation |
 | 任务等待安排 | `Parking`, `Parked` | Admission outcome for the current intent or the original worker lost until shutdown | A host-facing reason never drives admission |
-| 联网观察、公告结果汇总 | `RouteFact`, `AnnounceResult` | Current grant conditions and the authenticated results for one route | No permission to send |
+| 联网观察、公告结果汇总 | `RouteFact`, `Review`, `AnnounceResult` | A route can be open, waiting for its writer or restricted. Only an open route supplies discovery results | No permission to send |
 | 播放请求记录、播放请求等待阶段 | `Demand`, `ReaderWait` | One request per intent, queued for a slot, held through checking, then briefly ready until a reader opens | Not an open reader |
 | 配置线程、会话线程、公告线程 | `Coordinator`, `SessionWorker`, `Announcers` | One admission owner, one pump per live session, and up to four tracker calls per profile | A worker cannot confer writer authority |
 | 会话登记方式 | `RegistrationPath` | Use the current task to choose driver registration, independent exit settlement or neither | This check reserves no epoch and grants no write |
@@ -40,7 +40,7 @@ See [naming.md](../naming.md) for the rules. "Not" lists what must not be confus
 | 订阅批次、持久变化、状态更新 | `Batch`, `Changes`, `StatusUpdate` | The profile lends one ordered durable batch and returns up to 64 disposable observations | Only durable changes advance a cursor |
 | 最新任务状态 | `Recent`, `Latest`, `Delivery` | Bounded per-profile observations, coalesced by task, rate limited separately for each subscription | No registration, wakeup or database write on publication |
 | 拉取、最近的持久批次 | `poll_batch`, `latest_batch` | Poll and then borrow the latest authorized result after checking transient visibility | No duplicate delivery after timeout |
-| 状态筛选、状态筛选键 | `visible_statuses`, `StatusKey`, `STATUS_ROWS` | At most 64 transient observations checked together against the current grant, subscription range, task, execution and control version | Neither a read grant nor a durable acknowledgment |
+| 状态筛选、状态筛选键 | `visible_statuses`, `StatusKey`, `STATUS_ROWS` | At most 64 transient observations checked together against the current grant, subscription range, task, execution, control version and task revision | A newer seal supersedes an observation even under the same intent |
 | 关停驱动、已停写声明、关停凭证 | `ShutdownDriver`, `StoppedWriter`, `ShutdownProof` | After the driver confirms closure, the host takes the drain lease itself and checks the last checkpoint | Not a substitute for a removal's stop obligation |
 | 准入检查 | `AdmissionGuard`, `seal_after` | Checks command admission and send grants around the shutdown preflight | A queued reservation is not a right to run |
 | 句柄刷盘 | `sync_pins` | A native flush fence on the original descriptors. Force fresh path checks before further payload I/O | Cannot authorize checkpoints, possession or a clean close |

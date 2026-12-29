@@ -53,7 +53,7 @@ steps and evidence in English. `docs/` explains Ito to people in Chinese, starti
 
 | Question | Read |
 |---|---|
-| What works, and under which conditions | [capabilities](evidence/capabilities.md) |
+| What works, and under which conditions | [capabilities](evidence/capabilities.md), [task status](evidence/managed-profile-status.md), [read failures](evidence/managed-profile-read-failures.md) |
 | What is open on each platform | [platforms](evidence/platforms.md) |
 | Windows candidate device, host checks and local diagnostics | [windows-host](evidence/windows-host.md) |
 | Windows queue, transfer and playback ratios by piece size | [windows-benchmarks](evidence/windows-benchmarks.md) |

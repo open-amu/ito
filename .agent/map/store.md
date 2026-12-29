@@ -30,8 +30,12 @@ projections, events, receipts and witnesses.
 - Error text never contains SQL, paths or request values.
 
 The last entry of `SCHEMA` is version 15. [Migration 038](../../adapters/ito-sqlite/migrations/038_completion.sql)
-adds a [completion](../../adapters/ito-sqlite/src/projection/completion.rs) to the task and event.
-The task also retains the selection version of a local seal. Older rows remain unknown.
+adds [selection progress](../../adapters/ito-sqlite/src/projection/completion.rs) to tasks and events.
+The columns `completion`, `verified_bytes` and `wanted_bytes` are present or absent together.
+The task retains the selection version of a local seal. Upgraded rows remain unknown.
+Guard byte-only updates and compare the whole result with the latest event. When decoding
+the [named seal](../../adapters/ito-sqlite/src/checkpoint/record/completion.rs), check its bitmap too.
+A count outside signed SQLite range fails the write with `OutOfRange`.
 For an [inherited result](../decisions/recorded-completion.md), validate every intermediate
 default and the selection named on each retirement, including unanswered creates.
 Version 14 combines [metainfo](../../adapters/ito-sqlite/migrations/034_metainfo.sql),

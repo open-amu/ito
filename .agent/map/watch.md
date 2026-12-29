@@ -14,7 +14,9 @@
 
 [Current](../../adapters/ito-sqlite/src/watch/read.rs) checks visibility, reads the task and
 rebuilds the projection at its actual update sequence, even after [pruning](../../tests/contracts/watch/current.rs).
-Both events and snapshots carry the [recorded completion](../decisions/recorded-completion.md).
+Both events and snapshots expose [recorded selection progress](../decisions/recorded-completion.md)
+as `Projection.progress`. Its completion and both byte counts refer to the same revision.
+A live observation can advance the displayed bytes without advancing the replay cursor.
 A [disconnected client](../../tests/contracts/selection/checkpoint/completion.rs) can replay each
 revision or rebuild the latest result after pruning.
 
@@ -30,7 +32,8 @@ revision or rebuild the latest result after pruning.
 3. Each subscription tracks its last delivery in `subscription/delivery.rs` and can return
    up to 64 statuses every 250 ms. Release the observation lock before checking all keys through
    `visible_statuses` in one store read. The grant, retained cursor, filter, task owner,
-   active execution and control version must still match. Exclude released tasks.
+   active execution, control version and task revision must still match. A new seal
+   supersedes the old sample even on the same writer and intent. Exclude released tasks.
 4. `latest_batch` rechecks the grant and last acknowledged cursor before lending the same
    batch without another scan. A timeout cannot reissue an older unacknowledged batch.
    A failed visibility check closes the stream and preserves `last_applied`.

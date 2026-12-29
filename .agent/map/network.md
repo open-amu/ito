@@ -9,6 +9,11 @@
 - Storage: [network/session.rs](../../adapters/ito-sqlite/src/network/session.rs), widening in [network/session/frontier.rs](../../adapters/ito-sqlite/src/network/session/frontier.rs)
 - Driver: [backend/transfer/network.rs](../../drivers/ito-libtorrent/src/backend/transfer/network.rs), listeners in [backend/listener.rs](../../drivers/ito-libtorrent/src/backend/listener.rs)
 
+[Route review](../../crates/ito-profile/src/session/network/review.rs) distinguishes open, waiting
+and restricted routes. A selection or control hold waits. For a closed writer use the
+opening permission sampled by `NetworkTarget` and the host policy. Only an open route
+reports active discovery. A quota refusal remains visible but needs another activation.
+
 ## Windows listeners
 
 The [native check](../../native/ito-lt-sys/cpp/torrent/tracker/listener/adapters.hpp)

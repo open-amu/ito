@@ -78,7 +78,7 @@ This page defines host guarantees. See the [map](../map/overview.md) and [decisi
 - A task predating metainfo storage requires a one-time supply matching its confirmed layout. After supply,
   recheck the whole selection even with the same driver format. If it contains data and no selected piece
   verifies, keep the writer paused and the files claimed. The host must report the failure to the user.
-- Commit bounded checkpoints, counters, serial, selection completion and event together in the database.
+- Commit bounded checkpoints, counters, serial, selection progress and event together in the database.
   Seal fresh completion promptly. Publish any external checkpoint durably before referencing it.
 - Restoring a backup rotates the store epoch. Requests and permissions of the old epoch no longer apply.
 - Leaving the program never changes the user's long-term intent.

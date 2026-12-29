@@ -56,7 +56,7 @@
 | 播放突然失效 | 任务被暂停、改选、移除，或授权已撤销。重新打开读者 |
 | `PieceRecheckRequired` | 关闭旧读者。受管配置会停用当前写者并重新核对，等缺片补回后重新打开读者 |
 | `Damaged`（`VerifyFiles`） | 读不出分片或校验不符累计三次，自动重试已停止。复检和补片结束后，选集要连续一分钟保持完整，才会清除之前的失败次数。检查磁盘、文件和其他写入程序。修复后暂停再继续，或重新打开配置 |
-| 重新打开后很久才能继续 | `Activity::Checking(progress)` 表示正在复检。`progress.bytes` 统计已经检查的字节，包含缺失的分片。复检期间，[任务视图](embedding.md#观察和播放)中的 `status.verified` 为 `None` |
+| 重新打开后很久才能继续 | `Activity::Checking(progress)` 表示正在复检。`progress.bytes` 统计已经检查的字节，包含缺失的分片。[任务视图](embedding.md#观察和播放)中的 `status.verified` 仍显示上次封存的选集进度，未知时才为 `None` |
 
 ## 停不下来、放不开文件
 

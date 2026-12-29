@@ -9,14 +9,24 @@
 - Storage: [checkpoint.rs](../../adapters/ito-sqlite/src/checkpoint.rs), record format in [checkpoint/record/slot.rs](../../adapters/ito-sqlite/src/checkpoint/record/slot.rs), exits in [checkpoint/exit.rs](../../adapters/ito-sqlite/src/checkpoint/exit.rs)
 - Driver: [backend/transfer/checkpoint.rs](../../drivers/ito-libtorrent/src/backend/transfer/checkpoint.rs)
 
-## Record completion
+## Record selection progress
 
 [Record completion](../../crates/ito-runtime/src/checkpoint/capture.rs) takes a fresh running
 fence when the picker first reports a complete choice that differs from the record.
 [The result](../decisions/recorded-completion.md) travels with a seal or sharing change.
+A change in bytes alone follows the normal cadence. The [domain calculation](../../crates/ito-domain/src/selection/progress.rs)
+uses the same distinct pieces for a live sample, the plan and verification of a decoded seal.
 Transfer the recheck worker into retirement so [contrary evidence](../../crates/ito-runtime/src/checkpoint/progress.rs)
 survives the loss of the cursor. [Check the seal](../../adapters/ito-sqlite/src/checkpoint/record/completion.rs)
 against its original bitmap, even while a pending replacement hides the result.
+
+A full recheck of an incomplete selection can miss pieces that were never present.
+Count missing logical bytes in the worker measurement across cursor releases. Discard
+the result on unconfirmed metainfo or when missing bytes exceed all candidate bytes
+from piece zero minus the sealed verified count. For a complete selection or a scan
+of just the saved pieces, the allowance is zero. A single damaged piece within the
+allowance may remain undetected until the scan finishes and the new seal replaces the old one.
+
 An [interrupted default](../../tests/faults/profile/steps/inheritance.rs) can carry the
 result through another handoff without transferring the previous writer's permissions.
 

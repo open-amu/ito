@@ -59,6 +59,7 @@
 | 内容标识 | `ContentId` | 从原始内容字典算出的 v1、v2 校验值，混合种子包含两者 |
 | 清单 | `FileManifest` | 种子里有哪些文件、怎样切片 |
 | 选集 | `Selection` | 这次选中的文件 |
+| 选集进度 | `SelectionProgress` | 同一次核验得到的内容完成度、已核验字节和目标字节，按[整片统计](../design/file-selection.md#怎样算下完) |
 | 检查点 | `Checkpoint` | 已核对进度的记录，供下次启动参考 |
 | 重新核对 | `recheck` | 从磁盘读出分片，重新算校验 |
 | 读者 | reader | 一个播放器或一次读取 |

@@ -1,9 +1,46 @@
 # Managed task status
 
-2026-12-28. The [host](../map/profile.md) reads one task, and a
+The [host](../map/profile.md) reads one task, and a
 [subscription](../map/watch.md) delivers both durable events and current observations.
 For the earlier public and isolated reconnect results see
 [tracker observations](managed-profile-space-and-routes.md#public-tracker-observations).
+
+## Selection progress and routing
+
+2026-12-29, macOS arm64. Compared with `651659d1` on the same branch.
+
+- The [first four observations](../../crates/ito-profile/src/session/network/tests/start.rs)
+  saw a network restriction on both sides of priority readback and resume. The recheck
+  reported active discovery. At `d28d837c` the same steps wait for a route, discovery stays
+  off and genuine host restrictions and quota refusals remain visible.
+- At `666bcc2e` an independent [byte oracle](../../crates/ito-domain/src/selection/tests/completion.rs)
+  covers each small selection and bitmap, shared pieces, padding, empty files and a short tail.
+  At `6d7606d3` [task and event tests](../../adapters/ito-sqlite/src/checkpoint/tests/progress.rs)
+  check both byte columns, including updates that would leave the completion verdict unchanged.
+  [Replay](../../tests/contracts/selection/checkpoint/completion.rs) matches each snapshot,
+  including two different incomplete results.
+- Two [interrupted full scans](../../tests/contracts/selection/checkpoint/picker/retirement.rs)
+  used to discard incomplete progress. At `f35e637a` the first expected miss preserves 5/9
+  bytes. Exceeding the allowance, including across an intent edit, discards the result.
+- Before `8efda39d` the [pause](../../crates/ito-profile/src/status/reason/tests/traffic.rs)
+  lost a 40/100 sample. Both delivery paths keep it until it replaces the 38/100 seal.
+  [Reopening](../../crates/ito-profile/src/playback/tests/completion.rs) preserves 16,384/16,384
+  without a session and 0/1 while waiting for the ninth slot. The [controlled timer](../../tests/contracts/selection/checkpoint/periodic/progress.rs)
+  admits 60 increasing samples without another fence, revision or event before 30 seconds.
+- When a pause sealed during a task read, the earlier result fell back to 38/100.
+  At `cd37b300` the read keeps 40/100. At `48d657bd` a [damaged writer](../../crates/ito-profile/src/session/network/tests/start.rs)
+  withdraws its sample before draining, where the test used to see two peers.
+  At `1670fe47` a [new seal](../../tests/contracts/selection/checkpoint/completion.rs)
+  at 5/5 invalidates a queued 4/5 sample even without a change of writer or intent.
+- At `1670fe47`, [process kills](../../tests/faults/profile/steps/completion.rs)
+  left both counts unknown before the first seal and 16,391/16,391 afterwards in
+  both the task and the event. An [interrupted dispatch](../../tests/faults/profile/steps/inheritance.rs)
+  retained the inherited counts before selection readback.
+
+The isolated Linux arm64 replay at `1670fe47` passed 25 unshaped WAN checks,
+13 HTTPS scenarios, two LAN cases, DHT and PEX. It used no public peers.
+On macOS arm64 the same revision passed both default workspaces (1,458 Rust tests)
+and native checks (665 Rust tests, 18 CTest cases, the example and linkage audits).
 
 ## Recovery and visibility
 
@@ -108,42 +145,5 @@ The subscriber's wait policy is checked separately by the clock tests above.
 
 ## Unreadable pieces and refused uploads
 
-2026-12-28. The starting point was `56adbc73`. The checks used local files, synthetic
-pieces and isolated peers. No physical disk was damaged or disconnected.
-
-- A [reader open](../../crates/ito-profile/src/coordinator/slots/tests/reader.rs)
-  returned `Some(Storage(Busy))` after the third damaged handoff, with missing or refused
-  metainfo and after worker loss. The same error occurred after rejected dispatch or when
-  exit proof was unavailable. At `9e1132bb` these opens return `Some(Storage(StalePlan))`
-  without adding demand. Timed retries, long checks and a late heartbeat still allow waiting.
-- The [short read](../../crates/ito-profile/src/playback/tests/completion/readback/unreadable.rs)
-  preserved the original file identity and the caller's buffer. The third handoff formerly
-  started another writer and reported `Blocked(NetworkConfirmation)`. At `cdcc8891` it
-  reports `Blocked(Damaged)`, retains the claim without a writer and resumes on new intent.
-  [Native hash tests](../../drivers/ito-libtorrent/src/backend/transfer/selection/tests/ordinary/unreadable.rs)
-  also cover a returning volume, a displaced member during the probe and shutdown before observation.
-- In a separate Linux arm64 build the positional read adapter returned `EIO` on every read
-  of the 16 KiB payload. Each submission supplied the correct piece without a playback reader.
-  The original code started a fourth writer. With the production code at `21aa7cfa`, the
-  first two replacements took 1.10 s and 2.11 s including handoff. The third handoff
-  stopped without a writer. The [clock tests](../../crates/ito-profile/src/coordinator/parking/tests.rs)
-  check the delay independently of scheduling.
-- An [encrypted peer](../../tests/contracts/libtorrent_peer/swarm/damage.rs) received no
-  bytes after a refusal but `upload_fault` was true. The native contract failed with
-  `refused upload diagnosed corruption`. At `21aa7cfa`, an extra hard link, a moved
-  payload and a moved root each revoke the grant without losing possession or changing
-  the task. Restoring the original requires a new grant. Persistent short reads and
-  changed bytes still require verification. The managed client has no upload setting.
-- The first failing Linux probe also ended with signal 11 after its assertion failed.
-  Explicit close before asserting reproduced the fourth writer without the signal.
-  Three runs at `21aa7cfa` dropped the host directly after the third failure and exited
-  normally. They do not establish the cause of the earlier signal.
-
-Both workspaces passed formatting, document checks and migration digests on each commit.
-Each batch compiled the native contracts and passed the focused tests on Linux arm64.
-On macOS arm64 the default suite passed 1,436 Rust tests. The native run passed 652
-Rust tests and 18 CTest cases. The driver rerun passed 167 tests including the added
-[probe buffer test](../../drivers/ito-libtorrent/src/disk/tests/transfers.rs).
-Isolated unshaped Linux networking verified 25 tests and 13 HTTPS scenarios.
-The Linux arm64 AddressSanitizer run passed 683 Rust tests and 18 CTest cases.
-Both native runs used the same production sources, before the standalone probe test was added.
+The [read failure checks](managed-profile-read-failures.md) cover local and injected errors,
+the retry limit, displaced files and roots, and a refused upload to an encrypted peer.
