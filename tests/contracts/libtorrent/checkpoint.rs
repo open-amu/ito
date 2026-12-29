@@ -15,7 +15,7 @@ mod shutdown;
 use super::*;
 use ito_domain::{BindingId, Completion};
 use ito_ports::{
-    checkpoint::{Capture, CheckpointDriver, Recheck},
+    checkpoint::{Capture, CheckpointDriver, RecheckPage, RecheckScan, RecheckStop},
     files::FileStore,
     playback::{PieceRequest, PlaybackDriver, ReadId},
     store::{StoreEpoch, StoreFailure},
@@ -54,16 +54,46 @@ fn capture(t: &Trial, selection: &Selection, flush: bool) -> Capture {
     })
 }
 
-fn verify(t: &Trial, selection: &Selection, index: u32) -> Recheck {
-    wait(|| {
-        match t
-            .driver
-            .restart_piece(t.host.history, t.binding, selection, index)
-        {
-            Ok(Recheck::Pending) | Err(StoreFailure::Busy) => None,
-            result => Some(result.expect("hash candidate")),
-        }
-    })
+// A zero budget separates submission from the poll even on a warm disk.
+// Both fixture pieces are offered so an out-of-turn advance is observable.
+fn scan(start: u32) -> RecheckScan {
+    RecheckScan {
+        candidates: [true, true].into(),
+        start,
+        budget: Duration::ZERO,
+    }
+}
+
+fn pending(next: u32) -> RecheckPage {
+    RecheckPage {
+        next,
+        missing_bytes: 0,
+        stop: RecheckStop::Pending,
+    }
+}
+
+fn settled(next: u32, missing_bytes: u64) -> RecheckPage {
+    RecheckPage {
+        next,
+        missing_bytes,
+        stop: RecheckStop::Turn,
+    }
+}
+
+fn poll(t: &Trial, selection: &Selection, scan: &RecheckScan) -> RecheckPage {
+    wait(
+        || match t.driver.recheck(t.host.history, t.binding, selection, scan) {
+            Ok(page) if page.stop == RecheckStop::Pending => {
+                assert_eq!(
+                    page,
+                    pending(scan.candidate(scan.start).expect("submitted"))
+                );
+                None
+            }
+            Err(StoreFailure::Busy) => None,
+            result => Some(result.expect("hash candidates")),
+        },
+    )
 }
 
 fn resume(t: &Trial, request: u64) {
@@ -101,6 +131,10 @@ fn capture_requires_matching_history_binding_and_exact_installed_files_before_or
         t.driver.capture(history, binding, &selection, false),
         Err(StoreFailure::Unauthorized)
     );
+    assert_eq!(
+        t.driver.recheck(history, binding, &selection, &scan(0)),
+        Err(StoreFailure::Unauthorized)
+    );
     let task = t.accept(2, selection.clone());
     let old_history = ito_ports::store::History {
         epoch: StoreEpoch::new(history.epoch.get() + 1).expect("new history"),
@@ -120,7 +154,7 @@ fn capture_requires_matching_history_binding_and_exact_installed_files_before_or
         assert_eq!(t.driver.capture(scope, owner, choice, false), Err(cause));
         assert_eq!(t.driver.capture_running(scope, owner, choice), Err(cause));
         assert_eq!(t.driver.restart_cursor(scope, owner, choice), Err(cause));
-        assert_eq!(t.driver.restart_piece(scope, owner, choice, 0), Err(cause));
+        assert_eq!(t.driver.recheck(scope, owner, choice, &scan(0)), Err(cause));
     }
     assert_eq!(
         t.driver.restart_cursor(history, binding, &selection),
@@ -131,7 +165,7 @@ fn capture_requires_matching_history_binding_and_exact_installed_files_before_or
         Err(StoreFailure::StalePlan)
     );
     assert_eq!(
-        t.driver.restart_piece(history, binding, &selection, 0),
+        t.driver.recheck(history, binding, &selection, &scan(0)),
         Err(StoreFailure::StalePlan)
     );
     assert_eq!(capture(&t, &selection, false).verified, [false, false]);
@@ -152,7 +186,7 @@ fn capture_requires_matching_history_binding_and_exact_installed_files_before_or
         Err(StoreFailure::StalePlan)
     );
     assert_eq!(
-        t.driver.restart_piece(history, binding, &selection, 1),
+        t.driver.recheck(history, binding, &selection, &scan(1)),
         Err(StoreFailure::StalePlan)
     );
     assert_eq!(t.snapshot(), paused);
@@ -174,19 +208,29 @@ fn a_fresh_picker_rehashes_both_boundaries_and_replays_only_the_latest_receipt()
     assert_eq!(capture(&t, &choice, true).verified, [false, false]);
     let step = |index| {
         t.driver
-            .restart_piece(t.host.history, t.binding, &choice, index)
+            .recheck(t.host.history, t.binding, &choice, &scan(index))
     };
     let cursor = || t.driver.restart_cursor(t.host.history, t.binding, &choice);
     assert_eq!(cursor(), Ok(0));
-    assert_eq!(step(0), Ok(Recheck::Pending));
+    let wrong_length = RecheckScan {
+        candidates: [true].into(),
+        ..scan(0)
+    };
+    assert_eq!(
+        t.driver
+            .recheck(t.host.history, t.binding, &choice, &wrong_length),
+        Err(StoreFailure::OutOfRange)
+    );
+    assert_eq!(cursor(), Ok(0));
+    assert_eq!(step(0), Ok(pending(0)));
     assert_eq!(step(1), Err(StoreFailure::StalePlan));
-    assert_eq!(verify(&t, &choice, 0), Recheck::Verified);
+    assert_eq!(poll(&t, &choice, &scan(0)), settled(1, 0));
     assert_eq!(cursor(), Ok(1));
-    assert_eq!(step(0), Ok(Recheck::Verified));
+    assert_eq!(step(0), Ok(settled(1, 0)));
     assert_eq!(cursor(), Ok(1));
     assert_eq!(capture(&t, &choice, true).verified, [true, false]);
-    assert_eq!(step(1), Ok(Recheck::Pending));
-    assert_eq!(verify(&t, &choice, 1), Recheck::Verified);
+    assert_eq!(step(1), Ok(pending(1)));
+    assert_eq!(poll(&t, &choice, &scan(1)), settled(2, 0));
     assert_eq!(step(0), Err(StoreFailure::StalePlan));
     assert_eq!(step(2), Err(StoreFailure::OutOfRange));
     assert_eq!(cursor(), Ok(2));
@@ -214,22 +258,119 @@ fn replacing_the_worker_keeps_a_sparse_pending_index_until_the_new_worker_polls_
     fs::write(edge, boundary).expect("changed edge");
     let cursor = |choice: &Selection| t.driver.restart_cursor(t.host.history, t.binding, choice);
     assert_eq!(cursor(&choice), Ok(0));
+    let tail = RecheckScan {
+        candidates: [false, true].into(),
+        ..scan(0)
+    };
     assert_eq!(
-        t.driver
-            .restart_piece(t.host.history, t.binding, &choice, 1),
-        Ok(Recheck::Pending)
+        t.driver.recheck(t.host.history, t.binding, &choice, &tail),
+        Ok(pending(1))
     );
     assert_eq!(cursor(&choice), Ok(1));
     assert_eq!(t.settle().piece, PieceState::Rejected);
     assert_eq!(cursor(&choice), Ok(1));
-    assert_eq!(verify(&t, &choice, 1), Recheck::Missing);
+    assert_eq!(poll(&t, &choice, &scan(1)), settled(2, 7));
     assert_eq!(cursor(&choice), Ok(2));
-    assert_eq!(verify(&t, &choice, 1), Recheck::Missing);
+    assert_eq!(poll(&t, &choice, &scan(1)), settled(2, 7));
     assert_eq!(cursor(&choice), Ok(2));
     let replacement = reselection::replace(&t, 4, &choice, &[file(1)]);
     reselection::pause(&t, 6);
     assert_eq!(cursor(&choice), Err(StoreFailure::Unauthorized));
     assert_eq!(cursor(&replacement), Err(StoreFailure::StalePlan));
+    t.driver.close().expect("close");
+}
+
+#[test]
+fn sparse_holes_are_hashed_and_only_a_later_download_fills_the_rejected_piece() {
+    // The two holes read identically. Only the first matches the torrent,
+    // which expects 16 KiB of zeros followed by 16 KiB of 'b'.
+    let mut metadata =
+        b"d4:infod6:lengthi32768e4:name1:x12:piece lengthi16384e6:pieces40:".to_vec();
+    metadata.extend([
+        137, 114, 86, 182, 112, 158, 26, 77, 169, 218, 186, 146, 182, 189, 227, 156, 207, 204, 216,
+        193, 118, 2, 66, 67, 24, 122, 20, 217, 207, 167, 237, 111, 33, 44, 129, 81, 183, 47, 123,
+        146,
+    ]);
+    metadata.extend(b"ee");
+    let t = Trial::new(metadata, 64);
+    let choice = t.choose(&[file(1)]);
+    t.accept(2, choice.clone());
+    reselection::pause(&t, 3);
+    let (payload, _) = paths(&t);
+    let sparse = fs::OpenOptions::new()
+        .write(true)
+        .open(&payload)
+        .expect("pin");
+    sparse.set_len(32768).expect("two holes");
+    sparse.sync_all().expect("stable allocation");
+    drop(sparse);
+    #[cfg(unix)]
+    let allocated = || {
+        use std::os::unix::fs::MetadataExt;
+        fs::metadata(&payload)
+            .expect("physical allocation")
+            .blocks()
+    };
+    #[cfg(unix)]
+    let before = allocated();
+    assert_eq!(capture(&t, &choice, true).verified, [false, false]);
+    assert_eq!(poll(&t, &choice, &scan(0)), settled(1, 0));
+    assert_eq!(
+        t.driver
+            .recheck(t.host.history, t.binding, &choice, &scan(1)),
+        Ok(pending(1))
+    );
+    assert_eq!(t.settle().piece, PieceState::Rejected);
+    assert_eq!(capture(&t, &choice, true).verified, [true, false]);
+    #[cfg(unix)]
+    assert_eq!(allocated(), before);
+
+    // No recheck poll consumes the rejection before the transfer starts.
+    resume(&t, 4);
+    let data = vec![b'b'; 16384];
+    t.driver
+        .submit_piece(&t.snapshot(), 1, data.clone())
+        .expect("replace");
+    assert_eq!(t.settle().piece, PieceState::Idle);
+    assert_eq!(capture(&t, &choice, false).verified, [true, true]);
+    assert_eq!(&fs::read(payload).expect("payload")[16384..], data);
+    t.driver.close().expect("close");
+}
+
+#[test]
+fn a_timed_scan_counts_only_the_short_tail_after_a_verified_boundary() {
+    let t = Trial::new(pieces::metadata(), 64);
+    let choice = t.choose(&[file(2)]);
+    t.accept(2, choice.clone());
+    reselection::pause(&t, 3);
+    let (payload, edge) = paths(&t);
+    fs::write(edge, b"XYZ").expect("first edge");
+    fs::write(payload, &pieces::first()[3..]).expect("prefix");
+    let mut request = RecheckScan {
+        budget: Duration::from_millis(10),
+        ..scan(0)
+    };
+    // A slow disk may split this into several pages. Only the final
+    // page may count the seven missing bytes.
+    wait(|| {
+        let page = match t
+            .driver
+            .recheck(t.host.history, t.binding, &choice, &request)
+        {
+            Err(StoreFailure::Busy) => return None,
+            result => result.expect("recheck"),
+        };
+        match page.next {
+            0 => assert_eq!(page, pending(0)),
+            1 => assert_eq!(page, settled(1, 0)),
+            2 => assert_eq!(page, settled(2, 7)),
+            _ => panic!("outside manifest"),
+        }
+        assert!(page.next >= request.start);
+        request.start = page.next;
+        (page.next == 2).then_some(())
+    });
+    assert_eq!(capture(&t, &choice, true).verified, [true, false]);
     t.driver.close().expect("close");
 }
 
@@ -243,10 +384,10 @@ fn v2_and_hybrid_rebuild_verified_leaves_from_the_pinned_payload_without_reading
         let (payload, edge) = paths(&t);
         let expected = formats::first_piece();
         fs::write(&payload, &expected[..16387]).expect("old leaves");
-        assert_eq!(verify(&t, &choice, 0), Recheck::Verified);
+        assert_eq!(poll(&t, &choice, &scan(0)), settled(1, 0));
         assert_eq!(
             t.driver
-                .restart_piece(t.host.history, t.binding, &choice, 1),
+                .recheck(t.host.history, t.binding, &choice, &scan(1)),
             Err(StoreFailure::Unauthorized)
         );
         let snapshot = capture(&t, &choice, true);
@@ -286,10 +427,10 @@ fn damaged_candidates_and_short_reads_stay_missing_until_a_new_transfer_verifies
         let mut damaged = formats::first_piece();
         damaged[16384] ^= 1;
         fs::write(&payload, &damaged[..16387]).expect("changed leaf");
-        assert_eq!(verify(&t, &choice, 0), Recheck::Missing);
+        assert_eq!(poll(&t, &choice, &scan(0)), settled(1, 32768));
         assert_eq!(t.settle().piece, PieceState::Rejected);
         fs::write(&payload, &formats::first_piece()[..16387]).expect("external repair");
-        assert_eq!(verify(&t, &choice, 0), Recheck::Missing);
+        assert_eq!(poll(&t, &choice, &scan(0)), settled(1, 32768));
         assert_eq!(capture(&t, &choice, true).verified, [false, false]);
         resume(&t, 4);
         t.driver
@@ -306,7 +447,7 @@ fn damaged_candidates_and_short_reads_stay_missing_until_a_new_transfer_verifies
     let (payload, edge) = paths(&t);
     fs::write(&edge, b"XYZ").expect("first edge");
     fs::write(payload, b"short").expect("truncated payload");
-    assert_eq!(verify(&t, &choice, 0), Recheck::Missing);
+    assert_eq!(poll(&t, &choice, &scan(0)), settled(1, 16384));
     assert_eq!(
         t.driver.restart_cursor(t.host.history, t.binding, &choice),
         Ok(1)
@@ -379,8 +520,8 @@ fn removal_retires_an_inflight_restart_and_withholds_all_late_possession_reports
     let history = t.host.history;
     let binding = t.binding;
     assert_eq!(
-        t.driver.restart_piece(history, binding, &choice, 0),
-        Ok(Recheck::Pending)
+        t.driver.recheck(history, binding, &choice, &scan(0)),
+        Ok(pending(0))
     );
     let task = t.snapshot();
     let task_id = task.execution().task;
@@ -395,7 +536,7 @@ fn removal_retires_an_inflight_restart_and_withholds_all_late_possession_reports
         Err(StoreFailure::Closed)
     );
     assert_eq!(
-        t.driver.restart_piece(history, binding, &choice, 0),
+        t.driver.recheck(history, binding, &choice, &scan(0)),
         Err(StoreFailure::Closed)
     );
     assert_eq!(

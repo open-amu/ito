@@ -5,7 +5,9 @@ use super::*;
 use crate::{checkpoint::tests::sealed_writer, projection};
 use ito_domain::{Completion, Generation, InstanceEpoch, RetirementCompletion, Session};
 use ito_ports::{
-    checkpoint::{Capture, CheckpointDriver, DriverFormat, Recheck, UnsealedWriter},
+    checkpoint::{
+        Capture, CheckpointDriver, DriverFormat, RecheckPage, RecheckScan, UnsealedWriter,
+    },
     session::DriverSession,
     shutdown::{ShutdownDriver, StoppedWriter},
 };
@@ -42,13 +44,13 @@ impl CheckpointDriver for Closed {
         unreachable!("closed")
     }
 
-    fn restart_piece(
+    fn recheck(
         &self,
         _: History,
         _: Binding,
         _: &Selection,
-        _: u32,
-    ) -> std::result::Result<Recheck, StoreFailure> {
+        _: &RecheckScan,
+    ) -> std::result::Result<RecheckPage, StoreFailure> {
         unreachable!("closed")
     }
 }

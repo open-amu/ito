@@ -1,5 +1,6 @@
 //! Sparse files can return zeros from holes. Rehashing may touch only blocks
-//! fully transferred by this writer, regardless of piece verification.
+//! fully written or submitted from the pins by this writer. Coverage permits
+//! a hash read and says nothing about the verdict.
 
 use std::{collections::BTreeMap, ops::Range};
 

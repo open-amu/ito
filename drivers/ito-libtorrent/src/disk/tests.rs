@@ -3,6 +3,7 @@
 
 mod barriers;
 mod checkpoint;
+mod length;
 mod limits;
 mod reselection;
 mod transfers;

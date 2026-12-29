@@ -21,6 +21,11 @@ pub(super) enum Ticket {
 
 #[derive(Default)]
 pub(super) struct Gate {
+    pub(super) writes: AtomicUsize,
+    pub(super) reads: AtomicUsize,
+    pub(super) flushes: AtomicUsize,
+    pub(super) lengths: AtomicUsize,
+    pub(super) prepared: AtomicBool,
     denials: AtomicUsize,
     audits: AtomicUsize,
     restored: AtomicUsize,
@@ -79,6 +84,7 @@ pub(super) enum Fault {
     LeaseDuringSync(Ticket, StoreFailure),
     Sync,
     Close,
+    Empty,
 }
 
 impl Fault {
@@ -93,7 +99,7 @@ impl Fault {
             | Self::RestoredDuringAudit
             | Self::DeniedDuringAudit => Ticket::Read(0),
             Self::WriteThenRead if denials > 0 => Ticket::Read(0),
-            Self::WriteThenRead | Self::Sync | Self::Close => Ticket::Write,
+            Self::Empty | Self::WriteThenRead | Self::Sync | Self::Close => Ticket::Write,
         }
     }
 
@@ -108,7 +114,8 @@ impl Fault {
             | Self::WriteThenRead
             | Self::LeaseDuringSync(..)
             | Self::Sync
-            | Self::Close => StoreFailure::Unauthorized,
+            | Self::Close
+            | Self::Empty => StoreFailure::Unauthorized,
         }
     }
 }
@@ -186,11 +193,15 @@ impl ManagedWrite for Writer {
     }
 
     fn check_pins(&self) -> Result<()> {
-        if self.gate.denials() == 0 {
+        if self.gate.denials() == 0 && self.fault != Fault::Empty {
             return Ok(());
         }
         self.gate.audits.fetch_add(1, Ordering::Release);
         match self.fault {
+            Fault::Empty if !self.gate.open.load(Ordering::Acquire) => {
+                Err(StoreFailure::Unavailable)
+            }
+            Fault::Empty => Ok(()),
             Fault::Ticket(_, cause) if !self.gate.open.load(Ordering::Acquire) => Err(cause),
             Fault::RestoredDuringAudit => {
                 self.gate.release();
@@ -221,6 +232,11 @@ impl ManagedWrite for Writer {
     }
 
     fn prepare_exchange(&mut self, pins: Pins) -> Result<PayloadExchange<'_, Pins>> {
+        if self.gate.prepared.load(Ordering::Acquire) {
+            return Ok(PayloadExchange::Ready(Box::new(move || {
+                self.install_payloads(pins).expect("prepared exchange");
+            })));
+        }
         match self.check(Ticket::Exchange) {
             Ok(()) => Ok(PayloadExchange::Direct(pins)),
             Err(StoreFailure::OutputFull) => Ok(PayloadExchange::WaitingForSpace(pins)),
@@ -241,7 +257,13 @@ impl ManagedWrite for Writer {
         self.group.take().map_or(Ok(()), ManagedPayload::close)
     }
 
+    fn payload_length(&self, _: FileId) -> Result<Option<u64>> {
+        self.gate.lengths.fetch_add(1, Ordering::Release);
+        Ok((self.fault == Fault::Empty).then_some(0))
+    }
+
     fn read_payload_at(&mut self, _: FileId, offset: u64, bytes: &mut [u8]) -> Result<()> {
+        self.gate.reads.fetch_add(1, Ordering::Release);
         // The retained read precedes all writes to the new picker. The
         // native hash reads must then cover the piece exactly once.
         if self.written != 0 {
@@ -260,6 +282,7 @@ impl ManagedWrite for Writer {
     }
 
     fn write_payload_at(&mut self, _: FileId, offset: u64, bytes: &[u8]) -> Result<()> {
+        self.gate.writes.fetch_add(1, Ordering::Release);
         assert_eq!(offset, self.written as u64);
         assert_eq!(bytes, &self.piece[self.written..][..bytes.len()]);
         self.check(Ticket::Write)?;
@@ -287,6 +310,7 @@ impl ManagedWrite for Writer {
         self.check(Ticket::Flush)
     }
     fn flush(&mut self) -> Result<()> {
+        self.gate.flushes.fetch_add(1, Ordering::Release);
         self.check(Ticket::Checkpoint)
     }
     fn try_close_for_retirement(self) -> Result<GroupClosure<Self>> {

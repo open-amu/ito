@@ -1,6 +1,9 @@
 //! A replacement starts without possession or a read grant, even if the
 //! prior picker had already verified every candidate before the crash.
 
+#[path = "restart/step.rs"]
+mod step;
+
 use super::{
     super::{DriverError, Trial, transfer::middle},
     FIRST_AVAILABLE, Launch, Role, finish, inherited, poll,
@@ -117,8 +120,10 @@ pub(super) fn restart(launch: Launch<'_>, cut: Option<Cut>) {
         Err(WorkerError::CheckpointRecheckRequired(trial.binding))
     );
     if let Some(cut) = cut {
-        // No further call is allowed after the chosen boundary: the next
-        // worker turn could seal the completed piece.
+        // A normal page can submit and settle several pieces. Yield at
+        // each transition so the supervisor can target the exact cut.
+        let driver = step::Step(&trial.driver);
+        let mut worker = trial.host.checkpoints(&driver);
         let cursor = || {
             trial
                 .driver

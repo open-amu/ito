@@ -6,8 +6,8 @@ use crate::{NativeError, ffi::torrent::DiskWait};
 use std::time::Duration;
 
 impl TorrentSession {
-    /// A waiter for another thread, which learns when [Self::service] has
-    /// work without waiting for, or blocking, this session's calls.
+    /// Observe work for [Self::service] from the owner or another thread.
+    /// Each waiter remembers its own last notification.
     pub fn disk_waiter(&self) -> Result<DiskWaiter, NativeError> {
         let handle = self.live.as_ref().ok_or(NativeError::Stale)?;
         Ok(DiskWaiter {
@@ -17,7 +17,7 @@ impl TorrentSession {
     }
 }
 
-/// Blocks a thread other than the session's owner until a disk request
+/// Blocks the caller until a disk request
 /// waits for [crate::TorrentSession::service]. It holds no native resource:
 /// closing the session releases a blocked wait with [NativeError::Stale], and
 /// every later wait is stale too, even after the slot is reused.

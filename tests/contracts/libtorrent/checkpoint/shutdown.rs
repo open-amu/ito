@@ -124,7 +124,7 @@ fn a_replayable_receipt_requires_the_original_binding_final_flush_and_closed_han
         Err(StoreFailure::StalePlan)
     );
     assert_eq!(
-        t.driver.restart_piece(history, binding, &choice, 0),
+        t.driver.recheck(history, binding, &choice, &scan(0)),
         Err(StoreFailure::StalePlan)
     );
     assert_eq!(

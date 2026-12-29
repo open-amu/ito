@@ -9,7 +9,10 @@ use super::{Binding, DriverError, Libtorrent, Live, ManagedWrite, Selection, fai
 use crate::backend::Owner;
 
 use ito_ports::{
-    checkpoint::{Capture, CheckpointDriver, DriverFormat, Recheck, SessionRegistration},
+    checkpoint::{
+        Capture, CheckpointDriver, DriverFormat, RecheckPage, RecheckScan, RecheckStop,
+        SessionRegistration,
+    },
     store::{History, StoreFailure},
 };
 pub(super) use restart::Restart;
@@ -98,19 +101,20 @@ impl<W: ManagedWrite> CheckpointDriver for Libtorrent<W> {
         .map_err(failure)?
     }
 
-    fn restart_piece(
+    fn recheck(
         &self,
         history: History,
         binding: Binding,
         selection: &Selection,
-        index: u32,
-    ) -> Result<Recheck, StoreFailure> {
+        scan: &RecheckScan,
+    ) -> Result<RecheckPage, StoreFailure> {
+        let scan = scan.clone();
         let choice = selection.clone();
         self.call(move |owner| {
             owner.shutdown.check_capture(false)?;
             owner
                 .checkpoint(history, binding, &choice)?
-                .restart_piece(index)
+                .scan(&choice, &scan)
         })
         .map_err(failure)?
     }

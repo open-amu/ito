@@ -4,12 +4,14 @@
 mod exit;
 mod format;
 mod meter;
+mod recheck;
 mod retirement;
 mod settlement;
 mod store;
 pub use exit::{ExitTarget, SessionExit, SessionRegistration};
 pub use format::DriverFormat;
 pub use meter::MeterBaseline;
+pub use recheck::{RecheckPage, RecheckScan, RecheckStop};
 pub use retirement::{RetirementPause, RetirementProof, RetirementStore, UnsealedWriter};
 pub use settlement::SessionExitStore;
 pub use store::{CheckpointStore, GroupSize};
@@ -39,17 +41,6 @@ pub struct Capture {
     pub active_ms: u64,
     /// At least one read failed verification. Do not enable sharing.
     pub needs_recheck: bool,
-}
-
-/// Result of replaying one checkpoint candidate into a fresh picker.
-#[derive(Clone, Copy, Debug, Eq, PartialEq)]
-pub enum Recheck {
-    /// Pump and inspect this same candidate again before advancing.
-    Pending,
-    /// The replacement picker independently verified the entire piece.
-    Verified,
-    /// Discard the claim. The piece still needs downloading.
-    Missing,
 }
 
 /// Trusted original-session observations and bounded restart verification.
@@ -94,18 +85,18 @@ pub trait CheckpointDriver: DriverSession {
         selection: &Selection,
     ) -> Result<u32, StoreFailure>;
 
-    /// Rehash one selected piece through the new binding's fixed handles.
-    /// Submit in increasing order, before the first transfer. A repeated
-    /// pending index only observes work already admitted. Retire on loss.
-    /// If the original pins cannot be verified before submission, return
-    /// the audit failure and retry the same candidate on the same binding.
-    fn restart_piece(
+    /// Rehash selected pieces on the paused replacement's pins in order.
+    /// Observe pending work without submitting it twice. On an audit failure
+    /// retry from the first undecided candidate on the same binding. Return
+    /// [RecheckStop::Refused] with any settled prefix. An error without a
+    /// page means no progress. Retire the scan on transfer or session loss.
+    fn recheck(
         &self,
         history: History,
         binding: Binding,
         selection: &Selection,
-        index: u32,
-    ) -> Result<Recheck, StoreFailure>;
+        scan: &RecheckScan,
+    ) -> Result<RecheckPage, StoreFailure>;
 }
 
 /// Maximum picker size in this format. Stored candidates occupy at most 128 KiB.

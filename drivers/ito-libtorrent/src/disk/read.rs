@@ -45,6 +45,29 @@ impl<W: ManagedWrite> ManagedDisk<W> {
         transfer.copy_from(&mut self.writer, self.boundary_index, bytes)
     }
 
+    /// A short physical slice rules out this candidate after a pin audit.
+    /// A hole inside EOF or a pin with unknown length still needs a read.
+    pub(crate) fn candidate_ends_early(&self, index: u32) -> Result<bool> {
+        let Mapping::Installed(routes) = &self.mapping else {
+            return Err(StoreFailure::Unauthorized);
+        };
+        for slice in routes.piece(index)?.slices() {
+            let length = match slice.destination {
+                Destination::Payload(file_id) => self.writer.payload_length(file_id)?,
+                Destination::Boundary => self.writer.boundary_length(self.boundary_index)?,
+                Destination::Padding => continue,
+            };
+            let end = slice
+                .offset
+                .checked_add(slice.absolute.end - slice.absolute.start)
+                .ok_or(StoreFailure::OutOfRange)?;
+            if length.is_some_and(|eof| eof < end) {
+                return Ok(true);
+            }
+        }
+        Ok(false)
+    }
+
     /// Only the restart verifier may inspect bytes without block coverage.
     /// A successful copy is still not readable. The picker must ingest and
     /// hash this whole piece through the normal disk worker first.

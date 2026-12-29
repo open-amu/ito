@@ -5,7 +5,9 @@ use super::*;
 use ito_contracts::Client;
 use ito_domain::{ManifestId, Selection};
 use ito_ports::{
-    checkpoint::{Capture, CheckpointDriver, DriverFormat, Recheck, SessionRegistration},
+    checkpoint::{
+        Capture, CheckpointDriver, DriverFormat, RecheckPage, RecheckScan, SessionRegistration,
+    },
     files::DrainLease,
     recovery::ProfileInventory,
     shutdown::{ShutdownProof, StoppedWriter},
@@ -235,13 +237,13 @@ impl CheckpointDriver for Successor {
         panic!("no restart")
     }
 
-    fn restart_piece(
+    fn recheck(
         &self,
         _: History,
         _: Binding,
         _: &Selection,
-        _: u32,
-    ) -> Result<Recheck, StoreFailure> {
+        _: &RecheckScan,
+    ) -> Result<RecheckPage, StoreFailure> {
         panic!("no restart")
     }
 }
