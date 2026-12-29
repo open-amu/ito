@@ -21,7 +21,7 @@ fn a_root_outage_mid_recheck_after_reopen_preserves_both_verified_pieces() {
         .expect("both");
     eventually(|| {
         app.task_view(task)
-            .map(|view| view.record.completion)
+            .map(|view| view.record.completion())
             .expect("ready")
             .is_some()
     });
@@ -107,7 +107,7 @@ fn a_root_outage_mid_recheck_after_reopen_preserves_both_verified_pieces() {
     });
     assert_eq!(app.task(task), Ok(pending.clone()));
     assert_eq!(
-        app.task_view(task).map(|view| view.record.completion),
+        app.task_view(task).map(|view| view.record.completion()),
         Ok(Some(Completion::AllVerified))
     );
     assert!(!root.exists());
@@ -130,7 +130,7 @@ fn a_root_outage_mid_recheck_after_reopen_preserves_both_verified_pieces() {
         Some(crate::status::Files)
     );
     assert_eq!(
-        app.task_view(task).map(|view| view.record.completion),
+        app.task_view(task).map(|view| view.record.completion()),
         Ok(Some(Completion::AllVerified))
     );
     assert_eq!(

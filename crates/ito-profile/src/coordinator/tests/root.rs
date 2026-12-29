@@ -27,7 +27,7 @@ fn a_returned_payload_clears_the_file_blocker_before_the_next_periodic_checkpoin
     let task = row.task;
     eventually(|| {
         app.task_view(task)
-            .map(|view| view.record.completion)
+            .map(|view| view.record.completion())
             .expect("first sample")
             .is_some()
     });
@@ -53,7 +53,7 @@ fn a_returned_payload_clears_the_file_blocker_before_the_next_periodic_checkpoin
             && app.task_view(task).map(crate::status::obstacle) == Ok(Some(crate::status::Files))
     });
     assert_eq!(
-        app.task_view(task).map(|view| view.record.completion),
+        app.task_view(task).map(|view| view.record.completion()),
         Ok(before.completion())
     );
     // Only the payload returns. The initial checkpoint still owns the
@@ -71,7 +71,7 @@ fn a_returned_payload_clears_the_file_blocker_before_the_next_periodic_checkpoin
             == Ok(Some(crate::status::NetworkConfirmation))
     });
     assert_eq!(
-        app.task_view(task).map(|view| view.record.completion),
+        app.task_view(task).map(|view| view.record.completion()),
         Ok(before.completion())
     );
     let after = app.task(task).expect("verified");
@@ -115,7 +115,7 @@ fn pause_without_original_root(replace: bool) {
     let task_id = row.task;
     eventually(|| {
         app.task_view(task_id)
-            .map(|view| view.record.completion)
+            .map(|view| view.record.completion())
             .expect("sample")
             .is_some_and(|sample| !sample.wanted_complete())
     });
@@ -182,7 +182,7 @@ fn close_without_original_root(replace: bool) {
     let row = add(&app, 2);
     eventually(|| {
         app.task_view(row.task)
-            .map(|view| view.record.completion)
+            .map(|view| view.record.completion())
             .expect("sample")
             .is_some()
     });
@@ -224,7 +224,7 @@ fn park_missing_group(payload_only: bool) {
     let task_id = first.task;
     eventually(|| {
         app.task_view(task_id)
-            .map(|view| view.record.completion)
+            .map(|view| view.record.completion())
             .expect("sample")
             .is_some()
     });
@@ -232,7 +232,7 @@ fn park_missing_group(payload_only: bool) {
         let row = add(&app, 2);
         eventually(|| {
             app.task_view(row.task)
-                .map(|view| view.record.completion)
+                .map(|view| view.record.completion())
                 .expect("incomplete")
                 .is_some()
         });
@@ -266,7 +266,7 @@ fn park_missing_group(payload_only: bool) {
     let ninth = add(&app, 2);
     eventually(|| {
         app.task_view(ninth.task)
-            .map(|view| view.record.completion)
+            .map(|view| view.record.completion())
             .expect("ninth sample")
             .is_some()
     });
@@ -288,7 +288,7 @@ fn park_missing_group(payload_only: bool) {
             && live.checkpoint_serial().is_some()
             && app
                 .task_view(task_id)
-                .map(|view| view.record.completion)
+                .map(|view| view.record.completion())
                 .expect("sample")
                 .is_some()
     });

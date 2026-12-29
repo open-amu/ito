@@ -27,7 +27,7 @@ impl CommitPlan {
             checkpoint.binding(),
             checkpoint.selection().key(),
             checkpoint.serial(),
-            checkpoint.completion()?,
+            checkpoint.progress()?,
         )?;
         Ok(Self::update(
             task,

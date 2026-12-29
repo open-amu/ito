@@ -49,7 +49,7 @@ fn closing_during_dispatch_keeps_completion_with_or_without_a_new_pause() {
             before.execution().generation.get() + 1
         );
         let view = app.task_view(task).expect("parked");
-        assert_eq!(view.record.completion, Some(AllVerified));
+        assert_eq!(view.record.completion(), Some(AllVerified));
         assert_eq!(view.status.activity, crate::Activity::Idle);
         assert_eq!(host.close(TIMEOUT), Ok(ShutdownState::Clean));
     }

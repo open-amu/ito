@@ -50,7 +50,7 @@ fn ready(client: &ProfileClient, tasks: &[TaskId]) {
         let view = client.task_view(task_id).expect("task");
         view.record.creation == CreationStage::Bound
             && matches!(view.record.selection, Some(SelectionStatus::Confirmed(_)))
-            && view.record.completion.is_some()
+            && view.record.completion().is_some()
             && !view.record.paused
             && view.status.activity == Activity::Blocked(TaskBlocker::NetworkConfirmation)
     }) {

@@ -6,7 +6,7 @@ use crate::{
     checkpoint::{Checkpoint, CheckpointStore},
     store::{CommitPlan, History, StoreFailure},
 };
-use ito_domain::{Binding, CheckpointSerial, Completion, DomainError, SharingPolicy, Task};
+use ito_domain::{Binding, CheckpointSerial, DomainError, SelectionProgress, SharingPolicy, Task};
 
 /// Host configuration is not a send right. Each physical transition needs
 /// its own durable checkpoint and can be inspected after a lost response.
@@ -74,7 +74,7 @@ impl SharingAction {
         task: &Task,
         snapshot: &Checkpoint,
         policy: &SharingPolicy,
-    ) -> Result<(Self, Completion), DomainError> {
+    ) -> Result<(Self, SelectionProgress), DomainError> {
         let binding = snapshot.binding();
         let choice = snapshot.selection();
         let selection = choice.key();
@@ -82,12 +82,12 @@ impl SharingAction {
         if task.rechecking() {
             return Err(DomainError::NotReady);
         }
-        let completion = snapshot.completion()?;
+        let progress = snapshot.progress()?;
         let enabled = policy.enabled(
             task,
             binding,
             snapshot.stats(),
-            completion,
+            progress.completion(),
             snapshot.needs_recheck(),
         );
         Ok((
@@ -99,7 +99,7 @@ impl SharingAction {
                 enabled,
                 needs_recheck: snapshot.needs_recheck(),
             },
-            completion,
+            progress,
         ))
     }
 }

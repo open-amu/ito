@@ -4,17 +4,17 @@
 use super::super::{Desired, Phase, Task, Writers, selection::Head};
 use super::State;
 use crate::{
-    Completion, CreateAttempt, DomainError, Download, ExecutionId, Generation, ManifestId,
-    Revision, SelectionVersion,
+    CreateAttempt, DomainError, Download, ExecutionId, Generation, ManifestId, Revision,
+    SelectionProgress, SelectionVersion,
 };
 
 impl Task {
     /// Restore a result after rebuilding selection history and any local
     /// checkpoint. This adds no revision. Storage independently checks
     /// the original handoff or the exact seal and bitmap.
-    pub fn rebuild_completion(
+    pub fn rebuild_selection_progress(
         mut self,
-        completion: Completion,
+        progress: SelectionProgress,
         selection: Option<SelectionVersion>,
     ) -> Result<Self, DomainError> {
         let invalid = DomainError::InvalidSelection;
@@ -25,7 +25,7 @@ impl Task {
             (
                 State::Sealed {
                     serial,
-                    completion: None,
+                    progress: None,
                 },
                 Some(version),
             ) if version.get() <= latest.get()
@@ -36,16 +36,16 @@ impl Task {
             {
                 State::Sealed {
                     serial,
-                    completion: Some((completion, version)),
+                    progress: Some((progress, version)),
                 }
             }
             (State::Inherited(source, None), None) if inherited => {
-                State::Inherited(source, Some(completion))
+                State::Inherited(source, Some(progress))
             }
             (State::Retired(None), None)
                 if inherited && (self.inherited_selection() || self.last_attempt().is_some()) =>
             {
-                State::Retired(Some(completion))
+                State::Retired(Some(progress))
             }
             _ => return Err(invalid),
         };

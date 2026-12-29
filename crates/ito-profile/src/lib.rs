@@ -28,7 +28,7 @@ pub use ito_domain::{
     Attempt, Binding, BindingId, Completion, ControlVersion, CreateAttempt, Desired, DomainError,
     Execution, ExecutionId, FileId, FileManifest, Generation, InstanceEpoch, InstanceId,
     LayoutEntry, NetworkCapabilities, NetworkCapability, NetworkConditions, NetworkLimits,
-    NetworkSettings, OutputId, RequestId, SelectionStatus, Session, TaskId,
+    NetworkSettings, OutputId, RequestId, SelectionProgress, SelectionStatus, Session, TaskId,
 };
 pub use ito_engine::PlanError;
 pub use ito_fs::create_private_directory;

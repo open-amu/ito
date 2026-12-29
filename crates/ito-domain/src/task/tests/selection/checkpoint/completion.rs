@@ -11,26 +11,29 @@ fn a_local_result_requires_a_seal_and_exactly_one_selection_version() -> Result<
     let version = choice().selection_version();
     let invalid = Err(DomainError::InvalidSelection);
     assert_eq!(
-        task.clone().rebuild_completion(AllVerified, Some(version)),
+        task.clone()
+            .rebuild_selection_progress(progress(AllVerified), Some(version)),
         invalid
     );
     let legacy = task.rebuild_checkpoint(serial(1))?;
-    assert_eq!(legacy.completion(), None);
-    assert_eq!(legacy.recorded_completion(), None);
+    assert_eq!(legacy.progress(), None);
+    assert_eq!(legacy.recorded_progress(), None);
     assert_eq!(
-        legacy.clone().rebuild_completion(AllVerified, None),
+        legacy
+            .clone()
+            .rebuild_selection_progress(progress(AllVerified), None),
         invalid
     );
     assert_eq!(
         legacy
             .clone()
-            .rebuild_completion(AllVerified, Some(version.next()?)),
+            .rebuild_selection_progress(progress(AllVerified), Some(version.next()?)),
         invalid
     );
-    let current = legacy.rebuild_completion(AllVerified, Some(version))?;
+    let current = legacy.rebuild_selection_progress(progress(AllVerified), Some(version))?;
     assert_eq!(current, saved());
     assert_eq!(
-        current.rebuild_completion(Incomplete, Some(version)),
+        current.rebuild_selection_progress(progress(Incomplete), Some(version)),
         invalid
     );
     Ok(())
@@ -47,16 +50,23 @@ fn a_handoff_never_invents_a_result_or_reuses_local_versions() -> Result<(), Dom
         (restart(&unknown)?, restart(&known)?),
         (retire(&unknown)?, retire(&known)?),
     ] {
-        assert_eq!(legacy.completion(), None);
-        assert_eq!(current.recorded_completion(), Some((AllVerified, None)));
-        assert_eq!(current.completion(), Some(AllVerified));
+        assert_eq!(legacy.progress(), None);
         assert_eq!(
-            legacy
-                .clone()
-                .rebuild_completion(AllVerified, Some(choice().selection_version())),
+            current.recorded_progress(),
+            Some((progress(AllVerified), None))
+        );
+        assert_eq!(current.progress(), Some(progress(AllVerified)));
+        assert_eq!(
+            legacy.clone().rebuild_selection_progress(
+                progress(AllVerified),
+                Some(choice().selection_version())
+            ),
             Err(DomainError::InvalidSelection)
         );
-        assert_eq!(legacy.rebuild_completion(AllVerified, None)?, current);
+        assert_eq!(
+            legacy.rebuild_selection_progress(progress(AllVerified), None)?,
+            current
+        );
     }
     Ok(())
 }
@@ -75,20 +85,20 @@ fn an_interrupted_recheck_preserves_only_an_uncontradicted_seal() -> Result<(), 
     next.session.epoch = InstanceEpoch::new(6).expect("new session");
     for prior in [&lost, &bound, &waiting, &active] {
         let retired = prior.retire(next, Preserve)?;
-        assert_eq!(retired.completion(), Some(AllVerified));
+        assert_eq!(retired.progress(), Some(progress(AllVerified)));
         assert_eq!(retired.control_version(), prior.control_version());
         assert_eq!(retired.revision().get(), prior.revision().get() + 1);
         assert_eq!(retired.checkpoint_serial(), None);
         assert_eq!(retired.confirmed_selection(), None);
         assert!(retired.rechecking() && retired.writers().is_empty());
-        assert_eq!(prior.retire(next, Discard)?.recorded_completion(), None);
+        assert_eq!(prior.retire(next, Discard)?.recorded_progress(), None);
     }
-    let sealed = active.checkpoint(writer, choice().key(), serial(1), Incomplete)?;
-    assert_eq!(sealed.completion(), Some(Incomplete));
+    let sealed = active.checkpoint(writer, choice().key(), serial(1), progress(Incomplete))?;
+    assert_eq!(sealed.progress(), Some(progress(Incomplete)));
     assert!(!sealed.rechecking());
     assert_eq!(
-        sealed.retire(next, Preserve)?.completion(),
-        Some(Incomplete)
+        sealed.retire(next, Preserve)?.progress(),
+        Some(progress(Incomplete))
     );
     Ok(())
 }
@@ -101,8 +111,8 @@ fn changing_intent_does_not_publish_or_forget_the_result() -> Result<(), DomainE
     let paused = running.pause(id, running.control_version())?;
     let removed = paused.remove(id, paused.control_version())?.0;
     for stage in [running, paused, removed] {
-        assert_eq!(stage.completion(), Some(AllVerified));
-        assert_eq!(stage.recorded_completion(), task.recorded_completion());
+        assert_eq!(stage.progress(), Some(progress(AllVerified)));
+        assert_eq!(stage.recorded_progress(), task.recorded_progress());
     }
     Ok(())
 }

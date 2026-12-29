@@ -6,6 +6,7 @@ mod completion;
 mod handoff;
 mod interrupted;
 mod motion;
+mod progress;
 mod retention;
 mod retirement;
 

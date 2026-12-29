@@ -114,7 +114,7 @@ fn ready(client: &ProfileClient, accepted: Receipt) {
         assert_eq!(task.control_version, accepted.control_version);
         (task.creation == CreationStage::Bound
             && matches!(task.selection, Some(SelectionStatus::Confirmed(_)))
-            && task.completion.is_some()
+            && task.completion().is_some()
             && !task.paused
             && view.status.activity == Activity::Blocked(TaskBlocker::NetworkConfirmation))
         .then_some(())
@@ -232,7 +232,7 @@ fn reopen(playback: Playback) {
                 .task_view(accepted.task)
                 .expect("observation")
                 .record
-                .completion
+                .completion()
                 .filter(|value| value.all_verified())
         });
     }

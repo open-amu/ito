@@ -2,6 +2,7 @@
 //! priority observation or verified byte is valid in a fresh session.
 
 mod completion;
+mod coverage;
 mod exit;
 mod running;
 
@@ -11,6 +12,15 @@ use crate::{
     DomainError, ExecutionId, Generation, InstanceEpoch, NonExecution, NonExecutionProof,
     RetirementCompletion, SelectionHistory, Task, TaskId,
 };
+
+fn progress(completion: Completion) -> crate::SelectionProgress {
+    let (bytes, wanted) = match completion {
+        Completion::AllVerified => (1, 1),
+        Completion::WantedOnly => (4, 4),
+        Completion::Incomplete => (0, 4),
+    };
+    crate::SelectionProgress::new(completion, bytes, wanted).expect("consistent seal")
+}
 
 fn serial(value: u64) -> CheckpointSerial {
     CheckpointSerial::new(value).expect("serial")
@@ -38,7 +48,12 @@ fn paused() -> Task {
         .pause(task_id, active.control_version())
         .expect("pause");
     assert_eq!(
-        paused.checkpoint(writer, choice().key(), serial(1), Completion::AllVerified),
+        paused.checkpoint(
+            writer,
+            choice().key(),
+            serial(1),
+            progress(Completion::AllVerified)
+        ),
         Err(DomainError::NotReady)
     );
     paused.observed_pause(writer, true).expect("quiescent")
@@ -59,7 +74,7 @@ fn saved() -> Task {
             binding(&paused),
             choice().key(),
             serial(1),
-            Completion::AllVerified,
+            progress(Completion::AllVerified),
         )
         .expect("seal")
 }
@@ -82,12 +97,17 @@ fn a_serial_is_contiguous_and_a_handoff_requires_exactly_the_next_generation_and
     let key = choice().key();
     for value in [1, 3] {
         assert_eq!(
-            task.checkpoint(writer, key, serial(value), Completion::AllVerified),
+            task.checkpoint(
+                writer,
+                key,
+                serial(value),
+                progress(Completion::AllVerified)
+            ),
             Err(DomainError::StaleSample)
         );
     }
     let second = task
-        .checkpoint(writer, key, serial(2), Completion::AllVerified)
+        .checkpoint(writer, key, serial(2), progress(Completion::AllVerified))
         .expect("next");
     assert_eq!(second.revision().get(), task.revision().get() + 1);
     assert_eq!(second.control_version(), task.control_version());
@@ -134,7 +154,7 @@ fn the_new_writer_must_pause_confirm_and_rehash_before_any_resume_or_reselection
     );
     let confirmed = confirmed(&paused, writer);
     for stage in [&task, &bound, &paused, &confirmed] {
-        assert_eq!(stage.completion(), Some(Completion::AllVerified));
+        assert_eq!(stage.progress(), Some(progress(Completion::AllVerified)));
         assert_eq!(
             stage.resume(task_id, control_version),
             Err(DomainError::NotReady)
@@ -152,7 +172,12 @@ fn the_new_writer_must_pause_confirm_and_rehash_before_any_resume_or_reselection
         );
     }
     let verified = confirmed
-        .checkpoint(writer, choice().key(), serial(1), Completion::AllVerified)
+        .checkpoint(
+            writer,
+            choice().key(),
+            serial(1),
+            progress(Completion::AllVerified),
+        )
         .expect("new checkpoint");
     assert!(!verified.rechecking());
     assert_eq!(
@@ -167,7 +192,7 @@ fn the_new_writer_must_pause_confirm_and_rehash_before_any_resume_or_reselection
         .expect("rejection")
         .expect("changed");
     assert!(!refused.rechecking());
-    assert_eq!(refused.recorded_completion(), None);
+    assert_eq!(refused.recorded_progress(), None);
     assert!(refused.resume(task_id, control_version).is_ok());
 }
 

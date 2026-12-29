@@ -5,7 +5,7 @@ mod damage;
 
 use super::{CURRENT, existing_mode, fixtures};
 use crate::{Result, SqliteStore};
-use ito_domain::{Creation, Desired, TaskId};
+use ito_domain::{Creation, Desired, SelectionProgress, TaskId};
 use ito_ports::{
     acceptance::{AcceptanceStore, PrincipalId},
     checkpoint::CheckpointStore,
@@ -39,11 +39,11 @@ fn reopening_v14_preserves_the_seal_handoffs_and_pruned_pause() -> Result<()> {
             .expect("events")
             .changes;
         assert_eq!(changes.len(), 6);
-        assert!(changes.iter().all(|event| event.completion.is_none()));
+        assert!(changes.iter().all(|event| event.progress.is_none()));
         for row in snapshot.rows {
             let task = store.task(scope, row.task).expect("owner").expect("task");
-            assert_eq!(task.recorded_completion(), None);
-            assert_eq!(row.completion, None);
+            assert_eq!(task.recorded_progress(), None);
+            assert_eq!(row.progress, None);
             assert_eq!(row, Projection::from_task(&task, row.sequence));
         }
         let read = |suffix: u64| {
@@ -109,7 +109,19 @@ fn reopening_v14_preserves_the_seal_handoffs_and_pruned_pause() -> Result<()> {
 
 #[test]
 fn a_sharing_change_seals_the_first_record_and_survives_event_pruning() -> Result<()> {
-    use ito_domain::{CheckpointSerial, Completion, SharingPolicy};
+    use ito_domain::Completion;
+    for (second, completion, bytes) in [
+        (false, Completion::Incomplete, 16_384),
+        (true, Completion::AllVerified, 32_768),
+    ] {
+        let expected = SelectionProgress::new(completion, bytes, 32_768).expect("two pieces");
+        check_first_seal(second, expected)?;
+    }
+    Ok(())
+}
+
+fn check_first_seal(second: bool, expected: SelectionProgress) -> Result<()> {
+    use ito_domain::{CheckpointSerial, SharingPolicy};
     use ito_ports::{
         checkpoint::{Capture, Checkpoint},
         sharing::SharingStore,
@@ -133,7 +145,7 @@ fn a_sharing_change_seals_the_first_record_and_survives_event_pruning() -> Resul
         previous.selection().clone(),
         Capture {
             format: previous.format().clone(),
-            verified: vec![true, true],
+            verified: vec![true, second],
             downloaded_bytes: 0,
             uploaded_bytes: 0,
             active_ms: 0,
@@ -141,7 +153,7 @@ fn a_sharing_change_seals_the_first_record_and_survives_event_pruning() -> Resul
         },
         previous.baseline().clone(),
     )
-    .expect("complete");
+    .expect("capture");
     let plan = CommitPlan::configure_sharing(&before, snapshot.clone(), SharingPolicy::Disabled)
         .expect("policy");
     assert_eq!(store.save_sharing(store.history, plan.clone()), Ok(()));
@@ -157,7 +169,7 @@ fn a_sharing_change_seals_the_first_record_and_survives_event_pruning() -> Resul
         let store = SqliteStore::open(&path, existing_mode(), FixedClock)?;
         let task = store.task(scope, task_id).expect("owner").expect("task");
         assert_eq!(&task, plan.next());
-        assert_eq!(task.completion(), Some(Completion::AllVerified));
+        assert_eq!(task.progress(), Some(expected));
         assert_eq!(
             store.checkpoint(store.history, &task),
             Ok(Some(snapshot.clone()))
@@ -166,7 +178,7 @@ fn a_sharing_change_seals_the_first_record_and_survives_event_pruning() -> Resul
         let rows = store.snapshot(scope, filter).expect("snapshot");
         assert_eq!(rows.high_water, 41);
         assert_eq!(rows.rows.len(), 1);
-        assert_eq!(rows.rows[0].completion, task.completion());
+        assert_eq!(rows.rows[0].progress, Some(expected));
         let replay = store.scan(scope, filter, 40, NonZeroU16::MAX);
         if pruned {
             assert!(matches!(replay, Err(StoreFailure::CursorExpired)));

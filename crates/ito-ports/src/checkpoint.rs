@@ -19,7 +19,9 @@ use crate::{
     store::{History, StoreFailure},
 };
 use alloc::{sync::Arc, vec::Vec};
-use ito_domain::{Binding, CheckpointSerial, Completion, DomainError, Selection, SharingStats};
+use ito_domain::{
+    Binding, CheckpointSerial, Completion, DomainError, Selection, SelectionProgress, SharingStats,
+};
 
 /// One coherent readback of the driver's picker, excluding suspect pieces.
 #[derive(Clone, Debug, Eq, PartialEq)]
@@ -182,12 +184,16 @@ impl Checkpoint {
     /// Derive the result from this seal's exact selection and filtered
     /// bitmap. The commit separately checks the binding and priority grant.
     pub fn completion(&self) -> Result<Completion, DomainError> {
+        Ok(self.progress()?.completion())
+    }
+    /// Measure distinct selected pieces using this exact checkpoint.
+    pub fn progress(&self) -> Result<SelectionProgress, DomainError> {
         let choice = self.selection();
         let manifest = choice.manifest();
         let selection_version = choice.selection_version();
         choice
             .confirm(manifest, selection_version, &choice.priorities(manifest)?)?
-            .completion(choice.manifest_id(), selection_version, self.verified())
+            .progress(choice.manifest_id(), selection_version, self.verified())
     }
     /// Previous suspect bytes forbid automatic sharing.
     pub fn needs_recheck(&self) -> bool {

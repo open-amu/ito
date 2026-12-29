@@ -20,11 +20,11 @@ pub(in crate::checkpoint) fn exact(
 }
 
 pub(in crate::checkpoint) fn check_completion(task: &Task, snapshot: &Checkpoint) -> Result<()> {
-    let Some((completion, selection)) = task.recorded_completion() else {
+    let Some((progress, selection)) = task.recorded_progress() else {
         return Ok(());
     };
     if selection.is_some_and(|version| version != snapshot.selection().selection_version())
-        || snapshot.completion().map_err(|_| StoreError::Corrupt)? != completion
+        || snapshot.progress().map_err(|_| StoreError::Corrupt)? != progress
     {
         return Err(StoreError::Corrupt);
     }

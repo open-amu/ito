@@ -79,7 +79,7 @@ fn a_live_choice_after_a_missing_file_rechecks_the_remaining_pieces_before_seali
     });
     let refused = app.task_view(task).expect("refused").record;
     assert_eq!(refused.selection, None);
-    assert_eq!(refused.completion, None);
+    assert_eq!(refused.completion(), None);
     let execution = active_execution(&path, task);
     let next = app
         .select(
@@ -91,7 +91,7 @@ fn a_live_choice_after_a_missing_file_rechecks_the_remaining_pieces_before_seali
         .expect("survivors");
     eventually(|| {
         let view = app.task_view(task).expect("snapshot");
-        view.record.completion == Some(Completion::WantedOnly)
+        view.record.completion() == Some(Completion::WantedOnly)
     });
     let sealed = app.task_view(task).expect("sealed").record;
     assert_eq!(active_execution(&path, task), execution);

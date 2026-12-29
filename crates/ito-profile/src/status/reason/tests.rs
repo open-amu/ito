@@ -209,7 +209,7 @@ fn the_current_writer_must_confirm_pause_and_verify_before_sharing() {
             writer,
             running.confirmed_selection().expect("confirmed"),
             CheckpointSerial::new(1).expect("serial"),
-            Completion::AllVerified,
+            ito_domain::SelectionProgress::new(Completion::AllVerified, 1, 1).expect("complete"),
         )
         .expect("seal");
     assert_eq!(activity(&done, facts), Activity::Idle);

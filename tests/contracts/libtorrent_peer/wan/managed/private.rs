@@ -53,7 +53,7 @@ pub(in crate::wan) fn on_failure(first: u16, filtered: bool) {
         let view = app.task_view(task.task).expect("transfer");
         if view
             .record
-            .completion
+            .completion()
             .is_some_and(|sample| sample.all_verified())
             && view.status.activity == Activity::Idle
             && !matches!(

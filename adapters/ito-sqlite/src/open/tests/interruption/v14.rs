@@ -22,8 +22,8 @@ fn a_killed_completion_upgrade_keeps_v14_reusable_and_the_copy_restorable() -> R
         assert_eq!(schema::read_version(&db, isolated)?, 14);
         schema::check_objects(&db, 14)?;
         assert!(!db
-            .prepare("SELECT 1 FROM pragma_table_info('tasks') WHERE name IN ('completion','completion_version')
-                       UNION ALL SELECT 1 FROM pragma_table_info('events') WHERE name='completion'")?
+            .prepare("SELECT 1 FROM pragma_table_info('tasks') WHERE name IN ('completion','completion_version','verified_bytes','wanted_bytes')
+                       UNION ALL SELECT 1 FROM pragma_table_info('events') WHERE name IN ('completion','verified_bytes','wanted_bytes')")?
             .exists([])?);
         assert!(
             db.prepare(
@@ -42,7 +42,9 @@ fn a_killed_completion_upgrade_keeps_v14_reusable_and_the_copy_restorable() -> R
         assert!(
             !db.prepare(
                 "SELECT 1 FROM tasks WHERE completion IS NOT NULL OR completion_version IS NOT NULL
-                               UNION ALL SELECT 1 FROM events WHERE completion IS NOT NULL"
+                     OR verified_bytes IS NOT NULL OR wanted_bytes IS NOT NULL
+                 UNION ALL SELECT 1 FROM events WHERE completion IS NOT NULL
+                     OR verified_bytes IS NOT NULL OR wanted_bytes IS NOT NULL"
             )?
             .exists([])?
         );

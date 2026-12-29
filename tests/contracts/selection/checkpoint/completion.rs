@@ -1,14 +1,14 @@
-//! Replay must report the completion of each seal, even after a later seal
+//! Replay must report the progress of each seal, even after a later seal
 //! replaced it. A snapshot must retain the answer after replay expires.
 
 use super::*;
-use ito_domain::Completion;
+use ito_domain::{Completion, SelectionProgress};
 use ito_ports::watch::{Filter, Retention};
 use ito_runtime::{PickerSample, ServiceError, VerifiedBytes, Watch};
 use std::num::NonZeroU16;
 
 #[test]
-fn a_disconnected_client_recovers_completion_by_cursor_or_by_snapshot_after_expiry() {
+fn a_disconnected_client_recovers_progress_by_cursor_or_by_snapshot_after_expiry() {
     let trial = installed();
     pause(&trial);
     let host = &trial.host;
@@ -29,39 +29,46 @@ fn a_disconnected_client_recovers_completion_by_cursor_or_by_snapshot_after_expi
     };
     let mut local = view();
     let old = local.cursor();
-    assert_eq!(local.rows()[0].completion, None);
+    assert_eq!(local.rows()[0].progress, None);
     let mut pending = watch
         .subscribe(scope, old, NonZeroU16::MAX)
         .expect("first connection");
 
-    // File 7 covers pieces 1 and 2. The last seal adds piece 0 only.
+    // File 7 covers pieces 1 and 2. Two incomplete seals differ only
+    // in verified bytes. The last seal adds an unselected piece.
+    let progress = |verdict, bytes| SelectionProgress::new(verdict, bytes, 5).expect("coverage");
     let changes = [
-        ([false, true, false], Completion::Incomplete),
-        ([false, true, true], Completion::WantedOnly),
-        ([true, true, true], Completion::AllVerified),
+        ([false, false, false], progress(Completion::Incomplete, 0)),
+        ([false, true, false], progress(Completion::Incomplete, 4)),
+        ([false, true, true], progress(Completion::WantedOnly, 5)),
+        ([true, true, true], progress(Completion::AllVerified, 5)),
     ];
     let driver = Observer::new(&trial);
     let worker = host.checkpoints(&driver);
-    for (verified, expected) in changes {
+    let snapshots = changes.map(|(verified, expected)| {
         driver.sharing.verified.set(Some(verified));
-        worker.capture(trial.binding).expect("seal");
-        assert_eq!(trial.snapshot().completion(), Some(expected));
-    }
+        let saved = worker.capture(trial.binding).expect("seal");
+        assert_eq!(saved.progress(), Ok(expected));
+        assert_eq!(trial.snapshot().progress(), Some(expected));
+        let snapshot = view();
+        assert_eq!(snapshot.rows()[0].progress, Some(expected));
+        snapshot
+    });
     let settled = trial.snapshot();
     worker.capture(trial.binding).expect("unchanged sample");
-    assert_eq!(driver.calls(), 4);
+    assert_eq!(driver.calls(), 5);
     assert_eq!(trial.snapshot(), settled);
     assert_eq!(settled.control_version(), initial.control_version());
-    assert_eq!(settled.revision().get(), initial.revision().get() + 3);
+    assert_eq!(settled.revision().get(), initial.revision().get() + 4);
     let mut expected = totals;
-    expected.events += 3;
+    expected.events += 4;
     assert_eq!(trial.db.totals(), expected);
 
     let unacknowledged = pending
         .next_batch(scope, Duration::ZERO)
         .expect("poll")
         .expect("seals");
-    assert_eq!(unacknowledged.changes().len(), 3);
+    assert_eq!(unacknowledged.changes().len(), 4);
     assert_eq!(pending.last_applied(), old);
     pending.close();
     let mut resumed = watch
@@ -74,13 +81,14 @@ fn a_disconnected_client_recovers_completion_by_cursor_or_by_snapshot_after_expi
             .expect("one historical seal");
         assert_eq!(batch.changes().len(), 1);
         let change = &batch.changes()[0];
-        assert_eq!(change.completion, Some(expected));
+        assert_eq!(change.progress, Some(expected));
         assert_eq!(change.sequence.get(), old.scanned() + index as u64 + 1);
         assert_eq!(
             change.revision.get(),
             initial.revision().get() + index as u64 + 1
         );
         local.apply(batch).expect("apply");
+        assert_eq!(local, snapshots[index]);
         resumed.acknowledge(scope, local.cursor()).expect("save");
     }
     assert!(
@@ -105,7 +113,10 @@ fn a_disconnected_client_recovers_completion_by_cursor_or_by_snapshot_after_expi
         Some(ServiceError::Storage(StoreFailure::CursorExpired))
     );
     let fresh = view();
-    assert_eq!(fresh.rows()[0].completion, Some(Completion::AllVerified));
+    assert_eq!(
+        fresh.rows()[0].progress,
+        Some(progress(Completion::AllVerified, 5))
+    );
     assert_eq!(fresh, local);
 }
 

@@ -31,7 +31,7 @@ fn recheck_shortened(remove: bool) {
     let task = row.task;
     let payload = FileId::new(2).expect("payload");
     eventually(|| {
-        app.task_view(task).map(|view| view.record.completion) == Ok(Some(Completion::Incomplete))
+        app.task_view(task).map(|view| view.record.completion()) == Ok(Some(Completion::Incomplete))
     });
     let store = &*app.shared.store;
     let claim = store.manifest(store.history(), task).expect("claim");
@@ -94,7 +94,7 @@ fn recheck_shortened(remove: bool) {
             .resume(request(), task, choice.control_version)
             .expect("resume");
         eventually(|| {
-            app.task_view(task).map(|view| view.record.completion)
+            app.task_view(task).map(|view| view.record.completion())
                 == Ok(Some(Completion::Incomplete))
         });
         app.remove(request(), task, resumed.control_version)

@@ -121,7 +121,7 @@ fn managed(work: Workload) {
         .task_view(task_id)
         .expect("completion")
         .record
-        .completion
+        .completion()
         .is_some_and(|c| c.all_verified())
     {
         assert!(Instant::now() < deadline, "incomplete transfer");

@@ -118,11 +118,11 @@ fn verify_read(db: &Database, app: &ProfileClient, barrier: &Barrier, expected: 
         assert_eq!(bytes, *b"aaa");
     }
     assert_eq!(
-        app.task_view(task).expect("new seal").record.completion,
+        app.task_view(task).expect("new seal").record.completion(),
         Some(expected)
     );
     let view = app.snapshot(Filter::Task(task)).expect("new snapshot");
-    assert_eq!(view.rows()[0].completion, Some(expected));
+    assert_eq!(view.rows()[0].completion(), Some(expected));
     reader.close().expect("release reader");
 }
 
@@ -165,7 +165,7 @@ fn a_kill_preserves_only_sealed_completion_and_a_changed_file_fails_recheck() {
                 app.task_view(barrier.task)
                     .expect("blocked")
                     .record
-                    .completion,
+                    .completion(),
                 None
             );
             assert_eq!(
@@ -187,7 +187,7 @@ fn a_kill_preserves_only_sealed_completion_and_a_changed_file_fails_recheck() {
             app.task_view(barrier.task)
                 .expect("second reopen")
                 .record
-                .completion,
+                .completion(),
             Some(expected)
         );
         assert_eq!(

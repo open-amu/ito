@@ -39,7 +39,7 @@ fn running(view: &TaskView) -> bool {
         && record.desired == Desired::Run
         && !record.paused
         && matches!(record.selection, Some(SelectionStatus::Confirmed(key)) if Some(key) == record.latest_selection)
-        && record.completion.is_some()
+        && record.completion().is_some()
         && matches!(
             view.status.activity,
             Activity::Transferring

@@ -175,7 +175,7 @@ fn reconnect(change: Change, candidate: Candidate) {
     poll("completion without playback or a remaining wait", || {
         assert!(started.elapsed() < WAIT, "no completion after withdrawal");
         let view = app.task_view(task).expect("observation");
-        view.record.completion.filter(|value| {
+        view.record.completion().filter(|value| {
             value.all_verified()
                 && view.status.activity == Activity::Idle
                 && !matches!(

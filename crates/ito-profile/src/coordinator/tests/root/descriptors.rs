@@ -81,7 +81,7 @@ fn a_pause_waiting_for_a_descriptor_reports_files_until_the_same_writer_pauses()
             let task = row.task;
             eventually(|| {
                 app.task_view(task)
-                    .map(|view| view.record.completion)
+                    .map(|view| view.record.completion())
                     .expect("sample")
                     .is_some()
             });
@@ -92,7 +92,7 @@ fn a_pause_waiting_for_a_descriptor_reports_files_until_the_same_writer_pauses()
             wait_for_file_blocker(&app, task);
             let blocker = app.task_view(task).map(crate::status::obstacle);
             let waiting = app.task(task).expect("waiting");
-            let completion = app.task_view(task).map(|view| view.record.completion);
+            let completion = app.task_view(task).map(|view| view.record.completion());
             drop(held);
             assert_eq!(blocker, Ok(Some(crate::status::Files)));
             assert!(!waiting.writers().all_paused());
@@ -139,7 +139,7 @@ fn a_granted_start_without_descriptors_recovers_its_selection_and_releases() {
             assert_eq!(before.checkpoint_serial(), None);
             eventually(|| {
                 app.task_view(task)
-                    .map(|view| view.record.completion)
+                    .map(|view| view.record.completion())
                     .expect("sample")
                     .is_some_and(|c| c.wanted_complete())
             });
@@ -208,7 +208,7 @@ fn eight_starts_near_the_descriptor_limit_keep_their_choices_and_release() {
             for (_, row, _) in &starts {
                 while !app
                     .task_view(row.task)
-                    .map(|view| view.record.completion)
+                    .map(|view| view.record.completion())
                     .expect("sample")
                     .is_some_and(|c| c.wanted_complete())
                 {
@@ -286,7 +286,7 @@ fn a_worker_refused_before_dispatch_allows_clean_close_and_reopen() {
                 .expect("client");
             eventually(|| {
                 app.task_view(task)
-                    .map(|view| view.record.completion)
+                    .map(|view| view.record.completion())
                     .expect("sample")
                     .is_some_and(|c| c.wanted_complete())
             });

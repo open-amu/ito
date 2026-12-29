@@ -11,7 +11,7 @@ fn an_automatic_recheck_without_reader_demand_stays_busy_until_resume() {
             writer,
             selection.key(),
             ito_domain::CheckpointSerial::new(1).expect("first"),
-            Completion::Incomplete,
+            ito_domain::SelectionProgress::new(Completion::Incomplete, 0, 1).expect("missing"),
         )
         .expect("verified");
     let running = sealed.observed_pause(writer, false).expect("resume");
@@ -31,7 +31,7 @@ fn only_the_first_turn_after_resume_and_pending_control_starts_the_open_deadline
             writer,
             selection.key(),
             ito_domain::CheckpointSerial::new(1).expect("first"),
-            Completion::AllVerified,
+            ito_domain::SelectionProgress::new(Completion::AllVerified, 1, 1).expect("complete"),
         )
         .expect("verified");
     let running = sealed.observed_pause(writer, false).expect("resume");
@@ -61,7 +61,7 @@ fn an_unusable_writer_cannot_keep_a_slot_for_a_pending_reader() {
             writer,
             selection.key(),
             ito_domain::CheckpointSerial::new(1).expect("first"),
-            Completion::AllVerified,
+            ito_domain::SelectionProgress::new(Completion::AllVerified, 1, 1).expect("complete"),
         )
         .expect("verified");
     for (task, failure) in [(&checking, Local::Metainfo), (&sealed, Local::Files)] {
@@ -90,7 +90,7 @@ fn an_old_session_cannot_cancel_a_new_intent_or_leave_a_request_for_its_successo
             writer,
             selection.key(),
             ito_domain::CheckpointSerial::new(1).expect("first"),
-            Completion::AllVerified,
+            ito_domain::SelectionProgress::new(Completion::AllVerified, 1, 1).expect("complete"),
         )
         .expect("verified");
     let resumed = sealed

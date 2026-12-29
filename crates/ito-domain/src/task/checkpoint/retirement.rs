@@ -64,7 +64,7 @@ impl Task {
                 if self.rechecking()
                     || matches!(self.selection(), Some(super::SelectionStatus::Confirmed(_))) =>
             {
-                self.completion()
+                self.progress()
             }
             RetirementCompletion::Preserve | RetirementCompletion::Discard => None,
         };

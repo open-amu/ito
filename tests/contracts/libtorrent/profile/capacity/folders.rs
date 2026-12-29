@@ -33,7 +33,7 @@ fn eight_unfinished_tasks_with_missing_folders_let_a_ninth_task_run() {
         let task_id = add(&app).task;
         eventually(|| {
             let view = app.task_view(task_id).expect("sample");
-            running(&view) && view.record.completion == Some(ito_profile::Completion::Incomplete)
+            running(&view) && view.record.completion() == Some(ito_profile::Completion::Incomplete)
         });
         let task = app.task_view(task_id).expect("active").record;
         assert!(matches!(
@@ -94,7 +94,7 @@ fn eight_unfinished_tasks_with_missing_folders_let_a_ninth_task_run() {
                 Some(SelectionStatus::Pending(_))
             ));
             assert_eq!(current.latest_selection, task.latest_selection);
-            assert_eq!(current.completion, None);
+            assert_eq!(current.completion(), None);
             parked.push(current);
         } else {
             assert_eq!(current, *task);

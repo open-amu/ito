@@ -68,7 +68,7 @@ fn write_during_outage(close_early: bool) {
         .expect("both");
     eventually(|| {
         app.task_view(task)
-            .map(|view| view.record.completion)
+            .map(|view| view.record.completion())
             .expect("running")
             .is_some()
     });
@@ -124,7 +124,7 @@ fn write_during_outage(close_early: bool) {
                 && current.checkpoint_serial().is_some()
                 && app
                     .task_view(task)
-                    .map(|view| view.record.completion)
+                    .map(|view| view.record.completion())
                     .expect("sample")
                     .is_some()
         });
@@ -179,7 +179,7 @@ fn write_during_outage(close_early: bool) {
         .expect("retry on successor");
     eventually(|| {
         app.task_view(task)
-            .map(|view| view.record.completion)
+            .map(|view| view.record.completion())
             .expect("sample")
             .is_some_and(|sample| sample.wanted_complete())
     });

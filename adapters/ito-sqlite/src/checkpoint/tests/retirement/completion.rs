@@ -6,9 +6,10 @@ use ito_domain::Completion;
 
 fn rejects_old_result(f: &Fixture) -> Result<()> {
     let before = f.task()?;
-    assert_eq!(before.recorded_completion(), None);
+    assert_eq!(before.recorded_progress(), None);
     f.db.execute("DELETE FROM events", [])?;
-    let damage = "UPDATE tasks SET completion='wanted_only' WHERE task_id=1";
+    let damage =
+        "UPDATE tasks SET completion='wanted_only',verified_bytes=4,wanted_bytes=4 WHERE task_id=1";
     assert!(f.db.execute(damage, []).is_err());
     let tx = f.db.unchecked_transaction()?;
     tx.execute("DROP TRIGGER guard_completion", [])?;
@@ -98,6 +99,28 @@ fn a_refused_inherited_choice_cannot_recover_the_result_from_the_meter() -> Resu
     commit::selection_unpinned(&f.db, binding, key)?;
     assert_eq!(f.task()?.selection(), None);
     rejects_old_result(&f)
+}
+
+#[test]
+fn a_retired_unfinished_choice_keeps_only_the_bytes_explained_by_its_original_seal() -> Result<()> {
+    let f = Fixture::running()?;
+    f.replace()?;
+    let saved = f.seal_verified(1, vec![false, true, false])?;
+    let progress = saved.progress().expect("one of two pieces");
+    assert_eq!((progress.verified_bytes(), progress.wanted_bytes()), (4, 5));
+    let ready = retire(&f)?;
+    assert_eq!(ready.progress(), Some(progress));
+    f.bind(dispatch(&f, &ready)?)?;
+    f.confirm()?;
+    f.db.execute("DELETE FROM events", [])?;
+    assert_eq!(f.task()?.progress(), Some(progress));
+    assert_eq!(f.baseline()?.as_ref(), Some(saved.stats()));
+    let damage = "UPDATE tasks SET verified_bytes=3";
+    assert!(f.db.execute(damage, []).is_err());
+    f.db.execute("DROP TRIGGER guard_completion", [])?;
+    assert_eq!(f.db.execute(damage, [])?, 1);
+    assert!(matches!(f.baseline(), Err(StoreError::Corrupt)));
+    Ok(())
 }
 
 #[test]

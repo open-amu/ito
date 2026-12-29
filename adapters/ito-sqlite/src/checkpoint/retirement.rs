@@ -74,7 +74,7 @@ fn retire(
             closed(db, history, task, stopped.binding)?;
         }
         RetirementProof::Unsealed(writer) => {
-            if plan.next().recorded_completion().is_some() {
+            if plan.next().recorded_progress().is_some() {
                 return Err(StoreError::InvalidPlan);
             }
             check_writer(db, history, task, writer.history(), writer.binding())?;

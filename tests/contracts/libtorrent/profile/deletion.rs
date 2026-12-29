@@ -89,7 +89,7 @@ fn reopen(db: &ManagedDir, options: ProfileOptions, before: &Projection, origina
     assert_eq!(task.desired, Desired::Run);
     assert_eq!(task.selection, None);
     assert!(task.latest_selection.is_some());
-    assert_eq!(task.completion, None);
+    assert_eq!(task.completion(), None);
     let (successor, serial) = checkpoint(db, task_id);
     assert_ne!(successor, original);
     assert_eq!(serial, None);
@@ -199,7 +199,7 @@ fn deletion_before_pause_keeps_the_writer_available_for_removal() {
     });
     let paused = app.task_view(task_id).expect("retained").record;
     assert_eq!(checkpoint(&db, task_id), original);
-    assert_eq!(paused.completion, task.completion);
+    assert_eq!(paused.completion(), task.completion());
     assert_eq!(paused.desired, Desired::Paused);
     assert!(!paused.released);
     remove(&mut profile, &paused);

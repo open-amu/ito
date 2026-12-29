@@ -21,7 +21,7 @@ fn release_without_original_root(replace: bool) {
     let task = row.task;
     eventually(|| {
         app.task_view(task)
-            .map(|view| view.record.completion)
+            .map(|view| view.record.completion())
             .expect("sample")
             .is_some()
     });

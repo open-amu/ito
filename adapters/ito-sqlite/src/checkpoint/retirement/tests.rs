@@ -116,7 +116,7 @@ fn an_unsealed_writer_must_drop_completion_before_transferring_the_claim() -> Re
     let dropped = plan(RetirementCompletion::Discard);
     apply(&dropped)?;
     assert_eq!(read()?, *dropped.next());
-    assert_eq!(read()?.recorded_completion(), None);
+    assert_eq!(read()?.recorded_progress(), None);
     assert!(
         db.prepare(
             "SELECT 1 FROM claims WHERE execution_id=?1

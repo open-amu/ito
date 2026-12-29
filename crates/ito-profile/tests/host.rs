@@ -163,7 +163,7 @@ fn a_host_can_observe_the_same_record_in_a_task_view_and_a_snapshot_before_selec
     assert_eq!(record.creation, CreationStage::Ready);
     assert_eq!(record.control_version, row.control_version);
     assert_eq!(record.sequence, row.sequence);
-    assert_eq!(record.completion, None);
+    assert_eq!(record.completion(), None);
     let snapshot = app.snapshot(Filter::Task(row.task)).expect("snapshot");
     assert_eq!(snapshot.rows(), &[record]);
     assert_eq!(status.activity, Activity::Blocked(TaskBlocker::Selection));

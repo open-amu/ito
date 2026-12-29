@@ -50,7 +50,7 @@ fn complete(app: &ProfileClient) -> TaskId {
     driver(app, id)
         .submit_piece(&task, 0, vec![b'A'; PIECE])
         .expect("offline piece");
-    eventually(|| app.task_view(id).map(|view| view.record.completion) == Ok(Some(AllVerified)));
+    eventually(|| app.task_view(id).map(|view| view.record.completion()) == Ok(Some(AllVerified)));
     id
 }
 
@@ -90,7 +90,9 @@ fn parked(app: &ProfileClient, finished: &[(TaskId, Completion)], active: TaskId
 fn nine_completed_tasks_leave_the_first_slot_to_the_unfinished_download() {
     let (_sessions, temp, mut host, app) = profile();
     let first = add(&app, 1).task;
-    eventually(|| app.task_view(first).map(|view| view.record.completion) == Ok(Some(WantedOnly)));
+    eventually(|| {
+        app.task_view(first).map(|view| view.record.completion()) == Ok(Some(WantedOnly))
+    });
     let mut finished = vec![(first, WantedOnly)];
     for _ in 1..9 {
         finished.push((complete(&app), AllVerified));
@@ -114,7 +116,7 @@ fn nine_completed_tasks_leave_the_first_slot_to_the_unfinished_download() {
     let (mut host, app) = reopen(&temp);
     eventually(|| running(&app, last));
     assert_eq!(
-        app.task_view(last).map(|view| view.record.completion),
+        app.task_view(last).map(|view| view.record.completion()),
         Ok(Some(Incomplete))
     );
     parked(&app, &finished, last);
@@ -126,7 +128,7 @@ fn nine_completed_tasks_leave_the_first_slot_to_the_unfinished_download() {
         .pause(request(), id, before.control_version())
         .expect("pause");
     assert_eq!(
-        app.task_view(id).map(|view| view.record.completion),
+        app.task_view(id).map(|view| view.record.completion()),
         Ok(Some(AllVerified))
     );
     let resumed = app
@@ -184,7 +186,7 @@ fn a_reader_rechecks_a_changed_file_before_it_can_receive_any_bytes() {
     assert_eq!(checked.execution(), pending.execution());
     assert_eq!(checked.completion(), Some(Incomplete));
     assert_eq!(
-        app.task_view(id).map(|view| view.record.completion),
+        app.task_view(id).map(|view| view.record.completion()),
         Ok(Some(Incomplete))
     );
     let writer = checked.writers().bindings().next().expect("bound");

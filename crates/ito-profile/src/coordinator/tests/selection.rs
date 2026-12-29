@@ -140,7 +140,7 @@ fn an_empty_replacement_root_before_the_selection_grant_preserves_the_original_c
         app.task(task).expect("live writer").confirmed_selection() == before.latest_selection()
             && app
                 .task_view(task)
-                .map(|view| view.record.completion)
+                .map(|view| view.record.completion())
                 .expect("sample")
                 .is_some()
     });

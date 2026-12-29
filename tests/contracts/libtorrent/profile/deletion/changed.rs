@@ -105,7 +105,7 @@ fn finish_changed(change: Change, finish: Finish) {
             });
             let paused = app.task_view(task_id).expect("paused").record;
             assert_eq!(checkpoint(&db, task_id), first);
-            assert_eq!(paused.completion, before.completion);
+            assert_eq!(paused.completion(), before.completion());
             remove(&mut profile, &paused);
         }
     }

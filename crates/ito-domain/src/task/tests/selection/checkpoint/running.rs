@@ -16,7 +16,7 @@ fn grant() -> Task {
     let writer = binding(&live);
     let key = choice().key();
     let saved = live
-        .checkpoint(writer, key, serial(1), Completion::AllVerified)
+        .checkpoint(writer, key, serial(1), progress(Completion::AllVerified))
         .expect("live capture");
     assert_eq!(saved.control_version(), live.control_version());
     assert_eq!(saved.revision().get(), live.revision().get() + 1);
@@ -73,11 +73,11 @@ fn a_live_handoff_keeps_run_but_never_resumes_before_recheck() {
         Some(ControlEffect::Pause)
     );
     assert_eq!(
-        running_again.checkpoint(writer, key, serial(1), Completion::AllVerified),
+        running_again.checkpoint(writer, key, serial(1), progress(Completion::AllVerified)),
         Err(DomainError::NotReady)
     );
     let verified = settled
-        .checkpoint(writer, key, serial(1), Completion::AllVerified)
+        .checkpoint(writer, key, serial(1), progress(Completion::AllVerified))
         .expect("rechecked");
     assert_eq!(verified.control_version(), task.control_version());
     assert_eq!(verified.writers().binding_paused(writer), Some(true));
@@ -104,11 +104,21 @@ fn pause_during_recheck_is_not_lost_and_removal_supersedes_the_barrier() {
         .0;
     assert_eq!(removed.binding_action(writer), Some(ControlEffect::Stop));
     assert_eq!(
-        removed.checkpoint(writer, choice().key(), serial(1), Completion::AllVerified),
+        removed.checkpoint(
+            writer,
+            choice().key(),
+            serial(1),
+            progress(Completion::AllVerified)
+        ),
         Err(DomainError::NotReady)
     );
     let verified = settled
-        .checkpoint(writer, choice().key(), serial(1), Completion::AllVerified)
+        .checkpoint(
+            writer,
+            choice().key(),
+            serial(1),
+            progress(Completion::AllVerified),
+        )
         .expect("rechecked");
     assert_eq!(verified.desired(), Desired::Paused);
     assert_eq!(verified.binding_action(writer), None);
@@ -162,7 +172,7 @@ fn inherited_rejection_allows_a_fresh_choice_without_resuming_an_empty_picker() 
             writer,
             replacement.key(),
             serial(1),
-            Completion::AllVerified,
+            progress(Completion::AllVerified),
         )
         .expect("verified replacement");
     assert!(!sealed.rechecking());
@@ -292,11 +302,11 @@ fn only_a_sealed_sample_can_outlive_an_unacknowledged_user_pause() {
             .is_err()
     );
     let saved = live
-        .checkpoint(writer, key, serial(1), Completion::AllVerified)
+        .checkpoint(writer, key, serial(1), progress(Completion::AllVerified))
         .expect("running sample");
     let pending = pause(&saved);
     assert_eq!(
-        pending.checkpoint(writer, key, serial(2), Completion::AllVerified),
+        pending.checkpoint(writer, key, serial(2), progress(Completion::AllVerified)),
         Err(DomainError::NotReady)
     );
     let grant = pending

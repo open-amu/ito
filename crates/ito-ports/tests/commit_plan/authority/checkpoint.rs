@@ -124,7 +124,8 @@ fn projection_hides_a_superseded_seal_until_the_request_is_declined() -> Result<
         (&refused, complete),
     ] {
         let projection = Projection::from_task(task, NonZeroU64::MIN);
-        assert_eq!(projection.completion, expected);
+        assert_eq!(projection.progress, task.progress());
+        assert_eq!(projection.completion(), expected);
     }
     Ok(())
 }
@@ -282,7 +283,7 @@ fn only_restart_can_grant_a_new_writer_under_the_previous_claim() -> Result<(), 
     assert_eq!(latest.next().completion(), Some(Completion::Incomplete));
     let fallback = CommitPlan::restart(latest.next(), &checkpoint, fresh)?;
     check(&fallback, &[WriteAuthority::Restart], None);
-    assert_eq!(fallback.next().recorded_completion(), None);
+    assert_eq!(fallback.next().recorded_progress(), None);
     assert_eq!(next.execution(), fresh.execution);
     assert_eq!(next.desired(), Desired::Paused);
     assert_eq!(next.control_version(), current.control_version());
@@ -396,7 +397,7 @@ fn retirement_moves_the_claim_without_granting_a_delivery_or_a_release() -> Resu
     assert_eq!(plan.next().execution(), next);
     assert_eq!(plan.next().creation(), ito_domain::Creation::Ready);
     assert!(plan.next().needs_full_recheck());
-    assert_eq!(plan.next().recorded_completion(), None);
+    assert_eq!(plan.next().recorded_progress(), None);
     let saved = CommitPlan::checkpoint(&task, sealed(binding, 1))?;
     for (decision, expected) in [
         (

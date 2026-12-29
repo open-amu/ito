@@ -45,7 +45,7 @@ fn startup(reopen: bool) {
         let row = add(&app, 1);
         eventually(|| {
             app.task_view(row.task)
-                .map(|view| view.record.completion)
+                .map(|view| view.record.completion())
                 .expect("completion")
                 .is_some_and(|c| c.wanted_complete())
         });
@@ -115,7 +115,7 @@ fn startup(reopen: bool) {
                 "{reason:?}"
             );
             app.task_view(task)
-                .map(|view| view.record.completion)
+                .map(|view| view.record.completion())
                 .expect("completion")
                 .is_some_and(|c| c.wanted_complete())
         });

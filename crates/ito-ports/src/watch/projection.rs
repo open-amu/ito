@@ -3,7 +3,7 @@
 use core::num::NonZeroU64;
 
 use ito_domain::{
-    Completion, ControlVersion, Creation, Desired, Revision, SelectionStatus, Task, TaskId,
+    ControlVersion, Creation, Desired, Revision, SelectionProgress, SelectionStatus, Task, TaskId,
 };
 
 /// Delivery visible to a client. A frozen projection can still have a binding.
@@ -62,7 +62,7 @@ pub struct Projection {
     pub selection: Option<SelectionStatus>,
     /// Last sealed result covering this selection. None means unknown.
     /// This historical fact cannot grant a read or replace a recheck.
-    pub completion: Option<Completion>,
+    pub progress: Option<SelectionProgress>,
     /// Only on the revision that declined this version. An older choice
     /// may remain effective, including after backup verification.
     pub selection_rejection: Option<(
@@ -78,6 +78,11 @@ pub struct Projection {
 }
 
 impl Projection {
+    /// Completion of the last known progress for the current selection.
+    pub fn completion(&self) -> Option<ito_domain::Completion> {
+        self.progress.map(SelectionProgress::completion)
+    }
+
     /// Strip private data from a verified task at its last committed sequence.
     pub fn from_task(task: &Task, sequence: NonZeroU64) -> Self {
         Self {
@@ -89,7 +94,7 @@ impl Projection {
             creation: task.creation().into(),
             latest_selection: task.latest_selection(),
             selection: task.selection(),
-            completion: task.completion(),
+            progress: task.progress(),
             selection_rejection: None,
             frozen: task.is_frozen(),
             paused: task.writers().all_paused(),

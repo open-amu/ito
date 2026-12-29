@@ -111,7 +111,9 @@ fn add_download(profile: &mut ManagedProfile, database: &Path) -> Result<(), Box
     let task = client.task_view(chosen.task)?;
     println!(
         "activity {:?}, discovery {:?}, last completion {:?}",
-        task.status.activity, task.status.discovery, task.record.completion
+        task.status.activity,
+        task.status.discovery,
+        task.record.completion()
     );
     Ok(())
 }

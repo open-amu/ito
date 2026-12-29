@@ -3,7 +3,9 @@
 
 use super::super::{Creation, Desired, Task, Writers, selection::Head};
 use super::{SelectionStatus, State};
-use crate::{Binding, CheckpointSerial, Completion, CreateAttempt, DomainError, SelectionKey};
+use crate::{
+    Binding, CheckpointSerial, CreateAttempt, DomainError, SelectionKey, SelectionProgress,
+};
 
 impl Task {
     /// Repeated grants must use the same earlier execution. The store
@@ -77,9 +79,9 @@ impl Task {
         attempt: CreateAttempt,
         serial: CheckpointSerial,
     ) -> Result<Self, DomainError> {
-        let completion = if self.rechecking() {
+        let progress = if self.rechecking() {
             self.check_restart_source(binding, key)?;
-            self.completion()
+            self.progress()
         } else {
             let head = self.checkpoint_serial().ok_or(DomainError::StaleSample)?;
             if serial.get() > head.get() {
@@ -91,12 +93,12 @@ impl Task {
             // An earlier intact copy can supply candidates after a damaged
             // head. The recorded result belongs only to that head.
             if serial == head {
-                self.completion()
+                self.progress()
             } else {
                 None
             }
         };
-        self.replace_writer(binding, key, attempt, completion)
+        self.replace_writer(binding, key, attempt, progress)
     }
 
     /// An unanswered user change is not a confirmation. After an independent
@@ -110,7 +112,7 @@ impl Task {
     ) -> Result<Self, DomainError> {
         if matches!(self.creation(), Creation::Uncertain(_)) {
             self.check_create_exit_source(binding, key)?;
-            return self.replace_writer(binding, key, attempt, self.completion());
+            return self.replace_writer(binding, key, attempt, self.progress());
         }
         let Some(SelectionStatus::Pending(pending)) = self.selection() else {
             return Err(DomainError::NotReady);
@@ -134,7 +136,7 @@ impl Task {
         binding: Binding,
         key: SelectionKey,
         attempt: CreateAttempt,
-        completion: Option<Completion>,
+        progress: Option<SelectionProgress>,
     ) -> Result<Self, DomainError> {
         let old = self.execution();
         let new = attempt.execution;
@@ -151,7 +153,7 @@ impl Task {
         Ok(Self {
             writers: Writers::new(new).dispatch(attempt.number)?,
             selection: Some(Head::restart(key.manifest_id)),
-            checkpoint: State::Inherited(binding.attempt.execution.id, completion),
+            checkpoint: State::Inherited(binding.attempt.execution.id, progress),
             ..self.next_revision()?
         })
     }

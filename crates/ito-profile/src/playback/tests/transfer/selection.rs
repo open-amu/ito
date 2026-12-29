@@ -23,7 +23,7 @@ fn a_replaced_root_during_selection_reports_files_until_the_same_choice_is_confi
         .expect("select");
     eventually(|| {
         app.task_view(task)
-            .map(|view| view.record.completion)
+            .map(|view| view.record.completion())
             .expect("checked")
             .is_some()
     });

@@ -13,14 +13,11 @@ fn a_declined_live_choice_exposes_the_original_result_again() -> Result<()> {
     fixture.request_replacement()?;
     let replacement = fixture.task()?;
     assert_eq!(replacement.completion(), None);
-    assert_eq!(
-        replacement.recorded_completion(),
-        prior.recorded_completion()
-    );
+    assert_eq!(replacement.recorded_progress(), prior.recorded_progress());
     let key = replacement.selection().expect("pending selection").key();
     commit::selection_unpinned(&fixture.db, saved.binding(), key)?;
     let after = fixture.task()?;
-    assert_eq!(after.completion(), prior.completion());
+    assert_eq!(after.progress(), prior.progress());
     assert_eq!(after.checkpoint_serial(), prior.checkpoint_serial());
     assert_eq!(after.revision().get(), replacement.revision().get() + 1);
     assert!(
@@ -29,7 +26,7 @@ fn a_declined_live_choice_exposes_the_original_result_again() -> Result<()> {
             .prepare(
                 "SELECT 1 FROM events
                  WHERE kind='selection_rejected' AND completion='wanted_only'
-                   AND selection_version=1 AND rejected_version=2"
+                   AND selection_version=1 AND rejected_version=2 AND verified_bytes=4 AND wanted_bytes=4"
             )?
             .exists([])?
     );
@@ -43,8 +40,8 @@ fn a_replacement_rechecks_the_inherited_record_and_replaces_it_at_the_first_seal
     fixture.handoff(&saved)?;
     let inherited = fixture.task()?;
     assert_eq!(
-        inherited.recorded_completion(),
-        Some((Completion::WantedOnly, None))
+        inherited.recorded_progress(),
+        Some((saved.progress().expect("seal"), None))
     );
     fixture.confirm()?;
     let rechecking = fixture.task()?;
@@ -54,9 +51,9 @@ fn a_replacement_rechecks_the_inherited_record_and_replaces_it_at_the_first_seal
     let fresh = fixture.seal_verified(1, vec![false; 3])?;
     let task = fixture.task()?;
     assert_eq!(
-        task.recorded_completion(),
+        task.recorded_progress(),
         Some((
-            Completion::Incomplete,
+            fresh.progress().expect("new seal"),
             Some(fresh.selection().selection_version())
         ))
     );
@@ -77,9 +74,10 @@ fn a_valid_head_bitmap_cannot_hide_a_damaged_completion_or_trigger_fallback() ->
     let fixture = Fixture::new()?;
     fixture.seal(1)?;
     let head = fixture.seal(2)?;
-    fixture
-        .db
-        .execute("UPDATE tasks SET completion='incomplete'", [])?;
+    fixture.db.execute_batch(
+        "DROP TRIGGER guard_completion;
+         UPDATE tasks SET completion='incomplete',verified_bytes=0;",
+    )?;
     let damaged = fixture.task()?;
     let group = scope::current(&fixture.db, fixture.history, &damaged)?;
     assert!(matches!(
@@ -119,7 +117,7 @@ fn fallback_after_a_torn_head_does_not_carry_its_later_completion() -> Result<()
     assert_eq!(group.load(&fixture.db, fixture.history, &task)?, previous);
     fixture.handoff(&previous)?;
     fixture.confirm()?;
-    assert_eq!(fixture.task()?.recorded_completion(), None);
+    assert_eq!(fixture.task()?.recorded_progress(), None);
     assert_eq!(fixture.baseline()?.as_ref(), Some(previous.stats()));
     projection::completion::validate(&fixture.db)
 }

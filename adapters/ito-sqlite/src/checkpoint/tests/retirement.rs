@@ -321,8 +321,8 @@ fn a_retired_completion_cannot_be_attached_to_an_explicit_version_one() -> Resul
     let ready = retire(&fixture)?;
     let owner = ready.execution().id.get();
     assert_eq!(
-        ready.recorded_completion(),
-        Some((ito_domain::Completion::WantedOnly, None))
+        ready.recorded_progress(),
+        Some((saved.progress().expect("seal"), None))
     );
     let tx = fixture.db.unchecked_transaction()?;
     // Model an archive where a queued command took the inherited version

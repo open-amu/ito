@@ -53,7 +53,7 @@ fn interrupt(change: Change) {
         .expect("select");
     eventually(|| {
         app.task_view(task)
-            .map(|view| view.record.completion)
+            .map(|view| view.record.completion())
             .expect("running")
             .is_some()
     });
@@ -189,7 +189,7 @@ fn interrupt(change: Change) {
         .expect("retry");
     eventually(|| {
         app.task_view(task)
-            .map(|view| view.record.completion)
+            .map(|view| view.record.completion())
             .expect("verified")
             .is_some_and(|progress| progress.wanted_complete())
     });

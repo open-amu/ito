@@ -77,7 +77,7 @@ fn a_refused_activation_reports_the_current_limit_until_both_writers_fit() {
         let task = add(&app, 2).task;
         eventually(|| {
             app.task_view(task)
-                .map(|view| view.record.completion)
+                .map(|view| view.record.completion())
                 .expect("checkpoint")
                 .is_some()
         });
@@ -164,7 +164,7 @@ fn check_reopened_network(move_root: bool) {
         let task = row.task;
         eventually(|| {
             app.task_view(task)
-                .map(|view| view.record.completion)
+                .map(|view| view.record.completion())
                 .expect("ready")
                 .is_some()
         });

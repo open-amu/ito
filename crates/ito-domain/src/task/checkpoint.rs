@@ -1,4 +1,4 @@
-//! Completion describes a seal. The new execution must independently
+//! SelectionProgress describes a seal. The new execution must independently
 //! establish possession, priority readback and physical pause.
 
 mod rebuild;
@@ -8,7 +8,7 @@ pub use retirement::RetirementCompletion;
 
 use super::{Creation, Desired, SelectionStatus, Task};
 use crate::{
-    Binding, CheckpointSerial, Completion, DomainError, ExecutionId, Revision, SelectionKey,
+    Binding, CheckpointSerial, DomainError, ExecutionId, Revision, SelectionKey, SelectionProgress,
     SelectionVersion,
 };
 
@@ -17,12 +17,12 @@ use crate::{
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
 pub(super) enum State {
     Empty,
-    Inherited(ExecutionId, Option<Completion>),
-    Retired(Option<Completion>),
+    Inherited(ExecutionId, Option<SelectionProgress>),
+    Retired(Option<SelectionProgress>),
     Sealed {
         serial: CheckpointSerial,
         // Upgraded seals have neither a result nor its selection version.
-        completion: Option<(Completion, SelectionVersion)>,
+        progress: Option<(SelectionProgress, SelectionVersion)>,
     },
 }
 
@@ -47,26 +47,31 @@ impl Task {
         }
     }
 
+    /// Derive the completion verdict for admission and sharing.
+    pub fn completion(&self) -> Option<crate::Completion> {
+        self.progress().map(SelectionProgress::completion)
+    }
+
     /// The last seal covering the current choice, including a predecessor's
     /// result across handoff. None means unknown. Never skip verification
     /// or authorize reads or sharing on this historical observation.
-    pub fn completion(&self) -> Option<Completion> {
+    pub fn progress(&self) -> Option<SelectionProgress> {
         let choice = self.selection()?.key();
-        let (completion, selection) = self.recorded_completion()?;
+        let (progress, selection) = self.recorded_progress()?;
         selection
             .is_none_or(|v| v == choice.selection_version)
-            .then_some(completion)
+            .then_some(progress)
     }
 
     /// Durable result including a superseded seal. Storage keeps its local
     /// version so a refused change can make the previous result visible.
     /// An inherited result has no version in the successor's namespace.
-    pub fn recorded_completion(&self) -> Option<(Completion, Option<SelectionVersion>)> {
+    pub fn recorded_progress(&self) -> Option<(SelectionProgress, Option<SelectionVersion>)> {
         match self.checkpoint {
             State::Empty => None,
             State::Retired(value) | State::Inherited(_, value) => Some((value?, None)),
-            State::Sealed { completion, .. } => {
-                let (value, selection) = completion?;
+            State::Sealed { progress, .. } => {
+                let (value, selection) = progress?;
                 Some((value, Some(selection)))
             }
         }
@@ -121,7 +126,7 @@ impl Task {
         binding: Binding,
         key: SelectionKey,
         serial: CheckpointSerial,
-        completion: Completion,
+        progress: SelectionProgress,
     ) -> Result<Self, DomainError> {
         self.check_checkpoint(binding, key)?;
         if self
@@ -135,7 +140,7 @@ impl Task {
         Ok(Self {
             checkpoint: State::Sealed {
                 serial,
-                completion: Some((completion, key.selection_version)),
+                progress: Some((progress, key.selection_version)),
             },
             ..self.next_revision()?
         })
@@ -154,7 +159,7 @@ impl Task {
             .ok_or(DomainError::VersionExhausted)?;
         self.checkpoint = State::Sealed {
             serial,
-            completion: None,
+            progress: None,
         };
         Ok(self)
     }

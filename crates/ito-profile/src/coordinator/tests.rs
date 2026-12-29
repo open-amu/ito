@@ -36,7 +36,7 @@ fn eight_paused_incomplete_writers_allow_a_ninth_task_and_resume_after_recheck()
                 .is_some()
                 && app
                     .task_view(task)
-                    .map(|view| view.record.completion)
+                    .map(|view| view.record.completion())
                     .expect("sample")
                     .is_some_and(|c| !c.wanted_complete())
         });
@@ -147,7 +147,7 @@ fn a_completed_session_yields_its_slot_to_the_ninth_task_without_losing_its_file
     let old = app.task(first).expect("initial");
     eventually(|| {
         app.task_view(first)
-            .map(|view| view.record.completion)
+            .map(|view| view.record.completion())
             .expect("completion")
             .is_some_and(|sample| sample.wanted_complete())
     });
@@ -182,7 +182,7 @@ fn a_completed_session_yields_its_slot_to_the_ninth_task_without_losing_its_file
     assert_eq!(retained.control_version(), old.control_version());
     assert!(
         app.task_view(first)
-            .map(|view| view.record.completion)
+            .map(|view| view.record.completion())
             .expect("progress")
             .expect("sample")
             .wanted_complete()
@@ -199,7 +199,7 @@ fn a_completed_session_yields_its_slot_to_the_ninth_task_without_losing_its_file
     });
     assert!(
         app.task_view(first)
-            .map(|view| view.record.completion)
+            .map(|view| view.record.completion())
             .expect("progress")
             .expect("sample")
             .wanted_complete()

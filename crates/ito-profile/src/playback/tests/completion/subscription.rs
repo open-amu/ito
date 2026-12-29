@@ -33,7 +33,7 @@ fn a_slow_subscriber_gets_current_progress_but_replays_each_seal_in_order() {
         panic!("one completed task");
     };
     assert_eq!(current.task, task);
-    assert_eq!(current.completion, Some(AllVerified));
+    assert_eq!(current.completion(), Some(AllVerified));
     assert_eq!(slow.last_applied(), start);
 
     let mut seals = Vec::new();
@@ -73,7 +73,7 @@ fn a_slow_subscriber_gets_current_progress_but_replays_each_seal_in_order() {
             .first()
             .map_or(1, |last| last.revision.get() + 1);
         assert_eq!(row.revision.get(), revision);
-        if row.completion == Some(AllVerified) && missed.is_none() {
+        if row.completion() == Some(AllVerified) && missed.is_none() {
             // Drop the delivery before saving it. The current picker cannot
             // substitute for a replay of this exact completion record.
             missed = Some(row.clone());
@@ -87,7 +87,7 @@ fn a_slow_subscriber_gets_current_progress_but_replays_each_seal_in_order() {
         {
             assert_eq!(row, first);
         }
-        seals.push(row.completion);
+        seals.push(row.completion());
         local.apply(durable).expect("advance one revision");
         assert_eq!(slow.last_applied(), previous);
         slow.acknowledge(local.cursor()).expect("saved");
