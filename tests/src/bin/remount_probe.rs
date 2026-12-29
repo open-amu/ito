@@ -1,5 +1,9 @@
-//! Two independent processes must agree on the same sealed root, manifest
-//! and payload across a Linux remount. The harness supplies blkid's UUID.
+//! Independent processes must agree on the same sealed files after a remount.
+//! An absent owner descriptor alone must never authorize recovery.
+
+#[cfg(target_os = "macos")]
+#[path = "remount_probe/process_lock.rs"]
+mod process_lock;
 
 use std::{env, fs, io::Read, path::Path};
 
@@ -15,6 +19,11 @@ fn main() {
     let step = args.next().expect("probe phase");
     let path = args.next().expect("managed root");
     let path = Path::new(&path);
+    #[cfg(target_os = "macos")]
+    if step == "owner" || step == "busy" || step == "recover" {
+        assert!(args.next().is_none());
+        return process_lock::check(&step, path);
+    }
     let profile = ProfileId::new(1).expect("profile");
     if step == "unsupported" {
         assert_eq!(
