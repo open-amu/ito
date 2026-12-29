@@ -2,7 +2,7 @@
 //! observations. No backend completion flag can stand in for the first two.
 
 use super::{Selection, SelectionVersion};
-use crate::{ByteRange, DomainError, FileId, FileManifest, FileSpan, ManifestId, PieceMap};
+use crate::{DomainError, FileId, FileManifest, FileSpan, ManifestId};
 
 /// A snapshot of an exact priority readback. Discard when the binding, the
 /// selection or the manifest changes. This grants no file lease.
@@ -94,24 +94,6 @@ impl<'a> ConfirmedSelection<'a> {
         observed: SelectionVersion,
         verified: &[bool],
     ) -> Result<Completion, DomainError> {
-        self.0.check_request(manifest_id, observed)?;
-        if self.0.manifest.piece_count() != verified.len() as u64 {
-            return Err(DomainError::UnconfirmedSelection);
-        }
-        if verified.iter().all(|&bit| bit) {
-            return Ok(Completion::AllVerified);
-        }
-        for &file_id in self.0.files() {
-            let file = self.0.manifest.file(file_id)?;
-            if file.length() == 0 {
-                continue;
-            }
-            let map = PieceMap::new(file, ByteRange::new(0, file.length())?)?;
-            // The full bitmap length already proved each piece index fits usize.
-            if map.piece_indices().any(|piece| !verified[piece as usize]) {
-                return Ok(Completion::Incomplete);
-            }
-        }
-        Ok(Completion::WantedOnly)
+        Ok(self.progress(manifest_id, observed, verified)?.completion())
     }
 }
