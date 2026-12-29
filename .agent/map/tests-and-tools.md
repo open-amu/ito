@@ -36,12 +36,12 @@ Build the [probe](../../tests/src/bin/remount_probe.rs) with
 `cargo build --locked --manifest-path tests/Cargo.toml --bin remount_probe`.
 Use [process lock evidence](../evidence/capabilities.md#process-lifetime-lock) for the verified scope.
 
-- The [Linux harness](../../tools/ci/remount.sh) moves XFS, ext4 and Btrfs images between loop
-  devices. The [SQLite fixture](../../adapters/ito-sqlite/src/process_lock/file/tests/reopen/remount.rs)
-  kills one owner and has another close its descriptor so the volume can unmount while that process
-  stays alive. Both opens must return `Busy` without changing the record until that owner dies.
-  On Btrfs the fixture checks matching UUID, inodes and contents before testing that only the
-  original subvolume gets proof. Linux x64 runs this only in the unit-test binary.
+- On XFS, ext4 and Btrfs the [Linux harness](../../tools/ci/remount.sh) checks lock exclusion after
+  lazy unmount and new sequences on reattachment at the same and a different loop number.
+  The [SQLite fixture](../../adapters/ito-sqlite/src/process_lock/file/tests/reopen/remount.rs) covers
+  death, `Busy` after lock loss, a hidden live owner on a changed disk and Btrfs snapshot exclusion.
+  Core adds [container restart](../../tools/ci/container_restart.py) and [writes after handoff](../../adapters/ito-volume-sys/tests/late-writes.c)
+  with an early-close control. Both Linux lanes use the production platform check.
 - On macOS arm64 run `python3 -I tools/ci/remount_macos.py tests/target/debug/remount_probe`.
   The [supervisor](../../tools/ci/remount_macos.py) uses disposable APFS and journaled HFS+ images.
   It can force a detach while the [bound writer](../../tests/src/bin/remount_probe/process_lock.rs)

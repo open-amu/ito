@@ -19,6 +19,9 @@
   and for the [process lifetime lock](recovery.md#process-lifetime-lock) on Unix.
   [Linux probes](../../adapters/ito-volume-sys/src/linux.rs) report an unavailable ioctl as
   `Unsupported` and preserve [I/O and access errors](../../adapters/ito-volume-sys/src/linux/tests.rs).
+  Separately, [disk_identity](../../adapters/ito-volume-sys/src/linux/disk.rs) reads device numbers and
+  whole-disk sequences from sysfs for a locked file. Failure to observe the full set returns `None`.
+  SQLite alone combines it with the process observation. Root seals never depend on disk sequences.
 - Windows directory durability: [flush_directory](../../adapters/ito-winfs-sys/src/directory.rs) borrows the caller's pinned directory. Only the file and SQLite adapters may depend on this crate.
 - Storage: [files.rs](../../adapters/ito-sqlite/src/files.rs)
 
