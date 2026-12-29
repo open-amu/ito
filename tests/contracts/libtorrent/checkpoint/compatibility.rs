@@ -1,5 +1,5 @@
-//! Compatible drivers share the meaning of candidate bits. A changed
-//! meaning requires a fresh scan of exactly the pieces intersecting the choice.
+//! A managed writer hashes the full choice even with an unchanged format.
+//! A matching layout alone cannot authorize a different content identity.
 
 use super::{
     CheckpointDriver, Progress, Selection, Trial, capture, file, formats, paths, pieces,
@@ -238,7 +238,7 @@ fn retirement_during_native_recheck_drains_the_writer_without_sealing_a_partial_
 }
 
 #[test]
-fn an_incompatible_format_recovers_unrecorded_selected_bytes_and_rejects_a_damaged_candidate() {
+fn managed_restarts_recover_post_seal_writes_and_reject_damage_with_either_format() {
     for compatible in [true, false] {
         let trial = Trial::new(pieces::metadata(), 64);
         let choice = trial.choose(&[file(2)]);
@@ -268,9 +268,9 @@ fn an_incompatible_format_recovers_unrecorded_selected_bytes_and_rejects_a_damag
         bytes[0] ^= 1;
         fs::write(edge, bytes).expect("corrupt only the first boundary");
         let (trial, next) = restart(trial, &choice);
-        assert_eq!(next.verified(), [false, !compatible]);
+        assert_eq!(next.verified(), [false, true]);
         assert_eq!(trial.driver.have(trial.binding, 0), Ok(false));
-        assert_eq!(trial.driver.have(trial.binding, 1), Ok(!compatible));
+        assert_eq!(trial.driver.have(trial.binding, 1), Ok(true));
         trial.driver.close().expect("close");
     }
 }

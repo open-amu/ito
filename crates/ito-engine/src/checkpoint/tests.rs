@@ -163,8 +163,9 @@ fn a_retry_requires_the_original_claim_session_and_a_conclusive_inventory() {
     assert_eq!(serial, snapshot.serial());
 }
 
-#[test]
-fn a_different_piece_format_never_authorizes_a_changed_layout_or_changed_files() {
+// A bitmap that omits the selected piece cannot tell whether the old
+// writer downloaded that piece after this observation.
+fn saved_with_only_the_unselected_piece() -> (Checkpoint, Selection) {
     let (_, writer, choice, mut actual) = observation();
     actual.verified = std::vec![false, true];
     let saved = Checkpoint::new(
@@ -175,6 +176,26 @@ fn a_different_piece_format_never_authorizes_a_changed_layout_or_changed_files()
         MeterBaseline::Open(sample(writer, 4, 1, None).expect("baseline")),
     )
     .expect("snapshot");
+    (saved, choice)
+}
+
+#[test]
+fn a_matching_format_cannot_hide_post_seal_pieces_of_a_registered_torrent() {
+    use ito_ports::sources::{ContentId, MetainfoStatus::*};
+
+    let (saved, choice) = saved_with_only_the_unselected_piece();
+    let content = ContentId::V1([1; 20]);
+    let scan = |status| plan_recheck(&saved, &choice, saved.format(), status);
+    for registered in [Admitted(content), Supplied(content)] {
+        assert_eq!(scan(registered), Ok(std::vec![true, false]));
+    }
+    assert_eq!(scan(Absent), Ok(std::vec![false, false]));
+    assert_eq!(scan(Legacy), Err(PlanError::OwnershipUnverified));
+}
+
+#[test]
+fn a_different_piece_format_never_authorizes_a_changed_layout_or_changed_files() {
+    let (saved, choice) = saved_with_only_the_unselected_piece();
     let format = DriverFormat::new("test/2").expect("new semantics");
     assert_eq!(
         recheck_candidates(&saved, &choice, &format).expect("full scan"),
