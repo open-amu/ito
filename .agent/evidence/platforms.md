@@ -140,8 +140,8 @@ and UDP binds failed with 10013. A controlled conflict returned 10048. See
   Certificate checks could bypass the proxy and expose the user's IP address.
 - **Local peer discovery**, iOS and Android: needs permissions and a device test.
 - **Android**: a device with 16 KiB pages and the final app package.
-- **Exit survey of the embedding app** outside arm64 macOS and Linux still needs forced-kill evidence.
-  See [process lifetime lock](capabilities.md#process-lifetime-lock).
+- **Exit survey of the embedding app** is [enabled](capabilities.md#process-lifetime-lock) on macOS
+  arm64 and Linux arm64 and x64. [Linux x64 checks](linux-exit-proof.md#linux-x64-pending-ci) await CI.
 - **iOS key store**: behaviour while locked and after a forced restart needs a device.
 - Windows still needs [checks](../../docs/plans/mobile-and-desktop-checks.md) for package launch, protected
   folders, gateway traffic, cross-user ports, dual-adapter multicast and external storage fixtures.
