@@ -25,9 +25,21 @@ a living owner. An inherited descriptor can also keep the lock after the owner d
 3. The system reports boot, process and volume identities correctly.
 
 **Owner.** Take the lock and inspect its record before changing the database. Compare boot session,
-PID and process start time. Linux also needs the PID and time namespaces. A living owner, including
-the caller, means `Busy`. Leave the record untouched. A released record or a confirmed exit allows
+PID and process start time. On macOS use `KERN_PROC_PID` for both processes so a new owner of
+the PID can be identified even when it belongs to another user. A living owner, including the
+caller, means `Busy`. Leave the record untouched. A released record or a confirmed exit allows
 the next check. An inconclusive observation excludes all previous executions.
+
+**Linux containers.** Within one boot the PID namespace must match. Start ticks are comparable
+across time namespaces when both observers have the same `boottime` offset. A different or
+unreadable offset gives `Unknown`. The offset reported for children is usable only when they
+share the observer's time namespace.
+
+Restarting a container can change its PID namespace. The new host cannot determine whether the
+previous owner exited. Opening then ends prior coverage and can permanently block an unsealed
+task. Further opens cannot recover that evidence. A supervisor restarting only the host inside
+the same container preserves the PID namespace. Deployments already using `--pid=host` share the
+host PID namespace. Both still require comparable clocks and an observable process.
 
 **Files.** Match the storage history, volume UUID, Btrfs subvolume, both inodes and a shared random
 mark. An inode can be reused. The device number can change on remount, so compare it only between
@@ -36,11 +48,12 @@ Other I/O errors fail the open. Before issuing proof, recheck both names and the
 an independent open of the lock file to conflict.
 
 **Coverage.** Start after the highest existing execution ID on upgrade or a break in coverage.
-Commit the new database mark first. Sync the matching record with the current owner and the parent
-directory before registration. A torn record or a mismatch loses coverage. An ordinary open or
-restore clears it. Exclude this owner's registrations, external drivers, already drained bindings
-and executions at or below the lower bound. After store close, a failed startup may record release
-only if no session ever registered.
+Commit the new database mark first. Overwrite a full-sized record in place to keep its evidence
+until the first write. Sync the record and parent directory before registration.
+A torn record or a mismatch loses coverage. An ordinary open or restore clears it.
+Exclude this owner's registrations, external drivers, already drained bindings and executions
+at or below the lower bound. After store close, a failed startup may record release only if
+no session ever registered.
 
 Preserve coverage for an unsent successor across clean handoff only when every registration returned
 and the [final transaction](../../adapters/ito-sqlite/src/shutdown/proofs.rs) excludes unsettled creates

@@ -24,16 +24,18 @@ See the [decision and limits on copies](../decisions/exit-needs-independent-proo
    SQLite activation or restore. If the previous owner is still alive, even in the same process,
    open returns `Busy` and preserves the record. This holds after a forced unmount drops the lock.
 2. [ProcessIdentity](../../adapters/ito-process-sys/src/lib.rs) compares boot, PID and process start.
-   [Linux](../../adapters/ito-process-sys/src/linux.rs) checks PID and time namespaces and uses a process
-   descriptor to distinguish exit from a hidden process. [Darwin](../../adapters/ito-process-sys/src/darwin.rs)
-   reads the boot session and BSD process information. An inconclusive lookup drops prior coverage.
+   [Linux](../../adapters/ito-process-sys/src/linux.rs) checks the PID namespace and the observer's
+   `boottime` offset. It uses a process descriptor to distinguish exit from a hidden process.
+   [Darwin](../../adapters/ito-process-sys/src/darwin.rs) reads the boot session and uses
+   `KERN_PROC_PID` for both start times. An inconclusive lookup drops prior coverage.
 3. After release or process exit, [match the files](../../adapters/ito-sqlite/src/process_lock/file/identity.rs)
    by storage history, parent volume UUID, Btrfs subvolume and both inodes. Compare each file's device
    number with the pinned parent's at open. Never persist that number. A mismatch or unsupported
    volume allows open without proof. An I/O failure reading the volume fails the open.
 4. [Install the stamp](../../adapters/ito-sqlite/src/process_lock/file/stamp.rs) using the
    [database mark](store.md). A missing or mismatched record starts coverage after the highest existing execution.
-   Sync the new owner record and directory before [registration](../../adapters/ito-sqlite/src/process_lock/authority.rs).
+   Overwrite a complete record without first truncating it. Sync the new owner record and
+   directory before [registration](../../adapters/ito-sqlite/src/process_lock/authority.rs).
 5. The [exit survey](../../adapters/ito-sqlite/src/process_lock/survey.rs) checks both files and the
    complete record again. A second independent open must conflict on the lock. Only a previously
    unsettled managed execution in the covered range with its own session can qualify.
