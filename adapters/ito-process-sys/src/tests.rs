@@ -16,7 +16,7 @@ const PRIOR: ProcessIdentity = ProcessIdentity {
     pid: 42,
     start: 9000,
     pid_namespace: 10,
-    time_namespace: 11,
+    boottime_offset_ns: 11,
 };
 
 const CALLER: ProcessIdentity = ProcessIdentity { pid: 43, ..PRIOR };
@@ -57,11 +57,11 @@ fn unknown_or_incomparable_owners_cannot_be_declared_gone() {
         pid_namespace: 8,
         ..CALLER
     };
-    let time_ns = ProcessIdentity {
-        time_namespace: 9,
+    let different_offset = ProcessIdentity {
+        boottime_offset_ns: -9,
         ..CALLER
     };
-    for current in [None, Some(pid_ns), Some(time_ns)] {
+    for current in [None, Some(pid_ns), Some(different_offset)] {
         assert_eq!(PRIOR.classify(current, |_| Ok(None)), Unknown);
     }
     assert_eq!(

@@ -28,7 +28,7 @@ pub(super) fn current() -> Option<ProcessIdentity> {
         pid,
         start: lookup(pid).ok()??,
         pid_namespace: 0,
-        time_namespace: 0,
+        boottime_offset_ns: 0,
     })
 }
 

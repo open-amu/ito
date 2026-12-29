@@ -14,8 +14,8 @@ pub struct ProcessIdentity {
     pub start: u64,
     /// Linux PID namespace inode, zero on Darwin.
     pub pid_namespace: u64,
-    /// Linux time namespace inode, zero on Darwin.
-    pub time_namespace: u64,
+    /// Signed Linux boot clock offset in nanoseconds, zero on Darwin.
+    pub boottime_offset_ns: i64,
 }
 
 /// Liveness of the process described by the record.
@@ -77,7 +77,7 @@ impl ProcessIdentity {
         // Linux reports start ticks relative to the observer's time
         // namespace. A different offset could look like PID reuse.
         if self.pid_namespace != current.pid_namespace
-            || self.time_namespace != current.time_namespace
+            || self.boottime_offset_ns != current.boottime_offset_ns
         {
             return OwnerState::Unknown;
         }

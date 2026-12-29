@@ -24,7 +24,7 @@ impl Record {
         bytes[72..76].copy_from_slice(&owner.pid.to_be_bytes());
         bytes[76..84].copy_from_slice(&owner.start.to_be_bytes());
         bytes[84..92].copy_from_slice(&owner.pid_namespace.to_be_bytes());
-        bytes[92..CHECK].copy_from_slice(&owner.time_namespace.to_be_bytes());
+        bytes[92..CHECK].copy_from_slice(&owner.boottime_offset_ns.to_be_bytes());
         Self::seal(bytes)
     }
 
@@ -71,7 +71,7 @@ impl Record {
             pid_namespace: u64::from_be_bytes(
                 bytes[84..92].try_into().map_err(|_| StoreError::Corrupt)?,
             ),
-            time_namespace: u64::from_be_bytes(
+            boottime_offset_ns: i64::from_be_bytes(
                 bytes[92..CHECK]
                     .try_into()
                     .map_err(|_| StoreError::Corrupt)?,

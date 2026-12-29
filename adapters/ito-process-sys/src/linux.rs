@@ -4,13 +4,17 @@
 use super::{ProcessIdentity, boot_uuid};
 use rustix::{
     event::{PollFd, PollFlags, Timespec, poll},
-    fs::{PROC_SUPER_MAGIC, fstatfs},
+    fs::{Dir, PROC_SUPER_MAGIC, fstatfs},
     io::Errno,
     process::{Pid, PidfdFlags, pidfd_open},
 };
 use std::{
     fs::{self, File},
-    io::{self, ErrorKind::InvalidData, Read},
+    io::{
+        self,
+        ErrorKind::{InvalidData, NotFound},
+        Read,
+    },
     os::unix::fs::MetadataExt,
     process,
 };
@@ -26,14 +30,86 @@ pub(super) fn current() -> Option<ProcessIdentity> {
         boot: boot_uuid(boot.strip_suffix(b"\n")?)?,
         pid,
         start: start(pid).ok()?,
-        pid_namespace: namespace("/proc/self/ns/pid")?,
-        time_namespace: namespace("/proc/self/ns/time")?,
+        pid_namespace: namespace("/proc/self/ns/pid").ok()?,
+        boottime_offset_ns: observed_offset(
+            namespace("/proc/self/ns/time"),
+            namespace("/proc/self/ns/time_for_children"),
+            read_proc("/proc/self/timens_offsets"),
+            no_time_namespaces,
+        )?,
     })
 }
 
-fn namespace(path: &str) -> Option<u64> {
-    let inode = fs::metadata(path).ok()?.ino();
-    (inode != 0).then_some(inode)
+fn namespace(path: &str) -> io::Result<u64> {
+    let inode = fs::metadata(path)?.ino();
+    (inode != 0)
+        .then_some(inode)
+        .ok_or_else(|| InvalidData.into())
+}
+
+// timens_offsets describes the namespace for children. Only use it if
+// the calling process sees the same clock when reading start ticks.
+fn observed_offset(
+    time: io::Result<u64>,
+    children: io::Result<u64>,
+    offsets: io::Result<Vec<u8>>,
+    unsupported: impl FnOnce() -> io::Result<bool>,
+) -> Option<i64> {
+    match (time, children, offsets) {
+        (Ok(a), Ok(b), Ok(bytes)) if a == b => parse_offsets(&bytes),
+        (Err(a), Err(b), Err(c))
+            if [a.kind(), b.kind(), c.kind()] == [NotFound; 3] && unsupported().ok()? =>
+        {
+            Some(0)
+        }
+        _ => None,
+    }
+}
+
+// Missing files alone cannot distinguish a kernel without time namespaces
+// from failed lookups. Require a complete procfs namespace listing too.
+fn no_time_namespaces() -> io::Result<bool> {
+    let dir = File::open("/proc/self/ns")?;
+    if fstatfs(&dir)?.f_type != PROC_SUPER_MAGIC {
+        return Ok(false);
+    }
+    let mut pid = false;
+    for entry in Dir::read_from(&dir)? {
+        match entry?.file_name().to_bytes() {
+            b"time" | b"time_for_children" => return Ok(false),
+            b"pid" => pid = true,
+            _ => {}
+        }
+    }
+    Ok(pid)
+}
+
+fn parse_offsets(bytes: &[u8]) -> Option<i64> {
+    let text = std::str::from_utf8(bytes.strip_suffix(b"\n")?).ok()?;
+    let mut monotonic = false;
+    let mut boottime = None;
+    for line in text.split('\n') {
+        let mut fields = line.split_ascii_whitespace();
+        let clock = fields.next()?;
+        let seconds = fields.next()?.parse::<i64>().ok()?;
+        let nanos = fields.next()?.parse::<u32>().ok()?;
+        if nanos >= 1_000_000_000 || fields.next().is_some() {
+            return None;
+        }
+        // Linux normalizes a negative offset to floor seconds plus a
+        // nonnegative remainder. Narrow only after adding that remainder.
+        let total = i128::from(seconds) * 1_000_000_000 + i128::from(nanos);
+        let offset = i64::try_from(total).ok()?;
+        match clock {
+            "monotonic" if !monotonic => monotonic = true,
+            "boottime" if boottime.is_none() => boottime = Some(offset),
+            _ => return None,
+        }
+    }
+    if !monotonic {
+        return None;
+    }
+    boottime
 }
 
 fn read_proc(path: &str) -> io::Result<Vec<u8>> {

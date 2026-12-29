@@ -85,7 +85,7 @@ fn an_unknown_owner_cannot_pass_coverage_to_a_later_open() -> Result<()> {
             ..owner
         },
         ito_process_sys::ProcessIdentity {
-            time_namespace: owner.time_namespace ^ 1,
+            boottime_offset_ns: owner.boottime_offset_ns ^ 1,
             ..owner
         },
     ] {
@@ -278,7 +278,7 @@ fn a_record_ahead_of_the_database_cannot_extend_coverage() {
         pid: 1,
         start: 1,
         pid_namespace: 1,
-        time_namespace: 1,
+        boottime_offset_ns: 1,
     };
     let record = record::Record::new(10, [1; 16], [2; 32], owner);
     assert_eq!(record.continued([1; 16], [2; 32], 9), None);
