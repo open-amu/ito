@@ -85,6 +85,7 @@ pub(super) fn resume(
         task: old.task,
         execution: host.snapshot(scope, old.task).execution().id,
         control_version: old.control_version,
+        revision: old.revision,
     };
     assert_eq!(stream.visible_statuses(scope, &[prior]), Ok(Vec::new()));
     assert_eq!(stream.last_applied(), local.cursor());

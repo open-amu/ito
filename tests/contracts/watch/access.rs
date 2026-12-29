@@ -71,11 +71,7 @@ fn revocation_disarms_pages_acknowledgments_status_reads_and_reconnects() {
         .expect("scan")
         .expect("batch")
         .cursor();
-    let key = StatusKey {
-        task: first.task,
-        execution: host.snapshot(scope, first.task).execution().id,
-        control_version: first.control_version,
-    };
+    let key = StatusKey::from(&host.snapshot(scope, first.task));
     assert_eq!(progress.visible_statuses(scope, &[key]), Ok(vec![key]));
     assert_eq!(progress.poll_batch(scope, NOW), Ok(true));
     host.store.revoke(scope.principal).expect("revoke");

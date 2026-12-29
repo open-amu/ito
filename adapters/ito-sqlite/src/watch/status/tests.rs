@@ -16,11 +16,8 @@ fn observations_on_the_retired_execution_expire_even_at_the_same_control_version
     } = handoff(&directory.path().join("log.db"))?;
     let task = current.attempt.execution.task;
     let (owner, record) = store.current(scope, task).expect("read").expect("owned");
-    let fresh = StatusKey {
-        task,
-        execution: current.attempt.execution.id,
-        control_version: owner.control_version(),
-    };
+    let fresh = StatusKey::from(&owner);
+    assert_eq!(fresh.execution, current.attempt.execution.id);
     let stale = StatusKey {
         execution: retired.attempt.execution.id,
         ..fresh

@@ -1,5 +1,5 @@
 //! Neither a live writer nor a prior command grants visibility. Check
-//! all reported identities together against their active execution.
+//! each active execution and revision before coalescing its observations.
 
 use crate::{Result, StoreError};
 use ito_ports::{
@@ -22,11 +22,13 @@ pub(super) fn visible_statuses(
     };
     // Only the number of placeholders varies. Ownership is checked even
     // when the subscription filter identifies exactly one task.
-    let extra = ",(?,?,?,?)".repeat(rest.len());
+    let extra = ",(?,?,?,?,?)".repeat(rest.len());
     let mut query = db.prepare_cached(&format!(
-        "WITH requested(position,task_id,execution_id,control_version) AS (VALUES (?,?,?,?){extra})
+        "WITH requested(position,task_id,execution_id,control_version,revision)
+         AS (VALUES (?,?,?,?,?){extra})
          SELECT max(r.position) AS latest FROM requested r
          JOIN tasks t ON t.task_id=r.task_id AND t.control_version=r.control_version
+            AND t.revision=r.revision
          JOIN executions x ON x.execution_id=r.execution_id AND x.task_id=t.task_id
          WHERE t.released=0 AND x.active=1 AND EXISTS (
              SELECT 1 FROM operations o WHERE o.kind='create'
@@ -39,6 +41,7 @@ pub(super) fn visible_statuses(
             key.task.get(),
             key.execution.get(),
             key.control_version.get(),
+            key.revision.get(),
         ]
     });
     let mut rows = query.query(params_from_iter(requested.chain([scope.principal.get()])))?;

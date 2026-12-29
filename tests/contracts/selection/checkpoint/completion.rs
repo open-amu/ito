@@ -3,9 +3,66 @@
 
 use super::*;
 use ito_domain::{Completion, SelectionProgress};
-use ito_ports::watch::{Filter, Retention};
+use ito_ports::watch::{Filter, Retention, StatusKey};
 use ito_runtime::{PickerSample, ServiceError, VerifiedBytes, Watch};
 use std::num::NonZeroU16;
+
+#[test]
+fn a_new_seal_excludes_a_buffered_status_even_without_an_intent_or_writer_change() {
+    let trial = installed();
+    let host = &trial.host;
+    let driver = Observer::new(&trial);
+    let worker = host.checkpoints(&driver);
+    let binding = trial.binding;
+    driver.sharing.verified.set(Some([false, true, false]));
+    assert!(matches!(
+        worker.periodic(binding),
+        Ok(ito_runtime::Periodic::Captured(_))
+    ));
+    let before = trial.snapshot();
+    let buffered = StatusKey::from(&before);
+    let scope = trial.client.scope;
+    let watch = Watch::new(host.store.as_ref());
+    let cursor = watch
+        .snapshot(scope, Filter::Task(buffered.task))
+        .expect("snapshot")
+        .into_view(scope)
+        .expect("one task")
+        .cursor();
+    let mut stream = watch
+        .subscribe(scope, cursor, NonZeroU16::MIN)
+        .expect("subscribe");
+    let sample = worker.record_completion(binding).expect("live picker");
+    assert_eq!(sample.progress.verified_bytes(), 4);
+    assert_eq!(
+        stream.visible_statuses(scope, &[buffered]),
+        Ok(vec![buffered])
+    );
+
+    // The checkpoint committed before the worker published a replacement
+    // status. The durable batch must not be paired with the old sample.
+    driver.sharing.verified.set(Some([false, true, true]));
+    let sealed = worker.record_completion(binding).expect("seal");
+    let after = trial.snapshot();
+    assert_eq!(sealed.progress.verified_bytes(), 5);
+    assert_eq!(before.execution(), after.execution());
+    assert_eq!(before.control_version(), after.control_version());
+    assert_eq!(after.revision().get(), before.revision().get() + 1);
+    assert_eq!(stream.poll_batch(scope, Duration::ZERO), Ok(true));
+    assert_eq!(stream.visible_statuses(scope, &[buffered]), Ok(Vec::new()));
+    let fresh = StatusKey::from(&after);
+    assert_eq!(
+        stream.visible_statuses(scope, &[fresh, buffered]),
+        Ok(vec![fresh])
+    );
+    let batch = stream
+        .latest_batch(scope)
+        .expect("authorized")
+        .expect("seal");
+    assert_eq!(batch.changes()[0].revision, after.revision());
+    assert_eq!(batch.changes()[0].progress, Some(sealed.progress));
+    assert_eq!(stream.last_applied(), cursor);
+}
 
 #[test]
 fn a_disconnected_client_recovers_progress_by_cursor_or_by_snapshot_after_expiry() {

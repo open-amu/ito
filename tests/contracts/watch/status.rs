@@ -2,16 +2,8 @@
 //! different execution or polling it never advances the durable cursor.
 
 use super::*;
-use ito_domain::{Task, TaskId};
+use ito_domain::TaskId;
 use ito_ports::watch::{Retention, STATUS_ROWS, StatusKey, TaskRange, WatchStore};
-
-fn key(task: &Task) -> StatusKey {
-    StatusKey {
-        task: task.execution().task,
-        execution: task.execution().id,
-        control_version: task.control_version(),
-    }
-}
 
 #[test]
 fn one_read_keeps_only_current_owned_keys_in_the_subscribed_range() {
@@ -20,7 +12,7 @@ fn one_read_keeps_only_current_owned_keys_in_the_subscribed_range() {
     let other = host.client(2);
     let observe = |caller: Client, request| {
         let receipt = create(&host, caller, request);
-        key(&host.snapshot(caller.scope, receipt.task))
+        StatusKey::from(&host.snapshot(caller.scope, receipt.task))
     };
     let before = observe(client, 1);
     let first = observe(client, 2);
@@ -40,7 +32,11 @@ fn one_read_keeps_only_current_owned_keys_in_the_subscribed_range() {
         .service
         .submit(client.pause(6, old.task, old.control_version))
         .expect("pause");
-    let current = key(&host.snapshot(scope, old.task));
+    let current = StatusKey::from(&host.snapshot(scope, old.task));
+    let wrong_intent = StatusKey {
+        control_version: old.control_version,
+        ..current
+    };
     let crossed = StatusKey {
         execution: current.execution,
         ..first
@@ -50,7 +46,16 @@ fn one_read_keeps_only_current_owned_keys_in_the_subscribed_range() {
         ..first
     };
     let keys = [
-        before, first, hidden, old, end, current, crossed, absent, first,
+        before,
+        first,
+        hidden,
+        old,
+        end,
+        current,
+        crossed,
+        absent,
+        wrong_intent,
+        first,
     ];
     let totals = db.totals();
     let signal = host.store.register().expect("generation");
@@ -59,7 +64,7 @@ fn one_read_keeps_only_current_owned_keys_in_the_subscribed_range() {
         Ok(vec![current, first])
     );
     assert_eq!(
-        stream.visible_statuses(scope, &[old, crossed, hidden]),
+        stream.visible_statuses(scope, &[old, crossed, hidden, wrong_intent]),
         Ok(Vec::new())
     );
     assert_eq!(stream.last_applied(), cursor);
@@ -95,7 +100,7 @@ fn the_status_limit_never_uses_a_batch_slot_or_consumes_an_unacknowledged_change
     let keys: Vec<_> = (1..=65)
         .map(|request| {
             let receipt = create(&host, client, request);
-            key(&host.snapshot(scope, receipt.task))
+            StatusKey::from(&host.snapshot(scope, receipt.task))
         })
         .collect();
     assert_eq!(STATUS_ROWS, 64);
@@ -146,7 +151,7 @@ fn revocation_cancellation_and_expiration_close_the_status_read_even_without_any
     let mut queued = subscribe();
     let mut crossed = subscribe();
     let receipt = create(&host, client, 1);
-    let own = key(&host.snapshot(scope, receipt.task));
+    let own = StatusKey::from(&host.snapshot(scope, receipt.task));
     expired
         .next_batch(scope, NOW)
         .expect("scan")
@@ -208,7 +213,7 @@ fn a_released_task_remains_visible_without_accepting_its_last_status() {
     host.service
         .submit(client.remove(2, task, receipt.control_version))
         .expect("remove");
-    let last = key(&host.snapshot(scope, task));
+    let last = StatusKey::from(&host.snapshot(scope, task));
     let cursor = watch
         .snapshot(scope, Filter::Task(task))
         .expect("read")
@@ -223,8 +228,19 @@ fn a_released_task_remains_visible_without_accepting_its_last_status() {
     );
     let (owner, tombstone) = watch.current(scope, task).expect("read").expect("owner");
     assert!(tombstone.released);
-    assert_eq!(key(&owner), last);
-    assert_eq!(stream.visible_statuses(scope, &[last]), Ok(Vec::new()));
+    let released = StatusKey::from(&owner);
+    assert_eq!(
+        released,
+        StatusKey {
+            revision: tombstone.revision,
+            ..last
+        }
+    );
+    assert_eq!(released.revision.get(), last.revision.get() + 1);
+    assert_eq!(
+        stream.visible_statuses(scope, &[last, released]),
+        Ok(Vec::new())
+    );
     let batch = stream
         .next_batch(scope, NOW)
         .expect("scan")
@@ -251,8 +267,8 @@ fn checking_statuses_between_a_poll_and_its_delivery_keeps_filtered_batches_in_o
         .service
         .submit(client.pause(3, first.task, first.control_version))
         .expect("pause");
-    let current = key(&host.snapshot(scope, first.task));
-    let outside = key(&host.snapshot(scope, hidden.task));
+    let current = StatusKey::from(&host.snapshot(scope, first.task));
+    let outside = StatusKey::from(&host.snapshot(scope, hidden.task));
     let totals = db.totals();
 
     // Even the invisible change advances a real cursor. A timeout

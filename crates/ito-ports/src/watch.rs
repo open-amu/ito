@@ -8,7 +8,7 @@ mod projection;
 use alloc::vec::Vec;
 use core::{num::NonZeroU16, time::Duration};
 
-use ito_domain::{ControlVersion, ExecutionId, Task, TaskId};
+use ito_domain::{ControlVersion, ExecutionId, Revision, Task, TaskId};
 
 use crate::{
     acceptance::Scope,
@@ -35,7 +35,7 @@ pub const SCAN_ROWS: u16 = 1024;
 /// Maximum number of transient observations checked in a single read.
 pub const STATUS_ROWS: usize = 64;
 
-/// An observation can describe only the current intent on its own writer.
+/// An observation can describe only the current revision on its own writer.
 /// These identifiers alone grant no access and never go into the replay log.
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
 pub struct StatusKey {
@@ -45,6 +45,19 @@ pub struct StatusKey {
     pub execution: ExecutionId,
     /// Accepted intent when the observation was made.
     pub control_version: ControlVersion,
+    /// A seal can supersede the sample without a change of writer or intent.
+    pub revision: Revision,
+}
+
+impl From<&Task> for StatusKey {
+    fn from(task: &Task) -> Self {
+        Self {
+            task: task.execution().task,
+            execution: task.execution().id,
+            control_version: task.control_version(),
+            revision: task.revision(),
+        }
+    }
 }
 
 /// Fixed retention charge per event, including the task revision index.
@@ -132,7 +145,7 @@ pub trait WatchStore {
 
     /// Check the grant, retained cursor and up to [`STATUS_ROWS`] keys in
     /// one read. Return only active executions matching their task, current
-    /// intent, principal and filter. Coalesce by last matching position.
+    /// intent, revision, principal and filter. Coalesce by last matching position.
     fn visible_statuses(
         &self,
         scope: Scope,

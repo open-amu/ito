@@ -75,11 +75,7 @@ pub(super) fn interrupt(trial: &Trial<()>) -> ! {
         1
     );
     barrier("acknowledged");
-    let status = StatusKey {
-        task: id,
-        execution: paused.execution().id,
-        control_version: paused.control_version(),
-    };
+    let status = StatusKey::from(&paused);
     assert_eq!(stream.visible_statuses(scope, &[status]), Ok(vec![status]));
     host.service
         .submit(client.remove(3, id, paused.control_version()))

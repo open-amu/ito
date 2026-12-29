@@ -60,11 +60,7 @@ pub(super) fn run(host: &Host, client: Client, trimmed: bool, smoke: bool) {
         let request = client.create(serial, serial, serial);
         let created = host.service.submit(request).expect("create");
         tasks.push(created.task);
-        owners.push(StatusKey {
-            task: created.task,
-            execution: host.snapshot(client.scope, created.task).execution().id,
-            control_version: created.control_version,
-        });
+        owners.push(StatusKey::from(&host.snapshot(client.scope, created.task)));
     }
     let watch = Watch::new(host.store.as_ref());
     let scope = client.scope;
@@ -118,6 +114,7 @@ pub(super) fn run(host: &Host, client: Client, trimmed: bool, smoke: bool) {
                 assert_eq!(owner.task, receipt.task);
                 StatusKey {
                     control_version: receipt.control_version,
+                    revision: receipt.revision,
                     ..owner
                 }
             })

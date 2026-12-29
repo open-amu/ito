@@ -84,11 +84,7 @@ pub(crate) struct Recent {
 
 impl Recent {
     pub(crate) fn publish(&mut self, task: &Task, report: Report, now: Instant) {
-        let key = StatusKey {
-            task: task.execution().task,
-            execution: task.execution().id,
-            control_version: task.control_version(),
-        };
+        let key = StatusKey::from(task);
         self.forget(key.task);
         // On counter exhaustion reject the disposable update. A stale
         // value must never appear new again, even to a very slow reader.
