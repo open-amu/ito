@@ -232,3 +232,12 @@ pub(super) fn v14_checkpoints(path: &Path) -> Result<Connection> {
     tx.commit()?;
     Ok(db)
 }
+
+pub(super) fn v15_unsettled(path: &Path) -> Result<Connection> {
+    let db = v14_checkpoints(path)?;
+    let tx = db.unchecked_transaction()?;
+    tx.execute_batch(include_str!("../../../migrations/038_completion.sql"))?;
+    tx.execute_batch(include_str!("fixtures/v15_unsettled.sql"))?;
+    tx.commit()?;
+    Ok(db)
+}

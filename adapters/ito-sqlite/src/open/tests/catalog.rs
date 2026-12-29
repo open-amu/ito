@@ -109,6 +109,10 @@ fn historical_references_require_objects_from_their_own_version() -> Result<()> 
             fixtures::v14_checkpoints(&root.join("v14"))?,
             "DROP TRIGGER guard_retirement",
         ),
+        (
+            fixtures::v15_unsettled(&root.join("v15"))?,
+            "DROP TRIGGER guard_completion",
+        ),
     ] {
         let schema_version = schema::read_version(&db, false)?;
         schema::check_objects(&db, schema_version)?;
