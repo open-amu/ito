@@ -284,3 +284,29 @@ fn status(app: &ProfileClient, worker: &SessionWorker<'_>, binding: Binding) -> 
     let status = app.task_view(worker.task_id).expect("status").status;
     (status.activity, status.discovery)
 }
+
+#[test]
+fn a_damaged_writer_withdraws_its_published_sample_before_draining() {
+    let _sessions = sessions();
+    let (_temp, app, _) = unscheduled();
+    let id = add(&app, 2).task;
+    let (before, after) = writer(&app, id, |worker, binding| {
+        select(worker, binding);
+        let task = app.task(id).expect("selected");
+        let observation = Observation::transferring(&task, binding, Instant::now());
+        app.shared.parking.set(
+            &task,
+            Report::Live(Hold::default(), RouteFact::Active(None), observation),
+        );
+        let before = app.task_view(id).expect("live").status;
+        worker.damaged(&task, binding);
+        let after = app.task_view(id).expect("draining").status;
+        (before, after)
+    });
+    app.shared.stop();
+    app.shared.announcers.join().expect("join");
+    assert!(before.traffic.is_some() && before.verified.is_some());
+    assert_eq!(after.traffic, None);
+    assert_eq!(after.verified, None);
+    assert_eq!(after.discovery, Discovery::Off);
+}

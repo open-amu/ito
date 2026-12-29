@@ -60,7 +60,7 @@ impl SessionWorker<'_> {
                 Ok(self.control_progress(task, binding, progress))
             }
             DriveAction::Observe => {
-                self.observe(writer()?)?;
+                self.observe(task, writer()?)?;
                 Ok(DriveOutcome::Done)
             }
             DriveAction::Checkpoint => self.capture(task, writer()?),
@@ -87,7 +87,7 @@ impl SessionWorker<'_> {
                 );
                 let sample = self.checkpoints.record_completion(binding)?;
                 if sample.needs_recheck {
-                    self.damaged(binding);
+                    self.damaged(task, binding);
                     return Ok(DriveOutcome::Done);
                 }
                 // Only this turn observes a confirmed picker after recheck.
@@ -177,7 +177,7 @@ impl SessionWorker<'_> {
             Periodic::Captured(checkpoint) => {
                 self.files_available();
                 if checkpoint.needs_recheck() {
-                    self.damaged(binding);
+                    self.damaged(task, binding);
                 }
                 Duration::from_secs(30)
             }

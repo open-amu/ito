@@ -57,14 +57,14 @@ impl Transfer {
 }
 
 impl SessionWorker<'_> {
-    pub(super) fn observe(&mut self, binding: Binding) -> Result<(), ProfileError> {
+    pub(super) fn observe(&mut self, task: &Task, binding: Binding) -> Result<(), ProfileError> {
         if self.waiter.is_none() {
             self.waiter = Some(self.driver.transfer_waiter(binding)?);
         }
         let observed = self.driver.pump(binding)?;
         self.checked = observed.checked;
         if observed.needs_recheck {
-            self.damaged(binding);
+            self.damaged(task, binding);
         } else {
             self.transfer = Transfer::observed(&observed);
         }
@@ -74,11 +74,17 @@ impl SessionWorker<'_> {
 
     // A failed read revokes possession, even if all disk requests settled.
     // Never reuse this picker or open another route while waiting to drain.
-    pub(super) fn damaged(&mut self, binding: Binding) {
+    pub(super) fn damaged(&mut self, task: &Task, binding: Binding) {
         self.transfer = Transfer::Damaged;
         self.driver.inhibit_network(binding);
         self.network.invalidate();
         self.sharing = None;
         self.flow = None;
+        // Retirement can start before the next publication and then wait
+        // on a reader. Withdraw the damaged sample before that drain.
+        self.shared.parking.set(
+            task,
+            Report::Live(self.hold, RouteFact::Pending, self.observation(task, true)),
+        );
     }
 }
