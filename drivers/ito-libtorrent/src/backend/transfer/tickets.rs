@@ -14,8 +14,8 @@ use std::{sync::Arc, time::Instant};
 // Tickets per turn before queued controls get a chance to run.
 const PAGE: usize = 64;
 
-// Upload failures are delivered through the native recheck path. Ordinary
-// writes can wait for verification before prompting another observation.
+// Upload failures revoke the grant independently. Ordinary writes can
+// wait for verification before prompting another observation.
 pub(super) enum Effect {
     Upload,
     Read,

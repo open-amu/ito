@@ -23,6 +23,10 @@ cannot. It also lets Ito prove at release time that nobody still holds the files
   that the volume cannot read. A missing volume can return during the first audit.
   Probe the same range once between two successful audits and discard those bytes.
   Charge only a repeated failure. A failed worker must still close unsealed.
+- A refused upload read cannot prove corruption. Revoke the grant before the
+  empty reply so neither cached blocks nor a delayed reply can reuse it. Keep the
+  same picker for recovery. A persistent read error or a checksum mismatch still
+  requires a recheck before sharing.
 - A paused recheck may wait on one native request while a path is unavailable.
   The worker still owns that request. A retry checks the same pins, clears
   a partial read or writes the identical bytes at the identical offset.

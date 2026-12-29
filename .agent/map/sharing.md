@@ -20,11 +20,14 @@ that rehashes a whole piece before any block leaves.
 - Pause, reselection, shutdown and restore all revoke. A new writer needs a new grant.
 - Unknown intervals stay unknown. Without a reliable denominator the verdict is `HoldForRatio`, never "reached".
 - Native counters that go backwards start a new baseline.
-- Every uploaded piece is read back and verified first. A bad readback marks it suspect and closes uploads.
+- Verify each piece before sending. A hash mismatch or persistent short read marks it suspect.
+  A [refused read](../../drivers/ito-libtorrent/src/backend/transfer/tickets/request.rs) closes the grant
+  before the empty reply. Preserve the selection and require a new grant after the files return.
 - Uploads hold their own permits: 32 blocks of 16 KiB per session. Verified pieces are cached up to 16 MiB and 16 entries.
 
 ## Tests
 
 - [libtorrent/checkpoint/sharing.rs](../../tests/contracts/libtorrent/checkpoint/sharing.rs), [libtorrent_peer/seed.rs](../../tests/contracts/libtorrent_peer/seed.rs)
+- [Upload refusal, corruption and recovery](../../tests/contracts/libtorrent_peer/swarm/damage.rs)
 - Crash: [checkpoint/sharing.rs](../../tests/faults/checkpoint/sharing.rs), [checkpoint/seeding.rs](../../tests/faults/checkpoint/seeding.rs)
 - Numbers: [seeding](../evidence/seeding.md)

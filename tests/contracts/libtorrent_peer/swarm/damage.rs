@@ -11,10 +11,70 @@ use crate::{
     transfer::{middle, wait_for_pieces},
 };
 use ito_domain::{SharingGoal, SharingPolicy};
+use ito_libtorrent::DriverError;
 use ito_ports::{
     acceptance::EngineService, control::Progress, files::SelectionInput, sharing::SharingReply,
+    store::StoreFailure,
 };
-use std::fs::OpenOptions;
+use std::fs::{self, OpenOptions};
+
+#[test]
+fn a_refused_upload_closes_the_grant_without_losing_the_verified_piece() {
+    let (peers, magnet) = Peers::launch(Format::V1, Network::Swarm);
+    let source = peers.source();
+    let trial = source.trial(magnet);
+    let task = trial.select(middle(&trial, Format::V1));
+    let binding = trial.binding;
+    let driver = &trial.driver;
+    driver.start_transfer(&task).expect("download");
+    wait_for_pieces(&trial, source.initial());
+    let policy = SharingPolicy::DuringDownload(SharingGoal::CONTINUOUS);
+    let scratch = crate::ManagedDir::new().expect("private scratch");
+    let other = scratch.path().join("other");
+    let refused = |original: &std::path::Path, moved: bool| {
+        apply(&trial, policy.clone(), SharingReply::Active);
+        let before = trial.task();
+        let totals = trial.storage.database.totals();
+        if moved {
+            fs::rename(original, &other).expect("move original");
+        } else {
+            fs::hard_link(original, &other).expect("additional link");
+        }
+        request(&trial, Request::Refused, 0);
+        assert!(!driver.pump(binding).expect("healthy picker").needs_recheck);
+        assert_eq!(driver.have(binding, FIRST_AVAILABLE), Ok(true));
+        assert_eq!(driver.interrupted_transfer(binding), Ok(false));
+        assert!(matches!(
+            driver.check_transfer_files(&before),
+            Err(DriverError::Storage(
+                StoreFailure::Unauthorized | StoreFailure::Unavailable
+            ))
+        ));
+        if moved {
+            fs::rename(&other, original).expect("restore original");
+        } else {
+            fs::remove_file(&other).expect("remove extra link");
+        }
+        assert_eq!(driver.check_transfer_files(&before), Ok(()));
+        assert_eq!(trial.task(), before);
+        assert_eq!(trial.storage.database.totals(), totals);
+        request(&trial, Request::Blocked, 0);
+    };
+    // A second link invalidates the pin even during a cached path audit.
+    // That refusal consumes the cached audit before the moves. Windows
+    // denies moves of open payloads and directories.
+    let payload = &layout::payloads(&trial.directory, 1)[0];
+    refused(payload, false);
+    #[cfg(unix)]
+    {
+        refused(payload, true);
+        refused(trial.directory.parent().expect("registered root"), true);
+    }
+    apply(&trial, policy, SharingReply::Active);
+    request(&trial, Request::Interior, PIECE as u64);
+    trial.retire();
+    peers.close();
+}
 
 #[test]
 fn a_bad_upload_read_retires_the_grant_until_recheck_and_reauthorization() {

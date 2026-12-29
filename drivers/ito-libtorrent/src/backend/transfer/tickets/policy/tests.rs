@@ -96,3 +96,13 @@ fn a_recheck_defers_only_its_own_data_or_unavailable_flush_and_paces_the_next_tu
         }
     }
 }
+
+#[test]
+fn an_upload_denial_is_final_even_when_the_file_returns_before_the_audit() {
+    use StoreFailure::{Busy, Unauthorized, Unavailable};
+    for cause in [Busy, Unauthorized] {
+        assert!(refuse_upload(cause, || panic!("denied reads cannot probe")));
+    }
+    assert!(refuse_upload(Unavailable, || false));
+    assert!(!refuse_upload(Unavailable, || true));
+}

@@ -63,6 +63,8 @@ and [partial download followed by pause](../../native/ito-lt-sys/tests/native/to
   read or write. The same transfer block holds the original write bytes.
   Clear it before each read. Poll again without waiting for another signal.
   Cancelling revokes the ticket and joins the worker before buffers die.
+  [Refusing an upload](../../native/ito-lt-sys/tests/native/disk/upload.hpp) revokes the grant before
+  answering the ticket. A cancelled read under that old grant cannot diagnose damage.
 - A piece counts only after it was read back through the managed descriptor and hashed. See [reads-through-own-handles](../decisions/reads-through-own-handles.md).
 - Job credits are checked before the picker writes. Defaults: 1,024 writes, 1,024 hashes, 519 read blocks, 1,024 flushes. Peers are throttled at 64 queued write and hash jobs.
 - `seed_mode` counts unverified pieces as present. Never treat it as possession.
