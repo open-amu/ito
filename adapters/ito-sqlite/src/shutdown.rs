@@ -110,6 +110,9 @@ impl ShutdownStore for SqliteStore {
             || self.reader.quiesce(deadline),
             move |db| {
                 proofs::verify(db, history, &evidence)?;
+                if !evidence.is_empty() {
+                    crate::process_lock::clear(db)?;
+                }
                 certify(db, history)
             },
         )?;
@@ -118,7 +121,7 @@ impl ShutdownStore for SqliteStore {
             if let Some(process) = &self.process {
                 // The final transaction counted every active managed binding
                 // and ruled out unanswered creates that could hide a writer.
-                process.certified(proofs.len());
+                process.certified();
             }
         }
         Ok(clean)

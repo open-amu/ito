@@ -182,6 +182,12 @@ fn a_clean_reopen_in_the_same_process_cannot_attest_its_own_writer() {
         );
     };
     finish(&host.store);
+    assert!(
+        db.reader()
+            .query_row("SELECT mark IS NULL FROM process_lock", [], |r| r
+                .get::<_, bool>(0))
+            .expect("coverage already ended before releasing the lock")
+    );
     lock.close().expect("orderly release");
     let (next, guard) =
         ProcessLock::open(&db.path(), Some(host.history.profile), Fixed).expect("reopen");

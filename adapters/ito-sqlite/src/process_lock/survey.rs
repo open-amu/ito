@@ -67,10 +67,16 @@ impl RecoverySurvey for ProcessLock {
         history: History,
         execution: Execution,
     ) -> Option<ProfileInventory> {
-        if !Self::is_supported() || history != self.history {
+        if !super::qualified() || history != self.history {
             return None;
         }
-        self.check().ok()?;
+        let file = self
+            .with_owner(|owner| Ok(std::sync::Arc::clone(&owner.file)))
+            .ok()?;
+        file.check().ok()?;
+        if !file.conflicts().ok()? {
+            return None;
+        }
         self.with_owner(|owner| {
             if !matches!(owner.store, Store::Open)
                 || owner.prior.0.get(&key(execution.session)) != Some(&Some(execution))

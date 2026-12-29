@@ -1,6 +1,11 @@
 //! Hold a bound execution without a seal in another process. Vary the observed
 //! device at that end only, or drop just the descriptor without ending the owner.
 
+mod coverage;
+mod interruptions;
+#[cfg(target_os = "linux")]
+mod remount;
+
 use super::*;
 use ito_domain::{InstanceEpoch, InstanceId, Session};
 use ito_ports::recovery::RecoverySurvey;
@@ -13,6 +18,10 @@ fn hold_until_killed() -> Result<()> {
     let Some(path) = env::var_os(PATH) else {
         return Ok(());
     };
+    if env::var_os("ITO_EXIT_CUT").is_some() {
+        let _opened = ProcessLock::open(Path::new(&path), None, Fixed)?;
+        panic!("missed opening cut");
+    }
     let (store, lock) = ProcessLock::create(Path::new(&path), Fixed)?;
     lock.register(Session {
         instance: InstanceId::new(7).expect("driver"),
@@ -35,10 +44,15 @@ fn hold_until_killed() -> Result<()> {
 }
 
 fn killed(path: &Path, mode: &str, check: impl FnOnce() -> Result<()>) -> Result<()> {
-    let mut owner = Command::new(env::current_exe()?)
+    let mut command = Command::new(env::current_exe()?);
+    if let Some(point) = mode.strip_prefix("cut-") {
+        command.env("ITO_EXIT_CUT", point);
+    } else {
+        command.env(mode, "1");
+    }
+    let mut owner = command
         .args(["--exact", HOLDER, "--nocapture"])
         .env(PATH, path)
-        .env(mode, "1")
         .stdin(Stdio::piped())
         .stdout(Stdio::piped())
         .spawn()?;
@@ -52,13 +66,15 @@ fn killed(path: &Path, mode: &str, check: impl FnOnce() -> Result<()>) -> Result
         }
     });
     let ready = receive.recv_timeout(LIMIT);
-    let result = if ready.is_ok() { check() } else { Ok(()) };
+    let result = std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| {
+        if ready.is_ok() { check() } else { Ok(()) }
+    }));
     let _gate = owner.stdin.take().expect("no EOF");
     owner.kill()?;
     assert_eq!(owner.wait()?.signal(), Some(9));
     reader.join().expect("reader");
     ready.expect("writer bound before kill");
-    result
+    result.unwrap_or_else(|panic| std::panic::resume_unwind(panic))
 }
 
 fn proof(store: &SqliteStore, lock: &ProcessLock) -> Result<bool> {
@@ -83,7 +99,6 @@ fn recovered(path: &Path) -> Result<()> {
 }
 
 #[test]
-#[ignore = "the old stamp binds exit proof to a device number"]
 fn killed_owner_can_be_recovered_after_the_device_number_changes() -> Result<()> {
     if !ProcessLock::is_supported() {
         return Ok(());
@@ -95,7 +110,6 @@ fn killed_owner_can_be_recovered_after_the_device_number_changes() -> Result<()>
 }
 
 #[test]
-#[ignore = "the old stamp certifies a living process after lock loss"]
 fn a_live_owner_without_its_descriptor_blocks_open_until_killed() -> Result<()> {
     if !ProcessLock::is_supported() {
         return Ok(());
@@ -114,6 +128,16 @@ fn a_live_owner_without_its_descriptor_blocks_open_until_killed() -> Result<()> 
             Err(other) => return Err(other),
             Ok((store, lock)) => Some(proof(&store, &lock)?),
         };
+        if observed.is_none() {
+            assert!(matches!(
+                SqliteStore::open(&path, None, Fixed),
+                Err(StoreError::Busy)
+            ));
+            assert!(matches!(
+                ProcessLock::restore(&path, &dir.path().join("absent.bak"), None, Fixed),
+                Err(StoreError::Busy)
+            ));
+        }
         assert_eq!(std::fs::read(&sidecar)?, bytes);
         Ok(())
     })?;
