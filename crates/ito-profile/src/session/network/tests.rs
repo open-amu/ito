@@ -6,14 +6,38 @@ mod start;
 use super::*;
 
 #[test]
+fn only_selection_and_control_holds_wait_for_the_writer() {
+    use ito_ports::network::NetworkHold;
+
+    let current = (NetworkVersion::INITIAL, ControlVersion::INITIAL);
+    for (hold, expected) in [
+        (NetworkHold::Selection, RouteFact::Pending),
+        (NetworkHold::Control, RouteFact::Pending),
+        (
+            NetworkHold::Cooldown(Duration::from_secs(1)),
+            RouteFact::Restricted,
+        ),
+        (NetworkHold::ListenerCleanupFailed, RouteFact::Restricted),
+        (NetworkHold::Unavailable, RouteFact::Restricted),
+        (NetworkHold::Shutdown, RouteFact::Restricted),
+    ] {
+        let route = Route {
+            review: Some((current, Review::deferred(hold))),
+            ..Route::default()
+        };
+        assert_eq!(route.observed(current), expected);
+        assert!(route.settled(current));
+    }
+}
+
+#[test]
 fn only_an_unchanged_route_shares_its_observation_with_an_earlier_worker() {
     let first = (NetworkVersion::INITIAL, ControlVersion::INITIAL);
     let new_policy = (NetworkVersion::new(2).expect("new policy"), first.1);
     let new_intent = (first.0, ControlVersion::new(2).expect("new intent"));
     for next in [first, new_policy, new_intent] {
         let mut route = Route {
-            seen: Some(first),
-            blocked: Some(first),
+            review: Some((first, Review::Restricted)),
             ..Route::default()
         };
         let pending = route.announcements.clone();
@@ -23,7 +47,8 @@ fn only_an_unchanged_route_shares_its_observation_with_an_earlier_worker() {
             crate::status::network(route.observed(next)),
             (first == next).then_some(crate::status::NetworkConditions)
         );
-        route.blocked = Some(next);
+        route.review = Some((next, Review::QuotaExceeded));
+        assert!(!route.settled(next));
         assert_eq!(
             crate::status::network(route.observed(next)),
             Some(crate::status::NetworkConditions)

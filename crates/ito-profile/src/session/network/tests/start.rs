@@ -22,7 +22,6 @@ struct Samples {
 }
 
 #[test]
-#[ignore = "waiting for the first selection reports a network restriction"]
 fn a_new_download_waits_for_selection_without_a_network_warning() {
     assert_eq!(
         sample(false).selecting,
@@ -31,25 +30,21 @@ fn a_new_download_waits_for_selection_without_a_network_warning() {
 }
 
 #[test]
-#[ignore = "a paused writer reports a network restriction while resuming"]
 fn a_resume_waits_for_the_writer_without_a_network_warning() {
     assert_eq!(sample(false).resuming, (Activity::Starting, Discovery::Off));
 }
 
 #[test]
-#[ignore = "the closed route stays restricted after selection"]
 fn a_confirmed_selection_waits_for_the_next_open_route() {
     assert_eq!(sample(false).selected, (Activity::Starting, Discovery::Off));
 }
 
 #[test]
-#[ignore = "the closed route stays restricted after resume"]
 fn a_resumed_writer_waits_for_the_next_open_route() {
     assert_eq!(sample(false).resumed, (Activity::Starting, Discovery::Off));
 }
 
 #[test]
-#[ignore = "the closed route advertises discovery while rechecking"]
 fn a_recheck_keeps_discovery_off_on_an_open_host_policy() {
     let (activity, discovery) = sample(false).checking;
     assert!(matches!(activity, Activity::Checking(_)));

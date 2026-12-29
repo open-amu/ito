@@ -36,6 +36,12 @@ impl NetworkTarget {
         self.binding
     }
 
+    /// Whether the sampled writer allows an opening attempt. A positive
+    /// answer still requires policy approval and physical readback.
+    pub fn can_open(&self) -> bool {
+        self.can_open
+    }
+
     // A paused or frozen participant can still confirm a full withdrawal.
     // Never grant its requested transport while waiting for a physical resume.
     pub(super) fn constrain(&self, mut context: NetworkContext) -> NetworkContext {
