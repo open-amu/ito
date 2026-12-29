@@ -64,7 +64,7 @@
 
 ## 当前状态
 
-[复检提速](../../.agent/evidence/engine-recheck.md)和重新挂载后的退出证明已完成。macOS arm64 已实测重新挂载。Linux arm64 只在容器中验证，真实重新挂载和 Btrfs 子卷快照[尚未验证](host-interface/reopening.md#验证)。下一步是验证 Linux x64 和 Windows x64，门面接口尚未改动。
+[复检提速](../../.agent/evidence/engine-recheck.md)和重新挂载后的退出证明已完成。macOS arm64 已实测重新挂载，Linux arm64 只在容器中验证。Linux x64 的测试程序已通过[回环设备重新挂载和 Btrfs 子卷快照检查](host-interface/reopening.md#验证)。下一步是补齐 Linux x64 和 Windows x64 启用前的验证，门面接口尚未改动。
 
 2026-12-29 完成可行性研究后，维护者确定了以下四项安排。
 

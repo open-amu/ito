@@ -35,7 +35,8 @@
 [实测范围和提交](../../../.agent/evidence/capabilities.md#process-lifetime-lock)按平台记录。
 
 - macOS arm64 用 `hdiutil` 在 APFS 和日志式 HFS+ 上实际重新挂载。强行结束旧进程再换设备编号，任务能恢复。旧进程挂起但仍活着时，无论设备编号是否改变，`ProcessLock::open` 和 `SqliteStore::open` 都返回 `Busy`，强行结束旧进程后再打开能恢复。
-- Linux arm64 在 Btrfs 上的 Debian 容器中验证了进程身份、进程寿命锁和数据库升级。丢锁测试在同一次挂载中完成。[换用另一个回环设备重新挂载和创建可写 Btrfs 子卷快照](../../../tools/ci/remount.sh)仍待 CI 验证。
+- Linux arm64 在 Btrfs 上的 Debian 容器中验证了进程身份、进程寿命锁和数据库升级。丢锁测试在同一次挂载中完成。
+- Linux x64 的[两项 CI 检查](../../../.agent/evidence/engine-exit-proof.md#linux-x64-ci)都在 XFS、ext4 和 Btrfs 上换用另一个回环设备重新挂载。旧进程主动关闭锁描述符后仍活着时，两种打开方式都返回 `Busy`，记录不变。强行结束后，原卷能取得退出证明，Btrfs 可写快照不能。这次只在测试程序中验证了退出证明，未启用 Linux x64。
 
 ### 扩大平台范围
 

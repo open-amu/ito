@@ -41,16 +41,16 @@ Open platform work is listed in [platforms](platforms.md).
 
 ## Process lifetime lock
 
-2026-12-29, `868e85a8`. Only macOS arm64 and Linux arm64 are enabled. See the
+2026-12-29. Only macOS arm64 and Linux arm64 are enabled. Local checks at `868e85a8`. See the
 [tests and limits](engine-exit-proof.md) and [assumptions](../decisions/exit-needs-independent-proof.md).
 
 - macOS arm64 passed six real remounts on APFS and journaled HFS+. A living owner blocked
   both opens after losing its lock. An ordinary user retained proof across two opens with
   the old PID occupied by a process of another user in a simulated reuse.
-- Linux arm64 passed 20 process and 33 SQLite cases in a Debian container. Injected equal
-  boot clock offsets allowed comparison. A new PID namespace can still block an unsealed
-  task permanently. The owner probe used one mount. Loop remounts and Btrfs snapshots await
-  CI. Linux x64 and Windows x64 remain unqualified.
+- Linux arm64 passed 20 process and 33 SQLite cases in a Debian container on one mount. Injected equal
+  boot clock offsets allowed comparison. A new PID namespace can permanently block an unsealed task.
+- Linux x64 [CI at `d9590f66`](engine-exit-proof.md#linux-x64-ci) passed six loop remounts on XFS,
+  ext4 and Btrfs. Both writable snapshots lacked proof. Linux x64 and Windows x64 remain unqualified.
 
 ## Managed metainfo
 

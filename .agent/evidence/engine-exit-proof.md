@@ -1,7 +1,7 @@
 # Exit proof across a remount
 
 2026-12-29. The [decision](../decisions/exit-needs-independent-proof.md) gives the assumptions.
-Latest code at `868e85a8`. All results below are local. Rust 1.99.1, debug builds.
+Local arm64 checks through `868e85a8` and Linux x64 CI at `d9590f66` used Rust 1.99.1, debug builds.
 
 ## Reproductions
 
@@ -103,9 +103,26 @@ The [remount entry](../../adapters/ito-sqlite/src/process_lock/file/tests/reopen
 also ran separately with both FIFOs active. Both owner states passed on the same mount.
 The child closed the descriptor in the live case. Device changes were simulated in unit tests.
 
-The [Linux script](../../tools/ci/remount.sh) still needs CI to exercise loop-device changes on
-XFS, ext4 and Btrfs and the writable Btrfs snapshot with matching file numbers, contents and UUID.
-No Linux x64, Windows or mobile qualification was run.
+## Linux x64 CI
+
+2026-12-29, Ubuntu 26.04.1, PR #80 head `d9590f66`, merge checkout `9e2e7a70`.
+In run 52582112541, attempt 1, both jobs ran the [remount script](../../tools/ci/remount.sh).
+Each ran one dedicated SQLite test per filesystem. All six passed. Device numbers below
+are `st_dev` at the mount root. Btrfs can reuse a synthetic number across loop devices.
+
+| Job | Loop | XFS | ext4 | Btrfs |
+|---|---|---|---|---|
+| Core (Linux) 162701424975 | 2 → 3 | 1794 → 1795 | 1794 → 1795 | 56 → 56 |
+| Native (Linux, debug) 162701557757 | 0 → 1 | 1792 → 1793 | 1792 → 1793 | 57 → 57 |
+
+A killed owner yielded proof after remount. A second owner closed its descriptor before
+unmount and stayed alive. An independent lock succeeded, yet both opens returned `Busy`
+and preserved the record byte for byte. After SIGKILL that owner also yielded proof.
+In each job the writable Btrfs snapshot matched the source UUID and both files' inode
+numbers and bytes. Subvolume IDs differed. The snapshot received no proof and the source did.
+
+The private test binary checked exit proof only. Forced detach with open descriptors and
+full task retirement were outside this probe. Linux x64, Windows and mobile remain unqualified.
 
 ## Independent guard checks
 
