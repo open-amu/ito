@@ -12,11 +12,10 @@ const FULL: VerifiedBytes = VerifiedBytes {
 
 fn sealed(app: &ProfileClient) -> TaskId {
     let task = complete(app);
-    // The native seal and publication of its picker observation are
-    // independent. Keep the subscriber idle until both are visible.
     eventually(|| {
-        let current = app.task_view(task).expect("visible task");
-        current.status.activity == Activity::Idle && current.status.verified == Some(FULL)
+        published_picker(app, task).is_some_and(|status| {
+            status.activity == Activity::Idle && status.verified == Some(FULL)
+        })
     });
     task
 }

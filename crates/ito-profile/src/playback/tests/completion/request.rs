@@ -111,15 +111,8 @@ fn long_recheck(pressure: bool, open: bool) {
     if !pressure {
         assert_eq!(refused, Some(ProfileError::Storage(StoreFailure::Busy)));
     }
-    eventually(|| {
-        running(&app, task)
-            && app
-                .task_view(task)
-                .expect("picker")
-                .status
-                .verified
-                .is_some()
-    });
+    // Keep the clock fixed until the worker has observed the resume.
+    eventually(|| running(&app, task) && published_picker(&app, task).is_some());
     let checked = app.task(task).expect("verified");
     assert_eq!(checked.execution(), queued.execution());
     assert_eq!(checked.control_version(), queued.control_version());

@@ -21,6 +21,22 @@ fn running(app: &ProfileClient, task: TaskId) -> bool {
             .any(|binding| current.writers().binding_paused(binding) == Some(false))
 }
 
+// A seal can populate task_view before the worker has served pending
+// readers or published that revision. Inspect the buffer without polling
+// the subscriber whose first delivery the test needs to observe.
+fn published_picker(app: &ProfileClient, task: TaskId) -> Option<crate::TaskStatus> {
+    let current = app.task(task).expect("current writer");
+    let key = ito_ports::watch::StatusKey::from(&current);
+    app.shared
+        .parking
+        .recent()
+        .since(&mut 0)
+        .into_iter()
+        .find(|entry| entry.key == key)
+        .map(|entry| entry.at(std::time::Instant::now()).status)
+        .filter(|status| status.traffic.is_some())
+}
+
 fn driver(app: &ProfileClient, task: TaskId) -> Arc<Driver> {
     let readers = app.shared.playback.0.lock().expect("registrations");
     readers

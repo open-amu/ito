@@ -1,9 +1,7 @@
 # Managed task status
 
-The [host](../map/profile.md) reads one task, and a
-[subscription](../map/watch.md) delivers both durable events and current observations.
-For the earlier public and isolated reconnect results see
-[tracker observations](managed-profile-space-and-routes.md#public-tracker-observations).
+See [host queries](../map/profile.md), [subscriptions](../map/watch.md) and
+[earlier reconnect checks](managed-profile-space-and-routes.md#public-tracker-observations).
 
 ## Selection progress and routing
 
@@ -63,6 +61,9 @@ and native checks (665 Rust tests, 18 CTest cases, the example and linkage audit
 
 ## Delivery
 
+- At `cd2eebfc` Linux and Windows Release reached the first poll before the new report.
+  Holding publication on macOS also advanced the [reader clock](../../crates/ito-profile/src/playback/tests/completion/request.rs)
+  too early. Both checks passed when they waited for live traffic at the sealed revision.
 - [Managed subscribers](../../crates/ito-profile/src/playback/tests/completion/subscription.rs)
   can replay an unacknowledged seal, consume statuses alone and regain access only with
   a fresh grant. [Runtime contracts](../../tests/contracts/watch/access.rs) revoke the
