@@ -72,9 +72,9 @@ This page defines host guarantees. See the [map](../map/overview.md) and [decisi
   Flush the installed picker before carrying unsent choices or pauses. Never infer a user pause.
   Grants need a result or independent exit. Wait for the root. Missing or changed paths and an interrupted
   disk worker require [unsealed retirement](../decisions/retire-changed-paths.md), without a shutdown receipt.
-- A checkpoint suggests what to hash. Only pieces that the new session verified count as present. With the same
-  driver format and unchanged choice, hash every saved piece inside the selection. A changed format or
-  a replacement choice before the successor's first seal requires hashing the whole selection.
+- Only pieces verified by the new session count as present. A task with registered metainfo hashes its whole selection after every restart.
+  Without it, the same driver format and an unchanged choice, hash every saved piece inside the selection.
+  A changed format or a replacement choice before the successor's first seal requires hashing the whole selection.
 - A task predating metainfo storage requires a one-time supply matching its confirmed layout. After supply,
   recheck the whole selection even with the same driver format. If it contains data and no selected piece
   verifies, keep the writer paused and the files claimed. The host must report the failure to the user.

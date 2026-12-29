@@ -4,16 +4,14 @@
 
 Local diagnostics, 2026-12-29, Apple M5 Pro, macOS 27.3.1 arm64, internal APFS SSD,
 Rust 1.99.1, libtorrent 2.0.16. A is `26adb7e0`, B is `af4909e6` (final code).
-Both release builds used the same locked dependencies and bridge. The only native crate
-difference between revisions is the waiter's documentation. No peer, tracker, network approval,
-concurrent build or other test suite. Warm cache. No cache purge or device-wide measurement.
+Both release builds used the same locked dependencies and bridge. Only waiter docs differed in the native crate.
+Warm cache, no network, concurrent builds, other suites, cache purge or device-wide measurement.
 
 A temporary caller of the public profile API was compiled in each source archive with
 `cargo build --release --locked --offline --target aarch64-apple-darwin -p ito-profile --features native --example recheck_measure`.
 The local runner used `python3 -B run.py empty 8g mixed eight single six sparse pause remove close`.
-A small setup encountered `Storage(Busy)` before timing. Both callers were rebuilt with
-bounded retries using the same request for each edit. A small comparison passed before the
-recorded series. To reconstruct each case, run A B B A, making a fresh profile per sample.
+After `Storage(Busy)` during setup, both callers passed a small comparison with bounded same-request retries.
+Run each case A B B A with a fresh profile per sample.
 
 1. In A create one task per input, select the sole file, wait for the empty seal and close cleanly.
    Use trackerless v1 metainfo with a single file named `a`, 256 KiB pieces of ASCII A and
@@ -75,12 +73,10 @@ The extra CPU remains at matched task counts and equal verified bytes, even incl
 | Six | 0.5898/0.5937 → 0.7389/0.7466 | 0.2931 → 0.2169 | 0.2966 → 0.5220 | 0.6010 → 0.7489 |
 | Eight | 0.6070/0.6076 → 0.8947/0.9286 | 0.2905 → 0.2307 | 0.3165 → 0.6640 | 0.6188 → 0.9048 |
 
-At eight, +0.348 s in the kernel outweighs a 0.060 s user-time saving per task.
-Removing the fixed delay lets more disk work overlap. The caller made fewer view
-polls (638 vs 1,244 per group), while all child threads together used about 7.2 cores
-through the new seal vs 2.4 before. The local [disk waiter](../../drivers/ito-libtorrent/src/backend/transfer/checkpoint/restart.rs)
-and the [background watcher](../../drivers/ito-libtorrent/src/backend/signal.rs)
-both observe the native publication.
+At eight, +0.348 s in the kernel outweighs a 0.060 s user-time saving per task. Removing the delay
+increases overlap. View polls fell from 1,244 to 638 per group while average core use rose from 2.4 to 7.2.
+The local [disk waiter](../../drivers/ito-libtorrent/src/backend/transfer/checkpoint/restart.rs)
+and [background watcher](../../drivers/ito-libtorrent/src/backend/signal.rs) both see native publications.
 
 Two local variants isolated these costs in separate full-file comparisons. Run B C C B
 and B D D B with the same caller and eight active checks. Every piece verified. Payload mtimes
@@ -106,10 +102,8 @@ No generation 2 or later seal existed at the result.
 | Remove, claims released | 0.338/0.341 | 0.414/0.421 | 6.504/6.559 | 15.695/15.902 |
 | Close to Clean | — | — | 104.691/104.927 | 112.442/115.407 |
 
-A still had a bound generation 2 writer at Idle. B drained the interrupted picker and
-reached Ready with generation 3 and zero bindings after 91.588 and 111.240 ms
-(median 101.414 ms). The old Idle observation does not measure a completed drain.
-Shutdown, flush and verified closure can take longer than one driver turn.
+A was still bound at Idle in generation 2. B drained the picker and reached Ready with generation 3
+and zero bindings in 91.588 and 111.240 ms (median 101.414 ms). Closure can exceed one turn.
 
 ## Correctness checks
 
@@ -142,5 +136,15 @@ The following SHA-256 digests cover all measured JSON lines in execution order.
 - B/C (4) `dc0de29dc437c087e594fd65d833b605ad995b6f60aa1d0d37a11bab435b2e59`
 - B/D (4) `500d3033059f251c782f6ef1517303f0864d503860da1c00629db864bdda9658`
 
-**Limits.** Warm clean handoff only. No Windows, Linux, cold cache, mechanical disk, 4 MiB piece,
-ten-task group, mobile or network transfer timing. One file operation can exceed the 10 ms budget.
+## Limits
+
+- The paired runs exclude Windows, Linux, cold cache, mechanical disks, mobile, 4 MiB pieces,
+  ten-task groups and network transfers. One file operation can exceed the 10 ms budget.
+- Each missing run audits all selected files. Cost grows roughly with runs × selected files.
+  A separate review probe on macOS arm64, warm cache, offline, ran each release build once on 2026-12-29.
+  With alternate files present among 250 × 256 KiB files and 64 KiB pieces, `f8ea3d85` took 20.64 s and
+  `27cad6cd` took 2.59 s. Both sealed the same 500 of 1,000 pieces. About 93% of the new driver's thread samples were in `check_pins`.
+- Linux writeback failure is an accepted, untested risk. This hypothesis has not been reproduced.
+  If a prior process already observed the writeback error, clean cached pages might remain readable but absent
+  on disk. The old scan rewrote them. A flush alone might then succeed and seal bytes lost on power failure.
+  The next writer hashes again before delivery and can download missing pieces again.
