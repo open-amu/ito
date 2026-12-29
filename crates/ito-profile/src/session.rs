@@ -110,15 +110,9 @@ impl<'a> SessionWorker<'a> {
                 && task.confirmed_selection().is_some()
                 && matches!(task.selection(), Some(SelectionStatus::Pending(_)))
                 && self.root.identity().is_ok();
-            // A user pause interrupts a scan. A bound partial picker
-            // cannot resume, so drain it and leave the full choice queued.
-            let pausing = task.desired() == Desired::Paused
-                && task.rechecking()
-                && task.confirmed_selection().is_some()
-                && self.hold.local() != Local::Metainfo;
             let retiring = closing
                 || changing
-                || pausing
+                || self.retire_paused_scan(&task, binding)
                 || self.transfer.retire(task.desired(), self.hold.full());
             // A successful audit is for this handoff only. If another
             // edit wins, wait for a fresh observation of the same pins.

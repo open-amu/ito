@@ -10,6 +10,7 @@ use std::sync::mpsc::sync_channel;
 
 enum Interrupt {
     Outage,
+    PauseAway,
     Pause,
     Remove,
     Close,
@@ -23,6 +24,11 @@ fn a_root_outage_mid_recheck_after_reopen_preserves_both_verified_pieces() {
 #[test]
 fn a_pause_mid_recheck_drains_the_partial_picker_and_resume_rechecks_both_pieces() {
     interrupt(Interrupt::Pause);
+}
+
+#[test]
+fn pausing_a_scan_with_the_root_away_keeps_removal_available() {
+    interrupt(Interrupt::PauseAway);
 }
 
 #[test]
@@ -157,6 +163,24 @@ fn interrupt(action: Interrupt) {
                 app.task(task).expect("new picker").completion(),
                 Some(Completion::AllVerified)
             );
+            assert_eq!(host.close(timeout), Ok(ShutdownState::Clean));
+            return;
+        }
+        Interrupt::PauseAway => {
+            fs::rename(&root, &away).expect("move root");
+            let paused = app.pause(key(), task, version).expect("pause");
+            proceed.send(()).expect("continue");
+            eventually(|| {
+                app.task_view(task).map(crate::status::obstacle) == Ok(Some(crate::status::Files))
+            });
+            assert_eq!(
+                app.task(task).expect("held").execution(),
+                pending.execution()
+            );
+            app.remove(key(), task, paused.control_version)
+                .expect("remove");
+            fs::rename(&away, &root).expect("return original");
+            eventually(|| app.task(task).expect("release").is_released());
             assert_eq!(host.close(timeout), Ok(ShutdownState::Clean));
             return;
         }

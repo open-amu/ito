@@ -22,6 +22,23 @@ impl SessionWorker<'_> {
             && self.root.identity().is_ok()
     }
 
+    // A live partial picker cannot resume. Drain it and keep the full
+    // choice queued, but leave edits available while the root is away.
+    pub(super) fn retire_paused_scan(&mut self, task: &Task, binding: Option<Binding>) -> bool {
+        if task.desired() != Desired::Paused
+            || !task.rechecking()
+            || task.confirmed_selection().is_none()
+            || self.hold.local() == Local::Metainfo
+        {
+            return false;
+        }
+        if self.waiting_for_root() {
+            self.hold_files(binding);
+            return false;
+        }
+        true
+    }
+
     pub(super) fn can_retire(&self, task: &Task, work: &[DriveAction], pending: bool) -> bool {
         task.desired() != Desired::Removed
             && !task.is_frozen()
