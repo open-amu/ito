@@ -6,7 +6,6 @@
 - Runtime: [recovery.rs](../../crates/ito-runtime/src/recovery.rs) (`verify_restore`, `release`), paging in [recovery/page.rs](../../crates/ito-runtime/src/recovery/page.rs)
 - Planning: [recovery.rs](../../crates/ito-engine/src/recovery.rs)
 - Storage: [recovery.rs](../../adapters/ito-sqlite/src/recovery.rs), [open/backup.rs](../../adapters/ito-sqlite/src/open/backup.rs), [open/activate_backup.rs](../../adapters/ito-sqlite/src/open/activate_backup.rs)
-- In-process owner: [process_lock.rs](../../adapters/ito-sqlite/src/process_lock.rs), [file continuity](../../adapters/ito-sqlite/src/process_lock/file/stamp.rs), [registration](../../adapters/ito-sqlite/src/process_lock/authority.rs), [exit survey](../../adapters/ito-sqlite/src/process_lock/survey.rs), [cancellation and handoff](../../adapters/ito-sqlite/src/process_lock/close.rs)
 
 ## Owns
 
@@ -14,14 +13,39 @@ What happens after a reopen: unanswered creates become uncertain, pages of tasks
 inspected against their own session, a restored backup stays frozen until a survey of the
 whole profile, and a removed task gives up its claim once everything drained.
 
+## Process lifetime lock
+
+Only [qualified hosts](../evidence/capabilities.md#process-lifetime-lock) on macOS arm64 and Linux arm64
+can use [ProcessLock](../../adapters/ito-sqlite/src/process_lock.rs) to attest exit of in-process drivers.
+See the [decision and limits on copies](../decisions/exit-needs-independent-proof.md).
+
+1. Under the database lock, [reserve](../../adapters/ito-sqlite/src/process_lock/file.rs) `.ito-life`
+   and inspect the [owner record](../../adapters/ito-sqlite/src/process_lock/file/record.rs) before
+   SQLite activation or restore. If the previous owner is still alive, even in the same process,
+   open returns `Busy` and preserves the record. This holds after a forced unmount drops the lock.
+2. [ProcessIdentity](../../adapters/ito-process-sys/src/lib.rs) compares boot, PID and process start.
+   [Linux](../../adapters/ito-process-sys/src/linux.rs) checks PID and time namespaces and uses a process
+   descriptor to distinguish exit from a hidden process. [Darwin](../../adapters/ito-process-sys/src/darwin.rs)
+   reads the boot session and BSD process information. An inconclusive lookup drops prior coverage.
+3. After release or process exit, [match the files](../../adapters/ito-sqlite/src/process_lock/file/identity.rs)
+   by storage history, parent volume UUID, Btrfs subvolume and both inodes. Compare each file's device
+   number with the pinned parent's at open. Never persist that number. A mismatch or unsupported
+   volume allows open without proof. An I/O failure reading the volume fails the open.
+4. [Install the stamp](../../adapters/ito-sqlite/src/process_lock/file/stamp.rs) using the
+   [database mark](store.md). A missing or mismatched record starts coverage after the highest existing execution.
+   Sync the new owner record and directory before [registration](../../adapters/ito-sqlite/src/process_lock/authority.rs).
+5. The [exit survey](../../adapters/ito-sqlite/src/process_lock/survey.rs) checks both files and the
+   complete record again. A second independent open must conflict on the lock. Only a previously
+   unsettled managed execution in the covered range with its own session can qualify.
+6. [Handoff](../../adapters/ito-sqlite/src/process_lock/close.rs) records release after certified
+   [shutdown](shutdown.md) and return of all registrations. A failed startup may cancel after closing
+   the store only if it never registered a session.
+
 ## Must not break
 
 - Recovery never issues a create to replace a missing answer.
-- The process lock covers only previously unsettled managed executions. Store closure,
-  abandoned guards and inherited descriptors must never create a false exit.
-  An unsupported creation time at startup invalidates all old coverage while
-  keeping exclusive ownership. Reject loss of a qualified identity during use.
-  The [successor and custody checks](checkpoint-and-restart.md) remain mandatory.
+- Store closure, abandoned guards and inherited descriptors must never create a false exit.
+  The [successor and custody checks](checkpoint-and-restart.md) remain mandatory after a positive survey.
 - One blocked session does not stall other tasks in the page.
 - Restoring rotates the store epoch. An old epoch cannot confirm anything in the new one.
 - `verify_restore` needs a complete independent survey that matches history and watermark.
@@ -38,4 +62,12 @@ whole profile, and a removed task gives up its claim once everything drained.
 - [Windows backup and restore](../../tests/platform/windows/sqlite/backup.rs), [failure boundaries](../../adapters/ito-sqlite/src/open/backup/windows/tests.rs)
 - Crash: [restart.rs](../../tests/faults/restart.rs), [lost_writer/restore.rs](../../tests/faults/lost_writer/restore.rs), [open/tests/interruption.rs](../../adapters/ito-sqlite/src/open/tests/interruption.rs)
 - [Process handoff](../../tests/faults/managed/process_lock.rs), [inherited description](../../adapters/ito-sqlite/src/process_lock/file/tests.rs), [clean close](../../adapters/ito-sqlite/src/process_lock/tests.rs)
+- [Process identity and PID reuse](../../adapters/ito-process-sys/src/tests.rs),
+  [Linux process visibility](../../adapters/ito-process-sys/src/linux/tests.rs),
+  [Darwin process states](../../adapters/ito-process-sys/src/darwin/tests.rs),
+  [device changes and lock loss](../../adapters/ito-sqlite/src/process_lock/file/tests/reopen.rs),
+  [file and volume identities](../../adapters/ito-sqlite/src/process_lock/file/identity/tests.rs)
+- [Copies and lost coverage](../../adapters/ito-sqlite/src/process_lock/file/tests/reopen/coverage.rs),
+  [kills during open](../../adapters/ito-sqlite/src/process_lock/file/tests/reopen/interruptions.rs),
+  [remount probes](tests-and-tools.md#remount-probes)
 - [Killed successor after clean shutdown](../../tests/faults/managed/process_lock/successor.rs), [legacy and drained exclusions](../../tests/faults/managed/process_lock/handoff.rs)

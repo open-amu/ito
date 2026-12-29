@@ -12,21 +12,40 @@ open question. Never infer a reply, binding, rejection or stop page. Isolate lat
 **Rejected.** A free lock, absent PID, PID lacking birth and boot identity or `DriverNotBuilt`
 could leave a late create or surviving child writing the same files.
 
-**In-process exception, 2026-12-27.** On [tested platforms](../evidence/capabilities.md#process-lifetime-lock),
-the [process lock](../../adapters/ito-sqlite/src/process_lock.rs) can supply item 1 alone. Take
-`.ito-life` before any registration. Closing the store releases only `.ito-lock`. Keep the lifetime
-lock until process exit or clean handoff. A failed startup can return its unused reservation after
-store close and preserve the old record only if no session ever registered.
+**In-process drivers, 2026-12-29.** On [tested platforms](../evidence/capabilities.md#process-lifetime-lock),
+the [process lifetime lock](../../adapters/ito-sqlite/src/process_lock.rs) and its record can supply
+item 1. Closing the store releases only `.ito-lock`. A forced unmount can take `.ito-life` away from
+a living owner. An inherited descriptor can also keep the lock after the owner dies.
 
-The lower bound belongs to this storage history, physical database and physical sidecar. Exclude
-this process, external drivers, restores, already drained bindings and executions at or below the bound.
-An ordinary open clears coverage. Start again after the highest existing execution ID. At open,
-if either birth time is unsupported or at or before the Unix epoch, clear coverage but keep the lock.
-An inode can be reused. Other metadata errors or a lost identity during operation prevent certification.
+**What the proof assumes**
+
+1. Only Ito changes the contents of the database and `.ito-life`. Putting back old contents of either
+   or both files, or opening a copy of the volume, is a restore and must go through [`restore`](../rules/behaviour.md#restart).
+2. Data that was synced stays on disk.
+3. The system reports boot, process and volume identities correctly.
+
+**Owner.** Take the lock and inspect its record before changing the database. Compare boot session,
+PID and process start time. Linux also needs the PID and time namespaces. A living owner, including
+the caller, means `Busy`. Leave the record untouched. A released record or a confirmed exit allows
+the next check. An inconclusive observation excludes all previous executions.
+
+**Files.** Match the storage history, volume UUID, Btrfs subvolume, both inodes and a shared random
+mark. An inode can be reused. The device number can change on remount, so compare it only between
+the pinned parent directory and both files at open. An unavailable stable identity ends coverage.
+Other I/O errors fail the open. Before issuing proof, recheck both names and the record and require
+an independent open of the lock file to conflict.
+
+**Coverage.** Start after the highest existing execution ID on upgrade or a break in coverage.
+Commit the new database mark first. Sync the matching record with the current owner and the parent
+directory before registration. A torn record or a mismatch loses coverage. An ordinary open or
+restore clears it. Exclude this owner's registrations, external drivers, already drained bindings
+and executions at or below the lower bound. After store close, a failed startup may record release
+only if no session ever registered.
 
 Preserve coverage for an unsent successor across clean handoff only when every registration returned
 and the [final transaction](../../adapters/ito-sqlite/src/shutdown/proofs.rs) excludes unsettled creates
-and active bindings. A retained binding certified by shutdown invalidates coverage.
+and active bindings. A retained binding clears the database mark in that transaction, before the
+owner records release. This order protects a crash between the two writes.
 
 **Closing during native startup.** A slot can be full or a worker can
 fail before dispatch. Close can begin after the session thread exits

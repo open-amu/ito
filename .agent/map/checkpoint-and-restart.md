@@ -81,7 +81,8 @@ Refusals can consume earlier versions without verifying any data.
 
 The `*_after_exit` calls need three proofs at once: an independent survey that the exact old
 session exited, an unused successor registration on the same instance with a higher epoch,
-and exclusive custody of the whole file group. Details in
+and exclusive custody of the whole file group. For in-process drivers follow the
+[process lifetime lock](recovery.md#process-lifetime-lock). Details in
 [exit-needs-independent-proof](../decisions/exit-needs-independent-proof.md).
 
 ## Must not break

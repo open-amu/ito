@@ -22,6 +22,9 @@ marker that commits last.
 ## Must not break
 
 - The clean marker needs every active writer, its final checkpoint serial and a held drain lease.
+- If shutdown certifies retained bindings, the [final transaction](../../adapters/ito-sqlite/src/shutdown.rs)
+  also clears the database mark. The [process lifetime lock](recovery.md#process-lifetime-lock)
+  can record release only after all registrations return.
 - Shutdown never writes a pause command, changes a control version or releases a claim.
 - An admission or send grant during the preflight returns `Busy` before anything is sealed.
 - `Pending` and `TimedOut` are retried on the same coordinator. A timeout proves nothing.

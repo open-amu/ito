@@ -9,6 +9,12 @@ and coordinator. [Startup](../../crates/ito-profile/src/profile/startup.rs) dist
 [Shared state](../../crates/ito-profile/src/shared.rs) lends the same store
 and scheduler to every runtime entry. No runtime entry depends on this crate.
 
+Only `ManagedProfile::open` retries `Busy` while acquiring the database lock,
+[process lifetime lock](recovery.md#process-lifetime-lock) or root, including a living previous owner.
+Each failed attempt returns its reservations before waiting. Delays start at 10 ms and double up
+to 50 ms within a 250 ms retry window. An individual operation can take longer. Creation and
+restore can already have published a database when root registration fails, so neither retries.
+
 ## Read one task
 
 [Task view](../../crates/ito-profile/src/status.rs) joins an [authorized projection](watch.md)
@@ -118,6 +124,8 @@ during recheck or without a live sample. Rates require the same intent too.
 
 ## Checks
 
+- [Startup with an injected clock](../../crates/ito-profile/src/profile/startup/tests.rs)
+  checks retries, the deadline, release of each lock and immediate return on a wrong profile.
 - [Native client operations](../../tests/contracts/libtorrent/profile.rs),
   [startup and close](../../tests/contracts/libtorrent/profile/lifecycle.rs),
   [restore](../../tests/contracts/libtorrent/profile/restore.rs)

@@ -25,11 +25,19 @@ projections, events, receipts and witnesses.
   and its lock. Backup destinations only need their own sidecars.
   Use one stored file name for the lock and journals. Keep the directory chain pinned
   until both connections close. Refuse reparse points and multiple file links.
-- Startup creates nothing. A missing file is an error, and creation is an explicit mode.
+- Opening an existing profile never creates a missing database. Creation is an explicit mode.
 - Snapshots rebuild through legal transitions. Impossible facts are corruption.
 - Error text never contains SQL, paths or request values.
 
-The last entry of `SCHEMA` is version 15. [Migration 038](../../adapters/ito-sqlite/migrations/038_completion.sql)
+The last entry of `SCHEMA` is version 16. [Migration 039](../../adapters/ito-sqlite/migrations/039_process_lock.sql)
+adds one `process_lock` row. Its mark is either NULL or a nonzero 16-byte value shared with
+the [process lifetime lock](recovery.md#process-lifetime-lock). An upgrade keeps every claim
+and starts unmarked. The old lock record grants no proof. When coverage starts again,
+commit the new mark before publishing it in the lock file.
+[Ordinary open and restore](../../adapters/ito-sqlite/src/lib.rs) clear the mark in the recovery
+transaction even if the lock file is absent.
+
+Version 15 [migration 038](../../adapters/ito-sqlite/migrations/038_completion.sql)
 adds [selection progress](../../adapters/ito-sqlite/src/projection/completion.rs) to tasks and events.
 The columns `completion`, `verified_bytes` and `wanted_bytes` are present or absent together.
 The task retains the selection version of a local seal. Upgraded rows remain unknown.
@@ -63,6 +71,8 @@ even if the installed history has since become unreadable. Interrupted activatio
 ## Tests
 
 - Unit tests next to each module, upgrades in `adapters/ito-sqlite/src/open/tests/upgrades/`
+- [Upgrade from v15 and damaged marks](../../adapters/ito-sqlite/src/open/tests/upgrades/v15.rs),
+  [kill during v16 activation](../../adapters/ito-sqlite/src/open/tests/interruption/v15.rs)
 - [Damaged or newer destination](../../adapters/ito-sqlite/src/open/tests/restore/displaced.rs), [managed restore](../../tests/contracts/libtorrent/profile/restore.rs)
 - [Upgrade from v13](../../adapters/ito-sqlite/src/open/tests/upgrades/v13.rs), [metainfo transactions](../../adapters/ito-sqlite/src/commit/tests/sources/metainfo.rs)
 - Contracts and crashes across crates: most of `tests/contracts/` and `tests/faults/`
