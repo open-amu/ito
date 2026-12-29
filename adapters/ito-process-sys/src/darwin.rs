@@ -1,5 +1,5 @@
-//! Request zombies explicitly. A stopped owner keeps its original start
-//! time and can still resume after a forced unmount.
+//! KERN_PROC_PID exposes the same start time for the caller and for a
+//! process of another user that has taken over the recorded PID.
 
 use super::{ProcessIdentity, boot_uuid};
 use std::{io, process};
@@ -32,61 +32,89 @@ pub(super) fn current() -> Option<ProcessIdentity> {
     })
 }
 
-const SIZE: i32 = size_of::<libc::proc_bsdinfo>() as i32;
+// The 64-bit Darwin SDK defines kinfo_proc in sys/sysctl.h, starting
+// with extern_proc in sys/proc.h. libc omits the type. Only these three
+// fields are read. Never decode a reply of a different size.
+#[repr(C)]
+struct KinfoProc {
+    start: libc::timeval,
+    _pointers_and_flags: [u8; 20],
+    status: u8,
+    pid: libc::pid_t,
+    _rest: [u8; 604],
+}
 
-fn buffer() -> libc::proc_bsdinfo {
-    // SAFETY: Every field in Darwin's proc_bsdinfo is an integer or an
-    // array of integers. Initialize even the fields libproc may skip.
-    #[expect(unsafe_code, reason = "libc exposes no empty proc_bsdinfo constructor")]
-    unsafe {
-        std::mem::zeroed()
+const SIZE: usize = size_of::<KinfoProc>();
+const _: () = {
+    assert!(SIZE == 648);
+    assert!(std::mem::offset_of!(KinfoProc, status) == 36);
+    assert!(std::mem::offset_of!(KinfoProc, pid) == 40);
+};
+
+fn buffer() -> KinfoProc {
+    KinfoProc {
+        start: libc::timeval {
+            tv_sec: 0,
+            tv_usec: 0,
+        },
+        _pointers_and_flags: [0; 20],
+        status: 0,
+        pid: 0,
+        _rest: [0; 604],
     }
 }
 
 pub(super) fn lookup(pid: u32) -> io::Result<Option<u64>> {
     let mut info = buffer();
-    // SAFETY: PROC_PIDTBSDINFO writes a single proc_bsdinfo into this
-    // exclusively borrowed allocation of SIZE bytes and retains no pointers.
-    #[expect(unsafe_code, reason = "Darwin process observation requires libproc")]
-    let received = unsafe {
-        libc::proc_pidinfo(
-            pid as i32,
-            libc::PROC_PIDTBSDINFO,
-            1,
+    let mut length = SIZE;
+    let mut name = [
+        libc::CTL_KERN,
+        libc::KERN_PROC,
+        libc::KERN_PROC_PID,
+        pid as i32,
+    ];
+    // SAFETY: name has exactly the supplied number of integers. The
+    // writable buffer has length SIZE and contains only integer fields.
+    // sysctl retains neither it nor the length pointer after the call.
+    #[expect(unsafe_code, reason = "Darwin KERN_PROC_PID requires sysctl")]
+    let status = unsafe {
+        libc::sysctl(
+            name.as_mut_ptr(),
+            name.len() as libc::c_uint,
             (&raw mut info).cast(),
-            SIZE,
+            &mut length,
+            std::ptr::null_mut(),
+            0,
         )
     };
-    if received <= 0 {
-        return failed(io::Error::last_os_error());
+    if status != 0 {
+        return Err(io::Error::last_os_error());
     }
-    decode(pid, received, &info)
+    decode(pid, length, &info)
 }
 
-fn failed(error: io::Error) -> io::Result<Option<u64>> {
-    if error.raw_os_error() == Some(libc::ESRCH) {
-        Ok(None)
-    } else {
-        Err(error)
+fn decode(pid: u32, received: usize, info: &KinfoProc) -> io::Result<Option<u64>> {
+    use io::ErrorKind::InvalidData;
+    // Only a successful empty reply means that no such PID exists.
+    if received == 0 {
+        return Ok(None);
     }
-}
-
-fn decode(pid: u32, received: i32, info: &libc::proc_bsdinfo) -> io::Result<Option<u64>> {
-    if received != SIZE {
-        return Err(io::ErrorKind::InvalidData.into());
+    if received != SIZE || info.pid <= 0 || info.pid as u32 != pid {
+        return Err(InvalidData.into());
     }
-    if info.pbi_pid != pid || info.pbi_start_tvsec == 0 || info.pbi_start_tvusec >= 1_000_000 {
-        return Err(io::ErrorKind::InvalidData.into());
+    let seconds = info.start.tv_sec;
+    let micros = info.start.tv_usec;
+    if seconds <= 0 || !(0..1_000_000).contains(&micros) {
+        return Err(InvalidData.into());
     }
-    let start = info
-        .pbi_start_tvsec
+    let start = (seconds as u64)
         .checked_mul(1_000_000)
-        .and_then(|s| s.checked_add(info.pbi_start_tvusec))
-        .ok_or(io::ErrorKind::InvalidData)?;
-    match info.pbi_status {
+        .and_then(|s| s.checked_add(micros as u64))
+        .ok_or(InvalidData)?;
+    match u32::from(info.status) {
         libc::SZOMB => Ok(None),
         libc::SIDL | libc::SRUN | libc::SSLEEP | libc::SSTOP => Ok(Some(start)),
-        _ => Err(io::ErrorKind::InvalidData.into()),
+        _ => Err(InvalidData.into()),
     }
 }
 

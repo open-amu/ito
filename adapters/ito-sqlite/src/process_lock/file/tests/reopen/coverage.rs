@@ -55,7 +55,6 @@ fn a_cancelled_startup_keeps_the_mark_and_prior_coverage_across_two_reopens() ->
 
 #[test]
 #[cfg(target_os = "macos")]
-#[ignore = "proc_pidinfo denies observation of a PID reused by another user"]
 fn a_pid_now_owned_by_launchd_preserves_exit_proof_across_reopens() -> Result<()> {
     if !ProcessLock::is_supported() {
         return Ok(());
