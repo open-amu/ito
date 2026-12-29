@@ -110,10 +110,12 @@ impl<'a> SessionWorker<'a> {
                 && task.confirmed_selection().is_some()
                 && matches!(task.selection(), Some(SelectionStatus::Pending(_)))
                 && self.root.identity().is_ok();
+            let retiring = closing
+                || changing
+                || self.retire_paused_scan(&task, binding)
+                || self.transfer.retire(task.desired(), self.hold.full());
             // A successful audit is for this handoff only. If another
             // edit wins, wait for a fresh observation of the same pins.
-            let retiring =
-                closing || changing || self.transfer.retire(task.desired(), self.hold.full());
             if self.transfer == Transfer::Interrupted {
                 self.transfer = Transfer::WaitingForFiles;
             }

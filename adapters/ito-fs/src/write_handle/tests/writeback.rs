@@ -4,7 +4,7 @@
 use std::{io, os::windows::fs::FileExt, sync::mpsc::sync_channel};
 
 use ito_ports::{
-    files::{FileId, FileKind, FileRoot, PayloadRoot, Target},
+    files::{FileId, FileKind, FileRoot, ManagedWrite, PayloadRoot, Target},
     store::{ProfileId, StoreFailure::OutcomeUnknown},
 };
 
@@ -47,6 +47,8 @@ fn a_writeback_handle_can_flush_but_cannot_read_payload_or_boundary_data() {
     let data = vec![7; BATCH];
     writer.write_payload_at(id, 0, &data).expect("payload");
     writer.write_boundary_at(0, 0, &data).expect("boundary");
+    assert_eq!(writer.payload_length(id), Ok(Some(BATCH as u64)));
+    assert_eq!(writer.boundary_length(0), Ok(Some(BATCH as u64)));
     writer.flush().expect("owner sync and audit");
     let mut bytes = [0; 1];
     writer

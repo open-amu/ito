@@ -54,6 +54,7 @@ enum Step {
     Intent(Cut),
     BeforeSeal,
     AfterSeal,
+    WritesAfterSeal,
     Inherited,
 }
 
@@ -163,6 +164,13 @@ fn commit(database: &Path, path: &Path, step: Step) -> ! {
     assert_eq!(sealed.confirmed_selection(), sealed.latest_selection());
     assert!(!sealed.rechecking());
     assert_eq!(sealed.writers().binding_paused(binding), Some(false));
+    if step == Step::WritesAfterSeal {
+        // No capture or shutdown after these writes. Only the replacement
+        // can publish them in a flushed checkpoint.
+        completion::write_pieces(&driver, binding, &sealed);
+        assert_eq!(snapshot(), sealed);
+        owner::hold(selected, sealed);
+    }
     let actor = fresh(&host, chooser);
     if step == Step::Intent(Cut::Remove) {
         let removed = host

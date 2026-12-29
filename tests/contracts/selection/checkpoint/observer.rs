@@ -4,7 +4,7 @@ use super::{Binding, Selection, StoreFailure, Trial, choice, file};
 use ito_domain::{CreateAttempt, Download, Session};
 use ito_fs::WriteHandle;
 use ito_ports::{
-    checkpoint::{Capture, CheckpointDriver, DriverFormat, Recheck},
+    checkpoint::{Capture, CheckpointDriver, DriverFormat, RecheckPage, RecheckScan},
     delivery::{CreateDriver, CreateEvidence, InventoryRetry},
     files::{ManagedDriver, Manifest},
     session::DriverSession,
@@ -143,13 +143,13 @@ impl CheckpointDriver for Observer<'_> {
     fn restart_cursor(&self, _: History, _: Binding, _: &Selection) -> Result<u32, StoreFailure> {
         panic!("no restart authorized")
     }
-    fn restart_piece(
+    fn recheck(
         &self,
         _: History,
         _: Binding,
         _: &Selection,
-        _: u32,
-    ) -> Result<Recheck, StoreFailure> {
+        _: &RecheckScan,
+    ) -> Result<RecheckPage, StoreFailure> {
         panic!("no restart authorized")
     }
 }

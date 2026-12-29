@@ -1,5 +1,5 @@
-//! Reuse the old picker only when the saved format and the original
-//! content identity both justify skipping unrecorded pieces.
+//! A registered torrent may have received pieces since its last seal.
+//! Cover the full selection even on a direct restart from a matching seal.
 
 extern crate alloc;
 
@@ -11,8 +11,8 @@ use ito_ports::{
     sources::MetainfoStatus,
 };
 
-/// Select candidates for a task created without metainfo. Use [plan_recheck]
-/// for managed tasks whose identity may have been supplied after upgrade.
+/// Select candidates for a task without metainfo. Use [plan_recheck] for
+/// any managed task with a registered content identity.
 pub fn recheck_candidates(
     saved: &Checkpoint,
     installed: &Selection,
@@ -21,9 +21,9 @@ pub fn recheck_candidates(
     plan_recheck(saved, installed, format, MetainfoStatus::Absent)
 }
 
-/// Reuse saved bits only with matching semantics. A new format or a
-/// supplied legacy identity requires every selected piece to be checked.
-/// The layout and file IDs must match. Candidates never prove possession.
+/// Match the original layout and file IDs first. Only tasks without
+/// metainfo and with unchanged piece semantics may restrict the scan
+/// to saved candidates. The replacement must verify every candidate.
 pub fn plan_recheck(
     saved: &Checkpoint,
     installed: &Selection,
@@ -38,8 +38,8 @@ pub fn plan_recheck(
         return Err(DomainError::InvalidSelection.into());
     }
     let scan_all = match metainfo {
-        MetainfoStatus::Supplied(_) => true,
-        MetainfoStatus::Admitted(_) | MetainfoStatus::Absent => saved.format() != format,
+        MetainfoStatus::Admitted(_) | MetainfoStatus::Supplied(_) => true,
+        MetainfoStatus::Absent => saved.format() != format,
         MetainfoStatus::Legacy => return Err(PlanError::OwnershipUnverified),
     };
     candidates(installed, (!scan_all).then_some(saved.verified()))

@@ -17,7 +17,7 @@ use crate::{
     Result,
     container::{Access, Container, Member},
     object::Object,
-    os::{self, OpenMode, identity, lock_member, pinned_length},
+    os::{self, OpenMode, identity, lock_member},
 };
 
 const AUDIT_BYTES: usize = 4 * 1024 * 1024;
@@ -72,9 +72,14 @@ impl<K: Copy + Into<Member>> Pin<K> {
         self.audit_length(container).map(drop)
     }
 
+    // This checks the pinned object without renewing its path audit.
+    pub(super) fn length(&self) -> Result<u64> {
+        os::pinned_length(&self.file, self.object)
+    }
+
     fn audit_length(&self, container: &Container) -> Result<u64> {
         container.check()?;
-        let length = pinned_length(&self.file, self.object)?;
+        let length = self.length()?;
         self.reopen(container, OpenMode::Audit)?;
         Ok(length)
     }
@@ -96,7 +101,7 @@ impl<K: Copy + Into<Member>> Pin<K> {
             Some((start, remaining))
                 if remaining >= bytes && remaining > 0 && start.elapsed() < AUDIT_INTERVAL =>
             {
-                (start, remaining, pinned_length(&self.file, self.object)?)
+                (start, remaining, self.length()?)
             }
             _ => {
                 let length = self.audit_length(container)?;

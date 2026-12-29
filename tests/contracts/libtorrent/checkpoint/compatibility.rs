@@ -1,5 +1,5 @@
-//! Compatible drivers share the meaning of candidate bits. A changed
-//! meaning requires a fresh scan of exactly the pieces intersecting the choice.
+//! A managed writer hashes the full choice even with an unchanged format.
+//! A matching layout alone cannot authorize a different content identity.
 
 use super::{
     CheckpointDriver, Progress, Selection, Trial, capture, file, formats, paths, pieces,
@@ -170,7 +170,7 @@ pub(super) fn handoff(
 #[test]
 fn retirement_during_native_recheck_drains_the_writer_without_sealing_a_partial_scan() {
     use ito_ports::store::StoreFailure;
-    use ito_runtime::{ElapsedClock, RecheckState, Retirements, WorkerError};
+    use ito_runtime::{ElapsedClock, Retirements, WorkerError};
 
     let trial = Trial::new(pieces::metadata(), 64);
     let choice = trial.choose(&[file(2)]);
@@ -191,14 +191,19 @@ fn retirement_during_native_recheck_drains_the_writer_without_sealing_a_partial_
     let host = &trial.host;
     let prior = trial.snapshot();
     assert!(prior.rechecking());
-    // Stop between submissions, while the first piece is outstanding.
-    let mut scan = host.checkpoints(&trial.driver);
-    assert_eq!(scan.recheck(trial.binding), Ok(false));
+    // Yield immediately after submission, before the next poll can consume it.
     assert_eq!(
-        scan.recheck_progress().expect("first submission").phase,
-        RecheckState::Waiting { piece_index: 0 }
+        trial
+            .driver
+            .recheck(host.history, trial.binding, &choice, &super::scan(0)),
+        Ok(super::pending(0))
     );
-    drop(scan);
+    assert_eq!(
+        trial
+            .driver
+            .restart_cursor(host.history, trial.binding, &choice),
+        Ok(0)
+    );
     assert_eq!(trial.snapshot(), prior);
     let mut shutdown = host
         .managed_shutdown(&trial.driver, &trial.root, &[trial.binding])
@@ -238,7 +243,7 @@ fn retirement_during_native_recheck_drains_the_writer_without_sealing_a_partial_
 }
 
 #[test]
-fn an_incompatible_format_recovers_unrecorded_selected_bytes_and_rejects_a_damaged_candidate() {
+fn managed_restarts_recover_post_seal_writes_and_reject_damage_with_either_format() {
     for compatible in [true, false] {
         let trial = Trial::new(pieces::metadata(), 64);
         let choice = trial.choose(&[file(2)]);
@@ -268,9 +273,9 @@ fn an_incompatible_format_recovers_unrecorded_selected_bytes_and_rejects_a_damag
         bytes[0] ^= 1;
         fs::write(edge, bytes).expect("corrupt only the first boundary");
         let (trial, next) = restart(trial, &choice);
-        assert_eq!(next.verified(), [false, !compatible]);
+        assert_eq!(next.verified(), [false, true]);
         assert_eq!(trial.driver.have(trial.binding, 0), Ok(false));
-        assert_eq!(trial.driver.have(trial.binding, 1), Ok(!compatible));
+        assert_eq!(trial.driver.have(trial.binding, 1), Ok(true));
         trial.driver.close().expect("close");
     }
 }

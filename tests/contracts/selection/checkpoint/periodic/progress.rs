@@ -4,7 +4,7 @@
 use super::*;
 use ito_domain::{Completion, SelectionProgress};
 use ito_ports::{
-    checkpoint::{Capture, CheckpointDriver, DriverFormat, Recheck},
+    checkpoint::{Capture, CheckpointDriver, DriverFormat, RecheckPage, RecheckScan},
     session::DriverSession,
     store::History,
 };
@@ -64,13 +64,13 @@ impl CheckpointDriver for RunningPicker {
         panic!("running writer")
     }
 
-    fn restart_piece(
+    fn recheck(
         &self,
         _: History,
         _: Binding,
         _: &Selection,
-        _: u32,
-    ) -> Result<Recheck, StoreFailure> {
+        _: &RecheckScan,
+    ) -> Result<RecheckPage, StoreFailure> {
         panic!("running writer")
     }
 }

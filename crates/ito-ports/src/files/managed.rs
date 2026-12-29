@@ -119,6 +119,19 @@ pub trait ManagedWrite: Send + 'static {
     /// as [Self::invalidate_payload_audit]. No ownership changes.
     fn invalidate_boundary_audit(&mut self, _index: usize) {}
 
+    /// Read EOF on the installed payload descriptor without resolving its
+    /// name. Audit the pins after collecting lengths and before declaring
+    /// any piece missing. None requires a read. On error keep the cursor.
+    fn payload_length(&self, _file_id: FileId) -> Result<Option<u64>, StoreFailure> {
+        Ok(None)
+    }
+
+    /// Inspect a boundary descriptor under the same audit and retry
+    /// conditions as [Self::payload_length]. Sparse holes count toward EOF.
+    fn boundary_length(&self, _index: usize) -> Result<Option<u64>, StoreFailure> {
+        Ok(None)
+    }
+
     /// Read exactly from an installed file at a file-relative offset.
     fn read_payload_at(
         &mut self,

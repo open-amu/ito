@@ -21,6 +21,7 @@ impl<W: ManagedWrite> Live<W> {
         let width = self.layout.piece_length();
         let total = self.layout.total_bytes();
         let disk = &mut self.disk;
+        let restart = &mut self.restart;
         let policy = &mut self.tickets;
         let mut notify = false;
         let operation = self
@@ -52,7 +53,7 @@ impl<W: ManagedWrite> Live<W> {
                             (Effect::Read, read)
                         }
                         DiskRequest::Write { offset, bytes } => {
-                            (Effect::Write, disk.write(offset, bytes))
+                            (Effect::Write, restart.write(disk, offset, bytes))
                         }
                         DiskRequest::Clear { offset, length } => {
                             let valid = offset.is_multiple_of(width)
@@ -60,6 +61,7 @@ impl<W: ManagedWrite> Live<W> {
                                     == Some(length.into());
                             let result = if valid {
                                 disk.clear(offset / width)
+                                    .map(|()| restart.clear(offset / width))
                             } else {
                                 Err(StoreFailure::OutOfRange)
                             };

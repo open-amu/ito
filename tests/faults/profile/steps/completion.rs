@@ -1,5 +1,5 @@
-//! Both writers flush identical bytes. Only the writer killed after its
-//! first seal can leave a completion record for the next profile.
+//! The last seal can precede or follow a write. Only the successor's
+//! hashes can confirm which boundary pieces survived the kill.
 
 use super::*;
 use ito_domain::{Binding, Completion, FileManifest, Selection};
@@ -11,14 +11,7 @@ use std::{fs, path::PathBuf};
 
 const TEST: &str = "profile::faults::steps::completion::a_kill_preserves_only_sealed_completion_and_a_changed_file_fails_recheck";
 
-pub(super) fn transfer(
-    host: &Host,
-    driver: &Libtorrent<WriteHandle>,
-    binding: Binding,
-    manifest: &FileManifest,
-    task: &Task,
-) {
-    let choice = Selection::new(manifest, manifest.manifest_id(), &[file(2)]).expect("choice");
+pub(super) fn write_pieces(driver: &Libtorrent<WriteHandle>, binding: Binding, task: &Task) {
     for (index, data) in [(0, pieces::first()), (1, b"aaatail".to_vec())] {
         driver.submit_piece(task, index, data).expect("piece");
         crate::wait(|| {
@@ -28,6 +21,17 @@ pub(super) fn transfer(
         });
         assert_eq!(driver.have(binding, index), Ok(true));
     }
+}
+
+pub(super) fn transfer(
+    host: &Host,
+    driver: &Libtorrent<WriteHandle>,
+    binding: Binding,
+    manifest: &FileManifest,
+    task: &Task,
+) {
+    write_pieces(driver, binding, task);
+    let choice = Selection::new(manifest, manifest.manifest_id(), &[file(2)]).expect("choice");
     let flushed = crate::wait(
         || match driver.capture_running(host.history, binding, &choice) {
             Err(StoreFailure::Busy) => None,
@@ -211,5 +215,58 @@ fn a_kill_preserves_only_sealed_completion_and_a_changed_file_fails_recheck() {
         assert_eq!(db.totals().claims, 1);
         assert_eq!(db.totals().operations, 2);
         assert_eq!(fs::read(file).expect("retained payload"), bytes);
+    }
+}
+
+#[test]
+fn a_kill_after_an_empty_seal_preserves_later_writes_in_both_boundary_pieces() {
+    const LATE: &str = "profile::faults::steps::completion::a_kill_after_an_empty_seal_preserves_later_writes_in_both_boundary_pieces";
+    if let Some(database) = env::var_os(DATABASE) {
+        let root = env::var_os(ROOT).expect("root");
+        commit(
+            Path::new(&database),
+            Path::new(&root),
+            Step::WritesAfterSeal,
+        );
+    }
+    let db = Database::temporary();
+    let root = ManagedDir::new().expect("private root");
+    let barrier = owner::kill(&db.path(), root.path(), LATE, 0);
+    let seal = |writer| {
+        db.reader()
+            .query_row(
+                "SELECT c.verified,t.verified_bytes,t.wanted_bytes
+                 FROM tasks t JOIN checkpoints c ON c.serial=t.checkpoint_serial
+                 WHERE t.task_id=?1 AND c.execution_id=?2",
+                [barrier.task.get(), writer],
+                |row| {
+                    Ok((
+                        row.get::<_, Vec<u8>>(0)?,
+                        row.get::<_, u64>(1)?,
+                        row.get::<_, u64>(2)?,
+                    ))
+                },
+            )
+            .expect("current seal")
+    };
+    assert_eq!(seal(barrier.writer), (vec![0], 0, 16_391));
+    let file = payload(&db, root.path(), &barrier);
+    let bytes = vec![b'a'; 16_384];
+    assert_eq!(fs::read(&file).expect("post-seal payload"), bytes);
+
+    for _ in 0..2 {
+        let mut profile = reopen(&db.path(), root.path());
+        let app = client(&profile);
+        verify_receipt(&app, &barrier);
+        verify_read(&db, &app, &barrier, Completion::AllVerified);
+        let writer = active_execution(&db.path(), barrier.task);
+        assert_eq!(seal(writer), (vec![3], 16_391, 16_391));
+        assert_eq!(
+            profile.close(Duration::from_secs(20)),
+            Ok(ShutdownState::Clean)
+        );
+        assert_eq!(db.totals().claims, 1);
+        assert_eq!(db.totals().operations, 2);
+        assert_eq!(fs::read(&file).expect("retained payload"), bytes);
     }
 }

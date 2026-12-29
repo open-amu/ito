@@ -197,10 +197,9 @@ impl SessionWorker<'_> {
 
 fn unfinished_recheck(phase: RecheckState) -> Result<DriveOutcome, ProfileError> {
     match phase {
-        RecheckState::Advancing => Ok(DriveOutcome::More),
-        // Even a fast hash may need one poll. Keep the yield brief since
-        // store and transfer notifications cannot shorten a deadline.
-        RecheckState::Waiting { .. } => Ok(DriveOutcome::After(Duration::from_millis(1))),
+        // The driver already waited for disk work within its turn.
+        // Yield to intent and shutdown without imposing a second timer.
+        RecheckState::Advancing | RecheckState::Waiting { .. } => Ok(DriveOutcome::More),
         RecheckState::Blocked { .. } | RecheckState::Complete => {
             Err(StoreFailure::InvalidPlan.into())
         }

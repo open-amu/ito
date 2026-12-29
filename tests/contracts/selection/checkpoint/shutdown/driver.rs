@@ -3,7 +3,7 @@
 
 use super::*;
 use ito_ports::{
-    checkpoint::{Capture, CheckpointDriver, DriverFormat, Recheck},
+    checkpoint::{Capture, CheckpointDriver, DriverFormat, RecheckPage, RecheckScan},
     session::DriverSession,
     shutdown::{ShutdownDriver, StoppedWriter},
     store::History,
@@ -134,13 +134,13 @@ impl CheckpointDriver for Sessions<'_> {
     fn restart_cursor(&self, _: History, _: Binding, _: &Selection) -> Result<u32, StoreFailure> {
         panic!("no restart")
     }
-    fn restart_piece(
+    fn recheck(
         &self,
         _: History,
         _: Binding,
         _: &Selection,
-        _: u32,
-    ) -> Result<Recheck, StoreFailure> {
+        _: &RecheckScan,
+    ) -> Result<RecheckPage, StoreFailure> {
         panic!("no restart")
     }
 }

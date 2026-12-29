@@ -60,3 +60,39 @@ fn an_unreadable_neighbor_leaves_no_buffer_or_partial_coverage_for_another_consu
     assert!(disk.writer.writes.is_empty());
     disk.close().expect("close");
 }
+
+#[test]
+fn only_the_submitted_piece_can_cover_valid_blocks_without_rewriting_payload_or_edges() {
+    let mut disk = installed(
+        BLOCK,
+        &[payload(1, BLOCK + 2), payload(2, 4), padding(1)],
+        &[1],
+    );
+    disk.writer.writes = vec![
+        (File::Payload(1), BLOCK, b"ab".to_vec()),
+        (File::Boundary, BLOCK + 2, b"edge".to_vec()),
+    ];
+    let candidate = disk.read_candidate(1).expect("whole candidate");
+    assert_eq!(candidate, b"abedge\0");
+    assert_eq!(
+        disk.write_candidate(1, BLOCK, b"abedge!"),
+        Err(StoreFailure::InvalidPlan)
+    );
+    denied(&mut disk, BLOCK, 7, StoreFailure::Unavailable);
+    disk.write_candidate(1, BLOCK, &candidate)
+        .expect("coverage");
+    assert_eq!(disk.writer.writes.len(), 2);
+    // The second read must still see a changed byte on the pin.
+    disk.writer
+        .writes
+        .push((File::Payload(1), BLOCK, b"X".to_vec()));
+    let mut hash = [0; 7];
+    disk.read(BLOCK, &mut hash).expect("hash");
+    assert_eq!(&hash, b"Xbedge\0");
+    disk.write_candidate(1, 0, &[4; SIZE])
+        .expect("different piece");
+    assert_eq!(disk.writer.writes.len(), 4);
+    disk.flush().expect("seal");
+    assert_eq!(disk.writer.flushes, 1);
+    disk.close().expect("release");
+}

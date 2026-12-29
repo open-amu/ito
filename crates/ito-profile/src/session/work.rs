@@ -78,7 +78,7 @@ impl SessionWorker<'_> {
             && self.inspection.is_none()
         {
             if task.rechecking() {
-                if self.hold.local() != Local::Metainfo {
+                if task.desired() == Desired::Run && self.hold.local() != Local::Metainfo {
                     ready.push(Recheck);
                 }
             } else {

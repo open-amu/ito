@@ -65,9 +65,14 @@ impl Sealed {
 }
 
 impl<W: ManagedWrite> Live<W> {
-    pub(in crate::backend) fn retire(mut self) -> Retirement<W> {
+    pub(super) fn stop_activity(&mut self) -> Result<()> {
+        self.restart.retire();
         self.progress.close();
-        let stopped = self.discovery.stop();
+        self.discovery.stop()
+    }
+
+    pub(in crate::backend) fn retire(mut self) -> Retirement<W> {
+        let stopped = self.stop_activity();
         let cleanup = self.ingress.retire();
         let joined = self.native.close().map_err(DriverError::from);
         // Closing released the watcher's wait, so this join is immediate.

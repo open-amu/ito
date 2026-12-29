@@ -3,13 +3,14 @@
 
 use super::{Binding, Checkpoints, StoreFailure, WorkerError};
 use ito_domain::RetirementCompletion;
+use ito_ports::checkpoint::{RecheckPage, RecheckStop};
 use std::time::Duration;
 
 /// Latest outcome of a recheck turn. A pending driver call is ordinary
 /// progress. Only a failed turn requires a scheduling or recovery decision.
 #[derive(Clone, Debug, Eq, PartialEq)]
 pub enum RecheckState {
-    /// One candidate settled. Schedule the next turn, including the final seal.
+    /// One or more candidates settled. Schedule another turn to continue or seal.
     Advancing,
     /// Poll the same submission. Never submit a second copy on a timeout.
     Waiting {
@@ -48,14 +49,12 @@ pub struct RecheckProgress {
 }
 
 impl RecheckProgress {
-    /// Time spent on the current uninterrupted failure. A normal pending
-    /// verification has no such duration.
+    /// Duration of the current uninterrupted failure, excluding ordinary waits.
     pub fn blocked_for(&self) -> Option<Duration> {
-        if let RecheckState::Blocked { since, .. } = self.phase {
-            Some(self.elapsed.saturating_sub(since))
-        } else {
-            None
-        }
+        let RecheckState::Blocked { since, .. } = self.phase else {
+            return None;
+        };
+        Some(self.elapsed.saturating_sub(since))
     }
 }
 
@@ -64,16 +63,17 @@ impl<S, R: ?Sized> Checkpoints<'_, S, R> {
     /// storage, polling a driver or retaining its budget. Returns None before
     /// the first turn. Dropping this worker discards the observation.
     pub fn recheck_progress(&self) -> Option<RecheckProgress> {
-        self.measurement
-            .as_ref()
-            .map(|measurement| measurement.snapshot(self.clock.elapsed()))
+        let measurement = self.measurement.as_ref()?;
+        Some(measurement.snapshot(self.clock.elapsed()))
     }
 }
 
 pub(super) enum Turn {
-    Waiting(u32),
-    Checked(u64),
-    Missing { bytes: u64, allowance: u64 },
+    Page {
+        checked_bytes: u64,
+        allowance: u64,
+        page: RecheckPage,
+    },
     Complete,
 }
 
@@ -136,8 +136,7 @@ impl Measurement {
         if self.latest.binding != binding || self.latest.phase == RecheckState::Complete {
             *self = Self::new(binding, start);
         }
-        // Reloading a cursor after an intent edit excludes settled pieces.
-        // Keep the worker's original total through retries and the seal.
+        // Cursor reloads after intent edits exclude previously settled pieces.
         self.latest.wanted_bytes = self.latest.wanted_bytes.max(wanted);
         self.latest.elapsed = end.saturating_sub(self.start);
         // The cursor can be released on an intent edit or a failed scan.
@@ -145,6 +144,7 @@ impl Measurement {
         if matches!(turn, Err(WorkerError::MetainfoUnconfirmed(_))) {
             self.retirement = RetirementCompletion::Discard;
         }
+        let before = self.latest.checked_bytes;
         match turn.and_then(|result| self.apply(result)) {
             Ok(phase) => {
                 self.latest.phase = phase;
@@ -153,6 +153,7 @@ impl Measurement {
             Err(error) => {
                 let since = if let RecheckState::Blocked { cause, since } = &self.latest.phase
                     && *cause == error
+                    && before == self.latest.checked_bytes
                 {
                     *since
                 } else {
@@ -168,27 +169,29 @@ impl Measurement {
     }
 
     fn apply(&mut self, turn: Turn) -> Result<RecheckState, WorkerError> {
-        match turn {
-            Turn::Waiting(piece_index) => Ok(RecheckState::Waiting { piece_index }),
-            Turn::Checked(bytes) | Turn::Missing { bytes, .. } => {
-                let checked = self
-                    .latest
-                    .checked_bytes
-                    .checked_add(bytes)
-                    .ok_or(StoreFailure::OutOfRange)?;
-                if let Turn::Missing { allowance, .. } = turn {
-                    self.missing_bytes = self
-                        .missing_bytes
-                        .checked_add(bytes)
-                        .ok_or(StoreFailure::OutOfRange)?;
-                    if self.missing_bytes > allowance {
-                        self.retirement = RetirementCompletion::Discard;
-                    }
-                }
-                self.latest.checked_bytes = checked;
-                Ok(RecheckState::Advancing)
-            }
-            Turn::Complete => Ok(RecheckState::Complete),
+        let (checked_bytes, allowance, page) = match turn {
+            Turn::Complete => return Ok(RecheckState::Complete),
+            Turn::Page {
+                checked_bytes,
+                allowance,
+                page,
+            } => (checked_bytes, allowance, page),
+        };
+        // A refusal concerns the next piece only. Account for this prefix
+        // now, even if the user retires the writer without another poll.
+        let add = |total: u64, bytes| total.checked_add(bytes).ok_or(StoreFailure::OutOfRange);
+        let checked = add(self.latest.checked_bytes, checked_bytes)?;
+        self.missing_bytes = add(self.missing_bytes, page.missing_bytes)?;
+        self.latest.checked_bytes = checked;
+        if self.missing_bytes > allowance {
+            self.retirement = RetirementCompletion::Discard;
+        }
+        match page.stop {
+            RecheckStop::Turn => Ok(RecheckState::Advancing),
+            RecheckStop::Pending => Ok(RecheckState::Waiting {
+                piece_index: page.next,
+            }),
+            RecheckStop::Refused(cause) => Err(cause.into()),
         }
     }
 }

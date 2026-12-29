@@ -1,4 +1,4 @@
-//! Process a single candidate per turn and yield to removal between turns.
+//! Between pages, reread intent before using the original scan again.
 //! Only the replacement session's picker can validate old bytes.
 
 use super::progress::{Measurement, Turn};
@@ -9,24 +9,28 @@ use super::{
 use crate::routing::resolve;
 use ito_domain::{Generation, Revision, SelectionVersion};
 use ito_engine::checkpoint::plan_recheck;
-use ito_ports::checkpoint::{DriverFormat, Recheck};
+use ito_ports::checkpoint::{DriverFormat, RecheckPage, RecheckScan, RecheckStop};
+use std::time::Duration;
+
+// Give control and shutdown a turn between pages. A single file operation
+// can outlast the budget, so this is not a deadline for the call itself.
+const RECHECK_BUDGET: Duration = Duration::from_millis(10);
 
 pub(super) struct Cursor {
     binding: Binding,
     revision: Revision,
     selection: Selection,
-    candidates: Vec<bool>,
+    scan: RecheckScan,
     wanted_bytes: u64,
     missing_allowance: u64,
     format: DriverFormat,
-    offset: usize,
     permit: Permit,
 }
 
 impl<S: CheckpointStore, R: DriverResolver<Driver: CheckpointDriver> + ?Sized>
     Checkpoints<'_, S, R>
 {
-    /// Pump one candidate. False means more work, true means the new
+    /// Check one page. False means more work, true means the new
     /// checkpoint is sealed. Drive the existing intent after sealing.
     /// Keep this worker on transient failure. On [WorkerError::MetainfoUnconfirmed]
     /// leave the writer paused for the user. The scan budget is released
@@ -85,11 +89,11 @@ impl<S: CheckpointStore, R: DriverResolver<Driver: CheckpointDriver> + ?Sized>
                 let original = self.store.candidates(self.history, &task)?;
                 plan_recheck(&original, &selection, &format, status)?
             };
-            let offset = {
+            let start = {
                 let _turn = permit.driver_turn(owner.session.instance)?;
-                usize::try_from(driver.restart_cursor(self.history, binding, &selection)?)
-                    .map_err(|_| StoreFailure::OutOfRange)?
+                driver.restart_cursor(self.history, binding, &selection)?
             };
+            let offset = usize::try_from(start).map_err(|_| StoreFailure::OutOfRange)?;
             if offset > candidates.len() {
                 return Err(StoreFailure::StalePlan.into());
             }
@@ -111,9 +115,12 @@ impl<S: CheckpointStore, R: DriverResolver<Driver: CheckpointDriver> + ?Sized>
                 binding,
                 revision: task.revision(),
                 selection,
-                candidates,
+                scan: RecheckScan {
+                    candidates: candidates.into(),
+                    start,
+                    budget: RECHECK_BUDGET,
+                },
                 format,
-                offset,
                 permit,
             });
         }
@@ -126,32 +133,13 @@ impl<S: CheckpointStore, R: DriverResolver<Driver: CheckpointDriver> + ?Sized>
         if driver.format() != &cursor.format {
             return Err(WorkerError::IncompatibleCheckpoint(owner.session));
         }
-        if let Some(index) = cursor
-            .candidates
-            .iter()
-            .enumerate()
-            .skip(cursor.offset)
-            .find_map(|(index, verified)| verified.then_some(index))
-        {
-            let _turn = cursor.permit.driver_turn(owner.session.instance)?;
-            let piece = u32::try_from(index).map_err(|_| StoreFailure::OutOfRange)?;
-            let next = index.checked_add(1).ok_or(StoreFailure::OutOfRange)?;
-            let bytes = cursor
-                .selection
-                .logical_bytes(piece)
-                .map_err(|_| StoreFailure::OutOfRange)?;
-            cursor.offset = index;
-            let result = driver.restart_piece(self.history, binding, &cursor.selection, piece)?;
-            let turn = match result {
-                Recheck::Pending => return Ok(Turn::Waiting(piece)),
-                Recheck::Verified => Turn::Checked(bytes),
-                Recheck::Missing => Turn::Missing {
-                    bytes,
-                    allowance: cursor.missing_allowance,
-                },
+        if let Some(first) = cursor.scan.candidate(cursor.scan.start) {
+            cursor.scan.start = first;
+            let page = {
+                let _turn = cursor.permit.driver_turn(owner.session.instance)?;
+                driver.recheck(self.history, binding, &cursor.selection, &cursor.scan)?
             };
-            cursor.offset = next;
-            return Ok(turn);
+            return cursor.settle(page);
         }
         // No observation exists on the new execution yet. Reload only its
         // inherited accounting baseline, never credit the previous picker.
@@ -168,5 +156,45 @@ impl<S: CheckpointStore, R: DriverResolver<Driver: CheckpointDriver> + ?Sized>
         drop(turn);
         self.cursor = None;
         Ok(Turn::Complete)
+    }
+}
+
+impl Cursor {
+    fn settle(&mut self, page: RecheckPage) -> Result<Turn, WorkerError> {
+        let index = |n| usize::try_from(n).map_err(|_| StoreFailure::OutOfRange);
+        let next = index(page.next)?;
+        let candidates = &self.scan.candidates;
+        let settled = candidates
+            .get(index(self.scan.start)?..next)
+            .ok_or(StoreFailure::OutOfRange)?;
+        let valid = match page.stop {
+            RecheckStop::Turn => !settled.is_empty(),
+            RecheckStop::Pending | RecheckStop::Refused(_) => candidates.get(next) == Some(&true),
+        };
+        if !valid {
+            return Err(StoreFailure::InvalidPlan.into());
+        }
+        // A driver supplies a position, never the worker's byte count.
+        // A gap in the bitmap adds nothing. Only the tail may be short.
+        let checked_bytes = (self.scan.start..page.next)
+            .zip(settled)
+            .filter(|(_, marked)| **marked)
+            .try_fold(0_u64, |sum, (piece, _)| {
+                sum.checked_add(self.selection.logical_bytes(piece).ok()?)
+            })
+            .ok_or(StoreFailure::OutOfRange)?;
+        let width = self.selection.manifest().piece_length();
+        if page.missing_bytes > checked_bytes
+            || (!page.missing_bytes.is_multiple_of(width)
+                && page.missing_bytes % width != checked_bytes % width)
+        {
+            return Err(StoreFailure::InvalidPlan.into());
+        }
+        self.scan.start = page.next;
+        Ok(Turn::Page {
+            checked_bytes,
+            allowance: self.missing_allowance,
+            page,
+        })
     }
 }

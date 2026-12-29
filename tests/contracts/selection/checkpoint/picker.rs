@@ -1,6 +1,8 @@
 //! A driver retains an in-flight verification across host workers. One
 //! poll settles it, including a failed rehash that must not be retried.
 
+#[path = "picker/pages.rs"]
+mod pages;
 #[path = "picker/retirement.rs"]
 mod retirement;
 
@@ -8,7 +10,7 @@ use super::{Binding, Selection, Session, StoreFailure, Trial};
 use ito_domain::{CreateAttempt, Download};
 use ito_fs::WriteHandle;
 use ito_ports::{
-    checkpoint::{Capture, CheckpointDriver, DriverFormat, Recheck},
+    checkpoint::{Capture, CheckpointDriver, DriverFormat, RecheckPage, RecheckScan, RecheckStop},
     delivery::{CreateDriver, CreateEvidence, InventoryRetry},
     files::{ManagedDriver, Manifest},
     session::DriverSession,
@@ -27,7 +29,7 @@ pub(super) struct Picker<'a> {
     verified: Cell<[bool; 7]>,
     pending: Cell<Option<u32>>,
     pub(super) observation: Cell<Option<(u64, u64)>>,
-    deferred: Cell<Option<Result<Recheck, StoreFailure>>>,
+    deferred: Cell<Option<Result<RecheckPage, StoreFailure>>>,
     next: Cell<u32>,
     pub(super) submitted: RefCell<Vec<u32>>,
     pub(super) grants: Cell<u32>,
@@ -75,8 +77,8 @@ impl<'a> Picker<'a> {
     }
 
     pub(super) fn defer_poll(&self, cause: Option<StoreFailure>) {
-        assert!(self.pending.get().is_some());
-        let result = cause.map_or(Ok(Recheck::Pending), Err);
+        let index = self.pending.get().expect("submission");
+        let result = cause.map_or(Ok(pending(index)), Err);
         assert!(self.deferred.replace(Some(result)).is_none());
     }
 
@@ -92,6 +94,14 @@ impl<'a> Picker<'a> {
         let task = self.trial.snapshot();
         assert_eq!(task.writers().binding_paused(binding), Some(true));
         assert_eq!(task.confirmed_selection(), Some(self.files.key()));
+    }
+}
+
+fn pending(index: u32) -> RecheckPage {
+    RecheckPage {
+        next: index,
+        missing_bytes: 0,
+        stop: RecheckStop::Pending,
     }
 }
 
@@ -143,35 +153,42 @@ impl CheckpointDriver for Picker<'_> {
         Ok(self.pending.get().unwrap_or(self.next.get()))
     }
 
-    fn restart_piece(
+    fn recheck(
         &self,
         history: History,
         binding: Binding,
         selection: &Selection,
-        index: u32,
-    ) -> Result<Recheck, StoreFailure> {
+        scan: &RecheckScan,
+    ) -> Result<RecheckPage, StoreFailure> {
         self.check(history, binding, selection);
         assert_ne!(binding, self.trial.binding);
         assert!(self.trial.snapshot().rechecking());
+        assert_eq!(scan.budget, std::time::Duration::from_millis(10));
+        let index = scan.candidate(scan.start).expect("candidate");
         if let Some(deferred) = self.deferred.take() {
-            assert_eq!(self.pending.get(), Some(index));
             return deferred;
         }
         let Some(previous) = self.pending.take() else {
             assert!(index >= self.next.get(), "duplicate submission");
             self.submitted.borrow_mut().push(index);
             self.pending.set(Some(index));
-            return Ok(Recheck::Pending);
+            return Ok(pending(index));
         };
         assert_eq!(previous, index);
         self.next.set(index + 1);
-        if !self.available[index as usize] {
-            return Ok(Recheck::Missing);
-        }
-        let mut bits = self.verified.get();
-        bits[index as usize] = true;
-        self.verified.set(bits);
-        Ok(Recheck::Verified)
+        let missing_bytes = if self.available[index as usize] {
+            let mut bits = self.verified.get();
+            bits[index as usize] = true;
+            self.verified.set(bits);
+            0
+        } else {
+            selection.logical_bytes(index).expect("piece length")
+        };
+        Ok(RecheckPage {
+            next: self.next.get(),
+            missing_bytes,
+            stop: RecheckStop::Turn,
+        })
     }
 }
 

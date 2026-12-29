@@ -47,6 +47,8 @@ pub(super) struct Writer {
     pub(super) detached_before_close: Arc<AtomicBool>,
     pub(super) writes: Vec<(File, u64, Vec<u8>)>,
     pub(super) reads: Vec<(File, u64, usize)>,
+    pub(super) lengths: Vec<(File, u64)>,
+    pub(super) fail_length: Option<File>,
     pub(super) invalidated: Vec<File>,
     pub(super) fail_write: Option<File>,
     pub(super) fail_read: Option<File>,
@@ -86,6 +88,16 @@ impl Writer {
                 .contains(&file_id)
         );
         File::Payload(file_id.get())
+    }
+
+    fn length(&self, file: File) -> Result<Option<u64>> {
+        if self.fail_length == Some(file) {
+            return Err(StoreFailure::Unavailable);
+        }
+        Ok(self
+            .lengths
+            .iter()
+            .find_map(|&(target, length)| (target == file).then_some(length)))
     }
 
     fn write(&mut self, file: File, offset: u64, bytes: &[u8]) -> Result<()> {
@@ -185,6 +197,15 @@ impl ManagedWrite for Writer {
     fn invalidate_boundary_audit(&mut self, index: usize) {
         assert_eq!(index, EDGE);
         self.invalidated.push(File::Boundary);
+    }
+
+    fn payload_length(&self, file_id: FileId) -> Result<Option<u64>> {
+        self.length(self.selected(file_id))
+    }
+
+    fn boundary_length(&self, index: usize) -> Result<Option<u64>> {
+        assert_eq!(index, EDGE);
+        self.length(File::Boundary)
     }
 
     fn read_payload_at(&mut self, file_id: FileId, offset: u64, bytes: &mut [u8]) -> Result<()> {

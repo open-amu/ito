@@ -1,14 +1,47 @@
-//! Move the root at a candidate boundary. An inaccessible lease cannot
-//! decide whether an intact piece belongs to the new writer.
+//! Intervene at a known piece boundary. Neither user intent nor a failed
+//! path check can turn a partial scan into a checkpoint.
 
 use super::*;
-use ito_domain::Completion;
+use ito_domain::{Completion, Creation, Desired};
+use ito_ports::checkpoint::{CheckpointDriver, CheckpointStore, RecheckScan, RecheckStop};
 use ito_ports::control::Progress;
-use ito_runtime::{Checkpoints, Controls, RecheckState};
+use ito_runtime::Controls;
 use std::sync::mpsc::sync_channel;
+
+enum Interrupt {
+    Outage,
+    PauseAway,
+    Pause,
+    Remove,
+    Close,
+}
 
 #[test]
 fn a_root_outage_mid_recheck_after_reopen_preserves_both_verified_pieces() {
+    interrupt(Interrupt::Outage);
+}
+
+#[test]
+fn a_pause_mid_recheck_drains_the_partial_picker_and_resume_rechecks_both_pieces() {
+    interrupt(Interrupt::Pause);
+}
+
+#[test]
+fn pausing_a_scan_with_the_root_away_keeps_removal_available() {
+    interrupt(Interrupt::PauseAway);
+}
+
+#[test]
+fn removal_mid_recheck_releases_the_files_without_finishing_the_scan() {
+    interrupt(Interrupt::Remove);
+}
+
+#[test]
+fn close_mid_recheck_discards_the_partial_scan_and_preserves_intent() {
+    interrupt(Interrupt::Close);
+}
+
+fn interrupt(action: Interrupt) {
     let (_sessions, temp, mut host, app) = profile();
     let timeout = Duration::from_secs(15);
     let (info, sources) = Metainfo::extract(METAINFO).expect("two pieces");
@@ -85,21 +118,104 @@ fn a_root_outage_mid_recheck_after_reopen_preserves_both_verified_pieces() {
             Ok(Progress::Uncertain)
         );
         eventually(|| controls.drive(binding) == Ok(Progress::Applied));
-        let mut scan = Checkpoints::new(store, history, &*owner, &shared.scheduler, &shared.clock);
+        let (selection, ..) = store
+            .group(history, &app.task(task).expect("paused"))
+            .expect("choice");
+        let scan = RecheckScan {
+            candidates: [true, true].into(),
+            start: 0,
+            budget: Duration::ZERO,
+        };
         eventually(|| {
-            assert_eq!(scan.recheck(binding), Ok(false));
-            scan.recheck_progress().expect("first").phase == RecheckState::Advancing
+            let page = owner
+                .recheck(history, binding, &selection, &scan)
+                .expect("first");
+            assert_eq!(page.missing_bytes, 0);
+            page.stop == RecheckStop::Turn && page.next == 1
         });
-        assert_eq!(
-            scan.recheck_progress().expect("progress").checked_bytes,
-            PIECE as u64
-        );
         assert_eq!(owner.have(binding, 0), Ok(true));
         assert_eq!(owner.have(binding, 1), Ok(false));
     }
     let pending = app.task(task).expect("checking");
     assert!(pending.rechecking());
     request_reader(&app, task, files[0]);
+    let key = || app.request().expect("edit");
+    let version = resumed.control_version;
+    match action {
+        Interrupt::Pause => {
+            let receipt = app.pause(key(), task, version).expect("pause");
+            proceed.send(()).expect("continue");
+            eventually(|| app.task(task).expect("retired").creation() == Creation::Ready);
+            let held = app.task(task).expect("paused");
+            assert_eq!(held.desired(), Desired::Paused);
+            assert_eq!(held.control_version(), receipt.control_version);
+            assert!(held.needs_full_recheck() && held.inherited_selection());
+            assert_eq!(held.writers().bindings().count(), 0);
+            assert_eq!(held.checkpoint_serial(), None);
+            assert!(group == store.manifest(history, task).expect("claim"));
+            app.resume(key(), task, receipt.control_version)
+                .expect("resume");
+            // The previous reader demand belonged to the old intent.
+            // A completed task only needs a new picker for a fresh reader.
+            request_reader(&app, task, files[0]);
+            eventually(|| running(&app, task));
+            assert_eq!(
+                app.task(task).expect("new picker").completion(),
+                Some(Completion::AllVerified)
+            );
+            assert_eq!(host.close(timeout), Ok(ShutdownState::Clean));
+            return;
+        }
+        Interrupt::PauseAway => {
+            fs::rename(&root, &away).expect("move root");
+            let paused = app.pause(key(), task, version).expect("pause");
+            proceed.send(()).expect("continue");
+            eventually(|| {
+                app.task_view(task).map(crate::status::obstacle) == Ok(Some(crate::status::Files))
+            });
+            assert_eq!(
+                app.task(task).expect("held").execution(),
+                pending.execution()
+            );
+            app.remove(key(), task, paused.control_version)
+                .expect("remove");
+            fs::rename(&away, &root).expect("return original");
+            eventually(|| app.task(task).expect("release").is_released());
+            assert_eq!(host.close(timeout), Ok(ShutdownState::Clean));
+            return;
+        }
+        Interrupt::Remove => {
+            let receipt = app.remove(key(), task, version).expect("remove");
+            proceed.send(()).expect("continue");
+            eventually(|| app.task(task).expect("release").is_released());
+            let removed = app.task(task).expect("removed");
+            assert_eq!(removed.control_version(), receipt.control_version);
+            assert_eq!(removed.desired(), Desired::Removed);
+            assert_eq!(removed.checkpoint_serial(), None);
+            assert_eq!(host.close(timeout), Ok(ShutdownState::Clean));
+            return;
+        }
+        Interrupt::Close => {
+            assert_eq!(host.close(Duration::ZERO), Ok(ShutdownState::TimedOut));
+            proceed.send(()).expect("continue");
+            assert_eq!(host.close(timeout), Ok(ShutdownState::Clean));
+            let mut host =
+                ManagedProfile::open(ProfileOptions::new(temp.path().join("db/tasks.db"), root))
+                    .expect("reopen");
+            let app = host
+                .client(PrincipalId::new(1).expect("principal"))
+                .expect("client");
+            let queued = app.task(task).expect("queued");
+            assert_eq!(queued.desired(), Desired::Run);
+            assert_eq!(queued.control_version(), version);
+            assert!(queued.needs_full_recheck() && queued.inherited_selection());
+            assert_eq!(queued.checkpoint_serial(), None);
+            assert_eq!(queued.completion(), Some(Completion::AllVerified));
+            assert_eq!(host.close(timeout), Ok(ShutdownState::Clean));
+            return;
+        }
+        Interrupt::Outage => {}
+    }
     fs::rename(&root, &away).expect("move root");
     proceed.send(()).expect("continue");
     eventually(|| {

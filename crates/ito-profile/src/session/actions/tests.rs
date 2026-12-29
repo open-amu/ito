@@ -1,49 +1,36 @@
-//! A pending hash must leave time for the native worker. New intent
-//! can preempt the poll. Settled candidates need no additional delay.
+//! Every page yields to new intent. A pending ticket has already had its
+//! opportunity to wake the owner and needs no further delay.
 
 use super::*;
 use ito_domain::ControlVersion;
 
 #[test]
-fn an_unfinished_hash_yields_briefly_and_new_intent_still_preempts_the_poll() {
+fn both_pending_and_settled_pages_yield_to_control_without_a_timer() {
     use DriveAction::{Control, Recheck};
-    let mut schedule = DriveSchedule::default();
     let version = ControlVersion::INITIAL;
-    let pending = RecheckState::Waiting { piece_index: 1 };
-    let outcome = unfinished_recheck(pending).expect("pending");
-    schedule.record(version, Recheck, outcome, Duration::ZERO);
-    schedule.wake();
-
-    let delay = Duration::from_millis(1);
-    assert_eq!(
-        plan_drive(&schedule, version, Duration::ZERO, false, &[Recheck]),
-        DriveStep::Wait(delay)
-    );
-    assert_eq!(
-        plan_drive(&schedule, version, delay, false, &[Recheck]),
-        DriveStep::Run(Recheck)
-    );
     let removed = ControlVersion::new(2).expect("new intent");
-    assert_eq!(
-        plan_drive(
-            &schedule,
-            removed,
-            Duration::ZERO,
-            false,
-            &[Recheck, Control]
-        ),
-        DriveStep::Run(Control)
-    );
-
-    let settled = unfinished_recheck(RecheckState::Advancing).expect("settled");
-    schedule.record(version, Recheck, settled, delay);
-    assert_eq!(
-        plan_drive(&schedule, version, delay, false, &[Recheck]),
-        DriveStep::Wait(Duration::ZERO)
-    );
-    schedule.wake();
-    assert_eq!(
-        plan_drive(&schedule, version, delay, false, &[Recheck]),
-        DriveStep::Run(Recheck)
-    );
+    for phase in [
+        RecheckState::Waiting { piece_index: 1 },
+        RecheckState::Advancing,
+    ] {
+        let mut schedule = DriveSchedule::default();
+        let outcome = unfinished_recheck(phase).expect("more");
+        schedule.record(version, Recheck, outcome, Duration::ZERO);
+        let step = |schedule: &DriveSchedule, version, ready: &[DriveAction]| {
+            plan_drive(schedule, version, Duration::ZERO, false, ready)
+        };
+        assert_eq!(
+            step(&schedule, version, &[Recheck]),
+            DriveStep::Wait(Duration::ZERO)
+        );
+        schedule.wake();
+        assert_eq!(
+            step(&schedule, version, &[Recheck]),
+            DriveStep::Run(Recheck)
+        );
+        assert_eq!(
+            step(&schedule, removed, &[Recheck, Control]),
+            DriveStep::Run(Control)
+        );
+    }
 }

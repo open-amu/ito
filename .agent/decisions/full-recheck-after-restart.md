@@ -1,14 +1,16 @@
 # Full recheck after a restart
 
 **Decision.** After a restart the new writer must recheck its first confirmed choice at any version.
-It may limit the scan to saved pieces inside the choice only when restarting from a checkpoint
-with the inherited choice, the same driver format and the original metainfo. A replacement after
-refusal, a change of format, supplied legacy metainfo or retirement requires a scan of every
-piece in the current choice.
+Check every selected piece of a registered torrent, including an unchanged inherited choice.
+Only a lower-level task without registered metainfo may limit the scan to saved pieces inside the
+inherited choice when restarting from a checkpoint of the same driver format. A replacement
+choice, format change or retirement always requires the whole current selection.
 
 **Why.** Files can change while no process runs, and a killed writer may have lost cached writes.
-A refusal consumes a version without verifying bytes. The next choice can include pieces outside
-the saved bitmap. Only the new writer can establish which pieces are present.
+Valid [writes since the last seal](../../tests/faults/profile/steps/completion.rs) would be
+missed by a scan restricted to saved bits. A refusal consumes a version without verifying bytes.
+The next choice can include pieces outside the saved bitmap. Only the new writer can establish
+which pieces are present.
 
 For legacy tasks a matching layout alone cannot identify the old content. Checking only saved pieces
 could miss the sole match. If every selected piece fails after metainfo supply,
@@ -24,9 +26,11 @@ could miss the sole match. If every selected piece fails after metainfo supply,
   across processes would first need a change of [behaviour](../rules/behaviour.md#restart) and proof that
   the content did not change.
 
-**Cost.** Restart time grows with the amount of data. Playback and uploads wait until the recheck is sealed.
+**Cost.** Playback and uploads wait until the new seal. [Batching](../evidence/engine-recheck.md)
+cuts the cost of missing runs and avoids rewriting existing data. Every readable candidate
+still requires a fresh hash.
 
-**Open again when** restart time of large torrents is a real problem for users. Start with the change in
-[behaviour](../rules/behaviour.md#restart).
+**Open again when** independent evidence of unchanged bytes would justify relaxing
+[restart verification](../rules/behaviour.md#restart).
 
 Code: [checkpoint/recheck.rs](../../crates/ito-runtime/src/checkpoint/recheck.rs).

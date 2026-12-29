@@ -17,11 +17,15 @@ impl<W: ManagedWrite> Libtorrent<W> {
             if mode.tracked() && !live.route.may_start(version) {
                 return Err(DriverError::Unauthorized);
             }
+            live.begin_transfer(|native| {
+                if !snapshot.transferring {
+                    native.start_transfer()?;
+                }
+                Ok(())
+            })?;
             if !snapshot.transferring {
-                live.native.start_transfer()?;
                 live.progress.notify();
             }
-            live.restart.retire();
             if !snapshot.needs_recheck {
                 live.reoffer(mode)?;
             }
@@ -38,15 +42,17 @@ impl<W: ManagedWrite> Libtorrent<W> {
             return Err(DriverError::Invalid);
         }
         self.with_transfer(task, move |live, _| {
-            live.native.submit_piece(index, &data).map_err(|error| {
-                if error == NativeError::PieceRecheckRequired {
-                    DriverError::Storage(StoreFailure::PieceRecheckRequired { piece_index: index })
-                } else {
-                    DriverError::from(error)
-                }
-            })?;
-            live.restart.retire();
-            Ok(())
+            live.begin_transfer(|native| {
+                native.submit_piece(index, &data).map_err(|error| {
+                    if error == NativeError::PieceRecheckRequired {
+                        DriverError::Storage(StoreFailure::PieceRecheckRequired {
+                            piece_index: index,
+                        })
+                    } else {
+                        DriverError::from(error)
+                    }
+                })
+            })
         })
     }
 
@@ -107,5 +113,18 @@ impl<W: ManagedWrite> Libtorrent<W> {
             }
             operation(live, &snapshot)
         })?
+    }
+}
+
+impl<W: ManagedWrite> Live<W> {
+    // Neither ingress can service a single ticket until this owner turn
+    // returns. Retire even an unpolled receipt before that first write.
+    fn begin_transfer(
+        &mut self,
+        send: impl FnOnce(&mut ito_lt_sys::TorrentSession) -> Result<()>,
+    ) -> Result<()> {
+        send(&mut self.native)?;
+        self.restart.retire();
+        Ok(())
     }
 }
