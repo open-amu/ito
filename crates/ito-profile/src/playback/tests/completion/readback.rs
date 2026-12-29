@@ -1,6 +1,8 @@
 //! A failed read must retire the damaged picker even with a reader still
 //! attached. Repeated damage under the same intent must stop retrying.
 
+mod unreadable;
+
 use super::*;
 use crate::{Activity, Task, TaskAction};
 

@@ -21,6 +21,18 @@ impl<W: ManagedWrite> ManagedDisk<W> {
             .inspect_err(|_| bytes.fill(0))
     }
 
+    // A volume may return between an unavailable read and the audit.
+    // Probe the same range once through the same pins. Never deliver the
+    // probe or replay a native request. The original ticket still fails.
+    pub(crate) fn read_failure_persists(&mut self, offset: u64, bytes: &mut [u8]) -> bool {
+        if self.check_pins().is_err() {
+            return false;
+        }
+        let result = self.read(offset, bytes);
+        bytes.fill(0);
+        result == Err(StoreFailure::Unavailable) && self.check_pins().is_ok()
+    }
+
     fn read_exact(&mut self, offset: u64, bytes: &mut [u8]) -> Result<()> {
         let routes = self.mapping.active()?;
         let transfer = routes.request(offset, bytes.len())?;

@@ -28,6 +28,7 @@ pub(super) enum Deferred {
     Once(DriverError),
     PayloadDenied(Effect),
     Unavailable,
+    Unreadable,
     OutputFull,
 }
 
@@ -80,17 +81,18 @@ impl<W: ManagedWrite> Live<W> {
     // the cause across observations, including playback and pause turns.
     // A later generic native error gives no evidence about the old pins.
     pub(in crate::backend) fn lost_access(&self) -> bool {
-        matches!(
-            self.deferred,
-            Some(Deferred::PayloadDenied(_) | Deferred::Unavailable | Deferred::OutputFull)
-        )
+        self.interrupted() || matches!(self.deferred, Some(Deferred::PayloadDenied(_)))
     }
 
     pub(in crate::backend) fn interrupted(&self) -> bool {
         matches!(
             self.deferred,
-            Some(Deferred::Unavailable | Deferred::OutputFull)
+            Some(Deferred::Unavailable | Deferred::Unreadable | Deferred::OutputFull)
         )
+    }
+
+    pub(in crate::backend) fn unreadable(&self) -> bool {
+        matches!(self.deferred, Some(Deferred::Unreadable))
     }
 
     // A checkpoint or file audit can discover a delayed write failure
@@ -114,7 +116,9 @@ impl<W: ManagedWrite> Live<W> {
 
     pub(super) fn report_deferred(&mut self) -> Result<()> {
         match self.deferred {
-            Some(Deferred::Unavailable) => Err(DriverError::Storage(StoreFailure::Unavailable)),
+            Some(Deferred::Unavailable | Deferred::Unreadable) => {
+                Err(DriverError::Storage(StoreFailure::Unavailable))
+            }
             Some(Deferred::OutputFull) => Err(DriverError::Storage(StoreFailure::OutputFull)),
             Some(Deferred::PayloadDenied(_)) => {
                 Err(DriverError::Storage(StoreFailure::Unauthorized))

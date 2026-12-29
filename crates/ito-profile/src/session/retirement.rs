@@ -64,7 +64,10 @@ impl SessionWorker<'_> {
         }
         // Busy and lost replies count only once, after the successor is
         // durable. The coordinator cannot admit it before joining us.
-        if self.transfer == Transfer::Damaged || worker.damaged_at_close(task.execution()) {
+        if self.transfer == Transfer::Damaged
+            || worker.damaged_at_close(task.execution())
+            || self.driver.unreadable_at_close(task.execution())
+        {
             let successor = reread(shared, || shared.task(self.task_id))?;
             if successor.execution().session == next
                 && successor.control_version() == task.control_version()

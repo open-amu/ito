@@ -4,7 +4,7 @@
 #[cfg(test)]
 mod tests;
 
-use ito_domain::Binding;
+use ito_domain::{Binding, Execution};
 use ito_ports::store::{History, StoreFailure};
 use std::sync::{Mutex, OnceLock, TryLockError};
 
@@ -28,6 +28,7 @@ pub(super) enum Phase {
 pub(in crate::backend) struct Fence {
     history: History,
     binding: OnceLock<Binding>,
+    unreadable: OnceLock<()>,
     phase: Mutex<Phase>,
     // Published under the phase lock. A reader polling without waiting
     // must never revert an observed halt, or hide a later terminal error.
@@ -40,6 +41,7 @@ impl Fence {
         Self {
             history,
             binding: OnceLock::new(),
+            unreadable: OnceLock::new(),
             phase: Mutex::new(Phase::Open),
             paused: OnceLock::new(),
             failure: OnceLock::new(),
@@ -49,6 +51,20 @@ impl Fence {
     pub(in crate::backend) fn bind(&self, binding: Binding) {
         // A driver instance owns one execution for its whole lifetime.
         let _ = self.binding.set(binding);
+    }
+
+    // Unsealed retirement consumes the live writer and its ticket.
+    // Retain the reason independently of the repeated close polls.
+    pub(super) fn record_unreadable(&self) {
+        let _ = self.unreadable.set(());
+    }
+
+    pub(super) fn unreadable(&self, execution: Execution) -> bool {
+        self.unreadable.get().is_some()
+            && self
+                .binding
+                .get()
+                .is_some_and(|binding| binding.attempt.execution == execution)
     }
 
     pub(super) fn authorize(&self, history: History, binding: Binding) -> Result<(), StoreFailure> {

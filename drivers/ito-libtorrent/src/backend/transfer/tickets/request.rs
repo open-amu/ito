@@ -8,6 +8,7 @@ use ito_lt_sys::DiskRequest;
 
 enum Failure {
     Pending(StoreFailure),
+    Unreadable,
     Failed(Effect, StoreFailure),
 }
 
@@ -30,7 +31,15 @@ impl<W: ManagedWrite> Live<W> {
                             (Effect::Upload, disk.read(offset, bytes))
                         }
                         DiskRequest::Read { offset, bytes } => {
-                            (Effect::Read, disk.read(offset, bytes))
+                            let read = disk.read(offset, bytes);
+                            if read == Err(StoreFailure::Unavailable)
+                                && matches!(policy, TicketPolicy::Ordinary)
+                                && disk.read_failure_persists(offset, bytes)
+                            {
+                                notify = true;
+                                return Err(Failure::Unreadable);
+                            }
+                            (Effect::Read, read)
                         }
                         DiskRequest::Write { offset, bytes } => {
                             (Effect::Write, disk.write(offset, bytes))
@@ -82,6 +91,10 @@ impl<W: ManagedWrite> Live<W> {
         policy.completed();
         if notify {
             self.progress.notify();
+        }
+        if let Err(Failure::Unreadable) = result {
+            self.deferred = Some(Deferred::Unreadable);
+            self.report_deferred()?;
         }
         if let Err(Failure::Failed(effect, cause)) = result {
             // The worker revokes the grant and flags a failed upload.

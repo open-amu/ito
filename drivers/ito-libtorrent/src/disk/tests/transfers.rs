@@ -255,3 +255,31 @@ fn a_block_shared_by_two_files_is_covered_only_after_both_shares_are_written() {
     assert_eq!(all, bytes);
     disk.close().expect("release");
 }
+
+#[test]
+fn a_read_probe_discards_restored_bytes_and_never_reads_through_missing_pins() {
+    use writer::Root;
+
+    let mut disk = installed(BLOCK, &[payload(1, 8)], &[1]);
+    disk.write(0, b"abcdefgh").expect("covered");
+    let mut bytes = [0xa5; 4];
+    disk.writer.root = Root::Returning;
+    assert_eq!(disk.read(2, &mut bytes), Err(StoreFailure::Unavailable));
+    assert_eq!(bytes, [0; 4]);
+    assert!(!disk.read_failure_persists(2, &mut bytes));
+    assert_eq!(bytes, [0; 4]);
+    let range = (File::Payload(1), 2, 4);
+    assert_eq!(disk.writer.reads, [range; 2]);
+
+    disk.writer.fail_read = Some(File::Payload(1));
+    assert_eq!(disk.read(2, &mut bytes), Err(StoreFailure::Unavailable));
+    assert!(disk.read_failure_persists(2, &mut bytes));
+    assert_eq!(bytes, [0; 4]);
+    assert_eq!(disk.writer.reads, [range; 4]);
+
+    disk.writer.root = Root::Missing;
+    assert!(!disk.read_failure_persists(2, &mut bytes));
+    assert_eq!(disk.writer.reads, [range; 4]);
+    assert_eq!(disk.writer.writes.len(), 1);
+    disk.close().expect("release");
+}

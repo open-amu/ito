@@ -31,7 +31,9 @@ which re-enters the managed disk and rehashes the whole piece before delivery.
   inhibits its network, settles outstanding controls and retires the picker. A [new writer](../../crates/ito-profile/src/playback/tests/completion/readback.rs)
   rechecks before accepting playback. Check the [final seal](../../crates/ito-runtime/src/checkpoint/retirement.rs)
   too. The last reader can discover damage and close before a capacity handoff without
-  another transfer observation. [Parking](../../crates/ito-profile/src/coordinator/parking.rs)
+  another transfer observation. An [unsealed handoff](../../crates/ito-profile/src/session/retirement.rs)
+  also counts a [failed ordinary read](../../crates/ito-profile/src/playback/tests/completion/readback/unreadable.rs)
+  if the original pins passed audit at failure. [Parking](../../crates/ito-profile/src/coordinator/parking.rs)
   delays retries for one and two seconds, then suspends this intent after a third damaged
   retirement. Only one minute of healthy, complete samples from the same writer clears
   earlier failures. Slow checks and repairs do not count. A new intent or reopen resets the limit.

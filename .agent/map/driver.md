@@ -50,6 +50,9 @@ calls `pump`. The host still pumps to observe progress, discovery and pending ac
   checks the latched failure and the original pins without repeating a write.
   Only the original session can [retire](checkpoint-and-restart.md#retire-one-writer)
   its failed disk worker. A generic native error supplies no such evidence.
+  The [owner](../../drivers/ito-libtorrent/src/backend/shutdown.rs) remembers an
+  [unreadable piece](../../drivers/ito-libtorrent/src/backend/transfer/selection/tests/ordinary/unreadable.rs)
+  on this execution through unsealed retirement. A later successful audit alone cannot identify the cause.
 - Drains and host turns consult the same [ticket policy](../../drivers/ito-libtorrent/src/backend/transfer/tickets/policy.rs).
   A [full exchange sync](../../drivers/ito-libtorrent/src/backend/transfer/selection/exchange.rs)
   retains both groups before priorities change. A partial write after installation
