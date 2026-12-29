@@ -221,7 +221,7 @@ pub(super) fn replace(
     task_id: ito_domain::TaskId,
     register: Registration,
     configure: impl FnOnce(Driver) -> Driver,
-    checked: u64,
+    expected_verified: u64,
 ) -> Trial<()> {
     let host = storage.database.reopen();
     assert!(!host.store.previously_clean());
@@ -239,7 +239,7 @@ pub(super) fn replace(
     // A withdrawn route stays closed. Losing a live driver cannot free its
     // allocation before another execution has taken custody of every pin.
     let reserved = prior.action.settings() != NetworkSettings::CLOSED;
-    if checked != 0 {
+    if expected_verified != 0 {
         assert!(reserved);
     }
     allocation(storage, reserved.then_some(previous));
@@ -302,12 +302,16 @@ pub(super) fn replace(
     poll("recheck prior checkpoint", || {
         worker.recheck(binding).expect("recheck").then_some(())
     });
-    assert_eq!(
-        worker.recheck_progress().expect("report").checked_bytes,
-        checked
-    );
-    if checked != 0 {
-        measure("recheck", checked, started);
+    let report = worker.recheck_progress().expect("report");
+    assert_eq!(report.checked_bytes, report.wanted_bytes);
+    // Time only the scan. The WAN sample counts the payload recovered, not missing pieces.
+    if expected_verified != 0 {
+        measure("recheck", expected_verified, started);
+    }
+    let sealed = trial.task().progress().expect("sealed selection");
+    assert_eq!(report.wanted_bytes, sealed.wanted_bytes());
+    assert_eq!(sealed.verified_bytes(), expected_verified);
+    if expected_verified != 0 {
         assert_eq!(prior_task.desired(), Desired::Paused);
         trial.motion(
             client.resume(4, original.task, trial.task().control_version()),
@@ -329,4 +333,26 @@ pub(super) fn replace(
         assert_eq!(trial.driver.pump(binding).expect("closed").network_bytes, 0);
     }
     trial
+}
+
+#[test]
+fn restart_after_an_empty_seal_checks_all_selected_bytes_without_claiming_them() {
+    let (storage, id) = create(&[]);
+    {
+        let trial = attach(&storage.database.path(), storage._workspace.path(), id);
+        let worker = trial.host.checkpoints(&trial.driver);
+        let ito_runtime::Periodic::Captured(empty) = worker.periodic(trial.binding).expect("seal")
+        else {
+            panic!("first capture deferred");
+        };
+        assert!(empty.verified().iter().all(|bit| !bit));
+        policy(&trial, false);
+        trial.driver.close().expect("close writer");
+        trial.host.close();
+    }
+    let trial = restart_route(&storage, id, |driver| driver);
+    let progress = trial.task().progress().expect("sealed selection");
+    assert_eq!(progress.wanted_bytes(), peer::payload().len() as u64);
+    assert_eq!(progress.verified_bytes(), 0);
+    owned(storage, trial).retire();
 }
