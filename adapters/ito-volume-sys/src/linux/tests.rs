@@ -3,6 +3,30 @@
 use super::*;
 
 #[test]
+fn a_kernel_without_the_volume_ioctl_reports_unsupported() -> io::Result<()> {
+    // procfs rejects these requests with ENOTTY even on a kernel with
+    // all three filesystems enabled.
+    let directory = File::open("/proc")?;
+    for query in [xfs, ext4, btrfs] {
+        assert_eq!(
+            query(&directory).expect_err("unsupported ioctl").kind(),
+            io::ErrorKind::Unsupported
+        );
+    }
+    Ok(())
+}
+
+#[test]
+fn a_failed_volume_ioctl_preserves_io_and_access_errors() {
+    for error in [Errno::IO, Errno::ACCESS, Errno::PERM, Errno::INVAL] {
+        assert_eq!(
+            ioctl_error(error).raw_os_error(),
+            Some(error.raw_os_error())
+        );
+    }
+}
+
+#[test]
 fn the_reply_offsets_and_lengths_match_the_linux_abis() {
     assert_eq!(std::mem::offset_of!(Geometry, uuid), 64);
     assert_eq!(
