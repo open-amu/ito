@@ -66,8 +66,10 @@ during recheck or without a live sample. Rates require the same intent too.
 4. The [session](../../crates/ito-profile/src/session.rs) owns the transfer waiter and
    schedules [one action](../../crates/ito-profile/src/session/actions.rs). On a conflict
    [reload or inspect](../../crates/ito-profile/src/session/turn.rs) on the same driver.
-   A [pending hash](../../crates/ito-profile/src/session/actions/tests.rs) yields for
-   one millisecond. An advancing cursor can start another round immediately.
+   After a [recheck page](../../crates/ito-profile/src/session/actions/tests.rs), reread intent
+   immediately even if the last hash is pending. The driver already waited for disk work.
+   A user pause interrupts a confirmed scan through [retirement](../../crates/ito-profile/src/session/retirement.rs).
+   Wait for the original root before reserving the edit. The next picker starts from zero.
    The [session hold](../../crates/ito-profile/src/session/hold.rs) governs file audits, recheck
    and suspension after a space failure. No control reads the host's status.
    [Blockers](../../crates/ito-profile/src/status/reason.rs) distinguish a

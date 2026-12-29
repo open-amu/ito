@@ -87,11 +87,16 @@ and exclusive custody of the whole file group. Details in
 ## Must not break
 
 - A checkpoint only suggests what to rehash. Only the new writer's own verification counts as possession.
-- Check the registered content on both restart paths. [Recheck planning](../../crates/ito-engine/src/checkpoint/recheck.rs)
-  follows the [candidate rules for supplied metainfo and format changes](../rules/behaviour.md#restart).
-- If an unavailable [candidate read](../../drivers/ito-libtorrent/src/backend/transfer/checkpoint/restart.rs)
-  also fails the [pin audit](../decisions/retire-changed-paths.md), keep the
-  [cursor](../../crates/ito-runtime/src/checkpoint/recheck.rs) on that piece.
+- [Plan every selected piece](../../crates/ito-engine/src/checkpoint/recheck.rs) for registered
+  torrents, even on a direct restart with an unchanged format. See [why](../decisions/full-recheck-after-restart.md).
+- The [worker](../../crates/ito-runtime/src/checkpoint/recheck.rs) supplies one shared candidate
+  set and 10 ms per [page](../../crates/ito-ports/src/checkpoint/recheck.rs). Count only its
+  selected bytes before `next`, once, including a prefix followed by a refusal. Poll the same
+  pending submission. A new worker gets the driver's position and starts its own count at zero.
+- Group consecutive [short pieces](../../drivers/ito-libtorrent/src/backend/transfer/checkpoint/restart/page.rs)
+  within a turn. Check all pins once after reading lengths. A failed audit leaves the cursor
+  before the whole run. If length is unknown, retry an unavailable read on the same audited pins.
+  Never classify a missing root as empty data. See [coverage and flushing](driver.md#must-not-break).
 - A live writer under recheck cannot resume or change priorities before sealing. Removal still works.
   A [choice before dispatch](selection.md) has no live picker yet.
 - A restart keeps task ID, files, control version and long-term intent, and starts selection versions from 1.
@@ -106,7 +111,10 @@ and exclusive custody of the whole file group. Details in
 - [selection/checkpoint.rs](../../tests/contracts/selection/checkpoint.rs) and its folder, [libtorrent/checkpoint.rs](../../tests/contracts/libtorrent/checkpoint.rs)
 - [Writer retirement](../../tests/contracts/selection/checkpoint/shutdown/retirement.rs), [lost change](../../tests/contracts/selection/checkpoint/shutdown/retirement/exit.rs), [exit during first create](../../tests/faults/managed/process_lock/successor.rs)
 - [Recheck the remaining files after a refused choice](../../tests/contracts/libtorrent/profile/survivors.rs)
-- [Root outage during reopen](../../crates/ito-profile/src/playback/tests/transfer/recheck.rs)
+- [Refused pages and accounting](../../tests/contracts/selection/checkpoint/picker/pages.rs),
+  [one audit per run](../../drivers/ito-libtorrent/src/backend/transfer/selection/tests/restart/runs.rs)
+  and [writes between seal and kill](../../tests/faults/profile/steps/completion.rs)
+- [Pause, removal, close and root outage during reopen](../../crates/ito-profile/src/playback/tests/transfer/recheck.rs)
   and [short reads on the original pins](../../drivers/ito-libtorrent/src/backend/transfer/selection/tests/restart.rs)
 - [Legacy supply](../../tests/contracts/selection/checkpoint/metainfo.rs), [same layout with different content](../../tests/contracts/libtorrent/checkpoint/compatibility.rs)
 - Crash: [checkpoint.rs](../../tests/faults/checkpoint.rs), [offline.rs](../../tests/faults/offline.rs) with `gate`, `removal`, `continued`, `inheritance`, `creation`

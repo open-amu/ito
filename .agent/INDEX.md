@@ -75,6 +75,6 @@ steps and evidence in English. `docs/` explains Ito to people in Chinese, starti
 | Playback speed | [playback-latency](evidence/playback-latency.md) |
 | Download speed, disk writeback | [download-and-writeback](evidence/download-and-writeback.md) |
 | Upload speed | [seeding](evidence/seeding.md) |
-| CPU cost, hashing cost | [host-cpu](evidence/host-cpu.md), [hashing](evidence/hashing.md) |
+| Reopen, CPU cost, hashing cost | [engine-recheck](evidence/engine-recheck.md), [host-cpu](evidence/host-cpu.md), [hashing](evidence/hashing.md) |
 | Why it is done this way, what was rejected | [decisions](decisions/README.md) |
 | What was merged when | [December 2026](log/2026-12.md) |

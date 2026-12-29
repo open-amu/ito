@@ -71,7 +71,16 @@ calls `pump`. The host still pumps to observe progress, discovery and pending ac
   [owner](../../drivers/ito-libtorrent/src/backend/owner/retirement.rs) keeps the closure
   result for explicit retirement. Ordinary `close_writer` still fails on retry.
 - [Cancelling a staged copy](../../drivers/ito-libtorrent/src/disk/reselection.rs) restores unchanged routes without a second audit. [A busy stamp](../../drivers/ito-libtorrent/src/disk/tests/reselection/failures.rs) can clear. A [latched writeback failure](../../adapters/ito-fs/src/write_handle/tests/writeback.rs) still blocks every transfer and checkpoint.
-- Only blocks transferred by this writer count as covered. A sparse hole reads as zero and proves nothing.
+- [Coverage](../../drivers/ito-libtorrent/src/disk/write.rs) permits hash reads for blocks this writer
+  wrote or submitted from the original pins. For the one paused `Restart::Hashing` piece,
+  validate native writes and grant coverage without writing. Hash reads still fetch the pins again.
+  Even zeros from a sparse hole have to pass the hash. A seal still flushes every pin.
+- [Revoke that exception](../../drivers/ito-libtorrent/src/backend/transfer/selection/tests/restart/exits.rs)
+  on Clear even before a poll, on a verdict, either transfer start, resume, direct reselection,
+  layout exchange and retirement. A later download of the same piece must reach its destination.
+- During a [recheck](../../drivers/ito-libtorrent/src/backend/transfer/checkpoint/restart.rs)
+  the owner waits on its own disk observer. Publication wakes all waiters. Bound the wait
+  for the last hash result too, since completion need not deliver another ticket.
 - The driver sees file identities and offsets, never paths.
 - A waiter hint grants nothing. Always observe again after it.
 - 8 sessions per process, metadata up to 4 MiB, alert threshold 1 to 1,024.
