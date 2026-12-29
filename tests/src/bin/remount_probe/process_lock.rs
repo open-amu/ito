@@ -19,7 +19,7 @@ use std::{
 };
 
 pub(super) fn check(step: &OsStr, dir: &Path) {
-    assert!(ProcessLock::is_supported(), "use a qualified Mac");
+    assert!(ProcessLock::is_supported(), "use a qualified host");
     let database = dir.join("tasks.db");
     let files = dir.join("files");
     if step == "owner" {
@@ -48,10 +48,17 @@ pub(super) fn check(step: &OsStr, dir: &Path) {
         let record = dir.join("tasks.db.ito-life");
         let before = fs::read(&record).expect("previous owner record");
         assert!(!before.is_empty());
-        File::open(&record)
-            .expect("new mount")
+        let probe = File::open(&record).expect("independent open");
+        #[cfg(target_os = "macos")]
+        probe
             .try_lock()
             .expect("old descriptor no longer excludes us");
+        #[cfg(target_os = "linux")]
+        assert!(matches!(
+            probe.try_lock(),
+            Err(fs::TryLockError::WouldBlock)
+        ));
+        drop(probe);
         assert!(matches!(
             ProcessLock::open(&database, None, SystemClock),
             Err(StoreError::Busy)
