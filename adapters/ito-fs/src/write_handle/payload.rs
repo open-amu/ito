@@ -64,13 +64,20 @@ impl PayloadHandle {
         Ok(())
     }
 
+    fn slot(&self, file_id: FileId) -> Result<usize> {
+        self.files
+            .binary_search_by_key(&file_id.get(), |file| file.member().get())
+            .map_err(|_| StoreFailure::Unauthorized)
+    }
+
+    pub(super) fn length(&self, file_id: FileId) -> Result<u64> {
+        self.files[self.slot(file_id)?].length()
+    }
+
     // This borrow cannot outlive the installed selection. Only its owner
     // can use the pin, and detaching the selection requires exclusive access.
     pub(super) fn selected(&mut self, file_id: FileId) -> Result<(&mut Pin<FileId>, &Container)> {
-        let slot = self
-            .files
-            .binary_search_by_key(&file_id.get(), |file| file.member().get())
-            .map_err(|_| StoreFailure::Unauthorized)?;
+        let slot = self.slot(file_id)?;
         Ok((&mut self.files[slot], &self.container))
     }
 

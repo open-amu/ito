@@ -83,10 +83,16 @@ fn audit(outage: Outage) {
     create_private_directory(&path).expect("private root");
     let root = Root::register(&path, ProfileId::new(7).expect("profile")).expect("root");
     let group = root
-        .prepare(&[Target {
-            path: "edge".into(),
-            kind: FileKind::Boundary,
-        }])
+        .prepare(&[
+            Target {
+                path: "edge".into(),
+                kind: FileKind::Boundary,
+            },
+            Target {
+                path: "control".into(),
+                kind: FileKind::Control,
+            },
+        ])
         .expect("base");
     let file_id = FileId::new(1).expect("file");
     let files = root.prepare_payloads(&group, &[file_id]).expect("payloads");
@@ -110,6 +116,13 @@ fn audit(outage: Outage) {
     ));
 
     let mut writer = root.write_handle(&group).expect("new writer");
+    assert_eq!(
+        writer.payload_length(file_id),
+        Err(StoreFailure::Unauthorized)
+    );
+    assert_eq!(writer.boundary_length(0), Ok(Some(0)));
+    assert_eq!(writer.boundary_length(1), Err(StoreFailure::Unauthorized));
+    assert_eq!(writer.boundary_length(2), Err(StoreFailure::OutOfRange));
     let (pending, syncing) = outage.during(&path, &lease, || {
         (writer.is_lease_pending(), writer.sync_pins())
     });
@@ -130,7 +143,22 @@ fn audit(outage: Outage) {
         ));
     }
 
+    assert_eq!(writer.payload_length(file_id), Ok(Some(0)));
+    assert_eq!(
+        writer.payload_length(FileId::new(2).expect("other file")),
+        Err(StoreFailure::Unauthorized)
+    );
     writer.write_payload_at(file_id, 0, b"held").expect("data");
+    writer
+        .write_boundary_at(0, 1 << 20, b"x")
+        .expect("sparse edge");
+    outage.during(&path, &lease, || {
+        // An unavailable path does not change EOF on the installed pins.
+        assert_eq!(writer.payload_length(file_id), Ok(Some(4)));
+        assert_eq!(writer.boundary_length(0), Ok(Some((1 << 20) + 1)));
+        assert!(writer.check_pins().is_err());
+    });
+    writer.check_pins().expect("paths returned");
     let candidate = pins();
     let prepared = outage.during(&path, &lease, || match writer.prepare_exchange(candidate) {
         Ok(PayloadExchange::Pending(group)) => Some(group),

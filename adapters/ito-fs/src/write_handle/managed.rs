@@ -119,6 +119,19 @@ impl ManagedWrite for WriteHandle {
         }
     }
 
+    fn payload_length(&self, file_id: FileId) -> Result<Option<u64>> {
+        let group = self.payloads.as_ref().ok_or(StoreFailure::Unauthorized)?;
+        group.length(file_id).map(Some)
+    }
+
+    fn boundary_length(&self, index: usize) -> Result<Option<u64>> {
+        let pin = self.files.get(index).ok_or(StoreFailure::OutOfRange)?;
+        if !pin.supports_offsets() {
+            return Err(StoreFailure::Unauthorized);
+        }
+        pin.length().map(Some)
+    }
+
     fn read_payload_at(&mut self, file_id: FileId, offset: u64, bytes: &mut [u8]) -> Result<()> {
         self.read_payload_at(file_id, offset, bytes)
     }

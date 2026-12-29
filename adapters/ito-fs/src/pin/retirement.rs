@@ -1,7 +1,7 @@
 //! A missing name can end custody only after the original descriptors
 //! synced. Keep checking the other pins so one loss cannot hide an alias.
 
-use super::{Container, Member, Pin, Result, StoreFailure, pinned_length};
+use super::{Container, Member, Pin, Result, StoreFailure};
 
 impl<K: Copy + Into<Member>> Pin<K> {
     pub(crate) fn has_missing_members(files: &[Self], container: &Container) -> Result<bool> {
@@ -25,6 +25,6 @@ impl<K: Copy + Into<Member>> Pin<K> {
         if self.file.unlinked()? {
             return Ok(());
         }
-        pinned_length(&self.file, self.object).map(drop)
+        self.length().map(drop)
     }
 }
