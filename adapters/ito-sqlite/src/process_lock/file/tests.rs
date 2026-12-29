@@ -112,3 +112,18 @@ pub(crate) fn cut(point: &str) {
         panic!("expected SIGKILL");
     }
 }
+
+// SIGKILL alone cannot detect a missing sync. At the selected write,
+// let the real sync syscall fail on a pipe after the bytes have landed.
+thread_local! {
+    static FAIL_SYNC: std::cell::Cell<Option<&'static str>> = const { std::cell::Cell::new(None) };
+}
+
+pub(super) fn sync_target(file: &File, point: &str) -> io::Result<File> {
+    if FAIL_SYNC.get() == Some(point) {
+        FAIL_SYNC.set(None);
+        let (read, _) = io::pipe()?;
+        return Ok(std::os::fd::OwnedFd::from(read).into());
+    }
+    file.try_clone()
+}

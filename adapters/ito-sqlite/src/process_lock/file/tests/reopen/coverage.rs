@@ -58,6 +58,23 @@ fn an_unknown_owner_cannot_pass_coverage_to_a_later_open() -> Result<()> {
     if !ProcessLock::is_supported() {
         return Ok(());
     }
+    let owner = ito_process_sys::ProcessIdentity::current().expect("process");
+    for other in [
+        ito_process_sys::ProcessIdentity {
+            pid_namespace: owner.pid_namespace ^ 1,
+            ..owner
+        },
+        ito_process_sys::ProcessIdentity {
+            time_namespace: owner.time_namespace ^ 1,
+            ..owner
+        },
+    ] {
+        exclude_unknown(other)?;
+    }
+    Ok(())
+}
+
+fn exclude_unknown(owner: ito_process_sys::ProcessIdentity) -> Result<()> {
     let dir = crate::fixture::tempdir()?;
     let path = dir.path().join("unknown.db");
     killed(&path, "ITO_TEST_REMOUNT_DEVICE", || Ok(()))?;
@@ -72,8 +89,6 @@ fn an_unknown_owner_cannot_pass_coverage_to_a_later_open() -> Result<()> {
     let binding = identity::Pair::read(&path, &file)?
         .binding(&File::open(dir.path())?, history)?
         .expect("known volume");
-    let mut owner = ito_process_sys::ProcessIdentity::current().expect("process");
-    owner.pid_namespace ^= 1;
     let record = record::Record::new(0, saved, binding, owner);
     record.write(&file)?;
     drop(file);

@@ -1,4 +1,4 @@
-//! A complete record authenticates its layout against torn writes. Check the
+//! The record checksum detects torn writes. Check the
 //! owner before touching SQLite, even when that file is about to be restored.
 
 use crate::{Result, StoreError};
@@ -96,6 +96,8 @@ impl Record {
         file.write_all_at(&self.0, 0)?;
         #[cfg(test)]
         super::tests::cut("write");
+        #[cfg(test)]
+        let file = super::tests::sync_target(file, "record")?;
         file.sync_all()?;
         Ok(())
     }

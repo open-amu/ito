@@ -98,6 +98,8 @@ impl Stamp {
         self.record.write(file)?;
         #[cfg(test)]
         super::tests::cut("sync");
+        #[cfg(test)]
+        let directory = super::tests::sync_target(directory, "directory")?;
         directory.sync_all()?;
         #[cfg(test)]
         super::tests::cut("directory");
