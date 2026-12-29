@@ -59,7 +59,7 @@ cleanup() {
     fi
     # Never recurse into a mount, including after a failed probe.
     rm -f -- "$work"/*.img "$work"/*.manifest
-    rm -f -- "$work/resume" "$work/ready" "$work/hidden"
+    rm -f -- "$work/resume" "$work/ready" "$work/hidden" "$work/late-writes"
     rmdir -- "$volume" "$work"
     exit "$status"
 }
@@ -172,6 +172,10 @@ trap 'exit 130' INT
 trap 'exit 143' TERM
 mkdir "$volume"
 mkfifo "$work/resume" "$work/ready"
+if [ "$lane" = core ]; then
+    cc -std=c11 -Wall -Wextra -Werror -O2 -pthread adapters/ito-volume-sys/tests/late-writes.c \
+        -o "$work/late-writes"
+fi
 for fs in xfs ext4 btrfs; do
     image=$work/$fs.img
     manifest=$work/$fs.manifest
@@ -231,7 +235,10 @@ for fs in xfs ext4 btrfs; do
     scratch=$volume/contracts
     admin install -d -m 0700 -o "$owner" -g "$group" "$scratch"
     if [ "$lane" = core ]; then
-        TMPDIR="$scratch" cargo test --locked --workspace --lib --tests
+        # The payload is on the selected filesystem, the executable is not.
+        (cd "$scratch" && timeout 120 "$work/late-writes" 200 && timeout 15 "$work/late-writes" 1 control)
+        ITO_TEST_DISK_FILE="$volume/lifetime.lock" ITO_TEST_DISKSEQ="$diskseq" \
+            TMPDIR="$scratch" cargo test --locked --workspace --lib --tests
         TMPDIR="$scratch" cargo test --locked --workspace --manifest-path tests/Cargo.toml --lib --tests
     else
         TMPDIR="$scratch" ./tools/check.sh native --mounted-data
