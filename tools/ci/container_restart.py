@@ -109,14 +109,21 @@ def check(cli, image, mount, probe, run):
             print(f"Same boot, PID namespaces {old} and {other}. Both opens returned Busy.", flush=True)
         command(cli, "kill", "--signal=KILL", owner)
         require(command(cli, "wait", owner) == "137", "owner did not die by SIGKILL")
-    # Create the successor only after the old process and its container are gone.
-    with container(cli, image, mount, probe, f"{run}-successor") as (successor, reader, current, new):
-        require(boot == current and old != new, "expected a new PID namespace on the same boot")
-        print(f"After SIGKILL, same boot and new PID namespace {new}.", flush=True)
-        reader.stdin.write(b"recover\n")
-        require(reader.wait(timeout=60) == 0 and command(cli, "wait", successor) == "0",
-                "successor failed to recover")
-        print("Recovered the unsealed writer and verified the second open.")
+    # The old namespace number can be reused after teardown. Only discard
+    # an idle shell, before the one and only recovery attempt.
+    for attempt in range(3):
+        name = f"{run}-successor-{attempt}"
+        with container(cli, image, mount, probe, name) as (successor, reader, current, new):
+            require(boot == current, "expected the same boot")
+            if new == old:
+                continue
+            print(f"After SIGKILL, same boot and new PID namespace {new}.", flush=True)
+            reader.stdin.write(b"recover\n")
+            require(reader.wait(timeout=60) == 0 and command(cli, "wait", successor) == "0",
+                    "successor failed to recover")
+            print("Recovered the unsealed writer and verified the second open.")
+            return
+    raise RuntimeError("could not obtain a distinct PID namespace")
 
 
 def terminate(signum, _frame):
