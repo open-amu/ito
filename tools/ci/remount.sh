@@ -59,7 +59,7 @@ cleanup() {
     fi
     # Never recurse into a mount, including after a failed probe.
     rm -f -- "$work"/*.img "$work"/*.manifest
-    rm -f -- "$work/resume" "$work/ready"
+    rm -f -- "$work/resume" "$work/ready" "$work/hidden"
     rmdir -- "$volume" "$work"
     exit "$status"
 }
@@ -86,6 +86,15 @@ start_proof() {
 }
 
 finish_proof() {
+    # The hidden owner stays at its barrier while an observer in a fresh
+    # PID namespace tries the now free lock. Drop privileges before the test.
+    admin unshare --pid --fork --mount-proc setpriv --reuid="$owner" --regid="$group" \
+        --clear-groups --no-new-privs env ITO_HIDDEN_OWNER="$profiles" ITO_REMOUNT_PROOF=1 \
+        timeout 45 "$proof" --exact --nocapture \
+        process_lock::file::tests::reopen::remount::a_live_owner_hidden_after_a_disk_change_cannot_pass_coverage \
+        > "$work/hidden"
+    grep -qx 'HIDDEN OWNER EXCLUDED' "$work/hidden"
+    cat "$work/hidden"
     printf '\001' >&3
     exec 3>&-
     cat <&4

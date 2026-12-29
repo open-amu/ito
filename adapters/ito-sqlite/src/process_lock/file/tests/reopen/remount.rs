@@ -2,7 +2,33 @@
 //! registered process lacking its descriptor is still waiting on stdin.
 
 use super::*;
+use ito_process_sys::ProcessIdentity;
 use std::{fs, os::unix::fs::MetadataExt, path::PathBuf};
+
+#[test]
+fn a_live_owner_hidden_after_a_disk_change_cannot_pass_coverage() -> Result<()> {
+    let Some(location) = env::var_os("ITO_HIDDEN_OWNER") else {
+        return Ok(());
+    };
+    let source = PathBuf::from(location);
+    let observer = ProcessIdentity::current().expect("process observation");
+    assert_eq!(fs::read(source.join("boot"))?, observer.boot);
+    assert_ne!(
+        fs::read(source.join("namespace"))?,
+        observer.pid_namespace.to_be_bytes()
+    );
+    File::open(source.join("hidden.db.ito-life"))?
+        .try_lock()
+        .expect("the lock must actually be free");
+    for _ in 0..2 {
+        let (store, lock) = ProcessLock::open(&source.join("hidden.db"), None, Fixed)?;
+        assert!(!proof(&store, &lock)?, "a live owner gained exit proof");
+        store.close()?;
+        lock.cancel_startup()?;
+    }
+    println!("\nHIDDEN OWNER EXCLUDED");
+    Ok(())
+}
 
 fn compare_snapshot(source: &Path, snapshot: &Path) -> Result<()> {
     let identity = |path: &Path| ito_volume_sys::volume_id(&File::open(path)?);
@@ -30,6 +56,17 @@ fn only_the_original_volume_can_recover_a_killed_owner_after_remount() -> Result
     };
     assert_eq!(env::var("ITO_REMOUNT_PROOF").as_deref(), Ok("1"));
     let source = PathBuf::from(location);
+    let owner = ProcessIdentity::current().expect("process observation");
+    fs::write(source.join("boot"), owner.boot)?;
+    fs::write(source.join("namespace"), owner.pid_namespace.to_be_bytes())?;
+    killed(
+        &source.join("hidden.db"),
+        "ITO_TEST_LOSE_DESCRIPTOR",
+        || remount(&source),
+    )
+}
+
+fn remount(source: &Path) -> Result<()> {
     let dead = source.join("dead.db");
     let live = source.join("live.db");
     let record = source.join("live.db.ito-life");
@@ -45,7 +82,7 @@ fn only_the_original_volume_can_recover_a_killed_owner_after_remount() -> Result
         io::stdin().read_exact(&mut reply)?;
         assert_eq!(reply, [1]);
         if let Some(copy) = env::var_os("ITO_REMOUNT_SNAPSHOT") {
-            compare_snapshot(&source, Path::new(&copy))?;
+            compare_snapshot(source, Path::new(&copy))?;
         }
         recovered(&dead)?;
         File::open(&record)?.try_lock().expect("lock really lost");
