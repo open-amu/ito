@@ -42,7 +42,7 @@ fn granting_a_lease_consumes_demand_before_the_client_handles_the_reply() {
         .expect("enqueue");
     let reader = reply.recv_timeout(TIMEOUT).expect("reply").expect("lease");
     assert!(!shared.demand.reader_pending(&current, Instant::now()));
-    reader.close().expect("reader");
+    reader.cancel();
     assert_eq!(host.shutdown(TIMEOUT), Ok(ShutdownState::Clean));
 }
 
@@ -128,7 +128,7 @@ fn long_recheck(pressure: bool, open: bool) {
         );
     }
     if open {
-        let mut reader = app.open_reader(task, file).expect("reader after recheck");
+        let reader = app.open_reader(task, file).expect("reader after recheck");
         assert!(!shared.demand.reader_pending(&checked, last));
         let mut bytes = [0; PIECE];
         assert_eq!(
@@ -140,7 +140,7 @@ fn long_recheck(pressure: bool, open: bool) {
             app.task(task).expect("same picker").execution(),
             checked.execution()
         );
-        reader.close().expect("close");
+        reader.cancel();
     } else {
         let expired = end + Duration::from_secs(30);
         shared.demand.set_time(expired);

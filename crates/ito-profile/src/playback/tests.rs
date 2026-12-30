@@ -5,6 +5,7 @@ mod completion;
 mod exit;
 #[cfg(unix)]
 mod transfer;
+mod waiting;
 
 use super::{wake::PlaybackWake, *};
 use std::time::Duration;

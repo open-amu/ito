@@ -72,12 +72,12 @@ pub(in crate::wan) fn on_failure(first: u16, filtered: bool) {
         std::thread::yield_now();
     }
     assert_eq!(dns.0.load(Ordering::Relaxed), if filtered { 1 } else { 2 });
-    let mut reader = app.open_reader(task.task, file()).expect("reader");
+    let reader = app.open_reader(task.task, file()).expect("reader");
     let expected = peer::payload();
     let mut buffer = vec![0; expected.len()];
     assert_eq!(reader.read_at(0, &mut buffer, WAIT), Ok(ReadStatus::Ready));
     assert_eq!(buffer, expected);
-    reader.close().expect("reader closed");
+    reader.cancel();
     assert_eq!(profile.shutdown(WAIT), Ok(ShutdownState::Clean));
     assert_eq!(seed.finish(), expected.len());
 }

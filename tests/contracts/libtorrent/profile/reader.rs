@@ -76,7 +76,7 @@ fn pausing_ends_only_the_reader_and_the_same_client_can_resume() {
         .expect("select");
     let task = || client.task_view(row.task).expect("profile remains open");
     eventually(|| running(&task()));
-    let mut reader = client.open_reader(row.task, file(2)).expect("reader");
+    let reader = client.open_reader(row.task, file(2)).expect("reader");
     let paused = client
         .pause(request(&client), row.task, selected.control_version)
         .expect("pause");
@@ -89,7 +89,7 @@ fn pausing_ends_only_the_reader_and_the_same_client_can_resume() {
         }
     });
     assert_eq!(output, [7; 3]);
-    reader.close().expect("lease was released");
+    reader.cancel();
     eventually(|| {
         let view = task();
         view.record.desired == Desired::Paused && view.status.activity == Activity::Idle
@@ -101,8 +101,7 @@ fn pausing_ends_only_the_reader_and_the_same_client_can_resume() {
     client
         .open_reader(row.task, file(2))
         .expect("new reader")
-        .close()
-        .expect("release");
+        .cancel();
     assert_eq!(
         profile.shutdown(Duration::from_secs(10)),
         Ok(ShutdownState::Clean)
@@ -110,7 +109,7 @@ fn pausing_ends_only_the_reader_and_the_same_client_can_resume() {
 }
 
 #[test]
-fn two_readers_share_a_session_and_close_revokes_the_last_idle_lease() {
+fn shutdown_with_a_live_client_subscription_and_reader_allows_reopening() {
     let db = ManagedDir::new().expect("private directory");
     let root = ManagedDir::new().expect("root");
     let options = ProfileOptions::new(db.path().join("tasks.db"), root.path());
@@ -151,8 +150,8 @@ fn two_readers_share_a_session_and_close_revokes_the_last_idle_lease() {
             changes.acknowledge(view.cursor()).expect("acknowledge");
         }
     }
-    let mut first_reader = client.open_reader(first.task, file(2)).expect("reader");
-    let mut second_reader = client.open_reader(first.task, file(2)).expect("second");
+    let first_reader = client.open_reader(first.task, file(2)).expect("reader");
+    let second_reader = client.open_reader(first.task, file(2)).expect("second");
     assert!(client.open_reader(first.task, file(1)).is_err());
     let mut output = [9; 3];
     assert_eq!(
@@ -160,17 +159,39 @@ fn two_readers_share_a_session_and_close_revokes_the_last_idle_lease() {
         Ok(ReadStatus::TimedOut)
     );
     assert_eq!(output, [9; 3]);
-    first_reader.close().expect("close one lease");
+    first_reader.cancel();
     assert_eq!(
         profile.shutdown(Duration::from_secs(10)).expect("close"),
         ShutdownState::Clean
+    );
+    assert_eq!(client.request(), Err(ProfileError::Closed));
+    assert_eq!(
+        changes.next_batch(Duration::MAX).err(),
+        Some(ProfileError::Closed)
+    );
+    assert_eq!(
+        changes.acknowledge(view.cursor()),
+        Err(ProfileError::Closed)
     );
     assert_eq!(
         second_reader.read_at(0, &mut output, Duration::ZERO),
         Err(ProfileError::Closed)
     );
     assert_eq!(output, [9; 3]);
-    let reopened = ManagedProfile::open(options).expect("old client and reader no longer pin root");
+    let reopened = ManagedProfile::open(options).expect("old handles no longer pin root");
+    assert_eq!(reopened.profile_id(), profile.profile_id());
+    assert_eq!(
+        client.task_view(first.task).err(),
+        Some(ProfileError::Closed)
+    );
+    assert_eq!(
+        changes.next_batch(Duration::ZERO).err(),
+        Some(ProfileError::Closed)
+    );
+    assert_eq!(
+        second_reader.read_at(0, &mut output, Duration::ZERO),
+        Err(ProfileError::Closed)
+    );
     assert_eq!(
         reopened.shutdown(Duration::from_secs(10)).expect("close"),
         ShutdownState::Clean

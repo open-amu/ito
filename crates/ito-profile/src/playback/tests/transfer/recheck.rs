@@ -257,14 +257,15 @@ fn interrupt(action: Interrupt) {
         0
     );
     for (file, byte) in files.into_iter().zip(*b"AB") {
-        let mut reader = app.open_reader(task, file).expect("verified file");
+        let reader = app.open_reader(task, file).expect("verified file");
         let mut bytes = vec![0; PIECE];
         assert_eq!(
             reader.read_at(0, &mut bytes, timeout),
             Ok(ReadStatus::Ready)
         );
         assert_eq!(bytes, vec![byte; PIECE]);
-        reader.close().expect("release");
+        reader.cancel();
+        eventually(|| app.shared.playback.idle(task));
     }
     assert_eq!(host.shutdown(timeout), Ok(ShutdownState::Clean));
 }

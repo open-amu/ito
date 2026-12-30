@@ -1,6 +1,7 @@
 //! A seal can spare an idle task a session. Only a new picker can grant
 //! access to its bytes after a clean handoff.
 
+mod cancellation;
 #[cfg(unix)]
 mod handoff;
 #[cfg(unix)]
@@ -191,14 +192,14 @@ fn a_reader_rechecks_a_changed_file_before_it_can_receive_any_bytes() {
     );
     let writer = checked.writers().bindings().next().expect("bound");
     assert_eq!(driver(&app, id).have(writer, 0), Ok(false));
-    let mut reader = app.open_reader(id, file).expect("reader after recheck");
+    let reader = app.open_reader(id, file).expect("reader after recheck");
     let mut byte = [0x55];
     assert_eq!(
         reader.read_at(0, &mut byte, Duration::from_millis(100)),
         Ok(ReadStatus::TimedOut)
     );
     assert_eq!(byte, [0x55]);
-    reader.close().expect("release");
+    reader.cancel();
     assert_eq!(host.shutdown(TIMEOUT), Ok(ShutdownState::Clean));
 }
 

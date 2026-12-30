@@ -196,8 +196,7 @@ fn a_paused_successor_can_queue_a_new_selection_across_clean_reopens() {
     });
     app.open_reader(task, replacement)
         .expect("new selection")
-        .close()
-        .expect("close");
+        .cancel();
     assert!(app.open_reader(task, old).is_err());
     assert_eq!(
         app.task(task).expect("bound").confirmed_selection(),

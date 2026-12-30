@@ -19,8 +19,7 @@ fn failed_worker(app: &ProfileClient, failure: fn() -> Result<(), ProfileError>)
     });
     app.open_reader(row.task, payload())
         .expect("reader")
-        .close()
-        .expect("release lease");
+        .cancel();
     let readers = &app.shared.playback;
     eventually(|| readers.idle(row.task));
     let injected = thread::spawn(failure);
@@ -47,7 +46,7 @@ fn busy_is_reported_once_then_the_same_session_accepts_and_releases_a_reader() {
         Err(ProfileError::Storage(StoreFailure::Busy))
     ));
     assert!(app.shared.playback.idle(row.task));
-    let mut reader = app.open_reader(row.task, payload()).expect("reopened");
+    let reader = app.open_reader(row.task, payload()).expect("reopened");
     assert!(!app.shared.playback.idle(row.task));
     let mut output = [7];
     assert_eq!(
@@ -55,7 +54,7 @@ fn busy_is_reported_once_then_the_same_session_accepts_and_releases_a_reader() {
         Ok(ReadStatus::TimedOut)
     );
     assert_eq!(output, [7]);
-    reader.close().expect("release lease");
+    reader.cancel();
     eventually(|| app.shared.playback.idle(row.task));
     let after = app.task(row.task).expect("same session");
     assert_eq!(after.execution(), before.execution());

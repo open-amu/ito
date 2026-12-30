@@ -175,3 +175,14 @@ fn a_host_can_observe_the_same_record_in_a_task_view_and_a_snapshot_before_selec
         Ok(ShutdownState::Clean)
     );
 }
+
+#[test]
+fn managed_objects_and_delivered_batches_are_owned_and_shareable() {
+    use ito_profile::{Batch, ManagedProfile, PlaybackReader, ProfileClient, Subscription};
+    fn owned<T: Send + Sync + 'static>() {}
+    owned::<ManagedProfile>();
+    owned::<ProfileClient>();
+    owned::<PlaybackReader>();
+    owned::<Subscription>();
+    owned::<Batch>();
+}

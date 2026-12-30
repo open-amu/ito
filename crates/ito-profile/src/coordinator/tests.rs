@@ -123,11 +123,11 @@ fn eight_paused_incomplete_writers_allow_a_ninth_task_and_resume_after_recheck()
     assert!(!current.is_released());
     assert!(&manifest(task) == files);
     let reader = app.open_reader(task, payload).expect("same selected file");
-    reader.close().expect("release reader");
+    reader.cancel();
+    eventually(|| app.shared.playback.idle(task));
     app.open_reader(task, extra)
         .expect("additional selected file")
-        .close()
-        .expect("release reader");
+        .cancel();
     assert_eq!(
         host.shutdown(Duration::from_secs(45)),
         Ok(ShutdownState::Clean)
@@ -152,7 +152,7 @@ fn a_completed_session_yields_its_slot_to_the_ninth_task_without_losing_its_file
             .is_some_and(|sample| sample.wanted_complete())
     });
     let payload = FileId::new(1).expect("empty file");
-    let mut reader = app.open_reader(first, payload).expect("active reader");
+    let reader = app.open_reader(first, payload).expect("active reader");
     assert!(!app.shared.playback.idle(first));
     let ninth = add(&app, 2).task;
     eventually(|| {
@@ -167,7 +167,7 @@ fn a_completed_session_yields_its_slot_to_the_ninth_task_without_losing_its_file
         reader.read_at(0, &mut [0], Duration::ZERO),
         Ok(ReadStatus::TimedOut)
     );
-    reader.close().expect("eligible to yield");
+    reader.cancel();
     eventually(|| {
         app.task(ninth)
             .expect("granted")
@@ -232,7 +232,7 @@ fn a_completed_session_yields_its_slot_to_the_ninth_task_without_losing_its_file
     assert_eq!(latest.control_version(), retained.control_version());
     assert_eq!(latest.execution(), retained.execution());
     let reopened = app.open_reader(first, payload).expect("reopen reader");
-    reopened.close().expect("release lease");
+    reopened.cancel();
     assert!(!app.task(second).expect("still held").is_released());
     pin.close();
     eventually(|| app.task(second).expect("removed").is_released());

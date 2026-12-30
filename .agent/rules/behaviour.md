@@ -57,12 +57,12 @@ This page defines host guarantees. See the [map](../map/overview.md) and [decisi
 
 ### Restart
 
-- Opening a profile starts no transfer. Open questions are settled first. A managed profile requires
-  fresh host confirmation of network settings and conditions after every open.
+- Opening starts no transfer. Resolve open questions first. Reconfirm managed network settings and conditions on every open.
 - A managed profile accepts commands through the same durable request and receipt path. A task blocker
   is a transient observation. A missing exit proof can block both network expansion and clean shutdown.
-- Closing rejects new calls and interrupts subscriptions, readers and announcements. A deadline does
-  not transfer ownership. Retry on the original profile. Drop alone cannot certify shutdown.
+- An overlapping poll, acknowledgment or read on the same managed handle returns `Busy`. `cancel` interrupts the first wait with `Cancelled`.
+- Shutdown rejects new calls, interrupts subscriptions and readers with `Closed` and stops announcements.
+- Callers share one result with separate deadlines. Timeout preserves ownership for retry. Drop cannot certify shutdown.
 - The same driver resumes with a new session epoch, and only after the old writer is proven to have stopped.
 - Retirement requires a verified close or independent exit, plus exclusive custody. Transfer the full
   claim to an unsent execution. Preserve the user's latest effective choice, verify its priorities again
@@ -89,7 +89,7 @@ This page defines host guarantees. See the [map](../map/overview.md) and [decisi
   and bytes of neighbouring files are never exposed.
 - Bytes come from a successful `read_piece_alert`. `piece_finished_alert` does not prove that data is readable.
 - Seeking ends the old window. Late data never wakes a reader of the old window.
-- Closing playback withdraws only its own demand. Download and sharing continue.
+- Cancelling one reader withdraws only its demand. Other readers, download and sharing continue.
 
 ### Sharing
 

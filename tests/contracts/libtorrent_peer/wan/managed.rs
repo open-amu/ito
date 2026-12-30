@@ -157,14 +157,14 @@ fn reopen(playback: Playback) {
         .configure_network(network(), Default::default())
         .expect("first grant");
     let announced = tracker.answer(&partial);
-    let mut reader = original
+    let reader = original
         .open_reader(accepted.task, file())
         .expect("first reader");
     let mut prefix = vec![0; PARTIAL];
     assert_eq!(reader.read_at(0, &mut prefix, WAIT), Ok(ReadStatus::Ready));
     assert_eq!(prefix, expected[..PARTIAL]);
     assert_eq!(partial.peer_id(), Some(announced));
-    reader.close().expect("release first reader");
+    reader.cancel();
     assert_eq!(first.shutdown(WAIT), Ok(ShutdownState::Clean));
     assert!(outbound().0 > cold.0);
     let port = partial.port();
@@ -180,7 +180,7 @@ fn reopen(playback: Playback) {
     let second = ManagedProfile::open(options.expected(first.profile_id())).expect("reopen");
     let current = client(&second);
     ready(&current, accepted);
-    let mut reader = current
+    let reader = current
         .open_reader(accepted.task, file())
         .expect("new reader");
     let mut buffer = vec![0; expected.len()];
@@ -239,7 +239,7 @@ fn reopen(playback: Playback) {
     assert_eq!(reader.read_at(0, &mut buffer, WAIT), Ok(ReadStatus::Ready));
     assert_eq!(buffer, expected);
     assert_eq!(seed.peer_id(), Some(announced));
-    reader.close().expect("close playback");
+    reader.cancel();
     assert_eq!(second.shutdown(WAIT), Ok(ShutdownState::Clean));
     let (bytes, repeated) = seed.finish_resume();
     if matches!(playback, Playback::AfterCompletion) {

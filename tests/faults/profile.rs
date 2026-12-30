@@ -209,8 +209,7 @@ fn continue_after_recovery(
         client
             .open_reader(task_id, file(1))
             .expect("new selection")
-            .close()
-            .expect("release reader");
+            .cancel();
         assert!(client.open_reader(task_id, file(2)).is_err());
     }
 }

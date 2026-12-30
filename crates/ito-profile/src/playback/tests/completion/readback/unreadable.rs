@@ -7,7 +7,7 @@ fn interrupt(app: &ProfileClient, task: &Task, path: &std::path::Path) -> Playba
     let id = task.execution().task;
     let writer = task.writers().bindings().next().expect("binding");
     let file = FileId::new(1).expect("file");
-    let mut reader = app.open_reader(id, file).expect("reader");
+    let reader = app.open_reader(id, file).expect("reader");
     let edit = app.shared.exclusive(id).expect("hold retirement");
     fs::write(path, [b'A'; PIECE - 1]).expect("shorten in place");
     let mut byte = [0x55];

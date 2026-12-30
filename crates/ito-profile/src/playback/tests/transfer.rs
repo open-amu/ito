@@ -160,20 +160,21 @@ fn write_during_outage(close_early: bool) {
         Ok(selected)
     );
     let mut bytes = vec![0; PIECE];
-    let mut reader = app.open_reader(task, first).expect("first");
+    let reader = app.open_reader(task, first).expect("first");
     assert_eq!(
         reader.read_at(0, &mut bytes, timeout),
         Ok(ReadStatus::Ready)
     );
     assert_eq!(bytes, vec![b'A'; PIECE]);
-    reader.close().expect("release");
-    let mut missing = app.open_reader(task, second).expect("second");
+    reader.cancel();
+    eventually(|| app.shared.playback.idle(task));
+    let missing = app.open_reader(task, second).expect("second");
     assert_eq!(
         missing.read_at(0, &mut bytes, Duration::from_millis(100)),
         Ok(ReadStatus::TimedOut)
     );
     assert_eq!(bytes, vec![b'A'; PIECE]);
-    missing.close().expect("release");
+    missing.cancel();
     driver(&app, task)
         .submit_piece(&reopened, 1, vec![b'B'; PIECE])
         .expect("retry on successor");

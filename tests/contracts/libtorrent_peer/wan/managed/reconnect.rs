@@ -81,13 +81,13 @@ fn reconnect(change: Change, candidate: Candidate) {
         Candidate::Replace => Some(tracker.start_long(&partial, 2)),
         Candidate::Available | Candidate::Gone => Some(tracker.start_long(&partial, 1800)),
     };
-    let mut reader = app.open_reader(task, file()).expect("prefix");
+    let reader = app.open_reader(task, file()).expect("prefix");
     let mut bytes = vec![0; peer::payload().len()];
     assert_eq!(
         reader.read_at(0, &mut bytes[..PARTIAL], WAIT),
         Ok(ReadStatus::Ready)
     );
-    reader.close().expect("close prefix");
+    reader.cancel();
     let original = partial.peer_id().expect("first handshake");
     if let Some(announced) = announced {
         assert_eq!(original, announced);
@@ -184,9 +184,9 @@ fn reconnect(change: Change, candidate: Candidate) {
                 )
         })
     });
-    let mut reader = app.open_reader(task, file()).expect("read remainder");
+    let reader = app.open_reader(task, file()).expect("read remainder");
     assert_eq!(reader.read_at(0, &mut bytes, WAIT), Ok(ReadStatus::Ready));
-    reader.close().expect("release");
+    reader.cancel();
     assert_eq!(bytes, peer::payload());
     assert_eq!(seed.peer_id(), Some(next));
     let after = app.task_view(task).expect("same writer").record;

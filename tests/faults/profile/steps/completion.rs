@@ -95,7 +95,7 @@ fn payload(db: &Database, root: &Path, barrier: &Barrier) -> PathBuf {
 
 fn verify_read(db: &Database, app: &ProfileClient, barrier: &Barrier, expected: Completion) {
     let task = barrier.task;
-    let mut reader = crate::wait(|| {
+    let reader = crate::wait(|| {
         let current = app.task_view(task).expect("reopened");
         if !running(&current) && current.record.creation != CreationStage::Ready {
             return None;
@@ -141,7 +141,7 @@ fn verify_read(db: &Database, app: &ProfileClient, barrier: &Barrier, expected: 
     let current = app.task_view(task).expect("rechecked");
     assert_eq!(current.record.progress, Some(exact));
     assert_eq!(current.status.verified, Some(exact.into()));
-    reader.close().expect("release reader");
+    reader.cancel();
 }
 
 #[test]
