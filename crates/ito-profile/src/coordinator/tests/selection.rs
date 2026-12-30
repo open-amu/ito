@@ -173,7 +173,15 @@ fn pausing_a_queued_task_delivers_idle_for_the_new_intent_once() {
         .pause(app.request().expect("key"), task, row.control_version)
         .expect("pause");
     let next = shared.delivery_snapshot(task).expect("new intent");
-    assert_eq!(admission::assign(&mut slots, shared, &next), Ok(None));
+    assert_eq!(
+        admission::assign(
+            &mut slots,
+            shared,
+            &next,
+            crate::coordinator::Admission::Direct
+        ),
+        Ok(None)
+    );
     assert_eq!(shared.parking.get(&next.task), Report::Idle);
     let batch = stream
         .next_batch(Duration::ZERO)
@@ -191,7 +199,15 @@ fn pausing_a_queued_task_delivers_idle_for_the_new_intent_once() {
     stream.acknowledge(view.cursor()).expect("ack");
     let mut after = 0;
     assert_eq!(shared.parking.recent().since(&mut after).len(), 1);
-    assert_eq!(admission::assign(&mut slots, shared, &next), Ok(None));
+    assert_eq!(
+        admission::assign(
+            &mut slots,
+            shared,
+            &next,
+            crate::coordinator::Admission::Direct
+        ),
+        Ok(None)
+    );
     assert!(shared.parking.recent().since(&mut after).is_empty());
     stream.cancel();
     shared.stop();

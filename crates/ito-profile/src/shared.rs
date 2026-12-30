@@ -35,6 +35,8 @@ pub(crate) struct Shared {
     #[cfg(all(test, unix))]
     pub(crate) before_yield: Mutex<Option<std::sync::mpsc::SyncSender<()>>>,
     #[cfg(test)]
+    pub(crate) queue_time: Mutex<Option<std::time::Duration>>,
+    #[cfg(test)]
     pub(crate) before_selection: Mutex<Option<Box<dyn FnOnce() + Send>>>,
     #[cfg(test)]
     pub(crate) before_retire: OnceLock<Sender<(TaskId, Sender<()>)>>,
@@ -81,6 +83,8 @@ impl Shared {
             #[cfg(all(test, unix))]
             before_yield: Mutex::default(),
             #[cfg(test)]
+            queue_time: Mutex::default(),
+            #[cfg(test)]
             before_selection: Mutex::default(),
             #[cfg(test)]
             before_retire: OnceLock::new(),
@@ -108,6 +112,19 @@ impl Shared {
             abandoned: AtomicBool::new(false),
             clock: ElapsedClock::default(),
         }
+    }
+
+    pub(crate) fn queue_time(&self) -> std::time::Duration {
+        use ito_ports::clock::MonotonicClock;
+        #[cfg(test)]
+        if let Some(elapsed) = *self
+            .queue_time
+            .lock()
+            .unwrap_or_else(std::sync::PoisonError::into_inner)
+        {
+            return elapsed;
+        }
+        self.clock.elapsed()
     }
 
     pub(crate) fn root(&self) -> Result<Arc<Root>, ProfileError> {

@@ -6,14 +6,13 @@ mod inherited;
 mod tests;
 
 use super::{
-    Arc, Instant, Ordering, PAGE, Parked, ProfileError, Report, Shared, Slots, StoreFailure, Task,
+    Admission, Arc, Instant, Parked, ProfileError, Report, Shared, Slots, StoreFailure, Task,
 };
-use crate::{reading::reread, shared::RegistrationPath};
+use crate::shared::RegistrationPath;
 use ito_domain::{Creation, Desired};
 use ito_ports::{
     control::ControlStore,
     delivery::DeliverySnapshot,
-    recovery::RecoveryStore,
     sources::{MetainfoStatus, MetainfoStore},
 };
 
@@ -21,6 +20,7 @@ pub(super) fn assign(
     slots: &mut Slots,
     shared: &Arc<Shared>,
     snapshot: &DeliverySnapshot,
+    pass: Admission<'_>,
 ) -> Result<Option<Parked>, ProfileError> {
     let task = &snapshot.task;
     let task_id = task.execution().task;
@@ -45,6 +45,8 @@ pub(super) fn assign(
             .completion()
             .is_some_and(ito_domain::Completion::wanted_complete);
     let reader_only = complete && !snapshot.sharing_due;
+    use ito_engine::drive::queue::QueuePosition;
+    let mut priority = None;
     match task.creation() {
         Creation::Ready | Creation::Superseded | Creation::Rejected(..) => {
             if task.desired() == Desired::Removed {
@@ -89,11 +91,16 @@ pub(super) fn assign(
             // Reopening clears the file blocker. Probe again before reserving a worker.
             if task.inherited_selection() {
                 // A parked file group cannot displace another session.
-                if slots.full() {
-                    let parked = report.files();
-                    return Ok((!parked).then_some(Parked::Capacity));
+                if report.files() {
+                    if slots.full() {
+                        return Ok(None);
+                    }
+                    priority = Some(QueuePosition::Probe);
                 }
-                if !inherited::available(shared, task, report.files())? {
+                if !matches!(pass, Admission::Rank(_))
+                    && !slots.full()
+                    && !inherited::available(shared, task, report.files())?
+                {
                     slots.defer(shared, task, Parked::Files);
                     return Ok(None);
                 }
@@ -111,15 +118,29 @@ pub(super) fn assign(
         }
         Creation::Bound(..) | Creation::Uncertain(_) => match shared.registration_path(task) {
             RegistrationPath::Skip => return Ok(Some(Parked::ExitRequired)),
-            RegistrationPath::SettleExit | RegistrationPath::Driver => {}
+            RegistrationPath::Driver | RegistrationPath::SettleExit => {
+                priority = Some(QueuePosition::Restart);
+            }
         },
         Creation::Quarantined { .. } => return Ok(Some(Parked::Frozen)),
         Creation::Dispatching(_) => return Ok(Some(Parked::ExitRequired)),
     }
+    let pressure = match pass {
+        Admission::Rank(scan) => {
+            let playback = shared.demand.reader_pending(task, shared.demand.now());
+            slots
+                .queue
+                .offer(scan, task, priority, playback, shared.queue_time());
+            return Ok(slots.full().then_some(Parked::Capacity));
+        }
+        Admission::Reserve(waiter) => Some(waiter),
+        #[cfg(test)]
+        Admission::Direct => None,
+    };
     if slots.full() {
         return Ok(Some(Parked::Capacity));
     }
-    start(slots, shared, task, reader_only)?;
+    start(slots, shared, task, reader_only, pressure)?;
     Ok(None)
 }
 
@@ -128,12 +149,20 @@ fn start(
     shared: &Arc<Shared>,
     task: &Task,
     reader_only: bool,
+    pressure: Option<super::SlotPressure>,
 ) -> Result<(), ProfileError> {
     let task_id = task.execution().task;
     // Looking up metainfo or probing the inherited files can outlast
     // the slot wait. Claim that request before starting a costly scan.
-    if !shared.demand.admitted(task) && reader_only {
+    if pressure.is_some_and(|waiter| !waiter.same_intent(task)) {
+        return Ok(());
+    }
+    let admitted = shared.demand.admitted(task);
+    if !admitted && reader_only {
         shared.parking.set(task, Report::Idle);
+        return Ok(());
+    }
+    if !admitted && pressure.is_some_and(super::SlotPressure::needs_reader) {
         return Ok(());
     }
     if let Err(error) = slots.spawn(shared, task_id) {
@@ -168,46 +197,4 @@ fn release(slots: &mut Slots, shared: &Shared, task: &Task) -> Result<(), Profil
         }
     }
     Ok(())
-}
-
-// All live sessions have joined. Only the independent exit path is allowed
-// now. Starting a new writer or restarting a checkpoint would widen custody.
-pub(super) fn settle_exits(slots: &mut Slots, shared: &Arc<Shared>) -> Result<(), ProfileError> {
-    let history = shared.store.history();
-    if reread(shared, || Ok(shared.store.recovery_watermark(history)?))?.is_some() {
-        return Ok(());
-    }
-    let mut after = None;
-    loop {
-        let tasks = reread(shared, || {
-            Ok(shared.store.recovery_page(history, after, PAGE)?)
-        })?;
-        if tasks.is_empty() {
-            return Ok(());
-        }
-        for task_id in tasks {
-            if shared.abandoned.load(Ordering::Acquire) {
-                return Err(ProfileError::Closed);
-            }
-            after = Some(task_id);
-            let task = reread(shared, || shared.task(task_id))?;
-            if task.is_frozen()
-                || task.is_released()
-                || shared.registration_path(&task) != RegistrationPath::SettleExit
-            {
-                continue;
-            }
-            if let Some(binding) = task.writers().bindings().next()
-                && reread(shared, || {
-                    Ok(shared.store.control_snapshot(history, binding)?)
-                })?
-                .retired
-            {
-                continue;
-            }
-            // Join each reservation even if the next page cannot be read.
-            slots.spawn(shared, task_id)?;
-            slots.join(shared)?;
-        }
-    }
 }

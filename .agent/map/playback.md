@@ -91,12 +91,18 @@ and returns `Closed` to waiting readers.
   can reacquire directly after retirement, under the same intent and original file.
   [Reader demand](../../crates/ito-profile/src/playback/demand.rs) can reschedule a task after it
   yields or after a [restart](../../crates/ito-profile/src/playback/tests/completion.rs).
+  Before registering [priority](scheduler.md), recheck the caller, exact task,
+  [effective selection](../../adapters/ito-sqlite/src/playback.rs) and current claim.
+  The inherited default alone refers to predecessor members. A replacement choice
+  can reuse version one. A retained file by itself confers no priority.
   Check the [parked report](../../crates/ito-profile/src/coordinator/parking.rs) before registering demand.
   A [blocked open](../../crates/ito-profile/src/coordinator/slots/tests/reader.rs) that needs host action returns
   `StalePlan`. Automatic retries share the opening deadline. Exhaustion returns `Busy`.
   Admission ends the 30-second queue wait. Only a resumed writer starts the
   [fresh opening deadline](../../crates/ito-profile/src/playback/tests/completion/request.rs).
-  Reacquisition alone must not hold a slot after the last waiting read ends.
+  Each [reader](../../crates/ito-profile/src/playback/reader.rs) owns its renewal
+  reference under its cancellation lock. The last cancellation withdraws it before
+  returning even if the read stack remains blocked. A panic releases it on unwind.
   [Unusable writers](../../crates/ito-profile/src/coordinator/parking/tests/reader.rs) must still yield.
   Recorded completion alone never authorizes delivery. Every new writer must recheck.
 

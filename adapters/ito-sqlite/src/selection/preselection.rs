@@ -97,7 +97,7 @@ pub(crate) fn validate_default(db: &Connection, owner: ExecutionId) -> Result<()
     load(db, source, selected).map(drop)
 }
 
-pub(super) fn default_source(
+pub(crate) fn default_source(
     db: &Connection,
     owner: ExecutionId,
 ) -> Result<(ExecutionId, SelectionVersion)> {

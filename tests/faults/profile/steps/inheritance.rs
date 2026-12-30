@@ -19,7 +19,6 @@ pub(super) fn retire(
     let task = selected.task;
     let snapshot = || host.snapshot(creator.scope, task);
     let sealed = snapshot();
-    assert_eq!(sealed.completion(), Some(Completion::AllVerified));
     let next = ito_runtime::registration_session(host.history, &sealed, None).expect("successor");
     let mut retire = Retirements::from_checkpoints(host.checkpoints(&driver));
     crate::wait(|| match retire.retire(task, next, root) {

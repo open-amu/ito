@@ -155,7 +155,7 @@ pub(super) fn hold(receipt: Receipt, task: Task) -> ! {
     publish(receipt, writer)
 }
 
-fn publish(receipt: Receipt, writer: u64) -> ! {
+pub(super) fn publish(receipt: Receipt, writer: u64) -> ! {
     println!(
         "\n{READY}{} {} {} {} {writer}",
         receipt.task.get(),

@@ -63,6 +63,7 @@ impl SessionWorker<'_> {
         }
         let observed = self.driver.pump(binding)?;
         self.checked = observed.checked;
+        self.received = observed.network_bytes;
         if observed.needs_recheck {
             self.damaged(task, binding);
         } else {

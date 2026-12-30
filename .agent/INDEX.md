@@ -30,7 +30,7 @@ steps and evidence in English. `docs/` explains Ito to people in Chinese, starti
 | Network policy, listening, proxy | [network](map/network.md) |
 | Trackers, magnets, credentials, DHT, PEX | [sources-and-trackers](map/sources-and-trackers.md) |
 | Snapshots and subscriptions | [watch](map/watch.md) |
-| Budgets, `Busy` and `OutOfRange` | [scheduler](map/scheduler.md) |
+| Session queue, budgets, `Busy` and `OutOfRange` | [scheduler](map/scheduler.md), [queue tests](evidence/session-queue.md) |
 | Clean shutdown | [shutdown](map/shutdown.md), [drain checks](evidence/drain-wakeups.md) |
 | SQLite, threads, schema | [store](map/store.md) |
 | libtorrent driver and its threads | [driver](map/driver.md) |

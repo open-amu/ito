@@ -79,6 +79,27 @@ impl PlaybackStore for SqliteStore {
 }
 
 impl SqliteStore {
+    /// Check an authorized file choice before requesting a session. A pending
+    /// choice can establish demand but grants no access. On a stale snapshot
+    /// reread the caller's task before queuing anything.
+    pub fn playback_member(&self, scope: Scope, task: &Task, file: FileId) -> Result<bool> {
+        self.read(|db| {
+            let owner = task.execution();
+            if authorized(db, scope, owner.task)? != *task {
+                return Err(StoreError::StalePlan);
+            }
+            let key = task.selection().ok_or(StoreError::StalePlan)?.key();
+            // A successor can replace an inherited default with its own
+            // version one. Only the default still uses the previous rows.
+            let (layout, selected) = if task.inherited_selection() {
+                crate::selection::default_source(db, owner.id)?
+            } else {
+                (owner.id, key.selection_version)
+            };
+            selection::includes(db, owner.id, layout, selected, key.manifest_id, file)
+        })
+    }
+
     fn resolve_playback(
         &self,
         db: &Connection,
@@ -120,7 +141,9 @@ impl SqliteStore {
                 key.selection_version,
             )
         };
-        selection::check_members(db, owner.id, layout, selected, key.manifest_id, file)?;
+        if !selection::includes(db, owner.id, layout, selected, key.manifest_id, file)? {
+            return Err(StoreError::Unauthorized);
+        }
         Ok(PlaybackGrant {
             source,
             selection: key,

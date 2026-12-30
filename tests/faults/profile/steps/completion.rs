@@ -11,15 +11,25 @@ use std::{fs, path::PathBuf};
 
 const TEST: &str = "profile::faults::steps::completion::a_kill_preserves_only_sealed_completion_and_a_changed_file_fails_recheck";
 
+fn write_piece(
+    driver: &Libtorrent<WriteHandle>,
+    binding: Binding,
+    task: &Task,
+    index: u32,
+    data: Vec<u8>,
+) {
+    driver.submit_piece(task, index, data).expect("piece");
+    crate::wait(|| {
+        let state = driver.pump(binding).expect("hash and write");
+        assert_eq!(state.network_bytes, 0);
+        (state.checked && state.idle).then_some(())
+    });
+    assert_eq!(driver.have(binding, index), Ok(true));
+}
+
 pub(super) fn write_pieces(driver: &Libtorrent<WriteHandle>, binding: Binding, task: &Task) {
     for (index, data) in [(0, pieces::first()), (1, b"aaatail".to_vec())] {
-        driver.submit_piece(task, index, data).expect("piece");
-        crate::wait(|| {
-            let state = driver.pump(binding).expect("hash and write");
-            assert_eq!(state.network_bytes, 0);
-            (state.checked && state.idle).then_some(())
-        });
-        assert_eq!(driver.have(binding, index), Ok(true));
+        write_piece(driver, binding, task, index, data);
     }
 }
 
@@ -29,8 +39,14 @@ pub(super) fn transfer(
     binding: Binding,
     manifest: &FileManifest,
     task: &Task,
+    both: bool,
 ) {
-    write_pieces(driver, binding, task);
+    if both {
+        write_pieces(driver, binding, task);
+    } else {
+        write_piece(driver, binding, task, 0, pieces::first());
+        assert_eq!(driver.have(binding, 1), Ok(false));
+    }
     let choice = Selection::new(manifest, manifest.manifest_id(), &[file(2)]).expect("choice");
     let flushed = crate::wait(
         || match driver.capture_running(host.history, binding, &choice) {
@@ -38,7 +54,7 @@ pub(super) fn transfer(
             result => Some(result.expect("physical flush")),
         },
     );
-    assert_eq!(flushed.verified, [true, true]);
+    assert_eq!(flushed.verified, [true, both]);
     assert!(!flushed.needs_recheck);
 }
 
@@ -80,7 +96,7 @@ fn original(db: &Database, barrier: &Barrier, sealed: bool) {
         .expect("original task and event");
 }
 
-fn payload(db: &Database, root: &Path, barrier: &Barrier) -> PathBuf {
+pub(super) fn payload(db: &Database, root: &Path, barrier: &Barrier) -> PathBuf {
     let (container, token): (String, String) = db
         .reader()
         .query_row(

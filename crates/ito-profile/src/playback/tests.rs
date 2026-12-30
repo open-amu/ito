@@ -3,6 +3,7 @@
 
 mod completion;
 mod exit;
+mod queueing;
 mod transfer;
 mod waiting;
 

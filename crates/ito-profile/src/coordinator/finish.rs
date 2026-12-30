@@ -1,12 +1,14 @@
 //! Close can interrupt startup before every inherited writer gets a slot.
 //! The store must still confirm an empty writer set before sealing.
 
-use super::{Arc, Slots, admission};
+use super::{Arc, PAGE, Slots};
 use crate::{
     Driver, ProfileError, Shared, ShutdownState, TaskId, reading::reread, shared::RegistrationPath,
 };
 use ito_domain::{Creation, Session};
-use ito_ports::{session::DriverResolver, store::StoreFailure};
+use ito_ports::{
+    control::ControlStore, recovery::RecoveryStore, session::DriverResolver, store::StoreFailure,
+};
 use ito_runtime::{WorkerError, shutdown::ManagedShutdown};
 use std::{sync::atomic::Ordering, time::Duration};
 
@@ -73,7 +75,7 @@ pub(super) fn certify(shared: &Arc<Shared>, slots: &mut Slots) -> Result<(), Pro
                 // A failed preflight leaves admission open for retirement.
                 // Never retry a missing proof indefinitely.
                 checked_exits = true;
-                admission::settle_exits(slots, shared)?;
+                settle_exits(slots, shared)?;
             }
             Ok(ShutdownState::TimedOut | ShutdownState::Pending)
             | Err(WorkerError::Storage(StoreFailure::Busy | StoreFailure::OutcomeUnknown)) => {
@@ -86,4 +88,46 @@ pub(super) fn certify(shared: &Arc<Shared>, slots: &mut Slots) -> Result<(), Pro
     shared.root.lock().map_err(|_| ProfileError::Thread)?.take();
     shared.lock.close()?;
     Ok(())
+}
+
+// All live sessions have joined. Only the independent exit path is allowed
+// now. Starting a new writer or restarting a checkpoint would widen custody.
+fn settle_exits(slots: &mut Slots, shared: &Arc<Shared>) -> Result<(), ProfileError> {
+    let history = shared.store.history();
+    if reread(shared, || Ok(shared.store.recovery_watermark(history)?))?.is_some() {
+        return Ok(());
+    }
+    let mut after = None;
+    loop {
+        let tasks = reread(shared, || {
+            Ok(shared.store.recovery_page(history, after, PAGE)?)
+        })?;
+        if tasks.is_empty() {
+            return Ok(());
+        }
+        for task_id in tasks {
+            if shared.abandoned.load(Ordering::Acquire) {
+                return Err(ProfileError::Closed);
+            }
+            after = Some(task_id);
+            let task = reread(shared, || shared.task(task_id))?;
+            if task.is_frozen()
+                || task.is_released()
+                || shared.registration_path(&task) != RegistrationPath::SettleExit
+            {
+                continue;
+            }
+            if let Some(binding) = task.writers().bindings().next()
+                && reread(shared, || {
+                    Ok(shared.store.control_snapshot(history, binding)?)
+                })?
+                .retired
+            {
+                continue;
+            }
+            // Join each reservation even if the next page cannot be read.
+            slots.spawn(shared, task_id)?;
+            slots.join(shared)?;
+        }
+    }
 }

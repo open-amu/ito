@@ -36,7 +36,7 @@ fn a_blocked_reader_cannot_take_the_only_yield_request_from_a_completed_writer()
     let mut requests = Vec::new();
     SessionWorker::with_blocked_reader(&app, first, &signal, || {
         for _ in 0..2 {
-            slots.request_capacity(1, |_, _| true);
+            slots.request_capacity(waiters(1), |_, _| true);
             requests.push([signal.requested(), next.requested()]);
         }
     });
@@ -283,7 +283,15 @@ fn yield_completed(app: &ProfileClient, slots: &mut Slots) -> (Task, Task) {
     slots.spawn(shared, id).expect("session");
     fixture::eventually(|| slots.active[&id.get()].signal.eligible().is_some());
     let original = app.task(id).expect("completed writer");
-    slots.request_capacity(1, |_, _| true);
+    let waiting = fixture::add(app, 2);
+    slots.request_capacity(
+        [SlotPressure::test_request(
+            waiting.task,
+            waiting.control_version,
+            ito_engine::drive::queue::QueuePosition::Waiting,
+        )],
+        |_, _| true,
+    );
     shared.store.wake();
     fixture::eventually(|| slots.active[&id.get()].worker.is_finished());
     slots.reap(shared).expect("retire");

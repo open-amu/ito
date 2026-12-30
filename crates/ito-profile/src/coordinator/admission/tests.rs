@@ -19,7 +19,7 @@ fn an_open_that_expires_during_file_checks_cannot_start_a_reader_only_session() 
             .reader_pending(&task, at + Duration::from_secs(29))
     );
     shared.demand.set_time(at + Duration::from_secs(30));
-    start(&mut slots, shared, &task, true).expect("after probe");
+    start(&mut slots, shared, &task, true, None).expect("after probe");
     let started = slots.active(row.task);
     shared.stop();
     slots.join(shared).expect("join");

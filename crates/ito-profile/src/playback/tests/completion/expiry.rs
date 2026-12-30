@@ -235,9 +235,13 @@ fn only_the_last_cancelled_reacquisition_withdraws_a_parked_tasks_demand() {
     let readers = [(); 2].map(|()| app.open_reader(task, file, TIMEOUT).expect("reader"));
     wake(&app, task).advance_to(Instant::now() + Duration::from_secs(30));
     eventually(|| app.shared.playback.idle(task));
+    // Hold the writers at the final edit so priority cannot admit the repair
+    // while the callers are stopped between their queue and retry.
+    let mut edits = Vec::new();
     for _ in 0..crate::SESSIONS.get() {
         let active = add(&app, 2).task;
         eventually(|| running(&app, active));
+        edits.push(app.shared.exclusive(active).expect("hold writer"));
     }
     let parked = app.task(task).expect("retired");
     assert_eq!(parked.creation(), Creation::Ready);
@@ -266,6 +270,22 @@ fn only_the_last_cancelled_reacquisition_withdraws_a_parked_tasks_demand() {
             .reader_pending(&parked, app.shared.demand.now())
     };
     assert!(!pending());
+    // An interrupted call loses its reference without cancelling the reader.
+    // The same reader must be able to join the next wait below.
+    let shared = Arc::clone(&app.shared);
+    let queued = parked.clone();
+    *app.shared.before_retry.lock().expect("retry gate") = Some(Box::new(move || {
+        assert!(shared.demand.reader_pending(&queued, shared.demand.now()));
+        std::panic::panic_any(task);
+    }));
+    let interrupted = std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| {
+        readers[0].read_at(0, &mut [9], TIMEOUT)
+    }))
+    .expect_err("interrupted renewal");
+    assert_eq!(interrupted.downcast_ref::<TaskId>(), Some(&task));
+    assert!(!pending());
+
+    let mut after_cancel = Vec::new();
     thread::scope(|scope| {
         let waits = readers.each_ref().map(|reader| {
             let (seen, queued) = sync_channel(1);
@@ -274,7 +294,10 @@ fn only_the_last_cancelled_reacquisition_withdraws_a_parked_tasks_demand() {
                 seen.send(()).expect("queued");
                 gate.recv_timeout(TIMEOUT).expect("release");
             }));
-            let waiting = scope.spawn(move || reader.read_at(0, &mut [0], TIMEOUT));
+            let waiting = scope.spawn(move || {
+                let mut byte = [9];
+                (reader.read_at(0, &mut byte, TIMEOUT), byte)
+            });
             queued.recv_timeout(TIMEOUT).expect("waiting for a slot");
             assert!(pending());
             (release, waiting)
@@ -282,14 +305,24 @@ fn only_the_last_cancelled_reacquisition_withdraws_a_parked_tasks_demand() {
         for (reader, (release, waiting)) in readers.iter().zip(waits) {
             assert!(pending());
             reader.cancel();
+            let remaining = pending();
+            after_cancel.push(remaining);
+            reader.cancel();
+            assert_eq!(pending(), remaining);
             release.send(()).expect("release");
             assert_eq!(
                 waiting.join().expect("caller"),
-                Err(ProfileError::Cancelled)
+                (Err(ProfileError::Cancelled), [9])
             );
         }
     });
     let requested = pending();
+    drop(edits);
     assert_eq!(host.shutdown(TIMEOUT), Ok(ShutdownState::Clean));
+    assert_eq!(
+        after_cancel,
+        [true, false],
+        "cancel returned before withdrawal"
+    );
     assert!(!requested, "a cancelled reader still requests a session");
 }

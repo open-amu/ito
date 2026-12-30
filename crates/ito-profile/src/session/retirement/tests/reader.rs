@@ -45,6 +45,7 @@ impl SessionWorker<'_> {
                 &shared.scheduler,
                 &shared.clock,
             ),
+            received: 0,
             checked: false,
             inspection: None,
             waiter: None,
@@ -87,15 +88,25 @@ impl SessionWorker<'_> {
         worker.hold_files(Some(binding));
         assert!(worker.hold.idle(&current, None));
         assert!(!shared.playback.idle(task_id));
-        signal.publish(&current, worker.idle(&current));
+        signal.publish(
+            &current,
+            worker
+                .idle(&current)
+                .then_some(ito_engine::drive::queue::YieldOrder::Idle),
+        );
         sample();
-        assert!(!worker.yield_slot(&current));
+        assert!(!worker.yield_slot(&current, false));
         reader.cancel();
         fixture::eventually(|| shared.playback.idle(task_id));
-        signal.publish(&current, worker.idle(&current));
+        signal.publish(
+            &current,
+            worker
+                .idle(&current)
+                .then_some(ito_engine::drive::queue::YieldOrder::Idle),
+        );
         sample();
-        assert!(worker.yield_slot(&current));
-        assert!(signal.begin_yield());
+        assert!(worker.yield_slot(&current, false));
+        assert!(signal.begin_yield(signal.waiting().expect("waiting"), false));
         assert_eq!(app.task(task_id), Ok(current.clone()));
         worker.retire(&current).expect("retire");
         Arc::into_inner(driver)
