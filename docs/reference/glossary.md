@@ -10,10 +10,13 @@
 | 配置 | `ProfileId` | 一个应用的一份 Ito，有自己的数据库和密钥 |
 | 受管配置 | `ManagedProfile` | 管理数据库、保存目录、任务线程和关闭流程的入口 |
 | 配置客户端 | `ProfileClient` | 一位已授权用户操作配置的入口 |
+| 配置订阅 | `Subscription` | 应用持有的一条[变化流](../design/subscriptions.md)，可以交给其他线程拉取和确认 |
+| 主动取消 | `cancel`、`ProfileError::Cancelled` | 结束一条订阅或一个播放读者，唤醒正在等待的调用 |
+| 受管配置关停 | `ManagedProfile::shutdown` | 停止整个配置。等待中的读取和拉取收到 `ProfileError::Closed` |
 | 配置请求 | `ProfileRequest` | 一次操作的请求编号和窗口，重试时原样使用 |
 | 任务 | `Task` | 用户想下载的一个目标。编号不重复使用 |
 | 任务视图 | `TaskView` | 受管配置下，`client.task_view(task)` 返回的任务记录和当前状态 |
-| 订阅批次 | `Batch` | 一次拉取收到的持久变化、状态更新，或两者都有 |
+| 订阅批次 | `Batch` | 应用持有的一批持久变化、状态更新或两者，确认或丢弃订阅后仍可查看 |
 | 持久变化 | `Changes` | 能用游标续接的一批任务记录，保存后按序确认 |
 | 状态更新 | `StatusUpdate` | 一个任务当前控制版本下的最新观测，允许丢失，无需确认 |
 | 任务状态 | `TaskStatus` | 当前活动、发现状态，以及能取得的进度和流量 |
@@ -62,7 +65,7 @@
 | 选集进度 | `SelectionProgress` | 同一次核验得到的内容完成度、已核验字节和目标字节，按[整片统计](../design/file-selection.md#怎样算下完) |
 | 检查点 | `Checkpoint` | 已核对进度的记录，供下次启动参考 |
 | 重新核对 | `recheck` | 从磁盘读出分片，重新算校验 |
-| 读者 | reader | 一个播放器或一次读取 |
+| 播放读者 | `PlaybackReader` | 应用用来读取选中文件的对象。一个读者一次只能读取一个范围 |
 
 ## 联网
 

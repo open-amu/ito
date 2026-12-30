@@ -6,9 +6,13 @@
 
 ## 使用受管配置
 
-用 [`ProfileClient::open_reader`](../../crates/ito-profile/src/playback/open.rs) 打开已经确认选中的文件。调用 [`PlaybackReader::read_at`](../../crates/ito-profile/src/playback/reader.rs) 时传入文件内的偏移量、缓冲区和等待时限。收到 `Ready` 时缓冲区已填满。收到 `TimedOut` 或错误时缓冲区保持原样。看完用 `close` 释放读者。
+用 [`ProfileClient::open_reader`](../../crates/ito-profile/src/playback/open.rs) 打开已经确认选中的文件。调用 [`PlaybackReader::read_at`](../../crates/ito-profile/src/playback/reader.rs) 时传入文件内的偏移量、缓冲区和等待时限。收到 `Ready` 时缓冲区已填满。收到 `TimedOut` 或错误时缓冲区保持原样。超时后可在读租约有效期内再次读取，迟到的结果不会交给下一次调用。
 
-同一任务的读者共用一个播放线程。会话线程观察下载进度后唤醒它。播放线程把整段数据交给调用方时，仍然计入配置的交付限额。复制到应用缓冲区前还要检查授权和读取期限。
+应用可以用 `Arc` 跨线程共享读者。每个读者同时只允许一次读取和一份待交付的结果。一次 `read_at` 尚未返回时，再次读取会立即得到 `ProfileError::Storage(StoreFailure::Busy)`。等前一次返回后再读。
+
+看完后调用 `reader.cancel()` 或丢弃读者。另一个线程也可以随时调用 `cancel()` 中断等待。它可以重复调用，立即返回。等待中的读取会收到 `ProfileError::Cancelled`，要继续播放需重新打开读者。[关停配置](running-and-shutdown.md#正常关闭)会中断所有读者，等待中的读取会收到 `ProfileError::Closed`。
+
+同一任务的读者共用一个播放线程。会话线程观察下载进度后唤醒它。取消一个读者只撤回它自己的需求，播放线程随后释放它的读租约，其他读者仍可继续读。取消返回时文件可能还被占用。整段结果交给调用方时，仍然计入配置的交付限额。复制到应用缓冲区前会再次检查授权、读取期限和取消信号。已经开始的复制会完成。
 
 暂停会使旧读者失效。收到 `ReaderClosed` 后先重新读取任务状态。播放线程因普通错误结束后，应用可以重新打开读者。线程崩溃时要先处理[写者退出问题](../guides/troubleshooting.md#停不下来放不开文件)。
 

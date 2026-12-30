@@ -13,15 +13,15 @@
 
 ## 正常的用法
 
-[配置客户端](../../crates/ito-profile/src/subscription.rs)已经带有当前用户的授权。[受管配置示例](../../crates/ito-profile/examples/managed_profile.rs)演示了如何在提交操作前开始订阅。
+[配置客户端](../../crates/ito-profile/src/subscription.rs)已经带有当前用户的授权。应用可以把订阅交给另一个线程，丢弃客户端不影响这条订阅。[受管配置示例](../../crates/ito-profile/examples/managed_profile.rs)演示了如何在提交操作前开始订阅。
 
 1. 用 `client.snapshot(Filter::All)?` 取得当前用户的视图 `view`。视图里的任务和**游标**来自同一次读取。游标表示已检查到第几号事件。
 2. 用 `client.subscribe(view.cursor(), limit)?` 订阅后续事件。`limit` 限制每次检查的事件数，包括筛选后看不到的事件。
-3. 反复调用 `next_batch(timeout)?`。返回 `None` 表示这次没有内容，可以继续等。拿到订阅批次 `Batch` 时，先处理 `durable`，再看 `statuses`。
+3. 反复调用 `next_batch(timeout)?`。返回 `None` 表示这次没有内容，可以继续等。应用持有返回的订阅批次 `Batch`，确认游标或取消订阅后仍能读取这一批。先处理 `durable`，再看 `statuses`。
 
 | 订阅批次中的内容 | 应用怎样处理 |
 |---|---|
-| `batch.durable` 是 `Some(durable)` | 调用 `view.apply(durable)?`，把更新后的视图和游标一起保存，再调用 `acknowledge(view.cursor())?` |
+| `batch.durable` 是 `Some(durable)` | 调用 `view.apply(&durable)?`，把更新后的视图和游标一起保存，再调用 `acknowledge(view.cursor())?` |
 | `batch.durable` 是 `None` | 只有状态更新。保持原游标，跳过确认 |
 | `batch.statuses` 里有更新 | 只给任务编号和控制版本都匹配、尚未释放的记录显示新状态 |
 
@@ -37,9 +37,17 @@
 
 交付前，Ito 一起核对授权、订阅范围、任务、当前执行、控制版本和任务修订号。即使写者和用户意图没变，新封存也会推进修订号，旧观测就不会再覆盖新进度。
 
-应用主动拉取，订阅不另开线程。发布状态不会唤醒其他会话。有会话运行时，`next_batch` 最多等待 250 毫秒，空闲时最多等待 1 秒。传入更短的时限时，以传入值为准。关闭配置会唤醒等待中的订阅。
+应用主动拉取，订阅不另开线程。发布状态不会唤醒其他会话。有会话运行时，`next_batch` 最多等待 250 毫秒，空闲时最多等待 1 秒。传入更短的时限时，以传入值为准。
 
-自行装配的宿主直接使用底层 [Subscription](../../crates/ito-runtime/src/watch/subscription.rs) 时，`next_batch` 只读持久变化，最多等待 1 秒。漏掉唤醒信号也会在超时后重新检查。可从另一个线程调用 `Cancellation::cancel` 提前结束等待。
+## 并发调用和取消
+
+同一条配置订阅一次只能执行一个 `next_batch` 或 `acknowledge`。同时发起的第二次调用立即返回 `ProfileError::Storage(StoreFailure::Busy)`，不影响正在进行的调用。等它返回后再试。等待期间可以用 `last_applied()` 查看最后确认的游标。
+
+要停止等待，可以从另一个线程调用 `subscription.cancel()`。它立即返回，可以重复调用。等待中的拉取会被唤醒，返回 `ProfileError::Cancelled`。这条订阅以后也不能再拉取或确认。取消或丢弃空闲订阅会立即归还名额。有调用正在进行时，由这次调用在返回时归还。
+
+受管配置[关停](running-and-shutdown.md#正常关闭)时，所有订阅都会停止，等待中的拉取返回 `ProfileError::Closed`。单独取消一条订阅不影响其他订阅或下载。
+
+自行装配的宿主仍可用 `Watch::new(&store)` 订阅。底层 [Subscription](../../crates/ito-runtime/src/watch/subscription.rs) 的 `next_batch` 只借出持久变化，最多等待 1 秒。漏掉唤醒信号也会在超时后重新检查。先用 `cancellation()` 取得取消句柄，再从另一个线程调用 `Cancellation::cancel` 提前结束等待。用 `close` 或丢弃订阅释放名额。
 
 ## 任务很多时
 
@@ -54,7 +62,7 @@
 | 授权被撤销或重新发放 | 旧订阅失效，状态更新也停止。用新授权重新取快照 |
 | 从备份还原过数据库 | 旧游标作废，重新取快照 |
 
-断开后，`last_applied()` 仍能返回最后确认的游标。只有保留了配套视图且授权仍有效时，才能从那里续接。丢失视图时重新取快照。关闭订阅不影响下载。
+断开后，`last_applied()` 仍能返回最后确认的游标。只有保留了配套视图且授权仍有效时，才能从那里续接。丢失视图时重新取快照。
 
 ## 清理历史
 
@@ -69,6 +77,8 @@
 | 同时进行的快照 | 4 份，每份 30 秒内读完 |
 | 同时进行的订阅 | 16 个，每个预留 1 MiB |
 | 每次检查的事件 | 1,024 条，含看不见的 |
+
+未确认时，订阅和应用共享同一份只读的持久变化。确认后，应用仍保留的批次由应用自己管理。及时丢弃不再使用的批次，避免在应用里积压。
 
 ## 想继续了解
 
