@@ -24,14 +24,15 @@
 
 ## 进程退出证明
 
-后端和宿主在同一进程时，受管配置可以用[进程寿命锁和持有者记录](../design/crash-recovery.md#旧写者和宿主一起消失时)核实旧写者是否已退出。`ProcessLock::is_supported()` 只说明代码已在该目标启用。每次恢复还要核实原卷、文件和写者。
+后端和宿主在同一进程时，受管配置可以用[进程寿命锁和持有者记录](../design/crash-recovery.md#旧写者和宿主一起消失时)核实旧写者是否已退出。所有平台都要求同一时刻只有一台电脑挂载原卷，卷离开后旧句柄永久不能再写。`ProcessLock::is_supported()` 只说明代码已在该目标启用。每次恢复还要核实原卷、文件和写者。
 
 | 平台 | 代码状态 | 实测范围 |
 |---|---|---|
 | macOS arm64 | 已启用 | APFS 和日志式 HFS+，包括[重新挂载](../../.agent/evidence/engine-exit-proof.md) |
 | Linux arm64 | 已启用 | Docker 中的 Btrfs，含[强行结束后换容器](../../.agent/evidence/linux-exit-proof.md)，未实测换盘 |
 | Linux x64（x86-64） | 已启用 | XFS、ext4 和单设备 Btrfs 上的[回环设备重挂载和换容器恢复](../../.agent/evidence/linux-exit-proof.md#linux-x64-ci)，含 Btrfs 可写快照。未实测物理拔盘和多设备 Btrfs |
-| 其他平台，包括 Windows x64 | 未启用 | 不能靠这把锁证明退出 |
+| Windows 11 x64 | 已启用 | 本地 NTFS 的[进程查询、锁交接和句柄继承](../../.agent/evidence/windows-exit-proof.md)，[重新挂载检查](windows.md#重新挂载检查)单独运行 |
+| 其他平台 | 未启用 | 不能靠这把锁证明退出 |
 
 ## 开放一项能力之前
 

@@ -223,6 +223,7 @@ fn a_backend_outlives_database_close_until_the_host_is_killed() {
                 .expect("registration returned");
         }
         const SUPPORTED: bool = cfg!(any(
+            all(windows, target_arch = "x86_64"),
             all(target_os = "macos", target_arch = "aarch64"),
             all(
                 target_os = "linux",

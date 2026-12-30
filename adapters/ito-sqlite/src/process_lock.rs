@@ -21,7 +21,7 @@ use std::{
 };
 
 pub(super) use authority::Authority;
-#[cfg(all(test, unix))]
+#[cfg(test)]
 pub(crate) use file::cut;
 pub(crate) use file::reserve;
 
@@ -121,6 +121,7 @@ impl ProcessLock {
     /// Other targets can open a profile but cannot attest an exit here.
     pub const fn is_supported() -> bool {
         cfg!(any(
+            all(windows, target_arch = "x86_64"),
             all(target_os = "macos", target_arch = "aarch64"),
             all(
                 target_os = "linux",

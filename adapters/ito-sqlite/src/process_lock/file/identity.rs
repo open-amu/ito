@@ -12,6 +12,21 @@ use std::{
     path::Path,
 };
 
+pub(super) fn independent(name: &Path, file: &File) -> Result<File> {
+    let probe = File::options().read(true).write(true).open(name)?;
+    check_file(name, file)?;
+    check_file(name, &probe)?;
+    Ok(probe)
+}
+
+pub(super) fn directory(path: &Path) -> Result<File> {
+    Ok(File::open(path.parent().ok_or(StoreError::Configuration)?)?)
+}
+
+pub(super) fn flush_directory(directory: &File) -> io::Result<()> {
+    directory.sync_all()
+}
+
 fn device(metadata: &Metadata) -> u64 {
     #[cfg(test)]
     if std::env::var_os("ITO_TEST_REMOUNT_DEVICE").is_some() {
@@ -25,6 +40,10 @@ fn key(metadata: &Metadata) -> Result<(u64, u64)> {
         return Err(StoreError::Configuration);
     }
     Ok((device(metadata), metadata.ino()))
+}
+
+pub(super) fn check_held(lock: &super::Reservation) -> Result<()> {
+    check_file(&lock.sidecar, lock.descriptor()?)
 }
 
 pub(super) fn check_file(name: &Path, file: &File) -> Result<()> {
@@ -76,8 +95,8 @@ impl Pair {
             .into()
     }
 
-    pub(super) fn check(&self, path: &Path, file: &File) -> Result<()> {
-        let now = Self::read(path, file)?;
+    pub(super) fn check(&self, path: &Path, lock: &super::Reservation) -> Result<()> {
+        let now = Self::read(path, lock.descriptor()?)?;
         if now.database != self.database || now.lock != self.lock {
             return Err(StoreError::Unauthorized);
         }

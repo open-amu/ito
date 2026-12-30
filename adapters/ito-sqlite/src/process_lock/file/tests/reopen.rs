@@ -5,6 +5,8 @@ mod coverage;
 mod interruptions;
 #[cfg(target_os = "linux")]
 mod remount;
+#[cfg(all(windows, target_arch = "x86_64"))]
+mod windows;
 
 use super::*;
 use ito_domain::{InstanceEpoch, InstanceId, Session};
@@ -41,10 +43,7 @@ fn hold_until_killed() -> Result<()> {
         // No clean handoff, and no ProcessLock::drop retaining the descriptor.
         drop(lock.held.lock().expect("owner").take().expect("held"));
     }
-    println!("\n{READY}");
-    io::stdout().flush()?;
-    let _ = io::stdin().read_exact(&mut [0]);
-    panic!("owner must die at the barrier");
+    barrier()
 }
 
 fn killed(path: &Path, mode: &str, check: impl FnOnce() -> Result<()>) -> Result<()> {
@@ -64,7 +63,9 @@ fn killed(path: &Path, mode: &str, check: impl FnOnce() -> Result<()>) -> Result
     let (send, receive) = mpsc::sync_channel(1);
     let reader = thread::spawn(move || {
         for line in BufReader::new(pipe).lines() {
-            if line.expect("owner output") == READY {
+            let line = line.expect("owner output through EOF");
+            assert_ne!(line, "OWNER RETURNED");
+            if line == READY {
                 send.send(()).expect("one marker");
             }
         }
@@ -74,10 +75,29 @@ fn killed(path: &Path, mode: &str, check: impl FnOnce() -> Result<()>) -> Result
         if ready.is_ok() { check() } else { Ok(()) }
     }));
     let _gate = owner.stdin.take().expect("no EOF");
+    assert!(owner.try_wait()?.is_none());
     owner.kill()?;
+    #[cfg(windows)]
+    assert_eq!(owner.wait()?.code(), Some(1));
+    #[cfg(unix)]
     assert_eq!(owner.wait()?.signal(), Some(9));
     reader.join().expect("reader");
     ready.expect("writer bound before kill");
+    #[cfg(windows)]
+    {
+        // A signalled process handle can precede asynchronous lock release.
+        let deadline = std::time::Instant::now() + LIMIT;
+        let file = File::open(path.with_extension("db.ito-life"))?;
+        loop {
+            match file.try_lock() {
+                Ok(()) => break,
+                Err(TryLockError::WouldBlock) if std::time::Instant::now() < deadline => {
+                    thread::yield_now()
+                }
+                Err(error) => panic!("lock after verified kill: {error}"),
+            }
+        }
+    }
     result.unwrap_or_else(|panic| std::panic::resume_unwind(panic))
 }
 
@@ -103,13 +123,14 @@ fn recovered(path: &Path) -> Result<()> {
 }
 
 #[test]
-fn killed_owner_can_be_recovered_after_the_device_number_changes() -> Result<()> {
+fn a_killed_owner_without_a_seal_can_be_recovered_twice() -> Result<()> {
     if !ProcessLock::is_supported() {
         return Ok(());
     }
     let dir = crate::fixture::tempdir()?;
     let path = dir.path().join("killed.db");
     killed(&path, "ITO_TEST_REMOUNT_DEVICE", || Ok(()))?;
+    recovered(&path)?;
     recovered(&path)
 }
 
@@ -121,33 +142,25 @@ fn a_live_owner_without_its_descriptor_blocks_open_until_killed() -> Result<()> 
     let dir = crate::fixture::tempdir()?;
     let path = dir.path().join("lost.db");
     let sidecar = path.with_extension("db.ito-life");
-    let mut observed = None;
     killed(&path, "ITO_TEST_LOSE_DESCRIPTOR", || {
         let free = File::open(&sidecar)?;
         free.try_lock().expect("the descriptor really was closed");
         drop(free);
         let bytes = std::fs::read(&sidecar)?;
-        observed = match ProcessLock::open(&path, None, Fixed) {
-            Err(StoreError::Busy) => None,
-            Err(other) => return Err(other),
-            Ok((store, lock)) => Some(proof(&store, &lock)?),
+        let backup = dir.path().join("absent.bak");
+        let blocked = |result: Result<()>| -> Result<()> {
+            assert!(
+                matches!(result, Err(StoreError::Busy)),
+                "expected Busy, got {result:?}"
+            );
+            assert_eq!(std::fs::read(&sidecar)?, bytes);
+            Ok(())
         };
-        if observed.is_none() {
-            assert!(matches!(
-                SqliteStore::open(&path, None, Fixed),
-                Err(StoreError::Busy)
-            ));
-            assert!(matches!(
-                ProcessLock::restore(&path, &dir.path().join("absent.bak"), None, Fixed),
-                Err(StoreError::Busy)
-            ));
-        }
-        assert_eq!(std::fs::read(&sidecar)?, bytes);
-        Ok(())
+        blocked(ProcessLock::open(&path, None, Fixed).map(|_| ()))?;
+        blocked(SqliteStore::open(&path, None, Fixed).map(|_| ()))?;
+        blocked(ProcessLock::restore(&path, &backup, None, Fixed).map(|_| ()))?;
+        blocked(SqliteStore::restore(&path, &backup, None, Fixed).map(|_| ()))
     })?;
-    assert_eq!(
-        observed, None,
-        "expected Busy, open returned exit proof status"
-    );
+    recovered(&path)?;
     recovered(&path)
 }

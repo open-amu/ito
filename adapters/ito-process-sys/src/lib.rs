@@ -1,9 +1,15 @@
-//! Observe one process in its boot and namespace. A free lock alone cannot
+//! Observe one process on this system. A free lock alone cannot
 //! establish that an owner on a forcibly unmounted volume stopped.
-#![cfg(unix)]
+#![cfg(any(unix, windows))]
+
+#[cfg(windows)]
+mod windows;
+#[cfg(windows)]
+pub use windows::ProcessIdentity;
 
 /// A recorded observation. The caller must separately check the record's
 /// integrity, the lock and the identity of the files it covers.
+#[cfg(unix)]
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
 pub struct ProcessIdentity {
     /// Kernel boot session UUID in display order.
@@ -38,6 +44,7 @@ mod linux;
 #[cfg(target_os = "linux")]
 use linux as platform;
 
+#[cfg(unix)]
 impl ProcessIdentity {
     /// Read the calling process. Without a complete identity the caller
     /// must disable exit evidence for this opening.

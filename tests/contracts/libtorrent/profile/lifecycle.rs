@@ -116,7 +116,21 @@ fn losing_the_process_lock_stops_every_client_and_cannot_certify_shutdown() {
     let root = ManagedDir::new().expect("root");
     let mut profile = ManagedProfile::create(options(&db, &root)).expect("create");
     let app = client(&profile);
-    std::fs::write(db.path().join("profile.db.ito-life"), b"invalid").expect("damage local record");
+    let life = db.path().join("profile.db.ito-life");
+    #[cfg(unix)]
+    std::fs::write(life, b"invalid").expect("damage local record");
+    #[cfg(windows)]
+    {
+        // Byte locking rejects the write even after CreateFile truncates.
+        // Damage only the length, then verify that the record is gone.
+        let record = std::fs::File::options()
+            .write(true)
+            .open(life)
+            .expect("sidecar");
+        assert!(record.metadata().expect("active record").len() > 0);
+        record.set_len(0).expect("truncate local record");
+        assert_eq!(record.metadata().expect("lost record").len(), 0);
+    }
     let key = app.request();
     assert!(key.is_err(), "lost lock must reject a new request window");
     assert_eq!(app.request(), key);

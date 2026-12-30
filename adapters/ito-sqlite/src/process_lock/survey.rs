@@ -20,7 +20,6 @@ fn key(session: Session) -> (u64, u64) {
 }
 
 impl Prior {
-    #[cfg(unix)]
     pub(super) fn load(store: &crate::SqliteStore, floor: u64) -> crate::Result<Self> {
         store.read(|db| {
             let mut prior = Self::default();

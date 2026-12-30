@@ -34,7 +34,8 @@
 - [x] **重新挂载后核实旧进程是否退出。** 确认旧进程丢锁后仍在时返回 `Busy`，受管配置短暂重试。能直接核实退出时，设备编号改变不影响证明。[数据库升到第 16 版](../design/storage.md#升级)，见[退出证明](host-interface/reopening.md#退出证明)。
 - [x] **启用 Linux x64 的退出证明。** Linux arm64 和 x64 在[容器重启](host-interface/reopening.md#容器重启)后都可以用锁和磁盘记录核实旧写者退出。
   - [x] **Linux x64 验收。** 在 XFS、ext4 和 Btrfs 上通过[强行结束、丢锁、重新挂载和换容器恢复检查](../../.agent/evidence/linux-exit-proof.md#linux-x64-ci)。
-- [ ] **启用 Windows x64。** 实现锁记录和进程身份查询，在 Windows 真机上通过同样的测试。可以与后面的步骤同时进行。
+- [x] **核实 Windows 上的持有者。** 按本机进程编号、创建时间和退出信号判断。用[独立格式的锁记录](../design/storage.md#windows-进程寿命锁记录)核对卷、文件和存储历史。
+- [x] **启用 Windows 11 x64 的退出证明。** 在本地 NTFS 上完成[交接、句柄继承、丢锁和重新挂载验收](host-interface/reopening.md#windows-11-x64)。
 
 再改接口，按顺序做：
 
@@ -65,6 +66,7 @@
 | 损坏、截断和事后补进的片，新旧复检得到相同的结果 | 契约测试，比较封存的结果 |
 | 外接盘换了设备编号后，强行结束过的任务能恢复 | 故障测试，先确认它在旧代码上失败 |
 | 能查到旧进程还活着但已经丢锁时，打开返回 `Busy`，记录不变 | 子进程关闭锁描述符，杀死它后再打开 |
+| Windows 上旧句柄在卷拆下再接上后不能写。首次封存前被强行结束的任务能恢复 | 普通用户运行 Ito，管理员只操作[新建的 VHDX](../platforms/windows.md#重新挂载检查)。核对打开和还原受阻、杀死后接手、再次打开 |
 | 容器被强行结束后重新启动，首次封存前的任务能恢复。旧容器还活着时返回 `Busy` | 两个进程编号命名空间，三种文件系统，另用真实容器各测一次 |
 | 要求不支持的能力时返回错误，原有设置不变 | 契约测试，逐项检查 15 项能力 |
 | 没有跟踪器的公开种子能下载，私有种子不产生 DHT 和 PEX 流量 | 隔离的 Linux 网络 |
@@ -74,7 +76,7 @@
 
 ## 当前状态
 
-[复检提速](../../.agent/evidence/engine-recheck.md)和重新挂载后的退出证明已完成。Linux x64 已通过[退出证明验收](host-interface/reopening.md#容器重启)。换容器接手未封存任务已在 Linux arm64 的 Btrfs 和 Linux x64 的三种文件系统上验证。下一步改为由应用持有接口对象，Windows x64 的退出证明可并行推进。门面接口尚未改动，联网仍然只用跟踪器和主动连出的 IPv4 TCP。
+[复检提速](../../.agent/evidence/engine-recheck.md)已完成。[换容器接手未封存任务](host-interface/reopening.md#容器重启)已在 Linux arm64 的 Btrfs 和 Linux x64 的三种文件系统上验证。Windows 11 x64 在本地 NTFS 上的[实测范围](../../.agent/evidence/windows-exit-proof.md)单独记录。下一步改为由应用持有接口对象。门面接口尚未改动，联网仍然只用跟踪器和主动连出的 IPv4 TCP。
 
 2026-12-29 完成可行性研究后，维护者确定了以下四项安排。
 

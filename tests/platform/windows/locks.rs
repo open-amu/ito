@@ -1,6 +1,9 @@
 //! A reader must keep both independent pins visible to whole-file probes
 //! without locking the bytes that contain the record or the payload.
 
+#[path = "locks/inheritance.rs"]
+mod inheritance;
+
 use std::fs::TryLockError;
 
 use super::*;

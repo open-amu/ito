@@ -1,0 +1,74 @@
+//! A second open can inspect identity but cannot access the locked bytes.
+
+use super::*;
+use sha2::{Digest, Sha256};
+use std::{fs, os::windows::fs::FileExt};
+
+#[test]
+fn the_pins_protect_both_names_and_a_changed_record_revokes_proof() -> Result<()> {
+    assert!(
+        ProcessLock::is_supported(),
+        "the Windows handoff suite requires exit proof"
+    );
+    let dir = crate::fixture::tempdir()?;
+    let path = dir.path().join("live.db");
+    let name = path.with_extension("db.ito-life");
+    killed(&path, "", || Ok(()))?;
+    let (store, lock) = ProcessLock::open(&path, None, Fixed)?;
+    let before = crate::open::Directory::walks();
+    for _ in 0..8 {
+        lock.check()?;
+    }
+    assert_eq!(crate::open::Directory::walks(), before, "already pinned");
+    assert!(proof(&store, &lock)?);
+    assert!(
+        crate::open::Directory::walks() > before,
+        "fresh proof probe"
+    );
+    for pinned in [&path, &name] {
+        let error = fs::rename(pinned, dir.path().join("old")).expect_err("pinned name");
+        assert_eq!(error.raw_os_error(), Some(32));
+    }
+    assert_eq!(
+        fs::read(&name).expect_err("locked").raw_os_error(),
+        Some(33)
+    );
+
+    let reservation = lock
+        .held
+        .lock()
+        .expect("owner")
+        .as_ref()
+        .expect("held")
+        .file
+        .clone();
+    let file = reservation.descriptor()?;
+    let mut bytes = [0; 100];
+    assert_eq!(file.seek_read(&mut bytes, 0)?, bytes.len());
+    let owner = ito_process_sys::ProcessIdentity::current().expect("process");
+    assert_eq!(&bytes[56..60], &owner.pid.to_be_bytes());
+    assert_eq!(&bytes[60..68], &owner.start.to_be_bytes());
+    checksum(&bytes);
+    assert_eq!(file.seek_write(&[bytes[0] ^ 1], 0)?, 1);
+    file.sync_all()?;
+    assert!(lock.check().is_err());
+    assert!(!proof(&store, &lock)?);
+    assert_eq!(file.seek_write(&bytes[..1], 0)?, 1);
+    file.sync_all()?;
+    drop(reservation);
+    store.close()?;
+    lock.cancel_startup()?;
+    let released = fs::read(name)?;
+    assert_eq!(&released[..56], &bytes[..56]);
+    assert_eq!(&released[56..68], &[0; 12]);
+    checksum(&released);
+    Ok(())
+}
+
+fn checksum(bytes: &[u8]) {
+    let digest = Sha256::new()
+        .chain_update(b"ito-process-lock-windows-v1")
+        .chain_update(&bytes[..68])
+        .finalize();
+    assert_eq!(&bytes[68..], &digest[..]);
+}

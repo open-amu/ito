@@ -2,6 +2,7 @@
 //! A missing observation must never compare equal to another missing one.
 
 use super::*;
+use std::os::unix::fs::FileExt;
 
 fn owner() -> ProcessIdentity {
     ProcessIdentity {

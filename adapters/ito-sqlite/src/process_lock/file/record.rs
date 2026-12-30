@@ -4,14 +4,21 @@
 use crate::{Result, StoreError};
 use ito_process_sys::{OwnerState, ProcessIdentity};
 use sha2::{Digest, Sha256};
-use std::{fs::File, os::unix::fs::FileExt};
+use std::fs::File;
+
+#[cfg(unix)]
+#[path = "record/unix.rs"]
+mod platform;
+#[cfg(windows)]
+#[path = "record/windows.rs"]
+mod platform;
 
 #[cfg(target_os = "linux")]
 mod linux;
 
 pub(super) type Mark = [u8; 16];
 const OWNER: usize = 56;
-const OWNER_END: usize = OWNER + 44;
+const OWNER_END: usize = OWNER + platform::OWNER_BYTES;
 const CHECK: usize = OWNER_END + if cfg!(target_os = "linux") { 32 } else { 0 };
 const SIZE: usize = CHECK + 32;
 
@@ -37,11 +44,7 @@ impl Record {
         bytes[..8].copy_from_slice(&floor.to_be_bytes());
         bytes[8..24].copy_from_slice(&mark);
         bytes[24..OWNER].copy_from_slice(&binding);
-        bytes[OWNER..72].copy_from_slice(&owner.boot);
-        bytes[72..76].copy_from_slice(&owner.pid.to_be_bytes());
-        bytes[76..84].copy_from_slice(&owner.start.to_be_bytes());
-        bytes[84..92].copy_from_slice(&owner.pid_namespace.to_be_bytes());
-        bytes[92..OWNER_END].copy_from_slice(&owner.boottime_offset_ns.to_be_bytes());
+        platform::encode(&mut bytes, owner);
         #[cfg(target_os = "linux")]
         if let Some(disk) = _disk {
             bytes[OWNER_END..CHECK].copy_from_slice(&disk);
@@ -50,13 +53,8 @@ impl Record {
     }
 
     fn seal(mut bytes: [u8; SIZE]) -> Self {
-        let format = if cfg!(target_os = "linux") {
-            b"ito-process-lock-v3"
-        } else {
-            b"ito-process-lock-v2"
-        };
         let digest = Sha256::new()
-            .chain_update(format)
+            .chain_update(platform::FORMAT)
             .chain_update(&bytes[..CHECK])
             .finalize();
         bytes[CHECK..].copy_from_slice(&digest);
@@ -75,7 +73,7 @@ impl Record {
             return Ok(None);
         }
         let mut bytes = [0; SIZE];
-        file.read_exact_at(&mut bytes, 0)?;
+        platform::read(file, &mut bytes)?;
         let record = Self::seal(bytes);
         Ok((record.0 == bytes).then_some(record))
     }
@@ -88,21 +86,7 @@ impl Record {
         if bytes[OWNER..CHECK].iter().all(|&byte| byte == 0) {
             return Ok(Some(record));
         }
-        let identity = ProcessIdentity {
-            boot: bytes[OWNER..72]
-                .try_into()
-                .map_err(|_| StoreError::Corrupt)?,
-            pid: u32::from_be_bytes(bytes[72..76].try_into().map_err(|_| StoreError::Corrupt)?),
-            start: u64::from_be_bytes(bytes[76..84].try_into().map_err(|_| StoreError::Corrupt)?),
-            pid_namespace: u64::from_be_bytes(
-                bytes[84..92].try_into().map_err(|_| StoreError::Corrupt)?,
-            ),
-            boottime_offset_ns: i64::from_be_bytes(
-                bytes[92..OWNER_END]
-                    .try_into()
-                    .map_err(|_| StoreError::Corrupt)?,
-            ),
-        };
+        let identity = platform::decode(bytes)?;
         match identity.observe() {
             OwnerState::Alive => Err(StoreError::Busy),
             OwnerState::Gone => Ok(Some(record)),
@@ -138,7 +122,12 @@ impl Record {
         } else {
             "before-write"
         });
-        file.write_all_at(&self.0, 0)?;
+        #[cfg(test)]
+        if std::env::var("ITO_EXIT_CUT").as_deref() == Ok("partial") {
+            platform::write(file, &self.0[..SIZE / 2])?;
+            super::tests::cut("partial");
+        }
+        platform::write(file, &self.0)?;
         #[cfg(test)]
         super::tests::cut("write");
         #[cfg(test)]

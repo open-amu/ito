@@ -18,6 +18,7 @@ class SelectionTests(unittest.TestCase):
                      "tests/contracts/libtorrent.rs", "tests/contracts/libtorrent/formats.rs",
                      "tests/contracts/libtorrent_peer.rs", "tests/contracts/libtorrent_peer/seed.rs",
                      "tests/faults/checkpoint.rs", "tests/faults/checkpoint/process.rs",
+                     "tests/faults/profile.rs", "tests/faults/profile/legacy/close.rs",
                      "tests/faults/lost_writer.rs", "tests/faults/lost_writer/reconnect.rs",
                      "tests/faults/offline.rs", "tests/faults/offline/pending.rs",
                      "tests/faults/network/physical.rs", "tests/faults/restart/peer.rs",

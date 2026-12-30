@@ -32,6 +32,16 @@ fn a_kill_before_cancelling_startup_keeps_the_current_owner_and_exit_proof() -> 
     let sidecar = path.with_extension("db.ito-life");
     killed(&path, "cut-before-release", || {
         let file = File::open(&sidecar)?;
+        #[cfg(windows)]
+        {
+            // Only the owner can read those bytes until termination.
+            assert_eq!(
+                fs::read(&sidecar).expect_err("locked").raw_os_error(),
+                Some(33)
+            );
+            assert!(matches!(file.try_lock(), Err(TryLockError::WouldBlock)));
+        }
+        #[cfg(unix)]
         assert!(matches!(
             record::Record::previous(&file),
             Err(StoreError::Busy)
@@ -105,6 +115,7 @@ fn a_kill_between_any_two_open_writes_cannot_admit_an_excluded_execution() -> Re
         "restart",
         "mark",
         "before-write",
+        "partial",
         "write",
         "sync",
         "directory",
@@ -122,6 +133,11 @@ fn a_kill_between_any_two_open_writes_cannot_admit_an_excluded_execution() -> Re
         let after = fs::read(&sidecar)?;
         match point {
             "activation" | "restart" | "mark" | "before-write" => assert_eq!(after, old),
+            "partial" => {
+                assert_eq!(after.len(), old.len());
+                assert_ne!(after, old);
+                assert!(record::Record::read(&File::open(&sidecar)?)?.is_none());
+            }
             _ => assert!(!after.is_empty() && after != old),
         }
         for _ in 0..2 {

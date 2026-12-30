@@ -27,7 +27,7 @@ Use the [crash test playbook](../playbooks/write-a-crash-test.md) for exit evide
 | Test target | Real driver | Covers |
 |---|---|---|
 | `restart`, `lost_reply`, `atomicity`, `managed`, `shutdown`, `selection_restart`, `network_restart` | no | Durable state after host death |
-| `libtorrent` (includes `faults/checkpoint`, `offline`, `lost_writer`, `keychain`, `network/physical`) | yes | Host and writer death, key rotation with macOS Keychain or Windows DPAPI |
+| `libtorrent` (includes `faults/checkpoint`, `offline`, `profile`, `lost_writer`, `keychain`, `network/physical`) | yes | Host and writer death, key rotation with macOS Keychain or Windows DPAPI |
 | `libtorrent_peer` (includes `faults/wan`) | yes | Transfers, Linux-only network namespaces |
 
 ## Remount probes
@@ -42,6 +42,10 @@ Use [process lock evidence](../evidence/capabilities.md#process-lifetime-lock) f
   death, `Busy` after lock loss, a hidden live owner on a changed disk and Btrfs snapshot exclusion.
   Core adds [container restart](../../tools/ci/container_restart.py) and [writes after handoff](../../adapters/ito-volume-sys/tests/late-writes.c)
   with an early-close control. Both Linux lanes use the production platform check.
+- On Windows x64 [ordinary processes](../../tools/windows/remount-owner.ps1) perform all profile
+  operations. The [elevated fixture](../../tools/windows/remount.ps1) owns one disposable NTFS VHDX.
+  The [old owner](../../tests/src/bin/remount_probe/process_lock/windows.rs) tries writes after reattach.
+  See [manual procedure](../../docs/platforms/windows.md) and [results](../evidence/windows-exit-proof.md).
 - On macOS arm64 run `python3 -I tools/ci/remount_macos.py tests/target/debug/remount_probe`.
   The [supervisor](../../tools/ci/remount_macos.py) uses disposable APFS and journaled HFS+ images.
   It can force a detach while the [bound writer](../../tests/src/bin/remount_probe/process_lock.rs)
@@ -64,7 +68,7 @@ Use [process lock evidence](../evidence/capabilities.md#process-lifetime-lock) f
 | [Windows writeback](../../bench/file_io/stalls.py) | An isolated [file worker](../../bench/file_io/stall.rs) and [flush modes](../../bench/file_io/stall/flush.rs) compare synchronous reads during writeback. The [layout](../../bench/file_io/stall/pieces.rs) maps arrivals to append offsets or shuffled sparse pieces and checks the holes. [Tests](../../bench/file_io/test_stalls.py) enforce timing, recovery and budget |
 | [Windows batch selection](../../bench/file_io/batches.py) | Choose the largest batch meeting fixed checkpoint and wait limits in both high-rate runs. [Tests](../../bench/file_io/test_batches.py) cover ordering, exact limits and independent low-rate confirmations |
 | [Trial](../../bench/network/session.rs) | On Windows create a protected child under the empty workspace. The [supervisor](../../bench/network/throughput/peer.py) checks the payload there and keeps the temporary profile inside the trial. [Pipe readiness](../../native/ito-lt-sys/probe/supervisor.py) bounds each [channel reply](../../bench/network/throughput/channel.py) |
-| [contracts.py](../../tools/windows/contracts.py) | Exact [Windows file cases](../../tests/platform/windows.rs) and [short-name collision](../../adapters/ito-winfs-sys/src/open/tests/short_name.rs). [Fixture checks](../../tools/windows/fixtures.py) run before issuing receipts. [Runner tests](../../tools/windows/test_contracts.py) cover negative controls |
+| [contracts.py](../../tools/windows/contracts.py) | Exact [Windows file cases](../../tests/platform/windows.rs), [process observations](../../adapters/ito-process-sys/src/windows/tests.rs), [handoff](../../adapters/ito-sqlite/src/process_lock/file/tests/reopen.rs) and [short-name collision](../../adapters/ito-winfs-sys/src/open/tests/short_name.rs). [Fixture checks](../../tools/windows/fixtures.py) run before issuing receipts. [Runner tests](../../tools/windows/test_contracts.py) cover negative controls |
 | [test_check.py](../../tools/test_check.py) | Entry, subprocess failures, arguments, MSVC selection and Unix workspace coverage. POSIX replaces the dispatcher on subcommands. Windows waits through Ctrl-C so the child can finish cleanup |
 | [tools/style](../../tools/style) | Module headers, no `mod.rs`, file sizes, leftover ignored tests |
 | [tools/documents](../../tools/documents) | Links, anchors, indexes, stage numbers and page sizes of `docs/` and `.agent/` |

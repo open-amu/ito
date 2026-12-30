@@ -2,7 +2,7 @@
 //! an unused reservation must not discard proof of an earlier death.
 
 use super::*;
-use std::{fs, os::unix::fs::MetadataExt};
+use std::fs;
 
 fn mark(path: &Path) -> Result<Option<record::Mark>> {
     Ok(rusqlite::Connection::open(path)?
@@ -73,7 +73,41 @@ fn a_pid_now_owned_by_launchd_preserves_exit_proof_across_reopens() -> Result<()
     Ok(())
 }
 
+#[cfg(windows)]
 #[test]
+fn a_reused_pid_retains_coverage_but_an_unknown_owner_loses_it_permanently() -> Result<()> {
+    use ito_process_sys::ProcessIdentity;
+    if !ProcessLock::is_supported() {
+        return Ok(());
+    }
+    let now = ProcessIdentity::current().expect("caller");
+    for (previous, gone) in [
+        (
+            ProcessIdentity {
+                start: now.start ^ (1 << 32),
+                ..now
+            },
+            true,
+        ),
+        (ProcessIdentity { start: 0, ..now }, false),
+    ] {
+        let dir = crate::fixture::tempdir()?;
+        let path = dir.path().join("observed.db");
+        let saved = bound_with_owner(&path, previous)?;
+        for _ in 0..2 {
+            if gone {
+                recovered(&path)?;
+            } else {
+                excluded(&path)?;
+            }
+            assert_eq!(mark(&path)? == Some(saved), gone);
+        }
+    }
+    Ok(())
+}
+
+#[test]
+#[cfg(unix)]
 fn an_unknown_owner_without_disk_identity_cannot_pass_coverage_to_a_later_open() -> Result<()> {
     if !ProcessLock::is_supported() {
         return Ok(());
@@ -107,10 +141,11 @@ fn bound_with_owner(path: &Path, owner: ito_process_sys::ProcessIdentity) -> Res
     lock.cancel_startup()?;
     let saved = mark(path)?.expect("paired");
     let file = File::options()
+        .read(true)
         .write(true)
         .open(path.with_extension("db.ito-life"))?;
     let binding = identity::Pair::read(path, &file)?
-        .binding(&File::open(path.parent().expect("directory"))?, history)?
+        .binding(&identity::directory(path)?, history)?
         .expect("known volume");
     let record = record::Record::new(0, saved, binding, owner, None);
     record.write(&file)?;
@@ -151,7 +186,16 @@ fn replacing_either_file_or_both_does_not_transfer_coverage() -> Result<()> {
                 fs::rename(&name, &old)?;
                 fs::copy(&old, &name)?;
                 assert_eq!(fs::read(&name)?, fs::read(&old)?);
-                assert_ne!(name.metadata()?.ino(), old.metadata()?.ino());
+                #[cfg(unix)]
+                {
+                    use std::os::unix::fs::MetadataExt;
+                    assert_ne!(name.metadata()?.ino(), old.metadata()?.ino());
+                }
+                #[cfg(windows)]
+                {
+                    use ito_winfs_sys::handles::identity;
+                    assert_ne!(identity(&File::open(name)?)?, identity(&File::open(old)?)?);
+                }
             }
         }
         let prior = mark(&path)?;
@@ -234,6 +278,7 @@ fn a_different_database_cannot_use_an_intact_lock_record() -> Result<()> {
 }
 
 #[test]
+#[cfg(unix)]
 fn losing_either_name_or_the_synced_record_during_use_prevents_issuance() -> Result<()> {
     if !ProcessLock::is_supported() {
         return Ok(());
@@ -273,13 +318,10 @@ fn losing_either_name_or_the_synced_record_during_use_prevents_issuance() -> Res
 
 #[test]
 fn a_record_ahead_of_the_database_cannot_extend_coverage() {
-    let owner = ito_process_sys::ProcessIdentity {
-        boot: [1; 16],
-        pid: 1,
-        start: 1,
-        pid_namespace: 1,
-        boottime_offset_ns: 1,
-    };
+    if !ProcessLock::is_supported() {
+        return;
+    }
+    let owner = ito_process_sys::ProcessIdentity::current().expect("current owner");
     let record = record::Record::new(10, [1; 16], [2; 32], owner, None);
     assert_eq!(record.continued([1; 16], [2; 32], 9), None);
     assert_eq!(record.continued([1; 16], [2; 32], 10), Some(10));

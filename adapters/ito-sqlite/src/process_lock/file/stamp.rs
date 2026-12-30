@@ -2,7 +2,8 @@
 //! the owner. Only a matching pair can continue an earlier lower bound.
 
 use super::{
-    identity::Pair,
+    Reservation,
+    identity::{self, Pair},
     record::{Mark, Record},
 };
 use crate::{Result, SqliteStore, StoreError, process_lock::survey::Prior};
@@ -60,12 +61,13 @@ fn coverage(
 impl Stamp {
     pub(super) fn install(
         path: &Path,
-        file: &File,
+        lock: &Reservation,
         store: &SqliteStore,
         previous: Option<Record>,
         owner: ProcessIdentity,
     ) -> Result<(Self, Prior)> {
-        let directory = File::open(path.parent().ok_or(StoreError::Configuration)?)?;
+        let file = lock.descriptor()?;
+        let directory = identity::directory(path)?;
         let pair = Pair::read(path, file)?;
         let (record, prior) = match pair.binding(&directory, store.history())? {
             Some(binding) => {
@@ -92,7 +94,7 @@ impl Stamp {
         };
         // An error after publishing this PID must not leave a live-looking
         // reservation. Earlier failures leave the previous bytes alone.
-        if let Err(error) = stamp.publish(file, &directory) {
+        if let Err(error) = stamp.publish(lock, &directory) {
             file.set_len(0)?;
             file.sync_all()?;
             return Err(error);
@@ -100,27 +102,30 @@ impl Stamp {
         Ok((stamp, prior))
     }
 
-    fn publish(&self, file: &File, directory: &File) -> Result<()> {
-        self.record.write(file)?;
+    fn publish(&self, lock: &Reservation, directory: &File) -> Result<()> {
+        self.record.write(lock.descriptor()?)?;
         #[cfg(test)]
         super::tests::cut("sync");
         #[cfg(test)]
-        let directory = super::tests::sync_target(directory, "directory")?;
-        directory.sync_all()?;
+        let directory = &super::tests::sync_target(directory, "directory")?;
+        identity::flush_directory(directory)?;
         #[cfg(test)]
         super::tests::cut("directory");
-        self.check(file)
+        self.check(lock)
     }
 
-    pub(super) fn check(&self, file: &File) -> Result<()> {
-        self.pair.check(&self.database, file)?;
-        if Record::read(file)?.as_ref() != Some(&self.record) {
+    pub(super) fn check(&self, lock: &Reservation) -> Result<()> {
+        self.pair.check(&self.database, lock)?;
+        if Record::read(lock.descriptor()?)?.as_ref() != Some(&self.record) {
             return Err(StoreError::Unauthorized);
         }
         Ok(())
     }
 
     pub(super) fn release(&self, file: &File) -> Result<()> {
-        self.record.released().write(file)
+        self.record.released().write(file)?;
+        #[cfg(windows)]
+        identity::flush_directory(&identity::directory(&self.database)?)?;
+        Ok(())
     }
 }

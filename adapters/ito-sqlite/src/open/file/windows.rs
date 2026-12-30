@@ -157,7 +157,7 @@ pub(in crate::open) fn check_file(path: &Path) -> Result<()> {
     read_file(path).map(drop)
 }
 
-pub(in crate::open) fn read_file(path: &Path) -> Result<File> {
+pub(crate) fn read_file(path: &Path) -> Result<File> {
     let directory = Directory::open(path)?;
     existing(&directory.parent, leaf(path)?, Kind::Read)
 }

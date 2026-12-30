@@ -1,6 +1,10 @@
 //! A bound writer dies without any seal. Only an independent exit proof
 //! and custody of its original files can transfer the claim after remount.
 
+#[cfg(windows)]
+#[path = "process_lock/windows.rs"]
+mod windows;
+
 use ito_contracts::{Host, create_private_directory, managed};
 use ito_domain::{Creation, Download, InstanceEpoch, ManifestId, Session};
 use ito_fs::Root;
@@ -23,6 +27,8 @@ pub(super) fn check(step: &OsStr, dir: &Path) {
     let database = dir.join("tasks.db");
     let files = dir.join("files");
     if step == "owner" {
+        #[cfg(windows)]
+        create_private_directory(dir).expect("private profile");
         create_private_directory(&files).expect("private root");
         let (store, lock) = ProcessLock::create(&database, SystemClock).expect("create");
         let host = Host::from_store(store);
@@ -37,19 +43,24 @@ pub(super) fn check(step: &OsStr, dir: &Path) {
         let task = host.snapshot(client.scope, receipt.task);
         assert!(matches!(task.creation(), Creation::Bound(..)));
         assert!(task.checkpoint_serial().is_none());
-        host.close();
-        lock.check().expect("lock retained at database close");
-        println!("BOUND");
-        io::stdout().flush().expect("supervisor barrier");
-        let _ = io::stdin().read_exact(&mut [0]);
-        panic!("expected a kill");
+        #[cfg(windows)]
+        windows::detach(dir, &host, _writer, receipt.task);
+        #[cfg(not(windows))]
+        {
+            host.close();
+            lock.check().expect("lock retained at database close");
+            println!("BOUND");
+            io::stdout().flush().expect("supervisor barrier");
+            let _ = io::stdin().read_exact(&mut [0]);
+            panic!("expected a kill");
+        }
     }
     if step == "busy" {
         let record = dir.join("tasks.db.ito-life");
         let before = fs::read(&record).expect("previous owner record");
         assert!(!before.is_empty());
         let probe = File::open(&record).expect("independent open");
-        #[cfg(target_os = "macos")]
+        #[cfg(any(target_os = "macos", windows))]
         probe
             .try_lock()
             .expect("old descriptor no longer excludes us");
@@ -67,10 +78,19 @@ pub(super) fn check(step: &OsStr, dir: &Path) {
             SqliteStore::open(&database, None, SystemClock),
             Err(StoreError::Busy)
         ));
+        #[cfg(windows)]
+        windows::check_busy(dir, &before);
         assert_eq!(fs::read(record).expect("preserved record"), before);
+        #[cfg(windows)]
+        println!("BUSY UNCHANGED");
         return;
     }
-    let (store, lock) = ProcessLock::open(&database, None, SystemClock).expect("open after kill");
+    assert_eq!(step, "recover");
+    let (store, lock) = ito_contracts::crash::retry_busy(
+        || ProcessLock::open(&database, None, SystemClock),
+        |error| matches!(error, StoreError::Busy),
+    )
+    .expect("open after kill");
     let host = Host::from_store(store);
     let client = host.client(1);
     let id = host
@@ -88,7 +108,9 @@ pub(super) fn check(step: &OsStr, dir: &Path) {
         "exit proof lost after owner death"
     );
     let group = host.store.manifest(host.history, id).expect("claim");
-    let root = Root::register(&files, host.history.profile).expect("original root");
+    let root = ito_contracts::crash::register_after_kill(&files, host.history.profile);
+    #[cfg(windows)]
+    windows::check_contents(dir, &group.name());
     let old = prior.execution().session;
     let session = Session {
         epoch: InstanceEpoch::new(old.epoch.get() + 1).expect("new epoch"),
@@ -121,6 +143,8 @@ pub(super) fn check(step: &OsStr, dir: &Path) {
     assert!(again.store.manifest(again.history, id) == Ok(group));
     again.close();
     next.cancel_startup().expect("return unused reservation");
+    #[cfg(windows)]
+    println!("RECOVERED TWICE");
 }
 
 struct Replacement(Session, History, Download);
