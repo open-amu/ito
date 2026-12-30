@@ -65,6 +65,8 @@ See [naming.md](../naming.md) for the rules. "Not" lists what must not be confus
 | 配置订阅 | `ito_profile::Subscription` | One principal's pull stream tied to the client's profile and shutdown signal | No extra polling thread |
 | 播放窗口、读票据 | `WindowGeneration`, `ReadTicket`, `RangeStatus` | One generation of a range and its delivery, gap or timeout | In memory only, not the admission window |
 | 原生片读取 | `PlaybackDriver`, `PieceRequest`, `ReadId` | Native reads shared by piece within one binding and choice. IDs grow within the process | Never exposes neighbouring files |
+| 限时分片、取消轮次 | time-critical piece, cancellation round | Adding a missing piece to an empty deadline set schedules a pass over outstanding ordinary requests | A pass can cancel zero or more blocks |
+| 重复请求字节、取消浪费字节 | repeated request bytes, cancelled waste bytes | Bytes requested again for the same block, and received payload discarded as `piece_cancelled`, respectively | A repeated request need not waste any payload |
 | 完整读回、轻量收取 | `readback`, `collect` | The first verifies playback conditions behind a session fence. The second takes alerts and reports whether the last verification still holds | A collection grants nothing |
 | 载荷固定暂不可用 | `PayloadPinUnavailable` | Pinning failed for now. The host backs off by key | Neither a send right nor a refusal |
 

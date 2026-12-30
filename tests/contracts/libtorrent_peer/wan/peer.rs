@@ -1,8 +1,7 @@
 //! The same isolated endpoint can serve one connection per grant.
 //! Only a dedicated, payload-free peer negotiates the PEX extension.
 
-#[path = "peer/layout.rs"]
-mod layout;
+use crate::resume as layout;
 #[path = "peer/wire.rs"]
 mod wire;
 
@@ -20,7 +19,7 @@ use std::{
 
 pub(super) use layout::{HASH, metainfo, payload, private};
 
-pub(super) const PREFIX_PIECES: usize = 4;
+pub(super) use layout::PREFIX_PIECES;
 pub(super) const PIECE_BYTES: usize = layout::SIZE;
 
 const NEAR: IpAddr = IpAddr::V4(Ipv4Addr::new(11, 0, 0, 1));

@@ -2,9 +2,10 @@
 //! Partial reads never lose their position across the cancellation poll.
 
 use super::{
-    PREFIX_PIECES, Role, State,
+    Role, State,
     layout::{COUNT, HASH, SITE_HASH, SIZE},
 };
+use crate::resume::Trace;
 use std::{
     io::{self, ErrorKind, Read, Write},
     net::TcpStream,
@@ -173,7 +174,7 @@ pub(super) fn run(
     let mut next = 0usize;
     let mut choked = true;
     let mut outstanding = false;
-    let mut frames = Vec::new();
+    let mut trace = matches!(role, Role::Resume(_)).then(Trace::default);
     while wire.take(&mut header)? {
         let length = field(&header);
         if length == 0 {
@@ -186,24 +187,22 @@ pub(super) fn run(
         }
         match (&role, body[0]) {
             (Role::Resume(gate), 6 | 8) => {
-                assert_eq!(body.len(), 13);
+                let frames = trace.as_mut().expect("resume trace");
                 let index = field(&body[1..5]);
-                assert!((PREFIX_PIECES..COUNT).contains(&index));
+                let first = frames.is_empty();
+                frames.record(body[0], index);
+                assert_eq!(body.len(), 13);
                 assert_eq!((field(&body[5..9]), field(&body[9..13])), (0, SIZE));
-                assert!(frames.len() < 4 * COUNT);
-                if frames.is_empty()
-                    && let Some((requested, release)) = gate
-                {
+                if first && let Some((requested, release)) = gate {
                     assert_eq!(body[0], 6);
                     requested.send(index).expect("publish request");
                     release
                         .recv_timeout(Duration::from_secs(15))
                         .expect("release");
                 }
-                frames.push((body[0], index));
                 if body[0] == 6 {
                     wire.serve(&body, COUNT)?;
-                    frames.push((7, index));
+                    frames.record(7, index);
                 }
             }
             (Role::Supply(count) | Role::Site(count), 6) => wire.serve(&body, *count)?,
@@ -232,21 +231,11 @@ pub(super) fn run(
             outstanding = true;
         }
     }
-    if matches!(role, Role::Resume(_)) {
-        // Check after the last send to keep the timing of late replies intact.
-        // Each piece is exactly one block. A cancel permits one replacement.
-        let mut last = [0; COUNT];
-        let mut repeated = 0;
-        for &(kind, index) in &frames {
-            match (last[index], kind) {
-                (0, 6) | (6, 7) | (7, 8) => {}
-                (8, 6) => repeated += 1,
-                _ => panic!("unpaired block on resume {frames:?}"),
-            }
-            last[index] = kind;
-        }
-        assert!(last[PREFIX_PIECES..].iter().all(|v| matches!(v, 7 | 8)));
-        state.repeated.set(repeated).expect("single connection");
+    if let Some(frames) = trace {
+        state
+            .repeated
+            .set(frames.repeated())
+            .expect("single connection");
     }
     Ok(())
 }

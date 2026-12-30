@@ -1,5 +1,6 @@
 """The CI artifact is a typed per-run report, never a copy of subprocess output."""
 
+from contextlib import nullcontext
 import json
 import os
 from pathlib import Path
@@ -108,6 +109,7 @@ class EvidenceTests(unittest.TestCase):
     def test_missing_plain_contracts_fail_even_if_libtest_exits_successfully(self):
         for omitted in (CONTRACTS, *([row] for row in CONTRACTS)):
             data = b"\n".join(row for row in ROWS + FAULTS + LINKS + CONTRACTS if row not in omitted)
+            data += b"\nITO_WIRE request=4 reply=4"
             result = subprocess.CompletedProcess([], 0, data)
             with (self.subTest(omitted=omitted), patch.object(subprocess, "run", return_value=result),
                   patch("builtins.print"), self.assertRaisesRegex(ValueError, "missing link")):
@@ -133,6 +135,50 @@ class EvidenceTests(unittest.TestCase):
               self.assertRaisesRegex(ValueError, r"^isolated WAN contract failed at profile\.rs:53, wan\.rs:12$")):
             evidence.collect(["fixture"], {}, {})
         self.assertEqual(evidence.locations(raw.splitlines()[1]), "")
+
+    def test_plain_report_keeps_ordered_resume_sessions_through_the_failing_event(self):
+        traces = [b"..ITO_WIRE request=6 reply=6 cancel=6 request=6 reply=6",
+                  b"test wan::managed ... ITO_WIRE request=4 reply=4"]
+        expected = [[{"event": name, "piece": 6} for name in ("request", "reply", "cancel", "request", "reply")],
+                    [{"event": "request", "piece": 4}, {"event": "reply", "piece": 4}]]
+        for status in ("passed", "failed", "timeout"):
+            raw = b"\n".join([b"tracker http://private/passkey", *traces])
+            if status == "passed":
+                raw += b"\n" + b"\n".join(ROWS + FAULTS + LINKS + CONTRACTS)
+            else:
+                # The out-of-range request must survive the peer's panic.
+                raw += b" request=4294967295\nthread 'secret' panicked at wire.rs:12:1:\n"
+            path = self.directory / "plain.json"
+            with self.subTest(status=status), patch.object(subprocess, "run") as run, patch("builtins.print") as log:
+                if status == "timeout":
+                    run.side_effect = subprocess.TimeoutExpired([], 180, output=raw + b"ITO_WIRE request=")
+                    outcome = self.assertRaisesRegex(ValueError, "exceeded 180 seconds")
+                else:
+                    run.return_value = subprocess.CompletedProcess([], int(status == "failed"), raw)
+                    outcome = nullcontext() if status == "passed" else self.assertRaisesRegex(ValueError, "wire.rs:12")
+                with outcome, evidence.record(path, mode="plain", listed_tests=PLAIN_TESTS) as report:
+                    evidence.collect(["fixture"], {}, report)
+                contents = path.read_text()
+                report = json.loads(contents)
+                self.assertEqual(report["status"], "passed" if status == "passed" else "failed")
+                last = [] if status == "passed" else [{"event": "request", "piece": 2**32 - 1}]
+                self.assertEqual(report["resume_traces"], [expected[0], expected[1] + last])
+                for value in ("http://", "passkey", "secret", "ITO_WIRE"):
+                    self.assertNotIn(value, contents + str(log.call_args_list))
+
+    def test_wire_trace_accepts_only_bounded_plain_sessions_with_known_events(self):
+        full = b"ITO_WIRE" + b" cancel=0" * 512
+        data = b"\n".join([b"ITO_WIRE"] * 15 + [full])
+        traces = []
+        evidence.samples(data, [], traces)
+        self.assertEqual(traces, [[]] * 15 + [[{"event": "cancel", "piece": 0}] * 512])
+        with self.assertRaisesRegex(ValueError, "wire"):
+            evidence.samples(b"ITO_WIRE request=0", [])
+        for invalid in (b"secret ITO_WIRE reply=2", b"ITO_WIRE request=1 token=secret",
+                        b"ITO_WIRE cancel=-1", b"ITO_WIRE request=4294967296", b"ITO_WIRE request=",
+                        b"ITO_WIRE upload=3", full + b" request=1", data + b"\nITO_WIRE"):
+            with self.subTest(line=invalid), self.assertRaisesRegex(ValueError, "wire"):
+                evidence.samples(invalid, [], [])
 
     def test_success_failure_and_timeout_keep_only_whitelisted_rows(self):
         raw = b"\n".join([b"tracker http://11.0.0.1/passkey?peer_id=test", *ROWS])

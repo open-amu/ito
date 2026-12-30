@@ -1,14 +1,16 @@
 //! Sixteen distinct, single-block pieces A through P. Both the raw info
 //! dictionary and the payload are independent of the implementation under test.
 
-pub(super) const COUNT: usize = 16;
-pub(super) const SIZE: usize = 16 * 1024;
+pub(crate) const COUNT: usize = 16;
+pub(crate) const SIZE: usize = 16 * 1024;
 pub(crate) const HASH: &[u8; 20] =
     b"\xf9\xf4\xf9\x6a\x32\x38\x29\xe8\x14\x98\xcd\xfd\x4f\xd5\x09\x2a\x48\x46\x72\x5f";
 
+#[cfg(target_os = "linux")]
 pub(crate) const SITE_HASH: &[u8; 20] =
     b"\x3f\x04\x50\x5a\xdc\xa0\x1d\x65\x4f\xeb\xea\xe2\xa4\x6d\xff\xc4\xcf\x1a\xb3\x25";
 
+#[cfg(target_os = "linux")]
 pub(crate) fn private() -> Vec<u8> {
     let mut metadata = metainfo();
     metadata.truncate(metadata.len() - 2);
