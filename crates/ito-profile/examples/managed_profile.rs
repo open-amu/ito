@@ -122,11 +122,14 @@ fn add_download(profile: &ManagedProfile, database: &Path) -> Result<(), Box<dyn
 
     // Use one observation for the last sealed result and the current
     // activity. A fresh selection may still be waiting for its first seal.
+    // Cumulative payload includes duplicate blocks. Use verified bytes
+    // for progress even when the payload count exceeds the file size.
     let task = client.task_view(chosen.task)?;
     println!(
-        "activity {:?}, discovery {:?}, last completion {:?}",
+        "activity {:?}, discovery {:?}, verified {:?}, last completion {:?}",
         task.status.activity,
         task.status.discovery,
+        task.status.verified,
         task.record.completion()
     );
     Ok(())

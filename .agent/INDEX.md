@@ -72,7 +72,7 @@ steps and evidence in English. `docs/` explains Ito to people in Chinese, starti
 | Windows crash recovery and managed file contracts | [windows-contracts](evidence/windows-contracts.md) |
 | Windows adapter, multicast, port and child-process checks | [windows-network](evidence/windows-network.md) |
 | Windows proxy certificate checks and their limits | [windows-proxy-tls](evidence/windows-proxy-tls.md) |
-| Playback speed and duplicate downloads | [playback-latency](evidence/playback-latency.md), [playback-cancels](evidence/playback-cancels.md) |
+| Playback speed and duplicate downloads | [playback-latency](evidence/playback-latency.md), [playback-cancels](evidence/playback-cancels.md), [managed playback](evidence/managed-playback.md) |
 | Download speed, disk writeback | [download-and-writeback](evidence/download-and-writeback.md) |
 | Upload speed | [seeding](evidence/seeding.md) |
 | Reopen, CPU cost, hashing cost | [engine-recheck](evidence/engine-recheck.md), [host-cpu](evidence/host-cpu.md), [hashing](evidence/hashing.md) |

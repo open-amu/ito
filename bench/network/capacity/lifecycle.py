@@ -74,6 +74,9 @@ def main():
     elif sys.argv[1:] == ["download"] and sys.platform == "linux":
         from download import compare
         compare(bench)
+    elif sys.argv[1:] == ["playback"] and sys.platform == "linux":
+        from playback import compare
+        compare(bench)
     else:
         raise ValueError("run via network capacity --profile")
 

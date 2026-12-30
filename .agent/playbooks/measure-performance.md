@@ -14,6 +14,7 @@
 |---|---|
 | Hot playback of v1 pieces, judged | `./tools/check.sh network playback --hot-v1 {prepare,preflight,run}` |
 | [Duplicate payload during playback](../evidence/playback-cancels.md) | `./tools/check.sh network playback --cancels` on macOS or Linux, 4,608 MiB of logical payload writes |
+| Managed first read and seek | `./tools/check.sh network capacity --profile playback` on [isolated Linux](../../docs/guides/profile-measurements.md), 1,728 MiB per matrix |
 | Playback, quick diagnosis | `./tools/check.sh network playback --rounds N` |
 | Download and backpressure | `./tools/check.sh network throughput --pressure owner --reuse-slots` |
 | Seeding, paired or by receivers | `./tools/check.sh network throughput --seeding {paired,receivers}` |

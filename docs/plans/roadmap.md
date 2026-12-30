@@ -46,7 +46,7 @@
 - [ ] [宿主接口](host-interface.md)：一次添加、自动重试和续期、用正常的名字保存文件、受阻后能解开、DHT 和 PEX，以及更快的重新打开
 - [ ] [会话、排队和做种](sessions-and-seeding.md)：下完就能播放，没有来源的任务让位，一个会话给很多种子做种
 - [ ] [任务管理](task-management.md)：多个保存目录、排队顺序、单任务限速和跟踪器管理
-- [ ] [边下边播时的重复下载](playback-cancels.md)，测量受管宿主首次读取和拖动后的等待时间，以及多收的字节数。
+- [x] [边下边播时的重复下载](playback-cancels.md)，已测量受管宿主首次读取和拖动后的等待时间，以及多收的字节数。是否调整调度留给维护者决定。
 - [ ] [监听、uTP 和 IPv6](listening-and-ipv6.md)：让别人能连进来，在只有 IPv6 的网络里也能下载
 - [ ] [移动端引擎](mobile-engine.md)：在 Android 和 iOS 上编译、保存和恢复
 - [ ] [各平台待验收项目](mobile-and-desktop-checks.md)
