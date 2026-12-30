@@ -105,6 +105,8 @@ profile including proof tables and direct caches, 8 direct workers per profile, 
 
 ## Tests
 
+[Direct playback checks and release counts](../evidence/direct-playback.md) cover sealed groups and retirement.
+
 - [Sealed tasks](../../crates/ito-profile/src/playback/tests/completion/direct.rs), [resource limits](../../crates/ito-profile/src/playback/tests/completion/direct/limits.rs),
   [formats and repair](../../tests/contracts/libtorrent/playback/direct.rs), [proofs](../../tests/contracts/libtorrent/sources/verification.rs)
   and [process loss](../../tests/faults/profile/steps/direct.rs).
