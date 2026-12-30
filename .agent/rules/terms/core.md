@@ -32,6 +32,7 @@ See [naming.md](../naming.md) for the rules. "Not" lists what must not be confus
 | 清点、清点凭据 | `inventory`, `claim_inventory`, `InventoryTicket` | Read-only lookup of one create attempt under a ticket | The claim order is `serial`. "Lease" is for files |
 | 会话登记 | `SessionRegistration`, `Reserved` | Exclusive custody of an unused successor identity for the exact history, download and manifest | Attests neither the predecessor’s exit nor the ability to start a writer |
 | 会话退出证明 | `SessionExit` | An independent survey confirms that the original session exited and covers every writer. Bound to the store history, one original writer or the exact unanswered attempt, and a higher epoch of the same instance. Custody and claim are rechecked at commit | |
+| 宿主排他锁 | `HostLock` | An exclusive Unix file description explicitly unlocked on handoff by the acquiring process | No early unlock on death or descriptor loss |
 | 进程寿命锁 | `ProcessLock`, `after_execution_exit` | An in-process backend's host holds a separate lock across store closure. Only executions covered by the same lock file since its creation can qualify for an exit survey | `ProfileLock` guards the open database only |
 | 锁记录、覆盖下界 | `Stamp`, `floor` | Persist the last excluded execution number and the identities of the profile, volume and both files | A new proof must cover the exact execution |
 | 随机标记 | `mark`, `process_lock` | A random value shared by the database and its lifetime lock for one continuous range of covered executions | File numbers can be reused |

@@ -2,6 +2,8 @@
 //! device at that end only, or drop just the descriptor without ending the owner.
 
 mod coverage;
+#[cfg(unix)]
+mod handoff;
 mod interruptions;
 #[cfg(target_os = "linux")]
 mod remount;

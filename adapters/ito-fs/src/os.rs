@@ -10,6 +10,11 @@ use unix as backend;
 #[cfg(windows)]
 use windows as backend;
 
+#[cfg(unix)]
+pub(crate) type Registration = ito_volume_sys::HostLock;
+#[cfg(windows)]
+pub(crate) type Registration = std::fs::File;
+
 #[cfg(windows)]
 pub(crate) use windows::failure as read_failure;
 #[cfg(unix)]

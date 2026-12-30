@@ -2,6 +2,8 @@
 //! ancestors pinned without delaying a same-profile host restart.
 
 mod owner;
+#[cfg(all(test, unix))]
+mod tests;
 
 use std::{fs::File, path::Path, sync::Arc};
 
@@ -37,7 +39,7 @@ pub fn create_private_directory(path: &Path) -> Result<()> {
 #[must_use]
 pub struct Root {
     anchor: Arc<Anchor>,
-    _registration: File,
+    _registration: os::Registration,
 }
 
 impl Root {

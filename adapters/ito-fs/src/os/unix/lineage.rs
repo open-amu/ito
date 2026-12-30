@@ -12,7 +12,7 @@ pub(crate) use ito_volume_sys::VolumeId;
 use rustix::fs::{AtFlags, Dir, Stat, fstat, statat};
 
 use super::{create_directory, directory, entry_exists, failure, lock_error, reopen_directory};
-use crate::Result;
+use crate::{Result, os::Registration};
 
 const MAX_DIRECTORIES: usize = 128;
 
@@ -78,15 +78,15 @@ fn traverse(path: &Path, marker: &str, create: bool) -> Result<Lineage> {
     })
 }
 
-pub(crate) fn registration(lineage: &Lineage) -> Result<File> {
-    // Open a distinct file description. Cloning lineage.root would retain
-    // the registration lock in surviving readers and writers.
-    let file = reopen_directory(&lineage.root)?;
-    file.try_lock().map_err(lock_error)?;
+pub(crate) fn registration(lineage: &Lineage) -> Result<Registration> {
+    // Give only the host a distinct lock to release across a concurrent fork.
+    // Surviving readers and writers keep their original lineage and leases.
+    let registration =
+        Registration::acquire(reopen_directory(&lineage.root)?).map_err(lock_error)?;
     // Some filesystems accept advisory lock requests without enforcing
     // them. A second, independent open must actually conflict.
     match lineage.root.try_lock_shared() {
-        Err(TryLockError::WouldBlock) => Ok(file),
+        Err(TryLockError::WouldBlock) => Ok(registration),
         Ok(()) | Err(TryLockError::Error(_)) => Err(StoreFailure::Unavailable),
     }
 }

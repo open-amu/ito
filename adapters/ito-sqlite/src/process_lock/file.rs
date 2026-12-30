@@ -1,6 +1,8 @@
 //! A copied lock file cannot carry its predecessor's coverage. Acquire it
 //! under the database lock before reading or replacing the database itself.
 
+mod handoff;
+use handoff::{Disposition, LockedFile, acquire};
 #[cfg(unix)]
 mod identity;
 #[cfg(windows)]
@@ -21,20 +23,17 @@ use std::{
     io::ErrorKind,
     path::Path,
     process,
-    sync::{
-        Arc, Mutex,
-        atomic::{AtomicBool, Ordering},
-    },
+    sync::{Arc, Mutex, PoisonError},
 };
 
 // Keep the same path budget as the Windows profile lock.
 const SUFFIX: &str = ".ito-life";
 
-/// Temporary owner while opening the database. On an error no backend
-/// may have registered yet, so ordinary descriptor close is sufficient.
+/// Only an unused reservation or a confirmed release permits a handoff.
+/// The last outstanding check owns the descriptor until it returns.
 pub(crate) struct Reservation {
-    file: Option<File>,
-    retain: AtomicBool,
+    file: Option<LockedFile>,
+    on_drop: Mutex<Disposition>,
     sidecar: std::path::PathBuf,
     previous: Option<record::Record>,
     stamp: Option<stamp::Stamp>,
@@ -71,34 +70,39 @@ pub(crate) fn reserve(path: &Path, managed: bool) -> Result<Option<Reservation>>
             .create_new(!present)
             .open(name)?
     };
-    file.try_lock().map_err(|error| match error {
+    let file = acquire(file).map_err(|error| match error {
         TryLockError::WouldBlock => StoreError::Busy,
         TryLockError::Error(error) => StoreError::Io(error),
     })?;
-    identity::check_file(name, &file)?;
-    // Inspect even for restore and ordinary opens. Neither may mutate
-    // the current profile or erase evidence while its owner is alive.
-    let previous = record::Record::previous(&file)?;
-    Ok(Some(Reservation {
+    let mut reservation = Reservation {
         file: Some(file),
-        retain: AtomicBool::new(false),
+        on_drop: Mutex::new(Disposition::Handoff),
         sidecar: name.into(),
-        previous,
+        previous: None,
         stamp: None,
         #[cfg(windows)]
         directory: Some(directory),
-    }))
+    };
+    // Inspect even for restore and ordinary opens. Neither may mutate
+    // the current profile or erase evidence while its owner is alive.
+    let file = reservation.descriptor()?;
+    identity::check_file(name, file)?;
+    reservation.previous = record::Record::previous(file)?;
+    Ok(Some(reservation))
 }
 
 impl Reservation {
     fn descriptor(&self) -> Result<&File> {
-        self.file.as_ref().ok_or(StoreError::Closed)
+        let file = self.file.as_ref().ok_or(StoreError::Closed)?;
+        #[cfg(unix)]
+        let file = file.file();
+        Ok(file)
     }
 
     // A concurrent registration check can outlive the owning guard.
     // Keep the descriptor only, even when the last Arc belongs to that check.
     pub(super) fn retain_until_exit(&self) {
-        self.retain.store(true, Ordering::Release);
+        *self.on_drop.lock().unwrap_or_else(PoisonError::into_inner) = Disposition::Retain;
     }
 
     pub(crate) fn activate(
@@ -114,6 +118,10 @@ impl Reservation {
             return Ok(None);
         }
         let prior = self.prior(path, store)?;
+        *self
+            .on_drop
+            .get_mut()
+            .unwrap_or_else(PoisonError::into_inner) = Disposition::Active;
         let lock = ProcessLock {
             history: store.history(),
             owner_pid: process::id(),
@@ -147,15 +155,18 @@ impl Reservation {
     pub(super) fn release(&self) -> Result<()> {
         self.check()?;
         if let Some(stamp) = &self.stamp {
-            return stamp.release(self);
+            stamp.release(self)?;
         }
+        // A concurrent check or second close can still borrow the record.
+        // Explicit unlock belongs to the final reference, after the sync.
+        *self.on_drop.lock().map_err(|_| StoreError::Closed)? = Disposition::Handoff;
         Ok(())
     }
 
     pub(super) fn conflicts(&self) -> Result<bool> {
         let independent = identity::independent(&self.sidecar, self.descriptor()?)?;
-        match independent.try_lock() {
-            Ok(()) => Ok(false),
+        match acquire(independent) {
+            Ok(_) => Ok(false),
             Err(TryLockError::WouldBlock) => Ok(true),
             Err(TryLockError::Error(error)) => Err(error.into()),
         }
@@ -176,19 +187,5 @@ impl Reservation {
         file.set_len(0)?;
         file.sync_all()?;
         Ok(())
-    }
-}
-
-impl Drop for Reservation {
-    fn drop(&mut self) {
-        if self.retain.load(Ordering::Acquire) {
-            if let Some(file) = self.file.take() {
-                std::mem::forget(file);
-            }
-            #[cfg(windows)]
-            if let Some(directory) = self.directory.take() {
-                directory.retain_until_exit();
-            }
-        }
     }
 }
