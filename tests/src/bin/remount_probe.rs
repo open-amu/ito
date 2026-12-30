@@ -1,7 +1,7 @@
 //! Independent processes must agree on the same sealed files after a remount.
 //! An absent owner descriptor alone must never authorize recovery.
 
-#[cfg(any(target_os = "linux", target_os = "macos"))]
+#[cfg(any(target_os = "linux", target_os = "macos", windows))]
 #[path = "remount_probe/process_lock.rs"]
 mod process_lock;
 
@@ -19,7 +19,7 @@ fn main() {
     let step = args.next().expect("probe phase");
     let path = args.next().expect("managed root");
     let path = Path::new(&path);
-    #[cfg(any(target_os = "linux", target_os = "macos"))]
+    #[cfg(any(target_os = "linux", target_os = "macos", windows))]
     if step == "owner" || step == "busy" || step == "recover" {
         assert!(args.next().is_none());
         return process_lock::check(&step, path);
