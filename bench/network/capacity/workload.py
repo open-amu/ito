@@ -18,19 +18,20 @@ def piece(index):
     return bytes([index + 1]) * PIECE
 
 
-def torrent(path):
-    hashes = b"".join(hashlib.sha1(piece(i)).digest() for i in range(COUNT))
-    info = (f"d6:lengthi{LENGTH}e4:name1:x12:piece lengthi{PIECE}e6:pieces{len(hashes)}:".encode()
+def torrent(path, count=COUNT):
+    require(count in (32, COUNT), "invalid piece count")
+    hashes = b"".join(hashlib.sha1(piece(i)).digest() for i in range(count))
+    info = (f"d6:lengthi{count * PIECE}e4:name1:x12:piece lengthi{PIECE}e6:pieces{len(hashes)}:".encode()
             + hashes + b"e")
     path.write_bytes(b"d4:info" + info + b"e")
     return hashlib.sha1(info).digest()
 
 
-def verify(path):
-    files = [item for item in path.rglob("*") if item.is_file() and item.stat().st_size == LENGTH]
+def verify(path, count=COUNT):
+    files = [item for item in path.rglob("*") if item.is_file() and item.stat().st_size == count * PIECE]
     require(len(files) == 1, "expected one complete file")
     with files[0].open("rb") as stream:
-        for index in range(COUNT):
+        for index in range(count):
             require(stream.read(PIECE) == piece(index), "incorrect file content")
         require(not stream.read(1), "extra file content")
 
@@ -56,28 +57,28 @@ def announce(tracker, port, topic):
         return peer
 
 
-def block(request, seen):
+def block(request, seen, count=COUNT):
     require(len(request) == 13, "wrong request length")
     kind, index, offset, size = struct.unpack("!BIII", request)
-    require(kind == 6 and index < COUNT and offset < PIECE and offset % BLOCK == 0
+    require(kind == 6 and index < count and offset < PIECE and offset % BLOCK == 0
             and size == BLOCK and (index, offset) not in seen, "invalid or repeated request")
     seen.add((index, offset))
     return struct.pack("!IBII", 9 + BLOCK, 7, index, offset) + bytes([index + 1]) * BLOCK
 
 
-def supply(socket, topic, peer, measure):
+def supply(socket, topic, peer, measure, count=COUNT):
     socket.settimeout(15)
     with socket.makefile("rb") as reader:
         header = reader.read(68)
         require(header[:20] == b"\x13BitTorrent protocol" and header[28:] == topic + peer,
                 "unexpected handshake")
         socket.sendall(header[:20] + bytes(8) + topic + b"-ITEST0-abcdefghijkl")
-        socket.sendall(struct.pack("!IB", 1 + COUNT // 8, 5) + b"\xff" * (COUNT // 8)
+        socket.sendall(struct.pack("!IB", 1 + count // 8, 5) + b"\xff" * (count // 8)
                        + struct.pack("!IB", 1, 1))
         seen = set()
         deadline = time.monotonic() + 45
         start = None
-        while len(seen) * BLOCK < LENGTH:
+        while len(seen) * BLOCK < count * PIECE:
             prefix = reader.read(4)
             require(len(prefix) == 4 and time.monotonic() < deadline, "missing requests")
             length, = struct.unpack("!I", prefix)
@@ -86,7 +87,7 @@ def supply(socket, topic, peer, measure):
             require(len(data) == length, "truncated message")
             if data[:1] != b"\x06":
                 continue
-            reply = block(data, seen)
+            reply = block(data, seen, count)
             if start is None:
                 start = measure()
             due = start["timestamp_ns"] + len(seen) * BLOCK * 1_000_000_000 // RATE

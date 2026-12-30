@@ -88,8 +88,8 @@ def check() -> None:
     for name in PEERS:
         probe = probes.add_parser(name, allow_abbrev=False)
         if name == "capacity":
-            probe.add_argument("--profile", choices=("idle", "download", "playback"),
-                               help="Managed lifecycle on macOS or isolated Linux download and playback")
+            probe.add_argument("--profile", choices=("idle", "download", "playback", "shares"),
+                               help="Managed lifecycle on macOS or isolated Linux download, playback and network budgets")
         if name == "playback":
             trial = probe.add_mutually_exclusive_group()
             trial.add_argument("--rounds", type=int, choices=range(1, 101), metavar="1..100")
@@ -142,7 +142,7 @@ def check() -> None:
             parser.error("--hot-v1 and --cancels are unavailable on Windows")
     if args.experiment == "capacity" and args.profile:
         if sys.platform != ("darwin" if args.profile == "idle" else "linux"):
-            parser.error("profile idle requires macOS, download and playback require isolated Linux")
+            parser.error("profile idle requires macOS, other profile measurements require isolated Linux")
         directory = build_benchmark("capacity", PEERS["capacity"])
         run(sys.executable, "-B", str(directory / "lifecycle.py"), args.profile)
     elif args.experiment == "wan":

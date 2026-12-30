@@ -87,6 +87,7 @@ pub(crate) fn run(mode: &str) {
             &format!("http://11.0.0.1:{port}/announce"),
         )
         .expect("one tracker");
+    let download_mib = if mode == "limited" { 8 } else { 512 };
     let workload = Workload {
         root: tempfile::tempdir().expect("managed root").keep(),
         info,
@@ -95,12 +96,13 @@ pub(crate) fn run(mode: &str) {
         key_version: KeyVersion::new(1).expect("key"),
         settings: NetworkSettings::new(
             [HttpTracker, OutboundTcp].into(),
-            NetworkLimits::new(16, 512 << 20, 8 << 20).expect("profile ceiling"),
+            NetworkLimits::new(16, download_mib << 20, 8 << 20).expect("profile ceiling"),
         )
         .expect("policy"),
     };
     match mode {
         "manual" => manual::run(workload),
+        "limited" => managed(workload, "managed"),
         "managed" | "control" | "linear" | "seek" => managed(workload, mode),
         _ => panic!("unknown candidate"),
     }
