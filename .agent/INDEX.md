@@ -65,7 +65,7 @@ steps and evidence in English. `docs/` explains Ito to people in Chinese, starti
 | Windows checkpoints with four large files or 256 small ones | [windows-multifile-checkpoints](evidence/windows-multifile-checkpoints.md) |
 | Opening and closing the Windows writeback handle | [windows-writeback-open](evidence/windows-writeback-open.md) |
 | Windows sparse creation, allocation and transfer costs | [windows-sparse](evidence/windows-sparse.md) |
-| Windows temporary audit permissions and paired opens | [windows-audit-open](evidence/windows-audit-open.md) |
+| Windows audit access and process handles | [windows-audit-open](evidence/windows-audit-open.md), [directory checks](evidence/windows-directory-checks.md) |
 | Windows managed I/O, path audits and per-block call times | [windows-block-costs](evidence/windows-block-costs.md) |
 | The same diagnostics on the Mac, compared with Windows | [mac-windows-ratios](evidence/mac-windows-ratios.md) |
 | Windows native workflow, hosted results, timing and cache limits | [windows-ci](evidence/windows-ci.md) |

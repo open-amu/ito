@@ -44,13 +44,15 @@ and [decision and limits on copies](../decisions/exit-needs-independent-proof.md
    [database mark](store.md). A missing or mismatched record starts coverage after the highest existing execution.
    Overwrite a complete record without first truncating it. Sync the new owner record and
    directory before [registration](../../adapters/ito-sqlite/src/process_lock/authority.rs).
-5. The [exit survey](../../adapters/ito-sqlite/src/process_lock/survey.rs) checks both files and the
-   complete record again. A second independent open must conflict on the lock.
-   On Windows this requires a fresh checked walk from the drive root. Only a previously
-   unsettled managed execution in the covered range with its own session can qualify.
+5. The [exit survey](../../adapters/ito-sqlite/src/process_lock/survey.rs) checks exact prior
+   eligibility before file I/O and again after it. Only a previously unsettled managed execution
+   with its own covered session can qualify. Check both files and the complete record between
+   these decisions. A second independent open must conflict on the lock. On Windows it requires
+   a fresh checked walk from the drive root.
 6. [Handoff](../../adapters/ito-sqlite/src/process_lock/close.rs) records release after certified
    [shutdown](shutdown.md) and return of all registrations. A failed startup may cancel after closing
-   the store only if it never registered a session.
+   the store only if it never registered a session. On Windows, obtain flush rights on the
+   pinned parent before writing release, then flush the file and directory in that order.
 
 ## Must not break
 
