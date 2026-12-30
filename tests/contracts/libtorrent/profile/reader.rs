@@ -76,7 +76,9 @@ fn pausing_ends_only_the_reader_and_the_same_client_can_resume() {
         .expect("select");
     let task = || client.task_view(row.task).expect("profile remains open");
     eventually(|| running(&task()));
-    let reader = client.open_reader(row.task, file(2)).expect("reader");
+    let reader = client
+        .open_reader(row.task, file(2), Duration::from_secs(10))
+        .expect("reader");
     let paused = client
         .pause(request(&client), row.task, selected.control_version)
         .expect("pause");
@@ -99,7 +101,7 @@ fn pausing_ends_only_the_reader_and_the_same_client_can_resume() {
         .expect("resume");
     eventually(|| running(&task()));
     client
-        .open_reader(row.task, file(2))
+        .open_reader(row.task, file(2), Duration::from_secs(10))
         .expect("new reader")
         .cancel();
     assert_eq!(
@@ -150,9 +152,17 @@ fn shutdown_with_a_live_client_subscription_and_reader_allows_reopening() {
             changes.acknowledge(view.cursor()).expect("acknowledge");
         }
     }
-    let first_reader = client.open_reader(first.task, file(2)).expect("reader");
-    let second_reader = client.open_reader(first.task, file(2)).expect("second");
-    assert!(client.open_reader(first.task, file(1)).is_err());
+    let first_reader = client
+        .open_reader(first.task, file(2), Duration::from_secs(10))
+        .expect("reader");
+    let second_reader = client
+        .open_reader(first.task, file(2), Duration::from_secs(10))
+        .expect("second");
+    assert!(
+        client
+            .open_reader(first.task, file(1), Duration::from_secs(10))
+            .is_err()
+    );
     let mut output = [9; 3];
     assert_eq!(
         first_reader.read_at(0, &mut output, Duration::from_millis(50)),

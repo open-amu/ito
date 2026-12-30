@@ -76,15 +76,8 @@ fn verify_recovery(db: &Database, root: &ManagedDir, cut: Cut, barrier: &Barrier
     let profile = reopen(&db.path(), root.path());
     let first = client(&profile);
     let receipt = verify_receipt(&first, barrier);
-    // A replacement can be holding the task's short edit exclusion.
-    // Retain the identical window while it transfers custody.
-    eventually(|| match owner::replay(&first, cut, receipt) {
-        Err(ProfileError::Storage(StoreFailure::Busy)) => false,
-        other => {
-            assert_eq!(other, Ok(receipt));
-            true
-        }
-    });
+    // The same key must settle across an edit reservation in one host call.
+    assert_eq!(owner::replay(&first, cut, receipt), Ok(receipt));
     assert_eq!(db.totals().operations, before.operations);
     stabilize(db, &first, cut, receipt, barrier);
     let settled = first
@@ -120,11 +113,7 @@ fn verify_recovery(db: &Database, root: &ManagedDir, cut: Cut, barrier: &Barrier
 }
 
 fn reopen(database: &Path, root: &Path) -> ManagedProfile {
-    crash::retry_busy(
-        || ManagedProfile::open(ProfileOptions::new(database, root)),
-        |error| *error == ProfileError::Storage(StoreFailure::Busy),
-    )
-    .expect("exclusive handoff after kill")
+    ManagedProfile::open(ProfileOptions::new(database, root)).expect("exclusive handoff after kill")
 }
 
 fn verify_receipt(client: &ProfileClient, barrier: &Barrier) -> Receipt {
@@ -207,9 +196,13 @@ fn continue_after_recovery(
     stabilize(db, client, Cut::Resume, next, barrier);
     if cut == Cut::Reselected {
         client
-            .open_reader(task_id, file(1))
+            .open_reader(task_id, file(1), Duration::from_secs(10))
             .expect("new selection")
             .cancel();
-        assert!(client.open_reader(task_id, file(2)).is_err());
+        assert!(
+            client
+                .open_reader(task_id, file(2), Duration::from_secs(10))
+                .is_err()
+        );
     }
 }

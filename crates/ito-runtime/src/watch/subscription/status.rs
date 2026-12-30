@@ -10,17 +10,15 @@ use ito_ports::{
 
 impl<S: WatchStore> Subscription<'_, S> {
     /// Check current observations against the last acknowledged cursor
-    /// in one store read. An error closes the stream with that cursor intact.
+    /// in one store read. A busy shared read can be repeated here. Other
+    /// errors close the stream with that cursor intact.
     pub fn visible_statuses(
         &mut self,
         scope: Scope,
         keys: &[StatusKey],
     ) -> Result<Vec<StatusKey>, ServiceError> {
-        let visible = self.read_statuses(scope, keys);
-        if visible.is_err() {
-            self.close();
-        }
-        visible
+        self.read_statuses(scope, keys)
+            .map_err(|error| self.read_failure(error))
     }
 
     fn read_statuses(

@@ -3,7 +3,6 @@
 
 mod completion;
 mod exit;
-#[cfg(unix)]
 mod transfer;
 mod waiting;
 
@@ -49,7 +48,7 @@ fn driver(app: &ProfileClient, task: TaskId) -> Arc<Driver> {
 
 fn request_reader(app: &ProfileClient, task: TaskId, file: FileId) {
     assert!(matches!(
-        app.open_reader(task, file),
+        app.open_reader(task, file, Duration::ZERO),
         Err(ProfileError::Storage(StoreFailure::Busy))
     ));
 }
@@ -85,15 +84,25 @@ fn a_notification_between_collecting_work_and_waiting_is_observed_once() {
 fn a_queued_open_prevents_an_idle_exit_and_the_last_close_prevents_new_admission() {
     let wake = PlaybackWake::default();
     let file = FileId::new(1).expect("file");
-    let waiting = wake.open(file).expect("open");
+    let waiting = wake
+        .open(
+            file,
+            std::time::Instant::now() + Duration::from_secs(10),
+            None,
+        )
+        .expect("open");
     let calls = wake.take(true, Duration::ZERO).expect("live");
     assert_eq!(calls.len(), 1);
     assert_eq!(calls[0].file, file);
     drop(calls);
-    assert!(waiting.recv().is_err());
+    assert!(waiting.result.recv().is_err());
     assert!(wake.take(true, Duration::ZERO).is_none());
     assert!(matches!(
-        wake.open(file),
+        wake.open(
+            file,
+            std::time::Instant::now() + Duration::from_secs(10),
+            None
+        ),
         Err(ProfileError::Storage(StoreFailure::Busy))
     ));
 }
@@ -103,15 +112,26 @@ fn a_full_open_queue_refuses_more_and_shutdown_releases_every_waiter() {
     let wake = PlaybackWake::default();
     let file = FileId::new(1).expect("file");
     let waiting = (0..wake::OPEN_LIMIT)
-        .map(|_| wake.open(file).expect("slot"))
+        .map(|_| {
+            wake.open(
+                file,
+                std::time::Instant::now() + Duration::from_secs(10),
+                None,
+            )
+            .expect("slot")
+        })
         .collect::<Vec<_>>();
     assert!(matches!(
-        wake.open(file),
+        wake.open(
+            file,
+            std::time::Instant::now() + Duration::from_secs(10),
+            None
+        ),
         Err(ProfileError::Storage(StoreFailure::Busy))
     ));
     wake.close();
     assert!(wake.take(false, Duration::ZERO).is_none());
     for pending in waiting {
-        assert!(pending.recv().is_err());
+        assert!(pending.result.recv().is_err());
     }
 }

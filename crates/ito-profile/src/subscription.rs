@@ -33,40 +33,46 @@ pub struct Batch {
 
 impl ProfileClient {
     /// Read one authorized view and its cursor together. On quota exhaustion
-    /// use [Self::partition] and maintain each range independently.
+    /// use [Self::partition] and maintain each range independently. If
+    /// capacity stays busy through the profile wait budget, retry later.
     pub fn snapshot(&self, filter: Filter) -> Result<View, ProfileError> {
-        self.shared.ensure_open()?;
         let watch = Watch::new(&*self.shared.store);
-        let view = watch.snapshot(self.scope, filter)?.into_view(self.scope)?;
+        let view = self
+            .shared
+            .call(|| Ok(watch.snapshot(self.scope, filter)?.into_view(self.scope)?))?;
         self.shared.ensure_open()?;
         Ok(view)
     }
 
     /// Start with `None`. Pass each returned range's upper bound for the next
     /// view, stopping at an unbounded range. Each view owns its rows.
+    /// On `Busy` retry at the same lower bound.
     pub fn partition(&self, start: Option<ito_domain::TaskId>) -> Result<View, ProfileError> {
-        self.shared.ensure_open()?;
         let watch = Watch::new(&*self.shared.store);
-        let view = watch.partition(self.scope, start)?.into_view(self.scope)?;
+        let view = self
+            .shared
+            .call(|| Ok(watch.partition(self.scope, start)?.into_view(self.scope)?))?;
         self.shared.ensure_open()?;
         Ok(view)
     }
 
     /// Resume from the last cursor saved with a complete view. Discard an
     /// expired cursor and read a fresh snapshot. The limit includes hidden rows.
+    /// If all slots stay busy through the wait budget, retry with the same cursor.
     pub fn subscribe(
         &self,
         cursor: Cursor,
         limit: NonZeroU16,
     ) -> Result<Subscription, ProfileError> {
-        self.shared.ensure_open()?;
-        let runtime = Watch::subscribe_shared(
-            Arc::clone(&self.shared.store),
-            Arc::clone(&self.shared.closing),
-            self.scope,
-            cursor,
-            limit,
-        )?;
+        let runtime = self.shared.call(|| {
+            Ok(Watch::subscribe_shared(
+                Arc::clone(&self.shared.store),
+                Arc::clone(&self.shared.closing),
+                self.scope,
+                cursor,
+                limit,
+            )?)
+        })?;
         self.shared.ensure_open()?;
         Ok(Subscription {
             shared: Arc::clone(&self.shared),
@@ -74,6 +80,7 @@ impl ProfileClient {
             access: Mutex::new(Access::Idle(Stream {
                 runtime,
                 delivery: Delivery::default(),
+                awaiting_delivery: false,
             })),
             scope: self.scope,
         })
@@ -84,6 +91,7 @@ impl ProfileClient {
 /// with at most four outstanding batches. Cancel or drop to release it.
 /// While the profile is open, concurrent polling or acknowledgment returns
 /// `Busy`. Shutdown interrupts event waits and takes precedence over `Busy`.
+/// If a call unwinds, the stream is cancelled at the previously applied cursor.
 ///
 /// ```
 /// use ito_profile::{Cursor, Subscription};
@@ -128,12 +136,16 @@ pub struct Subscription {
 struct Stream {
     runtime: ito_runtime::watch::Subscription<'static, SqliteStore>,
     delivery: Delivery,
+    // A busy visibility check can outlast the poll's deadline. Finish the
+    // same delivery on the next call before scanning further.
+    awaiting_delivery: bool,
 }
 
 impl Subscription {
     /// Wait for events for at most one second, capped by the timeout and by
     /// 250 ms while sessions are live. This does not bound database reads.
     /// Save durable changes before [Self::acknowledge].
+    /// A busy read uses the same timeout. Retry this call on `Busy`.
     /// On disconnection resume at [Self::last_applied] if still authorized
     /// and retained. Live progress may be refreshed with [ProfileClient::task_view].
     pub fn next_batch(&self, timeout: Duration) -> Result<Option<Batch>, ProfileError> {
@@ -141,9 +153,13 @@ impl Subscription {
     }
 
     /// Release the oldest saved batch. An out-of-order acknowledgment leaves
-    /// the queue unchanged and can be retried in order.
+    /// the queue unchanged and can be retried in order. On `Busy` retry
+    /// the same acknowledgment.
     pub fn acknowledge(&self, cursor: Cursor) -> Result<(), ProfileError> {
-        self.with_stream(|stream| Ok(stream.runtime.acknowledge(self.scope, cursor)?))
+        self.with_stream(|stream| {
+            self.shared
+                .call(|| Ok(stream.runtime.acknowledge(self.scope, cursor)?))
+        })
     }
 
     /// The last acknowledged position remains available even during a wait

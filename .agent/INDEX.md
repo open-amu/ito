@@ -12,7 +12,7 @@ steps and evidence in English. `docs/` explains Ito to people in Chinese, starti
 | Know the rules and what "must" means | [rules](rules/README.md) |
 | Know what a host may rely on, and what `T06` or `B04` mean | [behaviour](rules/behaviour.md) |
 | Name something | [naming](rules/naming.md) and the glossary: [core](rules/terms/core.md), [data](rules/terms/data.md), [network](rules/terms/network.md), [runtime](rules/terms/runtime.md) |
-| Understand the layers and one path end to end | [overview](map/overview.md), [managed profile](map/profile.md) |
+| Understand the layers and one path end to end | [overview](map/overview.md), [managed profile](map/profile.md), [managed call checks](evidence/managed-waits.md) |
 
 ## Change or understand code
 

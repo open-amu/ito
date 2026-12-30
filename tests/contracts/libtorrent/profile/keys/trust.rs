@@ -57,9 +57,11 @@ fn missing_system_roots_block_only_the_task_that_needs_https() {
         .push(SourceKind::Tracker, 0, "https://tracker.invalid/announce")
         .expect("site");
     let add = request(&app);
-    let row = accept(|| app.create(add, &info, &sources));
+    let row = app.create(add, &info, &sources).expect("create");
     let select = request(&app);
-    let picked = accept(|| app.select(select, row.task, row.control_version, &[file(2)]));
+    let picked = app
+        .select(select, row.task, row.control_version, &[file(2)])
+        .expect("select");
     for task in [plain, row.task] {
         eventually(|| running(&app.task_view(task).expect("task")));
     }
@@ -82,7 +84,8 @@ fn missing_system_roots_block_only_the_task_that_needs_https() {
     assert_eq!(DiscoveryIssue::Trust.action(), TaskAction::CheckTrust);
     assert!(!keys.queried.load(Ordering::Acquire));
     let remove = request(&app);
-    accept(|| app.remove(remove, row.task, picked.control_version));
+    app.remove(remove, row.task, picked.control_version)
+        .expect("remove");
     eventually(|| app.task_view(row.task).expect("task").record.released);
     assert_eq!(
         profile.shutdown(Duration::from_secs(20)),

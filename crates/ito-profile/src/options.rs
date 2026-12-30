@@ -2,7 +2,7 @@
 //! No file, socket or key is touched while constructing these options.
 
 use crate::{KeyStore, KeyVersion, ProfileId, Resolver};
-use std::{path::PathBuf, sync::Arc};
+use std::{path::PathBuf, sync::Arc, time::Duration};
 
 pub(crate) type Provider = Arc<dyn KeyStore + Send + Sync>;
 
@@ -20,6 +20,7 @@ pub(crate) type Provider = Arc<dyn KeyStore + Send + Sync>;
 /// ```
 #[derive(Clone)]
 pub struct ProfileOptions {
+    pub(crate) wait_budget: Duration,
     pub(crate) database: PathBuf,
     pub(crate) root: PathBuf,
     pub(crate) expected: Option<ProfileId>,
@@ -32,12 +33,23 @@ impl ProfileOptions {
     /// and empty on first registration. Keep the database outside it.
     pub fn new(database: impl Into<PathBuf>, root: impl Into<PathBuf>) -> Self {
         Self {
+            wait_budget: Duration::from_secs(10),
             database: database.into(),
             root: root.into(),
             expected: None,
             keys: None,
             resolver: None,
         }
+    }
+
+    /// Retry definite refusals for this long per call (default ten seconds).
+    /// Zero makes one attempt. An explicit timeout replaces this budget.
+    /// It cannot interrupt queued or running database work or a file operation.
+    /// An unrepresentable deadline fails startup with `OutOfRange`.
+    /// Creation and restore may publish a database before failing and never retry.
+    pub fn wait_budget(mut self, budget: Duration) -> Self {
+        self.wait_budget = budget;
+        self
     }
 
     /// Reject a different profile on open or restore.

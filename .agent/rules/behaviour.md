@@ -18,11 +18,10 @@ This page defines host guarantees. See the [map](../map/overview.md) and [decisi
 ### Requests
 
 - Only explicit creation mints a profile. Discovery refuses missing data and a mismatched expected owner.
-  Restore preserves the displaced database and advances past both known storage epochs. Per-task
-  registrations preserve an unsent session and advance the same instance after dispatch.
-- A receipt is returned only after the local transaction committed. It says "accepted", never "done".
-- A timeout says nothing about the result. The caller looks up the receipt or repeats the identical request with
-  its original window. A missing receipt does not prove that a backend did nothing.
+  Restore preserves the displaced database and advances past both known storage epochs. Preserve unsent sessions and advance the same instance after dispatch.
+- A receipt confirms committed acceptance only. A timeout or missing receipt gives no proof about an external action.
+- A managed call retries only definite refusals within one budget. Exhaustion returns `Busy` without accepting the change.
+- For an unknown outcome look up the receipt or replay the identical request and window. Shutdown cannot turn it into a refusal.
 - Authorization is checked on every access, before replay. The host supplies the caller, a command never does.
 - A managed create records the original metainfo or its deliberate absence with the receipt. Replay compares
   the original full info-hashes, including both for hybrid torrents. A later supply leaves that request intact.
@@ -87,6 +86,7 @@ This page defines host guarantees. See the [map](../map/overview.md) and [decisi
 ### Playback
 
 - Deliver only verified, readable ranges. Never fill holes with zeros or expose bytes of neighbouring files.
+- Successful copies renew the lease. After 30 idle seconds release the guard. A managed read needs a fresh grant under the same intent.
 - Bytes come from a successful `read_piece_alert`. `piece_finished_alert` does not prove that data is readable.
 - Seeking ends the old window. Late data never wakes a reader of the old window.
 - Cancelling one reader withdraws only its demand. Other readers, download and sharing continue.

@@ -1,10 +1,12 @@
 //! Returning a subscription slot must neither interrupt another stream nor
 //! let a replacement bypass an in-flight call's reservation.
 
+mod admission;
+
 use super::*;
 use crate::{
     ShutdownState, StoreFailure,
-    fixture::{add, eventually, profile},
+    fixture::{add, eventually, profile, profile_with},
 };
 use ito_ports::watch::WatchStore;
 use std::{
@@ -15,6 +17,43 @@ use std::{
 
 const WAIT: Duration = Duration::from_secs(20);
 const BUSY: ProfileError = ProfileError::Storage(StoreFailure::Busy);
+
+#[test]
+fn unwinding_after_a_poll_cancels_the_stream_and_keeps_the_last_saved_cursor() {
+    let (_sessions, _temp, host, app) = profile();
+    let start = app.snapshot(Filter::All).expect("snapshot").cursor();
+    let open = || app.subscribe(start, NonZeroU16::MIN);
+    let _others = (0..15).map(|_| open().expect("stream")).collect::<Vec<_>>();
+    let stream = open().expect("last slot");
+    let created = add(&app, 2);
+    let mut interrupted = None;
+    let result = std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| {
+        stream.with_stream::<()>(|queue| {
+            let batch = stream.poll(queue, Duration::ZERO)?.expect("delivery");
+            let durable = batch.durable.expect("change");
+            interrupted = Some(durable.changes()[0].task);
+            panic!("interrupted delivery");
+        })
+    }));
+    assert!(result.is_err());
+    assert_eq!(interrupted, Some(created.task));
+    assert_eq!(stream.last_applied(), start);
+    assert_eq!(
+        stream.next_batch(Duration::ZERO).err(),
+        Some(ProfileError::Cancelled)
+    );
+    assert_eq!(stream.acknowledge(start), Err(ProfileError::Cancelled));
+    let replay = open().expect("returned slot");
+    let batch = replay
+        .next_batch(Duration::ZERO)
+        .expect("poll")
+        .expect("replay");
+    assert_eq!(
+        batch.durable.expect("change").changes()[0].task,
+        created.task
+    );
+    assert_eq!(host.shutdown(WAIT), Ok(ShutdownState::Clean));
+}
 
 #[test]
 fn a_delivery_outlives_its_client_stream_and_acknowledgment() {
@@ -40,7 +79,7 @@ fn a_delivery_outlives_its_client_stream_and_acknowledgment() {
 
 #[test]
 fn cancelling_a_poll_interrupts_only_that_subscription_and_releases_one_slot() {
-    let (_sessions, _temp, host, app) = profile();
+    let (_sessions, _temp, host, app) = profile_with(|options| options.wait_budget(Duration::ZERO));
     let start = app.snapshot(Filter::All).expect("snapshot").cursor();
     let open = || app.subscribe(start, NonZeroU16::MIN);
     let others = (0..15).map(|_| open().expect("stream")).collect::<Vec<_>>();
@@ -88,7 +127,7 @@ fn cancelling_a_poll_interrupts_only_that_subscription_and_releases_one_slot() {
 
 #[test]
 fn cancellation_does_not_recycle_the_budget_of_an_active_call() {
-    let (_sessions, _temp, host, app) = profile();
+    let (_sessions, _temp, host, app) = profile_with(|options| options.wait_budget(Duration::ZERO));
     let start = app.snapshot(Filter::All).expect("snapshot").cursor();
     let open = || app.subscribe(start, NonZeroU16::MIN);
     let _others = (0..15).map(|_| open().expect("stream")).collect::<Vec<_>>();

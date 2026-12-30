@@ -7,8 +7,7 @@ pub(super) mod download;
 use super::{LIMIT, input, sample};
 use ito_profile::{
     Activity, CreationStage, FileId, ManagedProfile, Metainfo, PrincipalId, ProfileClient,
-    ProfileError, ProfileOptions, SelectionStatus, ShutdownState, SourceList, StoreFailure,
-    TaskBlocker, TaskId,
+    ProfileOptions, SelectionStatus, ShutdownState, SourceList, TaskBlocker, TaskId,
 };
 use std::time::{Duration, Instant};
 
@@ -20,27 +19,14 @@ fn client(profile: &ManagedProfile) -> ProfileClient {
         .expect("client")
 }
 
-// Concurrent session starts can exhaust the admission budget. Only retry
-// Busy, keeping the original request outside the submission loop.
-fn admitted<T>(mut submit: impl FnMut() -> Result<T, ProfileError>) -> T {
-    let start = Instant::now();
-    loop {
-        match submit() {
-            Ok(result) => return result,
-            Err(ProfileError::Storage(StoreFailure::Busy)) if start.elapsed() < WAIT => {
-                std::thread::park_timeout(Duration::from_millis(10));
-            }
-            Err(error) => panic!("profile admission failed: {error:?}"),
-        }
-    }
-}
-
 fn select(client: &ProfileClient, info: &Metainfo, sources: &SourceList) -> TaskId {
-    let create = admitted(|| client.request());
-    let first = admitted(|| client.create(create, info, sources));
-    let select = admitted(|| client.request());
+    let create = client.request().expect("request");
+    let first = client.create(create, info, sources).expect("create");
+    let select = client.request().expect("request");
     let file = FileId::new(1).expect("file");
-    admitted(|| client.select(select, first.task, first.control_version, &[file]));
+    client
+        .select(select, first.task, first.control_version, &[file])
+        .expect("select");
     first.task
 }
 

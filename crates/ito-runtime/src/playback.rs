@@ -2,6 +2,7 @@
 //! serializes this object with its controls and polls while work is pending.
 
 mod demand;
+mod lease;
 mod owned;
 mod reader;
 #[cfg(test)]
@@ -98,7 +99,8 @@ impl ReaderId {
 }
 
 /// A single task's playback owner. Construct through [crate::Files::playback].
-/// Each open reader holds its own drain guard and one 30-second lease. Each
+/// Each open reader holds its own drain guard and one 30-second lease.
+/// A successful owned delivery renews that lease for another 30 seconds. Each
 /// has at most one 8 MiB window. At most eight native requests are outstanding
 /// here. The profile scheduler shares one delivery budget across all tasks.
 /// Close readers explicitly. Drop revokes remaining interests synchronously.

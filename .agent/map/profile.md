@@ -15,11 +15,11 @@ require `Send + Sync + 'static` for all four and for delivered batches. Share a 
 through `Arc` or clone a client to keep its grant. Calling `client` again for the same
 principal replaces that grant. Only the profile owns [shutdown](shutdown.md).
 
-Only `ManagedProfile::open` retries `Busy` while acquiring the database lock,
-[process lifetime lock](recovery.md#process-lifetime-lock) or root, including a living previous owner.
-Each failed attempt returns its reservations before waiting. Delays start at 10 ms and double up
-to 50 ms within a 250 ms retry window. An individual operation can take longer. Creation and
-restore can already have published a database when root registration fails, so neither retries.
+[Managed calls](../decisions/managed-waits.md) use [one deadline](../../crates/ito-profile/src/shared/waiting.rs) for definite refusals.
+Release the task edit on every attempt. Only a paused recheck can deny resume until retirement.
+[Opening](../../crates/ito-profile/src/profile/startup.rs) drops every reservation before retrying a database,
+process or root lock. Creation and restore can already have published the database and never retry.
+See [the checks](../evidence/managed-waits.md) for deadlines, shutdown and unknown outcomes.
 
 ## Read one task
 

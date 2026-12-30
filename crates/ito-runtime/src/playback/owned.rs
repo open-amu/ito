@@ -1,7 +1,7 @@
 //! Move the window and its reservation together. A queued reply can outlive
 //! the grant, a seek or the entire reader, so delivery must check all three.
 
-use super::{Playback, RangeStatus, ReadTicket, ReaderId};
+use super::{Playback, RangeStatus, ReadTicket, ReaderId, lease::LeaseDeadline};
 use crate::{WorkerError, scheduler::Reservation};
 use ito_domain::ByteRange;
 use ito_ports::{
@@ -12,10 +12,7 @@ use ito_ports::{
     store::StoreFailure,
 };
 use std::{
-    sync::{
-        Arc, Weak,
-        atomic::{AtomicBool, Ordering},
-    },
+    sync::{Arc, Weak, atomic::AtomicBool},
     time::Instant,
 };
 
@@ -44,6 +41,7 @@ pub enum OwnedRangeStatus {
 pub struct PlaybackBuffer {
     scope: Scope,
     grant: Weak<PlaybackGrant>,
+    expires: Arc<LeaseDeadline>,
     deadline: Instant,
     data: Box<[u8]>,
     reservation: Reservation,
@@ -52,23 +50,27 @@ pub struct PlaybackBuffer {
 impl PlaybackBuffer {
     /// Deliver through the original store into an exact-size slice. The
     /// destination is untouched on expiry, replacement or authorization loss.
+    /// A successful copy renews the lease for thirty seconds.
     pub fn copy_to<S: PlaybackStore>(
         self,
         store: &S,
         output: &mut [u8],
     ) -> Result<(), WorkerError> {
-        self.copy_to_unless_cancelled(store, output, &AtomicBool::new(false))
+        let running = AtomicBool::new(false);
+        self.copy_to_unless_cancelled(store, output, &running, &running)
             .map(|_| ())
     }
 
-    /// Check this reader's cancellation signal after the storage recheck,
-    /// immediately before committing the copy. False discards the charged
-    /// reply without touching the destination. A copy already begun finishes.
+    /// Recheck profile shutdown and reader cancellation after the store
+    /// call, at the point of renewal. Shutdown returns `Closed`, cancellation
+    /// returns false. Both discard the reply without copying or renewing.
+    /// A copy already begun finishes.
     pub fn copy_to_unless_cancelled<S: PlaybackStore>(
         self,
         store: &S,
         output: &mut [u8],
         cancelled: &AtomicBool,
+        closing: &AtomicBool,
     ) -> Result<bool, WorkerError> {
         if output.len() != self.data.len() {
             return Err(StoreFailure::OutOfRange.into());
@@ -79,13 +81,10 @@ impl PlaybackBuffer {
         let grant = *self.grant.upgrade().ok_or(StoreFailure::StalePlan)?;
         store.recheck_playback(self.scope, grant)?;
         self.reservation.check_open()?;
-        if self.grant.upgrade().is_none() {
-            return Err(StoreFailure::StalePlan.into());
-        }
-        if Instant::now() >= self.deadline {
-            return Err(StoreFailure::RequestExpired.into());
-        }
-        if cancelled.load(Ordering::Acquire) {
+        if !self
+            .expires
+            .renew(self.deadline, &self.grant, cancelled, closing)?
+        {
             return Ok(false);
         }
         output.copy_from_slice(&self.data);
@@ -96,14 +95,16 @@ impl PlaybackBuffer {
 impl<S: PlaybackStore, F: PayloadRoot, R: DriverResolver<Driver: PlaybackDriver> + ?Sized>
     Playback<'_, S, F, R>
 {
-    /// Release an idle reader at this time. The lease never extends on seek
-    /// and its deadline confers no authority to copy data.
+    /// Release an idle reader at this time. Recheck before releasing as
+    /// a successful owned delivery may have extended the lease. A seek or
+    /// a queued reply alone does not extend it.
     pub fn lease_deadline(&self, reader_id: ReaderId) -> Result<Instant, WorkerError> {
         Ok(self
             .readers
             .get(&reader_id)
             .ok_or(StoreFailure::StalePlan)?
-            .expires)
+            .expires
+            .get())
     }
 
     /// Like [Self::poll], but transfer a complete window to one recipient.
@@ -126,6 +127,7 @@ impl<S: PlaybackStore, F: PayloadRoot, R: DriverResolver<Driver: PlaybackDriver>
         Ok(OwnedRangeStatus::Ready(PlaybackBuffer {
             scope: self.scope,
             grant,
+            expires: Arc::clone(&reader.expires),
             deadline,
             data,
             reservation: std::mem::replace(&mut reader.buffer, Reservation::new(self.scheduler)),

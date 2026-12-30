@@ -13,11 +13,10 @@ use ito_domain::{
 use ito_ports::{
     network::TrackerError,
     sources::{SourceError, SourceKind},
-    store::StoreFailure,
 };
 use ito_profile::{
-    Discovery, DiscoveryIssue, KeySlot, KeyStore, KeyVersion, ProfileError, ProfileId, Receipt,
-    Resolver, SecretKey, TaskAction,
+    Discovery, DiscoveryIssue, KeySlot, KeyStore, KeyVersion, ProfileId, Resolver, SecretKey,
+    TaskAction,
 };
 use std::{
     collections::{HashMap, hash_map::Entry},
@@ -77,18 +76,6 @@ impl Resolver for Keys {
     }
 }
 
-fn accept(mut operation: impl FnMut() -> Result<Receipt, ProfileError>) -> Receipt {
-    let deadline = Instant::now() + Duration::from_secs(20);
-    loop {
-        match operation() {
-            Err(ProfileError::Storage(StoreFailure::Busy)) if Instant::now() < deadline => {
-                std::thread::yield_now();
-            }
-            result => return result.expect("admission"),
-        }
-    }
-}
-
 fn create(app: &ProfileClient, tracker: bool) -> TaskId {
     let (info, mut sources) = Metainfo::extract(&pieces::metadata()).expect("torrent");
     if tracker {
@@ -97,9 +84,10 @@ fn create(app: &ProfileClient, tracker: bool) -> TaskId {
             .expect("tracker");
     }
     let add = request(app);
-    let created = accept(|| app.create(add, &info, &sources));
+    let created = app.create(add, &info, &sources).expect("create");
     let select = request(app);
-    accept(|| app.select(select, created.task, created.control_version, &[file(2)]));
+    app.select(select, created.task, created.control_version, &[file(2)])
+        .expect("select");
     created.task
 }
 

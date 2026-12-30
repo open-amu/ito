@@ -49,6 +49,17 @@ pub(crate) fn profile() -> (
     ManagedProfile,
     ProfileClient,
 ) {
+    profile_with(std::convert::identity)
+}
+
+pub(crate) fn profile_with(
+    configure: impl FnOnce(ProfileOptions) -> ProfileOptions,
+) -> (
+    MutexGuard<'static, ()>,
+    tempfile::TempDir,
+    ManagedProfile,
+    ProfileClient,
+) {
     let sessions = sessions();
     let temp = tempfile::tempdir().expect("workspace");
     let db = temp.path().join("db");
@@ -56,7 +67,7 @@ pub(crate) fn profile() -> (
     create_private_directory(&db).expect("private database");
     create_private_directory(&root).expect("private output");
     let options = ProfileOptions::new(db.join("tasks.db"), root);
-    let host = ManagedProfile::create(options).expect("profile");
+    let host = ManagedProfile::create(configure(options)).expect("profile");
     let app = host
         .client(PrincipalId::new(1).expect("principal"))
         .expect("client");

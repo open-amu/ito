@@ -4,7 +4,7 @@
 use crate::status::{Latest, Recent};
 use std::time::{Duration, Instant};
 
-const INTERVAL: Duration = Duration::from_millis(250);
+pub(super) const INTERVAL: Duration = Duration::from_millis(250);
 
 #[derive(Default)]
 pub(super) struct Delivery {

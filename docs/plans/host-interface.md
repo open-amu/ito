@@ -1,6 +1,6 @@
 # 宿主接口
 
-让应用只说“要什么”，由受管配置负责做到。现在的 `ito-profile` 能用，但重试、续期、游标、请求编号和域名解析仍要应用自己处理。Kotlin SDK 和后台程序都建在这一层上，所以要先改好它。
+让应用只说“要什么”，由受管配置负责做到。现在的 `ito-profile` 能用，但游标、请求编号和域名解析仍要应用自己处理。Kotlin SDK 和后台程序都建在这一层上，所以要先改好它。
 
 细节分五页：[调用与规定](host-interface/calls.md)、[保存的文件](host-interface/saved-files.md)、[受阻之后](host-interface/unblocking.md)、[重新打开](host-interface/reopening.md)、[找到对端](host-interface/network.md)。手机上的编译和目录问题见[移动端引擎](mobile-engine.md)。
 
@@ -22,7 +22,7 @@
 - 不保留旧接口。Ito 还没有发布过版本。
 - 不改现有的[保证](../overview/guarantees.md)：重新打开后仍然逐片核对，没有退出证明仍然不放开文件。
 - 种子里的名字不经清理，不能用在磁盘上。
-- 不改自行装配的宿主使用的底层入口。
+- 保持自行装配宿主的借用读取和 `copy_to` 入口。跨线程交付用的 `copy_to_unless_cancelled` 还要接收关停信号，在数据库复查后和续期一起检查，见[决定](../../.agent/decisions/managed-waits.md)。
 - 不包括磁力链接下载和代理。监听、uTP、IPv6 和端口映射[单独计划](listening-and-ipv6.md)，[会话、排队和做种](sessions-and-seeding.md)、[任务管理](task-management.md)也是。
 
 ## 步骤
@@ -41,7 +41,7 @@
 再改接口，按顺序做。与其他计划怎样交错见[路线图](roadmap.md#先后顺序)。
 
 - [x] **对象归应用持有。** [受管配置、客户端、订阅和读者](../guides/embedding.md)都能跨线程共享，实例方法用 `&self`。订阅交付自有批次。另一线程可以调用 `cancel` 中断拉取或读取。[备份](../design/storage.md#备份和还原)用单独的只读连接，普通读取不用等它。配置用 `shutdown` 关停，在同一时限内等待普通读取和备份结束。
-- [ ] **Ito 处理短暂的忙和续期。** 确定没有被接受的操作，在时限内自动重试。复检途中暂停后立刻继续，写者退役期间可能短暂返回 `NotReady` 或 `Busy`，这一步要一并处理。读取会延长读租约，空闲的读者仍然让出文件。
+- [x] **Ito 处理短暂的忙和续期。** [等待预算](host-interface/calls.md#改变任务)覆盖复检途中暂停后立刻继续的等待。成功读取会延长读租约，空闲的读者让出文件，再读时重新取得租约。
   - [ ] 关闭时，多个会话争用同一个文件排空名额。让等待的会话在名额归还时被唤醒。验证并发关闭后，删除 [Windows 的错峰重试](../../crates/ito-profile/src/session/retirement/windows.rs)。
 - [ ] **订阅管理自己的位置。** 视图、游标、确认和重新取快照都在订阅内部完成。
 - [ ] **标题、文件名和单个文件的进度。** 名字从种子里取出，清理并限制长度，见[标题和文件名](host-interface/calls.md#标题和文件名)。
@@ -88,7 +88,7 @@
 
 [复检提速](../../.agent/evidence/engine-recheck.md)已完成。[换容器接手未封存任务](host-interface/reopening.md#容器重启)已在 Linux arm64 的 Btrfs 和 Linux x64 的三种文件系统上验证。Windows 11 x64 在本地 NTFS 上的[实测范围](../../.agent/evidence/windows-exit-proof.md)单独记录。联网仍然只用跟踪器和主动连出的 IPv4 TCP。
 
-应用已经可以持有并共享四个对象。下一步由 Ito 处理短暂的忙和续期。目前应用仍需自行处理 `Busy`、读租约到期和订阅游标。
+应用已经可以持有并共享四个对象。Ito 负责在时限内重试短暂的拒绝，空闲后再读时重新核对权限和文件。目前应用仍需保存订阅游标。
 
 2026-12-29 完成可行性研究后，维护者确定了以下四项安排。
 

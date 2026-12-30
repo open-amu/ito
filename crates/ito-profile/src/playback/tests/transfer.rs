@@ -2,15 +2,20 @@
 //! registration until it can release its pins and hand the claim over.
 
 use super::*;
+#[cfg(unix)]
+use crate::Filter;
 use crate::{
-    Filter, ManagedProfile, Metainfo, PrincipalId, ProfileOptions, ShutdownState,
+    ManagedProfile, Metainfo, PrincipalId, ProfileOptions, ShutdownState,
     fixture::{eventually, profile},
 };
 use ito_ports::files::FileStore;
+#[cfg(unix)]
 use std::{fs, num::NonZeroU16, time::Instant};
 
+#[cfg(unix)]
 mod interruption;
 mod recheck;
+#[cfg(unix)]
 mod selection;
 
 // Two v2 payloads, one leaf each. The second has no cached audit from
@@ -26,6 +31,7 @@ const METAINFO: &[u8] = b"d4:infod9:file treed1:ad0:d6:lengthi16384e11:pieces ro
 
 // Status updates can arrive throughout an outage. Only a durable
 // change can witness a handoff, and each poll may wait less than requested.
+#[cfg(unix)]
 fn durable_change(changes: &crate::Subscription, timeout: Duration) -> bool {
     let deadline = Instant::now() + timeout;
     loop {
@@ -44,16 +50,19 @@ fn durable_change(changes: &crate::Subscription, timeout: Duration) -> bool {
     }
 }
 
+#[cfg(unix)]
 #[test]
 fn a_failed_payload_write_allows_recheck_and_clean_close_after_the_root_returns() {
     write_during_outage(false);
 }
 
+#[cfg(unix)]
 #[test]
 fn close_during_a_failed_payload_write_waits_for_the_root_and_releases_the_registration() {
     write_during_outage(true);
 }
 
+#[cfg(unix)]
 fn write_during_outage(close_early: bool) {
     let (_sessions, temp, host, app) = profile();
     let (input, sources) = Metainfo::extract(METAINFO).expect("two pieces");
@@ -160,7 +169,9 @@ fn write_during_outage(close_early: bool) {
         Ok(selected)
     );
     let mut bytes = vec![0; PIECE];
-    let reader = app.open_reader(task, first).expect("first");
+    let reader = app
+        .open_reader(task, first, Duration::from_secs(10))
+        .expect("first");
     assert_eq!(
         reader.read_at(0, &mut bytes, timeout),
         Ok(ReadStatus::Ready)
@@ -168,7 +179,9 @@ fn write_during_outage(close_early: bool) {
     assert_eq!(bytes, vec![b'A'; PIECE]);
     reader.cancel();
     eventually(|| app.shared.playback.idle(task));
-    let missing = app.open_reader(task, second).expect("second");
+    let missing = app
+        .open_reader(task, second, Duration::from_secs(10))
+        .expect("second");
     assert_eq!(
         missing.read_at(0, &mut bytes, Duration::from_millis(100)),
         Ok(ReadStatus::TimedOut)

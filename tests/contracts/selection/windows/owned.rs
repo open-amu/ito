@@ -53,7 +53,8 @@ fn delivery_keeps_its_reservation_and_consumes_the_ticket_only_once() {
     let driver = Pieces::new(&t, choice(&[file(7)]));
     let mut playback = driver.playback();
     let reader = playback.open(file(7)).expect("lease");
-    assert!(playback.lease_deadline(reader).expect("deadline") > Instant::now());
+    let original = playback.lease_deadline(reader).expect("deadline");
+    assert!(original > Instant::now());
     let ticket = playback.seek(reader, 1, 3, deadline()).expect("window");
     assert!(matches!(
         playback.poll_owned(ticket),
@@ -65,6 +66,13 @@ fn delivery_keeps_its_reservation_and_consumes_the_ticket_only_once() {
     };
     assert_eq!(playback.poll(ticket), Err(StoreFailure::StalePlan.into()));
     assert_eq!(t.host.scheduler.playback_bytes(), Ok(3));
+    assert_eq!(
+        playback.lease_deadline(reader).expect("before copy"),
+        original
+    );
+    while Instant::now() + Duration::from_secs(30) == original {
+        std::thread::yield_now();
+    }
     let store = t.host.store.clone();
     let copy = std::thread::spawn(move || {
         let mut output = [0; 3];
@@ -72,6 +80,7 @@ fn delivery_keeps_its_reservation_and_consumes_the_ticket_only_once() {
         output
     });
     assert_eq!(copy.join().expect("reader"), *b"bcd");
+    assert!(playback.lease_deadline(reader).expect("renewed lease") > original);
     assert_eq!(t.host.scheduler.playback_bytes(), Ok(0));
     let expired = playback
         .seek(reader, 1, 3, Instant::now())
@@ -137,6 +146,7 @@ fn cancelling_after_a_worker_reply_preserves_the_output_and_returns_its_charge()
     let driver = Pieces::new(&t, choice(&[file(7)]));
     let mut playback = driver.playback();
     let reader = playback.open(file(7)).expect("lease");
+    let original = playback.lease_deadline(reader).expect("deadline");
     let ticket = playback.seek(reader, 0, 3, deadline()).expect("window");
     assert!(matches!(
         playback.poll_owned(ticket),
@@ -150,9 +160,18 @@ fn cancelling_after_a_worker_reply_preserves_the_output_and_returns_its_charge()
     let mut output = [9; 3];
     let cancelled = std::sync::atomic::AtomicBool::new(true);
     assert_eq!(
-        bytes.copy_to_unless_cancelled(&*t.host.store, &mut output, &cancelled),
+        bytes.copy_to_unless_cancelled(
+            &*t.host.store,
+            &mut output,
+            &cancelled,
+            &std::sync::atomic::AtomicBool::new(false)
+        ),
         Ok(false)
     );
     assert_eq!(output, [9; 3]);
+    assert_eq!(
+        playback.lease_deadline(reader).expect("cancelled"),
+        original
+    );
     assert_eq!(t.host.scheduler.playback_bytes(), Ok(0));
 }

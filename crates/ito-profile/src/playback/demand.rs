@@ -1,38 +1,22 @@
 //! A slow recheck must not consume the caller's chance to open a
 //! reader. Only the session can start the second thirty-second wait.
 
+mod wait;
 use crate::{Task, TaskId, session::Hold};
 use ito_domain::{ControlVersion, Creation, Desired, SelectionStatus};
 use std::{
     collections::BTreeMap,
-    sync::{Mutex, PoisonError},
-    time::{Duration, Instant},
+    sync::{Arc, Mutex, PoisonError},
+    time::Instant,
 };
-
-#[derive(Clone, Copy)]
-enum ReaderWait {
-    Queued(Instant),
-    Checking,
-    Ready(Instant),
-}
-
-impl ReaderWait {
-    fn pending(self, now: Instant) -> bool {
-        match self {
-            Self::Checking => true,
-            Self::Queued(start) | Self::Ready(start) => {
-                now.saturating_duration_since(start) < Duration::from_secs(30)
-            }
-        }
-    }
-}
+use wait::{ReaderWait, Stage};
 
 /// Playback coalesces one request per task and intent. A new intent
 /// invalidates it. Opening the reader transfers protection to its lease.
 /// A worker exit cancels its wait, and release forgets even a queued one.
 #[derive(Default)]
 pub(crate) struct Demand {
-    requests: Mutex<BTreeMap<u64, (ControlVersion, ReaderWait)>>,
+    requests: Mutex<BTreeMap<u64, ReaderWait>>,
     #[cfg(test)]
     clock: Mutex<Option<Instant>>,
 }
@@ -52,15 +36,28 @@ impl Demand {
     }
 
     pub(crate) fn request_reader(&self, task: &Task, now: Instant) -> bool {
+        self.queue(task, now, None)
+    }
+
+    pub(super) fn queue(&self, task: &Task, now: Instant, mut hold: Option<&mut Arc<()>>) -> bool {
         let mut requests = self.requests.lock().unwrap_or_else(PoisonError::into_inner);
         let key = task.execution().task.get();
-        if requests
-            .get(&key)
-            .is_some_and(|&(intent, wait)| intent == task.control_version() && wait.pending(now))
+        let intent = task.control_version();
+        if let Some(wait) = requests.get_mut(&key)
+            && wait.intent == intent
+            && wait.stage.pending(now)
+            && wait.join(hold.as_deref_mut())
         {
             return false;
         }
-        requests.insert(key, (task.control_version(), ReaderWait::Queued(now)));
+        requests.insert(
+            key,
+            ReaderWait {
+                intent,
+                stage: Stage::Queued(now),
+                renewal: hold.map(|call| Arc::downgrade(call)),
+            },
+        );
         true
     }
 
@@ -75,17 +72,16 @@ impl Demand {
     pub(crate) fn serving(&self, task: &Task, hold: Hold, pending_control: bool) -> bool {
         let mut requests = self.requests.lock().unwrap_or_else(PoisonError::into_inner);
         let key = task.execution().task.get();
-        let Some((intent, wait)) = requests.get_mut(&key) else {
+        let Some(wait) = requests.get_mut(&key) else {
             return false;
         };
-        if intent.get() > task.control_version().get() {
+        if wait.intent.get() > task.control_version().get() {
             return false;
         }
         let now = self.now();
         // A scan that cannot proceed, or files that would otherwise
         // yield even without a completion, cannot serve this request.
-        if *intent != task.control_version()
-            || !wait.pending(now)
+        if !wait.pending(task.control_version(), now)
             || task.desired() != Desired::Run
             || task.is_released()
             || task.is_frozen()
@@ -95,18 +91,18 @@ impl Demand {
             requests.remove(&key);
             return false;
         }
-        if matches!(wait, ReaderWait::Ready(_)) {
+        if matches!(wait.stage, Stage::Ready(_)) {
             return true;
         }
-        *wait = if matches!(task.creation(), Creation::Bound(..))
+        wait.stage = if matches!(task.creation(), Creation::Bound(..))
             && matches!(task.selection(), Some(SelectionStatus::Confirmed(_)))
             && !task.rechecking()
             && !task.writers().all_paused()
             && !pending_control
         {
-            ReaderWait::Ready(now)
+            Stage::Ready(now)
         } else {
-            ReaderWait::Checking
+            Stage::Checking
         };
         true
     }
@@ -115,7 +111,11 @@ impl Demand {
     // Preserve a new request queued for the successor in that interval.
     pub(crate) fn session_ended(&self, task: TaskId) {
         let mut requests = self.requests.lock().unwrap_or_else(PoisonError::into_inner);
-        if let Some((_, ReaderWait::Checking | ReaderWait::Ready(_))) = requests.get(&task.get()) {
+        if let Some(ReaderWait {
+            stage: Stage::Checking | Stage::Ready(_),
+            ..
+        }) = requests.get(&task.get())
+        {
             requests.remove(&task.get());
         }
     }
@@ -145,14 +145,14 @@ impl Demand {
             .lock()
             .unwrap_or_else(PoisonError::into_inner)
             .get(&task.get())
-            .is_some_and(|&(intent, wait)| intent == control_version && wait.pending(now))
+            .is_some_and(|wait| wait.pending(control_version, now))
     }
 
     pub(crate) fn reader_opened(&self, task: TaskId, control_version: ControlVersion) {
         let mut requests = self.requests.lock().unwrap_or_else(PoisonError::into_inner);
         if requests
             .get(&task.get())
-            .is_some_and(|&(intent, _)| intent == control_version)
+            .is_some_and(|wait| wait.intent == control_version)
         {
             requests.remove(&task.get());
         }

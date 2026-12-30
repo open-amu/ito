@@ -95,16 +95,9 @@ fn payload(db: &Database, root: &Path, barrier: &Barrier) -> PathBuf {
 
 fn verify_read(db: &Database, app: &ProfileClient, barrier: &Barrier, expected: Completion) {
     let task = barrier.task;
-    let reader = crate::wait(|| {
-        let current = app.task_view(task).expect("reopened");
-        if !running(&current) && current.record.creation != CreationStage::Ready {
-            return None;
-        }
-        match app.open_reader(task, file(2)) {
-            Err(ProfileError::Storage(StoreFailure::Busy)) => None,
-            result => Some(result.expect("reader after fresh verification")),
-        }
-    });
+    let reader = app
+        .open_reader(task, file(2), Duration::from_secs(10))
+        .expect("reader after fresh verification");
     assert_ne!(active_execution(&db.path(), task), barrier.writer);
     let mut bytes = [0; 3];
     assert_eq!(

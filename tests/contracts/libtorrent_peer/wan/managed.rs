@@ -84,14 +84,6 @@ fn file() -> FileId {
     FileId::new(1).expect("single file")
 }
 
-fn accepted(mut submit: impl FnMut() -> Result<Receipt, ito_profile::ProfileError>) -> Receipt {
-    poll("admission budget", || match submit() {
-        Ok(receipt) => Some(receipt),
-        Err(ito_profile::ProfileError::Storage(ito_ports::store::StoreFailure::Busy)) => None,
-        Err(error) => panic!("unexpected admission failure: {error:?}"),
-    })
-}
-
 fn select(client: &ProfileClient, tracker: &Tracker) -> Receipt {
     select_from(client, &peer::metainfo(), &tracker.url())
 }
@@ -102,9 +94,11 @@ fn select_from(client: &ProfileClient, metadata: &[u8], endpoint: &str) -> Recei
         .push(SourceKind::Tracker, 0, endpoint)
         .expect("only source");
     let add = client.request().expect("create key");
-    let first = accepted(|| client.create(add, &info, &sources));
+    let first = client.create(add, &info, &sources).expect("create");
     let select = client.request().expect("select key");
-    accepted(|| client.select(select, first.task, first.control_version, &[file()]))
+    client
+        .select(select, first.task, first.control_version, &[file()])
+        .expect("select")
 }
 
 fn ready(client: &ProfileClient, accepted: Receipt) {
@@ -158,7 +152,7 @@ fn reopen(playback: Playback) {
         .expect("first grant");
     let announced = tracker.answer(&partial);
     let reader = original
-        .open_reader(accepted.task, file())
+        .open_reader(accepted.task, file(), WAIT)
         .expect("first reader");
     let mut prefix = vec![0; PARTIAL];
     assert_eq!(reader.read_at(0, &mut prefix, WAIT), Ok(ReadStatus::Ready));
@@ -181,7 +175,7 @@ fn reopen(playback: Playback) {
     let current = client(&second);
     ready(&current, accepted);
     let reader = current
-        .open_reader(accepted.task, file())
+        .open_reader(accepted.task, file(), WAIT)
         .expect("new reader");
     let mut buffer = vec![0; expected.len()];
     assert_eq!(

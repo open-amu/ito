@@ -3,10 +3,34 @@
 
 use super::*;
 use crate::{ShutdownState, fixture::profile};
+use reader::Requests;
 use std::sync::mpsc::{TrySendError, sync_channel};
 
 const WAIT: Duration = Duration::from_secs(30);
 const PROMPT: Duration = Duration::from_secs(2);
+
+fn stalled_reader(
+    app: &ProfileClient,
+    wake: &Arc<PlaybackWake>,
+) -> (PlaybackReader, Arc<Requests>) {
+    let group = Group {
+        task: TaskId::new(1).expect("task"),
+        scope: app.scope,
+        selection: SelectionKey {
+            manifest_id: ito_domain::ManifestId::new(1).expect("manifest"),
+            selection_version: ito_domain::SelectionVersion::INITIAL,
+        },
+        control_version: ControlVersion::INITIAL,
+    };
+    let lease = Requests::new(wake);
+    let reader = PlaybackReader::new(
+        &app.shared,
+        group,
+        FileId::new(1).expect("file"),
+        lease.clone(),
+    );
+    (reader, lease)
+}
 
 #[test]
 fn cancelling_a_stalled_reader_returns_before_the_worker_releases_the_lease() {
@@ -21,8 +45,7 @@ fn ending_a_playback_group_wakes_even_a_stalled_reader_before_join() {
 fn stalled(cancel: bool) {
     let (_sessions, _temp, host, app) = profile();
     let wake = Arc::new(PlaybackWake::default());
-    let (send, pending) = sync_channel(1);
-    let reader = PlaybackReader::new(&app.shared, &wake, send);
+    let (reader, pending) = stalled_reader(&app, &wake);
     let (done, wait) = sync_channel(1);
     thread::scope(|scope| {
         scope.spawn(|| {
@@ -30,7 +53,8 @@ fn stalled(cancel: bool) {
             let result = reader.read_at(0, &mut byte, WAIT);
             done.send((result, byte)).expect("interrupted");
         });
-        let request = pending.recv_timeout(WAIT).expect("worker took request");
+        wake.take(false, WAIT).expect("worker woken");
+        let request = pending.take().expect("worker took request");
         let expected = if cancel {
             reader.cancel();
             assert!(!wake.is_closed());
@@ -59,8 +83,7 @@ fn stalled(cancel: bool) {
 fn a_timed_out_reply_cannot_reach_the_call_that_replaced_it() {
     let (_sessions, _temp, host, app) = profile();
     let wake = Arc::new(PlaybackWake::default());
-    let (send, pending) = sync_channel(1);
-    let reader = PlaybackReader::new(&app.shared, &wake, send);
+    let (reader, pending) = stalled_reader(&app, &wake);
     let mut byte = [9];
     assert_eq!(
         reader.read_at(0, &mut byte, Duration::from_millis(1)),
@@ -68,13 +91,16 @@ fn a_timed_out_reply_cannot_reach_the_call_that_replaced_it() {
     );
     assert_eq!(byte, [9]);
     assert_eq!(
-        reader.read_at(0, &mut byte, WAIT),
-        Err(ProfileError::Storage(StoreFailure::Busy))
+        reader.read_at(2, &mut byte, Duration::from_millis(1)),
+        Ok(ReadStatus::TimedOut)
     );
-    let expired = pending.recv_timeout(WAIT).expect("previous request");
+    wake.take(false, WAIT).expect("coalesced wake");
+    let expired = pending.take().expect("previous request");
+    assert_eq!(expired.offset, 2);
     thread::scope(|scope| {
         let current = scope.spawn(|| reader.read_at(1, &mut byte, WAIT));
-        let next = pending.recv_timeout(WAIT).expect("new request");
+        wake.take(false, WAIT).expect("new wake");
+        let next = pending.take().expect("new request");
         assert_eq!(next.offset, 1);
         assert!(matches!(
             expired.reply.try_send(Ok(None)),
@@ -88,4 +114,37 @@ fn a_timed_out_reply_cannot_reach_the_call_that_replaced_it() {
     });
     assert_eq!(byte, [9]);
     assert_eq!(host.shutdown(WAIT), Ok(ShutdownState::Clean));
+}
+
+#[test]
+fn a_full_queue_discards_expired_opens_before_refusing_the_next_call() {
+    let wake = PlaybackWake::default();
+    let file = FileId::new(1).expect("file");
+    let now = std::time::Instant::now();
+    let expired = (0..wake::OPEN_LIMIT)
+        .map(|_| wake.open(file, now, None).expect("slot"))
+        .collect::<Vec<_>>();
+    let current = wake.open(file, now + WAIT, None).expect("new open");
+    let opens = wake.take(true, Duration::ZERO).expect("one live request");
+    assert_eq!(opens.len(), 1);
+    for open in expired {
+        assert_eq!(
+            open.result.recv().expect("expired").err(),
+            Some(ProfileError::Storage(StoreFailure::Busy))
+        );
+    }
+    wake.close();
+    assert_eq!(
+        current
+            .result
+            .recv_timeout(PROMPT)
+            .expect("interrupted")
+            .err(),
+        Some(ProfileError::ReaderClosed)
+    );
+    drop(current);
+    assert!(matches!(
+        opens[0].reply.try_send(Ok(Requests::new(&Arc::default()))),
+        Err(TrySendError::Disconnected(_))
+    ));
 }

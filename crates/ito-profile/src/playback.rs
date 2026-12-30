@@ -81,11 +81,8 @@ pub(crate) struct Readers(Mutex<BTreeMap<u64, PlaybackRegistration>>);
 
 impl Readers {
     pub(crate) fn has_sessions(&self) -> bool {
-        !self
-            .0
-            .lock()
-            .unwrap_or_else(PoisonError::into_inner)
-            .is_empty()
+        let sessions = self.0.lock().unwrap_or_else(PoisonError::into_inner);
+        !sessions.is_empty()
     }
 
     pub(crate) fn idle(&self, task: TaskId) -> bool {
@@ -160,6 +157,8 @@ impl Readers {
         shared: &Arc<Shared>,
         group: Group,
         file: FileId,
+        deadline: std::time::Instant,
+        reader: Option<&PlaybackReader>,
     ) -> Result<wake::OpenReply, ProfileError> {
         let mut sessions = self.0.lock().map_err(|_| ProfileError::Thread)?;
         if shared.closing.load(Ordering::Acquire) {
@@ -179,11 +178,11 @@ impl Readers {
                         .supersede(worker.group.control_version, group.control_version);
                     return Err(StoreFailure::Busy.into());
                 }
-                worker.wake.open(file)?
+                worker.wake.open(file, deadline, reader)?
             }
             WorkerSlot::Idle => {
                 let wake = Arc::new(PlaybackWake::default());
-                let waiter = wake.open(file)?;
+                let waiter = wake.open(file, deadline, reader)?;
                 let owner = Arc::clone(shared);
                 let driver = Arc::clone(&session.driver);
                 let signal = Arc::clone(&wake);

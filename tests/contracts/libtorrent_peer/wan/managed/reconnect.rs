@@ -81,7 +81,7 @@ fn reconnect(change: Change, candidate: Candidate) {
         Candidate::Replace => Some(tracker.start_long(&partial, 2)),
         Candidate::Available | Candidate::Gone => Some(tracker.start_long(&partial, 1800)),
     };
-    let reader = app.open_reader(task, file()).expect("prefix");
+    let reader = app.open_reader(task, file(), WAIT).expect("prefix");
     let mut bytes = vec![0; peer::payload().len()];
     assert_eq!(
         reader.read_at(0, &mut bytes[..PARTIAL], WAIT),
@@ -112,7 +112,9 @@ fn reconnect(change: Change, candidate: Candidate) {
     let current = match change {
         Change::Pause => {
             let pause = request();
-            let paused = accepted(|| app.pause(pause, task, selected.control_version));
+            let paused = app
+                .pause(pause, task, selected.control_version)
+                .expect("pause");
             poll("confirmed pause", || {
                 let view = app.task_view(task).expect("pause");
                 (view.record.desired == Desired::Paused && view.status.activity == Activity::Idle)
@@ -120,7 +122,8 @@ fn reconnect(change: Change, candidate: Candidate) {
             });
             withdrawn();
             let resume = request();
-            accepted(|| app.resume(resume, task, paused.control_version))
+            app.resume(resume, task, paused.control_version)
+                .expect("resume")
         }
         Change::Switch => {
             host.configure_network(
@@ -184,7 +187,7 @@ fn reconnect(change: Change, candidate: Candidate) {
                 )
         })
     });
-    let reader = app.open_reader(task, file()).expect("read remainder");
+    let reader = app.open_reader(task, file(), WAIT).expect("read remainder");
     assert_eq!(reader.read_at(0, &mut bytes, WAIT), Ok(ReadStatus::Ready));
     reader.cancel();
     assert_eq!(bytes, peer::payload());
