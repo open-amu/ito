@@ -7,7 +7,7 @@ pub(crate) use demand::Demand;
 mod open;
 mod reader;
 #[cfg(test)]
-mod tests;
+pub(crate) mod tests;
 mod wake;
 mod worker;
 

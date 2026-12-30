@@ -6,6 +6,15 @@ use ito_domain::{InstanceId, Session};
 use ito_runtime::Files;
 
 pub(super) fn sibling(t: &Trial) -> (Driver, Binding) {
+    let (driver, binding, _) =
+        dispatch_sibling(t, |host, task, bytes| register(host, task, bytes, 64));
+    (driver, binding)
+}
+
+pub(super) fn dispatch_sibling(
+    t: &Trial,
+    register: impl FnOnce(&Host, &Task, &[u8]) -> Driver,
+) -> (Driver, Binding, FileManifest) {
     let session = Session {
         instance: InstanceId::new(9).expect("distinct instance"),
         ..t.host.session
@@ -25,9 +34,9 @@ pub(super) fn sibling(t: &Trial) -> (Driver, Binding) {
         .task;
     let ready = t.host.snapshot(t.client.scope, task);
     assert_eq!(ready.execution().session, session);
-    let driver = register(&t.host, &ready, info.metainfo_bytes().bytes(), 64);
-    let (binding, _) = dispatch(&t.host, &driver, &t.root, t.client, task);
-    (driver, binding)
+    let driver = register(&t.host, &ready, info.metainfo_bytes().bytes());
+    let (binding, manifest) = dispatch(&t.host, &driver, &t.root, t.client, task);
+    (driver, binding, manifest)
 }
 
 #[test]

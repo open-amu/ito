@@ -33,6 +33,31 @@ pub fn plan_configure(
     )?)
 }
 
+/// Count registrations that support the requested network route. Only
+/// nonempty grants cost a share. Never divide a rate among more sessions
+/// than can fit one connection and one byte per second each. The durable
+/// activation check arbitrates excess requests even at that minimum.
+pub fn budget_shares(
+    settings: NetworkSettings,
+    participants: impl IntoIterator<Item = ito_domain::NetworkCapabilities>,
+) -> core::num::NonZeroU8 {
+    use core::num::NonZeroU8;
+
+    let Some(limits) = settings.limits() else {
+        return NonZeroU8::MIN;
+    };
+    let max = limits
+        .connections()
+        .min(limits.download())
+        .min(limits.upload());
+    let count = participants
+        .into_iter()
+        .filter(|caps| caps.supports_route(settings.capabilities()))
+        .take(usize::from(u8::try_from(max).unwrap_or(u8::MAX)))
+        .count();
+    NonZeroU8::new(u8::try_from(count).unwrap_or(u8::MAX)).unwrap_or(NonZeroU8::MIN)
+}
+
 /// Divide the aggregate policy across sessions without changing task facts.
 pub fn plan_configure_shared(
     history: History,

@@ -37,6 +37,22 @@ class Lifecycle(unittest.TestCase):
                 workload.block(wrong, seen)
         self.assertEqual(len(seen), 1)
 
+    def test_budget_comparison_requires_balanced_matching_verified_transfers(self):
+        import download
+        import workload
+        modes = ("limited", "managed", "managed", "limited") * 2
+        samples = [dict(mode=mode, valid=True, bytes=32 << 20, elapsed_ns=seconds * 10**9)
+                   for mode, seconds in zip(modes, [32, 2, 4, 16, 32, 2, 4, 16])]
+        self.assertEqual(download.rates(samples), {"limited": 1.5 * 2**20, "managed": 12 * 2**20})
+        for wrong in (dict(mode="managed"), dict(valid=False), dict(bytes=128 << 20),
+                      dict(elapsed_ns=0), dict(elapsed_ns=10**9)):
+            with self.assertRaises(ProtocolError):
+                download.rates([dict(samples[0], **wrong), *samples[1:]])
+        with self.assertRaises(ProtocolError):
+            download.rates(samples[:-1])
+        with self.assertRaises(ProtocolError):
+            workload.block(struct.pack("!BIII", 6, 32, 0, 16384), set(), 32)
+
     def test_download_pairs_are_balanced_and_cpu_ratios_use_verified_bytes(self):
         import download
         pairs = [("manual", "managed"), ("managed", "manual")] * 2

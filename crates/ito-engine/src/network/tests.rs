@@ -157,3 +157,36 @@ fn either_pause_intent_or_a_paused_writer_blocks_the_assessment() {
         Some(NetworkDenial::Output)
     );
 }
+
+#[test]
+fn budget_shares_count_only_routes_with_peers_and_stop_at_the_smallest_limit() {
+    use NetworkCapability::*;
+    let supported = NetworkCapabilities::from([OutboundTcp, HttpTracker]);
+    let bare = NetworkCapabilities::from([OutboundTcp]);
+    let site = NetworkCapabilities::from([OutboundTcp, HttpsTracker]);
+    let listener = NetworkCapabilities::from([Listen]);
+    let count = |caps, limits, inputs: &[NetworkCapabilities]| {
+        let [peers, down, up] = limits;
+        let settings =
+            NetworkSettings::new(caps, NetworkLimits::new(peers, down, up).expect("limits"))
+                .expect("host");
+        budget_shares(settings, inputs.iter().copied()).get()
+    };
+    assert_eq!(
+        budget_shares(NetworkSettings::CLOSED, [supported; 8]).get(),
+        1
+    );
+    assert_eq!(count(supported, [8; 3], &[]), 1);
+    assert_eq!(count(bare, [8; 3], &[bare, site, listener]), 2);
+    assert!(!bare.supports_route(supported));
+    assert!(bare.supports_route(bare));
+    assert_eq!(
+        count(supported, [8; 3], &[supported, bare, site, supported]),
+        2
+    );
+    assert_eq!(count(listener, [8; 3], &[listener; 8]), 8);
+    for limits in [[2, 8, 8], [8, 2, 8], [8, 8, 2]] {
+        assert_eq!(count(supported, limits, &[supported; 8]), 2);
+    }
+    assert_eq!(count(supported, [999; 3], &[supported; 256]), u8::MAX);
+}

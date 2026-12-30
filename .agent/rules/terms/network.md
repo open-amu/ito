@@ -8,7 +8,9 @@ See [naming.md](../naming.md) for the rules. "Not" lists what must not be confus
 |---|---|---|---|
 | 网络策略、网络策略版本 | `NetworkPolicy`, `NetworkVersion` | Profile-wide policy within one store epoch, closed at first. The version also covers changed conditions | Leaves task intent and revisions alone |
 | 网络设置、网络预算、网络条件 | `NetworkSettings`, `NetworkLimits`, `NetworkConditions` | Allowed capabilities, finite limits, and conditions that can only narrow them | Zero never means unlimited |
-| 网络预算份数 | `budget_shares`, `configure_shared` | Equal shares of a profile's connection and transfer limits before applying the session ceiling | Neither a count of active writers nor a reservation |
+| 网络预算份数 | `budget_shares`, `configure_shared` | Versioned divisor of the connection and transfer limits before applying each session ceiling | Physical authority still requires confirmation |
+| 会话网络份额 | `NetworkShares`, `budget_shares` | One candidate per eligible binding, combined before changing the managed divisor | A pending withdrawal remains charged |
+| 对端预算 | `uses_peer_budget`, `supports_route` | A listener or a transport with a peer source can consume the profile budget | The activation transaction checks the aggregate |
 | 网络能力、网络能力集 | `NetworkCapability`, `NetworkCapabilities` | A behaviour and its canonical set with fixed durable bits | Compiled in is not authorized |
 | 来源属性、网络约束、有效网络能力、拒绝原因 | `SourcePrivacy`, `NetworkContext`, `EffectiveNetwork`, `NetworkDenial` | Intersection for one task and environment, with reasons per capability | Actual effect needs a session readback |
 | 网络策略提交、网络策略入口 | `NetworkPlan`, `NetworkStore`, `Network` | One change checked against the full policy and store history | Does not borrow task write authority |

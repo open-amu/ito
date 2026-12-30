@@ -3,6 +3,8 @@
 
 #[path = "network/inspection.rs"]
 mod inspection;
+#[path = "network/shares.rs"]
+mod shares;
 
 use ito_contracts::{Database, crash};
 use ito_domain::{NetworkCapability::OutboundTcp, NetworkConditions, NetworkLimits};
@@ -15,25 +17,33 @@ use std::{
 };
 
 fn kill_owner(db: &Database, role: &str) -> String {
-    let mut child = Command::new(env!("CARGO_BIN_EXE_restart_fixture"))
-        .arg(role)
-        .arg(db.path())
+    let mut fixture = Command::new(env!("CARGO_BIN_EXE_restart_fixture"));
+    kill_at(fixture.arg(role).arg(db.path()), "")
+}
+
+fn kill_at(command: &mut Command, prefix: &'static str) -> String {
+    let mut child = command
         .stdin(Stdio::piped())
         .stdout(Stdio::piped())
         .spawn()
         .expect("start independent owner");
     let pipe = child.stdout.take().expect("barrier");
-    let (send, recv) = mpsc::channel();
+    let (send, recv) = mpsc::sync_channel(1);
     let reader = thread::spawn(move || {
-        let mut lines = BufReader::new(pipe).lines();
-        let _ = send.send(lines.next());
-        #[cfg(windows)]
-        for line in lines {
-            assert_ne!(line.expect("read remaining output"), crash::NORMAL_EXIT);
+        let mut barrier = Some(send);
+        for line in BufReader::new(pipe).lines() {
+            let line = line.expect("read through EOF");
+            #[cfg(windows)]
+            assert_ne!(line, crash::NORMAL_EXIT);
+            if let Some(message) = line.strip_prefix(prefix)
+                && let Some(send) = barrier.take()
+            {
+                send.send(message.to_owned()).expect("barrier");
+            }
         }
     });
     let observed = recv.recv_timeout(Duration::from_secs(30));
-    let Ok(Some(Ok(message))) = observed else {
+    let Ok(message) = observed else {
         crash::reap(&mut child);
         panic!("owner missed the network barrier: {observed:?}");
     };

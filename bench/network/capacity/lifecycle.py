@@ -71,9 +71,9 @@ def main():
     if sys.argv[1:] == ["idle"] and sys.platform == "darwin":
         for count in (1, 8):
             observe(bench, count)
-    elif sys.argv[1:] == ["download"] and sys.platform == "linux":
+    elif sys.argv[1:] in (["download"], ["shares"]) and sys.platform == "linux":
         from download import compare
-        compare(bench)
+        compare(bench, shares=sys.argv[1] == "shares")
     elif sys.argv[1:] == ["playback"] and sys.platform == "linux":
         from playback import compare
         compare(bench)

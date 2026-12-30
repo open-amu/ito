@@ -38,7 +38,7 @@ fn published_picker(app: &ProfileClient, task: TaskId) -> Option<crate::TaskStat
         .filter(|status| status.traffic.is_some())
 }
 
-fn driver(app: &ProfileClient, task: TaskId) -> Arc<Driver> {
+pub(crate) fn driver(app: &ProfileClient, task: TaskId) -> Arc<Driver> {
     let readers = app.shared.playback.0.lock().expect("registrations");
     readers
         .get(&task.get())

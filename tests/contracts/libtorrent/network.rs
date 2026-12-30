@@ -23,7 +23,7 @@ use ito_domain::{
     NetworkContext, NetworkDenial, NetworkLimits, NetworkSettings, SourcePrivacy,
 };
 use ito_ports::network::{
-    NetworkAction, NetworkDriver, NetworkHold, NetworkInspection, NetworkPhase,
+    NetworkAction, NetworkDriver, NetworkHold, NetworkInspection, NetworkPhase, NetworkReadback,
     NetworkSessionStore, NetworkStage,
 };
 use ito_runtime::{
@@ -72,7 +72,7 @@ fn committed(host: &Host, binding: Binding) -> NetworkAction {
     record.action
 }
 
-fn observed(driver: &Driver, action: &NetworkAction, expected: NetworkSettings) {
+fn observed(driver: &Driver, action: &NetworkAction, expected: NetworkSettings) -> NetworkReadback {
     assert_eq!(action.settings(), expected);
     let reply = wait(|| match driver.inspect_network(action) {
         NetworkInspection::Pending => None,
@@ -84,6 +84,7 @@ fn observed(driver: &Driver, action: &NetworkAction, expected: NetworkSettings) 
     assert_eq!(reply.actual, expected);
     assert_eq!(reply.connections, Default::default());
     assert!(!reply.listening && !reply.port_mapping && !reply.dht_running);
+    reply
 }
 
 fn verify(

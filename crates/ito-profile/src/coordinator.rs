@@ -119,7 +119,17 @@ impl Coordinator {
                     Err(error) => return Err(error.into()),
                 }
             }
-            store.wait(registered, Duration::from_secs(1))?;
+            let wait = match shared.redistribute(Instant::now()) {
+                Ok(remaining) => remaining,
+                Err(ProfileError::Storage(
+                    StoreFailure::Busy | StoreFailure::Full | StoreFailure::OutputFull,
+                )) => Duration::from_secs(1),
+                Err(ProfileError::Closed) if shared.closing.load(Ordering::Acquire) => {
+                    return Ok(());
+                }
+                Err(error) => return Err(error),
+            };
+            store.wait(registered, wait)?;
         }
     }
 

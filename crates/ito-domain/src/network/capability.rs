@@ -121,6 +121,35 @@ impl NetworkCapabilities {
         self.0 & feature.mask() != 0
     }
 
+    /// Whether this set can hold a listener or dial discovered peers. The
+    /// managed divisor and activation transaction count the same routes.
+    pub fn uses_peer_budget(self) -> bool {
+        use NetworkCapability::*;
+        self.contains(Listen)
+            || (self.contains(OutboundTcp)
+                && [
+                    LocalDiscovery,
+                    HttpTracker,
+                    HttpsTracker,
+                    Dht,
+                    Pex,
+                    UdpTracker,
+                ]
+                .into_iter()
+                .any(|source| self.contains(source)))
+    }
+
+    /// A managed request for peer discovery cannot fall back to a bare
+    /// transport. A host asking only for outbound transport still gets
+    /// its finite TCP settings without acquiring any peers.
+    pub fn supports_route(self, requested: Self) -> bool {
+        let available = self.intersect(requested);
+        if requested.uses_peer_budget() {
+            return available.uses_peer_budget();
+        }
+        available.contains(NetworkCapability::OutboundTcp)
+    }
+
     /// Retain only capabilities independently supported by both sources.
     #[must_use]
     pub fn intersect(self, other: Self) -> Self {

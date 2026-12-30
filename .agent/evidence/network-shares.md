@@ -1,0 +1,75 @@
+# Managed network shares
+
+2026-12-30 UTC. Compare one running writer before changing the fixed divisor
+and after [versioning its replacement](../decisions/network-budget-shares.md).
+All checks here use controlled sources. No internet traffic or real device.
+
+## One download
+
+Linux arm64 virtual machine, Btrfs, uv Python 3.11.16, Rust 1.99.1,
+libtorrent 2.0.16. Clean release builds in the same isolated environment,
+only loopback, no other builds during measurement. Run
+`./tools/check.sh network capacity --profile shares` on each revision.
+
+[One paced peer](../../bench/network/capacity/workload.py) supplied 16 MiB/s.
+One managed task, 16 connections, 8 MiB/s upload, 32 MiB v1 file, 1 MiB pieces.
+Alternate 8 and 512 MiB/s download limits in ABBA order twice on each build.
+Measure first request to observed completion including the seal. Reject a repeated
+block and check all file bytes again after close. All 16 paired trials passed.
+Including eight further trials on an intermediate build, logical payload was
+768 MiB within a 1 GiB allowance excluding builds and metadata.
+
+| Revision | Divisor | Median at 8 MiB/s, B/s | Median at 512 MiB/s, B/s |
+|---|---|---:|---:|
+| `bf47fa9a` | 8 | 1,027,605 | 13,218,772 |
+| `127429de` | 1 | 7,403,693 | 13,225,983 |
+
+Before implementation the gate required a median below 4 MiB/s at the
+low limit and above 8 MiB/s at the high limit. Both held. With one share
+the four low-limit results ranged from 7.039 to 7.062 MiB/s. The short files
+include rate startup and observation delay. These measurements do not bound
+instantaneous payload rates, public throughput or concurrent full-load cost.
+
+## Grants and recovery
+
+At `127429de`, macOS arm64 native debug, offline.
+
+- [Managed membership](../../crates/ito-profile/src/session/network/tests/membership.rs)
+  read the live allocations for 1, 2, 3, 2, 1, 2, 3, 2 writers. Pause, revoke,
+  restore, resume and remove preserved the total of 12 connections and
+  98,304 / 24,576 B/s. A timed-out shutdown retained the second writer's
+  share. After clean reopen both replacement bindings needed confirmation.
+  A completed idle picker and a TCP-only registration excluded from the
+  requested tracker route stayed closed. Under an explicit transport-only
+  policy one connection could fund only the first of two registrations.
+  Raising the total to two installed one connection and 4,096 B/s on each.
+  Switching to tracker discovery withdrew bare TCP before activation.
+- [A retained continuous goal](../../crates/ito-profile/src/session/network/tests/sharing.rs)
+  opened the replacement's upload gate after verifying a byte offline.
+  Tracker-capable registrations had no endpoints, no peers and no uploads.
+- [Two native sessions](../../tests/contracts/libtorrent/network/trackers/shares.rs)
+  under 8 connections and 65,536 / 8,192 B/s. At contraction commit the
+  reservation halved before physical limits fell. Even after the send,
+  withholding its answer kept the new writer closed. One inspection, no
+  resend. Reverse withdrawal followed the same barrier. One writer clamped
+  at 16 connections and 1,431,655,764 B/s per direction. Two repeated
+  attempts at a second indivisible grant made no sends. Changing between
+  two tracker protocols returned the sole connection before reallocation.
+- [Four process kills](../../tests/faults/network/shares.rs) across two
+  histories. Kill an issuer after commit during contraction or activation,
+  then again during withdrawal. The missing original writer held the barrier
+  even with no reservation row. Old, missing and repeated answers could
+  not widen a grant. These use simulated readback and actual storage.
+- [Controlled timing](../../crates/ito-profile/src/profile/network/tests.rs)
+  separated 999 ms from 1 s and checked one new version per changed count.
+  An intervening close and reopen with equal host settings failed reconciliation.
+  Replay with the exact committed version succeeded without a new version.
+
+## Reconnection
+
+At `127429de` in the same isolated Linux environment,
+`./tools/check.sh network wan --release --unshaped` passed 25 of 25 tests.
+Across [ten connections](../../tests/contracts/libtorrent_peer/wan/managed.rs)
+each requested and received all twelve remaining blocks once, never the four
+already verified. The third reopen included four cancels. No repeat requests
+or replacement replies in this run. No injected latency or loss shaping.

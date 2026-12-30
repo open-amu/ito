@@ -1,7 +1,9 @@
-//! Keep admission and observation separate from session ownership. No
-//! backend call or database transaction holds a profile mutex.
+//! Keep admission and observation separate from session ownership. The
+//! configuration lock serializes policy commits, never driver calls.
 
 mod admission;
+mod shares;
+pub(crate) use shares::NetworkShares;
 mod waiting;
 pub(crate) use admission::RegistrationPath;
 pub(crate) use waiting::retry;
@@ -56,6 +58,7 @@ pub(crate) struct Shared {
     pub(crate) closing: Arc<AtomicBool>,
     pub(crate) abandoned: AtomicBool,
     pub(crate) tracker: ito_tracker::Client,
+    pub(crate) configuration: Mutex<NetworkShares>,
     pub(crate) network: Mutex<Option<NetworkSnapshot>>,
     pub(crate) root: Mutex<Option<Arc<Root>>>,
     pub(crate) failure: Mutex<Option<ProfileError>>,
@@ -103,6 +106,7 @@ impl Shared {
             announcers,
             root: Mutex::new(Some(Arc::new(root))),
             keys: options.keys,
+            configuration: Mutex::default(),
             network: Mutex::new(None),
             parking: Parking::default(),
             demand: Demand::default(),

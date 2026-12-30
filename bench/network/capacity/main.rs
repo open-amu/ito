@@ -61,7 +61,7 @@ fn main() {
     let swarm = match input().as_str() {
         "idle" => return profile::idle(),
         #[cfg(target_os = "linux")]
-        mode @ ("manual" | "managed" | "control" | "linear" | "seek") => {
+        mode @ ("manual" | "managed" | "limited" | "control" | "linear" | "seek") => {
             return profile::download::run(mode);
         }
         "direct" => false,

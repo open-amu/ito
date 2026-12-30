@@ -103,8 +103,15 @@ impl NetworkStatus {
         {
             return NetworkSettings::CLOSED;
         }
-        self.published_settings()
-            .intersect(action.effective().settings())
+        let previous = self.published_settings();
+        let next = action.effective().settings();
+        let overlap = previous.intersect(next);
+        // A bare transport before a peer route could retain installed
+        // limits outside the aggregate reservation during activation.
+        if next.capabilities().uses_peer_budget() && !overlap.capabilities().uses_peer_budget() {
+            return NetworkSettings::CLOSED;
+        }
+        overlap
     }
 }
 
