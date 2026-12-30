@@ -98,6 +98,24 @@ fn a_busy_root_returns_both_locks_before_retrying() {
     });
 }
 
+#[cfg(windows)]
+mod windows;
+#[cfg(windows)]
+use windows::lose_descriptor;
+
+#[cfg(unix)]
+fn lose_descriptor(options: &ProfileOptions, life: &Path) -> (Vec<u8>, Vec<u8>) {
+    use std::fs;
+    let (db, owner) =
+        ProcessLock::open(&options.database, options.expected, SystemClock).expect("live owner");
+    let active = fs::read(life).expect("active");
+    db.close().expect("close");
+    owner.cancel_startup().expect("release");
+    let released = fs::read(life).expect("released");
+    fs::write(life, &active).expect("lost lock");
+    (active, released)
+}
+
 #[test]
 fn a_live_owner_without_its_descriptor_is_retried_without_replacing_its_record() {
     use std::fs;
@@ -106,15 +124,12 @@ fn a_live_owner_without_its_descriptor_is_retried_without_replacing_its_record()
     }
     let (_temp, options) = closed();
     let life = options.database.with_extension("db.ito-life");
-    let (db, owner) =
-        ProcessLock::open(&options.database, options.expected, SystemClock).expect("live owner");
-    let active = fs::read(&life).expect("active");
-    db.close().expect("close");
-    owner.cancel_startup().expect("release");
-    let released = fs::read(&life).expect("released");
+    let (active, released) = lose_descriptor(&options, &life);
     assert_ne!(active, released);
-    // Same boot, PID, start time and inode, but no held descriptor.
-    fs::write(&life, &active).expect("lost lock");
+    fs::File::open(&life)
+        .expect("record")
+        .try_lock()
+        .expect("no descriptor");
     retry_once(options, || {
         assert_eq!(fs::read(&life).expect("unchanged"), active);
         fs::write(&life, released).expect("return ownership");

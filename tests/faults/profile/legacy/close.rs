@@ -91,7 +91,7 @@ fn close_with_ninth(test: &str, unanswered: bool) {
     let last = owner::kill(&db.path(), root.path(), test, 0);
     let before = db.totals();
     assert_eq!(before.claims, 9);
-    // Hold every Unix group lock across close admission. The coordinator
+    // Hold every group lock across close admission. The coordinator
     // cannot recycle any of the first eight slots until we allow it.
     let guards: Vec<_> = fs::read_dir(root.path())
         .expect("groups")
@@ -104,7 +104,11 @@ fn close_with_ninth(test: &str, unanswered: bool) {
         })
         .map(|entry| {
             let guard = File::open(entry.path()).expect("group");
-            guard.try_lock_shared().expect("hold drain");
+            crash::retry_busy(
+                || guard.try_lock_shared(),
+                |error| matches!(error, fs::TryLockError::WouldBlock),
+            )
+            .expect("hold drain");
             guard
         })
         .collect();

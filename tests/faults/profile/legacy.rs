@@ -1,7 +1,6 @@
 //! A writer that lost its torrent before upgrade cannot be restarted.
 //! Its registered successor can still retire the dead writer without a send.
 
-#[cfg(unix)]
 #[path = "legacy/close.rs"]
 mod close;
 #[path = "legacy/recheck.rs"]
