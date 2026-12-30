@@ -6,10 +6,12 @@
 #include "download_only.hpp"
 #include "envelope.hpp"
 #include <libtorrent/add_torrent_params.hpp>
+#include <libtorrent/aux_/merkle_tree.hpp>
 #include <libtorrent/bdecode.hpp>
 #include <libtorrent/magnet_uri.hpp>
 #include <libtorrent/torrent_info.hpp>
 #include <memory>
+#include <set>
 #include <vector>
 
 namespace ito::native::torrent {
@@ -101,10 +103,19 @@ inline bool has_required_piece_layers(lt::torrent_info const& metadata)
 {
     if (!metadata.info_hashes().has_v2()) return true;
     auto const& files = metadata.files();
+    std::set<lt::sha256_hash> checked;
     for (auto slot : files.file_range()) {
-        // Offline v2 validation cannot fetch missing piece layers from peers.
-        if (!files.pad_file_at(slot) && files.file_size(slot) > metadata.piece_length()
-            && metadata.piece_layer(slot).empty()) return false;
+        if (files.pad_file_at(slot) || !files.file_size(slot)) continue;
+        if (!files.root_ptr(slot)) return false;
+        if (files.file_size(slot) <= metadata.piece_length()) continue;
+        // The parser checked shape. Apply the same file-root check as
+        // initialize_merkle_trees even if there will never be a session.
+        auto const layer = metadata.piece_layer(slot);
+        if (layer.empty()) return false;
+        if (!checked.insert(files.root(slot)).second) continue;
+        lt::aux::merkle_tree tree(files.file_num_blocks(slot), files.blocks_per_piece(),
+                                  files.root_ptr(slot));
+        if (!tree.load_piece_layer(layer)) return false;
     }
     return true;
 }

@@ -5,7 +5,9 @@
 mod layout;
 mod magnet;
 mod metainfo;
+mod pieces;
 
 pub(crate) use layout::{content_id, layout};
 pub use magnet::{MAX_MAGNET_BYTES, MAX_MAGNET_FIELDS, Magnet};
 pub use metainfo::Metainfo;
+pub use pieces::PieceHashes;

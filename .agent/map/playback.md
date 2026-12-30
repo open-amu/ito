@@ -1,4 +1,4 @@
-# Playback of a confirmed selection
+# Playback across writer handoffs
 
 ## Entry
 
@@ -18,10 +18,31 @@ reply channel so a late response cannot reach the next call. The [worker](../../
 ticket before replacing it. One reader has one replaceable request slot and one charged result.
 
 `poll` checks the grant, asks for missing pieces, collects replies, then checks the grant
-again before it lends bytes. The driver keeps the layout verified by its last full
+again before it lends bytes. For a live writer the driver keeps the layout verified by its last full
 readback. A light collection is used while that readback is still valid, otherwise the owner
 runs the full readback in the same job. Piece data comes from libtorrent's read alert,
 which re-enters the managed disk and rehashes the whole piece before delivery.
+
+## A sealed selection without a writer
+
+[The grant](../../adapters/ito-sqlite/src/playback/direct.rs) requires a complete inherited default in
+an unsent execution, not just version one. The [same opener](../../crates/ito-runtime/src/files/reader.rs)
+takes a [writer or direct input](../../crates/ito-runtime/src/playback/input.rs), the latter with the [direct verifier](../../drivers/ito-libtorrent/src/sources/pieces.rs).
+[Direct playback](../../crates/ito-runtime/src/playback/direct.rs) acquires the shared
+[file group](../../adapters/ito-fs/src/read_group.rs) then rechecks the grant. The worker reads
+one piece per turn through the [writer's layout](../../crates/ito-ports/src/files/routing.rs).
+No native requests are outstanding. The last close releases pins, one cached piece and proof material.
+Each [physical read](../../adapters/ito-fs/src/read_group.rs) audits its own path. Audit the whole
+group at the start of a window, before reporting damage and before every loan, including repeated
+polls. The [queue](../../crates/ito-profile/src/playback/wake/queue.rs) keeps the original deadline
+when a writer hands the remaining calls to direct playback.
+
+[Invalidation](../../adapters/ito-sqlite/src/commit/invalidation.rs) withdraws completion on
+contradicted bytes, including a short physical slice of an audited file. The
+[worker](../../crates/ito-profile/src/playback/worker/direct.rs) signals all pending readers.
+A running task can repair after releasing the locks. A paused one reports the damaged piece.
+An unavailable root preserves the result. Keep a missing file visible until a successful audit.
+The [coordinator](../../crates/ito-profile/src/playback/direct.rs) joins direct workers at shutdown.
 
 ## Cancel a managed reader
 
@@ -35,15 +56,15 @@ The [delivery check](../../crates/ito-runtime/src/playback/owned.rs) lets the da
 finish and checks cancellation before copying. A copy in progress completes normally.
 `Cancelled` ends one reader at the application's request. `ReaderClosed` indicates
 a lost intent or an unusable reader. A successful copy renews the [lease](../../crates/ito-runtime/src/playback/lease.rs).
-After idle expiry, validate the original caller, intent and file against the current writer within the read deadline. [Shutdown](shutdown.md) ends profile admission
+After idle expiry, validate the original caller, intent and file against the current source within the read deadline. [Shutdown](shutdown.md) ends profile admission
 and returns `Closed` to waiting readers.
 
 ## Must not break
 
-- Data is delivered from `read_piece_alert` only. Required by [behaviour](../rules/behaviour.md#playback). See [no-direct-reads](../decisions/no-direct-reads.md).
+- Live writers require `read_piece_alert`. For writerless delivery follow [behaviour](../rules/behaviour.md#playback). See [no-direct-reads](../decisions/no-direct-reads.md).
 - A missing piece gets an unflagged deadline. Reset it and restore ordinary priority on
   cancellation or possession. A held piece uses exactly one explicit read alert.
-- Every delivery rechecks caller, grant, binding, control version, confirmed selection and file.
+- Every delivery rechecks caller, grant, source, control version, selection and file.
 - Reused authorization needs the same even writer generation, the same `data_version` in the same read snapshot, and the same scope and coordinates.
 - A cancelled read keeps its native slot until a matching reply, or a full readback proves that the disk drained.
 - A replaced window generation never wakes its old reader. A pause, reselection or revocation ends old readers.
@@ -66,7 +87,8 @@ and returns `Closed` to waiting readers.
 - The [registration](../../crates/ito-profile/src/playback.rs) reports an ordinary worker error
   once on the next open. A normal join lets removal or shutdown drain the original driver even
   when a playback cancellation failed. A panic blocks replacement and clean retirement.
-- A queued or live reader prevents a completed session from yielding its slot.
+- A waiting open protects its confirmation deadline. An active reader of a completed task
+  can reacquire directly after retirement, under the same intent and original file.
   [Reader demand](../../crates/ito-profile/src/playback/demand.rs) can reschedule a task after it
   yields or after a [restart](../../crates/ito-profile/src/playback/tests/completion.rs).
   Check the [parked report](../../crates/ito-profile/src/coordinator/parking.rs) before registering demand.
@@ -76,12 +98,18 @@ and returns `Closed` to waiting readers.
   [fresh opening deadline](../../crates/ito-profile/src/playback/tests/completion/request.rs).
   Reacquisition alone must not hold a slot after the last waiting read ends.
   [Unusable writers](../../crates/ito-profile/src/coordinator/parking/tests/reader.rs) must still yield.
-  The recorded completion never authorizes delivery or bypasses selection readback and recheck.
+  Recorded completion alone never authorizes delivery. Every new writer must recheck.
 
 Limits: 8 MiB and 1,024 pieces per window, 4 MiB per piece, 64 MiB of delivery buffers per
-profile, 8 native requests and 8 MiB per session, 30 idle seconds per reader lease.
+profile including proof tables and direct caches, 8 direct workers per profile, 8 native requests and 8 MiB per session, 30 idle seconds per reader lease.
 
 ## Tests
+
+[Direct playback checks and release counts](../evidence/direct-playback.md) cover sealed groups and retirement.
+
+- [Sealed tasks](../../crates/ito-profile/src/playback/tests/completion/direct.rs), [resource limits](../../crates/ito-profile/src/playback/tests/completion/direct/limits.rs),
+  [formats and repair](../../tests/contracts/libtorrent/playback/direct.rs), [proofs](../../tests/contracts/libtorrent/sources/verification.rs)
+  and [process loss](../../tests/faults/profile/steps/direct.rs).
 
 - [Saturated queue](../../native/ito-lt-sys/tests/native/torrent/seek.hpp), [deadlines and cancellation](../../native/ito-lt-sys/tests/native/torrent/playback.hpp), [playback during resumption](../../tests/contracts/libtorrent_peer/wan/managed.rs)
 - [Queued replies](../../tests/contracts/selection/windows/owned.rs) and [managed readers](../../tests/contracts/libtorrent/profile/reader.rs)

@@ -6,7 +6,7 @@ use ito_ports::{
     files::{FileIdentity, Target},
     store::ProfileId,
 };
-use ito_runtime::{Files, SystemClock};
+use ito_runtime::Files;
 use std::{
     sync::{
         Arc,
@@ -145,7 +145,6 @@ fn race(timing: Race) {
             &interrupted,
             host.session,
             &host.scheduler,
-            &SystemClock,
         );
         let accepted = trackers(PRIMARY, FALLBACK, 1);
         let delayed = trackers(PRIMARY, FALLBACK, u16::from(same));

@@ -18,6 +18,8 @@ use std::{
 mod authority;
 #[path = "windows/budget.rs"]
 mod budget;
+#[path = "windows/leases.rs"]
+mod leases;
 #[path = "windows/loss.rs"]
 mod loss;
 #[path = "windows/owned.rs"]

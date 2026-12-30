@@ -12,7 +12,6 @@ pub(crate) use selection::{LAYOUT_SLOT_BYTES, selection_bytes};
 use ito_domain::{DomainError, Session, TaskId};
 use ito_engine::PlanError;
 use ito_ports::{
-    clock::Clock,
     files::{
         Artifact, DrainLease, FileIdentity, FileRoot, FileStore, MAX_KEY_BYTES, MAX_PATH_BYTES,
         MAX_TARGETS, Manifest,
@@ -21,7 +20,6 @@ use ito_ports::{
 };
 
 use crate::{WorkerError, delivery::snapshot, routing::Sessions, scheduler::Scheduler};
-pub use reader::ReadLease;
 
 // While driving an accepted task, a failed audit of the registered
 // directory leaves custody unresolved. A verified different identity
@@ -58,7 +56,6 @@ pub struct Files<'a, S, F> {
     root: &'a F,
     sessions: Sessions,
     scheduler: &'a Scheduler,
-    clock: &'a (dyn Clock + Sync),
 }
 
 impl<'a, S: FileStore, F: FileRoot> Files<'a, S, F> {
@@ -70,7 +67,6 @@ impl<'a, S: FileStore, F: FileRoot> Files<'a, S, F> {
         root: &'a F,
         session: Session,
         scheduler: &'a Scheduler,
-        clock: &'a (dyn Clock + Sync),
     ) -> Self {
         Self {
             store,
@@ -78,55 +74,19 @@ impl<'a, S: FileStore, F: FileRoot> Files<'a, S, F> {
             root,
             sessions: Sessions::Fixed(session),
             scheduler,
-            clock,
         }
     }
 
     /// Reserve one backend instance per new managed task, including
     /// tasks created through [`Sources`]. Replays keep their original routing.
-    pub fn per_task(
-        store: &'a S,
-        history: History,
-        root: &'a F,
-        scheduler: &'a Scheduler,
-        clock: &'a (dyn Clock + Sync),
-    ) -> Self {
+    pub fn per_task(store: &'a S, history: History, root: &'a F, scheduler: &'a Scheduler) -> Self {
         Self {
             store,
             history,
             root,
             sessions: Sessions::PerTask,
             scheduler,
-            clock,
         }
-    }
-
-    /// Group local readers for a single task, confirmed selection and caller.
-    /// Opening a reader acquires the physical lock and original driver grant.
-    pub fn playback<R>(
-        &self,
-        scope: ito_ports::acceptance::Scope,
-        task: TaskId,
-        selection: ito_domain::SelectionKey,
-        drivers: &'a R,
-    ) -> Result<crate::Playback<'a, S, F, R>, WorkerError>
-    where
-        S: ito_ports::playback::PlaybackStore,
-        F: ito_ports::files::PayloadRoot,
-        R: ito_ports::session::DriverResolver<Driver: ito_ports::playback::PlaybackDriver> + ?Sized,
-    {
-        if scope.history() != self.history || self.root.profile() != self.history.profile {
-            return Err(StoreFailure::Unauthorized.into());
-        }
-        Ok(crate::Playback::new(
-            self.store,
-            self.root,
-            self.scheduler,
-            drivers,
-            scope,
-            task,
-            selection,
-        ))
     }
 
     /// Release one removed execution without deleting its files. One profile

@@ -29,6 +29,7 @@ mod manifest;
 mod object;
 mod os;
 mod pin;
+mod read_group;
 mod reader;
 mod root;
 mod stamp;
@@ -38,6 +39,7 @@ type Result<T> = std::result::Result<T, ito_ports::store::StoreFailure>;
 
 pub use {
     guard::{Drain, PayloadGuard},
+    read_group::ReadGroup,
     reader::Reader,
     root::{Root, create_private_directory},
     write_handle::{PayloadHandle, WriteHandle},

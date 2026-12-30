@@ -33,8 +33,9 @@ pub enum StoreFailure {
     UnmatchedReply,
     /// A post-restore inventory is required before enabling new writers.
     RecoveryRequired,
-    /// Readback no longer proves this piece. Pause the binding and recheck
-    /// the confirmed selection before requesting the affected piece again.
+    /// A whole piece failed verification. Pause a live writer or revoke
+    /// inherited completion. Recheck before requesting the piece again.
+    /// A paused task needs an explicit resume for repair.
     PieceRecheckRequired {
         /// Zero-based index in the request's manifest.
         piece_index: u32,

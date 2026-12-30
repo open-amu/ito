@@ -1,7 +1,8 @@
-//! A seal can spare an idle task a session. Only a new picker can grant
-//! access to its bytes after a clean handoff.
+//! A seal can spare an idle task a session. Every range still needs a
+//! fresh grant and verified bytes after a clean handoff.
 
 mod cancellation;
+mod direct;
 mod expiry;
 #[cfg(unix)]
 mod handoff;
@@ -172,36 +173,49 @@ fn a_reader_rechecks_a_changed_file_before_it_can_receive_any_bytes() {
         started.send(()).expect("checking");
         blocked.recv_timeout(TIMEOUT).expect("resume");
     }));
-    request_reader(&app, id, file);
-    wait.recv_timeout(TIMEOUT)
-        .expect("reader requested a session");
-    let pending = app.task(id).expect("rechecking");
-    assert!(pending.rechecking() && pending.writers().all_paused());
-    assert_eq!(pending.execution(), queued.execution());
-    assert_eq!(pending.completion(), Some(AllVerified));
-    assert_eq!(pending.checkpoint_serial(), None);
-    request_reader(&app, id, file);
-    resume.send(()).expect("continue");
-
-    eventually(|| running(&app, id));
-    let checked = app.task(id).expect("new seal");
-    assert_eq!(checked.execution(), pending.execution());
-    assert_eq!(checked.completion(), Some(Incomplete));
-    assert_eq!(
-        app.task_view(id).map(|view| view.record.completion()),
-        Ok(Some(Incomplete))
-    );
-    let writer = checked.writers().bindings().next().expect("bound");
-    assert_eq!(driver(&app, id).have(writer, 0), Ok(false));
-    let reader = app
-        .open_reader(id, file, Duration::from_secs(10))
-        .expect("reader after recheck");
-    let mut byte = [0x55];
-    assert_eq!(
-        reader.read_at(0, &mut byte, Duration::from_millis(100)),
-        Ok(ReadStatus::TimedOut)
-    );
-    assert_eq!(byte, [0x55]);
+    let reader = app.open_reader(id, file, TIMEOUT).expect("no writer");
+    thread::scope(|scope| {
+        let pending_read = scope.spawn(|| {
+            let mut byte = [0x55];
+            (reader.read_at(0, &mut byte, TIMEOUT), byte)
+        });
+        wait.recv_timeout(TIMEOUT).expect("reader requested repair");
+        let pending = app.task(id).expect("rechecking");
+        assert!(pending.rechecking() && pending.writers().all_paused());
+        assert_eq!(pending.execution(), queued.execution());
+        assert_eq!(pending.completion(), None);
+        assert_eq!(pending.checkpoint_serial(), None);
+        assert!(!pending_read.is_finished());
+        request_reader(&app, id, file);
+        resume.send(()).expect("continue");
+        eventually(|| running(&app, id));
+        let checked = app.task(id).expect("new seal");
+        assert_eq!(checked.execution(), pending.execution());
+        assert_eq!(checked.completion(), Some(Incomplete));
+        assert_eq!(
+            app.task_view(id).map(|view| view.record.completion()),
+            Ok(Some(Incomplete))
+        );
+        let writer = checked.writers().bindings().next().expect("bound");
+        assert_eq!(driver(&app, id).have(writer, 0), Ok(false));
+        let sibling = app
+            .open_reader(id, file, Duration::from_secs(10))
+            .expect("reader after recheck");
+        let mut byte = [0x55];
+        assert_eq!(
+            sibling.read_at(0, &mut byte, Duration::from_millis(100)),
+            Ok(ReadStatus::TimedOut)
+        );
+        assert_eq!(byte, [0x55]);
+        sibling.cancel();
+        driver(&app, id)
+            .submit_piece(&checked, 0, vec![b'A'; PIECE])
+            .expect("repair");
+        assert_eq!(
+            pending_read.join().expect("same call"),
+            (Ok(ReadStatus::Ready), *b"A")
+        );
+    });
     reader.cancel();
     assert_eq!(host.shutdown(TIMEOUT), Ok(ShutdownState::Clean));
 }

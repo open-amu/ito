@@ -6,12 +6,29 @@
 - Port: [files/selection.rs](../../crates/ito-ports/src/files/selection.rs), [control/selection.rs](../../crates/ito-ports/src/control/selection.rs)
 - Runtime: `Files::select` in [files/selection.rs](../../crates/ito-runtime/src/files/selection.rs), then `Controls::drive_selection`
 - Storage: [selection.rs](../../adapters/ito-sqlite/src/selection.rs), [control/selection.rs](../../adapters/ito-sqlite/src/control/selection.rs)
-- Driver: [backend/transfer/selection.rs](../../drivers/ito-libtorrent/src/backend/transfer/selection.rs), [disk/reselection.rs](../../drivers/ito-libtorrent/src/disk/reselection.rs), [disk/routing.rs](../../drivers/ito-libtorrent/src/disk/routing.rs)
+- The driver installs priorities in [backend/transfer/selection.rs](../../drivers/ito-libtorrent/src/backend/transfer/selection.rs) and switches mappings in [disk/reselection.rs](../../drivers/ito-libtorrent/src/disk/reselection.rs).
 
 ## Owns
 
 The immutable content layout, the versioned choice of files, its physical reservations, and
 the confirmation by a full priority readback from the live writer.
+
+## Piece layout
+
+[Routes](../../crates/ito-ports/src/files/routing.rs) maps pieces intersecting the
+selection for [disk writes](../../drivers/ito-libtorrent/src/disk/write.rs),
+[native reads](../../drivers/ito-libtorrent/src/disk/read.rs),
+[reselection](../../drivers/ito-libtorrent/src/disk/reselection/staged.rs) and
+[direct playback](../../crates/ito-runtime/src/playback/direct.rs). A selected file
+uses file-relative offsets. Unselected neighbours use absolute torrent offsets in
+the sparse boundary file. Only virtual padding can supply zeros without a read.
+Keep every slice of the piece through verification, then deliver just the requested range.
+
+Before a new writer is dispatched, the [inherited group](../../adapters/ito-sqlite/src/selection/inherited.rs)
+rebuilds the predecessor's default choice under the successor's own key and live claims.
+A [direct grant](../../adapters/ito-sqlite/src/playback/direct.rs) also requires
+stored metainfo, completed selection coverage and [writer absence](../../crates/ito-domain/src/task/checkpoint.rs).
+Replacing the default withdraws that authority even if both versions are one.
 
 ## Must not break
 
@@ -25,7 +42,7 @@ the confirmation by a full priority readback from the live writer.
   only if the successor has no explicit choice.
 - The [first confirmation](../../crates/ito-domain/src/task/checkpoint.rs) on a successor
   requires a [recheck](../decisions/full-recheck-after-restart.md) at any version.
-- A choice counts only after the original writer read back every priority for that exact version.
+- A new choice counts only after the original writer read back every priority for that exact version.
 - Before the grant, [check the registered root](../../crates/ito-runtime/src/control/selection.rs)
   before pinning and again before rejecting denied pins. An [unavailable root](../../tests/contracts/selection/rejection/pinning.rs)
   leaves the requested choice intact. A different verified root still fails authorization.
@@ -65,11 +82,11 @@ the confirmation by a full priority readback from the live writer.
 - Files chosen earlier stay reserved and protected until release. After release the historical
   mapping is still checked even if the successor never acquired a binding.
 - A new mapping drops old block coverage. Retained bytes count again only after native verification.
-- Unselected neighbours of a boundary piece go into one sparse boundary file, never into a user file.
 - Limits: 8,192 layout slots, padding included. A magnet has no selection until its metadata is verified.
 
 ## Tests
 
+- [Cross-file reads and boundary repair](../../tests/contracts/libtorrent/playback/direct.rs), [v2 and hybrid layers](../../tests/contracts/libtorrent/playback/direct/layers.rs) and [full recheck by a fresh writer](../../tests/contracts/libtorrent/playback/direct/repair.rs)
 - [After release](../../tests/contracts/selection/checkpoint/shutdown/retirement/released.rs)
 - [selection.rs](../../tests/contracts/selection.rs) and `tests/contracts/selection/`
 - [Before dispatch](../../tests/contracts/files/preselection.rs), [kill before dispatch](../../tests/faults/managed/metainfo.rs)

@@ -6,15 +6,19 @@ use super::{
     reader::Requests,
 };
 use ito_domain::{Creation, Desired, SelectionStatus};
-use ito_ports::{playback::PlaybackStore, watch::WatchStore};
+use ito_ports::{
+    playback::PlaybackStore,
+    sources::{MetainfoStatus, MetainfoStore},
+    watch::WatchStore,
+};
 use std::{
     sync::{Arc, mpsc::RecvTimeoutError},
     time::{Duration, Instant},
 };
 
 impl ProfileClient {
-    /// Wait for a session, confirmed selection and recheck within one timeout.
-    /// A parked completion requests a slot. On `Busy`, retry with another
+    /// Open a verified local file or wait for a writer within one timeout.
+    /// A sealed completion needs no session. On `Busy`, retry with another
     /// budget. On `StalePlan`, refresh the task and resolve its blocker.
     /// A removed task or deselected file gives `ReaderClosed`. Readers of
     /// this task and caller share piece requests. Cancel or drop when done.
@@ -63,7 +67,6 @@ impl ProfileClient {
             return Err(ProfileError::ReaderClosed);
         }
         if matches!(current.creation(), Creation::Rejected(..))
-            || current.desired() == Desired::Paused
             || current.selection().is_none()
             || current.is_frozen()
             || shared.parking.get(&current).refuses_reader(&current)
@@ -71,27 +74,51 @@ impl ProfileClient {
             return Err(StoreFailure::StalePlan.into());
         }
         let now = shared.demand.now();
-        let parked = current.creation() == Creation::Ready
-            && current
+        let direct = if let Some(key) = current.direct_playback()
+            && matches!(
+                shared.store.metainfo_status(shared.store.history(), task)?,
+                MetainfoStatus::Admitted(_) | MetainfoStatus::Supplied(_)
+            ) {
+            Some(key)
+        } else {
+            None
+        };
+        let selection = if let Some(key) = direct {
+            key
+        } else {
+            let complete = current
                 .completion()
                 .is_some_and(ito_domain::Completion::wanted_complete);
-        if parked || shared.demand.reader_pending(&current, now) {
-            let queued = match renewal {
-                Some((_, hold)) => shared.demand.queue(&current, now, Some(hold)),
-                None => shared.demand.request_reader(&current, now),
-            };
-            if queued {
-                shared.store.wake();
+            if current.desired() == Desired::Paused {
+                if complete && matches!(current.creation(), Creation::Bound(..)) {
+                    if shared.demand.request_reader(&current, now) {
+                        shared.store.wake();
+                    }
+                    return Err(StoreFailure::Busy.into());
+                }
+                return Err(StoreFailure::StalePlan.into());
+            }
+            if current.creation() == Creation::Ready || shared.demand.reader_pending(&current, now)
+            {
+                let queued = match renewal {
+                    Some((_, hold)) => shared.demand.queue(&current, now, Some(hold)),
+                    None => shared.demand.request_reader(&current, now),
+                };
+                if queued {
+                    shared.store.wake();
+                    return Err(StoreFailure::Busy.into());
+                }
+            }
+            if shared.demand.waiting_for_writer(&current, now) {
                 return Err(StoreFailure::Busy.into());
             }
-        }
-        if shared.demand.waiting_for_writer(&current, now) {
-            return Err(StoreFailure::Busy.into());
-        }
-        let Some(SelectionStatus::Confirmed(selection)) = current.selection() else {
-            return Err(StoreFailure::Busy.into());
+            let Some(SelectionStatus::Confirmed(selection)) = current.selection() else {
+                return Err(StoreFailure::Busy.into());
+            };
+            selection
         };
         let group = Group {
+            direct: direct.is_some(),
             task,
             scope: self.scope,
             selection,

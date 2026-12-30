@@ -28,10 +28,8 @@ This page defines host guarantees. See the [map](../map/overview.md) and [decisi
 
 ### External actions
 
-- The right to call a driver is committed before the call, its result in a separate transaction after it. No
-  transaction or global lock is held during the call.
-- A lost answer makes the action uncertain. Only read-only inspection follows until there is proof. A missing
-  record, an expired heartbeat or a broken connection is not proof.
+- Commit call rights before the driver call and results separately afterwards. Never hold a transaction or global lock across the call.
+- After a lost reply allow only read-only inspection until proof arrives. Missing records, expired heartbeats and disconnections prove nothing.
 - "Accepted", "in effect" and "stopped writing" are reported separately.
 - A task never moves to another backend on its own.
 
@@ -57,16 +55,15 @@ This page defines host guarantees. See the [map](../map/overview.md) and [decisi
 ### Restart
 
 - Opening starts no transfer. Resolve open questions first. Reconfirm managed network settings and conditions on every open.
-- A managed profile accepts commands through the same durable request and receipt path. A task blocker
-  is a transient observation. A missing exit proof can block both network expansion and clean shutdown.
+- Managed commands use the same durable requests and receipts. Blockers are transient. Missing exit proof can block network expansion and clean shutdown.
 - A second poll, acknowledgment or read on the same handle returns `Busy`. Shutdown takes precedence, rejects calls, wakes waiters with `Closed` and stops announcements.
 - `cancel` is repeatable, returns immediately and wakes callers waiting for events or playback replies. A queued or running database read must finish, even on a stalled disk.
   The interrupted call returns `Cancelled` without delivering a batch, moving the cursor or changing the buffer. A copy already started finishes normally.
 - Backups use a dedicated connection in turn. Shutdown callers share one result. Each deadline covers both readers. Timeout retains ownership for retry. Drop cannot certify shutdown.
 - The same driver resumes with a new session epoch, and only after the old writer is proven to have stopped.
 - Retirement requires a verified close or independent exit, plus exclusive custody. Transfer the full
-  claim to an unsent execution. Preserve the user's latest effective choice, verify its priorities again
-  and recheck all selected pieces. Retirement never releases files or grants a create.
+  claim to an unsent execution. Preserve the user's latest effective choice. Every replacement writer
+  verifies the priorities and rechecks all selected pieces. Retirement never releases files or grants a create.
   During a recheck, a managed profile can retire its own paused writer after flushing and verifying
   closure. Discard the partial scan. Never save it as a checkpoint or require a separate process exit.
   Flush the installed picker before carrying unsent choices or pauses. Never infer a user pause.
@@ -87,15 +84,18 @@ This page defines host guarantees. See the [map](../map/overview.md) and [decisi
 
 - Deliver only verified, readable ranges. Never fill holes with zeros or expose bytes of neighbouring files.
 - Successful copies renew the lease. After 30 idle seconds release the guard. A managed read needs a fresh grant under the same intent.
-- Bytes come from a successful `read_piece_alert`. `piece_finished_alert` does not prove that data is readable.
+- With a writer, require a successful `read_piece_alert`. A finished piece alone never proves readability.
+- Without a writer, require an unsent successor, a sealed complete inherited choice, a live grant and
+  shared custody excluding writes and drain. A pause never enables transfer.
+- Verify whole pieces against stored metainfo before caching or cutting. Recheck authority and source at delivery.
+- Revoke inherited completion and emit its event atomically on verified damage. Path failures alone never revoke it. Repair needs released pins and run intent.
 - Seeking ends the old window. Late data never wakes a reader of the old window.
 - Cancelling one reader withdraws only its demand. Other readers, download and sharing continue.
 
 ### Sharing
 
 - Uploading is off until the host grants it.
-- The ratio divides by bytes that were really downloaded, never by the size of the selection. If the counters have
-  a gap that cannot be filled, a ratio goal holds uploads and never reports success.
+- Divide by actual downloaded bytes, never selection size. An unresolved counter gap blocks ratio-based uploading and success.
 - Only proven active time counts. Pauses, sleep and time after a crash do not.
 
 ### Network and secrets

@@ -7,6 +7,8 @@ mod lease;
 mod managed;
 mod manifest;
 mod payload;
+mod read;
+pub mod routing;
 mod selection;
 mod store;
 
@@ -16,6 +18,7 @@ pub use ito_domain::FileId;
 pub use lease::{DrainLease, WriteLease};
 pub use managed::{ClosedGroup, GroupClosure, ManagedWrite};
 pub use payload::{Payload, PayloadLease, PayloadRoot};
+pub use read::ManagedRead;
 pub use selection::{
     MAX_SLOTS, SelectionAdmission, SelectionInput, SelectionOrigin, SelectionStore,
 };
@@ -27,9 +30,9 @@ pub use manifest::{
     Manifest, Target, check_keys,
 };
 
-/// A verified payload descriptor. Drop cancels without a final audit.
+/// A verified read handle. Drop cancels without a final audit.
 pub trait ReadHandle {
-    /// Revalidate the original object and release the handle even on failure.
+    /// Revalidate the original objects and release the handle even on failure.
     fn close(self) -> Result<(), StoreFailure>;
 }
 

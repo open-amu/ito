@@ -6,7 +6,7 @@ use super::{
     *,
 };
 use ito_ports::{acceptance::Receipt, files::FileStore};
-use ito_runtime::{Files, ServiceError, SystemClock};
+use ito_runtime::{Files, ServiceError};
 use std::{fs, sync::mpsc::sync_channel, thread};
 
 fn overlap<T>(
@@ -38,7 +38,6 @@ fn overlap<T>(
                 &interleaved,
                 host.session,
                 &host.scheduler,
-                &SystemClock,
             )
             .select(request, input)
         });

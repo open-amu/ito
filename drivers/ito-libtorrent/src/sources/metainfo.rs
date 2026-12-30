@@ -106,8 +106,8 @@ impl Metainfo {
         self.private
     }
 
-    /// Check before registration or one-time supply. A missing v2 piece
-    /// layer can be supplied without changing the content identity.
+    /// Check before registration or one-time supply. Missing or invalid
+    /// v2 layers prevent offline use without changing the content identity.
     pub fn has_required_piece_layers(&self) -> bool {
         self.has_required_piece_layers
     }

@@ -37,13 +37,17 @@ impl Requests {
     }
 
     pub(super) fn expired(&self) -> Result<bool, ProfileError> {
-        // Expiry precedes a worker's idle exit. Read the group first so
-        // that observing its closure cannot hide this reader's expiry.
-        let closed = self.wake.is_closed();
-        match *self.slot.lock().map_err(|_| ProfileError::Thread)? {
-            ReadSlot::Expired => Ok(true),
-            ReadSlot::Active(_) if !closed => Ok(false),
-            ReadSlot::Active(_) | ReadSlot::Closed => Err(ProfileError::ReaderClosed),
+        // An expiry already published by this worker survives ordinary
+        // group closure. For every other slot consult the final reason
+        // after observing that slot, including during submit.
+        let slot = self.slot.lock().map_err(|_| ProfileError::Thread)?;
+        match (self.wake.termination(), &*slot) {
+            (Some(ProfileError::Storage(StoreFailure::Busy)), _) | (_, ReadSlot::Expired) => {
+                Ok(true)
+            }
+            (Some(error), _) => Err(error),
+            (None, ReadSlot::Active(_)) => Ok(false),
+            (None, ReadSlot::Closed) => Err(ProfileError::ReaderClosed),
         }
     }
 
@@ -55,7 +59,10 @@ impl Requests {
                 Ok(())
             }
             ReadSlot::Expired => Err(StoreFailure::Busy.into()),
-            ReadSlot::Closed => Err(ProfileError::ReaderClosed),
+            ReadSlot::Closed => Err(self
+                .wake
+                .termination()
+                .unwrap_or(ProfileError::ReaderClosed)),
         }
     }
 
@@ -84,3 +91,6 @@ impl Drop for Requests {
         self.wake.notify();
     }
 }
+
+#[cfg(test)]
+mod tests;

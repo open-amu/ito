@@ -116,7 +116,7 @@ fn interrupt(action: Interrupt) {
     let resumed = app
         .resume(request, task, paused.control_version)
         .expect("resume");
-    request_reader(&app, task, files[0]);
+    crate::fixture::request_writer(&app, task);
     scheduled.recv_timeout(timeout).expect("gate");
     let before = app.task(task).expect("reopened");
     let binding = before.writers().bindings().next().expect("binding");
@@ -171,7 +171,7 @@ fn interrupt(action: Interrupt) {
                 app.resume(resume, task, paused.control_version),
                 Ok(receipt)
             );
-            request_reader(&app, task, files[0]);
+            crate::fixture::request_writer(&app, task);
             eventually(|| running(&app, task));
             let verified = app.task(task).expect("successor");
             assert_ne!(verified.execution(), pending.execution());
@@ -195,7 +195,7 @@ fn interrupt(action: Interrupt) {
                 .expect("resume");
             // The previous reader demand belonged to the old intent.
             // A completed task only needs a new picker for a fresh reader.
-            request_reader(&app, task, files[0]);
+            crate::fixture::request_writer(&app, task);
             eventually(|| running(&app, task));
             assert_eq!(
                 app.task(task).expect("new picker").completion(),

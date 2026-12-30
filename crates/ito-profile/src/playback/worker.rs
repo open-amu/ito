@@ -1,14 +1,19 @@
 //! One worker owns all readers for a single binding and selection. Transfer
 //! notifications wake it, but only the session may hold a transfer waiter.
 
+mod direct;
 mod lease;
 #[cfg(test)]
 mod tests;
 
-use super::{Driver, Group, PlaybackWake, ProfileClient, ProfileError, Shared, StoreFailure};
+use super::{
+    Driver, FileId, Group, PlaybackReader, PlaybackWake, PlaybackWorker, ProfileClient,
+    ProfileError, Readers, Shared, StoreFailure, WorkerSlot, wake,
+};
 use lease::Lease;
 use std::{
     sync::{Arc, atomic::Ordering},
+    thread,
     time::{Duration, Instant},
 };
 
@@ -22,21 +27,29 @@ impl Drop for Exit {
     }
 }
 
-pub(super) fn run(
+fn run(
     shared: Arc<Shared>,
-    driver: Arc<Driver>,
+    driver: Option<Arc<Driver>>,
     group: Group,
     wake: Arc<PlaybackWake>,
 ) -> Result<(), ProfileError> {
     let _exit = Exit(Arc::clone(&wake));
     let root = shared.root()?;
     let files = shared.files(&root);
-    let mut owner = files.playback(group.scope, group.task, group.selection, &*driver)?;
+    use ito_runtime::playback::PlaybackInput;
+    let input = match driver.as_deref() {
+        Some(driver) => PlaybackInput::Writer(driver),
+        None => PlaybackInput::direct::<ito_libtorrent::sources::PieceHashes>(),
+    };
+    let mut owner = files.playback(group.scope, group.task, group.selection, input)?;
     let client = ProfileClient {
         shared: Arc::clone(&shared),
         scope: group.scope,
     };
     let mut leases: Vec<Lease> = Vec::new();
+    let direct = group
+        .direct
+        .then(|| direct::Review::new(&shared, group, &wake));
     let mut checked = Instant::now();
     loop {
         let now = Instant::now();
@@ -73,6 +86,9 @@ pub(super) fn run(
                     .reader_opened(group.task, group.control_version);
                 Ok(reader)
             });
+            if let Some(review) = &direct {
+                review.opened(open.file, reader.as_ref().err());
+            }
             let _ = open.reply.try_send(reader);
         }
         #[cfg(test)]
@@ -81,7 +97,7 @@ pub(super) fn run(
             let now = Instant::now();
             #[cfg(test)]
             let now = advance.as_ref().map_or(now, |(fixed, _)| *fixed);
-            lease.service(&mut owner, now)
+            lease.service(&mut owner, now, direct.as_ref())
         });
         #[cfg(test)]
         if let Some((_, done)) = advance {
@@ -110,5 +126,58 @@ fn current(
             | ProfileError::Storage(StoreFailure::Unauthorized),
         ) => Ok(false),
         Err(error) => Err(error),
+    }
+}
+
+impl Readers {
+    pub(super) fn enqueue(
+        &self,
+        shared: &Arc<Shared>,
+        group: Group,
+        file: FileId,
+        deadline: std::time::Instant,
+        reader: Option<&PlaybackReader>,
+    ) -> Result<wake::OpenReply, ProfileError> {
+        let mut sessions = self.0.lock().map_err(|_| ProfileError::Thread)?;
+        if shared.closing.load(Ordering::Acquire) {
+            return Err(ProfileError::Closed);
+        }
+        if group.direct {
+            Self::admit_direct(&mut sessions, group.task)?;
+        }
+        let session = sessions
+            .get_mut(&group.task.get())
+            .ok_or(StoreFailure::Busy)?;
+        if session.driver.is_none() != group.direct {
+            return Err(StoreFailure::Busy.into());
+        }
+        session.worker.reap()?;
+        let result = match &session.worker {
+            WorkerSlot::Failed => return Err(ProfileError::Thread),
+            WorkerSlot::Stopping => return Err(StoreFailure::Busy.into()),
+            WorkerSlot::Active(worker) => {
+                if worker.group != group {
+                    worker
+                        .wake
+                        .supersede(worker.group.control_version, group.control_version);
+                    return Err(StoreFailure::Busy.into());
+                }
+                worker.wake.open(file, deadline, reader)?
+            }
+            WorkerSlot::Idle => {
+                let wake = Arc::new(PlaybackWake::default());
+                let waiter = wake.open(file, deadline, reader)?;
+                let owner = Arc::clone(shared);
+                let driver = session.driver.clone();
+                let signal = Arc::clone(&wake);
+                let join = thread::Builder::new()
+                    .name("ito-playback".into())
+                    .spawn(move || run(owner, driver, group, signal))
+                    .map_err(|_| ProfileError::Thread)?;
+                session.worker = WorkerSlot::Active(PlaybackWorker { group, wake, join });
+                waiter
+            }
+        };
+        Ok(result)
     }
 }

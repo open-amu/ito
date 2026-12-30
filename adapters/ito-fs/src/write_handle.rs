@@ -20,6 +20,7 @@ use ito_ports::{
 use crate::{
     Result,
     container::{Access, Container},
+    os::LeaseMode,
     pin::Pin,
     root::Anchor,
 };
@@ -53,7 +54,7 @@ impl WriteHandle {
     }
 
     pub(super) fn open(anchor: Arc<Anchor>, manifest: &Manifest) -> Result<Self> {
-        let container = Container::open(anchor, manifest, Access::Write)?;
+        let container = Container::open(anchor, manifest, Some(LeaseMode::Exclusive))?;
         let mut files = Vec::with_capacity(manifest.artifacts.len());
         for (index, artifact) in manifest.artifacts.iter().enumerate() {
             files.push(Pin::open(&container, index, artifact, Access::Write)?);

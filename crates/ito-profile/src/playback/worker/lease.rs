@@ -23,6 +23,7 @@ type Owner<'a> = Playback<'a, SqliteStore, Root, Driver>;
 /// dropped handle, cancelled read, idle deadline or worker exit releases it.
 pub(super) struct Lease {
     reader: ReaderId,
+    file: FileId,
     requests: Weak<Requests>,
     pending: Option<(ReadTicket, ReadRequest)>,
 }
@@ -37,6 +38,7 @@ impl Lease {
         let requests = Requests::new(wake);
         let lease = Self {
             reader,
+            file,
             requests: Arc::downgrade(&requests),
             pending: None,
         };
@@ -56,7 +58,12 @@ impl Lease {
         }
     }
 
-    pub(super) fn service(&mut self, owner: &mut Owner<'_>, now: Instant) -> bool {
+    pub(super) fn service(
+        &mut self,
+        owner: &mut Owner<'_>,
+        now: Instant,
+        direct: Option<&super::direct::Review<'_>>,
+    ) -> bool {
         let Some(requests) = self.requests.upgrade() else {
             self.release(owner);
             return false;
@@ -92,8 +99,14 @@ impl Lease {
                 return true;
             }
             let response = match owner.poll_owned(ticket) {
-                Ok(OwnedRangeStatus::Waiting(_))
-                | Err(WorkerError::Storage(StoreFailure::Busy)) => {
+                Ok(OwnedRangeStatus::Waiting(_)) => {
+                    if direct.is_some() {
+                        requests.wake.notify();
+                    }
+                    self.pending = Some((ticket, request));
+                    return true;
+                }
+                Err(WorkerError::Storage(StoreFailure::Busy)) => {
                     self.pending = Some((ticket, request));
                     return true;
                 }
@@ -109,6 +122,10 @@ impl Lease {
                 }
                 Ok(OwnedRangeStatus::TimedOut(_)) => Ok(None),
                 Ok(OwnedRangeStatus::Ready(bytes)) => Ok(Some(bytes)),
+                Err(WorkerError::Storage(error)) if let Some(review) = direct => {
+                    review.failed(self.file, error);
+                    Err(error.into())
+                }
                 Err(error) => Err(error.into()),
             };
             let _ = request.reply.try_send(response);

@@ -3,6 +3,7 @@
 
 mod apply;
 mod exits;
+mod invalidations;
 mod retirement;
 
 pub(super) use apply::{reference, upgrade, validate};
@@ -184,6 +185,15 @@ const SCHEMA: &[Migration] = &[
         before: None,
         after: Some(|db, _| hooks::check_process_lock(db)),
         validate: Some(hooks::check_process_lock),
+    },
+    Migration {
+        schema_version: 17,
+        scripts: &[include_str!(
+            "../../../migrations/040_completion_invalidations.sql"
+        )],
+        before: None,
+        after: Some(|db, _| invalidations::validate(db)),
+        validate: Some(invalidations::validate),
     },
 ];
 

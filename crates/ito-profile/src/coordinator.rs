@@ -53,6 +53,7 @@ impl Coordinator {
             shared.fail(error.clone());
         }
         let joined = owner.slots.join(shared);
+        shared.playback.join_direct()?;
         shared.announcers.join()?;
         joined?;
         result?;
@@ -68,6 +69,7 @@ impl Coordinator {
         loop {
             let registered = store.register()?;
             self.slots.reap(shared)?;
+            shared.playback.reap_direct()?;
             if shared.closing.load(Ordering::Acquire) {
                 return Ok(());
             }
@@ -95,10 +97,9 @@ impl Coordinator {
             }
             self.slots
                 .request_capacity(waiting, |task_id, control_version| {
-                    shared.playback.idle(task_id)
-                        && !shared
-                            .demand
-                            .pending(task_id, control_version, shared.demand.now())
+                    !shared
+                        .demand
+                        .pending(task_id, control_version, shared.demand.now())
                 });
             if self
                 .pruned

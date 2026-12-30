@@ -42,6 +42,16 @@ pub(super) fn effects(
             | Removal::Quarantine(_)
             | Removal::Reconcile(_),
         ) => Ok(()),
+        Write::InvalidateCompletion(piece_index) => required(db.execute(
+            "INSERT INTO completion_invalidations(execution_id,revision,event_seq,piece_index)
+             VALUES(?1,?2,?3,?4)",
+            params![
+                execution,
+                number(next.revision().get())?,
+                sequence,
+                piece_index
+            ],
+        )?),
         Write::Retire(_) => crate::checkpoint::retire(db, previous, next),
         Write::Restart(attempt, serial) => {
             if previous.execution() != next.execution() {

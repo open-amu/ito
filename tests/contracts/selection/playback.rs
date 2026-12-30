@@ -8,7 +8,7 @@ use super::*;
 use StoreFailure::{Corrupt, RecoveryRequired, StalePlan, Unauthorized, WrongEpoch};
 use ito_domain::{ControlVersion, SelectionKey, TaskId};
 use ito_ports::{
-    playback::{PlaybackGrant, PlaybackStore},
+    playback::{PlaybackGrant, PlaybackSource, PlaybackStore},
     recovery::{LiveWriter, ProfileInventory, RecoveryStore},
 };
 
@@ -61,7 +61,34 @@ fn playback_resolves_only_confirmed_payloads_and_rechecks_the_exact_mapping() {
     let totals = t.db.totals();
     let counts = t.counts();
     let active = open().expect("readback");
-    assert_eq!(active.binding, t.binding);
+    assert_eq!(active.binding(), Ok(t.binding));
+    // No invalidation can be planned from a live writer. Even an otherwise
+    // valid update of this very task cannot enter through playback.
+    let pause = t
+        .client
+        .pause(3, snapshot.execution().task, snapshot.control_version());
+    let ito_ports::acceptance::Command::Pause(command) = pause.command else {
+        panic!("pause");
+    };
+    let plan = ito_ports::store::CommitPlan::pause(&snapshot, command).expect("valid plan");
+    for grant in [
+        active,
+        PlaybackGrant {
+            source: PlaybackSource::Direct(active.execution()),
+            ..active
+        },
+    ] {
+        assert!(matches!(
+            t.host.store.direct_files(t.client.scope, grant),
+            Err(StalePlan)
+        ));
+        assert_eq!(
+            t.host
+                .store
+                .invalidate_completion(t.client.scope, grant, plan.clone()),
+            Err(StalePlan)
+        );
+    }
     assert_eq!(active.control_version, snapshot.control_version());
     assert_eq!(active.selection, key);
     assert_eq!(
@@ -91,7 +118,10 @@ fn playback_resolves_only_confirmed_payloads_and_rechecks_the_exact_mapping() {
     assert_eq!(recheck(active), Ok(()));
     assert_eq!(recheck(wrong), Err(StalePlan));
     wrong = active;
-    wrong.binding.id = BindingId::new(10).expect("another binding");
+    wrong.source = PlaybackSource::Writer(Binding {
+        id: BindingId::new(10).expect("another binding"),
+        ..t.binding
+    });
     assert_eq!(recheck(active), Ok(()));
     assert_eq!(recheck(wrong), Err(StalePlan));
     wrong = active;

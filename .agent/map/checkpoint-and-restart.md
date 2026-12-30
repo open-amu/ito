@@ -29,6 +29,11 @@ allowance may remain undetected until the scan finishes and the new seal replace
 
 An [interrupted default](../../tests/faults/profile/steps/inheritance.rs) can carry the
 result through another handoff without transferring the previous writer's permissions.
+If a [direct read](playback.md) disproves that result,
+[withdraw the progress](../../crates/ito-domain/src/task/checkpoint.rs) without advancing the serial
+or changing the intent. Keep the earlier meter. The [next recheck](../../crates/ito-runtime/src/checkpoint/recheck.rs)
+scans the entire effective choice, even after another interruption. Its first seal can collect the old
+bitmap while the [invalidation](store.md) survives.
 
 ## Retire one writer
 

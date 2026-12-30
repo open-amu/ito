@@ -34,7 +34,7 @@ impl Reader {
         if artifact.target.kind != FileKind::Payload {
             return Err(StoreFailure::Unauthorized);
         }
-        let container = Container::open(anchor, manifest, Access::Read)?;
+        let container = Container::open(anchor, manifest, None)?;
         let file = Pin::open(&container, index, artifact, Access::Read)?;
         container.check()?;
         Ok(Self { file, container })

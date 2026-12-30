@@ -18,13 +18,7 @@ fn old_writers(database: &Path, path: &Path, unanswered: bool) -> ! {
     let (store, lock) = ProcessLock::create(database, SystemClock).expect("create");
     let host = Host::from_store(store);
     let root = Root::register(path, host.history.profile).expect("root");
-    let files = ito_runtime::Files::per_task(
-        &*host.store,
-        host.history,
-        &root,
-        &host.scheduler,
-        &SystemClock,
-    );
+    let files = ito_runtime::Files::per_task(&*host.store, host.history, &root, &host.scheduler);
     for number in 1..=9 {
         let creator = host.client(1);
         let key = ProfileRequest::from_window(creator.window).expect("request");

@@ -8,6 +8,7 @@ mod allocation;
 mod checked;
 mod event;
 mod host;
+pub(crate) mod invalidation;
 mod receipt;
 mod window;
 

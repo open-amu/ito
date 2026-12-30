@@ -18,6 +18,9 @@
 rebuilds the projection at its actual update sequence, even after [pruning](../../tests/contracts/watch/current.rs).
 Both events and snapshots expose [recorded selection progress](../decisions/recorded-completion.md)
 as `Projection.progress`. Its completion and both byte counts refer to the same revision.
+[Invalidating a completed default](store.md) publishes a new revision with no progress.
+The stored [checkpoint event](../../adapters/ito-sqlite/src/commit/event.rs) on a ready task
+records that withdrawal. It grants no serial or change of intent.
 A live observation can advance the displayed bytes without advancing the replay cursor.
 A [disconnected client](../../tests/contracts/selection/checkpoint/completion.rs) can replay each
 revision or rebuild the latest result after pruning.

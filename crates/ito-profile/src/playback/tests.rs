@@ -7,7 +7,7 @@ mod transfer;
 mod waiting;
 
 use super::{wake::PlaybackWake, *};
-use std::time::Duration;
+use std::{thread, time::Duration};
 
 // A predecessor's result is still visible during a replacement scan.
 // A reader or an offline piece requires this writer's own seal and resume.
@@ -43,6 +43,8 @@ fn driver(app: &ProfileClient, task: TaskId) -> Arc<Driver> {
         .get(&task.get())
         .expect("live session")
         .driver
+        .as_ref()
+        .expect("writer registration")
         .clone()
 }
 

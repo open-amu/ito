@@ -50,11 +50,28 @@ impl Edge {
         self.control_version
     }
 
-    pub(super) fn ready(self, download: Download, owner: Execution) -> Result<Task> {
+    pub(super) fn ready(
+        self,
+        db: &Connection,
+        download: Download,
+        owner: Execution,
+    ) -> Result<Task> {
+        // After dispatch the attempt already includes this observation.
+        // Earlier schemas can rebuild retirements during migration preflight.
+        let invalidated = db.table_exists(Some("main"), "completion_invalidations")?
+            && db
+                .prepare_cached("SELECT 1 FROM completion_invalidations WHERE execution_id=?1")?
+                .exists([owner.id.get()])?;
+        let revision = self
+            .revision
+            .get()
+            .checked_add(u64::from(invalidated))
+            .and_then(Revision::new)
+            .ok_or(StoreError::Corrupt)?;
         valid(Task::rebuild_retirement(
             download,
             owner,
-            self.revision,
+            revision,
             self.intent,
             self.manifest,
         ))

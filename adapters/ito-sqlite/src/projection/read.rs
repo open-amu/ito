@@ -66,7 +66,7 @@ pub(crate) fn task(db: &Connection, id: TaskId) -> Result<Option<Task>> {
     let retirement = retirement::load(db, owner)?;
     let mut task = match row.get::<_, Option<i64>>("last_attempt")? {
         None => match retirement {
-            Some(edge) => edge.ready(download, owner)?,
+            Some(edge) => edge.ready(db, download, owner)?,
             None => Task::new(id, owner.id, owner.session, download),
         },
         Some(value) => {

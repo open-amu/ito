@@ -77,7 +77,7 @@ impl<K: Copy + Into<Member>> Pin<K> {
         os::pinned_length(&self.file, self.object)
     }
 
-    fn audit_length(&self, container: &Container) -> Result<u64> {
+    pub(super) fn audit_length(&self, container: &Container) -> Result<u64> {
         container.check()?;
         let length = self.length()?;
         self.reopen(container, OpenMode::Audit)?;

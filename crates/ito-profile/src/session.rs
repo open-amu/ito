@@ -112,6 +112,10 @@ impl<'a> SessionWorker<'a> {
                 && self.root.identity().is_ok();
             let retiring = closing
                 || changing
+                || (task.desired() == Desired::Paused
+                    && task.completion().is_some_and(Completion::wanted_complete)
+                    && shared.demand.reader_pending(&task, shared.demand.now())
+                    && self.idle(&task))
                 || self.retire_paused_scan(&task, binding)
                 || self.transfer.retire(task.desired(), self.hold.full());
             // A successful audit is for this handoff only. If another

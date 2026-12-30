@@ -55,7 +55,7 @@
 | 受管根、保存目录 | `Root` | 交给 Ito 管理的目录 |
 | 容器 | container | 每个任务自己的子目录，名字是随机的 |
 | 归属标记 | stamp、seal | 写在文件上的标记，用来发现文件被替换 |
-| 租约 | `WriteLease`、`ReadLease` | 使用文件期间持有的凭证 |
+| 租约 | `WriteLease`、`ReaderId` | 使用文件期间持有的凭证 |
 | 排空 | `Drain` | 等全部读写都结束 |
 | 分片 | piece | 种子内容切成的等大小块，各有校验值 |
 | 元信息 | `Metainfo`、`MetainfoBytes` | 种子里决定文件布局和分片校验的部分 |

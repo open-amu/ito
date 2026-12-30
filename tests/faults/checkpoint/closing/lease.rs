@@ -1,7 +1,8 @@
 //! The stopped native writer has already let go. Neither the revoked
-//! ordinary reader nor the saturated queue can be mistaken for a clean host.
+//! playback reader nor the saturated queue can be mistaken for a clean host.
 
 use super::{DriverError, ShutdownState, Trial, barrier, replay};
+use ito_domain::{Selection, SelectionStatus};
 use ito_ports::{
     acceptance::EngineService,
     control::Progress,
@@ -12,7 +13,10 @@ use ito_ports::{
 };
 use ito_runtime::{ServiceError::Storage, Watch, shutdown::Shutdown, watch::Cancellation};
 use ito_sqlite::SqliteStore;
-use std::{num::NonZeroU16, time::Duration};
+use std::{
+    num::NonZeroU16,
+    time::{Duration, Instant},
+};
 
 struct Retired<'a> {
     cancel: Cancellation<'a, SqliteStore>,
@@ -34,27 +38,40 @@ impl ShutdownParticipant for Retired<'_> {
     }
 }
 
-pub(super) fn interrupt(trial: &Trial<()>) -> ! {
+pub(super) fn interrupt(trial: &Trial<()>, choice: Selection) -> ! {
     let host = &trial.host;
     let client = trial.client;
     let scope = client.scope;
-    let task = trial.task();
-    let id = task.execution().task;
+    let id = trial.task().execution().task;
     let group = host.store.manifest(host.history, id).expect("group");
     let files = host.files(&trial.root);
-    assert!(matches!(
-        files.reader(scope, id, 0),
-        Err(Storage(StoreFailure::Unauthorized))
-    ));
-    let mut reader = files.reader(scope, id, 1).expect("ordinary payload");
-    // The magnet has no selection. Only its empty base payload is public.
-    assert_eq!(reader.read(&mut [0]), Ok(0));
+    for index in 0..2 {
+        assert_eq!(
+            trial.root.reader(&group, index).err(),
+            Some(StoreFailure::Unauthorized)
+        );
+    }
+    let key = choice.key();
+    let file = choice.files()[0];
+    let mut playback = files
+        .playback(scope, id, key, &trial.driver)
+        .expect("playback");
+    assert_eq!(playback.open(file), Err(StoreFailure::StalePlan.into()));
+    let task = trial.select(choice);
+    assert_eq!(task.selection(), Some(SelectionStatus::Confirmed(key)));
+    let reader = playback.open(file).expect("confirmed payload");
+    assert_eq!(host.scheduler.usage().expect("reader").messages, 1);
+    let deadline = || Instant::now() + Duration::from_secs(20);
+    playback
+        .seek(reader, 0, 1, deadline())
+        .expect("authorized window");
+    assert_eq!(host.scheduler.playback_bytes(), Ok(1));
     let watch = Watch::new(host.store.as_ref());
     let mut local = replay::view(host, scope);
     let mut stream = watch
         .subscribe(scope, local.cursor(), NonZeroU16::MAX)
         .expect("partition");
-    let paused = trial.motion(client.pause(2, id, task.control_version()), true);
+    let paused = trial.motion(client.pause(3, id, task.control_version()), true);
     let changes = stream
         .next_batch(scope, Duration::ZERO)
         .expect("scan")
@@ -78,11 +95,11 @@ pub(super) fn interrupt(trial: &Trial<()>) -> ! {
     let status = StatusKey::from(&paused);
     assert_eq!(stream.visible_statuses(scope, &[status]), Ok(vec![status]));
     host.service
-        .submit(client.remove(3, id, paused.control_version()))
+        .submit(client.remove(4, id, paused.control_version()))
         .expect("remove");
     assert_eq!(
-        reader.read(&mut [0]),
-        Err(Storage(StoreFailure::Unauthorized))
+        playback.seek(reader, 0, 1, deadline()),
+        Err(StoreFailure::StalePlan.into())
     );
     assert_eq!(trial.drive(), Progress::Drained);
     assert_eq!(trial.driver.pump(trial.binding), Err(DriverError::Closed));
@@ -119,9 +136,13 @@ pub(super) fn interrupt(trial: &Trial<()>) -> ! {
     let rejected = queued.pop().expect("reserved request").run();
     assert_eq!(rejected.result(), Err(Storage(StoreFailure::Closed)));
     assert!(!queued.is_empty());
-    assert_eq!(reader.read(&mut [0]), Err(Storage(StoreFailure::Closed)));
+    assert_eq!(
+        playback.seek(reader, 0, 1, deadline()),
+        Err(StoreFailure::Closed.into())
+    );
+    assert_eq!(host.scheduler.playback_bytes(), Ok(1));
     assert_eq!(host.scheduler.usage(), Ok(full));
     barrier("sealed");
-    drop((reader, queued, stream, rejected));
+    drop((playback, queued, stream, rejected));
     panic!("shutdown should have been interrupted");
 }

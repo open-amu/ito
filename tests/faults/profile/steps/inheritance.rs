@@ -8,14 +8,14 @@ use ito_runtime::{Retirements, WorkerError};
 
 const TEST: &str = "profile::faults::steps::inheritance::killing_the_new_writer_before_selection_readback_keeps_the_original_seal";
 
-pub(super) fn dispatch(
+pub(super) fn retire(
     host: &Host,
     root: &Root,
     lock: &ProcessLock,
     creator: Client,
     driver: ito_libtorrent::Libtorrent<ito_fs::WriteHandle>,
     selected: Receipt,
-) -> ! {
+) -> Task {
     let task = selected.task;
     let snapshot = || host.snapshot(creator.scope, task);
     let sealed = snapshot();
@@ -33,13 +33,26 @@ pub(super) fn dispatch(
     let ready = snapshot();
     assert_eq!(ready.execution().session, next);
     assert_eq!(ready.progress(), sealed.progress());
+    ready
+}
+
+pub(super) fn dispatch(
+    host: &Host,
+    root: &Root,
+    lock: &ProcessLock,
+    creator: Client,
+    ready: Task,
+    selected: Receipt,
+) -> ! {
+    let task = selected.task;
+    let next = ready.execution().session;
     lock.register(next).expect("register successor");
     let replacement = crate::register(host, &ready, &pieces::metadata(), 64);
     crate::dispatch(host, &replacement, root, creator, task);
-    let pending = snapshot();
+    let pending = host.snapshot(creator.scope, task);
     assert!(pending.rechecking());
     assert_eq!(pending.confirmed_selection(), None);
-    assert_eq!(pending.progress(), sealed.progress());
+    assert_eq!(pending.progress(), ready.progress());
     owner::hold(selected, pending)
 }
 

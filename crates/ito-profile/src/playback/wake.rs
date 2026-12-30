@@ -2,57 +2,30 @@
 //! accepted request cannot be stranded between playback workers.
 
 mod interrupt;
+mod queue;
 pub(super) use interrupt::Interrupt;
+#[cfg(test)]
+pub(super) use queue::OPEN_LIMIT;
+pub(super) use queue::OpenReply;
+use queue::{Open, OpenResult};
 
-use super::{ControlVersion, FileId, PlaybackReader, ProfileError, StoreFailure, reader::Requests};
+use super::{ControlVersion, ProfileError, StoreFailure};
+#[cfg(test)]
 use std::{
-    sync::{
-        Arc, Condvar, Mutex, PoisonError,
-        atomic::{AtomicBool, Ordering},
-        mpsc::{self, Receiver, SyncSender},
-    },
-    time::{Duration, Instant},
+    sync::mpsc::{self, SyncSender},
+    time::Instant,
 };
-
-// Bound outstanding open requests separately from admitted reader leases.
-pub(super) const OPEN_LIMIT: usize = 16;
-
-type OpenResult = Result<Arc<Requests>, ProfileError>;
-
-pub(super) struct OpenReply {
-    pub(super) result: Receiver<OpenResult>,
-    pub(super) interrupt: Interrupt,
-}
-
-pub(super) struct Open {
-    pub(super) file: FileId,
-    pub(super) reply: Arc<SyncSender<OpenResult>>,
-    deadline: Instant,
-    cancelled: Option<Arc<AtomicBool>>,
-}
-
-impl Open {
-    pub(super) fn check(&self) -> Result<(), ProfileError> {
-        if self
-            .cancelled
-            .as_ref()
-            .is_some_and(|signal| signal.load(Ordering::Acquire))
-        {
-            return Err(ProfileError::Cancelled);
-        }
-        if Instant::now() >= self.deadline {
-            return Err(StoreFailure::Busy.into());
-        }
-        Ok(())
-    }
-}
+use std::{
+    sync::{Condvar, Mutex, PoisonError},
+    time::Duration,
+};
 
 #[derive(Default)]
 enum Inbox {
     #[default]
     Idle,
     Ready(Vec<Open>),
-    Closed,
+    Closed(Option<StoreFailure>),
 }
 
 /// A single worker consumes up to sixteen queued opens and a coalesced
@@ -85,11 +58,18 @@ impl PlaybackWake {
             .expect("expiry turn");
     }
 
+    #[cfg(test)]
     pub(super) fn is_closed(&self) -> bool {
-        matches!(
-            *self.inbox.lock().unwrap_or_else(PoisonError::into_inner),
-            Inbox::Closed
-        )
+        self.termination().is_some()
+    }
+
+    pub(super) fn termination(&self) -> Option<ProfileError> {
+        match *self.inbox.lock().unwrap_or_else(PoisonError::into_inner) {
+            Inbox::Idle | Inbox::Ready(_) => None,
+            Inbox::Closed(reason) => {
+                Some(reason.map_or(ProfileError::ReaderClosed, ProfileError::Storage))
+            }
+        }
     }
 
     pub(super) fn supersede(&self, current: ControlVersion, requested: ControlVersion) {
@@ -98,47 +78,6 @@ impl PlaybackWake {
         if requested.get() > current.get() {
             self.close();
         }
-    }
-
-    pub(super) fn open(
-        &self,
-        file: FileId,
-        deadline: Instant,
-        reader: Option<&PlaybackReader>,
-    ) -> Result<OpenReply, ProfileError> {
-        let mut inbox = self.inbox.lock().map_err(|_| ProfileError::Thread)?;
-        if matches!(*inbox, Inbox::Idle) {
-            *inbox = Inbox::Ready(Vec::new());
-        }
-        let Inbox::Ready(opens) = &mut *inbox else {
-            // The old worker is retiring. Retry once its join is visible.
-            return Err(StoreFailure::Busy.into());
-        };
-        if opens.len() == OPEN_LIMIT {
-            opens.retain(|open| {
-                if let Err(error) = open.check() {
-                    let _ = open.reply.try_send(Err(error));
-                    return false;
-                }
-                true
-            });
-        }
-        if opens.len() == OPEN_LIMIT {
-            return Err(StoreFailure::Busy.into());
-        }
-        let (reply, result) = mpsc::sync_channel(1);
-        let reply = Arc::new(reply);
-        let interrupt = Interrupt::Open(Arc::downgrade(&reply));
-        opens.push(Open {
-            file,
-            reply,
-            deadline,
-            cancelled: reader.map(PlaybackReader::cancellation),
-        });
-        self.changed.notify_one();
-        drop(inbox);
-        self.track(interrupt.clone());
-        Ok(OpenReply { result, interrupt })
     }
 
     pub(super) fn notify(&self) {
@@ -156,8 +95,8 @@ impl PlaybackWake {
 
     fn track(&self, reply: Interrupt) {
         let mut waiters = self.waiters.lock().unwrap_or_else(PoisonError::into_inner);
-        if self.is_closed() {
-            reply.send(ProfileError::ReaderClosed);
+        if let Some(reason) = self.termination() {
+            reply.send(reason);
             return;
         }
         waiters.retain(Interrupt::pending);
@@ -167,7 +106,7 @@ impl PlaybackWake {
     pub(super) fn take(&self, idle: bool, wait: Duration) -> Option<Vec<Open>> {
         let mut inbox = self.inbox.lock().unwrap_or_else(PoisonError::into_inner);
         if idle && matches!(*inbox, Inbox::Idle) {
-            *inbox = Inbox::Closed;
+            *inbox = Inbox::Closed(None);
             return None;
         }
         let (mut inbox, _) = self
@@ -181,16 +120,38 @@ impl PlaybackWake {
                 *inbox = Inbox::Idle;
                 Some(batch)
             }
-            Inbox::Closed => None,
+            Inbox::Closed(_) => None,
         }
     }
 
+    // An orderly source change and a damaged paused file both invalidate
+    // the whole group, including detached replies held by other callers.
+    pub(super) fn finish(&self, reason: StoreFailure) {
+        self.stop(Some(reason));
+    }
+
     pub(super) fn close(&self) {
-        *self.inbox.lock().unwrap_or_else(PoisonError::into_inner) = Inbox::Closed;
+        self.stop(None);
+    }
+
+    fn stop(&self, reason: Option<StoreFailure>) {
+        let mut inbox = self.inbox.lock().unwrap_or_else(PoisonError::into_inner);
+        if matches!(*inbox, Inbox::Closed(_)) {
+            return;
+        }
+        let queued = std::mem::replace(&mut *inbox, Inbox::Closed(reason));
         self.changed.notify_one();
+        drop(inbox);
+        // Queued opens can own the last strong references to their channels.
+        // Publish a handoff before dropping them. Ordinary close disconnects.
+        if let (Some(cause), Inbox::Ready(opens)) = (reason, queued) {
+            for open in opens {
+                let _ = open.reply.try_send(Err(cause.into()));
+            }
+        }
         let mut waiters = self.waiters.lock().unwrap_or_else(PoisonError::into_inner);
         for reply in waiters.drain(..) {
-            reply.send(ProfileError::ReaderClosed);
+            reply.send(reason.map_or(ProfileError::ReaderClosed, ProfileError::Storage));
         }
     }
 }

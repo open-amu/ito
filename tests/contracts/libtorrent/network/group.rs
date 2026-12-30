@@ -3,7 +3,7 @@
 
 use super::*;
 use ito_domain::{InstanceId, Session};
-use ito_runtime::{Files, SystemClock};
+use ito_runtime::Files;
 
 pub(super) fn sibling(t: &Trial) -> (Driver, Binding) {
     let session = Session {
@@ -16,7 +16,6 @@ pub(super) fn sibling(t: &Trial) -> (Driver, Binding) {
         &t.root,
         session,
         &t.host.scheduler,
-        &SystemClock,
     );
     let (info, _) =
         ito_libtorrent::sources::Metainfo::extract(&pieces::metadata()).expect("fixture");

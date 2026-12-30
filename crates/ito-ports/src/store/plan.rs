@@ -102,6 +102,7 @@ impl CommitPlan {
             | Write::Sharing(..)
             | Write::Restart(..)
             | Write::Retire(_)
+            | Write::InvalidateCompletion(_)
             | Write::RestoreHold
             | Write::RestoreVerified
             | Write::Select(..)
@@ -150,6 +151,7 @@ impl CommitPlan {
             | Write::Sharing(..)
             | Write::Restart(..)
             | Write::Retire(_)
+            | Write::InvalidateCompletion(_)
             | Write::RestoreHold
             | Write::RestoreVerified
             | Write::Select(..)

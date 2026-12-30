@@ -12,8 +12,8 @@ See [naming.md](../naming.md) for the rules. "Not" lists what must not be confus
 | 创建私有目录 | `create_private_directory` | Create one empty directory for application state or a future managed root | No owner seal or registration |
 | 受管根、对象令牌 | `FileRoot`, `FileIdentity` | A directory the host may manage, and the durable object token | Verify a token with volume, object and ownership stamp |
 | 容器、清单、目标、产物 | `Container`, `Manifest`, `Target`, `Artifact` | The private directory and every file one execution may touch | |
-| 文件占用、写租约、读租约 | `Files`, `WriteLease`, `ReadLease` | Reserve the group per execution and hold handles while authorized | |
-| 写句柄、读句柄 | `WriteHandle`, `ReadHandle` | The driver holds the whole write group. A reader opens one payload | A writer is a binding |
+| 文件占用、写租约 | `Files`, `WriteLease` | Reserve the group per execution and hold handles while authorized | |
+| 写句柄、读句柄 | `WriteHandle`, `ReadHandle` | The driver holds the whole write group. A read handle pins a payload or a whole read group | A writer is a binding |
 | 固定文件长度 | `payload_length`, `boundary_length` | Length reported by the installed descriptor. Audit all pins after collecting a run past EOF | Unknown length requires a read. Length never proves possession |
 | 原文件核验 | `check_pins` | Audit the base and installed group against the original pins without transferring data | A successful audit cannot certify closure |
 | 排空、排空租约 | `Drain`, `DrainLease` | Exclusive group lock after every handle is gone. The release commit rechecks group and stop proof | |
@@ -53,15 +53,19 @@ See [naming.md](../naming.md) for the rules. "Not" lists what must not be confus
 
 | Chinese | Code | Meaning | Not |
 |---|---|---|---|
-| 播放授权 | `PlaybackStore`, `PlaybackGrant` | Caller, binding, confirmed choice and file coordinates of one read decision | Recheck before delivery |
+| 播放授权、播放来源 | `PlaybackStore`, `PlaybackGrant`, `PlaybackSource`, `PlaybackInput` | Caller, writer binding or writerless execution, choice and file coordinates of one read decision | Recheck before delivery |
+| 只读文件组 | `ManagedRead`, `ReadGroup`, `read_group`, `direct_files` | Shared custody of a selection and its base that excludes every writer and drain | Physical custody alone cannot authorize delivery |
+| 直接播放、整片校验 | `Direct`, `direct_playback`, `PieceVerifier`, `PieceHashes`, `verify_piece`, `V2Piece` | Verify a whole logical piece against the stored metainfo of a writerless completed selection | Never trust an unauthenticated piece layer |
+| 分片布局、分段去向 | `Routes`, `Destination`, `Transfer`, `Slice` | Map a logical piece to selected payloads, the boundary file and virtual padding | Only padding can be synthesized |
+| 完成记录失效 | `invalidate_completion`, `InvalidateCompletion`, `WriteAuthority::Playback`, `completion_invalidations` | Withdraw inherited completion after verified damage under the original playback grant | No change of user intent |
 | 播放范围限制 | `PlaybackLimit` | A window exceeds the supported bytes, pieces, piece length or index | Waiting cannot fix it |
 | 播放调度、读者 | `Playback`, `ReaderId` | Readers of one task and caller, sharing piece demand | One window per reader |
 | 播放读者、读取结果 | `PlaybackReader`, `ReadStatus` | One selected file under a fixed grant and intent, and the outcome of filling the caller's whole buffer | Timeouts never deliver a prefix |
 | 读租约期限、续期 | `LeaseDeadline`, `Lease`, `ReaderLease` | Successful delivery extends a worker's physical lease. An idle handle can acquire another lease after validation | Idle handles do not pin files indefinitely |
 | 播放读者已关闭 | `ProfileError::ReaderClosed` | Only this reader or playback group ended. Recheck the task before opening a new reader | The profile can still serve requests |
 | 播放线程、播放读者登记表 | `PlaybackWorker`, `Readers` | At most one playback owner per active task, notified after transfer observation | The session alone waits on its driver |
-| 播放登记、线程状态 | `PlaybackRegistration`, `WorkerSlot` | The original session driver and its idle, live or failed playback worker | A failed thread cannot restart in place |
-| 播放组、播放等待、播放请求 | `Group`, `PlaybackWake`, `ReadRequest` | One task, caller, control version and confirmed selection, a shared wake signal and a whole range per reader | The worker never takes the application buffer |
+| 播放登记、线程状态 | `PlaybackRegistration`, `WorkerSlot` | The writer or direct source and its idle, live or failed worker | A failed thread cannot restart in place |
+| 播放组、播放等待、播放请求 | `Group`, `PlaybackWake`, `ReadRequest` | One task, caller, control version and selected group, a shared wake signal and a whole range per reader | The worker never takes the application buffer |
 | 读取调用、请求通道、读取回复 | `ReadCall`, `Requests`, `ReadSlot`, `ReadReply` | One active read through copy, one replaceable slot per lease, a private reply per call | A cancelled reader leaves siblings alone. Late replies cannot fill another call's buffer |
 | 播放交付、交付缓冲区 | `poll_owned`, `OwnedRangeStatus`, `PlaybackBuffer`, `copy_to_unless_cancelled` | Transfer one verified window with its reservation until consumption or drop | Check the original grant and cancellation again at consumption |
 | 配置订阅 | `ito_profile::Subscription` | One principal's owned pull stream, independent of the client but bound to the original profile and grant | No extra polling thread |

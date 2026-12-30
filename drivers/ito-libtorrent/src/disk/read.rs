@@ -42,7 +42,7 @@ impl<W: ManagedWrite> ManagedDisk<W> {
                 return Err(StoreFailure::Unavailable);
             }
         }
-        transfer.copy_from(&mut self.writer, self.boundary_index, bytes)
+        read_transfer(transfer, &mut self.writer, self.boundary_index, bytes)
     }
 
     /// A short physical slice rules out this candidate after a pin audit.
@@ -76,29 +76,20 @@ impl<W: ManagedWrite> ManagedDisk<W> {
             return Err(StoreFailure::Unauthorized);
         };
         let transfer = routes.piece(index)?;
-        let mut bytes = vec![0; transfer.len()];
-        transfer.copy_from(&mut self.writer, self.boundary_index, &mut bytes)?;
+        let mut bytes = vec![0; transfer.byte_count()];
+        read_transfer(transfer, &mut self.writer, self.boundary_index, &mut bytes)?;
         Ok(bytes)
     }
 }
 
-impl Transfer<'_> {
-    fn copy_from(
-        &self,
-        writer: &mut impl ManagedWrite,
-        boundary: usize,
-        bytes: &mut [u8],
-    ) -> Result<()> {
-        for slice in self.slices() {
-            let target = &mut bytes[slice.buffer];
-            match slice.destination {
-                Destination::Padding => target.fill(0),
-                Destination::Payload(file_id) => {
-                    writer.read_payload_at(file_id, slice.offset, target)?
-                }
-                Destination::Boundary => writer.read_boundary_at(boundary, slice.offset, target)?,
-            }
-        }
-        Ok(())
-    }
+fn read_transfer(
+    transfer: Transfer<'_>,
+    writer: &mut impl ManagedWrite,
+    boundary: usize,
+    bytes: &mut [u8],
+) -> Result<()> {
+    transfer.read(bytes, |file, offset, target| match file {
+        Some(file) => writer.read_payload_at(file, offset, target),
+        None => writer.read_boundary_at(boundary, offset, target),
+    })
 }

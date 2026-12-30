@@ -94,6 +94,13 @@ impl Parking {
         let mut empty = None;
         let previous = entries.get_mut(&key);
         let had_report = previous.is_some();
+        // A scan can have read the sealed revision just before a direct
+        // worker invalidated it. It cannot restore the old idle status.
+        if let Some(Entry::Intent { revision, .. }) = &previous
+            && revision.get() > task.revision().get()
+        {
+            return;
+        }
         let (prior, same_revision, damage) = match previous {
             Some(Entry::LostWorker) => return,
             Some(Entry::Intent {

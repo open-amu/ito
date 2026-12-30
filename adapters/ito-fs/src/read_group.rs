@@ -1,0 +1,149 @@
+//! A shared writer lock protects the entire selected group through the last
+//! read. Only the original, read-only pins can supply bytes for verification.
+
+use std::sync::Arc;
+
+use ito_ports::{
+    files::{FileId, ManagedRead, Manifest, Payload, ReadHandle},
+    store::StoreFailure,
+};
+
+use crate::{
+    Result,
+    container::{Access, Container},
+    os::LeaseMode,
+    pin::Pin,
+    root::Anchor,
+};
+
+/// One owner pins up to MAX_TARGETS base files and MAX_TARGETS selected
+/// payloads. Closing audits both sets and releases all handles, even on
+/// failure. Dropping cancels without a final audit. Neither path writes.
+///
+/// ```
+/// use ito_fs::ReadGroup;
+/// use ito_ports::files::ReadHandle;
+/// fn finish(group: ReadGroup) { let _ = group.close(); }
+/// ```
+///
+/// ```compile_fail
+/// use ito_fs::ReadGroup;
+/// fn forge(group: ReadGroup) { let _ = ReadGroup { ..group }; }
+/// ```
+#[must_use]
+pub struct ReadGroup {
+    base: Vec<Pin>,
+    payloads: Vec<Pin<FileId>>,
+    // Release the shared writer and drain locks after every member pin.
+    container: Container,
+}
+
+impl ReadGroup {
+    pub(super) fn open(anchor: Arc<Anchor>, base: &Manifest, payloads: &[Payload]) -> Result<Self> {
+        Container::check_payloads(&anchor, base, payloads)?;
+        let container = Container::open(anchor, base, Some(LeaseMode::Shared))?;
+        let mut files = Vec::with_capacity(base.artifacts.len());
+        for (index, artifact) in base.artifacts.iter().enumerate() {
+            let pin = match Pin::open(&container, index, artifact, Access::Read) {
+                Err(StoreFailure::Unavailable) if container.member_missing(artifact)? => {
+                    return Err(StoreFailure::Unauthorized);
+                }
+                result => result?,
+            };
+            files.push(pin);
+        }
+        let mut selected = Vec::with_capacity(payloads.len());
+        for file in payloads {
+            selected.push(Pin::open(
+                &container,
+                file.file_id,
+                &file.artifact,
+                Access::Read,
+            )?);
+        }
+        let group = Self {
+            base: files,
+            payloads: selected,
+            container,
+        };
+        group.check_pins()?;
+        Ok(group)
+    }
+
+    fn slot(&self, file: FileId) -> Result<usize> {
+        self.payloads
+            .binary_search_by_key(&file.get(), |pin| pin.member().get())
+            .map_err(|_| StoreFailure::Unauthorized)
+    }
+
+    // A member refusal is conclusive only under the original root and lease.
+    // Retry an unavailable lease, but keep descriptor pressure as Busy.
+    fn audit_failure(&self, error: StoreFailure) -> StoreFailure {
+        if error == StoreFailure::Unauthorized && self.is_lease_pending() {
+            return StoreFailure::Unavailable;
+        }
+        error
+    }
+}
+
+impl ReadHandle for ReadGroup {
+    fn close(self) -> Result<()> {
+        self.check_pins()
+    }
+}
+
+impl ManagedRead for ReadGroup {
+    fn check_pins(&self) -> Result<()> {
+        self.base
+            .iter()
+            .try_for_each(|pin| pin.verify(&self.container))
+            .and_then(|()| {
+                self.payloads
+                    .iter()
+                    .try_for_each(|pin| pin.verify(&self.container))
+            })
+            .map_err(|error| self.audit_failure(error))
+    }
+
+    fn is_lease_pending(&self) -> bool {
+        self.container.is_lease_pending()
+    }
+
+    fn payload_length(&self, file: FileId) -> Result<u64> {
+        self.payloads[self.slot(file)?]
+            .audit_length(&self.container)
+            .map_err(|error| self.audit_failure(error))
+    }
+
+    fn boundary_length(&self, index: usize) -> Result<u64> {
+        let pin = self.base.get(index).ok_or(StoreFailure::OutOfRange)?;
+        if !pin.supports_offsets() {
+            return Err(StoreFailure::Unauthorized);
+        }
+        pin.audit_length(&self.container)
+            .map_err(|error| self.audit_failure(error))
+    }
+
+    fn read_payload_at(&mut self, file: FileId, offset: u64, bytes: &mut [u8]) -> Result<()> {
+        self.slot(file)
+            .and_then(|slot| {
+                let pin = &mut self.payloads[slot];
+                pin.invalidate_audit();
+                pin.read_at(&self.container, offset, bytes)
+            })
+            .map_err(|error| self.audit_failure(error))
+            .inspect_err(|_| bytes.fill(0))
+    }
+
+    fn read_boundary_at(&mut self, index: usize, offset: u64, bytes: &mut [u8]) -> Result<()> {
+        self.base
+            .get_mut(index)
+            .ok_or(StoreFailure::OutOfRange)
+            .and_then(|pin| {
+                pin.invalidate_audit();
+                pin.read_at(&self.container, offset, bytes)
+            })
+            .map_err(|error| self.audit_failure(error))
+            .inspect_err(|_| bytes.fill(0))
+    }
+}
