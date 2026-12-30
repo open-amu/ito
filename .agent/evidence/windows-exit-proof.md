@@ -138,6 +138,9 @@ WSL run of `./tools/check.sh` passed 1,530 Rust tests, including the shared reop
 cases. Neither platform ignored any Rust tests. The VHDX test ran once on the earlier
 qualification binary described above.
 
+[Windows Release on CI](https://github.com/open-amu/ito/actions/runs/52698434816/job/163091808814)
+at `fff8d73` reported the same 33 distinct receipts plus the three elevated file cases.
+
 ## Limits
 
 No second computer, physical unplug, power cut, elevated same-user process query,
