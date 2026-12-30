@@ -22,7 +22,17 @@ pub(crate) struct Directory {
     ancestors: Vec<File>,
 }
 
+#[cfg(test)]
+thread_local! {
+    static WALKS: std::cell::Cell<usize> = const {std::cell::Cell::new(0)};
+}
+
 impl Directory {
+    #[cfg(test)]
+    pub(crate) fn walks() -> usize {
+        WALKS.get()
+    }
+
     /// Abandonment pins the sidecar's lineage until process exit. Leave
     /// the handles with the kernel while freeing the ancestor vector.
     pub(crate) fn retain_until_exit(self) {
@@ -35,6 +45,8 @@ impl Directory {
     /// Pin the containing directory of a database or backup. Reject an
     /// untrusted destination before any lock or journal can be created.
     pub(crate) fn open(path: &Path) -> Result<Self> {
+        #[cfg(test)]
+        WALKS.set(WALKS.get() + 1);
         check_names(path).map_err(storage_error)?;
         let mut parts = path.parent().ok_or(StoreError::Configuration)?.components();
         let (Some(Component::Prefix(prefix)), Some(Component::RootDir)) =
@@ -63,6 +75,13 @@ impl Directory {
         // WAL nor the shared memory file. Check file inheritance too.
         check_private_parent(&parent).map_err(|_| StoreError::Configuration)?;
         Ok(Self { parent, ancestors })
+    }
+
+    // The reservation holds this parent and every ancestor without
+    // delete sharing. Resolve a single member again under that same pin.
+    pub(crate) fn read_member(&self, name: &std::ffi::OsStr) -> Result<File> {
+        check_private_parent(&self.parent).map_err(|_| StoreError::Configuration)?;
+        super::existing(&self.parent, name, Kind::Read)
     }
 
     pub(crate) fn flush_handle(&self) -> io::Result<File> {

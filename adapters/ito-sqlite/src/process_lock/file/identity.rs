@@ -42,6 +42,10 @@ fn key(metadata: &Metadata) -> Result<(u64, u64)> {
     Ok((device(metadata), metadata.ino()))
 }
 
+pub(super) fn check_held(lock: &super::Reservation) -> Result<()> {
+    check_file(&lock.sidecar, lock.descriptor()?)
+}
+
 pub(super) fn check_file(name: &Path, file: &File) -> Result<()> {
     if key(&name.symlink_metadata()?)? != key(&file.metadata()?)? {
         return Err(StoreError::Configuration);
@@ -91,8 +95,8 @@ impl Pair {
             .into()
     }
 
-    pub(super) fn check(&self, path: &Path, file: &File) -> Result<()> {
-        let now = Self::read(path, file)?;
+    pub(super) fn check(&self, path: &Path, lock: &super::Reservation) -> Result<()> {
+        let now = Self::read(path, lock.descriptor()?)?;
         if now.database != self.database || now.lock != self.lock {
             return Err(StoreError::Unauthorized);
         }

@@ -1,6 +1,7 @@
 //! NTFS identities include the full volume serial and all 128 bits of the
 //! file number. A name probe uses the same pinned path walk as SQLite.
 
+use super::Reservation;
 use crate::{Result, StoreError, open};
 use ito_ports::store::History;
 use ito_winfs_sys::handles;
@@ -11,6 +12,23 @@ pub(super) use ito_winfs_sys::flush_directory;
 
 pub(super) fn directory(path: &Path) -> Result<File> {
     Ok(open::Directory::open(path)?.flush_handle()?)
+}
+
+// On local NTFS each containing-sync-root query can leave an OS handle
+// behind. Use the directory pinned at reservation for recurring checks.
+// A proof still requires a fresh path walk and independent lock attempt.
+fn member(lock: &Reservation, path: &Path) -> Result<File> {
+    let directory = lock.directory.as_ref().ok_or(StoreError::Closed)?;
+    directory.read_member(path.file_name().ok_or(StoreError::Configuration)?)
+}
+
+pub(super) fn check_held(lock: &Reservation) -> Result<()> {
+    let file = lock.descriptor()?;
+    handles::check_kind(file, false)?;
+    if handles::identity(&member(lock, &lock.sidecar)?)? != handles::identity(file)? {
+        return Err(StoreError::Configuration);
+    }
+    Ok(())
 }
 
 pub(super) fn check_file(name: &Path, file: &File) -> Result<()> {
@@ -65,8 +83,10 @@ impl Pair {
         ))
     }
 
-    pub(super) fn check(&self, path: &Path, file: &File) -> Result<()> {
-        if Self::read(path, file)? != *self {
+    pub(super) fn check(&self, path: &Path, lock: &Reservation) -> Result<()> {
+        if handles::identity(&member(lock, path)?)? != self.database
+            || handles::identity(lock.descriptor()?)? != self.lock
+        {
             return Err(StoreError::Unauthorized);
         }
         Ok(())

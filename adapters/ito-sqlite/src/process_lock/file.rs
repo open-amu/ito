@@ -135,8 +135,7 @@ impl Reservation {
         {
             identity::check_file(&self.sidecar, self.descriptor()?)?;
             let previous = self.previous.take();
-            let (stamp, prior) =
-                stamp::Stamp::install(path, self.descriptor()?, store, previous, owner)?;
+            let (stamp, prior) = stamp::Stamp::install(path, self, store, previous, owner)?;
             self.stamp = Some(stamp);
             return Ok(prior);
         }
@@ -163,9 +162,9 @@ impl Reservation {
     }
 
     pub(super) fn check(&self) -> Result<()> {
-        identity::check_file(&self.sidecar, self.descriptor()?)?;
+        identity::check_held(self)?;
         if let Some(stamp) = &self.stamp {
-            stamp.check(self.descriptor()?)?;
+            stamp.check(self)?;
         } else if self.descriptor()?.metadata()?.len() != 0 {
             return Err(StoreError::Unauthorized);
         }

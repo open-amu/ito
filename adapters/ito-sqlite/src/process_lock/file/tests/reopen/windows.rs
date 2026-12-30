@@ -15,7 +15,16 @@ fn the_pins_protect_both_names_and_a_changed_record_revokes_proof() -> Result<()
     let name = path.with_extension("db.ito-life");
     killed(&path, "", || Ok(()))?;
     let (store, lock) = ProcessLock::open(&path, None, Fixed)?;
+    let before = crate::open::Directory::walks();
+    for _ in 0..8 {
+        lock.check()?;
+    }
+    assert_eq!(crate::open::Directory::walks(), before, "already pinned");
     assert!(proof(&store, &lock)?);
+    assert!(
+        crate::open::Directory::walks() > before,
+        "fresh proof probe"
+    );
     for pinned in [&path, &name] {
         let error = fs::rename(pinned, dir.path().join("old")).expect_err("pinned name");
         assert_eq!(error.raw_os_error(), Some(32));
