@@ -24,14 +24,18 @@
 
 ## 进程寿命锁里的磁盘记录
 
-Linux 上的 `.ito-life` 使用第 3 版[锁记录](../../adapters/ito-sqlite/src/process_lock/file/record.rs)，数据库仍是第 16 版。第 2 版锁记录不能为已有执行提供证明。更换程序版本前，请先正常关闭配置。macOS 的锁记录仍用第 2 版。
-
-为判断[换容器后能否接手](crash-recovery.md#旧写者和宿主一起消失时)，Ito 从已加锁的文件查出所在卷的[全部块设备](../../adapters/ito-volume-sys/src/linux/disk.rs)，按设备编号排序，把每项的设备编号和磁盘序号一起算成一份 SHA-256 摘要，写入锁记录。
+macOS 使用第 2 版[锁记录](../../adapters/ito-sqlite/src/process_lock/file/record.rs)。Linux 使用第 3 版，不沿用第 2 版的退出证明。更换程序版本前，请先正常关闭配置。为判断[换容器后能否接手](crash-recovery.md#旧写者和宿主一起消失时)，Ito 从已加锁的文件查出所在卷的[全部块设备](../../adapters/ito-volume-sys/src/linux/disk.rs)，按设备编号排序，把每项的设备编号和磁盘序号一起算成一份 SHA-256 摘要，写入锁记录。
 
 - ext4 和 XFS 使用文件所在的设备。若是分区，保留分区的设备编号，磁盘序号取自整块磁盘。
 - Btrfs 的文件设备编号是虚拟的。Ito 按文件系统 UUID 从 `/sys` 列出全部设备，核对数量、重复项和读取前后的文件系统信息。
 
 设备信息读不到或不完整时，Ito 把摘要留为全零，不能靠这份记录判断磁盘是否一直连接。若能直接核实旧进程已退出，则无需比较磁盘序号。
+
+## Windows 进程寿命锁记录
+
+- [第 1 版记录](../../adapters/ito-sqlite/src/process_lock/file/record/windows.rs)共 100 字节，整数用大端序。前 56 字节依次是覆盖下界、与数据库配对的随机标记和文件身份摘要。接下来是 4 字节进程编号和 8 字节创建时间（`FILETIME`），这 12 字节全零表示已释放。最后 32 字节是格式标识 `ito-process-lock-windows-v1` 与前 68 字节依次拼接后的 SHA-256 校验值。
+- 父目录、数据库和锁文件须在同一卷上。[文件身份摘要](../../adapters/ito-sqlite/src/process_lock/file/windows.rs)包含配置编号、存储世代、64 位卷序列号和两个 128 位文件编号。Windows 会阻止其他句柄读取锁定区域，Ito 用持锁的句柄读写记录。完整记录原位覆盖后，先刷新文件，再刷新父目录。
+- 数据库仍为第 16 版。更换程序版本前，先正常关闭配置并退出宿主，保留原库和锁文件。回退到同样支持第 16 版的旧 Windows 程序后，不能用这份记录证明退出。换回新版也无法补回已经中断的证明。
 
 ## 每次打开都检查什么
 

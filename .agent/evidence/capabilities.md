@@ -41,8 +41,7 @@ Open platform work is listed in [platforms](platforms.md).
 
 ## Process lifetime lock
 
-2026-12-30 UTC. Enabled on macOS arm64 and Linux arm64 and x64. Windows x64 remains disabled. See the
-[tests and limits](engine-exit-proof.md) and [assumptions](../decisions/exit-needs-independent-proof.md).
+2026-12-30 UTC. [Enabled targets](engine-exit-proof.md) and [assumptions](../decisions/exit-needs-independent-proof.md).
 
 - macOS arm64 at `868e85a8` passed six remounts on APFS and journaled HFS+. A living owner blocked
   both opens after losing its lock. An ordinary user retained proof across two opens with
@@ -51,6 +50,7 @@ Open platform work is listed in [platforms](platforms.md).
   namespaces on Btrfs after SIGKILL. The live owner blocked both opens. A second open kept the claim.
 - Linux x64 [CI at `ec210b00`](linux-exit-proof.md#linux-x64-ci) passed remounts and container recovery
   on XFS, ext4 and Btrfs. A hidden living writer on a changed disk and both snapshots received no proof.
+- [Windows 11 x64](windows-exit-proof.md) on local NTFS passed live lock loss, VHDX reattachment and recovery before the first seal.
 
 ## Managed metainfo
 

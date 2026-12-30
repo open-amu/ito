@@ -65,6 +65,16 @@ TCP 监听、uTP 和 DHT 使用独占端口。子进程不会继承桥创建的�
 
 密钥由 Windows 数据保护接口（DPAPI）绑定当前用户。换用户，或把文件复制到别的电脑，都解不开。凭据测试覆盖并发写入、拒绝损坏或被挪用的文件、强制结束进程后重新打开，以及更换密钥。
 
+## 进程退出证明
+
+受管配置在本地 NTFS 上用 [`.ito-life` 记录](../design/storage.md#windows-进程寿命锁记录)核实上次的持有者。适用范围见[平台表](README.md#进程退出证明)。先确认原卷符合[单机挂载条件](../design/crash-recovery.md#旧写者和宿主一起消失时)。Windows 只查本机进程，不记录电脑或系统启动标识。休眠、快速启动和启动标识变化都不能证明进程退出。
+
+[进程查询](../../adapters/ito-process-sys/src/windows.rs)按记录的进程编号打开句柄，读取创建时间，再用同一句柄以零等待时间调用 `WaitForSingleObject`。即使退出码是 259、进程对象仍被引用，也以等待结果为准。
+
+创建时间相同且尚未退出时，打开和还原都返回 `Busy`，锁记录不变。编号不存在、创建时间不同或进程已退出时，继续核对数据库、锁和文件占用。无权查询或调用出错时不能证明退出，也不靠磁盘序号或进程序号 `SequenceNumber` 推断，见[长期受阻的处理办法](../guides/troubleshooting.md#停不下来放不开文件)。
+
+旧进程退出后，即使子进程仍拿着继承的句柄，另一个进程也可能已经能加锁。Ito 打开的数据库、锁和载荷文件句柄均不可继承。[继承测试](../../tests/platform/windows/locks/inheritance.rs)在子进程仍存活时逐个核对这些文件，并用一个允许继承的文件做对照。
+
 ## 持续集成
 
 [工作流](../../.github/workflows/ci.yml)每次运行核心检查。跟踪器和凭据由平台任务按变更范围检查。影响原生桥、平台代码或受管文件测试的改动会触发 Windows 发布版作业。推送到 `main` 或手动触发时，同一范围另跑 AddressSanitizer 地址检查。
@@ -100,7 +110,7 @@ python -X utf8 -B tools/check.py windows-volume NTFS (Read-Host 'NTFS 目录的�
 
 在普通用户的开发者终端执行 `python -X utf8 -B tools/check.py windows-files local`。需要本地 NTFS 临时目录、一个空闲盘符和设置[目录大小写敏感](https://learn.microsoft.com/zh-cn/windows/wsl/case-sensitivity)的能力。检查仅改变临时夹具的权限和标志，为临时目录建立 `subst` 别名，结束时按目标精确删除别名。
 
-文件测试使用发布版构建。以下命令共用前缀 `python -X utf8 -B tools/check.py windows-files`。每项都要成功退出，并为组内每条用例各输出一次 `ITO_WINDOWS_FILE_OK` 和完整测试名。缺少环境会失败。覆盖范围见[实测记录](../../.agent/evidence/windows-contracts.md)。
+文件测试使用发布版构建。以下命令共用前缀 `python -X utf8 -B tools/check.py windows-files`。每项都要成功退出，并为组内每条用例各输出一次 `ITO_WINDOWS_FILE_OK` 和完整测试名。缺少环境会失败。本地组也逐条核对进程观察、未封存任务恢复和旧进程丢锁等用例。覆盖范围见[文件实测记录](../../.agent/evidence/windows-contracts.md)和[退出证明实测记录](../../.agent/evidence/windows-exit-proof.md)。
 
 | 参数 | 运行条件 |
 |---|---|
@@ -110,6 +120,24 @@ python -X utf8 -B tools/check.py windows-volume NTFS (Read-Host 'NTFS 目录的�
 | `network 盘符根路径` | 已连接的映射网络盘，路径要含盘符后的反斜杠 |
 
 后三项只查询指定夹具，不挂载卷、不注册同步服务、不建立共享。目录须用绝对路径，上级目录不能有重解析点。云占位检查不验证同步服务是否在线。
+
+### 重新挂载检查
+
+这项[手动检查](../../.agent/evidence/windows-exit-proof.md)不在持续集成里运行。需要本地 NTFS、一个空闲盘符和同一用户的两个 x64 PowerShell 7 终端。**只给管理新建 VHDX 的脚本提升权限。** 不传入现有镜像、磁盘编号或盘符。先在普通用户开发者终端进入仓库根目录，运行以下命令。
+
+```powershell
+cargo build --locked --manifest-path tests/Cargo.toml --bin remount_probe --target-dir target/remount
+if ($LASTEXITCODE -ne 0) { throw 'remount_probe build failed' }
+$probe = (Resolve-Path -LiteralPath target/remount/debug/remount_probe.exe).Path
+pwsh -NoProfile -File tools/windows/remount-owner.ps1 -Probe $probe
+```
+
+[普通用户脚本](../../tools/windows/remount-owner.ps1)会输出一条带随机会话编号的命令。保持窗口打开，在同一仓库根目录的管理员终端执行这条命令。不要手动选择、格式化或卸载任何磁盘。
+
+1. [管理员脚本](../../tools/windows/remount.ps1)新建 256 MiB 的 VHDX，核对新镜像对应的磁盘编号和新分区后才格式化为 NTFS。
+2. [普通用户进程](../../tests/src/bin/remount_probe/process_lock/windows.rs)绑定写者，在首次封存前停住。管理员脚本核对卷所属的磁盘和分区，强制卸载，拆下镜像再接回。盘符要相同，磁盘编号可以改变。
+3. 旧进程通过原句柄写入载荷、在原目录中创建文件、提交数据库事务都必须失败。新进程应能加锁，但打开和还原都须返回 `Busy`，记录逐字节不变。若出现 `STALE WRITE SUCCEEDED`，立即停止验收并保留失败信息。
+4. 强行结束旧进程后，新进程接手原任务，再次打开核对任务和文件占用。两个脚本都须成功退出，普通终端应依次出现 `STALE WRITES REFUSED`、`BUSY UNCHANGED`、`OWNER KILLED`、`RECOVERED TWICE` 和 `CLEAN`。最后一项确认临时镜像已拆下并删除。
 
 ### 常见问题
 

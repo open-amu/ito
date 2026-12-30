@@ -9,26 +9,39 @@ Bind an unanswered create to the exact `Uncertain` attempt. Store the witness al
 open question. Never infer a reply, binding, rejection or stop page. Isolate late answers.
 
 **Why.** A parent can reap its child. A self-restarting host needs equivalent [platform evidence](../evidence/platforms.md).
-**Rejected.** A free lock, absent PID, PID lacking birth and boot identity or `DriverNotBuilt`
-could leave a late create or surviving child writing the same files.
+**Rejected.** A free lock, a PID lookup alone or `DriverNotBuilt` cannot account for a late
+create or surviving child writing the same files.
 
 **In-process drivers, 2026-12-29.** On [tested platforms](../evidence/capabilities.md#process-lifetime-lock),
 the [process lifetime lock](../../adapters/ito-sqlite/src/process_lock.rs) and its record can supply
 item 1. Closing the store releases only `.ito-lock`. A forced unmount can take `.ito-life` away from
-a living owner. An inherited descriptor can also keep the lock after the owner dies.
+a living owner. On Unix an inherited descriptor can also keep the lock after the owner dies.
 
 **What the proof assumes**
 
 1. Only Ito changes the contents of the database and `.ito-life`. Putting back old contents of either
    or both files, or opening a copy of the volume, is a restore and must go through [`restore`](../rules/behaviour.md#restart).
 2. Data that was synced stays on disk.
-3. The system reports boot, process and volume identities correctly.
+3. The system reports process and volume identities and any platform-specific boot identity correctly.
+4. On every platform a local volume is attached to one computer at a time. When the volume
+   leaves, all old handles on that computer permanently lose write access, including after
+   reattachment. Mounting the same disk on multiple computers at once is unsupported.
+   After a move the new host may decide exit by its local process observation.
 
-**Owner.** Take the lock and inspect its record before changing the database. Compare boot session,
-PID and process start time. On macOS use `KERN_PROC_PID` for both processes so a new owner of
-the PID can be identified even when it belongs to another user. A living owner, including the
-caller, means `Busy`. Leave the record untouched. A released record or a confirmed exit allows
-the next check. An inconclusive observation ends prior coverage unless the Linux check below succeeds.
+**Owner.** Take the lock and inspect its record before changing the database. Compare the
+local PID and start time. On Unix also compare the boot session. On macOS use `KERN_PROC_PID`
+for both processes so a new owner of the PID can be identified even when it belongs to another
+user. A living owner, including the caller, means `Busy`. Leave the record untouched.
+A released record or a confirmed exit allows the next check. An inconclusive observation ends prior coverage unless the Linux check below succeeds.
+
+**Windows.** Use [one process handle](../../adapters/ito-process-sys/src/windows.rs) for creation
+time and a zero-time wait. Matching creation time and an unsignalled process mean `Busy`.
+An unassigned nonzero PID, a signalled object or a different creation time establishes exit.
+A retained handle can outlive the process, including one that exited with code 259. A missing
+right, incomplete identity or other error gives `Unknown` and ends prior coverage. An inaccessible
+system process reusing the number can therefore strand an unsealed task indefinitely.
+There is no disk fallback. Do not infer exit from boot changes across hibernation or fast startup.
+No machine identifier, boot identifier or sequence number is recorded.
 
 **Linux containers.** Within one boot, looking up a PID requires the same PID namespace. Start ticks are comparable
 across time namespaces when both observers have the same `boottime` offset. A different or
@@ -51,15 +64,26 @@ A later open cannot restore it. A task killed before its first seal may then rem
 A visible live owner still means `Busy`. A confirmed exit needs no disk match, even after a remount.
 Keep all file and custody checks in either case. See [Linux checks](../evidence/linux-exit-proof.md).
 
-**Files.** Match the storage history, volume UUID, Btrfs subvolume, both inodes and a shared random
-mark. An inode can be reused. Compare the pinned directory's device number with both files at open.
+**Files.** Match storage history and the shared random mark. On Unix match volume UUID,
+Btrfs subvolume and both inodes. An inode can be reused. Compare the pinned directory's device number with both files at open.
 This mount check is separate from the Linux disk set. An unavailable stable identity ends coverage.
 Other I/O errors fail the open. Before issuing proof, recheck both names and the record and require
 an independent open of the lock file to conflict.
 
+On [Windows NTFS](../evidence/windows-exit-proof.md) require the same full volume serial for the
+directory, database and lock. Bind both 128-bit file IDs. Read and overwrite the locked range
+only through its locking handle. Flush the file and then the directory on publication and release.
+Reopen through the checked directory walk for the conflict test. A surviving child can keep
+a handle after Windows drops the lock, so [check inheritance](../../tests/platform/windows/locks/inheritance.rs)
+independently of exclusion.
+
 **Coverage.** Linux lock format v3 adds a checksum-covered digest of the ordered device and sequence
 pairs. Fixed size keeps in-place publication possible as membership changes. A zero digest means
 unavailable. Older records grant no proof. The database stays at v16 and macOS keeps lock format v2.
+[Windows v1](../../adapters/ito-sqlite/src/process_lock/file/record/windows.rs) has 100 bytes.
+The 56-byte common prefix holds the floor, random mark and binding. Append a 32-bit PID and
+64-bit creation FILETIME, both big-endian. Zero both on release. SHA-256 covers the domain
+`ito-process-lock-windows-v1` followed by these 68 bytes. Append the 32-byte digest.
 Start after the highest existing execution ID on upgrade or a break in coverage.
 Commit the new database mark first. Overwrite a full-sized record in place to keep its evidence
 until the first write. Sync the record and parent directory before registration.
@@ -72,6 +96,11 @@ Preserve coverage for an unsent successor across clean handoff only when every r
 and the [final transaction](../../adapters/ito-sqlite/src/shutdown/proofs.rs) excludes unsettled creates
 and active bindings. A retained binding clears the database mark in that transaction, before the
 owner records release. This order protects a crash between the two writes.
+
+**Rollback on Windows.** Drain and close every registered writer and close the profile before
+returning to an older Windows build. The older build cannot check this owner and can clear
+the record and database mark. It cannot recover interrupted work via this proof. Upgrading
+again cannot restore lost coverage. Leave the database and sidecar together.
 
 **Closing during native startup.** A slot can be full or a worker can
 fail before dispatch. Close can begin after the session thread exits

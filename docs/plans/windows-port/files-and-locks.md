@@ -97,4 +97,4 @@ Windows 后端实现与 Unix 后端相同的 `FileRoot`、`PayloadRoot` 契约�
   - 只检查写入类权限，与 Unix 只看 `022` 一致。
 - **新建对象**　目录与文件在 `NtCreateFile` 时直接带入受保护 DACL，创建后没有窗口期：当前用户、`SYSTEM`、Administrators 完全控制，可被子对象继承，并阻断父级继承。这对应 Unix 的 `0700` 与 `0600`。
 - **检查范围**　根、容器、容器内各级目录与文件逐个检查，与 Unix 相同。祖先目录不检查私有性，只检查重解析点和 `.ito-owner`。
-- **句柄继承**　句柄一律不可继承：不设 `OBJ_INHERIT`，也不设 `bInheritHandle`。这对应 `O_CLOEXEC`。
+- **句柄继承**　打开时不设 `OBJ_INHERIT` 或 `bInheritHandle`。锁放开后，继承的句柄仍可能有效。[独立进程测试](../../../tests/platform/windows/locks/inheritance.rs)核对数据库、锁和载荷文件句柄均不传给子进程。

@@ -16,18 +16,19 @@ whole profile, and a removed task gives up its claim once everything drained.
 ## Process lifetime lock
 
 [ProcessLock](../../adapters/ito-sqlite/src/process_lock.rs) supports in-process drivers on macOS
-arm64 and Linux arm64 and x64. See the [tested scope](../evidence/capabilities.md#process-lifetime-lock)
+arm64, Linux arm64 and x64, and Windows x64 on [local NTFS](../evidence/windows-exit-proof.md). See the [tested scope](../evidence/capabilities.md#process-lifetime-lock)
 and [decision and limits on copies](../decisions/exit-needs-independent-proof.md).
 
 1. Under the database lock, [reserve](../../adapters/ito-sqlite/src/process_lock/file.rs) `.ito-life`
    and inspect the [owner record](../../adapters/ito-sqlite/src/process_lock/file/record.rs) before
    SQLite activation or restore. If the previous owner is still alive, even in the same process,
    open returns `Busy` and preserves the record. This holds after a forced unmount drops the lock.
-2. [ProcessIdentity](../../adapters/ito-process-sys/src/lib.rs) compares boot, PID and process start.
+2. [ProcessIdentity](../../adapters/ito-process-sys/src/lib.rs) compares PID and process start. Unix also checks boot.
    [Linux](../../adapters/ito-process-sys/src/linux.rs) checks the PID namespace and the observer's
    `boottime` offset. It uses a process descriptor to distinguish exit from a hidden process.
    [Darwin](../../adapters/ito-process-sys/src/darwin.rs) reads the boot session and uses
-   `KERN_PROC_PID` for both start times. Neither adapter decides coverage.
+   `KERN_PROC_PID` for both start times. [Windows](../../adapters/ito-process-sys/src/windows.rs) compares
+   creation FILETIME and polls the same process handle. SQLite decides coverage.
    Only the [Linux record](../../adapters/ito-sqlite/src/process_lock/file/record/linux.rs) can
    accept `Unknown`, with a valid owner from this boot and matching complete [disk observations](../../adapters/ito-volume-sys/src/linux/disk.rs)
    from the locked file. `Alive` always blocks and `Gone` needs no disk observation.
@@ -35,6 +36,8 @@ and [decision and limits on copies](../decisions/exit-needs-independent-proof.md
    by storage history, parent volume UUID, Btrfs subvolume and both inodes. Compare each file's device
    number with the pinned parent's at open. Keep it out of the stable binding. A mismatch or unsupported
    volume allows open without proof. An I/O failure reading the volume fails the open.
+   [Windows](../../adapters/ito-sqlite/src/process_lock/file/windows.rs) binds a single full volume
+   serial and both 128-bit file IDs. Only the locking handle can read the locked range.
 4. [Install the stamp](../../adapters/ito-sqlite/src/process_lock/file/stamp.rs) using the
    [database mark](store.md). A missing or mismatched record starts coverage after the highest existing execution.
    Overwrite a complete record without first truncating it. Sync the new owner record and
@@ -66,10 +69,12 @@ and [decision and limits on copies](../decisions/exit-needs-independent-proof.md
 - [recovery.rs](../../tests/contracts/recovery.rs), [restore.rs](../../tests/contracts/restore.rs)
 - [Windows backup and restore](../../tests/platform/windows/sqlite/backup.rs), [failure boundaries](../../adapters/ito-sqlite/src/open/backup/windows/tests.rs)
 - Crash: [restart.rs](../../tests/faults/restart.rs), [lost_writer/restore.rs](../../tests/faults/lost_writer/restore.rs), [open/tests/interruption.rs](../../adapters/ito-sqlite/src/open/tests/interruption.rs)
-- [Process handoff](../../tests/faults/managed/process_lock.rs), [inherited description](../../adapters/ito-sqlite/src/process_lock/file/tests.rs), [clean close](../../adapters/ito-sqlite/src/process_lock/tests.rs)
+- [Process handoff](../../tests/faults/managed/process_lock.rs), [inherited description](../../adapters/ito-sqlite/src/process_lock/file/tests/unix.rs), [clean close](../../adapters/ito-sqlite/src/process_lock/tests.rs)
 - [Process identity and PID reuse](../../adapters/ito-process-sys/src/tests.rs),
   [Linux process visibility](../../adapters/ito-process-sys/src/linux/tests.rs),
   [Darwin process states](../../adapters/ito-process-sys/src/darwin/tests.rs),
+  [Windows process objects](../../adapters/ito-process-sys/src/windows/tests.rs),
+  [locked Windows record](../../adapters/ito-sqlite/src/process_lock/file/tests/reopen/windows.rs),
   [device changes and lock loss](../../adapters/ito-sqlite/src/process_lock/file/tests/reopen.rs),
   [file and volume identities](../../adapters/ito-sqlite/src/process_lock/file/identity/tests.rs)
 - [Copies and lost coverage](../../adapters/ito-sqlite/src/process_lock/file/tests/reopen/coverage.rs),

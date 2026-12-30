@@ -15,7 +15,7 @@ UI or remote API in this repository.
 | `crates/ito-runtime` | use case entries, scheduler | calls store and drivers through ports |
 | [crates/ito-profile](../../crates/ito-profile/src/lib.rs) | managed profile assembly | composes runtime and adapters, enables libtorrent with `native` |
 | `adapters/ito-sqlite` | the store and [process lifetime lock](recovery.md#process-lifetime-lock) | one database per profile |
-| [adapters/ito-process-sys](../../adapters/ito-process-sys/src/lib.rs) | boot and process identity | Linux and macOS observations for the SQLite adapter |
+| [adapters/ito-process-sys](../../adapters/ito-process-sys/src/lib.rs) | process identity | Linux, macOS and Windows observations for the SQLite adapter |
 | `adapters/ito-fs`, [adapters/ito-volume-sys](../../adapters/ito-volume-sys/src/lib.rs) | managed files and stable volume identity | Linux, macOS and Windows x64 on NTFS. SQLite also checks the volume on Unix |
 | `adapters/ito-winfs-sys` | Windows handle operations, ACLs, locks, streams and flushing | file and SQLite adapters only |
 | `adapters/ito-tracker`, `adapters/ito-credentials` | tracker client, source vault and key stores | |
