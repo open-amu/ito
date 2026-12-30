@@ -1,8 +1,7 @@
 # Playback cancellations and duplicate downloads
 
 2026-12-30 UTC, macOS 27.3.1 arm64, Apple M5 Pro, 24 GiB, internal APFS on AC.
-The [contract](#one-read-can-exceed-64-frames) exercises Ito. The [measurement](#three-supplier-diagnostic)
-isolates the cost of two read patterns in the pinned libtorrent 2.0.16 picker.
+The contract exercises Ito. The diagnostic compares two read patterns in libtorrent 2.0.16.
 
 ## One read can exceed 64 frames
 
@@ -11,13 +10,10 @@ with `cargo test --manifest-path tests/Cargo.toml --offline --locked --target aa
 A single plain TCP metadata peer offered the [WAN file](../../tests/contracts/libtorrent_peer/resume/layout.rs).
 Four 16 KiB prefix pieces were verified before a single seek covering the whole file.
 
-For each missing piece the test queued up to four requests, submitted the real deadline,
-and waited for a cancel for every other outstanding block. It then sent **every** queued
-copy of just the wanted piece and waited for possession before submitting the next deadline.
-Only that piece could be time-critical. Its completion emptied the set. The next
-insert scheduled another pass through ordinary requests. Successive deadlines
-cancelled three other blocks nine times, then two, one and zero. The picker could choose
-the order of requests within each group.
+With up to four requests queued, the test set one deadline, waited for every other
+block's cancel and sent all queued copies of the wanted piece. Possession emptied the
+critical set before the next deadline. Nine passes cancelled three blocks each, then
+two, one and zero. The picker could choose the order of requests within each group.
 
 The peer received 42 requests and 30 cancels. These alone exceed 64. All 42 replies
 arrived (688,128 bytes beyond the prefix). Playback verified the file. Replaying the incoming
@@ -25,6 +21,10 @@ order with the [immediate WAN reply policy](../../tests/contracts/libtorrent_pee
 tripped `self.0.len() <= 4 * COUNT` at event 65 before the fix. The full exchange had 114
 events. Delaying the replies forces the scheduling opportunity. The failed CI job 162968341828
 retained no trace, so its exact sequence remains unknown.
+
+Linux x86_64 release WAN on 2026-12-30 UTC peaked at 37 frames (9 cancels, 2 replacements)
+at `3e6209f1` and 34 (8 cancels, 1 replacement) at `2a450af0`, both during the in-flight seek.
+The other nine traces in each run had 24 frames without cancels or repeated requests.
 
 The [bound](../../tests/contracts/libtorrent_peer/resume.rs) applies to this one-block-per-piece
 fixture and a single non-FAST peer. In [DuringRequest](../../tests/contracts/libtorrent_peer/wan/managed.rs)
