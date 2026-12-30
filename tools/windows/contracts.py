@@ -25,6 +25,7 @@ LOCAL = (
     "records::dropping_only_the_named_stream_revokes_access_to_the_original_payload",
     "records::registration_uses_a_persistent_private_lock_for_the_full_identity",
     "locks::reader_pins_exclude_whole_file_locks_on_the_lease_and_payload",
+    "locks::inheritance::a_surviving_child_inherits_no_database_lock_or_payload_handle",
 )
 JUNCTION = "registration::symlinks_and_untrusted_roots_cannot_be_adopted"
 SUBST = "volumes::a_substituted_drive_cannot_replace_the_volume_root"

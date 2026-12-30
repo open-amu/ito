@@ -50,7 +50,8 @@ class ReceiptTests(unittest.TestCase):
         self.assertEqual([entry.args[0] for entry in run.call_args_list],
                          [contracts.ROOTS, contracts.WINDOWS, contracts.WINDOWS])
         cases = [test for entry in run.call_args_list for test in entry.args[1]]
-        self.assertEqual(len(cases), 13)
+        self.assertIn("locks::inheritance::a_surviving_child_inherits_no_database_lock_or_payload_handle", cases)
+        self.assertEqual(len(cases), 14)
         self.assertEqual(len(set(cases)), len(cases))
         self.assertEqual(output.getvalue().splitlines(), ["ITO_WINDOWS_FILE_OK " + c for c in cases])
 
