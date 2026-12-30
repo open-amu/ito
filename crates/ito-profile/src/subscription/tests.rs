@@ -187,3 +187,26 @@ fn cancelling_an_acknowledgment_before_delivery_preserves_the_previous_cursor() 
     assert_eq!(stream.last_applied(), start);
     assert_eq!(host.shutdown(WAIT), Ok(ShutdownState::Clean));
 }
+
+#[test]
+fn a_staged_backup_does_not_delay_cancellation_of_an_event_wait() {
+    let (_sessions, temp, host, app) = profile();
+    let start = app.snapshot(Filter::All).expect("snapshot").cursor();
+    let stream = app.subscribe(start, NonZeroU16::MIN).expect("start");
+    crate::fixture::backup::during(&host, &temp.path().join("db/copy.db"), || {
+        let (returned, wait) = mpsc::sync_channel(1);
+        thread::scope(|scope| {
+            scope.spawn(|| returned.send(stream.next_batch(WAIT)).expect("poll"));
+            eventually(|| matches!(*stream.access.lock().expect("access"), Access::Active(_)));
+            stream.cancel();
+            assert_eq!(
+                wait.recv_timeout(Duration::from_millis(500))
+                    .expect("interrupted")
+                    .err(),
+                Some(ProfileError::Cancelled)
+            );
+            assert_eq!(stream.last_applied(), start);
+        });
+    });
+    assert_eq!(host.shutdown(WAIT), Ok(ShutdownState::Clean));
+}

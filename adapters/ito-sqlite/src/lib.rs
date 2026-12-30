@@ -48,6 +48,7 @@ type Result<T> = std::result::Result<T, StoreError>;
 pub struct SqliteStore {
     // Field order drains the writer before Drop releases the profile lock.
     writer: writer::Writer,
+    backup_reader: reader::Reader,
     reader: reader::Reader,
     clock: Arc<dyn Clock + Send + Sync>,
     watch: watch::Signal,
@@ -73,6 +74,7 @@ impl SqliteStore {
         keep_coverage: bool,
         clock: impl Clock + Send + Sync + 'static,
     ) -> Result<Self> {
+        let owner = Arc::new(owner);
         let mut db = writer::WriteConnection::new(db)?;
         let clock: Arc<dyn Clock + Send + Sync> = Arc::new(clock);
         let previous_clean = db.transaction(
@@ -88,11 +90,13 @@ impl SqliteStore {
             rusqlite::Transaction::commit,
         )?;
         let watch = watch::Signal::default();
-        let reader = reader::Reader::new(open::reader(path)?, owner);
+        let reader = reader::Reader::new(open::reader(path)?, Arc::clone(&owner));
+        let backup_reader = reader::Reader::new(open::reader(path)?, Arc::clone(&owner));
         let writer = writer::Writer::start(db, watch.clone(), Arc::clone(&clock))?;
         Ok(Self {
-            reader,
             writer,
+            backup_reader,
+            reader,
             clock,
             watch,
             spans: playback::Spans::default(),
@@ -111,7 +115,10 @@ impl SqliteStore {
     /// the complete file in place. Inspect it before choosing a new name.
     pub fn backup(&self, destination: &Path) -> Result<()> {
         self.writer.check_open()?;
-        self.reader.with(|db| open::backup(db, destination))
+        self.backup_reader.with(|db| {
+            self.reader.check_usable()?;
+            open::backup(db, destination)
+        })
     }
 
     /// Stop admissions, drain admitted writes and wait for the current read
@@ -119,11 +126,17 @@ impl SqliteStore {
     /// cannot be reused and reports [`StoreError::Closed`] during shutdown.
     pub fn close(&self) -> Result<()> {
         let result = self.writer.close();
-        self.reader.close()?;
+        self.close_readers()?;
         if let Some(process) = &self.process {
             process.closed();
         }
         result
+    }
+
+    fn close_readers(&self) -> Result<()> {
+        let backup = self.backup_reader.close();
+        let ordinary = self.reader.close();
+        backup.and(ordinary)
     }
 
     fn read<T>(&self, query: impl FnOnce(&Connection) -> Result<T>) -> Result<T> {

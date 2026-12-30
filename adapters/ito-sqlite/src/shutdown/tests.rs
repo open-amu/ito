@@ -29,6 +29,7 @@ fn create() -> OpenMode {
 #[derive(Clone, Copy)]
 enum Owner {
     Reader,
+    Backup,
     Writer,
 }
 
@@ -52,6 +53,7 @@ fn blocked(owner: Owner) -> Result<()> {
         let operation = threads.spawn(move || match owner {
             Owner::Writer => borrowed.writer.transact(hold),
             Owner::Reader => borrowed.read(hold),
+            Owner::Backup => borrowed.backup_reader.with(|db| hold(db)),
         });
         entered.recv().expect("active owner");
         assert_eq!(
@@ -83,6 +85,11 @@ fn a_blocked_writer_leaves_the_marker_dirty_until_explicit_retry() -> Result<()>
 #[test]
 fn an_active_reader_keeps_the_profile_owned_until_explicit_retry() -> Result<()> {
     blocked(Owner::Reader)
+}
+
+#[test]
+fn an_active_backup_keeps_the_profile_owned_until_explicit_retry() -> Result<()> {
+    blocked(Owner::Backup)
 }
 
 #[test]

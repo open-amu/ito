@@ -1,6 +1,7 @@
 //! Native capacity tests share all eight slots under one lock. Tests that
 //! step one registration at a time can also begin without a coordinator.
 
+pub(crate) mod backup;
 #[cfg(unix)]
 mod dispatch;
 #[cfg(unix)]

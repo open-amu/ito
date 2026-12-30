@@ -34,7 +34,7 @@ fn a_lingering_descriptor_does_not_delay_reopening_after_profile_close() -> Resu
     store.close()?;
     let owner = lock(&path)?;
     let inherited = owner.file.try_clone()?;
-    let reader = Reader::new(open::reader(&path)?, owner);
+    let reader = Reader::new(open::reader(&path)?, owner.into());
     let reopen = || SqliteStore::open(&path, mode, FixedClock);
     assert!(matches!(reopen(), Err(StoreError::Busy)));
     reader.close()?;
@@ -71,7 +71,7 @@ fn a_poisoned_reader_keeps_ownership_until_close_despite_a_live_alias() -> Resul
     let path = directory.path().join("profile.db");
     let owner = lock(&path)?;
     let inherited = owner.file.try_clone()?;
-    let reader = Reader::new(Connection::open_in_memory()?, owner);
+    let reader = Reader::new(Connection::open_in_memory()?, owner.into());
     let failed = catch_unwind(AssertUnwindSafe(|| {
         reader.with::<()>(|_| panic!("interrupted read"))
     }));

@@ -1,6 +1,8 @@
 //! A charged window on a missing piece witnesses an actual wait. Cancelling
 //! its reader must leave the other reader's interest in that piece intact.
 
+mod backup;
+
 use super::*;
 
 const PROMPT: Duration = Duration::from_secs(2);

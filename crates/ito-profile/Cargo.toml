@@ -24,6 +24,7 @@ ito-fs.workspace = true
 ito-libtorrent = { workspace = true, features = ["native"], optional = true }
 
 [dev-dependencies]
+ito-sqlite = { workspace = true, features = ["backup-fixture"] }
 tempfile.workspace = true
 
 [[example]]

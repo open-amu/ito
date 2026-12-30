@@ -52,13 +52,42 @@ fn an_unwinding_read_blocks_reuse_and_keeps_profile_ownership_until_shutdown() -
 }
 
 #[test]
+fn an_unwinding_backup_prevents_reuse_and_close_still_releases_both_readers() -> Result<()> {
+    let directory = crate::fixture::tempdir()?;
+    let path = directory.path().join("profile.db");
+    let store = create(&path)?;
+    let failed = catch_unwind(AssertUnwindSafe(|| {
+        store
+            .backup_reader
+            .with::<()>(|_| panic!("interrupt backup"))
+    }));
+    assert!(failed.is_err());
+    assert!(matches!(
+        store.backup(&directory.path().join("copy.db")),
+        Err(StoreError::Closed)
+    ));
+    assert!(matches!(writer::lock(&path), Err(StoreError::Busy)));
+    assert!(matches!(store.close(), Err(StoreError::Closed)));
+    drop(writer::lock(&path)?);
+    Ok(())
+}
+
+#[test]
 fn failed_publication_returns_the_original_read_only_connection() -> Result<()> {
     let directory = crate::fixture::tempdir()?;
     let path = directory.path().join("profile.db");
     let store = create(&path)?;
     // This setting belongs only to the current connection.
-    store.read(|db| {
+    store.backup_reader.with(|db| {
+        assert!(db.is_autocommit());
         db.pragma_update(None, "cache_size", -321)?;
+        Ok(())
+    })?;
+    store.read(|db| {
+        assert_ne!(
+            db.query_row("PRAGMA cache_size", [], |r| r.get::<_, i64>(0))?,
+            -321
+        );
         Ok(())
     })?;
     assert!(matches!(
@@ -68,7 +97,8 @@ fn failed_publication_returns_the_original_read_only_connection() -> Result<()> 
     let copy = directory.path().join("copy.db");
     store.backup(&copy)?;
     assert!(copy.is_file());
-    store.read(|db| {
+    store.backup_reader.with(|db| {
+        assert!(db.is_autocommit());
         assert!(db.query_row("PRAGMA query_only", [], |r| r.get::<_, bool>(0))?);
         assert_eq!(
             db.query_row("PRAGMA cache_size", [], |r| r.get::<_, i64>(0))?,
@@ -76,6 +106,40 @@ fn failed_publication_returns_the_original_read_only_connection() -> Result<()> 
         );
         Ok(())
     })?;
+    store.close()
+}
+
+#[test]
+#[cfg(unix)]
+fn backup_keeps_the_open_source_when_another_profile_takes_its_path() -> Result<()> {
+    let root = crate::fixture::tempdir()?;
+    let live = root.path().join("live");
+    let moved = root.path().join("moved");
+    let other = root.path().join("other");
+    std::fs::create_dir(&live)?;
+    std::fs::create_dir(&other)?;
+    let store = create(&live.join("profile.db"))?;
+    let replacement = OpenMode::Create {
+        profile: ProfileId::new(9).expect("different profile"),
+        epoch: store.history.epoch,
+    };
+    SqliteStore::open(&other.join("profile.db"), replacement, FixedClock)?.close()?;
+
+    let copy = root.path().join("copy.db");
+    std::fs::rename(&live, &moved)?;
+    std::fs::rename(&other, &live)?;
+    let result = store.backup(&copy);
+    std::fs::rename(&live, &other)?;
+    std::fs::rename(&moved, &live)?;
+    result?;
+    let restored = SqliteStore::restore(
+        &root.path().join("restored.db"),
+        &copy,
+        Some(store.history.profile),
+        FixedClock,
+    )?;
+    assert_eq!(restored.history.profile, store.history.profile);
+    restored.close()?;
     store.close()
 }
 
@@ -117,31 +181,56 @@ fn concurrent_backups_share_one_reader_and_never_replace_the_published_copy() ->
 
 #[test]
 fn concurrent_close_drains_an_unlocked_backup_before_releasing_the_profile() -> Result<()> {
+    drain(true)
+}
+
+#[test]
+fn concurrent_close_drains_the_ordinary_reader_after_the_backup_reader() -> Result<()> {
+    drain(false)
+}
+
+fn drain(backup: bool) -> Result<()> {
     let directory = crate::fixture::tempdir()?;
     let path = directory.path().join("profile.db");
     let copy = directory.path().join("copy.db");
     let store = create(&path)?;
     thread::scope(|scope| -> Result<()> {
-        let closes = store.reader.with(|db| {
-            let slot = store.reader.slot.try_lock().expect("handoff mutex is free");
+        let reader = if backup {
+            &store.backup_reader
+        } else {
+            &store.reader
+        };
+        let closes = reader.with(|db| {
+            let slot = reader.slot.try_lock().expect("handoff mutex is free");
             assert!(matches!(*slot, Slot::InUse));
             let closes = [scope.spawn(|| store.close()), scope.spawn(|| store.close())];
-            let slot = store
-                .reader
+            let slot = reader
                 .changed
                 .wait_while(slot, |s| matches!(s, Slot::InUse))
                 .expect("close marked the reader unavailable");
             assert!(matches!(*slot, Slot::Closing));
             drop(slot);
+            if backup {
+                assert!(matches!(
+                    *store.reader.slot.lock().expect("reader"),
+                    Slot::Ready(_)
+                ));
+            } else {
+                assert!(matches!(
+                    *store.backup_reader.slot.lock().expect("backup"),
+                    Slot::Closed
+                ));
+            }
 
             assert!(closes.iter().all(|closing| !closing.is_finished()));
             assert!(matches!(writer::lock(&path), Err(StoreError::Busy)));
             assert!(matches!(store.backup(&copy), Err(StoreError::Closed)));
-            assert!(matches!(
-                store.reader.with(|_| Ok(())),
-                Err(StoreError::Closed)
-            ));
-            open::backup(db, &copy)?;
+            assert!(matches!(reader.with(|_| Ok(())), Err(StoreError::Closed)));
+            if backup {
+                open::backup(db, &copy)?;
+            } else {
+                db.execute_batch("SELECT 1")?;
+            }
             Ok(closes)
         })?;
         for closing in closes {
@@ -150,7 +239,7 @@ fn concurrent_close_drains_an_unlocked_backup_before_releasing_the_profile() -> 
         }
         Ok(())
     })?;
-    assert!(copy.is_file());
+    assert_eq!(copy.is_file(), backup);
     assert!(matches!(store.read(|_| Ok(())), Err(StoreError::Closed)));
     store.close()
 }

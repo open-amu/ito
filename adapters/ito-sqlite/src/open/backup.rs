@@ -37,7 +37,21 @@ pub(super) fn before_upgrade(db: &Connection, path: &Path, version: i32) -> Resu
 /// marker until an isolated restore has installed a fresh storage epoch.
 pub(crate) fn backup(db: &Connection, destination: &Path) -> Result<()> {
     let path = file::local_path(destination)?;
-    publish(db, &path, None, || Ok(()))
+    publish(db, &path, None, || {
+        // Only the named fixture thread has a gate in its private test directory.
+        // The snapshot is complete and the source connection is still checked out.
+        #[cfg(feature = "backup-fixture")]
+        if std::thread::current().name() == Some("ito-test-staged-backup")
+            && destination
+                .file_name()
+                .is_some_and(|name| name == "copy.db")
+        {
+            let gate = std::fs::File::open(path.with_extension("gate"))?;
+            std::fs::File::create_new(path.with_extension("ready"))?;
+            gate.lock_shared()?;
+        }
+        Ok(())
+    })
 }
 
 // The source stays isolated. A failed activation never becomes visible
