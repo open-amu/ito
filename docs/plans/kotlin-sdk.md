@@ -17,7 +17,7 @@
 
 ## 步骤
 
-先完成[宿主接口](host-interface.md)。手机上还要先完成[移动端引擎](mobile-engine.md)。
+先完成[宿主接口](host-interface.md)、[会话、排队和做种](sessions-and-seeding.md)里的播放、排队和上传接口，以及[导出和删除文件](export-and-delete.md)。现在移除任务不删文件，文件名也是随机的，没有删除功能的应用只会越用越占空间。手机上还要先完成[移动端引擎](mobile-engine.md)。
 
 - [ ] **最小验证**：一个测试应用能加载 Ito、查询信息、取消、释放并再次加载。分别在 JVM、Android 发布包、iOS 真机和模拟器上做，记录增加的体积。
 - [ ] **接口**：导出添加、控制、订阅和播放。Kotlin 只把阻塞调用转成协程，不补重试和存储，见[接口](kotlin-sdk/api.md)。

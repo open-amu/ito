@@ -39,4 +39,4 @@
 
 ## 当前状态
 
-未开始。
+未开始。要在 [Kotlin SDK](kotlin-sdk.md) 之前完成。

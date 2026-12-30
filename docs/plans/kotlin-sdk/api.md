@@ -12,6 +12,8 @@ interface ItoClient {
     suspend fun pause(task: TaskId, expected: ControlVersion? = null): Receipt
     suspend fun resume(task: TaskId, expected: ControlVersion? = null): Receipt
     suspend fun remove(task: TaskId, expected: ControlVersion? = null): Receipt
+    suspend fun configureSharing(task: TaskId, policy: SharingPolicy, expected: ControlVersion? = null): Receipt
+    suspend fun recheck(task: TaskId): Receipt
     suspend fun files(task: TaskId): List<FileEntry>
     fun watch(): Flow<ListUpdate>
     suspend fun openReader(task: TaskId, file: FileId, timeout: Duration): PlaybackReader
@@ -28,6 +30,8 @@ interface PlaybackReader {
 | `info` | 版本、包含的后端、当前能用的能力 | 按结果决定显示哪些功能 |
 | `add` | 返回时已经存盘 | 先把自己起的编号存好，不确定时用同一编号再调一次 |
 | `select`、`pause`、`resume`、`remove` | 返回时意图已经存盘，不代表已经做完 | 从 `watch` 看实际状态 |
+| `configureSharing` | 设置何时上传、何时停止，见[做种](../sessions-and-seeding/seeding.md#应用怎样使用) | 不设置就不上传 |
+| `recheck` | 重新核对已下载的内容，见[受阻之后](../host-interface/unblocking.md#主动重新核对) | 从 `watch` 看进度 |
 | `watch` | 先给完整列表，再给变化的行 | 按任务编号覆盖 |
 | `openReader` | 等到可以播放时返回 | 离开页面时取消并释放 |
 
@@ -41,6 +45,8 @@ client.watch().collect { update -> show(update) }
 ```
 
 停止收集只结束这一次订阅，不影响下载。
+
+备份、还原和[确认旧程序已退出](../host-interface/unblocking.md)影响整个配置，放在持有配置的对象上，不放进 `ItoClient`。
 
 ## Kotlin 这一层做什么
 
