@@ -128,7 +128,7 @@ impl<'a, S: RetirementStore, R: DriverResolver + ?Sized> Retirements<'a, S, R> {
             .map_or(RetirementCompletion::Preserve, |scan| {
                 scan.retirement(binding, task.rechecking())
             });
-        let proposal = plan(worker.store, history, &task, successor, completion)?;
+        let _ = plan(worker.store, history, &task, successor, completion)?;
         {
             let _slot = workspace(&permit, &mut self.drain_refused)?;
             let expected = worker.store.manifest(history, task_id)?.root;
@@ -170,23 +170,17 @@ impl<'a, S: RetirementStore, R: DriverResolver + ?Sized> Retirements<'a, S, R> {
             let _call = turn.permit().driver_turn(execution.session.instance)?;
             closing.retire(worker.drivers, history, &task, flush)?
         };
-        // The final seal may have advanced the revision. Bind the proof
-        // to that exact snapshot and reserve a fresh execution number.
+        // The seal can advance the revision. Another writer can also
+        // take the preflight execution number without changing our task.
+        // Read it under the final workspace, then recheck it at commit.
         let sealed = closing.retirement_snapshot(worker.store, history)?;
-        let (next, commit) = if matches!(proof, RetirementProof::Unsealed(_)) {
-            plan(
-                worker.store,
-                history,
-                &sealed,
-                successor,
-                RetirementCompletion::Discard,
-            )?
-        } else if task == sealed {
-            proposal
+        let completion = if matches!(proof, RetirementProof::Unsealed(_)) {
+            RetirementCompletion::Discard
         } else {
-            plan(worker.store, history, &sealed, successor, completion)?
+            completion
         };
         let _slot = workspace(turn.permit(), &mut self.drain_refused)?;
+        let (next, commit) = plan(worker.store, history, &sealed, successor, completion)?;
         let group = worker.store.manifest(history, task_id)?;
         let lease = DrainLease::acquire(root, group).map_err(custody)?;
         worker.store.retire(history, commit, proof, &lease)?;

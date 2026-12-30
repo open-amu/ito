@@ -97,3 +97,37 @@ fn overlap(after_flush: bool) {
     );
     assert_eq!(h.scheduler.usage().expect("returned").messages, 0);
 }
+
+#[test]
+fn a_new_task_during_close_cannot_leave_the_retirement_using_an_obsolete_execution_number() {
+    // A writer without a selection has no new seal to force a replan.
+    let t = Trial::new();
+    let h = &t.host;
+    let task = t.binding.attempt.execution.task;
+    let before = t.snapshot();
+    let create = || {
+        h.files(&t.root)
+            .create(t.client.create(10, 11, 12), &targets())
+            .expect("allocate the next execution during close");
+    };
+    let mut sessions = Sessions::new(&t, None);
+    sessions.before_close = Some(&create);
+    let clock = Clock::default();
+    let mut worker = Retirements::new(h.store.as_ref(), h.history, &sessions, &h.scheduler, &clock);
+    let next = worker
+        .retire(task, successor(&t), &t.root)
+        .expect("fresh execution at drain");
+    let after = t.snapshot();
+    assert_eq!(after.execution(), next);
+    assert_eq!(
+        next.generation.get(),
+        before.execution().generation.get() + 1
+    );
+    assert_eq!(after.control_version(), before.control_version());
+    assert_eq!(after.desired(), before.desired());
+    assert_eq!(
+        sessions.calls.borrow().as_slice(),
+        &[(t.binding, "pause"), (t.binding, "close")]
+    );
+    assert_eq!(h.scheduler.usage().expect("returned").messages, 0);
+}

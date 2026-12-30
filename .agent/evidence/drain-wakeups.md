@@ -12,6 +12,9 @@ were in CI. See the [decision](../decisions/drain-wakeups.md).
   before the root check or just after flushing. The refused worker returns every
   scheduler permit. Releasing the other task before waiting avoids a missed wake.
   The original driver records exactly one pause, flush and close across the retry.
+- At `8e6bb4d1`, a new task created during driver close consumed the execution number
+  from preflight and caused `Storage(StalePlan)` despite an unchanged task. The same
+  contract now commits with a fresh number and one close. All 20 retirement cases pass.
 - [Eight real sessions](../../crates/ito-profile/src/session/retirement/tests.rs)
   stopped at the entrance to retirement. Two zero-timeout shutdown calls kept all
   executions, claims and the process lock. After release the same coordinator finished
