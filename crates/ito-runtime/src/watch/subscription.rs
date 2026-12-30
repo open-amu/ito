@@ -7,6 +7,7 @@ mod status;
 use std::{
     collections::VecDeque,
     num::NonZeroU16,
+    ops::Deref,
     sync::{
         Arc,
         atomic::{AtomicBool, Ordering},
@@ -28,32 +29,60 @@ const _: () = assert!(
     (MAX_BATCHES + 1) * SCAN_ROWS as usize * size_of::<Projection>() + 65536 <= 1024 * 1024
 );
 
+// A host can borrow both inputs for a scoped stream or share ownership
+// of them. Both paths register, poll and acknowledge on the same store.
+pub(super) enum Handle<'a, T> {
+    Borrowed(&'a T),
+    Shared(Arc<T>),
+}
+
+impl<T> Clone for Handle<'_, T> {
+    fn clone(&self) -> Self {
+        match self {
+            Self::Borrowed(value) => Self::Borrowed(value),
+            Self::Shared(value) => Self::Shared(Arc::clone(value)),
+        }
+    }
+}
+
+impl<T> Deref for Handle<'_, T> {
+    type Target = T;
+
+    fn deref(&self) -> &T {
+        match self {
+            Self::Borrowed(value) => value,
+            Self::Shared(value) => value,
+        }
+    }
+}
+
 /// One caller owns this stream. It can hold four unacknowledged batches
 /// within its 1 MiB reservation. On overload, cancellation, revocation or
 /// expiration it disconnects. Resume with
 /// [`Self::last_applied`] if the original grant and cursor are still valid.
 /// Explicitly close the handle or drop it to return all resources.
 pub struct Subscription<'a, S> {
-    store: &'a S,
+    store: Handle<'a, S>,
     applied: Cursor,
     limit: NonZeroU16,
     cancelled: Arc<AtomicBool>,
-    closing: Option<&'a AtomicBool>,
-    open: Option<Pending<'a>>,
+    closing: Option<Handle<'a, AtomicBool>>,
+    open: Option<Pending>,
 }
 
-struct Pending<'a> {
+struct Pending {
     batches: VecDeque<Batch>,
     // A timeout must not reissue an older unacknowledged batch.
     delivered: bool,
     // Release capacity only after dropping all queued changes.
-    _slot: Slot<'a>,
+    _slot: Slot,
 }
 
-/// A handle for interrupting a poll on another thread. It borrows the store,
-/// owns no slot or queue and may be dropped without cancelling the stream.
+/// A handle for interrupting a poll on another thread. It retains the same
+/// borrowed or shared store handle and owns no slot or queue. Dropping it
+/// releases that handle without cancelling the stream.
 pub struct Cancellation<'a, S> {
-    store: &'a S,
+    store: Handle<'a, S>,
     cancelled: Arc<AtomicBool>,
 }
 
@@ -67,19 +96,28 @@ impl<S: WatchStore> Cancellation<'_, S> {
 }
 
 impl<'a, S: WatchStore> Subscription<'a, S> {
-    pub(super) fn new(store: &'a S, slot: Slot<'a>, cursor: Cursor, limit: NonZeroU16) -> Self {
-        Self {
+    pub(super) fn new(
+        store: Handle<'a, S>,
+        closing: Option<Handle<'a, AtomicBool>>,
+        scope: Scope,
+        cursor: Cursor,
+        limit: NonZeroU16,
+    ) -> Result<Self, ServiceError> {
+        cursor.authorize(scope)?;
+        let slot = store.watch_capacity().subscription()?;
+        store.validate_cursor(scope, cursor.scanned())?;
+        Ok(Self {
             store,
             applied: cursor,
             limit,
             cancelled: Arc::default(),
-            closing: None,
+            closing,
             open: Some(Pending {
                 _slot: slot,
                 batches: VecDeque::with_capacity(MAX_BATCHES),
                 delivered: false,
             }),
-        }
+        })
     }
 
     /// Tie the stream to the profile lifetime as well as its own cancellation.
@@ -87,7 +125,7 @@ impl<'a, S: WatchStore> Subscription<'a, S> {
     /// registration and again on delivery. Idle handles release their slot on
     /// the next operation, explicit close or drop.
     pub fn until_close(mut self, closing: &'a AtomicBool) -> Self {
-        self.closing = Some(closing);
+        self.closing = Some(Handle::Borrowed(closing));
         self
     }
 
@@ -95,13 +133,14 @@ impl<'a, S: WatchStore> Subscription<'a, S> {
         self.cancelled.load(Ordering::Acquire)
             || self
                 .closing
+                .as_ref()
                 .is_some_and(|signal| signal.load(Ordering::Acquire))
     }
 
     /// Obtain a cancellation handle before entering a blocking poll.
     pub fn cancellation(&self) -> Cancellation<'a, S> {
         Cancellation {
-            store: self.store,
+            store: self.store.clone(),
             cancelled: Arc::clone(&self.cancelled),
         }
     }

@@ -21,6 +21,24 @@ fn cursor(scanned: u64) -> Cursor {
     Cursor::new(scope, Filter::All, scanned)
 }
 
+#[test]
+fn owned_deliveries_share_the_queued_projections_until_the_last_owner_drops() {
+    let pending = Batch::new(
+        cursor(0),
+        Scan {
+            scanned: 1,
+            changes: vec![row(1, 1, 1, CreationStage::Ready)],
+        },
+    );
+    let delivered = pending.clone();
+    assert!(std::ptr::eq(pending.changes(), delivered.changes()));
+    drop(pending);
+    let mut view = View::new(cursor(0), vec![]);
+    view.apply(&delivered).expect("apply after release");
+    assert_eq!(view.cursor(), cursor(1));
+    assert_eq!(view.rows(), delivered.changes());
+}
+
 fn row(task: u64, sequence: u64, revision: u64, creation: CreationStage) -> Projection {
     Projection {
         progress: None,

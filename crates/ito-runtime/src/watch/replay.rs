@@ -1,7 +1,7 @@
 //! A receipt is never a replay cursor. Progress belongs to a specific
 //! authorized view and advances over invisible events as well.
 
-use std::collections::BTreeSet;
+use std::{collections::BTreeSet, sync::Arc};
 
 use ito_domain::TaskId;
 use ito_ports::{
@@ -66,12 +66,14 @@ impl Cursor {
 }
 
 /// One immutable result. Persist its cursor with the applied changes before
-/// acknowledging it. The subscription owns the batch until acknowledgment.
-#[derive(Debug)]
+/// acknowledging it. Each clone shares the original immutable scan. After
+/// acknowledgment or disconnection only the caller's copies retain the rows.
+#[derive(Clone, Debug)]
 pub struct Batch {
     after: Cursor,
     next: Cursor,
-    changes: Vec<Projection>,
+    // Keep the scan's allocation intact when the caller takes ownership.
+    changes: Arc<Vec<Projection>>,
 }
 
 impl Batch {
@@ -82,7 +84,7 @@ impl Batch {
                 scanned: scan.scanned,
                 ..after
             },
-            changes: scan.changes,
+            changes: Arc::new(scan.changes),
         }
     }
 
