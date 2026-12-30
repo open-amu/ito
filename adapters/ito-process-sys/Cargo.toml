@@ -11,7 +11,10 @@ libc.workspace = true
 [target.'cfg(target_os = "linux")'.dependencies]
 rustix = { workspace = true, features = ["event"] }
 
-# Darwin observations alone require native calls.
+[target.'cfg(windows)'.dependencies]
+windows-sys = { workspace = true, features = ["Win32_System_Threading"] }
+
+# Darwin and Windows observations require native calls.
 [lints.rust]
 unsafe_code = "deny"
 missing_docs = "deny"
