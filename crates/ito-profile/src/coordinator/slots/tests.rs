@@ -176,7 +176,7 @@ fn a_subscriber_sees_a_panicked_session_without_a_new_event() {
         .snapshot(crate::Filter::Task(task_id))
         .expect("view")
         .cursor();
-    let mut stream = client
+    let stream = client
         .subscribe(cursor, std::num::NonZeroU16::MIN)
         .expect("subscribe");
     let mut slots = Slots::default();
@@ -204,7 +204,7 @@ fn a_subscriber_sees_a_panicked_session_without_a_new_event() {
         crate::Activity::Blocked(crate::status::Worker)
     );
     assert_eq!(stream.last_applied(), cursor);
-    stream.close();
+    stream.cancel();
     assert_eq!(slots.join(shared), Err(ProfileError::Thread));
     shared.stop();
     shared.announcers.join().expect("join");
@@ -218,7 +218,7 @@ fn a_pause_between_the_last_read_and_join_gets_one_worker_update_for_its_intent(
     let shared = &client.shared;
     let task_id = row.task;
     let mut view = client.snapshot(crate::Filter::Task(task_id)).expect("view");
-    let mut stream = client
+    let stream = client
         .subscribe(view.cursor(), std::num::NonZeroU16::MIN)
         .expect("subscribe");
     let mut slots = Slots::default();
@@ -230,7 +230,7 @@ fn a_pause_between_the_last_read_and_join_gets_one_worker_update_for_its_intent(
         .next_batch(Duration::ZERO)
         .expect("poll")
         .expect("pause");
-    view.apply(batch.durable.expect("pause event"))
+    view.apply(&batch.durable.expect("pause event"))
         .expect("apply");
     assert_eq!(view.rows()[0].revision, paused.revision);
     stream.acknowledge(view.cursor()).expect("ack");
@@ -268,7 +268,7 @@ fn a_pause_between_the_last_read_and_join_gets_one_worker_update_for_its_intent(
     slots.reap(shared).expect("unchanged scan");
     assert!(shared.parking.recent().since(&mut after).is_empty());
     assert!(slots.active(task_id));
-    stream.close();
+    stream.cancel();
     assert_eq!(slots.join(shared), Err(ProfileError::Thread));
     shared.stop();
     shared.announcers.join().expect("join");

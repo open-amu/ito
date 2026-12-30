@@ -29,7 +29,7 @@ fn a_snapshot_replays_a_later_creation_and_close_invalidates_the_stream() {
         other.subscribe(cursor, NonZeroU16::MIN),
         Err(ProfileError::Storage(StoreFailure::Unauthorized))
     ));
-    let mut stream = client.subscribe(cursor, NonZeroU16::MIN).expect("stream");
+    let stream = client.subscribe(cursor, NonZeroU16::MIN).expect("stream");
     assert!(stream.next_batch(Duration::ZERO).expect("empty").is_none());
     let (info, sources) = Metainfo::extract(&pieces::metadata()).expect("torrent");
     let accepted = client
@@ -39,7 +39,8 @@ fn a_snapshot_replays_a_later_creation_and_close_invalidates_the_stream() {
         .next_batch(Duration::ZERO)
         .expect("poll")
         .expect("delivery");
-    view.apply(batch.durable.expect("creation")).expect("apply");
+    view.apply(&batch.durable.expect("creation"))
+        .expect("apply");
     assert_eq!(view.rows()[0].task, accepted.task);
     assert_eq!(stream.last_applied(), cursor);
     stream.acknowledge(view.cursor()).expect("save");
@@ -120,7 +121,7 @@ fn two_readers_share_a_session_and_close_revokes_the_last_idle_lease() {
         .create(request(&client), &info, &sources)
         .expect("commit");
     let mut view = client.snapshot(Filter::Task(first.task)).expect("view");
-    let mut changes = client
+    let changes = client
         .subscribe(view.cursor(), NonZeroU16::MAX)
         .expect("subscribe");
     client
@@ -146,7 +147,7 @@ fn two_readers_share_a_session_and_close_revokes_the_last_idle_lease() {
             .expect("poll")
             .and_then(|batch| batch.durable)
         {
-            view.apply(durable).expect("apply");
+            view.apply(&durable).expect("apply");
             changes.acknowledge(view.cursor()).expect("acknowledge");
         }
     }

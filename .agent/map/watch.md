@@ -2,11 +2,13 @@
 
 ## Entry
 
-- The [managed subscription](../../crates/ito-profile/src/subscription.rs) binds the client grant and closes with the profile.
-  Each `Batch` borrows optional durable `Changes` and owns a vector of `StatusUpdate` values.
+- The [managed subscription](../../crates/ito-profile/src/subscription.rs) holds the original
+  grant and can outlive the client. Its `Batch` owns optional durable `Changes` and a vector
+  of `StatusUpdate` values. Neither borrows the stream.
 - [WatchStore](../../crates/ito-ports/src/watch.rs) defines the durable scans and the visibility check for `StatusKey`.
-- [Watch](../../crates/ito-runtime/src/watch.rs) owns snapshot, partition, subscription and retention entry points.
-  The runtime [subscription](../../crates/ito-runtime/src/watch/subscription.rs) owns the durable queue and acknowledgments.
+- [Watch](../../crates/ito-runtime/src/watch.rs) serves both borrowed stores (`subscribe`) and
+  shared store and shutdown handles (`subscribe_shared`). Both paths use the same runtime
+  [subscription](../../crates/ito-runtime/src/watch/subscription.rs) for polling and acknowledgments.
 - [SQLite](../../adapters/ito-sqlite/src/watch.rs) checks authorization and the retained cursor on each read.
   [Retention](../../adapters/ito-sqlite/src/watch/retention.rs) removes a contiguous prefix only.
 
@@ -26,18 +28,30 @@ revision or rebuild the latest result after pruning.
    `Recent` holds at most 64 tasks per profile. Publishing writes no event and calls no store wakeup.
    Publish the first idle report after a queued pause. On a missing or evicted intent,
    the [host](../../docs/design/subscriptions.md) can fill the gap with one task view.
-2. [Polling](../../crates/ito-runtime/src/watch/subscription/polling.rs) registers before reading.
-   `poll_batch` queues at most one new durable batch. The managed caller caps the wait at
+2. [Runtime polling](../../crates/ito-runtime/src/watch/subscription/polling.rs) registers before reading.
+   `poll_batch` queues at most one new durable batch. The [managed caller](../../crates/ito-profile/src/subscription/polling.rs) caps the wait at
    250 ms with live sessions and one second otherwise. A shorter caller timeout wins.
 3. Each subscription tracks its last delivery in `subscription/delivery.rs` and can return
    up to 64 statuses every 250 ms. Release the observation lock before checking all keys through
    `visible_statuses` in one store read. The grant, retained cursor, filter, task owner,
    active execution, control version and task revision must still match. A new seal
    supersedes the old sample even on the same writer and intent. Exclude released tasks.
-4. `latest_batch` rechecks the grant and last acknowledged cursor before lending the same
-   batch without another scan. A timeout cannot reissue an older unacknowledged batch.
-   A failed visibility check closes the stream and preserves `last_applied`.
-   The runtime's own `next_batch` delivers durable changes alone.
+4. `latest_batch` rechecks the grant and last acknowledged cursor. The managed caller shares
+   the [immutable rows](../../crates/ito-runtime/src/watch/replay.rs) with the queue. Acknowledgment
+   or disconnection releases the queue's copy. The application keeps its own until drop.
+   The runtime's own `next_batch` continues to lend durable changes alone.
+
+## Cancel a managed subscription
+
+[`Access`](../../crates/ito-profile/src/subscription/access.rs) moves the stream from `Idle`
+to the caller for one poll or acknowledgment. `Active` keeps only the last applied cursor.
+No mutex spans the store call. A competing poll or acknowledgment returns `Busy` immediately.
+`last_applied` remains available during the call and after cancellation.
+
+An idle `cancel` or drop releases the queue and its slot immediately. During a call,
+`cancel` records the cursor, signals the runtime and wakes the store without waiting.
+The active call discards its result and returns the slot as it exits. Repeated cancellation
+is harmless. The managed caller sees `Cancelled` for its stream and `Closed` for [profile shutdown](shutdown.md).
 
 ## Must not break
 
@@ -48,15 +62,20 @@ revision or rebuild the latest result after pruning.
   matches task and control version. A status alone consumes no durable slot and needs no acknowledgment.
 - Four unacknowledged batches fit per stream. A fifth disconnects a slow reader.
   Resume from a saved view and cursor or rebuild after expiration.
-- Set the profile close flag before waking the store. The stream checks that flag after
+- A timeout cannot reissue a queued batch. A failed visibility check disconnects the
+  stream and preserves `last_applied`.
+- Set the shutdown flag before waking the store. The stream checks that flag after
   registration and again before delivering a batch. No polling thread belongs to a subscription.
 - [Capacity](../../crates/ito-ports/src/watch/capacity.rs) covers four snapshots with a 30-second
   deadline each and sixteen subscriptions reserving 1 MiB each from a 16 MiB delivery budget.
+  Each `Slot` owns a reference to its shared counter and returns its credit exactly once.
 
 ## Tests
 
 - [Watch contracts](../../tests/contracts/watch.rs) include `watch/status.rs` for visibility, revocation and ordering.
-- The [managed completion tests](../../crates/ito-profile/src/playback/tests/completion.rs) cover
-  a slow subscriber, an unacknowledged seal, status-only delivery, revocation and profile close.
+- [Managed stream tests](../../crates/ito-profile/src/subscription/tests.rs) check independent
+  delivery, concurrent calls, interruption and reuse of the sixteenth slot.
+- The [managed completion tests](../../crates/ito-profile/src/playback/tests/completion/subscription.rs) cover
+  a slow subscriber, an unacknowledged seal, status-only delivery, revocation and shutdown.
 - [Crash history](../../tests/faults/checkpoint/history.rs) and [replay after shutdown](../../tests/faults/checkpoint/closing/replay.rs).
 - [Slow subscriber benchmark](../../bench/network/control/watch.rs) checks retained and pruned histories.

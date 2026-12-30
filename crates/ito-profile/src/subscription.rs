@@ -1,9 +1,14 @@
 //! The caller pulls changes directly from the durable log. Keeping the
 //! runtime stream preserves its original capacity and acknowledgment order.
 
+mod access;
 mod delivery;
+mod polling;
+#[cfg(test)]
+mod tests;
 
 use crate::{ProfileClient, ProfileError, Shared, StatusUpdate};
+use access::Access;
 use delivery::Delivery;
 pub use ito_ports::watch::Filter;
 use ito_runtime::Watch;
@@ -11,14 +16,16 @@ pub use ito_runtime::watch::{Batch as Changes, Cursor, View};
 use ito_sqlite::SqliteStore;
 use std::{
     num::NonZeroU16,
-    time::{Duration, Instant},
+    sync::{Arc, Mutex, PoisonError},
+    time::Duration,
 };
 
-/// A poll can advance the saved view, replace live observations, or both.
+/// An owned delivery. The durable rows share storage with the queue until
+/// acknowledgment. The caller can keep them even after dropping the stream.
 #[derive(Debug)]
-pub struct Batch<'a> {
+pub struct Batch {
     /// Apply and save even an empty list of changes, then acknowledge its cursor.
-    pub durable: Option<&'a Changes>,
+    pub durable: Option<Changes>,
     /// At most 64 latest observations per 250 ms. They may be dropped and
     /// never need acknowledgment. Ignore obsolete control versions.
     pub statuses: Vec<StatusUpdate>,
@@ -51,28 +58,36 @@ impl ProfileClient {
         &self,
         cursor: Cursor,
         limit: NonZeroU16,
-    ) -> Result<Subscription<'_>, ProfileError> {
+    ) -> Result<Subscription, ProfileError> {
         self.shared.ensure_open()?;
-        let stream = Watch::new(&*self.shared.store)
-            .subscribe(self.scope, cursor, limit)?
-            .until_close(&self.shared.closing);
+        let runtime = Watch::subscribe_shared(
+            Arc::clone(&self.shared.store),
+            Arc::clone(&self.shared.closing),
+            self.scope,
+            cursor,
+            limit,
+        )?;
         self.shared.ensure_open()?;
         Ok(Subscription {
-            shared: &self.shared,
-            stream,
-            delivery: Delivery::default(),
+            shared: Arc::clone(&self.shared),
+            cancellation: runtime.cancellation(),
+            access: Mutex::new(Access::Idle(Stream {
+                runtime,
+                delivery: Delivery::default(),
+            })),
             scope: self.scope,
         })
     }
 }
 
 /// A caller-owned pull stream. It holds one of sixteen 1 MiB reservations
-/// with at most four outstanding batches. Close or drop to release it.
-/// Closing the profile interrupts a wait and invalidates idle subscriptions.
+/// with at most four outstanding batches. Cancel or drop to release it.
+/// Shutdown interrupts waits and invalidates idle subscriptions. Concurrent
+/// polling or acknowledgment returns `Busy` until the active call finishes.
 ///
 /// ```
 /// use ito_profile::{Cursor, Subscription};
-/// fn resume_position(stream: &Subscription<'_>) -> Cursor { stream.last_applied() }
+/// fn resume_position(stream: &Subscription) -> Cursor { stream.last_applied() }
 /// ```
 ///
 /// ```
@@ -80,7 +95,7 @@ impl ProfileClient {
 /// use std::time::Duration;
 ///
 /// fn poll(
-///     stream: &mut Subscription<'_>,
+///     stream: &Subscription,
 ///     view: &mut View,
 ///     save: impl FnOnce(&View) -> Result<(), ProfileError>,
 /// ) -> Result<Vec<StatusUpdate>, ProfileError> {
@@ -89,7 +104,7 @@ impl ProfileClient {
 ///     };
 ///     let statuses = batch.statuses;
 ///     if let Some(durable) = batch.durable {
-///         view.apply(durable)?;
+///         view.apply(&durable)?;
 ///         save(view)?;
 ///         stream.acknowledge(view.cursor())?;
 ///     }
@@ -99,78 +114,56 @@ impl ProfileClient {
 ///
 /// ```compile_fail
 /// use ito_profile::{ProfileClient, Subscription};
-/// fn change_caller(stream: &mut Subscription<'_>, other: &ProfileClient) {
+/// fn change_caller(stream: &mut Subscription, other: &ProfileClient) {
 ///     stream.scope = other.scope();
 /// }
 /// ```
-pub struct Subscription<'a> {
-    shared: &'a Shared,
-    delivery: Delivery,
-    stream: ito_runtime::watch::Subscription<'a, SqliteStore>,
+pub struct Subscription {
+    shared: Arc<Shared>,
+    cancellation: ito_runtime::watch::Cancellation<'static, SqliteStore>,
+    access: Mutex<Access>,
     scope: ito_ports::acceptance::Scope,
 }
 
-impl Subscription<'_> {
+struct Stream {
+    runtime: ito_runtime::watch::Subscription<'static, SqliteStore>,
+    delivery: Delivery,
+}
+
+impl Subscription {
     /// Wait at most one second, capped by the timeout and by 250 ms while
     /// sessions are live. Save durable changes before [Self::acknowledge].
     /// On disconnection resume at [Self::last_applied] if still authorized
     /// and retained. Live progress may be refreshed with [ProfileClient::task_view].
-    pub fn next_batch(&mut self, timeout: Duration) -> Result<Option<Batch<'_>>, ProfileError> {
-        let live = self.shared.playback.has_sessions();
-        let wait = self
-            .delivery
-            .wait(timeout, live, &self.shared.parking.recent(), Instant::now());
-        let next = self.stream.poll_batch(self.scope, wait);
-        self.shared.ensure_open()?;
-        let advanced = next?;
-        let observations = self
-            .delivery
-            .take(&self.shared.parking.recent(), Instant::now());
-        let mut statuses = Vec::new();
-        let sampled = !observations.is_empty();
-        if sampled {
-            let keys: Vec<_> = observations.iter().map(|row| row.key).collect();
-            let visible = self.stream.visible_statuses(self.scope, &keys);
-            self.shared.ensure_open()?;
-            let visible = visible?;
-            let now = Instant::now();
-            statuses.extend(
-                observations
-                    .into_iter()
-                    .filter(|row| visible.contains(&row.key))
-                    .map(|row| row.at(now)),
-            );
-        }
-        let durable = if advanced {
-            let pending = self.stream.latest_batch(self.scope);
-            self.shared.ensure_open()?;
-            pending?
-        } else {
-            None
-        };
-        if sampled {
-            self.delivery.delivered(Instant::now());
-        }
-        if !advanced && statuses.is_empty() {
-            return Ok(None);
-        }
-        Ok(Some(Batch { durable, statuses }))
+    pub fn next_batch(&self, timeout: Duration) -> Result<Option<Batch>, ProfileError> {
+        self.with_stream(|stream| self.poll(stream, timeout))
     }
 
     /// Release the oldest saved batch. An out-of-order acknowledgment leaves
     /// the queue unchanged and can be retried in order.
-    pub fn acknowledge(&mut self, cursor: Cursor) -> Result<(), ProfileError> {
-        self.shared.ensure_open()?;
-        Ok(self.stream.acknowledge(self.scope, cursor)?)
+    pub fn acknowledge(&self, cursor: Cursor) -> Result<(), ProfileError> {
+        self.with_stream(|stream| Ok(stream.runtime.acknowledge(self.scope, cursor)?))
     }
 
-    /// The last acknowledged position remains available on disconnect.
+    /// The last acknowledged position remains available even during a wait
+    /// and after cancellation or disconnection.
     pub fn last_applied(&self) -> Cursor {
-        self.stream.last_applied()
+        self.access
+            .lock()
+            .unwrap_or_else(PoisonError::into_inner)
+            .cursor()
     }
 
-    /// Release buffered changes and the subscription slot immediately.
-    pub fn close(&mut self) {
-        self.stream.close();
+    /// Interrupt a wait without joining it. Idle streams return the slot
+    /// now. An active call releases it as it returns `Cancelled`. Repeated
+    /// cancellation is harmless. Resume with a new subscription if needed.
+    pub fn cancel(&self) {
+        let mut access = self.access.lock().unwrap_or_else(PoisonError::into_inner);
+        let active = matches!(*access, Access::Active(_));
+        *access = Access::Cancelled(access.cursor());
+        drop(access);
+        if active {
+            self.cancellation.cancel();
+        }
     }
 }

@@ -47,7 +47,7 @@ fn add_download(profile: &ManagedProfile, database: &Path) -> Result<(), Box<dyn
     let principal = PrincipalId::new(1).ok_or("invalid principal")?;
     let client = profile.client(principal)?;
     let mut view = client.snapshot(Filter::All)?;
-    let mut changes = client.subscribe(view.cursor(), NonZeroU16::MAX)?;
+    let changes = client.subscribe(view.cursor(), NonZeroU16::MAX)?;
 
     let (info, sources) = Metainfo::extract(TORRENT).map_err(ProfileError::from)?;
     let create = client.request()?;
@@ -78,7 +78,7 @@ fn add_download(profile: &ManagedProfile, database: &Path) -> Result<(), Box<dyn
             .ok_or(ProfileError::Timeout)?;
         let statuses = batch.statuses;
         if let Some(durable) = batch.durable {
-            view.apply(durable)?;
+            view.apply(&durable)?;
             changes.acknowledge(view.cursor())?;
         }
         // A live update can be ahead of this replica during catch-up.
@@ -104,7 +104,7 @@ fn add_download(profile: &ManagedProfile, database: &Path) -> Result<(), Box<dyn
     {
         return Err("creation absent from the view".into());
     }
-    changes.close();
+    changes.cancel();
 
     // Use one observation for the last sealed result and the current
     // activity. A fresh selection may still be waiting for its first seal.

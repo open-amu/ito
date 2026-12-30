@@ -26,7 +26,7 @@ const METAINFO: &[u8] = b"d4:infod9:file treed1:ad0:d6:lengthi16384e11:pieces ro
 
 // Status updates can arrive throughout an outage. Only a durable
 // change can witness a handoff, and each poll may wait less than requested.
-fn durable_change(changes: &mut crate::Subscription<'_>, timeout: Duration) -> bool {
+fn durable_change(changes: &crate::Subscription, timeout: Duration) -> bool {
     let deadline = Instant::now() + timeout;
     loop {
         let wait = deadline.saturating_duration_since(Instant::now());
@@ -85,7 +85,7 @@ fn write_during_outage(close_early: bool) {
     });
 
     let cursor = app.snapshot(Filter::Task(task)).expect("view").cursor();
-    let mut changes = app.subscribe(cursor, NonZeroU16::MIN).expect("watch");
+    let changes = app.subscribe(cursor, NonZeroU16::MIN).expect("watch");
     let root = temp.path().join("output");
     let away = temp.path().join("away");
     fs::rename(&root, &away).expect("move root");
@@ -104,14 +104,14 @@ fn write_during_outage(close_early: bool) {
                 ))
             );
         }
-        changes.close();
+        changes.cancel();
         assert_eq!(
             host.shutdown(Duration::from_millis(250)),
             Ok(ShutdownState::TimedOut)
         );
     } else {
-        assert!(!durable_change(&mut changes, Duration::from_secs(1)));
-        changes.close();
+        assert!(!durable_change(&changes, Duration::from_secs(1)));
+        changes.cancel();
         assert_eq!(app.task(task).expect("held"), original);
     }
     assert!(!root.exists());

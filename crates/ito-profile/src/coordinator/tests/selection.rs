@@ -166,7 +166,7 @@ fn pausing_a_queued_task_delivers_idle_for_the_new_intent_once() {
     let mut slots = Slots::default();
     slots.defer(shared, &app.task(task).expect("waiting"), Parked::Capacity);
     let mut view = app.snapshot(Filter::Task(task)).expect("baseline");
-    let mut stream = app
+    let stream = app
         .subscribe(view.cursor(), std::num::NonZeroU16::MIN)
         .expect("subscribe");
     let paused = app
@@ -179,7 +179,7 @@ fn pausing_a_queued_task_delivers_idle_for_the_new_intent_once() {
         .next_batch(Duration::ZERO)
         .expect("poll")
         .expect("pause");
-    view.apply(batch.durable.expect("new revision"))
+    view.apply(&batch.durable.expect("new revision"))
         .expect("apply");
     let [update] = batch.statuses.as_slice() else {
         panic!("one idle update");
@@ -193,7 +193,7 @@ fn pausing_a_queued_task_delivers_idle_for_the_new_intent_once() {
     assert_eq!(shared.parking.recent().since(&mut after).len(), 1);
     assert_eq!(admission::assign(&mut slots, shared, &next), Ok(None));
     assert!(shared.parking.recent().since(&mut after).is_empty());
-    stream.close();
+    stream.cancel();
     shared.stop();
     shared.announcers.join().expect("join");
     shared.store.close().expect("close");
