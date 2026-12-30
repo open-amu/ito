@@ -32,6 +32,7 @@ interface PlaybackReader {
 | `select`、`pause`、`resume`、`remove` | 返回时意图已经存盘，不代表已经做完 | 从 `watch` 看实际状态 |
 | `configureSharing` | 设置何时上传、何时停止，见[做种](../sessions-and-seeding/seeding.md#应用怎样使用) | 不设置就不上传 |
 | `recheck` | 重新核对已下载的内容，见[受阻之后](../host-interface/unblocking.md#主动重新核对) | 从 `watch` 看进度 |
+| `files` | 每个文件的名字、大小、进度和完整路径，见[保存的文件](../host-interface/saved-files.md#应用能拿到什么) | 只把下完的文件交给其他程序打开 |
 | `watch` | 先给完整列表，再给变化的行 | 按任务编号覆盖 |
 | `openReader` | 等到可以播放时返回 | 离开页面时取消并释放 |
 
