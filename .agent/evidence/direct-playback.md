@@ -77,4 +77,14 @@ two incorrect owners and acceptance of a missing verifier. They now check all 53
 entries against their defining objects and reject substitution of the former API object.
 Only the managed contract requires the verifier. Other programs may omit unused code.
 
+## Recovery fixture
+
+In the Linux core run on 6bba9c76, an immediate lifetime lock probe after descriptor
+loss got WouldBlock. On macOS arm64 at 874f55ba a controlled duplicate reproduced that
+result. A concurrent fork can hold the same open file description until exec. The CI
+run did not identify a specific child. The [probe](../../adapters/ito-sqlite/src/process_lock/file/tests/reopen/coverage.rs)
+now owns its process on Unix. It requires contention with the duplicate, immediate
+success after last close, then Busy for the still-live PID and unchanged record bytes.
+All 21 file lock tests passed. No change to lock release, waits or recovery.
+
 No cold-cache, power loss, removable volume, physical Windows host or public-swarm claim.

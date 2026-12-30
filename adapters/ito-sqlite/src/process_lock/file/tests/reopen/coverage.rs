@@ -21,19 +21,48 @@ fn the_same_process_cannot_reopen_after_losing_its_descriptor() -> Result<()> {
     if !ProcessLock::is_supported() {
         return Ok(());
     }
+    // Parallel crash tests can fork with a reference to our open file description
+    // until exec. Isolate creation, last close and the same-PID reopen together.
+    #[cfg(unix)]
+    if env::var_os("ITO_TEST_SAME_OWNER").is_none() {
+        const TEST: &str = "process_lock::file::tests::reopen::coverage::the_same_process_cannot_reopen_after_losing_its_descriptor";
+        let child = Command::new(env::current_exe()?)
+            .args(["--exact", TEST, "--nocapture"])
+            .env("ITO_TEST_SAME_OWNER", "1")
+            .output()?;
+        let report = String::from_utf8_lossy(&child.stdout);
+        assert!(
+            child.status.success() && report.lines().any(|line| line == "SAME OWNER"),
+            "{report}{}",
+            String::from_utf8_lossy(&child.stderr)
+        );
+        return Ok(());
+    }
     let dir = crate::fixture::tempdir()?;
     let path = dir.path().join("same.db");
     let (store, lock) = ProcessLock::create(&path, Fixed)?;
     store.close()?;
-    drop(lock.held.lock().expect("owner").take());
+    #[cfg(unix)]
+    let inherited = lock.with_owner(|owner| Ok(owner.file.descriptor()?.try_clone()?))?;
+    drop(lock.held.lock().expect("owner").take().expect("held"));
     let sidecar = path.with_extension("db.ito-life");
     let saved = fs::read(&sidecar)?;
+    #[cfg(unix)]
+    {
+        assert!(matches!(
+            File::open(&sidecar)?.try_lock(),
+            Err(std::fs::TryLockError::WouldBlock)
+        ));
+        drop(inherited);
+    }
     File::open(&sidecar)?.try_lock().expect("no kernel lock");
     assert!(matches!(
         ProcessLock::open(&path, None, Fixed),
         Err(StoreError::Busy)
     ));
     assert_eq!(fs::read(sidecar)?, saved);
+    #[cfg(unix)]
+    println!("\nSAME OWNER");
     Ok(())
 }
 
