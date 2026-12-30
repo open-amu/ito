@@ -48,10 +48,14 @@ class ReceiptTests(unittest.TestCase):
                 patch.object(contracts, "run") as run, redirect_stdout(StringIO()) as output:
             self.assertEqual(contracts.main(["local"]), 0)
         self.assertEqual([entry.args[0] for entry in run.call_args_list],
-                         [contracts.ROOTS, contracts.WINDOWS, contracts.WINDOWS])
+                         [contracts.ROOTS, contracts.WINDOWS, contracts.WINDOWS,
+                          contracts.PROCESS, contracts.SQLITE])
         cases = [test for entry in run.call_args_list for test in entry.args[1]]
         self.assertIn("locks::inheritance::a_surviving_child_inherits_no_database_lock_or_payload_handle", cases)
-        self.assertEqual(len(cases), 14)
+        self.assertIn("windows::tests::a_retained_process_with_exit_code_259_is_gone", cases)
+        self.assertIn("process_lock::file::tests::reopen::a_killed_owner_without_a_seal_can_be_recovered_twice",
+                      cases)
+        self.assertEqual(len(cases), 33)
         self.assertEqual(len(set(cases)), len(cases))
         self.assertEqual(output.getvalue().splitlines(), ["ITO_WINDOWS_FILE_OK " + c for c in cases])
 
