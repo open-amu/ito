@@ -2,12 +2,7 @@
 //! withdrawal cannot unlock a new grant until the full barrier confirms it.
 
 use crate::{Result, StoreError};
-use ito_domain::{
-    NetworkCapability::{
-        Dht, HttpTracker, HttpsTracker, Listen, LocalDiscovery, OutboundTcp, Pex, UdpTracker,
-    },
-    NetworkLimits,
-};
+use ito_domain::NetworkLimits;
 use ito_ports::network::{NetworkPhase, NetworkRecord, NetworkStage};
 use rusqlite::Connection;
 
@@ -27,16 +22,7 @@ pub(super) fn check(db: &Connection, next: &NetworkRecord) -> Result<()> {
         return Ok(());
     }
     let physical = action.settings();
-    let caps = physical.capabilities();
-    if !caps.contains(Listen)
-        && (!caps.contains(OutboundTcp)
-            || !(caps.contains(LocalDiscovery)
-                || caps.contains(HttpTracker)
-                || caps.contains(HttpsTracker)
-                || caps.contains(Dht)
-                || caps.contains(Pex)
-                || caps.contains(UdpTracker)))
-    {
+    if !physical.capabilities().uses_peer_budget() {
         return Ok(());
     }
     // The confirmed intersection on this binding is being replaced, not

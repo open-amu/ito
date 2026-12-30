@@ -2,7 +2,7 @@
 //! No reissued grant or restored copy can validate the lost response.
 
 use super::{Database, kill_owner};
-use ito_contracts::fake;
+use ito_contracts::{Host, fake};
 use ito_domain::{
     Binding, BindingId,
     NetworkCapability::{Dht, HttpsTracker, OutboundTcp},
@@ -11,12 +11,15 @@ use ito_domain::{
 use ito_ports::{
     network::{
         NetworkAction, NetworkDriver, NetworkInspection, NetworkPhase, NetworkReadback,
-        NetworkSessionStore, NetworkStage,
+        NetworkSessionStore, NetworkStage, NetworkStatus,
     },
     session::DriverSession,
     store::StoreFailure,
 };
-use ito_runtime::NetworkProgress::{Pending, Prepared, Ready};
+use ito_runtime::{
+    NetworkProgress,
+    NetworkProgress::{Pending, Prepared, Ready},
+};
 use std::cell::Cell;
 
 struct Inspector {
@@ -45,19 +48,65 @@ impl NetworkDriver for Inspector {
         if self.inspections.get() == 1 {
             return NetworkInspection::Pending;
         }
-        NetworkInspection::Observed(NetworkReadback {
-            action: action.clone(),
-            actual: self.interrupted.settings(),
-            listening: false,
-            dht_running: false,
-            port_mapping: false,
-            connections: Default::default(),
-        })
+        NetworkInspection::Observed(observed(&self.interrupted))
     }
 
     fn inhibit_network(&self, _: Binding) {
         panic!("no stale or mismatched authority")
     }
+}
+
+pub(super) fn observed(action: &NetworkAction) -> NetworkReadback {
+    NetworkReadback {
+        action: action.clone(),
+        actual: action.settings(),
+        listening: false,
+        dht_running: false,
+        port_mapping: false,
+        connections: Default::default(),
+    }
+}
+
+pub(super) fn inspect_only(host: &Host, pending: &NetworkStatus, progress: NetworkProgress) {
+    let interrupted = &pending.latest.as_ref().expect("outstanding action").action;
+    let binding = interrupted.binding;
+    let policy = host.network().policy().expect("same profile");
+    assert_eq!(&interrupted.policy, policy.policy());
+    let inspector = Inspector {
+        interrupted: interrupted.clone(),
+        inspections: Cell::new(0),
+    };
+    let worker = host.network().with_drivers(&inspector);
+    let inspect = || {
+        worker.drive(
+            &worker.prepare(&policy, binding).expect("target"),
+            interrupted.context,
+        )
+    };
+    assert_eq!(inspect(), Ok(Pending(NetworkSettings::CLOSED)));
+    assert_eq!(
+        host.store.network_status(host.history, binding),
+        Ok(pending.clone())
+    );
+    assert_eq!(inspect(), Ok(progress));
+    assert_eq!(inspector.inspections.get(), 2);
+}
+
+pub(super) fn absent(host: &Host, missing: &NetworkAction, available: &NetworkAction) {
+    let inspector = Inspector {
+        interrupted: available.clone(),
+        inspections: Cell::new(0),
+    };
+    let worker = host.network().with_drivers(&inspector);
+    let policy = worker.policy().expect("policy");
+    let target = worker.prepare(&policy, missing.binding).expect("live");
+    assert_eq!(
+        worker.drive(&target, missing.context),
+        Err(ito_runtime::WorkerError::DriverNotBuilt(
+            missing.binding.attempt.execution.session
+        ))
+    );
+    assert_eq!(inspector.inspections.get(), 0);
 }
 
 #[test]
@@ -151,32 +200,7 @@ fn check_interrupted_send(role: &str) {
             Ready(observed)
         }
     };
-    let policy = host.network().policy().expect("same profile");
-    assert_eq!(&original.policy, policy.policy());
-    let inspector = Inspector {
-        interrupted: interrupted.clone(),
-        inspections: Cell::new(0),
-    };
-    let worker = host.network().with_drivers(&inspector);
-    assert_eq!(
-        worker.drive(
-            &worker.prepare(&policy, binding).expect("target"),
-            original.context
-        ),
-        Ok(Pending(NetworkSettings::CLOSED))
-    );
-    assert_eq!(
-        host.store.network_status(host.history, binding),
-        Ok(pending.clone())
-    );
-    assert_eq!(
-        worker.drive(
-            &worker.prepare(&policy, binding).expect("target"),
-            original.context
-        ),
-        Ok(progress)
-    );
-    assert_eq!(inspector.inspections.get(), 2);
+    inspect_only(&host, &pending, progress);
     let proof = host
         .store
         .network_status(host.history, binding)

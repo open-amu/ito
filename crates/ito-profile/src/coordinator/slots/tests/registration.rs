@@ -83,6 +83,31 @@ fn change_before_restart(change: impl FnOnce(&ProfileClient, Receipt) -> Receipt
             .is_none()
     );
     let claim = store.manifest(history, task).expect("claim");
+    // A skipped replacement must not release the original writer's share.
+    let caps = crate::NetworkCapabilities::ALL;
+    let policy = crate::NetworkSettings::new(
+        [
+            crate::NetworkCapability::OutboundTcp,
+            crate::NetworkCapability::HttpTracker,
+        ]
+        .into(),
+        crate::NetworkLimits::new(16, 8192, 8192).expect("limits"),
+    )
+    .expect("policy");
+    let mut sibling = binding;
+    sibling.attempt.execution.task = crate::TaskId::new(task.get() + 1).expect("sibling");
+    sibling.attempt.execution.session.epoch =
+        ito_domain::InstanceEpoch::new(binding.attempt.execution.session.epoch.get() + 1)
+            .expect("other");
+    for writer in [binding, sibling] {
+        shared
+            .configuring()
+            .expect("members")
+            .enter(writer, caps, Instant::now())
+            .expect("present");
+    }
+    let shares = || shared.configuring().expect("members").divisor(policy).get();
+    assert_eq!(shares(), 2);
     let receipt = change(&client, selected);
     let edited = client.task(task).expect("edited");
     assert_eq!(edited.revision(), receipt.revision);
@@ -101,6 +126,7 @@ fn change_before_restart(change: impl FnOnce(&ProfileClient, Receipt) -> Receipt
         thread::yield_now();
     }
     let stalled = owner.slots.active(task);
+    let retained = shares();
     if !stalled {
         assert_eq!(shared.task(task), Ok(edited.clone()));
         assert_eq!(
@@ -137,6 +163,10 @@ fn change_before_restart(change: impl FnOnce(&ProfileClient, Receipt) -> Receipt
     shared.stop();
     shared.announcers.join().expect("announcers");
     finish::certify(shared, &mut owner.slots).expect("certify");
+    assert_eq!(
+        retained, 2,
+        "only the original driver's exit can release its network share"
+    );
     assert!(
         !stalled,
         "edited binding without exit proof held a restart slot"

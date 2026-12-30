@@ -2,9 +2,8 @@
 //! may wait for the writer even when the host permits transfer.
 
 use crate::announce::{AnnounceResult, AnnounceStatus};
-use ito_domain::{NetworkContext, NetworkPolicy, NetworkSettings};
+use ito_domain::NetworkSettings;
 use ito_ports::network::NetworkHold;
-use ito_runtime::NetworkTarget;
 
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
 pub(crate) enum RouteFact {
@@ -34,17 +33,10 @@ impl Review {
         }
     }
 
-    pub(super) fn closed(
-        target: &NetworkTarget,
-        authorised: bool,
-        policy: &NetworkPolicy,
-        context: NetworkContext,
-    ) -> Self {
+    pub(super) fn closed(authorised: bool, requested: NetworkSettings) -> Self {
         // When the writer is paused only the unconstrained policy can
         // tell us whether a different configuration would help.
-        if target.can_open()
-            || (authorised && policy.evaluate(context).settings() == NetworkSettings::CLOSED)
-        {
+        if authorised && requested == NetworkSettings::CLOSED {
             Self::Restricted
         } else {
             Self::Waiting

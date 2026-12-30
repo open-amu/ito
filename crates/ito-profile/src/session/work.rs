@@ -91,8 +91,12 @@ impl SessionWorker<'_> {
                 }
             }
         }
-        if self.network.confirmed(self.shared)? && !ready.contains(&Restrict) {
-            ready.push(Network);
+        if self.network.confirmed(self.shared)? {
+            if !ready.contains(&Restrict) {
+                ready.push(Network);
+            }
+        } else {
+            self.before_confirmation(task, binding)?;
         }
         Ok(ready)
     }

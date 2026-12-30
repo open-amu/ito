@@ -1,6 +1,7 @@
 //! A stored policy is never a fresh host confirmation. Always bind a
 //! physical observation to the current settings and control version.
 
+mod budget;
 mod review;
 #[cfg(test)]
 mod tests;
@@ -100,23 +101,21 @@ impl SessionWorker<'_> {
             && !self.hold.full()
             && self.transfer != Transfer::WaitingForSpace
             && !self.hold.files();
-        let caps = self
-            .driver
-            .network_capabilities()
-            .ok_or(DriverError::Invalid)?;
-        let context = NetworkContext {
-            build: caps,
-            driver: caps,
-            probe: caps,
-            source: caps,
-            privacy: self.privacy,
-            output_authorized: true,
-            user: if authorised {
-                caps
-            } else {
-                NetworkCapabilities::NONE
-            },
+        let requested = self.route_context(authorised)?;
+        let effective = policy.policy().evaluate(requested).settings();
+        let allowed = effective
+            .capabilities()
+            .supports_route(policy.policy().settings().capabilities());
+        let running = target.can_open() && authorised && self.running(task, binding, allowed)?;
+        let blocked = if running {
+            self.share(binding, requested.driver, policy.policy(), allowed)?
+        } else {
+            Some(Review::closed(authorised, effective))
         };
+        let mut context = requested;
+        if blocked.is_some() {
+            context.user = NetworkCapabilities::NONE;
+        }
         let route_version = (policy.policy().network_version(), task.control_version());
         let progress = match network.drive(&target, context) {
             Err(WorkerError::Storage(StoreFailure::QuotaExceeded)) => {
@@ -136,7 +135,10 @@ impl SessionWorker<'_> {
             NetworkProgress::Prepared(_) => return Ok(DriveOutcome::More),
             NetworkProgress::Deferred(hold) => Review::deferred(hold),
             NetworkProgress::Ready(_) if closed => {
-                Review::closed(&target, authorised, policy.policy(), context)
+                if !running {
+                    shared.configuring()?.leave(binding, Instant::now());
+                }
+                blocked.unwrap_or(Review::Restricted)
             }
             NetworkProgress::Ready(_) => Review::Open,
         };

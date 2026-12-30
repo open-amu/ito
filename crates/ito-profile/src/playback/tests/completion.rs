@@ -16,7 +16,7 @@ use super::*;
 use crate::{
     Completion::{self, AllVerified, Incomplete, WantedOnly},
     Desired, ManagedProfile, PrincipalId, ProfileOptions, ShutdownState,
-    fixture::{TORRENT, add, eventually, profile},
+    fixture::{SINGLE, TORRENT, add, eventually, profile},
 };
 use ito_domain::Creation;
 use ito_ports::files::FileStore;
@@ -24,10 +24,6 @@ use std::{fs, sync::mpsc::sync_channel};
 
 // Only an offline session accepts a local piece. V1 uses tracked transfer.
 const PIECE: usize = 16_384;
-const SINGLE: &[u8] = b"d4:infod9:file treed1:ad0:d6:lengthi16384e11:pieces root32:\
-    \x1b\xd4\xdb\x45\x0a\xbc\x89\x14\xc2\xfa\xc7\x21\xca\xce\x27\x04\
-    \xff\x4c\x16\x02\x8e\x6d\x07\x29\x31\x54\xda\xd2\x89\x83\x56\x94\
-    eee12:meta versioni2e4:name1:x12:piece lengthi16384ee12:piece layersdee";
 
 const TIMEOUT: Duration = Duration::from_secs(45);
 

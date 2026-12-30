@@ -1,0 +1,407 @@
+//! A registered writer owns no bandwidth until this open permits a route.
+//! All torrents here have a tracker-capable driver but no tracker addresses.
+
+use crate::{
+    Activity, Binding, ManagedProfile, NetworkCapability, NetworkLimits, NetworkSettings,
+    PrincipalId, ProfileClient, ProfileOptions, ShutdownState, StoreFailure, TaskBlocker, TaskId,
+    fixture::{add, eventually, profile},
+    playback::tests::driver,
+};
+use ito_domain::NetworkVersion;
+use ito_ports::network::{NetworkAction, NetworkDriver, NetworkInspection, NetworkSessionStore};
+use std::{sync::mpsc, time::Duration};
+
+const TIMEOUT: Duration = Duration::from_secs(15);
+
+// Return the native slots before the next test enters fixture::sessions.
+struct CloseOnPanic<'a>(&'a ManagedProfile);
+
+impl Drop for CloseOnPanic<'_> {
+    fn drop(&mut self) {
+        if std::thread::panicking() {
+            let _ = self.0.shutdown(TIMEOUT);
+        }
+    }
+}
+
+fn share(count: u32) -> NetworkSettings {
+    NetworkSettings::new(
+        [
+            NetworkCapability::OutboundTcp,
+            NetworkCapability::HttpTracker,
+        ]
+        .into(),
+        NetworkLimits::new(12 / count, 98_304 / count, 24_576 / count).expect("slice"),
+    )
+    .expect("tracked download")
+}
+
+fn running(app: &ProfileClient, id: TaskId) -> Binding {
+    eventually(|| {
+        let current = app.task(id).expect("task");
+        current.checkpoint_serial().is_some()
+            && !current.rechecking()
+            && current
+                .writers()
+                .bindings()
+                .any(|binding| current.writers().binding_paused(binding) == Some(false))
+    });
+    app.task(id)
+        .expect("live")
+        .writers()
+        .bindings()
+        .next()
+        .expect("writer")
+}
+
+fn unconfirmed(app: &ProfileClient, writer: Binding) {
+    let task = writer.attempt.execution.task;
+    eventually(|| {
+        app.task_view(task).expect("unconfirmed").status.activity
+            == Activity::Blocked(TaskBlocker::NetworkConfirmation)
+    });
+    let store = &app.shared.store;
+    let status = store
+        .network_status(store.history(), writer)
+        .expect("new binding");
+    assert!(status.latest.is_none());
+}
+
+fn physical(app: &ProfileClient, action: &NetworkAction) -> NetworkSettings {
+    let task = action.binding.attempt.execution.task;
+    let NetworkInspection::Observed(proof) = driver(app, task).inspect_network(action) else {
+        panic!("missing readback");
+    };
+    assert!(proof.matches(action));
+    assert_eq!(proof.connections, Default::default());
+    proof.actual
+}
+
+#[test]
+fn one_eligible_writer_receives_the_entire_profile_budget() {
+    let (_sessions, _temp, host, app) = profile();
+    let _close = CloseOnPanic(&host);
+    let task = add(&app, 2).task;
+    let writer = running(&app, task);
+    unconfirmed(&app, writer);
+    let store = &app.shared.store;
+    let status = || {
+        store
+            .network_status(store.history(), writer)
+            .expect("status")
+    };
+    host.configure_network(share(1), Default::default())
+        .expect("enable");
+    eventually(|| {
+        let current = status();
+        current.latest.as_ref().is_some_and(|record| {
+            current.covers(&record.action) && record.action.settings() != NetworkSettings::CLOSED
+        })
+    });
+    let action = status().latest.expect("opened").action;
+    let actual = physical(&app, &action);
+    assert_eq!(host.shutdown(TIMEOUT), Ok(ShutdownState::Clean));
+    assert_eq!(actual, share(1));
+    assert_eq!(action.policy.budget_shares().get(), 1);
+}
+
+// Sample only one publication. A peer's newer assignment between two
+// reads must not make two individually valid observations look simultaneous.
+fn settled(app: &ProfileClient, active: &[Binding], closed: &[Binding]) -> NetworkVersion {
+    let store = &app.shared.store;
+    let snapshot = |binding| {
+        store
+            .session_snapshot(store.history(), binding)
+            .expect("binding")
+    };
+    let count = u8::try_from(active.len()).expect("session count");
+    let mut version = None;
+    eventually(|| {
+        let first = snapshot(active[0]);
+        if first.policy.budget_shares().get() != count || !first.status.settled {
+            return false;
+        }
+        let mut total = [0; 3];
+        for &binding in active.iter().chain(closed) {
+            let current = snapshot(binding);
+            let Some(record) = &current.status.latest else {
+                return false;
+            };
+            let action = &record.action;
+            let open = active.contains(&binding);
+            if current.policy != first.policy
+                || current.status.published != first.status.published
+                || !current.status.covers(action)
+                || action.needs_activation()
+                || (action.settings() == NetworkSettings::CLOSED) == open
+            {
+                return false;
+            }
+            assert_eq!(action.policy, first.policy);
+            assert_eq!(action.binding, binding);
+            assert!(action.permitted(&current.facts));
+            let actual = physical(app, action);
+            if open {
+                assert_eq!(actual, share(u32::from(count)));
+                let limits = actual.limits().expect("active budget");
+                total[0] += limits.connections();
+                total[1] += limits.download();
+                total[2] += limits.upload();
+            } else {
+                assert_eq!(actual, NetworkSettings::CLOSED);
+            }
+        }
+        let end = snapshot(active[0]);
+        if first.policy != end.policy || first.status != end.status {
+            return false;
+        }
+        assert_eq!(first.policy.settings(), share(1));
+        assert_eq!(first.policy.conditions(), Default::default());
+        assert_eq!(total, [12, 98_304, 24_576]);
+        version = Some(first.policy.network_version());
+        true
+    });
+    version.expect("settled policy")
+}
+
+#[test]
+fn pausing_revoking_and_returning_writers_redistribute_the_same_profile_limits() {
+    let (_sessions, temp, host, app) = profile();
+    let _close = CloseOnPanic(&host);
+    let principal = PrincipalId::new(2).expect("second owner");
+    let other = host.client(principal).expect("grant");
+    let first = add(&app, 2);
+    let a = running(&app, first.task);
+    let initial = host
+        .configure_network(share(1), Default::default())
+        .expect("confirm");
+    assert_eq!(initial.policy().budget_shares().get(), 1);
+    let one = settled(&app, &[a], &[]);
+    let second = add(&other, 2);
+    let b = running(&other, second.task);
+    let two = settled(&app, &[a, b], &[]);
+    assert!(two > one);
+    let third = add(&app, 2);
+    let c = running(&app, third.task);
+    let three = settled(&app, &[a, b, c], &[]);
+    assert!(three > two);
+
+    let key = || app.request().expect("key");
+    let pause = app
+        .pause(key(), third.task, third.control_version)
+        .expect("pause");
+    eventually(|| app.task(third.task).expect("paused").writers().all_paused());
+    let paused = settled(&app, &[a, b], &[c]);
+    assert!(paused > three);
+    host.revoke(principal).expect("revoke");
+    assert_eq!(
+        other.task(second.task),
+        Err(StoreFailure::Unauthorized.into())
+    );
+    let revoked = settled(&app, &[a], &[b, c]);
+    assert!(revoked > paused);
+    let restored = host.client(principal).expect("new grant");
+    assert_eq!(running(&restored, second.task), b);
+    let returned = settled(&app, &[a, b], &[c]);
+    assert!(returned > revoked);
+
+    let resumed = app
+        .resume(key(), third.task, pause.control_version)
+        .expect("resume");
+    assert_eq!(running(&app, third.task), c);
+    let resumed_version = settled(&app, &[a, b, c], &[]);
+    assert!(resumed_version > returned);
+    app.remove(key(), third.task, resumed.control_version)
+        .expect("remove");
+    eventually(|| app.task(third.task).expect("removed").is_released());
+    let last = settled(&app, &[a, b], &[]);
+    assert!(last > resumed_version);
+    let before = app.task(first.task).expect("original writer");
+    assert_eq!(before.control_version(), first.control_version);
+    late_exit(&host, &app, [a, b], last);
+
+    let options = ProfileOptions::new(temp.path().join("db/tasks.db"), temp.path().join("output"))
+        .expected(host.profile_id());
+    let reopened = ManagedProfile::open(options).expect("reopen");
+    let _reclose = CloseOnPanic(&reopened);
+    let next = reopened.client(app.scope().principal).expect("first owner");
+    let second_owner = reopened.client(principal).expect("second owner");
+    let new_a = running(&next, first.task);
+    let new_b = running(&second_owner, second.task);
+    assert_ne!(a.attempt.execution, new_a.attempt.execution);
+    assert_ne!(b.attempt.execution, new_b.attempt.execution);
+    unconfirmed(&next, new_a);
+    unconfirmed(&second_owner, new_b);
+    let after = next.task(first.task).expect("same choice");
+    assert_eq!(after.control_version(), before.control_version());
+    assert_eq!(after.confirmed_selection(), before.confirmed_selection());
+    assert_eq!(after.download(), before.download());
+    second_owner
+        .pause(
+            second_owner.request().expect("pause key"),
+            second.task,
+            second.control_version,
+        )
+        .expect("pause before confirmation");
+    eventually(|| {
+        second_owner
+            .task(second.task)
+            .expect("paused")
+            .writers()
+            .all_paused()
+    });
+    reopened
+        .configure_network(share(1), Default::default())
+        .expect("confirm again");
+    assert!(settled(&next, &[new_a], &[new_b]) > last);
+    assert_eq!(reopened.shutdown(TIMEOUT), Ok(ShutdownState::Clean));
+}
+
+fn late_exit(
+    host: &ManagedProfile,
+    app: &ProfileClient,
+    writers: [Binding; 2],
+    version: NetworkVersion,
+) {
+    let shared = &app.shared;
+    let (entered, waiting) = mpsc::channel();
+    shared
+        .before_retire
+        .set(entered)
+        .expect("stop before drain");
+    assert_eq!(host.shutdown(Duration::ZERO), Ok(ShutdownState::TimedOut));
+    let (early, release) = waiting.recv_timeout(TIMEOUT).expect("first retirement");
+    let (late, held) = waiting.recv_timeout(TIMEOUT).expect("second retirement");
+    assert_ne!(early, late);
+    let binding = |id| {
+        writers
+            .iter()
+            .find(|b| b.attempt.execution.task == id)
+            .copied()
+            .expect("original binding")
+    };
+    drop(release);
+    eventually(|| {
+        shared.task(early).expect("retired").execution() != binding(early).attempt.execution
+    });
+    assert_eq!(host.shutdown(Duration::ZERO), Ok(ShutdownState::TimedOut));
+    let current = shared
+        .store
+        .session_snapshot(shared.store.history(), binding(late))
+        .expect("held");
+    assert_eq!(current.policy.network_version(), version);
+    let action = current.status.latest.expect("existing allocation").action;
+    assert_eq!(action.settings().intersect(share(2)), action.settings());
+    shared.lock.check().expect("still owns the lock");
+    drop(held);
+    assert_eq!(host.shutdown(TIMEOUT), Ok(ShutdownState::Clean));
+}
+
+#[test]
+fn an_idle_completion_and_a_transport_without_a_peer_source_take_no_network_share() {
+    use crate::{FileId, Metainfo, fixture::SINGLE};
+    let (_sessions, _temp, host, app) = profile();
+    let _close = CloseOnPanic(&host);
+    let active = running(&app, add(&app, 2).task);
+    let idle = running(&app, add(&app, 1).task);
+    let (info, sources) = Metainfo::extract(SINGLE).expect("pure v2");
+    let key = || app.request().expect("request");
+    let added = app.create(key(), &info, &sources).expect("offline");
+    app.select(
+        key(),
+        added.task,
+        added.control_version,
+        &[FileId::new(1).expect("first")],
+    )
+    .expect("file");
+    let bare = running(&app, added.task);
+    let store = &app.shared.store;
+    host.configure_network(share(1), Default::default())
+        .expect("network");
+    let mut observed = Vec::new();
+    eventually(|| {
+        observed.clear();
+        for binding in [active, idle, bare] {
+            let current = store
+                .session_snapshot(store.history(), binding)
+                .expect("snapshot");
+            let Some(record) = &current.status.latest else {
+                return false;
+            };
+            if !current.status.covers(&record.action) || record.action.needs_activation() {
+                return false;
+            }
+            observed.push(physical(&app, &record.action));
+        }
+        observed[0] != NetworkSettings::CLOSED
+    });
+    assert_eq!(host.shutdown(TIMEOUT), Ok(ShutdownState::Clean));
+    assert_eq!(
+        observed,
+        [share(1), NetworkSettings::CLOSED, NetworkSettings::CLOSED]
+    );
+}
+
+#[test]
+fn an_explicit_transport_only_policy_divides_limits_and_never_assigns_a_second_minimum() {
+    let (_sessions, _temp, host, app) = profile();
+    let _close = CloseOnPanic(&host);
+    let a = running(&app, add(&app, 2).task);
+    let tcp = |connections, rate| {
+        NetworkSettings::new(
+            [NetworkCapability::OutboundTcp].into(),
+            NetworkLimits::new(connections, rate, rate).expect("bounds"),
+        )
+        .expect("transport")
+    };
+    let store = &*app.shared.store;
+    let readback = |binding, policy: &ito_runtime::NetworkSnapshot| {
+        let mut result = None;
+        eventually(|| {
+            let status = store
+                .network_status(store.history(), binding)
+                .expect("status");
+            let Some(record) = &status.latest else {
+                return false;
+            };
+            if &record.action.policy != policy.policy()
+                || !status.covers(&record.action)
+                || record.action.needs_activation()
+            {
+                return false;
+            }
+            result = Some(physical(&app, &record.action));
+            true
+        });
+        result.expect("installed setting")
+    };
+    let tiny = host
+        .configure_network(tcp(1, 8192), Default::default())
+        .expect("first");
+    assert_eq!(readback(a, &tiny), tcp(1, 8192));
+    let b = running(&app, add(&app, 2).task);
+    // Selection may still have a confirmed withdrawal from startup.
+    // Observe the quota verdict from the next network turn.
+    eventually(|| {
+        app.task_view(b.attempt.execution.task)
+            .expect("quota")
+            .status
+            .activity
+            == Activity::Blocked(TaskBlocker::NetworkConditions)
+    });
+    assert_eq!(readback(b, &tiny), NetworkSettings::CLOSED);
+    assert_eq!(readback(a, &tiny), tcp(1, 8192));
+    let both = host
+        .configure_network(tcp(2, 8192), Default::default())
+        .expect("raise");
+    assert_eq!(both.policy().budget_shares().get(), 2);
+    for writer in [a, b] {
+        assert_eq!(readback(writer, &both), tcp(1, 4096));
+    }
+    let peer = host
+        .configure_network(share(1), Default::default())
+        .expect("discover");
+    assert_eq!(peer.policy().budget_shares().get(), 2);
+    assert_eq!(settled(&app, &[a, b], &[]), peer.policy().network_version());
+    assert_eq!(host.shutdown(TIMEOUT), Ok(ShutdownState::Clean));
+}

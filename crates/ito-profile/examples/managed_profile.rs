@@ -2,9 +2,9 @@
 //! any driver calls. This example uses only private temporary files.
 
 use ito_profile::{
-    Activity, Filter, LayoutEntry, ManagedProfile, Metainfo, NetworkConditions, NetworkSettings,
-    PrincipalId, ProfileError, ProfileOptions, ProfileRequest, ReadStatus, ShutdownState,
-    WaitReason, create_private_directory,
+    Activity, Filter, LayoutEntry, ManagedProfile, Metainfo, NetworkCapability, NetworkConditions,
+    NetworkLimits, NetworkSettings, PrincipalId, ProfileError, ProfileOptions, ProfileRequest,
+    ReadStatus, ShutdownState, WaitReason, create_private_directory,
 };
 use std::{
     error::Error,
@@ -46,7 +46,26 @@ fn main() -> Result<(), Box<dyn Error>> {
 }
 
 fn add_download(profile: &ManagedProfile, database: &Path) -> Result<(), Box<dyn Error>> {
-    profile.configure_network(NetworkSettings::CLOSED, NetworkConditions::default())?;
+    // Supply the totals once per open. Ito divides them when writers join
+    // and leave. Keep the example offline even if the input later changes.
+    let budget = NetworkSettings::new(
+        [
+            NetworkCapability::OutboundTcp,
+            NetworkCapability::HttpTracker,
+        ]
+        .into(),
+        NetworkLimits::new(12, 8 << 20, 1 << 20).ok_or("invalid limits")?,
+    )
+    .ok_or("empty capabilities")?;
+    let policy = profile.configure_network(
+        budget,
+        NetworkConditions {
+            paused: true,
+            ..Default::default()
+        },
+    )?;
+    assert_eq!(policy.policy().settings(), budget);
+    assert_eq!(policy.policy().budget_shares().get(), 1);
     let principal = PrincipalId::new(1).ok_or("invalid principal")?;
     let client = profile.client(principal)?;
     let mut view = client.snapshot(Filter::All)?;

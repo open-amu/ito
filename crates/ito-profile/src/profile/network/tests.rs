@@ -47,7 +47,10 @@ fn concurrent_confirmations_keep_the_profile_open_and_publish_the_last_policy() 
                 eventually(|| network.policy().expect("durable").policy().settings() == settings)
             })
             .join();
-        let serialized = matches!(host.configuration.try_lock(), Err(TryLockError::WouldBlock));
+        let serialized = matches!(
+            shared.configuration.try_lock(),
+            Err(TryLockError::WouldBlock)
+        );
         drop(cache);
         observed.expect("committed before publication");
         assert!(
@@ -69,4 +72,278 @@ fn concurrent_confirmations_keep_the_profile_open_and_publish_the_last_policy() 
         host.shutdown(Duration::from_secs(15)),
         Ok(ShutdownState::Clean)
     );
+}
+
+#[test]
+fn one_running_writer_gets_the_whole_profile_budget_up_to_its_native_ceiling() {
+    use crate::fixture::add;
+    use ito_ports::network::NetworkSessionStore;
+    let (_sessions, _temp, host, app) = profile();
+    let task = add(&app, 2).task;
+    eventually(|| app.task(task).expect("bound").checkpoint_serial().is_some());
+    let binding = app
+        .task(task)
+        .expect("live")
+        .writers()
+        .bindings()
+        .next()
+        .expect("writer");
+    let store = &*app.shared.store;
+    let mut actual = Vec::new();
+    for (connections, rate) in [(8, 65536), (100, i32::MAX as u32)] {
+        let requested = NetworkSettings::new(
+            [
+                NetworkCapability::OutboundTcp,
+                NetworkCapability::HttpTracker,
+            ]
+            .into(),
+            NetworkLimits::new(connections, rate, 8192).expect("limits"),
+        )
+        .expect("transport");
+        let confirmation = host
+            .configure_network(requested, Default::default())
+            .expect("configure");
+        eventually(|| {
+            let status = store
+                .network_status(store.history(), binding)
+                .expect("observed");
+            let Some(record) = status.latest.as_ref() else {
+                return false;
+            };
+            if &record.action.policy == confirmation.policy()
+                && status.covers(&record.action)
+                && !record.action.needs_activation()
+            {
+                actual.push(record.action.settings().limits().expect("open"));
+                true
+            } else {
+                false
+            }
+        });
+    }
+    assert_eq!(
+        host.shutdown(Duration::from_secs(15)),
+        Ok(ShutdownState::Clean)
+    );
+    assert_eq!(
+        actual,
+        [
+            NetworkLimits::new(8, 65536, 8192).expect("one share"),
+            NetworkLimits::new(
+                NetworkLimits::MAX_SESSION_CONNECTIONS,
+                NetworkLimits::MAX_SESSION_RATE,
+                8192
+            )
+            .expect("clamped"),
+        ]
+    );
+}
+
+fn members() -> [crate::Binding; 9] {
+    let (_, _, base) = crate::fixture::confirmed(1);
+    std::array::from_fn(|i| {
+        let mut member = base;
+        let key = u64::try_from(i + 1).expect("key");
+        member.attempt.execution.task = crate::TaskId::new(key).expect("task");
+        member.attempt.execution.session.epoch =
+            ito_domain::InstanceEpoch::new(key).expect("epoch");
+        member.id = crate::BindingId::new(key).expect("binding");
+        member
+    })
+}
+
+#[test]
+fn one_batch_has_a_fixed_deadline_and_only_returned_bindings_leave_it() {
+    use crate::shared::NetworkShares;
+    let now = std::time::Instant::now();
+    let late = now + Duration::from_millis(950);
+    let settings = tracked();
+    let caps = settings.capabilities();
+    let all = members();
+    let mut group = NetworkShares::default();
+    group.enter(all[0], caps, now).expect("first");
+    for binding in &all[1..8] {
+        group
+            .enter(*binding, caps, late)
+            .expect("another registration");
+    }
+    let single = ito_domain::NetworkPolicy::initial()
+        .configure(settings, Default::default())
+        .expect("valid")
+        .expect("change");
+    assert!(group.admitted(all[0], &single));
+    assert!(!group.admitted(all[1], &single));
+    assert_eq!(group.divisor(settings).get(), 8);
+    assert_eq!(
+        group.enter(all[8], caps, late),
+        Err(ProfileError::Storage(StoreFailure::Busy))
+    );
+    assert_eq!(group.wait(late), Some(Duration::from_millis(50)));
+    assert_eq!(
+        group.wait(now + Duration::from_secs(1)),
+        Some(Duration::ZERO)
+    );
+    group.published();
+    group.enter(all[1], caps, late).expect("duplicate");
+    assert_eq!(group.wait(late), None);
+    group.leave(all[0], late);
+    group.enter(all[8], caps, late).expect("replacement");
+    group.leave(all[0], late);
+    assert_eq!(group.divisor(settings).get(), 8);
+    assert!(!group.admitted(all[0], &single));
+    assert!(group.admitted(all[1], &single));
+    let mut replacement = all[1];
+    replacement.attempt.execution.session.epoch =
+        ito_domain::InstanceEpoch::new(10).expect("new epoch");
+    assert_eq!(
+        group.enter(replacement, caps, late),
+        Err(StoreFailure::Busy.into())
+    );
+    group.joined(all[1].attempt.execution.session);
+    group.enter(replacement, caps, late).expect("new lifetime");
+    group.joined(all[1].attempt.execution.session);
+    assert_eq!(group.divisor(settings).get(), 8);
+    assert!(!group.admitted(all[1], &single));
+    assert_eq!(
+        group.enter(all[1], caps, late),
+        Err(StoreFailure::Busy.into())
+    );
+    assert_eq!(group.divisor(NetworkSettings::CLOSED).get(), 1);
+}
+
+fn tracked() -> NetworkSettings {
+    NetworkSettings::new(
+        [
+            NetworkCapability::OutboundTcp,
+            NetworkCapability::HttpTracker,
+        ]
+        .into(),
+        NetworkLimits::new(16, 8192, 8192).expect("limits"),
+    )
+    .expect("route")
+}
+
+#[test]
+fn a_single_version_covers_a_burst_but_never_overwrites_a_host_restriction() {
+    let (_temp, app, _) = crate::fixture::unscheduled();
+    let shared = &app.shared;
+    let network = Network::new(&*shared.store, shared.store.history(), &shared.scheduler);
+    let observed = || network.policy().expect("policy");
+    let caps = tracked().capabilities();
+    let at = Instant::now();
+    let due = at + Duration::from_secs(1);
+    let writers = members();
+    let before = observed();
+    let register = |i, when| {
+        shared
+            .configuring()
+            .expect("members")
+            .enter(writers[i], caps, when)
+            .expect("writer")
+    };
+    register(0, at);
+    shared.redistribute(due).expect("no host confirmation");
+    assert_eq!(observed(), before);
+    assert!(shared.network.lock().expect("cache").is_none());
+    let one = shared
+        .confirm_network(tracked(), Default::default())
+        .expect("host");
+    register(1, at);
+    register(2, at + Duration::from_millis(800));
+    assert_eq!(
+        shared.redistribute(at + Duration::from_millis(999)),
+        Ok(Duration::from_millis(1))
+    );
+    assert_eq!(observed(), one);
+    {
+        let _edit = shared.configuring().expect("edit");
+        assert_eq!(shared.redistribute(due), Err(StoreFailure::Busy.into()));
+    }
+    assert_eq!(observed(), one);
+    shared.redistribute(due).expect("one transaction");
+    let three = observed();
+    assert_eq!(
+        three.policy().network_version().get(),
+        one.policy().network_version().get() + 1
+    );
+    assert_eq!(three.policy().budget_shares().get(), 3);
+    shared.configuring().expect("leave").leave(writers[2], due);
+    register(3, due);
+    shared
+        .redistribute(due + Duration::from_secs(1))
+        .expect("same count");
+    assert_eq!(observed(), three);
+
+    shared.configuring().expect("leave").leave(writers[3], due);
+    let closed = shared
+        .confirm_network(NetworkSettings::CLOSED, Default::default())
+        .expect("withdraw");
+    assert_eq!(closed.policy().budget_shares().get(), 1);
+    shared
+        .redistribute(due + Duration::from_secs(2))
+        .expect("withdrawn");
+    assert_eq!(observed(), closed);
+    register(4, due);
+    shared.stop();
+    assert_eq!(
+        shared.redistribute(due + Duration::from_secs(3)),
+        Err(ProfileError::Closed)
+    );
+    assert_eq!(observed(), closed);
+    shared.announcers.join().expect("join");
+    shared.store.close().expect("store");
+    shared.lock.cancel_startup().expect("no driver");
+}
+
+#[test]
+fn only_the_exact_committed_version_can_settle_a_missing_answer() {
+    let (_temp, app, _) = crate::fixture::unscheduled();
+    let shared = &app.shared;
+    let network = Network::new(&*shared.store, shared.store.history(), &shared.scheduler);
+    let before = network.policy().expect("initial");
+    let mut group = shared.configuring().expect("edit");
+    for binding in &members()[..3] {
+        group
+            .enter(*binding, tracked().capabilities(), Instant::now())
+            .expect("member");
+    }
+    let open = network
+        .configure_shared(
+            &before,
+            tracked(),
+            Default::default(),
+            group.divisor(tracked()),
+        )
+        .expect("committed");
+    let reconcile = |group: &mut NetworkShares| {
+        shared.publish_network(group, &before, tracked(), Default::default())
+    };
+    assert_eq!(reconcile(&mut group), Ok(open.clone()));
+    assert_eq!(reconcile(&mut group), Ok(open.clone()));
+    let closed = network
+        .configure(&open, NetworkSettings::CLOSED, Default::default())
+        .expect("close");
+    let reopened = network
+        .configure_shared(
+            &closed,
+            tracked(),
+            Default::default(),
+            group.divisor(tracked()),
+        )
+        .expect("same settings");
+    assert_ne!(
+        open.policy().network_version(),
+        reopened.policy().network_version()
+    );
+    assert_eq!(reconcile(&mut group), Err(StoreFailure::StalePlan.into()));
+    assert_eq!(
+        shared.check_admission(),
+        Err(StoreFailure::StalePlan.into())
+    );
+    assert_eq!(network.policy().expect("latest"), reopened);
+    assert_eq!(*shared.network.lock().expect("not published"), Some(open));
+    drop(group);
+    shared.announcers.join().expect("join");
+    shared.store.close().expect("store");
+    shared.lock.cancel_startup().expect("no driver");
 }

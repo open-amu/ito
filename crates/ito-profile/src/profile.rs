@@ -40,7 +40,6 @@ use std::{
 /// ```
 pub struct ManagedProfile {
     shared: Arc<Shared>,
-    configuration: Mutex<()>,
     coordinator: Mutex<CoordinatorState>,
     changed: Condvar,
 }
@@ -78,7 +77,6 @@ impl ManagedProfile {
         };
         Ok(Self {
             shared,
-            configuration: Mutex::new(()),
             coordinator: Mutex::new(CoordinatorState::Running { worker, finished }),
             changed: Condvar::new(),
         })

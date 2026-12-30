@@ -95,6 +95,13 @@ impl SessionWorker<'_> {
         // consumes the owner, an unproven join must keep its reservation.
         owner.close()?;
         shared.lock.retire(session)?;
+        // A failed worker can still join its own driver. A skipped restart
+        // cannot speak for an older registration of the same task.
+        shared
+            .configuration
+            .lock()
+            .map_err(|_| ProfileError::Thread)?
+            .joined(session);
         result.map(|()| SessionExit::Finished)
     }
 }

@@ -3,6 +3,8 @@
 
 #[path = "trackers/registration.rs"]
 mod registration;
+#[path = "trackers/shares.rs"]
+mod shares;
 
 use super::*;
 use ito_domain::{
@@ -24,12 +26,14 @@ fn register(host: &Host, task: &Task, metadata: &[u8]) -> Result<Driver, DriverE
 }
 
 fn tracked(metadata: Vec<u8>) -> Trial {
-    Trial::registered(metadata, |host, task, bytes| {
-        wait(|| match register(host, task, bytes) {
-            Ok(driver) => Some(driver),
-            Err(DriverError::Pending) => None,
-            Err(error) => panic!("tracker registration failed {error:?}"),
-        })
+    Trial::registered(metadata, registered)
+}
+
+fn registered(host: &Host, task: &Task, bytes: &[u8]) -> Driver {
+    wait(|| match register(host, task, bytes) {
+        Ok(driver) => Some(driver),
+        Err(DriverError::Pending) => None,
+        Err(error) => panic!("tracker registration failed {error:?}"),
     })
 }
 
