@@ -120,3 +120,70 @@ fn cancellation_does_not_recycle_the_budget_of_an_active_call() {
     });
     assert_eq!(host.shutdown(WAIT), Ok(ShutdownState::Clean));
 }
+
+#[test]
+fn shutdown_takes_precedence_over_busy_while_a_poll_is_still_active() {
+    let (_sessions, _temp, host, app) = profile();
+    let start = app.snapshot(Filter::All).expect("snapshot").cursor();
+    let stream = app.subscribe(start, NonZeroU16::MIN).expect("start");
+    let result = stream.with_stream(|queue| {
+        thread::scope(|scope| {
+            scope.spawn(|| {
+                assert_eq!(host.shutdown(WAIT), Ok(ShutdownState::Clean));
+                let poll = stream.next_batch(Duration::ZERO).err();
+                let ack = stream.acknowledge(start).err();
+                assert_eq!(
+                    [poll, ack],
+                    [Some(ProfileError::Closed), Some(ProfileError::Closed)]
+                );
+            });
+        });
+        stream.poll(queue, Duration::ZERO)
+    });
+    assert_eq!(result.err(), Some(ProfileError::Closed));
+    assert_eq!(stream.last_applied(), start);
+}
+
+fn pending_change(app: &ProfileClient) -> (Subscription, Cursor, Cursor) {
+    let start = app.snapshot(Filter::All).expect("snapshot").cursor();
+    let stream = app.subscribe(start, NonZeroU16::MIN).expect("start");
+    add(app, 2);
+    let batch = stream
+        .next_batch(Duration::ZERO)
+        .expect("poll")
+        .expect("batch");
+    let cursor = batch.durable.expect("change").cursor();
+    assert_ne!(cursor, start);
+    (stream, start, cursor)
+}
+
+#[test]
+fn shutdown_after_admission_returns_closed_to_an_active_acknowledgment() {
+    let (_sessions, _temp, host, app) = profile();
+    let (stream, start, cursor) = pending_change(&app);
+    let result = stream.with_stream(|queue| {
+        thread::scope(|scope| {
+            scope.spawn(|| assert_eq!(host.shutdown(WAIT), Ok(ShutdownState::Clean)));
+        });
+        Ok(queue.runtime.acknowledge(stream.scope, cursor)?)
+    });
+    assert_eq!(result, Err(ProfileError::Closed));
+    assert_eq!(stream.last_applied(), start);
+}
+
+#[test]
+fn cancelling_an_acknowledgment_before_delivery_preserves_the_previous_cursor() {
+    let (_sessions, _temp, host, app) = profile();
+    let (stream, start, cursor) = pending_change(&app);
+    let result = stream.with_stream(|queue| {
+        queue.runtime.acknowledge(stream.scope, cursor)?;
+        assert_eq!(queue.runtime.last_applied(), cursor);
+        thread::scope(|scope| {
+            scope.spawn(|| stream.cancel());
+        });
+        Ok(())
+    });
+    assert_eq!(result, Err(ProfileError::Cancelled));
+    assert_eq!(stream.last_applied(), start);
+    assert_eq!(host.shutdown(WAIT), Ok(ShutdownState::Clean));
+}

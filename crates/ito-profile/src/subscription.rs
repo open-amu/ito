@@ -82,8 +82,8 @@ impl ProfileClient {
 
 /// A caller-owned pull stream. It holds one of sixteen 1 MiB reservations
 /// with at most four outstanding batches. Cancel or drop to release it.
-/// Shutdown interrupts waits and invalidates idle subscriptions. Concurrent
-/// polling or acknowledgment returns `Busy` until the active call finishes.
+/// While the profile is open, concurrent polling or acknowledgment returns
+/// `Busy`. Shutdown interrupts event waits and takes precedence over `Busy`.
 ///
 /// ```
 /// use ito_profile::{Cursor, Subscription};
@@ -131,8 +131,9 @@ struct Stream {
 }
 
 impl Subscription {
-    /// Wait at most one second, capped by the timeout and by 250 ms while
-    /// sessions are live. Save durable changes before [Self::acknowledge].
+    /// Wait for events for at most one second, capped by the timeout and by
+    /// 250 ms while sessions are live. This does not bound database reads.
+    /// Save durable changes before [Self::acknowledge].
     /// On disconnection resume at [Self::last_applied] if still authorized
     /// and retained. Live progress may be refreshed with [ProfileClient::task_view].
     pub fn next_batch(&self, timeout: Duration) -> Result<Option<Batch>, ProfileError> {
@@ -154,9 +155,13 @@ impl Subscription {
             .cursor()
     }
 
-    /// Interrupt a wait without joining it. Idle streams return the slot
-    /// now. An active call releases it as it returns `Cancelled`. Repeated
-    /// cancellation is harmless. Resume with a new subscription if needed.
+    /// Interrupt an event wait without joining it. A queued or running
+    /// database read can finish. The cancelled call returns `Cancelled`
+    /// without delivering a batch or advancing [Self::last_applied].
+    /// Profile shutdown takes precedence and returns `Closed`.
+    /// An idle stream returns its slot now. An active call returns the slot
+    /// as it exits. Repeated cancellation is harmless. Resume with a new
+    /// subscription if needed.
     pub fn cancel(&self) {
         let mut access = self.access.lock().unwrap_or_else(PoisonError::into_inner);
         let active = matches!(*access, Access::Active(_));
