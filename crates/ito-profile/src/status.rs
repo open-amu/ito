@@ -9,7 +9,6 @@ pub(crate) use TaskBlocker::*;
 pub use model::{Activity, Discovery, DiscoveryIssue, TaskStatus, TaskView, Traffic, WaitReason};
 #[cfg(test)]
 pub(crate) use reason::network;
-pub use recent::StatusUpdate;
 pub(crate) use recent::{Latest, Recent};
 #[cfg(test)]
 pub(crate) fn reported(shared: &crate::Shared, task: &crate::Task) -> Activity {

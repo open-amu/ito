@@ -3,14 +3,14 @@
 
 use super::*;
 #[cfg(unix)]
-use crate::Filter;
+use crate::{Filter, ListUpdate, Projection, Subscription};
 use crate::{
     ManagedProfile, Metainfo, PrincipalId, ProfileOptions, ShutdownState,
     fixture::{eventually, profile},
 };
 use ito_ports::files::FileStore;
 #[cfg(unix)]
-use std::{fs, num::NonZeroU16, time::Instant};
+use std::{fs, time::Instant};
 
 #[cfg(unix)]
 mod interruption;
@@ -29,20 +29,49 @@ const METAINFO: &[u8] = b"d4:infod9:file treed1:ad0:d6:lengthi16384e11:pieces ro
     \xb9\x00\x01\x96\xbf\x26\x2d\x1b\xd8\x52\x1f\x8f\x7f\x3e\xdd\x3f\
     eee12:meta versioni2e4:name1:x12:piece lengthi16384ee12:piece layersdee";
 
+#[cfg(unix)]
+fn watch(app: &ProfileClient, held: &ito_domain::Task) -> (Subscription, Projection) {
+    let task = held.execution().task;
+    let stream = app.subscribe(Filter::Task(task)).expect("watch");
+    let Some(ListUpdate::Full(rows)) = stream.next(Duration::ZERO).expect("baseline") else {
+        panic!("missing writer");
+    };
+    let [view] = rows.as_slice() else {
+        panic!("one watched writer");
+    };
+    assert_eq!(
+        view.record,
+        Projection::from_task(held, view.record.sequence)
+    );
+    (stream, view.record.clone())
+}
+
 // Status updates can arrive throughout an outage. Only a durable
 // change can witness a handoff, and each poll may wait less than requested.
 #[cfg(unix)]
-fn durable_change(changes: &crate::Subscription, timeout: Duration) -> bool {
+fn durable_change(stream: &Subscription, latest: &mut Projection, timeout: Duration) -> bool {
     let deadline = Instant::now() + timeout;
     loop {
         let wait = deadline.saturating_duration_since(Instant::now());
-        if changes
-            .next_batch(wait)
-            .expect("watch handoff")
-            .and_then(|batch| batch.durable)
-            .is_some()
-        {
-            return true;
+        if let Some(update) = stream.next(wait).expect("watch handoff") {
+            let ListUpdate::Changed(rows) = update else {
+                panic!("no loss of history during the outage");
+            };
+            assert!(!rows.is_empty());
+            let previous = latest.sequence;
+            for row in rows {
+                assert_eq!(row.record.task, latest.task);
+                if row.record.sequence == latest.sequence {
+                    assert_eq!(&row.record, latest);
+                } else {
+                    assert!(row.record.sequence > latest.sequence);
+                    assert_eq!(row.record.revision.get(), latest.revision.get() + 1);
+                    *latest = row.record;
+                }
+            }
+            if latest.sequence > previous {
+                return true;
+            }
         }
         if wait.is_zero() {
             return false;
@@ -93,8 +122,7 @@ fn write_during_outage(close_early: bool) {
         owner.have(binding, 0) == Ok(true) && owner.pump(binding).expect("settled").idle
     });
 
-    let cursor = app.snapshot(Filter::Task(task)).expect("view").cursor();
-    let changes = app.subscribe(cursor, NonZeroU16::MIN).expect("watch");
+    let (changes, mut latest) = watch(&app, &original);
     let root = temp.path().join("output");
     let away = temp.path().join("away");
     fs::rename(&root, &away).expect("move root");
@@ -119,7 +147,11 @@ fn write_during_outage(close_early: bool) {
             Ok(ShutdownState::TimedOut)
         );
     } else {
-        assert!(!durable_change(&changes, Duration::from_secs(1)));
+        assert!(!durable_change(
+            &changes,
+            &mut latest,
+            Duration::from_secs(1)
+        ));
         changes.cancel();
         assert_eq!(app.task(task).expect("held"), original);
     }

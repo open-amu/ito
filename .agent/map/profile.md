@@ -11,7 +11,7 @@ to every runtime entry. No runtime entry depends on this crate.
 
 The application owns `ManagedProfile`, `ProfileClient`, [`Subscription`](watch.md) and
 [`PlaybackReader`](playback.md). Their methods take `&self`. The [compile-time checks](../../crates/ito-profile/tests/host.rs)
-require `Send + Sync + 'static` for all four and for delivered batches. Share a handle
+require `Send + Sync + 'static` for all four and for each delivered `ListUpdate`. Share a handle
 through `Arc` or clone a client to keep its grant. Calling `client` again for the same
 principal replaces that grant. Only the profile owns [shutdown](shutdown.md).
 

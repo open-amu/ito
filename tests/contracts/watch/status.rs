@@ -3,7 +3,59 @@
 
 use super::*;
 use ito_domain::TaskId;
-use ito_ports::watch::{Retention, STATUS_ROWS, StatusKey, TaskRange, WatchStore};
+use ito_ports::watch::{Retention, STATUS_ROWS, StatusKey, TaskRange, VisibleStatus, WatchStore};
+
+fn expected(view: &View, key: StatusKey) -> VisibleStatus {
+    let record = view
+        .rows()
+        .iter()
+        .find(|row| row.task == key.task)
+        .expect("visible record")
+        .clone();
+    VisibleStatus { key, record }
+}
+
+#[test]
+fn each_observation_has_its_own_exact_record_before_and_after_pruning() {
+    let (db, host, client) = setup();
+    let scope = client.scope;
+    let watch = Watch::new(host.store.as_ref());
+    let row = create(&host, client, 1);
+    let stale = StatusKey::from(&host.snapshot(scope, row.task));
+    let pause = host
+        .service
+        .submit(client.pause(2, row.task, row.control_version))
+        .expect("pause");
+    let paused = StatusKey::from(&host.snapshot(scope, row.task));
+    let other = create(&host, client, 3);
+    let later = StatusKey::from(&host.snapshot(scope, other.task));
+    let all = view(&watch, client);
+    assert_eq!(all.rows()[0].sequence, pause.sequence);
+    assert_eq!(all.rows()[1].sequence, other.sequence);
+    let cursor = all.cursor();
+    let mut stream = watch.subscribe(scope, cursor, ALL).expect("subscribe");
+    for retained in [3, 1, 0] {
+        watch
+            .prune(
+                host.history,
+                Retention {
+                    seconds: u64::MAX,
+                    bytes: retained * ito_ports::watch::EVENT_BYTES,
+                },
+            )
+            .expect("prune");
+        assert_eq!(db.totals().events, retained);
+        let rows = stream
+            .visible_statuses(scope, &[paused, later, paused, stale])
+            .expect("current records");
+        assert_eq!(rows.len(), 2);
+        assert_eq!(rows[0].key, later);
+        assert_eq!(rows[0].record, all.rows()[1]);
+        assert_eq!(rows[1].key, paused);
+        assert_eq!(rows[1].record, all.rows()[0]);
+        assert_eq!(stream.last_applied(), cursor);
+    }
+}
 
 #[test]
 fn one_read_keeps_only_current_owned_keys_in_the_subscribed_range() {
@@ -57,12 +109,11 @@ fn one_read_keeps_only_current_owned_keys_in_the_subscribed_range() {
         wrong_intent,
         first,
     ];
+    let all = view(&watch, client);
+    let latest = || vec![expected(&all, current), expected(&all, first)];
     let totals = db.totals();
     let signal = host.store.register().expect("generation");
-    assert_eq!(
-        stream.visible_statuses(scope, &keys),
-        Ok(vec![current, first])
-    );
+    assert_eq!(stream.visible_statuses(scope, &keys), Ok(latest()));
     assert_eq!(
         stream.visible_statuses(scope, &[old, crossed, hidden, wrong_intent]),
         Ok(Vec::new())
@@ -71,10 +122,7 @@ fn one_read_keeps_only_current_owned_keys_in_the_subscribed_range() {
     let pending = stream.next_batch(scope, NOW).expect("scan").expect("pause");
     assert_eq!(pending.changes()[0].sequence, paused.sequence);
     let next = pending.cursor();
-    assert_eq!(
-        stream.visible_statuses(scope, &keys),
-        Ok(vec![current, first])
-    );
+    assert_eq!(stream.visible_statuses(scope, &keys), Ok(latest()));
     assert_eq!(stream.last_applied(), cursor);
     assert_eq!(
         stream
@@ -104,9 +152,13 @@ fn the_status_limit_never_uses_a_batch_slot_or_consumes_an_unacknowledged_change
         })
         .collect();
     assert_eq!(STATUS_ROWS, 64);
+    let all = view(&watch, client);
     assert_eq!(
         stream.visible_statuses(scope, &keys[1..]).expect("bounded"),
         keys[1..]
+            .iter()
+            .map(|&key| expected(&all, key))
+            .collect::<Vec<_>>()
     );
     let pending = stream
         .next_batch(scope, NOW)
@@ -221,7 +273,10 @@ fn a_released_task_remains_visible_without_accepting_its_last_status() {
         .expect("view")
         .cursor();
     let mut stream = watch.subscribe(scope, cursor, ALL).expect("subscribe");
-    assert_eq!(stream.visible_statuses(scope, &[last]), Ok(vec![last]));
+    assert_eq!(
+        stream.visible_statuses(scope, &[last]),
+        Ok(vec![expected(&view(&watch, client), last)])
+    );
     assert_eq!(
         host.recovery(&ito_contracts::Offline).release(task),
         Ok(true)
@@ -286,7 +341,7 @@ fn checking_statuses_between_a_poll_and_its_delivery_keeps_filtered_batches_in_o
     assert_eq!(stream.poll_batch(scope, NOW), Ok(true));
     assert_eq!(
         stream.visible_statuses(scope, &[outside, current]),
-        Ok(vec![current])
+        Ok(vec![expected(&view(&watch, client), current)])
     );
     let change = stream
         .latest_batch(scope)

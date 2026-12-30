@@ -155,6 +155,23 @@ impl Parking {
         );
     }
 
+    // A task can wait longer than its report survives in Recent. A full
+    // list may consult its stable queue entry only for this exact row.
+    pub(crate) fn waiting(&self, row: &crate::Projection) -> Option<Parked> {
+        let entries = self.0.lock().unwrap_or_else(PoisonError::into_inner);
+        let Entry::Intent {
+            control_version,
+            revision,
+            report: Report::Waiting(cause),
+            ..
+        } = entries.get(&row.task.get())?
+        else {
+            return None;
+        };
+        (!row.released && *revision == row.revision && *control_version == row.control_version)
+            .then(|| cause.clone())
+    }
+
     pub(crate) fn get(&self, task: &Task) -> Report {
         self.observe(task.execution().task)(task)
     }

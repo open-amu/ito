@@ -82,7 +82,7 @@ fn a_pending_driver_recommends_waiting_for_retry() {
     let (_temp, client, row) = fixture::unscheduled();
     let task = client.task(row.task).expect("ready");
     assert_eq!(
-        waiting(&task, Parked::Failed(pending)),
+        waiting(task.desired(), Parked::Failed(pending)),
         Activity::Waiting(WaitReason::Retry)
     );
     client.shared.stop();
@@ -157,11 +157,11 @@ fn the_current_writer_must_confirm_pause_and_verify_before_sharing() {
         Activity::Checking(bytes)
     );
     assert_eq!(
-        waiting(&running, Parked::Capacity),
+        waiting(running.desired(), Parked::Capacity),
         Activity::Waiting(WaitReason::Capacity)
     );
     assert_eq!(
-        waiting(&running, Parked::Files),
+        waiting(running.desired(), Parked::Files),
         Activity::Blocked(TaskBlocker::Files)
     );
     let done = running

@@ -1,7 +1,7 @@
 //! Neither a materialized page nor a queued batch outlives its authorization.
 
 use super::*;
-use ito_ports::watch::{Retention, StatusKey};
+use ito_ports::watch::{Retention, StatusKey, VisibleStatus};
 
 #[test]
 fn a_queued_batch_cannot_be_delivered_after_revocation() {
@@ -65,14 +65,17 @@ fn revocation_disarms_pages_acknowledgments_status_reads_and_reconnects() {
     let first = create(&host, client, 1);
     create(&host, client, 2);
     let mut snapshot = watch.snapshot(scope, Filter::All).expect("view");
-    snapshot.next_page(scope, ONE).expect("first page");
+    let record = snapshot.next_page(scope, ONE).expect("first page")[0].clone();
     let outstanding = pending
         .next_batch(scope, NOW)
         .expect("scan")
         .expect("batch")
         .cursor();
     let key = StatusKey::from(&host.snapshot(scope, first.task));
-    assert_eq!(progress.visible_statuses(scope, &[key]), Ok(vec![key]));
+    assert_eq!(
+        progress.visible_statuses(scope, &[key]),
+        Ok(vec![VisibleStatus { key, record }])
+    );
     assert_eq!(progress.poll_batch(scope, NOW), Ok(true));
     host.store.revoke(scope.principal).expect("revoke");
 

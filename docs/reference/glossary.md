@@ -10,15 +10,15 @@
 | 配置 | `ProfileId` | 一个应用的一份 Ito，有自己的数据库和密钥 |
 | 受管配置 | `ManagedProfile` | 管理数据库、保存目录、任务线程和关闭流程的入口 |
 | 配置客户端 | `ProfileClient` | 一位已授权用户操作配置的入口 |
-| 配置订阅 | `Subscription` | 应用持有的一条[变化流](../design/subscriptions.md)，可以交给其他线程拉取和确认 |
+| 配置订阅 | `Subscription` | 应用持有的一条[订阅](../design/subscriptions.md)，每次拉取都会确认上一份更新 |
 | 主动取消 | `cancel`、`ProfileError::Cancelled` | 结束一条订阅或一个播放读者，唤醒正在等待的调用 |
 | 受管配置关停 | `ManagedProfile::shutdown` | 停止整个配置。等待中的读取和拉取收到 `ProfileError::Closed` |
 | 配置请求 | `ProfileRequest` | 一次操作的请求编号和窗口，重试时原样使用 |
 | 任务 | `Task` | 用户想下载的一个目标。编号不重复使用 |
-| 任务视图 | `TaskView` | 受管配置下，`client.task_view(task)` 返回的任务记录和当前状态 |
-| 订阅批次 | `Batch` | 应用持有的一批持久变化、状态更新或两者，确认或丢弃订阅后仍可查看 |
-| 持久变化 | `Changes` | 能用游标续接的一批任务记录，保存后按序确认 |
-| 状态更新 | `StatusUpdate` | 一个任务当前控制版本下的最新观测，允许丢失，无需确认 |
+| 任务视图 | `TaskView` | 列表更新或 `client.task_view(task)` 给出的任务记录和状态 |
+| 列表更新 | `ListUpdate` | `Full` 给出完整列表，`Changed` 给出按顺序覆盖的行。每行都是任务视图 |
+| 持久变化 | `Projection` | 按修订号保存的任务记录，底层运行时按订阅批次 `Batch` 交付 |
+| 状态更新 | `Latest`（内部） | 匹配当前执行、控制版本和修订号的实时观测，中间值可以丢失 |
 | 任务状态 | `TaskStatus` | 当前活动、发现状态，以及能取得的进度和流量 |
 | 当前活动 | `Activity` | 任务正在做什么，是否在等待或受阻 |
 | 等待原因 | `WaitReason` | 等待空闲会话或稍后重试。Ito 会自动安排 |

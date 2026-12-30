@@ -11,6 +11,7 @@ mod registration;
 
 use super::super::SlotPressure;
 use super::*;
+use crate::{Filter, ListUpdate, ProfileClient, Subscription, TaskView};
 
 fn waiters(count: u64) -> impl Iterator<Item = SlotPressure> {
     (0..count).map(|key| {
@@ -181,18 +182,30 @@ fn a_panicked_session_remains_blocked_when_the_user_changes_intent() {
     assert_eq!(reason, Ok(Some(crate::status::Worker)));
 }
 
+fn subscribe(client: &ProfileClient, task: TaskId) -> (Subscription, TaskView) {
+    let stream = client.subscribe(Filter::Task(task)).expect("subscribe");
+    let Some(ListUpdate::Full(rows)) = stream.next(Duration::ZERO).expect("list") else {
+        panic!("missing baseline");
+    };
+    let [view]: [TaskView; 1] = rows.try_into().expect("one task");
+    assert_eq!(view, client.task_view(task).expect("initial view"));
+    (stream, view)
+}
+
+fn changed(stream: &Subscription) -> TaskView {
+    let Some(ListUpdate::Changed(rows)) = stream.next(Duration::ZERO).expect("change") else {
+        panic!("missing update");
+    };
+    let [update]: [TaskView; 1] = rows.try_into().expect("one updated task");
+    update
+}
+
 #[test]
 fn a_subscriber_sees_a_panicked_session_without_a_new_event() {
     let (_temp, client, row) = crate::fixture::unscheduled();
     let shared = &client.shared;
     let task_id = row.task;
-    let cursor = client
-        .snapshot(crate::Filter::Task(task_id))
-        .expect("view")
-        .cursor();
-    let stream = client
-        .subscribe(cursor, std::num::NonZeroU16::MIN)
-        .expect("subscribe");
+    let (stream, initial) = subscribe(&client, task_id);
     let mut slots = Slots::default();
     let latest = client.task(task_id).expect("task");
     let slot = Slot {
@@ -203,21 +216,16 @@ fn a_subscriber_sees_a_panicked_session_without_a_new_event() {
     slots
         .finish(slot, shared, Some(latest))
         .expect("quarantine");
-    let batch = stream
-        .next_batch(Duration::ZERO)
-        .expect("poll")
-        .expect("worker update");
-    assert!(batch.durable.is_none());
-    let [update] = batch.statuses.as_slice() else {
-        panic!("one final status");
-    };
-    assert_eq!(update.task, task_id);
-    assert_eq!(update.control_version, row.control_version);
+    let update = changed(&stream);
+    assert_eq!(update.record, initial.record);
+    assert_eq!(update.record.task, task_id);
+    assert_eq!(update.record.control_version, row.control_version);
     assert_eq!(
         update.status.activity,
         crate::Activity::Blocked(crate::status::Worker)
     );
-    assert_eq!(stream.last_applied(), cursor);
+    assert_eq!(update, client.task_view(task_id).expect("quarantined"));
+    assert!(stream.next(Duration::ZERO).expect("no duplicate").is_none());
     stream.cancel();
     assert_eq!(slots.join(shared), Err(ProfileError::Thread));
     shared.stop();
@@ -231,23 +239,19 @@ fn a_pause_between_the_last_read_and_join_gets_one_worker_update_for_its_intent(
     let (_temp, client, row) = crate::fixture::unscheduled();
     let shared = &client.shared;
     let task_id = row.task;
-    let mut view = client.snapshot(crate::Filter::Task(task_id)).expect("view");
-    let stream = client
-        .subscribe(view.cursor(), std::num::NonZeroU16::MIN)
-        .expect("subscribe");
+    let (stream, initial) = subscribe(&client, task_id);
     let mut slots = Slots::default();
     let latest = client.task(task_id).expect("last read before join");
     let paused = client
         .pause(client.request().expect("key"), task_id, row.control_version)
         .expect("pause");
-    let batch = stream
-        .next_batch(Duration::ZERO)
-        .expect("poll")
-        .expect("pause");
-    view.apply(&batch.durable.expect("pause event"))
-        .expect("apply");
-    assert_eq!(view.rows()[0].revision, paused.revision);
-    stream.acknowledge(view.cursor()).expect("ack");
+    let view = changed(&stream);
+    assert_eq!(view.record.revision, paused.revision);
+    assert_eq!(
+        view.record.sequence.get(),
+        initial.record.sequence.get() + 1
+    );
+    assert_eq!(view, client.task_view(task_id).expect("pause"));
     assert_eq!(
         client.task_view(task_id).map(crate::status::obstacle),
         Ok(None)
@@ -262,25 +266,20 @@ fn a_pause_between_the_last_read_and_join_gets_one_worker_update_for_its_intent(
         .finish(slot, shared, Some(latest))
         .expect("quarantine");
     slots.reap(shared).expect("next scan");
-    let batch = stream
-        .next_batch(Duration::ZERO)
-        .expect("poll")
-        .expect("worker update for the pause");
-    assert!(batch.durable.is_none());
-    let [update] = batch.statuses.as_slice() else {
-        panic!("one worker update");
-    };
-    assert_eq!(update.task, task_id);
-    assert_eq!(update.control_version, paused.control_version);
+    let update = changed(&stream);
+    assert_eq!(update.record, view.record);
+    assert_eq!(update.record.task, task_id);
+    assert_eq!(update.record.control_version, paused.control_version);
     assert_eq!(
         update.status.activity,
         crate::Activity::Blocked(crate::status::Worker)
     );
-    assert_eq!(stream.last_applied(), view.cursor());
+    assert_eq!(update, client.task_view(task_id).expect("quarantined"));
     let mut after = 0;
     assert_eq!(shared.parking.recent().since(&mut after).len(), 1);
     slots.reap(shared).expect("unchanged scan");
     assert!(shared.parking.recent().since(&mut after).is_empty());
+    assert!(stream.next(Duration::ZERO).expect("no duplicate").is_none());
     assert!(slots.active(task_id));
     stream.cancel();
     assert_eq!(slots.join(shared), Err(ProfileError::Thread));

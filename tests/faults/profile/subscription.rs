@@ -1,0 +1,117 @@
+//! Kill after delivery and before the implicit acknowledgment. A new grant
+//! must include even the changes committed while the old list was on screen.
+
+use super::*;
+use ito_profile::{Filter, ListUpdate, Subscription};
+
+const TEST: &str =
+    "profile::faults::subscription::a_kill_after_delivery_rebuilds_the_latest_authorized_list";
+
+fn full(stream: &Subscription) -> Vec<TaskView> {
+    let Some(ListUpdate::Full(rows)) = stream.next(Duration::ZERO).expect("initial list") else {
+        panic!("first delivery must replace the entire list");
+    };
+    rows
+}
+
+pub(super) fn single(app: &ProfileClient, task: TaskId) -> TaskView {
+    let stream = app.subscribe(Filter::Task(task)).expect("one task");
+    let [row]: [TaskView; 1] = full(&stream).try_into().expect("one visible row");
+    assert_eq!(row.record.task, task);
+    row
+}
+
+fn receive(database: &Path, root: &Path) -> ! {
+    let profile = ManagedProfile::create(ProfileOptions::new(database, root)).expect("create");
+    let app = client(&profile);
+    let updates = app.subscribe(Filter::All).expect("subscribe");
+    assert!(full(&updates).is_empty());
+    let (info, sources) = Metainfo::extract(&pieces::metadata()).expect("torrent");
+    let first = app.create(request(&app), &info, &sources).expect("task");
+    let Some(ListUpdate::Changed(rows)) = updates.next(Duration::ZERO).expect("creation") else {
+        panic!("creation must follow the initial list");
+    };
+    let [created] = rows.as_slice() else {
+        panic!("expected one creation");
+    };
+    assert_eq!(created.record.task, first.task);
+    assert_eq!(created.record.sequence, first.sequence);
+    assert_eq!(created.record.revision, first.revision);
+    assert_eq!(created.record.desired, Desired::Run);
+    assert_eq!(created.record.selection, None);
+
+    // Never call next again. Neither the hidden creation nor the later
+    // choice was in the change delivered before these three commits.
+    let other = profile
+        .client(PrincipalId::new(2).expect("other"))
+        .expect("grant");
+    other
+        .create(request(&other), &info, &sources)
+        .expect("hidden");
+    let paused = app
+        .pause(request(&app), first.task, first.control_version)
+        .expect("pause");
+    let chosen = app
+        .select(
+            request(&app),
+            first.task,
+            paused.control_version,
+            &[file(2)],
+        )
+        .expect("choose before dispatch");
+    assert_eq!(chosen.revision.get(), created.record.revision.get() + 2);
+    assert_eq!(
+        app.task_view(first.task).expect("queued").record.creation,
+        CreationStage::Ready
+    );
+    owner::publish(chosen, 0)
+}
+
+#[test]
+fn a_kill_after_delivery_rebuilds_the_latest_authorized_list() {
+    if let Some(database) = env::var_os(DATABASE) {
+        let root = env::var_os(ROOT).expect("root");
+        receive(Path::new(&database), Path::new(&root));
+    }
+    let db = Database::temporary();
+    let root = ManagedDir::new().expect("root");
+    let barrier = owner::kill(&db.path(), root.path(), TEST, 0);
+    let before = db.totals();
+    assert_eq!((before.tasks, before.executions, before.claims), (2, 2, 2));
+    assert_eq!(
+        (before.operations, before.receipts, before.events),
+        (4, 4, 4)
+    );
+    let mut prior = None;
+    for _ in 0..2 {
+        let host = reopen(&db.path(), root.path());
+        let app = client(&host);
+        let receipt = verify_receipt(&app, &barrier);
+        assert_eq!(owner::replay(&app, Cut::Queued, receipt), Ok(receipt));
+        let latest = app.task_view(receipt.task).expect("latest");
+        assert_eq!(latest.record.sequence, receipt.sequence);
+        assert_eq!(latest.record.revision, receipt.revision);
+        assert_eq!(latest.record.desired, Desired::Paused);
+        assert!(matches!(
+            latest.record.selection,
+            Some(SelectionStatus::Pending(_))
+        ));
+        assert_eq!(latest.status.activity, Activity::Idle);
+        assert_eq!(*prior.get_or_insert_with(|| latest.clone()), latest);
+
+        let old = app.subscribe(Filter::All).expect("rebuild");
+        assert_eq!(full(&old).as_slice(), std::slice::from_ref(&latest));
+        let renewed = client(&host);
+        assert_eq!(
+            old.next(Duration::ZERO).err(),
+            Some(StoreFailure::Unauthorized.into())
+        );
+        let fresh = renewed.subscribe(Filter::All).expect("new grant");
+        assert_eq!(full(&fresh), [latest]);
+        assert_eq!(
+            host.shutdown(Duration::from_secs(20)),
+            Ok(ShutdownState::Clean)
+        );
+        assert_eq!(db.totals(), before);
+    }
+}

@@ -7,6 +7,8 @@ mod legacy;
 mod owner;
 #[path = "profile/steps.rs"]
 mod steps;
+#[path = "profile/subscription.rs"]
+mod subscription;
 
 use super::*;
 use ito_contracts::{Database, crash, managed::active_execution};

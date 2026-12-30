@@ -25,7 +25,7 @@ fn observations_on_the_retired_execution_expire_even_at_the_same_control_version
     let scanned = record.sequence.get();
     assert_eq!(
         store.visible_statuses(scope, Filter::Task(task), scanned, &[fresh, stale]),
-        Ok(vec![fresh])
+        Ok(vec![VisibleStatus { key: fresh, record }])
     );
     assert_eq!(
         store.visible_statuses(scope, Filter::All, scanned, &[stale]),

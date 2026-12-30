@@ -10,6 +10,7 @@ decided, why, and what would justify opening it again.
 | [full-recheck-after-restart](full-recheck-after-restart.md) | Every restart hashes all candidate pieces again |
 | [metainfo-with-claim](metainfo-with-claim.md) | Admit routing-free metainfo with the files and bind future writers to the recorded content |
 | [retire-changed-paths](retire-changed-paths.md) | Changed names can deny a seal without keeping a joined writer alive |
+| [list-updates](list-updates.md) | One managed list position through paging, pruning and transient observations |
 | [managed-waits](managed-waits.md) | One deadline per managed call, renewable custody only on verified delivery |
 | [no-direct-reads](no-direct-reads.md) | Read alerts for live writers and verified, pinned groups after retirement |
 | [reads-through-own-handles](reads-through-own-handles.md) | All driver I/O goes through file handles that Ito verified |

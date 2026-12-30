@@ -6,7 +6,7 @@ use ito_domain::{Binding, Completion, FileManifest, Selection};
 use ito_fs::WriteHandle;
 use ito_libtorrent::Libtorrent;
 use ito_ports::checkpoint::CheckpointDriver;
-use ito_profile::{Filter, ReadStatus};
+use ito_profile::ReadStatus;
 use std::{fs, path::PathBuf};
 
 const TEST: &str = "profile::faults::steps::completion::a_kill_preserves_only_sealed_completion_and_a_changed_file_fails_recheck";
@@ -160,14 +160,15 @@ fn verify_read(db: &Database, app: &ProfileClient, barrier: &Barrier, expected: 
         app.task_view(task).expect("new seal").record.completion(),
         Some(expected)
     );
-    let view = app.snapshot(Filter::Task(task)).expect("new snapshot");
+    let view = subscription::single(app, task);
     let bytes = if expected == Completion::Incomplete {
         16_384
     } else {
         16_391
     };
     let exact = ito_domain::SelectionProgress::new(expected, bytes, 16_391).expect("sealed");
-    assert_eq!(view.rows()[0].progress, Some(exact));
+    assert_eq!(view.record.progress, Some(exact));
+    assert_eq!(view.status.verified, Some(exact.into()));
     let current = app.task_view(task).expect("rechecked");
     assert_eq!(current.record.progress, Some(exact));
     assert_eq!(current.status.verified, Some(exact.into()));

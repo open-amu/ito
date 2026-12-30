@@ -18,7 +18,7 @@
 | 提交一半时死亡 | 不涉及 | 已测 | [atomicity.rs](../../tests/faults/atomicity.rs) |
 | 备份、还原、核对 | 已测 | 已测 | [restore.rs](../../tests/contracts/restore.rs)、[lost_writer/restore.rs](../../tests/faults/lost_writer/restore.rs) |
 | 旧版本数据库升级 | 不涉及 | 已测 | [ito-sqlite 的升级测试](../../adapters/ito-sqlite/src/open/tests) |
-| 快照、订阅、分段 | 已测 | 已测，订阅自身的临时状态不保存 | [watch.rs](../../tests/contracts/watch.rs) |
+| 快照、订阅、分段 | 已测 | 已测，受管配置重开后从完整列表开始 | [watch.rs](../../tests/contracts/watch.rs) |
 | 限额和紧急名额 | 已测 | 不涉及 | [limits.rs](../../tests/contracts/limits.rs) |
 | 正常关闭 | 已测 | 已测 | [shutdown.rs](../../tests/faults/shutdown.rs)、[checkpoint/closing.rs](../../tests/faults/checkpoint/closing.rs) |
 

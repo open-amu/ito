@@ -9,7 +9,7 @@ use ito_ports::{
     files::{FileRoot, FileStore},
     shutdown::ShutdownParticipant,
     store::StoreFailure,
-    watch::{EVENT_BYTES, Retention, StatusKey},
+    watch::{EVENT_BYTES, Retention, StatusKey, VisibleStatus},
 };
 use ito_runtime::{ServiceError::Storage, Watch, shutdown::Shutdown, watch::Cancellation};
 use ito_sqlite::SqliteStore;
@@ -93,7 +93,19 @@ pub(super) fn interrupt(trial: &Trial<()>, choice: Selection) -> ! {
     );
     barrier("acknowledged");
     let status = StatusKey::from(&paused);
-    assert_eq!(stream.visible_statuses(scope, &[status]), Ok(vec![status]));
+    let record = local
+        .rows()
+        .iter()
+        .find(|row| row.task == id)
+        .expect("paused")
+        .clone();
+    assert_eq!(
+        stream.visible_statuses(scope, &[status]),
+        Ok(vec![VisibleStatus {
+            key: status,
+            record
+        }])
+    );
     host.service
         .submit(client.remove(4, id, paused.control_version()))
         .expect("remove");

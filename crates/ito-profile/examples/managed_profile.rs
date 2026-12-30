@@ -2,15 +2,14 @@
 //! any driver calls. This example uses only private temporary files.
 
 use ito_profile::{
-    Activity, Filter, LayoutEntry, ManagedProfile, Metainfo, NetworkCapability, NetworkConditions,
-    NetworkLimits, NetworkSettings, PrincipalId, ProfileError, ProfileOptions, ProfileRequest,
-    ReadStatus, ShutdownState, WaitReason, create_private_directory,
+    Activity, Filter, LayoutEntry, ListUpdate, ManagedProfile, Metainfo, NetworkCapability,
+    NetworkConditions, NetworkLimits, NetworkSettings, PrincipalId, ProfileError, ProfileOptions,
+    ProfileRequest, ReadStatus, ShutdownState, WaitReason, create_private_directory,
 };
 use std::{
     error::Error,
     fs::File,
     io::{self, Write},
-    num::NonZeroU16,
     path::Path,
     time::Duration,
 };
@@ -68,8 +67,9 @@ fn add_download(profile: &ManagedProfile, database: &Path) -> Result<(), Box<dyn
     assert_eq!(policy.policy().budget_shares().get(), 1);
     let principal = PrincipalId::new(1).ok_or("invalid principal")?;
     let client = profile.client(principal)?;
-    let mut view = client.snapshot(Filter::All)?;
-    let changes = client.subscribe(view.cursor(), NonZeroU16::MAX)?;
+    let list = client.subscribe(Filter::All)?;
+    let wait = Duration::from_secs(1);
+    assert_eq!(list.next(wait)?, Some(ListUpdate::Full(Vec::new())));
 
     let (info, sources) = Metainfo::extract(TORRENT).map_err(ProfileError::from)?;
     let create = client.request()?;
@@ -92,41 +92,30 @@ fn add_download(profile: &ManagedProfile, database: &Path) -> Result<(), Box<dyn
         return Err("missing selection receipt".into());
     }
 
-    // A receipt sets our goal. Only a batch from the log can advance
-    // the saved cursor, even when the batch has no visible rows.
-    while view.cursor().scanned() < chosen.sequence.get() {
-        let batch = changes
-            .next_batch(Duration::from_secs(1))?
-            .ok_or(ProfileError::Timeout)?;
-        let statuses = batch.statuses;
-        if let Some(durable) = batch.durable {
-            view.apply(&durable)?;
-            changes.acknowledge(view.cursor())?;
+    // The next call confirms the previous update. Replace the whole
+    // list on Full, then overwrite by task in delivery order.
+    let mut tasks = std::collections::BTreeMap::new();
+    let update = list.next(wait)?.ok_or(ProfileError::Timeout)?;
+    let rows = match update {
+        ListUpdate::Full(rows) => {
+            tasks.clear();
+            rows
         }
-        // A live update can be ahead of this replica during catch-up.
-        for update in statuses {
-            if view.rows().iter().any(|row| {
-                row.task == update.task
-                    && row.control_version == update.control_version
-                    && !row.released
-            }) {
-                println!(
-                    "task {} verified {:?}, traffic {:?}",
-                    update.task.get(),
-                    update.status.verified,
-                    update.status.traffic
-                );
-            }
-        }
+        ListUpdate::Changed(rows) => rows,
+    };
+    for row in rows {
+        tasks.insert(row.record.task.get(), row);
     }
-    if view
-        .rows()
-        .first()
-        .is_none_or(|row| row.task != receipt.task)
-    {
-        return Err("creation absent from the view".into());
-    }
-    changes.cancel();
+    let current = tasks
+        .get(&receipt.task.get())
+        .ok_or("creation absent from the list")?;
+    assert_eq!(current.record.control_version, chosen.control_version);
+    println!(
+        "selected task {}: {:?}",
+        receipt.task.get(),
+        current.status.activity
+    );
+    list.cancel();
 
     // A queued download still has run intent. Opening a selected file
     // requests priority without pausing or resuming any other task.

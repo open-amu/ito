@@ -1,20 +1,20 @@
 //! The queue belongs either to the idle subscription or to a single
-//! caller. Both acknowledgment and polling compete for that same queue.
+//! caller. Acknowledgment and polling are one exclusive operation.
 
 use super::{Cursor, ProfileError, Stream, Subscription};
 use crate::StoreFailure;
 use std::sync::MutexGuard;
 
 pub(super) enum Access {
-    Idle(Stream),
-    Active(Cursor),
-    Cancelled(Cursor),
+    Idle(Box<Stream>),
+    Active(Option<Cursor>),
+    Cancelled(Option<Cursor>),
 }
 
 impl Access {
-    pub(super) fn cursor(&self) -> Cursor {
+    pub(super) fn cursor(&self) -> Option<Cursor> {
         match self {
-            Self::Idle(stream) => stream.runtime.last_applied(),
+            Self::Idle(stream) => stream.cursor(),
             Self::Active(cursor) | Self::Cancelled(cursor) => *cursor,
         }
     }

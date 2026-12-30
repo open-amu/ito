@@ -6,11 +6,17 @@ use super::{
     eventually, file, pieces, request, running,
 };
 use ito_ports::store::StoreFailure;
-use ito_profile::{Filter, PrincipalId, ProfileError, ReadStatus};
-use std::{
-    num::NonZeroU16,
-    time::{Duration, Instant},
+use ito_profile::{
+    Filter, ListUpdate, PrincipalId, ProfileError, ReadStatus, Subscription, TaskView,
 };
+use std::time::{Duration, Instant};
+
+fn full(stream: &Subscription) -> Vec<TaskView> {
+    let Some(ListUpdate::Full(rows)) = stream.next(Duration::ZERO).expect("start") else {
+        panic!("missing initial list");
+    };
+    rows
+}
 
 #[test]
 fn a_snapshot_replays_a_later_creation_and_close_invalidates_the_stream() {
@@ -19,45 +25,61 @@ fn a_snapshot_replays_a_later_creation_and_close_invalidates_the_stream() {
     let options = ProfileOptions::new(db.path().join("tasks.db"), root.path());
     let profile = ManagedProfile::create(options).expect("create");
     let client = client(&profile);
-    let mut view = client.snapshot(Filter::All).expect("view");
-    assert!(view.rows().is_empty());
-    let cursor = view.cursor();
+    let stream = client.subscribe(Filter::All).expect("stream");
+    assert!(full(&stream).is_empty());
+    assert!(stream.next(Duration::ZERO).expect("empty").is_none());
     let other = profile
         .client(PrincipalId::new(2).expect("other"))
         .expect("grant");
-    assert!(matches!(
-        other.subscribe(cursor, NonZeroU16::MIN),
-        Err(ProfileError::Storage(StoreFailure::Unauthorized))
-    ));
-    let stream = client.subscribe(cursor, NonZeroU16::MIN).expect("stream");
-    assert!(stream.next_batch(Duration::ZERO).expect("empty").is_none());
     let (info, sources) = Metainfo::extract(&pieces::metadata()).expect("torrent");
     let accepted = client
         .create(request(&client), &info, &sources)
         .expect("commit");
-    let batch = stream
-        .next_batch(Duration::ZERO)
-        .expect("poll")
-        .expect("delivery");
-    view.apply(&batch.durable.expect("creation"))
-        .expect("apply");
-    assert_eq!(view.rows()[0].task, accepted.task);
-    assert_eq!(stream.last_applied(), cursor);
-    stream.acknowledge(view.cursor()).expect("save");
-    assert_eq!(stream.last_applied(), view.cursor());
+    let Some(ListUpdate::Changed(created)) = stream.next(Duration::ZERO).expect("creation") else {
+        panic!("missing creation");
+    };
+    let original = client.task_view(accepted.task).expect("created");
+    assert_eq!(original.record.sequence, accepted.sequence);
+    assert_eq!(original.record.revision, accepted.revision);
+    assert_eq!(created.as_slice(), std::slice::from_ref(&original));
     assert_eq!(
-        client.partition(None).expect("first partition").rows()[0].task,
-        accepted.task
+        full(&client.subscribe(Filter::All).expect("rebuilt")),
+        created
+    );
+    let hidden = other
+        .subscribe(Filter::Task(accepted.task))
+        .expect("hidden");
+    assert!(full(&hidden).is_empty());
+    profile.revoke(other.scope().principal).expect("revoke");
+    assert!(matches!(
+        other.subscribe(Filter::All),
+        Err(ProfileError::Storage(StoreFailure::Unauthorized))
+    ));
+
+    // The next call consumes the creation before delivering the new revision.
+    let paused = client
+        .pause(request(&client), accepted.task, accepted.control_version)
+        .expect("pause");
+    let Some(ListUpdate::Changed(changed)) = stream.next(Duration::ZERO).expect("pause") else {
+        panic!("missing pause");
+    };
+    let latest = client.task_view(accepted.task).expect("paused");
+    assert_eq!(latest.record.sequence, paused.sequence);
+    assert_eq!(latest.record.desired, Desired::Paused);
+    assert_eq!(changed, [latest]);
+    assert_eq!(
+        hidden.next(Duration::ZERO).err(),
+        Some(ProfileError::Storage(StoreFailure::Unauthorized))
     );
     assert_eq!(
         profile.shutdown(Duration::from_secs(10)).expect("close"),
         ShutdownState::Clean
     );
     assert!(matches!(
-        stream.next_batch(Duration::MAX),
+        stream.next(Duration::MAX),
         Err(ProfileError::Closed)
     ));
-    assert_eq!(stream.last_applied(), view.cursor());
+    assert_eq!(created, [original]);
 }
 
 #[test]
@@ -121,10 +143,14 @@ fn shutdown_with_a_live_client_subscription_and_reader_allows_reopening() {
     let first = client
         .create(request(&client), &info, &sources)
         .expect("commit");
-    let mut view = client.snapshot(Filter::Task(first.task)).expect("view");
     let changes = client
-        .subscribe(view.cursor(), NonZeroU16::MAX)
+        .subscribe(Filter::Task(first.task))
         .expect("subscribe");
+    let [mut current]: [TaskView; 1] = full(&changes).try_into().expect("one task");
+    assert_eq!(
+        current.record,
+        client.task_view(first.task).expect("current").record
+    );
     client
         .select(
             request(&client),
@@ -136,20 +162,30 @@ fn shutdown_with_a_live_client_subscription_and_reader_allows_reopening() {
     let started = Instant::now();
     loop {
         let task = client.task_view(first.task).expect("snapshot");
-        if running(&task) {
+        if running(&task) && running(&current) && current.record.revision == task.record.revision {
+            assert_eq!(current.record, task.record);
             break;
         }
         assert!(
             started.elapsed() < Duration::from_secs(20),
             "waiting for confirmed selection"
         );
-        if let Some(durable) = changes
-            .next_batch(Duration::from_secs(1))
-            .expect("poll")
-            .and_then(|batch| batch.durable)
-        {
-            view.apply(&durable).expect("apply");
-            changes.acknowledge(view.cursor()).expect("acknowledge");
+        let Some(update) = changes.next(Duration::from_secs(1)).expect("poll") else {
+            continue;
+        };
+        let ListUpdate::Changed(rows) = update else {
+            panic!("unexpected replacement");
+        };
+        assert!(!rows.is_empty());
+        for row in rows {
+            assert_eq!(row.record.task, first.task);
+            if row.record.revision == current.record.revision {
+                assert_eq!(row.record, current.record);
+            } else {
+                assert_eq!(row.record.revision.get(), current.record.revision.get() + 1);
+                assert!(row.record.sequence > current.record.sequence);
+            }
+            current = row;
         }
     }
     let first_reader = client
@@ -176,12 +212,12 @@ fn shutdown_with_a_live_client_subscription_and_reader_allows_reopening() {
     );
     assert_eq!(client.request(), Err(ProfileError::Closed));
     assert_eq!(
-        changes.next_batch(Duration::MAX).err(),
+        changes.next(Duration::MAX).err(),
         Some(ProfileError::Closed)
     );
     assert_eq!(
-        changes.acknowledge(view.cursor()),
-        Err(ProfileError::Closed)
+        changes.next(Duration::ZERO).err(),
+        Some(ProfileError::Closed)
     );
     assert_eq!(
         second_reader.read_at(0, &mut output, Duration::ZERO),
@@ -195,7 +231,7 @@ fn shutdown_with_a_live_client_subscription_and_reader_allows_reopening() {
         Some(ProfileError::Closed)
     );
     assert_eq!(
-        changes.next_batch(Duration::ZERO).err(),
+        changes.next(Duration::ZERO).err(),
         Some(ProfileError::Closed)
     );
     assert_eq!(

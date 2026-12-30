@@ -28,8 +28,8 @@ impl<S: WatchStore> Subscription<'_, S> {
     /// Queue a new batch and report whether the scan advanced. This lets
     /// a host check [Self::visible_statuses] before borrowing the same batch
     /// with [Self::latest_batch]. An empty filtered batch still returns true.
-    /// Retry a busy shared poll in place. On other errors resume at
-    /// [Self::last_applied] with a new subscription.
+    /// Retry a busy shared poll in place. Rebuild an expired shared stream.
+    /// Other errors disconnect it at [Self::last_applied].
     pub fn poll_batch(&mut self, scope: Scope, wait: Duration) -> Result<bool, ServiceError> {
         let next = self
             .poll(scope, wait)
@@ -44,8 +44,7 @@ impl<S: WatchStore> Subscription<'_, S> {
 
     /// Recheck the grant and last acknowledged cursor before borrowing the
     /// most recent poll result. A timeout or acknowledgment of that batch
-    /// leaves no result. A busy shared read can be repeated here. Other
-    /// errors close the stream without advancing the cursor.
+    /// leaves no result. The retry rules of [Self::poll_batch] apply.
     pub fn latest_batch(&mut self, scope: Scope) -> Result<Option<&Batch>, ServiceError> {
         self.validate(scope)?;
         self.queued()

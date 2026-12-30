@@ -132,11 +132,11 @@ fn the_host_can_report_a_live_writer_from_an_independent_restore_survey() {
 }
 
 #[test]
-fn a_host_can_observe_the_same_record_in_a_task_view_and_a_snapshot_before_selection() {
+fn a_host_can_observe_the_same_task_view_in_a_full_list_and_in_changed_rows() {
     use ito_profile::{
-        Activity, CreationStage, Discovery, Filter, ManagedProfile, Metainfo, PrincipalId,
-        ProfileOptions, Projection, ShutdownState, TaskAction, TaskBlocker, TaskStatus, TaskView,
-        create_private_directory,
+        Activity, CreationStage, Discovery, Filter, ListUpdate, ManagedProfile, Metainfo,
+        PrincipalId, ProfileOptions, Projection, ShutdownState, TaskAction, TaskBlocker, TaskRange,
+        TaskStatus, TaskView, create_private_directory,
     };
     use std::time::Duration;
 
@@ -154,18 +154,38 @@ fn a_host_can_observe_the_same_record_in_a_task_view_and_a_snapshot_before_selec
         b"d4:infod6:lengthi1e4:name1:x12:piece lengthi16384e6:pieces20:01234567890123456789ee",
     )
     .expect("one file");
+    let list = app.subscribe(Filter::All).expect("subscribe");
+    assert_eq!(
+        list.next(Duration::ZERO),
+        Ok(Some(ListUpdate::Full(Vec::new())))
+    );
     let row = app
         .create(app.request().expect("request"), &info, &sources)
         .expect("create");
     let view: TaskView = app.task_view(row.task).expect("task");
-    let record: Projection = view.record;
+    let record: Projection = view.record.clone();
     let status: TaskStatus = view.status;
     assert_eq!(record.creation, CreationStage::Ready);
     assert_eq!(record.control_version, row.control_version);
     assert_eq!(record.sequence, row.sequence);
     assert_eq!(record.completion(), None);
-    let snapshot = app.snapshot(Filter::Task(row.task)).expect("snapshot");
-    assert_eq!(snapshot.rows(), &[record]);
+    assert_eq!(
+        list.next(Duration::ZERO),
+        Ok(Some(ListUpdate::Changed(vec![view.clone()])))
+    );
+    let task = app
+        .subscribe(Filter::Task(row.task))
+        .expect("subscribe to task");
+    assert_eq!(
+        task.next(Duration::ZERO),
+        Ok(Some(ListUpdate::Full(vec![view])))
+    );
+    let before = TaskRange::new(None, Some(row.task)).expect("before the creation");
+    let other = app.subscribe(Filter::Range(before)).expect("narrow range");
+    assert_eq!(
+        other.next(Duration::ZERO),
+        Ok(Some(ListUpdate::Full(Vec::new())))
+    );
     assert_eq!(status.activity, Activity::Blocked(TaskBlocker::Selection));
     assert_eq!(TaskBlocker::Selection.action(), TaskAction::Select);
     assert_eq!(status.discovery, Discovery::Off);
@@ -177,12 +197,12 @@ fn a_host_can_observe_the_same_record_in_a_task_view_and_a_snapshot_before_selec
 }
 
 #[test]
-fn managed_objects_and_delivered_batches_are_owned_and_shareable() {
-    use ito_profile::{Batch, ManagedProfile, PlaybackReader, ProfileClient, Subscription};
+fn managed_objects_and_list_updates_are_owned_and_shareable() {
+    use ito_profile::{ListUpdate, ManagedProfile, PlaybackReader, ProfileClient, Subscription};
     fn owned<T: Send + Sync + 'static>() {}
     owned::<ManagedProfile>();
     owned::<ProfileClient>();
     owned::<PlaybackReader>();
     owned::<Subscription>();
-    owned::<Batch>();
+    owned::<ListUpdate>();
 }

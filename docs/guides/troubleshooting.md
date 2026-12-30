@@ -69,8 +69,8 @@
 
 | 现象 | 做法 |
 |---|---|
-| 拉取或确认时得到 `Busy` | 检查同一条[订阅](../design/subscriptions.md#并发调用和取消)上有没有未返回的调用。等它结束后再试。要结束订阅时，从其他线程调用 `subscription.cancel()` |
-| `ProfileError::Cancelled` | 应用主动取消了这一条订阅或这一个读者。需要继续时，从已保存的视图和游标重新订阅，或重新打开读者 |
+| 拉取时得到 `Busy` | 检查同一条[订阅](../design/subscriptions.md#并发调用和取消)上有没有未返回的调用。等它结束后再试。要结束订阅时，从其他线程调用 `subscription.cancel()` |
+| `ProfileError::Cancelled` | 应用主动取消了这一条订阅或这一个读者。需要继续时，重新订阅并接收完整列表，或重新打开读者 |
 | `ProfileError::Closed` | 受管配置正在关停或已关闭。等 `shutdown` 返回 `Clean`，重新打开配置，再取得新客户端 |
 | `ReaderClosed` | 这个播放读者已失效。重新读取任务状态，确认选集已生效、任务仍在运行或已完成后，再打开读者 |
 | 调用 `reader.cancel()` 后文件仍被占用 | 取消立即返回，播放线程随后释放这份读租约。移除时还须等同组的其他读者和写者都停止，再检查 `view.record.released` |
